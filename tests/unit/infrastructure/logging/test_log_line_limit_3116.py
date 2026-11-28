@@ -350,8 +350,8 @@ def test_redact_log_line_is_linear_up_to_the_limit(payload_at, arm):
 
 
 #: Frames shapes: a traceback's lines, and credential blocks the redactor
-#: blanks. Their length is set by the recursion limit and the group cap, not
-#: by ``LOG_LINE_MAX_CHARS``, so the window runs past it.
+#: blanks. ``LOG_LINE_MAX_CHARS`` does not bound their length, so the window
+#: runs past it.
 FRAMES = {
     "traceback": '  File "/app/a.py", line 10, in f\n    return g(x)\n           ^^^^\n',
     "credential blocks": "  Authorization: Bearer x\n      tok\n",
