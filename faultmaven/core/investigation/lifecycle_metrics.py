@@ -865,9 +865,9 @@ narration_overclaim_total = Counter(
 # fallback) and whose own ``agent_response`` still states an outcome in prose
 # (``response_synthesis.OUTCOME_PROSE_SETS``): once per matching set per turn,
 # a synthesized placeholder never. It never changes a reply. The sets count
-# conditionals and copied engine clauses, so it is an upper bound; it is the
-# baseline INV-40's widening is decided on (S2c-4). Its denominator is
-# ``investigating_model_turns_total{prompt="full"}``.
+# conditionals and copied engine clauses, so it is an upper bound, read on
+# demand: INV-40 does not widen to these sets (#2811, ruled 2026-11-28). Its
+# denominator is ``investigating_model_turns_total{prompt="full"}``.
 _OUTCOME_PROSE_SET_LABELS = (
     "root_cause",
     "fix",

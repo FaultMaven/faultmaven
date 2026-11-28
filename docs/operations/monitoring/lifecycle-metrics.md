@@ -305,7 +305,7 @@ Matrix row: INV-41 in `investigation-invariants.md`; methodology §7.7 (#673 gat
 
 The rule line costs about 46 tokens of the cached prefix (37 before #3046 S3c added a fix that worked, 43 before #3053 S3d-4 added a mitigation), so the budget backstop's starvation boundary (template overhead + reserve + margin + `min_viable`) moved up by that much: a turn that sat within 46 tokens of it now falls back, and counts only as `prompt="fallback"` volume.
 
-**What it is (and isn't).** An **upper bound**: a conditional ("once the root cause is confirmed") and an engine clause the model copied both count. It never changes a reply. It is the baseline the INV-40 widening (S2c-4) is decided on, read per provider against that provider's turn volume:
+**What it is (and isn't).** An **upper bound**: a conditional ("once the root cause is confirmed") and an engine clause the model copied both count. It never changes a reply. No alert rule reads it: it is read on demand, per provider against that provider's turn volume, and a rate worth acting on is filed as an issue with its numbers. INV-40 does not widen to these sets ([#2811](https://github.com/FaultMaven/faultmaven/issues/2811), ruled 2026-11-28).
 
 ```promql
   sum by (provider, set) (rate(faultmaven_narration_outcome_prose_total[7d]))
