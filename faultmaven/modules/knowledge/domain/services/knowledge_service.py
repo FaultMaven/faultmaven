@@ -459,8 +459,9 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
 
     if len(lowered) > len(content):
         # ``position`` indexes ``lowered``: walk ``content``'s own characters to
-        # the one the match starts at. A match holds no expansion (U+0307 is not
-        # ``\w``), so it spans ``matched_len`` characters of ``content`` too.
+        # the one the match starts at. A match never holds U+0307 (not ``\w``),
+        # though it can start or end on the ``i`` of an ``İ``'s two-character
+        # lowercase, so it spans ``matched_len`` characters of ``content`` too.
         lowered_at = 0
         for index, char in enumerate(content):
             if lowered_at >= position:
