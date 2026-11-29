@@ -11,8 +11,9 @@ Mitigation Status listed every row, superseded ones included.
 Now the report lists one entry per fix: the record's attempts and the
 accepted mitigations, the first action of each content, each through its
 first content-matched ``Solution``; then the matched ``Solution`` of each
-pending action's content, unless it restates an applied one, and every
-``Solution`` no action matches (ruling R2). With no terminal record, or no
+pending action's content, unless it restates an applied one, and each
+``Solution`` no action matches, once per content (ruling R2). With no
+terminal record, or no
 ``ProposedAction``, the solutions are listed as proposed, saying why (G2,
 D1b, ruling R1). The closed shapes below are those of the
 dev-DB cases the S4b-2 Mitigation Status table pins (#3140, round 125).
@@ -308,6 +309,53 @@ async def test_a_solution_no_action_matches_stays_the_proposal():
 
     assert stop_gap in _section(summary, "## Solution Applied")
     assert permanent in _section(summary, "## Proposed Solution")
+
+
+async def test_two_unmatched_rows_of_one_fix_are_one_proposal():
+    """Ruling R2's rows, once per content (#2410's rule)."""
+    case = _resolved_case()
+    stop_gap, permanent = "Restart the pods", "Bound the cache at 50,000 entries"
+    case.solutions = [_solution(permanent), _solution(permanent)]
+    case.proposed_actions = [
+        _action(case.case_id, stop_gap, "accepted", 2, action_type=_MITIGATION)
+    ]
+
+    proposed = _section(await _resolution(_folded(case)), "## Proposed Solution")
+
+    assert proposed.count(permanent) == 1
+
+
+@pytest.mark.parametrize("state", ["superseded", "rejected"])
+async def test_an_attempt_whose_action_no_longer_reads_accepted_is_not_listed(state):
+    """The record's attempt is listed only while its action reads accepted."""
+    case = _resolved_case()
+    fix = "Bound the cache and restore the limit"
+    case.solutions = [_solution(fix)]
+    case.proposed_actions = [_action(case.case_id, fix, "accepted", 5)]
+    _folded(case)
+    assert case.progress.outcome.attempts, "premise: attempted"
+    case.proposed_actions[0].state = state
+
+    assert "## Solution Applied" not in await _resolution(case)
+
+
+async def test_a_solution_restating_the_applied_mitigation_is_still_permanent():
+    """The attempted SOLUTION is one entry with the mitigation of its text,
+    but it ran, so a pending fix beside it restates it and is not the
+    permanent fix still outstanding."""
+    case = _resolved_case()
+    fix, other = "Raise the pool to 100", "Add a pgbouncer"
+    case.solutions = [_solution(fix), _solution(other)]
+    case.proposed_actions = [
+        _action(case.case_id, fix, "accepted", 3, action_type=_MITIGATION),
+        _action(case.case_id, fix, "accepted", 5),
+        _action(case.case_id, other, "pending", 6),
+    ]
+
+    summary = await _resolution(_folded(case))
+
+    assert _section(summary, "## Solution Applied").count(fix) == 1
+    assert "## Proposed Solution" not in summary and other not in summary
 
 
 async def test_a_case_with_no_proposed_action_lists_its_solutions_as_proposed():

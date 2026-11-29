@@ -765,14 +765,15 @@ class ReportGenerationService:
 
         ``pending`` holds, in ``case.solutions`` order, the first matched
         ``Solution`` of each pending action's content, of any type, unless an
-        applied action has that content, and every ``Solution`` no action
-        matches (ruling R2). A superseded or rejected proposal never ran, and
-        an accepted DIAGNOSTIC was refused as a fix, so neither list holds
-        them.
+        applied action has that content, and each ``Solution`` no action
+        matches (ruling R2), the first of each content (every one with none).
+        A superseded or rejected proposal never ran, and an accepted
+        DIAGNOSTIC was refused as a fix, so neither list holds them.
 
-        ``permanent``: an attempted SOLUTION is applied, so a pending proposal
-        restates the executed fix rather than the one still outstanding
-        beside an executed stop-gap (fm#1091).
+        ``permanent``: an attempted SOLUTION ran, counted before the content
+        de-duplication (it may restate an applied mitigation), so a pending
+        proposal restates the executed fix rather than the one still
+        outstanding beside an executed stop-gap (fm#1091).
         """
         actions = list(case.proposed_actions or []) if record is not None else []
         if not actions:
@@ -815,13 +816,17 @@ class ReportGenerationService:
         acted = {action_content_key(a) for a in actions}
         pending = first([a for a in actions if a.state == "pending"])
         proposed = {id(matched(a)) for a in pending}
+        listed, stated = [], set()
+        for sol in solutions:
+            key = solution_content_key(sol)
+            if id(sol) in proposed:
+                listed.append(sol)
+            elif key not in acted and (key is None or key not in stated):
+                stated.add(key)
+                listed.append(sol)
         return (
             [(a, matched(a)) for a in applied],
-            [
-                s
-                for s in solutions
-                if id(s) in proposed or solution_content_key(s) not in acted
-            ],
+            listed,
             any(a.action_type == InvestigationActionType.SOLUTION for a in ran),
         )
 

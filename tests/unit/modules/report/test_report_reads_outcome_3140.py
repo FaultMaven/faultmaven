@@ -12,9 +12,10 @@ open-folded or (for a declined close) older-shape record is logged, counted
 and renders nothing in its place. The corpus (``report_outcome_cases_3140``)
 is built through the real write paths, and ``main``'s output on it is the
 oracle. S4b-2: the fix sections and Mitigation Status list the record's
-attempts and the accepted mitigations, once per fix (#2410), and the
-pending actions' Solutions and the Solutions no action matches; the oracle is ``main``'s at ``78b0e8669``, with
-S4b-1 merged, and S4b-2's differences are stated case by case. No live LLM.
+attempts and the accepted mitigations, once per fix (#2410), the pending
+actions' Solutions, and the Solutions no action matches, once per content;
+the oracle is ``main``'s at ``78b0e8669``, with S4b-1 merged, and S4b-2's
+differences are stated case by case. No live LLM.
 """
 
 from __future__ import annotations
