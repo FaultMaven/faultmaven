@@ -3,7 +3,8 @@
 A resolved case's material had no bound (no per-case turn cap, one block per
 solution) and went to ``model_boundary_redacted`` whole. Now it is measured
 before redaction and cut by whole parts, in the ruled order, to 100,000
-characters; a case whose uncut parts alone pass that is refused.
+characters, plus the marker line; a case whose uncut parts alone pass that is
+refused. ``from_case`` classifies each solution against its own actions only.
 
 Within the limit the source is ``main``'s, byte for byte: the cases in
 ``case_source_oracle_78b0e8669.json`` were run through ``main``'s
@@ -291,14 +292,71 @@ def _uncut_size(request: CaseConversionRequest) -> int:
 
 @pytest.mark.performance
 def test_the_cut_is_linear_in_the_proposed_blocks():
-    """Every size is over the limit, so each call cuts: a cut that re-joined
-    the text per block dropped would be quadratic in the blocks."""
+    """From just over the limit to about 9x it, every call cuts: a cut that
+    re-joined the text per block dropped would be quadratic in the blocks."""
     assert_linear_growth(
         case_source_text,
-        lambda n: _request(proposed_solutions=[_block("proposed", 100)] * (n // 100)),
-        small=2 * CASE_SOURCE_MAX_CHARS,
+        lambda n: _request(
+            proposed_solutions=[_block("proposed", 100)]
+            * ((CASE_SOURCE_MAX_CHARS + n) // 100)
+        ),
+        small=CASE_SOURCE_MAX_CHARS // 8,
         step=8,
         max_escalations=0,
         undecided_repeats=2,
         label="case_source_text",
+    )
+
+
+def _case_of_fixes(n: int) -> SimpleNamespace:
+    """A case with ``n`` solutions, each with an accepted action of its own:
+    ``main`` scanned every action for each solution."""
+    return _case(
+        {
+            "case_id": "case-fixes",
+            "title": "Checkout 503s",
+            "problem_verification": None,
+            "root_cause_conclusion": {
+                "root_cause": "pool exhausted",
+                "mechanism": None,
+                "contributing_factors": [],
+            },
+            "solutions": [
+                {"immediate_action": f"fix {i}", "commands": [f"run {i}"]}
+                for i in range(n)
+            ],
+            "proposed_actions": [
+                {
+                    "description": f"fix {i}",
+                    "commands": [f"run {i}"],
+                    "state": "accepted",
+                    "action_type": "solution",
+                }
+                for i in range(n)
+            ],
+            "hypotheses": {},
+            "working_conclusion": None,
+            "evidence": [],
+        }
+    )
+
+
+def test_each_solution_is_classified_against_its_own_actions():
+    request = CaseConversionRequest.from_case(_case_of_fixes(3))
+    assert [b.splitlines()[0] for b in request.applied_solutions] == [
+        "Outcome: applied — the user executed this fix"
+    ] * 3
+    assert request.proposed_solutions == []
+
+
+@pytest.mark.performance
+def test_from_case_is_linear_in_solutions_and_actions_together():
+    assert_linear_growth(
+        CaseConversionRequest.from_case,
+        _case_of_fixes,
+        small=64,
+        step=8,
+        max_escalations=0,
+        undecided_repeats=2,
+        label="from_case",
     )

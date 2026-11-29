@@ -14,7 +14,8 @@ from faultmaven.modules.knowledge.domain.services.conversion_service.errors impo
 
 logger = logging.getLogger(__name__)
 
-#: The longest case source, in characters (ruled on #3116, 2026-11-29).
+#: The most case material the source holds, in characters, a cut source's
+#: marker line outside it (ruled on #3116, 2026-11-29).
 CASE_SOURCE_MAX_CHARS = 100_000
 CASE_SOURCE_CUT_LINE = (
     f"[case material cut at the {CASE_SOURCE_MAX_CHARS:,}-character limit]"
@@ -68,8 +69,8 @@ def case_source_text(request: CaseConversionRequest) -> str:
     """The case's source: whole within ``CASE_SOURCE_MAX_CHARS``; over it,
     whole parts cut until it fits (proposed solution blocks, then evidence
     briefs, each last first; then the validated hypotheses; then the working
-    conclusion's reasoning), ending with ``CASE_SOURCE_CUT_LINE``, with a
-    WARNING. Lengths are summed, not re-joined, so the cut is linear.
+    conclusion's reasoning), then ``CASE_SOURCE_CUT_LINE`` added after it, with
+    a WARNING. Lengths are summed, not re-joined, so the cut is linear.
 
     Raises:
         ConversionRejectedError: ``CASE_SOURCE_TOO_LONG``: the parts never cut

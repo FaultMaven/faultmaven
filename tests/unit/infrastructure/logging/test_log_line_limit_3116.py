@@ -15,9 +15,11 @@ import io
 import json
 import logging
 import sys
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from faultmaven.infrastructure.logging import url_redaction
 from faultmaven.infrastructure.logging.config import build_log_formatter
 from faultmaven.infrastructure.logging.url_redaction import (
     LOG_LINE_MAX_CHARS,
@@ -362,13 +364,27 @@ def test_redact_log_line_is_linear_up_to_the_limit(payload_at, arm):
 
 
 def test_a_line_of_separators_is_returned_after_a_fixed_count_of_scans():
-    """No "?" ends the URL pass after one scan, and no scan word ends the
-    header pass after a lowercase copy and one find per word: each arm hands
-    back its input object unrebuilt, at any length."""
+    """No "?" ends the URL pass after one scan (``url_redaction.py:130``, bytes
+    ``:137``), and no scan word ends the header pass after a lowercase copy and
+    one find per word (``:387-389``, bytes ``:426-428``): neither pattern pass
+    nor the header scan runs, and each arm hands back its input object."""
     text = GROWTH["separators"](LOG_LINE_MAX_CHARS)
-    assert redact_log_line(text) is text
     data = text.encode()
-    assert redact_log_line_bytes(data) is data
+    spies = {
+        name: MagicMock(wraps=getattr(url_redaction, name))
+        for name in ("_URL_QUERY", "_URL_QUERY_BYTES")
+    }
+    with (
+        patch.multiple(url_redaction, **spies),
+        patch.object(url_redaction, "_redact_header_text") as header_scan,
+    ):
+        assert redact_log_line(text) is text
+        with patch.object(url_redaction, "_redact_headers") as decoded:
+            assert redact_log_line_bytes(data) is data
+    for spy in spies.values():
+        spy.sub.assert_not_called()
+    header_scan.assert_not_called()
+    decoded.assert_not_called()
 
 
 #: A quadratic term 16x the str arm's cost at the limit: whole-text copies,

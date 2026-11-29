@@ -10,9 +10,9 @@ Defines the data structures for the conversion pipeline:
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from faultmaven.modules.case.contracts import (
     SolutionOutcome,
@@ -322,6 +322,10 @@ class CaseConversionRequest(BaseModel):
     (``case_authoring.TECHNOLOGY_RULE``).
     """
 
+    # An unknown field is refused, not dropped: a caller passing a renamed
+    # field (``solutions``, ``evidence_summary``) would lose its data (#3116).
+    model_config = ConfigDict(extra="forbid")
+
     case_id: str
     title: str
     description: str
@@ -379,11 +383,27 @@ class CaseConversionRequest(BaseModel):
         # outcome and ordered executed-first so the conversion prompt treats fixes
         # the user actually ran as remediation material and unconfirmed proposals as
         # candidates.
-        proposed_actions = getattr(case, "proposed_actions", []) or []
+        #
+        # Each is classified against only the actions with its content key, the
+        # only ones the classifier reads, indexed once: linear in solutions and
+        # actions, not their product (#3116 B5b). The key is built here until
+        # the case contract's content keys land (#3152).
+        actions_by_key: Dict[tuple, list] = {}
+        for action in getattr(case, "proposed_actions", []) or []:
+            key = (
+                getattr(action, "description", None),
+                tuple(getattr(action, "commands", None) or []),
+            )
+            actions_by_key.setdefault(key, []).append(action)
         applied_blocks: List[str] = []
         proposed_blocks: List[str] = []
         for sol in getattr(case, "solutions", []) or []:
-            outcome = classify_solution_outcome(sol, proposed_actions)
+            key = (
+                getattr(sol, "immediate_action", None),
+                tuple(getattr(sol, "commands", None) or []),
+            )
+            matching = actions_by_key.get(key, []) if key[0] or key[1] else []
+            outcome = classify_solution_outcome(sol, matching)
             if outcome == SolutionOutcome.FAILED:
                 continue
             parts = []

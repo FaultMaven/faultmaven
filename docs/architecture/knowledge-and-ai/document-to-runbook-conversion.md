@@ -145,7 +145,7 @@ Both sources use the same downstream pipeline (LLM generation with canonical tem
 | **Tracking** | `source_type = "document"` on ConversionJob | `source_type = "case"`, `case_id` populated |
 | **Dashboard** | Drafts tab on KB page | Drafts tab on KB page (case-sourced drafts shown with "from case" badge) |
 
-The source material is held to `CASE_SOURCE_MAX_CHARS` (100,000 characters) before redaction: over it whole parts are cut in a fixed order, and a case whose uncut parts alone pass it is refused (`conversion_service/case_source.py`; [Principle 14's in-process table](../core-architecture/architectural-design-principles.md#14-bounded-execution)).
+The source material is held to `CASE_SOURCE_MAX_CHARS` (100,000 characters) before redaction: over it whole parts are cut in a fixed order and a marker line is added, and a case whose uncut parts alone pass it is refused (`conversion_service/case_source.py`; [Principle 14's in-process table](../core-architecture/architectural-design-principles.md#14-bounded-execution)).
 
 The `ConversionService.convert_from_case()` method constructs a `FailureModeAnalysis` from the case data and calls `_convert_single_failure_mode()` — the same method used for document-driven conversion. This ensures identical template compliance, validation, and quality scoring.
 
@@ -1563,10 +1563,10 @@ The conversion pipeline calls it in five places, each over content, never a file
 
 | Where | Call |
 |-------|------|
-| Each failure mode's draft, at conversion (`_convert_single_failure_mode`) | `service.py:1250` |
-| A draft row stored without a score, a knowledge-base upload's written before #2661, on its first read (`get_conversion` via `_score_stored_draft`, which then stores the score, or the check's refusal, which later reads answer again) | `service.py:1485` |
-| An edit of a draft (`update_draft`, §12.4) | `service.py:1785` |
-| A runbook authored from a template (`create_runbook_from_template`) | `service.py:2528` |
+| Each failure mode's draft, at conversion (`_convert_single_failure_mode`) | `service.py` |
+| A draft row stored without a score, a knowledge-base upload's written before #2661, on its first read (`get_conversion` via `_score_stored_draft`, which then stores the score, or the check's refusal, which later reads answer again) | `service.py` |
+| An edit of a draft (`update_draft`, §12.4) | `service.py` |
+| A runbook authored from a template (`create_runbook_from_template`) | `service.py` |
 | The disk scan for runbooks (`_scan_for_runbooks_impl`) | `runbook_scan.py:334` |
 
 **Retrieval-chunk boundary gate (a Cause is never cut, never fused whole into another Cause).** The validator also ERRORs, per Cause, on any `### Cause X:` block that would not survive chunking as its own clean retrieval unit — one `ContentChunker` would CUT, or one so small the chunker whole-MERGES it into a neighboring Cause. Two hard properties of a passing Cause: it is never cut (search never returns it split mid-chain or mid-interventions), and it is never so small the chunker fuses it whole into a neighbor (two Causes in one chunk). The chunker splits on markdown heading boundaries, then merges any section below its minimum size into a neighbor and line-splits any section above its maximum. The gate measures each Cause block exactly as the chunker sees it (heading line through the block terminus, stripped) and rejects three authoring shapes:
@@ -1600,9 +1600,9 @@ The edit (§12.4) answers with its own text, "Quality score is below 50. Manual 
 When a user edits a draft via `PUT .../drafts/{draft_id}` (`update_draft` in `modules/knowledge/api/conversion_routes.py`), `ConversionService.update_draft` (`conversion_service/service.py`):
 1. Loads the job and the draft. A global-scope draft needs a platform administrator (403); a missing or discarded draft is 404; a draft that is no longer a draft (verified) is 409.
 2. Normalizes the content's line endings, and refuses content longer than `DRAFT_CONTENT_MAX_CHARS` (422, `modules/knowledge/draft_content.py:35`).
-3. Runs the gate over the content, outside any transaction (`avalidate_and_score`, `service.py:1785`).
-4. Writes the content and its verdict (`validation_passed`, `validation_errors`, `validation_warnings`, `quality_score`, `quality_details`) to the `conversion_drafts` row in one conditional `UPDATE` that applies only while the row is still a draft (`service.py:1803`); a verify that committed first leaves nothing to update, and the edit is 409. No file is written: the row's `content` column is the draft's text.
-5. Returns the updated draft with the new validation and quality results, and a quality warning when the overall score is below 50 (`service.py:1839`).
+3. Runs the gate over the content, outside any transaction (`avalidate_and_score`).
+4. Writes the content and its verdict (`validation_passed`, `validation_errors`, `validation_warnings`, `quality_score`, `quality_details`) to the `conversion_drafts` row in one conditional `UPDATE` that applies only while the row is still a draft; a verify that committed first leaves nothing to update, and the edit is 409. No file is written: the row's `content` column is the draft's text.
+5. Returns the updated draft with the new validation and quality results, and a quality warning when the overall score is below 50 (`QUALITY_WARNING_THRESHOLD`).
 
 This provides a tight feedback loop: the user edits, saves, and immediately sees whether their changes fixed validation errors or improved the quality score.
 
