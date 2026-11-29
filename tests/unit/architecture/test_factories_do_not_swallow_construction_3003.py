@@ -64,8 +64,6 @@ ARMS: dict[tuple[str, str], tuple[tuple[str | None, str], ...]] = {
         ),
     ),
     ("infrastructure.py", "register_infrastructure"): (_CONFIGURED, _CONFIGURED),
-    ("services.py", "create_milestone_engine"): (_CONFIGURED,),
-    ("services.py", "create_investigation_service"): (_CONFIGURED,),
     ("services.py", "create_user_service"): (_CONFIGURED,),
     ("services.py", "create_report_generation_service"): (_CONFIGURED,),
     ("services.py", "create_organization_repository"): (_TENANCY,),

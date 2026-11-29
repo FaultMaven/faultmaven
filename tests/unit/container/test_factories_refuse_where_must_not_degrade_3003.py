@@ -1,9 +1,11 @@
 """The factories that caught their own construction failure (#3003).
 
-Each refuses where the deployment must not degrade, naming the error's class,
-never its text, and serves without the service elsewhere. The database user
-store never falls through to Redis while ``UserService`` reads the database:
-it refuses in every mode.
+The milestone engine and the investigation service, its turn cap included,
+refuse the start in every mode, naming the error's class, never its text: no
+investigation turn can be served without them (ruling (a)). The others refuse
+where the deployment must not degrade and serve without the service elsewhere.
+The database user store never falls through to Redis while ``UserService``
+reads the database: it refuses in every mode.
 """
 
 from types import SimpleNamespace
@@ -27,31 +29,62 @@ _DSN = SimpleNamespace(
     database=SimpleNamespace(database_url="sqlite+aiosqlite:///./data/x.db")
 )
 
-FACTORIES = pytest.mark.parametrize(
+REQUIRED = pytest.mark.parametrize(
     "target,name,build",
     [
         (
             "faultmaven.core.investigation.milestone_engine.engine.MilestoneEngine",
             "MilestoneEngine",
-            lambda s: create_milestone_engine(
-                MagicMock(), MagicMock(), None, settings=s
-            ),
+            lambda: create_milestone_engine(MagicMock(), MagicMock(), None),
         ),
         (
             "faultmaven.modules.agent.domain.services.investigation_service."
             "service.InvestigationService",
             "InvestigationService",
-            lambda s: create_investigation_service(
-                MagicMock(), MagicMock(), settings=s
-            ),
+            lambda: create_investigation_service(MagicMock(), MagicMock()),
         ),
         (
             "faultmaven.infrastructure.protection.tenant_turn_cap.TurnCapService",
             "InvestigationService",
-            lambda s: create_investigation_service(
-                MagicMock(), MagicMock(), settings=s
-            ),
+            lambda: create_investigation_service(MagicMock(), MagicMock()),
         ),
+    ],
+    ids=["engine", "investigation", "turn_cap"],
+)
+EVERY_MODE = pytest.mark.parametrize("env", ["development", "production"])
+
+
+@REQUIRED
+@EVERY_MODE
+def test_a_required_service_is_refused_in_every_mode(
+    target, name, build, env, environment
+):
+    environment(env)
+    error = ImportError("marker")
+
+    with patch(f"{target}.__init__", side_effect=error):
+        with pytest.raises(RequiredServiceConstructionError) as refused:
+            build()
+
+    assert refused.value.__cause__ is error
+    assert str(refused.value) == f"{name} could not be constructed: ImportError"
+
+
+@EVERY_MODE
+def test_no_investigation_service_without_a_milestone_engine(env, environment):
+    environment(env)
+
+    with pytest.raises(RequiredServiceConstructionError) as refused:
+        create_investigation_service(None, MagicMock())
+
+    assert str(refused.value) == (
+        "InvestigationService could not be constructed: no milestone engine"
+    )
+
+
+FACTORIES = pytest.mark.parametrize(
+    "target,name,build",
+    [
         (
             "faultmaven.modules.report.domain.services.report_generation_service."
             "ReportGenerationService",
@@ -64,7 +97,7 @@ FACTORIES = pytest.mark.parametrize(
             lambda s: create_user_service(MagicMock(), MagicMock(), None, s),
         ),
     ],
-    ids=["engine", "investigation", "turn_cap", "report", "user"],
+    ids=["report", "user"],
 )
 
 
