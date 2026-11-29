@@ -43,12 +43,6 @@ DEEP_ANALYSIS_MAX_KEYWORDS = 32
 DEEP_ANALYSIS_MAX_KEYWORD_CHARS = 128
 
 
-def _joined_length(lines: List[str], start: int, end: int) -> int:
-    """The characters of ``lines[start:end]`` with a newline after each,
-    without the join: a window spans at most ``2 * context_lines + 1`` lines."""
-    return sum(len(line) for line in lines[start:end]) + end - start
-
-
 class LocalTier2Service:
     """Deep analysis over a stored file through the LLM router."""
 
@@ -177,9 +171,9 @@ class LocalTier2Service:
         ignored, not refused, since the query reaches the model whole. So the
         cost is linear in the content.
 
-        Each line's window spans ``context_lines`` either side; a window that
-        overlaps the section before extends it, and the section's text is its
-        first window of the greatest joined length (#3116).
+        Each line's window spans ``context_lines`` either side and extends an
+        overlapping section, whose text is its first window of the greatest
+        joined length, a running sum as windows only move forward (#3116).
         """
         lines = content.split("\n")
         keywords: list[str] = []
@@ -193,6 +187,7 @@ class LocalTier2Service:
             keywords.append(kw)
         sections: list[dict] = []
         spans: list[tuple[int, int, int]] = []  # each text's lines and length
+        win_start = win_end = win_len = 0  # a running window, joined length + 1
 
         for i, line in enumerate(lines):
             line_lower = line.lower()
@@ -200,17 +195,22 @@ class LocalTier2Service:
                 continue
             start = max(0, i - self.context_lines)
             end = min(len(lines), i + self.context_lines + 1)
+            while win_end < end:
+                win_len += len(lines[win_end]) + 1
+                win_end += 1
+            while win_start < start:
+                win_len -= len(lines[win_start]) + 1
+                win_start += 1
             if sections and start < sections[-1]["end"]:
                 if end > sections[-1]["end"]:
                     sections[-1]["end"] = end
-                    length = _joined_length(lines, start, end)
-                    if length > spans[-1][2]:
-                        spans[-1] = (start, end, length)
+                    if win_len > spans[-1][2]:
+                        spans[-1] = (start, end, win_len)
                 continue
             if len(sections) >= self.max_excerpts:
                 break
             sections.append({"start": start + 1, "end": end})
-            spans.append((start, end, _joined_length(lines, start, end)))
+            spans.append((start, end, win_len))
 
         for section, (start, end, _length) in zip(sections, spans):
             section["text"] = "\n".join(lines[start:end])
