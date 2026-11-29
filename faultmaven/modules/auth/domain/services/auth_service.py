@@ -811,7 +811,7 @@ class AuthService:
 
         logger.info(
             "All tokens revoked for user",
-            extra={"user_id": user_id, "revoked_before": revoked_at.isoformat()},
+            extra={"target_user_id": user_id, "revoked_before": revoked_at.isoformat()},
         )
         return revoked_at
 
