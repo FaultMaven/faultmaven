@@ -259,9 +259,10 @@ def create_milestone_engine(
     """Create milestone engine for investigation workflow.
 
     Never ``None``: a construction failure raises
-    ``RequiredServiceConstructionError`` naming the error's class, which
-    refuses the start in every mode (#3003), as the case service's does
-    (#2103). No investigation turn can be served without the engine.
+    ``RequiredServiceConstructionError``, which refuses the start in every mode
+    (#3003), as a case service failure does (#2103). Its message names the
+    error's class, never its text. No investigation turn can be served without
+    the engine.
 
     Args:
         llm_provider: LLM provider (ILLMProvider interface)
@@ -444,8 +445,9 @@ def create_investigation_service(
 
     Never ``None``: no milestone engine, or a construction failure (the turn
     cap's included), raises ``RequiredServiceConstructionError``, which
-    refuses the start in every mode (#3003), as the case service's does
-    (#2103). ``create_milestone_engine`` never returns None, so the
+    refuses the start in every mode (#3003), as a case service failure does
+    (#2103). A construction failure's message names the error's class, never
+    its text. ``create_milestone_engine`` never returns None, so the
     missing-engine arm is the composition root's own invariant, not a mode.
     """
     if not milestone_engine:
