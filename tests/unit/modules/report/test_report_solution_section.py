@@ -1,20 +1,37 @@
-"""The resolution summary's fix section reports what was DONE, not what was said.
+"""The report's fix sections list what was DONE, from the record, once per
+fix (#3140 S4b-2, #2410).
 
 The engine mints one ``Solution`` per LLM fix proposal and never stamps its
 lifecycle fields, so ``case.solutions`` accumulates every re-proposal of the
-same remediation. Rendering all of them under "Solution Applied" claimed three
-fixes were applied in a case where one was executed, one was superseded by its
-own re-proposal, and one was still pending at resolution (fm#1091).
+same remediation (fm#1091). The report classified every row by content
+(``classify_solution_outcome``), so one executed fix the model proposed twice
+in the same words was listed twice under "Solution Applied" (#2410), and
+Mitigation Status listed every row, superseded ones included.
 
-Which is which is recorded on the ``ProposedAction`` each solution is
-co-created with — the same signal the runbook boundary already derives with
-``classify_solution_outcome``.
+Now the report lists one entry per fix: the record's attempts and the
+accepted mitigations, the first action of each content, each through its
+first content-matched ``Solution``; then the matched ``Solution`` of each
+pending action's content, unless it restates an applied one, and each
+``Solution`` no action matches, once per content (ruling R2). With no
+terminal record, or no
+``ProposedAction``, the solutions are listed as proposed, saying why (G2,
+D1b, ruling R1). The closed shapes below are those of the
+dev-DB cases the S4b-2 Mitigation Status table pins (#3140, round 125).
 """
 
 from datetime import UTC, datetime
 
 import pytest
 
+from faultmaven.core.investigation.outcome import compute_case_outcome
+from faultmaven.core.investigation.terminal_transitions import (
+    _execute_closed_transition,
+)
+from faultmaven.modules.case.contracts import (
+    ClosureReason,
+    MitigationRecord,
+    WritePoint,
+)
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.conclusion import (
     ConfidenceLevel,
@@ -31,8 +48,31 @@ from faultmaven.modules.case.domain.models.solution import (
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
 )
+from tests.unit.core.investigation.bound_rows import mitigated
+from tests.unit.core.investigation.test_refutation_needs_data_1911 import (
+    _case as _investigating_case,
+)
 
 pytestmark = pytest.mark.unit
+
+_SOLUTION = InvestigationActionType.SOLUTION
+_MITIGATION = InvestigationActionType.MITIGATION
+_DIAGNOSTIC = InvestigationActionType.DIAGNOSTIC
+#: The action ``bound_rows.mitigated`` accepts.
+_REPLICA = "route orders to the replica"
+_NO_ACTION = (
+    "_No accepted action was recorded for this case, so whether any of these "
+    "was applied is not stated here._"
+)
+_NO_RECORD = (
+    "_The outcome record was unavailable, so whether any of these was "
+    "accepted or applied is not stated here._"
+)
+_NO_MITIGATION_ACTION = (
+    "_The mitigation's action was not recorded, so which of these, if any, "
+    "it was is not stated here._"
+)
+_NOTES = (_NO_RECORD, _NO_MITIGATION_ACTION, _NO_ACTION)
 
 
 def _resolved_case() -> Case:
@@ -62,10 +102,10 @@ def _resolved_case() -> Case:
     return case
 
 
-def _solution(description: str) -> Solution:
+def _solution(description: str, title: str = "Solution: SolutionType.CONFIG_CHANGE"):
     return Solution(
         solution_type=SolutionType.CONFIG_CHANGE,
-        title="Solution: SolutionType.CONFIG_CHANGE",
+        title=title,
         immediate_action=description,
     )
 
@@ -75,18 +115,43 @@ def _action(
     description: str,
     state: str,
     turn: int,
-    action_type: InvestigationActionType = InvestigationActionType.SOLUTION,
+    action_type: InvestigationActionType = _SOLUTION,
+    accepted_in_turn: int | None = None,
 ) -> ProposedAction:
+    if state == "accepted" and accepted_in_turn is None:
+        accepted_in_turn = turn
     return ProposedAction(
         case_id=case_id,
         action_type=action_type,
         description=description,
         proposed_in_turn=turn,
         state=state,
+        accepted_in_turn=accepted_in_turn,
     )
 
 
-@pytest.mark.asyncio
+def _folded(case: Case) -> Case:
+    """``case`` with the record its RESOLVED write folds."""
+    case.progress.outcome = compute_case_outcome(None, case, at=WritePoint.RESOLVED)
+    return case
+
+
+async def _resolution(case: Case) -> str:
+    return await ReportGenerationService()._generate_resolution_summary(
+        case, {"duration": "38 minutes"}
+    )
+
+
+def _section(report: str, heading: str) -> str:
+    start = report.index(heading)
+    return report[start : report.index("\n## ", start + 1)]
+
+
+# ---------------------------------------------------------------------------
+# The resolution summary
+# ---------------------------------------------------------------------------
+
+
 async def test_only_the_executed_fix_is_reported_as_applied():
     """The live shape from fm#1091: one superseded proposal, one accepted, one
     still pending. Exactly the accepted one is the fix."""
@@ -103,9 +168,7 @@ async def test_only_the_executed_fix_is_reported_as_applied():
         _action(case.case_id, pending, "pending", 7),
     ]
 
-    summary = await ReportGenerationService()._generate_resolution_summary(
-        case, {"duration": "38 minutes"}
-    )
+    summary = await _resolution(_folded(case))
 
     assert "## Solution Applied" in summary
     assert applied in summary
@@ -119,41 +182,44 @@ async def test_only_the_executed_fix_is_reported_as_applied():
     assert "**2. Config Change**" not in summary
 
 
-@pytest.mark.asyncio
+async def test_2410_one_executed_fix_proposed_twice_is_listed_once():
+    """#2410's shape: the model proposed the fix twice in the same words, so
+    two rows match the one accepted action; the user ran it once."""
+    case = _resolved_case()
+    fix = "Roll back order-processing to v2.1.2"
+    case.solutions = [_solution(fix), _solution(fix)]
+    case.proposed_actions = [_action(case.case_id, fix, "accepted", 6)]
+
+    section = _section(await _resolution(_folded(case)), "## Solution Applied")
+
+    assert section.count(fix) == 1
+    assert "**2." not in section
+
+
 async def test_pending_fix_still_shows_when_only_a_stop_gap_was_executed():
-    """An accepted MITIGATION classifies APPLIED like any other executed action,
-    and offer supersession never touches mitigations — so the permanent fix
-    pending beside it is a distinct remediation, not a restatement of the
-    stop-gap. Dropping it would delete the actual fix from the summary."""
+    """An accepted MITIGATION is an executed action, and offer supersession
+    never touches mitigations — so the permanent fix pending beside it is a
+    distinct remediation, not a restatement of the stop-gap. Dropping it
+    would delete the actual fix from the summary."""
     case = _resolved_case()
     stop_gap = "Restart the checkout-api pods to stop the bleeding"
     permanent = "Bound orderSummaryCache and restore the memory limit to 1Gi"
     case.solutions = [_solution(stop_gap), _solution(permanent)]
     case.proposed_actions = [
-        _action(
-            case.case_id,
-            stop_gap,
-            "accepted",
-            2,
-            action_type=InvestigationActionType.MITIGATION,
-        ),
+        _action(case.case_id, stop_gap, "accepted", 2, action_type=_MITIGATION),
         _action(case.case_id, permanent, "pending", 6),
     ]
 
-    summary = await ReportGenerationService()._generate_resolution_summary(
-        case, {"duration": "38 minutes"}
-    )
+    summary = await _resolution(_folded(case))
 
-    assert "## Solution Applied" in summary
-    assert stop_gap in summary
-    assert "## Proposed Solution" in summary
-    assert permanent in summary
-    assert "not recorded as executed" in summary
+    assert stop_gap in _section(summary, "## Solution Applied")
+    proposed = _section(summary, "## Proposed Solution")
+    assert permanent in proposed
+    assert "_The permanent fix below was proposed but not recorded" in proposed
     # Order: what was done, then what is still outstanding.
     assert summary.index("## Solution Applied") < summary.index("## Proposed Solution")
 
 
-@pytest.mark.asyncio
 async def test_standing_proposal_is_labeled_a_proposal_when_nothing_was_executed():
     # Instrumented, but the fix was never run: the summary shows it as the
     # standing proposal rather than claiming it was applied.
@@ -162,9 +228,7 @@ async def test_standing_proposal_is_labeled_a_proposal_when_nothing_was_executed
     case.solutions = [_solution(fix)]
     case.proposed_actions = [_action(case.case_id, fix, "pending", 5)]
 
-    summary = await ReportGenerationService()._generate_resolution_summary(
-        case, {"duration": "38 minutes"}
-    )
+    summary = await _resolution(_folded(case))
 
     assert "## Proposed Solution" in summary
     assert "## Solution Applied" not in summary
@@ -172,27 +236,6 @@ async def test_standing_proposal_is_labeled_a_proposal_when_nothing_was_executed
     assert fix in summary
 
 
-@pytest.mark.asyncio
-async def test_uninstrumented_case_keeps_the_pre_existing_rendering():
-    # No ProposedAction rows at all — an un-instrumented (or legacy) case carries
-    # no execution signal, so it must not acquire a "no fix was executed" claim
-    # its record cannot support. Prior behavior: surface every solution.
-    case = _resolved_case()
-    fix = "Bound the cache and restore the limit"
-    case.solutions = [_solution(fix)]
-    case.proposed_actions = []
-
-    summary = await ReportGenerationService()._generate_resolution_summary(
-        case, {"duration": "38 minutes"}
-    )
-
-    assert "## Solution Applied" in summary
-    assert "## Proposed Solution" not in summary
-    assert "No fix was recorded as executed" not in summary
-    assert fix in summary
-
-
-@pytest.mark.asyncio
 async def test_only_never_executed_proposals_yields_no_fix_section():
     # Every proposal was superseded or rejected: there is nothing honest to put
     # under either heading, so the section is omitted (the report still renders).
@@ -201,12 +244,331 @@ async def test_only_never_executed_proposals_yields_no_fix_section():
     case.solutions = [_solution(rejected)]
     case.proposed_actions = [_action(case.case_id, rejected, "rejected", 3)]
 
-    summary = await ReportGenerationService()._generate_resolution_summary(
-        case, {"duration": "38 minutes"}
-    )
+    summary = await _resolution(_folded(case))
 
     assert "## Solution Applied" not in summary
     assert "## Proposed Solution" not in summary
     assert rejected not in summary
     assert "## Root Cause" in summary
     assert "## Timeline" in summary
+
+
+async def test_applied_entries_are_one_per_fix_in_acceptance_order():
+    """Proposed in one order, accepted in the other, an undated acceptance
+    last; a second accepted action of the same content is the same fix
+    (#2410); an accepted action that matches no Solution is listed by its
+    description."""
+    case = _resolved_case()
+    first, second, bare = "Raise the pool to 100", "Add a pgbouncer", "Drain node-7"
+    case.solutions = [_solution(second), _solution(first)]
+    case.proposed_actions = [
+        _action(case.case_id, bare, "accepted", 2, action_type=_MITIGATION),
+        _action(case.case_id, second, "accepted", 3, accepted_in_turn=8),
+        _action(case.case_id, first, "accepted", 4, accepted_in_turn=5),
+        _action(case.case_id, first, "accepted", 6, accepted_in_turn=7),
+    ]
+    case.proposed_actions[0].accepted_in_turn = None
+
+    section = _section(await _resolution(_folded(case)), "## Solution Applied")
+
+    assert section.rstrip("\n").split("\n\n")[1:] == [
+        "**1. Config Change**",
+        first,
+        "**2. Config Change**",
+        second,
+        "**3.**",
+        bare,
+    ]
+
+
+async def test_a_proposal_restated_by_two_pending_actions_is_listed_once():
+    case = _resolved_case()
+    fix = "Bound the cache and restore the limit"
+    case.solutions = [_solution(fix)]
+    case.proposed_actions = [
+        _action(case.case_id, fix, "pending", 4),
+        _action(case.case_id, fix, "pending", 6),
+    ]
+
+    proposed = _section(await _resolution(_folded(case)), "## Proposed Solution")
+
+    assert proposed.count(fix) == 1
+
+
+async def test_a_solution_no_action_matches_stays_the_proposal():
+    """Ruling R2: an uncorrelated row is a standing proposal, as before; the
+    permanent fix must not vanish beside an executed stop-gap."""
+    case = _resolved_case()
+    stop_gap, permanent = "Restart the pods", "Bound the cache at 50,000 entries"
+    case.solutions = [_solution(permanent)]
+    case.proposed_actions = [
+        _action(case.case_id, stop_gap, "accepted", 2, action_type=_MITIGATION)
+    ]
+
+    summary = await _resolution(_folded(case))
+
+    assert stop_gap in _section(summary, "## Solution Applied")
+    assert permanent in _section(summary, "## Proposed Solution")
+
+
+async def test_two_unmatched_rows_of_one_fix_are_one_proposal():
+    """Ruling R2's rows, once per content (#2410's rule)."""
+    case = _resolved_case()
+    stop_gap, permanent = "Restart the pods", "Bound the cache at 50,000 entries"
+    case.solutions = [_solution(permanent), _solution(permanent)]
+    case.proposed_actions = [
+        _action(case.case_id, stop_gap, "accepted", 2, action_type=_MITIGATION)
+    ]
+
+    proposed = _section(await _resolution(_folded(case)), "## Proposed Solution")
+
+    assert proposed.count(permanent) == 1
+
+
+async def test_unmatched_rows_with_no_content_are_each_a_proposal():
+    """A row with no text and no commands (its fix in ``longterm_fix``) has no
+    content key to share, so none restates another: each stays a proposal
+    (ruling R2)."""
+    case = _resolved_case()
+    fixes = ["Drain node-7", "Cordon node-7"]
+    case.solutions = [
+        Solution(
+            solution_type=SolutionType.CONFIG_CHANGE,
+            title=fix,
+            immediate_action="",
+            longterm_fix=fix,
+        )
+        for fix in fixes
+    ]
+    case.proposed_actions = [
+        _action(
+            case.case_id, "Restart the pods", "accepted", 2, action_type=_MITIGATION
+        )
+    ]
+
+    proposed = _section(await _resolution(_folded(case)), "## Proposed Solution")
+
+    assert [p for p in proposed.split("\n\n") if p.startswith("**")] == [
+        f"**1. {fixes[0]}**",
+        f"**2. {fixes[1]}**",
+    ]
+
+
+@pytest.mark.parametrize("state", ["superseded", "rejected"])
+async def test_an_attempt_whose_action_no_longer_reads_accepted_is_not_listed(state):
+    """The record's attempt is listed only while its action reads accepted."""
+    case = _resolved_case()
+    fix = "Bound the cache and restore the limit"
+    case.solutions = [_solution(fix)]
+    case.proposed_actions = [_action(case.case_id, fix, "accepted", 5)]
+    _folded(case)
+    assert case.progress.outcome.attempts, "premise: attempted"
+    case.proposed_actions[0].state = state
+
+    assert "## Solution Applied" not in await _resolution(case)
+
+
+async def test_a_solution_restating_the_applied_mitigation_is_still_permanent():
+    """The attempted SOLUTION is one entry with the mitigation of its text,
+    but it ran, so a pending fix beside it restates it and is not the
+    permanent fix still outstanding."""
+    case = _resolved_case()
+    fix, other = "Raise the pool to 100", "Add a pgbouncer"
+    case.solutions = [_solution(fix), _solution(other)]
+    case.proposed_actions = [
+        _action(case.case_id, fix, "accepted", 3, action_type=_MITIGATION),
+        _action(case.case_id, fix, "accepted", 5),
+        _action(case.case_id, other, "pending", 6),
+    ]
+
+    summary = await _resolution(_folded(case))
+
+    assert _section(summary, "## Solution Applied").count(fix) == 1
+    assert "## Proposed Solution" not in summary and other not in summary
+
+
+async def test_a_case_with_no_proposed_action_lists_its_solutions_as_proposed():
+    """D1b (#3140): nothing records that a specific action ran, so the
+    solutions are not stated as applied (#787's refusal)."""
+    case = _resolved_case()
+    fix = "Bound the cache and restore the limit"
+    case.solutions = [_solution(fix)]
+
+    summary = await _resolution(_folded(case))
+
+    proposed = _section(summary, "## Solutions Proposed")
+    assert proposed.split("\n\n")[1:3] == [_NO_ACTION, "**1. Config Change**"]
+    assert fix in proposed
+    assert "## Solution Applied" not in summary
+
+
+@pytest.mark.parametrize("actions", [True, False], ids=["actions", "no-actions"])
+async def test_with_no_record_the_section_says_the_record_was_unavailable(actions):
+    """G2 (#3140): no derivation stands in for the record, and its note wins
+    over D1b's when the actions are missing too."""
+    case = _resolved_case()
+    fix = "Bound the cache and restore the limit"
+    case.solutions = [_solution(fix)]
+    if actions:
+        case.proposed_actions = [_action(case.case_id, fix, "accepted", 5)]
+
+    summary = await _resolution(case)
+
+    proposed = _section(summary, "## Solutions Proposed")
+    assert proposed.split("\n\n")[1] == _NO_RECORD
+    assert fix in proposed and _NO_ACTION not in summary
+    assert "## Solution Applied" not in summary
+
+
+# ---------------------------------------------------------------------------
+# The closure summary: a declined close's fix, and Mitigation Status
+# ---------------------------------------------------------------------------
+
+
+def _mitigated_case(*rows: tuple[str, str, InvestigationActionType, int]) -> Case:
+    """A verified problem with ``bound_rows.mitigated``'s mitigation accepted
+    at 6 and relieved at 7, then one action and its ``Solution`` per row
+    ``(text, state, type, turn)`` (an accepted one accepted that turn)."""
+    case = _investigating_case()
+    mitigated(case, attempt=6, relief=7)
+    case.solutions = []
+    for text, state, kind, turn in rows:
+        case.proposed_actions.append(_action(case.case_id, text, state, turn, kind))
+        case.solutions.append(_solution(text, title=f"Fix: {text}"))
+    return case
+
+
+async def _closed(case: Case, reason: ClosureReason) -> str:
+    """The closure summary of ``case`` closed through the close executor,
+    which folds the terminal record."""
+    _execute_closed_transition(case, "user", reason)
+    return await ReportGenerationService()._generate_closure_summary(case, {})
+
+
+def _entries(section: str) -> list[str]:
+    """The section's entry titles, and the proposed list's label, in order."""
+    return [p for p in section.split("\n\n") if p.startswith("**")]
+
+
+async def test_mitigation_status_lists_the_applied_then_the_proposed():
+    """``case_3c6851be0c1b``'s shape: the accepted mitigation (6), a
+    superseded diagnostic (8) and an accepted solution (11) give the two
+    applied entries in acceptance order, and the superseded row drops; a
+    pending fix follows under the label."""
+    case = _mitigated_case(
+        ("Pin the auth pool size", "superseded", _DIAGNOSTIC, 8),
+        ("Rotate the signing key", "accepted", _SOLUTION, 10),
+        ("Add a second gateway", "pending", _SOLUTION, 12),
+    )
+    case.solutions.insert(0, _solution(_REPLICA, title=f"Fix: {_REPLICA}"))
+    case.proposed_actions[2].accepted_in_turn = 11
+
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+
+    assert _entries(_section(report, "## Mitigation Status")) == [
+        f"**1. Fix: {_REPLICA}**",
+        "**2. Fix: Rotate the signing key**",
+        "**Proposed, not recorded as executed:**",
+        "**1. Fix: Add a second gateway**",
+    ]
+    assert "Pin the auth pool size" not in report
+
+
+@pytest.mark.parametrize(
+    "restated",
+    [_MITIGATION, _DIAGNOSTIC],
+    ids=["case_9f5eee387914", "case_b4306c61d5ee"],
+)
+async def test_a_pending_restatement_of_an_applied_fix_is_not_proposed(restated):
+    """G1 (#3140): a pending action (a mitigation, or an engine-downgraded
+    diagnostic) whose content matches the accepted mitigation is that fix,
+    not a second one still proposed; it is not superseded, so only the
+    content rule drops it. Its two rows render once, as applied."""
+    case = _mitigated_case(
+        ("Point checkout at the replica", "superseded", _SOLUTION, 4),
+        (_REPLICA, "pending", restated, 5),
+        ("Add a read-only replica", "pending", _MITIGATION, 7),
+    )
+    case.solutions.insert(2, _solution(_REPLICA, title=f"Fix: {_REPLICA}"))
+
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+
+    assert _entries(_section(report, "## Mitigation Status")) == [
+        f"**1. Fix: {_REPLICA}**",
+        "**Proposed, not recorded as executed:**",
+        "**1. Fix: Add a read-only replica**",
+    ]
+
+
+async def test_2410_mitigation_status_and_a_declined_close_list_one_entry():
+    """#2410 on the closure summary: two rows of the accepted mitigation's
+    text are one Mitigation Status entry, and two of an accepted solution's
+    one entry under a declined close's Solution Applied."""
+    case = _mitigated_case()
+    case.solutions = [_solution(_REPLICA, title=f"Fix: {_REPLICA}")] * 2
+    status = _section(
+        await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE),
+        "## Mitigation Status",
+    )
+    assert _entries(status) == [f"**1. Fix: {_REPLICA}**"]
+
+    fix = "Rotate the signing key"
+    case = _mitigated_case((fix, "accepted", _SOLUTION, 8))
+    case.solutions.append(_solution(fix, title=f"Fix: {fix}"))
+    report = await _closed(case, ClosureReason.RESOLUTION_DECLINED)
+    # The mitigation, with no Solution of its text, by its description.
+    assert _entries(_section(report, "## Solution Applied")) == [
+        "**1.**",
+        f"**2. Fix: {fix}**",
+    ]
+    assert "## Mitigation Status" not in report
+
+
+# ---------------------------------------------------------------------------
+# The three notes, each on its shape, in both summaries (G2, D1b, ruling R1)
+# ---------------------------------------------------------------------------
+
+_SHAPES = {
+    "no-record": _NO_RECORD,
+    "mitigation-no-action": _NO_MITIGATION_ACTION,
+    "no-action": _NO_ACTION,
+}
+_FIX = "Bound the cache and restore the limit"
+
+
+async def _resolution_of(shape: str) -> str:
+    case = _resolved_case()
+    case.solutions = [_solution(_FIX)]
+    if shape != "no-action":
+        case.progress.mitigation = MitigationRecord(proposed_at_turn=1, accepted=True)
+    if shape != "no-record":
+        _folded(case)
+    return await _resolution(case)
+
+
+async def _closure_of(shape: str) -> str:
+    """A mitigated close, or with no mitigation a declined close (the one
+    close that renders its fixes without one); no action either way."""
+    if shape == "no-action":
+        case = _investigating_case()
+        reason = ClosureReason.RESOLUTION_DECLINED
+    else:
+        case = _mitigated_case()
+        reason = ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
+    case.proposed_actions = []
+    case.solutions = [_solution(_FIX)]
+    _execute_closed_transition(case, "user", reason)
+    if shape == "no-record":
+        case.progress.outcome = None
+    return await ReportGenerationService()._generate_closure_summary(case, {})
+
+
+@pytest.mark.parametrize("summary", [_resolution_of, _closure_of])
+@pytest.mark.parametrize("shape", sorted(_SHAPES))
+async def test_each_note_states_why_on_its_own_shape(summary, shape):
+    report = await summary(shape)
+    proposed = _section(report, "## Solutions Proposed")
+    assert proposed.split("\n\n")[1] == _SHAPES[shape]
+    assert _FIX in proposed
+    assert [note for note in _NOTES if note in report] == [_SHAPES[shape]]
+    assert "## Solution Applied" not in report

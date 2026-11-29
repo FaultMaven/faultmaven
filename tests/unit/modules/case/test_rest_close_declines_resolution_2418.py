@@ -255,7 +255,8 @@ async def test_the_closure_report_renders_the_fix_and_what_confirmed_it(
 
     assert "## Confirming Evidence\n" in summary
     assert "Post-fix logs confirm pool exhaustion no longer occurs" in summary
-    assert ("## Solution Applied\n" in summary) is solution
+    # No action records which fix ran: listed as proposed (#3140 S4b-2, D1b).
+    assert ("## Solutions Proposed\n" in summary) is solution
     assert ("Increase connection pool to 100" in summary) is solution
 
 

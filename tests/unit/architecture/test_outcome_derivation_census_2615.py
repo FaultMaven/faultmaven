@@ -240,6 +240,11 @@ DERIVATIONS: dict[str, str] = {
     "cause_identification_leg": _INV + "cause_identification.py",
     "_cause_identified": _TT,
     "solution_licence_leg": _SG,
+    # #3140 S4b-2: the cause's assurance grade and the overclaim beside it,
+    # which the record does not hold; the report and the UI adapter
+    # recompute them, declared sources (ruling of 2026-11-29).
+    "grade_cause_assurance": _CA,
+    "conclusion_overclaims": _CA,
 }
 
 #: The watched names that are methods, by the class that defines each.
@@ -416,7 +421,11 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # M5's licence is a cycle source (``CYCLE_SOURCES``).
     (_TT, "_cause_identified"): {"cause_identification_leg": 1},
     (_TT, "_fix_documented_not_applied"): {"_cause_identified": 1},
-    (_TT, "finalize_resolution_truth_surface"): {"cause_identification_leg": 1},
+    (_TT, "finalize_resolution_truth_surface"): {
+        "cause_identification_leg": 1,
+        "conclusion_overclaims": 1,
+        "grade_cause_assurance": 1,
+    },
     (_OFFERS, "_premise_gone"): {"cause_identification_leg": 1},
     (_TT, "shown_milestones"): {"_mitigation_verified": 1},
     # The engine. ``assess_closure_readiness`` is passed, not called, to
@@ -586,14 +595,40 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_CB + "causal_graph_block.py", "_root_recovery_reasons"): {
         "held_open_root_ids": 1
     },
+    # #3140 S4b-2: the assurance grade and its overclaim, which the record
+    # does not hold, where they are derived: the cause recompute and its log
+    # line, the per-turn response, the runbook gates (``runbook_conversion_
+    # ready``, ``assess_runbook_readiness``) and the grounded-verification
+    # check; the resolve's truth surface is above.
+    (_ME + "cause_state.py", "_recompute_assessment_state"): {
+        "conclusion_overclaims": 1,
+        "grade_cause_assurance": 1,
+    },
+    (_ME + "cause_state.py", "_log_grounding_assessment"): {"conclusion_overclaims": 1},
+    (
+        "faultmaven/modules/agent/domain/services/investigation_service/"
+        "turn_response.py",
+        "_build_turn_response",
+    ): {"conclusion_overclaims": 1, "grade_cause_assurance": 1},
+    (_CA, "runbook_conversion_ready"): {"grade_cause_assurance": 1},
+    (_TT, "assess_runbook_readiness"): {"grade_cause_assurance": 1},
+    (_INV + "verification_status.py", "_is_grounded"): {"grade_cause_assurance": 1},
+    # #3140 S4b-2, declared sources (ruling of 2026-11-29): the grade is
+    # recomputed from the graph, not read off the record, by the report's
+    # assurance note, the causal map it renders and the UI adapter's root
+    # cause; the import contract over the report (contract 17) ignores the two
+    # imports that reach it.
+    (_REPORT, "ReportGenerationService._assurance_note"): {"grade_cause_assurance": 1},
+    (_INV + "causal_map.py", "render_causal_map"): {"grade_cause_assurance": 1},
+    (_UI, "_transform_resolved"): {
+        "conclusion_overclaims": 1,
+        "grade_cause_assurance": 1,
+    },
     # The API, the knowledge harvest and the report.
     (
         "faultmaven/modules/knowledge/domain/models/conversion.py",
         "CaseConversionRequest.from_case",
     ): {"classify_solution_outcome": 1},
-    (_REPORT, "ReportGenerationService._solutions_by_outcome"): {
-        "classify_solution_outcome": 1
-    },
 }
 
 #: (path, qualname) -> {field: attribute reads}.
@@ -756,6 +791,15 @@ CLOSURE_REASON_COLUMN_READS: dict[tuple[str, str], str] = {
     (_OUTCOME, "_resolution"): "the fold's input: a resolution_declined close "
     "mints the confirmation it declined, the column set before the close's "
     "fold (#3140 S4b-1)",
+}
+
+#: (path, qualname) -> attribute reads of ``case.proposed_actions`` in the
+#: report: its one declared source for the fix section and Mitigation Status
+#: (#3140 S4b-2, ruling of 2026-11-29). The record holds the attempts but no
+#: accepted-mitigation ids (#3140 evidence) and no pending proposal, so the
+#: report reads both off the actions: any type, through its matched Solution.
+REPORT_ACTION_READS: dict[tuple[str, str], int] = {
+    (_REPORT, "ReportGenerationService._fix_entries"): 1,
 }
 
 #: The rows of ``FIELD_READS`` that read the stored
@@ -1642,6 +1686,26 @@ def test_the_api_reads_closure_reason_only_from_its_declared_sources():
         for key, counts in FIELD_READS.items()
         if key[0] in (_API, _UI, _REPORT) and "completed_milestones" in counts
     ]
+
+
+def _action_reads(tree: ast.AST) -> dict[tuple[str, str], int]:
+    parents = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+    found: Counter = Counter()
+    for node in ast.walk(tree):
+        loaded = isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)
+        name = node.attr if loaded else _constant_getattr(node)
+        if name == "proposed_actions":
+            found[(_REPORT, _scope_of(node, parents))] += 1
+    return dict(found)
+
+
+def test_the_report_reads_the_actions_only_at_its_declared_source():
+    assert _action_reads(parse_file(_ROOT / _REPORT)) == REPORT_ACTION_READS
+
+
+def test_a_second_action_read_in_the_report_is_seen():
+    probe = "def f(case):\n    return getattr(case, 'proposed_actions')\n"
+    assert _action_reads(ast.parse(probe)) == {(_REPORT, "f"): 1}
 
 
 def test_the_held_open_derivation_has_the_writers_and_the_records_sites():

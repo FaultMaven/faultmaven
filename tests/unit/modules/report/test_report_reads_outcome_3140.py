@@ -11,12 +11,18 @@ mints (shape 6). ``_generate_closure_summary`` reads the record's
 open-folded or (for a declined close) older-shape record is logged, counted
 and renders nothing in its place. The corpus (``report_outcome_cases_3140``)
 is built through the real write paths, and ``main``'s output on it is the
-oracle. No live LLM.
+oracle. S4b-2: the fix sections and Mitigation Status list the record's
+attempts and the accepted mitigations, once per fix (#2410), the pending
+actions' Solutions, and the Solutions no action matches, once per content;
+the oracle is ``main``'s at ``78b0e8669``, with S4b-1 merged, and S4b-2's
+differences are stated case by case. No live LLM.
 """
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import inspect
 import json
 import logging
 import re
@@ -38,8 +44,11 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     ClosureReason,
     EvidenceCategory,
+    SolutionOutcome,
     WritePoint,
+    classify_solution_outcome,
 )
+from faultmaven.modules.report.domain.services import report_generation_service
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
 )
@@ -90,32 +99,127 @@ def _absence_rows(case, ids) -> list:
 # ---------------------------------------------------------------------------
 
 
-def _without_citation(report: str, text: str) -> str:
-    """``report`` less the one causal_absence citation holding ``text``, with
-    the uncited count one higher."""
-    lines = report.split("\n")
-    (hit,) = [
-        i for i, line in enumerate(lines) if line.startswith(_CITED) and text in line
-    ]
-    del lines[hit]
+_NO_ACTION = (
+    "_No accepted action was recorded for this case, so whether any of these "
+    "was applied is not stated here._"
+)
+_NO_RECORD = (
+    "_The outcome record was unavailable, so whether any of these was "
+    "accepted or applied is not stated here._"
+)
+_ENTRY = re.compile(r"(?m)^\*\*\d+\.")
 
-    def bump(match: re.Match) -> str:
-        n = int(match[1]) + 1
-        return f"_{n} additional evidence item{'s' if n != 1 else ''} collected"
 
-    return re.sub(
-        r"_(\d+) additional evidence items? collected", bump, "\n".join(lines), 1
+def _section_span(report: str, heading: str) -> tuple[int, int]:
+    start = report.index(heading)
+    return start, report.index("\n## ", start) + 1
+
+
+def _renumbered(entries) -> str:
+    return "".join(f"**{i}.{entry}" for i, entry in enumerate(entries, 1))
+
+
+def _entries(report: str, heading: str) -> tuple[str, list[str]]:
+    """The section ``heading``'s text before its first numbered entry, and
+    each entry with its number removed."""
+    head, *entries = _ENTRY.split(report[slice(*_section_span(report, heading))])
+    return head, entries
+
+
+def _replaced(report: str, heading: str, text: str) -> str:
+    start, end = _section_span(report, heading)
+    return report[:start] + text + report[end:]
+
+
+def _as_proposed(note: str):
+    """D1b, G2: the solutions under "Solutions Proposed", the note saying why."""
+    return lambda report, case: report.replace(
+        "## Solution Applied\n\n", f"## Solutions Proposed\n\n{note}\n\n", 1
     )
 
 
-#: The cases whose report loses one citation on the head, the row's text and
-#: why: the polarity fallback's rows on a case resolved before 2a (ruling Q6),
-#: #2500's unnamed row, and a cause row with no problem leg beside it, which
-#: the record's RESOLVED rule (``outcome._resolution``) leaves out.
-_DROPPED = {
-    "resolved_pre_2a": corpus._CAUSE_GONE_LINE,
-    "resolved_two_roots_2500": corpus._CAUSE_GONE_LINE,
-    "resolved_cause_leg_only": "the projected token audience now reads",
+def _listed_once(report: str, case) -> str:
+    """#2410: one entry per executed action, not per row restating it."""
+    head, entries = _entries(report, "## Solution Applied")
+    once = list(dict.fromkeys(entries))
+    assert len(once) < len(entries), "premise: main listed it twice"
+    return _replaced(report, "## Solution Applied", head + _renumbered(once))
+
+
+def _by_description(case) -> str:
+    """D1: the case's accepted actions, none matching a Solution, each listed
+    under its description, in acceptance order."""
+    accepted = [a for a in case.proposed_actions if a.state == "accepted"]
+    accepted.sort(key=lambda a: a.accepted_in_turn)
+    return _renumbered(f"**\n\n{a.description}\n\n" for a in accepted)
+
+
+def _applied_beside_the_proposal(report: str, case) -> str:
+    """D1: the accepted mitigation is listed under its description; the
+    Solution no action matches stays the proposal (ruling R2), now beside
+    an executed stop-gap."""
+    at = report.index("## Proposed Solution")
+    applied = "## Solution Applied\n\n" + _by_description(case)
+    return (report[:at] + applied + report[at:]).replace(
+        "_No fix was recorded as executed; this was the standing proposal when "
+        f"the case {case.state.value}._",
+        "_The permanent fix below was proposed but not recorded as executed._",
+    )
+
+
+def _status_by_description(report: str, case) -> str:
+    """D3: the accepted mitigation follows the closure line."""
+    head, entries = _entries(report, "## Mitigation Status")
+    assert not entries, "premise: main listed no solution"
+    return _replaced(report, "## Mitigation Status", head + _by_description(case))
+
+
+def _two_fixes_by_description(report: str, case) -> str:
+    """D1: the record's two attempts, neither matching a Solution, where
+    ``main`` listed no fix."""
+    at = report.index("## Confirming Evidence")
+    applied = "## Solution Applied\n\n" + _by_description(case)
+    return report[:at] + applied + report[at:]
+
+
+def _status_rows(applied: list[int], proposed: list[int]):
+    """D3, as the S4b-2 evidence table states it: ``main``'s Mitigation
+    Status rows, by position, as the applied entries, then the proposed
+    under their label; every other row drops."""
+
+    def rewrite(report: str, case) -> str:
+        head, rows = _entries(report, "## Mitigation Status")
+        text = head + _renumbered(rows[i - 1] for i in applied)
+        text += "**Proposed, not recorded as executed:**\n\n"
+        text += _renumbered(rows[i - 1] for i in proposed)
+        return _replaced(report, "## Mitigation Status", text)
+
+    return rewrite
+
+
+#: How each case's report differs from ``main``'s (#3140 S4b-2). Absent: the
+#: same. ``closed_mitigated_fixes`` drops row 1 (superseded) and row 4 (a
+#: pending restatement of the applied mitigation, G1).
+_STATED = {
+    **dict.fromkeys(
+        (
+            "closed_resolution_declined",
+            "resolved",
+            "resolved_cause_leg_only",
+            "resolved_pre_2a",
+        ),
+        _as_proposed(_NO_ACTION),
+    ),
+    **dict.fromkeys(corpus.UNREAD, _as_proposed(_NO_RECORD)),
+    "resolved_applied": _listed_once,
+    "resolved_mitigated": _applied_beside_the_proposal,
+    "closed_resolution_declined_mitigated": _applied_beside_the_proposal,
+    **dict.fromkeys(
+        ("closed_mitigation_sufficient", "closed_rca_infeasible", "relapsed_closed"),
+        _status_by_description,
+    ),
+    "resolved_two_roots_2500": _two_fixes_by_description,
+    "closed_mitigated_fixes": _status_rows(applied=[2], proposed=[3]),
 }
 
 
@@ -124,35 +228,17 @@ def test_the_oracle_holds_every_case():
     assert {e["state"] for e in ORACLE.values()} == {"resolved", "closed"}
     reasons = {e["closure_reason"] for e in ORACLE.values()} - {None}
     assert reasons == {r.value for r in ClosureReason}
+    assert set(_STATED) <= set(corpus.ALL)
 
 
-@pytest.mark.parametrize("name", sorted(set(corpus.CASES) - set(_DROPPED)))
-def test_a_case_with_a_current_record_reports_what_main_did(name):
-    assert corpus.render(_case(name)) == ORACLE[name]
-
-
-@pytest.mark.parametrize("name", sorted(_DROPPED))
-def test_a_stated_difference_drops_one_citation(name):
+@pytest.mark.parametrize("name", sorted(corpus.ALL))
+def test_each_case_reports_what_main_did_but_for_the_stated_differences(name):
+    case = _case(name)
     want = dict(ORACLE[name])
-    want["report"] = _without_citation(want["report"], _DROPPED[name])
-    assert corpus.render(_case(name)) == want
-
-
-@pytest.mark.parametrize("name", sorted(corpus.UNREAD))
-def test_a_case_with_no_terminal_record_reports_no_outcome_from_it(name):
-    """``main`` derived; the head reads no record: it lists no milestones,
-    says why, and cites no causal_absence row."""
-    want = dict(ORACLE[name])
-    report = want["report"]
-    for line in [line for line in report.split("\n") if line.startswith(_CITED)]:
-        report = _without_citation(report, line[len(_CITED) :])
-    want["report"] = re.sub(
-        r"\d+ milestones? reached: [^\n]*\.",
-        _NO_MILESTONES,
-        report,
-    )
-    assert want != ORACLE[name], "premise: main rendered an outcome"
-    assert corpus.render(_case(name)) == want
+    if name in _STATED:
+        want["report"] = _STATED[name](want["report"], case)
+        assert want != ORACLE[name], "premise: a stated difference"
+    assert corpus.render(case) == want
 
 
 def test_the_cause_leg_with_no_problem_leg_keeps_only_the_stamp():
@@ -235,7 +321,6 @@ def test_2500_the_two_root_shape_cites_c_b_and_not_the_unnamed_row():
     section = _section(case)
     assert corpus.C_B_LINE in section
     assert corpus._CAUSE_GONE_LINE not in section
-    assert corpus._CAUSE_GONE_LINE in ORACLE["resolved_two_roots_2500"]["report"]
 
 
 # ---------------------------------------------------------------------------
@@ -381,9 +466,10 @@ def test_with_no_record_the_solutions_are_listed_as_proposed():
     assert case.solutions[0].title in proposed
     assert "## Mitigation Status" not in report
 
+    # G2 (#3140 S4b-2): a declined close's fix section says the same.
     declined = corpus.render(_case("unread_declined_no_record"))["report"]
-    assert "## Solutions Proposed" not in declined
-    assert "## Solution Applied" in declined
+    assert declined.count("## Solutions Proposed\n\n" + _NO_RECORD) == 1
+    assert "## Solution Applied" not in declined
 
 
 # ---------------------------------------------------------------------------
@@ -450,6 +536,125 @@ def test_the_poisoned_case_raises_on_a_raw_read():
         with pytest.raises(AssertionError, match="raw input"):
             read()
     assert case.progress.outcome is not None and case.closure_reason
+
+
+# ---------------------------------------------------------------------------
+# Pin 2 for S4b-2: the fix sections read the record and the declared sources
+# ---------------------------------------------------------------------------
+
+
+class _Only:
+    """``target`` answering only ``names`` (each a name, or a name and the
+    names its value answers); every other read raises."""
+
+    def __init__(self, target, names: dict) -> None:
+        object.__setattr__(self, "_target", target)
+        object.__setattr__(self, "_names", names)
+
+    def __getattribute__(self, name: str):
+        names = object.__getattribute__(self, "_names")
+        if name not in names:
+            raise AssertionError(f"read {name}")
+        value = getattr(object.__getattribute__(self, "_target"), name)
+        return value if names[name] is None else _Only(value, names[name])
+
+
+#: The record, the identity the unread log names, and the two declared
+#: sources: the actions (the accepted mitigations, the pending proposals) and
+#: the Solutions their text is taken from.
+_READS = {
+    "progress": {"outcome": None},
+    "case_id": None,
+    "proposed_actions": None,
+    "solutions": None,
+}
+
+
+def _fix_sections(case, reason) -> str:
+    """The fix section (a resolution, or a declined close) and Mitigation
+    Status (a close), as the summaries render them; ``reason``: the stored
+    closure reason, a declared column read."""
+    svc = _svc()
+    record = svc._terminal_record(case)
+    parts = []
+    if reason in (None, ClosureReason.RESOLUTION_DECLINED):
+        parts += svc._fix_section(case, record, "r")
+    if reason is not None:
+        parts += svc._mitigation_status(case, record, reason)
+    return "\n".join(parts)
+
+
+@pytest.mark.parametrize("name", sorted(corpus.ALL))
+def test_the_fix_sections_read_only_the_record_and_the_declared_sources(name):
+    case = _case(name)
+    want = _fix_sections(case, case.closure_reason)
+    assert _fix_sections(_Only(case, _READS), case.closure_reason) == want
+
+
+def test_the_fix_sections_are_rendered_on_the_corpus():
+    """A positive control: the comparison above is over rendered sections."""
+    rendered = [_fix_sections(_case(n), _case(n).closure_reason) for n in corpus.ALL]
+    for heading in (
+        "## Solution Applied",
+        "## Proposed Solution",
+        "## Solutions Proposed",
+        "## Mitigation Status",
+        "**Proposed, not recorded as executed:**",
+    ):
+        assert any(heading in text for text in rendered), heading
+    only = _Only(_case("resolved_applied"), _READS)
+    for read in (lambda: only.evidence, lambda: only.progress.mitigation):
+        with pytest.raises(AssertionError, match="read "):
+            read()
+
+
+def test_an_attempt_the_record_does_not_hold_is_not_listed():
+    """Discriminating (critique point 7, review item 6): the action reads
+    accepted, and its row classifies APPLIED by content, but the record holds
+    no attempt of it, so the report does not list it as applied, and the
+    pending proposal is no longer a restatement of an executed fix (review
+    item 3: ``permanent`` is the applied entries')."""
+    case = _case("resolved_applied")
+    (accepted,) = [a for a in case.proposed_actions if a.state == "accepted"]
+    (pending,) = [a for a in case.proposed_actions if a.state == "pending"]
+    assert accepted.action_id in {a.action_id for a in case.progress.outcome.attempts}
+    assert classify_solution_outcome(case.solutions[0], case.proposed_actions) == (
+        SolutionOutcome.APPLIED
+    ), "premise: the content classification lists it"
+    assert corpus.FIX in _fix_sections(case, None)
+    assert pending.description not in _fix_sections(case, None), "premise"
+
+    case.progress.outcome.attempts = []
+
+    sections = _fix_sections(case, None)
+    assert corpus.FIX not in sections
+    assert "## Proposed Solution" in sections and pending.description in sections
+
+
+def test_an_accepted_mitigation_no_solution_states_is_listed():
+    """Discriminating (review item 6), the other way: no row classifies
+    APPLIED by content, but the declared source holds an accepted mitigation,
+    so it is listed under its description."""
+    case = _case("resolved_mitigated")
+    (mitigation,) = case.proposed_actions
+    assert SolutionOutcome.APPLIED not in {
+        classify_solution_outcome(s, case.proposed_actions) for s in case.solutions
+    }, "premise: the content classification lists nothing"
+    applied = _fix_sections(case, None).split("## Solution Applied\n")[1]
+    assert applied.startswith(f"\n**1.**\n\n{mitigation.description}\n")
+
+
+def test_the_report_names_no_content_classification():
+    names = set()
+    for node in ast.walk(ast.parse(inspect.getsource(report_generation_service))):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update(alias.name for alias in node.names)
+    assert {"classify_solution_outcome", "SolutionOutcome"}.isdisjoint(names)
+    assert "grade_cause_assurance" in names, "a positive control"
 
 
 # ---------------------------------------------------------------------------

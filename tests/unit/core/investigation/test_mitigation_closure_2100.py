@@ -144,8 +144,11 @@ async def test_the_closure_states_the_relief_and_never_stabilized(coverage, said
         f"Case closed — {_RELIEVED_7}{said}; root-cause analysis was deferred."
     )
     report = await _report(closed)
+    # Then the accepted mitigation, by its description: no Solution states
+    # its text (#3140 S4b-2, D1).
     assert _section(report, "## Mitigation Status") == (
-        f"## Mitigation Status\n\nT{_RELIEVED_7[1:]}{said}.\n"
+        f"## Mitigation Status\n\nT{_RELIEVED_7[1:]}{said}.\n\n"
+        "**1.**\n\nroute orders to the replica\n"
     )
     assert "Closed — a mitigation was applied; root-cause analysis deferred" in report
     assert "mitigation verified" in _section(report, "## Investigation State")
@@ -482,7 +485,9 @@ async def test_a_declined_resolution_and_a_false_alarm_report_no_line():
         Solution(
             solution_type=SolutionType.WORKAROUND,
             title="Route orders to the replica",
-            immediate_action="Point the order service at the replica.",
+            # The accepted mitigation's text (#3140 S4b-2: the section lists
+            # the accepted actions through their Solutions).
+            immediate_action="route orders to the replica",
         )
     ]
     declined = await _report(_closed(case, ClosureReason.RESOLUTION_DECLINED))

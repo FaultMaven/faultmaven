@@ -10,16 +10,19 @@ record is written by hand. The corpus holds S4a's terminal cases
 every ``ClosureReason`` and a closed relapse; and, here: a RESOLVED case and
 a declined close with a mitigation beside their absence rows, a case resolved
 before #1906 2a (its rows bind to nothing, its record the backfill's), #2500's
-two-root shape, a RESOLVED write with a cause leg and no problem leg, and
-three cases that read no terminal record (``UNREAD``).
+two-root shape, a RESOLVED write with a cause leg and no problem leg, three
+cases with accepted actions and their Solutions (#3140 S4b-2: #2410's
+restated fix, a stop-gap beside the pending fix, and a Mitigation Status
+over superseded, pending and restating rows), and three cases that read no
+terminal record (``UNREAD``).
 
 ``render`` is the two summaries with their timestamps masked: the resolution
 summary, which holds the fix and its confirming evidence, and the closure
 summary. Its output on ``main`` is ``report_outcome_oracle_3140.json``,
 captured by running ``capture_all`` with this file copied into a ``git
-archive`` extract of ``main`` at ``fc3fa51f2``, never typed by hand::
+archive`` extract of ``main`` at ``78b0e8669``, never typed by hand::
 
-    git archive fc3fa51f2 | tar -x -C <scratch>
+    git archive 78b0e8669 | tar -x -C <scratch>
     cp tests/unit/modules/report/report_outcome_cases_3140.py \\
         <scratch>/tests/unit/modules/report/
     cd <scratch> && python -c "from tests.unit.modules.report import \\
@@ -46,6 +49,9 @@ from faultmaven.modules.case.contracts import (
     EvidenceCategory,
     InvestigationActionType,
     MitigationRecord,
+    ProposedAction,
+    Solution,
+    SolutionType,
     WritePoint,
 )
 from faultmaven.modules.case.domain.services.case_service import CaseService
@@ -72,9 +78,12 @@ from tests.unit.modules.case import published_milestones_cases_2615 as s4a
 ORACLE = Path(__file__).with_name("report_outcome_oracle_3140.json")
 
 #: The commit ``capture_all`` reads ``main`` at.
-MAIN_AT = "fc3fa51f2"
+MAIN_AT = "78b0e8669"
 
 _CAUSE_GONE_LINE = "the old cron entry is gone"
+_SOLUTION = InvestigationActionType.SOLUTION
+_MITIGATION = InvestigationActionType.MITIGATION
+_DIAGNOSTIC = InvestigationActionType.DIAGNOSTIC
 
 
 def _mitigated(case):
@@ -260,6 +269,70 @@ async def _two_roots():
     return await s4a._committed(case)
 
 
+#: The fix the corpus's Solution states (#3140 S4b-2).
+FIX = "Set the provider ClientIDList to sts.amazonaws.com."
+
+
+def _proposed(case, text: str, kind, state: str, turn: int, solution=True):
+    """An action proposed at ``turn`` (accepted that turn) and, with
+    ``solution``, the ``Solution`` minted beside it (#3140 S4b-2)."""
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=kind,
+            description=text,
+            proposed_in_turn=turn,
+            accepted_in_turn=turn if state == "accepted" else None,
+            state=state,
+        )
+    )
+    if solution:
+        case.solutions.append(
+            Solution(
+                solution_type=SolutionType.CONFIG_CHANGE,
+                title=f"Proposed at turn {turn}",
+                immediate_action=text,
+            )
+        )
+
+
+async def _resolved_applied():
+    """An accepted SOLUTION whose fix the model proposed twice in the same
+    words (#2410), beside a superseded and a pending one, resolved."""
+    case = _confirmed_case()
+    case.solutions[0].immediate_action = FIX
+    case.solutions.append(case.solutions[0].model_copy())
+    _proposed(case, "Re-register the OIDC provider", _SOLUTION, "superseded", 0)
+    _proposed(case, FIX, _SOLUTION, "accepted", 0, solution=False)
+    _proposed(case, "Pin the projected audience", _SOLUTION, "pending", 1)
+    return await s4a._committed(await _resolved_from(case))
+
+
+async def _resolved_stop_gap():
+    """An accepted MITIGATION and the permanent fix still pending, resolved."""
+    case = _mitigated(_confirmed_case())
+    case.proposed_actions.clear()
+    case.solutions[0].immediate_action = FIX
+    _proposed(case, "Restart the data-processor pods", _MITIGATION, "accepted", 0)
+    _proposed(case, FIX, _SOLUTION, "pending", 0, solution=False)
+    return await s4a._committed(await _resolved_from(case))
+
+
+async def _closed_mitigated_fixes():
+    """The verified mitigation (accepted at 6) closed mitigation_sufficient,
+    beside the rows a Mitigation Status listed: a superseded diagnostic's,
+    the mitigation's, a pending fix's and a pending restatement of the
+    mitigation's."""
+    case = await s4a._verified_case(s4a._verified)
+    mitigation = case.proposed_actions[0].description
+    _proposed(case, "Raise the primary's pool", _DIAGNOSTIC, "superseded", 3)
+    case.solutions.append(case.solutions[0].model_copy(update={"title": "Replica"}))
+    case.solutions[-1].immediate_action = mitigation
+    _proposed(case, "Add a second replica", _SOLUTION, "pending", 8)
+    _proposed(case, mitigation, _MITIGATION, "pending", 9)
+    return await s4a._rest_closed(case, ClosureReason.MITIGATION_SUFFICIENT)
+
+
 async def _no_record():
     case = await s4a.CASES["resolved"]()
     case.progress.outcome = None
@@ -310,6 +383,10 @@ CASES = {
     "resolved_pre_2a": _resolved_pre_2a,
     "resolved_two_roots_2500": _two_roots,
     "resolved_cause_leg_only": _cause_leg_only,
+    # #3140 S4b-2: accepted actions with their Solutions.
+    "resolved_applied": _resolved_applied,
+    "resolved_stop_gap": _resolved_stop_gap,
+    "closed_mitigated_fixes": _closed_mitigated_fixes,
 }
 
 #: The cases that read no terminal record.
