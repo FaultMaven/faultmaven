@@ -254,13 +254,13 @@ async def test_the_fold_writes_the_contested_roots_sorted():
 async def test_a_shape_4_record_upgrades_to_5_through_the_identity(monkeypatch):
     case = await build("C:all_three")
     old = _stored(case, 4)
-    assert CURRENT_OUTCOME_SHAPE == 5
+    assert CURRENT_OUTCOME_SHAPE == 6
     assert old.cause.contested_root_ids == [], "premise: loads with the default"
     assert outcome_module._shape_5(old, case, None, []) is old
     case.progress.outcome = old
     assert needs_record(case), "the backfill rewrites it"
     folded = compute_case_outcome(old, case, at=WritePoint.COMMIT)
-    assert folded.shape == 5
+    assert folded.shape == 6
     assert folded.cause.contested_root_ids == sorted(mece_contested_root_ids(case))
     case.progress.outcome = folded
     assert not needs_record(case)

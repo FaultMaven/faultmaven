@@ -49,7 +49,11 @@ legacy read path: nothing computes a record when it meets `None`. So
 `fm-backfill-case-outcome` runs once per deployment (once per tenant under
 `TENANT_PROVIDER=multi`) after the release that writes the record, and again
 after each release that raises the record's shape (`CURRENT_OUTCOME_SHAPE`,
-#2811), before the release that first switches a reader onto it.
+#2811), before the release that first switches a reader onto it. Shape 6
+(#3140) ships with its reader, the report: until the backfill runs, the
+report of a close that declined a resolution cites no confirming
+causal-absence row, logged and counted on
+`case_outcome_write_failures_total{at="read"}`.
 
 - It computes each record from the case as stored, a fold over no prior
   (ruled on #2636). A verdict the case overwrote in place before the record

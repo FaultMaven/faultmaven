@@ -8,7 +8,8 @@ re-derived:
 - a FAILED fix window, with its rows, its citations and the problem statement
   it was read under (#2569 / Q1 (b): it stays FAILED against that statement);
 - an attempt's ``accepted_in_turn``;
-- at RESOLVED, the confirmed rows, the stamp's included;
+- at RESOLVED, the confirmed rows, the stamp's included, and at a
+  ``resolution_declined`` close the confirmation it declined (#3140);
 - a terminal case's closure, once a terminal write folded it.
 
 A fresh derivation that disagrees with a carried verdict is a disagreement:
@@ -473,10 +474,31 @@ def _shape_5(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome
     return prior
 
 
+def _shape_6(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
+    """Shape 5 -> 6 (#3140 S4b-1): a terminal-folded resolution_declined
+    close holds the confirmation it declined in ``confirmed_row_ids``, which
+    shape 5 left empty. Taken from the record's own cause and problem rows
+    under the RESOLVED rule (the cause leg stands only beside a problem leg);
+    nothing is derived and no verdict is minted, as in ``_shape_2``."""
+    resolution = prior.resolution
+    if (
+        not prior.folded_under.is_terminal
+        or prior.closure.reason != ClosureReason.RESOLUTION_DECLINED
+        or resolution.confirmed_row_ids
+        or not resolution.problem_row_ids
+    ):
+        return prior
+    legs = [*resolution.cause_row_ids, *resolution.problem_row_ids]
+    confirmed = {"confirmed_row_ids": list(dict.fromkeys(legs))}
+    return prior.model_copy(
+        update={"resolution": resolution.model_copy(update=confirmed)}
+    )
+
+
 #: Each shape's step from the shape below it, in order; a record is moved one
 #: step at a time to ``CURRENT_OUTCOME_SHAPE``, each step run only on a record
 #: of exactly the shape below its own. A shape change adds its step here.
-SHAPE_STEPS = {2: _shape_2, 3: _shape_3, 4: _shape_4, 5: _shape_5}
+SHAPE_STEPS = {2: _shape_2, 3: _shape_3, 4: _shape_4, 5: _shape_5, 6: _shape_6}
 
 
 def _upgraded(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
@@ -717,7 +739,13 @@ def _resolution(fold: _Fold, status: list) -> ResolutionOutcome:
         case, cause_rows, subjects=subjects, windows=windows
     )
     confirmed: list[str] = []
-    if case.state == CaseState.RESOLVED:
+    # A resolution_declined close holds the confirmation it declined (#3140
+    # S4b-1), read off the column the close sets before its fold.
+    declined = (
+        case.state == CaseState.CLOSED
+        and case.closure_reason == ClosureReason.RESOLUTION_DECLINED
+    )
+    if case.state == CaseState.RESOLVED or declined:
         legs = cause_rows + problem_rows if problem_rows else []
         confirmed = list(
             dict.fromkeys(

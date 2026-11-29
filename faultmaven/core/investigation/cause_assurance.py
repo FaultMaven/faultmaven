@@ -106,7 +106,6 @@ __all__ = [
     "conclusion_overclaims",
     "confirm_root_from_resolution_absence",
     "confirmation_stamp_rows",
-    "confirming_polarity_rows",
     "content_tokens",
     "counterfactual_link_decisive",
     "evidence_category_map",
@@ -1416,59 +1415,6 @@ def _no_confirming_window(case: "Case", windows: list) -> NoConfirmingWindow:
         failure_turn=last.failure_turn,
         newer_fix_turn=pending,
     )
-
-
-def confirming_polarity_rows(case: "Case") -> list:
-    """The causal_absence rows a report may render as confirming evidence:
-    INV-30's polarity guard, ``cause_elimination_rows``' bars before #1906 2a
-    without the binding. Each row is:
-
-    - not engine-authored, and not a failed-fix disconfirmation (the
-      opposite polarity);
-    - at or after the latest engine-known disconfirmation and the turn the
-      case's cause was posited;
-    - not recorded while identification is held open;
-    - in the latest fix window holding a causal_absence row, and that window
-      did not FAIL and is not ``off_cause``. Windows open on remediations
-      only, so a row after an interception alone is in none, and a fix of a
-      cause no longer identified confirms nothing (#2036 D2.3). This stands
-      for main's
-      confirming window (the latest
-      observed window, none when it failed) minus its persistence-only arm,
-      which read the token frame 2a removed: a newer window observed only by
-      the problem persisting no longer shadows the older window's rows.
-
-    Deliberately not the resolution's cause leg, which also needs the row
-    bound to the cause, as no row recorded before 2a is. A regenerated report
-    of a case resolved on such rows, its stamped confirmation included, keeps
-    citing them (#1906 review R5). Turns are the data's (``observed_turn``)."""
-    if getattr(case.progress, "cause_identification_held_open", False):
-        return []
-    subjects = subject_index(case)
-    rows = [
-        e
-        for e in subjects.rows.values()
-        if e.category == EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE
-    ]
-    latest = next(
-        (
-            window
-            for window in reversed(carried_fix_windows(case))
-            if any(window.holds(subjects.observed(e)) for e in rows)
-        ),
-        None,
-    )
-    if latest is None or latest.state == FIX_FAILED or latest.off_cause:
-        return []
-    disconfirmation_ids = _disconfirmation_row_ids(case)
-    floor = max(latest_disconfirmation_turn(case), _cause_posited_turn(case))
-    return [
-        e
-        for e in rows
-        if latest.holds(subjects.observed(e))
-        and e.evidence_id not in disconfirmation_ids
-        and subjects.observed(e) >= floor
-    ]
 
 
 def confirmation_stamp_rows(case: "Case") -> list:

@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from faultmaven.core.investigation.outcome import record_case_outcome
+from faultmaven.modules.case.contracts import WritePoint
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.causal import (
     CausalNode,
@@ -279,11 +281,12 @@ async def test_no_provenance_line_when_none_recorded():
 
 @pytest.mark.asyncio
 async def test_a_regenerated_report_keeps_the_stamped_confirmation_row():
-    """#1906 review (R5): the polarity guard is not the resolution's cause leg.
-    A case resolved on a row recorded before rows named what they re-check —
-    here the confirm-stamp's own SUPPORTS-linked causal_absence row — still
-    cites it when its report is regenerated."""
+    """#1906 review (R5): a case resolved on a row recorded before rows named
+    what they re-check — here the confirm-stamp's own SUPPORTS-linked
+    causal_absence row — still cites it when its report is regenerated: the
+    RESOLVED record holds it confirmed (#3140 S4b-1)."""
     case = _resolved_case(with_root=True, confirmed=True)
+    assert record_case_outcome(case, at=WritePoint.RESOLVED), "the terminal fold"
     summary = await ReportGenerationService()._generate_resolution_summary(
         case, {"duration": "2h"}
     )

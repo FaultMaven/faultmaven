@@ -20,7 +20,7 @@ from faultmaven.core.investigation.cause_assurance import (
     _cause_pool,
     cause_elimination_rows,
     confirm_root_from_resolution_absence,
-    confirming_polarity_rows,
+    confirmation_stamp_rows,
     fix_windows,
     has_resolution_confirmation,
     observation_subject,
@@ -45,6 +45,7 @@ from faultmaven.core.investigation.schemas import (
 )
 from faultmaven.core.investigation.terminal_transitions import (
     ResolutionReadiness,
+    _execute_resolved_transition,
     assess_resolution_readiness,
 )
 from faultmaven.modules.case.contracts import (
@@ -1225,168 +1226,13 @@ async def test_f2_the_fallen_causes_own_hypothesis_is_not_another_candidate():
     assert cause == []
 
 
-def _polarity_ids(case) -> list:
-    return [e.evidence_id for e in confirming_polarity_rows(case)]
-
-
-async def test_f3_the_report_cites_rows_of_the_latest_window_holding_one():
-    eng, case, _root_node, _hyp = _fixed(6)
-    (first,), _ = await _record(eng, case, 7, _obs(_CAUSE_GONE, "reads 100"))
-    _accept(case, InvestigationActionType.SOLUTION, 9)
-    assert _polarity_ids(case) == [first.evidence_id]  # the new window holds none
-    (second,), _ = await _record(eng, case, 10, _obs(_CAUSE_GONE, "reads 200"))
-    assert _polarity_ids(case) == [second.evidence_id]
-
-
-@pytest.mark.parametrize("same_turn", [False, True], ids=["next-turn", "same-turn"])
-async def test_f3_the_report_cites_nothing_from_a_failed_window(same_turn):
-    """Seen failing a turn later, M6's disconfirmation also floors the row;
-    seen failing in the row's own turn, only the FAILED-window bar keeps the
-    row out (the floor is ``>=``)."""
-    eng, case, _root_node, _hyp = _fixed(6)
-    gone = _obs(_CAUSE_GONE, "reads 100", _SUPPORT)
-    present = _obs(_PRESENT, "checkout still 503", VERIFYING_ID)
-    if same_turn:
-        await _record(eng, case, 7, gone, present)
-    else:
-        (row,), _ = await _record(eng, case, 7, gone)
-        assert _polarity_ids(case) == [row.evidence_id]
-        await _record(eng, case, 8, present)
-    assert fix_windows(case)[-1].state == FIX_FAILED
-    assert _polarity_ids(case) == []
-
-
-async def test_f3_the_report_cites_nothing_from_before_the_cause_was_posited():
-    case, root, _hyp = _identified_case()
-    root.metadata["root_attached_turn"] = 7
-    early = upload(case, 5, "turn-5 reading")
-    eng = _engine()
-    await _record(eng, case, 8, _obs(_CAUSE_GONE, "reads 100", file_id=early))
-    assert _polarity_ids(case) == []
-    (fresh,), _ = await _record(eng, case, 8, _obs(_CAUSE_GONE, "reads 100 now"))
-    assert _polarity_ids(case) == [fresh.evidence_id]
-
-
-async def test_f3_the_report_cites_no_failed_fix_disconfirmation():
-    """M6 demoted A at 7 (its engine row and REFUTES link). After a new fix,
-    a row the model REFUTES-linked to A is a disconfirmation, never cited; a
-    plain re-check is."""
-    eng, case, root, _hyp = _fixed(6)
-    await _record(
-        eng,
-        case,
-        7,
-        _obs(_CAUSE_GONE, "reads 100", _SUPPORT),
-        _obs(_PRESENT, "checkout still 503", VERIFYING_ID),
-    )
-    assert _engine_rows(case)
-    _accept(case, InvestigationActionType.SOLUTION, 9)
-    (refuting, plain), _ = await _record(
-        eng,
-        case,
-        10,
-        _obs(_CAUSE_GONE, "the fix did not remove it"),
-        _obs(_CAUSE_GONE, "pgbouncer pools connections"),
-    )
-    root.evidence_links.append(
-        NodeEvidenceLink(
-            evidence_id=refuting.evidence_id,
-            stance=EvidenceStance.REFUTES,
-            reasoning="failed treatment",
-            linked_at_turn=10,
-        )
-    )
-    assert _polarity_ids(case) == [plain.evidence_id]
-
-
-async def test_f3_the_report_cites_nothing_older_than_a_disconfirmation():
-    """No fix recorded (window 0); the engine recorded a failed-fix
-    disconfirmation at 5. A row read from data older than it is premature."""
-    case, _root_node, _hyp = _identified_case()
-    case.evidence.append(
-        Evidence(
-            summary="Engine inference (M6): the fix did not hold",
-            primary_purpose="engine inference",
-            category=_CAUSE_GONE,
-            source_type=EvidenceSourceType.ENGINE_INFERENCE,
-            collected_by=ENGINE_EVIDENCE_AUTHOR,
-            collected_at_turn=5,
-        )
-    )
-    early = upload(case, 4, "turn-4 reading")
-    eng = _engine()
-    await _record(eng, case, 6, _obs(_CAUSE_GONE, "reads 100", file_id=early))
-    assert _polarity_ids(case) == []
-    (fresh,), _ = await _record(eng, case, 6, _obs(_CAUSE_GONE, "reads 100 now"))
-    assert _polarity_ids(case) == [fresh.evidence_id]
-
-
-async def test_f3_the_report_cites_nothing_while_identification_is_held_open():
-    eng, case, _root_node, _hyp = _fixed(6)
-    (gone,), _ = await _record(eng, case, 7, _obs(_CAUSE_GONE, "reads 100"))
-    assert _polarity_ids(case) == [gone.evidence_id]
-    case.progress.cause_identification_held_open = True
-    assert _polarity_ids(case) == []
-
-
-async def test_f3_a_newer_window_holding_only_a_disconfirmation_cites_nothing():
-    """The report's window is the latest one holding any causal_absence row,
-    as main's confirming window was, not the latest holding a qualifying one:
-    a newer fix's window whose only row is a failed-fix disconfirmation
-    cites nothing, even though an older window holds a qualifying row."""
-    case, root, _hyp = _identified_case()
-    engine_row = Evidence(
-        summary="Engine inference (M6): the fix did not hold",
-        primary_purpose="engine inference",
-        category=_CAUSE_GONE,
-        source_type=EvidenceSourceType.ENGINE_INFERENCE,
-        collected_by=ENGINE_EVIDENCE_AUTHOR,
-        collected_at_turn=5,
-    )
-    case.evidence.append(engine_row)
-    root.evidence_links.append(
-        NodeEvidenceLink(
-            evidence_id=engine_row.evidence_id,
-            stance=EvidenceStance.REFUTES,
-            reasoning="failed treatment",
-            linked_at_turn=5,
-        )
-    )
-    eng = _engine()
-    (older,), _ = await _record(eng, case, 6, _obs(_CAUSE_GONE, "reads 100"))
-    assert _polarity_ids(case) == [older.evidence_id]
-    _accept(case, InvestigationActionType.SOLUTION, 8)
-    (refuting,), _ = await _record(
-        eng, case, 9, _obs(_CAUSE_GONE, "the fix did not remove it")
-    )
-    root.evidence_links.append(
-        NodeEvidenceLink(
-            evidence_id=refuting.evidence_id,
-            stance=EvidenceStance.REFUTES,
-            reasoning="failed treatment",
-            linked_at_turn=9,
-        )
-    )
-    assert _polarity_ids(case) == []
-
-
-async def test_f3_the_report_window_is_chosen_by_the_datas_turn():
-    """A row recorded after a new fix, read from data uploaded before it,
-    belongs to the older window: that window stays the report's."""
-    eng, case, _root_node, _hyp = _fixed(6)
-    (first,), _ = await _record(eng, case, 7, _obs(_CAUSE_GONE, "reads 100"))
-    early = case.uploaded_files[-1].file_id
-    _accept(case, InvestigationActionType.SOLUTION, 9)
-    (late,), _ = await _record(
-        eng, case, 10, _obs(_CAUSE_GONE, "reads 100 (the same file)", file_id=early)
-    )
-    assert observed_turn(case, late) == 7
-    assert _polarity_ids(case) == [first.evidence_id, late.evidence_id]
-
-
 def _confirming_section(case) -> str:
+    """The report's Confirming Evidence, read from the case's terminal record
+    (#3140 S4b-1)."""
+    service = ReportGenerationService()
+    record = service._terminal_record(case, declined=False)
     text = "\n".join(
-        ReportGenerationService()._fix_and_confirming_evidence(case, ended="resolved")
+        service._fix_and_confirming_evidence(case, record, ended="resolved")
     )
     return text[text.find("## Confirming Evidence") :]
 
@@ -1417,7 +1263,8 @@ async def test_the_report_renders_the_row_the_resolution_was_stamped_on(shape):
     assert [e.evidence_id for e in cause_elimination_rows(case)] == [
         stamped.evidence_id
     ]
-    assert confirm_root_from_resolution_absence(case)
+    _execute_resolved_transition(case, "user_test")
+    assert confirmation_stamp_rows(case) == [stamped], "the stamp recorded it"
     section = _confirming_section(case)
     assert "max_connections reads 100" in section
     assert "the old cron entry is gone" not in section

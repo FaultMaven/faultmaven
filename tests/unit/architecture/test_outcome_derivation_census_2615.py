@@ -40,9 +40,9 @@ Module level is ``<module>``. Three tables:
   every row that reads it (#3053 S3d-4, ruling Q10):
   ``MITIGATION_FLAG_INPUTS``, the stored flag's inputs (it means "the verify
   gate registered", forward-only), and ``RECORD_FIELD_READS``, the record's
-  own relapse-adjusted field. ``CLOSURE_REASON_COLUMN_READS`` (#2615 S4a)
-  declares the API models' ``closure_reason`` rows, which read the stored
-  column, the record's input.
+  own relapse-adjusted field. ``CLOSURE_REASON_COLUMN_READS`` (#2615 S4a,
+  #3140 S4b-1) declares the API models', the report's and the record's
+  ``closure_reason`` rows, which read the stored column, the record's input.
 * ``ENTRY_CALLERS`` (pin 5): every reference to an entry in ``ENTRIES``: the
   offer record's three writers (``open_offer``, ``answer_offer``,
   ``lapse_offers``), the transitions' two executors, and the entries that
@@ -152,7 +152,6 @@ DERIVATIONS: dict[str, str] = {
             "confirming_window",
             "resolution_confirmation_rows",
             "confirmation_stamp_rows",
-            "confirming_polarity_rows",
             "mitigation_observation",
             # #3053 S3d-4: moved here from terminal_transitions with the
             # statement guards' bar, which reads them in the cycle.
@@ -185,6 +184,9 @@ DERIVATIONS: dict[str, str] = {
     ),
     "failed_fix_of": _DISCONF,
     "classify_solution_outcome": _CASE + "domain/models/solution.py",
+    # #3140 S4b-1: the resolution's cause leg, which the report read and now
+    # reads off the record (``resolution.confirmed_row_ids``).
+    "cause_elimination_rows": _CA,
     # Stage S1 (#2636): the record, and the codes it reads at the deciders.
     "cause_pool_empty_reason": _CA,
     "mitigation_refusal_reason": _CA,
@@ -321,8 +323,20 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # the record, where the deciders still derive them.
     (_CA, "_no_confirming_window"): {"off_cause_attempt": 1},
     (_CA, "mitigation_relief"): {"interception_relief": 1},
-    (_CA, "pending_symptom_check"): {"symptom_elimination_rows": 1},
-    (_CA, "resolution_confirmation_rows"): {"symptom_elimination_rows": 1},
+    (_CA, "pending_symptom_check"): {
+        "cause_elimination_rows": 1,
+        "symptom_elimination_rows": 1,
+    },
+    (_CA, "resolution_confirmation_rows"): {
+        "cause_elimination_rows": 1,
+        "symptom_elimination_rows": 1,
+    },
+    # #3140 S4b-1: the cause leg, where the deciders build on it (the problem
+    # leg is anchored on it, the readiness gate reads it), and the
+    # confirm-stamp, which runs at the RESOLVED transition before the
+    # record's terminal fold and records the row the fold mints with.
+    (_CA, "symptom_elimination_rows"): {"cause_elimination_rows": 1},
+    (_CA, "confirm_root_from_resolution_absence"): {"cause_elimination_rows": 1},
     # #3046 S3a-2: the carried view lays the record's verdicts over the
     # fresh read; every window decider reads it (``CARRIED_VIEW_SITES``).
     (_CA, "carried_fix_windows"): {"fix_windows": 1},
@@ -353,6 +367,7 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_TT, "assess_resolution_readiness"): {
         "_cause_identified": 1,
         "_resolution_confirmed": 1,
+        "cause_elimination_rows": 1,
         "off_cause_attempt": 1,
         "pending_symptom_check": 1,
     },
@@ -573,14 +588,6 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
         "faultmaven/modules/knowledge/domain/models/conversion.py",
         "CaseConversionRequest.from_case",
     ): {"classify_solution_outcome": 1},
-    (_REPORT, "ReportGenerationService._fix_and_confirming_evidence"): {
-        "confirmation_stamp_rows": 1,
-        "confirming_polarity_rows": 1,
-    },
-    (_REPORT, "ReportGenerationService._generate_closure_summary"): {
-        "mitigation_closure_line": 1,
-        "shown_milestones": 1,
-    },
     (_REPORT, "ReportGenerationService._solutions_by_outcome"): {
         "classify_solution_outcome": 1
     },
@@ -659,16 +666,17 @@ FIELD_READS: dict[tuple[str, str], dict[str, int]] = {
     (_PG + "rows.py", "_case_record_params"): {"closure_reason": 2},
     (_SQLITE + "rows.py", "_case_record_params"): {"closure_reason": 2},
     (_SQLITE + "rows.py", "_row_to_case"): {"closure_reason": 1},
-    # The report, by ``getattr(case, "closure_reason", None)``.
+    # The report, by ``getattr(case, "closure_reason", None)``, and the
+    # record's declined-close mint (``CLOSURE_REASON_COLUMN_READS``).
     (_REPORT, "ReportGenerationService._generate_closure_summary"): {
         "closure_reason": 1
     },
+    (_OUTCOME, "_resolution"): {"closure_reason": 1},
     # #3053 S3d-5: the cause recompute's stored held-open flag
     # (``cause_identification_held_open``), read raw by its declared inputs
     # (``HELD_OPEN_FLAG_INPUTS``); the HELD_OPEN verdict and the record's
     # ``identification_held_open`` read the fold's derivation instead.
     (_CA, "cause_recheck_status"): {"cause_identification_held_open": 1},
-    (_CA, "confirming_polarity_rows"): {"cause_identification_held_open": 1},
     (_INV + "cause_identification.py", "cause_identification_leg"): {
         "cause_identification_held_open": 1
     },
@@ -720,11 +728,12 @@ MITIGATION_FLAG_INPUTS: dict[tuple[str, str], str] = {
     "read it",
 }
 
-#: The rows of ``FIELD_READS`` under the API models that read
-#: ``closure_reason`` (#2615 S4a, critique point 1), each with why the stored
-#: column is their source: the record's ``closure.reason`` is folded from it,
-#: so reading the record instead is not today's value on a terminal fold that
-#: kept a prior closure, a failed terminal fold, or a case with no record.
+#: The rows of ``FIELD_READS`` under the API models and the report that read
+#: ``closure_reason`` (#2615 S4a, critique point 1; #3140 S4b-1), each with
+#: why the stored column is their source: the record's ``closure.reason`` is
+#: folded from it, so reading the record instead is not today's value on a
+#: terminal fold that kept a prior closure, a failed terminal fold, or a case
+#: with no record. And the record's own read of it at the fold.
 CLOSURE_REASON_COLUMN_READS: dict[tuple[str, str], str] = {
     (_API, "CaseSummary.from_case"): "the stored column, the record's input "
     "at a terminal case",
@@ -735,6 +744,11 @@ CLOSURE_REASON_COLUMN_READS: dict[tuple[str, str], str] = {
     (_API, "AdminCaseMetadata.from_case_metadata"): "the cases.closure_reason "
     "SQL column, read through the SECURITY DEFINER listing; switching it is "
     "a migration",
+    (_REPORT, "ReportGenerationService._generate_closure_summary"): "the "
+    "stored column, the record's input at a terminal case",
+    (_OUTCOME, "_resolution"): "the fold's input: a resolution_declined close "
+    "mints the confirmation it declined, the column set before the close's "
+    "fold (#3140 S4b-1)",
 }
 
 #: The rows of ``FIELD_READS`` that read the stored
@@ -744,10 +758,8 @@ CLOSURE_REASON_COLUMN_READS: dict[tuple[str, str], str] = {
 #: fold's derivation (``identification_is_held_open``) instead.
 HELD_OPEN_FLAG_INPUTS: dict[tuple[str, str], str] = {
     (_CA, "cause_recheck_status"): "outside a fold: in-cycle deciders read the "
-    "last recompute's flag; the report reads a stored case. Inside a fold it "
-    "reads the fold's seeded value (seeded_identification_held_open)",
-    (_CA, "confirming_polarity_rows"): "its one caller is the report, on a "
-    "stored case the last recompute wrote",
+    "last recompute's flag. Inside a fold it reads the fold's seeded value "
+    "(seeded_identification_held_open)",
     (_INV + "cause_identification.py", "cause_identification_leg"): "outside a "
     "fold: the in-cycle deciders (M5, readiness, the offer lapse) read the last "
     "recompute's flag. Inside a fold it reads the fold's seeded value "
@@ -1152,7 +1164,6 @@ CARRIED_VIEW_SITES: dict[tuple[str, str], int] = {
             "attempt_window",
             "carried_fix_windows",
             "cause_recheck_status",
-            "confirming_polarity_rows",
             "confirming_window",
             "latest_decided_fix_window",
             "latest_fix_window",
@@ -1595,7 +1606,8 @@ def test_the_held_open_flag_is_read_only_by_its_declared_inputs():
     """Pin 3 for #3053 S3d-5: the stored ``cause_identification_held_open``
     is read raw only by ``HELD_OPEN_FLAG_INPUTS``, which equals its
     ``FIELD_READS`` rows: the baseline less the two readers the stage
-    switched (``cause_pool_empty_reason``, ``outcome._cause``)."""
+    switched (``cause_pool_empty_reason``, ``outcome._cause``) and the
+    polarity fallback #3140 S4b-1 deleted (``confirming_polarity_rows``)."""
     reading = {
         key
         for key, counts in FIELD_READS.items()
@@ -1603,24 +1615,25 @@ def test_the_held_open_flag_is_read_only_by_its_declared_inputs():
     }
     assert reading == set(HELD_OPEN_FLAG_INPUTS)
     assert {(_CA, "cause_pool_empty_reason"), (_OUTCOME, "_cause")}.isdisjoint(reading)
-    assert len(reading) == 6
+    assert len(reading) == 5
 
 
 def test_the_api_reads_closure_reason_only_from_its_declared_sources():
-    """#2615 S4a (critique point 1): the API models read ``closure_reason``
-    only at ``CLOSURE_REASON_COLUMN_READS``, which equals their
-    ``FIELD_READS`` rows, and no API or UI adapter row reads the raw
-    milestones."""
+    """#2615 S4a (critique point 1), #3140 S4b-1: the API models and the
+    report read ``closure_reason`` only at ``CLOSURE_REASON_COLUMN_READS``,
+    which equals their ``FIELD_READS`` rows and the record's one fold read,
+    and no API, UI adapter or report row reads the raw milestones."""
     reading = {
         key
         for key, counts in FIELD_READS.items()
-        if key[0] == _API and "closure_reason" in counts
+        if key[0] in (_API, _REPORT) and "closure_reason" in counts
     }
-    assert reading == set(CLOSURE_REASON_COLUMN_READS)
+    assert reading | {(_OUTCOME, "_resolution")} == set(CLOSURE_REASON_COLUMN_READS)
+    assert all("closure_reason" in FIELD_READS[k] for k in CLOSURE_REASON_COLUMN_READS)
     assert not [
         key
         for key, counts in FIELD_READS.items()
-        if key[0] in (_API, _UI) and "completed_milestones" in counts
+        if key[0] in (_API, _UI, _REPORT) and "completed_milestones" in counts
     ]
 
 

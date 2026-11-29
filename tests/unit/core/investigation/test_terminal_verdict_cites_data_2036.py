@@ -24,7 +24,6 @@ import pytest
 from faultmaven.core.investigation.causal_graph.projection import held_open_root_ids
 from faultmaven.core.investigation.cause_assurance import (
     ENGINE_EVIDENCE_AUTHOR,
-    confirming_polarity_rows,
 )
 from faultmaven.core.investigation.cause_identification import (
     cause_identification_leg,
@@ -475,11 +474,10 @@ def test_an_inconclusive_root_marked_not_terminal_stays_held():
 
 
 def test_no_consumer_reads_a_refuted_root_as_held():
-    """The five readers of ``cause_identification_held_open`` take their
+    """The four readers of ``cause_identification_held_open`` take their
     not-held branch."""
     case, root = _marked_false(refutes=2)
-    # cause_assurance: a re-check of the fallen cause is not "held open", and
-    # the report's polarity rows are not emptied by the hold.
+    # cause_assurance: a re-check of the fallen cause is not "held open".
     case.progress.identified_cause_root_ids = [root.node_id]
     file_id = upload(case, 5)
     case.evidence.append(
@@ -496,9 +494,6 @@ def test_no_consumer_reads_a_refuted_root_as_held():
     # the window-bound re-check confirms nothing (#2557).
     assert [why for _e, why in recheck_texts(case)] == [
         "the root cause's terminal verdict cites no row yet"
-    ]
-    assert [e.evidence_id for e in confirming_polarity_rows(case)] == [
-        "ev_0000000ab5e1"
     ]
     # terminal_transitions: the conclusion backstop is not stood down.
     case.root_cause_conclusion = RootCauseConclusion(
