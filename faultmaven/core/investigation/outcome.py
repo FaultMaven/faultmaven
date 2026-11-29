@@ -366,7 +366,10 @@ def compute_case_outcome(
     disagreements are counted once a saved record carries them (#2689).
     Computed in one scope (``_outcome_computation``), which builds the
     subject index, the fix windows and the cause pool once for the case
-    (#2657); so nothing it calls may mutate the case."""
+    (#2657); so nothing it calls may mutate the case. ``WritePoint.READ``
+    names a case read, which folds nothing: refused."""
+    if WritePoint(at) is WritePoint.READ:
+        raise ValueError("a case read folds no record (WritePoint.READ)")
     with _outcome_computation():
         # One derivation of whether identification is held open (#3053
         # S3d-5): the cause section's verdict and flag, and every

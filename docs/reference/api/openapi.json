@@ -1597,6 +1597,7 @@
             "type": "string"
           },
           "milestones_completed": {
+            "description": "The milestones the case's outcome record shows as reached: the list its report states. A mitigation verified and then seen relapsing on a bound re-check is not listed (#2609). Empty for a case with no outcome record.",
             "items": {
               "type": "string"
             },
@@ -3681,7 +3682,7 @@
             "type": "array"
           },
           "completed_stage_gates": {
-            "description": "Completed stage-gate milestones (e.g. mitigation_accepted, solution_verified)",
+            "description": "Completed stage-gate milestones (e.g. mitigation_accepted, solution_verified), as `CaseDetail.milestones_completed` lists them",
             "items": {
               "type": "string"
             },
@@ -6163,7 +6164,7 @@
             "type": "array"
           },
           "milestones_completed": {
-            "description": "Count of milestones completed over the case's life. A raw count, not a fraction: milestones complete opportunistically and a case can resolve without traversing the mitigation path, so there is no fixed total to compare against.",
+            "description": "Count of the milestones `CaseDetail.milestones_completed` lists. A raw count, not a fraction: milestones complete opportunistically and a case can resolve without traversing the mitigation path, so there is no fixed total to compare against.",
             "minimum": 0.0,
             "title": "Milestones Completed",
             "type": "integer"
@@ -8079,7 +8080,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "16.5.0"
+    "version": "16.6.0"
   },
   "openapi": "3.1.0",
   "paths": {

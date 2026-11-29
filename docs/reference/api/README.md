@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.5.0
+**Version:** 16.6.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5182,7 +5182,7 @@ Detailed case information for single case view.
 - `investigation_turn` (object, optional) — How many of this case's turns so far were investigation work (#1329/#1387) — the same quantity `TurnResponse.investigation_turn` and `CaseUIResponse.investigation_turn` report. Excludes out-of-band turns (small talk, trivia, questions about FaultMaven itself), which are answered outside the investigation: an aside advances `current_turn` and leaves this alone. Null when the server predates the field.
 - `is_terminal` (boolean, required)
 - `last_activity_at` (string, required)
-- `milestones_completed` (array, required)
+- `milestones_completed` (array, required) — The milestones the case's outcome record shows as reached: the list its report states. A mitigation verified and then seen relapsing on a bound re-check is not listed (#2609). Empty for a case with no outcome record.
 - `organization_id` (object, optional)
 - `pending_milestones` (array, required)
 - `resolved_at` (object, required)
@@ -5781,7 +5781,7 @@ from current_stage if needed.
 
 - `active_hypotheses` (integer, optional) — Number of hypotheses currently being tested
 - `completed_indicators` (array, optional) — Completed progress indicators (e.g. symptom_verified, root_cause_identified)
-- `completed_stage_gates` (array, optional) — Completed stage-gate milestones (e.g. mitigation_accepted, solution_verified)
+- `completed_stage_gates` (array, optional) — Completed stage-gate milestones (e.g. mitigation_accepted, solution_verified), as `CaseDetail.milestones_completed` lists them
 - `current_stage` (object, required) — Current stage: DIAGNOSIS | MITIGATION | TREATMENT
 - `total_evidence` (integer, optional) — Total evidence items collected
 - `turns_without_progress` (integer, optional) — Consecutive turns without milestone, evidence, or hypothesis progress
@@ -6655,7 +6655,7 @@ Overall resolution metrics for RESOLVED phase.
 - `evidence_collected` (integer, required) — Total evidence items collected
 - `hypotheses_tested` (integer, required) — Number of hypotheses tested
 - `key_insights` (array, optional) — Key learnings from this investigation
-- `milestones_completed` (integer, required) — Count of milestones completed over the case's life. A raw count, not a fraction: milestones complete opportunistically and a case can resolve without traversing the mitigation path, so there is no fixed total to compare against.
+- `milestones_completed` (integer, required) — Count of the milestones `CaseDetail.milestones_completed` lists. A raw count, not a fraction: milestones complete opportunistically and a case can resolve without traversing the mitigation path, so there is no fixed total to compare against.
 - `total_duration_minutes` (integer, required) — Total time from case creation to resolution
 
 ---

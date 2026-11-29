@@ -8,6 +8,7 @@ They handle:
 - Backward compatibility
 """
 
+import logging
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
@@ -23,6 +24,39 @@ from faultmaven.modules.case.domain.services.case_action_manager import (
     CaseActionManager,
     SelectableNextState,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def published_milestones(case: Case) -> List[str]:
+    """The milestones a case read publishes: its record's ``milestones_shown``
+    (#2615 S4a, #2609), the list the report and the close prompt show. A
+    verified mitigation a bound re-check saw relapse is left out. A case with
+    no record is a defect (the backfill, ``fm-backfill-case-outcome``, writes
+    every record): it publishes none, logged and counted on
+    ``case_outcome_write_failures_total{at="read"}``, once per call. Each
+    public read calls it at most once (``/ui`` on an INQUIRY case never
+    does)."""
+    outcome = case.progress.outcome
+    if outcome is None:
+        logger.warning(f"Case {case.case_id} has no outcome record: no milestones")
+        _count_unread_record()
+        return []
+    return list(outcome.milestones_shown)
+
+
+def _count_unread_record() -> None:
+    """Count, once, a case read that met no record (``WritePoint.READ``)."""
+    try:
+        from faultmaven.core.investigation.lifecycle_metrics import (
+            case_outcome_write_failures_total,
+        )
+        from faultmaven.modules.case.domain.models.outcome import WritePoint
+
+        case_outcome_write_failures_total.labels(at=WritePoint.READ).inc()
+    except Exception:  # noqa: BLE001 — a metrics error never fails a read
+        logger.exception("case_outcome_write_failures_total not counted")
+
 
 # ============================================================
 # Case Creation and Updates
@@ -308,7 +342,14 @@ class CaseDetail(BaseModel):
     current_stage: Optional[InvestigationStage]
 
     # Milestones
-    milestones_completed: List[str]
+    milestones_completed: List[str] = Field(
+        description=(
+            "The milestones the case's outcome record shows as reached: the "
+            "list its report states. A mitigation verified and then seen "
+            "relapsing on a bound re-check is not listed (#2609). Empty for a "
+            "case with no outcome record."
+        )
+    )
     pending_milestones: List[str]
 
     # Counts
@@ -372,7 +413,7 @@ class CaseDetail(BaseModel):
             investigation_turn=case.investigation_turn_count,
             turns_without_progress=case.turns_without_progress,
             current_stage=case.current_stage,
-            milestones_completed=case.progress.completed_milestones,
+            milestones_completed=published_milestones(case),
             pending_milestones=case.progress.pending_milestones,
             evidence_count=len(case.evidence),
             hypothesis_count=len(case.hypotheses),
