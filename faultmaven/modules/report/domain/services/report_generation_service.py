@@ -33,6 +33,7 @@ from faultmaven.modules.case.contracts import (
     PERSISTED_REPORT_TYPES,
     TERMINAL_HYPOTHESIS_STATES,
     Case,
+    CaseOutcome,
     CaseReport,
     CaseState,
     CauseAssuranceGrade,
@@ -46,6 +47,7 @@ from faultmaven.modules.case.contracts import (
     ReportStatus,
     ReportType,
     SolutionOutcome,
+    WritePoint,
     classify_solution_outcome,
     closure_reason_table,
     established_by_for_display,
@@ -55,6 +57,10 @@ from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
 
 logger = logging.getLogger(__name__)
+
+#: The shape from which a declined close holds the confirmation it declined
+#: (#3140 S4b-1): fixed, so a later shape raise does not refuse it.
+_DECLINED_CONFIRMATION_SHAPE = 6
 
 
 def _one_line(text: str) -> str:
@@ -1002,7 +1008,8 @@ class ReportGenerationService:
         if root_cause_stated:
             parts.extend(self._causal_map_block(case))
 
-        parts.extend(self._fix_and_confirming_evidence(case, ended="resolved"))
+        record = self._terminal_record(case)
+        parts.extend(self._fix_and_confirming_evidence(case, record, ended="resolved"))
 
         # Hypotheses Considered — what the prior section was actually showing,
         # now correctly named. Group by status so the reader sees the
@@ -1074,12 +1081,55 @@ class ReportGenerationService:
 
         return "\n".join(parts)
 
-    def _fix_and_confirming_evidence(self, case: Case, *, ended: str) -> List[str]:
+    @staticmethod
+    def _terminal_record(case: Case) -> Optional[CaseOutcome]:
+        """The record a terminal write folded, which the report renders the
+        case's outcome from (#3140 S4b-1). None when the case has none or no
+        terminal write folded it (a fold that raised), logged and counted
+        (``_unread``). No derivation stands in for it (ruling Q6)."""
+        record = case.progress.outcome
+        if record is not None and record.folded_under.is_terminal:
+            return record
+        ReportGenerationService._unread(case, "no terminal outcome record")
+        return None
+
+    @staticmethod
+    def _confirmed_rows(case: Case, record: Optional[CaseOutcome]) -> set:
+        """The rows the record holds confirmed; none, logged and counted, for
+        a resolution_declined close whose record predates the shape that
+        holds them (the release window before ``fm-backfill-case-outcome``
+        runs), whichever summary renders it."""
+        if record is None:
+            return set()
+        declined = case.closure_reason == ClosureReason.RESOLUTION_DECLINED
+        if declined and record.shape < _DECLINED_CONFIRMATION_SHAPE:
+            ReportGenerationService._unread(case, "a declined close's older record")
+            return set()
+        return set(record.resolution.confirmed_row_ids)
+
+    @staticmethod
+    def _unread(case: Case, what: str) -> None:
+        """Log with the case id, and count on ``{at="read"}``, a report that
+        meets ``what`` instead of the record it reads."""
+        logger.warning(f"Case {case.case_id}: {what} to report from")
+        try:
+            from faultmaven.core.investigation.lifecycle_metrics import (
+                case_outcome_write_failures_total,
+            )
+
+            case_outcome_write_failures_total.labels(at=WritePoint.READ).inc()
+        except Exception:  # noqa: BLE001 — a metrics error never fails a report
+            logger.exception("case_outcome_write_failures_total not counted")
+
+    def _fix_and_confirming_evidence(
+        self, case: Case, record: Optional[CaseOutcome], *, ended: str
+    ) -> List[str]:
         """The fix and the evidence that confirmed it: the resolution summary's
         Solution Applied (or Proposed Solution) and Confirming Evidence
         sections. Also rendered for a close the user chose over a confirmed
         resolution (``resolution_declined``, #2360), so that report names the
-        fix it says was confirmed. ``ended`` is the terminal state's verb.
+        fix it says was confirmed. ``record``: the case's terminal record
+        (``_terminal_record``). ``ended`` is the terminal state's verb.
         """
         rcc = case.root_cause_conclusion
         evidence_items = case.evidence or []
@@ -1123,31 +1173,14 @@ class ReportGenerationService:
 
         # INV-30 polarity guard on BOTH branches (the evidence_basis list is
         # LLM-authored and can cite anything): an absence row renders as
-        # "confirming" only when its polarity is a confirmation's —
-        # engine-authored M6 rows are failed-fix DISCONFIRMATIONS (the
-        # opposite polarity) and premature rows from a failed fix window
-        # confirm nothing. The rows the resolution's cause leg stands on
-        # (``cause_elimination_rows``) qualify. The leg is re-derived here, so
-        # after the stamp it can be narrower than the rows the gate confirmed
-        # on (#2487). A case with no such rows (every case recorded before
-        # #1906 2a) falls back to the same bars without the binding
-        # (``confirming_polarity_rows``). The rows the confirm-stamp recorded
-        # on a root qualify too, read off its record
-        # (``confirmation_stamp_rows``), since any window re-derived after
-        # the stamp sees the pool it narrowed.
-        # Function-local import: the _assurance_note precedent for report →
-        # core.investigation reads.
-        from faultmaven.core.investigation.cause_assurance import (
-            cause_elimination_rows,
-            confirmation_stamp_rows,
-            confirming_polarity_rows,
-        )
-
-        qualified_absence_ids = {
-            getattr(e, "evidence_id", None)
-            for e in confirmation_stamp_rows(case)
-            + (cause_elimination_rows(case) or confirming_polarity_rows(case))
-        }
+        # "confirming" only when the record holds it confirmed
+        # (``resolution.confirmed_row_ids``, #3140 S4b-1): the cause leg
+        # beside a problem leg, and the rows the confirm-stamp recorded, as
+        # the resolution, or the close that declined it, minted them.
+        # Engine-authored M6 rows are failed-fix DISCONFIRMATIONS and are
+        # never on it. With no record, or a declined close's record older
+        # than the shape that holds its rows, no absence row qualifies.
+        qualified_absence_ids = self._confirmed_rows(case, record)
 
         def _confirming_polarity(ev) -> bool:
             if getattr(getattr(ev, "category", None), "value", None) != (
@@ -1208,11 +1241,17 @@ class ReportGenerationService:
         - Solution Applied and Confirming Evidence (resolution_declined: the
           confirmed fix, rendered as the resolution summary renders it)
         - Leading Hypotheses (top 5 by confidence)
-        - Mitigation Status (when a mitigation was inserted): its record
-          (``mitigation_closure_line``), then the solutions
+        - Mitigation Status (when a mitigation was accepted): the record's
+          ``closure.statement``, then the solutions
         - Timeline
         - Recommendation (closed_insufficient_evidence: where to restart;
           closed_restatement_held: name the mechanism, do not gather more)
+
+        The milestones, the closure statement and whether a mitigation was accepted
+        are read from the terminal record (``_terminal_record``, #3140 S4b-1); the
+        closure reason from its column, the record's input. With no record, the
+        summary says the milestones are not listed and lists the solutions as
+        proposed (a declined close lists them under its fix).
 
         No Causal Map here — the map is a resolution-summary section only
         (product decision): a closed case's graph reads as a conclusion
@@ -1222,10 +1261,6 @@ class ReportGenerationService:
         # core.investigation reads.
         from faultmaven.core.investigation.narration.offers import (
             mitigation_sentence,
-        )
-        from faultmaven.core.investigation.terminal_transitions import (
-            mitigation_closure_line,
-            shown_milestones,
         )
 
         title = case.title or "Untitled Case"
@@ -1237,8 +1272,10 @@ class ReportGenerationService:
         hypotheses = self._list_hypotheses(case)
         evidence_items = case.evidence or []
         solutions = case.solutions or []
-        # The list the close prompt counts (#2100).
-        milestones = shown_milestones(case)
+        declined = closure_reason_raw == ClosureReason.RESOLUTION_DECLINED
+        record = self._terminal_record(case)
+        # The list the close prompt counts (#2100), as the record holds it.
+        milestones = list(record.milestones_shown) if record is not None else []
 
         parts = [
             f"# Closure Summary: {title}\n",
@@ -1247,7 +1284,13 @@ class ReportGenerationService:
 
         # Investigation State — how far diagnosis progressed
         parts.append("## Investigation State\n")
-        if milestones:
+        if record is None:
+            parts.append(
+                "The case's outcome record was unavailable when this summary "
+                "was written, so the milestones the case reached, if any, are "
+                "not listed."
+            )
+        elif milestones:
             parts.append(
                 f"{len(milestones)} milestone"
                 f"{'s' if len(milestones) != 1 else ''} reached: "
@@ -1284,8 +1327,10 @@ class ReportGenerationService:
             parts.extend(self._restatement_held_boundary_block(case, hypotheses))
         # #2360: the report says the fix was confirmed, so it names the fix and
         # what confirmed it.
-        elif closure_reason_raw == ClosureReason.RESOLUTION_DECLINED:
-            parts.extend(self._fix_and_confirming_evidence(case, ended="closed"))
+        elif declined:
+            parts.extend(
+                self._fix_and_confirming_evidence(case, record, ended="closed")
+            )
 
         # Leading Hypotheses — top hypotheses at time of closure
         if hypotheses:
@@ -1318,30 +1363,34 @@ class ReportGenerationService:
                     )
             parts.append("")
 
-        # Mitigation Status — only when a mitigation was inserted (the "stop
+        # Mitigation Status — only when a mitigation was accepted (the "stop
         # the bleeding" move). It opens with what the record holds about it
-        # (``mitigation_closure_line``, #2100), then the solutions. A false
+        # (``closure.statement``, #2100: its current disposition, not its
+        # relief and persistence history, #3119), then the solutions. A false
         # alarm's problem was not present, so its section names no relief.
-        was_mitigated = (
-            case.progress is not None and case.progress.mitigation is not None
-        )
+        was_mitigated = record is not None and record.mitigation is not None
         line = (
-            mitigation_closure_line(case)
-            if closure_reason_raw != ClosureReason.CLOSED_FALSE_ALARM
+            record.closure.statement
+            if was_mitigated and closure_reason_raw != ClosureReason.CLOSED_FALSE_ALARM
             else None
         )
         # A resolution_declined close already rendered its solutions above.
-        if (
-            (solutions or line)
-            and was_mitigated
-            and closure_reason_raw != ClosureReason.RESOLUTION_DECLINED
-        ):
+        if (solutions or line) and was_mitigated and not declined:
             parts.append("## Mitigation Status\n")
             if line:
                 parts.append(f"{mitigation_sentence(line)}\n")
             for i, sol in enumerate(solutions, 1):
                 parts.extend(self._format_solution_block(sol, i))
             # _format_solution_block's last line ends with \n; no extra separator needed.
+        # With no record, whether any was accepted is unknown (#3140 S4b-1).
+        elif record is None and solutions and not declined:
+            parts.append("## Solutions Proposed\n")
+            parts.append(
+                "_The outcome record was unavailable, so whether any of these "
+                "was accepted or applied is not stated here._\n"
+            )
+            for i, sol in enumerate(solutions, 1):
+                parts.extend(self._format_solution_block(sol, i))
 
         # Timeline
         parts.append("## Timeline\n")

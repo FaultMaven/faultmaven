@@ -194,7 +194,7 @@ class ClosureEligibility(StrEnum):
 
 #: Raised by every change that adds or changes a ``CaseOutcome`` field: a
 #: stored record of an older shape is rewritten by the backfill (#2811).
-CURRENT_OUTCOME_SHAPE = 5
+CURRENT_OUTCOME_SHAPE = 6
 
 
 class WritePoint(StrEnum):
@@ -454,7 +454,11 @@ class ResolutionOutcome(BaseModel):
     )
     confirmed_row_ids: List[str] = Field(
         default_factory=list,
-        description="At RESOLVED, the confirmation and the stamp's rows (final)",
+        description=(
+            "At RESOLVED, the confirmation and the stamp's rows; at a "
+            "resolution_declined close, the confirmation the user declined "
+            "(final; shape 6)"
+        ),
     )
     statement: str = Field(default="", description="``resolution_record_lines``")
 

@@ -24,7 +24,6 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_INTERCEPTION,
     FIX_REMEDIATION,
     conclusion_node,
-    confirming_polarity_rows,
     fix_windows,
     interception_relief,
 )
@@ -416,15 +415,13 @@ async def test_a_recheck_after_an_off_cause_fix_says_why_it_does_not_count():
     )
 
 
-async def test_the_report_cites_no_row_from_an_off_cause_window():
-    """F6: the gate refuses R2's re-check in the renewal's window, and the
-    report's fallback does not render it as confirming either."""
+async def test_the_gate_refuses_a_recheck_in_an_off_cause_window():
+    """F6: the gate refuses R2's re-check in the renewal's window."""
     eng = _engine()
     case, _hyp, r2 = await _renewed_then_deepened(eng)
     await _recheck(eng, case, 7, r2)
     assert fix_windows(case)[-1].off_cause
     assert assess_resolution_readiness(case).missing[0] == _ROOT_FIX
-    assert confirming_polarity_rows(case) == []
 
 
 async def test_an_interception_rerun_after_a_relapse_is_a_new_attempt():

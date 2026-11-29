@@ -497,7 +497,9 @@ async def test_2811_a_first_record_mints_its_finals(repository):
     assert _window(record, fix.action_id).final_at.at == "backfill"
 
 
-async def test_2811_a_shape_4_record_is_rewritten_at_shape_5(repository, capsys):
+async def test_2811_a_shape_4_record_is_rewritten_at_the_current_shape(
+    repository, capsys
+):
     """S2b-2a: a stored shape-4 record has no ``cause.contested_root_ids``;
     the backfill's write folds it to shape 5 with the contested roots."""
     from faultmaven.core.investigation.causal_graph.clusters import (
@@ -522,6 +524,6 @@ async def test_2811_a_shape_4_record_is_rewritten_at_shape_5(repository, capsys)
 
     assert await _run(repository) == 0
     rewritten = (await repository.get(case.case_id)).progress.outcome
-    assert CURRENT_OUTCOME_SHAPE == 5
-    assert rewritten.shape == 5
+    assert CURRENT_OUTCOME_SHAPE == 6
+    assert rewritten.shape == 6
     assert rewritten.cause.contested_root_ids == contested

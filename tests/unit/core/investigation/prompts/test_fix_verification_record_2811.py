@@ -730,6 +730,8 @@ _ADDED_BY_SHAPE = {
     3: (("resolution", "off_cause_turn"), ("resolution", "unrechecked_row_ids")),
     4: (("resolution", "pending_check_reason"),),
     5: (("cause", "contested_root_ids"),),
+    # #3140 S4b-1: no field; a declined close's confirmed_row_ids (_shape_6).
+    6: (),
 }
 
 

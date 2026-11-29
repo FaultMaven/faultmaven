@@ -29,6 +29,7 @@ from faultmaven.core.investigation.offer_projection import (
 from faultmaven.core.investigation.offers import decline_stands
 from faultmaven.core.investigation.terminal_transitions import (
     ClosureReadiness,
+    _execute_closed_transition,
     closure_verdict,
     confirm_open_offer,
     declined_resolve_entry,
@@ -118,7 +119,11 @@ def _declined_case():
 
 
 def _closed_as(case, reason: str):
-    return case.model_copy(update={"state": CaseState.CLOSED, "closure_reason": reason})
+    """A copy of ``case`` closed through the close executor, which folds the
+    terminal record the report reads (#3140 S4b-1)."""
+    closed = case.model_copy(deep=True)
+    _execute_closed_transition(closed, "user", ClosureReason(reason))
+    return closed
 
 
 class TestTheMenuShowsClose:

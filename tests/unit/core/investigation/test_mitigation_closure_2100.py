@@ -25,6 +25,7 @@ from faultmaven.core.investigation.prompts.context_builder.fix_verification_bloc
     build_fix_verification_block,
 )
 from faultmaven.core.investigation.terminal_transitions import (
+    _execute_closed_transition,
     assess_close_summary,
     derive_closure_reason,
     mitigation_closure_line,
@@ -91,8 +92,12 @@ def _declared(case, turn: int) -> None:
 
 
 def _closed(case, reason=None):
+    """A copy of ``case`` closed through the close executor, which folds the
+    terminal record the report reads (#3140 S4b-1)."""
     reason = derive_closure_reason(case) if reason is None else reason
-    return case.model_copy(update={"state": CaseState.CLOSED, "closure_reason": reason})
+    closed = case.model_copy(deep=True)
+    _execute_closed_transition(closed, "user", reason)
+    return closed
 
 
 async def _report(case) -> str:

@@ -26,7 +26,6 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_REMEDIATION,
     FIX_SUCCEEDED,
     _cause_pool,
-    confirming_polarity_rows,
     fix_windows,
 )
 from faultmaven.core.investigation.milestone_engine import response_application
@@ -416,12 +415,11 @@ async def test_a_later_interception_does_not_hide_an_earlier_root_fix():
     assert fix_windows(case)[-1].fix_turn == 6
     assert fix_windows(case)[-1].state == FIX_SUCCEEDED
     assert _readiness(case).verdict == _READY
-    assert len(confirming_polarity_rows(case)) == 1
 
 
 async def test_after_an_interception_alone_the_gate_asks_for_a_fix_of_the_root():
-    """Finding 6 and ruling 3: nothing after an interception confirms, the
-    report's fallback cites no row, and readiness names what is missing."""
+    """Finding 6 and ruling 3: nothing after an interception confirms, and
+    readiness names what is missing."""
     case, root, _hyp = _identified_case()
     eng = _engine()
     x = _intermediate(case)
@@ -436,7 +434,6 @@ async def test_after_an_interception_alone_the_gate_asks_for_a_fix_of_the_root()
     readiness = _readiness(case)
     assert readiness.verdict == ResolutionReadiness.NEEDS_INFO
     assert readiness.missing[0] == _ROOT_FIX
-    assert confirming_polarity_rows(case) == []
     assert derive_closure_reason(case) != ClosureReason.SOLUTION_DEFERRED
 
 

@@ -5,9 +5,10 @@ The report qualified a causal_absence row by the cause leg, re-derived after
 the stamp ran. The stamp's count-held re-derive can narrow the pool (R1
 validates, its same-cause sibling R2 stays INCONCLUSIVE), so the row it had
 just recorded on R1 no longer bound and the section showed no causal_absence
-row on a CONFIRMED case. The report now admits the stamp's record as
-recorded (``confirmation_stamp_rows``) beside the cause leg or the polarity set,
-a plain union (INV-30, ruled 2026-11-04).
+row on a CONFIRMED case. The stamp's record as recorded
+(``confirmation_stamp_rows``) is part of the rows the resolution confirmed
+on, which the report reads off the case's outcome record
+(``resolution.confirmed_row_ids``, INV-30, ruled 2026-11-04; #3140 S4b-1).
 
 Rows enter through the real turn application, as in
 ``test_fix_verification_subjects_1906``.
@@ -18,13 +19,12 @@ import pytest
 from faultmaven.core.investigation.cause_assurance import (
     cause_elimination_rows,
     confirmation_stamp_rows,
-    confirming_polarity_rows,
 )
 from faultmaven.core.investigation.terminal_transitions import (
     ResolutionReadiness,
+    _execute_resolved_transition,
     assess_resolution_readiness,
     execute_user_closure,
-    finalize_resolution_truth_surface,
 )
 from faultmaven.modules.case.contracts import (
     CaseState,
@@ -93,8 +93,8 @@ async def test_the_report_renders_the_row_the_stamp_recorded(same_line, shape):
     ``ca-older``: c_a in an older fix's window). A newer fix with only an
     unnamed causal_absence row follows where the shape says so. The stamp
     records c_b on R1, whose validation narrows the pool to R1, and every
-    window re-derived after it sees that pool: the re-derived cause leg and
-    polarity set omit c_b, and the section still renders it."""
+    window re-derived after it sees that pool: the re-derived cause leg omits
+    c_b, and the section, read from the RESOLVED record, still renders it."""
     case, r1, _hyp = _identified_case()
     r2_links, r1.evidence_links = r1.evidence_links[1:], r1.evidence_links[:1]
     r1.metadata.update(terminal_verdict(r1.evidence_links[0].evidence_id))
@@ -146,14 +146,13 @@ async def test_the_report_renders_the_row_the_stamp_recorded(same_line, shape):
     assert assess_resolution_readiness(case).verdict == ResolutionReadiness.READY
     assert c_b in cause_elimination_rows(case), "premise: the gate confirmed on it"
 
-    assert finalize_resolution_truth_surface(case)
+    _execute_resolved_transition(case, "user_test")
     assert any(link.evidence_id == c_b.evidence_id for link in r1.evidence_links)
     assert (r1.node_state, r2.node_state) == (
         NodeState.VALIDATED,
         NodeState.INCONCLUSIVE,
     )
-    rederived = cause_elimination_rows(case) or confirming_polarity_rows(case)
-    assert c_b not in rederived, "the issue's narrowing"
+    assert c_b not in cause_elimination_rows(case), "the issue's narrowing"
     assert confirmation_stamp_rows(case) == [c_b]
     assert c_b.evidence_id in case.root_cause_conclusion.evidence_basis
     section = _confirming_section(case)
@@ -194,12 +193,13 @@ def test_the_stamp_record_is_a_user_absence_row_supporting_a_root():
     assert confirmation_stamp_rows(case) == [rows["stamped"]]
 
 
-@pytest.mark.parametrize("leg", [True, False], ids=["cause-leg", "polarity"])
-async def test_with_no_stamp_the_section_admits_the_leg_or_the_polarity_set(leg):
-    """No stamp on record, and an unnamed causal_absence row that passes the
-    polarity bars but binds to nothing. With a cause leg the section admits
-    the leg alone, on the resolution summary and on the summary of a close
-    the user chose over the resolution (#2360); with none, the polarity set."""
+@pytest.mark.parametrize("leg", [True, False], ids=["cause-leg", "no-leg"])
+async def test_with_no_stamp_the_section_admits_the_records_rows_alone(leg):
+    """No stamp on record, and an unnamed causal_absence row that binds to
+    nothing. The section admits the rows the record holds confirmed: the
+    cause leg, on the resolution summary and on the summary of a close the
+    user chose over the resolution (#2360); with no leg, no causal_absence
+    row (#2500: no polarity fallback)."""
     case = _case(absence=_CAUSE_GONE if leg else None, problem_gone=True)
     case.evidence.append(
         bound_evidence(
@@ -212,12 +212,12 @@ async def test_with_no_stamp_the_section_admits_the_leg_or_the_polarity_set(leg)
     )
     absence = [e for e in case.evidence if e.category == _CAUSE_GONE]
     assert confirmation_stamp_rows(case) == []
-    assert confirming_polarity_rows(case) == absence, "premise"
-    expected = cause_elimination_rows(case) or absence
-    assert len(expected) == 1, "premise: the leg, or the unnamed row alone"
+    expected = cause_elimination_rows(case)
+    assert len(expected) == int(leg), "premise: the leg, or no row"
 
     svc = object.__new__(ReportGenerationService)
-    resolved = case.model_copy(update={"state": CaseState.RESOLVED})
+    resolved = case.model_copy(deep=True)
+    _execute_resolved_transition(resolved, "user_test")
     summaries = [await svc._generate_resolution_summary(resolved, {})]
     if leg:
         with_declined_offer(case, kind="resolve", basis="backstop")
