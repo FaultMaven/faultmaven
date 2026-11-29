@@ -16,8 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from faultmaven.modules.case.contracts import (
     SolutionOutcome,
+    action_content_key,
     classify_solution_outcome,
     mechanism_for_display,
+    solution_content_key,
 )
 from faultmaven.modules.knowledge.domain.models.validation import (
     QualityScore,
@@ -386,23 +388,15 @@ class CaseConversionRequest(BaseModel):
         #
         # Each is classified against only the actions with its content key, the
         # only ones the classifier reads, indexed once: linear in solutions and
-        # actions, not their product (#3116 B5b). The key is built here until
-        # the case contract's content keys land (#3152).
+        # actions, not their product (#3116 B5b).
         actions_by_key: Dict[tuple, list] = {}
         for action in getattr(case, "proposed_actions", []) or []:
-            key = (
-                getattr(action, "description", None),
-                tuple(getattr(action, "commands", None) or []),
-            )
-            actions_by_key.setdefault(key, []).append(action)
+            actions_by_key.setdefault(action_content_key(action), []).append(action)
         applied_blocks: List[str] = []
         proposed_blocks: List[str] = []
         for sol in getattr(case, "solutions", []) or []:
-            key = (
-                getattr(sol, "immediate_action", None),
-                tuple(getattr(sol, "commands", None) or []),
-            )
-            matching = actions_by_key.get(key, []) if key[0] or key[1] else []
+            key = solution_content_key(sol)
+            matching = [] if key is None else actions_by_key.get(key, [])
             outcome = classify_solution_outcome(sol, matching)
             if outcome == SolutionOutcome.FAILED:
                 continue
