@@ -37,6 +37,7 @@ from typing import (
     Optional,
     Sequence,
     Set,
+    Tuple,
 )
 
 import anyio
@@ -348,20 +349,53 @@ _MAX_SCORED_DOCUMENTS = 500
 # went back to answering every query with the whole visible inventory, which is
 # the defect #1288 was opened about.
 #
-# A word starts with a ``\w`` character and continues with ``\w`` characters,
-# combining marks (categories Mn, Mc, Me) and ZWNJ/ZWJ, which ``\w`` leaves out
-# and Indic, Thai, Persian and NFD text writes inside words (#3157). Every other
-# character separates words. The scan skips planes 2-13 and 15-16 (ideographs,
-# unassigned, private use) and the SSP past its variation selectors, where the
-# Unicode roadmap places no mark: 0.03-0.04 s at import, where a full scan
-# takes 0.25-0.4 s. A test compares it with the full scan.
-_COMBINING_MARKS = "".join(
-    char
-    for low, high in ((0, 0x20000), (0xE0000, 0xE1000))
-    for char in map(chr, range(low, high))
-    if unicodedata.category(char)[0] == "M"
+# A word is a ``\w+`` run that also continues through the Mn and Mc marks
+# written inside words in Indic and NFD text, which ``\w`` leaves out (#3157).
+# Every other character separates words as on ``main``: Me marks, ZWNJ/ZWJ,
+# variation selectors, and the marks of the scripts Unicode's line breaking
+# leaves to dictionary segmentation (Line_Break=SA), whose words are not spaced.
+# Those are named by Unicode block below. ASCII text keeps ``main``'s pattern.
+_NOT_WORD_MARK_BLOCKS = (
+    (0x0E00, 0x0EFF),  # Thai, Lao
+    (0x1000, 0x109F),  # Myanmar
+    (0x1780, 0x17FF),  # Khmer
+    (0x1950, 0x19DF),  # Tai Le, New Tai Lue
+    (0x1A20, 0x1AAF),  # Tai Tham
+    (0xA9E0, 0xA9FF),  # Myanmar Extended-B
+    (0xAA60, 0xAADF),  # Myanmar Extended-A, Tai Viet
+    (0x11700, 0x1174F),  # Ahom
+    (0xFE00, 0xFE0F),  # Variation Selectors
+    (0xE0100, 0xE01EF),  # Variation Selectors Supplement
 )
-_TOKEN_RE = re.compile(rf"\w[\w{_COMBINING_MARKS}\u200c\u200d]*")
+# Planes 0-1 hold every mark but the Variation Selectors Supplement's (a test
+# compares this with a full scan): 0.03-0.04 s at import.
+_WORD_MARKS = "".join(
+    char
+    for char in map(chr, range(0x20000))
+    if unicodedata.category(char) in ("Mn", "Mc")
+    and not any(low <= ord(char) <= high for low, high in _NOT_WORD_MARK_BLOCKS)
+)
+_WORD_MARK_SET = frozenset(_WORD_MARKS)
+
+
+def _class_ranges(chars: str) -> str:
+    """``chars``, in code-point order, as the ranges of a regex class."""
+    runs: List[List[str]] = []
+    for char in chars:
+        if runs and ord(char) == ord(runs[-1][1]) + 1:
+            runs[-1][1] = char
+        else:
+            runs.append([char, char])
+    return "".join(f"{low}-{high}" for low, high in runs)
+
+
+_MAIN_TOKEN_RE = re.compile(r"\w+")
+_TOKEN_RE = re.compile(rf"\w[\w{_class_ranges(_WORD_MARKS)}]*")
+
+
+def _token_re(lowered: str) -> "re.Pattern[str]":
+    """The word pattern for ``lowered``: ``main``'s for ASCII text."""
+    return _MAIN_TOKEN_RE if lowered.isascii() else _TOKEN_RE
 
 
 def _may_read_document_content(user: Any) -> bool:
@@ -390,14 +424,15 @@ def _may_read_document_content(user: Any) -> bool:
 
 def _tokenize(text: str) -> List[str]:
     """Lowercased word tokens, the same way for queries and for fields."""
-    return _TOKEN_RE.findall(text.lower())
+    lowered = text.lower()
+    return _token_re(lowered).findall(lowered)
 
 
 def _contains_phrase(field_tokens: List[str], query_tokens: List[str]) -> bool:
     """Whether the query's tokens appear consecutively in the field's.
 
     One substring search over the space-joined tokens, linear in the field
-    (#3116 B5b): a token is a ``_TOKEN_RE`` word and holds no space, so the
+    (#3116 B5b): a token is a word of ``_token_re`` and holds no space, so the
     padded joins match exactly where the token lists do."""
     if not query_tokens or len(query_tokens) > len(field_tokens):
         return False
@@ -454,16 +489,14 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     position = -1
     matched_len = 0
 
-    phrase = " ".join(query_tokens)
     if len(query_tokens) > 1:
-        position = lowered.find(phrase)
-        matched_len = len(phrase)
+        position, matched_len = _phrase_span(lowered, query_tokens)
 
     if position < 0:
         # The first query token that is one of the content's words, found with
         # one regex run, not one per absent token (#3116 B5b); its position is
         # that of the first of the content's words equal to it.
-        words = set(_TOKEN_RE.findall(lowered))
+        words = set(_token_re(lowered).findall(lowered))
         token = next((t for t in query_tokens if t in words), None)
         if token is not None:
             position, matched_len = _token_position(lowered, token), len(token)
@@ -499,8 +532,40 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
 def _token_position(lowered: str, token: str) -> int:
     """Offset of the first of ``lowered``'s words that equals ``token``, or -1:
     the words ``_tokenize`` finds, so the two agree by construction (#3157)."""
-    matches = _TOKEN_RE.finditer(lowered)
+    matches = _token_re(lowered).finditer(lowered)
     return next((m.start() for m in matches if m.group() == token), -1)
+
+
+def _phrase_span(lowered: str, query_tokens: List[str]) -> Tuple[int, int]:
+    """Offset and length of the query phrase in ``lowered``, or ``(-1, 0)``.
+
+    ``main``'s first verbatim occurrence, unless a word mark joins it to the
+    word before or after it, where the scorer sees no phrase (#3157); then the
+    scorer's own test, the query's tokens consecutive among the content's
+    words. Each is one linear pass."""
+    phrase = " ".join(query_tokens)
+    at = lowered.find(phrase)
+    if at < 0 or not _joined_by_mark(lowered, at, at + len(phrase)):
+        return at, len(phrase)
+    matches = list(_TOKEN_RE.finditer(lowered))
+    words = f" {' '.join(match.group() for match in matches)} "
+    hit = words.find(f" {phrase} ")
+    if hit < 0:
+        return -1, 0
+    first = words.count(" ", 0, hit)  # one space before each earlier word
+    last = matches[first + len(query_tokens) - 1]
+    return matches[first].start(), last.end() - matches[first].start()
+
+
+def _joined_by_mark(lowered: str, start: int, end: int) -> bool:
+    """Whether a word mark joins ``lowered[start:end]`` to the word after it,
+    or ends a word just before it."""
+    if lowered[end : end + 1] in _WORD_MARK_SET:
+        return True
+    before = start
+    while before > 0 and lowered[before - 1] in _WORD_MARK_SET:
+        before -= 1
+    return 0 < before < start and bool(_MAIN_TOKEN_RE.match(lowered, before - 1))
 
 
 def _cut_to_query_limit(query: str) -> str:
