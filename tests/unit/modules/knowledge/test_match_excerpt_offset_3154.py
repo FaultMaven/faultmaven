@@ -55,15 +55,16 @@ def test_a_literal_dotted_i_before_the_match_is_not_an_expansion():
     assert excerpt == _cut(content, position, len("disk"))
 
 
-def test_a_match_ending_inside_an_expansion_is_cut_at_its_own_offset():
-    # The phrase ``x i`` ends on the ``i`` of ``İ``'s lowercase ``i`` + U+0307.
+def test_a_match_ending_on_an_expansion_is_cut_at_its_own_offset():
+    # The phrase ``x i̇`` ends on ``İ``'s two-character lowercase ``i`` + U+0307,
+    # one character of ``content`` (#3157: the mark joins its word).
     content = "İ" * 50 + "a" * 200 + " x İ" + "z" * 200
     position = 50 + 200 + 1
 
-    excerpt = ks._match_excerpt(["x", "i"], content)
+    excerpt = ks._match_excerpt(ks._tokenize("x İ"), content)
 
     assert content[position : position + 3] == "x İ"
-    assert excerpt == _cut(content, position, len("x i"))
+    assert excerpt == _cut(content, position, len("x İ"))
 
 
 def test_an_expansion_after_the_match_leaves_mains_excerpt():
