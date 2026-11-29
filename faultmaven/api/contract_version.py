@@ -159,7 +159,8 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
             "verified and then seen relapsing on a bound re-check is no longer "
             "listed (#2609). `CaseUIResponse`'s `completed_indicators`, "
             "`completed_stage_gates`, `progress_transparency` (`active`, "
-            "`pending_milestone`) and `resolution_summary.milestones_completed` "
+            "`pending_milestone`, `milestone_description`) and "
+            "`resolution_summary.milestones_completed` "
             "read the same list."
         ),
         body=r"""The field published the case's raw milestone flags, so a closed case whose
@@ -167,9 +168,10 @@ verified mitigation later relapsed exported "mitigation verified" while its
 report left it out. Now `GET /cases/{case_id}`, `GET /admin/cases/{case_id}`
 and `GET /cases/{case_id}/ui` read the record's `milestones_shown` (#2615 stage
 S4a). Apart from a relapsed verified mitigation, the list is unchanged
-wherever the case's record is current. A record left by a fold that raised
-shows that fold's list; a case with no record lists no milestones, logged and
-counted, until `fm-backfill-case-outcome` writes its record.
+wherever the case's record is current. A case whose last fold raised shows
+the list its last stored fold saved; a case with no record lists no
+milestones, logged and counted, until `fm-backfill-case-outcome` writes its
+record.
 
 MINOR: same shape; a value's meaning narrows to what the report states, as
 ruled on #2615 (Q3 (a)).""",

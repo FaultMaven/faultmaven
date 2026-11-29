@@ -35,7 +35,8 @@ def published_milestones(case: Case) -> List[str]:
     no record is a defect (the backfill, ``fm-backfill-case-outcome``, writes
     every record): it publishes none, logged and counted on
     ``case_outcome_write_failures_total{at="read"}``, once per call. Each
-    public read calls it once."""
+    public read calls it at most once (``/ui`` on an INQUIRY case never
+    does)."""
     outcome = case.progress.outcome
     if outcome is None:
         logger.warning(f"Case {case.case_id} has no outcome record: no milestones")
