@@ -36,6 +36,7 @@ from faultmaven.infrastructure.logging.config import build_log_formatter
 from faultmaven.modules.agent.domain.services.investigation_service import (
     turn_settlement,
 )
+from faultmaven.modules.agent.tools import search_file_worker
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.search_file_tool import SearchFileTool
 from faultmaven.modules.knowledge.domain.services import runbook_gate
@@ -135,11 +136,15 @@ def test_the_conversational_fallback_names_each_error_by_loc_and_type(lines):
 # ── modules/agent/tools/search_file_tool.py ───────────────────────────────
 
 
-async def test_a_search_failure_is_named_by_class_with_its_frames(lines):
+async def test_a_search_failure_is_named_by_class_with_its_frames(lines, monkeypatch):
     storage = AsyncMock()
     storage.retrieve_file = AsyncMock(return_value=b"line 1 ERROR timeout\n")
     tool = SearchFileTool(storage_service=storage)
-    tool._keyword_search = MagicMock(side_effect=RuntimeError(f"scan {MARKER}"))
+    monkeypatch.setattr(
+        search_file_worker,
+        "keyword_excerpts",
+        MagicMock(side_effect=RuntimeError(f"scan {MARKER}")),
+    )
     case = MagicMock()
     case.case_id = "case_123"
     case.evidence = [_make_evidence()]

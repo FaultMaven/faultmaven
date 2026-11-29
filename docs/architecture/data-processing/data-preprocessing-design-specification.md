@@ -194,7 +194,7 @@ Three changes close a class of first-request cold-start incidents where a 225 KB
 | Area | v4.1 | v4.2 |
 |------|------|------|
 | **Coverage metadata** | Extractors produce structural index only | All 10 extractors append `--- COVERAGE METADATA ---` with key-value pairs (Lines, Time range, Format, etc.) for downstream gap detection |
-| **Keyword search** | Single-pass: ANY keyword matches | Two-pass: Pass 1 requires ALL keywords (high relevance). Pass 2 falls back to individual keywords with `partial_match: True` (capped at 5 results). |
+| **Keyword search** | Single-pass: ANY keyword matches | Two-pass: Pass 1 requires ALL keywords (high relevance). Pass 2 falls back to individual keywords with `partial_match: True`, under the same `max_results` cap as Pass 1. |
 | **Zero-result recovery** | No recovery path when search returns 0 results | Vocabulary extraction returns patterns (HTTP errors, exceptions, IPs, host:port, file paths) + frequent tokens + suggestion string |
 | **Orchestration R3** | No coverage gap detection | Query entity extraction (timestamps, services, error codes, IPs) compared against evidence coverage metadata → advisory injected into LLM context |
 | **Orchestration R4** | No escalation on repeated failures | After 2 consecutive empty `search_file` results → `[ESCALATION ADVISORY]` injected into LLM context with recovery options |
@@ -728,67 +728,17 @@ In Directed Analysis turns, `search_file` is available inside the bounded DA Too
 
 #### A. Keyword Search (Two-Pass Strategy — v4.2)
 
-The two-pass strategy described here is implemented in the **`search_file` agent tool** (`faultmaven/modules/agent/tools/search_file_tool.py`). The Tier 3 `deep_analysis` service (`LocalTier2Service`, §4) narrows the file with its own simpler single-pass ANY-match search before its LLM call; it does not use the two-pass strategy.
+The two-pass strategy described here is implemented in the **`search_file` agent tool** (`faultmaven/modules/agent/tools/search_file_tool.py`), by `keyword_excerpts` and, for the `count` format, `keyword_lines` (`search_file_worker.py`), run in the API process. The Tier 3 `deep_analysis` service (`LocalTier2Service`, §4) narrows the file with its own simpler single-pass ANY-match search before its LLM call; it does not use the two-pass strategy.
 
-Tokenizes the query into keywords (>2 chars), then uses a two-pass strategy for high-precision results with partial-match recovery:
+Tokenizes the query into keywords (>2 chars), then uses a two-pass strategy for high-precision results with partial-match recovery. A query over `KEYWORD_QUERY_MAX_CHARS` (128 characters) is refused before any scan, and the model is told to use fewer or shorter terms, or a regex search (Principle 14, #3116).
 
-**Pass 1 — Full match (high relevance):** Find lines matching ALL keywords. Returns results with `relevance: 1.0`. Merge overlapping windows, cap at `max_results`.
+**Pass 1 — Full match (high relevance):** Find lines matching ALL keywords. Returns results with `relevance: 1.0`. Overlapping windows merge as the pass reaches them; the first `max_results` are kept and all are counted.
 
-**Pass 2 — Partial match fallback:** If Pass 1 returns nothing and multiple keywords exist, try individual keywords. Results are marked `partial_match: True` with `relevance: 1/len(keywords)`. Capped at 5 results (lower than Pass 1).
-
-```python
-def _keyword_search(self, content: str, query: str) -> list[dict[str, Any]]:
-    """Two-pass keyword search with partial match fallback."""
-    keywords = [kw.lower() for kw in query.split() if len(kw) > 2]
-    lines = content.split("\n")
-
-    # Pass 1: lines matching ALL keywords
-    for i, line in enumerate(lines):
-        matched = [kw for kw in keywords if kw in line.lower()]
-        if len(matched) == len(keywords):  # ALL must match
-            # ... context window, relevance=1.0
-
-    if merged:
-        return merged  # High-quality results found
-
-    # Pass 2: individual keyword fallback (only when >1 keyword)
-    if len(keywords) > 1:
-        for kw in keywords:
-            # ... context window, partial_match=True, relevance=1/len(keywords)
-        return partial_matches[:5]  # Lower cap
-```
+**Pass 2 — Partial match fallback:** If Pass 1 finds nothing and multiple keywords exist, one more pass finds the lines matching any keyword. Results are marked `partial_match: True` with `relevance: 1/len(keywords)`, under the same cap, each marked with the first keyword in query order its first line holds (the window at line 1: any of lines 1 to `context_lines + 1`).
 
 #### B. Regex Search
 
-Treats the query as a regex pattern. Useful for structured searches like timestamps, error codes, IP addresses.
-
-```python
-async def _regex_search(
-    raw_content: str,
-    pattern: str,
-    context_lines: int = 10,
-    max_results: int = 10,
-) -> List[DataExcerpt]:
-    """
-    Regex search: compile pattern, find all matches, return with context.
-    """
-    import re
-    regex = re.compile(pattern, re.IGNORECASE | re.MULTILINE)
-    lines = raw_content.split('\n')
-    matches = []
-
-    for i, line in enumerate(lines):
-        if regex.search(line):
-            start = max(0, i - context_lines)
-            end = min(len(lines), i + context_lines + 1)
-            matches.append(DataExcerpt(
-                content='\n'.join(f"{j+1}: {lines[j]}" for j in range(start, end)),
-                line_start=start + 1,
-                line_end=end,
-            ))
-
-    return merge_overlapping(matches)[:max_results]
-```
+Treats the query as a regex pattern. Useful for structured searches like timestamps, error codes, IP addresses. The model writes the pattern, so it runs in a worker process per search, under a CPU-time deadline (`regex_excerpts`, `regex_lines` in `search_file_worker.py`, #2686), merging windows by the keyword search's rule.
 
 #### C. Extractor Re-run
 

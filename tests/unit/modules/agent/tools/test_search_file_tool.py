@@ -9,6 +9,7 @@ import pytest
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.search_file_tool import SearchFileTool
+from faultmaven.modules.agent.tools.search_file_worker import keyword_excerpts
 from faultmaven.modules.case.contracts import UploadedFile
 from tests.model_content import disabled_redaction
 from tests.unit.modules.agent.tools.leaky_failure import (
@@ -344,20 +345,20 @@ class TestPartialMatchFallback:
         assert result.success is True
         assert result.data["results_count"] == 0
 
-    @pytest.mark.asyncio
-    async def test_partial_match_returns_all_merged(self, tool):
-        """Partial match returns all merged results (cap applied externally)."""
+    def test_partial_match_keeps_the_cap_and_counts_all(self):
+        """Partial match keeps the first ``cap`` windows and counts every one
+        (#3116 B6: the cap is applied in the one pass, not after it)."""
         # Build content with a keyword appearing on many lines
         lines = [f"line {i} keyword_alpha data" for i in range(100)]
         content = "\n".join(lines)
 
-        tool_instance = SearchFileTool(context_lines=0, max_results=3)
-        results = tool_instance._keyword_search(
-            content, "keyword_alpha nonexistent_zzz"
+        results, total = keyword_excerpts(
+            content, "keyword_alpha nonexistent_zzz", 0, 3
         )
 
-        # Internal method returns all merged results; cap is in execute_with_context
-        assert len(results) == 100
+        assert [r["line_start"] for r in results] == [1, 2, 3]
+        assert all(r["partial_match"] for r in results)
+        assert total == 100
 
 
 class TestVocabularyExtraction:

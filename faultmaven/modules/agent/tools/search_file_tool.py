@@ -30,7 +30,6 @@ from faultmaven.infrastructure import worker_process
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.tools import search_file_worker
 from faultmaven.modules.agent.tools.base import AgentTool, ToolContext, tool_failure
-from faultmaven.modules.agent.tools.search_file_worker import merge_overlapping
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.host_port import HOST_PORT_RE
 
@@ -50,6 +49,16 @@ DEFAULT_CONTEXT_LINES = 3
 DEFAULT_MAX_RESULTS = 20
 # Ceiling for LLM-requested max_results (prevents unbounded memory use)
 MAX_RESULTS_CEILING = 200
+
+#: A keyword query's limit, refused before any scan (Principle 14, #3116 B6).
+#: Keyword search runs in this process, at most two passes over the file
+#: (``search_file_worker.keyword_excerpts``, ``keyword_lines``), and each line's
+#: substring tests grow with the terms' length, so the query's characters bound
+#: its cost: at most 32 terms of three. Measured 2026-11-29 over 10 MB: at most
+#: 0.24 s per MB for terms of one letter with another near their end on lines
+#: of that letter, at most 0.08 s per MB for ``ERROR WARN zzznomatch`` over a log
+#: holding ``ERROR`` on every line (21.5 s over 12.3 MB before, #3116).
+KEYWORD_QUERY_MAX_CHARS = 128
 
 # The regex search runs in a ``search_file_worker`` per search, never here: the
 # model writes the pattern (Principle 14, #2686). Measured 2026-11-26 in the
@@ -389,8 +398,9 @@ class SearchFileTool(AgentTool):
                 "query": {
                     "type": "string",
                     "description": (
-                        "Search query: keywords for keyword mode, "
-                        "regex pattern for regex mode"
+                        "Search query: keywords for keyword mode (at most "
+                        f"{KEYWORD_QUERY_MAX_CHARS} characters), regex pattern "
+                        "for regex mode"
                     ),
                 },
                 "search_type": {
@@ -451,6 +461,17 @@ class SearchFileTool(AgentTool):
         if not query:
             return ToolResult(success=False, data=None, error="query is required")
 
+        if search_type != "regex" and len(query) > KEYWORD_QUERY_MAX_CHARS:
+            return ToolResult(
+                success=False,
+                data=None,
+                error=(
+                    f"A keyword query takes at most {KEYWORD_QUERY_MAX_CHARS} "
+                    f"characters; this one has {len(query)}. Use fewer or "
+                    "shorter terms, or a regex search."
+                ),
+            )
+
         try:
             # Resolve evidence content from case.evidence (storage redesign
             # 2026-04 phase 2: standalone evidence path deleted)
@@ -495,8 +516,9 @@ class SearchFileTool(AgentTool):
                 pass
 
             # The model's pattern runs in its worker (#2686); keyword search, a
-            # substring test the system wrote, stays here. Either gives the
-            # capped results and their total.
+            # substring test the system wrote, stays here, linear in the file
+            # under the query's limit (#3116 B6). Either gives the capped
+            # results and their total.
             if search_type == "regex":
                 searched = await self._regex_in_worker(
                     content, query, output_format, effective_max_results, context
@@ -504,11 +526,13 @@ class SearchFileTool(AgentTool):
                 if isinstance(searched, ToolResult):
                     return searched
             elif output_format == "count":
-                found = self._count_search(content, query)
-                searched = found[:effective_max_results], len(found)
+                searched = search_file_worker.keyword_lines(
+                    content, query, effective_max_results
+                )
             else:
-                found = self._keyword_search(content, query)
-                searched = found[:effective_max_results], len(found)
+                searched = search_file_worker.keyword_excerpts(
+                    content, query, self.context_lines, effective_max_results
+                )
 
             # Route by output format
             if output_format == "count":
@@ -677,20 +701,6 @@ class SearchFileTool(AgentTool):
 
         return ToolResult(success=True, data=data)
 
-    def _count_search(self, content: str, query: str) -> list[dict[str, Any]]:
-        """Compact keyword search: returns matched lines only, no context
-        windows, as {"line": N, "content": "..."} dicts.
-        """
-        lines = content.split("\n")
-        keywords = [kw.lower() for kw in query.split() if len(kw) > 2]
-        if not keywords:
-            return []
-        return [
-            {"line": i + 1, "content": line}
-            for i, line in enumerate(lines)
-            if all(kw in line.lower() for kw in keywords)
-        ]
-
     async def _resolve_evidence_content(
         self,
         evidence_id: str,
@@ -808,68 +818,6 @@ class SearchFileTool(AgentTool):
             storage_ref,
         )
         return f"Evidence {evidence_id}: storage service unavailable."
-
-    def _keyword_search(self, content: str, query: str) -> list[dict[str, Any]]:
-        """Keyword search: tokenize query, find matching lines, return context windows.
-
-        Two-pass strategy:
-        1. Find lines matching ALL keywords (high relevance).
-        2. If no all-keyword matches and multiple keywords exist, fall back to
-           individual keyword matching (lower cap, marked partial_match).
-        """
-        lines = content.split("\n")
-        keywords = [kw.lower() for kw in query.split() if len(kw) > 2]
-
-        if not keywords:
-            return []
-
-        # Pass 1: lines matching ALL keywords
-        matches: list[dict] = []
-        for i, line in enumerate(lines):
-            line_lower = line.lower()
-            matched_keywords = [kw for kw in keywords if kw in line_lower]
-            if len(matched_keywords) == len(keywords):
-                start = max(0, i - self.context_lines)
-                end = min(len(lines), i + self.context_lines + 1)
-                matches.append(
-                    {
-                        "excerpt": "\n".join(
-                            f"{j + 1}: {lines[j]}" for j in range(start, end)
-                        ),
-                        "line_start": start + 1,
-                        "line_end": end,
-                        "matched_keywords": matched_keywords,
-                        "relevance": 1.0,
-                    }
-                )
-
-        merged = merge_overlapping(matches, lines)
-        if merged:
-            return merged
-
-        # Pass 2: partial match fallback — individual keywords
-        if len(keywords) > 1:
-            partial_matches: list[dict] = []
-            for kw in keywords:
-                for i, line in enumerate(lines):
-                    if kw in line.lower():
-                        start = max(0, i - self.context_lines)
-                        end = min(len(lines), i + self.context_lines + 1)
-                        partial_matches.append(
-                            {
-                                "excerpt": "\n".join(
-                                    f"{j + 1}: {lines[j]}" for j in range(start, end)
-                                ),
-                                "line_start": start + 1,
-                                "line_end": end,
-                                "matched_keywords": [kw],
-                                "relevance": 1 / len(keywords),
-                                "partial_match": True,
-                            }
-                        )
-            return merge_overlapping(partial_matches, lines)
-
-        return []
 
     async def _regex_in_worker(
         self,

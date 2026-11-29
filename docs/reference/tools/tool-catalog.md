@@ -249,7 +249,7 @@ k8s-deployment.yaml → config_file (confidence: 1.0)
 - Within the DA Tool Loop (`_tool_augmented_generate()`) during Directed Analysis turns — the LLM iterates the investigation tools (`search_file`, `deep_analysis`, `web_search`, `answer_from_kb` [unified — serves all scopes], `case_evidence_search`) + `schema_tool` for up to 4 iterations
 
 **Search Modes**:
-- **keyword** (default): Two-pass strategy. Pass 1 requires ALL keywords on same line (high relevance). Pass 2 falls back to individual keywords with `partial_match: True` (capped at 5 results).
+- **keyword** (default): Two-pass strategy. Pass 1 requires ALL keywords on same line (high relevance). Pass 2 falls back to individual keywords with `partial_match: True`, under the same `max_results` cap as Pass 1. A query over 128 characters (`KEYWORD_QUERY_MAX_CHARS`) is refused before any scan, and the model is told to use fewer or shorter terms, or a regex search.
 - **regex**: Treats query as regex pattern. Useful for timestamps, error codes, IP addresses.
 - **extractor**: Re-runs domain-specific extractor with overridden parameters (e.g., `min_severity`, `z_score_threshold`).
 

@@ -1,5 +1,6 @@
 """``search_file``'s regex search, a phased job of ``worker_process`` run as
-``python -m`` by ``SearchFileTool`` (Principle 14, #2686).
+``python -m`` by ``SearchFileTool`` (Principle 14, #2686), and its keyword
+search, which the tool runs in the API process by the same window rule.
 
 The model writes the pattern, so it never runs in the API process: each search
 runs here, under a CPU-time deadline (``ITIMER_PROF``, whose ``SIGPROF`` ends
@@ -31,38 +32,6 @@ _TEXT_FIELDS = ("excerpt", "content")
 PATTERN_ERRORS = (re.error, OverflowError, RecursionError)
 
 
-def excerpt(lines: List[str], line_start: int, line_end: int) -> str:
-    """Lines ``line_start``..``line_end`` (1-based, inclusive), numbered."""
-    return "\n".join(f"{j}: {lines[j - 1]}" for j in range(line_start, line_end + 1))
-
-
-def merge_overlapping(
-    matches: List[Dict[str, Any]], lines: List[str]
-) -> List[Dict[str, Any]]:
-    """Merge overlapping excerpt windows; a merged window's excerpt is its own
-    ``line_start``..``line_end``. The regex search merges by the same rule."""
-    if not matches:
-        return []
-
-    sorted_matches = sorted(matches, key=lambda m: m.get("line_start", 0))
-    merged: List[Dict[str, Any]] = [sorted_matches[0]]
-
-    for current in sorted_matches[1:]:
-        prev = merged[-1]
-        if current.get("line_start", 0) <= prev.get("line_end", 0):
-            # Overlapping — extend
-            if current.get("line_end", 0) > prev.get("line_end", 0):
-                prev["line_end"] = current["line_end"]
-                prev["excerpt"] = excerpt(lines, prev["line_start"], prev["line_end"])
-                prev["relevance"] = max(
-                    prev.get("relevance", 0), current.get("relevance", 0)
-                )
-        else:
-            merged.append(current)
-
-    return merged
-
-
 def _lines(content: str) -> Iterator[str]:
     """``content.split("\\n")``, one line at a time."""
     start = 0
@@ -80,6 +49,55 @@ def _compile(pattern: str) -> "re.Pattern[str] | str":
         return str(e)
 
 
+def _merged_windows(
+    content: str,
+    found: Callable[[str], Any],
+    context_lines: int,
+    cap: int,
+    fields: Callable[[int, Any], Dict[str, Any]],
+    joined: Callable[[Dict[str, Any], int, int, Any], None],
+) -> Tuple[List[Dict[str, Any]], int]:
+    """One pass over the lines: each line ``found`` answers for (``None`` is a
+    miss) has a window of ``context_lines`` either side, clamped to the file.
+    A window that starts within the last one joins it (``joined``), else it
+    opens the next, with its ``fields``. The first ``cap`` merged windows are
+    kept, and their excerpts filled; all are counted."""
+    count = content.count("\n") + 1
+    kept: List[Dict[str, Any]] = []
+    current: Optional[Dict[str, Any]] = None
+    total = 0
+    for i, line in enumerate(_lines(content)):
+        answer = found(line)
+        if answer is None:
+            continue
+        start, end = max(0, i - context_lines), min(count, i + context_lines + 1)
+        if current is not None and start + 1 <= current["line_end"]:
+            joined(current, start, end, answer)
+            continue
+        total += 1
+        current = {"excerpt": None, "line_start": start + 1, "line_end": end}
+        current.update(fields(i, answer))
+        if len(kept) < cap:
+            kept.append(current)
+    _fill_excerpts(content, kept)
+    return kept, total
+
+
+def _matched_lines(
+    content: str, found: Callable[[str], Any], cap: int
+) -> Tuple[List[Dict[str, Any]], int]:
+    """The first ``cap`` lines ``found`` answers for, as
+    ``{"line": N, "content": "..."}``, and how many there are."""
+    kept: List[Dict[str, Any]] = []
+    total = 0
+    for i, line in enumerate(_lines(content)):
+        if found(line) is not None:
+            total += 1
+            if len(kept) < cap:
+                kept.append({"line": i + 1, "content": line})
+    return kept, total
+
+
 def regex_excerpts(
     content: str, pattern: str, context_lines: int, cap: int
 ) -> Tuple[List[Dict[str, Any]], int]:
@@ -89,31 +107,91 @@ def regex_excerpts(
     if isinstance(regex, str):
         return [{"error": f"Invalid regex pattern: {regex}"}], 1
 
-    context_lines = min(context_lines, 10)  # Smaller context for regex
-    count = content.count("\n") + 1
-    kept: List[Dict[str, Any]] = []
-    current: Optional[Dict[str, Any]] = None
-    total = 0
-    for i, line in enumerate(_lines(content)):
-        if not regex.search(line):
-            continue
-        start, end = max(0, i - context_lines), min(count, i + context_lines + 1)
-        if current is not None and start + 1 <= current["line_end"]:
-            if end > current["line_end"]:
-                current["line_end"] = end
-                current["relevance"] = 0  # as the dict merge marks an extension
-            continue
-        total += 1
-        current = {
-            "excerpt": None,
-            "line_start": start + 1,
-            "line_end": end,
-            "match_line": i + 1,
-        }
-        if len(kept) < cap:
-            kept.append(current)
-    _fill_excerpts(content, kept)
-    return kept, total
+    def joined(window: Dict[str, Any], _start: int, end: int, _: Any) -> None:
+        if end > window["line_end"]:
+            window["line_end"] = end
+            window["relevance"] = 0  # as the dict merge marks an extension
+
+    # Smaller context for regex
+    return _merged_windows(
+        content,
+        regex.search,
+        min(context_lines, 10),
+        cap,
+        lambda i, _: {"match_line": i + 1},
+        joined,
+    )
+
+
+def _keywords(query: str) -> Tuple[List[str], List[str]]:
+    """The query's words of more than two characters, lowered, duplicates kept;
+    and each once, in query order: the terms a line is tested against."""
+    keywords = [kw.lower() for kw in query.split() if len(kw) > 2]
+    return keywords, list(dict.fromkeys(keywords))
+
+
+def _has_all(terms: List[str]) -> Callable[[str], Optional[int]]:
+    def found(line: str) -> Optional[int]:
+        low = line.lower()
+        return 0 if all(t in low for t in terms) else None
+
+    return found
+
+
+def keyword_excerpts(
+    content: str, query: str, context_lines: int, cap: int
+) -> Tuple[List[Dict[str, Any]], int]:
+    """The first ``cap`` merged windows around the lines holding every keyword
+    of ``query``, and how many there are. When none does and it has two or
+    more keywords, the windows around the lines holding any, a partial match,
+    each marked with the first keyword in query order its first line holds (the
+    window at line 1: any of lines 1 to ``context_lines + 1``).
+    ``matched_keywords`` and ``relevance`` count duplicates, as the query does."""
+    keywords, terms = _keywords(query)
+    if not keywords:
+        return [], 0
+
+    def joined(window: Dict[str, Any], start: int, end: int, term: int) -> None:
+        window["line_end"] = max(window["line_end"], end)
+        if start == 0 and term < terms.index(window["matched_keywords"][0]):
+            window["matched_keywords"] = [terms[term]]
+
+    every = _merged_windows(
+        content,
+        _has_all(terms),
+        context_lines,
+        cap,
+        lambda *_: {"matched_keywords": list(keywords), "relevance": 1.0},
+        joined,
+    )
+    if every[1] or len(keywords) < 2:
+        return every
+
+    def first_term(line: str) -> Optional[int]:
+        low = line.lower()
+        return next((n for n, t in enumerate(terms) if t in low), None)
+
+    return _merged_windows(
+        content,
+        first_term,
+        context_lines,
+        cap,
+        lambda _, term: {
+            "matched_keywords": [terms[term]],
+            "relevance": 1 / len(keywords),
+            "partial_match": True,
+        },
+        joined,
+    )
+
+
+def keyword_lines(
+    content: str, query: str, cap: int
+) -> Tuple[List[Dict[str, Any]], int]:
+    """The first ``cap`` lines holding every keyword of ``query``, and how many
+    there are."""
+    keywords, terms = _keywords(query)
+    return _matched_lines(content, _has_all(terms), cap) if keywords else ([], 0)
 
 
 def _fill_excerpts(content: str, windows: List[Dict[str, Any]]) -> None:
@@ -140,14 +218,7 @@ def regex_lines(
     regex = _compile(pattern)
     if isinstance(regex, str):
         return [{"line": 0, "content": f"Invalid regex: {regex}"}], 1
-    kept: List[Dict[str, Any]] = []
-    total = 0
-    for i, line in enumerate(_lines(content)):
-        if regex.search(line):
-            total += 1
-            if len(kept) < cap:
-                kept.append({"line": i + 1, "content": line})
-    return kept, total
+    return _matched_lines(content, regex.search, cap)
 
 
 def answer_parts(answer: Tuple[List[Dict[str, Any]], int]) -> List[str]:
