@@ -2216,8 +2216,9 @@ class ConversionService:
         # The verified frontmatter, written into the draft's text (#1950). The
         # validation gate passed, so the frontmatter parses. This text can be
         # longer than the draft (``status: verified``, the verifier's name, and
-        # ``frontmatter.dumps`` re-emits flow values in block style: up to about
-        # 4.5x, a ``~`` in a list's list re-emitted as ``  - null``); the edit
+        # ``frontmatter.dumps`` re-emits flow values in block style and PyYAML
+        # writes each astral character as a 10-character ``\U`` escape: up to
+        # about 10x, a 99,998-character draft published 884,025); the edit
         # bound does not apply to it, because the user was allowed to save the
         # text it grows from (see ``faultmaven.modules.knowledge.draft_content``).
         # No load accepts an anchor, alias or nesting past three levels
