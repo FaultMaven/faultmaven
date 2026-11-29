@@ -7,7 +7,8 @@ rollout, and discarded by a scan on a pod that could not see it. These tests
 drive the real service over one shared database from two "replicas" — two
 service instances, each in a working directory of its own — and assert that
 nothing about a draft depends on which one serves the request, and that no
-draft is ever written to disk.
+draft is ever written to disk. The runbook gate's checks run in this process
+(``gate_in_process``): no test here has the gate's worker as its subject.
 """
 
 from __future__ import annotations
@@ -51,7 +52,12 @@ from faultmaven.modules.knowledge.draft_content import DRAFT_CONTENT_MAX_CHARS
 from faultmaven.modules.knowledge.exceptions import GateUnavailable
 from faultmaven.providers.tenancy.factory import BUILTIN_MULTI
 from tests.runbook_samples import valid_runbook
-from tests.utils import recording_ingest, regex_only_sanitizer
+from tests.utils import (
+    ARRIVAL_BOUND_SECONDS,
+    arrived,
+    recording_ingest,
+    regex_only_sanitizer,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.knowledge_base]
 
@@ -85,6 +91,28 @@ TEMPLATE = dict(
     user_id="u1",
     enterprise_id=STANDALONE_ENTERPRISE_ID,
 )
+
+
+@pytest.fixture(autouse=True)
+def gate_in_process(monkeypatch):
+    """The gate's checks run here, through ``validation_worker.CHECKS`` in the
+    worker's order up to its first refusal, under ``_run``'s principal guard:
+    the same verdicts, and no worker to start within its deadline on a loaded
+    runner (#3144). Each check is a suspension point, as the worker call is."""
+
+    async def run(checks, principal, slot_wait=None):
+        if not isinstance(principal, str) or not principal:
+            raise ValueError("a runbook check runs for the user who asked: none given")
+        given = []
+        for name, text in checks:
+            await asyncio.sleep(0)
+            given.append(json.loads(json.dumps(validation_worker.CHECKS[name](text))))
+            if given[-1].get("refused"):
+                break
+        return given
+
+    monkeypatch.setattr(runbook_gate, "_run", run)
+    return run
 
 
 @pytest.fixture
@@ -658,43 +686,7 @@ class TestTheEditBound:
         assert len(row.content) > DRAFT_CONTENT_MAX_CHARS
 
 
-#: The bound on a wait for a step a concurrent task may never reach (#3144).
-_BOUND = 60
-
-
-@pytest.fixture
-def gate_in_process(monkeypatch):
-    """The gate's checks run here, through ``validation_worker.CHECKS`` in the
-    worker's order up to its first refusal: the same verdicts, and no worker
-    to start within its deadline on a loaded runner (#3144)."""
-
-    async def run(checks, principal, slot_wait=None):
-        given = []
-        for name, text in checks:
-            given.append(json.loads(json.dumps(validation_worker.CHECKS[name](text))))
-            if given[-1].get("refused"):
-                break
-        return given
-
-    monkeypatch.setattr(runbook_gate, "_run", run)
-    return run
-
-
-async def _arrived(event: asyncio.Event, task: asyncio.Task, what: str) -> None:
-    """Wait for ``event`` or for ``task`` to end, whichever is first, within
-    ``_BOUND``: a task that ended first raises its own error here (#3144)."""
-    waiter = asyncio.ensure_future(event.wait())
-    await asyncio.wait({waiter, task}, timeout=_BOUND, return_when="FIRST_COMPLETED")
-    waiter.cancel()
-    if event.is_set():
-        return
-    if task.done():
-        pytest.fail(f"{what} never arrived: the task ended with {task.result()!r}")
-    pytest.fail(f"{what} never arrived within {_BOUND} s")
-
-
 class TestEditAndVerifyDoNotLoseEachOther:
-    @pytest.mark.usefixtures("gate_in_process")
     async def test_an_edit_during_ingestion_survives_and_nothing_is_published(
         self, file_session_factory, tmp_path, monkeypatch
     ):
@@ -719,9 +711,9 @@ class TestEditAndVerifyDoNotLoseEachOther:
             await session.commit()
 
         verifying = asyncio.create_task(verifier.verify_draft(cid, did, "u1"))
-        await _arrived(entered, verifying, "the verify's indexing")
+        await arrived(entered.wait(), verifying, "the verify's indexing")
         edit = valid_runbook("Pool Exhausted Edited During Verify")
-        await editor.update_draft(cid, did, "u1", edit)
+        await arrived(editor.update_draft(cid, did, "u1", edit), verifying, "the edit")
         release.set()
         with pytest.raises(ConflictError) as changed:
             await verifying
@@ -951,7 +943,7 @@ async def _two_verifies(factory, root: Path, cid: str, did: str) -> list:
     real_index = knowledge._index_document_in_vector_store
 
     async def index_together(*args, **kwargs):
-        async with asyncio.timeout(_BOUND):
+        async with asyncio.timeout(ARRIVAL_BOUND_SECONDS):
             await both.wait()
         return await real_index(*args, **kwargs)
 
@@ -969,7 +961,6 @@ async def _two_verifies(factory, root: Path, cid: str, did: str) -> list:
     return await asyncio.gather(*tasks, return_exceptions=True)
 
 
-@pytest.mark.usefixtures("gate_in_process")
 class TestEditAndVerifyRaceOnBothDialects:
     async def test_a_verify_landing_before_the_edits_write_refuses_the_edit(
         self, race_factory, tmp_path, monkeypatch
@@ -1023,7 +1014,7 @@ class TestEditAndVerifyRaceOnBothDialects:
         editor = _Replica(tmp_path / "b", factory).service
 
         verifying = asyncio.create_task(verifier.verify_draft(cid, did, "u1"))
-        await _arrived(swapped, verifying, "the verify's swap")
+        await arrived(swapped.wait(), verifying, "the verify's swap")
         editing = asyncio.create_task(
             editor.update_draft(cid, did, "u1", valid_runbook("Edit Against Verify"))
         )
@@ -1103,9 +1094,10 @@ class TestEditAndVerifyRaceOnBothDialects:
         knowledge._index_document_in_vector_store = slow_index
         verifier = _Replica(tmp_path / "a", factory, knowledge).service
         verifying = asyncio.create_task(verifier.verify_draft(cid, did, "u1"))
-        await _arrived(entered, verifying, "the verify's indexing")
-        assert await _Replica(tmp_path / "b", factory).service.delete_draft(
-            cid, did, "u1"
+        await arrived(entered.wait(), verifying, "the verify's indexing")
+        deleter = _Replica(tmp_path / "b", factory).service
+        assert await arrived(
+            deleter.delete_draft(cid, did, "u1"), verifying, "the delete"
         )
         release.set()
         with pytest.raises(ConflictError) as lost:
@@ -1116,7 +1108,6 @@ class TestEditAndVerifyRaceOnBothDialects:
         assert await _published(factory) == {}
 
 
-@pytest.mark.usefixtures("gate_in_process")
 class TestALostSwapHasNothingToWithdraw:
     async def test_an_edit_during_verify_publishes_nothing_and_deletes_nothing(
         self, file_session_factory, tmp_path, monkeypatch, caplog
@@ -1139,10 +1130,10 @@ class TestALostSwapHasNothingToWithdraw:
         knowledge._index_document_in_vector_store = slow_index
         verifier = _Replica(tmp_path / "a", factory, knowledge).service
         verifying = asyncio.create_task(verifier.verify_draft(cid, did, "u1"))
-        await _arrived(entered, verifying, "the verify's indexing")
-        await _Replica(tmp_path / "b", factory).service.update_draft(
-            cid, did, "u1", valid_runbook("Edited While Verifying")
-        )
+        await arrived(entered.wait(), verifying, "the verify's indexing")
+        editor = _Replica(tmp_path / "b", factory).service
+        edit = valid_runbook("Edited While Verifying")
+        await arrived(editor.update_draft(cid, did, "u1", edit), verifying, "the edit")
         release.set()
         with caplog.at_level("ERROR"), pytest.raises(ConflictError) as lost:
             await verifying

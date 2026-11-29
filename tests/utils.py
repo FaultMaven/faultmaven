@@ -4,6 +4,7 @@ Provides common utilities for test ID generation, test data creation,
 and other shared test infrastructure.
 """
 
+import asyncio
 import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
@@ -11,14 +12,18 @@ from typing import (
     TYPE_CHECKING,
     Any,
     AsyncIterator,
+    Awaitable,
     Dict,
     Iterable,
     Iterator,
     List,
     NamedTuple,
     Optional,
+    TypeVar,
 )
 from uuid import uuid4
+
+import pytest
 
 from faultmaven.config.settings import REVOCATION_MONOTONE_WINDOW
 from faultmaven.models.common import SessionContext
@@ -686,6 +691,43 @@ def recording_ingest(session_factory, chunks: int = 3):
         return chunks
 
     return AsyncMock(side_effect=ingest)
+
+
+#: How long a test waits for a step a concurrent task may never reach (#3144).
+ARRIVAL_BOUND_SECONDS = 60
+
+_T = TypeVar("_T")
+
+
+async def arrived(step: Awaitable[_T], task: asyncio.Task, what: str) -> _T:
+    """``step``'s result, once it finishes before ``task`` ends, within
+    ``ARRIVAL_BOUND_SECONDS`` (#3144). ``step`` is what the test waits for: an
+    event's wait, or a call of its own that ``task`` may block. A task that
+    ended first is reported as it ended: its error re-raised with a note
+    naming ``what``, its cancellation, or its return. On the bound the step
+    and the task are cancelled and awaited before the test fails, so neither
+    holds a connection past it."""
+    waiter = asyncio.ensure_future(step)
+    done, _ = await asyncio.wait(
+        {waiter, task},
+        timeout=ARRIVAL_BOUND_SECONDS,
+        return_when=asyncio.FIRST_COMPLETED,
+    )
+    if waiter in done:
+        return waiter.result()
+    waiter.cancel()
+    if task not in done:
+        task.cancel()
+    await asyncio.gather(waiter, task, return_exceptions=True)
+    if task not in done:
+        pytest.fail(f"{what} never arrived within {ARRIVAL_BOUND_SECONDS} s")
+    if task.cancelled():
+        pytest.fail(f"{what} never arrived: the task was cancelled first")
+    error = task.exception()
+    if error is not None:
+        error.add_note(f"{what} never arrived: the task raised first")
+        raise error
+    pytest.fail(f"{what} never arrived: the task returned {task.result()!r} first")
 
 
 def regex_only_sanitizer(**env: str):

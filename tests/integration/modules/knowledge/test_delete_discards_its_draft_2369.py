@@ -81,7 +81,13 @@ from tests.unit.modules.knowledge.test_conversion_service import (
     _case_analysis,
     _make_case_draft,
 )
-from tests.utils import pg_tenant, regex_only_sanitizer, seed_enterprises, seed_users
+from tests.utils import (
+    arrived,
+    pg_tenant,
+    regex_only_sanitizer,
+    seed_enterprises,
+    seed_users,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.knowledge_base]
 
@@ -364,7 +370,7 @@ async def test_a_delete_that_does_not_complete_keeps_its_draft(
 
     task = asyncio.create_task(knowledge.delete_document(item_id))
     if failure == "cancelled":
-        await parked.wait()
+        await arrived(parked.wait(), task, "the delete's discard")
         task.cancel()
     (outcome,) = await asyncio.gather(task, return_exceptions=True)
 
