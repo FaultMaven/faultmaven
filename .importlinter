@@ -429,19 +429,30 @@ allow_indirect_imports = false
 # CONTRACT 17: The Report Renders the Outcome, Never Derives It
 # ============================================================================
 # #2615 pin 1 for the report (#3140 S4b-2): the report reads the case's outcome
-# from its record (progress.outcome) through the case contracts, so it may not
-# import what derives it, directly or through other modules, as contract 16
-# states for the narrators. Two imports are declared sources (ruling D4): the
-# assurance grade, recomputed by _assurance_note (report -> cause_assurance),
-# and by the causal map the report renders (causal_map -> cause_assurance).
-# Ignoring causal_map's import, not the report's, keeps anything else causal_map
-# imports in sight. tests/unit/architecture/test_report_import_contract_3140.py
-# pins the names each ignored import takes.
+# from its record (progress.outcome) through the case contracts, so its domain
+# may not import what derives it, directly or through other modules, as
+# contract 16 states for the narrators. Two imports are declared sources
+# (ruling D4): the assurance grade, recomputed by _assurance_note (report ->
+# cause_assurance), and by the causal map the report renders (causal_map ->
+# cause_assurance). Ignoring causal_map's import, not the report's, keeps
+# anything else causal_map imports in sight; contract 18 keeps what
+# cause_assurance imports in sight. tests/unit/architecture/
+# test_report_import_contract_3140.py pins the names each ignored import takes.
+#
+# The source is report.domain, not the report package: report.api.routes
+# reaches the three modules only through the composition root, not a report
+# read: routes -> api.v1.auth_dependencies (l.49) -> faultmaven.container
+# (l.102, a function-local fallback) -> container.providers, which wires the
+# engine (providers.services -> milestone_engine.engine -> hypothesis_updates
+# -> causal_graph.disconfirmation; providers.services -> agent
+# investigation_service.service -> terminal_transitions) and the repositories
+# (providers.infrastructure -> case.infrastructure.case_repository ->
+# core.investigation.offers -> cause_assurance).
 [importlinter:contract:17]
 name = The report renders the outcome, never derives it
 type = forbidden
 source_modules =
-    faultmaven.modules.report.domain.services.report_generation_service
+    faultmaven.modules.report.domain
 forbidden_modules =
     faultmaven.core.investigation.cause_assurance
     faultmaven.core.investigation.causal_graph.disconfirmation
@@ -450,3 +461,20 @@ allow_indirect_imports = false
 ignore_imports =
     faultmaven.modules.report.domain.services.report_generation_service -> faultmaven.core.investigation.cause_assurance
     faultmaven.core.investigation.causal_map -> faultmaven.core.investigation.cause_assurance
+
+# ============================================================================
+# CONTRACT 18: The Grade the Report Reads Imports No Other Derivation
+# ============================================================================
+# #3140 S4b-2: contract 17 ignores the report's and causal_map's imports of
+# cause_assurance, which hides what cause_assurance itself imports. It may not
+# import the other two modules contract 17 forbids, directly or through
+# other modules.
+[importlinter:contract:18]
+name = The assurance grade imports no other outcome derivation
+type = forbidden
+source_modules =
+    faultmaven.core.investigation.cause_assurance
+forbidden_modules =
+    faultmaven.core.investigation.causal_graph.disconfirmation
+    faultmaven.core.investigation.terminal_transitions
+allow_indirect_imports = false

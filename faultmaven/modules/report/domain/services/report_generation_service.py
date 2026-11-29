@@ -59,7 +59,9 @@ from faultmaven.utils.serialization import to_json_compatible
 logger = logging.getLogger(__name__)
 
 #: Why a summary lists the case's solutions under "Solutions Proposed": no
-#: terminal record, or no ProposedAction, records which fix ran (#3140).
+#: terminal record, or no ProposedAction, records which fix ran (#3140); with
+#: a mitigation on the record, the mitigation's own action is what is missing
+#: (ruling R1).
 _NO_RECORD_NOTE = (
     "_The outcome record was unavailable, so whether any of these "
     "was accepted or applied is not stated here._\n"
@@ -67,6 +69,10 @@ _NO_RECORD_NOTE = (
 _NO_ACTION_NOTE = (
     "_No accepted action was recorded for this case, so whether any of "
     "these was applied is not stated here._\n"
+)
+_NO_MITIGATION_ACTION_NOTE = (
+    "_The mitigation's action was not recorded, so which of these, if any, "
+    "it was is not stated here._\n"
 )
 
 #: The shape from which a declined close holds the confirmation it declined
@@ -748,62 +754,90 @@ class ReportGenerationService:
         no terminal record, or no ProposedAction (``_unattributed``). The
         report's one read of ``proposed_actions``, a declared source.
 
-        ``applied`` holds one ``(action, solution)`` per action id: the
-        record's attempts (accepted SOLUTION actions) and the accepted
-        MITIGATION actions, which the record does not hold, each while its
-        action reads accepted, ordered by acceptance. Its ``solution`` is the
+        ``applied`` holds one ``(action, solution)`` per fix: the record's
+        attempts (accepted SOLUTION actions) and the accepted MITIGATION
+        actions, which the record does not hold, each while its action reads
+        accepted, ordered by acceptance (an undated one last), the first of
+        each content (``action_content_key``) kept. Its ``solution`` is the
         first content-matched ``Solution`` (``solution_content_key``), else
-        None. One executed action is one entry, however many rows restate it.
+        None. One executed fix is one entry, however many rows or actions
+        restate it.
 
-        ``pending`` holds, per pending action of any type, its first matched
-        ``Solution``, unless the action restates an applied one's content.
-        A superseded or rejected proposal never ran, and an accepted
-        DIAGNOSTIC was refused as a fix, so neither list holds them.
+        ``pending`` holds, in ``case.solutions`` order, the first matched
+        ``Solution`` of each pending action's content, of any type, unless an
+        applied action has that content, and every ``Solution`` no action
+        matches (ruling R2). A superseded or rejected proposal never ran, and
+        an accepted DIAGNOSTIC was refused as a fix, so neither list holds
+        them.
 
-        ``permanent``: an accepted SOLUTION action exists, so a pending
-        proposal restates the executed fix rather than the one still
-        outstanding beside an executed stop-gap (fm#1091).
+        ``permanent``: an attempted SOLUTION is applied, so a pending proposal
+        restates the executed fix rather than the one still outstanding
+        beside an executed stop-gap (fm#1091).
         """
         actions = list(case.proposed_actions or []) if record is not None else []
         if not actions:
             return None
         solutions = list(case.solutions or [])
         tried = {a.action_id for a in record.attempts if a.action_id is not None}
-        accepted = [a for a in actions if a.state == "accepted"]
-        applied = sorted(
+        ran = sorted(
             (
                 a
-                for a in accepted
-                if a.action_id in tried
-                or a.action_type == InvestigationActionType.MITIGATION
+                for a in actions
+                if a.state == "accepted"
+                and (
+                    a.action_id in tried
+                    or a.action_type == InvestigationActionType.MITIGATION
+                )
             ),
-            key=lambda a: (a.accepted_in_turn or 0, a.proposed_in_turn, a.action_id),
+            key=lambda a: (
+                a.accepted_in_turn is None,
+                a.accepted_in_turn or 0,
+                a.proposed_in_turn,
+                a.action_id,
+            ),
         )
+        seen: set = set()
+
+        def first(of: list) -> list:
+            """``of``, less each action whose content one before it had."""
+            kept = []
+            for action in of:
+                if action_content_key(action) not in seen:
+                    seen.add(action_content_key(action))
+                    kept.append(action)
+            return kept
 
         def matched(action: Any) -> Any:
             key = action_content_key(action)
             return next((s for s in solutions if solution_content_key(s) == key), None)
 
-        done = {action_content_key(a) for a in applied}
-        pending = [
-            matched(a)
-            for a in actions
-            if a.state == "pending" and action_content_key(a) not in done
-        ]
+        applied = first(ran)
+        acted = {action_content_key(a) for a in actions}
+        pending = first([a for a in actions if a.state == "pending"])
+        proposed = {id(matched(a)) for a in pending}
         return (
             [(a, matched(a)) for a in applied],
-            [s for s in pending if s is not None],
-            any(a.action_type == InvestigationActionType.SOLUTION for a in accepted),
+            [
+                s
+                for s in solutions
+                if id(s) in proposed or solution_content_key(s) not in acted
+            ],
+            any(a.action_type == InvestigationActionType.SOLUTION for a in ran),
         )
 
     def _unattributed(self, case: Case, record: Optional[CaseOutcome]) -> List[str]:
         """The case's solutions under "Solutions Proposed", saying why
-        nothing records which fix ran: no terminal record (that note wins
-        over no ProposedAction's)."""
+        nothing records which fix ran: no terminal record (that note wins),
+        or no ProposedAction, beside a mitigation on the record or not."""
         if not case.solutions:
             return []
-        parts = ["## Solutions Proposed\n"]
-        parts.append(_NO_RECORD_NOTE if record is None else _NO_ACTION_NOTE)
+        if record is None:
+            note = _NO_RECORD_NOTE
+        elif record.mitigation is not None:
+            note = _NO_MITIGATION_ACTION_NOTE
+        else:
+            note = _NO_ACTION_NOTE
+        parts = ["## Solutions Proposed\n", note]
         for i, sol in enumerate(case.solutions, 1):
             parts.extend(self._format_solution_block(sol, i))
         return parts

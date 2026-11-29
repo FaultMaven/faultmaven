@@ -1,5 +1,5 @@
 """The report's fix sections list what was DONE, from the record, once per
-action (#3140 S4b-2, #2410).
+fix (#3140 S4b-2, #2410).
 
 The engine mints one ``Solution`` per LLM fix proposal and never stamps its
 lifecycle fields, so ``case.solutions`` accumulates every re-proposal of the
@@ -8,11 +8,13 @@ same remediation (fm#1091). The report classified every row by content
 in the same words was listed twice under "Solution Applied" (#2410), and
 Mitigation Status listed every row, superseded ones included.
 
-Now the report lists one entry per action id: the record's attempts and the
-accepted mitigations, each through its first content-matched ``Solution``;
-then, per pending action, its matched ``Solution``, unless it restates an
-applied one. With no terminal record, or no ``ProposedAction``, the solutions
-are listed as proposed, saying why. The closed shapes below are those of the
+Now the report lists one entry per fix: the record's attempts and the
+accepted mitigations, the first action of each content, each through its
+first content-matched ``Solution``; then the matched ``Solution`` of each
+pending action's content, unless it restates an applied one, and every
+``Solution`` no action matches (ruling R2). With no terminal record, or no
+``ProposedAction``, the solutions are listed as proposed, saying why (G2,
+D1b, ruling R1). The closed shapes below are those of the
 dev-DB cases the S4b-2 Mitigation Status table pins (#3140, round 125).
 """
 
@@ -24,7 +26,11 @@ from faultmaven.core.investigation.outcome import compute_case_outcome
 from faultmaven.core.investigation.terminal_transitions import (
     _execute_closed_transition,
 )
-from faultmaven.modules.case.contracts import ClosureReason, WritePoint
+from faultmaven.modules.case.contracts import (
+    ClosureReason,
+    MitigationRecord,
+    WritePoint,
+)
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.conclusion import (
     ConfidenceLevel,
@@ -61,6 +67,11 @@ _NO_RECORD = (
     "_The outcome record was unavailable, so whether any of these was "
     "accepted or applied is not stated here._"
 )
+_NO_MITIGATION_ACTION = (
+    "_The mitigation's action was not recorded, so which of these, if any, "
+    "it was is not stated here._"
+)
+_NOTES = (_NO_RECORD, _NO_MITIGATION_ACTION, _NO_ACTION)
 
 
 def _resolved_case() -> Case:
@@ -241,19 +252,21 @@ async def test_only_never_executed_proposals_yields_no_fix_section():
     assert "## Timeline" in summary
 
 
-async def test_applied_entries_are_one_per_action_in_acceptance_order():
-    """Proposed in one order, accepted in the other; two accepted actions of
-    identical content are two entries (one per id); an accepted action that
-    matches no Solution is listed by its description."""
+async def test_applied_entries_are_one_per_fix_in_acceptance_order():
+    """Proposed in one order, accepted in the other, an undated acceptance
+    last; a second accepted action of the same content is the same fix
+    (#2410); an accepted action that matches no Solution is listed by its
+    description."""
     case = _resolved_case()
     first, second, bare = "Raise the pool to 100", "Add a pgbouncer", "Drain node-7"
     case.solutions = [_solution(second), _solution(first)]
     case.proposed_actions = [
+        _action(case.case_id, bare, "accepted", 2, action_type=_MITIGATION),
         _action(case.case_id, second, "accepted", 3, accepted_in_turn=8),
         _action(case.case_id, first, "accepted", 4, accepted_in_turn=5),
         _action(case.case_id, first, "accepted", 6, accepted_in_turn=7),
-        _action(case.case_id, bare, "accepted", 9, action_type=_MITIGATION),
     ]
+    case.proposed_actions[0].accepted_in_turn = None
 
     section = _section(await _resolution(_folded(case)), "## Solution Applied")
 
@@ -261,12 +274,40 @@ async def test_applied_entries_are_one_per_action_in_acceptance_order():
         "**1. Config Change**",
         first,
         "**2. Config Change**",
-        first,
-        "**3. Config Change**",
         second,
-        "**4.**",
+        "**3.**",
         bare,
     ]
+
+
+async def test_a_proposal_restated_by_two_pending_actions_is_listed_once():
+    case = _resolved_case()
+    fix = "Bound the cache and restore the limit"
+    case.solutions = [_solution(fix)]
+    case.proposed_actions = [
+        _action(case.case_id, fix, "pending", 4),
+        _action(case.case_id, fix, "pending", 6),
+    ]
+
+    proposed = _section(await _resolution(_folded(case)), "## Proposed Solution")
+
+    assert proposed.count(fix) == 1
+
+
+async def test_a_solution_no_action_matches_stays_the_proposal():
+    """Ruling R2: an uncorrelated row is a standing proposal, as before; the
+    permanent fix must not vanish beside an executed stop-gap."""
+    case = _resolved_case()
+    stop_gap, permanent = "Restart the pods", "Bound the cache at 50,000 entries"
+    case.solutions = [_solution(permanent)]
+    case.proposed_actions = [
+        _action(case.case_id, stop_gap, "accepted", 2, action_type=_MITIGATION)
+    ]
+
+    summary = await _resolution(_folded(case))
+
+    assert stop_gap in _section(summary, "## Solution Applied")
+    assert permanent in _section(summary, "## Proposed Solution")
 
 
 async def test_a_case_with_no_proposed_action_lists_its_solutions_as_proposed():
@@ -404,3 +445,53 @@ async def test_2410_mitigation_status_and_a_declined_close_list_one_entry():
         f"**2. Fix: {fix}**",
     ]
     assert "## Mitigation Status" not in report
+
+
+# ---------------------------------------------------------------------------
+# The three notes, each on its shape, in both summaries (G2, D1b, ruling R1)
+# ---------------------------------------------------------------------------
+
+_SHAPES = {
+    "no-record": _NO_RECORD,
+    "mitigation-no-action": _NO_MITIGATION_ACTION,
+    "no-action": _NO_ACTION,
+}
+_FIX = "Bound the cache and restore the limit"
+
+
+async def _resolution_of(shape: str) -> str:
+    case = _resolved_case()
+    case.solutions = [_solution(_FIX)]
+    if shape != "no-action":
+        case.progress.mitigation = MitigationRecord(proposed_at_turn=1, accepted=True)
+    if shape != "no-record":
+        _folded(case)
+    return await _resolution(case)
+
+
+async def _closure_of(shape: str) -> str:
+    """A mitigated close, or with no mitigation a declined close (the one
+    close that renders its fixes without one); no action either way."""
+    if shape == "no-action":
+        case = _investigating_case()
+        reason = ClosureReason.RESOLUTION_DECLINED
+    else:
+        case = _mitigated_case()
+        reason = ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
+    case.proposed_actions = []
+    case.solutions = [_solution(_FIX)]
+    _execute_closed_transition(case, "user", reason)
+    if shape == "no-record":
+        case.progress.outcome = None
+    return await ReportGenerationService()._generate_closure_summary(case, {})
+
+
+@pytest.mark.parametrize("summary", [_resolution_of, _closure_of])
+@pytest.mark.parametrize("shape", sorted(_SHAPES))
+async def test_each_note_states_why_on_its_own_shape(summary, shape):
+    report = await summary(shape)
+    proposed = _section(report, "## Solutions Proposed")
+    assert proposed.split("\n\n")[1] == _SHAPES[shape]
+    assert _FIX in proposed
+    assert [note for note in _NOTES if note in report] == [_SHAPES[shape]]
+    assert "## Solution Applied" not in report

@@ -1,15 +1,16 @@
 """Pin 1 for the report (#2615, #3140 S4b-2): the import contract over the
 report and the names its two ignored imports carry.
 
-Contract 17 in ``.importlinter`` forbids the report, directly or through
-other modules, the modules that derive a case's outcome, but for two
+Contract 17 in ``.importlinter`` forbids the report's domain, directly or
+through other modules, the modules that derive a case's outcome, but for two
 declared sources of the assurance grade, which the record does not hold
 (ruling D4): the report's own import of ``cause_assurance`` (the
 ``_assurance_note``) and ``causal_map``'s (the causal map the report
 renders). ``lint-imports`` holds the contract KEPT; an ignored import hides
-every name it carries from it, so this test pins those names. A new name
+every name it carries from it, so this test pins those names, and
+contract 18 keeps what ``cause_assurance`` imports in sight. A new name
 through either import, an ``import`` statement of either module (which
-carries every name), or a change to the contract's pairs fails here.
+carries every name), or a change to either contract fails here.
 """
 
 from __future__ import annotations
@@ -74,26 +75,41 @@ def test_each_declared_import_takes_only_its_names(pair):
     assert names == PAIRS[pair]
 
 
-def test_the_contract_ignores_exactly_the_two_declared_imports():
+_DERIVERS = {
+    "faultmaven.core.investigation.causal_graph.disconfirmation",
+    "faultmaven.core.investigation.terminal_transitions",
+}
+
+
+def _contract(source: str):
+    """The one forbidden contract whose source is ``source``, indirect
+    imports included."""
     parser = configparser.ConfigParser()
     parser.read(_ROOT / ".importlinter")
     (contract,) = [
         parser[s]
         for s in parser.sections()
-        if parser[s].get("source_modules", "").split() == [_REPORT]
+        if parser[s].get("source_modules", "").split() == [source]
     ]
     assert contract["type"] == "forbidden"
     assert contract["allow_indirect_imports"] == "false"
-    assert set(contract["forbidden_modules"].split()) == {
-        _CA,
-        "faultmaven.core.investigation.causal_graph.disconfirmation",
-        "faultmaven.core.investigation.terminal_transitions",
-    }
+    return contract
+
+
+def test_the_contract_ignores_exactly_the_two_declared_imports():
+    contract = _contract("faultmaven.modules.report.domain")
+    assert set(contract["forbidden_modules"].split()) == {_CA} | _DERIVERS
     ignored = {
         tuple(line.split(" -> "))
         for line in contract["ignore_imports"].strip().splitlines()
     }
     assert ignored == {(_REPORT, _CA), (_MAP, _CA)}
+
+
+def test_the_grade_imports_no_other_derivation():
+    contract = _contract(_CA)
+    assert set(contract["forbidden_modules"].split()) == _DERIVERS
+    assert "ignore_imports" not in contract
 
 
 @pytest.mark.parametrize(

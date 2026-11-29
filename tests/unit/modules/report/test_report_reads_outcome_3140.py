@@ -12,8 +12,8 @@ open-folded or (for a declined close) older-shape record is logged, counted
 and renders nothing in its place. The corpus (``report_outcome_cases_3140``)
 is built through the real write paths, and ``main``'s output on it is the
 oracle. S4b-2: the fix sections and Mitigation Status list the record's
-attempts and the accepted mitigations, once per action id (#2410), and the
-pending actions' Solutions; the oracle is ``main``'s at ``78b0e8669``, with
+attempts and the accepted mitigations, once per fix (#2410), and the
+pending actions' Solutions and the Solutions no action matches; the oracle is ``main``'s at ``78b0e8669``, with
 S4b-1 merged, and S4b-2's differences are stated case by case. No live LLM.
 """
 
@@ -153,11 +153,17 @@ def _by_description(case) -> str:
     return _renumbered(f"**\n\n{a.description}\n\n" for a in accepted)
 
 
-def _applied_by_description(report: str, case) -> str:
-    """D1 and D2: the accepted mitigation is listed under its description;
-    the Solution no pending action matches is no longer the proposal."""
+def _applied_beside_the_proposal(report: str, case) -> str:
+    """D1: the accepted mitigation is listed under its description; the
+    Solution no action matches stays the proposal (ruling R2), now beside
+    an executed stop-gap."""
+    at = report.index("## Proposed Solution")
     applied = "## Solution Applied\n\n" + _by_description(case)
-    return _replaced(report, "## Proposed Solution", applied)
+    return (report[:at] + applied + report[at:]).replace(
+        "_No fix was recorded as executed; this was the standing proposal when "
+        f"the case {case.state.value}._",
+        "_The permanent fix below was proposed but not recorded as executed._",
+    )
 
 
 def _status_by_description(report: str, case) -> str:
@@ -205,8 +211,8 @@ _STATED = {
     ),
     **dict.fromkeys(corpus.UNREAD, _as_proposed(_NO_RECORD)),
     "resolved_applied": _listed_once,
-    "resolved_mitigated": _applied_by_description,
-    "closed_resolution_declined_mitigated": _applied_by_description,
+    "resolved_mitigated": _applied_beside_the_proposal,
+    "closed_resolution_declined_mitigated": _applied_beside_the_proposal,
     **dict.fromkeys(
         ("closed_mitigation_sufficient", "closed_rca_infeasible", "relapsed_closed"),
         _status_by_description,
@@ -602,20 +608,39 @@ def test_the_fix_sections_are_rendered_on_the_corpus():
 
 
 def test_an_attempt_the_record_does_not_hold_is_not_listed():
-    """Discriminating (critique point 7): the action reads accepted, and its
-    row classifies APPLIED by content, but the record holds no attempt of it,
-    so the report does not list it as applied."""
+    """Discriminating (critique point 7, review item 6): the action reads
+    accepted, and its row classifies APPLIED by content, but the record holds
+    no attempt of it, so the report does not list it as applied, and the
+    pending proposal is no longer a restatement of an executed fix (review
+    item 3: ``permanent`` is the applied entries')."""
     case = _case("resolved_applied")
     (accepted,) = [a for a in case.proposed_actions if a.state == "accepted"]
+    (pending,) = [a for a in case.proposed_actions if a.state == "pending"]
     assert accepted.action_id in {a.action_id for a in case.progress.outcome.attempts}
     assert classify_solution_outcome(case.solutions[0], case.proposed_actions) == (
         SolutionOutcome.APPLIED
     ), "premise: the content classification lists it"
     assert corpus.FIX in _fix_sections(case, None)
+    assert pending.description not in _fix_sections(case, None), "premise"
 
     case.progress.outcome.attempts = []
 
-    assert corpus.FIX not in _fix_sections(case, None)
+    sections = _fix_sections(case, None)
+    assert corpus.FIX not in sections
+    assert "## Proposed Solution" in sections and pending.description in sections
+
+
+def test_an_accepted_mitigation_no_solution_states_is_listed():
+    """Discriminating (review item 6), the other way: no row classifies
+    APPLIED by content, but the declared source holds an accepted mitigation,
+    so it is listed under its description."""
+    case = _case("resolved_mitigated")
+    (mitigation,) = case.proposed_actions
+    assert SolutionOutcome.APPLIED not in {
+        classify_solution_outcome(s, case.proposed_actions) for s in case.solutions
+    }, "premise: the content classification lists nothing"
+    applied = _fix_sections(case, None).split("## Solution Applied\n")[1]
+    assert applied.startswith(f"\n**1.**\n\n{mitigation.description}\n")
 
 
 def test_the_report_names_no_content_classification():
