@@ -547,10 +547,11 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      that has live sites.
 
    Each finding is exactly one of:
-   - **fixed:** it is part of this item. It breaks the invariant; or it is a defect in code this PR adds; or it is a
-     crash, wrong result or regression the PR causes anywhere, on any seam, a root's or candidate's included; or it is
-     a test or guard this PR ships that cannot fail; or it shares the item's root. A stage's PR is verified against
-     its pins;
+   - **fixed:** it is part of this item. It breaks the invariant; or it is a defect in code this PR adds, other than
+     one `origin/main` shows on the same inputs (the plan's oracle, 4.1, or a run on `origin/main`) that the PR makes
+     reachable on no new input; or it is a crash, wrong result or regression the PR causes anywhere, on any seam, a
+     root's or candidate's included; or it is a test or guard this PR ships that cannot fail; or it shares the item's
+     root. A stage's PR is verified against its pins;
    - **evidence:** it questions the design itself, with no defect in this PR's code: an `## Evidence` comment on the
      root (*Filing what you find*), outside the cap. One that questions a stage's own design holds its PR at row 4
      until the owner rules;
@@ -706,7 +707,12 @@ To **pull** an item:
   checklist with `Found while working on #<n>`, opened by its first finding (before the PR, if found while planning),
   closed when its list is done, and planned one item per seam, in the P3 batch (*Pick*).
   A reachable defect finding, and a `P1`/`P2` finding of either class (a `main red`, a flake), is filed one each.
-- **Fix the item's own root, a symptom of it, or a part of it in its PR;** file it only when a ruling waived it.
+- **Fix the item's own root, a symptom of it, or a part of it in its PR;** file it only when a ruling waived it. A
+  finding that belongs to none of this PR's items (4.4's `fixed` says which do), however found, is never fixed in this
+  PR, even in code the PR edits, unless the owner orders it (a live ruling on one of its items, or a change the owner
+  asks for, 4.5) or 4.6 places a flake's fix here (owner ruling, 2026-11-29). These rules place its fix: an open
+  issue's PR, its own PR, the P3 batch, a stage, the lane of the seam it is on once this PR merges (*Pick*), or, for a
+  flake on the item's seam, this PR (4.6).
 
 ## 5. Report on the Queue
 
