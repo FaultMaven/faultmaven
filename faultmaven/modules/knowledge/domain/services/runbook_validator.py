@@ -171,19 +171,21 @@ _BRACED_DEFAULT_RE = re.compile(
     r":?[-=+]([^{}]*+)\}"
 )
 #: ``<<``, or ``echo``/``printf`` as the command word of any simple command
-#: (backslashes removed first), after any ``NAME=value`` assignments and the
-#: prefix words, each with its options, and any path. A command starts after
-#: ``(;|&)``, a newline, a backtick or ``{``; blanks, not ``\s``, follow, so a
-#: run of newlines stays linear.
+#: (escapes undone pairwise first, an escaped blank kept inside its word),
+#: after any ``NAME=value`` assignments and the prefix words, each with its
+#: options, and any path. A command starts after ``(;|&)``, a newline, a
+#: backtick, ``{`` or ``}``; blanks, not ``\s``, follow, so a run of newlines
+#: stays linear.
 _COMMAND_PREFIX = (
-    r"(?:[A-Za-z_]\w*+=[^\s;|&()`{]*+|(?:then|do|else|elif|if|while|until|!|time"
-    r"|exec|command|env|builtin|eval|nohup|sudo)(?:[ \t]++-[^\s;|&()`{]*+"
-    r"(?:[ \t]++(?!(?:echo|printf)(?![\w-]))[^-\s;|&()`{][^\s;|&()`{]*+)?+)*+)"
+    r"(?:[A-Za-z_]\w*+=[^\s;|&()`{}]*+|(?:then|do|else|elif|if|while|until|!|time"
+    r"|exec|command|env|builtin|eval|nohup|sudo)(?:[ \t]++-[^\s;|&()`{}]*+"
+    r"(?:[ \t]++(?!(?:echo|printf)(?![\w-]))[^-\s;|&()`{}][^\s;|&()`{}]*+)?+)*+)"
 )
 _PRINTS_A_LITERAL_RE = re.compile(
-    rf"<<|[(;|&)\n\r`{{][ \t]*+(?:{_COMMAND_PREFIX}[ \t]++)*+"
-    r"(?:[^\s;|&()/`{]*+/)*+(?:echo|printf)(?![\w-])"
+    rf"<<|[(;|&)\n\r`{{}}][ \t]*+(?:{_COMMAND_PREFIX}[ \t]++)*+"
+    r"(?:[^\s;|&()/`{}]*+/)*+(?:echo|printf)(?![\w-])"
 )
+_UNESCAPED = {" ": "_", "\t": "_", "\n": ""}
 _SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
 _SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
 _WORD_RE = re.compile(r"\w")
@@ -191,10 +193,10 @@ _WORD_RE = re.compile(r"\w")
 
 def _prints_a_literal(reference: str) -> bool:
     """Whether a reference is ``$((…))`` or a ``$(…)`` that can print a literal."""
-    return reference.startswith("$((") or (
-        reference.startswith("$(")
-        and _PRINTS_A_LITERAL_RE.search(reference.replace("\\", "")) is not None
-    )
+    if reference.startswith("$(("):
+        return True
+    text = re.sub(r"\\(.)", lambda m: _UNESCAPED.get(m[1], m[1]), reference, flags=re.S)
+    return reference.startswith("$(") and _PRINTS_A_LITERAL_RE.search(text) is not None
 
 
 def _split_references(text: str, pattern: re.Pattern) -> Optional[Tuple[list, str]]:

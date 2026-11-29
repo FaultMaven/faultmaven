@@ -148,6 +148,13 @@ REFUSED = [
     "$(time -p echo hunter2)",
     "$(exec -a x echo hunter2)",
     "$(case a in (a) echo hunter2;; esac)",
+    "$(A=${B} echo hunter2)",
+    "$(env A=${B} echo hunter2)",
+    "$(A=${B} printf hunter2)",
+    "$(sudo -u ${U} echo hunter2)",
+    "$(A={x} echo hunter2)",
+    "$(A=x\\ y echo hunter2)",
+    "$(sudo -u a\\ b echo hunter2)",
     # A braced default holding a literal, whatever the parameter.
     "${X:-hunter2}",
     "${X:+hunter2}",
