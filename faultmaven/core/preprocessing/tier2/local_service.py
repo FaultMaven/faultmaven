@@ -14,7 +14,6 @@ Design Reference:
 
 import logging
 import time
-from itertools import accumulate
 from typing import Any, List
 
 from faultmaven.core.preprocessing.models import (
@@ -36,8 +35,18 @@ from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
 
-#: The most distinct query words ``_find_relevant_sections`` searches for.
+#: The most distinct query words ``_find_relevant_sections`` searches for, and
+#: their most characters in all: each line's substring test grows with the
+#: words' length. 128 is ``search_file``'s keyword query limit, measured for
+#: the same test (#3116 B6).
 DEEP_ANALYSIS_MAX_KEYWORDS = 32
+DEEP_ANALYSIS_MAX_KEYWORD_CHARS = 128
+
+
+def _joined_length(lines: List[str], start: int, end: int) -> int:
+    """The characters of ``lines[start:end]`` with a newline after each,
+    without the join: a window spans at most ``2 * context_lines + 1`` lines."""
+    return sum(len(line) for line in lines[start:end]) + end - start
 
 
 class LocalTier2Service:
@@ -162,22 +171,28 @@ class LocalTier2Service:
         holding any of the query's words of three or more characters, as
         ``{"text", "start", "end"}`` (1-based, inclusive lines).
 
-        Only the first ``DEEP_ANALYSIS_MAX_KEYWORDS`` distinct words, in query
-        order, are searched for; the rest are ignored, not refused, since the
-        query reaches the model whole. So the cost is linear in the content.
+        Distinct words are taken in query order while they number at most
+        ``DEEP_ANALYSIS_MAX_KEYWORDS`` and hold at most
+        ``DEEP_ANALYSIS_MAX_KEYWORD_CHARS`` characters in all; the rest are
+        ignored, not refused, since the query reaches the model whole. So the
+        cost is linear in the content.
 
         Each line's window spans ``context_lines`` either side; a window that
         overlaps the section before extends it, and the section's text is its
         first window of the greatest joined length (#3116).
         """
         lines = content.split("\n")
-        keywords = list(
-            dict.fromkeys(kw.lower() for kw in query.split() if len(kw) > 2)
-        )[:DEEP_ANALYSIS_MAX_KEYWORDS]
-        # offsets[k]: characters of lines[:k], one newline after each line.
-        offsets = list(accumulate((len(line) + 1 for line in lines), initial=0))
+        keywords: list[str] = []
+        chars = 0
+        for kw in dict.fromkeys(w.lower() for w in query.split() if len(w) > 2):
+            chars += len(kw)
+            if len(keywords) == DEEP_ANALYSIS_MAX_KEYWORDS or (
+                chars > DEEP_ANALYSIS_MAX_KEYWORD_CHARS
+            ):
+                break
+            keywords.append(kw)
         sections: list[dict] = []
-        spans: list[tuple[int, int]] = []  # each section's text, as lines
+        spans: list[tuple[int, int, int]] = []  # each text's lines and length
 
         for i, line in enumerate(lines):
             line_lower = line.lower()
@@ -188,19 +203,16 @@ class LocalTier2Service:
             if sections and start < sections[-1]["end"]:
                 if end > sections[-1]["end"]:
                     sections[-1]["end"] = end
-                    text_start, text_end = spans[-1]
-                    if (
-                        offsets[end] - offsets[start]
-                        > offsets[text_end] - offsets[text_start]
-                    ):
-                        spans[-1] = (start, end)
+                    length = _joined_length(lines, start, end)
+                    if length > spans[-1][2]:
+                        spans[-1] = (start, end, length)
                 continue
             if len(sections) >= self.max_excerpts:
                 break
             sections.append({"start": start + 1, "end": end})
-            spans.append((start, end))
+            spans.append((start, end, _joined_length(lines, start, end)))
 
-        for section, (start, end) in zip(sections, spans):
+        for section, (start, end, _length) in zip(sections, spans):
             section["text"] = "\n".join(lines[start:end])
         return sections
 

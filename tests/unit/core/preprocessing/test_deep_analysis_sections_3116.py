@@ -4,8 +4,10 @@
 stored upload, with the model's query as its keywords. ``main`` tested every
 keyword on every line and the query had no bound, so the cost was
 lines x keywords: 2k lines and 2k keywords took 0.36 s, 16k and 16k 20.5 s.
-Its keywords are now the first ``DEEP_ANALYSIS_MAX_KEYWORDS`` distinct ones in
-query order, and each section's text is joined once.
+Its keywords are now the distinct ones in query order while they number at
+most ``DEEP_ANALYSIS_MAX_KEYWORDS`` and hold at most
+``DEEP_ANALYSIS_MAX_KEYWORD_CHARS`` characters, since each line's test grows
+with their length too; each section's text is joined once.
 
 ``deep_analysis_sections_oracle_3116.json`` is what the method returned on
 ``_cases()`` with the product code of fc3fa51f2, before the change: written by
@@ -40,7 +42,13 @@ _VOCAB = [
     "retrying", "upstream", "nginx", "502", "disk", "full", "kernel",
     "panic", "tls", "handshake", "dns", "nxdomain", "cache", "miss", "lock",
     "deadlock", "gc", "pause", "heap", "thread", "blocked", "queue", "lag",
+    "İstanbul", "istanbul", "İP", "ünïcode",
 ]  # fmt: skip
+
+
+def _keywords(query: str) -> list[str]:
+    """The query's distinct words as the search lowercases them."""
+    return list(dict.fromkeys(kw.lower() for kw in query.split() if len(kw) > 2))
 
 
 def _service(context_lines: int, max_excerpts: int) -> LocalTier2Service:
@@ -53,14 +61,18 @@ def _service(context_lines: int, max_excerpts: int) -> LocalTier2Service:
 
 
 def _line(rng: random.Random) -> str:
-    """A line of 0 to 30 words, so windows differ in character length."""
-    return " ".join(rng.choice(_VOCAB) for _ in range(rng.choice([0, 1, 3, 8, 30])))
+    """A line of 0 to 30 words, so windows differ in character length, now
+    and then one of up to 3,000 words."""
+    words = 3000 if rng.random() < 0.002 else rng.choice([0, 1, 3, 8, 30])
+    return " ".join(rng.choice(_VOCAB) for _ in range(rng.randint(words // 2, words)))
 
 
 @cache
 def _cases() -> list[tuple[str, str, int, int]]:
     """``(content, query, context_lines, max_excerpts)``: every query names at
-    most 32 distinct keywords, some more than 32 with repeats."""
+    most 32 distinct keywords of at most 128 characters in all, some with
+    repeats; CRLF line ends, ``İ`` (two characters lowercased) and long lines
+    among them."""
     rng = random.Random(3116)
     cases = [
         ("", "error", 20, 5),
@@ -70,12 +82,19 @@ def _cases() -> list[tuple[str, str, int, int]]:
         ("error\n" + "x\n" * 41 + "error\n", "error", 20, 5),
         ("error\n" + "x\n" * 40 + "error\n", "error", 20, 5),
         ("error\n" * 300, "error " * 40, 20, 5),
+        ("ok\r\n" * 30 + "error here\r\n" + "ok\r\n" * 30, "error", 20, 5),
+        ("İSTANBUL node down\nok\n" * 3, "istanbul", 1, 5),
+        ("İSTANBUL node down\nok\n" * 3, "İstanbul", 1, 5),
+        ("a" * 20_000 + "\n" + "error " * 3_000 + "\nb\n" * 5, "error", 2, 5),
     ]
     for _ in range(600):
-        content = "\n".join(_line(rng) for _ in range(rng.randint(0, 400)))
+        newline = "\r\n" if rng.random() < 0.2 else "\n"
+        content = newline.join(_line(rng) for _ in range(rng.randint(0, 400)))
         if rng.random() < 0.3:
-            content += "\n"
+            content += newline
         distinct = rng.sample(_VOCAB, rng.randint(1, min(32, len(_VOCAB))))
+        while sum(map(len, _keywords(" ".join(distinct)))) > 128:
+            distinct.pop()
         words = distinct + [rng.choice(distinct) for _ in range(rng.randint(0, 20))]
         rng.shuffle(words)
         cases.append(
@@ -99,10 +118,13 @@ def _record(content: str, query: str, context_lines: int, max_excerpts: int):
     ]
 
 
-def test_every_query_in_the_corpus_names_at_most_32_distinct_keywords():
+def test_every_query_in_the_corpus_is_within_both_keyword_limits():
+    assert local_service.DEEP_ANALYSIS_MAX_KEYWORDS == 32
+    assert local_service.DEEP_ANALYSIS_MAX_KEYWORD_CHARS == 128
     for _content, query, _c, _m in _cases():
-        keywords = {kw.lower() for kw in query.split() if len(kw) > 2}
-        assert len(keywords) <= local_service.DEEP_ANALYSIS_MAX_KEYWORDS == 32
+        keywords = _keywords(query)
+        assert len(keywords) <= 32
+        assert sum(map(len, keywords)) <= 128
 
 
 def test_the_sections_are_those_main_returned():
@@ -117,11 +139,24 @@ def test_keywords_past_the_first_32_distinct_are_ignored():
     """Repeats do not count against the limit; the 33rd distinct keyword in
     query order is not searched for."""
     content = "alpha\nbeta\n" + "\n".join(f"filler{i}" for i in range(100))
-    padding = " ".join(f"none{i}" for i in range(31))
+    padding = " ".join(f"n{i:02d}" for i in range(31))
     service = _service(0, 5)
 
-    assert service._find_relevant_sections(content, f"{padding} none0 alpha")
-    assert service._find_relevant_sections(content, f"{padding} gamma beta") == []
+    assert service._find_relevant_sections(content, f"{padding} n00 alpha")
+    assert service._find_relevant_sections(content, f"{padding} gam beta") == []
+
+
+def test_keywords_past_128_characters_are_ignored():
+    """Words are taken while their characters total at most 128: the first
+    that would pass it, and every word after it, is not searched for."""
+    content = "alpha\nbeta\n" + "\n".join(f"filler{i}" for i in range(100))
+    service = _service(0, 5)
+
+    assert service._find_relevant_sections(content, f"{'q' * 60} {'r' * 63} alpha")
+    assert (
+        service._find_relevant_sections(content, f"{'q' * 60} {'r' * 64} alpha") == []
+    )
+    assert service._find_relevant_sections(content, f"{'q' * 129} alpha") == []
 
 
 @pytest.mark.performance
@@ -139,6 +174,31 @@ def test_the_search_is_linear_in_lines_and_keywords_together():
         payload,
         small=128,
         label="_find_relevant_sections over n lines and n distinct keywords",
+    )
+
+
+@pytest.mark.performance
+def test_the_search_is_linear_in_lines_and_keyword_length_together():
+    """Keywords that grow with n, each a near miss on every 2,400-character
+    line (under 2,500, where the substring search costs line x keyword):
+    ``main`` and the count limit alone grew with lines x length. The first
+    keyword, 121 characters, is the only one within 128, so the search costs
+    the same per line at every size. The window stops at 512, below the
+    lines' length."""
+
+    def payload(n: int) -> tuple[str, str]:
+        keyword = "a" * (n - 2) + "ba"
+        growing = " ".join(keyword + "a" * i for i in range(31))
+        return "\n".join(["a" * 2400] * n), "a" * 119 + "ba " + growing
+
+    service = _service(20, 5)
+    assert_linear_growth(
+        lambda p: service._find_relevant_sections(*p),
+        payload,
+        small=8,
+        max_escalations=0,
+        undecided_repeats=2,
+        label="_find_relevant_sections over n lines and keywords of length n",
     )
 
 

@@ -124,3 +124,25 @@ def test_an_admitted_sample_is_linear_up_to_the_sample(unit):
         undecided_repeats=2,
         label="paste_shape over an admitted YAML mapping",
     )
+
+
+@pytest.mark.performance
+def test_a_deep_nest_after_admitted_yaml_is_linear_up_to_the_sample():
+    """Admitted YAML filling about half the sample, then one flow nest about
+    a quarter of it deep: quadratic on ``main``, which loaded it, and linear
+    once the scan stops at the 33rd level."""
+
+    def payload(n: int) -> str:
+        body = "root:\n" + "".join(f"  k{i}:\n    a: {i}\n" for i in range(n))
+        head = body[: body.rfind("\n", 0, n // 2) + 1]
+        return head + "  deep: " + "[" * (n // 4) + "]" * (n // 4) + "\n"
+
+    assert_linear_growth(
+        paste_shape,
+        payload,
+        small=SAMPLE_CHARS // 64,
+        step=8,
+        max_escalations=0,
+        undecided_repeats=2,
+        label="paste_shape over admitted YAML, then a nest n/4 deep",
+    )
