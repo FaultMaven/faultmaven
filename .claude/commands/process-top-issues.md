@@ -708,10 +708,11 @@ To **pull** an item:
   closed when its list is done, and planned one item per seam, in the P3 batch (*Pick*).
   A reachable defect finding, and a `P1`/`P2` finding of either class (a `main red`, a flake), is filed one each.
 - **Fix the item's own root, a symptom of it, or a part of it in its PR;** file it only when a ruling waived it. A
-  finding that is not this item's (4.4's `fixed` says which are), however found, is never fixed in this PR, even in
-  code the PR edits, unless a live ruling on the PR orders it (owner ruling, 2026-11-29). These rules place its fix:
-  an open issue's PR, its own PR, the P3 batch, a stage, or the lane of the seam it is on once this PR merges
-  (*Pick*).
+  finding that belongs to none of this PR's items (4.4's `fixed` says which do), however found, is never fixed in this
+  PR, even in code the PR edits, unless the owner orders it (a live ruling on one of its items, or a change the owner
+  asks for, 4.5) or 4.6 places a flake's fix here (owner ruling, 2026-11-29). These rules place its fix: an open
+  issue's PR, its own PR, the P3 batch, a stage, the lane of the seam it is on once this PR merges (*Pick*), or, for a
+  flake on the item's seam, this PR (4.6).
 
 ## 5. Report on the Queue
 
