@@ -272,7 +272,9 @@ class TestTheReason:
         ) == (_REPLY)
 
     async def test_its_report_names_the_fix_and_what_confirmed_it(self):
-        """Rendered as the resolution summary renders them, not in new prose."""
+        """Rendered as the resolution summary renders them, not in new prose.
+        No action records which fix ran, so both list it as proposed (#3140
+        S4b-2, D1b)."""
         case = _declined_case()
         execute_user_closure(case, "user_test")
         svc = object.__new__(ReportGenerationService)
@@ -280,7 +282,7 @@ class TestTheReason:
 
         resolved = case.model_copy(update={"state": CaseState.RESOLVED})
         resolution = await svc._generate_resolution_summary(resolved, {})
-        for heading in ("## Solution Applied\n", "## Confirming Evidence\n"):
+        for heading in ("## Solutions Proposed\n", "## Confirming Evidence\n"):
             assert heading in resolution, "premise: the resolved report has it"
             start = resolution.index(heading)
             section = resolution[start : resolution.index("\n## ", start + 1)]
@@ -296,7 +298,7 @@ class TestTheReason:
         svc = object.__new__(ReportGenerationService)
         summary = await svc._generate_closure_summary(_closed_as(case, _REASON), {})
         assert "## Mitigation Status" not in summary
-        assert "## Solution Applied" in summary
+        assert "## Solutions Proposed" in summary  # no action records it (D1b)
         assert summary.count("**1. Correct the OIDC provider client ID**") == 1
 
         control = _closed_as(case, "mitigation_sufficient")

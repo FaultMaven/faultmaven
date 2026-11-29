@@ -475,6 +475,25 @@ def _action_type_value(action) -> Optional[str]:
     return getattr(at, "value", at)
 
 
+def action_content_key(action) -> tuple[Optional[str], tuple[str, ...]]:
+    """The content a ``ProposedAction`` shares with the ``Solution`` minted
+    beside it: its ``description`` and ``commands``. With
+    ``solution_content_key``, the one correlation key (#3140 S4b-2)."""
+    return getattr(action, "description", None), tuple(
+        getattr(action, "commands", None) or ()
+    )
+
+
+def solution_content_key(solution) -> Optional[tuple[Optional[str], tuple[str, ...]]]:
+    """A ``Solution``'s ``immediate_action`` and ``commands``, equal to its
+    action's ``action_content_key``; None when it has neither, so it matches
+    no action."""
+    key = getattr(solution, "immediate_action", None), tuple(
+        getattr(solution, "commands", None) or ()
+    )
+    return key if any(key) else None
+
+
 def classify_solution_outcome(
     solution: "Solution", proposed_actions: List["ProposedAction"]
 ) -> SolutionOutcome:
@@ -504,17 +523,14 @@ def classify_solution_outcome(
     ``proposed_actions``) classify everything ``PROPOSED`` — the pre-existing
     "surface every solution" behavior.
     """
-    desc = getattr(solution, "immediate_action", None)
-    commands = list(getattr(solution, "commands", None) or [])
+    key = solution_content_key(solution)
     # Nothing to correlate on — treat as an unconfirmed proposal (surfaced).
-    if not desc and not commands:
+    if key is None:
         return SolutionOutcome.PROPOSED
 
     saw_terminal = False
     for action in proposed_actions or []:
-        if getattr(action, "description", None) != desc:
-            continue
-        if list(getattr(action, "commands", None) or []) != commands:
+        if action_content_key(action) != key:
             continue
         state = getattr(action, "state", None)
         if state == "accepted":
