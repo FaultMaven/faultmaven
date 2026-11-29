@@ -325,6 +325,35 @@ async def test_two_unmatched_rows_of_one_fix_are_one_proposal():
     assert proposed.count(permanent) == 1
 
 
+async def test_unmatched_rows_with_no_content_are_each_a_proposal():
+    """A row with no text and no commands (its fix in ``longterm_fix``) has no
+    content key to share, so none restates another: each stays a proposal
+    (ruling R2)."""
+    case = _resolved_case()
+    fixes = ["Drain node-7", "Cordon node-7"]
+    case.solutions = [
+        Solution(
+            solution_type=SolutionType.CONFIG_CHANGE,
+            title=fix,
+            immediate_action="",
+            longterm_fix=fix,
+        )
+        for fix in fixes
+    ]
+    case.proposed_actions = [
+        _action(
+            case.case_id, "Restart the pods", "accepted", 2, action_type=_MITIGATION
+        )
+    ]
+
+    proposed = _section(await _resolution(_folded(case)), "## Proposed Solution")
+
+    assert [p for p in proposed.split("\n\n") if p.startswith("**")] == [
+        f"**1. {fixes[0]}**",
+        f"**2. {fixes[1]}**",
+    ]
+
+
 @pytest.mark.parametrize("state", ["superseded", "rejected"])
 async def test_an_attempt_whose_action_no_longer_reads_accepted_is_not_listed(state):
     """The record's attempt is listed only while its action reads accepted."""
