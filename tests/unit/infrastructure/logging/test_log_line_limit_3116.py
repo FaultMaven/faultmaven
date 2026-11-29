@@ -328,15 +328,15 @@ GROWTH = {
 }
 
 
-#: Every payload in both arms but one. The separators payload's bytes arm is
-#: left out: on the benchmark runner it read undecided at step 8 (run
-#: 46208813897) and at step 16 (29.4x to 66.0x against the 64x bound, run
-#: 46235414576), its few scans swamped by its fixed cost (#3116 B5b).
+#: Every payload in both arms but the separators payload, whose few scans are
+#: swamped by fixed cost: on the benchmark runner its bytes arm read undecided
+#: (run 46235414576) and so did its str arm (run 46261177348). It is pinned by
+#: its fixed pass count instead (#3116 B5b), the test below.
 _GROWTH_CASES = [
     pytest.param(payload_at, arm, id=f"{name}-{arm}")
     for name, payload_at in GROWTH.items()
+    if name != "separators"
     for arm in ("str", "bytes")
-    if (name, arm) != ("separators", "bytes")
 ]
 
 
@@ -359,6 +359,43 @@ def test_redact_log_line_is_linear_up_to_the_limit(payload_at, arm):
         undecided_repeats=2,
         label=f"the {arm} arm",
     )
+
+
+def test_a_line_of_separators_is_returned_after_a_fixed_count_of_scans():
+    """No "?" ends the URL pass after one scan, and no scan word ends the
+    header pass after a lowercase copy and one find per word: each arm hands
+    back its input object unrebuilt, at any length."""
+    text = GROWTH["separators"](LOG_LINE_MAX_CHARS)
+    assert redact_log_line(text) is text
+    data = text.encode()
+    assert redact_log_line_bytes(data) is data
+
+
+#: A quadratic term 16x the str arm's cost at the limit: whole-text copies,
+#: their count proportional to the length (1,364 at the limit, from 0.31 ms a
+#: call and 3.7 us a copy, measured on one machine).
+_CONTROL_COPIES_AT_LIMIT = 1_364
+
+
+@pytest.mark.performance
+def test_the_window_catches_a_quadratic_term_16x_the_str_arm():
+    """The positive control for the window above, on the separators payload."""
+
+    def quadratic(text: str) -> None:
+        redact_log_line(text)
+        for _ in range(_CONTROL_COPIES_AT_LIMIT * len(text) // LOG_LINE_MAX_CHARS):
+            text[1:]
+
+    with pytest.raises(AssertionError, match="is the usual cause"):
+        assert_linear_growth(
+            quadratic,
+            GROWTH["separators"],
+            small=LOG_LINE_MAX_CHARS // 16**2,
+            step=16,
+            max_escalations=0,
+            undecided_repeats=2,
+            label="the str arm with a quadratic term",
+        )
 
 
 #: Frames shapes: a traceback's lines, and credential blocks the redactor
