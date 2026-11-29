@@ -86,6 +86,7 @@ from faultmaven.infrastructure.persistence.organization_repository import (
 )
 from faultmaven.models.rbac import Role
 from faultmaven.models.rbac_seed import SYSTEM_ROLE_IDS
+from tests.utils import ARRIVAL_BOUND_SECONDS
 
 pytestmark = [
     pytest.mark.integration,
@@ -261,7 +262,9 @@ async def _race_two_writers(engine, org_id, user_a, user_b, op_a, op_b, isolatio
     application would have passed, and writes. A barrier holds both open until
     each has written, so neither can observe the other's committed effect at
     check time — the interleaving the service's guard cannot see and cannot
-    survive. Only then do both commit, concurrently.
+    survive. Only then do both commit, concurrently. A writer that fails
+    before the barrier breaks it, and the wait is bounded, so the other is
+    never left waiting for it (#3144).
 
     Returns the two outcomes: ``None`` for a writer that committed, the
     exception for one that did not.
@@ -270,26 +273,33 @@ async def _race_two_writers(engine, org_id, user_a, user_b, op_a, op_b, isolatio
 
     async def writer(user_id: str, op: str) -> None:
         async with engine.connect() as conn:
-            if isolation is not None:
-                conn = await conn.execution_options(isolation_level=isolation)
-            trans = await conn.begin()
-            # The read half of the TOCTOU: the roster the service would check.
-            observed = await conn.scalar(
-                _COUNT_ADMINS, {"org": org_id, "role": ADMIN_ROLE_ID}
-            )
-            assert observed == 2, (
-                "the race was not set up: this writer saw "
-                f"{observed} admins, not the two it must be fooled by"
-            )
-            if op == "demote":
-                await conn.execute(
-                    _DEMOTE, {"role": VIEWER_ROLE_ID, "org": org_id, "user": user_id}
+            try:
+                if isolation is not None:
+                    conn = await conn.execution_options(isolation_level=isolation)
+                trans = await conn.begin()
+                # The read half of the TOCTOU: the roster the service would check.
+                observed = await conn.scalar(
+                    _COUNT_ADMINS, {"org": org_id, "role": ADMIN_ROLE_ID}
                 )
-            else:
-                await conn.execute(_REMOVE, {"org": org_id, "user": user_id})
-            # Neither writer commits until both have written, so both passed
-            # their check against a roster that still held two admins.
-            await barrier.wait()
+                assert observed == 2, (
+                    "the race was not set up: this writer saw "
+                    f"{observed} admins, not the two it must be fooled by"
+                )
+                if op == "demote":
+                    await conn.execute(
+                        _DEMOTE,
+                        {"role": VIEWER_ROLE_ID, "org": org_id, "user": user_id},
+                    )
+                else:
+                    await conn.execute(_REMOVE, {"org": org_id, "user": user_id})
+                # Neither writer commits until both have written, so both passed
+                # their check against a roster that still held two admins.
+                async with asyncio.timeout(ARRIVAL_BOUND_SECONDS):
+                    await barrier.wait()
+            except Exception:
+                # A writer that fails before the barrier breaks it (#3144).
+                await barrier.abort()
+                raise
             await trans.commit()
 
     return await asyncio.gather(
