@@ -424,3 +424,29 @@ forbidden_modules =
     faultmaven.core.investigation.causal_graph.disconfirmation
     faultmaven.core.investigation.terminal_transitions
 allow_indirect_imports = false
+
+# ============================================================================
+# CONTRACT 17: The Report Renders the Outcome, Never Derives It
+# ============================================================================
+# #2615 pin 1 for the report (#3140 S4b-2): the report reads the case's outcome
+# from its record (progress.outcome) through the case contracts, so it may not
+# import what derives it, directly or through other modules, as contract 16
+# states for the narrators. Two imports are declared sources (ruling D4): the
+# assurance grade, recomputed by _assurance_note (report -> cause_assurance),
+# and by the causal map the report renders (causal_map -> cause_assurance).
+# Ignoring causal_map's import, not the report's, keeps anything else causal_map
+# imports in sight. tests/unit/architecture/test_report_import_contract_3140.py
+# pins the names each ignored import takes.
+[importlinter:contract:17]
+name = The report renders the outcome, never derives it
+type = forbidden
+source_modules =
+    faultmaven.modules.report.domain.services.report_generation_service
+forbidden_modules =
+    faultmaven.core.investigation.cause_assurance
+    faultmaven.core.investigation.causal_graph.disconfirmation
+    faultmaven.core.investigation.terminal_transitions
+allow_indirect_imports = false
+ignore_imports =
+    faultmaven.modules.report.domain.services.report_generation_service -> faultmaven.core.investigation.cause_assurance
+    faultmaven.core.investigation.causal_map -> faultmaven.core.investigation.cause_assurance

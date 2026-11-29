@@ -46,17 +46,28 @@ from faultmaven.modules.case.contracts import (
     ReportGenerationResponse,
     ReportStatus,
     ReportType,
-    SolutionOutcome,
     WritePoint,
-    classify_solution_outcome,
+    action_content_key,
     closure_reason_table,
     established_by_for_display,
     mechanism_for_display,
+    solution_content_key,
 )
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
 
 logger = logging.getLogger(__name__)
+
+#: Why a summary lists the case's solutions under "Solutions Proposed": no
+#: terminal record, or no ProposedAction, records which fix ran (#3140).
+_NO_RECORD_NOTE = (
+    "_The outcome record was unavailable, so whether any of these "
+    "was accepted or applied is not stated here._\n"
+)
+_NO_ACTION_NOTE = (
+    "_No accepted action was recorded for this case, so whether any of "
+    "these was applied is not stated here._\n"
+)
 
 #: The shape from which a declined close holds the confirmation it declined
 #: (#3140 S4b-1): fixed, so a later shape raise does not refuse it.
@@ -729,72 +740,80 @@ class ReportGenerationService:
         return f"- **[{category_label}]** {summary}{source}"
 
     @staticmethod
-    def _solutions_by_outcome(case: Case) -> tuple[List[Any], List[Any]]:
-        """Split the case's solutions into ``(applied, still-proposed)``.
+    def _fix_entries(
+        case: Case, record: Optional[CaseOutcome]
+    ) -> Optional[tuple[list, list, bool]]:
+        """The fixes the report lists (#3140 S4b-2, #2410): ``(applied,
+        pending, permanent)``, or None when nothing records which fix ran:
+        no terminal record, or no ProposedAction (``_unattributed``). The
+        report's one read of ``proposed_actions``, a declared source.
 
-        The engine mints one ``Solution`` per LLM fix proposal and never stamps
-        its lifecycle fields, so ``case.solutions`` accumulates every re-proposal
-        of the same remediation — three paraphrases of "bound the cache and
-        restore the limit" in the case that prompted this (fm#1091), rendered as
-        three numbered fixes under a heading that says they were *applied*.
+        ``applied`` holds one ``(action, solution)`` per action id: the
+        record's attempts (accepted SOLUTION actions) and the accepted
+        MITIGATION actions, which the record does not hold, each while its
+        action reads accepted, ordered by acceptance. Its ``solution`` is the
+        first content-matched ``Solution`` (``solution_content_key``), else
+        None. One executed action is one entry, however many rows restate it.
 
-        What actually happened is recorded on the ``ProposedAction`` each
-        solution is co-created with. So the section is derived the same way the
-        runbook boundary derives it (``classify_solution_outcome``) rather than by
-        paraphrase-matching:
+        ``pending`` holds, per pending action of any type, its first matched
+        ``Solution``, unless the action restates an applied one's content.
+        A superseded or rejected proposal never ran, and an accepted
+        DIAGNOSTIC was refused as a fix, so neither list holds them.
 
-        - ``APPLIED``  — the user executed it. These are the fix.
-        - ``FAILED``   — superseded, rejected, or engine-downgraded: never run,
-          and therefore never "applied". Dropped entirely; the runbook boundary
-          already refuses to launder these into knowledge, and a summary
-          asserting them to the user is the same over-claim.
-        - ``PROPOSED`` — uncorrelated or still pending. Whether it is rendered is
-          the caller's call (see ``_permanent_fix_executed``), because a standing
-          proposal means different things beside an executed permanent fix and
-          beside an executed stop-gap.
-
-        A case carrying NO ``ProposedAction`` at all is un-instrumented rather
-        than un-executed — there is nothing to correlate against, and
-        ``classify_solution_outcome`` would call every row PROPOSED. Such a case
-        is left to the pre-existing "surface every solution" behavior by the
-        caller, so an old resolved case does not acquire a "no fix was executed"
-        claim the record cannot support.
+        ``permanent``: an accepted SOLUTION action exists, so a pending
+        proposal restates the executed fix rather than the one still
+        outstanding beside an executed stop-gap (fm#1091).
         """
-        proposed_actions = getattr(case, "proposed_actions", []) or []
-        applied: List[Any] = []
-        standing: List[Any] = []
-        for sol in case.solutions or []:
-            outcome = classify_solution_outcome(sol, proposed_actions)
-            if outcome == SolutionOutcome.APPLIED:
-                applied.append(sol)
-            elif outcome != SolutionOutcome.FAILED:
-                standing.append(sol)
-        return applied, standing
+        actions = list(case.proposed_actions or []) if record is not None else []
+        if not actions:
+            return None
+        solutions = list(case.solutions or [])
+        tried = {a.action_id for a in record.attempts if a.action_id is not None}
+        accepted = [a for a in actions if a.state == "accepted"]
+        applied = sorted(
+            (
+                a
+                for a in accepted
+                if a.action_id in tried
+                or a.action_type == InvestigationActionType.MITIGATION
+            ),
+            key=lambda a: (a.accepted_in_turn or 0, a.proposed_in_turn, a.action_id),
+        )
 
-    @staticmethod
-    def _permanent_fix_executed(case: Case) -> bool:
-        """Did the user execute a SOLUTION (permanent remediation), as opposed to
-        a MITIGATION stop-gap?
+        def matched(action: Any) -> Any:
+            key = action_content_key(action)
+            return next((s for s in solutions if solution_content_key(s) == key), None)
 
-        This is what decides whether a standing proposal is noise or content.
-        ``classify_solution_outcome`` reports APPLIED for any accepted actionable
-        action, mitigations included, and offer supersession covers SOLUTION
-        offers only — so a pending SOLUTION beside an accepted MITIGATION is a
-        genuinely distinct remediation (the permanent fix, still not run), while a
-        pending SOLUTION beside an accepted SOLUTION is the model restating the
-        fix at resolution time (the third entry in fm#1091). Dropping the first
-        would delete the actual fix from the summary; keeping the second is the
-        redundancy this section exists to remove.
-        """
-        for action in getattr(case, "proposed_actions", []) or []:
-            action_type = getattr(action, "action_type", None)
-            if (
-                getattr(action, "state", None) == "accepted"
-                and getattr(action_type, "value", action_type)
-                == InvestigationActionType.SOLUTION.value
-            ):
-                return True
-        return False
+        done = {action_content_key(a) for a in applied}
+        pending = [
+            matched(a)
+            for a in actions
+            if a.state == "pending" and action_content_key(a) not in done
+        ]
+        return (
+            [(a, matched(a)) for a in applied],
+            [s for s in pending if s is not None],
+            any(a.action_type == InvestigationActionType.SOLUTION for a in accepted),
+        )
+
+    def _unattributed(self, case: Case, record: Optional[CaseOutcome]) -> List[str]:
+        """The case's solutions under "Solutions Proposed", saying why
+        nothing records which fix ran: no terminal record (that note wins
+        over no ProposedAction's)."""
+        if not case.solutions:
+            return []
+        parts = ["## Solutions Proposed\n"]
+        parts.append(_NO_RECORD_NOTE if record is None else _NO_ACTION_NOTE)
+        for i, sol in enumerate(case.solutions, 1):
+            parts.extend(self._format_solution_block(sol, i))
+        return parts
+
+    def _entry_block(self, action: Any, sol: Any, index: int) -> List[str]:
+        """An applied entry: its matched ``Solution``'s block, else the
+        action's description."""
+        if sol is not None:
+            return self._format_solution_block(sol, index)
+        return [f"**{index}.**\n", f"{action.description}\n"]
 
     def _format_solution_block(self, sol: Any, index: int) -> List[str]:
         """Render a single Solution as a list of paragraph-level lines.
@@ -840,6 +859,8 @@ class ReportGenerationService:
         read the NO_ROOT default forever and a regenerated report would
         falsely discredit a validated conclusion. The persisted field remains
         the per-turn observability signal; the report reads the graph truth.
+        The record holds no grade, so this is a declared source (#3140 S4b-2):
+        import contract 17 ignores this one import.
         """
         from faultmaven.core.investigation.cause_assurance import (
             grade_cause_assurance,
@@ -1121,6 +1142,79 @@ class ReportGenerationService:
         except Exception:  # noqa: BLE001 — a metrics error never fails a report
             logger.exception("case_outcome_write_failures_total not counted")
 
+    def _fix_section(
+        self, case: Case, record: Optional[CaseOutcome], ended: str
+    ) -> List[str]:
+        """Solution Applied, the fixes the user executed (``_fix_entries``),
+        and Proposed Solution, the standing proposal, rendered only while the
+        permanent fix is outstanding: beside an executed SOLUTION it
+        restates it."""
+        entries = self._fix_entries(case, record)
+        if entries is None:
+            return self._unattributed(case, record)
+        applied, pending, permanent = entries
+        parts: List[str] = []
+        if applied:
+            parts.append("## Solution Applied\n")
+            for i, (action, sol) in enumerate(applied, 1):
+                parts.extend(self._entry_block(action, sol, i))
+        if pending and not permanent:
+            parts.append("## Proposed Solution\n")
+            parts.append(
+                "_The permanent fix below was proposed but not recorded as "
+                "executed._\n"
+                if applied
+                else "_No fix was recorded as executed; this was the standing "
+                f"proposal when the case {ended}._\n"
+            )
+            for i, sol in enumerate(pending, 1):
+                parts.extend(self._format_solution_block(sol, i))
+        return parts
+
+    def _mitigation_status(
+        self, case: Case, record: Optional[CaseOutcome], reason: Optional[str]
+    ) -> List[str]:
+        """Mitigation Status, only when a mitigation was accepted (the "stop
+        the bleeding" move): what the record holds about it
+        (``closure.statement``, #2100: its current disposition, not its relief
+        and persistence history, #3119), then the fixes applied and those
+        still proposed (``_fix_entries``). A false alarm's problem was not
+        present, so its section names no relief. With no record, or no
+        ProposedAction, the solutions as proposed (``_unattributed``). A
+        resolution_declined close rendered its fixes above. ``reason``: the
+        stored closure reason."""
+        # Function-local import: the _assurance_note precedent for report →
+        # core.investigation reads.
+        from faultmaven.core.investigation.narration.offers import (
+            mitigation_sentence,
+        )
+
+        if reason == ClosureReason.RESOLUTION_DECLINED:
+            return []
+        entries = self._fix_entries(case, record)
+        was_mitigated = record is not None and record.mitigation is not None
+        parts: List[str] = []
+        if was_mitigated:
+            line = (
+                record.closure.statement
+                if reason != ClosureReason.CLOSED_FALSE_ALARM
+                else None
+            )
+            applied, pending, _ = entries or ([], [], False)
+            if line or applied or pending:
+                parts.append("## Mitigation Status\n")
+            if line:
+                parts.append(f"{mitigation_sentence(line)}\n")
+            for i, (action, sol) in enumerate(applied, 1):
+                parts.extend(self._entry_block(action, sol, i))
+            if pending:
+                parts.append("**Proposed, not recorded as executed:**\n")
+            for i, sol in enumerate(pending, 1):
+                parts.extend(self._format_solution_block(sol, i))
+        if entries is None and (was_mitigated or record is None):
+            parts.extend(self._unattributed(case, record))
+        return parts
+
     def _fix_and_confirming_evidence(
         self, case: Case, record: Optional[CaseOutcome], *, ended: str
     ) -> List[str]:
@@ -1133,35 +1227,7 @@ class ReportGenerationService:
         """
         rcc = case.root_cause_conclusion
         evidence_items = case.evidence or []
-        parts: List[str] = []
-
-        # Solution Applied — the fix the user actually executed, not every fix
-        # the assistant proposed on the way there (see _solutions_by_outcome).
-        # A case with no ProposedAction rows carries no execution signal at all,
-        # so it keeps the pre-existing "surface every solution" rendering rather
-        # than acquiring a claim its record cannot support.
-        if not (getattr(case, "proposed_actions", []) or []):
-            applied_solutions, standing_solutions = list(case.solutions or []), []
-        else:
-            applied_solutions, standing_solutions = self._solutions_by_outcome(case)
-        if applied_solutions:
-            parts.append("## Solution Applied\n")
-            for i, sol in enumerate(applied_solutions, 1):
-                parts.extend(self._format_solution_block(sol, i))
-        # A standing proposal is rendered only while the permanent fix is still
-        # outstanding — beside an executed SOLUTION it is a restatement of it.
-        if standing_solutions and not self._permanent_fix_executed(case):
-            parts.append("## Proposed Solution\n")
-            parts.append(
-                "_The permanent fix below was proposed but not recorded as "
-                "executed._\n"
-                if applied_solutions
-                else "_No fix was recorded as executed; this was the standing "
-                f"proposal when the case {ended}._\n"
-            )
-            for i, sol in enumerate(standing_solutions, 1):
-                parts.extend(self._format_solution_block(sol, i))
-        # _format_solution_block's last line ends with \n; no extra separator needed.
+        parts = self._fix_section(case, record, ended)
 
         # Confirming Evidence — cite the evidence that grounded the conclusion,
         # not a bare count. Prefer the explicit evidence_basis on the
@@ -1242,27 +1308,22 @@ class ReportGenerationService:
           confirmed fix, rendered as the resolution summary renders it)
         - Leading Hypotheses (top 5 by confidence)
         - Mitigation Status (when a mitigation was accepted): the record's
-          ``closure.statement``, then the solutions
+          ``closure.statement``, then the fixes applied and those proposed
+          (``_fix_entries``)
         - Timeline
         - Recommendation (closed_insufficient_evidence: where to restart;
           closed_restatement_held: name the mechanism, do not gather more)
 
         The milestones, the closure statement and whether a mitigation was accepted
         are read from the terminal record (``_terminal_record``, #3140 S4b-1); the
-        closure reason from its column, the record's input. With no record, the
-        summary says the milestones are not listed and lists the solutions as
-        proposed (a declined close lists them under its fix).
+        closure reason from its column, the record's input. With no record, or
+        no ProposedAction, the summary lists the solutions as proposed
+        (``_unattributed``; a declined close, under its fix).
 
         No Causal Map here — the map is a resolution-summary section only
         (product decision): a closed case's graph reads as a conclusion
         the case never reached.
         """
-        # Function-local import: the _assurance_note precedent for report →
-        # core.investigation reads.
-        from faultmaven.core.investigation.narration.offers import (
-            mitigation_sentence,
-        )
-
         title = case.title or "Untitled Case"
         created = to_json_compatible(case.created_at) if case.created_at else "Unknown"
         closed = to_json_compatible(case.closed_at) if case.closed_at else "Unknown"
@@ -1271,7 +1332,6 @@ class ReportGenerationService:
 
         hypotheses = self._list_hypotheses(case)
         evidence_items = case.evidence or []
-        solutions = case.solutions or []
         declined = closure_reason_raw == ClosureReason.RESOLUTION_DECLINED
         record = self._terminal_record(case)
         # The list the close prompt counts (#2100), as the record holds it.
@@ -1363,34 +1423,7 @@ class ReportGenerationService:
                     )
             parts.append("")
 
-        # Mitigation Status — only when a mitigation was accepted (the "stop
-        # the bleeding" move). It opens with what the record holds about it
-        # (``closure.statement``, #2100: its current disposition, not its
-        # relief and persistence history, #3119), then the solutions. A false
-        # alarm's problem was not present, so its section names no relief.
-        was_mitigated = record is not None and record.mitigation is not None
-        line = (
-            record.closure.statement
-            if was_mitigated and closure_reason_raw != ClosureReason.CLOSED_FALSE_ALARM
-            else None
-        )
-        # A resolution_declined close already rendered its solutions above.
-        if (solutions or line) and was_mitigated and not declined:
-            parts.append("## Mitigation Status\n")
-            if line:
-                parts.append(f"{mitigation_sentence(line)}\n")
-            for i, sol in enumerate(solutions, 1):
-                parts.extend(self._format_solution_block(sol, i))
-            # _format_solution_block's last line ends with \n; no extra separator needed.
-        # With no record, whether any was accepted is unknown (#3140 S4b-1).
-        elif record is None and solutions and not declined:
-            parts.append("## Solutions Proposed\n")
-            parts.append(
-                "_The outcome record was unavailable, so whether any of these "
-                "was accepted or applied is not stated here._\n"
-            )
-            for i, sol in enumerate(solutions, 1):
-                parts.extend(self._format_solution_block(sol, i))
+        parts.extend(self._mitigation_status(case, record, closure_reason_raw))
 
         # Timeline
         parts.append("## Timeline\n")
