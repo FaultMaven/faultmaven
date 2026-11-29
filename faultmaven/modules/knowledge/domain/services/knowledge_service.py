@@ -37,7 +37,6 @@ from typing import (
     Optional,
     Sequence,
     Set,
-    Tuple,
 )
 
 import anyio
@@ -375,7 +374,6 @@ _WORD_MARKS = "".join(
     if unicodedata.category(char) in ("Mn", "Mc")
     and not any(low <= ord(char) <= high for low, high in _NOT_WORD_MARK_BLOCKS)
 )
-_WORD_MARK_SET = frozenset(_WORD_MARKS)
 
 
 def _class_ranges(chars: str) -> str:
@@ -489,8 +487,10 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     position = -1
     matched_len = 0
 
+    phrase = " ".join(query_tokens)
     if len(query_tokens) > 1:
-        position, matched_len = _phrase_span(lowered, query_tokens)
+        position = lowered.find(phrase)
+        matched_len = len(phrase)
 
     if position < 0:
         # The first query token that is one of the content's words, found with
@@ -534,38 +534,6 @@ def _token_position(lowered: str, token: str) -> int:
     the words ``_tokenize`` finds, so the two agree by construction (#3157)."""
     matches = _token_re(lowered).finditer(lowered)
     return next((m.start() for m in matches if m.group() == token), -1)
-
-
-def _phrase_span(lowered: str, query_tokens: List[str]) -> Tuple[int, int]:
-    """Offset and length of the query phrase in ``lowered``, or ``(-1, 0)``.
-
-    ``main``'s first verbatim occurrence, unless a word mark joins it to the
-    word before or after it, where the scorer sees no phrase (#3157); then the
-    scorer's own test, the query's tokens consecutive among the content's
-    words. Each is one linear pass."""
-    phrase = " ".join(query_tokens)
-    at = lowered.find(phrase)
-    if at < 0 or not _joined_by_mark(lowered, at, at + len(phrase)):
-        return at, len(phrase)
-    matches = list(_TOKEN_RE.finditer(lowered))
-    words = f" {' '.join(match.group() for match in matches)} "
-    hit = words.find(f" {phrase} ")
-    if hit < 0:
-        return -1, 0
-    first = words.count(" ", 0, hit)  # one space before each earlier word
-    last = matches[first + len(query_tokens) - 1]
-    return matches[first].start(), last.end() - matches[first].start()
-
-
-def _joined_by_mark(lowered: str, start: int, end: int) -> bool:
-    """Whether a word mark joins ``lowered[start:end]`` to the word after it,
-    or ends a word just before it."""
-    if lowered[end : end + 1] in _WORD_MARK_SET:
-        return True
-    before = start
-    while before > 0 and lowered[before - 1] in _WORD_MARK_SET:
-        before -= 1
-    return 0 < before < start and bool(_MAIN_TOKEN_RE.match(lowered, before - 1))
 
 
 def _cut_to_query_limit(query: str) -> str:

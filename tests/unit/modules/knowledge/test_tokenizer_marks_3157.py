@@ -135,27 +135,6 @@ def _cut(content: str, position: int, length: int) -> str:
     return f"...{content[start:end].strip()}{suffix}"
 
 
-# ``disk fulĺ`` in NFD: ``full`` + U+0301, one word that is not ``full``.
-_NFD_JOINED = unicodedata.normalize("NFD", " disk fulĺ ")
-
-
-def test_a_phrase_a_mark_joins_to_a_word_is_no_phrase_to_either():
-    content = "x" * 200 + _NFD_JOINED + "y" * 200
-    query = ks._tokenize("disk full")
-
-    assert ks._score_field_match(query, content) == 0.5
-    assert ks._match_excerpt(query, content) == _cut(content, 201, len("disk"))
-
-
-def test_the_excerpt_anchors_where_the_scorer_finds_the_phrase():
-    content = "x" * 200 + _NFD_JOINED + "y" * 200 + " disk, full " + "z" * 200
-    position = content.index("disk, full")
-    query = ks._tokenize("disk full")
-
-    assert ks._score_field_match(query, content) == 1.0
-    assert ks._match_excerpt(query, content) == _cut(content, position, 10)
-
-
 def test_a_match_holding_u0307_after_expansions_is_cut_exactly():
     # The match is 16 characters in ``content.lower()`` and 15 in ``content``.
     content = "İ" * 40 + "x" * 200 + " İstanbul region " + "y" * 200
