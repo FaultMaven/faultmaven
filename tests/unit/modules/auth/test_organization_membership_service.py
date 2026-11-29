@@ -42,7 +42,10 @@ from faultmaven.modules.auth.domain.services.organization_membership_service imp
     MembershipWriteMisscoped,
     OrganizationMembershipService,
 )
-from faultmaven.modules.auth.exceptions import TokenRevocationIncomplete
+from faultmaven.modules.auth.exceptions import (
+    TokenRevocationIncomplete,
+    revocation_watermark,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -395,20 +398,16 @@ def test_both_misscoped_errors_share_a_base(misscoped):
 # --- the half-state states what the write and the revocation returned (#3010)
 
 
-def _late_stamp():
-    return TokenRevocationIncomplete(
-        "no final stamp landed within the allowance in 3 attempts",
-        error_code="REVOCATION_STAMP_LATE",
-        watermark_before=REVOKED_AT,
-    )
-
-
-async def test_a_late_stamp_reports_the_watermark_in_force(
-    service, auth_service, caplog
+@pytest.mark.parametrize("code", ["REVOCATION_STAMP_LATE", "REVOCATION_STAMP_FAILED"])
+async def test_a_watermark_in_force_is_reported_with_its_residual(
+    service, auth_service, caplog, code
 ):
-    """Every write landed, the last one late: a watermark IS in force, so the
-    sentence never says the tokens are STILL VALID or the watermark unwritten."""
-    auth_service.revoke_user_tokens.side_effect = _late_stamp()
+    """A watermark IS in force, so the sentence never says the tokens are STILL
+    VALID or the watermark unwritten; no final stamp was confirmed within the
+    allowance, so it names what may survive. One clause for every mode."""
+    auth_service.revoke_user_tokens.side_effect = TokenRevocationIncomplete(
+        "x", error_code=code, watermark_before=REVOKED_AT
+    )
 
     with (
         caplog.at_level(logging.ERROR, logger=membership_module.logger.name),
@@ -419,21 +418,20 @@ async def test_a_late_stamp_reports_the_watermark_in_force(
     assert str(exc.value) == (
         f"User {USER_ID} was removed from organization {ORG_ID}, but a revocation "
         f"watermark at or after {REVOKED_AT.isoformat()} IS in force, so tokens "
-        "issued up to it are refused, but a final stamp covering clock skew "
-        "between replicas was not confirmed "
-        "(TokenRevocationIncomplete[REVOCATION_STAMP_LATE]): a token minted "
-        "around this call on a replica whose clock runs ahead may survive. "
-        "Re-run the removal — it is idempotent and will bump the watermark even "
+        "issued up to it are refused, but no final stamp was confirmed within the "
+        f"clock allowance (TokenRevocationIncomplete[{code}]): a token minted "
+        "while this call ran, on any replica, may survive. Re-run the removal — it is idempotent and will bump the watermark even "
         "though the membership row is already gone."
     )
     assert (exc.value.write_matched, exc.value.watermark_before) == (True, REVOKED_AT)
     [record] = caplog.records
     assert record.getMessage() == (
         "Membership write ran but token revocation did not complete "
-        "(TokenRevocationIncomplete[REVOCATION_STAMP_LATE]); watermark in force: "
+        f"(TokenRevocationIncomplete[{code}]); watermark in force: "
         f"{REVOKED_AT.isoformat()}"
     )
-    assert (record.organization_id, record.user_id) == (ORG_ID, USER_ID)
+    assert (record.organization_id, record.target_user_id) == (ORG_ID, USER_ID)
+    assert not hasattr(record, "user_id"), "user_id is the acting user's key"
 
 
 async def test_a_delete_that_matched_nothing_is_never_reported_as_removed(
@@ -471,9 +469,11 @@ async def test_a_role_update_that_matched_nothing_is_never_reported_as_set(
         "revocation watermark could not be written: RuntimeError."
     )
     assert message.endswith(
-        "Re-run the same call: it revokes even when no row matches."
+        "Their outstanding tokens are STILL VALID. Re-run the same call: it "
+        "revokes even when no row matches."
     )
     assert "was set to" not in message
+    assert "PREVIOUS role" not in message
     assert exc.value.write_matched is False
 
 
@@ -519,7 +519,7 @@ async def test_a_cancellation_after_the_delete_logs_the_half_state_and_propagate
         "membership row is already gone."
     )
     assert record.interrupted == "CancelledError"
-    assert record.user_id == USER_ID
+    assert record.target_user_id == USER_ID
 
 
 def test_a_keyboard_interrupt_takes_the_same_arm(service, auth_service, caplog):
@@ -530,10 +530,21 @@ def test_a_keyboard_interrupt_takes_the_same_arm(service, auth_service, caplog):
 
     with (
         caplog.at_level(logging.ERROR, logger=membership_module.logger.name),
-        pytest.raises(KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt) as interrupted,
     ):
         coroutine.send(None)
 
+    assert interrupted.value.membership_write_ran is True
     [record] = _interrupted_records(caplog)
     assert "interrupted (KeyboardInterrupt)" in record.getMessage()
     assert record.interrupted == "KeyboardInterrupt"
+
+
+def test_only_an_exact_datetime_is_a_watermark():
+    class Clock(datetime):
+        def isoformat(self, *args, **kwargs):
+            return "text a subclass chose"
+
+    late = TokenRevocationIncomplete("x", error_code="REVOCATION_STAMP_LATE")
+    late.watermark_before = Clock(2026, 8, 12, tzinfo=timezone.utc)
+    assert revocation_watermark(late) is None

@@ -110,12 +110,12 @@ class TokenClientMismatchError(TokenError):
 
 
 class TokenRevocationIncomplete(ServiceError):
-    """``AuthService.revoke_user_tokens`` did not complete, and which write landed.
+    """``AuthService.revoke_user_tokens`` did not complete, and which writes returned.
 
     ``error_code`` names the mode: ``NO_REVOCATION_STORE``,
     ``REVOCATION_WRITE_FAILED`` (the first write raised),
     ``REVOCATION_STAMP_FAILED`` (a final stamp write raised after the first
-    landed) or ``REVOCATION_STAMP_LATE`` (no final stamp landed within the
+    returned) or ``REVOCATION_STAMP_LATE`` (no final stamp landed within the
     allowance). ``watermark_before`` is the newest watermark a write returned
     for (the first write, or the last stamp), or ``None`` (#3010).
     """
@@ -136,12 +136,12 @@ class TokenRevocationIncomplete(ServiceError):
 
 def revocation_watermark(exc: BaseException) -> Optional[datetime]:
     """The watermark ``exc`` reports in force: a :class:`TokenRevocationIncomplete`'s
-    ``watermark_before`` when it is a ``datetime`` our code set, else ``None``.
+    ``watermark_before`` when it is exactly a ``datetime``, else ``None``.
     Holds no exception text (the log-message census's safe call, #2889)."""
     if not isinstance(exc, TokenRevocationIncomplete):
         return None
     watermark = exc.watermark_before
-    return watermark if isinstance(watermark, datetime) else None
+    return watermark if type(watermark) is datetime else None
 
 
 class SessionError(AuthException):

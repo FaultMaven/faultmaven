@@ -643,6 +643,25 @@ async def test_an_interrupt_prints_the_recovery_and_propagates(wiring, capsys):
     )
 
 
+async def test_an_interrupt_during_the_delete_does_not_claim_the_write_ran(
+    wiring, capsys
+):
+    """The service marks an interruption only once the write has run."""
+    wiring.orgs.remove_member.side_effect = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await _remove()
+
+    out = capsys.readouterr().out
+    assert (
+        "Interrupted during the removal: whether the membership write ran is "
+        "unknown, and no revocation was written. Re-run this command; if it "
+        "reports the user is not a member, re-run with --finish-interrupted."
+    ) in out
+    assert "after the membership write ran" not in out
+    wiring.auth_service.revoke_user_tokens.assert_not_awaited()
+
+
 async def test_a_delete_that_matches_nothing_is_not_reported_as_success(wiring, capsys):
     """The command read the row as present, then deleted nothing.
 

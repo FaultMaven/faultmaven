@@ -79,7 +79,7 @@ iterating alone reads nothing.
 **Safe forms**: a call in :data:`SAFE_CALLS` (``exception_log_name(e)``,
 ``type(e)``, ``len(result.stderr)``, ``_arrived_cancelled(e)``,
 ``counts_against_breaker(e)`` and ``is_database_unavailable(e)``, which return a
-``bool``, ``revocation_watermark(e)``, a ``datetime`` our code set or ``None``,
+``bool``, ``revocation_watermark(e)``, exactly a ``datetime``, or ``None``,
 ``describe_request_body(exc.body)``, a body's type and size,
 ``_provider_codes(e)``, a first-party status and a pattern-checked code, ...);
 ``refusal_text(e)`` (:data:`CLI_SAFE_CALLS`), which returns an audited

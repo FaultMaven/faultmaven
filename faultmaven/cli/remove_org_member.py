@@ -391,10 +391,10 @@ async def remove_org_member(
                 "else.\n"
                 "   ONLY if you saw this exact command exit "
                 f"{EXIT_REVOCATION_INCOMPLETE} for this exact organization — "
-                "membership removed, revocation not written — or saw it "
-                "interrupted after it reported that the membership write ran, "
-                "re-run with --finish-interrupted to write that outstanding "
-                "revocation. Do not reach for that flag to get past this message."
+                "the membership write ran, the revocation did not complete — or "
+                "saw it interrupted during or after the membership write, re-run "
+                "with --finish-interrupted to write that outstanding revocation. "
+                "Do not reach for that flag to get past this message."
             )
             return 1
         print(
@@ -440,14 +440,22 @@ async def remove_org_member(
             "the user is no longer a member."
         )
         return EXIT_REVOCATION_INCOMPLETE
-    except asyncio.CancelledError:
-        # Ctrl-C under asyncio.run arrives here as a cancellation; the service
-        # logged the half-state on stderr, and this names the recovery (#3011).
-        print(
-            "\n❌ Interrupted after the membership write ran: the revocation may "
-            "not have landed. Re-run this command; if it reports the user is not "
-            "a member, re-run with --finish-interrupted."
-        )
+    except asyncio.CancelledError as exc:
+        # Ctrl-C under asyncio.run arrives here as a cancellation. The service
+        # marks it once the write has run, and logs the half-state (#3011).
+        if getattr(exc, "membership_write_ran", False):
+            print(
+                "\n❌ Interrupted after the membership write ran: the revocation "
+                "may not have landed. Re-run this command; if it reports the user "
+                "is not a member, re-run with --finish-interrupted."
+            )
+        else:
+            print(
+                "\n❌ Interrupted during the removal: whether the membership write "
+                "ran is unknown, and no revocation was written. Re-run this "
+                "command; if it reports the user is not a member, re-run with "
+                "--finish-interrupted."
+            )
         raise
     except DBAPIError as exc:
         if not is_last_admin_violation(exc):
@@ -545,8 +553,9 @@ def main() -> None:
         action="store_true",
         help=(
             "Write the revocation for a user who is already not a member — the "
-            "recovery path after a run that removed the membership but failed to "
-            f"revoke (exit {EXIT_REVOCATION_INCOMPLETE})"
+            f"recovery path after a run that exited {EXIT_REVOCATION_INCOMPLETE} "
+            "(the membership write ran but the revocation did not complete) or "
+            "was interrupted, when a re-run reports the user is not a member"
         ),
     )
     args = parser.parse_args()

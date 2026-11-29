@@ -437,16 +437,23 @@ async def test_three_slow_final_stamps_fail_the_revocation(store):
     [(1, "REVOCATION_WRITE_FAILED", None), (2, "REVOCATION_STAMP_FAILED", 0.1)],
 )
 async def test_a_failed_write_names_its_mode_and_the_watermark_in_force(
-    store, fail, code, in_force
+    store, fail, code, in_force, caplog
 ):
     """#3010: the first write raising leaves no watermark; a final stamp raising
-    leaves the first write's in force. The store's failure is the cause."""
+    leaves the first write's in force. The store's failure is the cause, and the
+    log names both in ``exception_log_name``'s grammar."""
     t = _anchor()
     with (
+        caplog.at_level(logging.ERROR, logger=auth_module.logger.name),
         _revoker_clock(t + 0.1, t + 0.2),
         pytest.raises(TokenRevocationIncomplete) as refused,
     ):
         await _auth_service(_Holding(store, fail={fail})).revoke_user_tokens(USER_ID)
+
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+        f"Failed to revoke user tokens: TokenRevocationIncomplete[{code}] "
+        "<- ConnectionError"
+    ]
 
     assert refused.value.error_code == code
     expected = None if in_force is None else _at(t + in_force)

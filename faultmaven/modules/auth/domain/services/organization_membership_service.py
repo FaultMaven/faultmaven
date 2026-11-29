@@ -128,10 +128,10 @@ class MembershipRemovalIncomplete(Exception):
     """The delete ran but the revocation did not complete.
 
     The dangerous half-state, named rather than swallowed. Raised only after the
-    delete has run, so it always means "half done" — never "nothing happened".
-    ``write_matched`` says whether the delete matched a row (False: the user may
-    still be a member) and ``watermark_before`` the revocation watermark known
-    to be in force, or ``None``; the message states both (#3010).
+    delete has run. ``write_matched`` says whether it matched a row (False:
+    nothing may have changed, and the user may still be a member) and
+    ``watermark_before`` the revocation watermark known to be in force, or
+    ``None``; the message states both (#3010).
 
     Recovery is to re-run the same call: :meth:`OrganizationMembershipService.remove_member`
     is idempotent and bumps the watermark even when there is no row left to
@@ -275,12 +275,15 @@ class OrganizationMembershipService:
         to retry the wrong thing — or to report the operation as done. (#767
         posture: never report a revocation that did not land.) The sentence
         states what the write and the revocation returned (#3010); an
-        interruption logs it, awaiting nothing, and propagates (#3011).
+        interruption logs it, awaiting nothing, marks the exception
+        ``membership_write_ran`` and propagates (#3011).
         """
         lead = what_landed if write_matched else matched_nothing
         if not write_matched:
+            still_valid = "Their outstanding tokens are STILL VALID."
             retry_hint = "Re-run the same call: it revokes even when no row matches."
-        ids = {"organization_id": organization_id, "user_id": user_id, **log_extra}
+        ids = {"organization_id": organization_id, "target_user_id": user_id}
+        ids.update(log_extra)
         try:
             return await self._auth_service.revoke_user_tokens(user_id)
         except Exception as exc:
@@ -300,10 +303,10 @@ class OrganizationMembershipService:
             else:
                 tokens = (
                     f"a revocation watermark at or after {watermark.isoformat()} "
-                    "IS in force, so tokens issued up to it are refused, but a "
-                    "final stamp covering clock skew between replicas was not "
-                    f"confirmed ({exception_log_name(exc)}): a token minted around "
-                    "this call on a replica whose clock runs ahead may survive."
+                    "IS in force, so tokens issued up to it are refused, but no "
+                    "final stamp was confirmed within the clock allowance "
+                    f"({exception_log_name(exc)}): a token minted while this call "
+                    "ran, on any replica, may survive."
                 )
             error = incomplete(f"{lead}, but {tokens} {retry_hint}")
             error.write_matched = write_matched
@@ -317,6 +320,7 @@ class OrganizationMembershipService:
                 f"{retry_hint}",
                 extra={**ids, "interrupted": exception_class_name(exc)},
             )
+            exc.membership_write_ran = True
             raise
 
     async def remove_member(
@@ -354,9 +358,10 @@ class OrganizationMembershipService:
             MembershipRemovalMisscoped: The bound tenant context names a
                 different enterprise, so the delete would silently match
                 nothing. Raised before any write.
-            MembershipRemovalIncomplete: The delete landed but the watermark was
-                not written. The caller must NOT report the removal as complete;
-                re-running finishes it.
+            MembershipRemovalIncomplete: The delete ran but the revocation did
+                not complete; the message says whether a row matched and whether
+                a watermark is in force. The caller must NOT report the removal
+                as complete; re-running finishes it.
         """
         self._require_bound_to(
             enterprise_id,
@@ -391,7 +396,7 @@ class OrganizationMembershipService:
             "Organization membership removed and tokens revoked",
             extra={
                 "organization_id": organization_id,
-                "user_id": user_id,
+                "target_user_id": user_id,
                 "membership_removed": membership_removed,
                 "revoked_before": revoked_before.isoformat(),
             },
@@ -453,10 +458,12 @@ class OrganizationMembershipService:
             MembershipRoleChangeMisscoped: The bound tenant context names a
                 different enterprise, so the update would silently match
                 nothing. Raised before any write.
-            MembershipRoleChangeIncomplete: The role was written but the
-                watermark was not. The caller must NOT report the change as
-                complete — on a demotion the member still holds the old role in
-                every outstanding token. Re-running finishes it.
+            MembershipRoleChangeIncomplete: The role write ran but the
+                revocation did not complete; the message says whether a row
+                matched and whether a watermark is in force. The caller must NOT
+                report the change as complete — on a demotion the member may
+                still hold the old role in outstanding tokens. Re-running
+                finishes it.
         """
         self._require_bound_to(
             enterprise_id,
@@ -497,7 +504,7 @@ class OrganizationMembershipService:
             "Organization member role set and tokens revoked",
             extra={
                 "organization_id": organization_id,
-                "user_id": user_id,
+                "target_user_id": user_id,
                 "role_id": role_id,
                 "role_changed": role_changed,
                 "revoked_before": revoked_before.isoformat(),

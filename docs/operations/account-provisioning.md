@@ -440,7 +440,9 @@ This removes the membership **and** revokes that user's tokens as one operation
 working until they expire. If a run exits 3 (the membership write ran but the
 revocation did not complete), re-run as its message directs: with
 `--finish-interrupted` after a removal that landed, as it is when the delete
-matched no row.
+matched no row. A run interrupted with Ctrl-C prints a recovery line and ends
+with a `KeyboardInterrupt` traceback: re-run it, and if it reports the user is
+not a member, re-run with `--finish-interrupted`.
 
 Removing the WorkOS user or their organization membership stops future sign-ins,
 but does **not** revoke tokens FaultMaven has already minted. Do both.

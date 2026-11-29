@@ -648,6 +648,7 @@ Read the exit code:
 | 2 | A bad flag (argparse usage error) — nothing was written |
 | 3 | The membership write ran but the revocation did not complete (the message says whether a row matched and whether a watermark is in force); re-run as the message directs |
 | 4 | Revocation landed, membership row **not** deleted: sessions are dead but the row may survive, and with it access on the next login. Verify the row before treating them as removed |
+| Interrupted (Ctrl-C) | The run prints a recovery line and ends with a `KeyboardInterrupt` traceback. Re-run the command; if it reports the user is not a member, re-run with `--finish-interrupted` |
 
 Do **not** do this with two SQL statements. The second one is the one that
 actually ends the session, and it is the one that gets forgotten.

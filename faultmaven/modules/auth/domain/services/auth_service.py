@@ -750,7 +750,8 @@ class AuthService:
             TokenRevocationIncomplete: The revocation could not be recorded —
                 any write failed, or no final stamp landed within the
                 allowance; its ``error_code`` names which, and its
-                ``watermark_before`` the newest watermark that landed (#3010).
+                ``watermark_before`` the newest watermark a write returned
+                for (#3010).
                 Callers must not report a revocation as successful when this
                 raises.
         """
@@ -801,7 +802,8 @@ class AuthService:
         except Exception as e:
             code = "REVOCATION_STAMP_FAILED" if in_force else "REVOCATION_WRITE_FAILED"
             logger.error(
-                f"Failed to revoke user tokens: {code} <- {exception_log_name(e)}"
+                f"Failed to revoke user tokens: TokenRevocationIncomplete[{code}] "
+                f"<- {exception_log_name(e)}"
             )
             raise TokenRevocationIncomplete(
                 str(e), error_code=code, watermark_before=in_force
