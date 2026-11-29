@@ -646,7 +646,7 @@ Read the exit code:
 | 0 | Done: membership removed, tokens revoked |
 | 1 | Refused — nothing was written |
 | 2 | A bad flag (argparse usage error) — nothing was written |
-| 3 | Membership removed, revocation did **not** land: they are out of the org with live tokens. Re-run with `--finish-interrupted` |
+| 3 | The membership write ran but the revocation did not complete (the message says whether a row matched and whether a watermark is in force); re-run as the message directs |
 | 4 | Revocation landed, membership row **not** deleted: sessions are dead but the row may survive, and with it access on the next login. Verify the row before treating them as removed |
 
 Do **not** do this with two SQL statements. The second one is the one that

@@ -43,8 +43,9 @@ AUDITED_REFUSALS = frozenset(
         "faultmaven.modules.auth.domain.services.organization_membership_service"
         ".MembershipRemovalMisscoped",
         # 1 raise (through ``incomplete``, shared with the role change):
-        # ``what_landed``, ``still_valid`` and ``retry_hint`` are ids and
-        # literals, and the caught failure is named by exception_log_name.
+        # ``what_landed``, ``matched_nothing``, ``still_valid`` and
+        # ``retry_hint`` are ids and literals, the watermark is
+        # revocation_watermark's, and the failure is named by exception_log_name.
         "faultmaven.modules.auth.domain.services.organization_membership_service"
         ".MembershipRemovalIncomplete",
         # 1 raise: the setting's name and literals.

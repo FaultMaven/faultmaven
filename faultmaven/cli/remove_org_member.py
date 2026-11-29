@@ -74,8 +74,9 @@ Exit codes
 | 0 | success, or a dry run |
 | 1 | refused: not found, not a member, nothing that can revoke — nothing written |
 | 2 | argparse usage error (a bad flag), reserved by argparse — nothing written |
-| 3 | the membership was removed but the revocation did NOT land; re-run with
-     ``--finish-interrupted`` |
+| 3 | the membership write ran but the revocation did not complete (the
+     message says whether a row matched and whether a watermark is in force);
+     re-run as the message directs |
 | 4 | the revocation landed but the membership row was not deleted; the row may
      survive and with it access on the next login |
 """
@@ -86,6 +87,7 @@ from __future__ import annotations
 from faultmaven.cli import _log_chain  # isort: skip
 
 import argparse
+import asyncio
 import sys
 
 from faultmaven.cli._confirmation import require_confirmation
@@ -102,11 +104,10 @@ _SUMMARY = (
     "as one operation."
 )
 
-#: Exit code for the half-state: membership gone, tokens still live. The one
+#: Exit code for the half-state: write ran, revocation incomplete. The one
 #: outcome that leaves the deployment in a state an operator MUST come back to,
 #: so it gets its own code. Deliberately **not** 2 — argparse exits 2 on any
-#: usage error, and a mistyped flag must not be readable as "the membership was
-#: removed but the revocation did not land".
+#: usage error, and a mistyped flag must not be readable as a half-state.
 EXIT_REVOCATION_INCOMPLETE = 3
 
 #: Exit code for the other anomaly: the revocation landed but the membership row
@@ -390,9 +391,10 @@ async def remove_org_member(
                 "else.\n"
                 "   ONLY if you saw this exact command exit "
                 f"{EXIT_REVOCATION_INCOMPLETE} for this exact organization — "
-                "membership removed, revocation not written — re-run with "
-                "--finish-interrupted to write that outstanding revocation. Do not "
-                "reach for that flag to get past this message."
+                "membership removed, revocation not written — or saw it "
+                "interrupted after it reported that the membership write ran, "
+                "re-run with --finish-interrupted to write that outstanding "
+                "revocation. Do not reach for that flag to get past this message."
             )
             return 1
         print(
@@ -423,13 +425,30 @@ async def remove_org_member(
         print(f"\n❌ {refusal_text(exc)}")
         # The sentence is the service's, shared with callers for whom an
         # identical retry is right; a plain re-run of THIS command refuses a
-        # non-member, so the recovery is named here (#3008 review).
+        # non-member, so the recovery is named here (#3008 review); a row read
+        # as present that the delete did not match may survive (#3010).
+        if current_role_id is not None and not exc.write_matched:
+            print(
+                "   To finish: re-run this command as it is. Add "
+                "--finish-interrupted only if that run reports the user is not "
+                "a member."
+            )
+            return EXIT_REVOCATION_INCOMPLETE
         print(
             "   To finish: re-run this command with --finish-interrupted to "
             "write the outstanding revocation. A plain re-run refuses, because "
             "the user is no longer a member."
         )
         return EXIT_REVOCATION_INCOMPLETE
+    except asyncio.CancelledError:
+        # Ctrl-C under asyncio.run arrives here as a cancellation; the service
+        # logged the half-state on stderr, and this names the recovery (#3011).
+        print(
+            "\n❌ Interrupted after the membership write ran: the revocation may "
+            "not have landed. Re-run this command; if it reports the user is not "
+            "a member, re-run with --finish-interrupted."
+        )
+        raise
     except DBAPIError as exc:
         if not is_last_admin_violation(exc):
             raise

@@ -65,6 +65,7 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
     revocation_reason,
 )
 from faultmaven.modules.auth.domain.services.sso_login_service import SSOLoginService
+from faultmaven.modules.auth.exceptions import TokenRevocationIncomplete
 from faultmaven.modules.auth.infrastructure.stores.token_revocation_store import (
     RedisTokenRevocationStore,
     SqlTokenRevocationStore,
@@ -412,18 +413,55 @@ async def test_a_final_stamp_slower_than_the_allowance_is_stamped_again(store, a
 
 async def test_three_slow_final_stamps_fail_the_revocation(store):
     """Review fix 1: past three final stamps, each landing later than the
-    allowance after its capture, the revocation fails closed."""
+    allowance after its capture, the revocation fails closed. It names the mode
+    and the last stamp, which landed and is in force (#3010)."""
     t = _anchor()
     holding = _Holding(store)
     with (
         _revoker_clock(
             *(t + i / 10 for i in range(1, 5)), monotonic=(0, 1, 1, 2, 2, 3)
         ),
-        pytest.raises(ServiceError),
+        pytest.raises(TokenRevocationIncomplete) as refused,
     ):
         await _auth_service(holding).revoke_user_tokens(USER_ID)
 
     assert len(holding.writes) == 4
+    assert refused.value.error_code == "REVOCATION_STAMP_LATE"
+    assert refused.value.watermark_before == _at(t + 0.4) + timedelta(seconds=A)
+    assert refused.value.__cause__ is None
+    assert str(refused.value).startswith("Token revocation failed: no final stamp")
+
+
+@pytest.mark.parametrize(
+    ("fail", "code", "in_force"),
+    [(1, "REVOCATION_WRITE_FAILED", None), (2, "REVOCATION_STAMP_FAILED", 0.1)],
+)
+async def test_a_failed_write_names_its_mode_and_the_watermark_in_force(
+    store, fail, code, in_force
+):
+    """#3010: the first write raising leaves no watermark; a final stamp raising
+    leaves the first write's in force. The store's failure is the cause."""
+    t = _anchor()
+    with (
+        _revoker_clock(t + 0.1, t + 0.2),
+        pytest.raises(TokenRevocationIncomplete) as refused,
+    ):
+        await _auth_service(_Holding(store, fail={fail})).revoke_user_tokens(USER_ID)
+
+    assert refused.value.error_code == code
+    expected = None if in_force is None else _at(t + in_force)
+    assert refused.value.watermark_before == expected
+    assert isinstance(refused.value.__cause__, ConnectionError)
+    assert str(refused.value).startswith("Token revocation failed: ")
+
+
+async def test_no_store_names_its_mode():
+    with pytest.raises(TokenRevocationIncomplete) as refused:
+        await _auth_service(None).revoke_user_tokens(USER_ID)
+
+    assert refused.value.error_code == "NO_REVOCATION_STORE"
+    assert refused.value.watermark_before is None
+    assert isinstance(refused.value, ServiceError)
 
 
 async def test_only_a_revocations_first_write_sweeps():
