@@ -101,7 +101,10 @@ class InvestigationProgressSummary(BaseModel):
 
     completed_stage_gates: List[str] = Field(
         default_factory=list,
-        description="Completed stage-gate milestones (e.g. mitigation_accepted, solution_verified)",
+        description=(
+            "Completed stage-gate milestones (e.g. mitigation_accepted, "
+            "solution_verified), as `CaseDetail.milestones_completed` lists them"
+        ),
     )
 
     current_stage: InvestigationStage = Field(
@@ -295,7 +298,8 @@ class ResolutionSummary(BaseModel):
     milestones_completed: int = Field(
         ge=0,
         description=(
-            "Count of milestones completed over the case's life. A raw count, "
+            "Count of the milestones `CaseDetail.milestones_completed` lists. "
+            "A raw count, "
             "not a fraction: milestones complete opportunistically and a case "
             "can resolve without traversing the mitigation path, so there is no "
             "fixed total to compare against."

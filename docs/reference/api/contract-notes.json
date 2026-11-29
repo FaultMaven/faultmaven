@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.5.0",
+  "contractVersion": "16.6.0",
   "entries": [
+    {
+      "body": "The field published the case's raw milestone flags, so a closed case whose\nverified mitigation later relapsed exported \"mitigation verified\" while its\nreport left it out. Now `GET /cases/{case_id}`, `GET /admin/cases/{case_id}`\nand `GET /cases/{case_id}/ui` read the record's `milestones_shown` (#2615 stage\nS4a). On every other case the list is unchanged. A case saved before the\nrecord existed lists no milestones until `fm-backfill-case-outcome` writes its\nrecord.\n\nMINOR: same shape; a value's meaning narrows to what the report states, as\nruled on #2615 (Q3 (a)).",
+      "level": "MINOR",
+      "title": "`CaseDetail.milestones_completed` lists the milestones the case's outcome record shows, the list its report states: a mitigation verified and then seen relapsing on a bound re-check is no longer listed (#2609). `CaseUIResponse`'s `completed_indicators`, `completed_stage_gates` and `resolution_summary.milestones_completed` read the same list.",
+      "version": "16.6.0"
+    },
     {
       "body": "The case read behind both (`CaseService.get_case`) answered every failure as\n\"no such case\", so an operator was told an existing case did not exist. It now\nraises: a database timeout or an unreachable database is the request\nboundary's 503 (15.15.0), any other failure of the read a 500. A missing case\nis still 404, and the access-audit row is still written before the read.\n\nMINOR: a failure's status moves from 404 to 503 or 500, and a response is\nnewly declared; no request that succeeded answers differently.",
       "level": "MINOR",

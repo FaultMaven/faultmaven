@@ -1,0 +1,316 @@
+{
+  "closed_false_alarm": {
+    "closure_reason": "closed_false_alarm",
+    "milestones_completed": [],
+    "state": "closed",
+    "summary_closure_reason": "closed_false_alarm",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "No closure summary generated: no evidence, hypotheses, or completed milestones to summarize.",
+          "report_type": "closure_summary",
+          "status": "skipped"
+        }
+      ],
+      "resolution_summary.milestones_completed": 0
+    }
+  },
+  "closed_inquiry_only": {
+    "closure_reason": "inquiry_only",
+    "milestones_completed": [],
+    "state": "closed",
+    "summary_closure_reason": "inquiry_only",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "No closure summary generated: no evidence, hypotheses, or completed milestones to summarize.",
+          "report_type": "closure_summary",
+          "status": "skipped"
+        }
+      ],
+      "resolution_summary.milestones_completed": 0
+    }
+  },
+  "closed_insufficient_evidence": {
+    "closure_reason": "closed_insufficient_evidence",
+    "milestones_completed": [],
+    "state": "closed",
+    "summary_closure_reason": "closed_insufficient_evidence",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "No closure summary generated: no evidence, hypotheses, or completed milestones to summarize.",
+          "report_type": "closure_summary",
+          "status": "skipped"
+        }
+      ],
+      "resolution_summary.milestones_completed": 0
+    }
+  },
+  "closed_mitigation_sufficient": {
+    "closure_reason": "mitigation_sufficient",
+    "milestones_completed": [
+      "mitigation_accepted",
+      "mitigation_verified",
+      "symptom_verified"
+    ],
+    "state": "closed",
+    "summary_closure_reason": "mitigation_sufficient",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "Auto-generated on closure",
+          "report_type": "closure_summary",
+          "status": "auto_generated"
+        }
+      ],
+      "resolution_summary.milestones_completed": 3
+    }
+  },
+  "closed_rca_infeasible": {
+    "closure_reason": "closed_rca_infeasible",
+    "milestones_completed": [
+      "mitigation_accepted",
+      "mitigation_verified",
+      "symptom_verified"
+    ],
+    "state": "closed",
+    "summary_closure_reason": "closed_rca_infeasible",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "Auto-generated on closure",
+          "report_type": "closure_summary",
+          "status": "auto_generated"
+        }
+      ],
+      "resolution_summary.milestones_completed": 3
+    }
+  },
+  "closed_resolution_declined": {
+    "closure_reason": "resolution_declined",
+    "milestones_completed": [
+      "symptom_verified"
+    ],
+    "state": "closed",
+    "summary_closure_reason": "resolution_declined",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "Auto-generated on closure",
+          "report_type": "closure_summary",
+          "status": "auto_generated"
+        }
+      ],
+      "resolution_summary.milestones_completed": 1
+    }
+  },
+  "closed_restatement_held": {
+    "closure_reason": "closed_restatement_held",
+    "milestones_completed": [
+      "symptom_verified"
+    ],
+    "state": "closed",
+    "summary_closure_reason": "closed_restatement_held",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "Auto-generated on closure",
+          "report_type": "closure_summary",
+          "status": "auto_generated"
+        }
+      ],
+      "resolution_summary.milestones_completed": 1
+    }
+  },
+  "closed_solution_deferred": {
+    "closure_reason": "solution_deferred",
+    "milestones_completed": [
+      "symptom_verified",
+      "root_cause_identified"
+    ],
+    "state": "closed",
+    "summary_closure_reason": "solution_deferred",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "Auto-generated on closure",
+          "report_type": "closure_summary",
+          "status": "auto_generated"
+        }
+      ],
+      "resolution_summary.milestones_completed": 2
+    }
+  },
+  "inquiry": {
+    "closure_reason": null,
+    "milestones_completed": [],
+    "state": "inquiry",
+    "summary_closure_reason": null,
+    "ui": {}
+  },
+  "investigating_bare": {
+    "closure_reason": null,
+    "milestones_completed": [],
+    "state": "investigating",
+    "summary_closure_reason": null,
+    "ui": {
+      "progress": {
+        "active_hypotheses": 0,
+        "completed_indicators": [],
+        "completed_stage_gates": [],
+        "current_stage": "diagnosis",
+        "total_evidence": 0,
+        "turns_without_progress": 0
+      },
+      "progress_transparency": null
+    }
+  },
+  "investigating_identified": {
+    "closure_reason": null,
+    "milestones_completed": [
+      "symptom_verified",
+      "root_cause_identified"
+    ],
+    "state": "investigating",
+    "summary_closure_reason": null,
+    "ui": {
+      "progress": {
+        "active_hypotheses": 0,
+        "completed_indicators": [
+          "symptom_verified",
+          "root_cause_identified"
+        ],
+        "completed_stage_gates": [],
+        "current_stage": "diagnosis",
+        "total_evidence": 3,
+        "turns_without_progress": 0
+      },
+      "progress_transparency": null
+    }
+  },
+  "investigating_mitigation_verified": {
+    "closure_reason": null,
+    "milestones_completed": [
+      "mitigation_accepted",
+      "mitigation_verified",
+      "symptom_verified"
+    ],
+    "state": "investigating",
+    "summary_closure_reason": null,
+    "ui": {
+      "progress": {
+        "active_hypotheses": 1,
+        "completed_indicators": [
+          "symptom_verified"
+        ],
+        "completed_stage_gates": [
+          "mitigation_accepted",
+          "mitigation_verified"
+        ],
+        "current_stage": "diagnosis",
+        "total_evidence": 3,
+        "turns_without_progress": 0
+      },
+      "progress_transparency": null
+    }
+  },
+  "investigating_stalled": {
+    "closure_reason": null,
+    "milestones_completed": [
+      "symptom_verified",
+      "root_cause_identified"
+    ],
+    "state": "investigating",
+    "summary_closure_reason": null,
+    "ui": {
+      "progress": {
+        "active_hypotheses": 0,
+        "completed_indicators": [
+          "symptom_verified",
+          "root_cause_identified"
+        ],
+        "completed_stage_gates": [],
+        "current_stage": "diagnosis",
+        "total_evidence": 3,
+        "turns_without_progress": 0
+      },
+      "progress_transparency": {
+        "active": true,
+        "cause_assurance": "no_root",
+        "milestone_description": "Propose a concrete fix based on identified root cause",
+        "pending_milestone": "solution_proposed",
+        "repair_type": null,
+        "verification_status": "not_yet_productive"
+      }
+    }
+  },
+  "relapsed_closed": {
+    "closure_reason": "closed_insufficient_evidence",
+    "milestones_completed": [
+      "mitigation_accepted",
+      "mitigation_verified",
+      "symptom_verified"
+    ],
+    "state": "closed",
+    "summary_closure_reason": "closed_insufficient_evidence",
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "Auto-generated on closure",
+          "report_type": "closure_summary",
+          "status": "auto_generated"
+        }
+      ],
+      "resolution_summary.milestones_completed": 3
+    }
+  },
+  "relapsed_investigating": {
+    "closure_reason": null,
+    "milestones_completed": [
+      "mitigation_accepted",
+      "mitigation_verified",
+      "symptom_verified"
+    ],
+    "state": "investigating",
+    "summary_closure_reason": null,
+    "ui": {
+      "progress": {
+        "active_hypotheses": 1,
+        "completed_indicators": [
+          "symptom_verified"
+        ],
+        "completed_stage_gates": [
+          "mitigation_accepted",
+          "mitigation_verified"
+        ],
+        "current_stage": "diagnosis",
+        "total_evidence": 4,
+        "turns_without_progress": 0
+      },
+      "progress_transparency": null
+    }
+  },
+  "resolved": {
+    "closure_reason": null,
+    "milestones_completed": [
+      "solution_accepted",
+      "solution_verified",
+      "symptom_verified",
+      "root_cause_identified",
+      "solution_proposed"
+    ],
+    "state": "resolved",
+    "summary_closure_reason": null,
+    "ui": {
+      "reports_available": [
+        {
+          "reason": "Auto-generated on resolution",
+          "report_type": "resolution_summary",
+          "status": "auto_generated"
+        }
+      ],
+      "resolution_summary.milestones_completed": 5
+    }
+  }
+}

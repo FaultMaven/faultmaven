@@ -19,7 +19,10 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 # Import from contracts.py per Principle 2 (Vertical Modules with Contracts)
-from faultmaven.models.api_models import ProgressTransparencyInfo
+from faultmaven.models.api_models import (
+    ProgressTransparencyInfo,
+    published_milestones,
+)
 from faultmaven.models.case_ui import (
     CaseUIResponse,
     CaseUIResponse_Inquiry,
@@ -184,15 +187,12 @@ def _compute_progress_transparency(
         case.progress.cause_assurance.value if case.progress.cause_assurance else None
     )
 
-    # Completion is read from the canonical ``completed_milestones`` property,
-    # NOT ``getattr(progress, milestone_name)`` (#675): INV-35 removed the
-    # ``root_cause_identified`` boolean (identification is engine-derived from
-    # ``cause_state``) and ``mitigation_verified`` lives on the mitigation
-    # record — a plain getattr returns False for both and would stick the
-    # user-facing pending milestone on root_cause_identified forever after the
-    # cause is identified. ``completed_milestones`` maps every milestone name to
-    # its real signal.
-    completed = set(case.progress.completed_milestones)
+    # Completion is the milestones the case read publishes, the record's
+    # ``milestones_shown`` (#2615 S4a), NOT ``getattr(progress, milestone_name)``
+    # (#675): INV-35 removed the ``root_cause_identified`` boolean and
+    # ``mitigation_verified`` lives on the mitigation record, so a plain getattr
+    # would stick the pending milestone on root_cause_identified forever.
+    completed = set(published_milestones(case))
     milestones = stage_milestones.get(stage_name, [])
     for milestone_name in milestones:
         if milestone_name not in completed:
@@ -269,7 +269,7 @@ def _transform_investigating(case: Case) -> CaseUIResponse_Investigating:
         "solution_accepted",
         "solution_verified",
     }
-    all_completed = case.progress.completed_milestones
+    all_completed = published_milestones(case)
     completed_indicators = [m for m in all_completed if m not in stage_gate_names]
     completed_stage_gates = [m for m in all_completed if m in stage_gate_names]
 
@@ -518,7 +518,7 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
 
     resolution_summary = ResolutionSummary(
         total_duration_minutes=duration_minutes,
-        milestones_completed=len(case.progress.completed_milestones),
+        milestones_completed=len(published_milestones(case)),
         # A hypothesis set aside without ever being worked — retired with no
         # evidence linked and no chain — was considered, not tested.
         hypotheses_tested=sum(

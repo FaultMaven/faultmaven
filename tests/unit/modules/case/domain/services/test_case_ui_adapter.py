@@ -15,12 +15,13 @@ from uuid import uuid4
 
 import pytest
 
+from faultmaven.core.investigation.outcome import record_case_outcome
 from faultmaven.models.case_ui import (
     CaseUIResponse_Inquiry,
     CaseUIResponse_Investigating,
     CaseUIResponse_Resolved,
 )
-from faultmaven.modules.case.contracts import ProblemStatus
+from faultmaven.modules.case.contracts import ProblemStatus, WritePoint
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.conclusion import (
     ConfidenceLevel,
@@ -434,6 +435,8 @@ class TestTransformInvestigating:
     def test_progress_summary(self):
         case = _make_investigating_case()
         case.progress.problem_status = ProblemStatus.VERIFIED
+        # The adapter reads the record a saved case carries (#2615 S4a).
+        record_case_outcome(case, at=WritePoint.CYCLE)
 
         result = transform_case_for_ui(case)
 
@@ -569,6 +572,8 @@ class TestTransformInvestigating:
             )
             for i in range(6)
         ]
+        # The adapter reads the record a saved case carries (#2615 S4a).
+        record_case_outcome(case, at=WritePoint.CYCLE)
 
         result = transform_case_for_ui(case)
 

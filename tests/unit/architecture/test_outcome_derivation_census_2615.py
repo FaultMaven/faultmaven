@@ -40,7 +40,9 @@ Module level is ``<module>``. Three tables:
   every row that reads it (#3053 S3d-4, ruling Q10):
   ``MITIGATION_FLAG_INPUTS``, the stored flag's inputs (it means "the verify
   gate registered", forward-only), and ``RECORD_FIELD_READS``, the record's
-  own relapse-adjusted field.
+  own relapse-adjusted field. ``CLOSURE_REASON_COLUMN_READS`` (#2615 S4a)
+  declares the API models' ``closure_reason`` rows, which read the stored
+  column, the record's input.
 * ``ENTRY_CALLERS`` (pin 5): every reference to an entry in ``ENTRIES``: the
   offer record's three writers (``open_offer``, ``answer_offer``,
   ``lapse_offers``), the transitions' two executors, and the entries that
@@ -621,6 +623,9 @@ FIELD_READS: dict[tuple[str, str], dict[str, int]] = {
     (_CA, "_mitigation_verified"): {"verified": 1},
     (_TT, "confirm_open_offer"): {"closure_reason": 1},
     (_TT, "derive_solution_surface"): {"solution_verified": 1},
+    # The summary gate's milestone leg (``CONTENT_ACCESSORS``): part of the
+    # content predicate, not switched (#2615 S4a); the raw and shown lists are
+    # non-empty together (``test_published_milestones_2615_s4a``).
     (_TT, "should_generate_terminal_summary"): {"completed_milestones": 1},
     (_TT, "shown_milestones"): {"completed_milestones": 1},
     (_INV + "working_conclusion_generator.py", "_generate_next_steps"): {
@@ -628,7 +633,7 @@ FIELD_READS: dict[tuple[str, str], dict[str, int]] = {
     },
     (_API, "AdminCaseMetadata.from_case_metadata"): {"closure_reason": 1},
     (_API, "AdminCaseMetadata.from_summary"): {"closure_reason": 1},
-    (_API, "CaseDetail.from_case"): {"closure_reason": 1, "completed_milestones": 1},
+    (_API, "CaseDetail.from_case"): {"closure_reason": 1},
     (_API, "CaseSummary.from_case"): {"closure_reason": 1},
     # The models themselves: a validator, and the properties built on the fields.
     (_CASE + "domain/models/case.py", "Case.validate_state_timestamp_consistency"): {
@@ -649,9 +654,6 @@ FIELD_READS: dict[tuple[str, str], dict[str, int]] = {
     (_CASE + "domain/services/case_service.py", "CaseService.close_case"): {
         "closure_reason": 1
     },
-    (_UI, "_compute_progress_transparency"): {"completed_milestones": 1},
-    (_UI, "_transform_investigating"): {"completed_milestones": 1},
-    (_UI, "_transform_resolved"): {"completed_milestones": 1},
     # Persistence: the column written and loaded.
     (_PG + "loading.py", "_row_to_case"): {"closure_reason": 1},
     (_PG + "rows.py", "_case_record_params"): {"closure_reason": 2},
@@ -708,13 +710,31 @@ MITIGATION_FLAG_INPUTS: dict[tuple[str, str], str] = {
     "registered verify, relapse-adjusted",
     (_VALIDATOR, "StateValidator._validate_milestone_ordering"): "the "
     "validator: a registered verify needs an accepted mitigation",
-    (_PROGRESS, "InvestigationProgress.completed_milestones"): "the API's "
-    "milestones_completed, moved with S4 (#2609, ruling Q9)",
+    (_PROGRESS, "InvestigationProgress.completed_milestones"): "the raw "
+    "milestone list: the record's input (shown_milestones), the monitor and "
+    "the summary gate read it",
     (_PROGRESS, "MitigationRecord._verified_requires_accepted"): "the model's "
     "own validator",
     (_PROGRESS, "MitigationRecord.settled"): "the one settled rule, "
     "forward-only (ruling Q7): the stage, the monitor and mitigation_settled "
     "read it",
+}
+
+#: The rows of ``FIELD_READS`` under the API models that read
+#: ``closure_reason`` (#2615 S4a, critique point 1), each with why the stored
+#: column is their source: the record's ``closure.reason`` is folded from it,
+#: so reading the record instead is not today's value on a terminal fold that
+#: kept a prior closure, a failed terminal fold, or a case with no record.
+CLOSURE_REASON_COLUMN_READS: dict[tuple[str, str], str] = {
+    (_API, "CaseSummary.from_case"): "the stored column, the record's input "
+    "at a terminal case",
+    (_API, "CaseDetail.from_case"): "the stored column, the record's input "
+    "at a terminal case",
+    (_API, "AdminCaseMetadata.from_summary"): "a DTO attribute of the same "
+    "name: CaseSummary.closure_reason, which reads the column",
+    (_API, "AdminCaseMetadata.from_case_metadata"): "the cases.closure_reason "
+    "SQL column, read through the SECURITY DEFINER listing; switching it is "
+    "a migration",
 }
 
 #: The rows of ``FIELD_READS`` that read the stored
@@ -1584,6 +1604,24 @@ def test_the_held_open_flag_is_read_only_by_its_declared_inputs():
     assert reading == set(HELD_OPEN_FLAG_INPUTS)
     assert {(_CA, "cause_pool_empty_reason"), (_OUTCOME, "_cause")}.isdisjoint(reading)
     assert len(reading) == 6
+
+
+def test_the_api_reads_closure_reason_only_from_its_declared_sources():
+    """#2615 S4a (critique point 1): the API models read ``closure_reason``
+    only at ``CLOSURE_REASON_COLUMN_READS``, which equals their
+    ``FIELD_READS`` rows, and no API or UI adapter row reads the raw
+    milestones."""
+    reading = {
+        key
+        for key, counts in FIELD_READS.items()
+        if key[0] == _API and "closure_reason" in counts
+    }
+    assert reading == set(CLOSURE_REASON_COLUMN_READS)
+    assert not [
+        key
+        for key, counts in FIELD_READS.items()
+        if key[0] in (_API, _UI) and "completed_milestones" in counts
+    ]
 
 
 def test_the_held_open_derivation_has_the_writers_and_the_records_sites():
