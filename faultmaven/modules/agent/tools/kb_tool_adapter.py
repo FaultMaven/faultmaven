@@ -193,7 +193,8 @@ class CaseEvidenceQAAdapter(AgentTool):
                     "description": (
                         "A natural language question about the evidence content. "
                         "E.g., 'what tasks is the executor running?' or "
-                        "'are there any memory-related operations?'"
+                        "'are there any memory-related operations?' At most "
+                        f"{KB_QUERY_MAX_CHARS} characters."
                     ),
                 },
             },
@@ -227,6 +228,21 @@ class CaseEvidenceQAAdapter(AgentTool):
         question = params.get("question", "").strip()
         if not question:
             return ToolResult(success=False, data=None, error="No question provided")
+
+        if len(question) > KB_QUERY_MAX_CHARS:
+            # Refused before any call, in kb_qa's words: it would be sanitized
+            # and embedded whole (#3116 B5b).
+            return ToolResult(
+                success=False,
+                data=None,
+                error=(
+                    f"Case evidence search not run: the question is "
+                    f"{len(question)} characters and the limit is "
+                    f"{KB_QUERY_MAX_CHARS}. Ask one focused question (a symptom, "
+                    "an error message, a component), not pasted output. This "
+                    "says nothing about what the case's evidence holds."
+                ),
+            )
 
         try:
             result = await self._wrapped._arun(

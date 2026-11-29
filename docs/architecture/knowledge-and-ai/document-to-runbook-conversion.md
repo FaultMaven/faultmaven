@@ -145,6 +145,8 @@ Both sources use the same downstream pipeline (LLM generation with canonical tem
 | **Tracking** | `source_type = "document"` on ConversionJob | `source_type = "case"`, `case_id` populated |
 | **Dashboard** | Drafts tab on KB page | Drafts tab on KB page (case-sourced drafts shown with "from case" badge) |
 
+The source material is held to `CASE_SOURCE_MAX_CHARS` (100,000 characters) before redaction: over it whole parts are cut in a fixed order, and a case whose uncut parts alone pass it is refused (`conversion_service/case_source.py`; [Principle 14's in-process table](../core-architecture/architectural-design-principles.md#14-bounded-execution)).
+
 The `ConversionService.convert_from_case()` method constructs a `FailureModeAnalysis` from the case data and calls `_convert_single_failure_mode()` — the same method used for document-driven conversion. This ensures identical template compliance, validation, and quality scoring.
 
 **A case is authored under the case policy, not the document's (#1880).** A case names an incident in its title and statement. A runbook is reusable knowledge. A case also records no technology: what it holds is the user's own service ("checkout"), and a runbook's `service` is the technology ("postgresql"). So the case path supplies no `service`, no `symptom_class` and no title. `_convert_single_failure_mode(case_id=…)` tells the model to write a de-identified failure-mode title and to infer `service` and `symptom_class` from the source material. The id is minted after the write, from the frontmatter the model produced (§5.3), and the draft is named by the produced title. The rules come from `faultmaven/modules/knowledge/domain/case_authoring.py` (`CASE_ID_RULE`, `TECHNOLOGY_RULE`, `DE_IDENTIFICATION_RULES`).
@@ -1032,13 +1034,15 @@ class CaseConversionRequest(BaseModel):
     """Carrier for the case-to-runbook flow (§1.4 'Case Source').
 
     A structured extraction of a RESOLVED Case: case_id, title, description,
-    root_cause(+mechanism), solutions, hypotheses/evidence summaries,
+    root_cause(+mechanism), applied and proposed solutions, the validated
+    hypotheses, the working conclusion (+reasoning) and evidence briefs,
     domain/service/symptom_class/severity, tags, and scope.
     """
     case_id: str
     title: str
     description: str
-    # ...root_cause, solutions, hypotheses_summary, evidence_summary,
+    # ...root_cause, applied_solutions, proposed_solutions, hypotheses_summary,
+    #    working_conclusion, working_conclusion_reasoning, evidence_briefs,
     #    domain, service, symptom_class, severity, tags...
     scope: str = "personal"
 

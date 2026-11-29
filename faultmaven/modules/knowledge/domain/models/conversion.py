@@ -99,6 +99,8 @@ class ConversionErrorCode(str, Enum):
     # Case-conversion errors (case → runbook produce path)
     MISSING_ROOT_CAUSE = "MISSING_ROOT_CAUSE"
     CASE_RUNBOOK_EXISTS = "CASE_RUNBOOK_EXISTS"
+    # Its uncut parts alone are over CASE_SOURCE_MAX_CHARS (#3116 B5b)
+    CASE_SOURCE_TOO_LONG = "CASE_SOURCE_TOO_LONG"
 
     # No extraction worker was free within the bound; retry (#2153)
     CONVERSION_BUSY = "CONVERSION_BUSY"
@@ -303,9 +305,12 @@ class CaseConversionRequest(BaseModel):
     - root_cause: Case.root_cause_conclusion.root_cause
     - root_cause_mechanism: Case.root_cause_conclusion.mechanism
     - root_cause_conditions: Case.root_cause_conclusion.contributing_factors
-    - solutions: Structured text from Case.solutions[] (title, steps, commands, risks)
+    - applied_solutions / proposed_solutions: Structured text from
+      Case.solutions[] (title, steps, commands, risks), by outcome
     - hypotheses_summary: Validated hypothesis statements from Case.hypotheses
-    - evidence_summary: Case.working_conclusion.statement + evidence summaries
+    - working_conclusion / working_conclusion_reasoning:
+      Case.working_conclusion.statement / .reasoning
+    - evidence_briefs: the first 10 Case.evidence[].summary
     - severity: Case.problem_verification.severity (None when not assessed)
 
     No ``service``, and no ``tags``, by design (#1880). A runbook's ``service``
@@ -326,9 +331,14 @@ class CaseConversionRequest(BaseModel):
     # established as a conjunction reaches the runbook whole or the runbook
     # records half a cause — the same defect the resolution summary carried.
     root_cause_conditions: List[str] = Field(default_factory=list)
-    solutions: List[str] = Field(default_factory=list)
+    # Kept apart because the source's cut drops proposed blocks and never an
+    # applied one (#3116 B5b).
+    applied_solutions: List[str] = Field(default_factory=list)
+    proposed_solutions: List[str] = Field(default_factory=list)
     hypotheses_summary: str = ""
-    evidence_summary: str = ""
+    working_conclusion: str = ""
+    working_conclusion_reasoning: str = ""
+    evidence_briefs: List[str] = Field(default_factory=list)
     domain: str = "application"
     symptom_class: List[str] = Field(default_factory=list)
     severity: Optional[str] = None  # None: the case recorded no severity
@@ -409,7 +419,6 @@ class CaseConversionRequest(BaseModel):
                     applied_blocks.append(block)
                 else:
                     proposed_blocks.append(block)
-        solutions = applied_blocks + proposed_blocks
 
         # Hypotheses
         hypotheses = getattr(case, "hypotheses", {}) or {}
@@ -421,19 +430,11 @@ class CaseConversionRequest(BaseModel):
                 validated.append(getattr(h, "statement", None) or str(h))
         hyp_summary = "; ".join(validated) if validated else ""
 
-        # Evidence summary
+        # Working conclusion and evidence
         wc = getattr(case, "working_conclusion", None)
-        ev_summary = ""
-        if wc:
-            ev_summary = getattr(wc, "statement", "") or ""
-            if r := getattr(wc, "reasoning", None):
-                ev_summary += f"\nReasoning: {r}"
         briefs = [
             getattr(e, "summary", None) for e in (getattr(case, "evidence", []) or [])
         ]
-        briefs = [b for b in briefs if b][:10]
-        if briefs:
-            ev_summary += "\n\nKey evidence:\n" + "\n".join(f"- {b}" for b in briefs)
 
         # Resolve `domain` to a ``RunbookDomain`` value so the generated
         # runbook passes validation. The keyword map is intentionally narrow
@@ -456,9 +457,14 @@ class CaseConversionRequest(BaseModel):
             root_cause=root_cause,
             root_cause_mechanism=rc_mechanism,
             root_cause_conditions=rc_conditions,
-            solutions=solutions,
+            applied_solutions=applied_blocks,
+            proposed_solutions=proposed_blocks,
             hypotheses_summary=hyp_summary,
-            evidence_summary=ev_summary,
+            working_conclusion=(getattr(wc, "statement", "") or "") if wc else "",
+            working_conclusion_reasoning=(
+                (getattr(wc, "reasoning", None) or "") if wc else ""
+            ),
+            evidence_briefs=[b for b in briefs if b][:10],
             domain=domain,
             severity=severity.lower() if isinstance(severity, str) else None,
             scope=scope,
