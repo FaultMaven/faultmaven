@@ -442,8 +442,9 @@ revocation did not complete), re-run as its message directs: with
 `--finish-interrupted` after a removal that landed, as it is when the delete
 matched no row. A run interrupted with Ctrl-C ends with a `KeyboardInterrupt`
 traceback. It prints a recovery line when the interrupt lands during the
-removal; if it printed none, nothing was removed. Either way, re-run it, and use
-`--finish-interrupted` only if the re-run reports the user is not a member.
+removal. With or without that line, re-run the command: the re-run reports
+whether the user is still a member. Use `--finish-interrupted` only if it reports
+they are not.
 
 Removing the WorkOS user or their organization membership stops future sign-ins,
 but does **not** revoke tokens FaultMaven has already minted. Do both.
