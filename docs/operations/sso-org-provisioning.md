@@ -646,8 +646,9 @@ Read the exit code:
 | 0 | Done: membership removed, tokens revoked |
 | 1 | Refused — nothing was written |
 | 2 | A bad flag (argparse usage error) — nothing was written |
-| 3 | Membership removed, revocation did **not** land: they are out of the org with live tokens. Re-run with `--finish-interrupted` |
+| 3 | The membership write ran but the revocation did not complete (the message says whether a row matched and whether a watermark is in force); re-run as the message directs |
 | 4 | Revocation landed, membership row **not** deleted: sessions are dead but the row may survive, and with it access on the next login. Verify the row before treating them as removed |
+| Interrupted (Ctrl-C) | The run ends with a `KeyboardInterrupt` traceback. It prints a recovery line when the interrupt lands during the removal. With or without that line, re-run the command: the re-run reports whether the user is still a member. Use `--finish-interrupted` only if it reports they are not |
 
 Do **not** do this with two SQL statements. The second one is the one that
 actually ends the session, and it is the one that gets forgotten.

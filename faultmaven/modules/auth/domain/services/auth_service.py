@@ -47,6 +47,7 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
     revocation_entry_ttl,
     revocation_reason,
 )
+from faultmaven.modules.auth.exceptions import TokenRevocationIncomplete
 from faultmaven.modules.auth.infrastructure.metrics.revocation_metrics import (
     revocation_state_unknown_total,
 )
@@ -746,12 +747,18 @@ class AuthService:
             Tokens whose basis is at or before it are invalid.
 
         Raises:
-            ServiceError: The revocation could not be recorded — any write
-                failed, or no final stamp landed within the allowance. Callers
-                must not report a revocation as successful when this raises.
+            TokenRevocationIncomplete: The revocation could not be recorded —
+                any write failed, or no final stamp landed within the
+                allowance; its ``error_code`` names which, and its
+                ``watermark_before`` the newest watermark a write returned
+                for (#3010).
+                Callers must not report a revocation as successful when this
+                raises.
         """
         if self._revocation_store is None:
-            raise ServiceError("Token revocation failed: no revocation store")
+            raise TokenRevocationIncomplete(
+                "no revocation store", error_code="NO_REVOCATION_STORE"
+            )
 
         revoked_at = datetime.now(timezone.utc)
         # The watermark must outlive the longest-lived token that could still
@@ -760,12 +767,16 @@ class AuthService:
         # on token lifetime, not the currently configured one — see
         # `_watermark_ttl_seconds` for why the difference is a resurrection.
         ttl = self._watermark_ttl_seconds()
+        # The newest watermark a write returned for: what is in force if a
+        # later write fails or lands late.
+        in_force: Optional[datetime] = None
         try:
             # Full precision, not `int(...)`: a precise basis is compared
             # against it unfloored (#2050).
             await self._revocation_store.revoke_user_tokens_before(
                 user_id, revoked_at.timestamp(), ttl
             )
+            in_force = revoked_at
             # The final stamps skip the store's expiry sweep: the first write
             # ran it, and a sweep would only lengthen the stamp's landing.
             for _ in range(_FINAL_STAMP_ATTEMPTS):
@@ -774,21 +785,33 @@ class AuthService:
                 await self._revocation_store.revoke_user_tokens_before(
                     user_id, revoked_at.timestamp(), ttl, sweep=False
                 )
+                in_force = revoked_at
                 landed = time.monotonic() - captured
                 if landed <= REVOCATION_CLOCK_ALLOWANCE.total_seconds():
                     break
             else:
-                raise ServiceError(
+                raise TokenRevocationIncomplete(
                     f"no final stamp landed within the allowance in "
-                    f"{_FINAL_STAMP_ATTEMPTS} attempts"
+                    f"{_FINAL_STAMP_ATTEMPTS} attempts",
+                    error_code="REVOCATION_STAMP_LATE",
+                    watermark_before=in_force,
                 )
-        except Exception as e:
+        except TokenRevocationIncomplete as e:
             logger.error(f"Failed to revoke user tokens: {exception_log_name(e)}")
-            raise ServiceError(f"Token revocation failed: {e}") from e
+            raise
+        except Exception as e:
+            code = "REVOCATION_STAMP_FAILED" if in_force else "REVOCATION_WRITE_FAILED"
+            logger.error(
+                f"Failed to revoke user tokens: TokenRevocationIncomplete[{code}] "
+                f"<- {exception_log_name(e)}"
+            )
+            raise TokenRevocationIncomplete(
+                str(e), error_code=code, watermark_before=in_force
+            ) from e
 
         logger.info(
             "All tokens revoked for user",
-            extra={"user_id": user_id, "revoked_before": revoked_at.isoformat()},
+            extra={"target_user_id": user_id, "revoked_before": revoked_at.isoformat()},
         )
         return revoked_at
 

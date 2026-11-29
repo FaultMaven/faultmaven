@@ -79,7 +79,7 @@ iterating alone reads nothing.
 **Safe forms**: a call in :data:`SAFE_CALLS` (``exception_log_name(e)``,
 ``type(e)``, ``len(result.stderr)``, ``_arrived_cancelled(e)``,
 ``counts_against_breaker(e)`` and ``is_database_unavailable(e)``, which return a
-``bool``,
+``bool``, ``revocation_watermark(e)``, exactly a ``datetime``, or ``None``,
 ``describe_request_body(exc.body)``, a body's type and size,
 ``_provider_codes(e)``, a first-party status and a pattern-checked code, ...);
 ``refusal_text(e)`` (:data:`CLI_SAFE_CALLS`), which returns an audited
@@ -206,6 +206,7 @@ SAFE_CALLS = frozenset(
         "_provider_codes",
         "counts_against_breaker",
         "is_database_unavailable",
+        "revocation_watermark",
     }
 )
 
@@ -1224,6 +1225,12 @@ def _except(cls: str) -> str:
             "def f(exc, incomplete):\n    raise incomplete(f'x {exc}') from exc",
         ),
         (
+            "modules/x.py",
+            "def g():\n    f(incomplete=MembershipRemovalIncomplete)\n"
+            "def f(exc, incomplete):\n"
+            "    raise incomplete(f'x {exc.watermark_before}') from exc",
+        ),
+        (
             "cli/x.py",
             "class _Refused(Exception):\n"
             "    def __init__(self, exc):\n        super().__init__(f'{exc}')",
@@ -1275,6 +1282,12 @@ def test_a_refusal_site_is_found(path, source):
             "def g():\n    f(incomplete=MembershipRemovalIncomplete)\n"
             "def f(exc, incomplete):\n"
             "    raise incomplete(f'x {exception_log_name(exc)}') from exc",
+        ),
+        (
+            "modules/x.py",
+            "def g():\n    f(incomplete=MembershipRemovalIncomplete)\n"
+            "def f(exc, incomplete):\n    w = revocation_watermark(exc)\n"
+            "    raise incomplete(f'x {w.isoformat()}') from exc",
         ),
         ("cli/x.py", "def f(path):\n    raise _Refused(f'no ids in {path!r}')"),
         ("config/x.py", "def f(path):\n    raise RootSetRefusal(f'{path!r} x')"),

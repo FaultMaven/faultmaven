@@ -19,6 +19,8 @@ chokepoint should be answering.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
@@ -28,6 +30,9 @@ from faultmaven.config.tenant_context import (
     get_current_enterprise_id,
     set_current_enterprise_id,
 )
+from faultmaven.modules.auth.domain.services import (
+    organization_membership_service as membership_module,
+)
 from faultmaven.modules.auth.domain.services.auth_service import AuthService
 from faultmaven.modules.auth.domain.services.organization_membership_service import (
     MembershipRemovalIncomplete,
@@ -36,6 +41,10 @@ from faultmaven.modules.auth.domain.services.organization_membership_service imp
     MembershipRoleChangeMisscoped,
     MembershipWriteMisscoped,
     OrganizationMembershipService,
+)
+from faultmaven.modules.auth.exceptions import (
+    TokenRevocationIncomplete,
+    revocation_watermark,
 )
 
 pytestmark = pytest.mark.unit
@@ -173,8 +182,9 @@ async def test_a_store_failure_is_named_by_its_class_through_the_real_revocation
     orgs,
 ):
     """The real ``revoke_user_tokens`` wraps the store's failure in its own
-    ``ServiceError``; chained, so the half-state names the store's class, and
-    neither link's text reaches the sentence (#3004)."""
+    ``TokenRevocationIncomplete``; chained, so the half-state names the mode
+    and the store's class, and neither link's text reaches the sentence
+    (#3004). The first write raised, so no watermark is in force (#3010)."""
 
     class StoreDown(Exception):
         pass
@@ -192,7 +202,11 @@ async def test_a_store_failure_is_named_by_its_class_through_the_real_revocation
         await service.remove_member(ORG_ID, USER_ID, ENTERPRISE_ID)
 
     message = str(exc.value)
-    assert "could not be written: ServiceError <- StoreDown. Their" in message
+    assert (
+        "could not be written: TokenRevocationIncomplete[REVOCATION_WRITE_FAILED]"
+        " <- StoreDown. Their outstanding tokens are STILL VALID." in message
+    )
+    assert exc.value.watermark_before is None
     assert "hunter2" not in message
     assert "cache-7" not in message
 
@@ -379,3 +393,158 @@ def test_both_misscoped_errors_share_a_base(misscoped):
     misses the next one.
     """
     assert issubclass(misscoped, MembershipWriteMisscoped)
+
+
+# --- the half-state states what the write and the revocation returned (#3010)
+
+
+@pytest.mark.parametrize("code", ["REVOCATION_STAMP_LATE", "REVOCATION_STAMP_FAILED"])
+async def test_a_watermark_in_force_is_reported_with_its_residual(
+    service, auth_service, caplog, code
+):
+    """A watermark IS in force, so the sentence never says the tokens are STILL
+    VALID or the watermark unwritten; no final stamp was confirmed within the
+    allowance, so it names what may survive. One clause for every mode."""
+    auth_service.revoke_user_tokens.side_effect = TokenRevocationIncomplete(
+        "x", error_code=code, watermark_before=REVOKED_AT
+    )
+
+    with (
+        caplog.at_level(logging.ERROR, logger=membership_module.logger.name),
+        pytest.raises(MembershipRemovalIncomplete) as exc,
+    ):
+        await service.remove_member(ORG_ID, USER_ID, ENTERPRISE_ID)
+
+    assert str(exc.value) == (
+        f"User {USER_ID} was removed from organization {ORG_ID}, but a revocation "
+        f"watermark at or after {REVOKED_AT.isoformat()} IS in force, so tokens "
+        "issued up to it are refused, but no final stamp was confirmed within the "
+        f"clock allowance (TokenRevocationIncomplete[{code}]): a token minted "
+        "while this call ran, on any replica, may survive. Re-run the removal — it is idempotent and will bump the watermark even "
+        "though the membership row is already gone."
+    )
+    assert (exc.value.write_matched, exc.value.watermark_before) == (True, REVOKED_AT)
+    [record] = caplog.records
+    assert record.getMessage() == (
+        "Membership write ran but token revocation did not complete "
+        f"(TokenRevocationIncomplete[{code}]); watermark in force: "
+        f"{REVOKED_AT.isoformat()}"
+    )
+    assert (record.organization_id, record.target_user_id) == (ORG_ID, USER_ID)
+    assert not hasattr(record, "user_id"), "user_id is the acting user's key"
+
+
+async def test_a_delete_that_matched_nothing_is_never_reported_as_removed(
+    service, orgs, auth_service
+):
+    orgs.remove_member.return_value = False
+    auth_service.revoke_user_tokens.side_effect = RuntimeError("redis is gone")
+
+    with pytest.raises(MembershipRemovalIncomplete) as exc:
+        await service.remove_member(ORG_ID, USER_ID, ENTERPRISE_ID)
+
+    assert str(exc.value) == (
+        f"The delete matched no row for user {USER_ID} in organization {ORG_ID} "
+        "(already removed, never a member, or hidden from this write), but their "
+        "token revocation watermark could not be written: RuntimeError. Their "
+        "outstanding tokens are STILL VALID. Re-run the same call: it revokes "
+        "even when no row matches."
+    )
+    assert (exc.value.write_matched, exc.value.watermark_before) == (False, None)
+
+
+async def test_a_role_update_that_matched_nothing_is_never_reported_as_set(
+    service, orgs, auth_service
+):
+    orgs.update_member_role.return_value = False
+    auth_service.revoke_user_tokens.side_effect = RuntimeError("redis is gone")
+
+    with pytest.raises(MembershipRoleChangeIncomplete) as exc:
+        await service.set_member_role(ORG_ID, USER_ID, MEMBER_ROLE_ID, ENTERPRISE_ID)
+
+    message = str(exc.value)
+    assert message.startswith(
+        f"The role update matched no row for user {USER_ID} in organization "
+        f"{ORG_ID} (not a member, or hidden from this write), but their token "
+        "revocation watermark could not be written: RuntimeError."
+    )
+    assert message.endswith(
+        "Their outstanding tokens are STILL VALID. Re-run the same call: it "
+        "revokes even when no row matches."
+    )
+    assert "was set to" not in message
+    assert "PREVIOUS role" not in message
+    assert exc.value.write_matched is False
+
+
+def _interrupted_records(caplog):
+    return [
+        r
+        for r in caplog.records
+        if r.levelno == logging.ERROR and "the revocation was interrupted" in r.msg
+    ]
+
+
+async def test_a_cancellation_after_the_delete_logs_the_half_state_and_propagates(
+    service, orgs, auth_service, caplog
+):
+    """#3011: Ctrl-C under ``asyncio.run`` is a cancellation of the revocation.
+    The record exists the moment the cancellation is observed, so the handler
+    awaited nothing, and the task ends cancelled."""
+    started, never = asyncio.Event(), asyncio.Event()
+
+    async def revoke(user_id):
+        started.set()
+        await never.wait()
+
+    auth_service.revoke_user_tokens.side_effect = revoke
+    with caplog.at_level(logging.ERROR, logger=membership_module.logger.name):
+        task = asyncio.create_task(
+            service.remove_member(ORG_ID, USER_ID, ENTERPRISE_ID)
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        records = _interrupted_records(caplog)
+
+    orgs.remove_member.assert_awaited_once_with(ORG_ID, USER_ID)
+    assert task.cancelled()
+    [record] = records
+    assert record.getMessage() == (
+        f"User {USER_ID} was removed from organization {ORG_ID}, but the "
+        "revocation was interrupted (CancelledError): whether a watermark landed "
+        "is unknown; treat their outstanding tokens as STILL VALID. Re-run the "
+        "removal — it is idempotent and will bump the watermark even though the "
+        "membership row is already gone."
+    )
+    assert record.interrupted == "CancelledError"
+    assert record.target_user_id == USER_ID
+
+
+def test_a_keyboard_interrupt_takes_the_same_arm(service, auth_service, caplog):
+    """Driven by hand rather than on a loop: a ``KeyboardInterrupt`` raised in a
+    task escapes the event loop, and would end the test session."""
+    auth_service.revoke_user_tokens.side_effect = KeyboardInterrupt
+    coroutine = service.remove_member(ORG_ID, USER_ID, ENTERPRISE_ID)
+
+    with (
+        caplog.at_level(logging.ERROR, logger=membership_module.logger.name),
+        pytest.raises(KeyboardInterrupt) as interrupted,
+    ):
+        coroutine.send(None)
+
+    assert interrupted.value.membership_write_ran is True
+    [record] = _interrupted_records(caplog)
+    assert "interrupted (KeyboardInterrupt)" in record.getMessage()
+    assert record.interrupted == "KeyboardInterrupt"
+
+
+def test_only_an_exact_datetime_is_a_watermark():
+    class Clock(datetime):
+        def isoformat(self, *args, **kwargs):
+            return "text a subclass chose"
+
+    late = TokenRevocationIncomplete("x", error_code="REVOCATION_STAMP_LATE")
+    late.watermark_before = Clock(2026, 8, 12, tzinfo=timezone.utc)
+    assert revocation_watermark(late) is None

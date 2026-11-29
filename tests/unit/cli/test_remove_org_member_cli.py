@@ -15,6 +15,7 @@ land is worse than refusing, and that is the case this pins.
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -584,6 +585,81 @@ async def test_failed_revocation_reports_the_half_state(wiring, capsys):
     assert "STILL VALID" in out
     assert "re-run this command with --finish-interrupted" in out
     assert "redis is gone" not in out
+
+
+async def _remove(**kwargs) -> int:
+    return await remove_org_member.remove_org_member(
+        enterprise_id=ENTERPRISE_ID,
+        organization_id=ORG_ID,
+        user_identifier="alice",
+        dry_run=False,
+        **kwargs,
+    )
+
+
+async def test_a_present_row_the_delete_did_not_match_is_re_run_plainly(wiring, capsys):
+    """#3010: the row may survive, so --finish-interrupted is not the recovery."""
+    wiring.orgs.remove_member.return_value = False
+    wiring.auth_service.revoke_user_tokens.side_effect = RuntimeError("redis is gone")
+
+    assert await _remove() == remove_org_member.EXIT_REVOCATION_INCOMPLETE
+    out = capsys.readouterr().out
+    assert "The delete matched no row for user" in out
+    assert "was removed from" not in out
+    assert (
+        "To finish: re-run this command as it is. Add --finish-interrupted only "
+        "if that run reports the user is not a member." in out
+    )
+    assert "with --finish-interrupted to write" not in out
+
+
+async def test_finish_interrupted_with_a_failed_revocation_keeps_its_line(
+    wiring, capsys
+):
+    """A row absent at the start: the line names --finish-interrupted again."""
+    wiring.orgs.get_member_role.return_value = None
+    wiring.orgs.remove_member.return_value = False
+    wiring.auth_service.revoke_user_tokens.side_effect = RuntimeError("redis is gone")
+
+    code = await _remove(finish_interrupted=True)
+
+    assert code == remove_org_member.EXIT_REVOCATION_INCOMPLETE
+    out = capsys.readouterr().out
+    assert "re-run this command with --finish-interrupted" in out
+    assert "re-run this command as it is" not in out
+
+
+async def test_an_interrupt_prints_the_recovery_and_propagates(wiring, capsys):
+    """#3011: the cancellation is re-raised, after the recovery line."""
+    wiring.auth_service.revoke_user_tokens.side_effect = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await _remove()
+
+    assert (
+        "Interrupted after the membership write ran: the revocation may not have "
+        "landed. Re-run this command; if it reports the user is not a member, "
+        "re-run with --finish-interrupted." in capsys.readouterr().out
+    )
+
+
+async def test_an_interrupt_during_the_delete_does_not_claim_the_write_ran(
+    wiring, capsys
+):
+    """The service marks an interruption only once the write has run."""
+    wiring.orgs.remove_member.side_effect = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await _remove()
+
+    out = capsys.readouterr().out
+    assert (
+        "Interrupted during the removal: whether the membership write ran is "
+        "unknown, and no revocation was written. Re-run this command; if it "
+        "reports the user is not a member, re-run with --finish-interrupted."
+    ) in out
+    assert "after the membership write ran" not in out
+    wiring.auth_service.revoke_user_tokens.assert_not_awaited()
 
 
 async def test_a_delete_that_matches_nothing_is_not_reported_as_success(wiring, capsys):
