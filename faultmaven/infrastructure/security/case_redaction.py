@@ -36,6 +36,12 @@ logger = logging.getLogger(__name__)
 #: keeps handing them out.
 REDACTION_PLACEHOLDER_RE = re.compile(r"<[A-Z][A-Z0-9_]*_[0-9a-f]+>")
 
+#: What :meth:`CaseRedactionContext.reverse` looks up: every ``<...>`` run
+#: with no angle bracket inside, a superset of the placeholder grammar, since
+#: an entity type is the analyzer's answer and a stored key is absorbed as it
+#: is. Its matches cannot overlap or prefix one another.
+_REVERSE_TOKEN_RE = re.compile(r"<[^<>]+>")
+
 
 def _as_text(raw: Any) -> str:
     """A Redis reply as text, whether the client decodes responses or not."""
@@ -306,30 +312,19 @@ class CaseRedactionContext:
         ]
 
     def reverse(self, text: str) -> str:
-        """Replace all placeholders in text with original values.
+        """Replace every placeholder in ``text`` with its original value, in
+        one pass over the text whatever the registry's size (#3116).
 
-        Sorts by placeholder length descending to avoid partial
-        replacement issues (e.g., `<IP_ADDRESS_10>` before `<IP_ADDRESS_1>`).
-
-        Args:
-            text: Text containing placeholders.
-
-        Returns:
-            Text with placeholders replaced by original values.
+        Each ``<...>`` token is looked up in the reverse map and left as it is
+        when it is not a key. A replaced value is not scanned again, so an
+        original that holds another placeholder keeps it.
         """
         if not self.enabled or not text or not self._reverse:
             return text
-
-        # Sort by length descending to replace longer placeholders first
-        sorted_placeholders = sorted(
-            self._reverse.items(), key=lambda x: len(x[0]), reverse=True
+        reverse = self._reverse
+        return _REVERSE_TOKEN_RE.sub(
+            lambda match: reverse.get(match.group(), match.group()), text
         )
-
-        result = text
-        for placeholder, original in sorted_placeholders:
-            result = result.replace(placeholder, original)
-
-        return result
 
     def _rebuild_reverse(self) -> None:
         """Rebuild reverse mapping from forward registry.

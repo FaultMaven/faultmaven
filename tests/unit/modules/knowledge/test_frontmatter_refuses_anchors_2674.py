@@ -46,7 +46,7 @@ from faultmaven.modules.knowledge.domain.services.runbook_gate import (
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
     RunbookValidator,
 )
-from faultmaven.utils import frontmatter as frontmatter_utils
+from faultmaven.utils import yaml_scan
 from faultmaven.utils.frontmatter import (
     ANCHOR_REFUSAL,
     DEPTH_REFUSAL,
@@ -167,7 +167,7 @@ def test_nesting_past_the_declared_depth_is_refused(text, refused):
 def test_the_loads_are_libyamls_where_it_is_built():
     """The pure-Python loader is about 10x slower, on the event loop."""
     if hasattr(yaml, "CSafeLoader"):
-        assert frontmatter_utils._LOADER is yaml.CSafeLoader
+        assert yaml_scan.SAFE_LOADER is yaml.CSafeLoader
 
 
 def test_a_text_that_does_not_open_with_the_delimiter_loads_as_before():

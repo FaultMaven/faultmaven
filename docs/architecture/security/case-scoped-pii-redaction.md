@@ -101,7 +101,7 @@ class CaseRedactionContext:
 **Key behaviors:**
 
 - `sanitize()` delegates PII detection to `DataSanitizer.sanitize_text_with_registry()` but passes the case-scoped `_forward` registry so the same value always gets the same placeholder
-- `reverse()` sorts placeholders by length descending to avoid partial replacement (`<IP_ADDRESS_10>` before `<IP_ADDRESS_1>`)
+- `reverse()` is one pass over the text whatever the registry's size (#3116): each `<...>` token is looked up in the reverse map, a token that is not a key is left as it is, and a replaced value is not scanned again, so an original that holds another placeholder keeps it
 - Redis key: `redaction:registry:{case_id}`, a HASH: field `json.dumps([entity_type, value])`, value the placeholder. TTL: configurable (default 7 days), refreshed on every save of a case that has entries — so an active case's registry lives the TTL past its last turn
 - If Redis is unavailable: works in-memory (consistent within turn, not across turns)
 - If `enabled=False`: both methods return input unchanged (zero overhead)

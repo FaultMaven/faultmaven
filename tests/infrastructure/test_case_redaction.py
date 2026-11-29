@@ -115,7 +115,7 @@ class TestCaseRedactionContext:
         assert ctx.entity_count >= 2
 
     def test_reverse_longest_first(self, sanitizer):
-        """Reverse should replace longer placeholders before shorter ones."""
+        """A placeholder that prefixes another is not partially replaced."""
         ctx = CaseRedactionContext("case-1", sanitizer)
 
         # Manually set up a scenario where placeholder ordering matters

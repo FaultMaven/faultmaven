@@ -250,8 +250,8 @@ Citations only. Paths are relative to `faultmaven/` unless they start with
   `config/settings.py` (`AuthSettings.oauth_code_expiry_seconds`).
 - `password_reset:`: `modules/auth/domain/services/user_service.py:123`, `:460-462`;
   `modules/auth/domain/services/jwt_token_generator.py:67`.
-- PII redaction registry: `infrastructure/security/case_redaction.py:104-105`, `:130`,
-  `:214-220`, `:362-374`; place: `core/investigation/milestone_engine/engine.py:410-417`.
+- PII redaction registry: `infrastructure/security/case_redaction.py:112-113`, `:138`,
+  `:222-228`, `:359-371`; place: `core/investigation/milestone_engine/engine.py:410-417`.
 - Pseudonym key fingerprint: `infrastructure/security/pseudonym_key.py:233`, `:283`;
   rotation by hand: `:86-92`.
 - Token revocations: `modules/auth/infrastructure/stores/token_revocation_store.py:157-196`;

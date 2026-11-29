@@ -1,0 +1,44 @@
+"""Refuse YAML whose load could cost far more than its text, from its parse
+events, before any value is built (#2674, #3116).
+
+``yaml.parse`` builds no values, so the scan is linear in the text. An alias
+names a shared value that a merge key copies once per alias, so a few hundred
+characters of nested ``<<: [*a, *a, ...]`` cost exponential time to load; deep
+flow nesting is quadratic in libyaml's parse and load alike.
+"""
+
+from typing import Any
+
+import yaml
+
+#: libyaml's safe loader where the C extension is built; the pure one only
+#: where it is absent.
+SAFE_LOADER: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class UnboundedYaml(yaml.YAMLError):
+    """YAML refused from its parse events before any value is built."""
+
+
+class YamlAliasFound(UnboundedYaml):
+    """An anchor or alias."""
+
+
+class YamlTooDeep(UnboundedYaml):
+    """Nesting past the caller's depth bound."""
+
+
+def refuse_unbounded_yaml(text: str, max_depth: int) -> None:
+    """Raise at the first anchor, alias or level past ``max_depth`` (a
+    top-level mapping is 1) among ``text``'s parse events; a parse error
+    raises as ``yaml.parse`` raises it."""
+    depth = 0
+    for event in yaml.parse(text, Loader=SAFE_LOADER):
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+            raise YamlAliasFound
+        if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+            depth += 1
+            if depth > max_depth:
+                raise YamlTooDeep
+        elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+            depth -= 1
