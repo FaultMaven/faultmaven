@@ -91,7 +91,12 @@ def test_the_refusal_is_linear_in_the_question():
         lambda n: " " + "a" * n,
         small=64 * KB_QUERY_MAX_CHARS,
         step=8,
+        max_escalations=0,
         undecided_repeats=2,
+        # The strip's copy of a 4 MB question would fault in fresh pages on
+        # every call and read as growth (tests/wallclock/growth.py, #1991):
+        # benchmark run 46260723498 read 30.8x without this.
+        settle_bytes=lambda top: 2 * top,
         label="case_evidence_search's refusal",
     )
     adapter._wrapped._arun.assert_not_called()
