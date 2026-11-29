@@ -547,10 +547,11 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      that has live sites.
 
    Each finding is exactly one of:
-   - **fixed:** it is part of this item. It breaks the invariant; or it is a defect in code this PR adds (not
-     behaviour `main` already has, which the PR moves or rewrites unchanged); or it is a crash, wrong result or
-     regression the PR causes anywhere, on any seam, a root's or candidate's included; or it is a test or guard this
-     PR ships that cannot fail; or it shares the item's root. A stage's PR is verified against its pins;
+   - **fixed:** it is part of this item. It breaks the invariant; or it is a defect in code this PR adds, other than
+     one `origin/main` shows on the same inputs (the plan's oracle, 4.1, or a run on `origin/main`) that the PR makes
+     reachable on no new input; or it is a crash, wrong result or regression the PR causes anywhere, on any seam, a
+     root's or candidate's included; or it is a test or guard this PR ships that cannot fail; or it shares the item's
+     root. A stage's PR is verified against its pins;
    - **evidence:** it questions the design itself, with no defect in this PR's code: an `## Evidence` comment on the
      root (*Filing what you find*), outside the cap. One that questions a stage's own design holds its PR at row 4
      until the owner rules;
@@ -706,10 +707,11 @@ To **pull** an item:
   checklist with `Found while working on #<n>`, opened by its first finding (before the PR, if found while planning),
   closed when its list is done, and planned one item per seam, in the P3 batch (*Pick*).
   A reachable defect finding, and a `P1`/`P2` finding of either class (a `main red`, a flake), is filed one each.
-- **Fix the item's own root, a symptom of it, or a part of it in its PR;** file it only when a ruling waived it.
-- **A `filed` finding never goes into the PR that found it,** even in a function that PR edits (owner ruling,
-  2026-11-29): its fix is its own PR. Items on one seam still share a lane and PR (*Pick*), and a flake on the item's
-  seam is still fixed in its PR (4.6).
+- **Fix the item's own root, a symptom of it, or a part of it in its PR;** file it only when a ruling waived it. A
+  finding that is not this item's (4.4's `fixed` says which are), however found, is never fixed in this PR, even in
+  code the PR edits, unless a live ruling on the PR orders it (owner ruling, 2026-11-29). These rules place its fix:
+  an open issue's PR, its own PR, the P3 batch, a stage, or the lane of the seam it is on once this PR merges
+  (*Pick*).
 
 ## 5. Report on the Queue
 
