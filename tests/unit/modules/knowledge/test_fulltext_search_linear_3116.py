@@ -116,8 +116,15 @@ def _excerpt_payload(n: int):
     return _ABSENT[:words] + ["9"], "9 " * (n // 2)
 
 
+def _dotted_excerpt_payload(n: int):
+    """The match after ``n`` characters of ``İ``, each lowering to two, so its
+    offset is mapped back into the content (#3154)."""
+    query, _ = _excerpt_payload(n)
+    return query, "İ" * (n - 2) + " 9"
+
+
 def test_payloads_are_within_the_query_limit():
-    for payload in (_phrase_payload, _excerpt_payload):
+    for payload in (_phrase_payload, _excerpt_payload, _dotted_excerpt_payload):
         query, content = payload(100_000)
         assert len(" ".join(query)) <= KB_QUERY_MAX_CHARS
         assert len(content) <= 100_000
@@ -137,10 +144,11 @@ def test_the_phrase_score_is_linear_in_content_and_query_together():
 
 
 @pytest.mark.performance
-def test_the_excerpt_is_linear_in_content_and_query_together():
+@pytest.mark.parametrize("payload", [_excerpt_payload, _dotted_excerpt_payload])
+def test_the_excerpt_is_linear_in_content_and_query_together(payload):
     assert_linear_growth(
         lambda p: ks._match_excerpt(p[0], p[1]),
-        _excerpt_payload,
+        payload,
         small=100_000 // 64,
         step=8,
         max_escalations=0,

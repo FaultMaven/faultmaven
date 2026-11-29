@@ -428,7 +428,9 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     common case (the endpoint's own documented example,
     "PostgreSQL connection timeout", never occurs verbatim). Falls back to the
     head only when no token occurs at all, which is what a title-only match
-    looks like.
+    looks like. The match is found in ``content.lower()`` and the excerpt is
+    cut around it in ``content``, whose offsets differ when ``İ`` lowers to two
+    characters (#3154).
     """
     if not content or not query_tokens:
         return ""
@@ -454,6 +456,18 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     if position < 0:
         excerpt = content[: _EXCERPT_RADIUS * 2].strip()
         return f"{excerpt}..." if len(content) > _EXCERPT_RADIUS * 2 else excerpt
+
+    if len(lowered) > len(content):
+        # ``position`` indexes ``lowered``: walk ``content``'s own characters to
+        # the one the match starts at. A match never holds U+0307 (not ``\w``),
+        # though it can start or end on the ``i`` of an ``İ``'s two-character
+        # lowercase, so it spans ``matched_len`` characters of ``content`` too.
+        lowered_at = 0
+        for index, char in enumerate(content):
+            if lowered_at >= position:
+                position = index
+                break
+            lowered_at += len(char.lower())
 
     start = max(0, position - _EXCERPT_RADIUS)
     end = min(len(content), position + matched_len + _EXCERPT_RADIUS)
