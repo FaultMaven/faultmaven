@@ -14,6 +14,7 @@ Design Reference:
 
 import logging
 import time
+from itertools import accumulate
 from typing import Any, List
 
 from faultmaven.core.preprocessing.models import (
@@ -34,6 +35,9 @@ from faultmaven.infrastructure.security.model_content import case_redacted_messa
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
+
+#: The most distinct query words ``_find_relevant_sections`` searches for.
+DEEP_ANALYSIS_MAX_KEYWORDS = 32
 
 
 class LocalTier2Service:
@@ -154,46 +158,51 @@ class LocalTier2Service:
         )
 
     def _find_relevant_sections(self, content: str, query: str) -> List[dict]:
-        """Keyword/regex search to find sections relevant to the query."""
+        """The first ``max_excerpts`` sections of ``content`` around a line
+        holding any of the query's words of three or more characters, as
+        ``{"text", "start", "end"}`` (1-based, inclusive lines).
+
+        Only the first ``DEEP_ANALYSIS_MAX_KEYWORDS`` distinct words, in query
+        order, are searched for; the rest are ignored, not refused, since the
+        query reaches the model whole. So the cost is linear in the content.
+
+        Each line's window spans ``context_lines`` either side; a window that
+        overlaps the section before extends it, and the section's text is its
+        first window of the greatest joined length (#3116).
+        """
         lines = content.split("\n")
-        keywords = [kw.lower() for kw in query.split() if len(kw) > 2]
-        matches: list[dict] = []
+        keywords = list(
+            dict.fromkeys(kw.lower() for kw in query.split() if len(kw) > 2)
+        )[:DEEP_ANALYSIS_MAX_KEYWORDS]
+        # offsets[k]: characters of lines[:k], one newline after each line.
+        offsets = list(accumulate((len(line) + 1 for line in lines), initial=0))
+        sections: list[dict] = []
+        spans: list[tuple[int, int]] = []  # each section's text, as lines
 
         for i, line in enumerate(lines):
             line_lower = line.lower()
-            if any(kw in line_lower for kw in keywords):
-                start = max(0, i - self.context_lines)
-                end = min(len(lines), i + self.context_lines + 1)
-                matches.append(
-                    {
-                        "text": "\n".join(lines[start:end]),
-                        "start": start + 1,
-                        "end": end,
-                    }
-                )
+            if not any(kw in line_lower for kw in keywords):
+                continue
+            start = max(0, i - self.context_lines)
+            end = min(len(lines), i + self.context_lines + 1)
+            if sections and start < sections[-1]["end"]:
+                if end > sections[-1]["end"]:
+                    sections[-1]["end"] = end
+                    text_start, text_end = spans[-1]
+                    if (
+                        offsets[end] - offsets[start]
+                        > offsets[text_end] - offsets[text_start]
+                    ):
+                        spans[-1] = (start, end)
+                continue
+            if len(sections) >= self.max_excerpts:
+                break
+            sections.append({"start": start + 1, "end": end})
+            spans.append((start, end))
 
-        return self._merge_overlapping(matches)[: self.max_excerpts]
-
-    @staticmethod
-    def _merge_overlapping(matches: List[dict]) -> List[dict]:
-        """Deduplicate overlapping windows."""
-        if not matches:
-            return []
-
-        sorted_matches = sorted(matches, key=lambda m: m["start"])
-        merged: list[dict] = [sorted_matches[0]]
-
-        for current in sorted_matches[1:]:
-            prev = merged[-1]
-            if current["start"] <= prev["end"]:
-                if current["end"] > prev["end"]:
-                    prev["end"] = current["end"]
-                    if len(current["text"]) > len(prev["text"]):
-                        prev["text"] = current["text"]
-            else:
-                merged.append(current)
-
-        return merged
+        for section, (start, end) in zip(sections, spans):
+            section["text"] = "\n".join(lines[start:end])
+        return sections
 
     @staticmethod
     def _build_analysis_prompt(

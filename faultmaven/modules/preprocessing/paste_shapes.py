@@ -42,6 +42,7 @@ import re
 from typing import Any, Callable, List, Optional, Tuple
 
 from faultmaven.models.api import DataType
+from faultmaven.utils.yaml_scan import SAFE_LOADER, refuse_unbounded_yaml
 
 #: The share of a paste's non-empty lines a shape must account for.
 SHAPE_SHARE = 2 / 3
@@ -52,6 +53,11 @@ SHAPE_CONFIDENCE = 0.80
 
 #: The most of a paste the rules and the YAML loader read; JSON: ``JSON_PARSE_CHARS``.
 SAMPLE_CHARS = 20_000
+
+#: The deepest a sample the YAML rule loads may nest (a top-level mapping is
+#: 1); the deepest #2361's shape corpus reaches is 6 (measured 2026-11-29).
+#: Deep flow nesting is quadratic in libyaml's parse and load alike (#3116).
+YAML_MAX_DEPTH = 32
 
 #: The most of a paste the JSON rule parses. The C JSON parser is cheap
 #: (about 10 ms per MB), unlike the YAML loader, so a JSON document
@@ -274,11 +280,14 @@ def _yaml_mapping(sample: str, lines: List[str]) -> bool:
     headers = sum(1 for k in top if _HTTP_HEADER_KEY.match(k))
     if not nested and (len(top) < 5 or headers * 2 >= len(top)):
         return False
+    # An anchor or alias, or nesting past ``YAML_MAX_DEPTH``, is refused from
+    # the parse events before any value is built: merge-key aliases expand
+    # exponentially on load (#3116). Such a sample is not claimed.
     try:
         import yaml
 
-        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-        doc = yaml.load(sample, Loader=loader)  # noqa: S506 - a safe loader
+        refuse_unbounded_yaml(sample, YAML_MAX_DEPTH)
+        doc = yaml.load(sample, Loader=SAFE_LOADER)  # noqa: S506 - a safe loader
     except Exception:
         return False
     return isinstance(doc, dict) and len(doc) >= 1

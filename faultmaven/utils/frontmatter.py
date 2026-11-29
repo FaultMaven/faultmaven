@@ -14,6 +14,12 @@ from frontmatter import Post, YAMLHandler
 from frontmatter import loads as _post_loads
 
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.yaml_scan import (
+    SAFE_LOADER,
+    YamlAliasFound,
+    YamlTooDeep,
+    refuse_unbounded_yaml,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +42,6 @@ DEPTH_REFUSAL = (
     "(a field, its list, a list inside it); write deeper values out flat"
 )
 
-#: libyaml's loader where the C extension is built, as python-frontmatter
-#: used; the pure loader only where it is absent.
-_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
 
 class FrontmatterRefused(yaml.YAMLError):
     """Frontmatter no load accepts, refused from its parse events before any
@@ -59,16 +61,12 @@ class FrontmatterTooDeep(FrontmatterRefused):
 def _refuse_unbounded(text: str) -> None:
     """Raise ``FrontmatterRefused`` at the first anchor, alias or level past
     ``MAX_FRONTMATTER_DEPTH`` among ``text``'s parse events."""
-    depth = 0
-    for event in yaml.parse(text, Loader=_LOADER):
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-            raise FrontmatterAnchorRefused(ANCHOR_REFUSAL)
-        if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
-            depth += 1
-            if depth > MAX_FRONTMATTER_DEPTH:
-                raise FrontmatterTooDeep(DEPTH_REFUSAL)
-        elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
-            depth -= 1
+    try:
+        refuse_unbounded_yaml(text, MAX_FRONTMATTER_DEPTH)
+    except YamlAliasFound:
+        raise FrontmatterAnchorRefused(ANCHOR_REFUSAL) from None
+    except YamlTooDeep:
+        raise FrontmatterTooDeep(DEPTH_REFUSAL) from None
 
 
 def load_frontmatter_yaml(text: str) -> Any:
@@ -77,7 +75,7 @@ def load_frontmatter_yaml(text: str) -> Any:
     (``FrontmatterRefused``): every frontmatter load in the codebase goes
     through here or :func:`load_post`."""
     _refuse_unbounded(text)
-    return yaml.load(text, Loader=_LOADER)  # noqa: S506 - a safe loader
+    return yaml.load(text, Loader=SAFE_LOADER)  # noqa: S506 - a safe loader
 
 
 class _BoundedHandler(YAMLHandler):
