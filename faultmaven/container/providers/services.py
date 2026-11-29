@@ -255,10 +255,13 @@ def create_milestone_engine(
     team_service: Any | None = None,
     share_repository: Any | None = None,
     conversion_service: Any | None = None,
-    *,
-    settings: FaultMavenSettings,
-) -> Any | None:
+) -> Any:
     """Create milestone engine for investigation workflow.
+
+    Never ``None``: a construction failure raises
+    ``RequiredServiceConstructionError`` naming the error's class, which
+    refuses the start in every mode (#3003), as the case service's does
+    (#2103). No investigation turn can be served without the engine.
 
     Args:
         llm_provider: LLM provider (ILLMProvider interface)
@@ -277,8 +280,6 @@ def create_milestone_engine(
         conversion_service: passed here, never assigned afterwards (#1722).
             Each is None when its service is unavailable, exactly as the
             engine saw it before.
-        settings: The composition's settings; a construction failure refuses
-            the start where they must not degrade (#3003).
     """
     try:
         from faultmaven.core.investigation.milestone_engine.engine import (
@@ -303,11 +304,9 @@ def create_milestone_engine(
         logger.debug("MilestoneEngine initialized with investigation tools")
         return engine
     except Exception as e:
-        logger.warning(
-            f"MilestoneEngine initialization failed: {exception_log_name(e)}"
-        )
-        unbuilt_where_must_not_degrade("MilestoneEngine", e, settings)
-        return None
+        raise RequiredServiceConstructionError(
+            f"MilestoneEngine could not be constructed: {exception_log_name(e)}"
+        ) from e
 
 
 def _create_investigation_tools(
@@ -440,18 +439,19 @@ def create_investigation_service(
     case_repository: Any | None,
     preprocessing_service: Any | None = None,
     file_storage_service: Any | None = None,
-    *,
-    settings: FaultMavenSettings,
-) -> Any | None:
+) -> Any:
     """Create investigation service for workflow orchestration.
 
-    ``None`` without a milestone engine, or on a construction failure (the
-    turn cap's included) where ``settings`` may degrade; elsewhere that
-    failure refuses the start (#3003).
+    Never ``None``: no milestone engine, or a construction failure (the turn
+    cap's included), raises ``RequiredServiceConstructionError``, which
+    refuses the start in every mode (#3003), as the case service's does
+    (#2103). ``create_milestone_engine`` never returns None, so the
+    missing-engine arm is the composition root's own invariant, not a mode.
     """
     if not milestone_engine:
-        logger.debug("InvestigationService skipped (no milestone engine)")
-        return None
+        raise RequiredServiceConstructionError(
+            "InvestigationService could not be constructed: no milestone engine"
+        )
 
     try:
         from faultmaven.modules.agent.domain.services.investigation_service.service import (
@@ -473,11 +473,9 @@ def create_investigation_service(
         logger.debug("InvestigationService initialized")
         return service
     except Exception as e:
-        logger.warning(
-            f"InvestigationService initialization failed: {exception_log_name(e)}"
-        )
-        unbuilt_where_must_not_degrade("InvestigationService", e, settings)
-        return None
+        raise RequiredServiceConstructionError(
+            f"InvestigationService could not be constructed: {exception_log_name(e)}"
+        ) from e
 
 
 def create_session_service(
@@ -1857,11 +1855,9 @@ def register_services(container: BaseDIContainer) -> None:
         team_service=team_service,
         share_repository=share_repository,
         conversion_service=conversion_service,
-        settings=settings,
     )
     container.milestone_engine = milestone_engine
-    if milestone_engine:
-        container._register_service("milestone_engine", milestone_engine)
+    container._register_service("milestone_engine", milestone_engine)
 
     # Investigation Service
     preprocessing_service = container.get_service("preprocessing_service")
@@ -1878,11 +1874,9 @@ def register_services(container: BaseDIContainer) -> None:
         case_repository,
         preprocessing_service,
         file_storage_service,
-        settings=settings,
     )
     container.investigation_service = investigation_service
-    if investigation_service:
-        container._register_service("investigation_service", investigation_service)
+    container._register_service("investigation_service", investigation_service)
 
     # Session Service
     session_service = create_session_service(session_store, settings)
