@@ -98,12 +98,18 @@ from faultmaven.utils.line_endings import normalize_line_endings
 # FaultMaven's own: the sanitizer's pattern set, which the toolkit cannot import.
 # =============================================================================
 
+#: ``${…}``, as every placeholder pattern spells it: no brace inside, so a run
+#: of ``${`` costs linear time (#3015).
+_BRACED_REFERENCE = r"\$\{[^{}]*+\}"
+
 # Anchored: the WHOLE value must BE a placeholder form, so a real secret that
 # merely contains '$' or 'example' (e.g. ``P@$$w0rd``, ``...EXAMPLE``) still blocks.
 _PLACEHOLDER_VALUE_RE = re.compile(
     r"""^\s*(?:
         <[^>]*>              # <repl_password>
-      | \$\{[^}]*\}          # ${VAR}
+      | """
+    + _BRACED_REFERENCE
+    + r"""  # ${VAR}
       | \{\{[^}]*\}\}        # {{ password }}
       | \$[A-Za-z_]\w*[})]?  # $HOME, $TOKEN (opt. trailing } / ) from shell/awk)
       | \$\d+[})]?           # $3, $3} (positional, opt. shell/awk closer)
@@ -152,8 +158,78 @@ _DD_DEVICE_RE = re.compile(
 )
 
 
+#: What a composite keyed value may be built of (#3015): ``${…}``, ``{{…}}``
+#: or ``${{…}}``, ``<…>``, a closed ``$(…)`` one level deep, a bare
+#: ``$UPPER_NAME`` or all-letter ``$lower_name``. Possessive, each class
+#: excluding its opener, so a run of openers costs linear time.
+_REFERENCE_RE = re.compile(
+    _BRACED_REFERENCE
+    + r"|\$?\{\{[^{}]*+\}\}|<[^<>]*+>|\$\((?:[^()]|\([^()]*+\))*+\)"
+    + r"|(?P<bare>\$[A-Z_][A-Z0-9_]*+|\$[a-z_][a-z_]*+)"
+)
+#: ``${X:-…}``, ``${X=…}``, ``${X:+…}`` and kin: the operand is the value.
+_BRACED_DEFAULT_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*+:?[-=+]([^{}]*+)\}")
+#: A command substitution that can print a literal: ``<<``, or ``echo`` or
+#: ``printf`` as a command word (after ``(``, ``;``, ``|`` or ``&``, any path).
+_PRINTS_A_LITERAL_RE = re.compile(
+    r"<<|[(;|&]\s*+(?:[^\s;|&()/]*+/)*+(?:echo|printf)(?![\w-])"
+)
+_SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
+_SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
+_WORD_RE = re.compile(r"\w")
+
+
+def _braced_default_holds_literal(reference: str) -> bool:
+    """Whether ``reference`` is a braced default whose operand holds a word
+    character outside a reference: ``${X:-hunter2}``, not ``${X:-$FALLBACK}``,
+    ``${X:?unset}`` or ``${var.pw}`` (#3015)."""
+    default = _BRACED_DEFAULT_RE.fullmatch(reference)
+    return default is not None and bool(
+        _WORD_RE.search(_REFERENCE_RE.sub(" ", default.group(1)))
+    )
+
+
+def _holds_only_references(value: str) -> bool:
+    """Whether a keyed value is built only of references (#3015): after one
+    leading ``Bearer``/``Basic``, at least one reference, no bare ``$NAME``
+    touching the next, no arithmetic ``$((…))`` or substitution that can print
+    a literal, no braced default holding one, and only separators between.
+    So ``$(cat /run/secrets/db)`` and ``Bearer $TOKEN`` are cleared, and
+    ``$uper$ecret``, ``$(echo hunter2)`` and ``$X-abc123`` are not.
+
+    A heuristic for the accidental leak, not a boundary: ``echo``, ``printf``
+    and ``<<`` are caught, other ways to print a literal are not.
+    """
+    scheme = _SCHEME_RE.match(value)
+    rest = value[scheme.end() :] if scheme else value
+    references = list(_REFERENCE_RE.finditer(rest))
+    if not references:
+        return False
+    gaps, position = [], 0
+    for reference, following in zip(references, references[1:] + [None]):
+        text = reference.group()
+        touches = following is not None and following.start() == reference.end()
+        if reference.group("bare") and touches:
+            return False
+        if text.startswith("$(") and (
+            text.startswith("$((") or _PRINTS_A_LITERAL_RE.search(text)
+        ):
+            return False
+        if _braced_default_holds_literal(text):
+            return False
+        gaps.append(rest[position : reference.start()])
+        position = reference.end()
+    gaps.append(rest[position:])
+    return _SEPARATORS_RE.fullmatch(" ".join(gaps)) is not None
+
+
 def _value_is_placeholder(value: str) -> bool:
-    return bool(_PLACEHOLDER_VALUE_RE.match(value))
+    """Whether a keyed credential value is a placeholder: wholly one placeholder
+    form (``_PLACEHOLDER_VALUE_RE``) other than a braced default holding a
+    literal, or built only of references (``_holds_only_references``)."""
+    if _PLACEHOLDER_VALUE_RE.match(value):
+        return not _braced_default_holds_literal(value.strip())
+    return _holds_only_references(value)
 
 
 # --- Secrets detected by their shape (#2012) ---------------------------------
@@ -234,7 +310,9 @@ _KEY_LINE_RE = re.compile(r"[ \t]*+(?:(?:\\[nr]|[A-Za-z0-9+/=]{16,}+)++[ \t]*+)+
 _SHAPE_PLACEHOLDER_RE = re.compile(
     r"""^\s*(?:
         <[^>]*>
-      | \$\{[^}]*\}
+      | """
+    + _BRACED_REFERENCE
+    + r"""
       | \{\{[^}]*\}\}
       | (?-i:\$[A-Z_][A-Z0-9_]*|\$[a-z_][a-z_]*)
       | your[-_][A-Za-z_-]*
@@ -283,8 +361,11 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
 def _is_placeholder(value: str) -> bool:
     """Whether a shape's secret portion is a placeholder (F3): one of the
     strict spellings, or a closed reference (``<…>``, ``${…}``, ``{{…}}``, a
-    ``[…]`` marker) that the sanitizer reads as one."""
+    ``[…]`` marker) that the sanitizer reads as one. Never a braced default
+    holding a literal (``${X:-hunter2}``, #3015)."""
     stripped = value.strip()
+    if _braced_default_holds_literal(stripped):
+        return False
     return _SHAPE_PLACEHOLDER_RE.match(value) is not None or (
         _CLOSED_REFERENCE_RE.fullmatch(stripped) is not None and is_reference(stripped)
     )
@@ -1034,6 +1115,11 @@ class RunbookValidator:
         errors: List[str] = []
         warnings: List[str] = []
 
+        # Security first (#3016, ruling (a)): a refusal lists its credential and
+        # destructive-command findings ahead of every other, so an author whose
+        # message is cut still learns of the credential to replace and rotate.
+        self._validate_security(content, errors, warnings)
+
         # Gate 1: YAML frontmatter metadata
         try:
             metadata = self._extract_metadata(content)
@@ -1069,9 +1155,6 @@ class RunbookValidator:
 
         # Content quality checks
         self._validate_quality(content, warnings)
-
-        # Security checks
-        self._validate_security(content, errors, warnings)
 
         return ValidationResult(
             passed=len(errors) == 0, errors=errors, warnings=warnings

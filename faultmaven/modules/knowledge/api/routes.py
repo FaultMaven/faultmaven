@@ -44,6 +44,7 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
+from faultmaven.api.exception_handlers import MAX_DETAIL_CHARS
 from faultmaven.api.v1.auth_dependencies import (
     get_current_user_optional,
     require_authentication,
@@ -274,6 +275,30 @@ def with_gate_responses(
     return merged
 
 
+_QUALITY_MESSAGE = "Runbook does not meet quality standards"
+_CUT_SUFFIX = " … and {} more findings; fix these and upload again to see the rest."
+
+
+def _bounded_quality_message(errors: List[str]) -> str:
+    """Every error, or as many whole errors as fit in ``MAX_DETAIL_CHARS``
+    (prefix, separators and suffix counted) and how many were left out
+    (#3016). The handler cuts at the same bound mid-finding; the validator
+    lists the security findings first, so they are the last left out."""
+    message = _QUALITY_MESSAGE + (f": {'; '.join(errors)}" if errors else "")
+    if len(message) <= MAX_DETAIL_CHARS:
+        return message
+
+    kept, length = 0, len(_QUALITY_MESSAGE)
+    for error in errors:
+        added = len(": " if kept == 0 else "; ") + len(error)
+        left_out = len(errors) - kept - 1
+        if length + added + len(_CUT_SUFFIX.format(left_out)) > MAX_DETAIL_CHARS:
+            break
+        kept, length = kept + 1, length + added
+    shown = f": {'; '.join(errors[:kept])}" if kept else ""
+    return _QUALITY_MESSAGE + shown + _CUT_SUFFIX.format(len(errors) - kept)
+
+
 def runbook_quality_detail(
     error: RunbookQualityError, help_text: str = RUNBOOK_QUALITY_HELP
 ) -> dict:
@@ -286,15 +311,14 @@ def runbook_quality_detail(
     the generic ``ValidationException`` handler would flatten them into
     ``str(exc)`` and lose the per-error structure a client renders.
 
-    The errors are in ``message`` too: the app's ``http_exception_handler``
+    The errors are in ``message`` too, as many as fit
+    (``_bounded_quality_message``): the app's ``http_exception_handler``
     answers a dict ``detail`` with its ``message`` alone, and that is the text
     a client shows (the dashboard's save error). Each error names a finding's
     type and line, never a credential's text (#2012 review F6).
     """
-    reasons = "; ".join(error.errors)
     return {
-        "message": "Runbook does not meet quality standards"
-        + (f": {reasons}" if reasons else ""),
+        "message": _bounded_quality_message(error.errors),
         "errors": error.errors,
         "warnings": error.warnings,
         "help": help_text,
