@@ -1247,11 +1247,11 @@ class ReportGenerationService:
         - Recommendation (closed_insufficient_evidence: where to restart;
           closed_restatement_held: name the mechanism, do not gather more)
 
-        The milestones, the closure statement and whether a mitigation was
-        accepted are read from the terminal record (``_terminal_record``,
-        #3140 S4b-1); the closure reason from its column, the record's input.
-        With no record, the summary says the milestones are not listed and
-        lists the solutions as proposed.
+        The milestones, the closure statement and whether a mitigation was accepted
+        are read from the terminal record (``_terminal_record``, #3140 S4b-1); the
+        closure reason from its column, the record's input. With no record, the
+        summary says the milestones are not listed and lists the solutions as
+        proposed (a declined close lists them under its fix).
 
         No Causal Map here — the map is a resolution-summary section only
         (product decision): a closed case's graph reads as a conclusion
