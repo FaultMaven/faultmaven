@@ -170,21 +170,12 @@ _BRACED_DEFAULT_RE = re.compile(
     r"\$\{!?(?:[A-Za-z_][A-Za-z0-9_]*+|\d++|[@*#?$!-])(?:\[[^\]{}]*+\])?"
     r":?[-=+]([^{}]*+)\}"
 )
-#: ``<<``, or ``echo``/``printf`` as the command word of any simple command
-#: (escapes undone pairwise first, an escaped blank kept inside its word),
-#: after any ``NAME=value`` assignments and the prefix words, each with its
-#: options, and any path. A command starts after ``(;|&)``, a newline, a
-#: backtick, ``{`` or ``}``; blanks, not ``\s``, follow, so a run of newlines
-#: stays linear.
-_COMMAND_PREFIX = (
-    r"(?:[A-Za-z_]\w*+=[^\s;|&()`{}]*+|(?:then|do|else|elif|if|while|until|!|time"
-    r"|exec|command|env|builtin|eval|nohup|sudo)(?:[ \t]++-[^\s;|&()`{}]*+"
-    r"(?:[ \t]++(?!(?:echo|printf)(?![\w-]))[^-\s;|&()`{}][^\s;|&()`{}]*+)?+)*+)"
-)
-_PRINTS_A_LITERAL_RE = re.compile(
-    rf"<<|[(;|&)\n\r`{{}}][ \t]*+(?:{_COMMAND_PREFIX}[ \t]++)*+"
-    r"(?:[^\s;|&()/`{}]*+/)*+(?:echo|printf)(?![\w-])"
-)
+#: What makes a closed ``$(…)`` able to print a literal (#3015, the ruled rule):
+#: after the pairwise unescape (``_UNESCAPED``: an escaped blank stays inside its
+#: word, a backslash-newline is joined), ``echo`` or ``printf`` as a whole word,
+#: ``<<`` or ``$((``. So ``/bin/echo`` and ``cat echo.txt`` are refused (a
+#: refusal, never a clear), and ``echo-server`` is not.
+_PRINTS_A_LITERAL_RE = re.compile(r"<<|\$\(\(|(?<![\w-])(?:echo|printf)(?![\w-])")
 _UNESCAPED = {" ": "_", "\t": "_", "\n": ""}
 _SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
 _SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
@@ -193,10 +184,10 @@ _WORD_RE = re.compile(r"\w")
 
 def _prints_a_literal(reference: str) -> bool:
     """Whether a reference is ``$((…))`` or a ``$(…)`` that can print a literal."""
-    if reference.startswith("$(("):
-        return True
+    if not reference.startswith("$("):
+        return False
     text = re.sub(r"\\(.)", lambda m: _UNESCAPED.get(m[1], m[1]), reference, flags=re.S)
-    return reference.startswith("$(") and _PRINTS_A_LITERAL_RE.search(text) is not None
+    return _PRINTS_A_LITERAL_RE.search(text) is not None
 
 
 def _split_references(text: str, pattern: re.Pattern) -> Optional[Tuple[list, str]]:
@@ -231,9 +222,10 @@ def _holds_only_references(value: str) -> bool:
     touching the next, no arithmetic ``$((…))`` or substitution that can print
     a literal, no braced default holding one, and only separators between.
 
-    A heuristic for the accidental leak, not a boundary: ``echo``, ``printf``
-    and ``<<`` are caught, other commands that print a literal (``xargs echo``,
-    ``awk``) are not, and any closed ``$(…)`` is a reference, ``$(hunter2)``
+    A heuristic for the accidental leak, not a boundary: a substitution holding
+    ``echo``, ``printf``, ``<<`` or ``$((`` is refused (``_PRINTS_A_LITERAL_RE``);
+    other printing commands (``print``, ``yes``, ``expr``, ``basename``) are out
+    of scope, and any other closed ``$(…)`` is a reference, ``$(hunter2)``
     included.
     """
     scheme = _SCHEME_RE.match(value)

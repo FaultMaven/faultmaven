@@ -2,19 +2,23 @@
 
 Invariant: a keyed credential value (``password = "…"`` and its kin) is cleared
 only when it holds nothing but references in the strict spelling, separators
-and one leading ``Bearer``/``Basic``, with no command substitution that is
-arithmetic or can print a literal (``<<``, or ``echo``/``printf`` as the
-command word of any simple command, after assignments and prefix words) and
-no braced default holding a literal: an operand that is not a whole-value
+and one leading ``Bearer``/``Basic``, with no command substitution that can
+print a literal and no braced default holding a literal.
+
+The ruled rule: a closed ``$(…)`` can print a literal when, after the pairwise
+unescape and the joining of backslash-newlines, it holds ``echo`` or ``printf``
+as a whole word, ``<<`` or ``$((``. A heuristic for the accidental leak, not a
+boundary: other printing commands (``print``, ``yes``, ``expr``) are out of
+scope. A braced default holds a literal when its operand is not a whole-value
 placeholder and holds a word character outside a reference (a ``$…`` read
-never after ``$`` or a backslash), a bare read touching the next, or a reference
-that prints one. A braced default holding a literal is refused by the shape
-check too.
-Every other braced form is judged as before.
+never after ``$`` or a backslash), a bare read touches the next, or a
+reference prints one; the shape check refuses it too. Every other braced form
+is judged as before.
 
 The inner-quote form (``jsonpath='{…}'``) stays refused: the keyed pattern's
 capture stops at the inner quote (the ruling's stated limitation). Any closed
-``$(…)`` is a reference, so ``$(hunter2)`` is cleared: a stated cost.
+``$(…)`` is a reference, so ``$(hunter2)`` is cleared, and a file named
+``echo`` refuses (``$(cat /run/echo)``): stated costs.
 
 Mutation: revert ``_value_is_placeholder`` to the anchored match alone and the
 CLEARED cases fail; drop ``_braced_default_holds_literal`` and the braced
@@ -22,6 +26,9 @@ defaults are cleared again.
 """
 
 from __future__ import annotations
+
+import random
+import re
 
 import pytest
 
@@ -52,6 +59,8 @@ CLEARED = [
     "$(vault kv get -field=pw secret/db)",
     "${{ secrets.DB_PASSWORD }}",  # a GitHub Actions read
     "$(hunter2)",  # the ruled grammar's cost: any closed $(…) is a reference
+    "$(kubectl get secret echo-server -o name)",  # not echo as a whole word
+    "$(my-echo)",
 ]
 #: Cleared on ``main`` and still: whole-value placeholders and braced reads.
 UNCHANGED_CLEARED = [
@@ -122,7 +131,12 @@ REFUSED = [
     "$(base64 -d <<< aGk=)",
     "$(cat <<EOF\nhunter2\nEOF\n)",
     "$((0x68756e74657232))",
-    # echo/printf as a command word, however it starts.
+    # The stated cost: echo or printf as a whole word anywhere, a file name too.
+    "$(cat /run/echo)",
+    "$(grep echo f)",
+    "$(cat echo.txt)",
+    # Every bypass the review and its deltas found: echo/printf as a whole word
+    # behind any command start, assignment, prefix word, option, path or escape.
     "$(true\necho hunter2)",
     "$(`echo hunter2`)",
     "$({ echo hunter2; })",
@@ -155,6 +169,13 @@ REFUSED = [
     "$(A={x} echo hunter2)",
     "$(A=x\\ y echo hunter2)",
     "$(sudo -u a\\ b echo hunter2)",
+    "$(A=a}b echo hunter2)",
+    "$(A=${B}x echo hunter2)",
+    "$(sudo -u a}b echo hunter2)",
+    "$(/usr/bin/printf hunter2)",
+    "$(./echo hunter2)",
+    "$(\\\\echo hunter2)",
+    "$(ec\\\nho hunter2)",
     # A braced default holding a literal, whatever the parameter.
     "${X:-hunter2}",
     "${X:+hunter2}",
@@ -197,6 +218,48 @@ def test_a_value_built_of_references_is_cleared(value):
 @pytest.mark.parametrize("value", REFUSED)
 def test_a_value_holding_or_printing_a_literal_is_refused(value):
     assert _refused(value)
+
+
+#: What a generated substitution is built of: the word and its near misses,
+#: and every separator, escape and brace the bypasses used.
+_PIECES = ["echo", "printf", "echo-x", "my-echo", "echoer", "x", "A=", "-p", "/", "./"]
+_PIECES += [
+    " ",
+    "\t",
+    "\n",
+    ";",
+    "|",
+    "&",
+    "}",
+    "{",
+    "${B}",
+    "`",
+    "\\",
+    "\\\n",
+    "<",
+    "$",
+]
+_UNESCAPE = {" ": "_", "\t": "_", "\n": ""}
+
+
+def _holds_the_word(substitution: str) -> bool:
+    """The ruled rule, written out here: after the pairwise unescape, the word
+    ``echo`` or ``printf``, ``<<`` or ``$((``."""
+    text = re.sub(
+        r"\\(.)", lambda m: _UNESCAPE.get(m[1], m[1]), substitution, flags=re.S
+    )
+    return re.search(r"<<|\$\(\(|(?<![\w-])(?:echo|printf)(?![\w-])", text) is not None
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_generated_substitution_is_refused_exactly_when_it_holds_the_word(seed):
+    """Over generated closed substitutions: one holding the word, ``<<`` or
+    ``$((`` is refused, and any other is cleared (it is a reference)."""
+    rng = random.Random(seed)
+    for _ in range(250):
+        inner = "".join(rng.choice(_PIECES) for _ in range(rng.randint(1, 8)))
+        substitution = f"$({inner})"
+        assert _refused(substitution) is _holds_the_word(substitution), substitution
 
 
 def test_the_issues_rows_are_cleared_under_their_own_keys():
