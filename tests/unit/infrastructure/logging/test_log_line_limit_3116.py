@@ -328,9 +328,20 @@ GROWTH = {
 }
 
 
+#: Every payload in both arms but one. The separators payload's bytes arm is
+#: left out: on the benchmark runner it read undecided at step 8 (run
+#: 46208813897) and at step 16 (29.4x to 66.0x against the 64x bound, run
+#: 46235414576), its few scans swamped by its fixed cost (#3116 B5b).
+_GROWTH_CASES = [
+    pytest.param(payload_at, arm, id=f"{name}-{arm}")
+    for name, payload_at in GROWTH.items()
+    for arm in ("str", "bytes")
+    if (name, arm) != ("separators", "bytes")
+]
+
+
 @pytest.mark.performance
-@pytest.mark.parametrize("arm", ["str", "bytes"])
-@pytest.mark.parametrize("payload_at", GROWTH.values(), ids=GROWTH.keys())
+@pytest.mark.parametrize("payload_at, arm", _GROWTH_CASES)
 def test_redact_log_line_is_linear_up_to_the_limit(payload_at, arm):
     by_arm = {
         "str": (redact_log_line, payload_at),
