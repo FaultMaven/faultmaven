@@ -4,11 +4,14 @@ Invariant: a keyed credential value (``password = "…"`` and its kin) is cleare
 only when it holds nothing but references in the strict spelling, separators
 and one leading ``Bearer``/``Basic``, with no command substitution that is
 arithmetic or can print a literal (``echo``, ``printf``, ``<<``) and no braced
-default holding a literal. A braced default holding a literal is refused by
-the shape check too. Every other braced form is judged as before.
+default holding a literal: an operand that is not a whole-value placeholder
+and holds a word character outside a reference, or a reference that prints
+one. A braced default holding a literal is refused by the shape check too.
+Every other braced form is judged as before.
 
 The inner-quote form (``jsonpath='{…}'``) stays refused: the keyed pattern's
-capture stops at the inner quote (the ruling's stated limitation).
+capture stops at the inner quote (the ruling's stated limitation). Any closed
+``$(…)`` is a reference, so ``$(hunter2)`` is cleared: a stated cost.
 
 Mutation: revert ``_value_is_placeholder`` to the anchored match alone and the
 CLEARED cases fail; drop ``_braced_default_holds_literal`` and the braced
@@ -45,6 +48,7 @@ CLEARED = [
     "$(cat $(dirname $0)/pw)",
     "$(vault kv get -field=pw secret/db)",
     "${{ secrets.DB_PASSWORD }}",  # a GitHub Actions read
+    "$(hunter2)",  # the ruled grammar's cost: any closed $(…) is a reference
 ]
 #: Cleared on ``main`` and still: whole-value placeholders and braced reads.
 UNCHANGED_CLEARED = [
@@ -66,6 +70,21 @@ UNCHANGED_CLEARED = [
     "${ARR[0]}",
     "${PW%%suffix}",
     "${PW:0:8}",
+    # A default whose operand is a variable read or a placeholder word.
+    "${X:-$1}",
+    "${X:-$dbPassword}",
+    "${X:-$Fallback}",
+    "${PW:-changeme}",
+    "${PW:-your-password}",
+    "${PW:-example}",
+    "${PW:-xxx}",
+    "${PW:-REDACTED}",
+    "${PW:-TODO}",
+    "${PW:-placeholder}",
+    # A brace inside the braces.
+    "${X/a/{}",
+    "${X:-{a}",
+    "${a{b}",
 ]
 #: Refused, literals first. The ``echo``/``printf`` rows are the ruled
 #: heuristic's costs as much as its catches.
@@ -98,10 +117,34 @@ REFUSED = [
     "$(base64 -d <<< aGk=)",
     "$(cat <<EOF\nhunter2\nEOF\n)",
     "$((0x68756e74657232))",
+    # echo/printf as a command word, however it starts.
+    "$(true\necho hunter2)",
+    "$(`echo hunter2`)",
+    "$({ echo hunter2; })",
+    "$(if true; then echo hunter2; fi)",
+    "$(for i in 1; do echo hunter2; done)",
+    "$(if false; then :; else echo hunter2; fi)",
+    "$(! echo hunter2)",
+    "$(time echo hunter2)",
+    "$(exec echo hunter2)",
+    "$(command echo hunter2)",
+    "$(env echo hunter2)",
+    "$(\\echo hunter2)",
+    # A braced default holding a literal, whatever the parameter.
     "${X:-hunter2}",
     "${X:+hunter2}",
     "${X=hunter2}",
     "${X:-${Y:-hunter2}}",
+    "${1:-hunter2}",
+    "${10:-hunter2}",
+    "${ARR[0]:-hunter2}",
+    "${X[@]:-hunter2}",
+    "${!X:-hunter2}",
+    # A braced default whose operand prints a literal.
+    "${X:-$(echo hunter2)}",
+    "${X:+$(printf hunter2)}",
+    "${X:-$((0x68756e74657232))}",
+    "${X:-$(cat <<<hunter2)}",
 ]
 
 
@@ -129,7 +172,7 @@ def test_the_inner_quote_form_stays_refused():
     """The ruled limitation: the capture stops at ``'``, leaving ``$(kubectl
     … jsonpath=``, an unclosed substitution, which is refused."""
     line = (
-        "password = \"$(kubectl get secret db -o jsonpath='{.data.pw}' " '| base64 -d)"'
+        "password = \"$(kubectl get secret db -o jsonpath='{.data.pw}' | base64 -d)\""
     )
 
     assert find_security_hazards(line)[0] != []
@@ -145,6 +188,14 @@ def test_the_inner_quote_form_stays_refused():
         ("${DB_PASS:?unset}", False),
         ("${1}", False),
         ("${PW%%x}", False),
+        ("${X:-$1}", False),
+        ("${X:-$dbPassword}", False),
+        ("${PW:-changeme}", False),
+        ("${X/a/{}", False),
+        ("${X:-{a}", False),
+        ("${1:-hunter2}", True),
+        ("${ARR[0]:-hunter2}", True),
+        ("${X:-$((0x68))}", True),  # a URL's password holds no space
     ],
 )
 def test_the_shape_check_refuses_a_braced_default_holding_a_literal(secret, refused):
@@ -169,11 +220,15 @@ _GROWTH_UNITS = [
     "<a",
     "$A",
     "Bearer ",
+    "$(\n",
+    "$(; then ",
+    "${A[0]:-$a",
 ]
 #: The gate's input bound, in characters (``runbook_gate``).
 _INPUT_BOUND = 100_000
 
 
+@pytest.mark.performance  # a real-timing growth check (#2090)
 @pytest.mark.parametrize("unit", _GROWTH_UNITS)
 def test_judging_a_keyed_value_grows_linearly(unit):
     top = _INPUT_BOUND // len(unit)

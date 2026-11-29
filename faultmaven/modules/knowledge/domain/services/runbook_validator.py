@@ -98,18 +98,12 @@ from faultmaven.utils.line_endings import normalize_line_endings
 # FaultMaven's own: the sanitizer's pattern set, which the toolkit cannot import.
 # =============================================================================
 
-#: ``${…}``, as every placeholder pattern spells it: no brace inside, so a run
-#: of ``${`` costs linear time (#3015).
-_BRACED_REFERENCE = r"\$\{[^{}]*+\}"
-
 # Anchored: the WHOLE value must BE a placeholder form, so a real secret that
 # merely contains '$' or 'example' (e.g. ``P@$$w0rd``, ``...EXAMPLE``) still blocks.
 _PLACEHOLDER_VALUE_RE = re.compile(
     r"""^\s*(?:
         <[^>]*>              # <repl_password>
-      | """
-    + _BRACED_REFERENCE
-    + r"""  # ${VAR}
+      | \$\{[^}]*+\}         # ${VAR}
       | \{\{[^}]*\}\}        # {{ password }}
       | \$[A-Za-z_]\w*[})]?  # $HOME, $TOKEN (opt. trailing } / ) from shell/awk)
       | \$\d+[})]?           # $3, $3} (positional, opt. shell/awk closer)
@@ -158,34 +152,52 @@ _DD_DEVICE_RE = re.compile(
 )
 
 
-#: What a composite keyed value may be built of (#3015): ``${…}``, ``{{…}}``
-#: or ``${{…}}``, ``<…>``, a closed ``$(…)`` one level deep, a bare
-#: ``$UPPER_NAME`` or all-letter ``$lower_name``. Possessive, each class
-#: excluding its opener, so a run of openers costs linear time.
-_REFERENCE_RE = re.compile(
-    _BRACED_REFERENCE
-    + r"|\$?\{\{[^{}]*+\}\}|<[^<>]*+>|\$\((?:[^()]|\([^()]*+\))*+\)"
-    + r"|(?P<bare>\$[A-Z_][A-Z0-9_]*+|\$[a-z_][a-z_]*+)"
+#: A composite keyed value's references (#3015), possessive and each class
+#: excluding its opener (linear time); an operand's also take ``$Name``, ``$1``.
+_CLOSED_REFERENCES = (
+    r"\$\{[^{}]*+\}|\$?\{\{[^{}]*+\}\}|<[^<>]*+>|\$\((?:[^()]|\([^()]*+\))*+\)"
 )
-#: ``${X:-…}``, ``${X=…}``, ``${X:+…}`` and kin: the operand is the value.
-_BRACED_DEFAULT_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*+:?[-=+]([^{}]*+)\}")
-#: A command substitution that can print a literal: ``<<``, or ``echo`` or
-#: ``printf`` as a command word (after ``(``, ``;``, ``|`` or ``&``, any path).
+_REFERENCE_RE = re.compile(
+    _CLOSED_REFERENCES + r"|(?P<bare>\$[A-Z_][A-Z0-9_]*+|\$[a-z_][a-z_]*+)"
+)
+_OPERAND_REFERENCE_RE = re.compile(_CLOSED_REFERENCES + r"|\$[A-Za-z_]\w*+|\$\d++")
+#: ``${X:-…}``, ``${1=…}``, ``${ARR[0]:+…}``, ``${!X-…}``: the operand is the value.
+_BRACED_DEFAULT_RE = re.compile(
+    r"\$\{!?(?:[A-Za-z_][A-Za-z0-9_]*+|\d++|[@*])(?:\[[^\]{}]*+\])?"
+    r":?[-=+]([^{}]*+)\}"
+)
+#: ``<<``, or ``echo``/``printf``/``\echo`` as a command word: after ``(;|&``,
+#: a newline, a backtick or ``{``, any reserved or prefix words and any path.
+#: Blanks, not ``\s``, after the start, so a run of newlines stays linear.
 _PRINTS_A_LITERAL_RE = re.compile(
-    r"<<|[(;|&]\s*+(?:[^\s;|&()/]*+/)*+(?:echo|printf)(?![\w-])"
+    r"<<|[(;|&\n\r`{][ \t]*+"
+    r"(?:(?:then|do|else|elif|if|while|until|!|time|exec|command|env)[ \t]++)*+"
+    r"(?:[^\s;|&()/`{]*+/)*+\\?(?:echo|printf)(?![\w-])"
 )
 _SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
 _SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
 _WORD_RE = re.compile(r"\w")
 
 
+def _prints_a_literal(reference: str) -> bool:
+    """Whether a reference is ``$((…))`` or a ``$(…)`` that can print a literal."""
+    return reference.startswith("$((") or (
+        reference.startswith("$(")
+        and _PRINTS_A_LITERAL_RE.search(reference) is not None
+    )
+
+
 def _braced_default_holds_literal(reference: str) -> bool:
-    """Whether ``reference`` is a braced default whose operand holds a word
-    character outside a reference: ``${X:-hunter2}``, not ``${X:-$FALLBACK}``,
-    ``${X:?unset}`` or ``${var.pw}`` (#3015)."""
+    """Whether ``reference`` is a braced default holding a literal (#3015):
+    ``${X:-hunter2}`` or ``${X:-$(echo x)}``, not ``${X:-$Fallback}``,
+    ``${X:-changeme}`` (a whole-value placeholder) or ``${X:?unset}``."""
     default = _BRACED_DEFAULT_RE.fullmatch(reference)
-    return default is not None and bool(
-        _WORD_RE.search(_REFERENCE_RE.sub(" ", default.group(1)))
+    if default is None or _PLACEHOLDER_VALUE_RE.match(default.group(1)):
+        return False
+    operand = default.group(1)
+    references = [r.group() for r in _OPERAND_REFERENCE_RE.finditer(operand)]
+    return any(_prints_a_literal(r) for r in references) or bool(
+        _WORD_RE.search(_OPERAND_REFERENCE_RE.sub(" ", operand))
     )
 
 
@@ -194,11 +206,10 @@ def _holds_only_references(value: str) -> bool:
     leading ``Bearer``/``Basic``, at least one reference, no bare ``$NAME``
     touching the next, no arithmetic ``$((…))`` or substitution that can print
     a literal, no braced default holding one, and only separators between.
-    So ``$(cat /run/secrets/db)`` and ``Bearer $TOKEN`` are cleared, and
-    ``$uper$ecret``, ``$(echo hunter2)`` and ``$X-abc123`` are not.
 
     A heuristic for the accidental leak, not a boundary: ``echo``, ``printf``
-    and ``<<`` are caught, other ways to print a literal are not.
+    and ``<<`` are caught, other ways to print a literal are not, and any
+    closed ``$(…)`` is a reference, ``$(hunter2)`` included.
     """
     scheme = _SCHEME_RE.match(value)
     rest = value[scheme.end() :] if scheme else value
@@ -211,11 +222,7 @@ def _holds_only_references(value: str) -> bool:
         touches = following is not None and following.start() == reference.end()
         if reference.group("bare") and touches:
             return False
-        if text.startswith("$(") and (
-            text.startswith("$((") or _PRINTS_A_LITERAL_RE.search(text)
-        ):
-            return False
-        if _braced_default_holds_literal(text):
+        if _prints_a_literal(text) or _braced_default_holds_literal(text):
             return False
         gaps.append(rest[position : reference.start()])
         position = reference.end()
@@ -224,9 +231,8 @@ def _holds_only_references(value: str) -> bool:
 
 
 def _value_is_placeholder(value: str) -> bool:
-    """Whether a keyed credential value is a placeholder: wholly one placeholder
-    form (``_PLACEHOLDER_VALUE_RE``) other than a braced default holding a
-    literal, or built only of references (``_holds_only_references``)."""
+    """Whether a keyed value is wholly one placeholder form (not a braced
+    default holding a literal) or built only of references."""
     if _PLACEHOLDER_VALUE_RE.match(value):
         return not _braced_default_holds_literal(value.strip())
     return _holds_only_references(value)
@@ -310,9 +316,7 @@ _KEY_LINE_RE = re.compile(r"[ \t]*+(?:(?:\\[nr]|[A-Za-z0-9+/=]{16,}+)++[ \t]*+)+
 _SHAPE_PLACEHOLDER_RE = re.compile(
     r"""^\s*(?:
         <[^>]*>
-      | """
-    + _BRACED_REFERENCE
-    + r"""
+      | \$\{[^}]*+\}
       | \{\{[^}]*\}\}
       | (?-i:\$[A-Z_][A-Z0-9_]*|\$[a-z_][a-z_]*)
       | your[-_][A-Za-z_-]*
@@ -361,8 +365,7 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
 def _is_placeholder(value: str) -> bool:
     """Whether a shape's secret portion is a placeholder (F3): one of the
     strict spellings, or a closed reference (``<…>``, ``${…}``, ``{{…}}``, a
-    ``[…]`` marker) that the sanitizer reads as one. Never a braced default
-    holding a literal (``${X:-hunter2}``, #3015)."""
+    ``[…]`` marker) that the sanitizer reads as one, never ``${X:-hunter2}``."""
     stripped = value.strip()
     if _braced_default_holds_literal(stripped):
         return False
@@ -1115,9 +1118,8 @@ class RunbookValidator:
         errors: List[str] = []
         warnings: List[str] = []
 
-        # Security first (#3016, ruling (a)): a refusal lists its credential and
-        # destructive-command findings ahead of every other, so an author whose
-        # message is cut still learns of the credential to replace and rotate.
+        # Security first (#3016, ruling (a)): a refusal whose message is cut
+        # still names the credential to replace and rotate.
         self._validate_security(content, errors, warnings)
 
         # Gate 1: YAML frontmatter metadata

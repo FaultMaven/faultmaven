@@ -3,7 +3,8 @@
 Invariant: ``validate_content`` lists the security findings before every
 other, and the upload 422's message carries as many whole findings as fit
 within ``MAX_DETAIL_CHARS`` (prefix, separators and suffix counted), ending a
-cut with how many it left out. A message within the bound is unchanged.
+cut with how many it left out and what to do again: upload, or save on an
+edit. A message within the bound is unchanged.
 
 Mutation: run ``_validate_security`` last again and the order tests fail;
 join every error into the message again and the bound tests fail.
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import re
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -38,6 +40,8 @@ CREDENTIAL = (
 _SUFFIX_RE = re.compile(
     r" … and (\d+) more findings; fix these and upload again to see the rest\.$"
 )
+#: Thirty findings of 100 characters: past the bound on any route.
+_MANY = [f"Finding {i:02d}: " + "x" * 88 for i in range(30)]
 
 
 def _long_body() -> str:
@@ -100,20 +104,24 @@ def test_a_first_finding_too_long_to_fit_leaves_the_prefix_and_the_count():
     )
 
 
-@pytest.mark.parametrize("fill", [0, 1])
-def test_the_suffix_counts_toward_the_bound(fill):
-    """Two findings whose join is exactly the bound, then one past it: the
-    first is the whole message, the second keeps one finding and the count."""
+def test_a_join_of_exactly_the_bound_is_the_whole_message():
     head = f"{PREFIX}: a; "
-    errors = ["a", "b" * (MAX_DETAIL_CHARS - len(head) + fill)]
+    errors = ["a", "b" * (MAX_DETAIL_CHARS - len(head))]
+
+    assert _message(errors) == head + errors[1]
+
+
+def test_the_suffix_counts_toward_the_bound():
+    """The second finding fits within the bound without the suffix, but not
+    with it, so it is left out: a cut that did not count the suffix keeps it
+    and passes the bound."""
+    head = f"{PREFIX}: a; "
+    errors = ["a", "b" * (MAX_DETAIL_CHARS - len(head)), "c"]
 
     message = _message(errors)
 
     assert len(message) <= MAX_DETAIL_CHARS
-    if fill == 0:
-        assert message == head + errors[1]
-    else:
-        assert _assert_whole_findings(message, errors) == 1
+    assert _assert_whole_findings(message, errors) == 1
 
 
 @pytest.mark.parametrize(
@@ -141,3 +149,29 @@ def test_the_upload_422_names_the_credential_and_the_count():
     assert len(detail) <= MAX_DETAIL_CHARS
     assert detail.startswith(f"{PREFIX}: {CREDENTIAL}; ")
     assert _SUFFIX_RE.search(detail), detail[-200:]
+
+
+def test_the_edit_422_says_save_again(monkeypatch):
+    """The edit route runs the security half and renders the same message,
+    with its own verb (R3 on #3016)."""
+
+    async def update_document_metadata(document_id, **updates):
+        raise RunbookQualityError(_MANY)
+
+    service = SimpleNamespace(
+        get_document=AsyncMock(
+            return_value={"document_id": "kb_x", "owner_id": "user-1"}
+        ),
+        update_document_metadata=update_document_metadata,
+    )
+    monkeypatch.setattr(routes, "_authorize_document_write", AsyncMock())
+
+    response = _client(service).put(
+        "/api/v1/knowledge/documents/kb_x", json={"content": "x"}
+    )
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert len(detail) <= MAX_DETAIL_CHARS
+    assert detail.startswith(f"{PREFIX}: {_MANY[0]}; ")
+    assert detail.endswith("more findings; fix these and save again to see the rest.")
