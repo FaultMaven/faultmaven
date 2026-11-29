@@ -517,10 +517,11 @@ A container factory that catches its own construction failure hands it to this
 predicate at its wiring line (`unbuilt_where_must_not_degrade`,
 `container/providers/refusal.py`): a service the deployment configured that
 cannot be constructed refuses the start with `RequiredServiceConstructionError`
-where the deployment must not degrade. A service without which no request of
-its kind can be served refuses the start in every mode, standalone included,
-with that error naming the failure's class: the case service (#2103), the
-milestone engine and the investigation service, its turn cap included (#3003).
+where the deployment must not degrade. The services without which no request
+of their kind can be served refuse the start in every mode, standalone
+included, with that error naming the failure's class; among them are the case
+service (#2103), the milestone engine and the investigation service, its turn
+cap included (#3003).
 No implementation the deployment did not configure is served in a configured
 one's place, except where a capability gate above allows it. In
 `container/providers/`, `_container_impl.py` and
