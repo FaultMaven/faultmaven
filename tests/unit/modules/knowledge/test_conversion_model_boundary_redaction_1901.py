@@ -288,7 +288,7 @@ def _case_request() -> CaseConversionRequest:
         title="Replica refuses connections",
         description=f"the replica at {PII_IP} refuses connections",
         root_cause=f"the app authenticates with {PII_AWS_KEY}, revoked at failover",
-        evidence_summary=f"pg logs on {PII_IP}: FATAL: password authentication failed",
+        working_conclusion=f"pg logs on {PII_IP}: FATAL: password authentication failed",
     )
 
 

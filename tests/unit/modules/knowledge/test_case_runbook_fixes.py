@@ -223,7 +223,7 @@ class TestFromCaseSolutionOutcome:
                 [_action("restart pod", ["kubectl delete pod x"], "superseded")],
             )
         )
-        assert req.solutions == []
+        assert req.applied_solutions == req.proposed_solutions == []
 
     def test_applied_solution_is_tagged_applied(self):
         applied = _sol("bump memory", ["kubectl set resources y"])
@@ -233,16 +233,18 @@ class TestFromCaseSolutionOutcome:
                 [_action("bump memory", ["kubectl set resources y"], "accepted")],
             )
         )
-        assert len(req.solutions) == 1
-        assert req.solutions[0].startswith("Outcome: applied")
-        assert "kubectl set resources y" in req.solutions[0]
+        assert req.proposed_solutions == []
+        assert len(req.applied_solutions) == 1
+        assert req.applied_solutions[0].startswith("Outcome: applied")
+        assert "kubectl set resources y" in req.applied_solutions[0]
 
     def test_uncorrelated_solution_is_tagged_proposed(self):
         # No compliance chain → surfaced but flagged unconfirmed.
         proposed = _sol("bump memory", ["kubectl set resources y"])
         req = CaseConversionRequest.from_case(_case_with([proposed], []))
-        assert len(req.solutions) == 1
-        assert req.solutions[0].startswith("Outcome: proposed")
+        assert req.applied_solutions == []
+        assert len(req.proposed_solutions) == 1
+        assert req.proposed_solutions[0].startswith("Outcome: proposed")
 
     def test_compound_executed_fixes_both_surfaced_never_run_dropped(self):
         # Two fixes the user EXECUTED (both accepted) — a compound remediation, or
@@ -272,9 +274,10 @@ class TestFromCaseSolutionOutcome:
                 ],
             )
         )
-        assert len(req.solutions) == 2
-        assert all(block.startswith("Outcome: applied") for block in req.solutions)
-        joined = "\n".join(req.solutions)
+        assert req.proposed_solutions == []
+        assert len(req.applied_solutions) == 2
+        assert all(b.startswith("Outcome: applied") for b in req.applied_solutions)
+        joined = "\n".join(req.applied_solutions)
         assert "kubectl delete pod x" in joined
         assert "kubectl set resources y" in joined
         # The never-run offer's dangerous command must not survive.
@@ -293,11 +296,12 @@ class TestFromCaseSolutionOutcome:
                 ],
             )
         )
-        # failed dropped; applied surfaced before the still-proposed one.
-        assert len(req.solutions) == 2
-        assert req.solutions[0].startswith("Outcome: applied")
-        assert "kubectl set resources y" in req.solutions[0]
-        assert req.solutions[1].startswith("Outcome: proposed")
-        assert "set timeout=30" in req.solutions[1]
+        # failed dropped; applied kept apart from the still-proposed one.
+        blocks = req.applied_solutions + req.proposed_solutions
+        assert len(req.applied_solutions) == len(req.proposed_solutions) == 1
+        assert req.applied_solutions[0].startswith("Outcome: applied")
+        assert "kubectl set resources y" in req.applied_solutions[0]
+        assert req.proposed_solutions[0].startswith("Outcome: proposed")
+        assert "set timeout=30" in req.proposed_solutions[0]
         # No dropped failed command survives anywhere in the surfaced material.
-        assert all("kubectl delete pod x" not in block for block in req.solutions)
+        assert all("kubectl delete pod x" not in block for block in blocks)

@@ -83,6 +83,9 @@ from faultmaven.modules.knowledge.domain.request_receipts import (
     KbRequestReceipt,
     read_receipt,
 )
+from faultmaven.modules.knowledge.domain.services.conversion_service.case_source import (
+    case_source_text,
+)
 from faultmaven.modules.knowledge.domain.services.conversion_service.draft_retirement import (
     release_live_case_key_if_drained,
 )
@@ -674,34 +677,9 @@ class ConversionService:
             resolution_summary=request.root_cause,
         )
 
-        # Assemble source material text from case context.
-        # Each section maps to a Case domain model field — see CaseConversionRequest docstring.
-        source_parts = [f"CASE TITLE: {request.title}"]
-        if request.description:
-            source_parts.append(f"PROBLEM: {request.description}")
-        if request.root_cause:
-            source_parts.append(f"ROOT CAUSE: {request.root_cause}")
-        if request.root_cause_conditions:
-            # Co-necessary with the cause above, not optional extras (#1096):
-            # the runbook's Cause must record every condition the problem
-            # required, or the next investigator reads a one-factor cause.
-            conditions = "\n".join(f"- {c}" for c in request.root_cause_conditions)
-            source_parts.append(f"CONDITIONS THE CAUSE ALSO REQUIRED:\n{conditions}")
-        if request.root_cause_mechanism:
-            source_parts.append(f"CAUSAL MECHANISM: {request.root_cause_mechanism}")
-        if request.solutions:
-            # Each block is outcome-tagged (applied vs proposed) by
-            # CaseConversionRequest.from_case, which also drops superseded/failed
-            # attempts. A neutral header keeps that per-block outcome authoritative
-            # instead of asserting every listed fix was applied.
-            solutions_text = "\n\n".join(request.solutions)
-            source_parts.append(f"SOLUTIONS:\n{solutions_text}")
-        if request.hypotheses_summary:
-            source_parts.append(f"VALIDATED HYPOTHESES: {request.hypotheses_summary}")
-        if request.evidence_summary:
-            source_parts.append(f"KEY EVIDENCE:\n{request.evidence_summary}")
-
-        source_text = "\n\n".join(source_parts)
+        # Assembled from the case's fields (CaseConversionRequest's docstring)
+        # and cut to its limit before redaction, or refused (#3116 B5b).
+        source_text = case_source_text(request)
 
         source_filename = f"Case {request.case_id}"
 
@@ -2238,8 +2216,9 @@ class ConversionService:
         # The verified frontmatter, written into the draft's text (#1950). The
         # validation gate passed, so the frontmatter parses. This text can be
         # longer than the draft (``status: verified``, the verifier's name, and
-        # ``frontmatter.dumps`` re-emits flow values in block style: up to about
-        # 4.5x, a ``~`` in a list's list re-emitted as ``  - null``); the edit
+        # block re-emission and PyYAML's 10-character ``\U`` escape per astral
+        # character together: up to about 11.5x measured, no ceiling declared,
+        # a 99,999-character draft published 1,014,721); the edit
         # bound does not apply to it, because the user was allowed to save the
         # text it grows from (see ``faultmaven.modules.knowledge.draft_content``).
         # No load accepts an anchor, alias or nesting past three levels

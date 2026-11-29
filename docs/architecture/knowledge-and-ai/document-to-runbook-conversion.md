@@ -145,6 +145,8 @@ Both sources use the same downstream pipeline (LLM generation with canonical tem
 | **Tracking** | `source_type = "document"` on ConversionJob | `source_type = "case"`, `case_id` populated |
 | **Dashboard** | Drafts tab on KB page | Drafts tab on KB page (case-sourced drafts shown with "from case" badge) |
 
+The source material is held to `CASE_SOURCE_MAX_CHARS` (100,000 characters) before redaction: over it whole parts are cut in a fixed order and a marker line is added, and a case whose uncut parts alone pass it is refused (`conversion_service/case_source.py`; [Principle 14's in-process table](../core-architecture/architectural-design-principles.md#14-bounded-execution)).
+
 The `ConversionService.convert_from_case()` method constructs a `FailureModeAnalysis` from the case data and calls `_convert_single_failure_mode()` — the same method used for document-driven conversion. This ensures identical template compliance, validation, and quality scoring.
 
 **A case is authored under the case policy, not the document's (#1880).** A case names an incident in its title and statement. A runbook is reusable knowledge. A case also records no technology: what it holds is the user's own service ("checkout"), and a runbook's `service` is the technology ("postgresql"). So the case path supplies no `service`, no `symptom_class` and no title. `_convert_single_failure_mode(case_id=…)` tells the model to write a de-identified failure-mode title and to infer `service` and `symptom_class` from the source material. The id is minted after the write, from the frontmatter the model produced (§5.3), and the draft is named by the produced title. The rules come from `faultmaven/modules/knowledge/domain/case_authoring.py` (`CASE_ID_RULE`, `TECHNOLOGY_RULE`, `DE_IDENTIFICATION_RULES`).
@@ -945,7 +947,7 @@ This endpoint:
 
 **Ordering (changed 2026-05-26):** The DB status flip to `VERIFIED` is the *last* mutation. Previously the status was committed up-front and ingestion failure left half-state rows (status=verified, knowledge_item_id=NULL) which a subsequent KB-page scan would mis-classify and revert. The new ordering eliminates that drift class. What a failed ingestion leaves of the item is the failure contract in [`kb-ingestion-architecture.md`](./kb-ingestion-architecture.md#failure-contract): nothing a KB door serves.
 
-**Frontmatter mutation implementation note:** The draft's text (`conversion_drafts.content`) is re-serialised before ingestion with `python-frontmatter` — not regex substitution, since YAML has edge cases (quoted strings, multiline values) that regex cannot handle reliably; there is no text fallback. The mutated text is written by the same compare-and-swap as the `VERIFIED` status, so a failed ingestion leaves the row exactly as it was, text included (#1950). It may be longer than the draft, up to about 4.5 times (§12.5: `frontmatter.dumps` re-emits flow values in block style); the draft bound (§9.1) does not apply to it, so a draft at the bound still verifies. An edit (`PUT …/drafts/{id}`) is refused with `409 already_verified` once a draft is verified, in both of its sessions.
+**Frontmatter mutation implementation note:** The draft's text (`conversion_drafts.content`) is re-serialised before ingestion with `python-frontmatter` — not regex substitution, since YAML has edge cases (quoted strings, multiline values) that regex cannot handle reliably; there is no text fallback. The mutated text is written by the same compare-and-swap as the `VERIFIED` status, so a failed ingestion leaves the row exactly as it was, text included (#1950). It may be longer than the draft, up to about 11.5 times its draft, measured (§12.5: block re-emission and PyYAML's 10-character `\U…` escape per astral character together; no ceiling is declared; a 99,999-character draft published 1,014,721); the draft bound (§9.1) does not apply to it, so a draft at the bound still verifies. An edit (`PUT …/drafts/{id}`) is refused with `409 already_verified` once a draft is verified, in both of its sessions.
 
 ### 6.6 Access Control
 
@@ -1032,13 +1034,15 @@ class CaseConversionRequest(BaseModel):
     """Carrier for the case-to-runbook flow (§1.4 'Case Source').
 
     A structured extraction of a RESOLVED Case: case_id, title, description,
-    root_cause(+mechanism), solutions, hypotheses/evidence summaries,
+    root_cause(+mechanism), applied and proposed solutions, the validated
+    hypotheses, the working conclusion (+reasoning) and evidence briefs,
     domain/service/symptom_class/severity, tags, and scope.
     """
     case_id: str
     title: str
     description: str
-    # ...root_cause, solutions, hypotheses_summary, evidence_summary,
+    # ...root_cause, applied_solutions, proposed_solutions, hypotheses_summary,
+    #    working_conclusion, working_conclusion_reasoning, evidence_briefs,
     #    domain, service, symptom_class, severity, tags...
     scope: str = "personal"
 
@@ -1542,7 +1546,7 @@ Without an `Idempotency-Key`, each upload creates a new conversion job; the Dash
 
 The `ConversionService` invokes an **in-repo replica** of the KB Toolkit's `RunbookValidator` — `faultmaven.modules.knowledge.domain.services.runbook_validator` — so the backend takes no cross-repo dependency on `faultmaven-kb-toolkit` at runtime. The replica's cause validation is anchored on the **shared parse grammar** (`runbook_grammar`, the same regexes + sub-field parser the upstream pack builder uses), so a draft the gate PASSES is exactly one the toolkit parses identically — the gate can no longer be looser than the parser it fronts. Its cause-level ERRORS mirror the upstream validator (strict `### Cause X:` heading; unique letters; Cause Z reserved for the `[Default]` fallback; exactly one fallback; parseable Chain; quadrant-tagged Interventions; token-anchored Indicators whose `[Step N]` refs resolve). Behavioral parity is guarded by the identical test cases in each repo's suite.
 
-The service holds no validator or scorer. It awaits a module-level gate over the draft's markdown content, which validates once and scores the validated content in a worker process (`avalidate_and_score`, `modules/knowledge/domain/services/runbook_gate.py:249`; §12.5). Verification (`verify_draft`) does not run it again: it refuses a draft whose stored `validation_passed` is false (`conversion_service/service.py:2192`), then awaits a second gate on the draft text, `aenforce_runbook_security` (`service.py:2244`, `runbook_gate.py:277`), which refuses a body holding a credential. The text it publishes, its frontmatter rewritten, is checked in the same worker call, and `ingest_runbook` enforces that answer instead of checking it again:
+The service holds no validator or scorer. It awaits a module-level gate over the draft's markdown content, which validates once and scores the validated content in a worker process (`avalidate_and_score` in `modules/knowledge/domain/services/runbook_gate.py`; §12.5). Verification (`verify_draft`) does not run it again: it refuses a draft whose stored `validation_passed` is false (`ConversionService.verify_draft`, `conversion_service/service.py`), then awaits a second gate on the draft text, `aenforce_runbook_security` (`runbook_gate.py`), which refuses a body holding a credential. The text it publishes, its frontmatter rewritten, is checked in the same worker call, and `ingest_runbook` enforces that answer instead of checking it again:
 
 ```python
 from faultmaven.modules.knowledge.domain.services.runbook_gate import (
@@ -1559,11 +1563,11 @@ The conversion pipeline calls it in five places, each over content, never a file
 
 | Where | Call |
 |-------|------|
-| Each failure mode's draft, at conversion (`_convert_single_failure_mode`) | `service.py:1250` |
-| A draft row stored without a score, a knowledge-base upload's written before #2661, on its first read (`get_conversion` via `_score_stored_draft`, which then stores the score, or the check's refusal, which later reads answer again) | `service.py:1485` |
-| An edit of a draft (`update_draft`, §12.4) | `service.py:1785` |
-| A runbook authored from a template (`create_runbook_from_template`) | `service.py:2528` |
-| The disk scan for runbooks (`_scan_for_runbooks_impl`) | `runbook_scan.py:334` |
+| Each failure mode's draft, at conversion (`_convert_single_failure_mode`) | `service.py` |
+| A draft row stored without a score, a knowledge-base upload's written before #2661, on its first read (`get_conversion` via `_score_stored_draft`, which then stores the score, or the check's refusal, which later reads answer again) | `service.py` |
+| An edit of a draft (`update_draft`, §12.4) | `service.py` |
+| A runbook authored from a template (`create_runbook_from_template`) | `service.py` |
+| The disk scan for runbooks (`_scan_for_runbooks_impl`) | `runbook_scan.py` |
 
 **Retrieval-chunk boundary gate (a Cause is never cut, never fused whole into another Cause).** The validator also ERRORs, per Cause, on any `### Cause X:` block that would not survive chunking as its own clean retrieval unit — one `ContentChunker` would CUT, or one so small the chunker whole-MERGES it into a neighboring Cause. Two hard properties of a passing Cause: it is never cut (search never returns it split mid-chain or mid-interventions), and it is never so small the chunker fuses it whole into a neighbor (two Causes in one chunk). The chunker splits on markdown heading boundaries, then merges any section below its minimum size into a neighbor and line-splits any section above its maximum. The gate measures each Cause block exactly as the chunker sees it (heading line through the block terminus, stripped) and rejects three authoring shapes:
 
@@ -1575,7 +1579,7 @@ The size bounds and the split-boundary regex are **imported from `ContentChunker
 
 ### 12.2 Quality Scoring Integration
 
-The score comes back from the same gate call as the validation (§12.1): `validate_and_score` (`runbook_validator.py:2049`) runs `RunbookValidator.validate_content` once and hands its result to `QualityScorer.score_validated` (`runbook_validator.py:1796`), so a draft is never validated twice to be scored. `QualityScorer` is the same in-repo replica module as `RunbookValidator`. The `QualityScore` (`overall`, `grade`, `completeness`, `clarity`, `actionability`, `comprehensiveness`) is stored on the draft row as `quality_score` (the overall) and `quality_details` (the whole score), by every writer of a draft row: the conversion, the template, the scan and the edit through `validate_and_score`, and the knowledge-base upload through `aenforce_runbook_quality`, which returns the score of the body it passes (#2661). So reading a draft runs no check.
+The score comes back from the same gate call as the validation (§12.1): `validate_and_score` (`runbook_validator.py`) runs `RunbookValidator.validate_content` once and hands its result to `QualityScorer.score_validated` (`runbook_validator.py`), so a draft is never validated twice to be scored. `QualityScorer` is the same in-repo replica module as `RunbookValidator`. The `QualityScore` (`overall`, `grade`, `completeness`, `clarity`, `actionability`, `comprehensiveness`) is stored on the draft row as `quality_score` (the overall) and `quality_details` (the whole score), by every writer of a draft row: the conversion, the template, the scan and the edit through `validate_and_score`, and the knowledge-base upload through `aenforce_runbook_quality`, which returns the score of the body it passes (#2661). So reading a draft runs no check.
 
 ### 12.3 Quality Warning Threshold
 
@@ -1593,18 +1597,18 @@ The edit (§12.4) answers with its own text, "Quality score is below 50. Manual 
 
 ### 12.4 Re-Validation on Edit
 
-When a user edits a draft via `PUT .../drafts/{draft_id}` (`modules/knowledge/api/conversion_routes.py:600`), `ConversionService.update_draft` (`conversion_service/service.py:1693`):
+When a user edits a draft via `PUT .../drafts/{draft_id}` (`update_draft` in `modules/knowledge/api/conversion_routes.py`), `ConversionService.update_draft` (`conversion_service/service.py`):
 1. Loads the job and the draft. A global-scope draft needs a platform administrator (403); a missing or discarded draft is 404; a draft that is no longer a draft (verified) is 409.
 2. Normalizes the content's line endings, and refuses content longer than `DRAFT_CONTENT_MAX_CHARS` (422, `modules/knowledge/draft_content.py:35`).
-3. Runs the gate over the content, outside any transaction (`avalidate_and_score`, `service.py:1785`).
-4. Writes the content and its verdict (`validation_passed`, `validation_errors`, `validation_warnings`, `quality_score`, `quality_details`) to the `conversion_drafts` row in one conditional `UPDATE` that applies only while the row is still a draft (`service.py:1803`); a verify that committed first leaves nothing to update, and the edit is 409. No file is written: the row's `content` column is the draft's text.
-5. Returns the updated draft with the new validation and quality results, and a quality warning when the overall score is below 50 (`service.py:1839`).
+3. Runs the gate over the content, outside any transaction (`avalidate_and_score`).
+4. Writes the content and its verdict (`validation_passed`, `validation_errors`, `validation_warnings`, `quality_score`, `quality_details`) to the `conversion_drafts` row in one conditional `UPDATE` that applies only while the row is still a draft; a verify that committed first leaves nothing to update, and the edit is 409. No file is written: the row's `content` column is the draft's text.
+5. Returns the updated draft with the new validation and quality results, and a quality warning when the overall score is below 50 (`QUALITY_WARNING_THRESHOLD`).
 
 This provides a tight feedback loop: the user edits, saves, and immediately sees whether their changes fixed validation errors or improved the quality score.
 
 ### 12.5 Where the Gate Runs: a Worker Its Deadline Stops (#2661)
 
-No gate check runs in the API process (Principle 14). The checks (`validate_and_score` for a draft's verdict and score, `enforce_runbook_quality` on upload, `enforce_runbook_security` wherever a body is published or edited) run through `runbook_gate` in a process of their own (`validation_worker`), under four slots shared by the users waiting by Principle 14's admission rule. The checks one request needs run in one worker call, in order, stopping at the first refusal: an upload's quality and security checks of its text, and verify's check of the draft and of the text it publishes. A text checked earlier in the request is not checked again. An ingest no user asked for checks under the system's principal. Every input is bounded at 100,000 characters first, except the text verify publishes: `frontmatter.dumps` re-emits its frontmatter in block style, up to about 4.5 times its length, since no frontmatter load accepts a YAML anchor, an alias or nesting past three levels, which grew it without bound (#2674). Each check's deadline is 3 s of its own CPU time, counted by `ITIMER_PROF` from its start and disarmed however it ends; the legitimate worst at the bound is 0.04-0.22 s. A CPU deadline counts the check alone, so outside a band of 1 s around it a document gets the same verdict under any load. The gate fails closed: content is admitted only by a check that finished and passed. A frontmatter block PyYAML cannot load, its constructors' errors included (`last_updated: 2026-11-31`), is the existing refusal of unparseable frontmatter, not an end of the check; an anchor or alias, or nesting past three levels, is refused with its own message (#2674), and verify answers a draft stored before those refusals with the same 422. The answers:
+No gate check runs in the API process (Principle 14). The checks (`validate_and_score` for a draft's verdict and score, `enforce_runbook_quality` on upload, `enforce_runbook_security` wherever a body is published or edited) run through `runbook_gate` in a process of their own (`validation_worker`), under four slots shared by the users waiting by Principle 14's admission rule. The checks one request needs run in one worker call, in order, stopping at the first refusal: an upload's quality and security checks of its text, and verify's check of the draft and of the text it publishes. A text checked earlier in the request is not checked again. An ingest no user asked for checks under the system's principal. Every input is bounded at 100,000 characters first, except the text verify publishes: `frontmatter.dumps` re-emits its frontmatter in block style, up to about 11.5 times its length, measured (block re-emission and PyYAML's 10-character `\U…` escape per astral character together; no ceiling is declared), since no frontmatter load accepts a YAML anchor, an alias or nesting past three levels, which grew it without bound (#2674). Each check's deadline is 3 s of its own CPU time, counted by `ITIMER_PROF` from its start and disarmed however it ends; the legitimate worst at the bound is 0.04-0.22 s. A CPU deadline counts the check alone, so outside a band of 1 s around it a document gets the same verdict under any load. The gate fails closed: content is admitted only by a check that finished and passed. A frontmatter block PyYAML cannot load, its constructors' errors included (`last_updated: 2026-11-31`), is the existing refusal of unparseable frontmatter, not an end of the check; an anchor or alias, or nesting past three levels, is refused with its own message (#2674), and verify answers a draft stored before those refusals with the same 422. The answers:
 
 | The check | Upload, edit, draft edit, verify, template create; `GET /conversions/{id}` checking a stored unscored draft | A conversion's draft | `POST /knowledge/scan` |
 |---|---|---|---|

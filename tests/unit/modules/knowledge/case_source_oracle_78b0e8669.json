@@ -1,0 +1,381 @@
+{
+ "captured_at": "78b0e8669",
+ "cases": [
+  {
+   "case": {
+    "case_id": "minimal",
+    "title": "Checkout API returns 503s",
+    "problem_verification": null,
+    "root_cause_conclusion": {
+     "root_cause": "connection pool exhausted",
+     "mechanism": null,
+     "contributing_factors": []
+    },
+    "solutions": [],
+    "proposed_actions": [],
+    "hypotheses": {},
+    "working_conclusion": null,
+    "evidence": []
+   },
+   "source": "CASE TITLE: Checkout API returns 503s\n\nROOT CAUSE: connection pool exhausted"
+  },
+  {
+   "case": {
+    "case_id": "full",
+    "title": "Checkout API returns 503s",
+    "problem_verification": {
+     "symptom_statement": "Users see 503s at checkout",
+     "severity": "High"
+    },
+    "root_cause_conclusion": {
+     "root_cause": "pool size 10 under 40 workers",
+     "mechanism": "workers wait on the pool → requests time out",
+     "contributing_factors": [
+      "traffic doubled",
+      "pool never resized"
+     ]
+    },
+    "solutions": [
+     {
+      "title": "Resize the pool",
+      "immediate_action": "raise pool size",
+      "longterm_fix": "size the pool from the worker count",
+      "implementation_steps": [
+       "edit values",
+       "roll out"
+      ],
+      "commands": [
+       "kubectl set env deploy/api POOL=50"
+      ],
+      "risks": [
+       "more DB connections",
+       "memory"
+      ]
+     },
+     {
+      "title": "Longer timeout",
+      "immediate_action": "increase timeout",
+      "longterm_fix": null,
+      "implementation_steps": null,
+      "commands": [
+       "set timeout=30"
+      ],
+      "risks": null
+     },
+     {
+      "title": null,
+      "immediate_action": "restart pods",
+      "longterm_fix": null,
+      "implementation_steps": null,
+      "commands": [
+       "kubectl delete pod x"
+      ],
+      "risks": null
+     },
+     {
+      "title": "Only a title",
+      "immediate_action": null,
+      "longterm_fix": null,
+      "implementation_steps": null,
+      "commands": null,
+      "risks": null
+     }
+    ],
+    "proposed_actions": [
+     {
+      "description": "raise pool size",
+      "commands": [
+       "kubectl set env deploy/api POOL=50"
+      ],
+      "state": "accepted",
+      "action_type": "solution",
+      "proposed_in_turn": 1
+     },
+     {
+      "description": "restart pods",
+      "commands": [
+       "kubectl delete pod x"
+      ],
+      "state": "superseded",
+      "action_type": "solution",
+      "proposed_in_turn": 1
+     }
+    ],
+    "hypotheses": {
+     "h1": {
+      "state": "validated",
+      "statement": "the pool is too small"
+     },
+     "h2": {
+      "state": "refuted",
+      "statement": "the DB is down"
+     },
+     "h3": {
+      "state": "validated",
+      "statement": "traffic doubled"
+     }
+    },
+    "working_conclusion": {
+     "statement": "pool exhaustion",
+     "reasoning": "wait times match the pool size"
+    },
+    "evidence": [
+     {
+      "summary": "log line 0: pool wait 0 ms"
+     },
+     {
+      "summary": "log line 1: pool wait 7 ms"
+     },
+     {
+      "summary": "log line 2: pool wait 14 ms"
+     },
+     {
+      "summary": ""
+     },
+     {
+      "summary": "log line 4: pool wait 28 ms"
+     },
+     {
+      "summary": null
+     },
+     {
+      "summary": "log line 6: pool wait 42 ms"
+     },
+     {
+      "summary": "log line 7: pool wait 49 ms"
+     },
+     {
+      "summary": "log line 8: pool wait 56 ms"
+     },
+     {
+      "summary": "log line 9: pool wait 63 ms"
+     },
+     {
+      "summary": "log line 10: pool wait 70 ms"
+     },
+     {
+      "summary": "log line 11: pool wait 77 ms"
+     }
+    ]
+   },
+   "source": "CASE TITLE: Checkout API returns 503s\n\nPROBLEM: Users see 503s at checkout\n\nROOT CAUSE: pool size 10 under 40 workers\n\nCONDITIONS THE CAUSE ALSO REQUIRED:\n- traffic doubled\n- pool never resized\n\nCAUSAL MECHANISM: workers wait on the pool → requests time out\n\nSOLUTIONS:\nOutcome: applied — the user executed this fix\nSolution: Resize the pool\nImmediate action: raise pool size\nPermanent fix: size the pool from the worker count\nSteps:\n  1. edit values\n  2. roll out\nCommands:\n  $ kubectl set env deploy/api POOL=50\nRisks: more DB connections; memory\n\nOutcome: proposed — not executed / not confirmed\nSolution: Longer timeout\nImmediate action: increase timeout\nCommands:\n  $ set timeout=30\n\nOutcome: proposed — not executed / not confirmed\nSolution: Only a title\n\nVALIDATED HYPOTHESES: the pool is too small; traffic doubled\n\nKEY EVIDENCE:\npool exhaustion\nReasoning: wait times match the pool size\n\nKey evidence:\n- log line 0: pool wait 0 ms\n- log line 1: pool wait 7 ms\n- log line 2: pool wait 14 ms\n- log line 4: pool wait 28 ms\n- log line 6: pool wait 42 ms\n- log line 7: pool wait 49 ms\n- log line 8: pool wait 56 ms\n- log line 9: pool wait 63 ms\n- log line 10: pool wait 70 ms\n- log line 11: pool wait 77 ms"
+  },
+  {
+   "case": {
+    "case_id": "no_conclusion_briefs",
+    "title": "Checkout API returns 503s",
+    "problem_verification": null,
+    "root_cause_conclusion": {
+     "root_cause": "connection pool exhausted",
+     "mechanism": null,
+     "contributing_factors": []
+    },
+    "solutions": [],
+    "proposed_actions": [],
+    "hypotheses": {},
+    "working_conclusion": null,
+    "evidence": [
+     {
+      "summary": "a"
+     },
+     {
+      "summary": "b"
+     }
+    ]
+   },
+   "source": "CASE TITLE: Checkout API returns 503s\n\nROOT CAUSE: connection pool exhausted\n\nKEY EVIDENCE:\n\n\nKey evidence:\n- a\n- b"
+  },
+  {
+   "case": {
+    "case_id": "reasoning_only",
+    "title": "Checkout API returns 503s",
+    "problem_verification": null,
+    "root_cause_conclusion": {
+     "root_cause": "connection pool exhausted",
+     "mechanism": null,
+     "contributing_factors": []
+    },
+    "solutions": [],
+    "proposed_actions": [],
+    "hypotheses": {},
+    "working_conclusion": {
+     "statement": "",
+     "reasoning": "because"
+    },
+    "evidence": []
+   },
+   "source": "CASE TITLE: Checkout API returns 503s\n\nROOT CAUSE: connection pool exhausted\n\nKEY EVIDENCE:\n\nReasoning: because"
+  },
+  {
+   "case": {
+    "case_id": "statement_only",
+    "title": "Checkout API returns 503s",
+    "problem_verification": null,
+    "root_cause_conclusion": {
+     "root_cause": "connection pool exhausted",
+     "mechanism": null,
+     "contributing_factors": []
+    },
+    "solutions": [],
+    "proposed_actions": [],
+    "hypotheses": {},
+    "working_conclusion": {
+     "statement": "pool exhaustion",
+     "reasoning": null
+    },
+    "evidence": []
+   },
+   "source": "CASE TITLE: Checkout API returns 503s\n\nROOT CAUSE: connection pool exhausted\n\nKEY EVIDENCE:\npool exhaustion"
+  },
+  {
+   "case": {
+    "case_id": "empty_conclusion",
+    "title": "Checkout API returns 503s",
+    "problem_verification": null,
+    "root_cause_conclusion": {
+     "root_cause": "connection pool exhausted",
+     "mechanism": null,
+     "contributing_factors": []
+    },
+    "solutions": [],
+    "proposed_actions": [],
+    "hypotheses": {},
+    "working_conclusion": {
+     "statement": null,
+     "reasoning": ""
+    },
+    "evidence": []
+   },
+   "source": "CASE TITLE: Checkout API returns 503s\n\nROOT CAUSE: connection pool exhausted"
+  },
+  {
+   "case": {
+    "case_id": "proposed_only",
+    "title": "Checkout API returns 503s",
+    "problem_verification": null,
+    "root_cause_conclusion": {
+     "root_cause": "connection pool exhausted",
+     "mechanism": null,
+     "contributing_factors": []
+    },
+    "solutions": [
+     {
+      "title": null,
+      "immediate_action": "a",
+      "longterm_fix": null,
+      "implementation_steps": null,
+      "commands": [
+       "x"
+      ],
+      "risks": null
+     },
+     {
+      "title": null,
+      "immediate_action": "b",
+      "longterm_fix": null,
+      "implementation_steps": [
+       "s1"
+      ],
+      "commands": null,
+      "risks": null
+     }
+    ],
+    "proposed_actions": [],
+    "hypotheses": {},
+    "working_conclusion": null,
+    "evidence": []
+   },
+   "source": "CASE TITLE: Checkout API returns 503s\n\nROOT CAUSE: connection pool exhausted\n\nSOLUTIONS:\nOutcome: proposed — not executed / not confirmed\nImmediate action: a\nCommands:\n  $ x\n\nOutcome: proposed — not executed / not confirmed\nImmediate action: b\nSteps:\n  1. s1"
+  },
+  {
+   "case": {
+    "case_id": "applied_two",
+    "title": "Checkout API returns 503s",
+    "problem_verification": null,
+    "root_cause_conclusion": {
+     "root_cause": "connection pool exhausted",
+     "mechanism": null,
+     "contributing_factors": []
+    },
+    "solutions": [
+     {
+      "title": null,
+      "immediate_action": "a",
+      "longterm_fix": null,
+      "implementation_steps": null,
+      "commands": [
+       "x"
+      ],
+      "risks": null
+     },
+     {
+      "title": null,
+      "immediate_action": "b",
+      "longterm_fix": null,
+      "implementation_steps": null,
+      "commands": [
+       "y"
+      ],
+      "risks": null
+     }
+    ],
+    "proposed_actions": [
+     {
+      "description": "a",
+      "commands": [
+       "x"
+      ],
+      "state": "accepted",
+      "action_type": "solution",
+      "proposed_in_turn": 1
+     },
+     {
+      "description": "b",
+      "commands": [
+       "y"
+      ],
+      "state": "accepted",
+      "action_type": "solution",
+      "proposed_in_turn": 2
+     }
+    ],
+    "hypotheses": {},
+    "working_conclusion": null,
+    "evidence": []
+   },
+   "source": "CASE TITLE: Checkout API returns 503s\n\nROOT CAUSE: connection pool exhausted\n\nSOLUTIONS:\nOutcome: applied — the user executed this fix\nImmediate action: a\nCommands:\n  $ x\n\nOutcome: applied — the user executed this fix\nImmediate action: b\nCommands:\n  $ y"
+  },
+  {
+   "case": {
+    "case_id": "unicode",
+    "title": "İstanbul ß 中文 — tab\there",
+    "problem_verification": {
+     "symptom_statement": "line1\nline2\r\nline3",
+     "severity": null
+    },
+    "root_cause_conclusion": {
+     "root_cause": "ǅ​ cause",
+     "mechanism": "a → the problem",
+     "contributing_factors": [
+      "c\n1"
+     ]
+    },
+    "solutions": [],
+    "proposed_actions": [],
+    "hypotheses": {
+     "h": {
+      "state": "validated",
+      "statement": "naïve"
+     }
+    },
+    "working_conclusion": null,
+    "evidence": [
+     {
+      "summary": "émoji 🙂"
+     }
+    ]
+   },
+   "source": "CASE TITLE: İstanbul ß 中文 — tab\there\n\nPROBLEM: line1\nline2\r\nline3\n\nROOT CAUSE: ǅ​ cause\n\nCONDITIONS THE CAUSE ALSO REQUIRED:\n- c\n1\n\nCAUSAL MECHANISM: a\n\nVALIDATED HYPOTHESES: naïve\n\nKEY EVIDENCE:\n\n\nKey evidence:\n- émoji 🙂"
+  }
+ ]
+}

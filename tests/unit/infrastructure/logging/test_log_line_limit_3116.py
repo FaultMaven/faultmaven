@@ -15,9 +15,11 @@ import io
 import json
 import logging
 import sys
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from faultmaven.infrastructure.logging import url_redaction
 from faultmaven.infrastructure.logging.config import build_log_formatter
 from faultmaven.infrastructure.logging.url_redaction import (
     LOG_LINE_MAX_CHARS,
@@ -328,9 +330,20 @@ GROWTH = {
 }
 
 
+#: Every payload in both arms but the separators payload, whose few scans are
+#: swamped by fixed cost: on the benchmark runner its bytes arm read undecided
+#: (run 46235414576) and so did its str arm (run 46261177348). It is pinned by
+#: its fixed pass count instead (#3116 B5b), the test below.
+_GROWTH_CASES = [
+    pytest.param(payload_at, arm, id=f"{name}-{arm}")
+    for name, payload_at in GROWTH.items()
+    if name != "separators"
+    for arm in ("str", "bytes")
+]
+
+
 @pytest.mark.performance
-@pytest.mark.parametrize("arm", ["str", "bytes"])
-@pytest.mark.parametrize("payload_at", GROWTH.values(), ids=GROWTH.keys())
+@pytest.mark.parametrize("payload_at, arm", _GROWTH_CASES)
 def test_redact_log_line_is_linear_up_to_the_limit(payload_at, arm):
     by_arm = {
         "str": (redact_log_line, payload_at),
@@ -348,6 +361,57 @@ def test_redact_log_line_is_linear_up_to_the_limit(payload_at, arm):
         undecided_repeats=2,
         label=f"the {arm} arm",
     )
+
+
+def test_a_line_of_separators_is_returned_after_a_fixed_count_of_scans():
+    """No "?" ends the URL pass after one scan (``url_redaction.py:130``, bytes
+    ``:137``), and no scan word ends the header pass after a lowercase copy and
+    one find per word (``:387-389``, bytes ``:426-428``): neither pattern pass
+    nor the header scan runs, and each arm hands back its input object."""
+    text = GROWTH["separators"](LOG_LINE_MAX_CHARS)
+    data = text.encode()
+    spies = {
+        name: MagicMock(wraps=getattr(url_redaction, name))
+        for name in ("_URL_QUERY", "_URL_QUERY_BYTES")
+    }
+    with (
+        patch.multiple(url_redaction, **spies),
+        patch.object(url_redaction, "_redact_header_text") as header_scan,
+    ):
+        assert redact_log_line(text) is text
+        with patch.object(url_redaction, "_redact_headers") as decoded:
+            assert redact_log_line_bytes(data) is data
+    for spy in spies.values():
+        spy.sub.assert_not_called()
+    header_scan.assert_not_called()
+    decoded.assert_not_called()
+
+
+#: A quadratic term 16x the str arm's cost at the limit: whole-text copies,
+#: their count proportional to the length (1,364 at the limit, from 0.31 ms a
+#: call and 3.7 us a copy, measured on one machine).
+_CONTROL_COPIES_AT_LIMIT = 1_364
+
+
+@pytest.mark.performance
+def test_the_window_catches_a_quadratic_term_16x_the_str_arm():
+    """The positive control for the window above, on the separators payload."""
+
+    def quadratic(text: str) -> None:
+        redact_log_line(text)
+        for _ in range(_CONTROL_COPIES_AT_LIMIT * len(text) // LOG_LINE_MAX_CHARS):
+            text[1:]
+
+    with pytest.raises(AssertionError, match="is the usual cause"):
+        assert_linear_growth(
+            quadratic,
+            GROWTH["separators"],
+            small=LOG_LINE_MAX_CHARS // 16**2,
+            step=16,
+            max_escalations=0,
+            undecided_repeats=2,
+            label="the str arm with a quadratic term",
+        )
 
 
 #: Frames shapes: a traceback's lines, and credential blocks the redactor

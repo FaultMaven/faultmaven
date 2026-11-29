@@ -379,14 +379,14 @@ def _tokenize(text: str) -> List[str]:
 
 
 def _contains_phrase(field_tokens: List[str], query_tokens: List[str]) -> bool:
-    """Whether the query's tokens appear consecutively in the field's."""
-    span = len(query_tokens)
-    if not span or span > len(field_tokens):
+    """Whether the query's tokens appear consecutively in the field's.
+
+    One substring search over the space-joined tokens, linear in the field
+    (#3116 B5b): a token is a ``\\w+`` run and holds no space, so the padded
+    joins match exactly where the token lists do."""
+    if not query_tokens or len(query_tokens) > len(field_tokens):
         return False
-    return any(
-        field_tokens[i : i + span] == query_tokens
-        for i in range(len(field_tokens) - span + 1)
-    )
+    return f" {' '.join(query_tokens)} " in f" {' '.join(field_tokens)} "
 
 
 def _score_field_match(query_tokens: List[str], field: str) -> float:
@@ -443,11 +443,13 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
         matched_len = len(phrase)
 
     if position < 0:
-        for token in query_tokens:
-            found = _token_position(lowered, token)
-            if found >= 0:
-                position, matched_len = found, len(token)
-                break
+        # The first query token that is one of the content's words, found with
+        # one regex run, not one per absent token (#3116 B5b): a ``\b``-bounded
+        # match of a ``\w+`` token is exactly one of the content's ``\w+`` runs.
+        words = set(_TOKEN_RE.findall(lowered))
+        token = next((t for t in query_tokens if t in words), None)
+        if token is not None:
+            position, matched_len = _token_position(lowered, token), len(token)
 
     if position < 0:
         excerpt = content[: _EXCERPT_RADIUS * 2].strip()
@@ -3258,6 +3260,13 @@ class KnowledgeService:
         inventory, scoring a genuine body match 0.0 — identical to a document
         matching nothing at all — so real hits were crowded out by ``limit`` in
         creation order (#1288).
+
+        Each score and excerpt, linear in its document, runs on a thread
+        (#3116 B5b).
+
+        Raises:
+            KnowledgeQueryTooLong: ``query`` is longer than
+                ``KB_QUERY_MAX_CHARS``, refused before anything runs.
         """
         from faultmaven.api.v1.utils.parsing import normalize_tags_field
         from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
@@ -3267,6 +3276,9 @@ class KnowledgeService:
         from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (  # noqa: E501
             DatabaseKnowledgeItemRepository,
         )
+
+        if len(query) > KB_QUERY_MAX_CHARS:
+            raise KnowledgeQueryTooLong(len(query), KB_QUERY_MAX_CHARS)
 
         try:
             enterprise_id = (
@@ -3313,8 +3325,11 @@ class KnowledgeService:
                 if category and (item.category or "") != category:
                     continue
 
-                score = _score_text_match(
-                    query_tokens, item.title or "", item.content or ""
+                score = await asyncio.to_thread(
+                    _score_text_match,
+                    query_tokens,
+                    item.title or "",
+                    item.content or "",
                 )
                 if score <= 0.0:
                     continue
@@ -3355,7 +3370,9 @@ class KnowledgeService:
                     {
                         "document_id": item.item_id,
                         "content": (
-                            _match_excerpt(query_tokens, item.content or "")
+                            await asyncio.to_thread(
+                                _match_excerpt, query_tokens, item.content or ""
+                            )
                             if may_read_content
                             else ""
                         ),
