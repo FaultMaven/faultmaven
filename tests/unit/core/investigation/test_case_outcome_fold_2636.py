@@ -1352,8 +1352,9 @@ _UNRECORDED = {
 
 
 def _recorded_write_points() -> set[str]:
-    """Every write point ``record_case_outcome`` is called with (#2811), and
-    the prompt's narration fold."""
+    """Every write point ``record_case_outcome`` is called with (#2811), the
+    prompt's narration fold, and a case read that met no record (#2615
+    S4a)."""
     return {p.value for p in WritePoint} - {p.value for p in _UNRECORDED}
 
 

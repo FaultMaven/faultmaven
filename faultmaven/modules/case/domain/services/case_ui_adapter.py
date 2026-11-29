@@ -19,7 +19,10 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 # Import from contracts.py per Principle 2 (Vertical Modules with Contracts)
-from faultmaven.models.api_models import ProgressTransparencyInfo
+from faultmaven.models.api_models import (
+    ProgressTransparencyInfo,
+    published_milestones,
+)
 from faultmaven.models.case_ui import (
     CaseUIResponse,
     CaseUIResponse_Inquiry,
@@ -132,9 +135,11 @@ _TRANSPARENCY_THRESHOLD = 5
 
 
 def _compute_progress_transparency(
-    case: Case,
+    case: Case, shown: List[str]
 ) -> Optional[ProgressTransparencyInfo]:
     """Compute progress transparency state from case turn history.
+    ``shown``: the milestones the read publishes (``published_milestones``),
+    read once by the caller.
 
     Pure computation — no external dependencies. Mirrors the logic in
     ProgressMonitor but simplified for the UI adapter context (no repair
@@ -184,15 +189,12 @@ def _compute_progress_transparency(
         case.progress.cause_assurance.value if case.progress.cause_assurance else None
     )
 
-    # Completion is read from the canonical ``completed_milestones`` property,
-    # NOT ``getattr(progress, milestone_name)`` (#675): INV-35 removed the
-    # ``root_cause_identified`` boolean (identification is engine-derived from
-    # ``cause_state``) and ``mitigation_verified`` lives on the mitigation
-    # record — a plain getattr returns False for both and would stick the
-    # user-facing pending milestone on root_cause_identified forever after the
-    # cause is identified. ``completed_milestones`` maps every milestone name to
-    # its real signal.
-    completed = set(case.progress.completed_milestones)
+    # Completion is the milestones the case read publishes, the record's
+    # ``milestones_shown`` (#2615 S4a), NOT ``getattr(progress, milestone_name)``
+    # (#675): INV-35 removed the ``root_cause_identified`` boolean and
+    # ``mitigation_verified`` lives on the mitigation record, so a plain getattr
+    # would stick the pending milestone on root_cause_identified forever.
+    completed = set(shown)
     milestones = stage_milestones.get(stage_name, [])
     for milestone_name in milestones:
         if milestone_name not in completed:
@@ -269,7 +271,8 @@ def _transform_investigating(case: Case) -> CaseUIResponse_Investigating:
         "solution_accepted",
         "solution_verified",
     }
-    all_completed = case.progress.completed_milestones
+    # Read once per transform: a case with no record is logged once (#2615 S4a).
+    all_completed = published_milestones(case)
     completed_indicators = [m for m in all_completed if m not in stage_gate_names]
     completed_stage_gates = [m for m in all_completed if m in stage_gate_names]
 
@@ -372,7 +375,7 @@ def _transform_investigating(case: Case) -> CaseUIResponse_Investigating:
     problem_verification_data = _extract_problem_verification(case)
 
     # Progress transparency: compute from turn history (stateless)
-    transparency_info = _compute_progress_transparency(case)
+    transparency_info = _compute_progress_transparency(case, all_completed)
 
     return CaseUIResponse_Investigating(
         case_id=case.case_id,
@@ -518,7 +521,7 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
 
     resolution_summary = ResolutionSummary(
         total_duration_minutes=duration_minutes,
-        milestones_completed=len(case.progress.completed_milestones),
+        milestones_completed=len(published_milestones(case)),
         # A hypothesis set aside without ever being worked — retired with no
         # evidence linked and no chain — was considered, not tested.
         hypotheses_tested=sum(

@@ -219,6 +219,10 @@ class WritePoint(StrEnum):
     """Not a fold: a verdict an older shape held final, marked on upgrade."""
     PRE_CHAIN = "pre_chain"
     """The investigation apply's mint before the chain emission (#2582)."""
+    READ = "read"
+    """Not a fold, and never mints: a case read that met no record, counted
+    as ``NARRATION`` counts a reply's unreadable record (#2615 S4a).
+    ``compute_case_outcome`` refuses it."""
 
 
 class FinalAt(BaseModel):

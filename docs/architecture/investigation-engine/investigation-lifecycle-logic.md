@@ -1346,11 +1346,10 @@ the turn and the turn's own prose does not state it
   derivations; the false-alarm guard also refuses while the record holds a
   persistence, §1.4.1 (c)). The stored `MitigationRecord.verified` means "the verify
   gate registered", forward-only; it is read only by the declared inputs
-  (the census's `MITIGATION_FLAG_INPUTS`, ruling Q10). Residuals: the API's
-  `milestones_completed` still lists `mitigation_verified` after a relapse
-  (#2609, S4), and a re-sent `mitigation_verified` after a relapse is
-  absorbed, since the gate is registered once (`milestone_inference`,
-  `stage_gates`).
+  (the census's `MITIGATION_FLAG_INPUTS`, ruling Q10); the API's
+  `milestones_completed` reads `milestones_shown` (#2609, S4a). Residual: a
+  re-sent `mitigation_verified` after a relapse is absorbed, since the gate
+  is registered once (`milestone_inference`, `stage_gates`).
 - **Compared** between the turn-start snapshot (`OutcomeBaseline`: a deep
   copy of the record before any write of the turn, and the actions accepted
   then) and the turn-final record: the cycle's, or the narration's fold

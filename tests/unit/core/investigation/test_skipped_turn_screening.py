@@ -55,9 +55,9 @@ def test_ui_transparency_does_not_count_skipped_turns():
 
     # 5+ SKIPPED placeholders (≥ the transparency threshold) must NOT activate.
     skipped_case = _case([_turn(n, TurnOutcome.SKIPPED) for n in range(1, 7)])
-    assert _compute_progress_transparency(skipped_case) is None
+    assert _compute_progress_transparency(skipped_case, []) is None
 
     # Sanity: the same count of REAL investigative turns DOES activate, so the
     # screen is specific to SKIPPED and didn't disable the feature.
     real_case = _case([_turn(n, TurnOutcome.DATA_REQUESTED) for n in range(1, 7)])
-    assert _compute_progress_transparency(real_case) is not None
+    assert _compute_progress_transparency(real_case, []) is not None
