@@ -153,26 +153,36 @@ _DD_DEVICE_RE = re.compile(
 
 
 #: A composite keyed value's references (#3015), possessive and each class
-#: excluding its opener (linear time); an operand's also take ``$Name``, ``$1``.
+#: excluding its opener (linear time). An operand's take the whole-value
+#: ``$Name`` and ``$1`` too, never after a ``$`` or ``\`` (``$$x``, ``\$x``).
 _CLOSED_REFERENCES = (
     r"\$\{[^{}]*+\}|\$?\{\{[^{}]*+\}\}|<[^<>]*+>|\$\((?:[^()]|\([^()]*+\))*+\)"
 )
 _REFERENCE_RE = re.compile(
     _CLOSED_REFERENCES + r"|(?P<bare>\$[A-Z_][A-Z0-9_]*+|\$[a-z_][a-z_]*+)"
 )
-_OPERAND_REFERENCE_RE = re.compile(_CLOSED_REFERENCES + r"|\$[A-Za-z_]\w*+|\$\d++")
-#: ``${X:-…}``, ``${1=…}``, ``${ARR[0]:+…}``, ``${!X-…}``: the operand is the value.
+_OPERAND_REFERENCE_RE = re.compile(
+    rf"(?<![$\\])(?:{_CLOSED_REFERENCES}|(?P<bare>\$[A-Za-z_]\w*+|\$\d++))"
+)
+#: ``${X:-…}``, ``${1=…}``, ``${ARR[0]:+…}``, ``${!X-…}``, ``${?:-…}``: the
+#: operand is the value.
 _BRACED_DEFAULT_RE = re.compile(
-    r"\$\{!?(?:[A-Za-z_][A-Za-z0-9_]*+|\d++|[@*])(?:\[[^\]{}]*+\])?"
+    r"\$\{!?(?:[A-Za-z_][A-Za-z0-9_]*+|\d++|[@*#?$!-])(?:\[[^\]{}]*+\])?"
     r":?[-=+]([^{}]*+)\}"
 )
-#: ``<<``, or ``echo``/``printf``/``\echo`` as a command word: after ``(;|&``,
-#: a newline, a backtick or ``{``, any reserved or prefix words and any path.
-#: Blanks, not ``\s``, after the start, so a run of newlines stays linear.
+#: ``<<``, or ``echo``/``printf`` as the command word of any simple command
+#: (backslashes removed first), after any ``NAME=value`` assignments and the
+#: prefix words, each with its options, and any path. A command starts after
+#: ``(;|&)``, a newline, a backtick or ``{``; blanks, not ``\s``, follow, so a
+#: run of newlines stays linear.
+_COMMAND_PREFIX = (
+    r"(?:[A-Za-z_]\w*+=[^\s;|&()`{]*+|(?:then|do|else|elif|if|while|until|!|time"
+    r"|exec|command|env|builtin|eval|nohup|sudo)(?:[ \t]++-[^\s;|&()`{]*+"
+    r"(?:[ \t]++(?!(?:echo|printf)(?![\w-]))[^-\s;|&()`{][^\s;|&()`{]*+)?+)*+)"
+)
 _PRINTS_A_LITERAL_RE = re.compile(
-    r"<<|[(;|&\n\r`{][ \t]*+"
-    r"(?:(?:then|do|else|elif|if|while|until|!|time|exec|command|env)[ \t]++)*+"
-    r"(?:[^\s;|&()/`{]*+/)*+\\?(?:echo|printf)(?![\w-])"
+    rf"<<|[(;|&)\n\r`{{][ \t]*+(?:{_COMMAND_PREFIX}[ \t]++)*+"
+    r"(?:[^\s;|&()/`{]*+/)*+(?:echo|printf)(?![\w-])"
 )
 _SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
 _SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
@@ -183,8 +193,23 @@ def _prints_a_literal(reference: str) -> bool:
     """Whether a reference is ``$((…))`` or a ``$(…)`` that can print a literal."""
     return reference.startswith("$((") or (
         reference.startswith("$(")
-        and _PRINTS_A_LITERAL_RE.search(reference) is not None
+        and _PRINTS_A_LITERAL_RE.search(reference.replace("\\", "")) is not None
     )
+
+
+def _split_references(text: str, pattern: re.Pattern) -> Optional[Tuple[list, str]]:
+    """``text``'s references and what lies between them, or None when a bare
+    ``$NAME`` touches the next reference or a reference prints a literal."""
+    found = list(pattern.finditer(text))
+    gaps, position = [], 0
+    for reference, following in zip(found, found[1:] + [None]):
+        touches = following is not None and following.start() == reference.end()
+        if (reference.group("bare") and touches) or _prints_a_literal(reference[0]):
+            return None
+        gaps.append(text[position : reference.start()])
+        position = reference.end()
+    gaps.append(text[position:])
+    return [r.group() for r in found], " ".join(gaps)
 
 
 def _braced_default_holds_literal(reference: str) -> bool:
@@ -194,11 +219,8 @@ def _braced_default_holds_literal(reference: str) -> bool:
     default = _BRACED_DEFAULT_RE.fullmatch(reference)
     if default is None or _PLACEHOLDER_VALUE_RE.match(default.group(1)):
         return False
-    operand = default.group(1)
-    references = [r.group() for r in _OPERAND_REFERENCE_RE.finditer(operand)]
-    return any(_prints_a_literal(r) for r in references) or bool(
-        _WORD_RE.search(_OPERAND_REFERENCE_RE.sub(" ", operand))
-    )
+    split = _split_references(default.group(1), _OPERAND_REFERENCE_RE)
+    return split is None or _WORD_RE.search(split[1]) is not None
 
 
 def _holds_only_references(value: str) -> bool:
@@ -208,26 +230,17 @@ def _holds_only_references(value: str) -> bool:
     a literal, no braced default holding one, and only separators between.
 
     A heuristic for the accidental leak, not a boundary: ``echo``, ``printf``
-    and ``<<`` are caught, other ways to print a literal are not, and any
-    closed ``$(…)`` is a reference, ``$(hunter2)`` included.
+    and ``<<`` are caught, other commands that print a literal (``xargs echo``,
+    ``awk``) are not, and any closed ``$(…)`` is a reference, ``$(hunter2)``
+    included.
     """
     scheme = _SCHEME_RE.match(value)
-    rest = value[scheme.end() :] if scheme else value
-    references = list(_REFERENCE_RE.finditer(rest))
-    if not references:
+    split = _split_references(value[scheme.end() :] if scheme else value, _REFERENCE_RE)
+    if split is None or not split[0]:
         return False
-    gaps, position = [], 0
-    for reference, following in zip(references, references[1:] + [None]):
-        text = reference.group()
-        touches = following is not None and following.start() == reference.end()
-        if reference.group("bare") and touches:
-            return False
-        if _prints_a_literal(text) or _braced_default_holds_literal(text):
-            return False
-        gaps.append(rest[position : reference.start()])
-        position = reference.end()
-    gaps.append(rest[position:])
-    return _SEPARATORS_RE.fullmatch(" ".join(gaps)) is not None
+    if any(_braced_default_holds_literal(r) for r in split[0]):
+        return False
+    return _SEPARATORS_RE.fullmatch(split[1]) is not None
 
 
 def _value_is_placeholder(value: str) -> bool:

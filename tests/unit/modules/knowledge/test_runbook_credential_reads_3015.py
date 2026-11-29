@@ -3,10 +3,13 @@
 Invariant: a keyed credential value (``password = "…"`` and its kin) is cleared
 only when it holds nothing but references in the strict spelling, separators
 and one leading ``Bearer``/``Basic``, with no command substitution that is
-arithmetic or can print a literal (``echo``, ``printf``, ``<<``) and no braced
-default holding a literal: an operand that is not a whole-value placeholder
-and holds a word character outside a reference, or a reference that prints
-one. A braced default holding a literal is refused by the shape check too.
+arithmetic or can print a literal (``<<``, or ``echo``/``printf`` as the
+command word of any simple command, after assignments and prefix words) and
+no braced default holding a literal: an operand that is not a whole-value
+placeholder and holds a word character outside a reference (a ``$…`` read
+never after ``$`` or a backslash), a bare read touching the next, or a reference
+that prints one. A braced default holding a literal is refused by the shape
+check too.
 Every other braced form is judged as before.
 
 The inner-quote form (``jsonpath='{…}'``) stays refused: the keyed pattern's
@@ -74,6 +77,8 @@ UNCHANGED_CLEARED = [
     "${X:-$1}",
     "${X:-$dbPassword}",
     "${X:-$Fallback}",
+    "${X:-$1:$dbPassword}",  # not whole-value placeholders: the operand regex
+    "${X:-$Fallback/$2}",
     "${PW:-changeme}",
     "${PW:-your-password}",
     "${PW:-example}",
@@ -130,6 +135,19 @@ REFUSED = [
     "$(command echo hunter2)",
     "$(env echo hunter2)",
     "$(\\echo hunter2)",
+    "$(ech\\o hunter2)",
+    "$(A=1 echo hunter2)",
+    "$(env A=1 B=2 echo hunter2)",
+    "$(builtin echo hunter2)",
+    "$(eval echo hunter2)",
+    "$(nohup echo hunter2)",
+    "$(sudo echo hunter2)",
+    "$(sudo -u root echo hunter2)",
+    "$(command -p echo hunter2)",
+    "$(env -i echo hunter2)",
+    "$(time -p echo hunter2)",
+    "$(exec -a x echo hunter2)",
+    "$(case a in (a) echo hunter2;; esac)",
     # A braced default holding a literal, whatever the parameter.
     "${X:-hunter2}",
     "${X:+hunter2}",
@@ -140,6 +158,17 @@ REFUSED = [
     "${ARR[0]:-hunter2}",
     "${X[@]:-hunter2}",
     "${!X:-hunter2}",
+    "${!:-hunter2}",
+    "${?:-hunter2}",
+    "${#:-hunter2}",
+    "${$:-hunter2}",
+    "${-:-hunter2}",
+    "${@:-hunter2}",
+    "${*:-hunter2}",
+    # A braced default whose operand holds a literal beside a read.
+    "${X:-$$hunter2}",
+    "${X:-\\$hunter2}",
+    "${X:-$uper$ecret}",
     # A braced default whose operand prints a literal.
     "${X:-$(echo hunter2)}",
     "${X:+$(printf hunter2)}",
@@ -190,7 +219,14 @@ def test_the_inner_quote_form_stays_refused():
         ("${PW%%x}", False),
         ("${X:-$1}", False),
         ("${X:-$dbPassword}", False),
+        ("${X:-$1:$dbPassword}", False),
+        ("${X:-$Fallback/$2}", False),
         ("${PW:-changeme}", False),
+        ("${X:-$$hunter2}", True),
+        ("${X:-\\$hunter2}", True),
+        ("${X:-$uper$ecret}", True),
+        ("${?:-hunter2}", True),
+        ("${@:-hunter2}", True),
         ("${X/a/{}", False),
         ("${X:-{a}", False),
         ("${1:-hunter2}", True),
@@ -204,37 +240,50 @@ def test_the_shape_check_refuses_a_braced_default_holding_a_literal(secret, refu
     assert bool(errors) is refused, errors
 
 
-#: Each arm's opener, and runs that enter the arm and stop inside it. The
-#: test passes on ``main`` too: it guards the new patterns, not a fix.
+#: Each arm's opener, and runs that enter the arm and stop inside it, alone
+#: or inside an operand or a closed ``$(…)``. The test passes on ``main``
+#: too: it guards the new patterns, not a fix.
 _GROWTH_UNITS = [
-    "${",
-    "$((",
-    "{{",
-    "<",
-    "$(",
-    "${A:?",
-    "${A:-",
-    "$(a ",
-    "$(a(",
-    "{{a",
-    "<a",
-    "$A",
-    "Bearer ",
-    "$(\n",
-    "$(; then ",
-    "${A[0]:-$a",
+    ("", unit, "")
+    for unit in (
+        "${",
+        "$((",
+        "{{",
+        "<",
+        "$(",
+        "${A:?",
+        "${A:-",
+        "$(a ",
+        "$(a(",
+        "{{a",
+        "<a",
+        "$A",
+        "Bearer ",
+        "$(\n",
+        "$(; then ",
+        "${A[0]:-$a",
+        ")",
+    )
+] + [
+    ("${X:-", "\\$", "}"),
+    ("${X:-", "$a", "}"),
+    ("$(", "A=1 ", ")"),
+    ("$(", "command -p ", ")"),
+    ("$(", ") ", ")"),
+    ("$(", "\\", ")"),
+    ("$(", "\n", ")"),
 ]
 #: The gate's input bound, in characters (``runbook_gate``).
 _INPUT_BOUND = 100_000
 
 
 @pytest.mark.performance  # a real-timing growth check (#2090)
-@pytest.mark.parametrize("unit", _GROWTH_UNITS)
-def test_judging_a_keyed_value_grows_linearly(unit):
+@pytest.mark.parametrize("head, unit, tail", _GROWTH_UNITS)
+def test_judging_a_keyed_value_grows_linearly(head, unit, tail):
     top = _INPUT_BOUND // len(unit)
     assert_linear_growth(
         find_security_hazards,
-        lambda count: f'password = "{unit * count}"',
+        lambda count: f'password = "{head}{unit * count}{tail}"',
         small=top // 64,
         max_escalations=0,
         undecided_repeats=2,
