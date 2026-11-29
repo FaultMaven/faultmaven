@@ -25,6 +25,7 @@ import asyncio
 import logging
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from typing import (
     TYPE_CHECKING,
@@ -346,7 +347,21 @@ _MAX_SCORED_DOCUMENTS = 500
 # neither field are not returned" — and with the default threshold the endpoint
 # went back to answering every query with the whole visible inventory, which is
 # the defect #1288 was opened about.
-_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+#
+# A word starts with a ``\w`` character and continues with ``\w`` characters,
+# combining marks (categories Mn, Mc, Me) and ZWNJ/ZWJ, which ``\w`` leaves out
+# and Indic, Thai, Persian and NFD text writes inside words (#3157). Every other
+# character separates words. The scan skips planes 2-13 and 15-16 (ideographs,
+# unassigned, private use) and the SSP past its variation selectors, where the
+# Unicode roadmap places no mark: 0.03-0.04 s at import, where a full scan
+# takes 0.25-0.4 s. A test compares it with the full scan.
+_COMBINING_MARKS = "".join(
+    char
+    for low, high in ((0, 0x20000), (0xE0000, 0xE1000))
+    for char in map(chr, range(low, high))
+    if unicodedata.category(char)[0] == "M"
+)
+_TOKEN_RE = re.compile(rf"\w[\w{_COMBINING_MARKS}\u200c\u200d]*")
 
 
 def _may_read_document_content(user: Any) -> bool:
@@ -382,8 +397,8 @@ def _contains_phrase(field_tokens: List[str], query_tokens: List[str]) -> bool:
     """Whether the query's tokens appear consecutively in the field's.
 
     One substring search over the space-joined tokens, linear in the field
-    (#3116 B5b): a token is a ``\\w+`` run and holds no space, so the padded
-    joins match exactly where the token lists do."""
+    (#3116 B5b): a token is a ``_TOKEN_RE`` word and holds no space, so the
+    padded joins match exactly where the token lists do."""
     if not query_tokens or len(query_tokens) > len(field_tokens):
         return False
     return f" {' '.join(query_tokens)} " in f" {' '.join(field_tokens)} "
@@ -446,8 +461,8 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
 
     if position < 0:
         # The first query token that is one of the content's words, found with
-        # one regex run, not one per absent token (#3116 B5b): a ``\b``-bounded
-        # match of a ``\w+`` token is exactly one of the content's ``\w+`` runs.
+        # one regex run, not one per absent token (#3116 B5b); its position is
+        # that of the first of the content's words equal to it.
         words = set(_TOKEN_RE.findall(lowered))
         token = next((t for t in query_tokens if t in words), None)
         if token is not None:
@@ -458,16 +473,20 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
         return f"{excerpt}..." if len(content) > _EXCERPT_RADIUS * 2 else excerpt
 
     if len(lowered) > len(content):
-        # ``position`` indexes ``lowered``: walk ``content``'s own characters to
-        # the one the match starts at. A match never holds U+0307 (not ``\w``),
-        # though it can start or end on the ``i`` of an ``İ``'s two-character
-        # lowercase, so it spans ``matched_len`` characters of ``content`` too.
-        lowered_at = 0
+        # The match indexes ``lowered``, and can hold the U+0307 of an ``İ``'s
+        # two-character lowercase, so its length there can exceed its length in
+        # ``content``: one walk over ``content``'s own characters maps its start
+        # and its end, each to the first index at or past it.
+        match_start, match_end = -1, position + matched_len
+        end_at, lowered_at = len(content), 0
         for index, char in enumerate(content):
-            if lowered_at >= position:
-                position = index
+            if match_start < 0 and lowered_at >= position:
+                match_start = index
+            if lowered_at >= match_end:
+                end_at = index
                 break
             lowered_at += len(char.lower())
+        position, matched_len = match_start, end_at - match_start
 
     start = max(0, position - _EXCERPT_RADIUS)
     end = min(len(content), position + matched_len + _EXCERPT_RADIUS)
@@ -478,9 +497,10 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
 
 
 def _token_position(lowered: str, token: str) -> int:
-    """Offset of ``token`` in ``lowered`` as a whole word, or -1."""
-    match = re.search(rf"\b{re.escape(token)}\b", lowered)
-    return match.start() if match else -1
+    """Offset of the first of ``lowered``'s words that equals ``token``, or -1:
+    the words ``_tokenize`` finds, so the two agree by construction (#3157)."""
+    matches = _TOKEN_RE.finditer(lowered)
+    return next((m.start() for m in matches if m.group() == token), -1)
 
 
 def _cut_to_query_limit(query: str) -> str:
