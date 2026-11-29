@@ -194,7 +194,7 @@ Three changes close a class of first-request cold-start incidents where a 225 KB
 | Area | v4.1 | v4.2 |
 |------|------|------|
 | **Coverage metadata** | Extractors produce structural index only | All 10 extractors append `--- COVERAGE METADATA ---` with key-value pairs (Lines, Time range, Format, etc.) for downstream gap detection |
-| **Keyword search** | Single-pass: ANY keyword matches | Two-pass: Pass 1 requires ALL keywords (high relevance). Pass 2 falls back to individual keywords with `partial_match: True` (capped at 5 results). |
+| **Keyword search** | Single-pass: ANY keyword matches | Two-pass: Pass 1 requires ALL keywords (high relevance). Pass 2 falls back to individual keywords with `partial_match: True`, under the same `max_results` cap as Pass 1. |
 | **Zero-result recovery** | No recovery path when search returns 0 results | Vocabulary extraction returns patterns (HTTP errors, exceptions, IPs, host:port, file paths) + frequent tokens + suggestion string |
 | **Orchestration R3** | No coverage gap detection | Query entity extraction (timestamps, services, error codes, IPs) compared against evidence coverage metadata → advisory injected into LLM context |
 | **Orchestration R4** | No escalation on repeated failures | After 2 consecutive empty `search_file` results → `[ESCALATION ADVISORY]` injected into LLM context with recovery options |
@@ -734,7 +734,7 @@ Tokenizes the query into keywords (>2 chars), then uses a two-pass strategy for 
 
 **Pass 1 — Full match (high relevance):** Find lines matching ALL keywords. Returns results with `relevance: 1.0`. Overlapping windows merge as the pass reaches them; the first `max_results` are kept and all are counted.
 
-**Pass 2 — Partial match fallback:** If Pass 1 finds nothing and multiple keywords exist, one more pass finds the lines matching any keyword. Results are marked `partial_match: True` with `relevance: 1/len(keywords)`, under the same cap, each window's `matched_keywords` the first keyword in query order its first line holds.
+**Pass 2 — Partial match fallback:** If Pass 1 finds nothing and multiple keywords exist, one more pass finds the lines matching any keyword. Results are marked `partial_match: True` with `relevance: 1/len(keywords)`, under the same cap, each marked with the first keyword in query order its first line holds (the window at line 1: any of lines 1 to `context_lines + 1`).
 
 #### B. Regex Search
 

@@ -234,25 +234,25 @@ def test_the_query_parameter_states_the_limit():
 # --- Growth: linear in the file, whatever the match count --------------------
 
 #: The hostile shape: lines of one letter, and terms of that letter with one
-#: other in the middle, the costliest substring test per line; each term
-#: distinct, since a duplicate is tested once. Each query is within the limit,
-#: and no line holds any term, so a query of two or more runs the fallback.
+#: other where CPython's substring search pays most for it (probed per term
+#: length: near the end, not the middle); each term distinct, since a duplicate
+#: is tested once. Each query is within the limit, and no line holds any term,
+#: so a query of two or more runs the fallback.
 _LONG_LINE = "a" * 2400
 
 
-def _terms(count: int, length: int) -> str:
-    half = length // 2
+def _terms(count: int, length: int, at: int) -> str:
     return " ".join(
-        "a" * half + mid + "a" * (length - half - 1)
-        for mid in "bcdefghijklmnopqrstuvwxyz0123456789"[:count]
+        "a" * at + odd + "a" * (length - at - 1)
+        for odd in "bcdefghijklmnopqrstuvwxyz0123456789"[:count]
     )
 
 
 _HOSTILE = {
-    "one term of 128": _terms(1, 128),
-    "two terms of 63": _terms(2, 63),
-    "seven terms of 17": _terms(7, 17),
-    "thirty-two terms of 3": _terms(32, 3),
+    "one term of 128": _terms(1, 128, at=125),
+    "two terms of 63": _terms(2, 63, at=59),
+    "seven terms of 17": _terms(7, 17, at=10),
+    "thirty-two terms of 3": _terms(32, 3, at=2),
 }
 
 #: The dense shape: a keyword on every line, so every line's window joins one.
@@ -296,8 +296,9 @@ def test_a_hostile_query_is_linear_in_the_file(shape, output_format):
 @pytest.mark.parametrize("output_format", ["excerpts", "count"])
 @pytest.mark.parametrize("query", _DENSE_QUERIES)
 def test_a_keyword_on_every_line_is_linear_in_the_file(query, output_format):
-    """Super-linear on ``main``: each line's window grew the one before it and
-    rebuilt its excerpt."""
+    """The excerpts format was super-linear on ``main``: each line's window grew
+    the one before it and rebuilt its excerpt. The count format was linear
+    there: a guard."""
     assert_linear_growth(
         _search(query, output_format),
         _dense_log,

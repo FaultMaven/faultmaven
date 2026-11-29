@@ -55,7 +55,7 @@ MAX_RESULTS_CEILING = 200
 #: (``search_file_worker.keyword_excerpts``, ``keyword_lines``), and each line's
 #: substring tests grow with the terms' length, so the query's characters bound
 #: its cost: at most 32 terms of three. Measured 2026-11-29 over 10 MB: at most
-#: 0.18 s per MB for terms of one letter with another in their middle on lines
+#: 0.24 s per MB for terms of one letter with another near their end on lines
 #: of that letter, at most 0.08 s per MB for ``ERROR WARN zzznomatch`` over a log
 #: holding ``ERROR`` on every line (21.5 s over 12.3 MB before, #3116).
 KEYWORD_QUERY_MAX_CHARS = 128

@@ -309,7 +309,6 @@ def test_the_bytes_arm_is_bounded_and_unchanged_under_the_limit():
 # --- Growth over the limit ---------------------------------------------------
 
 STEP = 8
-SMALL = LOG_LINE_MAX_CHARS // STEP**2
 
 
 def _runs(unit: str, n: int) -> str:
@@ -341,8 +340,10 @@ def test_redact_log_line_is_linear_up_to_the_limit(payload_at, arm):
     assert_linear_growth(
         fn,
         payload,
-        small=SMALL,
-        step=STEP,
+        # By 16x: at 8x the runner's per-character cost, 1.8x higher at 65,536
+        # than at 8,192, left every window undecided (run 46208813897).
+        small=LOG_LINE_MAX_CHARS // 16**2,
+        step=16,
         max_escalations=0,
         undecided_repeats=2,
         label=f"the {arm} arm",
