@@ -53,7 +53,9 @@ after each release that raises the record's shape (`CURRENT_OUTCOME_SHAPE`,
 (#3140) ships with its reader, the report: until the backfill runs, the
 report of a close that declined a resolution cites no confirming
 causal-absence row, logged and counted on
-`case_outcome_write_failures_total{at="read"}`.
+`case_outcome_write_failures_total{at="read"}`; its milestones and closure
+statement read as stored. The shape-6 rewrite also re-derives each terminal
+record's closure statement from the case.
 
 - It computes each record from the case as stored, a fold over no prior
   (ruled on #2636). A verdict the case overwrote in place before the record

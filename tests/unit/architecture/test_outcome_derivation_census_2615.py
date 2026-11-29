@@ -535,6 +535,9 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     },
     (_OUTCOME, "_closure"): {"derive_closure_reason": 1},
     (_OUTCOME, "_closure_of"): {"closure_verdict": 1, "mitigation_closure_line": 1},
+    # #3140 S4b-1: the 5 -> 6 step re-derives a terminal record's closure
+    # statement (prose, not a verdict) from the case.
+    (_OUTCOME, "_shape_6"): {"mitigation_closure_line": 1},
     (_OUTCOME, "_mitigation"): {
         "_mitigation_declared_stable": 1,
         "_mitigation_verified": 1,
@@ -671,6 +674,7 @@ FIELD_READS: dict[tuple[str, str], dict[str, int]] = {
     (_REPORT, "ReportGenerationService._generate_closure_summary"): {
         "closure_reason": 1
     },
+    (_REPORT, "ReportGenerationService._confirmed_rows"): {"closure_reason": 1},
     (_OUTCOME, "_resolution"): {"closure_reason": 1},
     # #3053 S3d-5: the cause recompute's stored held-open flag
     # (``cause_identification_held_open``), read raw by its declared inputs
@@ -746,6 +750,9 @@ CLOSURE_REASON_COLUMN_READS: dict[tuple[str, str], str] = {
     "a migration",
     (_REPORT, "ReportGenerationService._generate_closure_summary"): "the "
     "stored column, the record's input at a terminal case",
+    (_REPORT, "ReportGenerationService._confirmed_rows"): "the stored "
+    "column: whether a declined close's older record holds no confirmation, "
+    "on either summary",
     (_OUTCOME, "_resolution"): "the fold's input: a resolution_declined close "
     "mints the confirmation it declined, the column set before the close's "
     "fold (#3140 S4b-1)",

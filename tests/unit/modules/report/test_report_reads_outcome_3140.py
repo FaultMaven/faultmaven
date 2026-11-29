@@ -51,6 +51,11 @@ pytestmark = pytest.mark.unit
 ORACLE = json.loads(corpus.ORACLE.read_text())
 _ABSENCE = EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE
 _CITED = "- **[causal absence evidence]** "
+#: The Investigation State line with no record (ruled by consensus on #3147).
+_NO_MILESTONES = (
+    "The case's outcome record was unavailable when this summary was written, "
+    "so the milestones the case reached, if any, are not listed."
+)
 
 
 @cache
@@ -135,15 +140,15 @@ def test_a_stated_difference_drops_one_citation(name):
 
 @pytest.mark.parametrize("name", sorted(corpus.UNREAD))
 def test_a_case_with_no_terminal_record_reports_no_outcome_from_it(name):
-    """``main`` derived; the head reads no record: no milestones and no
-    causal_absence citation."""
+    """``main`` derived; the head reads no record: it lists no milestones,
+    says why, and cites no causal_absence row."""
     want = dict(ORACLE[name])
     report = want["report"]
     for line in [line for line in report.split("\n") if line.startswith(_CITED)]:
         report = _without_citation(report, line[len(_CITED) :])
     want["report"] = re.sub(
         r"\d+ milestones? reached: [^\n]*\.",
-        "No investigation milestones were reached.",
+        _NO_MILESTONES,
         report,
     )
     assert want != ORACLE[name], "premise: main rendered an outcome"
@@ -183,10 +188,21 @@ def test_a_declined_close_cites_its_confirming_rows_from_the_record(name):
 
 
 def test_a_later_save_carries_the_declined_close_s_rows():
+    """A fresh derivation that reads no problem leg (its row's recorded
+    subject removed) would mint none; the carried list stands, and the
+    disagreement is kept."""
     case = _case("closed_resolution_declined")
     record = case.progress.outcome
+    carried = list(record.resolution.confirmed_row_ids)
+    (problem_id,) = record.resolution.problem_row_ids
+    row = next(e for e in case.evidence if e.evidence_id == problem_id)
+    row.metadata.pop("fix_verification")
+    fresh = compute_case_outcome(None, case, at=WritePoint.CLOSED)
+    assert fresh.resolution.confirmed_row_ids != carried, "premise: fresh differs"
+
     folded = compute_case_outcome(record, case, at=WritePoint.WRITE)
-    assert folded.resolution.confirmed_row_ids == record.resolution.confirmed_row_ids
+    assert folded.resolution.confirmed_row_ids == carried
+    assert "resolution.confirmed_row_ids" in folded.disagreements
 
 
 # ---------------------------------------------------------------------------
@@ -346,10 +362,28 @@ def test_a_metrics_error_never_fails_the_report(monkeypatch):
     monkeypatch.setattr(
         lifecycle_metrics, "case_outcome_write_failures_total", _Broken()
     )
-    assert (
-        "No investigation milestones were reached."
-        in corpus.render(_case("unread_declined_no_record"))["report"]
+    assert _NO_MILESTONES in corpus.render(_case("unread_declined_no_record"))["report"]
+
+
+def test_with_no_record_the_solutions_are_listed_as_proposed():
+    """A close whose record is unreadable lists its solutions under
+    "Solutions Proposed", saying why, where ``main`` listed them under the
+    mitigation; a declined close lists them under its fix, as before."""
+    case = _case("closed_mitigation_sufficient")
+    case.solutions = list(_case("closed_resolution_declined").solutions)
+    case.progress.outcome = None
+    report = corpus.render(case)["report"]
+    proposed = report.split("## Solutions Proposed\n")[1].split("\n## ")[0]
+    assert proposed.startswith(
+        "\n_The outcome record was unavailable, so whether any of these was "
+        "accepted or applied is not stated here._"
     )
+    assert case.solutions[0].title in proposed
+    assert "## Mitigation Status" not in report
+
+    declined = corpus.render(_case("unread_declined_no_record"))["report"]
+    assert "## Solutions Proposed" not in declined
+    assert "## Solution Applied" in declined
 
 
 # ---------------------------------------------------------------------------
@@ -391,7 +425,7 @@ def _poisoned(case):
 def _both_sections(case) -> str:
     svc = _svc()
     if case.state == CaseState.RESOLVED:
-        record = svc._terminal_record(case, declined=False)
+        record = svc._terminal_record(case)
         return "\n".join(svc._fix_and_confirming_evidence(case, record, ended="r"))
     return asyncio.run(svc._generate_closure_summary(case, {}))
 
@@ -424,16 +458,17 @@ def test_the_poisoned_case_raises_on_a_raw_read():
 
 
 def test_a_shape_5_declined_close_is_rewritten_with_its_own_legs():
-    """``_shape_6`` reads only the record (it is handed no case), and the
-    backfill's fold and a non-minting save both keep what it set, so the
-    backfill never skips a record a save re-shaped empty."""
+    """The rows come from the record alone (the step reads the case only for
+    the closure statement), and the backfill's fold and a non-minting save
+    both keep what it set, so the backfill never skips a record a save
+    re-shaped empty."""
     case = _shape_5("closed_resolution_declined")
     old = case.progress.outcome
     legs = [*old.resolution.cause_row_ids, *old.resolution.problem_row_ids]
     assert legs and old.resolution.confirmed_row_ids == [], "premise"
     assert needs_record(case)
 
-    stepped = outcome_module._shape_6(old, None, None, None)
+    stepped = outcome_module._shape_6(old, case, None, None)
     assert stepped.resolution.confirmed_row_ids == legs
     for at in (WritePoint.BACKFILL, WritePoint.WRITE):
         folded = compute_case_outcome(old, case, at=at)
@@ -442,6 +477,66 @@ def test_a_shape_5_declined_close_is_rewritten_with_its_own_legs():
         assert not folded.disagreements
     case.progress.outcome = folded
     assert not needs_record(case)
+
+
+def test_a_shape_5_declined_close_keeps_its_milestones_and_line(monkeypatch):
+    """Only the qualified set waits for the backfill: the summary lists the
+    record's milestones (a declined close renders no Mitigation Status), and
+    counts the unreadable confirmation once."""
+    case = _shape_5("closed_resolution_declined_mitigated")
+    record = case.progress.outcome
+    counter = _Counted()
+    monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
+    report = corpus.render(case)["report"]
+    shown = ", ".join(m.replace("_", " ") for m in record.milestones_shown)
+    assert record.milestones_shown, "premise"
+    assert f"milestones reached: {shown}." in report
+    assert counter.at == [WritePoint.READ]
+    assert _CITED not in report
+
+
+def test_a_declined_close_rendered_as_a_resolution_summary_takes_the_gate(
+    monkeypatch,
+):
+    """Either summary type can be requested for a closed case: the gate reads
+    the closure reason off the case, not the caller."""
+    case = _shape_5("closed_resolution_declined")
+    counter = _Counted()
+    monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
+    report = asyncio.run(_svc()._generate_resolution_summary(case, {}))
+    assert counter.at == [WritePoint.READ]
+    assert _CITED not in report
+
+
+def test_shape_6_re_derives_a_stale_closure_statement():
+    """A terminal record carries its closure as first written: the step
+    replaces a stale statement with the line the case states now, the same
+    on every run, and never moves the reason."""
+    case = _shape_5("closed_mitigation_sufficient")
+    old = case.progress.outcome
+    current = old.closure.statement
+    assert current, "premise: the case states a line"
+    stale = old.model_copy(
+        update={"closure": old.closure.model_copy(update={"statement": "stale"})}
+    )
+    first = outcome_module._shape_6(stale, case, None, None)
+    again = outcome_module._shape_6(stale, case, None, None)
+    assert first.closure.statement == again.closure.statement == current
+    assert first.closure.reason == old.closure.reason
+    assert first.resolution == old.resolution
+    case.progress.outcome = compute_case_outcome(stale, case, at=WritePoint.BACKFILL)
+    assert mitigation_sentence(current) in corpus.render(case)["report"]
+
+
+def test_a_false_alarm_close_states_no_line_after_the_re_shape():
+    """The step stores what a terminal write stores; the report's guard
+    still leaves a false alarm's line out."""
+    case = _shape_5("closed_false_alarm")
+    case.progress.outcome = compute_case_outcome(
+        case.progress.outcome, case, at=WritePoint.BACKFILL
+    )
+    assert "## Mitigation Status" not in corpus.render(case)["report"]
+    assert case.progress.outcome.closure.reason == ClosureReason.CLOSED_FALSE_ALARM
 
 
 @pytest.mark.parametrize(
@@ -455,18 +550,24 @@ def test_a_shape_5_declined_close_is_rewritten_with_its_own_legs():
 def test_shape_6_leaves_a_declined_close_without_a_problem_leg_or_with_a_list(
     change,
 ):
-    old = _shape_5("closed_resolution_declined").progress.outcome
+    case = _shape_5("closed_resolution_declined")
+    old = case.progress.outcome
     old = old.model_copy(
         update={"resolution": old.resolution.model_copy(update=change)}
     )
-    assert outcome_module._shape_6(old, None, None, None) is old
+    assert outcome_module._shape_6(old, case, None, None).resolution == old.resolution
 
 
-@pytest.mark.parametrize(
-    "name", ["closed_mitigation_sufficient", "unread_declined_raised_fold"]
-)
-def test_shape_6_leaves_every_other_record(name):
-    """Not a declined close, or a declined close no terminal write folded
-    (the backfill's repair mints it instead)."""
-    old = _case(name).progress.outcome
-    assert outcome_module._shape_6(old, None, None, None) is old
+def test_shape_6_leaves_every_other_records_rows():
+    """Not a declined close: its rows stay."""
+    case = _case("closed_mitigation_sufficient")
+    old = case.progress.outcome
+    assert outcome_module._shape_6(old, case, None, None).resolution == old.resolution
+
+
+def test_shape_6_leaves_an_open_folded_record():
+    """A declined close no terminal write folded: the backfill's repair
+    mints it instead."""
+    case = _case("unread_declined_raised_fold")
+    old = case.progress.outcome
+    assert outcome_module._shape_6(old, case, None, None) is old

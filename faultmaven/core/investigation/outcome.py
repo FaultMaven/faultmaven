@@ -10,7 +10,8 @@ re-derived:
 - an attempt's ``accepted_in_turn``;
 - at RESOLVED, the confirmed rows, the stamp's included, and at a
   ``resolution_declined`` close the confirmation it declined (#3140);
-- a terminal case's closure, once a terminal write folded it.
+- a terminal case's closure, once a terminal write folded it (its statement,
+  prose, is re-derived once at the 5 -> 6 re-shape, #3140).
 
 A fresh derivation that disagrees with a carried verdict is a disagreement:
 the carried verdict stands, and the record keeps the turn the disagreement was
@@ -475,23 +476,30 @@ def _shape_5(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome
 
 
 def _shape_6(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
-    """Shape 5 -> 6 (#3140 S4b-1): a terminal-folded resolution_declined
-    close holds the confirmation it declined in ``confirmed_row_ids``, which
-    shape 5 left empty. Taken from the record's own cause and problem rows
-    under the RESOLVED rule (the cause leg stands only beside a problem leg);
-    nothing is derived and no verdict is minted, as in ``_shape_2``."""
+    """Shape 5 -> 6 (#3140 S4b-1), on a record a terminal write folded. Its
+    closure statement is re-derived from the case (``mitigation_closure_line``:
+    prose, not a verdict, which a terminal record otherwise carries as first
+    written). A resolution_declined close takes ``confirmed_row_ids``, which
+    shape 5 left empty, from the record's own cause and problem rows (the
+    cause leg only beside a problem leg), without the stamp's rows, which the
+    record does not hold. No verdict is minted, as in ``_shape_2``."""
+    if not prior.folded_under.is_terminal:
+        return prior
     resolution = prior.resolution
     if (
-        not prior.folded_under.is_terminal
-        or prior.closure.reason != ClosureReason.RESOLUTION_DECLINED
-        or resolution.confirmed_row_ids
-        or not resolution.problem_row_ids
+        prior.closure.reason == ClosureReason.RESOLUTION_DECLINED
+        and not resolution.confirmed_row_ids
+        and resolution.problem_row_ids
     ):
-        return prior
-    legs = [*resolution.cause_row_ids, *resolution.problem_row_ids]
-    confirmed = {"confirmed_row_ids": list(dict.fromkeys(legs))}
+        legs = [*resolution.cause_row_ids, *resolution.problem_row_ids]
+        confirmed = {"confirmed_row_ids": list(dict.fromkeys(legs))}
+        resolution = resolution.model_copy(update=confirmed)
+    statement = {"statement": mitigation_closure_line(case)}
     return prior.model_copy(
-        update={"resolution": resolution.model_copy(update=confirmed)}
+        update={
+            "resolution": resolution,
+            "closure": prior.closure.model_copy(update=statement),
+        }
     )
 
 

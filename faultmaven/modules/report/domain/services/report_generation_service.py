@@ -30,7 +30,6 @@ from faultmaven.infrastructure.observability.tracing import trace
 # Cross-module imports via contracts (Principle 2: Vertical Modules with Contracts).
 # Report models are Case-owned and live in case.contracts.
 from faultmaven.modules.case.contracts import (
-    CURRENT_OUTCOME_SHAPE,
     PERSISTED_REPORT_TYPES,
     TERMINAL_HYPOTHESIS_STATES,
     Case,
@@ -58,6 +57,10 @@ from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
 
 logger = logging.getLogger(__name__)
+
+#: The shape from which a declined close holds the confirmation it declined
+#: (#3140 S4b-1): fixed, so a later shape raise does not refuse it.
+_DECLINED_CONFIRMATION_SHAPE = 6
 
 
 def _one_line(text: str) -> str:
@@ -1005,7 +1008,7 @@ class ReportGenerationService:
         if root_cause_stated:
             parts.extend(self._causal_map_block(case))
 
-        record = self._terminal_record(case, declined=False)
+        record = self._terminal_record(case)
         parts.extend(self._fix_and_confirming_evidence(case, record, ended="resolved"))
 
         # Hypotheses Considered — what the prior section was actually showing,
@@ -1079,24 +1082,36 @@ class ReportGenerationService:
         return "\n".join(parts)
 
     @staticmethod
-    def _terminal_record(case: Case, *, declined: bool) -> Optional[CaseOutcome]:
+    def _terminal_record(case: Case) -> Optional[CaseOutcome]:
         """The record a terminal write folded, which the report renders the
-        case's outcome from (#3140 S4b-1). None, logged with the case id and
-        counted on ``case_outcome_write_failures_total{at="read"}``, when the
-        case has none, when no terminal write folded it (a fold that raised),
-        or, for a ``declined`` close, when it is of an older shape (the
-        release window before ``fm-backfill-case-outcome`` runs). No
-        derivation stands in for it (ruling Q6)."""
+        case's outcome from (#3140 S4b-1). None when the case has none or no
+        terminal write folded it (a fold that raised), logged and counted
+        (``_unread``). No derivation stands in for it (ruling Q6)."""
         record = case.progress.outcome
-        if (
-            record is not None
-            and record.folded_under.is_terminal
-            and not (declined and record.shape < CURRENT_OUTCOME_SHAPE)
-        ):
+        if record is not None and record.folded_under.is_terminal:
             return record
-        logger.warning(
-            f"Case {case.case_id}: no terminal outcome record to report from"
-        )
+        ReportGenerationService._unread(case, "no terminal outcome record")
+        return None
+
+    @staticmethod
+    def _confirmed_rows(case: Case, record: Optional[CaseOutcome]) -> set:
+        """The rows the record holds confirmed; none, logged and counted, for
+        a resolution_declined close whose record predates the shape that
+        holds them (the release window before ``fm-backfill-case-outcome``
+        runs), whichever summary renders it."""
+        if record is None:
+            return set()
+        declined = case.closure_reason == ClosureReason.RESOLUTION_DECLINED
+        if declined and record.shape < _DECLINED_CONFIRMATION_SHAPE:
+            ReportGenerationService._unread(case, "a declined close's older record")
+            return set()
+        return set(record.resolution.confirmed_row_ids)
+
+    @staticmethod
+    def _unread(case: Case, what: str) -> None:
+        """Log with the case id, and count on ``{at="read"}``, a report that
+        meets ``what`` instead of the record it reads."""
+        logger.warning(f"Case {case.case_id}: {what} to report from")
         try:
             from faultmaven.core.investigation.lifecycle_metrics import (
                 case_outcome_write_failures_total,
@@ -1105,7 +1120,6 @@ class ReportGenerationService:
             case_outcome_write_failures_total.labels(at=WritePoint.READ).inc()
         except Exception:  # noqa: BLE001 — a metrics error never fails a report
             logger.exception("case_outcome_write_failures_total not counted")
-        return None
 
     def _fix_and_confirming_evidence(
         self, case: Case, record: Optional[CaseOutcome], *, ended: str
@@ -1164,10 +1178,9 @@ class ReportGenerationService:
         # beside a problem leg, and the rows the confirm-stamp recorded, as
         # the resolution, or the close that declined it, minted them.
         # Engine-authored M6 rows are failed-fix DISCONFIRMATIONS and are
-        # never on it. With no record, no absence row qualifies.
-        qualified_absence_ids = set(
-            record.resolution.confirmed_row_ids if record is not None else ()
-        )
+        # never on it. With no record, or a declined close's record older
+        # than the shape that holds its rows, no absence row qualifies.
+        qualified_absence_ids = self._confirmed_rows(case, record)
 
         def _confirming_polarity(ev) -> bool:
             if getattr(getattr(ev, "category", None), "value", None) != (
@@ -1237,6 +1250,8 @@ class ReportGenerationService:
         The milestones, the closure statement and whether a mitigation was
         accepted are read from the terminal record (``_terminal_record``,
         #3140 S4b-1); the closure reason from its column, the record's input.
+        With no record, the summary says the milestones are not listed and
+        lists the solutions as proposed.
 
         No Causal Map here — the map is a resolution-summary section only
         (product decision): a closed case's graph reads as a conclusion
@@ -1258,7 +1273,7 @@ class ReportGenerationService:
         evidence_items = case.evidence or []
         solutions = case.solutions or []
         declined = closure_reason_raw == ClosureReason.RESOLUTION_DECLINED
-        record = self._terminal_record(case, declined=declined)
+        record = self._terminal_record(case)
         # The list the close prompt counts (#2100), as the record holds it.
         milestones = list(record.milestones_shown) if record is not None else []
 
@@ -1269,7 +1284,13 @@ class ReportGenerationService:
 
         # Investigation State — how far diagnosis progressed
         parts.append("## Investigation State\n")
-        if milestones:
+        if record is None:
+            parts.append(
+                "The case's outcome record was unavailable when this summary "
+                "was written, so the milestones the case reached, if any, are "
+                "not listed."
+            )
+        elif milestones:
             parts.append(
                 f"{len(milestones)} milestone"
                 f"{'s' if len(milestones) != 1 else ''} reached: "
@@ -1361,6 +1382,15 @@ class ReportGenerationService:
             for i, sol in enumerate(solutions, 1):
                 parts.extend(self._format_solution_block(sol, i))
             # _format_solution_block's last line ends with \n; no extra separator needed.
+        # With no record, whether any was accepted is unknown (#3140 S4b-1).
+        elif record is None and solutions and not declined:
+            parts.append("## Solutions Proposed\n")
+            parts.append(
+                "_The outcome record was unavailable, so whether any of these "
+                "was accepted or applied is not stated here._\n"
+            )
+            for i, sol in enumerate(solutions, 1):
+                parts.extend(self._format_solution_block(sol, i))
 
         # Timeline
         parts.append("## Timeline\n")

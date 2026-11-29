@@ -1125,8 +1125,8 @@ case_outcome_conflicts_total = Counter(
 # counted once per prompt assembly (#2811 S2b-1a, S2b-1b-ii); or a reply's
 # fold raised, counted once per call (S2b-2b). "read" is no write either: a
 # case read (the API's and the UI adapter's milestones) met a case with no
-# record, counted once per read (#2615 S4a), or a report met no terminal one
-# (#3140 S4b-1).
+# record, counted once per read (#2615 S4a), or a report met no terminal one,
+# or a declined close's record older than shape 6 (#3140 S4b-1).
 case_outcome_write_failures_total = Counter(
     "faultmaven_case_outcome_write_failures_total",
     "A case outcome record write raised and was skipped (#2615), by write "

@@ -1230,7 +1230,7 @@ def _confirming_section(case) -> str:
     """The report's Confirming Evidence, read from the case's terminal record
     (#3140 S4b-1)."""
     service = ReportGenerationService()
-    record = service._terminal_record(case, declined=False)
+    record = service._terminal_record(case)
     text = "\n".join(
         service._fix_and_confirming_evidence(case, record, ended="resolved")
     )
