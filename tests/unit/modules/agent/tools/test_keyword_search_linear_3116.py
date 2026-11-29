@@ -251,7 +251,7 @@ def _terms(count: int, length: int, at: int) -> str:
 _HOSTILE = {
     "one term of 128": _terms(1, 128, at=125),
     "two terms of 63": _terms(2, 63, at=59),
-    "seven terms of 17": _terms(7, 17, at=10),
+    "seven terms of 17": _terms(7, 17, at=14),
     "thirty-two terms of 3": _terms(32, 3, at=2),
 }
 
