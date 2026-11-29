@@ -312,5 +312,60 @@
       ],
       "resolution_summary.milestones_completed": 5
     }
+  },
+  "unread_no_record": {
+    "closure_reason": null,
+    "milestones_completed": [
+      "symptom_verified",
+      "root_cause_identified"
+    ],
+    "state": "investigating",
+    "summary_closure_reason": null,
+    "ui": {
+      "progress": {
+        "active_hypotheses": 0,
+        "completed_indicators": [
+          "symptom_verified",
+          "root_cause_identified"
+        ],
+        "completed_stage_gates": [],
+        "current_stage": "diagnosis",
+        "total_evidence": 3,
+        "turns_without_progress": 0
+      },
+      "progress_transparency": {
+        "active": true,
+        "cause_assurance": "no_root",
+        "milestone_description": "Propose a concrete fix based on identified root cause",
+        "pending_milestone": "solution_proposed",
+        "repair_type": null,
+        "verification_status": "not_yet_productive"
+      }
+    }
+  },
+  "unread_stale_record": {
+    "closure_reason": null,
+    "milestones_completed": [
+      "symptom_verified",
+      "root_cause_identified",
+      "solution_proposed"
+    ],
+    "state": "investigating",
+    "summary_closure_reason": null,
+    "ui": {
+      "progress": {
+        "active_hypotheses": 0,
+        "completed_indicators": [
+          "symptom_verified",
+          "root_cause_identified",
+          "solution_proposed"
+        ],
+        "completed_stage_gates": [],
+        "current_stage": "diagnosis",
+        "total_evidence": 3,
+        "turns_without_progress": 0
+      },
+      "progress_transparency": null
+    }
   }
 }

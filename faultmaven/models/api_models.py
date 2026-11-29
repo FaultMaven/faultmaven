@@ -32,13 +32,29 @@ def published_milestones(case: Case) -> List[str]:
     """The milestones a case read publishes: its record's ``milestones_shown``
     (#2615 S4a, #2609), the list the report and the close prompt show. A
     verified mitigation a bound re-check saw relapse is left out. A case with
-    no record publishes none and is logged; the backfill
-    (``fm-backfill-case-outcome``) writes its record."""
+    no record is a defect (the backfill, ``fm-backfill-case-outcome``, writes
+    every record): it publishes none, logged and counted on
+    ``case_outcome_write_failures_total{at="read"}``, once per call. Each
+    public read calls it once."""
     outcome = case.progress.outcome
     if outcome is None:
         logger.warning(f"Case {case.case_id} has no outcome record: no milestones")
+        _count_unread_record()
         return []
     return list(outcome.milestones_shown)
+
+
+def _count_unread_record() -> None:
+    """Count, once, a case read that met no record (``WritePoint.READ``)."""
+    try:
+        from faultmaven.core.investigation.lifecycle_metrics import (
+            case_outcome_write_failures_total,
+        )
+        from faultmaven.modules.case.domain.models.outcome import WritePoint
+
+        case_outcome_write_failures_total.labels(at=WritePoint.READ).inc()
+    except Exception:  # noqa: BLE001 — a metrics error never fails a read
+        logger.exception("case_outcome_write_failures_total not counted")
 
 
 # ============================================================

@@ -139,6 +139,7 @@ PINNED: dict = {
         "narration",
         "shape",
         "pre_chain",
+        "read",
     ],
     # Defined elsewhere, and stored in the record too.
     ProblemStatus: ["unverified", "verified", "revision_pending", "invalidated"],

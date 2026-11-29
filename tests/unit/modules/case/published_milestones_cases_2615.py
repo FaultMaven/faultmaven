@@ -7,7 +7,10 @@ saved through a real write path, which folds its record: a turn's commit
 RESOLVED case resolves through the engine's confirmation turn. No record is
 written by hand. The corpus holds the open phases, the RESOLVED case, a REST
 close under every ``ClosureReason``, a stalled case (the transparency block)
-and two cases whose verified mitigation relapsed (``RELAPSED``).
+and two cases whose verified mitigation relapsed (``RELAPSED``). Two more
+read no current record (``UNREAD``): a case whose record is removed after its
+save (stored before the record existed), and a case saved after a fold that
+raised, so its stored record is the previous save's.
 
 ``render`` reads what the API and the UI adapter publish about a case's
 milestones and closure: ``CaseDetail.from_case``'s ``milestones_completed``
@@ -29,9 +32,11 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.tenant_context import set_current_enterprise_id
+from faultmaven.core.investigation import outcome as outcome_module
 from faultmaven.core.investigation.milestone_engine.turn_commit import (
     TurnCommitPlan,
     commit_turn_plan,
@@ -259,9 +264,49 @@ async def _relapsed_closed():
     return await _rest_closed(case, derive_closure_reason(case))
 
 
+async def _no_record():
+    """The stalled case as saved, its record removed: a case stored before
+    the record existed."""
+    case = await _open(_stalled)
+    case.progress.outcome = None
+    return case
+
+
+def _raises(*_args, **_kwargs):
+    raise RuntimeError("the fold raised")
+
+
+async def _stale_record():
+    """An identified cause saved through a turn's commit; then a fix
+    documented (``solution_proposed``) and saved again through a turn's
+    commit whose fold raised, so the stored record is the first save's."""
+    case, _root, _hyp = _identified_case()
+    set_current_enterprise_id(case.enterprise_id)
+    try:
+        repository = _Copies()
+        await commit_turn_plan(repository, case, TurnCommitPlan())
+        case = await repository.get(case.case_id)
+        case.progress.solution_proposed = True
+        with patch.object(outcome_module, "compute_case_outcome", _raises):
+            await commit_turn_plan(repository, case, TurnCommitPlan())
+        return await repository.get(case.case_id)
+    finally:
+        set_current_enterprise_id(STANDALONE_ENTERPRISE_ID)
+
+
+#: The cases that read no current record.
+UNREAD = {
+    "unread_no_record": _no_record,
+    "unread_stale_record": _stale_record,
+}
+
+#: The whole corpus, by name.
+ALL = {**CASES, **RELAPSED, **UNREAD}
+
+
 def build(name: str):
     """The case ``name`` as saved."""
-    return asyncio.run({**CASES, **RELAPSED}[name]())
+    return asyncio.run(ALL[name]())
 
 
 def _dump(model) -> object:
@@ -296,7 +341,7 @@ def render(case) -> dict:
 
 
 def render_all() -> dict:
-    return {name: render(build(name)) for name in sorted({**CASES, **RELAPSED})}
+    return {name: render(build(name)) for name in sorted(ALL)}
 
 
 def capture_all() -> None:

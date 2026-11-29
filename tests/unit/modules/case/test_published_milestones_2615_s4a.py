@@ -21,14 +21,19 @@ from functools import cache
 
 import pytest
 
-from faultmaven.core.investigation import terminal_transitions
+from faultmaven.core.investigation import lifecycle_metrics, terminal_transitions
+from faultmaven.core.investigation.outcome import (
+    compute_case_outcome,
+    record_case_outcome,
+)
 from faultmaven.core.investigation.terminal_transitions import (
     should_generate_terminal_summary,
     shown_milestones,
 )
 from faultmaven.models.api_models import CaseDetail
-from faultmaven.modules.case.contracts import CaseState, ClosureReason
+from faultmaven.modules.case.contracts import CaseState, ClosureReason, WritePoint
 from faultmaven.modules.case.domain.services.case_ui_adapter import (
+    _MILESTONE_DESCRIPTIONS,
     transform_case_for_ui,
 )
 from faultmaven.modules.report.domain.services.report_generation_service import (
@@ -99,7 +104,7 @@ def test_2609_an_open_relapse_publishes_the_same_list_on_both_reads():
 
 
 def test_the_oracle_holds_every_case_and_every_closure_reason():
-    assert set(ORACLE) == set(corpus.CASES) | set(corpus.RELAPSED)
+    assert set(ORACLE) == set(corpus.ALL)
     reasons = {entry["closure_reason"] for entry in ORACLE.values()}
     assert {r.value for r in ClosureReason} <= reasons
     assert {entry["state"] for entry in ORACLE.values()} == {s.value for s in CaseState}
@@ -127,6 +132,37 @@ def test_a_relapsed_case_publishes_main_less_the_relapsed_verify(name):
     assert corpus.render(_case(name)) == _without_the_relapsed_verify(ORACLE[name])
 
 
+def test_a_case_with_no_record_publishes_none_where_main_published_the_raw_list():
+    """``main`` published the live raw list; the head publishes the record's,
+    and there is none: no milestones, so the stalled case's transparency
+    names the first DIAGNOSIS milestone pending."""
+    want = copy.deepcopy(ORACLE["unread_no_record"])
+    assert want["milestones_completed"], "premise: main published milestones"
+    want["milestones_completed"] = []
+    progress = want["ui"]["progress"]
+    progress["completed_indicators"] = progress["completed_stage_gates"] = []
+    want["ui"]["progress_transparency"].update(
+        pending_milestone="symptom_verified",
+        milestone_description=_MILESTONE_DESCRIPTIONS["symptom_verified"],
+    )
+
+    assert corpus.render(_case("unread_no_record")) == want
+
+
+def test_a_case_saved_after_a_raised_fold_publishes_the_prior_folds_list():
+    """``main`` published the live raw list, with the fix documented after
+    the last fold that stored; the head publishes that fold's list, without
+    it (#2615 P13: every reader reads the last saved record)."""
+    case = _case("unread_stale_record")
+    assert case.progress.solution_proposed, "premise: documented after the fold"
+    assert "solution_proposed" not in case.progress.outcome.milestones_shown
+    want = copy.deepcopy(ORACLE["unread_stale_record"])
+    want["milestones_completed"].remove("solution_proposed")
+    want["ui"]["progress"]["completed_indicators"].remove("solution_proposed")
+
+    assert corpus.render(case) == want
+
+
 # ---------------------------------------------------------------------------
 # The summary gate keeps its raw read (critique point 4)
 # ---------------------------------------------------------------------------
@@ -135,9 +171,10 @@ def test_a_relapsed_case_publishes_main_less_the_relapsed_verify(name):
 @pytest.mark.parametrize("name", sorted({**corpus.CASES, **corpus.RELAPSED}))
 def test_the_raw_and_shown_lists_are_non_empty_together(name):
     """``should_generate_terminal_summary`` counts the raw list, part of its
-    content predicate: the shown list drops only a relapsed
-    ``mitigation_verified``, whose ``mitigation_accepted`` it keeps, so the
-    gate's milestone leg reads the same either way."""
+    content predicate: on a current record the shown list drops only a
+    relapsed ``mitigation_verified``, whose ``mitigation_accepted`` it keeps,
+    so the gate's milestone leg reads the same either way (``UNREAD`` holds
+    no current record)."""
     case = _case(name)
     raw = case.progress.completed_milestones
     shown = case.progress.outcome.milestones_shown
@@ -154,21 +191,72 @@ def test_the_summary_gate_reads_substance_on_a_closed_relapse():
 # ---------------------------------------------------------------------------
 
 
-def test_a_case_with_no_record_publishes_none_and_logs_its_id(caplog):
-    """No fallback to the raw list (ruling Q6): the backfill writes the
-    record."""
-    case = _case("investigating_identified")
+class _Counted:
+    """The write-failure counter's ``at`` labels, in order."""
+
+    def __init__(self) -> None:
+        self.at: list = []
+
+    def labels(self, *, at):
+        self.at.append(at)
+        return self
+
+    def inc(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    "name", ["unread_no_record", "closed_mitigation_sufficient", "inquiry"]
+)
+def test_a_case_with_no_record_is_logged_and_counted_once_per_read(
+    monkeypatch, caplog, name
+):
+    """No fallback to the raw list (ruling Q6): a missing record is a
+    defect, logged with the case id and counted on
+    ``case_outcome_write_failures_total{at="read"}``, once per read: the
+    detail, and the UI transform, which reads the list once for both its
+    progress and its transparency."""
+    case = _case(name)
     case.progress.outcome = None
-    assert case.progress.completed_milestones, "premise: raw milestones"
+    counter = _Counted()
+    monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
+    reads = 1 if case.state == CaseState.INQUIRY else 2
 
     with caplog.at_level(logging.WARNING, logger="faultmaven.models.api_models"):
-        detail = CaseDetail.from_case(case)
-        progress = transform_case_for_ui(case).progress
+        assert CaseDetail.from_case(case).milestones_completed == []
+        transform_case_for_ui(case)
 
-    assert detail.milestones_completed == []
-    assert progress.completed_indicators == progress.completed_stage_gates == []
-    warned = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert warned and all(case.case_id in r.getMessage() for r in warned)
+    warned = [
+        r
+        for r in caplog.records
+        if r.name == "faultmaven.models.api_models" and r.levelno == logging.WARNING
+    ]
+    assert len(warned) == reads
+    assert all(case.case_id in r.getMessage() for r in warned)
+    assert counter.at == [WritePoint.READ] * len(warned)
+
+
+def test_a_metrics_error_never_fails_the_read(monkeypatch):
+    class _Broken:
+        def labels(self, **_kw):
+            raise RuntimeError("the registry")
+
+    case = _case("unread_no_record")
+    monkeypatch.setattr(
+        lifecycle_metrics, "case_outcome_write_failures_total", _Broken()
+    )
+    assert CaseDetail.from_case(case).milestones_completed == []
+
+
+def test_no_fold_takes_the_read_point():
+    """``WritePoint.READ`` names a case read, which folds nothing: the fold
+    refuses it, and a record write at it stores nothing."""
+    case = _case("investigating_identified")
+    prior = case.progress.outcome
+    with pytest.raises(ValueError, match="READ"):
+        compute_case_outcome(prior, case, at=WritePoint.READ)
+    assert record_case_outcome(case, at=WritePoint.READ) is False
+    assert case.progress.outcome is prior
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +304,7 @@ def _unwrapped(case):
     return case
 
 
-_EVERY = sorted({**corpus.CASES, **corpus.RELAPSED})
+_EVERY = sorted(corpus.ALL)
 
 
 @pytest.mark.parametrize("name", _EVERY)

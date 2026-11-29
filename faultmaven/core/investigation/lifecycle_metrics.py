@@ -1123,7 +1123,9 @@ case_outcome_conflicts_total = Counter(
 # <evidence_needs> block's re-verification checklist, was omitted because the
 # shared fold, a fresh read, the identity, a text read or a render raised,
 # counted once per prompt assembly (#2811 S2b-1a, S2b-1b-ii); or a reply's
-# fold raised, counted once per call (S2b-2b).
+# fold raised, counted once per call (S2b-2b). "read" is no write either: a
+# case read (the API's and the UI adapter's milestones) met a case with no
+# record, counted once per read (#2615 S4a).
 case_outcome_write_failures_total = Counter(
     "faultmaven_case_outcome_write_failures_total",
     "A case outcome record write raised and was skipped (#2615), by write "
@@ -1134,7 +1136,8 @@ case_outcome_write_failures_total = Counter(
     "re-verification checklist was omitted because the shared fold, a fresh "
     "read, the identity, a text read or a render raised, counted once per "
     "prompt assembly, or a reply's record fold raised, counted once per call "
-    "(#2811).",
+    "(#2811); or, as read, a case read met a case with no record, counted "
+    "once per read (#2615 S4a).",
     labelnames=["at"],
     label_values={
         "at": (
@@ -1148,6 +1151,7 @@ case_outcome_write_failures_total = Counter(
             "metadata",
             "create",
             "narration",
+            "read",
         )
     },
 )
