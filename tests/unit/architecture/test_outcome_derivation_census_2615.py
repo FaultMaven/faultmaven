@@ -24,10 +24,11 @@ Module level is ``<module>``. Three tables:
   callers are the write points) and the three codes the record reads at the
   deciders. A call counts, and so does a bare reference, as a
   name or an attribute (``ca.fix_windows``, ``callback=fix_windows``); an
-  import or the ``def`` does not. ``case.contracts`` re-exports
-  ``classify_solution_outcome``, so the narration package's import contract
-  cannot see a narrator's use of it; only this census does. Stage S4 removes
-  the re-export.
+  import or the ``def`` does not. ``case.contracts`` exports
+  ``classify_solution_outcome`` (a re-export stage S4 removes), and
+  ``unregistered_reported_changes`` and ``reported_change_turns`` (#3140
+  S4c-2a), so the narration package's import contract cannot see a narrator's
+  use of them; only this census does.
 * ``FIELD_READS``: every attribute Load of a field in ``FIELDS``:
   ``completed_milestones``, ``solution_verified``, its alias property
   ``resolution_complete`` (no reader today), a mitigation's ``verified`` and
@@ -188,6 +189,7 @@ DERIVATIONS: dict[str, str] = {
     # as no fix, read off the actions; the record holds their turns
     # (``CaseOutcome.reported_change_turns``), derived on every fold.
     "reported_change_turns": _CASE + "domain/models/solution.py",
+    "unregistered_reported_changes": _CASE + "domain/models/solution.py",
     # #3140 S4b-1: the resolution's cause leg, which the report read and now
     # reads off the record (``resolution.confirmed_row_ids``).
     "cause_elimination_rows": _CA,
@@ -602,6 +604,14 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_CB + "causal_graph_block.py", "_root_recovery_reasons"): {
         "held_open_root_ids": 1
     },
+    # #3140 S4c-2a: the reported changes' one reader, and the prompt's
+    # ``<user_changes>`` block, which lists each change by its action's id,
+    # turn and description, content the record does not hold: a declared
+    # source. The record holds only their turns (``reported_change_turns``).
+    (_CASE + "domain/models/solution.py", "reported_change_turns"): {
+        "unregistered_reported_changes": 1
+    },
+    (_CB + "assembly.py", "user_changes_block"): {"unregistered_reported_changes": 1},
     # #3140 S4c-2a: not the derivation but the record's field of the same
     # name, ``record.reported_change_turns``, which a census of names cannot
     # tell apart; pin 2's poisoned-case test of ``outcome.closure.statement``

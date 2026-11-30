@@ -1253,7 +1253,9 @@ written*, as amended by #2811, ruled 2026-11-15):
   terminal-folded record's closure statement from the case, and gives a
   terminal-folded `resolution_declined` record the confirmation it declined,
   from its own cause and problem rows, without the stamp's rows, which the
-  record does not hold, #3140 S4b-1), and
+  record does not hold, #3140 S4b-1; 6 -> 7, which adds
+  `reported_change_turns`, is the identity, S4c-2a: below shape 7 the API
+  publishes no closure statement), and
   `fm-backfill-case-outcome` rewrites it, so the backfill runs after each
   shape change, not once (amending #2615 Q6). A re-shape mints nothing.
 - **The narrators read by id.** The record holds codes and ids, never display
@@ -2290,7 +2292,7 @@ The signal's effect is narrow and specific — when a mitigation has been verifi
 | `rca_infeasible` | Post-mitigation agent behavior |
 | --- | --- |
 | `False` (default) | Agent pushes toward RCA: *"The mitigation is working. Now let's investigate the root cause to prevent recurrence."* |
-| `True` | Agent proposes closure, leading with the mitigation's record (`mitigation_closure_line`, #2100): *"The problem was observed relieved after the mitigation (turn 7). Since [rationale], shall we close this case?"*, or *"The user reported the mitigation stable (turn 7). …"* on a declaration. Uses User-Agent Handshake — user must confirm. |
+| `True` | Agent proposes closure, leading with the mitigation's record (`mitigation_line` over the record's `mitigation`, #2100, #3140 S4c-2a): *"The problem was observed relieved after the mitigation (turn 7). Since [rationale], shall we close this case?"*, or *"The user reported the mitigation stable (turn 7). …"* on a declaration. Uses User-Agent Handshake — user must confirm. |
 
 The close is not offered on a case that confirms a resolution (closure readiness SUGGEST_RESOLVE, both absence legs): there the resolve offer is the one the case warrants, made by the resolution backstop (INV-43) or by the model's own RESOLVED proposal. Every engine opener reads closure readiness before choosing its target (#1885).
 

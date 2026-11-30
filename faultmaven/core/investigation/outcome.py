@@ -11,7 +11,9 @@ re-derived:
 - at RESOLVED, the confirmed rows, the stamp's included, and at a
   ``resolution_declined`` close the confirmation it declined (#3140);
 - a terminal case's closure, once a terminal write folded it (its statement,
-  prose, is re-derived once at the 5 -> 6 re-shape, #3140).
+  prose, is re-derived once at the 5 -> 6 re-shape, #3140; no reader prints
+  it: every closing line composes the mitigation line from ``mitigation``,
+  S4c-2a).
 
 A fresh derivation that disagrees with a carried verdict is a disagreement:
 the carried verdict stands, and the record keeps the turn the disagreement was

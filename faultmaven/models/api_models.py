@@ -305,8 +305,9 @@ class CaseClosureView(BaseModel):
             "The case's closing line, composed from its outcome record: the "
             "line the chat states when the case closes, for every reader. "
             "Display copy, not contract: its text may change in any release, "
-            "so branch on `reason`. Null on a record not yet rewritten at the "
-            "current shape (`fm-backfill-case-outcome`)."
+            "so branch on `reason`. Null on a record below shape 7, the shape "
+            "that added the reported turns, until `fm-backfill-case-outcome` "
+            "rewrites it."
         ),
     )
 

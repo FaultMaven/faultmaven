@@ -553,7 +553,7 @@ def derive_closure_reason(case: "Case") -> ClosureReason:
       additionally explains why RCA stopped, so letting the other win would
       shadow the more informative fact every time. It asserts nothing about
       the mitigation: the closure texts state its record beside it
-      (``mitigation_closure_line``), a relapse included.
+      (``narration.offers.mitigation_line``), a relapse included.
     - ``mitigation_sufficient`` — a mitigation verified by a bound re-check and
       still holding, or declared stable by the user with no bound re-check
       seeing the problem present after the declaration as its latest
