@@ -6,8 +6,8 @@ references (after one leading ``Bearer``/``Basic``, separators between), judged
 lexically after a plain unescape. A value holding a backtick, or a ``$(``
 and ``echo`` or ``printf`` as a whole word in any case, ``<<`` or ``$((``, is
 refused, whatever reference the ``$(`` sits in; a ``-`` is part of a word only
-between word characters, and a braced parameter's operator (``${E-``) is a
-blank. A placeholder word or bare ``$name`` holding a digit,
+between word characters, and a braced parameter's operator characters (the
+``-`` of ``${E-``) are a blank, its name and subscript scanned. A placeholder word or bare ``$name`` holding a digit,
 outside upper-case names with digits, is refused.
 
 The ruling: https://github.com/FaultMaven/faultmaven/issues/3015#issuecomment-7269318295
@@ -191,6 +191,15 @@ REFUSED = [
     "$(${E:-echo} hunter2)",
     "Bearer $(${E-printf} hunter2)",
     "$(${A[0]:=echo} hunter2)",
+    # Only the operator is a blank: a parameter's name and subscript are read.
+    "$(${A[$(echo hunter2)]-x})",
+    "Bearer $(cat ${K[$(printf hunter2)]:-/f})",
+    "$(cat ${A[$(echo hunter2)]-f})",
+    "$(${A[<<<hunter2]-cat})",
+    "$(${A[echo hunter2]-x})",
+    "$(${A[1<<2]-x})",
+    "$(${echo:-cat} hunter2)",
+    "$(${printf:=cat} hunter2)",
     # A pattern substitution's replacement is an operand.
     "Bearer ${X//?/hunter2}",
     "Bearer ${X/#/hunter2}",
@@ -229,6 +238,7 @@ CLEARED = [
     "$(echo\\\n-server)",  # and echo-server
     "$(cat ${DIR-/etc}/pw)",  # an operator is a blank, never a word
     "$(cat ${E-x}echo-server)",
+    "$(cat ${A[0]-/f})",
 ]
 #: Cleared on ``main`` and still: whole-value placeholders and braced reads.
 UNCHANGED_CLEARED = [
@@ -344,10 +354,11 @@ def test_an_out_of_scope_spelling_is_cleared(value):
 #: What a generated substitution is built of: the word in several cases and its
 #: near misses, and every separator, escape and brace the bypasses used. The
 #: oracle's domain: closed substitutions, nested at most once, no quotes, alone
-#: or inside a reference (``_WRAPPERS``; there with no ``}`` in them).
+#: or inside a reference (``_WRAPPERS``; inside ``{{…}}`` and ``${X:-…}``
+#: with no ``}`` in them).
 _PIECES = ["echo", "Echo", "PRINTF", "printf", "eCHo", "echo-x", "my-echo", "echoer"]
 _PIECES += ["x", "A=", "-p", "-", ":-", "/", "./", " ", "\t", "\n", ";", "|", "&"]
-_PIECES += ["${E", "${A[0]", "[", "]", "=", "?", "+", "!"]
+_PIECES += ["${E", "${A[0]", "${A[", "[", "]", "=", "?", "+", "!"]
 _PIECES += ["{", "}", "${B}", "`", "\\", "\\\n", "\\ ", "\\\t", "<", "$", "(", ")"]
 _WRAPPERS = ["{}", "Bearer {}", "<{}>", "{{{{ {} }}}}", "${{X:-{}}}"]
 
@@ -368,10 +379,11 @@ def _generated_substitution(rng: random.Random) -> str:
 def _the_rule(substitution: str) -> bool:
     """The ruled rule as a character walk, independent of the production
     patterns: drop each backslash of a pair (a backslash-newline whole); a
-    backtick refuses; else blank each braced parameter's operator
-    (``_operator_end``), split into words of word characters, a ``-`` kept
-    only between two, and look for ``echo`` or ``printf`` in any case among
-    them, or ``<<`` or ``$((`` in the text (each value holds a ``$(``)."""
+    backtick refuses; else blank each braced parameter's operator characters,
+    keeping its name and subscript (``_operator_span``), split into words of
+    word characters, a ``-`` kept only between two, and look for ``echo`` or
+    ``printf`` in any case among them, or ``<<`` or ``$((`` in the text (each
+    value holds a ``$(``)."""
     plain, i = [], 0
     while i < len(substitution):
         if substitution[i] == "\\" and i + 1 < len(substitution):
@@ -383,9 +395,9 @@ def _the_rule(substitution: str) -> bool:
             i += 1
     text, blanked, i = "".join(plain), [], 0
     while i < len(text):
-        end = _operator_end(text, i) if text.startswith("${", i) else None
-        blanked.append(" " if end else text[i])
-        i = end or i + 1
+        span = _operator_span(text, i) if text.startswith("${", i) else None
+        blanked.append(text[i : span[0]] + " " if span else text[i])
+        i = span[1] if span else i + 1
     text = " " + "".join(blanked) + " "
     words, word = [], ""
     for k in range(1, len(text)):
@@ -404,10 +416,10 @@ def _is_word(ch: str) -> bool:
     return ch.isalnum() or ch == "_"
 
 
-def _operator_end(text: str, i: int):
-    """Where the operator of the ``${`` at ``i`` ends: an optional ``!`` or
-    ``#``, a name, an optional ``[…]`` (no braces), an optional ``:``, then one
-    of ``-=+?``; None when there is none."""
+def _operator_span(text: str, i: int):
+    """Where the operator of the ``${`` at ``i`` starts and ends, after an
+    optional ``!`` or ``#``, a name and an optional ``[…]`` (no braces): an
+    optional ``:``, then one of ``-=+?``; None when there is none."""
     k = start = i + 2 + (text[i + 2 : i + 3] in ("!", "#"))
     while k < len(text) and _is_word(text[k]):
         k += 1
@@ -416,8 +428,9 @@ def _operator_end(text: str, i: int):
     close = text.find("]", k) if text[k : k + 1] == "[" else -1
     if close != -1 and not {"{", "}"} & set(text[k:close]):
         k = close + 1
+    operator = k
     k += text[k : k + 1] == ":"
-    return k + 1 if text[k : k + 1] in ("-", "=", "+", "?") else None
+    return (operator, k + 1) if text[k : k + 1] in ("-", "=", "+", "?") else None
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -514,6 +527,7 @@ _GROWTH_UNITS = [
     ("", "${X/", "}"),
     ("", "${X//a/", "}"),
     ("$(", "${A[", ")"),
+    ("$(", "${A[x]-", ")"),
     ("$(", "${A", ")"),
     ("Bearer ", "{{ $(", ""),
     ("$", "A", "a1"),  # one long name

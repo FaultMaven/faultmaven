@@ -185,13 +185,15 @@ _BRACED_DEFAULT_RE = re.compile(
 #: blank, a backslash-newline is removed: ``_UNESCAPED``): with a ``$(`` in
 #: it, ``echo`` or ``printf`` as a whole word in any case, ``<<`` or ``$((``.
 #: A ``-`` is part of a word only between word characters, and a braced
-#: parameter's operator (``${E-``, ``${A[0]:=``: ``_PARAMETER_OPERATOR_RE``) is
-#: a blank. So ``/bin/echo``, ``Echo``, ``${E-printf}`` and ``cat echo.txt``
-#: count (a refusal, never a clear), and ``echo-server`` and ``my-echo`` do not.
+#: parameter's operator characters (the ``-`` of ``${E-``, the ``:=`` of
+#: ``${A[0]:=``: ``_PARAMETER_OPERATOR_RE``) are a blank; its name and
+#: subscript stay and are scanned. So ``/bin/echo``, ``Echo``, ``${E-printf}``,
+#: ``${echo:-x}`` and ``cat echo.txt`` count (a refusal, never a clear), and
+#: ``echo-server`` and ``my-echo`` do not.
 _PRINTS_A_LITERAL_RE = re.compile(
     r"<<|\$\(\(|(?<!\w)(?<!\w-)(?:echo|printf)(?!\w)(?!-\w)", re.IGNORECASE
 )
-_PARAMETER_OPERATOR_RE = re.compile(r"\$\{[!#]?\w++(?:\[[^\]{}]*+\])?:?[-=+?]")
+_PARAMETER_OPERATOR_RE = re.compile(r"(\$\{[!#]?\w++(?:\[[^\]{}]*+\])?):?[-=+?]")
 _UNESCAPED = {"\n": ""}
 _SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
 _SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
@@ -204,7 +206,7 @@ def _prints_a_literal(text: str) -> bool:
     text = re.sub(r"\\(.)", lambda m: _UNESCAPED.get(m[1], m[1]), text, flags=re.S)
     if "`" in text:
         return True
-    text = _PARAMETER_OPERATOR_RE.sub(" ", text) if "$(" in text else ""
+    text = _PARAMETER_OPERATOR_RE.sub(r"\1 ", text) if "$(" in text else ""
     return _PRINTS_A_LITERAL_RE.search(text) is not None
 
 
