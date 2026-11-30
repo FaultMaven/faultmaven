@@ -63,7 +63,6 @@ Tools for retrieving information from internal and external sources.
 ### 2. Data Analysis Tools
 Tools for processing and analyzing uploaded data.
 
-- **[Log Analyzer](./implemented/log-analyzer-tool.md)** ✅ - Parse and analyze log files
 - **[Data Classifier](./implemented/data-classifier-tool.md)** ✅ - Identify data types
 - **[Metrics Analyzer](./planned/metrics-analyzer-tool.md)** 🔲 - Time-series metrics analysis
 - **[Trace Analyzer](./planned/trace-analyzer-tool.md)** 🔲 - Distributed trace analysis
@@ -142,8 +141,8 @@ Tools are recommended based on investigation phase:
 | Phase | Primary Tools |
 |-------|---------------|
 | **Phase 0: Intake** | Knowledge Base Search |
-| **Phase 1: Blast Radius** | Knowledge Base, Data Classifier, Log Analyzer |
-| **Phase 2: Timeline** | Log Analyzer, Metrics Analyzer |
+| **Phase 1: Blast Radius** | Knowledge Base, Data Classifier |
+| **Phase 2: Timeline** | Metrics Analyzer |
 | **Phase 3: Hypothesis** | Knowledge Base, Web Search |
 | **Phase 4: Validation** | Hypothesis Tester, System Commands |
 | **Phase 5: Solution** | Knowledge Base, Web Search, Config Validator |
@@ -247,7 +246,6 @@ MCP_API_KEY=your_mcp_key
 - Web Search (trusted domains only)
 - Global KB QA (read-only vector search)
 - User KB QA (read-only, user-scoped)
-- Log Analyzer (read-only)
 - Data Classifier
 
 **Requires Confirmation**:
@@ -277,7 +275,7 @@ These tools require explicit user confirmation before execution.
 ## Future Roadmap
 
 ### Short-term (Q1 2025)
-- ✅ Document existing tools (KB, Web, Log Analyzer)
+- ✅ Document existing tools (KB, Web)
 - 🔲 Complete Document Generator tool
 - 🔲 Add Metrics Analyzer tool
 - 🔲 MCP server integration prototype

@@ -143,7 +143,7 @@ WEB_SEARCH_MAX_RESULTS=3
 
 ### Data Classifier Tool
 **Status**: ✅ Production
-**File**: `faultmaven/core/processing/classifier.py`
+**File**: `faultmaven/modules/preprocessing/classifier.py`
 **Type**: Direct Implementation
 
 **Purpose**: Automatically identify uploaded data types for appropriate processing (Step 1 of data processing pipeline).

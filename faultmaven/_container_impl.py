@@ -553,23 +553,6 @@ class DIContainer(BaseDIContainer):
                 pass  # Container must be initialized via await container.initialize() at startup
         return getattr(self, "config", None)
 
-    # Phase 3: Enhanced Data Processing Services Getters
-
-    def get_enhanced_data_classifier(self):
-        """Get the enhanced data classifier service"""
-        if not self._initialized:
-            logger = logging.getLogger(__name__)
-            logger.warning(
-                "Enhanced data classifier requested but container not initialized"
-            )
-            if not getattr(self, "_initializing", False):
-                pass  # Container must be initialized via await container.initialize() at startup
-        enhanced_classifier = getattr(self, "enhanced_data_classifier", None)
-        if enhanced_classifier is None:
-            # Fallback to standard classifier
-            return self.get_data_classifier()
-        return enhanced_classifier
-
     # Phase A: Microservice Foundation Services Getters
 
     def get_confidence_service(self):

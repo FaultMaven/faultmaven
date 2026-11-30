@@ -1469,8 +1469,6 @@ if "sklearn" not in sys.modules:
     # to every stand-in, and upgrades the hand-rolled SimpleNamespace to a real
     # ModuleSpec (find_spec's contract says it returns one).
     _install_stand_in("sklearn", types.ModuleType("sklearn"))
-    _install_stand_in("sklearn.ensemble", SimpleNamespace(IsolationForest=Mock))
-    _install_stand_in("sklearn.preprocessing", SimpleNamespace(StandardScaler=Mock))
 # NOTE: chromadb stub removed - tests need real ChromaDB
 # If chromadb is not installed, tests using it will fail as expected
 # NOTE: pypdf stub removed with #942. pypdf is a real, installed dependency;

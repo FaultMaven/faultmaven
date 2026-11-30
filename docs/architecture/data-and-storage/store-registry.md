@@ -366,8 +366,8 @@ Each of these was considered and is not a row, for the reason given.
 | The OAuth endpoints' rate limiter (`modules/auth/api/rate_limiting.py:58-63`) | Process-local windows keyed by client IP and endpoint; no tenant data |
 | `InMemoryTurnLedger` (`infrastructure/protection/tenant_turn_cap.py:315`) | Never composed: the composition wires `SqlTurnLedger` (`container/providers/services.py:403-426`), a relational table |
 | `InMemoryOAuthCodeRepository` (`container/providers/services.py:1051-1055`) | Selected only when no Redis client is passed; the composition passes one (`:1498-1501`) |
-| `GlobalConfidenceService` (`infrastructure/observability/confidence_service.py:58`) | Never constructed: nothing sets `container.confidence_service` (`_container_impl.py:646-653`). It writes no file: a model reaches it as bytes (`:593-602`) |
-| `IntelligentCache` (`infrastructure/caching/intelligent_cache.py:314`) | Never constructed: nothing sets `container.intelligent_cache` (`_container_impl.py:382-389`) |
+| `GlobalConfidenceService` (`infrastructure/observability/confidence_service.py:58`) | Never constructed: nothing sets `container.confidence_service` (`_container_impl.py:558-565`). It writes no file: a model reaches it as bytes (`:593-602`) |
+| `IntelligentCache` (`infrastructure/caching/intelligent_cache.py:314`) | Never constructed: nothing sets `container.intelligent_cache` (`_container_impl.py:369-376`) |
 | APScheduler job stores (`infrastructure/tasks/job_runners.py:89`, `infrastructure/tasks/case_cleanup.py:165`) | In-memory schedule definitions; no tenant data |
 | `faultmaven-kb-index.lock` in the temporary directory (`infrastructure/index_slot.py:83`) | A host-wide lock file; holds no data |
 | The Slack agent's `credentials.db`, `cases.db` and the `faultmaven_slack` database | The Slack agent repository's stores ([Deployment Wipe](../../operations/deployment-wipe.md#the-surfaces)) |

@@ -69,14 +69,12 @@ _REQUIRED_STAND_INS = frozenset(
         "transformers.utils",
         "sentence_transformers",
         "sklearn",
-        "sklearn.ensemble",
-        "sklearn.preprocessing",
     }
 )
 
 # There is deliberately NO separate `len(HARNESS_STAND_INS) >= N` floor here.
-# The registry holds 11 entries as measured (the 10 above plus a `ctypes`
-# compat shim), so any floor safe to assert would be <= 10 — implied by the
+# The registry holds 9 entries as measured (the 8 above plus a `ctypes`
+# compat shim), so any floor safe to assert would be <= 8 — implied by the
 # required set above and therefore unable to ever fire on its own. A floor that
 # cannot bind reads as coverage and is not. The enumeration is the floor:
 # mutating the helper to stop recording installs reds the assertion below.

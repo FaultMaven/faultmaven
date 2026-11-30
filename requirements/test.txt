@@ -259,8 +259,6 @@ numpy==1.26.4
     #   faultmaven (pyproject.toml)
     #   chromadb
     #   onnxruntime
-    #   pandas
-    #   pandas-stubs
     #   scikit-learn
     #   scipy
     #   sentence-transformers
@@ -348,10 +346,6 @@ packaging==26.3
     #   onnxruntime
     #   pytest
     #   transformers
-pandas==3.0.2
-    # via faultmaven (pyproject.toml)
-pandas-stubs==3.0.0.260204
-    # via faultmaven (pyproject.toml)
 pathspec==1.0.4
     # via black
 platformdirs==4.9.6
@@ -443,7 +437,6 @@ python-dateutil==2.9.0.post0
     # via
     #   freezegun
     #   kubernetes
-    #   pandas
 python-docx==1.2.0
     # via faultmaven (pyproject.toml)
 python-dotenv==1.2.2

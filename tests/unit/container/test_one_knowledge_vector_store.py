@@ -44,7 +44,6 @@ BOUNDARY_SERVICES = (
     "session_store",
     "vector_store",
     "llm_provider",
-    "data_classifier",
     "sanitizer",
     "tracer",
     "preprocessing_service",

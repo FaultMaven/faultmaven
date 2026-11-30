@@ -149,8 +149,6 @@ dependencies = [
 
     # Data processing and analysis
     "numpy>=1.26.4,<2",
-    "pandas>=1.5.0",
-    "pandas-stubs>=2.0.0",
     "pylogrus>=0.1.2",
     "scikit-learn>=1.5.0",
     # >=5.29.6: GHSA-7gcm-g887-7qv7 + GHSA-8qvm-5x2c-j2w7 fixes. <6 is a
@@ -508,7 +506,6 @@ warn_unused_ignores = false
 # own change, not this one.
 [[tool.mypy.overrides]]
 module = [
-    "pandas.*",
     "sklearn.*",
     "numpy.*",
     "yaml.*",
