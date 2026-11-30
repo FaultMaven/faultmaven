@@ -2757,7 +2757,7 @@
         "description": "The jobs' address-space caps beside the container's memory limit (#2921).\n\nThe bounded terms of Principle 14's worst-overlap formula (*Container\nmemory*): every slot of every worker pool held at once, each job at its\n``RLIMIT_AS``, with the buffers its serving process holds for it, and the KB\nencode, once, as while the host lock holds. Caps, not resident use.\nReported, never refused.",
         "properties": {
           "buffers_bytes": {
-            "description": "serving_processes x each pool's slots x its job's buffers, U the upload limit; an answer counts its output limit times the most the process holds of it per byte, reading and parsing it: preparation, 13 x its output limit; Tier 1, 2 x 3U in and 12 x its output limit; the gate, 2 x two texts at the draft bound (4 bytes a character) in and 9 x its output limit (the text verify publishes, re-emitted up to about 4.5x its draft, is outside it, #2674); a token count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U in and 7 x its output limit at a file of U MB.",
+            "description": "serving_processes x each pool's slots x its job's buffers, U the upload limit; an answer counts its output limit times the most the process holds of it per byte, reading and parsing it: preparation, 13 x its output limit; Tier 1, 2 x 3U in and 12 x its output limit; the gate, 2 x two texts at the draft bound (4 bytes a character) in and 9 x its output limit (the text verify publishes included: it is refused over the draft bound before the gate call, #3155); a token count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U in and 7 x its output limit at a file of U MB.",
             "title": "Buffers Bytes",
             "type": "integer"
           },
@@ -8080,7 +8080,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "16.6.0"
+    "version": "16.7.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -14001,7 +14001,7 @@
     },
     "/api/v1/knowledge/conversions/{conversion_id}/drafts/{draft_id}/verify": {
       "post": {
-        "description": "Promote draft to verified status and trigger ingestion into ChromaDB.\n\nVerifying a draft publishes it into the KB at the job's scope; a global\ndraft is the platform corpus, so the service refuses (AuthorizationError \u2192\n403) unless the caller may author global scope (admin single-tenant; never\na tenant session under multi, #770).\n\nService-layer typed exceptions (AuthorizationError, NotFoundError,\nConflictError, ValidationException) propagate to the global handlers in\napi/exception_handlers.py for canonical translation to 403 / 404 / 409 /\n422 respectively. The route no longer catches ValueError; see\ndocs/architecture/specifications/exception-contract.md.\n\nThe published title is redacted before anything is written (#1981). If that\ncheck cannot run (the sanitizer or its pseudonym key is unavailable) the\nrequest answers **503**, a retryable server-side condition, with a generic\ndetail, and the draft stays a draft.\n\nWith ``INDEX_REQUEST_WINDOW_SECONDS`` set, a draft whose indexing would not\nfit the window is refused before anything is written, and stays a draft:\n**413** ``KNOWLEDGE_DOCUMENT_TOO_LARGE`` or **503**\n``KNOWLEDGE_INDEXING_BUSY`` + ``Retry-After`` (#2055). An embed that failed\nis **503** ``KNOWLEDGE_EMBEDDER_UNAVAILABLE`` or\n``KNOWLEDGE_EMBEDDER_TIMEOUT``, its detail a sentence per cause, and the\ndraft stays a draft (#2461).",
+        "description": "Promote draft to verified status and trigger ingestion into ChromaDB.\n\nVerifying a draft publishes it into the KB at the job's scope; a global\ndraft is the platform corpus, so the service refuses (AuthorizationError \u2192\n403) unless the caller may author global scope (admin single-tenant; never\na tenant session under multi, #770).\n\nService-layer typed exceptions (AuthorizationError, NotFoundError,\nConflictError, ValidationException) propagate to the global handlers in\napi/exception_handlers.py for canonical translation to 403 / 404 / 409 /\n422 respectively. The route no longer catches ValueError; see\ndocs/architecture/specifications/exception-contract.md.\n\nThe published title is redacted before anything is written (#1981). If that\ncheck cannot run (the sanitizer or its pseudonym key is unavailable) the\nrequest answers **503**, a retryable server-side condition, with a generic\ndetail, and the draft stays a draft.\n\nVerifying rewrites the frontmatter, which can lengthen the text; a verified\ntext longer than a draft may be (100,000 characters) is refused **422**\nbefore anything is written, its detail naming both lengths, and the draft\nstays a draft (#3155).\n\nWith ``INDEX_REQUEST_WINDOW_SECONDS`` set, a draft whose indexing would not\nfit the window is refused before anything is written, and stays a draft:\n**413** ``KNOWLEDGE_DOCUMENT_TOO_LARGE`` or **503**\n``KNOWLEDGE_INDEXING_BUSY`` + ``Retry-After`` (#2055). An embed that failed\nis **503** ``KNOWLEDGE_EMBEDDER_UNAVAILABLE`` or\n``KNOWLEDGE_EMBEDDER_TIMEOUT``, its detail a sentence per cause, and the\ndraft stays a draft (#2461).",
         "operationId": "verify_draft_api_v1_knowledge_conversions__conversion_id__drafts__draft_id__verify_post",
         "parameters": [
           {
@@ -15100,7 +15100,7 @@
     },
     "/api/v1/knowledge/drafts/verify-batch": {
       "post": {
-        "description": "Activate multiple drafts sequentially (verify + ingest into KB).\n\nWith ``INDEX_REQUEST_WINDOW_SECONDS`` set, the drafts share the request's\nwindow (#2055): a draft the window has no room left for is ``deferred``\n(unverified; verify it again), as is every draft after it, and the envelope\ncounts them in ``deferred``. A draft too large for any window is\n``failed``. From the first draft the runbook check is busy for or cannot\nrun on, every draft is ``deferred`` too; one it stops for its input alone\nis ``failed`` with the reason's sentence, and one whose check raised is\n``failed`` by the error's class (#2661).",
+        "description": "Activate multiple drafts sequentially (verify + ingest into KB).\n\nWith ``INDEX_REQUEST_WINDOW_SECONDS`` set, the drafts share the request's\nwindow (#2055): a draft the window has no room left for is ``deferred``\n(unverified; verify it again), as is every draft after it, and the envelope\ncounts them in ``deferred``. A draft too large for any window is\n``failed``. From the first draft the runbook check is busy for or cannot\nrun on, every draft is ``deferred`` too; one it stops for its input alone\nis ``failed`` with the reason's sentence, and one whose check raised is\n``failed`` by the error's class (#2661). A draft whose verified text would\nbe longer than a draft may be (100,000 characters) is ``failed`` with the\nrefusal's sentence, and stays a draft (#3155).",
         "operationId": "verify_batch_api_v1_knowledge_drafts_verify_batch_post",
         "requestBody": {
           "content": {

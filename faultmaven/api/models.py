@@ -775,10 +775,10 @@ class ContainerMemoryStatus(BaseModel):
             "process holds of it per byte, reading and parsing it: preparation, "
             "13 x its output limit; Tier 1, 2 x 3U in and 12 x its output limit; "
             "the gate, 2 x two texts at the draft bound (4 bytes a character) in "
-            "and 9 x its output limit (the text verify publishes, re-emitted up "
-            "to about 4.5x its draft, is outside it, #2674); a token count, 2U "
-            "in and 7 x its 1 MiB output limit; a regex search, 2 x 3U in and 7 x "
-            "its output limit at a file of U MB."
+            "and 9 x its output limit (the text verify publishes included: it is "
+            "refused over the draft bound before the gate call, #3155); a token "
+            "count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U "
+            "in and 7 x its output limit at a file of U MB."
         )
     )
     encode_bytes: int = Field(

@@ -138,6 +138,7 @@ from faultmaven.modules.knowledge.draft_content import (
     DRAFT_CONTENT_MAX_CHARS,
     draft_content_too_long_message,
     ensure_draft_content_within_bound,
+    verified_text_too_long_message,
 )
 from faultmaven.modules.knowledge.exceptions import (
     GATE_REFUSALS,
@@ -2133,6 +2134,11 @@ class ConversionService:
         draft stays a draft. That covers a draft whose ``validation_passed`` was
         recorded before the secret check existed.
 
+        A draft whose verified text would be longer than
+        ``DRAFT_CONTENT_MAX_CHARS`` is refused before anything is written
+        (``ValidationException``, 422, #3155), with both lengths, and stays a
+        draft: verify adds three frontmatter fields and re-emits the rest.
+
         A draft the indexing window cannot fit is refused before anything is
         written (``IndexAdmissionRefused``, 413 or 503, #2055), and stays a
         draft. ``index_window_seconds`` is what the request has left of the
@@ -2217,10 +2223,8 @@ class ConversionService:
         # validation gate passed, so the frontmatter parses. This text can be
         # longer than the draft (``status: verified``, the verifier's name, and
         # block re-emission and PyYAML's 10-character ``\U`` escape per astral
-        # character together: up to about 11.5x measured, no ceiling declared,
-        # a 99,999-character draft published 1,014,721); the edit
-        # bound does not apply to it, because the user was allowed to save the
-        # text it grows from (see ``faultmaven.modules.knowledge.draft_content``).
+        # character together: up to about 11.5x measured), so it is held to the
+        # draft bound below (#3155, ``faultmaven.modules.knowledge.draft_content``).
         # No load accepts an anchor, alias or nesting past three levels
         # (``load_post``, #2674), which would grow it without bound; the gate
         # refused them, so only a draft stored before that refusal can fail the
@@ -2251,6 +2255,15 @@ class ConversionService:
                 await self._refuse_stale_draft(draft_id, read_content, str(e))
                 raise ValidationException(str(e)) from None
             raise
+
+        # The draft bound, on the text verify would publish and write back
+        # (#3155): refused before anything is written, so the draft stays a
+        # draft, unchanged and editable. It answers before the draft's own
+        # credential check, which spares the security worker the grown text.
+        if len(content) > DRAFT_CONTENT_MAX_CHARS:
+            raise ValidationException(
+                verified_text_too_long_message(len(read_content), len(content))
+            )
 
         # A body holding a credential is not published (#2012), checked on the
         # draft's own text so the refusal names the lines its author sees: the

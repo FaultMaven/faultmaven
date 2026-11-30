@@ -151,6 +151,26 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.7.0",
+        level="MINOR",
+        title=(
+            "`POST /knowledge/conversions/{conversion_id}/drafts/{draft_id}/verify` "
+            "refuses a draft whose verified text would be longer than 100,000 "
+            "characters with **422**, its `detail` naming both lengths, and the "
+            "draft stays a draft; `POST /knowledge/drafts/verify-batch` reports "
+            "it `failed` with the same sentence (#3155)."
+        ),
+        body=r"""Verify rewrites the frontmatter (it adds `status`, `verified_by` and `scope`,
+and re-emits the rest), which can lengthen the text several times over, and
+that text was published with no bound. It is now held to the draft bound
+(`DRAFT_CONTENT_MAX_CHARS`) before anything is written, so a draft near the
+bound can be refused at verify where it used to verify.
+
+MINOR: the operation already declares 422 with a `detail`, and no response
+shape changes; a verify that would have published an over-bound text is
+refused instead.""",
+    ),
+    ContractChange(
         version="16.6.0",
         level="MINOR",
         title=(

@@ -659,7 +659,9 @@ async def verify_batch(
     ``failed``. From the first draft the runbook check is busy for or cannot
     run on, every draft is ``deferred`` too; one it stops for its input alone
     is ``failed`` with the reason's sentence, and one whose check raised is
-    ``failed`` by the error's class (#2661).
+    ``failed`` by the error's class (#2661). A draft whose verified text would
+    be longer than a draft may be (100,000 characters) is ``failed`` with the
+    refusal's sentence, and stays a draft (#3155).
     """
     result = await service.verify_batch(
         draft_refs=[(ref.conversion_id, ref.draft_id) for ref in body.draft_ids],
@@ -702,6 +704,11 @@ async def verify_draft(
     check cannot run (the sanitizer or its pseudonym key is unavailable) the
     request answers **503**, a retryable server-side condition, with a generic
     detail, and the draft stays a draft.
+
+    Verifying rewrites the frontmatter, which can lengthen the text; a verified
+    text longer than a draft may be (100,000 characters) is refused **422**
+    before anything is written, its detail naming both lengths, and the draft
+    stays a draft (#3155).
 
     With ``INDEX_REQUEST_WINDOW_SECONDS`` set, a draft whose indexing would not
     fit the window is refused before anything is written, and stays a draft:

@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.6.0",
+  "contractVersion": "16.7.0",
   "entries": [
+    {
+      "body": "Verify rewrites the frontmatter (it adds `status`, `verified_by` and `scope`,\nand re-emits the rest), which can lengthen the text several times over, and\nthat text was published with no bound. It is now held to the draft bound\n(`DRAFT_CONTENT_MAX_CHARS`) before anything is written, so a draft near the\nbound can be refused at verify where it used to verify.\n\nMINOR: the operation already declares 422 with a `detail`, and no response\nshape changes; a verify that would have published an over-bound text is\nrefused instead.",
+      "level": "MINOR",
+      "title": "`POST /knowledge/conversions/{conversion_id}/drafts/{draft_id}/verify` refuses a draft whose verified text would be longer than 100,000 characters with **422**, its `detail` naming both lengths, and the draft stays a draft; `POST /knowledge/drafts/verify-batch` reports it `failed` with the same sentence (#3155).",
+      "version": "16.7.0"
+    },
     {
       "body": "The field published the case's raw milestone flags, so a closed case whose\nverified mitigation later relapsed exported \"mitigation verified\" while its\nreport left it out. Now `GET /cases/{case_id}`, `GET /admin/cases/{case_id}`\nand `GET /cases/{case_id}/ui` read the record's `milestones_shown` (#2615 stage\nS4a). Apart from a relapsed verified mitigation, the list is unchanged\nwherever the case's record is current. A case whose last fold raised shows\nthe list its last stored fold saved; a case with no record lists no\nmilestones, logged and counted, until `fm-backfill-case-outcome` writes its\nrecord.\n\nMINOR: same shape; a value's meaning narrows to what the report states, as\nruled on #2615 (Q3 (a)).",
       "level": "MINOR",
