@@ -419,13 +419,16 @@ class TestGetCase:
     async def test_a_case_nobody_deletes_reads_todays_keys_and_deleting_false(
         self, client, mock_case_service, mock_case, headers
     ):
-        """#2510 adds one key and nothing else to the detail read."""
+        """#2510 adds ``deleting`` and #3140 S4c-1 ``outcome`` to the detail
+        read, and nothing else. A case with no outcome record has none."""
+        mock_case.progress.outcome = None
         mock_case_service.get_case.return_value = mock_case
 
         data = (await client.get("/api/v1/cases/case_123abc", headers=headers)).json()
 
-        assert set(data) == CASE_DETAIL_KEYS_BEFORE_2510 | {"deleting"}
+        assert set(data) == CASE_DETAIL_KEYS_BEFORE_2510 | {"deleting", "outcome"}
         assert data["deleting"] is False
+        assert data["outcome"] is None
         mock_case_service.delete_in_progress.assert_awaited_once_with(
             "case_123abc", "ent_456"
         )
