@@ -110,10 +110,12 @@ async def test_evidence_the_driver_supplies_is_collected_by_the_driver():
 
 @pytest.mark.parametrize(
     "applied_by, expected",
-    [(None, DRIVER), ("user_who_applied", "user_who_applied"), ("none", DRIVER)],
+    [(None, DRIVER), ("user_who_applied", DRIVER), ("none", DRIVER)],
     ids=[
         "unrecorded-falls-back-to-the-driver",
-        "recorded-is-kept",
+        # #3140 S4c-3 (ruling Q2): ``Solution.applied_at`` is never written in
+        # production, so the view no longer reads a stamped row's applier.
+        "a-stamped-solution-row-is-not-read",
         "no-applied-solution-falls-back-to-the-driver",
     ],
 )

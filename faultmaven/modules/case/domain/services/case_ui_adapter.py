@@ -20,6 +20,7 @@ from typing import Dict, List, Optional
 
 # Import from contracts.py per Principle 2 (Vertical Modules with Contracts)
 from faultmaven.models.api_models import (
+    CaseOutcomeView,
     ProgressTransparencyInfo,
     published_milestones,
 )
@@ -45,10 +46,13 @@ from faultmaven.models.case_ui import (
 from faultmaven.modules.case.contracts import (
     NON_INVESTIGATIVE_OUTCOMES,
     Case,
+    CaseOutcome,
     CaseState,
+    ClosureReason,
     HypothesisState,
     InquiryData,
     UrgencyLevel,
+    executed_actions,
 )
 from faultmaven.modules.case.domain.services.case_action_manager import (
     CaseActionManager,
@@ -400,11 +404,69 @@ def _transform_investigating(case: Case) -> CaseUIResponse_Investigating:
     )
 
 
+_CONFIRMED_BY = "Evidence recorded in the case"
+_NO_RECORD = "The case's outcome was not recorded."
+
+
+def _verification_status(
+    case: Case, record: Optional[CaseOutcome]
+) -> SolutionVerificationData:
+    """The record's verdict on the fix (#3140 S4c-3, ruling Q1): its final
+    ``confirmed_row_ids``, never the re-derived ``resolution.reason``. A
+    verified mitigation does not count: the closure text carries its line."""
+    view = CaseOutcomeView.from_case(case) if record is not None else None
+    closure = view.closure if view is not None else None
+    if record is None or (case.state == CaseState.CLOSED and closure is None):
+        return SolutionVerificationData(
+            verified=False, verification_method="Not recorded", details=_NO_RECORD
+        )
+    confirmed = bool(record.resolution.confirmed_row_ids)
+    if closure is None:  # RESOLVED
+        return SolutionVerificationData(
+            verified=confirmed,
+            verification_method=_CONFIRMED_BY if confirmed else "Not recorded",
+            details=(
+                "The fix was confirmed to work."
+                if confirmed
+                else "The case's record holds no confirmation of the fix."
+            ),
+        )
+    verified = confirmed and closure.reason == ClosureReason.RESOLUTION_DECLINED
+    return SolutionVerificationData(
+        verified=verified,
+        verification_method=_CONFIRMED_BY if verified else "Not verified",
+        # Below record shape 7 there is no statement: the closure label.
+        details=closure.statement or closure.label,
+    )
+
+
+def _executed_fix(case: Case, record: Optional[CaseOutcome]) -> str:
+    """The description of the last action that ran (#3140 S4c-3, ruling Q2),
+    in the report's order (``_fix_entries``: acceptance turn, undated last).
+    The UI's one read of ``proposed_actions``, a declared source: the record
+    holds no accepted-mitigation ids."""
+    ran = sorted(
+        executed_actions(record, case.proposed_actions),
+        key=lambda a: (
+            a.accepted_in_turn is None,
+            a.accepted_in_turn or 0,
+            a.proposed_in_turn,
+            a.action_id,
+        ),
+    )
+    return ran[-1].description if ran else "No fix was recorded as executed."
+
+
 def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
     """Transform case into RESOLVED phase UI response."""
 
+    # The record, when one was folded under the case's state (#3140 S4c-3).
+    record = case.progress.outcome
+    if record is not None and record.folded_under != case.state:
+        record = None
+
     # Extract root cause from conclusion
-    root_cause_desc = "Root cause identified"
+    root_cause_desc = "No root cause was recorded."
     root_cause_id = "unknown"
     root_cause_category = "other"
 
@@ -468,39 +530,14 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
         cause_overclaim=cause_overclaim,
     )
 
-    # Extract solution from case (if solutions tracked)
-    solution_desc = "Solution applied and verified"
-    solution_applied_at = case.resolved_at if case.resolved_at else case.updated_at
-    # When the solution row does not name who applied it, the fallback is the
-    # case's driver — the account that holds the investigation writes — not
-    # its creator (ADR-020 D6).
-    solution_applied_by = case.effective_driver_id
-
-    # Get solution description from solutions list if available
-    if case.solutions:
-        applied_solutions = [s for s in case.solutions if s.applied_at is not None]
-        if applied_solutions:
-            # Use the most recent applied solution
-            latest_solution = max(applied_solutions, key=lambda s: s.applied_at)
-            if latest_solution.immediate_action:
-                solution_desc = latest_solution.immediate_action
-            elif latest_solution.longterm_fix:
-                solution_desc = latest_solution.longterm_fix
-            solution_applied_at = latest_solution.applied_at
-            solution_applied_by = latest_solution.applied_by or case.effective_driver_id
-
+    # ``applied_at`` and ``applied_by`` are the terminal time and the case's
+    # driver (ADR-020 D6): nothing records when or by whom a fix ran.
     solution_applied = SolutionSummary(
-        description=solution_desc,
-        applied_at=solution_applied_at,
-        applied_by=solution_applied_by,
+        description=_executed_fix(case, record),
+        applied_at=case.resolved_at if case.resolved_at else case.updated_at,
+        applied_by=case.effective_driver_id,
     )
-
-    # Verification status
-    verification_status = SolutionVerificationData(
-        verified=True,  # Assumed if case is RESOLVED
-        verification_method="Post-resolution monitoring",
-        details="Solution applied and verified effective",
-    )
+    verification_status = _verification_status(case, record)
 
     # Calculate duration
     duration_minutes = 0

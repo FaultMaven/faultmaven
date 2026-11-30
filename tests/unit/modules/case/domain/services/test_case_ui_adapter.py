@@ -16,12 +16,21 @@ from uuid import uuid4
 import pytest
 
 from faultmaven.core.investigation.outcome import record_case_outcome
+from faultmaven.models.api_models import CaseOutcomeView
 from faultmaven.models.case_ui import (
     CaseUIResponse_Inquiry,
     CaseUIResponse_Investigating,
     CaseUIResponse_Resolved,
 )
-from faultmaven.modules.case.contracts import ProblemStatus, WritePoint
+from faultmaven.modules.case.contracts import (
+    CLOSURE_REASON_LABELS,
+    AttemptOutcome,
+    ClosureReason,
+    InvestigationActionType,
+    ProblemStatus,
+    ResolutionReason,
+    WritePoint,
+)
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.conclusion import (
     ConfidenceLevel,
@@ -44,7 +53,11 @@ from faultmaven.modules.case.domain.models.problem import (
     InquiryData,
     ProblemConfirmation,
 )
-from faultmaven.modules.case.domain.models.solution import Solution, SolutionType
+from faultmaven.modules.case.domain.models.solution import (
+    ProposedAction,
+    Solution,
+    SolutionType,
+)
 from faultmaven.modules.case.domain.services.case_ui_adapter import (
     transform_case_for_ui,
 )
@@ -620,7 +633,10 @@ class TestTransformResolved:
 
         assert result.uploaded_files_count == 0
 
-    def test_resolved_with_solution(self):
+    def test_a_solution_stamped_applied_is_not_what_ran(self):
+        """#3140 S4c-3 (ruling Q2): ``Solution.applied_at`` is never written
+        in production, so it no longer names the fix; what ran is the
+        record's."""
         case = _make_resolved_case()
         case.solutions.append(
             Solution(
@@ -631,10 +647,11 @@ class TestTransformResolved:
                 applied_at=datetime.now(timezone.utc),
             )
         )
+        record_case_outcome(case, at=WritePoint.RESOLVED)
 
         result = transform_case_for_ui(case)
 
-        assert "Reverted" in result.solution_applied.description
+        assert result.solution_applied.description == _NO_FIX
 
     def test_resolved_duration_calculation(self):
         case = _make_resolved_case()
@@ -733,6 +750,165 @@ class TestTransformClosed:
         result = transform_case_for_ui(case)
 
         assert result.uploaded_files_count == 1
+
+
+# ============================================================
+# The terminal view reads the record (#3140 S4c-3)
+# ============================================================
+
+_CONFIRMED_BY = "Evidence recorded in the case"
+_NO_RECORD = "The case's outcome was not recorded."
+_NO_FIX = "No fix was recorded as executed."
+
+
+def _recorded(case: Case, *, rows=(), **record) -> Case:
+    """``case`` with its record folded at its terminal write, then given
+    ``rows`` as ``resolution.confirmed_row_ids`` and ``record``'s fields."""
+    at = WritePoint.RESOLVED if case.state == CaseState.RESOLVED else WritePoint.CLOSED
+    assert record_case_outcome(case, at=at)
+    outcome = case.progress.outcome
+    resolution = outcome.resolution.model_copy(
+        update={
+            "reason": ResolutionReason.DOCUMENTATION_GAPS,
+            "confirmed_row_ids": list(rows),
+        }
+    )
+    case.progress.outcome = outcome.model_copy(
+        update={"resolution": resolution, **record}
+    )
+    return case
+
+
+def _verification(case: Case) -> tuple:
+    status = transform_case_for_ui(case).verification_status
+    return status.verified, status.verification_method, status.details
+
+
+def _statement(case: Case) -> str:
+    return CaseOutcomeView.from_case(case).closure.statement
+
+
+class TestTerminalViewReadsTheRecord:
+    """The ruled rows (#3140 S4c-3, ruling Q1-Q3). On ``main`` every terminal
+    case read verified, by "Post-resolution monitoring"."""
+
+    def test_resolved_with_stamp_rows_is_verified_whatever_the_reason(self):
+        """The predicate is the final ``confirmed_row_ids``, not the re-derived
+        ``resolution.reason`` (most RESOLVED records read documentation_gaps)."""
+        case = _recorded(_make_resolved_case(), rows=["ev_fixed"])
+
+        assert _verification(case) == (
+            True,
+            _CONFIRMED_BY,
+            "The fix was confirmed to work.",
+        )
+
+    def test_resolved_with_no_confirmed_rows_is_not_recorded(self):
+        case = _recorded(_make_resolved_case())
+
+        assert _verification(case) == (
+            False,
+            "Not recorded",
+            "The case's record holds no confirmation of the fix.",
+        )
+
+    def test_a_declined_resolution_with_its_confirmation_is_verified(self):
+        case = _recorded(
+            _make_closed_case(closure_reason=ClosureReason.RESOLUTION_DECLINED),
+            rows=["ev_fixed"],
+        )
+
+        assert _verification(case) == (True, _CONFIRMED_BY, _statement(case))
+        assert _statement(case) == (
+            "Case closed — the fix was confirmed to work; the case was not "
+            "marked resolved."
+        )
+
+    def test_a_declined_resolution_with_no_rows_is_not_verified(self):
+        case = _recorded(
+            _make_closed_case(closure_reason=ClosureReason.RESOLUTION_DECLINED)
+        )
+
+        assert _verification(case) == (False, "Not verified", _statement(case))
+
+    @pytest.mark.parametrize(
+        "reason",
+        [r for r in ClosureReason if r != ClosureReason.RESOLUTION_DECLINED],
+    )
+    def test_any_other_close_is_not_verified(self, reason):
+        """Confirmed rows or not: the field states the solution, and only a
+        declined resolution held one."""
+        case = _recorded(_make_closed_case(closure_reason=reason), rows=["ev_x"])
+
+        assert _verification(case) == (False, "Not verified", _statement(case))
+
+    def test_below_shape_7_the_details_are_the_closure_label(self):
+        reason = ClosureReason.CLOSED_FALSE_ALARM
+        case = _recorded(_make_closed_case(closure_reason=reason), shape=6)
+
+        assert _verification(case) == (
+            False,
+            "Not verified",
+            CLOSURE_REASON_LABELS[reason],
+        )
+
+    @pytest.mark.parametrize("make", [_make_resolved_case, _make_closed_case])
+    def test_no_record_is_not_recorded(self, make):
+        case = make()
+        assert case.progress.outcome is None
+
+        assert _verification(case) == (False, "Not recorded", _NO_RECORD)
+        assert transform_case_for_ui(case).solution_applied.description == _NO_FIX
+
+    @pytest.mark.parametrize("make", [_make_resolved_case, _make_closed_case])
+    def test_a_record_folded_under_an_open_state_is_no_record(self, make):
+        case = _recorded(
+            make(), rows=["ev_fixed"], folded_under=CaseState.INVESTIGATING
+        )
+
+        assert _verification(case) == (False, "Not recorded", _NO_RECORD)
+
+    def test_the_description_is_the_last_action_that_ran(self):
+        """Ruling Q2: the report's order (acceptance turn); a pending proposal
+        never ran."""
+
+        def action(description, turn, state="accepted"):
+            return ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.SOLUTION,
+                description=description,
+                proposed_in_turn=1,
+                state=state,
+                accepted_in_turn=turn,
+            )
+
+        case = _make_resolved_case()
+        later = action("Pinned the resolver TTL", 4)
+        earlier = action("Reverted upstream DNS TTL", 2)
+        case.proposed_actions = [
+            later,
+            earlier,
+            action("Restart the pods", None, "pending"),
+        ]
+        _recorded(
+            case,
+            attempts=[AttemptOutcome(action_id=a.action_id) for a in (earlier, later)],
+        )
+
+        assert (
+            transform_case_for_ui(case).solution_applied.description
+            == "Pinned the resolver TTL"
+        )
+
+    def test_with_no_conclusion_no_root_cause_was_recorded(self):
+        case = _make_resolved_case()
+        hyp = _make_hypothesis(state=HypothesisState.VALIDATED, likelihood=0.95)
+        case.hypotheses[hyp.hypothesis_id] = hyp
+
+        root_cause = transform_case_for_ui(case).root_cause
+
+        assert root_cause.description == "No root cause was recorded."
+        assert (root_cause.root_cause_id, root_cause.category) == ("unknown", "other")
 
 
 # ============================================================

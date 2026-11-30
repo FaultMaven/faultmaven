@@ -7,6 +7,13 @@ outcome on its own. This census stops that: a new site, a moved one or a
 changed count fails until it is declared here, and each stage of #2615 shrinks
 the tables as it moves its readers.
 
+Stage S4 ends with #3140 S4c-3: the report, the API and the UI adapter read
+the case's outcome from the record (``progress.outcome``). Every other read on
+them is a declared source, each with its reason: in ``DERIVATION_SITES`` (the
+assurance grade, which the record does not hold, and ``executed_actions``),
+``CLOSURE_REASON_COLUMN_READS``, ``REPORT_ACTION_READS`` and
+``CONTENT_ACCESSOR_CALLERS``. No row of theirs awaits a stage.
+
 The census watches the derivations, fields and entries it names. A wrapper
 outside those lists (a function that returns one of them) is not seen. Pin 2's
 poisoned-case test (stage S2) backstops what a census of names misses.
@@ -656,6 +663,10 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
         "CaseConversionRequest.from_case",
     ): {"executed_actions": 1, "solution_outcome": 1},
     (_REPORT, "ReportGenerationService._fix_entries"): {"executed_actions": 1},
+    # #3140 S4c-3 (ruling Q2): the UI adapter's solution description, the
+    # last action that ran, read off the actions as the report's is: a
+    # declared source, since the record holds no accepted-mitigation ids.
+    (_UI, "_executed_fix"): {"executed_actions": 1},
     (_CASE + "domain/models/solution.py", "solution_outcome"): {"executed_actions": 1},
 }
 
