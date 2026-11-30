@@ -320,7 +320,7 @@ async def _index(case_vector_store, embeddings, structural_index="## Errors\nOOM
     )
 
     with patch(
-        "faultmaven.infrastructure.model_cache.model_cache.embed_texts_sync",
+        "faultmaven.infrastructure.index_slot.encode_in_worker",
         new=MagicMock(return_value=embeddings),
     ):
         return await store_in_vector_db_background(

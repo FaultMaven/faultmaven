@@ -121,8 +121,8 @@ def container_memory_status(settings: Any) -> ContainerMemoryStatus:
 
     Principle 14, *Container memory*: per serving process, every pool's slots
     at their ``RLIMIT_AS`` plus the buffers the process holds per job, Tier 1's
-    input at its worst (3 *U*) and each answer at its caller's hold; the KB
-    encode once per container, its buffers unbounded. *U* is in
+    input at its worst (3 *U*) and each answer at its caller's hold; the
+    encode, KB or evidence, once per container, its buffers unbounded. *U* is in
     MiB, as the body-size limit counts it. Tier 1's slots are read as in force;
     a regex search's limits scale with its file, at most *U*.
     """

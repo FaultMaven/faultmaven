@@ -31,11 +31,10 @@ right.
 The write side is here for the same reason, and every indexing embed now
 routes through it (#2055): ``embed_texts_or_raise`` bounds the KB indexer
 (``KnowledgeService._index_document_in_vector_store``, the one #953 was about),
-which runs its encode in a worker from the KB indexing slot
-(``infrastructure.index_slot``, #2851), and the case evidence indexer
-(``core/preprocessing/vector_storage.py``, live via the ``vectorize_file``
-agent tool), whose encodes run on the evidence slot, in the KB slot's order,
-never on the default executor. A KB bound is sized from the batch's BGE-M3
+from the KB indexing slot (``infrastructure.index_slot``), and the case
+evidence indexer (``core/preprocessing/vector_storage.py``, live via the
+``vectorize_file`` agent tool), from the evidence slot, in the KB slot's order.
+Either encode runs in a worker its bound kills (#2851, #2905). A KB bound is sized from the batch's BGE-M3
 tokens, counted in a worker and priced by each chunk's length (#2920; an
 evidence bound from its UTF-8 bytes, #2851), not its chunk count: a
 chunk can hold 50 tokens or 3,000, and the per-chunk rule allowed a
@@ -341,9 +340,9 @@ async def embed_texts_or_raise(
         ticket: The KB indexing slot's ``IndexTicket``
             (``infrastructure.index_slot``): the encode runs in a worker from
             that slot, one at a time per host. None (evidence vectorization)
-            takes a ticket on the evidence slot, one encode at a time per
-            host, in this process, its bound sized by bytes. Either way
-            the bound also covers the guard bounds of the encodes queued ahead.
+            takes a ticket on the evidence slot, in the same order and also in
+            a worker, its bound sized by bytes. Either way the bound also
+            covers the guard bounds of the encodes queued ahead.
 
     There is no opt-out. #953 asked whether the boot repair path should stay
     unbounded on the grounds that ``kb_init``'s per-boot chunk budget already
@@ -366,14 +365,12 @@ async def embed_texts_or_raise(
             vector list for a non-empty input — a caller that wrote those would
             index a document against someone else's chunks.
 
-    A KB encode runs in a worker whose phases end before this bound
-    (``index_slot.REAP_MARGIN_SECONDS``): past them it is killed and this
-    raises ``KNOWLEDGE_EMBEDDER_TIMEOUT``, and a caller that goes away kills
-    it too (#2851). An evidence encode runs on the order's thread, which
-    nothing can cancel: there the bound is on the CALLER, and the encode keeps
-    the order until its thread settles. Either way a caller that gives up while
-    its encode is still queued, or still waiting for the host lock, stops it,
-    so it never runs.
+    Every encode, KB or evidence, runs in a worker whose phases end before
+    this bound (``index_slot.REAP_MARGIN_SECONDS``): past them it is killed
+    and reaped before its ticket releases, and this raises
+    ``KNOWLEDGE_EMBEDDER_TIMEOUT``; a caller that goes away kills it too
+    (#2851, #2905). A caller that gives up while its encode is still queued,
+    or still waiting for the host lock, stops it, so it never runs.
     """
     log = log or logger
 

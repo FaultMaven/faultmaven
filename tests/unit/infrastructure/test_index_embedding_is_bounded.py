@@ -20,6 +20,8 @@ encodes are patched; no test loads the tokenizer or the model.
 """
 
 import asyncio
+import base64
+import struct
 import threading
 import time
 from types import SimpleNamespace
@@ -39,7 +41,6 @@ from faultmaven.infrastructure.index_slot import (
     index_cores,
     index_estimate_seconds,
 )
-from faultmaven.infrastructure.model_cache import model_cache
 from faultmaven.models.exceptions import EmbedderUnavailable, KnowledgeBaseError
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
@@ -51,6 +52,8 @@ _QUOTA = "faultmaven.infrastructure.model_cache._cgroup_cpu_quota"
 #: The round-49 probe's runbook (#2055): 61 chunks, 29,746 tokens, 373 s.
 RUNBOOK_TOKENS, RUNBOOK_CHUNKS, RUNBOOK_SECONDS = 29_746, 61, 373.0
 USER = "user-1"
+#: One vector of 0.5s, as an encode worker answers it: float32, base64.
+_ONE_VECTOR = base64.b64encode(struct.pack("<1024f", *[0.5] * 1024)).decode()
 
 
 @pytest.fixture
@@ -79,16 +82,12 @@ async def hang():
     release = threading.Event()
     entered = threading.Event()
 
-    def _encode(texts):
+    def _encode(_ticket, texts, _guard):
         entered.set()
         release.wait(30)
         return None
 
-    yield SimpleNamespace(
-        encode=_encode,
-        in_worker=lambda _ticket, texts, _guard: _encode(texts),
-        entered=entered,
-    )
+    yield SimpleNamespace(in_worker=_encode, entered=entered)
     release.set()
     # Bounded: an order left blocked fails the teardown, not the run.
     done = index_slot._EXECUTOR.submit(lambda: None)
@@ -149,7 +148,9 @@ async def test_without_a_tokenizer_the_guard_bounds_by_bytes(
         seen.append(tokens)
         return 5.0
 
-    monkeypatch.setattr(model_cache, "embed_texts_sync", lambda t: [[0.1]] * len(t))
+    monkeypatch.setattr(
+        index_slot, "encode_in_worker", lambda _k, t, _g: [[0.1]] * len(t)
+    )
     with (
         tokens_counted_as(None),
         patch.object(embedding_guard, "batch_embed_timeout", _bound),
@@ -167,7 +168,7 @@ async def test_without_a_tokenizer_the_guard_bounds_by_bytes(
 async def test_a_hung_embed_raises_instead_of_hanging(
     tokens_counted_as, hang, monkeypatch
 ):
-    monkeypatch.setattr(model_cache, "embed_texts_sync", hang.encode)
+    monkeypatch.setattr(index_slot, "encode_in_worker", hang.in_worker)
     monkeypatch.setattr(index_slot, "EMBED_BATCH_LOAD_SECONDS", 0.05)
 
     with tokens_counted_as(0), pytest.raises(EmbedderUnavailable) as excinfo:
@@ -178,7 +179,10 @@ async def test_a_hung_embed_raises_instead_of_hanging(
 
 
 async def test_an_unavailable_model_still_raises_unavailable_not_timeout(monkeypatch):
-    monkeypatch.setattr(model_cache, "embed_texts_sync", lambda _texts: None)
+    def _not_loaded(*_args):
+        raise index_slot.ModelNotLoaded("BGE-M3 would not load")
+
+    monkeypatch.setattr(index_slot, "encode_in_worker", _not_loaded)
 
     with pytest.raises(EmbedderUnavailable) as excinfo:
         await embed_texts_or_raise(["chunk"], subject="Indexing", operation="test")
@@ -187,19 +191,23 @@ async def test_an_unavailable_model_still_raises_unavailable_not_timeout(monkeyp
     assert excinfo.value.reason == "model_unavailable"
 
 
-async def test_a_healthy_embed_returns_its_vectors_from_the_evidence_slot(monkeypatch):
-    threads = []
+async def test_a_healthy_evidence_embed_returns_its_vectors_from_its_worker(
+    monkeypatch,
+):
+    """The order's thread waits on an encode worker (#2905); on ``main`` it
+    encoded in this process."""
+    spawned = []
 
-    def _encode(texts):
-        threads.append(threading.current_thread().name)
-        return [[0.1] * 1024 for _ in texts]
+    async def _run(module, *_args, parts, **_kwargs):
+        spawned.append((threading.current_thread().name, module, parts))
+        return SimpleNamespace(timed_out=False, failure=None, result=[_ONE_VECTOR])
 
-    monkeypatch.setattr(model_cache, "embed_texts_sync", _encode)
+    monkeypatch.setattr(index_slot.worker_process, "run", _run)
 
     vectors = await embed_texts_or_raise(["chunk"], subject="Indexing", operation="t")
 
-    assert vectors == [[0.1] * 1024]
-    assert threads == ["index-encode_0"]
+    assert vectors == [[0.5] * 1024]
+    assert spawned == [("index-encode_0", index_slot._ENCODE_WORKER, ("chunk",))]
 
 
 async def test_a_slow_but_progressing_embed_is_not_cut_off(
@@ -207,11 +215,11 @@ async def test_a_slow_but_progressing_embed_is_not_cut_off(
 ):
     """Pinned against a bound well above the embed's own duration."""
 
-    def _slow(texts):
+    def _slow(_ticket, texts, _guard):
         time.sleep(0.15)
         return [[0.1] * 1024 for _ in texts]
 
-    monkeypatch.setattr(model_cache, "embed_texts_sync", _slow)
+    monkeypatch.setattr(index_slot, "encode_in_worker", _slow)
     monkeypatch.setattr(index_slot, "EMBED_BATCH_LOAD_SECONDS", 5.0)
     with tokens_counted_as(0):
         vectors = await embed_texts_or_raise(
@@ -256,7 +264,7 @@ async def test_the_indexing_path_is_bounded_by_default(
     tokens_counted_as, hang, monkeypatch
 ):
     service = _service()
-    monkeypatch.setattr(model_cache, "embed_texts_sync", hang.encode)
+    monkeypatch.setattr(index_slot, "encode_in_worker", hang.in_worker)
     monkeypatch.setattr(index_slot, "EMBED_BATCH_LOAD_SECONDS", 0.05)
 
     with tokens_counted_as(0), pytest.raises(EmbedderUnavailable) as excinfo:

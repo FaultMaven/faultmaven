@@ -31,6 +31,7 @@ from faultmaven.core.investigation.schemas import (
     InvestigationResponse_Diagnosis,
     TerminalResponse,
 )
+from faultmaven.infrastructure import index_slot
 from faultmaven.infrastructure.llm.providers.base import LLMResponse, ToolCall
 from faultmaven.infrastructure.security.model_content import (
     SOURCE_MODEL_OUTPUT,
@@ -3351,6 +3352,18 @@ class TestInflightVectorizeDedup:
         ), "Registry must be cleaned up after task settles"
 
 
+def _reactive_context():
+    """Evidence large enough to pass the size gate. Post-010 the gate reads
+    uploaded_files.size_bytes via the source_file_id FK, so the backing file
+    must exist: with find_uploaded_file returning None the size resolves to 0
+    and _reactive_vectorize returns before it ever reaches the wait_for —
+    leaving a test asserting "no advisory" against a path that never ran."""
+    ev = MagicMock(evidence_id="ev_slow", source_file_id="file_slow", vectorized=False)
+    f = MagicMock(file_id="file_slow", size_bytes=1_000_000)
+    case = MagicMock(evidence=[ev], find_uploaded_file=MagicMock(return_value=f))
+    return MagicMock(in_memory_case=case, case_id="case_test", case_repository=None)
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
 class TestReactiveVectorizeTimeout:
@@ -3387,37 +3400,18 @@ class TestReactiveVectorizeTimeout:
 
         engine.vectorizer._vectorize_evidence = _slow
 
-        # Force a very small reactive timeout so the test is fast.
+        # Force a very small reactive timeout, and no worker load, so the
+        # test is fast.
         settings = get_settings()
         monkeypatch.setattr(
             settings.agent,
             "vectorization_reactive_timeout_seconds",
             1,
         )
-
-        # Evidence large enough to pass the size gate. Post-010 the gate reads
-        # uploaded_files.size_bytes via the source_file_id FK, so the backing
-        # file must exist: with find_uploaded_file returning None the size
-        # resolves to 0 and _reactive_vectorize returns before it ever reaches
-        # the wait_for — leaving this test asserting "no advisory" against a
-        # path that never ran, which it cannot fail.
-        ev = MagicMock()
-        ev.evidence_id = "ev_slow"
-        ev.source_file_id = "file_slow"
-        ev.vectorized = False
-        f = MagicMock()
-        f.file_id = "file_slow"
-        f.size_bytes = 1_000_000
-        case = MagicMock()
-        case.evidence = [ev]
-        case.find_uploaded_file = MagicMock(return_value=f)
-        ctx = MagicMock()
-        ctx.in_memory_case = case
-        ctx.case_id = "case_test"
-        ctx.case_repository = None
+        monkeypatch.setattr(index_slot, "WORKER_LOAD_SECONDS", 0.0)
 
         result_text = await engine.vectorizer._reactive_vectorize(
-            "ev_slow", ctx, "before", "low_confidence"
+            "ev_slow", _reactive_context(), "before", "low_confidence"
         )
 
         assert result_text == "before", (
@@ -3425,6 +3419,39 @@ class TestReactiveVectorizeTimeout:
             "appended — the agent continues without claiming a "
             "vectorize happened."
         )
+
+    async def test_the_reactive_wait_adds_the_worker_load(self, monkeypatch):
+        """Every evidence encode loads BGE-M3 in its worker first (#2905): the
+        wait is the configured bound plus ``WORKER_LOAD_SECONDS``, the
+        default bound unchanged at 180 s."""
+        import asyncio
+
+        from faultmaven.config.settings import get_settings
+
+        bounds, real_wait_for = [], asyncio.wait_for
+
+        async def _recording(awaitable, timeout):
+            bounds.append(timeout)
+            return await real_wait_for(awaitable, timeout)
+
+        engine = MilestoneEngine(
+            llm_provider=AsyncMock(),
+            repository=MagicMock(save=AsyncMock()),
+            investigation_tools=MagicMock(),
+        )
+        engine.vectorizer._vectorize_evidence = AsyncMock(return_value=True)
+        monkeypatch.setattr(asyncio, "wait_for", _recording)
+        await engine.vectorizer._reactive_vectorize(
+            "ev_slow", _reactive_context(), "before", "low_confidence"
+        )
+
+        agent = get_settings().agent
+        default = type(agent).model_fields["vectorization_reactive_timeout_seconds"]
+        assert bounds == [
+            agent.vectorization_reactive_timeout_seconds
+            + index_slot.WORKER_LOAD_SECONDS
+        ]
+        assert (default.default, index_slot.WORKER_LOAD_SECONDS) == (180, 30.0)
 
 
 @pytest.mark.unit

@@ -2,9 +2,9 @@
 a slot held until its thread settles (#2055).
 
 Admission runs at window 600 s and 2 cores; the clock, the
-token counts and the cores are patched. Every KB ticket is charged a worker's
-load (``WORKER_LOAD_SECONDS``, #2851). The slot tests hold fake encodes (the
-KB slot's ``encode_in_worker`` and the evidence slot's ``embed_texts_sync``)
+token counts and the cores are patched. Every ticket is charged a worker's
+load (``WORKER_LOAD_SECONDS``, #2851, #2905). The slot tests hold fake encodes
+(``encode_in_worker``, both slots')
 on ``threading.Event``s and wait for them on events, so no test loads the
 model or depends on how fast a thread starts.
 """
@@ -34,7 +34,6 @@ from faultmaven.infrastructure.index_slot import (
     IndexAdmission,
     index_max_tokens,
 )
-from faultmaven.infrastructure.model_cache import model_cache
 from faultmaven.models.exceptions import EmbedderUnavailable, IndexAdmissionRefused
 
 pytestmark = [pytest.mark.unit]
@@ -143,9 +142,9 @@ def test_the_413_line_takes_the_load_and_an_empty_queue_never_answers_busy(
     )
 
 
-def test_every_kb_ticket_is_charged_the_worker_load_and_none_says_loading(cloud):
-    """A forced ticket too; the evidence slot's none (it encodes in this
-    process). No refusal says the model is loading (#2851)."""
+def test_every_ticket_is_charged_the_worker_load_and_none_says_loading(cloud):
+    """A forced ticket too, and the evidence slot's, which encodes in a worker
+    too (#2905). No refusal says the model is loading (#2851)."""
     admission = IndexAdmission()
 
     first = admission.admit(["c"], RUNBOOK_TOKENS, principal=USER, window_seconds=0)
@@ -156,7 +155,7 @@ def test_every_kb_ticket_is_charged_the_worker_load_and_none_says_loading(cloud)
 
     assert first.estimate_seconds == pytest.approx(371.825 + WORKER_LOAD_SECONDS)
     assert forced.estimate_seconds == pytest.approx(371.825 + WORKER_LOAD_SECONDS)
-    assert evidence.estimate_seconds == pytest.approx(100.0)
+    assert evidence.estimate_seconds == pytest.approx(100.0 + WORKER_LOAD_SECONDS)
     with pytest.raises(KeyError):
         index_slot.refusal("loading", wait=1)
 
@@ -234,8 +233,7 @@ def test_a_forced_ticket_is_never_refused(cloud):
 
 
 class Encodes:
-    """Both slots' encodes (the KB slot's ``encode_in_worker``, the evidence
-    slot's ``embed_texts_sync``): records each encode's text and slot thread,
+    """Both slots' encodes (``encode_in_worker``): records each encode's text and slot thread,
     and holds those named in ``held`` until the test releases them."""
 
     def __init__(self) -> None:
@@ -269,7 +267,6 @@ class Encodes:
 @pytest.fixture
 async def encodes(monkeypatch):
     fake = Encodes()
-    monkeypatch.setattr(model_cache, "embed_texts_sync", fake)
     monkeypatch.setattr(
         index_slot, "encode_in_worker", lambda _t, texts, _g: fake(texts)
     )
@@ -311,8 +308,8 @@ def _embed(ticket, text):
 async def test_an_evidence_caller_that_gave_up_mid_encode_keeps_the_slot(
     encodes,
 ):
-    """An evidence encode runs in this process: once started, nothing stops
-    it. (A KB encode's worker is killed: #2851's tests.)"""
+    """A started encode holds the slot until its thread settles, given up or
+    not: a worker's is reaped first (#2851's tests), this stand-in runs on."""
     encodes.held = {"a"}
     admission = index_slot.EncodeSlot()
     first = admission.admit_forced(["a"], 0, principal=USER)
@@ -546,9 +543,13 @@ async def test_a_hung_evidence_embed_is_failed_not_indexed(encodes, monkeypatch)
 
 
 async def test_an_unavailable_model_is_embedder_unavailable(monkeypatch):
-    monkeypatch.setattr(model_cache, "embed_texts_sync", lambda _texts: None)
+    monkeypatch.setattr(index_slot, "encode_in_worker", _model_not_loaded)
 
     assert await _vectorize() is VectorIndexOutcome.EMBEDDER_UNAVAILABLE
+
+
+def _model_not_loaded(_ticket, _texts, _guard):
+    raise index_slot.ModelNotLoaded("BGE-M3 would not load")
 
 
 def _evidence(text):
@@ -556,14 +557,15 @@ def _evidence(text):
 
 
 async def test_an_abandoned_evidence_encode_holds_the_one_order(encodes):
-    """A re-trigger while an abandoned encode still runs queues behind it and,
-    given up, never starts; a KB encode waits for it too (#2920); a later
-    re-trigger runs once the first settles."""
+    """The order is held while a fake encode that ignores its caller's cancel
+    runs (a real one's worker is reaped first, #2851's tests): a re-trigger
+    queues behind it and, given up, never starts; a KB encode waits for it too
+    (#2920); a later re-trigger runs once the first settles."""
     encodes.held = {"first"}
     slot = index_slot.evidence_slot
     first = asyncio.create_task(_evidence("first"))
     await _entered(encodes, "first")
-    first.cancel()  # its caller gave up; the encode runs on
+    first.cancel()  # its caller gave up; this fake ignores it
     with pytest.raises(asyncio.CancelledError):
         await first
 
@@ -670,7 +672,7 @@ def test_a_stuck_evidence_encode_answers_a_kb_write_hung(cloud):
 async def test_a_pending_evidence_encode_counts_as_queue_ahead_of_a_kb_write(
     encodes, cloud
 ):
-    """Charged at its UTF-8 bytes plus 2 a text (Q2): a document that fits an
+    """Charged at its UTF-8 bytes plus 2 a text (Q2) and a worker's load: a document that fits an
     empty queue is refused ``busy`` beside it, with that wait, and admitted
     once it settles."""
     text = "x" * 2_000
@@ -685,9 +687,10 @@ async def test_a_pending_evidence_encode_counts_as_queue_ahead_of_a_kb_write(
     await evidence
     await _settled(index_slot.evidence_slot)
 
-    wait = math.ceil(index_slot.index_estimate_seconds(len(text) + 2))
+    estimate = index_slot.index_estimate_seconds(len(text) + 2)
+    wait = math.ceil(estimate + WORKER_LOAD_SECONDS)
     assert (refused.reason, refused.retry_after_seconds) == ("busy", wait)
-    assert wait == 26  # 2,002 x 25 core-ms on 2 cores
+    assert wait == 56  # 2,002 x 25 core-ms on 2 cores, and the worker's load
     admitted = IndexAdmission().admit(
         ["c"], most, principal=USER, window_seconds=WINDOW
     )
@@ -716,6 +719,7 @@ async def test_a_reactive_vectorization_that_times_out_behind_a_kb_encode_never_
     monkeypatch.setattr(
         get_settings().agent, "vectorization_reactive_timeout_seconds", 1
     )
+    monkeypatch.setattr(index_slot, "WORKER_LOAD_SECONDS", 0.0)
     engine = MilestoneEngine(
         llm_provider=AsyncMock(),
         repository=MagicMock(save=AsyncMock()),

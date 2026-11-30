@@ -9,31 +9,28 @@ both overran. This module is both halves, and what an encode costs here.
 **One order, one encode at a time (#2920).** Both slots' encodes, KB and
 evidence, are driven from one single-thread executor per process in submit
 order. It takes an exclusive ``flock`` on a file in the container's temp
-directory first (the host lock), and a KB encode then
-runs in an ``encode_worker`` process its phase bounds kill (Principle 14,
-#2851): the thread waits on a file lock and a worker, which is I/O. The file is
-per container, which is the scope of the CPU quota, so the worker processes of
-one pod take turns too. An evidence encode runs in this process. Query embeds
-use neither.
+directory first (the host lock), and each encode then runs in an
+``encode_worker`` process its phase bounds kill (Principle 14, #2851, #2905):
+the thread waits on a file lock and a worker, which is I/O. The file is per
+container, which is the scope of the CPU quota, so the worker processes of one
+pod take turns too. Query embeds use neither.
 
 **Scope: this process's tickets.** ``flock`` only excludes the other
 processes, whose tickets nothing here counts. An evidence encode submitted between a KB
 ticket's ``admit`` and its ``run`` is counted by its wait bound, not its
-window. A stuck evidence encode cannot be killed and holds the host lock: the
-other processes' writes wait in ``flock`` (``queued_too_long``) or are ``busy``.
+window.
 
 **The tickets.** Both slots hold one list, which ``ahead``, admission's room,
 ``Retry-After``, ``hung`` and the status count, touched only on the event
 loop's thread. A ticket is released when its encode's thread settles, or when
 its encode never started. A caller that gives up while its job waits for the
-host lock stops it before it encodes; one that gives up mid-encode kills a KB
-worker, and the thread settles once it is reaped. An evidence encode that has
-started cannot be stopped, and holds its slot until its thread settles.
+host lock stops it before it encodes; one that gives up mid-encode kills its
+worker, and the thread settles once it is reaped.
 
 **Admission.** :meth:`IndexAdmission.admit` is synchronous, so the check and
-the reservation are one step. Every KB ticket is charged a worker's load
-(``WORKER_LOAD_SECONDS``). With a window set it refuses, before anything is
-written, a document too large for the window less that charge and a token
+the reservation are one step. Every ticket, KB or evidence, is charged a
+worker's load (``WORKER_LOAD_SECONDS``). With a window set it refuses, before
+anything is written, a document too large for the window less that charge and a token
 count's allowance (413), one the queue ahead leaves no room for (503), and
 every document while an encode is past its time bound (503). On an empty
 queue, with at most the allowance spent on the count (no wait for a slot, no
@@ -67,7 +64,7 @@ logger = logging.getLogger(__name__)
 # because a write is not cheap to repeat (see ``embedding_guard``).
 EMBED_BATCH_LOAD_SECONDS = 180.0
 
-#: What admission charges every KB ticket for its worker's load (#2851): 1.45x
+#: What every ticket is charged for its worker's load (#2851, #2905): 1.45x
 #: the worst of seven runs in the image at 2 CPUs, spawn to the first batch of
 #: four encoded (19.3-20.7 s cold, the weights evicted; 17.4-19.1 s warm). The
 #: load is mostly one core, so this is wall seconds, not core-seconds, and the
@@ -198,8 +195,8 @@ def encode_phases(guard_seconds: float) -> worker_process.Phases:
 
 class ModelNotLoaded(RuntimeError):
     """An encode whose model would not load (#2461): from a worker whose failure
-    is ``encode_worker.MODEL_NOT_LOADED``, or the evidence slot's in-process
-    encode. It reaches the guard through the ticket's future."""
+    is ``encode_worker.MODEL_NOT_LOADED``. It reaches the guard through the
+    ticket's future."""
 
 
 def encode_in_worker(
@@ -228,17 +225,17 @@ async def _encode_in_worker(
             parts=tuple(texts),
         )
     except worker_process.WorkerFailed as e:
-        logger.error("KB encode worker gave no vectors: %s", exception_log_name(e))
+        logger.error("Encode worker gave no vectors: %s", exception_log_name(e))
         return None
     except asyncio.CancelledError:
         return None  # its caller gave up: the worker is reaped
     if end.timed_out:
-        raise TimeoutError(f"KB encode worker passed its {end.phase} phase bound")
+        raise TimeoutError(f"Encode worker passed its {end.phase} phase bound")
     if end.failure == encode_worker.MODEL_NOT_LOADED:
         raise ModelNotLoaded(end.failure)
     if end.result is None:
         logger.error(
-            "KB encode worker gave no vectors: ended in %s, exit %s%s",
+            "Encode worker gave no vectors: ended in %s, exit %s%s",
             end.phase,
             end.code,
             (
@@ -261,7 +258,7 @@ def _vectors(parts: List[str], texts: int) -> Optional[List[List[float]]]:
     except ValueError:
         raw = b""
     if len(raw) != texts * _DIMENSIONS * 4:
-        logger.error("KB encode worker answered %d bytes for %d texts", len(raw), texts)
+        logger.error("Encode worker answered %d bytes for %d texts", len(raw), texts)
         return None
     values = np.frombuffer(raw, dtype="<f4").reshape(texts, _DIMENSIONS)
     return values.tolist()
@@ -443,9 +440,6 @@ class EncodeSlot:
     #: True while the order's thread is blocked in ``flock``.
     waiting_for_host_lock = False
 
-    #: What each ticket is charged beyond its estimate.
-    load_seconds = 0.0
-
     def admit_forced(
         self, chunks: List[str], tokens: Optional[int], *, principal=None
     ) -> IndexTicket:
@@ -456,13 +450,8 @@ class EncodeSlot:
     def _encode(
         self, ticket: IndexTicket, texts: List[str], guard_seconds: float
     ) -> Optional[List[List[float]]]:
-        """The encode, on the order's thread: in this process."""
-        from faultmaven.infrastructure.model_cache import model_cache
-
-        vectors = model_cache.embed_texts_sync(texts)
-        if vectors is None:
-            raise ModelNotLoaded(encode_worker.MODEL_NOT_LOADED)
-        return vectors
+        """The encode, on the order's thread: in a worker."""
+        return encode_in_worker(ticket, texts, guard_seconds)
 
     def pending_seconds(self) -> float:
         """The estimate of the work held ahead of a new request."""
@@ -484,7 +473,7 @@ class EncodeSlot:
     ) -> IndexTicket:
         estimate = index_estimate_seconds(tokens) if tokens is not None else 0.0
         ticket = IndexTicket(
-            self, chunks, tokens, estimate + self.load_seconds, principal
+            self, chunks, tokens, estimate + WORKER_LOAD_SECONDS, principal
         )
         self._tickets.append(ticket)
         return ticket
@@ -534,14 +523,6 @@ class EncodeSlot:
 
 class IndexAdmission(EncodeSlot):
     """The KB indexing slot, and its admission against the request window."""
-
-    load_seconds = WORKER_LOAD_SECONDS
-
-    def _encode(
-        self, ticket: IndexTicket, texts: List[str], guard_seconds: float
-    ) -> Optional[List[List[float]]]:
-        """The encode, on the order's thread: in a worker."""
-        return encode_in_worker(ticket, texts, guard_seconds)
 
     def retry_after_seconds(self, reason: str = "busy") -> int:
         """The 503's wait, from the queue as it stands: the stuck encode's
