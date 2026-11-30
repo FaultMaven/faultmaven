@@ -53,6 +53,7 @@ from faultmaven.modules.case.contracts import (
     InquiryData,
     UrgencyLevel,
     executed_actions,
+    in_acceptance_order,
 )
 from faultmaven.modules.case.domain.services.case_action_manager import (
     CaseActionManager,
@@ -441,20 +442,17 @@ def _verification_status(
 
 
 def _executed_fix(case: Case, record: Optional[CaseOutcome]) -> str:
-    """The description of the last action that ran (#3140 S4c-3, ruling Q2),
-    in the report's order (``_fix_entries``: acceptance turn, undated last).
-    The UI's one read of ``proposed_actions``, a declared source: the record
-    holds no accepted-mitigation ids."""
-    ran = sorted(
-        executed_actions(record, case.proposed_actions),
-        key=lambda a: (
-            a.accepted_in_turn is None,
-            a.accepted_in_turn or 0,
-            a.proposed_in_turn,
-            a.action_id,
-        ),
-    )
-    return ran[-1].description if ran else "No fix was recorded as executed."
+    """The description of the last executed fix (#3140 S4c-3, amended ruling
+    Q2): the last action, in the report's order (``in_acceptance_order``),
+    whose ``action_id`` the record's attempts hold. An accepted MITIGATION
+    is never the fix. The record holds the attempt's id, not its text."""
+    tried = set() if record is None else {t.action_id for t in record.attempts}
+    fixes = [
+        a
+        for a in in_acceptance_order(executed_actions(record, case.proposed_actions))
+        if a.action_id in tried
+    ]
+    return fixes[-1].description if fixes else "No fix was recorded as executed."
 
 
 def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
@@ -530,8 +528,9 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
         cause_overclaim=cause_overclaim,
     )
 
-    # ``applied_at`` and ``applied_by`` are the terminal time and the case's
-    # driver (ADR-020 D6): nothing records when or by whom a fix ran.
+    # ``applied_at`` is ``resolved_at``, else the case's last update, and
+    # ``applied_by`` the case's effective driver (ADR-020 D6): nothing records
+    # when or by whom a fix ran.
     solution_applied = SolutionSummary(
         description=_executed_fix(case, record),
         applied_at=case.resolved_at if case.resolved_at else case.updated_at,

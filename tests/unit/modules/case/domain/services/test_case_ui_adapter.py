@@ -61,6 +61,9 @@ from faultmaven.modules.case.domain.models.solution import (
 from faultmaven.modules.case.domain.services.case_ui_adapter import (
     transform_case_for_ui,
 )
+from faultmaven.modules.report.domain.services.report_generation_service import (
+    ReportGenerationService,
+)
 
 # ============================================================
 # Helpers
@@ -788,6 +791,34 @@ def _statement(case: Case) -> str:
     return CaseOutcomeView.from_case(case).closure.statement
 
 
+def _description(case: Case) -> str:
+    return transform_case_for_ui(case).solution_applied.description
+
+
+_MIT = InvestigationActionType.MITIGATION
+
+
+def _action(
+    case: Case,
+    description: str,
+    turn,
+    kind=InvestigationActionType.SOLUTION,
+    *,
+    state: str = "accepted",
+    **fields,
+) -> ProposedAction:
+    """An action of ``case``, proposed in turn 1, accepted in ``turn``."""
+    return ProposedAction(
+        case_id=case.case_id,
+        action_type=kind,
+        description=description,
+        proposed_in_turn=1,
+        state=state,
+        accepted_in_turn=turn,
+        **fields,
+    )
+
+
 class TestTerminalViewReadsTheRecord:
     """The ruled rows (#3140 S4c-3, ruling Q1-Q3). On ``main`` every terminal
     case read verified, by "Post-resolution monitoring"."""
@@ -868,37 +899,71 @@ class TestTerminalViewReadsTheRecord:
 
         assert _verification(case) == (False, "Not recorded", _NO_RECORD)
 
-    def test_the_description_is_the_last_action_that_ran(self):
-        """Ruling Q2: the report's order (acceptance turn); a pending proposal
-        never ran."""
-
-        def action(description, turn, state="accepted"):
-            return ProposedAction(
-                case_id=case.case_id,
-                action_type=InvestigationActionType.SOLUTION,
-                description=description,
-                proposed_in_turn=1,
-                state=state,
-                accepted_in_turn=turn,
-            )
-
+    def test_the_description_is_the_last_executed_fix(self):
+        """Amended ruling Q2: the report's order (acceptance turn); a pending
+        proposal never ran."""
         case = _make_resolved_case()
-        later = action("Pinned the resolver TTL", 4)
-        earlier = action("Reverted upstream DNS TTL", 2)
-        case.proposed_actions = [
-            later,
-            earlier,
-            action("Restart the pods", None, "pending"),
-        ]
-        _recorded(
-            case,
-            attempts=[AttemptOutcome(action_id=a.action_id) for a in (earlier, later)],
-        )
+        later = _action(case, "Pinned the resolver TTL", 4)
+        earlier = _action(case, "Reverted upstream DNS TTL", 2)
+        pending = _action(case, "Restart the pods", None, state="pending")
+        case.proposed_actions = [later, earlier, pending]
+        _recorded(case)
+        assert {t.action_id for t in case.progress.outcome.attempts} == {
+            earlier.action_id,
+            later.action_id,
+        }
 
-        assert (
-            transform_case_for_ui(case).solution_applied.description
-            == "Pinned the resolver TTL"
-        )
+        assert _description(case) == "Pinned the resolver TTL"
+
+    @pytest.mark.parametrize("mitigated_in", [4, None], ids=["turn-4", "undated"])
+    def test_a_later_mitigation_is_not_the_fix(self, mitigated_in):
+        case = _make_resolved_case()
+        case.proposed_actions = [
+            _action(case, "Reverted upstream DNS TTL", 3),
+            _action(case, "Failed over to the backup resolver", mitigated_in, _MIT),
+        ]
+        _recorded(case)
+
+        assert _description(case) == "Reverted upstream DNS TTL"
+
+    def test_a_window_0_fix_beside_a_mitigation_is_no_executed_fix(self):
+        """A fix made outside the case has no action, so no text to publish."""
+        case = _make_resolved_case()
+        case.proposed_actions = [
+            _action(case, "Failed over to the backup resolver", 2, _MIT)
+        ]
+        _recorded(case, rows=["ev_fixed"], attempts=[AttemptOutcome()])
+
+        assert _description(case) == _NO_FIX
+
+    def test_a_close_on_a_mitigation_alone_has_no_executed_fix(self):
+        case = _make_closed_case(closure_reason=ClosureReason.MITIGATION_SUFFICIENT)
+        case.proposed_actions = [
+            _action(case, "Failed over to the backup resolver", 2, _MIT)
+        ]
+        _recorded(case)
+        assert case.progress.outcome.attempts == []
+
+        assert _description(case) == _NO_FIX
+
+    def test_the_description_is_the_reports_last_applied_fix(self):
+        """One order rule: the adapter names the report's last applied fix
+        that the attempts hold, through a turn tie (broken by action id) and
+        an undated mitigation, which sorts last and is not a fix."""
+        case = _make_resolved_case()
+        case.proposed_actions = [
+            _action(case, "Pinned the resolver TTL", 3, action_id="act_b"),
+            _action(case, "Reverted upstream DNS TTL", 3, action_id="act_a"),
+            _action(case, "Failed over to the backup resolver", None, _MIT),
+        ]
+        _recorded(case)
+        record = ReportGenerationService._terminal_record(case)
+        tried = {t.action_id for t in record.attempts}
+        applied = ReportGenerationService._fix_entries(case, record).applied
+        fixes = [a for a, _sol in applied if a.action_id in tried]
+
+        assert fixes[-1].action_id == "act_b"
+        assert _description(case) == fixes[-1].description
 
     def test_with_no_conclusion_no_root_cause_was_recorded(self):
         case = _make_resolved_case()

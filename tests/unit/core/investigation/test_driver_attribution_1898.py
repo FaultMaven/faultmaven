@@ -9,8 +9,8 @@ would have credited the creator with the driver's work once the two differ:
   0b confirm (``transition_turns``) and on step 0 of
   ``check_automatic_transitions`` (``transitions``) — the action history's
   ``triggered_by``;
-- the ``solution_applied_by`` fallback on the resolution view
-  (``case_ui_adapter``).
+- the resolution view's ``solution_applied.applied_by``
+  (``case_ui_adapter``), always the effective driver (#3140 S4c-3).
 
 What stays with the creator (the runbook destination, the title sequence, the
 active-case limit, the Slack auto-share, the billing stamp) is not exercised
@@ -112,14 +112,14 @@ async def test_evidence_the_driver_supplies_is_collected_by_the_driver():
     "applied_by, expected",
     [(None, DRIVER), ("user_who_applied", DRIVER), ("none", DRIVER)],
     ids=[
-        "unrecorded-falls-back-to-the-driver",
+        "an-unrecorded-applier-is-the-driver",
         # #3140 S4c-3 (ruling Q2): ``Solution.applied_at`` is never written in
         # production, so the view no longer reads a stamped row's applier.
         "a-stamped-solution-row-is-not-read",
-        "no-applied-solution-falls-back-to-the-driver",
+        "no-applied-solution-is-the-driver",
     ],
 )
-def test_the_resolution_view_falls_back_to_the_driver(applied_by, expected):
+def test_the_resolution_view_names_the_driver(applied_by, expected):
     from faultmaven.modules.case.contracts import Solution, SolutionType
     from faultmaven.modules.case.domain.services.case_ui_adapter import (
         transform_case_for_ui,
