@@ -8,13 +8,19 @@ Uses detect-secrets for enhanced secret detection when available,
 falling back to regex patterns.
 """
 
+import bisect
 import json
 import re
+from itertools import accumulate
 from typing import Any
 
 import tomli
 import yaml
 
+from faultmaven.infrastructure.security.secret_patterns import (
+    SECRET_PATTERNS,
+    find_redaction_spans,
+)
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
@@ -160,6 +166,47 @@ class _UniqueKeyLoader(yaml.SafeLoader):
                     seen.add(key)
 
 
+def _dropped_block(content: str, dropped: list[tuple[int, str]]) -> tuple[str, int]:
+    """The block that opens the extract with the lines the key=value reading
+    dropped, and how many secrets it masked. A dropped line's text reads
+    ``[REDACTED]`` wherever a span the shared secret grammar
+    (``SECRET_PATTERNS``) finds over the whole content covers it, so a block or
+    next-line rule anchored on a line read as a pair still holds; the rest of
+    the line is kept, and each span touching a dropped line counts once."""
+    if not dropped:
+        return "", 0
+    spans = find_redaction_spans(content, SECRET_PATTERNS)
+    ends = [span.end for span in spans]
+    starts = list(accumulate((len(raw) + 1 for raw in content.split("\n")), initial=0))
+    touched: set[int] = set()
+    lines = [f"Lines not read as key=value pairs ({len(dropped)}):"]
+    for number, line in dropped:  # ``line`` is content[begin:end], rstripped
+        begin = position = starts[number - 1]
+        end, pieces = begin + len(line), []
+        i = bisect.bisect_right(ends, begin)
+        while i < len(spans) and spans[i].start < end:
+            pieces += [content[position : max(spans[i].start, begin)], "[REDACTED]"]
+            position = min(spans[i].end, end)
+            touched.add(i)
+            i += 1
+        lines.append(f"line {number}: {''.join(pieces)}{content[position:end]}")
+    return "\n".join(lines) + "\n\n", len(touched)
+
+
+def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
+    """The dropped lines' numbers as ranges (``249-263``), the first ``most``
+    of them named, as ``top_level_keys`` names 10 keys at most."""
+    spans: list[list[int]] = []
+    for number, _ in dropped:
+        if spans and spans[-1][1] == number - 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    named = [f"{a}-{b}" if a != b else f"{a}" for a, b in spans[:most]]
+    more = f", and {len(spans) - most} more" if len(spans) > most else ""
+    return ", ".join(named) + more
+
+
 class StructuredConfigExtractor:
     """Parse and sanitize configuration files (0 LLM calls)"""
 
@@ -240,11 +287,14 @@ class StructuredConfigExtractor:
             )
 
         unparsed = None
+        dropped: list[tuple[int, str]] = []
         if parsed is not None:
             config_data, format_detected = parsed
         else:
             # Couldn't parse - treat as key=value pairs
-            config_data, read, total, repeated = self._parse_key_value_pairs(content)
+            config_data, read, total, repeated, skipped = self._parse_key_value_pairs(
+                content
+            )
             format_detected = "key-value"
             # The fallback is a reading of the content only where most of it
             # is key=value pairs; elsewhere (``kubectl describe``) it keeps
@@ -259,6 +309,11 @@ class StructuredConfigExtractor:
                     f"the {repeated} repeats, and a key=value reading keeps "
                     f"only one value per key"
                 )
+            else:
+                # Read: the lines it dropped open the extract, ahead of the
+                # prompt's head cut (#3031); unparsed content is kept whole.
+                dropped = skipped
+        dropped_block, dropped_redacted = _dropped_block(content, dropped)
 
         # Count keys before redaction
         top_keys = list(config_data.keys()) if isinstance(config_data, dict) else []
@@ -274,7 +329,9 @@ class StructuredConfigExtractor:
         if fully_redacted:
             result = "[WARNING: Fully Redacted Config - No structural metadata available]\n\n"
         else:
-            result = self._format_config(sanitized)
+            result = self._format_config(sanitized, cut=not dropped_block)
+        if dropped_block:  # one cut, over the block and the config together
+            result = truncate_output(dropped_block + result)
 
         return ExtractResult(
             file_extract=result,
@@ -285,8 +342,9 @@ class StructuredConfigExtractor:
                     ", ".join(top_keys[:10]) if not fully_redacted else None
                 ),
                 "total_keys": total_keys,
-                "secrets_redacted": redaction_count,
+                "secrets_redacted": redaction_count + dropped_redacted,
                 "size_bytes": len(content.encode("utf-8", errors="replace")),
+                **({"dropped_lines": _line_ranges(dropped)} if dropped else {}),
                 **({UNPARSED_META_KEY: unparsed} if unparsed else {}),
             },
         )
@@ -344,7 +402,7 @@ class StructuredConfigExtractor:
 
     def _parse_key_value_pairs(
         self, content: str
-    ) -> tuple[dict[str, Any], int, int, str | None]:
+    ) -> tuple[dict[str, Any], int, int, str | None, list[tuple[int, str]]]:
         """
         Parse as simple key=value pairs (.env, .ini style)
 
@@ -359,15 +417,17 @@ class StructuredConfigExtractor:
         section that repeats (``None`` when none does): this reading keeps one
         value per key, so a repeat (a systemd unit's several ``Environment=``,
         an ``.env`` that sets a name twice, a section opened twice) loses the
-        others (#2791).
+        others (#2791). Last, each other non-blank, non-comment line, which it
+        drops, with its 1-based line number (#3031).
         """
         result = {}
         current_section = None
         read = total = 0
         repeated: str | None = None
+        dropped: list[tuple[int, str]] = []
 
-        for line in content.split("\n"):
-            line = line.strip()
+        for number, raw in enumerate(content.split("\n"), 1):
+            line = raw.strip()
 
             # Skip empty lines and comments
             if not line or line.startswith("#") or line.startswith(";"):
@@ -394,8 +454,10 @@ class StructuredConfigExtractor:
                 if key in target:
                     repeated = repeated or f"key {key!r}"
                 target[key] = value
+            else:
+                dropped.append((number, raw.rstrip()))
 
-        return result, read, total, repeated
+        return result, read, total, repeated, dropped
 
     def _redact_secrets_counted(self, data: Any, path: str = "") -> tuple[Any, int]:
         """Recursively redact secrets from config data, counting redactions.
@@ -482,13 +544,14 @@ class StructuredConfigExtractor:
 
         return False
 
-    def _format_config(self, data: Any, indent: int = 0) -> str:
+    def _format_config(self, data: Any, indent: int = 0, cut: bool = True) -> str:
         """
         Format config data as readable text
 
         Args:
             data: Sanitized config data
             indent: Current indentation level
+            cut: Hold the output to ``truncate_output``'s budget
 
         Returns:
             Formatted string
@@ -500,14 +563,14 @@ class StructuredConfigExtractor:
             for key, value in data.items():
                 if isinstance(value, (dict, list)):
                     lines.append(f"{prefix}{key}:")
-                    lines.append(self._format_config(value, indent + 1))
+                    lines.append(self._format_config(value, indent + 1, cut))
                 else:
                     lines.append(f"{prefix}{key}: {value}")
         elif isinstance(data, list):
             for i, item in enumerate(data):
                 if isinstance(item, (dict, list)):
                     lines.append(f"{prefix}[{i}]:")
-                    lines.append(self._format_config(item, indent + 1))
+                    lines.append(self._format_config(item, indent + 1, cut))
                 else:
                     lines.append(f"{prefix}- {item}")
         else:
@@ -515,4 +578,4 @@ class StructuredConfigExtractor:
 
         output = "\n".join(lines)
 
-        return truncate_output(output)
+        return truncate_output(output) if cut else output
