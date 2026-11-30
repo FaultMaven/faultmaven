@@ -160,6 +160,23 @@ class _UniqueKeyLoader(yaml.SafeLoader):
                     seen.add(key)
 
 
+_NAMED_VALUE_RE = re.compile(r"([\w.-]+)(?::\s*|\s+)(\S.*)")
+
+
+def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
+    """The dropped lines' numbers as ranges (``249-263``), the first ``most``
+    of them named, as ``top_level_keys`` names 10 keys at most."""
+    spans: list[list[int]] = []
+    for number, _ in dropped:
+        if spans and spans[-1][1] == number - 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    named = [f"{a}-{b}" if a != b else f"{a}" for a, b in spans[:most]]
+    more = f", and {len(spans) - most} more" if len(spans) > most else ""
+    return ", ".join(named) + more
+
+
 class StructuredConfigExtractor:
     """Parse and sanitize configuration files (0 LLM calls)"""
 
@@ -240,11 +257,14 @@ class StructuredConfigExtractor:
             )
 
         unparsed = None
+        dropped: list[tuple[int, str]] = []
         if parsed is not None:
             config_data, format_detected = parsed
         else:
             # Couldn't parse - treat as key=value pairs
-            config_data, read, total, repeated = self._parse_key_value_pairs(content)
+            config_data, read, total, repeated, skipped = self._parse_key_value_pairs(
+                content
+            )
             format_detected = "key-value"
             # The fallback is a reading of the content only where most of it
             # is key=value pairs; elsewhere (``kubectl describe``) it keeps
@@ -259,6 +279,11 @@ class StructuredConfigExtractor:
                     f"the {repeated} repeats, and a key=value reading keeps "
                     f"only one value per key"
                 )
+            else:
+                # Read: the lines it dropped open the extract, ahead of the
+                # prompt's head cut (#3031); unparsed content is kept whole.
+                dropped = skipped
+        dropped_block, dropped_redacted = self._dropped_block(dropped)
 
         # Count keys before redaction
         top_keys = list(config_data.keys()) if isinstance(config_data, dict) else []
@@ -275,6 +300,8 @@ class StructuredConfigExtractor:
             result = "[WARNING: Fully Redacted Config - No structural metadata available]\n\n"
         else:
             result = self._format_config(sanitized)
+        if dropped_block:
+            result = truncate_output(dropped_block + result)
 
         return ExtractResult(
             file_extract=result,
@@ -285,8 +312,9 @@ class StructuredConfigExtractor:
                     ", ".join(top_keys[:10]) if not fully_redacted else None
                 ),
                 "total_keys": total_keys,
-                "secrets_redacted": redaction_count,
+                "secrets_redacted": redaction_count + dropped_redacted,
                 "size_bytes": len(content.encode("utf-8", errors="replace")),
+                **({"dropped_lines": _line_ranges(dropped)} if dropped else {}),
                 **({UNPARSED_META_KEY: unparsed} if unparsed else {}),
             },
         )
@@ -344,7 +372,7 @@ class StructuredConfigExtractor:
 
     def _parse_key_value_pairs(
         self, content: str
-    ) -> tuple[dict[str, Any], int, int, str | None]:
+    ) -> tuple[dict[str, Any], int, int, str | None, list[tuple[int, str]]]:
         """
         Parse as simple key=value pairs (.env, .ini style)
 
@@ -359,15 +387,17 @@ class StructuredConfigExtractor:
         section that repeats (``None`` when none does): this reading keeps one
         value per key, so a repeat (a systemd unit's several ``Environment=``,
         an ``.env`` that sets a name twice, a section opened twice) loses the
-        others (#2791).
+        others (#2791). Last, each other non-blank, non-comment line, which it
+        drops, with its 1-based line number (#3031).
         """
         result = {}
         current_section = None
         read = total = 0
         repeated: str | None = None
+        dropped: list[tuple[int, str]] = []
 
-        for line in content.split("\n"):
-            line = line.strip()
+        for number, raw in enumerate(content.split("\n"), 1):
+            line = raw.strip()
 
             # Skip empty lines and comments
             if not line or line.startswith("#") or line.startswith(";"):
@@ -394,8 +424,30 @@ class StructuredConfigExtractor:
                 if key in target:
                     repeated = repeated or f"key {key!r}"
                 target[key] = value
+            else:
+                dropped.append((number, raw.rstrip()))
 
-        return result, read, total, repeated
+        return result, read, total, repeated, dropped
+
+    def _dropped_block(self, dropped: list[tuple[int, str]]) -> tuple[str, int]:
+        """The block that opens the extract with the lines the key=value
+        reading dropped, and how many of them it redacted. A ``<name>:
+        <value>`` or ``<name> <value>`` line whose name, value or value's last
+        word the pair detectors call secret reads ``<name>: [REDACTED]``."""
+        if not dropped:
+            return "", 0
+        lines, redacted = [], 0
+        for number, line in dropped:
+            named = _NAMED_VALUE_RE.fullmatch(line.strip())
+            if named and (
+                self._is_secret_key(named[1], named[2])
+                or self._is_secret_value(named[2], named[1])
+                or self._is_secret_value(named[2].split()[-1], named[1])
+            ):
+                line, redacted = f"{named[1]}: [REDACTED]", redacted + 1
+            lines.append(f"line {number}: {line}")
+        heading = f"Lines not read as key=value pairs ({len(dropped)}):"
+        return "\n".join([heading, *lines]) + "\n\n", redacted
 
     def _redact_secrets_counted(self, data: Any, path: str = "") -> tuple[Any, int]:
         """Recursively redact secrets from config data, counting redactions.

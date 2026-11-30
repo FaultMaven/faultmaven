@@ -1,0 +1,29 @@
+{
+  "captured_at": "8f4976019e3adbbb95860339a8638223ca1dd87f",
+  "cases": {
+    "fully_redacted": {
+      "content": "DB_PASSWORD=hunter2hunter2\nAPI_KEY=abcdefabcdef12\n",
+      "result": "{\"v\": 1, \"file_extract\": \"[WARNING: Fully Redacted Config - No structural metadata available]\\n\\n\", \"search_map\": null, \"file_meta\": {\"format\": \"key-value\", \"fully_redacted\": true, \"top_level_keys\": null, \"total_keys\": 2, \"secrets_redacted\": 2, \"size_bytes\": 50}}"
+    },
+    "ini_with_sections": {
+      "content": "[server]\nhost = 0.0.0.0\nport = 8080\n\n; tls\n[tls]\nenabled = yes\napi_key = sk-abcdefghijklmnopqrstuvwxyz\n",
+      "result": "{\"v\": 1, \"file_extract\": \"server:\\n  host: 0.0.0.0\\n  port: 8080\\ntls:\\n  enabled: yes\\n  api_key: [REDACTED]\", \"search_map\": null, \"file_meta\": {\"format\": \"key-value\", \"fully_redacted\": null, \"top_level_keys\": \"server, tls\", \"total_keys\": 6, \"secrets_redacted\": 1, \"size_bytes\": 103}}"
+    },
+    "kubectl_describe": {
+      "content": "Name:             api-7d9f8b6c5-x2k4p\nNamespace:        production\nLabels:           app=api\n                  pod-template-hash=7d9f8b6c5\nStatus:           Running\nContainers:\n  api:\n    Image:          registry.example.com/api:2.14.1\n    Last State:     Terminated\n      Reason:       OOMKilled\n      Exit Code:    137\n    Liveness:     http-get http://:8080/healthz delay=10s timeout=1s period=10s\nEvents:\n  Warning  BackOff    2m (x14 over 9m)   kubelet  Back-off restarting failed container api\n",
+      "result": "{\"v\": 1, \"file_extract\": \"Labels:           app: api\\npod-template-hash: 7d9f8b6c5\\nLiveness:     http-get http://:8080/healthz delay: 10s timeout=1s period=10s\", \"search_map\": null, \"file_meta\": {\"format\": \"key-value\", \"fully_redacted\": null, \"top_level_keys\": \"Labels:           app, pod-template-hash, Liveness:     http-get http://:8080/healthz delay\", \"total_keys\": 3, \"secrets_redacted\": 0, \"size_bytes\": 500, \"unparsed\": \"only 3 of 14 lines are key=value pairs or [section] headers\"}}"
+    },
+    "plain_env": {
+      "content": "# app settings\nDATABASE_HOST=db.internal\nDATABASE_PORT=5432\nLOG_LEVEL=debug\nDB_PASSWORD=s3cr3t-value\n\nFEATURE_X=true\n",
+      "result": "{\"v\": 1, \"file_extract\": \"DATABASE_HOST: db.internal\\nDATABASE_PORT: 5432\\nLOG_LEVEL: debug\\nDB_PASSWORD: [REDACTED]\\nFEATURE_X: true\", \"search_map\": null, \"file_meta\": {\"format\": \"key-value\", \"fully_redacted\": null, \"top_level_keys\": \"DATABASE_HOST, DATABASE_PORT, LOG_LEVEL, DB_PASSWORD, FEATURE_X\", \"total_keys\": 5, \"secrets_redacted\": 1, \"size_bytes\": 117}}"
+    },
+    "systemd_repeated_environment": {
+      "content": "[Unit]\nDescription=Billing exporter\n\n[Service]\nEnvironment=MODE=prod\nEnvironment=PORT=9100\nExecStart=/usr/local/bin/billing-exporter\n",
+      "result": "{\"v\": 1, \"file_extract\": \"Unit:\\n  Description: Billing exporter\\nService:\\n  Environment: PORT=9100\\n  ExecStart: /usr/local/bin/billing-exporter\", \"search_map\": null, \"file_meta\": {\"format\": \"key-value\", \"fully_redacted\": null, \"top_level_keys\": \"Unit, Service\", \"total_keys\": 5, \"secrets_redacted\": 0, \"size_bytes\": 133, \"unparsed\": \"the key 'Environment' repeats, and a key=value reading keeps only one value per key\"}}"
+    },
+    "systemd_repeated_with_stray": {
+      "content": "[Service]\nEnvironment=MODE=prod\nEnvironment=PORT=9100\nExecStart=/usr/local/bin/billing-exporter\nstray line without a pair\n",
+      "result": "{\"v\": 1, \"file_extract\": \"Service:\\n  Environment: PORT=9100\\n  ExecStart: /usr/local/bin/billing-exporter\", \"search_map\": null, \"file_meta\": {\"format\": \"key-value\", \"fully_redacted\": null, \"top_level_keys\": \"Service\", \"total_keys\": 3, \"secrets_redacted\": 0, \"size_bytes\": 122, \"unparsed\": \"the key 'Environment' repeats, and a key=value reading keeps only one value per key\"}}"
+    }
+  }
+}
