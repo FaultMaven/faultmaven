@@ -701,11 +701,10 @@ class KnowledgeIndexingStatus(BaseModel):
     killed at its time bound, and the slot frees once its worker is reaped
     (#2851). While one is held past that bound, and with a window set, every
     later KB write is refused 503: ``encoding_for_seconds`` far past any
-    document's estimate is that state. An evidence encode past its bound is
-    not killed: it holds the order until its thread settles or the process
-    restarts. A job waiting for the host lock behind another process's stuck
-    encode keeps its estimate queued: a later write it leaves no room for
-    answers ``busy``. ``waiting_for_host_lock`` shows it.
+    document's estimate is that state. An evidence encode is killed at its
+    bound the same way (#2905). A job waiting for the host lock behind another
+    process's stuck encode keeps its estimate queued: a later write it leaves
+    no room for answers ``busy``. ``waiting_for_host_lock`` shows it.
     """
 
     window_seconds: int = Field(
@@ -782,7 +781,7 @@ class ContainerMemoryStatus(BaseModel):
         )
     )
     encode_bytes: int = Field(
-        description="The KB encode's RLIMIT_AS, once per container under the host lock."
+        description="An encode's RLIMIT_AS, once per container under the host lock."
     )
     encode_without_host_lock_bytes: int = Field(
         description=(
@@ -797,7 +796,7 @@ class ContainerMemoryStatus(BaseModel):
         description=(
             "Terms no constant bounds: 'api', each serving process's resident "
             "memory; 'supervisor', uvicorn's, above one serving process or under "
-            "RELOAD; 'encode_buffers', the KB encode's texts in and output."
+            "RELOAD; 'encode_buffers', an encode's texts in and output."
         )
     )
     memory_max_bytes: Optional[int] = Field(

@@ -447,7 +447,10 @@ class TestDataTypeReadBoundary:
         context = self._context_with_file_type(stored)
 
         with (
-            patch("faultmaven.infrastructure.model_cache.model_cache") as model_cache,
+            patch(
+                "faultmaven.infrastructure.index_slot.encode_in_worker",
+                side_effect=lambda _ticket, texts, _guard: [[0.0] * 4 for _ in texts],
+            ),
             patch(
                 "faultmaven.core.preprocessing.vector_storage.store_in_vector_db_background",
                 wraps=__import__(
@@ -456,9 +459,6 @@ class TestDataTypeReadBoundary:
                 ).store_in_vector_db_background,
             ) as spy,
         ):
-            model_cache.embed_texts_sync = MagicMock(
-                side_effect=lambda texts: [[0.0] * 4 for _ in texts]
-            )
             result = await tool.execute_with_context(
                 params={"evidence_id": "ev_abc"}, context=context
             )

@@ -2834,7 +2834,7 @@
             "type": "string"
           },
           "encode_bytes": {
-            "description": "The KB encode's RLIMIT_AS, once per container under the host lock.",
+            "description": "An encode's RLIMIT_AS, once per container under the host lock.",
             "title": "Encode Bytes",
             "type": "integer"
           },
@@ -2912,7 +2912,7 @@
             "type": "integer"
           },
           "unbounded_terms": {
-            "description": "Terms no constant bounds: 'api', each serving process's resident memory; 'supervisor', uvicorn's, above one serving process or under RELOAD; 'encode_buffers', the KB encode's texts in and output.",
+            "description": "Terms no constant bounds: 'api', each serving process's resident memory; 'supervisor', uvicorn's, above one serving process or under RELOAD; 'encode_buffers', an encode's texts in and output.",
             "items": {
               "enum": [
                 "api",
@@ -4053,7 +4053,7 @@
         "type": "object"
       },
       "KnowledgeIndexingStatus": {
-        "description": "The KB indexing window and this process's encode order (#2055, #2920).\n\nNumbers, so not a ``features`` entry. A KB encode that never returns is\nkilled at its time bound, and the slot frees once its worker is reaped\n(#2851). While one is held past that bound, and with a window set, every\nlater KB write is refused 503: ``encoding_for_seconds`` far past any\ndocument's estimate is that state. An evidence encode past its bound is\nnot killed: it holds the order until its thread settles or the process\nrestarts. A job waiting for the host lock behind another process's stuck\nencode keeps its estimate queued: a later write it leaves no room for\nanswers ``busy``. ``waiting_for_host_lock`` shows it.",
+        "description": "The KB indexing window and this process's encode order (#2055, #2920).\n\nNumbers, so not a ``features`` entry. A KB encode that never returns is\nkilled at its time bound, and the slot frees once its worker is reaped\n(#2851). While one is held past that bound, and with a window set, every\nlater KB write is refused 503: ``encoding_for_seconds`` far past any\ndocument's estimate is that state. An evidence encode is killed at its\nbound the same way (#2905). A job waiting for the host lock behind another\nprocess's stuck encode keeps its estimate queued: a later write it leaves\nno room for answers ``busy``. ``waiting_for_host_lock`` shows it.",
         "properties": {
           "encoding_for_seconds": {
             "anyOf": [

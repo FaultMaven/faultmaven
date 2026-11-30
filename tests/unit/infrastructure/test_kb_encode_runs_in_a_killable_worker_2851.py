@@ -1,5 +1,6 @@
-"""A KB indexing encode, and every BGE-M3 token count, runs in a Principle 14
-worker its deadline kills; while one runs the event loop is free (#2851).
+"""An indexing encode, KB (#2851) or case evidence (#2905), and every BGE-M3
+token count, runs in a Principle 14 worker its deadline kills; while one runs
+the event loop is free, and a query embed answers.
 
 The workers are ``model_worker_stubs``, served in place of ``encode_worker``
 and ``token_count_worker`` as ``gate_stubs`` stands in for the gate's: real
@@ -17,10 +18,15 @@ import os
 import signal
 import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from faultmaven.core.preprocessing.models import UnifiedDataType
+from faultmaven.core.preprocessing.vector_storage import (
+    VectorIndexOutcome,
+    store_in_vector_db_background,
+)
 from faultmaven.infrastructure import (
     embedding_guard,
     encode_worker,
@@ -31,6 +37,7 @@ from faultmaven.infrastructure import (
 from faultmaven.infrastructure.embedding_guard import (
     TOKEN_COUNT_SLOTS,
     count_index_tokens,
+    embed_query_or_raise,
     embed_texts_or_raise,
 )
 from faultmaven.infrastructure.index_slot import (
@@ -44,6 +51,7 @@ from faultmaven.infrastructure.model_cache import (
     BGE_M3_MAX_SEQ_LENGTH,
     BGE_M3_MODEL_ID,
     ENCODE_BATCH_SIZE,
+    encode_texts,
     model_cache,
 )
 from faultmaven.models.exceptions import EmbedderUnavailable, KnowledgeBaseError
@@ -372,6 +380,83 @@ async def test_a_caller_gone_before_the_task_exists_spawns_no_worker(spawned):
 
 
 # ---------------------------------------------------------------------------
+# The case-evidence encode runs in the same worker (#2905)
+# ---------------------------------------------------------------------------
+
+
+async def _vectorize(store):
+    return await store_in_vector_db_background(
+        case_id="case-1",
+        evidence_id="ev-1",
+        structural_index="## Errors\nOOMKilled at 03:12\n",
+        data_type=UnifiedDataType.LOGS,
+        metadata={},
+        case_vector_store=store,
+        max_chunk_tokens=500,
+        overlap_tokens=50,
+    )
+
+
+async def test_a_hung_evidence_encode_is_killed_and_the_next_vectorize_succeeds(
+    encode_stub, spawned, settled, caplog, monkeypatch
+):
+    """``vectorize_file``'s encode (no ticket) that never returns is killed and
+    reaped at its deadline, its ticket released and the order's thread free,
+    and the next one indexes on the same process. On ``main`` it ran on the
+    order's thread, which nothing stops: the order was held until it returned."""
+    caplog.set_level(logging.WARNING, logger=_STUBS)
+    encode_stub("never_returns")
+    _one_second_of_work(monkeypatch)
+    hung, store = MagicMock(add_documents=AsyncMock()), MagicMock(
+        add_documents=AsyncMock()
+    )
+
+    failed = await _vectorize(hung)
+    await asyncio.wait_for(_until(lambda: not index_slot.evidence_slot.queued()), 30)
+    order = index_slot._EXECUTOR.submit(lambda: "free")
+    order_state = await asyncio.wait_for(asyncio.wrap_future(order), 30)
+    encode_stub("vectors")
+    monkeypatch.setattr(index_slot, "EMBED_BATCH_LOAD_SECONDS", 70.0)
+    indexed = await _vectorize(store)
+
+    assert failed is VectorIndexOutcome.FAILED
+    hung.add_documents.assert_not_awaited()
+    assert spawned[0].returncode == -signal.SIGKILL
+    assert all(_dead(pid) for pid in _entered_pids(caplog))
+    assert order_state == "free"
+    assert indexed is VectorIndexOutcome.INDEXED
+    assert store.add_documents.await_args.kwargs["embeddings"] == [[0.25] * 1024]
+
+
+async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
+    encode_stub, spawned, settled, caplog, monkeypatch
+):
+    """The query embed returns its vector, so within ``EMBED_TIMEOUT_SECONDS``,
+    beside an evidence encode whose worker holds the interpreter lock in C. On
+    ``main`` that encode ran on a thread of this process."""
+    caplog.set_level(logging.WARNING, logger=_STUBS)
+    encode_stub("holds_the_lock_in_c")
+    vector = SimpleNamespace(tolist=lambda: [0.5] * 1024)
+    model = SimpleNamespace(encode=lambda _text: vector)
+    monkeypatch.setattr(model_cache, "get_bge_m3_model", lambda *_a: model)
+    evidence = asyncio.create_task(
+        embed_texts_or_raise(["a"], subject="E", operation="t")
+    )
+    await asyncio.wait_for(_until(lambda: _entered_pids(caplog)), 60)
+
+    answer = await embed_query_or_raise("why OOMKilled?", subject="S", operation="t")
+    alive = [p.returncode is None for p in spawned]
+    evidence.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await evidence
+    await asyncio.wait_for(_until(lambda: not index_slot.evidence_slot.queued()), 30)
+
+    assert answer == [0.5] * 1024
+    assert alive == [True], "the encode worker ended before the query answered"
+    assert spawned[0].returncode == -signal.SIGKILL
+
+
+# ---------------------------------------------------------------------------
 # The token count
 # ---------------------------------------------------------------------------
 
@@ -453,7 +538,9 @@ async def test_an_evidence_encode_counts_no_tokens_and_bounds_by_bytes(monkeypat
     count = AsyncMock(return_value=7)
     monkeypatch.setattr(embedding_guard, "count_index_tokens", count)
     seen = []
-    monkeypatch.setattr(model_cache, "embed_texts_sync", lambda t: [[0.1]] * len(t))
+    monkeypatch.setattr(
+        index_slot, "encode_in_worker", lambda _k, t, _g: [[0.1]] * len(t)
+    )
     monkeypatch.setattr(
         embedding_guard, "batch_embed_timeout", lambda n: seen.append(n) or 5.0
     )
@@ -519,7 +606,7 @@ async def test_the_workers_pin_their_threads_before_the_load(monkeypatch, caplog
     assert 1 <= count["rayon_pool"] <= 2
 
 
-def test_the_evidence_encode_runs_in_this_process_at_batch_four(monkeypatch):
+def test_an_encode_runs_at_batch_four():
     calls = []
 
     class Model:
@@ -532,9 +619,7 @@ def test_the_evidence_encode_runs_in_this_process_at_batch_four(monkeypatch):
 
             return np.zeros((len(texts), 2))
 
-    monkeypatch.setattr(model_cache, "get_bge_m3_model", lambda *a: Model())
-
-    assert model_cache.embed_texts_sync(["a", "b"]) == [[0.0, 0.0], [0.0, 0.0]]
+    assert encode_texts(Model(), ["a", "b"]).tolist() == [[0.0, 0.0], [0.0, 0.0]]
     assert calls == [{"batch_size": ENCODE_BATCH_SIZE}] and ENCODE_BATCH_SIZE == 4
 
 
@@ -594,7 +679,7 @@ _REFERENCE = """
 import json, sys
 from transformers import AutoTokenizer
 from faultmaven.infrastructure.model_cache import (
-    BGE_M3_MAX_SEQ_LENGTH, BGE_M3_MODEL_ID, model_cache,
+    BGE_M3_MAX_SEQ_LENGTH, BGE_M3_MODEL_ID, encode_texts, model_cache,
 )
 texts = json.loads(sys.stdin.read())
 tokenizer = AutoTokenizer.from_pretrained(BGE_M3_MODEL_ID, local_files_only=True)
@@ -605,7 +690,7 @@ def count(batch):
     )["input_ids"]
     return sum(len(i) for i in ids)
 print(json.dumps({
-    "vectors": model_cache.embed_texts_sync(texts),
+    "vectors": encode_texts(model_cache.get_bge_m3_model(), texts).tolist(),
     "tokens": count(texts),
     "stripped_tokens": count([t.strip() for t in texts[:2]]),
 }))

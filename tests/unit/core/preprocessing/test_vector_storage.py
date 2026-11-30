@@ -17,6 +17,8 @@ from faultmaven.core.preprocessing.vector_storage import (
     chunk_structural_index,
     store_in_vector_db_background,
 )
+from faultmaven.infrastructure.encode_worker import MODEL_NOT_LOADED
+from faultmaven.infrastructure.index_slot import ModelNotLoaded
 
 # =============================================================================
 # _estimate_tokens / _get_last_n_tokens
@@ -151,12 +153,10 @@ class TestChunkStructuralIndex:
 
 class TestStoreInVectorDbBackground:
     @pytest.mark.asyncio
-    @patch("faultmaven.infrastructure.model_cache.model_cache")
-    async def test_successful_storage_with_bge_m3(self, mock_model_cache):
-        # Mock the async embed boundary → two 1024-dim vectors, one per chunk.
-        mock_model_cache.embed_texts_sync = MagicMock(
-            return_value=np.random.rand(2, 1024).tolist()
-        )
+    @patch("faultmaven.infrastructure.index_slot.encode_in_worker")
+    async def test_successful_storage_with_bge_m3(self, encode):
+        # The encode worker → two 1024-dim vectors, one per chunk.
+        encode.return_value = np.random.rand(2, 1024).tolist()
 
         mock_store = AsyncMock()
         mock_store.add_documents = AsyncMock()
@@ -191,11 +191,11 @@ class TestStoreInVectorDbBackground:
         assert embeddings is not None
         assert len(embeddings) == 2
         assert len(embeddings[0]) == 1024
-        mock_model_cache.embed_texts_sync.assert_called_once()
+        encode.assert_called_once()
 
     @pytest.mark.asyncio
-    @patch("faultmaven.infrastructure.model_cache.model_cache")
-    async def test_skips_indexing_when_bge_m3_unavailable(self, mock_model_cache):
+    @patch("faultmaven.infrastructure.index_slot.encode_in_worker")
+    async def test_skips_indexing_when_bge_m3_unavailable(self, encode):
         """No second embedding space, on either side of the collection.
 
         This used to pass ``embeddings=None`` and let ChromaDB embed with its
@@ -206,7 +206,7 @@ class TestStoreInVectorDbBackground:
         case's evidence index for good. Skipping leaves the collection writable
         once the model returns.
         """
-        mock_model_cache.embed_texts_sync = MagicMock(return_value=None)
+        encode.side_effect = ModelNotLoaded(MODEL_NOT_LOADED)
 
         mock_store = AsyncMock()
         mock_store.add_documents = AsyncMock()
@@ -240,11 +240,9 @@ class TestStoreInVectorDbBackground:
         mock_store.add_documents.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch("faultmaven.infrastructure.model_cache.model_cache")
-    async def test_scalar_metadata_filtered(self, mock_model_cache):
-        mock_model_cache.embed_texts_sync = MagicMock(
-            return_value=np.random.rand(1, 1024).tolist()
-        )
+    @patch("faultmaven.infrastructure.index_slot.encode_in_worker")
+    async def test_scalar_metadata_filtered(self, encode):
+        encode.return_value = np.random.rand(1, 1024).tolist()
 
         mock_store = AsyncMock()
         mock_store.add_documents = AsyncMock()
@@ -277,9 +275,9 @@ class TestStoreInVectorDbBackground:
         assert "list_val" not in chunk_meta
 
     @pytest.mark.asyncio
-    @patch("faultmaven.infrastructure.model_cache.model_cache")
-    async def test_error_handled_silently(self, mock_model_cache):
-        mock_model_cache.embed_texts_sync = MagicMock(return_value=None)
+    @patch("faultmaven.infrastructure.index_slot.encode_in_worker")
+    async def test_error_handled_silently(self, encode):
+        encode.side_effect = ModelNotLoaded(MODEL_NOT_LOADED)
 
         mock_store = AsyncMock()
         mock_store.add_documents = AsyncMock(side_effect=RuntimeError("DB down"))
@@ -295,11 +293,9 @@ class TestStoreInVectorDbBackground:
         )
 
     @pytest.mark.asyncio
-    @patch("faultmaven.infrastructure.model_cache.model_cache")
-    async def test_chunk_index_and_total_in_metadata(self, mock_model_cache):
-        mock_model_cache.embed_texts_sync = MagicMock(
-            return_value=np.random.rand(2, 1024).tolist()
-        )
+    @patch("faultmaven.infrastructure.index_slot.encode_in_worker")
+    async def test_chunk_index_and_total_in_metadata(self, encode):
+        encode.return_value = np.random.rand(2, 1024).tolist()
 
         mock_store = AsyncMock()
         mock_store.add_documents = AsyncMock()

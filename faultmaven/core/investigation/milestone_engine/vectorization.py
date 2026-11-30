@@ -118,14 +118,12 @@ class EvidenceVectorizer:
 
         No internal ``asyncio.wait_for``: time-bound policy belongs at the
         caller. Proactive callers run this unbounded as a background task
-        — the in-flight registry prevents duplicates, and bounding a
-        background task that the caller never synchronously awaits only
-        guarantees wasted CPU when ``asyncio.wait_for`` cancels the
-        asyncio Future while the thread-pool worker (which can't be
-        safely killed) continues to completion. Reactive callers wrap
-        this with ``asyncio.wait_for`` using
+        — the in-flight registry prevents duplicates, and the embedding
+        guard kills its encode worker at its own bound (#2905). Reactive
+        callers wrap this with ``asyncio.wait_for`` using
         ``AgentSettings.vectorization_reactive_timeout_seconds`` because
-        they do block the agent.
+        they do block the agent; a call they give up kills its encode
+        worker, or stops its queued encode before it starts.
         """
         try:
             result = await self.deps.investigation_tools.execute_tool(
