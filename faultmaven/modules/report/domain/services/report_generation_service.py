@@ -68,6 +68,7 @@ class _FixEntries(NamedTuple):
     proposed: list
     mitigations: list
     permanent: bool
+    mitigated: bool
 
 
 #: Why a summary lists the case's solutions under "Solutions Proposed": no
@@ -793,8 +794,9 @@ class ReportGenerationService:
         ``Solution`` of each pending SOLUTION's content, unless an applied
         action has that content, and each ``Solution`` no action matches
         (ruling R2), the first of each content (every one with none).
-        ``mitigations`` holds those of the pending MITIGATIONs' content, after
-        the SOLUTIONs'. A pending DIAGNOSTIC was refused as a fix: it is in
+        ``mitigations`` holds one ``(action, solution)`` per pending
+        MITIGATION, the first of each content after the SOLUTIONs', with its
+        matched ``Solution`` or None. A pending DIAGNOSTIC was refused as a fix: it is in
         neither, and its content still counts as matched (Q3). A superseded
         or rejected proposal never ran, and an accepted DIAGNOSTIC was
         refused, so no list holds them.
@@ -802,7 +804,8 @@ class ReportGenerationService:
         ``permanent``: an attempted SOLUTION ran, counted before the content
         de-duplication (it may restate an applied mitigation), so a pending
         proposal restates the executed fix rather than the one still
-        outstanding beside an executed stop-gap (fm#1091).
+        outstanding beside an executed stop-gap (fm#1091). ``mitigated``: an
+        accepted MITIGATION ran, counted the same way.
         """
         actions = list(case.proposed_actions or []) if record is not None else []
         if not actions:
@@ -832,13 +835,13 @@ class ReportGenerationService:
             key = action_content_key(action)
             return next((s for s in solutions if solution_content_key(s) == key), None)
 
-        def pending(kind: InvestigationActionType) -> set:
+        def pending(kind: InvestigationActionType) -> list:
             of = [a for a in actions if a.state == "pending" and a.action_type == kind]
-            return {id(matched(a)) for a in first(of)}
+            return first(of)
 
         applied = first(ran)
         acted = {action_content_key(a) for a in actions}
-        fixes = pending(InvestigationActionType.SOLUTION)
+        fixes = {id(matched(a)) for a in pending(InvestigationActionType.SOLUTION)}
         stop_gaps = pending(InvestigationActionType.MITIGATION)
         listed, stated = [], set()
         for sol in solutions:
@@ -851,8 +854,9 @@ class ReportGenerationService:
         return _FixEntries(
             [(a, matched(a)) for a in applied],
             listed,
-            [s for s in solutions if id(s) in stop_gaps],
+            [(a, matched(a)) for a in stop_gaps],
             any(a.action_type == InvestigationActionType.SOLUTION for a in ran),
+            any(a.action_type == InvestigationActionType.MITIGATION for a in ran),
         )
 
     def _unattributed(self, case: Case, record: Optional[CaseOutcome]) -> List[str]:
@@ -873,8 +877,8 @@ class ReportGenerationService:
         return parts
 
     def _entry_block(self, action: Any, sol: Any, index: int) -> List[str]:
-        """An applied entry: its matched ``Solution``'s block, else the
-        action's description."""
+        """An applied or pending entry: its matched ``Solution``'s block, else
+        the action's description."""
         if sol is not None:
             return self._format_solution_block(sol, index)
         return [f"**{index}.**\n", f"{action.description}\n"]
@@ -1230,7 +1234,7 @@ class ReportGenerationService:
         entries = self._fix_entries(case, record)
         if entries is None:
             return self._unattributed(case, record)
-        applied, proposed, _, permanent = entries
+        applied, proposed, _, permanent, _ = entries
         parts: List[str] = []
         if applied:
             parts.append("## Solution Applied\n")
@@ -1298,20 +1302,18 @@ class ReportGenerationService:
         was_mitigated = record is not None and record.mitigation is not None
         parts: List[str] = []
         if was_mitigated or (entries is not None and entries.mitigations):
-            applied, proposed, mitigations, _ = entries or _FixEntries(
-                [], [], [], False
+            applied, proposed, mitigations, _, mitigated = entries or _FixEntries(
+                [], [], [], False, False
             )
             line = (
                 mitigation_line(record.mitigation)
                 if was_mitigated and reason != ClosureReason.CLOSED_FALSE_ALARM
                 else None
             )
-            pending = [*mitigations, *proposed]
+            pending = [*mitigations, *((None, sol) for sol in proposed)]
             if line or applied or pending:
                 parts.append("## Mitigation Status\n")
-            if not was_mitigated and not any(
-                a.action_type == InvestigationActionType.MITIGATION for a, _ in applied
-            ):
+            if not was_mitigated and not mitigated:
                 parts.append("No mitigation was recorded as executed.\n")
             if line:
                 parts.append(f"{mitigation_sentence(line)}\n")
@@ -1319,8 +1321,8 @@ class ReportGenerationService:
                 parts.extend(self._entry_block(action, sol, i))
             if pending:
                 parts.append("**Proposed, not recorded as executed:**\n")
-            for i, sol in enumerate(pending, 1):
-                parts.extend(self._format_solution_block(sol, i))
+            for i, (action, sol) in enumerate(pending, 1):
+                parts.extend(self._entry_block(action, sol, i))
         if entries is None and (was_mitigated or record is None):
             parts.extend(self._unattributed(case, record))
         return parts

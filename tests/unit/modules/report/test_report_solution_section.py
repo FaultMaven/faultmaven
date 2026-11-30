@@ -3,17 +3,19 @@ fix (#3140 S4b-2, #2410).
 
 The engine mints one ``Solution`` per LLM fix proposal and never stamps its
 lifecycle fields, so ``case.solutions`` accumulates every re-proposal of the
-same remediation (fm#1091). The report classified every row by content
-(``classify_solution_outcome``), so one executed fix the model proposed twice
-in the same words was listed twice under "Solution Applied" (#2410), and
-Mitigation Status listed every row, superseded ones included.
+same remediation (fm#1091). The report classified every row by content, so
+one executed fix the model proposed twice in the same words was listed twice
+under "Solution Applied" (#2410), and Mitigation Status listed every row,
+superseded ones included.
 
 Now the report lists one entry per fix: the record's attempts and the
 accepted mitigations, the first action of each content, each through its
 first content-matched ``Solution``; then the matched ``Solution`` of each
-pending action's content, unless it restates an applied one, and each
-``Solution`` no action matches, once per content (ruling R2). With no
-terminal record, or no
+pending SOLUTION's content, unless it restates an applied one, and each
+``Solution`` no action matches, once per content (ruling R2). A pending
+MITIGATION is listed under Mitigation Status, through its ``Solution`` or by
+its description (#3140 S4c-2b, ruling Q1/Q2), and a pending DIAGNOSTIC
+nowhere (Q3). With no terminal record, or no
 ``ProposedAction``, the solutions are listed as proposed, saying why (G2,
 D1b, ruling R1). The closed shapes below are those of the
 dev-DB cases the S4b-2 Mitigation Status table pins (#3140, round 125).
@@ -656,6 +658,50 @@ async def test_none_ran_is_not_said_once_a_mitigation_was_accepted(on_record):
         "**1.**",
         "**Proposed, not recorded as executed:**",
         f"**1. Fix: {_GATEWAY}**",
+    ]
+
+
+async def test_a_pending_mitigation_with_no_solution_is_listed_by_description():
+    """Review item 1: the pending MITIGATION action itself is listed, so one
+    with no ``Solution`` of its content still appears."""
+    case = _investigating_case()
+    case.solutions = []
+    case.proposed_actions = [_action(case.case_id, _GATEWAY, "pending", 7, _MITIGATION)]
+
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+
+    status = _section(report, "## Mitigation Status")
+    assert status.rstrip("\n").split("\n\n")[1:] == [
+        _NONE_RAN,
+        "**Proposed, not recorded as executed:**",
+        "**1.**",
+        _GATEWAY,
+    ]
+
+
+async def test_an_accepted_mitigation_restating_an_applied_fix_still_ran():
+    """Review item 2: the accepted MITIGATION is one applied entry with the
+    earlier accepted SOLUTION of its text, but it ran, so the section does not
+    say none was executed (``record.mitigation`` None)."""
+    case = _investigating_case()
+    case.solutions = []
+    case.proposed_actions = [
+        _action(case.case_id, "Restart gateway", "accepted", 5),
+        _action(case.case_id, "Restart gateway", "accepted", 6, _MITIGATION),
+        _action(case.case_id, "Scale gateway", "pending", 7, _MITIGATION),
+    ]
+
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+
+    assert case.progress.outcome.mitigation is None, "premise"
+    status = _section(report, "## Mitigation Status")
+    assert _NONE_RAN not in report
+    assert status.rstrip("\n").split("\n\n")[1:] == [
+        "**1.**",
+        "Restart gateway",
+        "**Proposed, not recorded as executed:**",
+        "**1.**",
+        "Scale gateway",
     ]
 
 
