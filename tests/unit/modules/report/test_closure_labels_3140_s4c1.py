@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from faultmaven.core.investigation import lifecycle_metrics
 from faultmaven.models.api_models import CaseDetail
 from faultmaven.modules.case import contracts
 from faultmaven.modules.case.contracts import (
@@ -34,6 +35,7 @@ from faultmaven.modules.case.contracts import (
     NeedObtainability,
     NeedPurpose,
     NeedState,
+    WritePoint,
 )
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
@@ -254,6 +256,49 @@ def test_a_record_with_no_reason_reads_the_column_and_logs_it(caplog):
     )
 
 
+class _Counted:
+    """The write-failure counter's ``at`` labels, in order."""
+
+    def __init__(self) -> None:
+        self.at: list = []
+
+    def labels(self, *, at):
+        self.at.append(at)
+        return self
+
+    def inc(self) -> None:
+        pass
+
+
+_DECLINED = ClosureReason.RESOLUTION_DECLINED
+_OLDER = "a declined close's older record"
+
+
+@pytest.mark.parametrize(
+    "name, reason, guarded",
+    [("relapsed_closed", _DECLINED, True),
+     ("closed_resolution_declined", _INSUFFICIENT, False)],
+    ids=["record_declined", "column_declined"],
+)  # fmt: skip
+def test_the_older_shape_guard_reads_the_bound_reason(
+    monkeypatch, caplog, name, reason, guarded
+):
+    """A shape-5 record: the declined close's guard (no confirmed rows,
+    logged and counted) applies when the record's reason is
+    resolution_declined, whatever the column says, and not otherwise."""
+    case = _with_record(_case(name), reason=reason)
+    assert (case.closure_reason == _DECLINED) is not guarded, "premise"
+    case.progress.outcome = case.progress.outcome.model_copy(update={"shape": 5})
+    counter = _Counted()
+    monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
+    logger = "faultmaven.modules.report.domain.services.report_generation_service"
+    with caplog.at_level(logging.WARNING, logger=logger):
+        _report(case)
+    older = [r for r in caplog.records if _OLDER in r.getMessage()]
+    assert len(older) == (1 if guarded else 0)
+    assert counter.at == ([WritePoint.READ] if guarded else [])
+
+
 # ---------------------------------------------------------------------------
 # The API: CaseDetail.outcome
 # ---------------------------------------------------------------------------
@@ -287,6 +332,19 @@ def test_no_closure_without_a_terminal_closed_record(name):
     assert outcome == {"closure": None}
 
 
+def test_a_resolved_case_publishes_no_closure():
+    """A RESOLVED case's record, even one holding a closure reason, is not a
+    CLOSED fold."""
+    case = _case("resolved")
+    assert CaseDetail.from_case(case).model_dump(mode="json")["outcome"] == {
+        "closure": None
+    }
+    case = _with_record(case, reason=_DEFERRED)
+    assert case.progress.outcome.folded_under.value == "resolved", "premise"
+    outcome = CaseDetail.from_case(case).model_dump(mode="json")["outcome"]
+    assert outcome == {"closure": None}
+
+
 class _Poisoned:
     """A case on which every attribute read raises but ``progress.outcome``."""
 
@@ -302,7 +360,8 @@ class _Poisoned:
 
 
 @pytest.mark.parametrize(
-    "name", [*_CLOSED, "investigating_identified", "unread_declined_no_record"]
+    "name",
+    [*_CLOSED, "resolved", "investigating_identified", "unread_declined_no_record"],
 )
 def test_the_outcome_view_reads_the_record_alone(name):
     """Pin 2: the view is built from ``progress.outcome`` and nothing else."""

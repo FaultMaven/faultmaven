@@ -499,11 +499,12 @@ def mitigation_closure_line(case: "Case") -> Optional[str]:
 
 
 def _fix_documented_not_applied(case: "Case") -> bool:
-    """Whether the cause is identified and a fix is on record. Whether the
-    fix was applied it does not know: one applied and never confirmed also
-    holds (#2421).
+    """Whether the cause is identified and a fix is on record, read when the
+    case closes unresolved (``derive_closure_reason``: ``solution_deferred``).
+    Whether the fix was applied it does not know: one never run, one run
+    out-of-band and one applied and never confirmed all hold (#2421).
 
-    Two conditions, both load-bearing:
+    Three conditions, each load-bearing:
 
     - **The cause is established** - ``_cause_identified``, the same predicate
       ``_maybe_propose_deferred_close`` requires via ``_solution_cause_validated``
@@ -511,18 +512,16 @@ def _fix_documented_not_applied(case: "Case") -> bool:
       on a case whose cause has since fallen would report "cause identified and
       fix documented" for a case with no cause: solution records are monotone and
       are never withdrawn, so the flag alone outlives the thing it describes.
-    - **A solution is on record.** "Deferred" with nothing deferred is not an
-      outcome.
-    - **Not only interceptions run.** When every fix the user ran was an
-      interception (#2036 D2.3) and none is pending, the fix on record was
-      applied, so the case closes under another reason.
+    - **A solution is on record.** Without one, no fix is documented.
+    - **Not only interceptions.** When every pending or accepted fix is an
+      interception (#2036 D2.3), no fix of the cause is on record, so the case
+      closes under another reason.
 
-    Deliberately NOT gated on ``solution_feasible == DEFERRED``. A case whose fix
-    was marked FEASIBLE but simply closed without executing is in exactly the
-    same position - the cause was found, the fix is written down, nobody ran it -
-    and routing it to ``closed_insufficient_evidence`` would not say that the
-    case established both. Whether the user formally declared the fix deferred
-    is bookkeeping; the outcome is the same.
+    Deliberately NOT gated on ``solution_feasible == DEFERRED``: a fix marked
+    FEASIBLE is documented just the same, and routing such a close to
+    ``closed_insufficient_evidence`` would not say that the case identified the
+    cause and documented a fix. Whether the user formally declared the fix
+    deferred is bookkeeping.
     """
     progress = getattr(case, "progress", None)
     if progress is None or not _cause_identified(case):

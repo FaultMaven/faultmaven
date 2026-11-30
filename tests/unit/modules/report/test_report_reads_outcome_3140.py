@@ -532,7 +532,10 @@ def _both_sections(case) -> str:
     svc = _svc()
     if case.state == CaseState.RESOLVED:
         record = svc._terminal_record(case)
-        return "\n".join(svc._fix_and_confirming_evidence(case, record, ended="r"))
+        sections = svc._fix_and_confirming_evidence(
+            case, record, ended="r", declined=False
+        )
+        return "\n".join(sections)
     return asyncio.run(svc._generate_closure_summary(case, {}))
 
 
@@ -724,7 +727,7 @@ def test_a_declined_close_rendered_as_a_resolution_summary_takes_the_gate(
     monkeypatch,
 ):
     """Either summary type can be requested for a closed case: the gate reads
-    the closure reason off the case, not the caller."""
+    the closure reason off the record, not the caller."""
     case = _shape_5("closed_resolution_declined")
     counter = _Counted()
     monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)

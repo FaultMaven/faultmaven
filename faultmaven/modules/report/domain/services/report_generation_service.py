@@ -1084,7 +1084,17 @@ class ReportGenerationService:
             parts.extend(self._causal_map_block(case))
 
         record = self._terminal_record(case)
-        parts.extend(self._fix_and_confirming_evidence(case, record, ended="resolved"))
+        # A closed case can be rendered as this summary too: a declined
+        # close's record still takes the older-shape guard.
+        declined = (
+            record is not None
+            and record.closure.reason == ClosureReason.RESOLUTION_DECLINED
+        )
+        parts.extend(
+            self._fix_and_confirming_evidence(
+                case, record, ended="resolved", declined=declined
+            )
+        )
 
         # Hypotheses Considered — what the prior section was actually showing,
         # now correctly named. Group by status so the reader sees the
@@ -1169,14 +1179,15 @@ class ReportGenerationService:
         return None
 
     @staticmethod
-    def _confirmed_rows(case: Case, record: Optional[CaseOutcome]) -> set:
+    def _confirmed_rows(
+        case: Case, record: Optional[CaseOutcome], declined: bool
+    ) -> set:
         """The rows the record holds confirmed; none, logged and counted, for
-        a resolution_declined close whose record predates the shape that
-        holds them (the release window before ``fm-backfill-case-outcome``
-        runs), whichever summary renders it."""
+        a resolution_declined close (``declined``, the summary's bound
+        reason) whose record predates the shape that holds them (the release
+        window before ``fm-backfill-case-outcome`` runs)."""
         if record is None:
             return set()
-        declined = case.closure_reason == ClosureReason.RESOLUTION_DECLINED
         if declined and record.shape < _DECLINED_CONFIRMATION_SHAPE:
             ReportGenerationService._unread(case, "a declined close's older record")
             return set()
@@ -1270,14 +1281,20 @@ class ReportGenerationService:
         return parts
 
     def _fix_and_confirming_evidence(
-        self, case: Case, record: Optional[CaseOutcome], *, ended: str
+        self,
+        case: Case,
+        record: Optional[CaseOutcome],
+        *,
+        ended: str,
+        declined: bool,
     ) -> List[str]:
         """The fix and the evidence that confirmed it: the resolution summary's
         Solution Applied (or Proposed Solution) and Confirming Evidence
         sections. Also rendered for a close the user chose over a confirmed
         resolution (``resolution_declined``, #2360), so that report names the
         fix it says was confirmed. ``record``: the case's terminal record
-        (``_terminal_record``). ``ended`` is the terminal state's verb.
+        (``_terminal_record``). ``ended`` is the terminal state's verb;
+        ``declined``: a resolution_declined close (``_bound_closure_reason``).
         """
         rcc = case.root_cause_conclusion
         evidence_items = case.evidence or []
@@ -1300,7 +1317,7 @@ class ReportGenerationService:
         # Engine-authored M6 rows are failed-fix DISCONFIRMATIONS and are
         # never on it. With no record, or a declined close's record older
         # than the shape that holds its rows, no absence row qualifies.
-        qualified_absence_ids = self._confirmed_rows(case, record)
+        qualified_absence_ids = self._confirmed_rows(case, record, declined)
 
         def _confirming_polarity(ev) -> bool:
             if getattr(getattr(ev, "category", None), "value", None) != (
@@ -1452,7 +1469,9 @@ class ReportGenerationService:
         # what confirmed it.
         elif declined:
             parts.extend(
-                self._fix_and_confirming_evidence(case, record, ended="closed")
+                self._fix_and_confirming_evidence(
+                    case, record, ended="closed", declined=True
+                )
             )
 
         # Leading Hypotheses — top hypotheses at time of closure

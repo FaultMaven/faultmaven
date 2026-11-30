@@ -16,12 +16,9 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from faultmaven.models.api import CaseMessagesResponse, Source
+from faultmaven.modules.case.contracts import CLOSURE_REASON_LABELS
 from faultmaven.modules.case.domain.models.case import Case
-from faultmaven.modules.case.domain.models.lifecycle import (
-    CLOSURE_REASON_LABELS,
-    CaseState,
-    ClosureReason,
-)
+from faultmaven.modules.case.domain.models.lifecycle import CaseState, ClosureReason
 from faultmaven.modules.case.domain.models.metadata import CaseMetadata
 from faultmaven.modules.case.domain.models.problem import InvestigationStage
 from faultmaven.modules.case.domain.services.case_action_manager import (
