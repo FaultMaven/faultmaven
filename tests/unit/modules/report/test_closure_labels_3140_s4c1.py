@@ -243,6 +243,18 @@ def test_every_section_reads_the_records_reason(monkeypatch):
     assert seen == [_DEFERRED]
 
 
+def test_a_declined_column_under_another_record_reason_renders_no_declined_block():
+    """The column says resolution_declined; the record solution_deferred. The
+    closure summary renders the record's label and none of the declined
+    close's fix and confirming-evidence sections."""
+    case = _with_record(_case("closed_resolution_declined"), reason=_DEFERRED)
+    assert case.closure_reason == ClosureReason.RESOLUTION_DECLINED, "premise"
+    report = _report(case)
+    assert _section(report, "## Closure Reason\n") == _DEFERRED_LABEL
+    for heading in ("Confirming Evidence", "Solution Applied", "Solutions Proposed"):
+        assert f"## {heading}" not in report
+
+
 def test_a_record_with_no_reason_reads_the_column_and_logs_it(caplog):
     case = _with_record(_case("closed_solution_deferred"), reason=None)
     logger = "faultmaven.modules.report.domain.services.report_generation_service"

@@ -1186,8 +1186,9 @@ class ReportGenerationService:
         a resolution_declined close whose record predates the shape that holds
         them (the release window before ``fm-backfill-case-outcome`` runs).
         ``declined``: the closure summary's bound reason
-        (``_bound_closure_reason``), or the resolution summary's
-        ``record.closure.reason``; never the column."""
+        (``_bound_closure_reason``, which reads the column only as its
+        fallback when the record has no reason), or the resolution summary's
+        ``record.closure.reason``."""
         if record is None:
             return set()
         if declined and record.shape < _DECLINED_CONFIRMATION_SHAPE:
