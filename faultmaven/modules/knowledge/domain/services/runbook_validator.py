@@ -164,51 +164,58 @@ _DD_DEVICE_RE = re.compile(
 
 #: A composite keyed value's references (#3015), possessive and each class
 #: excluding its opener (linear time). An operand's take the whole-value
-#: ``$Name`` and ``$1`` too, never after a ``$`` or ``\`` (``$$x``, ``\$x``).
+#: ``$Name`` and a one-digit ``$1`` too (``$12`` is ``$1`` then ``2``), never
+#: after a ``$`` or ``\`` (``$$x``, ``\$x``).
 _CLOSED_REFERENCES = (
     r"\$\{[^{}]*+\}|\$?\{\{[^{}]*+\}\}|<[^<>]*+>|\$\((?:[^()]|\([^()]*+\))*+\)"
 )
 _REFERENCE_RE = re.compile(_CLOSED_REFERENCES + rf"|(?P<bare>{_BARE_NAME})")
 _OPERAND_REFERENCE_RE = re.compile(
-    rf"(?<![$\\])(?:{_CLOSED_REFERENCES}|(?P<bare>{_BARE_NAME}|\$\d++))"
+    rf"(?<![$\\])(?:{_CLOSED_REFERENCES}|(?P<bare>{_BARE_NAME}|\$\d(?!\d)))"
 )
-#: ``${X:-…}``, ``${1=…}``, ``${ARR[0]:+…}``, ``${!X-…}``, ``${?:-…}``: the
-#: operand is the value.
+#: ``${X:-…}``, ``${1=…}``, ``${ARR[0]:+…}``, ``${!X-…}``, ``${?:-…}`` and the
+#: pattern substitutions ``${X/pat/…}`` (``//``, ``/#``, ``/%``): the operand,
+#: a default or a replacement, is the value. It may hold ``{``.
 _BRACED_DEFAULT_RE = re.compile(
     r"\$\{!?(?:[A-Za-z_][A-Za-z0-9_]*+|\d++|[@*#?$!-])(?:\[[^\]{}]*+\])?"
-    r":?[-=+]([^{}]*+)\}"
+    r"(?::?[-=+]|/[/#%]?[^/}]*+/)([^}]*+)\}"
 )
-#: What makes a closed ``$(…)`` able to print a literal (#3015, the ruled rule):
+#: What makes a text able to print a literal (#3015, the ruled rule), judged
 #: after the plain pairwise unescape (``\x`` is ``x``, an escaped blank stays a
-#: blank, a backslash-newline is removed: ``_UNESCAPED``), ``echo`` or
-#: ``printf`` as a whole word in any case, ``<<`` or ``$((``. So ``/bin/echo``,
-#: ``Echo`` and ``cat echo.txt`` are refused (a refusal, never a clear), and
-#: ``echo-server`` is not.
+#: blank, a backslash-newline is removed: ``_UNESCAPED``): with a ``$(`` in
+#: it, ``echo`` or ``printf`` as a whole word in any case, ``<<`` or ``$((``.
+#: A ``-`` is part of a word only between word characters, and a braced
+#: parameter's operator (``${E-``, ``${A[0]:=``: ``_PARAMETER_OPERATOR_RE``) is
+#: a blank. So ``/bin/echo``, ``Echo``, ``${E-printf}`` and ``cat echo.txt``
+#: count (a refusal, never a clear), and ``echo-server`` and ``my-echo`` do not.
 _PRINTS_A_LITERAL_RE = re.compile(
-    r"<<|\$\(\(|(?<![\w-])(?:echo|printf)(?![\w-])", re.IGNORECASE
+    r"<<|\$\(\(|(?<!\w)(?<!\w-)(?:echo|printf)(?!\w)(?!-\w)", re.IGNORECASE
 )
+_PARAMETER_OPERATOR_RE = re.compile(r"\$\{[!#]?\w++(?:\[[^\]{}]*+\])?:?[-=+?]")
 _UNESCAPED = {"\n": ""}
 _SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
 _SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
 _WORD_RE = re.compile(r"\w")
 
 
-def _prints_a_literal(reference: str) -> bool:
-    """Whether a reference is ``$((…))`` or a ``$(…)`` that can print a literal."""
-    if not reference.startswith("$("):
-        return False
-    text = re.sub(r"\\(.)", lambda m: _UNESCAPED.get(m[1], m[1]), reference, flags=re.S)
+def _prints_a_literal(text: str) -> bool:
+    """Whether ``text`` holds a backtick, or a ``$(`` and what can print a
+    literal (``_PRINTS_A_LITERAL_RE``), whatever reference it sits in."""
+    text = re.sub(r"\\(.)", lambda m: _UNESCAPED.get(m[1], m[1]), text, flags=re.S)
+    if "`" in text:
+        return True
+    text = _PARAMETER_OPERATOR_RE.sub(" ", text) if "$(" in text else ""
     return _PRINTS_A_LITERAL_RE.search(text) is not None
 
 
 def _split_references(text: str, pattern: re.Pattern) -> Optional[Tuple[list, str]]:
     """``text``'s references and what lies between them, or None when a bare
-    ``$NAME`` touches the next reference or a reference prints a literal."""
+    ``$NAME`` touches the next reference."""
     found = list(pattern.finditer(text))
     gaps, position = [], 0
     for reference, following in zip(found, found[1:] + [None]):
         touches = following is not None and following.start() == reference.end()
-        if (reference.group("bare") and touches) or _prints_a_literal(reference[0]):
+        if reference.group("bare") and touches:
             return None
         gaps.append(text[position : reference.start()])
         position = reference.end()
@@ -217,33 +224,32 @@ def _split_references(text: str, pattern: re.Pattern) -> Optional[Tuple[list, st
 
 
 def _braced_default_holds_literal(reference: str) -> bool:
-    """Whether ``reference`` is a braced default holding a literal (#3015):
-    ``${X:-hunter2}`` or ``${X:-$(echo x)}``, not ``${X:-$Fallback}``,
-    ``${X:-changeme}`` (a whole-value placeholder) or ``${X:?unset}``."""
+    """Whether ``reference`` is a braced default or a pattern substitution
+    whose operand holds a literal (#3015): ``${X:-hunter2}``,
+    ``${X//?/hunter2}`` or ``${X:-$(echo x)}``, not ``${X:-$Fallback}``,
+    ``${X:-changeme}`` (a whole-value placeholder word) or ``${X:?unset}``.
+
+    The operand is read as a keyed value is: it holds a literal when it prints
+    one (``_prints_a_literal``), holds a word outside its references, or a bare
+    read touches the next (``${X:-$PREFIX$SUFFIX}``, as at the top level). A
+    ``$`` read is never cleared by the whole-value shortcut (``${X:-$12}``)."""
     default = _BRACED_DEFAULT_RE.fullmatch(reference)
-    if default is None or _PLACEHOLDER_VALUE_RE.match(default.group(1)):
+    if default is None:
         return False
-    split = _split_references(default.group(1), _OPERAND_REFERENCE_RE)
+    operand = default.group(1)
+    if _prints_a_literal(operand):
+        return True
+    if not operand.lstrip().startswith("$") and _PLACEHOLDER_VALUE_RE.match(operand):
+        return False
+    split = _split_references(operand, _OPERAND_REFERENCE_RE)
     return split is None or _WORD_RE.search(split[1]) is not None
 
 
 def _holds_only_references(value: str) -> bool:
     """Whether a keyed value is built only of references (#3015): after one
     leading ``Bearer``/``Basic``, at least one reference, no bare ``$NAME``
-    touching the next, no arithmetic ``$((…))`` or substitution that can print
-    a literal, no braced default holding one, and only separators between.
-
-    The rule is lexical: it judges the text, not what a shell runs, and is a
-    heuristic for the accidental leak, not a boundary. A substitution holding
-    ``echo``, ``printf``, ``<<`` or ``$((`` is refused (``_PRINTS_A_LITERAL_RE``),
-    and any other closed ``$(…)`` is a reference, ``$(hunter2)`` included. Out
-    of scope, so cleared: assembled spellings (``$(e$()cho …)``,
-    ``$(e${Z}cho …)``, globs such as ``$(/bin/ech? …)``), text a command
-    re-evaluates (``$(eval e\\\\cho …)``) and other printing commands
-    (``print``, ``yes``, ``expr``, ``basename``). Still refused: a backtick
-    read, an unclosed ``$(``, a substitution nested three deep and the
-    inner-quote form (``jsonpath='{…}'``: the keyed capture stops at the quote).
-    """
+    touching the next, no braced default holding a literal, and only
+    separators between."""
     scheme = _SCHEME_RE.match(value)
     split = _split_references(value[scheme.end() :] if scheme else value, _REFERENCE_RE)
     if split is None or not split[0]:
@@ -255,7 +261,25 @@ def _holds_only_references(value: str) -> bool:
 
 def _value_is_placeholder(value: str) -> bool:
     """Whether a keyed value is wholly one placeholder form (not a braced
-    default holding a literal) or built only of references."""
+    default holding a literal) or built only of references.
+
+    Refused first, whatever reference it sits in: a value that can print a
+    literal (``_prints_a_literal``: a backtick anywhere, or a ``$(`` and
+    ``echo`` or ``printf`` as a word, ``<<`` or ``$((``). So ``Bearer
+    <$(echo x)>`` and ``$(`cat f`)`` are refused.
+
+    The rule is lexical: it judges the text, not what a shell runs, and is a
+    heuristic for the accidental leak, not a boundary. Any other closed
+    ``$(…)`` is a reference, ``$(hunter2)`` included. Out of scope, so
+    cleared: assembled spellings (``$(e$()cho …)``, ``$(e${Z}cho …)``, globs
+    such as ``$(/bin/ech? …)``), text a command re-evaluates
+    (``$(eval e\\\\cho …)``) and other printing commands (``print``, ``yes``,
+    ``expr``, ``basename``). Still refused: a backtick anywhere, an unclosed
+    ``$(``, a substitution nested three deep and the inner-quote form
+    (``jsonpath='{…}'``: the keyed capture stops at the quote).
+    """
+    if _prints_a_literal(value):
+        return False
     if _PLACEHOLDER_VALUE_RE.match(value):
         return not _braced_default_holds_literal(value.strip())
     return _holds_only_references(value)
@@ -274,7 +298,7 @@ def _value_is_placeholder(value: str) -> bool:
 # 17 spans were false positives (CLI flags, ``\`` continuations, ``$VAR"``).
 #
 # Each detection is filtered by its SECRET PORTION before it becomes an error:
-# a portion that is a placeholder (``_value_is_placeholder``) or a reference
+# a portion that is a placeholder (``_is_placeholder``) or a reference
 # (``is_reference``) is a warning, so ``postgres://user:<password>@db``,
 # ``ghp_XXXX…`` and a ``-----BEGIN PRIVATE KEY-----`` line in prose do not
 # block. A message names the line and the type, never the matched text.
@@ -336,7 +360,9 @@ _KEY_LINE_RE = re.compile(r"[ \t]*+(?:(?:\\[nr]|[A-Za-z0-9+/=]{16,}+)++[ \t]*+)+
 #: (``_CLOSED_REFERENCE_RE``). As there, the ``your-``, ``example`` and
 #: ``placeholder`` words hold no digit. So ``$SuperSecret``, ``$uperS3cret``,
 #: ``example-Pr0d-pass``, ``:hunter2x`` and ``$(s3cretpw`` are
-#: secrets: a real secret can start with ``$`` (#1980).
+#: secrets: a real secret can start with ``$`` (#1980). A braced default's
+#: operand is judged by the keyed spelling (``_braced_default_holds_literal``),
+#: so ``${X:-$SuperSecret}`` is a placeholder here.
 _SHAPE_PLACEHOLDER_RE = re.compile(
     r"""^\s*(?:
         <[^>]*>

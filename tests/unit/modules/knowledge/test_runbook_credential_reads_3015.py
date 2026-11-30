@@ -3,19 +3,23 @@
 Invariant: a keyed credential value (``password = "…"`` and its kin) is cleared
 only when it is a placeholder in the stated grammar or is built only of
 references (after one leading ``Bearer``/``Basic``, separators between), judged
-lexically after a plain unescape. A substitution holding ``echo`` or
-``printf`` as a whole word in any case, ``<<`` or ``$((`` is refused. A
-placeholder word or bare ``$name`` holding a digit, outside upper-case names
-with digits, is refused.
+lexically after a plain unescape. A value holding a backtick, or a ``$(``
+and ``echo`` or ``printf`` as a whole word in any case, ``<<`` or ``$((``, is
+refused, whatever reference the ``$(`` sits in; a ``-`` is part of a word only
+between word characters, and a braced parameter's operator (``${E-``) is a
+blank. A placeholder word or bare ``$name`` holding a digit,
+outside upper-case names with digits, is refused.
 
 The ruling: https://github.com/FaultMaven/faultmaven/issues/3015#issuecomment-7269318295
 — the plain pairwise unescape removes a backslash-newline and maps ``\\x`` to
 ``x`` (an escaped blank stays a blank); a bare ``$name`` is letters and
 underscores in any case, or upper-case letters, digits and underscores. The
 rule is lexical, a heuristic for the accidental leak, not a boundary: its
-stated limits are pinned below. A braced default holds a literal when its
-operand is not a whole-value placeholder and holds a word outside a reference;
-the shape check refuses it too.
+stated limits are pinned below. A braced default or a pattern substitution
+(``${X/pat/…}``) holds a literal when its operand prints one, or is not a
+whole-value placeholder word and holds a word outside a reference or a bare
+read touching the next (``${X:-$PREFIX$SUFFIX}``, as at the top level); the
+shape check refuses it too.
 
 Mutation: revert ``_value_is_placeholder`` to the anchored match alone and the
 CLEARED cases fail; drop ``_braced_default_holds_literal`` and the braced
@@ -172,6 +176,32 @@ REFUSED = [
     "${X:+$(printf hunter2)}",
     "${X:-$((0x68756e74657232))}",
     "${X:-$(cat <<<hunter2)}",
+    # A substitution that prints a literal inside another reference, and a
+    # backtick anywhere: the whole value is scanned.
+    "Bearer <$(echo hunter2)>",
+    "Bearer {{ $(echo hunter2) }}",
+    "Bearer ${{ $(echo hunter2) }}",
+    "Bearer ${X/a/$(echo hunter2)}",
+    "${A}<$(printf hunter2)>",
+    "Bearer {{ $((0x68)) }}",
+    "Bearer <`echo hunter2`>",
+    "Bearer ${X:-<$(echo hunter2)>}",
+    "$(`cat /run/secrets/db`)",
+    # A default's operator does not join echo into a word.
+    "$(${E:-echo} hunter2)",
+    "Bearer $(${E-printf} hunter2)",
+    "$(${A[0]:=echo} hunter2)",
+    # A pattern substitution's replacement is an operand.
+    "Bearer ${X//?/hunter2}",
+    "Bearer ${X/#/hunter2}",
+    "${A}${X/*/hunter2}",
+    # An operand may hold a brace; a positional read is one digit.
+    "${PW:-s3cr{t}",
+    "${X:-{hunter2}",
+    "${X:=s3cr{t}",
+    "${X:-{a}",
+    "Bearer ${X:-$1234567}",
+    "${DB_PASS:-$PREFIX$SUFFIX}",
 ]
 #: Refused on ``main``, cleared now: each reads the secret, none holds it.
 CLEARED = [
@@ -197,6 +227,8 @@ CLEARED = [
     "$(my-echo)",
     "$(a\\\necho b)",  # the backslash-newline joins aecho
     "$(echo\\\n-server)",  # and echo-server
+    "$(cat ${DIR-/etc}/pw)",  # an operator is a blank, never a word
+    "$(cat ${E-x}echo-server)",
 ]
 #: Cleared on ``main`` and still: whole-value placeholders and braced reads.
 UNCHANGED_CLEARED = [
@@ -242,8 +274,9 @@ UNCHANGED_CLEARED = [
     "${PW:-placeholder}",
     # A brace inside the braces.
     "${X/a/{}",
-    "${X:-{a}",
     "${a{b}",
+    "${X/a/$FALLBACK}",
+    "${X//a/}",
 ]
 
 
@@ -310,28 +343,35 @@ def test_an_out_of_scope_spelling_is_cleared(value):
 
 #: What a generated substitution is built of: the word in several cases and its
 #: near misses, and every separator, escape and brace the bypasses used. The
-#: oracle's domain: closed substitutions, nested at most once, no quotes.
+#: oracle's domain: closed substitutions, nested at most once, no quotes, alone
+#: or inside a reference (``_WRAPPERS``; there with no ``}`` in them).
 _PIECES = ["echo", "Echo", "PRINTF", "printf", "eCHo", "echo-x", "my-echo", "echoer"]
-_PIECES += ["x", "A=", "-p", "/", "./", " ", "\t", "\n", ";", "|", "&", "}", "{"]
-_PIECES += ["${B}", "`", "\\", "\\\n", "\\ ", "\\\t", "<", "$", "(", ")"]
+_PIECES += ["x", "A=", "-p", "-", ":-", "/", "./", " ", "\t", "\n", ";", "|", "&"]
+_PIECES += ["${E", "${A[0]", "[", "]", "=", "?", "+", "!"]
+_PIECES += ["{", "}", "${B}", "`", "\\", "\\\n", "\\ ", "\\\t", "<", "$", "(", ")"]
+_WRAPPERS = ["{}", "Bearer {}", "<{}>", "{{{{ {} }}}}", "${{X:-{}}}"]
 
 
 def _generated_substitution(rng: random.Random) -> str:
+    wrapper = rng.choice(_WRAPPERS)
+    pieces = [p for p in _PIECES if "}" not in p or wrapper.count("{") < 3]
     inner, depth = "", 0
     for _ in range(rng.randint(1, 8)):
-        piece = rng.choice(_PIECES)
+        piece = rng.choice(pieces)
         if (piece == "(" and depth) or (piece == ")" and not depth):
             continue
         depth += {"(": 1, ")": -1}.get(piece, 0)
         inner += piece
-    return f"$({inner}{')' * depth})"
+    return wrapper.format(f"$({inner}{')' * depth})")
 
 
 def _the_rule(substitution: str) -> bool:
     """The ruled rule as a character walk, independent of the production
-    patterns: drop each backslash of a pair (a backslash-newline whole), split
-    on characters outside ``[\\w-]``, and look for ``echo`` or ``printf`` in
-    any case among the words, or ``<<`` or ``$((`` in the text."""
+    patterns: drop each backslash of a pair (a backslash-newline whole); a
+    backtick refuses; else blank each braced parameter's operator
+    (``_operator_end``), split into words of word characters, a ``-`` kept
+    only between two, and look for ``echo`` or ``printf`` in any case among
+    them, or ``<<`` or ``$((`` in the text (each value holds a ``$(``)."""
     plain, i = [], 0
     while i < len(substitution):
         if substitution[i] == "\\" and i + 1 < len(substitution):
@@ -341,21 +381,50 @@ def _the_rule(substitution: str) -> bool:
         else:
             plain.append(substitution[i])
             i += 1
-    text = "".join(plain)
+    text, blanked, i = "".join(plain), [], 0
+    while i < len(text):
+        end = _operator_end(text, i) if text.startswith("${", i) else None
+        blanked.append(" " if end else text[i])
+        i = end or i + 1
+    text = " " + "".join(blanked) + " "
     words, word = [], ""
-    for ch in text + " ":
-        if ch.isalnum() or ch in "_-":
-            word += ch
+    for k in range(1, len(text)):
+        if _is_word(text[k]) or (
+            text[k] == "-" and _is_word(text[k - 1]) and _is_word(text[k + 1])
+        ):
+            word += text[k]
         else:
             words.append(word.lower())
             word = ""
-    return "<<" in text or "$((" in text or bool({"echo", "printf"} & set(words))
+    printing = "<<" in text or "$((" in text or {"echo", "printf"} & set(words)
+    return "`" in text or bool(printing)
+
+
+def _is_word(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _operator_end(text: str, i: int):
+    """Where the operator of the ``${`` at ``i`` ends: an optional ``!`` or
+    ``#``, a name, an optional ``[…]`` (no braces), an optional ``:``, then one
+    of ``-=+?``; None when there is none."""
+    k = start = i + 2 + (text[i + 2 : i + 3] in ("!", "#"))
+    while k < len(text) and _is_word(text[k]):
+        k += 1
+    if k == start:
+        return None
+    close = text.find("]", k) if text[k : k + 1] == "[" else -1
+    if close != -1 and not {"{", "}"} & set(text[k:close]):
+        k = close + 1
+    k += text[k : k + 1] == ":"
+    return k + 1 if text[k : k + 1] in ("-", "=", "+", "?") else None
 
 
 @pytest.mark.parametrize("seed", range(4))
 def test_a_generated_substitution_is_refused_exactly_by_the_rule(seed):
-    """Over generated closed substitutions: refusal equals the stated rule
-    applied to the plainly unescaped text (not the shell's behaviour)."""
+    """Over generated closed substitutions, alone or inside a reference:
+    refusal equals the stated rule applied to the plainly unescaped text (not
+    the shell's behaviour)."""
     rng = random.Random(seed)
     for _ in range(250):
         substitution = _generated_substitution(rng)
@@ -365,6 +434,10 @@ def test_a_generated_substitution_is_refused_exactly_by_the_rule(seed):
 def test_the_issues_rows_are_cleared_under_their_own_keys():
     for line in ['token = "$(kubectl create token sa)"', 'token = "Bearer $TOKEN"']:
         assert find_security_hazards(line)[0] == [], line
+
+
+def test_a_pattern_substitution_is_refused_under_its_own_key():
+    assert find_security_hazards('api_key = "${K/*/hunter2}:$U"')[0] != []
 
 
 @pytest.mark.parametrize(
@@ -390,7 +463,10 @@ def test_the_issues_rows_are_cleared_under_their_own_keys():
         ("${?:-hunter2}", True),
         ("${@:-hunter2}", True),
         ("${X/a/{}", False),
-        ("${X:-{a}", False),
+        ("${X:-{a}", True),
+        ("${X:-{s3cret}", True),
+        ("${X/*/hunter2}", True),
+        ("${X:-$SuperSecret}", False),  # the keyed spelling judges an operand
         ("${1:-hunter2}", True),
         ("${ARR[0]:-hunter2}", True),
         ("${X:-$((0x68))}", True),  # a URL's password holds no space
@@ -424,6 +500,9 @@ _GROWTH_UNITS = [
         "$a1",
         "Bearer ",
         "$(\n",
+        "`",
+        "<$(",
+        "-echo",
         "$(; then ",
         "${A[0]:-$a",
         ")",
@@ -432,6 +511,11 @@ _GROWTH_UNITS = [
     ("${X:-", "\\$", "}"),
     ("${X:-", "$a", "}"),
     ("${X:-", "$a1", "}"),
+    ("", "${X/", "}"),
+    ("", "${X//a/", "}"),
+    ("$(", "${A[", ")"),
+    ("$(", "${A", ")"),
+    ("Bearer ", "{{ $(", ""),
     ("$", "A", "a1"),  # one long name
     ("$(", "A=1 ", ")"),
     ("$(", "command -p ", ")"),
