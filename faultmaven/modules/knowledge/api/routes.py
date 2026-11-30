@@ -276,7 +276,13 @@ def with_gate_responses(
 
 
 _QUALITY_MESSAGE = "Runbook does not meet quality standards"
-_CUT_SUFFIX = " … and {} more findings; fix these and {} again to see the rest."
+
+
+def _cut_suffix(left_out: int, verb: str) -> str:
+    finding = "finding" if left_out == 1 else "findings"
+    return (
+        f" … and {left_out} more {finding}; fix these and {verb} again to see the rest."
+    )
 
 
 def _bounded_quality_message(errors: List[str], verb: str) -> str:
@@ -290,11 +296,11 @@ def _bounded_quality_message(errors: List[str], verb: str) -> str:
     for error in errors:
         added = len(": " if kept == 0 else "; ") + len(error)
         left_out = len(errors) - kept - 1
-        if length + added + len(_CUT_SUFFIX.format(left_out, verb)) > MAX_DETAIL_CHARS:
+        if length + added + len(_cut_suffix(left_out, verb)) > MAX_DETAIL_CHARS:
             break
         kept, length = kept + 1, length + added
     shown = f": {'; '.join(errors[:kept])}" if kept else ""
-    return _QUALITY_MESSAGE + shown + _CUT_SUFFIX.format(len(errors) - kept, verb)
+    return _QUALITY_MESSAGE + shown + _cut_suffix(len(errors) - kept, verb)
 
 
 def runbook_quality_detail(

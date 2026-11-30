@@ -38,7 +38,7 @@ CREDENTIAL = (
     "Replace it with a placeholder, and rotate the credential."
 )
 _SUFFIX_RE = re.compile(
-    r" … and (\d+) more findings; fix these and upload again to see the rest\.$"
+    r" … and (\d+) more (findings?); fix these and upload again to see the rest\.$"
 )
 #: Thirty findings of 100 characters: past the bound on any route.
 _MANY = [f"Finding {i:02d}: " + "x" * 88 for i in range(30)]
@@ -71,6 +71,7 @@ def _assert_whole_findings(message: str, errors: list[str]) -> int:
     assert shown in prefixes, shown[-200:]
     kept = prefixes.index(shown)
     assert int(cut.group(1)) == len(errors) - kept
+    assert cut.group(2) == ("finding" if len(errors) - kept == 1 else "findings")
     return kept
 
 
@@ -122,6 +123,20 @@ def test_the_suffix_counts_toward_the_bound():
 
     assert len(message) <= MAX_DETAIL_CHARS
     assert _assert_whole_findings(message, errors) == 1
+
+
+def test_one_finding_left_out_is_named_in_the_singular():
+    """Only the last finding is left out: the suffix says "1 more finding",
+    and the shorter singular is what lets the second finding fit."""
+    head = f"{PREFIX}: a; "
+    suffix = " … and 1 more finding; fix these and upload again to see the rest."
+    errors = ["a", "b" * (MAX_DETAIL_CHARS - len(head) - len(suffix)), "c" * 100]
+
+    message = _message(errors)
+
+    assert message == head + errors[1] + suffix
+    assert len(message) <= MAX_DETAIL_CHARS
+    assert _assert_whole_findings(message, errors) == 2
 
 
 @pytest.mark.parametrize(
