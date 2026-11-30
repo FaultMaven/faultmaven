@@ -283,6 +283,11 @@ class CaseSummary(BaseModel):
         )
 
 
+#: The record shape from which a record holds ``reported_change_turns``
+#: (#3140 S4c-2a): fixed, so a later shape raise does not null the statement.
+_CLOSURE_STATEMENT_SHAPE = 7
+
+
 class CaseClosureView(BaseModel):
     """Why a CLOSED case ended, as its terminal outcome record states it."""
 
@@ -293,6 +298,17 @@ class CaseClosureView(BaseModel):
             "states. Display copy, not contract: its text may change in any "
             "release, so branch on `reason`."
         )
+    )
+    statement: Optional[str] = Field(
+        default=None,
+        description=(
+            "The case's closing line, composed from its outcome record: the "
+            "line the chat states when the case closes, for every reader. "
+            "Display copy, not contract: its text may change in any release, "
+            "so branch on `reason`. Null on a record below shape 7, the shape "
+            "that added the reported turns, until `fm-backfill-case-outcome` "
+            "rewrites it."
+        ),
     )
 
 
@@ -317,7 +333,18 @@ class CaseOutcomeView(BaseModel):
         if record.folded_under != CaseState.CLOSED or reason is None:
             return cls()
         label = CLOSURE_REASON_LABELS[reason]
-        return cls(closure=CaseClosureView(reason=reason, label=label))
+        statement = None
+        if record.shape >= _CLOSURE_STATEMENT_SHAPE:
+            # Function-local, as the report's: the API renders the record's
+            # line and imports no derivation (import contract 19).
+            from faultmaven.core.investigation.narration.replies import (
+                closure_statement,
+            )
+
+            statement = closure_statement(record)
+        return cls(
+            closure=CaseClosureView(reason=reason, label=label, statement=statement)
+        )
 
 
 class CaseDetail(BaseModel):

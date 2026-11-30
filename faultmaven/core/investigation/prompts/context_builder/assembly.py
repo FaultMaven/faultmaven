@@ -16,7 +16,6 @@ from faultmaven.core.investigation.kb_question import (
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     is_workaround_downgrade,
-    unregistered_reported_changes,
 )
 from faultmaven.core.investigation.narration.prompt_state import (
     MILESTONES_OMITTED,
@@ -40,6 +39,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     InvestigationActionType,
     InvestigationStage,
+    unregistered_reported_changes,
 )
 
 from .budget import (

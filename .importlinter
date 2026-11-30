@@ -410,10 +410,11 @@ allow_indirect_imports = false
 # one of these (offers, problem_status, the causal_graph package), moves out in
 # stage S2's plan.
 #
-# case.contracts re-exports classify_solution_outcome, a derivation this
-# contract cannot see; only the census sees a narrator's use of it
-# (tests/unit/architecture/test_outcome_derivation_census_2615.py). Stage S4
-# removes the re-export.
+# case.contracts exports derivations this contract cannot see: it re-exports
+# classify_solution_outcome, which stage S4 removes, and, from #3140 S4c-2a,
+# unregistered_reported_changes and its wrapper reported_change_turns, whose
+# home is the case module's solution.py. Only the census sees a narrator's use
+# of them (tests/unit/architecture/test_outcome_derivation_census_2615.py).
 [importlinter:contract:16]
 name = Narrators render the outcome, never derive it
 type = forbidden
@@ -475,6 +476,26 @@ type = forbidden
 source_modules =
     faultmaven.core.investigation.cause_assurance
 forbidden_modules =
+    faultmaven.core.investigation.causal_graph.disconfirmation
+    faultmaven.core.investigation.terminal_transitions
+allow_indirect_imports = false
+
+# ============================================================================
+# CONTRACT 19: The API Renders the Outcome, Never Derives It
+# ============================================================================
+# #2615 pin 1 for the API (#3140 S4c-2a): a case read publishes its outcome
+# from its record (progress.outcome), and its closing line through the
+# narrators' composer (narration.replies.closure_statement, a function-local
+# import), so the API models may not import what derives the outcome, directly
+# or through other modules, as contracts 16 and 17 state for the narrators and
+# the report.
+[importlinter:contract:19]
+name = The API renders the outcome, never derives it
+type = forbidden
+source_modules =
+    faultmaven.models.api_models
+forbidden_modules =
+    faultmaven.core.investigation.cause_assurance
     faultmaven.core.investigation.causal_graph.disconfirmation
     faultmaven.core.investigation.terminal_transitions
 allow_indirect_imports = false

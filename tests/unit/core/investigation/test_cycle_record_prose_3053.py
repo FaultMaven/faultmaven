@@ -758,8 +758,8 @@ async def test_every_parity_fixture_reads_the_verdict_the_flag_did(name):
 
 
 def test_the_record_shape_does_not_move():
-    """#3053 moved no shape; #3140 S4b-1 raised it to 6."""
-    assert CURRENT_OUTCOME_SHAPE == 6
+    """#3053 moved no shape; #3140 S4b-1 raised it to 6, and S4c-2a to 7."""
+    assert CURRENT_OUTCOME_SHAPE == 7
 
 
 def _trivial_closed():

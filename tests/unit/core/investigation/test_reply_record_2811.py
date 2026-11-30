@@ -45,7 +45,12 @@ from faultmaven.core.investigation.outcome import narration_outcome
 from faultmaven.core.investigation.terminal_transitions import (
     mitigation_closure_line,
 )
-from faultmaven.modules.case.contracts import CaseState, ClosureReason, WritePoint
+from faultmaven.modules.case.contracts import (
+    CaseState,
+    ClosureReason,
+    MitigationOutcome,
+    WritePoint,
+)
 from tests.unit.core.investigation.reply_cases_2811 import (
     CASES,
     CONFIRMATIONS,
@@ -210,8 +215,9 @@ async def test_the_confirmation_states_the_records_leg_and_lines(
 
 
 async def test_the_closed_reply_states_the_closure_the_transition_wrote():
-    """The stored terminal record's mitigation line is printed, not
-    ``mitigation_closure_line(case)``; its reason, not the case's."""
+    """The line composed from the stored terminal record's mitigation is
+    printed, not ``mitigation_closure_line(case)``, nor the record's stored
+    ``closure.statement`` (#3140 S4c-2a); its reason, not the case's."""
     case = await build("T:solution_deferred:bare:written")
     assert mitigation_closure_line(case) is None, "premise"
     stored = case.progress.outcome
@@ -220,15 +226,64 @@ async def test_the_closed_reply_states_the_closure_the_transition_wrote():
             "closure": stored.closure.model_copy(
                 update={
                     "reason": ClosureReason.CLOSED_RCA_INFEASIBLE,
-                    "statement": "the crafted mitigation line",
+                    "statement": "a stored line no reader prints",
                 }
-            )
+            ),
+            "mitigation": MitigationOutcome(attempt_turn=2, relief_turn=3),
         }
     )
     assert _terminal_confirmation_response(case) == (
         f"{_CLOSED_REPLIES[ClosureReason.CLOSED_RCA_INFEASIBLE]} "
-        "The crafted mitigation line."
+        "The problem was observed relieved after the mitigation (turn 3)."
     )
+
+
+class _NoActions(_Poisoned):
+    """``_Poisoned`` refusing ``proposed_actions`` too: the closed reply
+    reads the reported changes off the record (#3140 S4c-2a)."""
+
+    _ALLOWED = {"state", "case_id"}
+
+
+def _closed_with(case, **closure):
+    stored = case.progress.outcome
+    case.progress.outcome = stored.model_copy(
+        update={"closure": stored.closure.model_copy(update=closure)}
+    )
+    return case
+
+
+async def test_the_closed_reply_states_the_records_reported_turns():
+    """The reported change is the record's ``reported_change_turns``, not
+    a read of the case's actions: none is stamped, and none can be read."""
+    case = await build("T:solution_deferred:bare:written")
+    assert not any(a.reported_done_in_turn for a in case.proposed_actions)
+    case = _closed_with(case, reason=ClosureReason.SOLUTION_DEFERRED)
+    case.progress.outcome = case.progress.outcome.model_copy(
+        update={"attempts": [], "reported_change_turns": [5]}
+    )
+    assert _terminal_confirmation_response(_NoActions(case)) == (
+        f"{_CLOSED_REPLIES[ClosureReason.SOLUTION_DEFERRED]} The user reported "
+        "carrying out a proposed action (turn 5); it was not registered as a "
+        "fix of the identified cause."
+    )
+
+
+async def test_a_record_with_no_reason_replies_with_the_columns_line():
+    """The record-free fallback: the reason's line alone, from the column."""
+    case = _closed_with(await build("T:solution_deferred:bare:written"), reason=None)
+    assert case.closure_reason is not None, "premise: the column holds one"
+    assert _terminal_confirmation_response(case) == _CLOSED_REPLIES[case.closure_reason]
+
+
+async def test_a_closed_case_with_no_reason_anywhere_raises():
+    """A CLOSED case requires a closure reason (``Case``'s validator): one
+    with none on the record or the column is a defect, and the reply raises
+    rather than state a reason it does not have."""
+    case = _closed_with(await build("T:solution_deferred:bare:written"), reason=None)
+    object.__setattr__(case, "closure_reason", None)
+    with pytest.raises(KeyError):
+        _terminal_confirmation_response(case)
 
 
 # ---------------------------------------------------------------------------

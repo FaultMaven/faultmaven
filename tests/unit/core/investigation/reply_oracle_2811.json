@@ -231,8 +231,8 @@
   }
  },
  "T:closed_false_alarm:bare:copied": {
-  "composed": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary.",
+  "composed": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -242,11 +242,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary."
+  "terminal": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case."
  },
  "T:closed_false_alarm:bare:written": {
-  "composed": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary.",
+  "composed": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -256,11 +256,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary."
+  "terminal": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case."
  },
  "T:closed_false_alarm:line:copied": {
-  "composed": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary.",
+  "composed": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -270,11 +270,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary."
+  "terminal": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case."
  },
  "T:closed_false_alarm:line:written": {
-  "composed": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary.",
+  "composed": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -284,11 +284,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed as a false alarm — the reported problem was not present. The evidence is preserved in the closure summary."
+  "terminal": "Case closed as a false alarm — the reported problem was not present. The evidence is recorded in the case."
  },
  "T:closed_insufficient_evidence:bare:copied": {
-  "composed": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary.",
+  "composed": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -298,11 +298,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary."
+  "terminal": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case."
  },
  "T:closed_insufficient_evidence:bare:written": {
-  "composed": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary.",
+  "composed": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -312,11 +312,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary."
+  "terminal": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case."
  },
  "T:closed_insufficient_evidence:line:copied": {
-  "composed": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7).",
+  "composed": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case. The problem was observed relieved after the mitigation (turn 7).",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -326,11 +326,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7)."
+  "terminal": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case. The problem was observed relieved after the mitigation (turn 7)."
  },
  "T:closed_insufficient_evidence:line:written": {
-  "composed": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7).",
+  "composed": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case. The problem was observed relieved after the mitigation (turn 7).",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -340,7 +340,7 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7)."
+  "terminal": "Case closed — insufficient evidence to ground a cause. Residual candidates and the missing data are recorded in the case. The problem was observed relieved after the mitigation (turn 7)."
  },
  "T:closed_rca_infeasible:bare:copied": {
   "composed": "Case closed — the root cause is not reachable for this problem.\n\n## Closure summary\n\nThe pool was resized.",
@@ -399,8 +399,8 @@
   "terminal": "Case closed — the root cause is not reachable for this problem. The problem was observed relieved after the mitigation (turn 7)."
  },
  "T:closed_restatement_held:bare:copied": {
-  "composed": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary.",
+  "composed": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -410,11 +410,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary."
+  "terminal": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case."
  },
  "T:closed_restatement_held:bare:written": {
-  "composed": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary.",
+  "composed": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -424,11 +424,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary."
+  "terminal": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case."
  },
  "T:closed_restatement_held:line:copied": {
-  "composed": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7).",
+  "composed": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case. The problem was observed relieved after the mitigation (turn 7).",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -438,11 +438,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7)."
+  "terminal": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case. The problem was observed relieved after the mitigation (turn 7)."
  },
  "T:closed_restatement_held:line:written": {
-  "composed": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7).",
+  "composed": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case. The problem was observed relieved after the mitigation (turn 7).",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -452,7 +452,7 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are preserved in the closure summary. The problem was observed relieved after the mitigation (turn 7)."
+  "terminal": "Case closed — a cause was supported by the evidence but never stated distinctly from the problem. The candidates and what the cause still needs are recorded in the case. The problem was observed relieved after the mitigation (turn 7)."
  },
  "T:inquiry_only:bare:copied": {
   "composed": "Case closed without investigation.\n\n## Closure summary\n\nThe pool was resized.",
@@ -567,8 +567,8 @@
   "terminal": "Case closed — the problem was observed relieved after the mitigation (turn 7); root-cause analysis was deferred."
  },
  "T:resolution_declined:bare:copied": {
-  "composed": "Case closed — the fix was confirmed to work; you chose not to mark it resolved.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — the fix was confirmed to work; you chose not to mark it resolved.",
+  "composed": "Case closed — the fix was confirmed to work; the case was not marked resolved.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — the fix was confirmed to work; the case was not marked resolved.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -578,11 +578,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — the fix was confirmed to work; you chose not to mark it resolved."
+  "terminal": "Case closed — the fix was confirmed to work; the case was not marked resolved."
  },
  "T:resolution_declined:bare:written": {
-  "composed": "Case closed — the fix was confirmed to work; you chose not to mark it resolved.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — the fix was confirmed to work; you chose not to mark it resolved.",
+  "composed": "Case closed — the fix was confirmed to work; the case was not marked resolved.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — the fix was confirmed to work; the case was not marked resolved.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -592,11 +592,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — the fix was confirmed to work; you chose not to mark it resolved."
+  "terminal": "Case closed — the fix was confirmed to work; the case was not marked resolved."
  },
  "T:resolution_declined:line:copied": {
-  "composed": "Case closed — the fix was confirmed to work; you chose not to mark it resolved.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — the fix was confirmed to work; you chose not to mark it resolved.",
+  "composed": "Case closed — the fix was confirmed to work; the case was not marked resolved.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — the fix was confirmed to work; the case was not marked resolved.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -606,11 +606,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — the fix was confirmed to work; you chose not to mark it resolved."
+  "terminal": "Case closed — the fix was confirmed to work; the case was not marked resolved."
  },
  "T:resolution_declined:line:written": {
-  "composed": "Case closed — the fix was confirmed to work; you chose not to mark it resolved.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — the fix was confirmed to work; you chose not to mark it resolved.",
+  "composed": "Case closed — the fix was confirmed to work; the case was not marked resolved.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — the fix was confirmed to work; the case was not marked resolved.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -620,7 +620,7 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — the fix was confirmed to work; you chose not to mark it resolved."
+  "terminal": "Case closed — the fix was confirmed to work; the case was not marked resolved."
  },
  "T:resolved": {
   "composed": "Case resolved.\n\n## Closure summary\n\nThe pool was resized.",

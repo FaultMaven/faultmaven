@@ -10,6 +10,7 @@ from faultmaven.core.investigation.narration.offers import confirmation_message
 from faultmaven.core.investigation.narration.replies import (
     _CLOSED_REPLIES,
     ResolutionContent,
+    closure_statement,
     confirmation_params,
     terminal_status_line,
 )
@@ -23,7 +24,6 @@ from .cause_state import (
     _get_root_cause_summary,
     _get_solution_summary,
 )
-from .stage_gates import reported_change_turns
 
 logger = logging.getLogger(__name__)
 
@@ -102,10 +102,11 @@ def _terminal_confirmation_response(case) -> str:
     """Deterministic status line after a transition is confirmed
     (``narration.replies.terminal_status_line``).
 
-    The closure's reason and mitigation line are the record's (#2811
-    S2b-2b), and so are the identification leg and the attempts its line
-    names (S2c-1): the closure the terminal transition wrote, and a re-fold only
-    when that write failed (the stored record is not terminal). The terminal
+    The closure's line is the record's (``closure_statement``, #3140
+    S4c-2a), the one the API publishes: the closure the terminal transition
+    wrote, and a re-fold only when that write failed (the stored record is
+    not terminal), or the reason's line alone when no record can be read
+    or it holds no reason. The terminal
     reply is composed by ``_compose_terminal_reply`` which appends the
     auto-generated summary content (when produced).
     """
@@ -116,14 +117,8 @@ def _terminal_confirmation_response(case) -> str:
         stored = _reply_outcome(case)
         if stored is None:
             return _record_free_reply(case)
-    return terminal_status_line(
-        case.state,
-        stored.closure.reason,
-        stored.closure.statement,
-        leg=stored.cause.identification_leg,
-        attempts=stored.attempts,
-        reported=reported_change_turns(case),
-    )
+    statement = closure_statement(stored)
+    return statement if statement is not None else _record_free_reply(case)
 
 
 def _compose_terminal_reply(case, summary_payload: str | None) -> str:

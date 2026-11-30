@@ -53,9 +53,13 @@ after each release that raises the record's shape (`CURRENT_OUTCOME_SHAPE`,
 (#3140) ships with its reader, the report: until the backfill runs, the
 report of a close that declined a resolution cites no confirming
 causal-absence row, logged and counted on
-`case_outcome_write_failures_total{at="read"}`; its milestones and closure
-statement read as stored. The shape-6 rewrite also re-derives each terminal
-record's closure statement from the case.
+`case_outcome_write_failures_total{at="read"}`; its milestones read as
+stored. The report's mitigation line is composed from the record's
+`mitigation` (#3140 S4c-2a), not from the stored closure statement. The shape-6 rewrite also re-derives each terminal
+record's closure statement from the case. Shape 7 (#3140 S4c-2a) adds the
+turns of the changes the user reported carrying out that registered as no fix
+(`reported_change_turns`): until the backfill runs, `GET /cases/{case_id}`
+publishes a closed case's `outcome.closure.statement` as null.
 
 - It computes each record from the case as stored, a fold over no prior
   (ruled on #2636). A verdict the case overwrote in place before the record

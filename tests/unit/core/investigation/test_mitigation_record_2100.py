@@ -409,7 +409,7 @@ async def test_a_declared_mitigation_offers_the_close_in_its_own_words():
     await _turn(eng, case, 7, mitigation_disposition="declared_stable")
 
     assert case.offer_record.open.summary == (
-        "You reported the mitigation stable (turn 7). Since the vendor API is "
+        "The user reported the mitigation stable (turn 7). Since the vendor API is "
         "opaque, shall we close this case?"
     )
 

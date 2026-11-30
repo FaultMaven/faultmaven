@@ -524,6 +524,36 @@ async def test_2811_a_shape_4_record_is_rewritten_at_the_current_shape(
 
     assert await _run(repository) == 0
     rewritten = (await repository.get(case.case_id)).progress.outcome
-    assert CURRENT_OUTCOME_SHAPE == 6
-    assert rewritten.shape == 6
+    assert CURRENT_OUTCOME_SHAPE == 7
+    assert rewritten.shape == 7
     assert rewritten.cause.contested_root_ids == contested
+
+
+async def test_3140_a_shape_6_record_takes_its_reported_turns(repository, capsys):
+    """S4c-2a: a stored shape-6 record has no ``reported_change_turns`` (it
+    reads []); the backfill's fold sets them at shape 7, and a re-run writes
+    nothing."""
+    from faultmaven.modules.case.contracts import CaseOutcome
+    from tests.unit.core.investigation.test_user_reported_changes_3039 import (
+        _reported_case,
+    )
+
+    case = _reported_case()
+    raw = compute_case_outcome(None, case, at=WritePoint.CYCLE).model_dump(mode="json")
+    raw["shape"] = 6
+    raw.pop("reported_change_turns")
+    case.progress.outcome = CaseOutcome.model_validate(raw)
+    await repository.save(case)
+    stored = (await repository.get(case.case_id)).progress.outcome
+    assert (stored.shape, stored.reported_change_turns) == (6, []), "premise"
+
+    assert await _run(repository) == 0
+    saved = await repository.get(case.case_id)
+    assert (
+        saved.progress.outcome.shape,
+        saved.progress.outcome.reported_change_turns,
+    ) == (7, [5])
+    capsys.readouterr()
+    assert await _run(repository) == 0
+    assert "Have one:     1 (left alone)" in capsys.readouterr().out
+    assert (await repository.get(case.case_id)).version == saved.version

@@ -25,6 +25,7 @@ from faultmaven.core.investigation.milestone_engine import stage_gates
 from faultmaven.core.investigation.prompts.context_builder.fix_verification_block import (
     build_fix_verification_block,
 )
+from faultmaven.modules.case.contracts import fix_identity
 from tests.unit.core.investigation.bound_rows import VERIFYING_ID
 from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.recorded_turns import _record
@@ -132,7 +133,7 @@ SHAPES = {
 
 
 def _bearer(case, description):
-    return stage_gates._newest_fix_bearer(case, stage_gates.fix_identity(description))
+    return stage_gates._newest_fix_bearer(case, fix_identity(description))
 
 
 async def _standing(name):

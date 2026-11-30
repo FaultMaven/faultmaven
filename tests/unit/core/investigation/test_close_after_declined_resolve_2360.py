@@ -80,7 +80,7 @@ pytestmark = pytest.mark.unit
 
 _REASON = "resolution_declined"
 _REPLY = (
-    "Case closed — the fix was confirmed to work; you chose not to mark it resolved."
+    "Case closed — the fix was confirmed to work; the case was not marked resolved."
 )
 
 

@@ -676,7 +676,10 @@ from faultmaven.modules.case.domain.models.solution import (
     SolutionType,
     action_content_key,
     classify_solution_outcome,
+    fix_identity,
+    reported_change_turns,
     solution_content_key,
+    unregistered_reported_changes,
 )
 from faultmaven.modules.case.domain.models.turn import (
     MAX_SYSTEM_NOTICE_CHARS,
@@ -997,7 +1000,10 @@ __all__ = [
     "CONFIRMED_ESTABLISHED_BY",
     "action_content_key",
     "classify_solution_outcome",
+    "fix_identity",
+    "reported_change_turns",
     "solution_content_key",
+    "unregistered_reported_changes",
     "established_by_for_display",
     "mechanism_for_display",
     "normalize_stored_report_content",

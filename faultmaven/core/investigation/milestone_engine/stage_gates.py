@@ -70,6 +70,7 @@ from faultmaven.modules.case.contracts import (
     ProblemStatus,
     SolutionType,
     WorkingConclusion,
+    fix_identity,
 )
 
 logger = logging.getLogger(__name__)
@@ -579,12 +580,6 @@ def _supersede_pending_solution_offers(
             solution_offer_superseded_total.labels(reason=reason).inc()
             count += 1
     return count, newest_turn
-
-
-def fix_identity(description: Optional[str]) -> str:
-    """A fix's identity (#2105): its description, whitespace-collapsed and
-    case-folded. A reworded fix is a new one (#1136)."""
-    return " ".join((description or "").split()).casefold()
 
 
 def standing_fix_action(case: Case, description: Optional[str]) -> Any:
@@ -1307,30 +1302,6 @@ def record_reported_change(action: Any, turn: int) -> Optional[int]:
     if action.reported_done_in_turn is None:
         action.reported_done_in_turn = turn
     return action.reported_done_in_turn
-
-
-def unregistered_reported_changes(case: Case) -> list:
-    """The changes the user reported carrying out that registered as no fix
-    (INV-49): stamped, not accepted, and not since registered under the same
-    fix identity. Read from the field, never the state, so a recorded
-    DIAGNOSTIC later superseded still counts."""
-    registered = {
-        fix_identity(a.description)
-        for a in case.proposed_actions or []
-        if a.state == "accepted"
-    }
-    return [
-        a
-        for a in case.proposed_actions or []
-        if a.reported_done_in_turn is not None
-        and a.state != "accepted"
-        and fix_identity(a.description) not in registered
-    ]
-
-
-def reported_change_turns(case: Case) -> list[int]:
-    """The report turns of ``unregistered_reported_changes``."""
-    return [a.reported_done_in_turn for a in unregistered_reported_changes(case)]
 
 
 def _downgraded_workaround(case: Case) -> Any:

@@ -151,6 +151,28 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.9.0",
+        level="MINOR",
+        title=(
+            "`CaseDetail.outcome.closure` gains `statement`, the CLOSED case's "
+            "closing line composed from its outcome record: the line the chat "
+            "states when the case closes, the same for every reader (#2615 "
+            "stage S4c-2a)."
+        ),
+        body=r"""`statement` is null on a record below shape 7, the shape that added the
+reported turns, until `fm-backfill-case-outcome` rewrites it, and `closure`
+stays null where it was. `GET /cases/{case_id}` and `GET /admin/cases/{case_id}` carry it, and
+every response that embeds `CaseDetail`.
+
+The statement is display copy, not contract: its text may change in any
+release without a version step, so a client branches on `reason`. It speaks to
+no particular reader: a `resolution_declined` close reads "Case closed — the
+fix was confirmed to work; the case was not marked resolved.", and a declared
+mitigation reads "the user reported the mitigation stable".
+
+MINOR: a new optional field; nothing existing changes.""",
+    ),
+    ContractChange(
         version="16.8.0",
         level="MINOR",
         title=(

@@ -25,7 +25,6 @@ Reference: investigation-lifecycle-logic.md Section 1.4
 
 import importlib
 import logging
-import math
 import re
 from datetime import UTC, datetime
 from typing import Any, Callable, Iterable, Optional
@@ -66,14 +65,8 @@ from faultmaven.core.investigation.lifecycle_metrics import (
     resolution_cause_leg_total,
 )
 from faultmaven.core.investigation.narration.offers import (
-    MITIGATION_BEFORE_RELIEF,
-    MITIGATION_DECLARED,
-    MITIGATION_PROCEEDED,
-    MITIGATION_RELIEVED,
-    MITIGATION_SEEN_AGAIN,
-    MITIGATION_STILL_PRESENT,
-    at_turn,
     closure_message,
+    mitigation_line,
     readiness_message,
 )
 from faultmaven.core.investigation.offers import (
@@ -91,8 +84,6 @@ from faultmaven.core.investigation.verification_status import (
 )
 from faultmaven.infrastructure.knowledge.runbook_kb import RESULTS_UNREADABLE_CODE
 from faultmaven.modules.case.contracts import (
-    DECLARED_STABLE,
-    PROCEED_UNMITIGATED,
     AnswerKind,
     AnswerVia,
     Case,
@@ -107,6 +98,7 @@ from faultmaven.modules.case.contracts import (
     EvidenceCategory,
     EvidenceNeed,
     InvestigationActionType,
+    MitigationOutcome,
     OfferAnswer,
     OfferBasis,
     OfferKind,
@@ -435,67 +427,28 @@ def shown_milestones(case: "Case") -> list[str]:
     return milestones
 
 
-def _span_words(span) -> str:
-    """A data window in the unit a reader takes in, rounded half up before
-    the unit is picked: minutes under 2 hours, hours under 2 days, then
-    days (#2100, C2)."""
-    seconds = span.total_seconds()
-    n, unit = math.floor(seconds / 60 + 0.5), "minute"
-    if n >= 120:
-        n, unit = math.floor(seconds / 3600 + 0.5), "hour"
-        if n >= 48:
-            n, unit = math.floor(seconds / 86400 + 0.5), "day"
-    return f"about {n} {unit}{'' if n == 1 else 's'}"
-
-
 def mitigation_closure_line(case: "Case") -> Optional[str]:
-    """What the record holds about the case's mitigation, as one line for the
-    engine's closure texts (#2100, D3.3, D5.3): the closure reply, the
-    rca-infeasible propose-close and the report. None with no accepted
-    mitigation. It states each fact that holds, in this order: the user's
-    declaration, the bound relief (with the relief row's data window when
-    ``mitigation_observation`` dates one), the problem seen again, the
-    stall's proceed; with none of them, that no bound re-check is on record,
-    or, for an attempt with no turn, that none can be tied to it. A persistence
-    with no relief, or a relief and a persistence in one turn, is the problem
-    still present, as the outcome statement reads it (#3053 S3d-6, F2: the
-    record cannot order the two; #3120).
-    The word for the user's declaration is "stable", and "stabilized" is
-    never used: the line states the record, not a verdict."""
+    """``narration.offers.mitigation_line`` over the case's mitigation as
+    ``mitigation_observation`` reads it now (#2100): the decide-time
+    rca-infeasible propose-close and the record's stored
+    ``closure.statement``. Every reader of the record composes from its
+    ``mitigation`` instead (#3140 S4c-2a). None with no accepted mitigation."""
     seen = mitigation_observation(case)
     if seen is None:
         return None
-    clauses = []
-    if seen.disposition == DECLARED_STABLE:
-        clauses.append(MITIGATION_DECLARED + at_turn(seen.disposition_turn))
-    relief, present = seen.relief_turn, seen.present_turn
-    still = present is not None and relief in (None, present)
-    if seen.relief_turn is not None and not still:
-        later = " and a later fix" if seen.fix_before_relief else ""
-        clause = f"{MITIGATION_RELIEVED}{later} (turn {seen.relief_turn})"
-        if seen.span is not None:
-            clause += f", and the data it cites covers {_span_words(seen.span)}"
-        clauses.append(clause)
-    if still:
-        clauses.append(f"{MITIGATION_STILL_PRESENT} (turn {seen.present_turn})")
-    elif seen.present_turn is not None:
-        clauses.append(
-            f"{MITIGATION_SEEN_AGAIN} {seen.present_turn}"
-            + (MITIGATION_BEFORE_RELIEF if seen.holding else "")
+    span = seen.span.total_seconds() if seen.span is not None else None
+    return mitigation_line(
+        MitigationOutcome(
+            attempt_turn=seen.attempt_turn,
+            relief_turn=seen.relief_turn,
+            present_turn=seen.present_turn,
+            holding=seen.holding,
+            span_seconds=span,
+            fix_before_relief=seen.fix_before_relief,
+            disposition=seen.disposition,
+            disposition_turn=seen.disposition_turn,
         )
-    if seen.disposition == PROCEED_UNMITIGATED:
-        clauses.append(MITIGATION_PROCEEDED + at_turn(seen.disposition_turn))
-    if not clauses and seen.attempt_turn is None:
-        clauses.append(
-            "a mitigation was applied; its attempt is undated, so no re-check can "
-            "be tied to it"
-        )
-    elif not clauses:
-        clauses.append(
-            f"a mitigation was applied{at_turn(seen.attempt_turn)}; no re-check bound to "
-            "the problem is on record"
-        )
-    return "; ".join(clauses)
+    )
 
 
 def _fix_documented_not_applied(case: "Case") -> bool:
@@ -600,7 +553,7 @@ def derive_closure_reason(case: "Case") -> ClosureReason:
       additionally explains why RCA stopped, so letting the other win would
       shadow the more informative fact every time. It asserts nothing about
       the mitigation: the closure texts state its record beside it
-      (``mitigation_closure_line``), a relapse included.
+      (``narration.offers.mitigation_line``), a relapse included.
     - ``mitigation_sufficient`` — a mitigation verified by a bound re-check and
       still holding, or declared stable by the user with no bound re-check
       seeing the problem present after the declaration as its latest
