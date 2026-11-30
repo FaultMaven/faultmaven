@@ -444,6 +444,48 @@ POSITIVE = [
     ),
 ]
 
+#: #3175: a MySQL-family client's glued `-p<password>`, on a shell command
+#: line: (text, the password).
+_MYSQL_FLAGS = [
+    ("mysql -u root -pHunter2Hunter2!", "Hunter2Hunter2!"),
+    ("mysqldump -uroot -ps3cr3t db > x.sql", "s3cr3t"),
+    ("mariadb -pS3cret", "S3cret"),
+    ("mysqladmin -u root -p'pa ss' status", "pa ss"),
+    ("sudo mysql -h db -pS3cret -e 'show databases'", "S3cret"),
+    ("mysql -u root \\\n  -pS3cret", "S3cret"),
+    ("mysql -u root \\\r\n -pS3cret db", "S3cret"),
+    ("$ mysql --user=root -pX9y", "X9y"),
+    ("/usr/bin/mysql -pS3cret", "S3cret"),
+    ('"/usr/bin/mysql" -uroot -pS3cret', "S3cret"),
+    ('"C:\\Program Files\\MySQL\\bin\\mysql.exe" -uroot -pS3cret', "S3cret"),
+    ("MYSQL.EXE -uroot -pS3cret", "S3cret"),
+    ("mysql.exe -pS3cret", "S3cret"),
+    ("kubectl exec db -- mysql -uroot -pS3cret", "S3cret"),
+    ("docker exec -it db mysql -uroot -pS3cret", "S3cret"),
+    *[
+        (f"{client} -pS3cret", "S3cret")
+        for client in ("mysqlpump", "mysqlbinlog", "mysqlsh", "mysql_upgrade")
+    ],
+    ("mariadb-dump -pS3cret", "S3cret"),
+    ("mysql -e 'select 1; select 2' -pS3cret", "S3cret"),
+    ('mysql -e "a | b" -pS3cret', "S3cret"),
+    ("mysql -uroot -p$MYSQL_PWD", "$MYSQL_PWD"),
+    ('mysql -uroot -p"$PW"', "$PW"),
+    ("mysql -uroot -p -pS3cret", "S3cret"),
+    ("mysql -h mysql:3306 -uroot -pS3cret", "S3cret"),
+    ("mysql -u'mysql' -pS3cret", "S3cret"),
+    ("mysql -p1:2:3", "1:2:3"),
+    ('test: ["CMD-SHELL", "mysqladmin ping -uroot -pS3cret"]', "S3cret"),
+    (
+        "0 2 * * * /usr/local/bin/mysqldump -u backup -pB4ckup! db | gzip > /b.gz",
+        "B4ckup!",
+    ),
+]
+POSITIVE += [
+    (f"mysql-p-{i}", text, "PASSWORD", value)
+    for i, (text, value) in enumerate(_MYSQL_FLAGS)
+]
+
 
 @pytest.mark.parametrize(
     "text,entity_type,secret", [r[1:] for r in POSITIVE], ids=[r[0] for r in POSITIVE]
@@ -927,7 +969,43 @@ JUSTIFIED = {
     "ASIAPACIFICSOUTHEAST region list": [("AWS_ACCESS_KEY", "ASIAPACIFICSOUTHEAST")],
 }
 
-NEGATIVE = P11 + LINES + REVIEW_LINES + ["Token: expired"]
+#: #3175: `-p` alone, a port or a port mapping, another tool's `-p`, a word
+#: that only holds a client's name, and prose.
+MYSQL_LINES = [
+    "mysql -p",
+    "mysql -u root -p",
+    "mysql -u root -p mydb",
+    "mysql -P 3306 -h db",
+    "ssh -p 22 host",
+    "mkdir -p /var/lib/mysql",
+    "mkdir -p /var/lib/mysql && chown mysql /x",
+    "docker run -p 3306:3306 mysql:8",
+    "apt install mysql-client -y -p",
+    "the mysql -p flag prompts for a password",
+    "mysql -u root -p\nEnter password:",
+    "cp -p a b && mysql -uroot",
+    "mysql -e 'select 1' | grep -pfoo",
+    "mysql -u root -p${MYSQL_PWD}",
+    "mysql -p$(cat /run/pw)",
+    "mysql -p<password>",
+    "mysql -p[REDACTED:password]",
+    "docker run -d --name mysql -p3306:3306 mysql:8",
+    "docker run --name mysql -p127.0.0.1:3306:3306 mysql:8",
+    "docker run --name mysql -p[::1]:3306:3306 mysql",
+    "docker run --name mysql -p3306-3310:3306-3310 mysql",
+    "docker run mysql -p3306:3306/tcp",
+    "nmap mysql -p3306,33060",
+    "nmap mysql -p1-1000",
+    "docker run --name=mysql -pS3cret img",
+    "ssh root@mysql -p2222",
+    "ssh mysql -p2222",
+    "ls /tmp/mysql.sock -pX",
+    "image:mysql -pX",
+    "mysql -ptrue",
+    "mysql -pnull",
+]
+
+NEGATIVE = P11 + LINES + REVIEW_LINES + MYSQL_LINES + ["Token: expired"]
 
 
 def test_the_corpus_is_the_size_the_issue_asks_for():
@@ -1140,11 +1218,20 @@ _UNICODE = [
     "\u0130\n10.0.0.5password:\n    520",
     "\u0130\n10.0.0.5password=\n520",
 ]
+#: #3175 R5: a `-p` read across two continuations ends two lines past its
+#: client, outside the `"keyed"` scope (one pass missed it, a second pass and
+#: the ungated scan read it). One continuation at most: the two-line form is
+#: read in one pass, the three-line form in none.
+_CONTINUED = [
+    f"{lead}mysql \\\n{more} -e 'token=a'b c' -pS3cret"
+    for lead in ("", "\u0130 ")
+    for more in (" -u root \\\n", "")
+]
 
 
 @pytest.mark.parametrize(
     "text",
-    [r[1] for r in POSITIVE] + NEGATIVE + _UNICODE,
+    [r[1] for r in POSITIVE] + NEGATIVE + _UNICODE + _CONTINUED,
 )
 def test_gating_finds_what_an_ungated_scan_finds(text):
     assert find_redaction_spans(text, SANITIZER_PATTERNS) == find_redaction_spans(
@@ -1224,6 +1311,8 @@ _ATOMS = [
     "-----BEGIN PRIVATE KEY-----MIIEowIBAAKCAQEA7bq98EXAMPLE-----END PRIVATE KEY-----",
     "--password Hunter2pw",
     "X-Auth-Token: 9f8e7d6c5b4a",
+    "mysql -uroot -pS3cret",
+    "mysqldump -u x \\\n -pB4ckup!",
 ]
 #: Glue between atoms: nothing, separators, and a letter, a digit, a hex
 #: letter — what makes one span's edge another's context.
@@ -1600,6 +1689,7 @@ _JWT = (
                 f"Authorization: Bearer {_JWT}",
                 f"callback id_token={_JWT}",
                 f'{{"access_token": "{_JWT}"}}',
+                f"mysql -uroot -p{_JWT}",
             ],
         ),
         (
@@ -1704,7 +1794,8 @@ _GEN_ATOMS = [
     "İ", "ı", "K8s_secret_0123456789abcdef0123456789abcdef", "ошибка", "失败", "é",
     "the bearer of bad news", "Token: expired", "users see password: incorrect",
     "--password Hunter2pw", "--token Zk91abc", "def f(password: str)", "if password == '':",
-    "PWD=/home/runner", "failed_password: 520",
+    "PWD=/home/runner", "failed_password: 520", "mysql -uroot -pS3cret",
+    "/usr/bin/mysqldump -u x \\\n -p'pa ss'", "ls mysql -plah",
 ]  # fmt: skip
 _GEN_GLUE = ["", "", " ", " ", "\n", "\r\n", "\t", "_", "-", ".", ":", "=", "/", "@", ",", ";",
              "x", "5", "E", '"', "'", "(", ")", "\\n", "%3D", "#"]  # fmt: skip
@@ -1806,6 +1897,7 @@ def test_the_finder_agrees_with_an_independent_reference():
         "x)PWD: \n k8s_secret_0123456789abcdef0123456789abcdef.",
         "token=" + _JWT + ".",
         "password='x y';[REDACTED:token]_DB_PASSWORD:Optional[str]",
+        *_CONTINUED,
     ],
 )
 def test_a_shape_the_round_three_fuzz_found_is_idempotent(sanitizer, text):
@@ -1959,6 +2051,16 @@ _HOSTILE = {
     "block-tag-colons": (lambda n: "password " + ":!" * n + "\n  v\n", 256, 1),
     "gitlab-run": (lambda n: "glpat-" * n, 128, 1),
     "gitlab-short-tokens": (lambda n: "glpat-0123456789abcdefghi " * n, 64, 1),
+    # #3175: clients with no `-p`, each an attempt that reads its command's
+    # words; without the stop at the next client, each read the rest of the
+    # line. Inside quotes too: an escaped quote, or one quote holding clients.
+    "mysql-clients": (lambda n: "mysql " * n, 64, 1),
+    "mysql-flag-words": (lambda n: "mysql -u x " * n, 64, 1),
+    "mysql-plain-words": (lambda n: "mysql a b c d " * n, 32, 1),
+    "mysql-path-clients": (lambda n: "/x/mysql " * n, 64, 1),
+    "mysql-open-quotes": (lambda n: "mysql 'a " * n, 64, 1),
+    "mysql-escaped-quotes": (lambda n: 'mysql \\"a ' * n, 64, 1),
+    "mysql-clients-in-quotes": (lambda n: 'mysql "' + 'a mysql b\\" ' * n, 32, 1),
 }
 
 
@@ -2327,6 +2429,42 @@ def test_a_flag_still_takes_its_value(sanitizer, text, value):
         text, SANITIZER_PATTERNS
     )
     assert value not in sanitizer.apply_regex_redaction(text, {})
+
+
+#: #3175's stated costs, each what the shared grammar reads (the values).
+_MYSQL_COSTS = [
+    # R1: a whole port, range, list or mapping is not read, a password too.
+    ("mysql -u root -p12345", []),
+    ("mysql -p1234-5678", []),
+    ("mysql -p123:456", []),
+    # R2: a single-dash `p…` word after a word that names a client.
+    ("kubectl logs mysql -previous", ["revious"]),
+    ("the mysql -purge option", ["urge"]),
+    ("ls mysql -plah", ["lah"]),
+    ("cp /etc/mysql -pr /bak", ["r"]),
+    ("mysql -uUSER -pYOUR_PASSWORD db", ["YOUR_PASSWORD"]),
+    # R4: an unbraced variable is read, as `password=$PW` is.
+    ("mysql -uroot -p$$X", ["$$X"]),
+    # R5: a `-p` on the third line or later.
+    ("mysql \\\n -u root \\\n -pS3cret", []),
+    # R6: a client and a blank inside a quoted argument stop the read; an
+    # exempt `-p` word is not passed; tails; a capitalised client.
+    ('mysql -e "use mysql ; select 1" -pS3cret', []),
+    ("mysql -p3306 -pS3cret", []),
+    ("mysql -uroot -p`cat pw`", ["`cat"]),
+    ("mysql -uroot -pa\\ b db", ["a\\"]),
+    ("mysql -uroot -p$'a b' db", ["$'a"]),
+    ("MySQL -pS3cret", []),
+]
+
+
+@pytest.mark.parametrize("text,values", _MYSQL_COSTS)
+def test_the_mysql_flags_stated_costs_hold(text, values):
+    """Pinned, so a change to one is a decision, not a drift."""
+    assert [v for _, v in _spans(text)] == values
+    assert find_redaction_spans(text, _UNGATED) == find_redaction_spans(
+        text, SANITIZER_PATTERNS
+    )
 
 
 _PACK = (

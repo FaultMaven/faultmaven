@@ -419,6 +419,39 @@ _NOT_A_PATH = _not_the_whole_value(
     r"(?:[/~]|~?(?-i:\[path\]))(?:[\w./@+-]|(?-i:\[[a-z][a-z0-9_]*\]))*+"
 )
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
+#: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`;
+#: not `root@mysql`, `--name=mysql`, `mysql-client` or `/var/lib/mysql/x`).
+#: Lower case, as commands are typed, except with `.exe` (`MYSQL.EXE`).
+_MYSQL_NAMES = (
+    r"(?:mysql(?:dump|admin|import|check|show|slap|pump|binlog|sh|_upgrade)?"
+    r"|mariadb(?:-?(?:dump|admin|import|check|show|slap|binlog|upgrade))?)"
+)
+_MYSQL_CLIENT = (
+    rf"(?<![\w.@=:-])(?:{_MYSQL_NAMES}(?!\.)|(?i:{_MYSQL_NAMES}\.exe))(?![\w./-])"
+)
+#: Not where the next attempt starts (a client, an optional closing quote, a
+#: blank or `\`-newline): no attempt reads past it, in a word or in quotes.
+_NOT_A_CLIENT = rf"""(?!{_MYSQL_CLIENT}["']?+(?=[ \t]|\\\r?\n))"""
+#: One word of the command: a quoted argument, read whole, or a run to a
+#: blank, a quote or a shell separator. Never a glued `-p…`: that is the
+#: value, or, exempt, where the read ends.
+_COMMAND_WORD = (
+    rf"""(?!-p\S)(?:"(?:\\.|{_NOT_A_CLIENT}[^"\\\r\n])*+"|'(?:{_NOT_A_CLIENT}"""
+    rf"""[^'\r\n])*+'|{_NOT_A_CLIENT}[^\s|;&<>"'])++"""
+)
+#: A `-p` value that is, whole, a port or a port mapping (`-p3306:3306/tcp`,
+#: `-p127.0.0.1:80:80`, `-p1-1000`), as `docker run` and `nmap` write one.
+_NOT_A_PORT = _not_the_whole_value(
+    r"(?:(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]{2,45}\]):)?"
+    r"\d{1,5}(?:[-,]\d{1,5})*(?::\d{1,5}(?:[-,]\d{1,5})*)?(?:/(?:tcp|udp))?"
+)
+#: The client's glued `-p<password>`, after its other words on its line and
+#: at most one `\`-newline continuation, so the match ends on the line after.
+_MYSQL_PASSWORD_FLAG = (
+    rf"""{_MYSQL_CLIENT}["']?+(?:[ \t]++{_COMMAND_WORD})*?"""
+    rf"(?:[ \t]*+\\\r?\n[ \t]*+(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)?"
+    rf"|[ \t]++)-p{_NOT_A_PORT}{_VALUE}"
+)
 
 
 def _pattern(
@@ -636,6 +669,16 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     # `pwd` is also the working directory (`PWD=/home/app` in every env
     # dump): a path is not its password.
     *_keyed("PASSWORD", r"pwd", ("pwd",), value_guard=_NOT_A_PATH),
+    # A MySQL-family client's `-p<password>`, glued as its docs write it: on
+    # other tools `-p` is a port, a path or a flag (`ssh -p 22`, `mkdir -p`).
+    _pattern(
+        "PASSWORD",
+        _MYSQL_PASSWORD_FLAG,
+        0,
+        ("mysql", "mariadb"),
+        scope="keyed",
+        names_a_value=True,
+    ),
     # A secret or a token named `namespace/name` is a Kubernetes object, not
     # its value (`Secret: monitoring/grafana-admin not found`).
     *_keyed("SECRET", r"secret(?:[_-]?key)?", ("secret",), value_guard=_NOT_A_K8S_REF),
