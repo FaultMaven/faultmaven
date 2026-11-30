@@ -153,8 +153,8 @@ loses no round; the last it prints, the open one, is the Queue you post to:
 2. **Each issue row**, taking the first that matches: **closed**, nothing to do; **open with its PR merged**, close it
    if everything it asked for is delivered, else edit it down to the remainder, title and body; **`pulled`, or its PR
    closed unmerged**, `pile:blocked` with `**Blocked on:** an owner ruling on …` naming what stopped it, unless an
-   owner ruling recorded since then places it or it is a finding's fix pulled at its bounds (*Filing what you find*),
-   which stays in `pile:ready`.
+   owner ruling recorded since then places it or it is a finding's fix pulled at its bounds or at its first fix delta
+   (*Filing what you find*), which stays in `pile:ready`.
 
 ## 2. Propose
 
