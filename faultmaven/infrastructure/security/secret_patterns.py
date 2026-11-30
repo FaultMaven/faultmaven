@@ -80,6 +80,10 @@ class RedactionPattern:
     value a key names, and when that value is a provider token (a JWT, an
     ``sk-`` key) the token's own pattern types it, so one secret has one
     placeholder however it is spelled.
+
+    ``then``, when set, reads on from each match's end, match after match
+    (``_chained``), each a span too, while the run stays on the match's two
+    lines: a client's later ``-p`` values (#3175).
     """
 
     entity_type: str
@@ -88,6 +92,7 @@ class RedactionPattern:
     scope: str = "text"
     hint: Optional["re.Pattern[str]"] = None
     names_a_value: bool = False
+    then: Optional["re.Pattern[str]"] = None
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``, once.
@@ -419,25 +424,36 @@ _NOT_A_PATH = _not_the_whole_value(
     r"(?:[/~]|~?(?-i:\[path\]))(?:[\w./@+-]|(?-i:\[[a-z][a-z0-9_]*\]))*+"
 )
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
-#: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`;
-#: not `root@mysql`, `--name=mysql`, `mysql-client` or `/var/lib/mysql/x`).
-#: Lower case, as commands are typed, except with `.exe` (`MYSQL.EXE`).
+#: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
+#: `\nmysql` in a JSON string, a recipe's `@mysql`, `CMD=mysql`; not
+#: `root@mysql`, `--name=mysql`, `mysql-client` or `/var/lib/mysql/x`).
+#: Lower case, as commands are typed, except with `.exe` (`MYSQL.EXE`). A key
+#: before `=` is a plain word, up to 32 characters (no fixed-width lookbehind
+#: reads further).
 _MYSQL_NAMES = (
     r"(?:mysql(?:dump|admin|import|check|show|slap|pump|binlog|sh|_upgrade)?"
     r"|mariadb(?:-?(?:dump|admin|import|check|show|slap|binlog|upgrade))?)"
 )
+_PLAIN_KEY = "|".join(rf"(?<=(?<![\w.-])[A-Za-z_]\w{{{n}}}=)" for n in range(32))
 _MYSQL_CLIENT = (
-    rf"(?<![\w.@=:-])(?:{_MYSQL_NAMES}(?!\.)|(?i:{_MYSQL_NAMES}\.exe))(?![\w./-])"
+    rf"(?=[mM])(?:(?<![\w.@=:-])|{ESCAPE_BOUNDARY}|(?<=(?<!\S)@)|(?<==)(?:{_PLAIN_KEY}))"
+    rf"(?:{_MYSQL_NAMES}(?!\.)|(?i:{_MYSQL_NAMES}\.exe))(?![\w./-])"
 )
 #: Not where the next attempt starts (a client, an optional closing quote, a
-#: blank or `\`-newline): no attempt reads past it, in a word or in quotes.
-_NOT_A_CLIENT = rf"""(?!{_MYSQL_CLIENT}["']?+(?=[ \t]|\\\r?\n))"""
+#: blank or `\`-newline): no attempt reads past it, anywhere in a word.
+_N = rf"""(?!{_MYSQL_CLIENT}["']?+(?=[ \t]|\\\r?\n))"""
+#: A `-p` value a pass has already replaced: a placeholder, a marker, a stand-in.
+_READ_VALUE = (
+    r"""["']?+(?:<[A-Za-z][\w-]*>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]"""
+    r"""|\[[A-Z][A-Z0-9_]*_REDACTED\])["']?+[,;.)\]}]*+(?!\S)"""
+)
 #: One word of the command: a quoted argument, read whole, or a run to a
-#: blank, a quote or a shell separator. Never a glued `-p…`: that is the
+#: blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes the next character
+#: (`\"` is no quote). Never a glued `-p…` unless already read: that is the
 #: value, or, exempt, where the read ends.
 _COMMAND_WORD = (
-    rf"""(?!-p\S)(?:"(?:\\.|{_NOT_A_CLIENT}[^"\\\r\n])*+"|'(?:{_NOT_A_CLIENT}"""
-    rf"""[^'\r\n])*+'|{_NOT_A_CLIENT}[^\s|;&<>"'])++"""
+    rf"""(?!-p(?!{_READ_VALUE}|\\\r?\n)\S)(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
+    rf"""(?:{_N}[^'\r\n])*+'|{_N}(?:[^\s|;&"'\\]|\\{_N}[^\r\n]|(?<=>)&|&(?=>)))++"""
 )
 #: A `-p` value that is, whole, a port or a port mapping (`-p3306:3306/tcp`,
 #: `-p127.0.0.1:80:80`, `-p1-1000`), as `docker run` and `nmap` write one.
@@ -445,13 +461,16 @@ _NOT_A_PORT = _not_the_whole_value(
     r"(?:(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]{2,45}\]):)?"
     r"\d{1,5}(?:[-,]\d{1,5})*(?::\d{1,5}(?:[-,]\d{1,5})*)?(?:/(?:tcp|udp))?"
 )
-#: The client's glued `-p<password>`, after its other words on its line and
-#: at most one `\`-newline continuation, so the match ends on the line after.
-_MYSQL_PASSWORD_FLAG = (
-    rf"""{_MYSQL_CLIENT}["']?+(?:[ \t]++{_COMMAND_WORD})*?"""
-    rf"(?:[ \t]*+\\\r?\n[ \t]*+(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)?"
-    rf"|[ \t]++)-p{_NOT_A_PORT}{_VALUE}"
+#: The next glued `-p<password>`, after the command's other words: on its
+#: line, or after one `\`-newline (between words or after `-p`), so a match
+#: ends on the line after. The first follows the client; each later one is
+#: read on from the last (``_chained``), so every value is one span.
+_MYSQL_NEXT_FLAG = (
+    rf"(?:[ \t]++{_COMMAND_WORD})*?(?:[ \t]*+\\\r?\n[ \t]*+"
+    rf"(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)?-p(?!\\\r?\n)"
+    rf"|[ \t]++-p(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n))){_NOT_A_PORT}{_VALUE}"
 )
+_MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
 
 
 def _pattern(
@@ -462,6 +481,7 @@ def _pattern(
     scope: str = "token",
     hint: Optional[str] = None,
     names_a_value: bool = False,
+    then: Optional[str] = None,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
@@ -470,6 +490,7 @@ def _pattern(
         scope,
         re.compile(hint) if hint else None,
         names_a_value,
+        re.compile(then, flags) if then else None,
     )
 
 
@@ -678,6 +699,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         ("mysql", "mariadb"),
         scope="keyed",
         names_a_value=True,
+        then=_MYSQL_NEXT_FLAG,
     ),
     # A secret or a token named `namespace/name` is a Kubernetes object, not
     # its value (`Secret: monitoring/grafana-admin not found`).
@@ -873,6 +895,26 @@ def _finditer(
         matches.append(match)
         pos = max(match.end(), match.start() + 1)
     return matches
+
+
+def _chained(
+    pattern: RedactionPattern, text: str, match: "re.Match[str]"
+) -> List["re.Match[str]"]:
+    """``match``, then each match of ``pattern.then`` from the last one's end,
+    while the run crosses at most one newline in all: the ``"keyed"`` scope's
+    two lines."""
+    links = [match]
+    crossed = text.find("\n", match.start(), match.end()) != -1
+    while pattern.then is not None:
+        link = pattern.then.match(text, links[-1].end())
+        if link is None:
+            break
+        newline = text.find("\n", link.start(), link.end()) != -1
+        if crossed and newline:
+            break
+        crossed = crossed or newline
+        links.append(link)
+    return links
 
 
 def _keyed_matches(
@@ -1119,7 +1161,9 @@ def _detect(
         group = pattern.span_group
         entity_type = pattern.entity_type
         names_a_value = pattern.names_a_value
-        for match in matches:
+        for match in (
+            link for found in matches for link in _chained(pattern, text, found)
+        ):
             start, end = match.span(group)
             if start == -1:  # the span group did not take part
                 start, end = match.span()
