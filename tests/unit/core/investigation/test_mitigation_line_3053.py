@@ -186,7 +186,7 @@ def _m(**fields) -> MitigationOutcome:
         (
             OutcomeChange.MITIGATION_DECLARED,
             _m(disposition="declared_stable", disposition_turn=7),
-            "you reported the mitigation stable (turn 7)",
+            "the user reported the mitigation stable (turn 7)",
         ),
         (
             OutcomeChange.MITIGATION_PROCEEDED,
@@ -320,7 +320,7 @@ def test_a_declaration_states_while_effective_and_a_proceed_states():
     _declared(case, 7)
     declared = _record(case)
     assert _statement(before, declared) == (
-        f"{HEAD}you reported the mitigation stable (turn 7)."
+        f"{HEAD}the user reported the mitigation stable (turn 7)."
     )
     _relapse(case, 8)
     assert _statement(before, _record(case)) == (

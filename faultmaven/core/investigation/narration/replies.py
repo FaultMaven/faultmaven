@@ -3,7 +3,8 @@ rendered from the record (#2811 S2b-2b).
 
 Whether a cause is identified, the resolution's record lines and the
 closure's reason and mitigation line are the record's
-(``cause.identification_leg``, ``resolution.statement``, ``closure``), and so
+(``cause.identification_leg``, ``resolution.statement``, ``closure``,
+``mitigation``), and so
 are the attempts the closed reply and the confirming solution name
 (``attempts``, #2811 S2c-1). The texts the confirmation names besides are the
 case's own content, read through one typed accessor, ``ResolutionContent``
@@ -28,7 +29,7 @@ from faultmaven.modules.case.contracts import (
 )
 
 from .fix_verification import Content
-from .offers import mitigation_sentence
+from .offers import mitigation_line, mitigation_sentence
 
 #: The root line of a confirmation with no cause-identification leg (#1906
 #: D5.1): no conclusion is named as the root cause.
@@ -132,27 +133,29 @@ def confirmation_params_of(
 
 
 #: The status line a confirmed close opens its reply with, one per reason, so
-#: the user can tell at a glance what was preserved.
+#: a reader can tell at a glance what was recorded. Each speaks to no
+#: particular reader: the published closure statement is the same text
+#: (#3140 S4c-2a, ruled copy C1 and C3).
 _CLOSED_REPLIES: Mapping[ClosureReason, str] = closure_reason_table(
     {
         ClosureReason.INQUIRY_ONLY: "Case closed without investigation.",
         ClosureReason.CLOSED_FALSE_ALARM: (
             "Case closed as a false alarm — the reported problem was not "
-            "present. The evidence is preserved in the closure summary."
+            "present. The evidence is recorded in the case."
         ),
         ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE: (
             "Case closed — insufficient evidence to ground a cause. "
-            "Residual candidates and the missing data are preserved in the "
-            "closure summary."
+            "Residual candidates and the missing data are recorded in the "
+            "case."
         ),
         ClosureReason.CLOSED_RESTATEMENT_HELD: (
             "Case closed — a cause was supported by the evidence but never "
             "stated distinctly from the problem. The candidates and what the "
-            "cause still needs are preserved in the closure summary."
+            "cause still needs are recorded in the case."
         ),
         ClosureReason.RESOLUTION_DECLINED: (
-            "Case closed — the fix was confirmed to work; you chose not to "
-            "mark it resolved."
+            "Case closed — the fix was confirmed to work; the case was not "
+            "marked resolved."
         ),
         # The record-free fallback, and the line when a fix carried out was
         # seen failing: else the record says whether the fix was carried out
@@ -286,7 +289,7 @@ def terminal_status_line(
     the closure reason's line (``closed_line``, from the record's
     identification leg and attempts; a CLOSED case always carries a reason).
     What it says about a mitigation is the record's ``line``
-    (``closure.statement``, #2100): it replaces the ``mitigation_sufficient``
+    (``mitigation_line``, #2100): it replaces the ``mitigation_sufficient``
     line and follows the reasons in ``_MITIGATION_LINE_FOLLOWS``."""
     if state == CaseState.RESOLVED:
         return "Case resolved."
@@ -298,3 +301,23 @@ def terminal_status_line(
     if reason == ClosureReason.MITIGATION_SUFFICIENT:
         return f"Case closed — {line}; root-cause analysis was deferred."
     return f"{closed_line(reason, leg, attempts, reported)} {mitigation_sentence(line)}"
+
+
+def closure_statement(record: CaseOutcome) -> Optional[str]:
+    """A closed case's closing line, composed from its record alone (#3140
+    S4c-2a): ``terminal_status_line`` over the closure's reason, the cause's
+    identification leg, the attempts, ``reported_change_turns`` and the
+    mitigation's line (``mitigation_line``). The chat's closing line and the
+    API's ``outcome.closure.statement`` are this one text. None when the
+    record holds no closure reason."""
+    reason = record.closure.reason
+    if reason is None:
+        return None
+    return terminal_status_line(
+        CaseState.CLOSED,
+        reason,
+        mitigation_line(record.mitigation),
+        leg=record.cause.identification_leg,
+        attempts=record.attempts,
+        reported=record.reported_change_turns,
+    )

@@ -145,6 +145,7 @@ from faultmaven.modules.case.contracts import (
     ResolutionVerdict,
     UnboundRecheck,
     WritePoint,
+    reported_change_turns,
 )
 
 if TYPE_CHECKING:
@@ -409,6 +410,9 @@ def compute_case_outcome(
             ),
             cause=_cause(case, subjects, status, held_open),
             attempts=attempts,
+            # Derived fresh, like ``mitigation`` (#3140 S4c-2a): the fold's
+            # one read of the actions for it, a declared source.
+            reported_change_turns=reported_change_turns(case),
             demotions=list(prior.demotions) if prior is not None else [],
             resolution=_resolution(fold, status),
             unbound_rechecks=unbound,
@@ -503,10 +507,24 @@ def _shape_6(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome
     )
 
 
+def _shape_7(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
+    """Shape 6 -> 7 (#3140 S4c-2a): the identity. Shape 7 adds
+    ``reported_change_turns``, not a carried verdict, so every fold derives
+    it fresh and nothing stored is rewritten."""
+    return prior
+
+
 #: Each shape's step from the shape below it, in order; a record is moved one
 #: step at a time to ``CURRENT_OUTCOME_SHAPE``, each step run only on a record
 #: of exactly the shape below its own. A shape change adds its step here.
-SHAPE_STEPS = {2: _shape_2, 3: _shape_3, 4: _shape_4, 5: _shape_5, 6: _shape_6}
+SHAPE_STEPS = {
+    2: _shape_2,
+    3: _shape_3,
+    4: _shape_4,
+    5: _shape_5,
+    6: _shape_6,
+    7: _shape_7,
+}
 
 
 def _upgraded(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:

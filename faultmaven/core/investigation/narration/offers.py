@@ -31,13 +31,17 @@ decide-time message (``ResolutionReadiness.message``) keeps the ask without
 it.
 """
 
+import math
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from faultmaven.modules.case.contracts import (
+    DECLARED_STABLE,
+    PROCEED_UNMITIGATED,
     CaseOutcome,
     CauseOutcome,
     ClosureEligibility,
     ConfirmationGap,
+    MitigationOutcome,
     PoolEmptyReason,
     ResolutionReason,
 )
@@ -51,13 +55,14 @@ if TYPE_CHECKING:
 
 
 def mitigation_sentence(line: str) -> str:
-    """``mitigation_closure_line``'s line standing as a sentence of its own."""
+    """``mitigation_line``'s line standing as a sentence of its own."""
     return f"{line[:1].upper()}{line[1:]}."
 
 
-#: The phrases ``mitigation_closure_line`` is built from (#2100), which the
-#: outcome statement states or reads too (#3053 S3d-4).
-MITIGATION_DECLARED = "you reported the mitigation stable"
+#: The phrases ``mitigation_line`` is built from (#2100), which the outcome
+#: statement states or reads too (#3053 S3d-4). Each speaks to no particular
+#: reader (#3140 S4c-2a, ruled copy C2).
+MITIGATION_DECLARED = "the user reported the mitigation stable"
 MITIGATION_PROCEEDED = "the investigation went on before the mitigation was verified"
 MITIGATION_RELIEVED = "the problem was observed relieved after the mitigation"
 MITIGATION_SEEN_AGAIN = "the problem was seen again at turn"
@@ -68,6 +73,68 @@ MITIGATION_STILL_PRESENT = "the problem was still present after the mitigation"
 def at_turn(turn: Optional[int]) -> str:
     """`` (turn t)``, or nothing for no turn: never "(turn None)"."""
     return f" (turn {turn})" if turn is not None else ""
+
+
+def _span_words(seconds: float) -> str:
+    """A data window in the unit a reader takes in, rounded half up before
+    the unit is picked: minutes under 2 hours, hours under 2 days, then
+    days (#2100, C2)."""
+    n, unit = math.floor(seconds / 60 + 0.5), "minute"
+    if n >= 120:
+        n, unit = math.floor(seconds / 3600 + 0.5), "hour"
+        if n >= 48:
+            n, unit = math.floor(seconds / 86400 + 0.5), "day"
+    return f"about {n} {unit}{'' if n == 1 else 's'}"
+
+
+def mitigation_line(m: Optional[MitigationOutcome]) -> Optional[str]:
+    """What the record holds about the case's mitigation, as one line for the
+    engine's closure texts (#2100, D3.3, D5.3), composed from the record's
+    ``mitigation`` (#3140 S4c-2a): the closure reply and the published
+    closure statement, the rca-infeasible propose-close and the report.
+    None with no accepted mitigation. It states each fact that holds, in
+    this order: the user's declaration, the bound relief (with the relief
+    row's data window when one is dated), the problem seen again, the
+    stall's proceed; with none of them, that no bound re-check is on record,
+    or, for an attempt with no turn, that none can be tied to it. A
+    persistence with no relief, or a relief and a persistence in one turn,
+    is the problem still present, as the outcome statement reads it (#3053
+    S3d-6, F2: the record cannot order the two; #3120).
+    The word for the user's declaration is "stable", and "stabilized" is
+    never used: the line states the record, not a verdict."""
+    if m is None:
+        return None
+    clauses = []
+    if m.disposition == DECLARED_STABLE:
+        clauses.append(MITIGATION_DECLARED + at_turn(m.disposition_turn))
+    relief, present = m.relief_turn, m.present_turn
+    still = present is not None and relief in (None, present)
+    if relief is not None and not still:
+        later = " and a later fix" if m.fix_before_relief else ""
+        clause = f"{MITIGATION_RELIEVED}{later} (turn {relief})"
+        if m.span_seconds is not None:
+            clause += f", and the data it cites covers {_span_words(m.span_seconds)}"
+        clauses.append(clause)
+    if still:
+        clauses.append(f"{MITIGATION_STILL_PRESENT} (turn {present})")
+    elif present is not None:
+        clauses.append(
+            f"{MITIGATION_SEEN_AGAIN} {present}"
+            + (MITIGATION_BEFORE_RELIEF if m.holding else "")
+        )
+    if m.disposition == PROCEED_UNMITIGATED:
+        clauses.append(MITIGATION_PROCEEDED + at_turn(m.disposition_turn))
+    if not clauses and m.attempt_turn is None:
+        clauses.append(
+            "a mitigation was applied; its attempt is undated, so no re-check can "
+            "be tied to it"
+        )
+    elif not clauses:
+        clauses.append(
+            f"a mitigation was applied{at_turn(m.attempt_turn)}; no re-check bound to "
+            "the problem is on record"
+        )
+    return "; ".join(clauses)
 
 
 #: The NEEDS_INFO frame's opening line and its data sentence, shared by the
@@ -591,7 +658,7 @@ def record_params(
     resolution = outcome.resolution
     composer = params.get("composer")
     if code == OfferCode.RCA_INFEASIBLE_CLOSE:
-        return {**params, "closure_line": outcome.closure.statement}
+        return {**params, "closure_line": mitigation_line(outcome.mitigation)}
     if code in (OfferCode.BACKSTOP_RESOLVE, OfferCode.DEFERRED_RESOLVE):
         return {
             **params,

@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.8.0",
+  "contractVersion": "16.9.0",
   "entries": [
+    {
+      "body": "`statement` is null on a record not yet rewritten at the current record shape\n(`fm-backfill-case-outcome` rewrites it), and `closure` stays null where it\nwas. `GET /cases/{case_id}` and `GET /admin/cases/{case_id}` carry it, and\nevery response that embeds `CaseDetail`.\n\nThe statement is display copy, not contract: its text may change in any\nrelease without a version step, so a client branches on `reason`. It speaks to\nno particular reader: a `resolution_declined` close reads \"Case closed \u2014 the\nfix was confirmed to work; the case was not marked resolved.\", and a declared\nmitigation reads \"the user reported the mitigation stable\".\n\nMINOR: a new optional field; nothing existing changes.",
+      "level": "MINOR",
+      "title": "`CaseDetail.outcome.closure` gains `statement`, the CLOSED case's closing line composed from its outcome record: the line the chat states when the case closes, the same for every reader (#2615 stage S4c-2a).",
+      "version": "16.9.0"
+    },
     {
       "body": "`outcome` is null for a case with no outcome record, and `outcome.closure` is\nnull unless the case is CLOSED and its terminal record is stored; a client\nthen reads `closure_reason`, which is unchanged. `GET /cases/{case_id}` and\n`GET /admin/cases/{case_id}` carry it, and every response that embeds\n`CaseDetail`.\n\nThe label is display copy, not contract: its text may change in any release\nwithout a version step, so a client branches on `reason`. Two labels change\nwith this release: `solution_deferred` is \"Closed \u2014 cause identified and a fix\ndocumented; not resolved\" (#2421), and `closed_insufficient_evidence` is\n\"Closed \u2014 not resolved; no fix was confirmed to work\" (#2419).\n\nMINOR: a new optional field; nothing existing changes.",
       "level": "MINOR",

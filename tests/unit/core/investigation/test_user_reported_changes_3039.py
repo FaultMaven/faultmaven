@@ -33,7 +33,6 @@ from faultmaven.core.investigation.milestone_engine.response_application import 
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     FIX_JUSTIFICATION_KEY,
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
-    reported_change_turns,
 )
 from faultmaven.core.investigation.narration.replies import closed_line
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
@@ -43,7 +42,7 @@ from faultmaven.core.investigation.prompts.context_builder.assembly import (
     user_changes_block,
 )
 from faultmaven.core.investigation.schemas import MilestoneUpdates, SolutionToAdd
-from faultmaven.modules.case.contracts import ClosureReason
+from faultmaven.modules.case.contracts import ClosureReason, reported_change_turns
 from faultmaven.modules.case.domain.models.solution import (
     InvestigationActionType,
     ProposedAction,

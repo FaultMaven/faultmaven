@@ -45,7 +45,12 @@ from faultmaven.core.investigation.outcome import narration_outcome
 from faultmaven.core.investigation.terminal_transitions import (
     mitigation_closure_line,
 )
-from faultmaven.modules.case.contracts import CaseState, ClosureReason, WritePoint
+from faultmaven.modules.case.contracts import (
+    CaseState,
+    ClosureReason,
+    MitigationOutcome,
+    WritePoint,
+)
 from tests.unit.core.investigation.reply_cases_2811 import (
     CASES,
     CONFIRMATIONS,
@@ -210,8 +215,9 @@ async def test_the_confirmation_states_the_records_leg_and_lines(
 
 
 async def test_the_closed_reply_states_the_closure_the_transition_wrote():
-    """The stored terminal record's mitigation line is printed, not
-    ``mitigation_closure_line(case)``; its reason, not the case's."""
+    """The line composed from the stored terminal record's mitigation is
+    printed, not ``mitigation_closure_line(case)``, nor the record's stored
+    ``closure.statement`` (#3140 S4c-2a); its reason, not the case's."""
     case = await build("T:solution_deferred:bare:written")
     assert mitigation_closure_line(case) is None, "premise"
     stored = case.progress.outcome
@@ -220,14 +226,15 @@ async def test_the_closed_reply_states_the_closure_the_transition_wrote():
             "closure": stored.closure.model_copy(
                 update={
                     "reason": ClosureReason.CLOSED_RCA_INFEASIBLE,
-                    "statement": "the crafted mitigation line",
+                    "statement": "a stored line no reader prints",
                 }
-            )
+            ),
+            "mitigation": MitigationOutcome(attempt_turn=2, relief_turn=3),
         }
     )
     assert _terminal_confirmation_response(case) == (
         f"{_CLOSED_REPLIES[ClosureReason.CLOSED_RCA_INFEASIBLE]} "
-        "The crafted mitigation line."
+        "The problem was observed relieved after the mitigation (turn 3)."
     )
 
 

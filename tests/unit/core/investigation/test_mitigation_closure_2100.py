@@ -355,18 +355,18 @@ async def test_a_bound_relapse_after_the_declaration_drops_the_reason():
     assert closed.closure_reason is ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
     reply = _terminal_confirmation_response(closed)
     assert reply == (
-        f"{_CLOSED_REPLIES[ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE]} You reported "
-        "the mitigation stable (turn 7); the problem was still present after the "
-        "mitigation (turn 9)."
+        f"{_CLOSED_REPLIES[ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE]} The user "
+        "reported the mitigation stable (turn 7); the problem was still present "
+        "after the mitigation (turn 9)."
     )
-    assert "You reported the mitigation stable (turn 7); the problem was still " in (
+    assert "The user reported the mitigation stable (turn 7); the problem was " in (
         _section(await _report(closed), "## Mitigation Status")
     )
 
     bound_row(case, turn=11, rechecks=shown)
     assert derive_closure_reason(case) is _SUFFICIENT
     assert mitigation_closure_line(case) == (
-        "you reported the mitigation stable (turn 7); the problem was observed "
+        "the user reported the mitigation stable (turn 7); the problem was observed "
         "relieved after the mitigation (turn 11); the problem was seen again at "
         "turn 9, before that relief"
     )
@@ -400,7 +400,7 @@ async def test_the_stalls_proceed_is_said_in_the_reply_and_the_report():
     closed = _closed(case)
     assert closed.closure_reason is ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
     proceeded = "The investigation went on before the mitigation was verified (turn 8)."
-    assert _terminal_confirmation_response(closed).endswith(f"summary. {proceeded}")
+    assert _terminal_confirmation_response(closed).endswith(f"case. {proceeded}")
     assert proceeded in _section(await _report(closed), "## Mitigation Status")
 
 

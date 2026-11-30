@@ -1243,9 +1243,10 @@ class ReportGenerationService:
         self, case: Case, record: Optional[CaseOutcome], reason: Optional[str]
     ) -> List[str]:
         """Mitigation Status, only when a mitigation was accepted (the "stop
-        the bleeding" move): what the record holds about it
-        (``closure.statement``, #2100: its current disposition, not its relief
-        and persistence history, #3119), then the fixes applied and those
+        the bleeding" move): what the record holds about it, composed from
+        its ``mitigation`` (``mitigation_line``, #2100, #3140 S4c-2a: its
+        current disposition, not its relief and persistence history, #3119),
+        then the fixes applied and those
         still proposed (``_fix_entries``). A false alarm's problem was not
         present, so its section names no relief. With no record, or no
         ProposedAction, the solutions as proposed (``_unattributed``). A
@@ -1254,6 +1255,7 @@ class ReportGenerationService:
         # Function-local import: the _assurance_note precedent for report →
         # core.investigation reads.
         from faultmaven.core.investigation.narration.offers import (
+            mitigation_line,
             mitigation_sentence,
         )
 
@@ -1264,7 +1266,7 @@ class ReportGenerationService:
         parts: List[str] = []
         if was_mitigated:
             line = (
-                record.closure.statement
+                mitigation_line(record.mitigation)
                 if reason != ClosureReason.CLOSED_FALSE_ALARM
                 else None
             )
@@ -1383,15 +1385,16 @@ class ReportGenerationService:
         - Solution Applied and Confirming Evidence (resolution_declined: the
           confirmed fix, rendered as the resolution summary renders it)
         - Leading Hypotheses (top 5 by confidence)
-        - Mitigation Status (when a mitigation was accepted): the record's
-          ``closure.statement``, then the fixes applied and those proposed
+        - Mitigation Status (when a mitigation was accepted): the line
+          composed from the record's ``mitigation``, then the fixes applied
+          and those proposed
           (``_fix_entries``)
         - Timeline
         - Recommendation (closed_insufficient_evidence: where to restart;
           closed_restatement_held: name the mechanism, do not gather more)
 
-        The milestones, the closure statement and whether a mitigation was accepted
-        are read from the terminal record (``_terminal_record``, #3140 S4b-1); the
+        The milestones and the mitigation (whether one was accepted, and its
+        line) are read from the terminal record (``_terminal_record``, #3140 S4b-1); the
         closure reason from it too, else from its column, the record's input
         (``_bound_closure_reason``, S4c-1), for every section. A
         closed_insufficient_evidence close whose record identified a cause

@@ -194,7 +194,7 @@ class ClosureEligibility(StrEnum):
 
 #: Raised by every change that adds or changes a ``CaseOutcome`` field: a
 #: stored record of an older shape is rewritten by the backfill (#2811).
-CURRENT_OUTCOME_SHAPE = 6
+CURRENT_OUTCOME_SHAPE = 7
 
 
 class WritePoint(StrEnum):
@@ -518,7 +518,11 @@ class ClosureOutcome(BaseModel):
     eligibility: ClosureEligibility
     reason: Optional[ClosureReason] = None
     statement: Optional[str] = Field(
-        default=None, description="``mitigation_closure_line``"
+        default=None,
+        description=(
+            "``mitigation_closure_line``, stored: every reader composes the "
+            "line from ``mitigation`` instead (#3140 S4c-2a)"
+        ),
     )
 
 
@@ -542,6 +546,14 @@ class CaseOutcome(BaseModel):
     problem: ProblemOutcome
     cause: CauseOutcome
     attempts: List[AttemptOutcome] = Field(default_factory=list)
+    reported_change_turns: List[int] = Field(
+        default_factory=list,
+        description=(
+            "The turns of the changes the user reported carrying out that "
+            "registered as no fix (``reported_change_turns``, INV-49), derived "
+            "on every fold (shape 7)"
+        ),
+    )
     demotions: List[Demotion] = Field(default_factory=list)
     resolution: ResolutionOutcome
     unbound_rechecks: List[UnboundRecheck] = Field(default_factory=list)

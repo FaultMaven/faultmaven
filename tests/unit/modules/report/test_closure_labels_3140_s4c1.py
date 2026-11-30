@@ -24,6 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 from faultmaven.core.investigation import lifecycle_metrics
+from faultmaven.core.investigation.narration.replies import closure_statement
 from faultmaven.models.api_models import CaseDetail
 from faultmaven.modules.case import contracts
 from faultmaven.modules.case.contracts import (
@@ -165,7 +166,8 @@ def test_the_report_and_the_api_state_one_label(name):
     label = contracts.CLOSURE_REASON_LABELS[reason]
     assert _section(_report(case), "## Closure Reason\n") == label
     closure = CaseDetail.from_case(case).model_dump(mode="json")["outcome"]["closure"]
-    assert closure == {"reason": reason.value, "label": label}
+    statement = closure_statement(case.progress.outcome)
+    assert closure == {"reason": reason.value, "label": label, "statement": statement}
 
 
 # ---------------------------------------------------------------------------
@@ -330,7 +332,16 @@ def test_2419_the_api_publishes_the_closure_of_an_identified_cause():
     case = _identified()
     outcome = CaseDetail.from_case(case).model_dump(mode="json")["outcome"]
     assert outcome == {
-        "closure": {"reason": _INSUFFICIENT.value, "label": _INSUFFICIENT_LABEL}
+        "closure": {
+            "reason": _INSUFFICIENT.value,
+            "label": _INSUFFICIENT_LABEL,
+            "statement": (
+                "Case closed — a root cause was identified; no fix of it was "
+                "confirmed. No fix was carried out in the case. The problem was "
+                "observed relieved after the mitigation (turn 7); the problem was "
+                "seen again at turn 9."
+            ),
+        }
     }
 
 

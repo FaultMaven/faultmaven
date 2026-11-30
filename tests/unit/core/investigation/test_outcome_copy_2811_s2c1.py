@@ -39,6 +39,7 @@ from faultmaven.modules.case.contracts import (
     ClosureReason,
     FixWindowRecord,
     FixWindowState,
+    MitigationOutcome,
     NoConfirmingWindow,
     NoWindowKind,
     PoolEmptyReason,
@@ -285,12 +286,14 @@ def test_where_the_record_says_no_more_the_line_is_unchanged(cause):
 # #2419 and #2421: the closed replies state the leg and the attempts
 # ---------------------------------------------------------------------------
 
-_MITIGATION = "the problem was observed relieved after the mitigation (turn 7)"
+#: A record's mitigation, relieved at turn 7: its line is "the problem was
+#: observed relieved after the mitigation (turn 7)" (``mitigation_line``).
+_MITIGATION = MitigationOutcome(attempt_turn=6, relief_turn=7)
 
 
-async def _closed(reason, *, leg, attempts, statement=None):
+async def _closed(reason, *, leg, attempts, mitigation=None):
     """A closed case whose stored terminal record holds ``reason``, ``leg``,
-    ``attempts`` and the mitigation ``statement``; read through a case on
+    ``attempts`` and ``mitigation``; read through a case on
     which every field but the record, the identity and the proposed actions
     raises (pin 2)."""
     case = await replies.build("T:solution_deferred:bare:written")
@@ -298,11 +301,10 @@ async def _closed(reason, *, leg, attempts, statement=None):
     assert stored.folded_under.is_terminal, "premise: the record is terminal"
     case.progress.outcome = stored.model_copy(
         update={
-            "closure": stored.closure.model_copy(
-                update={"reason": reason, "statement": statement}
-            ),
+            "closure": stored.closure.model_copy(update={"reason": reason}),
             "cause": stored.cause.model_copy(update={"identification_leg": leg}),
             "attempts": attempts,
+            "mitigation": mitigation,
         }
     )
     return _terminal_confirmation_response(_Poisoned(case))
@@ -314,7 +316,7 @@ _DEFERRED = ClosureReason.SOLUTION_DEFERRED
 _ON_RECORD = "Case closed — cause identified and a fix is on record."
 _TABLE_INSUFFICIENT = (
     "Case closed — insufficient evidence to ground a cause. Residual "
-    "candidates and the missing data are preserved in the closure summary."
+    "candidates and the missing data are recorded in the case."
 )
 
 
@@ -361,7 +363,7 @@ async def test_2419_both_branches_carry_the_mitigation_sentence():
         _INSUFFICIENT,
         leg="chain",
         attempts=[_workaround("a", 12)],
-        statement=_MITIGATION,
+        mitigation=_MITIGATION,
     )
     assert reply == (
         f"{_IDENTIFIED} Only a workaround was carried out (turn 12). The problem "
@@ -432,7 +434,7 @@ async def test_2421_both_branches_carry_the_mitigation_sentence():
         _DEFERRED,
         leg="chain",
         attempts=[_fix("a", None), _fix("b", 7)],
-        statement=_MITIGATION,
+        mitigation=_MITIGATION,
     )
     assert reply == (
         f"{_ON_RECORD} It was carried out (turn 7). The problem was observed "

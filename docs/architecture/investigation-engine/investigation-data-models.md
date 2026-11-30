@@ -104,7 +104,8 @@ class CaseState(str, Enum):
     declared stable by the user with no bound relapse after the declaration,
     closes as "mitigation_sufficient"; the documented mitigation is preserved on
     the closed case, and the closure texts state its record
-    (mitigation_closure_line, #2100).
+    (narration.offers.mitigation_line over the outcome record's mitigation,
+    #2100, #3140 S4c-2a).
     """
 ```
 

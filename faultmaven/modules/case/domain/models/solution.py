@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
 from enum import Enum
-from typing import List, Literal, Optional
+from typing import TYPE_CHECKING, List, Literal, Optional
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .causal import InterventionQuadrant
+
+if TYPE_CHECKING:
+    from .case import Case
 
 # ============================================================
 # Solution Models (Section 7)
@@ -492,6 +495,37 @@ def solution_content_key(solution) -> Optional[tuple[Optional[str], tuple[str, .
         getattr(solution, "commands", None) or ()
     )
     return key if any(key) else None
+
+
+def fix_identity(description: Optional[str]) -> str:
+    """A fix's identity (#2105): its description, whitespace-collapsed and
+    case-folded. A reworded fix is a new one (#1136)."""
+    return " ".join((description or "").split()).casefold()
+
+
+def unregistered_reported_changes(case: "Case") -> list:
+    """The changes the user reported carrying out that registered as no fix
+    (INV-49): stamped, not accepted, and not since registered under the same
+    fix identity. Read from the field, never the state, so a recorded
+    DIAGNOSTIC later superseded still counts."""
+    registered = {
+        fix_identity(a.description)
+        for a in case.proposed_actions or []
+        if a.state == "accepted"
+    }
+    return [
+        a
+        for a in case.proposed_actions or []
+        if a.reported_done_in_turn is not None
+        and a.state != "accepted"
+        and fix_identity(a.description) not in registered
+    ]
+
+
+def reported_change_turns(case: "Case") -> list[int]:
+    """The report turns of ``unregistered_reported_changes``: the record's
+    ``CaseOutcome.reported_change_turns``, derived on every fold (#3140)."""
+    return [a.reported_done_in_turn for a in unregistered_reported_changes(case)]
 
 
 def classify_solution_outcome(

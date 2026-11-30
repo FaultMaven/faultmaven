@@ -725,13 +725,16 @@ async def test_an_assembly_that_rebuilds_the_context_folds_once():
 # ---------------------------------------------------------------------------
 
 
-#: Each shape from 3, by the (section, field) pairs it added.
+#: Each shape from 3, by the (section, field) pairs it added; a section of
+#: None is the record's own field.
 _ADDED_BY_SHAPE = {
     3: (("resolution", "off_cause_turn"), ("resolution", "unrechecked_row_ids")),
     4: (("resolution", "pending_check_reason"),),
     5: (("cause", "contested_root_ids"),),
     # #3140 S4b-1: no field; a declined close's confirmed_row_ids (_shape_6).
     6: (),
+    # #3140 S4c-2a.
+    7: ((None, "reported_change_turns"),),
 }
 
 
@@ -742,7 +745,7 @@ def _stored(case, shape: int) -> CaseOutcome:
     raw["shape"] = shape
     for later, fields in _ADDED_BY_SHAPE.items():
         for section, field in fields if later > shape else ():
-            raw[section].pop(field)
+            (raw if section is None else raw[section]).pop(field)
     return CaseOutcome.model_validate(raw)
 
 

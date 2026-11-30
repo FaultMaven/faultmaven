@@ -20,6 +20,7 @@ Note: Terminal states (RESOLVED, CLOSED) are irreversible by design. To handle c
 recurrence, create a new case with a link to the original case (future enhancement).
 """
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any, Dict
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -431,6 +432,32 @@ class TestGetCase:
         assert data["outcome"] is None
         mock_case_service.delete_in_progress.assert_awaited_once_with(
             "case_123abc", "ent_456"
+        )
+
+    async def test_a_closed_case_publishes_its_records_closure_statement(
+        self, client, mock_case_service, mock_case, headers
+    ):
+        """#3140 S4c-2a: ``outcome.closure.statement`` is the closing line
+        composed from the record, its reported turns included."""
+        from tests.unit.modules.report.test_closure_labels_3140_s4c1 import (
+            _identified,
+        )
+
+        # The corpus builds its cases on an event loop of its own.
+        record = (await asyncio.to_thread(_identified)).progress.outcome
+        mock_case.progress.outcome = record.model_copy(
+            update={"reported_change_turns": [5]}
+        )
+        mock_case_service.get_case.return_value = mock_case
+
+        data = (await client.get("/api/v1/cases/case_123abc", headers=headers)).json()
+
+        assert data["outcome"]["closure"]["statement"] == (
+            "Case closed — a root cause was identified; no fix of it was "
+            "confirmed. The user reported carrying out a proposed action (turn "
+            "5); it was not registered as a fix of the identified cause. The "
+            "problem was observed relieved after the mitigation (turn 7); the "
+            "problem was seen again at turn 9."
         )
 
     async def test_get_case_not_found(self, client, mock_case_service, headers):

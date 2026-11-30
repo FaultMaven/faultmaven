@@ -102,6 +102,7 @@ from faultmaven.modules.case.contracts import (
     SolutionType,
     TurnOutcome,
     WritePoint,
+    fix_identity,
 )
 
 from .affordances import (
@@ -141,7 +142,6 @@ from .stage_gates import (
     _supersede_pending_solution_offers,
     add_evidence_validation_feedback,
     fix_cause,
-    fix_identity,
     licence_leg_ids,
     licence_subject,
     llm_claimable_milestones,

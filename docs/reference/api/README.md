@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.8.0
+**Version:** 16.9.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5157,6 +5157,7 @@ Why a CLOSED case ended, as its terminal outcome record states it.
 
 - `label` (string, required) — The reason's display label, the one the case's closure summary states. Display copy, not contract: its text may change in any release, so branch on `reason`.
 - `reason` (object, required)
+- `statement` (object, optional) — The case's closing line, composed from its outcome record: the line the chat states when the case closes, for every reader. Display copy, not contract: its text may change in any release, so branch on `reason`. Null on a record not yet rewritten at the current shape (`fm-backfill-case-outcome`).
 
 ---
 

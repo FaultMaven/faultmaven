@@ -478,3 +478,23 @@ forbidden_modules =
     faultmaven.core.investigation.causal_graph.disconfirmation
     faultmaven.core.investigation.terminal_transitions
 allow_indirect_imports = false
+
+# ============================================================================
+# CONTRACT 19: The API Renders the Outcome, Never Derives It
+# ============================================================================
+# #2615 pin 1 for the API (#3140 S4c-2a): a case read publishes its outcome
+# from its record (progress.outcome), and its closing line through the
+# narrators' composer (narration.replies.closure_statement, a function-local
+# import), so the API models may not import what derives the outcome, directly
+# or through other modules, as contracts 16 and 17 state for the narrators and
+# the report.
+[importlinter:contract:19]
+name = The API renders the outcome, never derives it
+type = forbidden
+source_modules =
+    faultmaven.models.api_models
+forbidden_modules =
+    faultmaven.core.investigation.cause_assurance
+    faultmaven.core.investigation.causal_graph.disconfirmation
+    faultmaven.core.investigation.terminal_transitions
+allow_indirect_imports = false

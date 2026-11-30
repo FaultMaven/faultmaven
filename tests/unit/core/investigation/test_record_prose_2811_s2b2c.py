@@ -309,10 +309,11 @@ def test_the_switched_prose_renders_from_the_record_alone(monkeypatch, name):
 
 
 _RECORD_WINS = {
+    # #3140 S4c-2a: the line is composed from the record's ``mitigation``.
     "rca_infeasible_close": (
-        lambda r: _edited(r, "closure", statement="the record's closure line"),
-        lambda p: "The record's closure line. Since "
-        f"{p['rationale']}, shall we close this case?",
+        lambda r: _edited(r, "mitigation", relief_turn=None, present_turn=9),
+        lambda p: "The problem was still present after the mitigation (turn 9). "
+        f"Since {p['rationale']}, shall we close this case?",
     ),
     "backstop_resolve": (
         lambda r: _edited(r, "resolution", statement="- the record's line"),
@@ -463,7 +464,7 @@ _RULED = {
     "model_proposal_closure": _flip,
     "rca_infeasible_close": lambda r: (
         _edited(r, "closure", eligibility=ClosureEligibility.TRIVIAL),
-        _edited(r, "closure", statement="the record's closure line"),
+        _edited(r, "mitigation", relief_turn=None, present_turn=9),
     ),
     "deferred_close": _flip,
 }
