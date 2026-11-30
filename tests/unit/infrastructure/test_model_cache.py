@@ -152,29 +152,13 @@ class TestModelCacheLazyLoading:
 
 class TestAsyncEmbedBoundary:
     """The `aembed_query` async boundary — the place that runs a query's
-    CPU-bound BGE-M3 `encode()` off the event loop via `asyncio.to_thread` — and
-    `embed_texts_sync`, the batch encode the evidence slot runs on its own
-    thread (#2055), at batch 4 (#2851).
+    CPU-bound BGE-M3 `encode()` off the event loop via `asyncio.to_thread`.
+    Every batch encode runs in an encode worker (#2851, #2905).
 
     This is where the cold-start timeout regression is guarded now: a synchronous
     `encode()` on the loop thread froze the request loop and starved the k8s
     liveness probe.
     """
-
-    def test_embed_texts_sync_returns_one_vector_per_text(self):
-        from faultmaven.infrastructure.model_cache import ModelCache
-
-        cache = ModelCache()
-        mock_model = MagicMock()
-        mock_model.encode.return_value = np.random.rand(3, 1024)
-        cache._models["BAAI/bge-m3"] = mock_model
-
-        result = cache.embed_texts_sync(["a", "b", "c"])
-
-        assert result is not None
-        assert len(result) == 3
-        assert len(result[0]) == 1024
-        mock_model.encode.assert_called_once_with(["a", "b", "c"], batch_size=4)
 
     @pytest.mark.asyncio
     async def test_aembed_query_returns_single_vector(self):
@@ -204,7 +188,6 @@ class TestAsyncEmbedBoundary:
             "faultmaven.infrastructure.model_cache.SENTENCE_TRANSFORMERS_AVAILABLE",
             False,
         ):
-            assert cache.embed_texts_sync(["a"]) is None
             assert await cache.aembed_query("a") is None
 
     @pytest.mark.asyncio

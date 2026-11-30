@@ -90,11 +90,10 @@ BGE_M3_MODEL_ID = "BAAI/bge-m3"
 # encode truncates a longer text, so a token count does too.
 BGE_M3_MAX_SEQ_LENGTH = 8192
 
-#: Texts per forward pass, for every indexing encode: the KB worker's and the
-#: in-process evidence encode's (#2851). Activations grow with the longest text
-#: in a batch, so the batch bounds an encode's memory: measured in the image at
-#: 2 threads, four texts at the 8,192-token cap peaked at 2,119 MiB anonymous
-#: in the KB worker and 2,750 MiB in the API process. Vectors differ from the
+#: Texts per forward pass, for every indexing encode, each in its encode worker
+#: (#2851, #2905). Activations grow with the longest text in a batch, so the
+#: batch bounds an encode's memory: measured in the image at 2 threads, four
+#: texts at the 8,192-token cap peaked at 2,119 MiB anonymous in the worker. Vectors differ from the
 #: default batch by at most 2.2e-7. A text over the breakpoint (below) runs alone.
 ENCODE_BATCH_SIZE = 4
 
@@ -474,23 +473,6 @@ class ModelCache:
         lifespan) or by the first real embed — not by this method.
         """
         return self._models.get(BGE_M3_MODEL_ID)
-
-    def embed_texts_sync(self, texts: List[str]) -> Optional[List[List[float]]]:
-        """Embed a LIST of texts with BGE-M3 → one 1024-dim vector per text, on
-        the CALLING thread: the (lazy, cached) load, then ``encode_texts``.
-
-        The evidence encode's, called only on the one encode order's thread,
-        under the host lock (``infrastructure.index_slot``, #2055, #2920), through
-        ``embedding_guard.embed_texts_or_raise``; a KB encode runs in its own
-        worker (``encode_worker``, #2851). A bare synchronous ``encode`` on an
-        async path blocks the loop and, on k8s, trips the liveness probe.
-        Returns ``None`` if the model is unavailable, and the guard raises:
-        what no caller may do is write in a *second* embedding space (#941).
-        """
-        model = self.get_bge_m3_model()
-        if model is None:
-            return None
-        return encode_texts(model, texts).tolist()
 
     async def aembed_query(self, text: str) -> Optional[List[float]]:
         """Embed a SINGLE text (e.g. a search query) → one 1024-dim vector.

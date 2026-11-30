@@ -1,5 +1,6 @@
-"""A KB indexing encode, a phased job of ``worker_process`` run as ``python -m``
-by the KB indexing slot (``index_slot``, Principle 14, #2851).
+"""An indexing encode, KB or case evidence, a phased job of ``worker_process``
+run as ``python -m`` by the indexing slots (``index_slot``, Principle 14,
+#2851, #2905).
 
 BGE-M3 loads inside the work's bound, through ``ModelCache``, and encodes the
 texts through ``model_cache.encode_texts``; the answer is the vectors as little-endian
@@ -25,8 +26,8 @@ THREAD_KNOBS = (
     "RAYON_NUM_THREADS",
 )
 
-#: The failure text of a worker whose model would not load, which the KB slot
-#: reads as ``index_slot.ModelNotLoaded`` (#2461).
+#: The failure text of a worker whose model would not load, which the slots
+#: read as ``index_slot.ModelNotLoaded`` (#2461).
 MODEL_NOT_LOADED = "BGE-M3 would not load"
 
 
@@ -58,4 +59,4 @@ def _encode(request: Dict[str, Any], send) -> Callable[[], str]:
 
 
 if __name__ == "__main__":
-    sys.exit(worker_process.serve(_encode, "KB encode", result_parts=lambda v: [v]))
+    sys.exit(worker_process.serve(_encode, "encode", result_parts=lambda v: [v]))

@@ -1181,7 +1181,7 @@ class KnowledgeService:
                 document frontmatter either way (it is not carried in the pack).
             ticket: The KB indexing slot's ticket (:meth:`_index_ticket`,
                 #2055): its chunks are the ones embedded, in its worker. None
-                chunks here and embeds with no KB ticket, in this process on
+                chunks here and embeds with no KB ticket, in a worker from
                 the evidence slot; every production caller passes one.
         Returns:
             Number of chunks indexed. Never 0 for a failure — see Raises.

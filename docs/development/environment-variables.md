@@ -554,8 +554,9 @@ most 4 cores), plus 30 s for the encode worker's model load. Each chunk is
 priced by its length (#2920): a chunk of up to 4,096 tokens counts its tokens;
 above that the rate rises linearly to 40 core-ms at the 8,192-token cap, where
 BGE-M3's attention costs more a token (measured 36 core-ms), and such a chunk
-is encoded alone. Each KB indexing encode runs in a worker process of its own,
-which loads BGE-M3 first (#2851): every KB write takes at least about 20 s.
+is encoded alone. Each indexing encode, KB or case evidence, runs in a worker
+process of its own, which loads BGE-M3 first (#2851, #2905): every KB write and
+every evidence vectorization takes at least about 20 s.
 For a document of chunks of up to 4,096 tokens the most tokens one request
 can index is `M = (window − 32) × cores / 0.025`, 2 s allowed for the token
 count (at 2 cores, 2,240 at the 60 s floor and 45,440 at 600 s); a document
@@ -566,14 +567,14 @@ per container, KB indexing and case evidence alike: in each serving process
 they share one queue, run in the order they were submitted, and each takes the
 container's host lock (#2920). A pending evidence encode counts as queue ahead of
 a KB write, charged at its UTF-8 bytes plus 2 a text at the same 25 core-ms
-(never priced by length), an upper bound of about 2-3x its tokens, so a `Retry-After` given beside one is
-an upper estimate. The queue counts this process's encodes only: an encode
+(never priced by length), an upper bound of about 2-3x its tokens, plus the
+worker's 30 s load, so a `Retry-After` given beside one is an upper estimate. The queue counts this process's encodes only: an encode
 in another serving process is waited for on the host lock, so an evidence
-encode behind it waits within its own time bound alone, and one that never
-returns (an evidence encode cannot be killed) holds this process's queue
-until its thread settles or the process restarts, and leaves the other
-processes' queued writes answered `KNOWLEDGE_EMBEDDER_TIMEOUT` and their new
-ones 503 once no room is left (`waiting_for_host_lock` shows it). A reactive
+encode behind it waits within its own time bound alone. Every encode is
+killed at its time bound and reaped before its slot frees, so one that never
+returns holds the host lock no longer than that bound; until then the other
+processes' queued writes can be answered `KNOWLEDGE_EMBEDDER_TIMEOUT` and their
+new ones 503 once no room is left (`waiting_for_host_lock` shows it). A reactive
 vectorization queued behind a longer KB encode gives up for that turn and
 never runs. The token count runs first, in a worker, and its
 time is spent from the window: on an empty queue a document is admitted or

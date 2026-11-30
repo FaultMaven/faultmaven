@@ -142,14 +142,13 @@ class _Model:
         return np.array([[float(len(t.split()))] * 2 for t in texts], dtype="f4")
 
 
-def test_a_long_chunk_encodes_alone_and_the_vectors_keep_their_order(monkeypatch):
+def test_a_long_chunk_encodes_alone_and_the_vectors_keep_their_order():
     """On ``main`` the six texts were one ``encode`` at batch 4, which pads
     the short ones to the longest."""
     model = _Model()
-    monkeypatch.setattr(model_cache.model_cache, "get_bge_m3_model", lambda *a: model)
     texts = ["a " * n for n in (5, B + 1, 7, B, 9000, 3)]
 
-    vectors = model_cache.model_cache.embed_texts_sync(texts)
+    vectors = model_cache.encode_texts(model, texts)
 
     assert model.calls == [
         ([B + 1], 1),
@@ -159,11 +158,10 @@ def test_a_long_chunk_encodes_alone_and_the_vectors_keep_their_order(monkeypatch
     assert [v[0] for v in vectors] == [5, B + 1, 7, B, 9000, 3]
 
 
-def test_prose_encodes_as_one_batched_call(monkeypatch):
+def test_prose_encodes_as_one_batched_call():
     model = _Model()
-    monkeypatch.setattr(model_cache.model_cache, "get_bge_m3_model", lambda *a: model)
 
-    vectors = model_cache.model_cache.embed_texts_sync(["a " * 10, "a " * B])
+    vectors = model_cache.encode_texts(model, ["a " * 10, "a " * B])
 
     assert model.calls == [([10, B], ENCODE_BATCH_SIZE)]
     assert [v[0] for v in vectors] == [10, B]
@@ -289,19 +287,16 @@ async def test_with_no_count_a_kb_bound_prices_the_bytes_and_evidence_does_not(
     plus 2 (Q2)."""
     bounds = {}
 
-    def kb(_ticket, texts, guard_seconds):
-        bounds["kb"] = guard_seconds
-        return [[0.0] * 1024 for _ in texts]
-
-    def evidence(_slot, _ticket, texts, guard_seconds):
-        bounds["evidence"] = guard_seconds
+    def encode(ticket, texts, guard_seconds):
+        bounds["kb" if isinstance(ticket._slot, IndexAdmission) else "evidence"] = (
+            guard_seconds
+        )
         return [[0.0] * 1024 for _ in texts]
 
     async def no_answer(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(index_slot, "encode_in_worker", kb)
-    monkeypatch.setattr(index_slot.EncodeSlot, "_encode", evidence)
+    monkeypatch.setattr(index_slot, "encode_in_worker", encode)
     monkeypatch.setattr(embedding_guard, "count_index_tokens", no_answer)
     async with IndexAdmission().admit_forced([CAP], None, principal=USER) as ticket:
         await embed_texts_or_raise([CAP], subject="I", operation="t", ticket=ticket)

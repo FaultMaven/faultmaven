@@ -5556,15 +5556,15 @@ The jobs' address-space caps beside the container's memory limit (#2921).
 
 The bounded terms of Principle 14's worst-overlap formula (*Container
 memory*): every slot of every worker pool held at once, each job at its
-``RLIMIT_AS``, with the buffers its serving process holds for it, and the KB
-encode, once, as while the host lock holds. Caps, not resident use.
+``RLIMIT_AS``, with the buffers its serving process holds for it, and an
+indexing encode, KB or evidence, once, as while the host lock holds. Caps, not resident use.
 Reported, never refused.
 
 **Properties:**
 
 - `buffers_bytes` (integer, required) — serving_processes x each pool's slots x its job's buffers, U the upload limit; an answer counts its output limit times the most the process holds of it per byte, reading and parsing it: preparation, 13 x its output limit; Tier 1, 2 x 3U in and 12 x its output limit; the gate, 2 x two texts at the draft bound (4 bytes a character) in and 9 x its output limit (the text verify publishes included: it is refused over the draft bound before the gate call, #3155); a token count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U in and 7 x its output limit at a file of U MB.
 - `cgroup_source` (string, required) — Where the limit was read: 'absent' when neither version's limit file exists; 'unreadable' or 'invalid' when it could not be read or held neither a non-negative integer nor 'max' (v2's no limit, reported as cgroup_v2).
-- `encode_bytes` (integer, required) — The KB encode's RLIMIT_AS, once per container under the host lock.
+- `encode_bytes` (integer, required) — An encode's RLIMIT_AS, once per container under the host lock.
 - `encode_without_host_lock_bytes` (integer, required) — serving_processes x the encode's RLIMIT_AS, the term when no process holds the host lock (knowledge_indexing.host_lock_available).
 - `headroom_bytes` (object, required) — memory_max_bytes - job_caps_bytes, negative when over: what the limit leaves for unbounded_terms, to compare with their measured resident use. Assumes the host lock holds, as job_caps_bytes does. Null with no limit known.
 - `job_caps_bytes` (integer, required) — pools_bytes + buffers_bytes + encode_bytes; unbounded_terms are outside it. Assumes the host lock holds: without it the encode term is encode_without_host_lock_bytes (knowledge_indexing.host_lock_available).
@@ -5574,7 +5574,7 @@ Reported, never refused.
 - `pools_bytes` (integer, required) — serving_processes x each pool's slots x its RLIMIT_AS: document preparation, Evidence Tier 1, the runbook gate, the KB token counts, the regex searches (at a file of U MB).
 - `serving_processes` (integer, required) — WORKERS, or 1 under RELOAD.
 - `tier1_slots` (integer, required) — Evidence Tier 1's slots in force.
-- `unbounded_terms` (array, required) — Terms no constant bounds: 'api', each serving process's resident memory; 'supervisor', uvicorn's, above one serving process or under RELOAD; 'encode_buffers', the KB encode's texts in and output.
+- `unbounded_terms` (array, required) — Terms no constant bounds: 'api', each serving process's resident memory; 'supervisor', uvicorn's, above one serving process or under RELOAD; 'encode_buffers', an encode's texts in and output.
 - `upload_limit_mb` (integer, required) — MAX_UPLOAD_SIZE_MB.
 
 ---
@@ -5906,11 +5906,10 @@ Numbers, so not a ``features`` entry. A KB encode that never returns is
 killed at its time bound, and the slot frees once its worker is reaped
 (#2851). While one is held past that bound, and with a window set, every
 later KB write is refused 503: ``encoding_for_seconds`` far past any
-document's estimate is that state. An evidence encode past its bound is
-not killed: it holds the order until its thread settles or the process
-restarts. A job waiting for the host lock behind another process's stuck
-encode keeps its estimate queued: a later write it leaves no room for
-answers ``busy``. ``waiting_for_host_lock`` shows it.
+document's estimate is that state. An evidence encode is killed at its
+bound the same way (#2905). A job waiting for the host lock behind another
+process's stuck encode keeps its estimate queued: a later write it leaves
+no room for answers ``busy``. ``waiting_for_host_lock`` shows it.
 
 **Properties:**
 

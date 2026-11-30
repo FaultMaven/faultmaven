@@ -5,6 +5,7 @@ import json
 import logging
 from typing import Any
 
+from faultmaven.infrastructure import index_slot
 from faultmaven.infrastructure.concurrency import inflight
 from faultmaven.modules.agent.tools.vectorize_file_tool import (
     append_vectorization_advisory,
@@ -118,14 +119,13 @@ class EvidenceVectorizer:
 
         No internal ``asyncio.wait_for``: time-bound policy belongs at the
         caller. Proactive callers run this unbounded as a background task
-        — the in-flight registry prevents duplicates, and bounding a
-        background task that the caller never synchronously awaits only
-        guarantees wasted CPU when ``asyncio.wait_for`` cancels the
-        asyncio Future while the thread-pool worker (which can't be
-        safely killed) continues to completion. Reactive callers wrap
-        this with ``asyncio.wait_for`` using
-        ``AgentSettings.vectorization_reactive_timeout_seconds`` because
-        they do block the agent.
+        — the in-flight registry prevents duplicates, and the embedding
+        guard kills its encode worker at its own bound (#2905). Reactive
+        callers wrap this with ``asyncio.wait_for`` using
+        ``AgentSettings.vectorization_reactive_timeout_seconds`` plus the
+        worker's load (``index_slot.WORKER_LOAD_SECONDS``) because they do
+        block the agent; a call they give up kills its encode
+        worker, or stops its queued encode before it starts.
         """
         try:
             result = await self.deps.investigation_tools.execute_tool(
@@ -407,10 +407,14 @@ class EvidenceVectorizer:
             return result_text
 
         # Reactive vectorization blocks the agent inside the tool loop;
-        # bound it by the configurable reactive budget so a slow encode
-        # can't eat the turn timeout. Proactive is unbounded elsewhere —
+        # bound it by the configurable reactive budget, plus the encode
+        # worker's load every evidence encode pays first (#2905), so a slow
+        # encode can't eat the turn timeout. Proactive is unbounded elsewhere —
         # see _vectorize_evidence docstring for the split rationale.
-        reactive_timeout = float(settings.agent.vectorization_reactive_timeout_seconds)
+        reactive_timeout = (
+            float(settings.agent.vectorization_reactive_timeout_seconds)
+            + index_slot.WORKER_LOAD_SECONDS
+        )
         try:
             success = await asyncio.wait_for(
                 self._vectorize_evidence(evidence_id, tool_context),
