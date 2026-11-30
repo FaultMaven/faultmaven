@@ -255,14 +255,12 @@ class TestInterfaceResolutionAndInjection:
         container._register_service(
             "investigation_service", mock_services["llm_provider"]
         )
-        container._register_service("data_service", mock_services["sanitizer"])
         container._register_service("knowledge_service", mock_services["tracer"])
         container._register_service("session_service", mock_services["vector_store"])
         container._register_service("case_service", mock_services["case_store"])
 
         # Test getter methods
         assert container.get_investigation_service() is container.investigation_service
-        assert container.get_data_service() is container.data_service
         assert container.get_knowledge_service() is container.knowledge_service
         assert container.get_session_service() is container.session_service
         assert container.get_case_service() is container.case_service
@@ -377,11 +375,9 @@ class TestContainerHealthAndDiagnostics:
         container.session_store = Mock()
         container.tools = []
         container.investigation_service = Mock()
-        container.data_service = Mock()
         container.knowledge_service = Mock()
         container.session_service = Mock()
         container.data_classifier = Mock()
-        container.log_processor = Mock()
 
         health_status = container.get_health()
 
@@ -402,11 +398,9 @@ class TestContainerHealthAndDiagnostics:
         container.session_store = mock_services["session_store"]
         container.tools = mock_services["tools"]
         container.investigation_service = Mock()
-        container.data_service = Mock()
         container.knowledge_service = Mock()
         container.session_service = Mock()
         container.data_classifier = Mock()
-        container.log_processor = Mock()
 
         health_status = container.get_health()
 

@@ -202,22 +202,6 @@ class TestObservabilityIntegration:
                 f"This indicates they may not be properly decorated with @trace decorators."
             )
 
-    def test_data_processing_has_tracing(self):
-        """Verify data processing methods have trace decorators."""
-        # This used to delete a conftest stand-in out of sys.modules first, so
-        # that `LogProcessor` was the real class rather than `Mock` -- against
-        # which `hasattr(..., "__wrapped__")` is True for free and this test
-        # asserted nothing. The stand-in is gone with #942, so the import
-        # reaches the real module the way production does; the assertion below
-        # is load-bearing again rather than locally rescued.
-        from faultmaven.core.processing.log_analyzer import LogProcessor
-
-        assert LogProcessor.__module__ == "faultmaven.core.processing.log_analyzer"
-
-        # Check that key methods have been wrapped with @trace
-        # LogProcessor has @trace decorators on process methods
-        assert hasattr(LogProcessor.process, "__wrapped__")
-
     def test_api_endpoints_have_tracing(self):
         """Verify API endpoints have trace decorators."""
         from faultmaven.modules.auth.api.session import create_session

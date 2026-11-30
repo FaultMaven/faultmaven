@@ -718,7 +718,6 @@ _RECLASSIFICATION = (
 _TURN_BOOKKEEPING = (
     "modules/agent/domain/services/investigation_service/turn_bookkeeping.py"
 )
-_INGEST = "modules/case/domain/services/case_data_ingestion_service.py"
 #: #1707 split SQLite's repository into a package: ``_load_*`` moved to module
 #: functions in ``loading.py``; ``_upsert_*`` and ``_row_to_case`` moved to ``saving.py`` /
 #: ``rows.py`` respectively (they read no instance state but ``db``).
@@ -878,19 +877,6 @@ _EXPECTED: dict[tuple[str, str, str, str], tuple[str, int]] = {
         "attr",
         "result",
     ): ("other", 1),
-    # Pattern-learner feedback dicts.
-    (
-        "core/processing/pattern_learner.py",
-        "PatternLearner._analyze_feedback",
-        "get",
-        "actual_result",
-    ): ("other", 1),
-    (
-        "core/processing/pattern_learner.py",
-        "PatternLearner._analyze_feedback",
-        "get",
-        "predicted_result",
-    ): ("other", 1),
     # The prompt attribute's NAME (``_attr("data_type", …)``), not a read —
     # the orphan-file block's value is the ``uf`` site above; the evidence
     # block's is ``ev.source_type``.
@@ -910,80 +896,6 @@ _EXPECTED: dict[tuple[str, str, str, str], tuple[str, int]] = {
         "<module>",
         "sql",
         "<sql>",
-    ): ("other", 1),
-    # The legacy data-ingestion service's own in-memory classification
-    # results; it never touches ``uploaded_files``.
-    (_INGEST, "CaseDataIngestionService._calculate_confidence_score", "attr", "data"): (
-        "other",
-        1,
-    ),
-    (
-        _INGEST,
-        "CaseDataIngestionService._combine_processing_insights",
-        "getattr",
-        "classification_result",
-    ): ("other", 1),
-    (_INGEST, "CaseDataIngestionService._detect_anomalies", "attr", "data"): (
-        "other",
-        2,
-    ),
-    (
-        _INGEST,
-        "CaseDataIngestionService._execute_data_ingestion",
-        "attr",
-        "classification_result",
-    ): ("other", 2),
-    (
-        _INGEST,
-        "CaseDataIngestionService._record_enhanced_operation",
-        "attr",
-        "result",
-    ): ("other", 1),
-    (
-        _INGEST,
-        "CaseDataIngestionService.get_processing_insights",
-        "attr",
-        "entry['result']",
-    ): ("other", 1),
-    (_INGEST, "CaseDataIngestionService.get_processing_insights", "attr", "result"): (
-        "other",
-        1,
-    ),
-    (
-        _INGEST,
-        "CaseDataIngestionService.ingest_data_enhanced",
-        "attr",
-        "classification_result",
-    ): ("other", 3),
-    (
-        _INGEST,
-        "CaseDataIngestionService.ingest_data_enhanced",
-        "get",
-        "regular_result",
-    ): ("other", 1),
-    (
-        _INGEST,
-        "CaseDataIngestionService.learn_from_feedback",
-        "attr",
-        "original_processing['result']",
-    ): ("other", 1),
-    (
-        _INGEST,
-        "CaseDataIngestionService._execute_data_analysis",
-        "name_arg",
-        "_get_data_attribute(data)",
-    ): ("other", 2),
-    (
-        _INGEST,
-        "CaseDataIngestionService._execute_data_deletion",
-        "name_arg",
-        "_get_data_attribute(data)",
-    ): ("other", 1),
-    (
-        _INGEST,
-        "CaseDataIngestionService._generate_recommendations",
-        "name_arg",
-        "_get_data_attribute(data)",
     ): ("other", 1),
 }
 

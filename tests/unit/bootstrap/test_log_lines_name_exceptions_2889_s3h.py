@@ -162,7 +162,6 @@ async def test_a_failed_service_record_is_named_by_class(lines, monkeypatch):
         "create_sanitizer",
         "create_tracer",
         "create_llm_provider",
-        "create_log_processor",
         "create_data_classifier",
         "create_preprocessing_service",
         "create_deep_analysis_service",

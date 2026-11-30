@@ -299,14 +299,12 @@ class DIContainer(BaseDIContainer):
         self.sanitizer = MagicMock()
         self.tracer = MagicMock()
         self.data_classifier = MagicMock()
-        self.log_processor = MagicMock()
 
         # Tools layer
         self.tools = []
 
         # Service layer mocks
         self.investigation_service = MagicMock()
-        self.data_service = MagicMock()
         # No stand-in: a KnowledgeService without a database cannot answer a
         # single KB question truthfully, and the stub that used to sit here
         # fabricated documents for any plausible id (#899). None is the honest
@@ -330,17 +328,6 @@ class DIContainer(BaseDIContainer):
     # container while nothing awaited the task. Every process initializes
     # before its first getter (the lifespan, the jobs runner, the fm-*
     # commands), so a getter answers from what is composed.
-
-    def get_data_service(self):
-        """Get the data service with all dependencies injected"""
-        if not self._initialized:
-            logger = logging.getLogger(__name__)
-            # Only warn if not currently initializing
-            if not getattr(self, "_initializing", False):
-                logger.warning(
-                    "Data service requested but container not initialized - this should not happen after startup"
-                )
-        return getattr(self, "data_service", None)
 
     def get_knowledge_service(self):
         """Get the knowledge service with all dependencies injected"""
@@ -479,10 +466,6 @@ class DIContainer(BaseDIContainer):
         """Get the data classifier interface implementation."""
         return getattr(self, "data_classifier", None)
 
-    def get_log_processor(self):
-        """Get the log processor interface implementation."""
-        return getattr(self, "log_processor", None)
-
     def get_preprocessing_service(self):
         """Get the preprocessing service (new Phase 1 pipeline)."""
         return self.get_service("preprocessing_service", required=True)
@@ -572,15 +555,6 @@ class DIContainer(BaseDIContainer):
 
     # Phase 3: Enhanced Data Processing Services Getters
 
-    def get_pattern_learner(self):
-        """Get the pattern learner service"""
-        if not self._initialized:
-            logger = logging.getLogger(__name__)
-            logger.warning("Pattern learner requested but container not initialized")
-            if not getattr(self, "_initializing", False):
-                pass  # Container must be initialized via await container.initialize() at startup
-        return getattr(self, "pattern_learner", None)
-
     def get_enhanced_data_classifier(self):
         """Get the enhanced data classifier service"""
         if not self._initialized:
@@ -595,36 +569,6 @@ class DIContainer(BaseDIContainer):
             # Fallback to standard classifier
             return self.get_data_classifier()
         return enhanced_classifier
-
-    def get_enhanced_log_processor(self):
-        """Get the enhanced log processor service"""
-        if not self._initialized:
-            logger = logging.getLogger(__name__)
-            logger.warning(
-                "Enhanced log processor requested but container not initialized"
-            )
-            if not getattr(self, "_initializing", False):
-                pass  # Container must be initialized via await container.initialize() at startup
-        enhanced_processor = getattr(self, "enhanced_log_processor", None)
-        if enhanced_processor is None:
-            # Fallback to standard processor
-            return self.get_log_processor()
-        return enhanced_processor
-
-    def get_enhanced_data_service(self):
-        """Get the enhanced data service with memory integration and pattern learning"""
-        if not self._initialized:
-            logger = logging.getLogger(__name__)
-            logger.warning(
-                "Enhanced data service requested but container not initialized"
-            )
-            if not getattr(self, "_initializing", False):
-                pass  # Container must be initialized via await container.initialize() at startup
-        enhanced_service = getattr(self, "enhanced_data_service", None)
-        if enhanced_service is None:
-            # Fallback to standard data service
-            return self.get_data_service()
-        return enhanced_service
 
     # Phase A: Microservice Foundation Services Getters
 

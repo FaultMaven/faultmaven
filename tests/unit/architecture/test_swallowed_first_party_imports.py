@@ -67,16 +67,12 @@ Deliberately NOT flagged:
   exception, an aliased exception name. Each is a deliberate false negative,
   taken because the alternative is a red gate on correct code.
 * **Anything outside ``tests/``.** The scope is deliberate, not an oversight.
-  Running this same scan over ``faultmaven/`` finds 103 first-party imports
-  inside a swallowing construct (446 files, 102 resolved) and exactly one that
-  cannot resolve — ``case_data_ingestion_service.py``'s
-  ``faultmaven.core.processing.classifier``, which keeps
-  ``ENHANCED_COMPONENTS_AVAILABLE`` permanently False. That one is already known
-  and annotated at its own call site as a deliberate hold pending removal of the
-  remaining ``if self._enhanced_mode:`` guards. Widening this gate would mean
-  shipping it with a standing exemption on day one — whether as a registry here
-  or a marker there — which is how an exemption becomes a place to park
-  violations. Widen the scope when that site is closed, not before.
+  When it was set, the same scan over ``faultmaven/`` found exactly one
+  first-party import that could not resolve, a deliberate hold in a data
+  ingestion service, and widening the gate would have shipped it with a
+  standing exemption on day one — which is how an exemption becomes a place to
+  park violations. That service was deleted as unreachable (#3116 B5c), so
+  widening the scope is now a decision of its own.
 
 One accepted cost, stated so it is not a surprise: a ``.py`` file under
 ``tests/`` that cannot be parsed fails this gate rather than dropping silently

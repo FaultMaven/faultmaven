@@ -141,59 +141,6 @@ WEB_SEARCH_MAX_RESULTS=3
 
 ---
 
-### Log Analyzer Tool
-**Status**: ✅ Production
-**File**: `faultmaven/core/processing/log_analyzer.py`
-**Type**: Direct Implementation
-
-**Purpose**: Parse, analyze, and extract insights from uploaded log files (Step 2 of data processing pipeline).
-
-**Note**: This tool extracts insights but does NOT create LLM-ready summaries. A preprocessing step (Step 3) is needed to format insights for LLM analysis.
-
-**See Also**: [Complete Data Processing Pipeline](../architecture/data-processing-complete-pipeline.md)
-
-**When Used**:
-- Phase 1 (Blast Radius) for impact assessment
-- Phase 2 (Timeline) for event reconstruction
-- Phase 4 (Validation) for hypothesis confirmation
-
-**Capabilities**:
-- **Pattern Detection**: Timestamps, log levels, HTTP status codes, error codes, durations
-- **Anomaly Detection**: IsolationForest ML for unusual patterns
-- **Security Scanning**: PII detection in logs (emails, SSN, phone, credit cards, IPs)
-- **Context-Aware Processing**: Uses memory service for historical pattern learning
-- **Technology-Specific Patterns**:
-  - **Kubernetes**: pod/namespace/deployment patterns
-  - **Database**: connection issues, deadlocks, transactions
-  - **HTTP**: Status codes, response times, endpoints
-
-**Analysis Types**:
-- Error frequency and clustering
-- Performance degradation detection
-- Correlation analysis
-- Timeline reconstruction
-- Security flag identification
-
-**Example Usage**:
-```
-Phase 2: "Analyze nginx access logs for timeline of 500 errors"
-Phase 4: "Check application logs for database connection patterns"
-```
-
-**Performance**:
-- Processing speed: ~1s per MB
-- Memory usage: Efficient streaming for large files
-- Max file size: 100 MB (configurable)
-
-**Security Features**:
-- Automatic PII redaction in log content
-- Security pattern detection
-- Sensitive data flagging
-
-**See**: [Log Analyzer Tool Documentation](./implemented/log-analyzer-tool.md)
-
----
-
 ### Data Classifier Tool
 **Status**: ✅ Production
 **File**: `faultmaven/core/processing/classifier.py`
@@ -464,7 +411,6 @@ class CustomAPITool(BaseTool):
 |------|---------|---------|---------|---------|---------|---------|---------|
 | **Knowledge Base** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Web Search** | - | - | - | ✅ | ✅ | ✅ | - |
-| **Log Analyzer** | - | ✅ | ✅ | - | ✅ | - | - |
 | **Data Classifier** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | - |
 | **Metrics Analyzer** | - | ✅ | ✅ | - | ✅ | - | - |
 | **Trace Analyzer** | - | - | ✅ | - | ✅ | - | - |
@@ -491,7 +437,6 @@ class CustomAPITool(BaseTool):
 | Web Search | 1-2s | 95% | 40% |
 | Global KB QA | 1-3s | 95% | N/A |
 | User KB QA | 1-3s | 95% | N/A |
-| Log Analyzer | 800ms/MB | 99% | N/A |
 | Data Classifier | 50-200ms | 99.5% | N/A |
 | Search File (Tier 2) | 0.5-2s | 99% | N/A |
 | Interpreted Search (deep_analysis) | 3-15s | 95% | N/A |

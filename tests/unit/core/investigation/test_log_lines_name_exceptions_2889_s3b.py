@@ -17,7 +17,6 @@ the site's line.
 import asyncio
 import io
 import logging
-import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -29,7 +28,6 @@ from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngin
 from faultmaven.core.investigation.milestone_engine.structured_output import (
     _validate_with_degradation,
 )
-from faultmaven.core.processing.log_analyzer import EnhancedLogProcessor
 from faultmaven.exceptions import LLMException
 from faultmaven.infrastructure import worker_process
 from faultmaven.infrastructure.logging.config import build_log_formatter
@@ -173,18 +171,6 @@ async def test_a_failed_settlement_is_named_by_class(lines):
     settlement.set_exception(RuntimeError(f"commit {MARKER}"))
     turn_settlement._settlement_finished(settlement)
     _named(lines(), "Turn settlement ended in error", "RuntimeError")
-
-
-# ── core/processing/log_analyzer.py ───────────────────────────────────────
-
-
-async def test_a_failed_log_processing_is_named_by_class(lines):
-    processor = EnhancedLogProcessor()
-    processor._parse_logs_with_context = MagicMock(
-        side_effect=RuntimeError(f"parse {MARKER}")
-    )
-    await processor._process_with_memory_context("x", {}, time.time())
-    _named(lines(), "Enhanced log processing failed", "RuntimeError")
 
 
 # ── the worker's failure frame: its two readers ───────────────────────────

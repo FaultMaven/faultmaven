@@ -514,33 +514,6 @@ def create_session_service(
     return service
 
 
-def create_data_service(
-    data_classifier: Any,
-    log_processor: Any,
-    sanitizer: Any,
-    tracer: Any,
-    session_service: Any,
-    settings: FaultMavenSettings,
-) -> Any:
-    """Create data service for data processing and analysis."""
-    from faultmaven.modules.case.domain.services.case_data_ingestion_service import (
-        CaseDataIngestionService,
-        SimpleStorageBackend,
-    )
-
-    storage_backend = SimpleStorageBackend(settings=settings)
-
-    return CaseDataIngestionService(
-        data_classifier=data_classifier,
-        log_processor=log_processor,
-        sanitizer=sanitizer,
-        tracer=tracer,
-        storage_backend=storage_backend,
-        session_service=session_service,
-        settings=settings,
-    )
-
-
 def create_knowledge_service(
     vector_store: IKnowledgeVectorStore | None,
     sanitizer: Any,
@@ -1903,16 +1876,5 @@ def register_services(container: BaseDIContainer) -> None:
         )
         if sso_login_service:
             container._register_service("sso_login_service", sso_login_service)
-
-    # Data Service
-    data_service = create_data_service(
-        container.get_service("data_classifier", required=True),
-        container.get_service("log_processor", required=True),
-        container.get_service("sanitizer", required=True),
-        container.get_service("tracer", required=True),
-        session_service,
-        settings,
-    )
-    container._register_service("data_service", data_service)
 
     logger.info("✅ Service layer registered")

@@ -56,8 +56,7 @@ faultmaven/
 ├── core/
 │   ├── investigation/      # milestone_engine/ (engine.py: process_turn), hypothesis_manager.py, progress_monitor.py,
 │   │                       # schemas.py, intent_resolver.py, turn_budget.py, prompts/{templates,context_builder}/
-│   ├── preprocessing/      # Tier 0/1 mechanical preprocessor
-│   └── processing/         # Log analyzer, pattern learner
+│   └── preprocessing/      # Tier 0/1 mechanical preprocessor
 ├── infrastructure/         # Shared adapters: llm/ (providers/, router.py, cache.py, truncation.py, pricing.py),
 │                           # persistence/ (models.py = every ORM table), knowledge/ (ChromaDB), auth/, security/ (Presidio),
 │                           # protection/, storage/ (local, S3), logging/, observability/, health/, jobs/, tasks/, caching/, shims/, concurrency/

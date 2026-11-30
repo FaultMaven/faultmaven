@@ -1526,13 +1526,11 @@ except (ImportError, AttributeError):
         setattr(_mock_ctypes_module, attr, Mock)
     _install_stand_in("ctypes", _mock_ctypes_module)
 
-# NOTE: stubs for faultmaven.core.knowledge.ingestion, faultmaven.tools
-# .web_search and faultmaven.core.processing.log_analyzer were removed with
-# #942. The first two are fossils of a layout that moved -- neither
-# faultmaven/core/knowledge/ nor faultmaven/tools/ exists, and nothing in the
-# tree imports either dotted name -- so they stood in for nothing. The third
-# names a real 1780-line module with two production importers, which the stub
-# replaced with a Mock for the whole session.
+# NOTE: stubs for faultmaven.core.knowledge.ingestion and faultmaven.tools
+# .web_search were removed with #942. Both are fossils of a layout that moved
+# -- neither faultmaven/core/knowledge/ nor faultmaven/tools/ exists, and
+# nothing in the tree imports either dotted name -- so they stood in for
+# nothing.
 
 # Lazy import tools that may require _ctypes (via chromadb/protobuf) or have version issues
 # These will be imported only when needed, not at module level
@@ -1545,7 +1543,6 @@ except Exception as e:
     WebSearchTool = Mock
 
 # from faultmaven.modules.preprocessing.classifier import DataClassifier  # May need heavy deps
-# from faultmaven.core.processing.log_analyzer import LogProcessor
 # Conditional import for LLMRouter (may import torch/transformers which can have issues)
 try:
     from faultmaven.infrastructure.llm.router import LLMRouter

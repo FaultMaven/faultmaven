@@ -84,7 +84,6 @@ from .interfaces import (  # Phase 3.2 additions; Phase 3.3 additions
     BaseTool,
     IDataClassifier,
     ILLMProvider,
-    ILogProcessor,
     ISanitizer,
     ISessionStore,
     IStorageBackend,
@@ -134,7 +133,6 @@ __all__ = [
     "ISanitizer",
     "ISessionStore",
     "IDataClassifier",
-    "ILogProcessor",
     "IStorageBackend",
     # Case models (from modules/case)
     "Case",
