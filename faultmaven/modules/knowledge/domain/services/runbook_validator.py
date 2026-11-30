@@ -1034,6 +1034,10 @@ class RunbookValidator:
         errors: List[str] = []
         warnings: List[str] = []
 
+        # Security first (#3016, ruling (a)): a refusal whose message is cut
+        # still names the credential to replace and rotate.
+        self._validate_security(content, errors, warnings)
+
         # Gate 1: YAML frontmatter metadata
         try:
             metadata = self._extract_metadata(content)
@@ -1069,9 +1073,6 @@ class RunbookValidator:
 
         # Content quality checks
         self._validate_quality(content, warnings)
-
-        # Security checks
-        self._validate_security(content, errors, warnings)
 
         return ValidationResult(
             passed=len(errors) == 0, errors=errors, warnings=warnings
