@@ -795,11 +795,11 @@ class ReportGenerationService:
         action has that content, and each ``Solution`` no action matches
         (ruling R2), the first of each content (every one with none).
         ``mitigations`` holds one ``(action, solution)`` per pending
-        MITIGATION, the first of each content after the SOLUTIONs', with its
-        matched ``Solution`` or None. A pending DIAGNOSTIC was refused as a fix: it is in
-        neither, and its content still counts as matched (Q3). A superseded
-        or rejected proposal never ran, and an accepted DIAGNOSTIC was
-        refused, so no list holds them.
+        MITIGATION, in action order, with its matched ``Solution`` or None,
+        de-duplicated by Mitigation Status, not here. A pending DIAGNOSTIC
+        was refused as a fix: it is in no list, and its content still counts
+        as matched (Q3). A superseded or rejected proposal never ran, and an
+        accepted DIAGNOSTIC was refused, so no list holds them.
 
         ``permanent``: an attempted SOLUTION ran, counted before the content
         de-duplication (it may restate an applied mitigation), so a pending
@@ -836,12 +836,15 @@ class ReportGenerationService:
             return next((s for s in solutions if solution_content_key(s) == key), None)
 
         def pending(kind: InvestigationActionType) -> list:
-            of = [a for a in actions if a.state == "pending" and a.action_type == kind]
-            return first(of)
+            return [
+                a for a in actions if a.state == "pending" and a.action_type == kind
+            ]
 
         applied = first(ran)
         acted = {action_content_key(a) for a in actions}
-        fixes = {id(matched(a)) for a in pending(InvestigationActionType.SOLUTION)}
+        fixes = {
+            id(matched(a)) for a in first(pending(InvestigationActionType.SOLUTION))
+        }
         stop_gaps = pending(InvestigationActionType.MITIGATION)
         listed, stated = [], set()
         for sol in solutions:
@@ -1284,11 +1287,12 @@ class ReportGenerationService:
         not its relief and persistence history, #3119), or, with none
         accepted, that none was recorded as executed; then the fixes applied
         and, under one label, the pending mitigations and the fixes still
-        proposed (``_fix_entries``). A false alarm's problem was not
-        present, so its section names no relief. With no record, or no
-        ProposedAction, the solutions as proposed (``_unattributed``). A
-        resolution_declined close rendered its fixes above. ``reason``: the
-        summary's closure reason (``_bound_closure_reason``)."""
+        proposed (``_fix_entries``), each content once. A false alarm's
+        problem was not present, so its section names no relief. With no
+        record, or no ProposedAction, the solutions as proposed
+        (``_unattributed``). A resolution_declined close rendered its fixes
+        above. ``reason``: the summary's closure reason
+        (``_bound_closure_reason``)."""
         # Function-local import: the _assurance_note precedent for report →
         # core.investigation reads.
         from faultmaven.core.investigation.narration.offers import (
@@ -1301,7 +1305,8 @@ class ReportGenerationService:
         entries = self._fix_entries(case, record)
         was_mitigated = record is not None and record.mitigation is not None
         parts: List[str] = []
-        if was_mitigated or (entries is not None and entries.mitigations):
+        stop_gap = entries is not None and (entries.mitigated or entries.mitigations)
+        if was_mitigated or stop_gap:
             applied, proposed, mitigations, _, mitigated = entries or _FixEntries(
                 [], [], [], False, False
             )
@@ -1310,7 +1315,17 @@ class ReportGenerationService:
                 if was_mitigated and reason != ClosureReason.CLOSED_FALSE_ALARM
                 else None
             )
-            pending = [*mitigations, *((None, sol) for sol in proposed)]
+            listed = {action_content_key(a) for a, _ in applied}
+            pending = []
+            for action, sol in [*mitigations, *((None, s) for s in proposed)]:
+                key = (
+                    solution_content_key(sol)
+                    if action is None
+                    else action_content_key(action)
+                )
+                if key is None or key not in listed:
+                    listed.add(key)
+                    pending.append((action, sol))
             if line or applied or pending:
                 parts.append("## Mitigation Status\n")
             if not was_mitigated and not mitigated:

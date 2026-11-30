@@ -705,6 +705,58 @@ async def test_an_accepted_mitigation_restating_an_applied_fix_still_ran():
     ]
 
 
+async def _status_of(*rows: tuple[str, str, int, InvestigationActionType]) -> str:
+    """Mitigation Status of a case with no mitigation on its record, one
+    action per row ``(text, state, turn, type)``, closed for insufficient
+    evidence."""
+    case = _investigating_case()
+    case.solutions = []
+    case.proposed_actions = [_action(case.case_id, *row) for row in rows]
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+    assert case.progress.outcome.mitigation is None, "premise"
+    return _section(report, "## Mitigation Status").rstrip("\n")
+
+
+@pytest.mark.parametrize("row", [True, False], ids=["solution-row", "no-row"])
+@pytest.mark.parametrize("mitigation_first", [False, True])
+async def test_a_pending_mitigation_restating_a_pending_fix_is_listed_once(
+    row, mitigation_first
+):
+    """Delta (A): a pending SOLUTION and a pending MITIGATION of one content.
+    The section renders for the mitigation and lists the content once."""
+    rows = [(_GATEWAY, "pending", 5, _SOLUTION), (_GATEWAY, "pending", 6, _MITIGATION)]
+    case = _investigating_case()
+    case.solutions = [_solution(_GATEWAY, title="Fix: X")] if row else []
+    case.proposed_actions = [
+        _action(case.case_id, *r) for r in (rows[::-1] if mitigation_first else rows)
+    ]
+
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+
+    status = _section(report, "## Mitigation Status")
+    assert status.split("\n\n")[1] == _NONE_RAN
+    assert _entries(status) == [
+        "**Proposed, not recorded as executed:**",
+        "**1. Fix: X**" if row else "**1.**",
+    ]
+    assert status.count(_GATEWAY) == 1
+
+
+async def test_a_pending_mitigation_an_applied_fix_states_is_listed_as_applied():
+    """Delta (D): the content renders once, as the applied entry."""
+    status = await _status_of(
+        (_GATEWAY, "accepted", 5, _SOLUTION), (_GATEWAY, "pending", 6, _MITIGATION)
+    )
+    assert status.split("\n\n")[1:] == [_NONE_RAN, "**1.**", _GATEWAY]
+
+
+async def test_an_accepted_mitigation_renders_the_section_with_none_on_the_record():
+    """Delta (E): an accepted MITIGATION action ran, so the section renders,
+    and says nothing of none being executed."""
+    status = await _status_of((_GATEWAY, "accepted", 6, _MITIGATION))
+    assert status.split("\n\n")[1:] == ["**1.**", _GATEWAY]
+
+
 async def test_a_pending_diagnostic_does_not_shadow_a_pending_fix_of_its_content():
     """Amendment 5: pending actions are split by type before the content
     de-duplication."""
