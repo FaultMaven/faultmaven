@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.6.0",
+  "contractVersion": "16.7.0",
   "entries": [
+    {
+      "body": "`outcome` is null for a case with no outcome record, and `outcome.closure` is\nnull unless the case is CLOSED and its terminal record is stored; a client\nthen reads `closure_reason`, which is unchanged. `GET /cases/{case_id}` and\n`GET /admin/cases/{case_id}` carry it, and every response that embeds\n`CaseDetail`.\n\nThe label is display copy, not contract: its text may change in any release\nwithout a version step, so a client branches on `reason`. Two labels change\nwith this release: `solution_deferred` is \"Closed \u2014 cause identified and a fix\ndocumented; not resolved\" (#2421), and `closed_insufficient_evidence` is\n\"Closed \u2014 not resolved; no fix was confirmed to work\" (#2419).\n\nMINOR: a new optional field; nothing existing changes.",
+      "level": "MINOR",
+      "title": "`CaseDetail` gains `outcome`, the case's outcome as its outcome record states it: `outcome.closure` holds a CLOSED case's `reason` and its display `label`, the one its closure summary states (#2615 stage S4c-1).",
+      "version": "16.7.0"
+    },
     {
       "body": "The field published the case's raw milestone flags, so a closed case whose\nverified mitigation later relapsed exported \"mitigation verified\" while its\nreport left it out. Now `GET /cases/{case_id}`, `GET /admin/cases/{case_id}`\nand `GET /cases/{case_id}/ui` read the record's `milestones_shown` (#2615 stage\nS4a). Apart from a relapsed verified mitigation, the list is unchanged\nwherever the case's record is current. A case whose last fold raised shows\nthe list its last stored fold saved; a case with no record lists no\nmilestones, logged and counted, until `fm-backfill-case-outcome` writes its\nrecord.\n\nMINOR: same shape; a value's meaning narrows to what the report states, as\nruled on #2615 (Q3 (a)).",
       "level": "MINOR",

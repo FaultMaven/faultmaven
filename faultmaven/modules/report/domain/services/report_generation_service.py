@@ -30,6 +30,7 @@ from faultmaven.infrastructure.observability.tracing import trace
 # Cross-module imports via contracts (Principle 2: Vertical Modules with Contracts).
 # Report models are Case-owned and live in case.contracts.
 from faultmaven.modules.case.contracts import (
+    CLOSURE_REASON_LABELS,
     PERSISTED_REPORT_TYPES,
     TERMINAL_HYPOTHESIS_STATES,
     Case,
@@ -48,7 +49,6 @@ from faultmaven.modules.case.contracts import (
     ReportType,
     WritePoint,
     action_content_key,
-    closure_reason_table,
     established_by_for_display,
     mechanism_for_display,
     solution_content_key,
@@ -73,6 +73,16 @@ _NO_ACTION_NOTE = (
 _NO_MITIGATION_ACTION_NOTE = (
     "_The mitigation's action was not recorded, so which of these, if any, "
     "it was is not stated here._\n"
+)
+
+#: #2419's shape (``_identified_unconfirmed``): its Data Boundary and its
+#: Recommendation (ruled by consensus on #3140, S4c-1).
+_IDENTIFIED_UNCONFIRMED = (
+    "A root cause was identified; no fix of it was confirmed to work."
+)
+_IDENTIFIED_FOLLOW_UP = (
+    "A follow-up should start from the identified cause: apply a fix for it "
+    "and confirm the problem is gone."
 )
 
 #: The shape from which a declined close holds the confirmation it declined
@@ -478,37 +488,6 @@ class ReportGenerationService:
     # Shared formatters
     # ============================================================
 
-    _CLOSURE_REASON_LABELS: Mapping[ClosureReason, str] = closure_reason_table(
-        {
-            ClosureReason.INQUIRY_ONLY: "Inquiry only — no investigation started",
-            ClosureReason.CLOSED_FALSE_ALARM: (
-                "Closed — false alarm: the reported problem was not present"
-            ),
-            ClosureReason.RESOLUTION_DECLINED: (
-                "Closed — the fix was confirmed to work; the user chose not to "
-                "mark it resolved"
-            ),
-            ClosureReason.SOLUTION_DEFERRED: (
-                "Closed — cause identified and fix documented, implementation "
-                "deferred"
-            ),
-            ClosureReason.CLOSED_RCA_INFEASIBLE: (
-                "Closed — root cause structurally unreachable"
-            ),
-            ClosureReason.MITIGATION_SUFFICIENT: (
-                "Closed — a mitigation was applied; root-cause analysis deferred"
-            ),
-            ClosureReason.CLOSED_RESTATEMENT_HELD: (
-                "Closed — a cause was supported by the evidence but never stated "
-                "distinctly from the problem"
-            ),
-            ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE: (
-                "Closed — insufficient evidence to establish the problem or its "
-                "cause"
-            ),
-        }
-    )
-
     @staticmethod
     def _problem_statement_section(case: Case) -> List[str]:
         """The Problem Statement section: the statement in force, and — when
@@ -541,11 +520,41 @@ class ReportGenerationService:
             block.append("")
         return block
 
-    def _format_closure_reason_label(self, reason: Optional[ClosureReason]) -> str:
-        """Map a closure_reason to a human label."""
+    @staticmethod
+    def _format_closure_reason_label(reason: Optional[ClosureReason]) -> str:
+        """Map a closure_reason to its label (``CLOSURE_REASON_LABELS``)."""
         if reason is None:
             return "Not specified"
-        return self._CLOSURE_REASON_LABELS[reason]
+        return CLOSURE_REASON_LABELS[reason]
+
+    @staticmethod
+    def _bound_closure_reason(
+        case: Case, record: Optional[CaseOutcome], column: Optional[ClosureReason]
+    ) -> Optional[ClosureReason]:
+        """The one closure reason a Closure Summary reads (#3140 S4c-1): the
+        record's ``closure.reason``, else the stored ``column``, the record's
+        input. A record with no reason is logged and counted (``_unread``);
+        no record, by ``_terminal_record``."""
+        if record is None:
+            return column
+        if record.closure.reason is None:
+            ReportGenerationService._unread(case, "no closure reason on the record")
+            return column
+        return record.closure.reason
+
+    @staticmethod
+    def _identified_unconfirmed(
+        record: Optional[CaseOutcome], reason: Optional[ClosureReason]
+    ) -> bool:
+        """#2419's shape on the record (``replies.identified_unconfirmed``)."""
+        # Function-local import: the _mitigation_status precedent.
+        from faultmaven.core.investigation.narration.replies import (
+            identified_unconfirmed,
+        )
+
+        return record is not None and identified_unconfirmed(
+            reason, record.cause.identification_leg, record.attempts
+        )
 
     def _restatement_held_boundary_block(
         self, case: Case, hypotheses: List[Any]
@@ -611,7 +620,7 @@ class ReportGenerationService:
         return block
 
     def _insufficient_evidence_boundary_block(
-        self, case: Case, hypotheses: List[Any]
+        self, case: Case, hypotheses: List[Any], *, identified: bool = False
     ) -> List[str]:
         """Render the data-boundary capture for an insufficient-evidence close.
 
@@ -633,7 +642,13 @@ class ReportGenerationService:
         declared unobtainable) vs a **time-stall** (the investigation stalled
         with data that was never declared unavailable). Overstating a wall that
         was never asserted would be a false honesty claim.
+
+        ``identified`` (#2419's shape): the record holds an identified cause,
+        so the block says that alone, with no candidates or outstanding data.
         """
+        heading = "## Data Boundary — Why This Remains Unresolved\n"
+        if identified:
+            return [heading, f"{_IDENTIFIED_UNCONFIRMED}\n"]
         outstanding = [
             n
             for n in (case.evidence_needs or [])
@@ -659,7 +674,7 @@ class ReportGenerationService:
             case.progress and getattr(case.progress, "symptom_verified", False)
         )
 
-        block: List[str] = ["## Data Boundary — Why This Remains Unresolved\n"]
+        block: List[str] = [heading]
         if not ruled_things_out:
             block.append(
                 "The reported problem was never established from the data "
@@ -1221,7 +1236,7 @@ class ReportGenerationService:
         present, so its section names no relief. With no record, or no
         ProposedAction, the solutions as proposed (``_unattributed``). A
         resolution_declined close rendered its fixes above. ``reason``: the
-        stored closure reason."""
+        summary's closure reason (``_bound_closure_reason``)."""
         # Function-local import: the _assurance_note precedent for report →
         # core.investigation reads.
         from faultmaven.core.investigation.narration.offers import (
@@ -1355,7 +1370,10 @@ class ReportGenerationService:
 
         The milestones, the closure statement and whether a mitigation was accepted
         are read from the terminal record (``_terminal_record``, #3140 S4b-1); the
-        closure reason from its column, the record's input. With no record, or
+        closure reason from it too, else from its column, the record's input
+        (``_bound_closure_reason``, S4c-1), for every section. A
+        closed_insufficient_evidence close whose record identified a cause
+        (#2419) says so in its Data Boundary and Recommendation. With no record, or
         no ProposedAction, the summary lists the solutions as proposed
         (``_unattributed``; a declined close, under its fix).
 
@@ -1371,8 +1389,10 @@ class ReportGenerationService:
 
         hypotheses = self._list_hypotheses(case)
         evidence_items = case.evidence or []
-        declined = closure_reason_raw == ClosureReason.RESOLUTION_DECLINED
         record = self._terminal_record(case)
+        reason = self._bound_closure_reason(case, record, closure_reason_raw)
+        declined = reason == ClosureReason.RESOLUTION_DECLINED
+        identified = self._identified_unconfirmed(record, reason)
         # The list the close prompt counts (#2100), as the record holds it.
         milestones = list(record.milestones_shown) if record is not None else []
 
@@ -1407,22 +1427,26 @@ class ReportGenerationService:
 
         # Closure Reason — human label, not raw enum
         parts.append("## Closure Reason\n")
-        parts.append(f"{self._format_closure_reason_label(closure_reason_raw)}\n")
+        parts.append(f"{self._format_closure_reason_label(reason)}\n")
 
         # Data Boundary — the durable capture for insufficient-evidence closes.
         # The residual candidates + the specific unmet (unobtainable) need are the
         # honest partial: what could NOT be resolved, and why. This is the
         # flywheel/calibration signal (§5.4); it is rendered from persisted case
         # state, so no separate snapshot column is needed.
-        if closure_reason_raw == ClosureReason.CLOSED_FALSE_ALARM:
+        if reason == ClosureReason.CLOSED_FALSE_ALARM:
             parts.extend(self._false_alarm_finding_block(case))
-        elif closure_reason_raw == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE:
-            parts.extend(self._insufficient_evidence_boundary_block(case, hypotheses))
+        elif reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE:
+            parts.extend(
+                self._insufficient_evidence_boundary_block(
+                    case, hypotheses, identified=identified
+                )
+            )
         # #1195: the same capture obligation, the opposite finding. Without its
         # own block a restatement-held close would render no boundary section at
         # all — silent where the case it replaced was merely wrong, which is the
         # failure mode this whole fix exists to avoid.
-        elif closure_reason_raw == ClosureReason.CLOSED_RESTATEMENT_HELD:
+        elif reason == ClosureReason.CLOSED_RESTATEMENT_HELD:
             parts.extend(self._restatement_held_boundary_block(case, hypotheses))
         # #2360: the report says the fix was confirmed, so it names the fix and
         # what confirmed it.
@@ -1462,7 +1486,7 @@ class ReportGenerationService:
                     )
             parts.append("")
 
-        parts.extend(self._mitigation_status(case, record, closure_reason_raw))
+        parts.extend(self._mitigation_status(case, record, reason))
 
         # Timeline
         parts.append("## Timeline\n")
@@ -1481,14 +1505,14 @@ class ReportGenerationService:
         # repeats the move that did not work). A deferred fix, an unreachable
         # cause, and a sufficient mitigation each already carry their own next
         # step, so a "start here next time" block would misdescribe them.
-        if closure_reason_raw == ClosureReason.CLOSED_FALSE_ALARM:
+        if reason == ClosureReason.CLOSED_FALSE_ALARM:
             parts.append("## Recommendation\n")
             parts.append(
                 "Review the signal that raised this report — the alert "
                 "threshold, the dashboard query, or the system it was read "
                 "from — so it does not raise the same false alarm again.\n"
             )
-        elif closure_reason_raw == ClosureReason.CLOSED_RESTATEMENT_HELD:
+        elif reason == ClosureReason.CLOSED_RESTATEMENT_HELD:
             # #1195: the lead is not in doubt here — its WORDING is. Pointing a
             # follow-up at "start from the most promising lead" would repeat the
             # move that did not work.
@@ -1498,7 +1522,11 @@ class ReportGenerationService:
                 "leading explanation — what specifically was misconfigured, "
                 "exhausted, or failing — rather than by gathering more data.\n"
             )
-        elif closure_reason_raw == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE:
+        elif identified:
+            # #2419: the cause is on record; what is missing is a confirmed fix.
+            parts.append("## Recommendation\n")
+            parts.append(f"{_IDENTIFIED_FOLLOW_UP}\n")
+        elif reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE:
             parts.append("## Recommendation\n")
             # Only a hypothesis still in play can be a lead. REFUTED ones are
             # disproven and RETIRED ones were set aside without a verdict —

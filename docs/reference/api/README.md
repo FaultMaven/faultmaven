@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.6.0
+**Version:** 16.7.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5142,6 +5142,17 @@ resolves to without changing the contract.
 
 ---
 
+### CaseClosureView
+
+Why a CLOSED case ended, as its terminal outcome record states it.
+
+**Properties:**
+
+- `label` (string, required) — The reason's display label, the one the case's closure summary states. Display copy, not contract: its text may change in any release, so branch on `reason`.
+- `reason` (object, required)
+
+---
+
 ### CaseCreateRequest
 
 Request to create a new case (v2.0).
@@ -5184,6 +5195,7 @@ Detailed case information for single case view.
 - `last_activity_at` (string, required)
 - `milestones_completed` (array, required) — The milestones the case's outcome record shows as reached: the list its report states. A mitigation verified and then seen relapsing on a bound re-check is not listed (#2609). Empty for a case with no outcome record.
 - `organization_id` (object, optional)
+- `outcome` (object, optional) — The case's outcome as its outcome record states it. Null for a case with no outcome record; a client then reads `closure_reason`.
 - `pending_milestones` (array, required)
 - `resolved_at` (object, required)
 - `shared_team_ids` (array, optional)
@@ -5268,6 +5280,16 @@ Enhanced response model for case message retrieval with debugging support.
 - `next_offset` (object, optional) — Offset for next page (null if no more pages)
 - `retrieved_count` (integer, required) — Number of messages returned on this page: fewer than the page consumed when a stored row could not be loaded or converted and was skipped
 - `total_count` (integer, required) — Total number of messages in the case
+
+---
+
+### CaseOutcomeView
+
+A case's outcome, read from its outcome record alone (#2615 S4c-1).
+
+**Properties:**
+
+- `closure` (object, optional) — Null unless the case is CLOSED and its terminal outcome record is stored; a client then reads `closure_reason`.
 
 ---
 

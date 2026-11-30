@@ -231,6 +231,25 @@ def test_the_oracle_holds_every_case():
     assert set(_STATED) <= set(corpus.ALL)
 
 
+#: #3140 S4c-1: the two labels ruled on #3140, on every case that shows one.
+_RELABELLED = {
+    "Closed — cause identified and fix documented, implementation deferred": (
+        "Closed — cause identified and a fix documented; not resolved"
+    ),
+    "Closed — insufficient evidence to establish the problem or its cause": (
+        "Closed — not resolved; no fix was confirmed to work"
+    ),
+}
+
+
+def _relabelled(report: str) -> str:
+    for old, new in _RELABELLED.items():
+        report = report.replace(
+            f"## Closure Reason\n\n{old}\n", f"## Closure Reason\n\n{new}\n"
+        )
+    return report
+
+
 @pytest.mark.parametrize("name", sorted(corpus.ALL))
 def test_each_case_reports_what_main_did_but_for_the_stated_differences(name):
     case = _case(name)
@@ -238,6 +257,7 @@ def test_each_case_reports_what_main_did_but_for_the_stated_differences(name):
     if name in _STATED:
         want["report"] = _STATED[name](want["report"], case)
         assert want != ORACLE[name], "premise: a stated difference"
+    want["report"] = _relabelled(want["report"])
     assert corpus.render(case) == want
 
 

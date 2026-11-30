@@ -100,7 +100,7 @@ async def test_closure_summary_renders_data_boundary_section():
     )
 
     # The distinct closure label + the durable data-boundary capture.
-    assert "insufficient evidence" in summary.lower()
+    assert "Closed — not resolved; no fix was confirmed to work" in summary
     assert "Data Boundary" in summary
     # Residual candidates surfaced; the refuted one is NOT a residual candidate.
     assert "Upstream timeout under burst load" in summary

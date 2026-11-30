@@ -784,7 +784,8 @@ CLOSURE_REASON_COLUMN_READS: dict[tuple[str, str], str] = {
     "SQL column, read through the SECURITY DEFINER listing; switching it is "
     "a migration",
     (_REPORT, "ReportGenerationService._generate_closure_summary"): "the "
-    "stored column, the record's input at a terminal case",
+    "stored column, the record's input at a terminal case: the fallback when "
+    "no record holds the closure reason (#3140 S4c-1)",
     (_REPORT, "ReportGenerationService._confirmed_rows"): "the stored "
     "column: whether a declined close's older record holds no confirmation, "
     "on either summary",
