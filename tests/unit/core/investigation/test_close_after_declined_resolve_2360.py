@@ -39,6 +39,7 @@ from faultmaven.core.investigation.terminal_transitions import (
 )
 from faultmaven.infrastructure.observability import funnel_metrics
 from faultmaven.modules.case.contracts import (
+    CLOSURE_REASON_LABELS,
     AnswerVia,
     CaseState,
     ClosureReason,
@@ -336,7 +337,7 @@ class TestTheReason:
 
 class TestEveryReasonTableIsTheVocabulary:
     def test_the_report_labels_and_the_funnel_labels(self):
-        assert set(ReportGenerationService._CLOSURE_REASON_LABELS) == set(ClosureReason)
+        assert set(CLOSURE_REASON_LABELS) == set(ClosureReason)
         assert set(funnel_metrics._CLOSED_REASONS) == set(ClosureReason) | {"unknown"}
         assert set(funnel_metrics._EFFORT_TO_STATES) == (
             set(ClosureReason) - {ClosureReason.INQUIRY_ONLY}

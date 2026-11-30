@@ -16,6 +16,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from faultmaven.models.api import CaseMessagesResponse, Source
+from faultmaven.modules.case.contracts import CLOSURE_REASON_LABELS
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.lifecycle import CaseState, ClosureReason
 from faultmaven.modules.case.domain.models.metadata import CaseMetadata
@@ -282,6 +283,43 @@ class CaseSummary(BaseModel):
         )
 
 
+class CaseClosureView(BaseModel):
+    """Why a CLOSED case ended, as its terminal outcome record states it."""
+
+    reason: ClosureReason
+    label: str = Field(
+        description=(
+            "The reason's display label, the one the case's closure summary "
+            "states. Display copy, not contract: its text may change in any "
+            "release, so branch on `reason`."
+        )
+    )
+
+
+class CaseOutcomeView(BaseModel):
+    """A case's outcome, read from its outcome record alone (#2615 S4c-1)."""
+
+    closure: Optional[CaseClosureView] = Field(
+        default=None,
+        description=(
+            "Null unless the case is CLOSED and its terminal outcome record is "
+            "stored; a client then reads `closure_reason`."
+        ),
+    )
+
+    @classmethod
+    def from_case(cls, case: Case) -> Optional["CaseOutcomeView"]:
+        """From ``progress.outcome`` alone (pin 2); None with no record."""
+        record = case.progress.outcome
+        if record is None:
+            return None
+        reason = record.closure.reason
+        if record.folded_under != CaseState.CLOSED or reason is None:
+            return cls()
+        label = CLOSURE_REASON_LABELS[reason]
+        return cls(closure=CaseClosureView(reason=reason, label=label))
+
+
 class CaseDetail(BaseModel):
     """Detailed case information for single case view."""
 
@@ -351,6 +389,13 @@ class CaseDetail(BaseModel):
         )
     )
     pending_milestones: List[str]
+    outcome: Optional[CaseOutcomeView] = Field(
+        default=None,
+        description=(
+            "The case's outcome as its outcome record states it. Null for a "
+            "case with no outcome record; a client then reads `closure_reason`."
+        ),
+    )
 
     # Counts
     evidence_count: int
@@ -415,6 +460,7 @@ class CaseDetail(BaseModel):
             current_stage=case.current_stage,
             milestones_completed=published_milestones(case),
             pending_milestones=case.progress.pending_milestones,
+            outcome=CaseOutcomeView.from_case(case),
             evidence_count=len(case.evidence),
             hypothesis_count=len(case.hypotheses),
             solution_count=len(case.solutions),

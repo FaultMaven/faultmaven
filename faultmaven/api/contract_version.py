@@ -151,6 +151,29 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.8.0",
+        level="MINOR",
+        title=(
+            "`CaseDetail` gains `outcome`, the case's outcome as its outcome "
+            "record states it: `outcome.closure` holds a CLOSED case's "
+            "`reason` and its display `label`, the one its closure summary "
+            "states (#2615 stage S4c-1)."
+        ),
+        body=r"""`outcome` is null for a case with no outcome record, and `outcome.closure` is
+null unless the case is CLOSED and its terminal record is stored; a client
+then reads `closure_reason`, which is unchanged. `GET /cases/{case_id}` and
+`GET /admin/cases/{case_id}` carry it, and every response that embeds
+`CaseDetail`.
+
+The label is display copy, not contract: its text may change in any release
+without a version step, so a client branches on `reason`. Two labels change
+with this release: `solution_deferred` is "Closed — cause identified and a fix
+documented; not resolved" (#2421), and `closed_insufficient_evidence` is
+"Closed — not resolved; no fix was confirmed to work" (#2419).
+
+MINOR: a new optional field; nothing existing changes.""",
+    ),
+    ContractChange(
         version="16.7.0",
         level="MINOR",
         title=(

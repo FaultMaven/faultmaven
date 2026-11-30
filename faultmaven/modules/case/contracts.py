@@ -580,6 +580,7 @@ from faultmaven.modules.case.domain.models.hypothesis import (
     HypothesisState,
 )
 from faultmaven.modules.case.domain.models.lifecycle import (
+    CLOSURE_REASON_LABELS,
     CaseAction,
     CaseSeverity,
     CaseState,
@@ -891,6 +892,7 @@ __all__ = [
     "CaseSeverity",
     "CaseState",
     "ClosureReason",
+    "CLOSURE_REASON_LABELS",
     "closure_reason_table",
     "CloseEligibility",
     "DispositionEligibility",

@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.7.0",
+  "contractVersion": "16.8.0",
   "entries": [
+    {
+      "body": "`outcome` is null for a case with no outcome record, and `outcome.closure` is\nnull unless the case is CLOSED and its terminal record is stored; a client\nthen reads `closure_reason`, which is unchanged. `GET /cases/{case_id}` and\n`GET /admin/cases/{case_id}` carry it, and every response that embeds\n`CaseDetail`.\n\nThe label is display copy, not contract: its text may change in any release\nwithout a version step, so a client branches on `reason`. Two labels change\nwith this release: `solution_deferred` is \"Closed \u2014 cause identified and a fix\ndocumented; not resolved\" (#2421), and `closed_insufficient_evidence` is\n\"Closed \u2014 not resolved; no fix was confirmed to work\" (#2419).\n\nMINOR: a new optional field; nothing existing changes.",
+      "level": "MINOR",
+      "title": "`CaseDetail` gains `outcome`, the case's outcome as its outcome record states it: `outcome.closure` holds a CLOSED case's `reason` and its display `label`, the one its closure summary states (#2615 stage S4c-1).",
+      "version": "16.8.0"
+    },
     {
       "body": "Verify rewrites the frontmatter (it adds `status`, `verified_by` and `scope`,\nand re-emits the rest), which can lengthen the text several times over, and\nthat text was published with no bound. It is now held to the draft bound\n(`DRAFT_CONTENT_MAX_CHARS`) before anything is written, so a draft near the\nbound can be refused at verify where it used to verify.\n\nMINOR: the operation already declares 422 with a `detail`, and no response\nshape changes; a verify that would have published an over-bound text is\nrefused instead.",
       "level": "MINOR",

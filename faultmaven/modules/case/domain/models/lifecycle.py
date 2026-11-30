@@ -338,9 +338,9 @@ class InvestigationStrategy(str, Enum):
 #     any kind, which is why it is not folded into a generic bucket. A bound
 #     relapse after the user's declaration drops it (#2100, F5).
 #   - closed_restatement_held immediately above the generic bucket, which it
-#     only ever displaces (#1195): routing it there would head the closure
-#     summary "insufficient evidence to establish the problem or its cause" over
-#     a case that gathered enough, and would bucket it with genuine data walls
+#     only ever displaces (#1195): routing it there would give the closure
+#     summary a Data Boundary saying no single cause could be grounded, over a
+#     case that gathered enough, and would bucket it with genuine data walls
 #     in the flywheel.
 #   - closed_insufficient_evidence: the default for any other close from
 #     INVESTIGATING. Capture-on-close only: the honest partial (residual
@@ -463,6 +463,39 @@ _CLOSURE_REASON_MEANINGS: Mapping[ClosureReason, str] = closure_reason_table(
             "but no fix was confirmed to work, none was left documented to apply, "
             "and no mitigation was verified or declared stable without a relapse "
             "seen after it."
+        ),
+    }
+)
+
+
+#: Each value's display label: the closure summary's Closure Reason and
+#: ``CaseDetail.outcome.closure.label`` (#3140 S4c-1). Copy, not contract:
+#: editing an entry moves no contract version.
+CLOSURE_REASON_LABELS: Mapping[ClosureReason, str] = closure_reason_table(
+    {
+        ClosureReason.INQUIRY_ONLY: "Inquiry only — no investigation started",
+        ClosureReason.CLOSED_FALSE_ALARM: (
+            "Closed — false alarm: the reported problem was not present"
+        ),
+        ClosureReason.RESOLUTION_DECLINED: (
+            "Closed — the fix was confirmed to work; the user chose not to "
+            "mark it resolved"
+        ),
+        ClosureReason.SOLUTION_DEFERRED: (
+            "Closed — cause identified and a fix documented; not resolved"
+        ),
+        ClosureReason.CLOSED_RCA_INFEASIBLE: (
+            "Closed — root cause structurally unreachable"
+        ),
+        ClosureReason.MITIGATION_SUFFICIENT: (
+            "Closed — a mitigation was applied; root-cause analysis deferred"
+        ),
+        ClosureReason.CLOSED_RESTATEMENT_HELD: (
+            "Closed — a cause was supported by the evidence but never stated "
+            "distinctly from the problem"
+        ),
+        ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE: (
+            "Closed — not resolved; no fix was confirmed to work"
         ),
     }
 )

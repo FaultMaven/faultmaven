@@ -206,6 +206,24 @@ def _reported_or(reported: Sequence[int], otherwise: str) -> str:
     )
 
 
+def identified_unconfirmed(
+    reason: Optional[ClosureReason],
+    leg: Optional[str],
+    attempts: Sequence[AttemptOutcome],
+) -> bool:
+    """#2419's shape: a ``closed_insufficient_evidence`` close whose record
+    holds an identification leg and no SUCCEEDED fix window. The closed reply
+    and the closure summary say the cause was identified."""
+    return (
+        reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
+        and leg is not None
+        and not any(
+            a.window is not None and a.window.state == FixWindowState.SUCCEEDED
+            for a in attempts
+        )
+    )
+
+
 def closed_line(
     reason: ClosureReason,
     leg: Optional[str],
@@ -241,14 +259,7 @@ def closed_line(
             else _reported_or(reported, "It was not carried out in the case.")
         )
         return f"{_CLOSED_REPLIES[reason]} {done}"
-    if (
-        reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
-        and leg is not None
-        and not any(
-            a.window is not None and a.window.state == FixWindowState.SUCCEEDED
-            for a in attempts
-        )
-    ):
+    if identified_unconfirmed(reason, leg, attempts):
         if not accepted:
             done = _reported_or(reported, "No fix was carried out in the case.")
         elif not fixes:

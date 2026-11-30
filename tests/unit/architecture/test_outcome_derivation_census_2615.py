@@ -704,12 +704,12 @@ FIELD_READS: dict[tuple[str, str], dict[str, int]] = {
     (_PG + "rows.py", "_case_record_params"): {"closure_reason": 2},
     (_SQLITE + "rows.py", "_case_record_params"): {"closure_reason": 2},
     (_SQLITE + "rows.py", "_row_to_case"): {"closure_reason": 1},
-    # The report, by ``getattr(case, "closure_reason", None)``, and the
-    # record's declined-close mint (``CLOSURE_REASON_COLUMN_READS``).
+    # The report, by ``getattr(case, "closure_reason", None)``, its bound
+    # reason's fallback, and the record's declined-close mint
+    # (``CLOSURE_REASON_COLUMN_READS``).
     (_REPORT, "ReportGenerationService._generate_closure_summary"): {
         "closure_reason": 1
     },
-    (_REPORT, "ReportGenerationService._confirmed_rows"): {"closure_reason": 1},
     (_OUTCOME, "_resolution"): {"closure_reason": 1},
     # #3053 S3d-5: the cause recompute's stored held-open flag
     # (``cause_identification_held_open``), read raw by its declared inputs
@@ -784,10 +784,8 @@ CLOSURE_REASON_COLUMN_READS: dict[tuple[str, str], str] = {
     "SQL column, read through the SECURITY DEFINER listing; switching it is "
     "a migration",
     (_REPORT, "ReportGenerationService._generate_closure_summary"): "the "
-    "stored column, the record's input at a terminal case",
-    (_REPORT, "ReportGenerationService._confirmed_rows"): "the stored "
-    "column: whether a declined close's older record holds no confirmation, "
-    "on either summary",
+    "stored column, the record's input at a terminal case: the fallback when "
+    "no record holds the closure reason (#3140 S4c-1)",
     (_OUTCOME, "_resolution"): "the fold's input: a resolution_declined close "
     "mints the confirmation it declined, the column set before the close's "
     "fold (#3140 S4b-1)",

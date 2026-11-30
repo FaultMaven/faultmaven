@@ -1232,7 +1232,9 @@ def _confirming_section(case) -> str:
     service = ReportGenerationService()
     record = service._terminal_record(case)
     text = "\n".join(
-        service._fix_and_confirming_evidence(case, record, ended="resolved")
+        service._fix_and_confirming_evidence(
+            case, record, ended="resolved", declined=False
+        )
     )
     return text[text.find("## Confirming Evidence") :]
 
