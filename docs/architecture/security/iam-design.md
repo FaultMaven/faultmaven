@@ -1592,7 +1592,7 @@ from faultmaven.modules.knowledge.api.platform_tier import (
 )
 from faultmaven.modules.knowledge.taxonomy import KnowledgeScope
 
-# Abridged: `router` is the knowledge `APIRouter` (prefix `/knowledge`, `routes.py:107`);
+# Abridged: `router` is the knowledge `APIRouter` (prefix `/knowledge`, `modules/knowledge/api/routes.py`);
 # request models and other parameters are elided.
 @router.post("/documents")
 async def upload_document(

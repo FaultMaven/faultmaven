@@ -8,9 +8,10 @@ answer past the output limit. One that depends on load is a 503 with
 ``Retry-After`` (``GateUnavailable``): no slot within the wait, the wall-clock
 backstop, a kill, or a worker that could not start. A check that raises is a
 defect in it: the generic 500 (``GateFailed``). Every input is bounded at
-100,000 characters first, except the text verify publishes: its frontmatter is
-re-emitted in block style, up to about 4.5x its length, since no frontmatter
-load accepts a YAML anchor, an alias or nesting past three levels (#2674).
+100,000 characters first, the text verify publishes included: its re-emitted
+frontmatter can grow it several times over (no frontmatter load accepts a YAML
+anchor, an alias or nesting past three levels, #2674), so verify refuses a text
+over ``DRAFT_CONTENT_MAX_CHARS`` before calling the gate (#3155).
 """
 
 import asyncio
@@ -142,7 +143,7 @@ GATE_OUTPUT_LIMIT_BYTES = 10 * 1024 * 1024
 #: character: 1 + (2 + 4) x 1.25. Its worst, one error echoing a value that
 #: escapes a BMP character, then an astral one, is 8.5 on CPython 3.11.15, so
 #: 9. The errors and warnings users grow are uncapped in count, but each holds
-#: a template of at least 19 characters (``runbook_validator.py:1166``), and
+#: a template of at least 19 characters (the ``Too many tags`` warning), and
 #: those listing a user's values stop at ten and one more
 #: (``_capped_refusals``, ``runbook_validator.py:553``): a list of 20-character
 #: errors, each with an astral character, holds 5.7. What ``_run``'s callers do

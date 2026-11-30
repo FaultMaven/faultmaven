@@ -663,14 +663,15 @@ class TestTheEditBound:
         assert response.status_code == 422, response.text
         assert "at most 100000 characters" in response.json()["detail"]
 
-    async def test_a_draft_at_the_bound_still_verifies(
+    async def test_a_draft_at_the_bound_that_verify_grows_past_it_is_refused(
         self, session_factory, tmp_path, monkeypatch
     ):
-        """Verify's frontmatter rewrite may lengthen the text past the bound;
-        it is exempt, so the user is never refused a verify of a draft they
-        were allowed to save."""
+        """Verify writes its text back into the row, so it holds the bound too
+        (#3155): a draft at the bound whose rewrite adds the verifier and the
+        scope is refused with both lengths, and stays an editable draft."""
         monkeypatch.chdir(tmp_path)
-        pod = _Replica(tmp_path, session_factory, _ingesting(session_factory))
+        knowledge = _ingesting(session_factory)
+        pod = _Replica(tmp_path, session_factory, knowledge)
         created = await pod.service.create_runbook_from_template(**TEMPLATE)
         cid, did = created["conversion_id"], created["draft"].draft_id
         at_bound = _at_length("Pool Exhausted At The Bound", DRAFT_CONTENT_MAX_CHARS)
@@ -678,12 +679,19 @@ class TestTheEditBound:
         edited = await pod.service.update_draft(cid, did, "u1", at_bound)
         assert edited.validation.passed, edited.validation.errors
 
-        result = await pod.service.verify_draft(cid, did, "u1")
+        with pytest.raises(ValidationException) as refused:
+            await pod.service.verify_draft(cid, did, "u1")
 
-        assert result.status == "verified"
+        assert "over the 100000-character limit; the draft has 100000. " in str(
+            refused.value
+        )
+        knowledge.ingest_runbook.assert_not_awaited()
         row = await _row(session_factory, did)
-        assert row.status == "verified"
-        assert len(row.content) > DRAFT_CONTENT_MAX_CHARS
+        assert (row.status, row.content) == ("draft", at_bound)
+        shorter = valid_runbook("Pool Exhausted Shortened")
+        assert (
+            await pod.service.update_draft(cid, did, "u1", shorter)
+        ).validation.passed
 
 
 class TestEditAndVerifyDoNotLoseEachOther:
