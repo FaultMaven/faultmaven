@@ -3111,8 +3111,9 @@ class ConversionDraftModel(Base):
         """Every ORM write of a draft's text is held to the edit bound
         (``DRAFT_CONTENT_MAX_CHARS``, #1950): a draft the user could not save
         back is a draft they cannot edit. Raises ``ValidationException`` (422).
-        Verify's compare-and-swap ``UPDATE`` is the one write this does not see,
-        deliberately — see ``faultmaven.modules.knowledge.draft_content``."""
+        Verify's compare-and-swap ``UPDATE`` is the one write this does not see:
+        ``verify_draft`` checks its text against the same bound first (#3155) —
+        see ``faultmaven.modules.knowledge.draft_content``."""
         return ensure_draft_content_within_bound(content)
 
     __table_args__ = (

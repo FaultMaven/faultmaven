@@ -108,6 +108,9 @@ from faultmaven.modules.knowledge.domain.write_scope import (
     metadata_scope_floor,
     require_write_scope,
 )
+from faultmaven.modules.knowledge.draft_content import (
+    ensure_draft_content_within_bound,
+)
 from faultmaven.modules.knowledge.exceptions import (
     GateUnavailable,
     IngestNotRecorded,
@@ -1534,7 +1537,8 @@ class KnowledgeService:
                 rewritten: a body holding a credential is refused
                 (:func:`enforce_runbook_security`, #2012), here, before
                 anything is written. A shipped title and body are vendored,
-                reviewed source: stored as written, unchecked, so that a
+                reviewed source: stored as written, neither scrubbed nor
+                security-checked (only bounded, as every text is), so that a
                 redaction outage that begins after a healthy start (Presidio
                 going down mid-seed under a fail-closed posture) cannot stop
                 the platform corpus from seeding, and the pack's own titles
@@ -1562,6 +1566,9 @@ class KnowledgeService:
             residuals it names.
 
         Raises:
+            ValidationException: ``content`` is longer than
+                ``DRAFT_CONTENT_MAX_CHARS`` (422, #3155), from any caller,
+                shipped included. Checked first; nothing has been written.
             RunbookQualityError: a non-shipped body holds a secret or a
                 destructive command (422). Nothing has been written.
             IndexAdmissionRefused: an authored ingest that would not fit the
@@ -1576,6 +1583,8 @@ class KnowledgeService:
             ValueError: ``replaces_generation`` without ``shipped``; ``record``
                 missing for an authored ingest, or given for ``shipped``.
         """
+        # Every write of KB document text holds the draft bound (#3155).
+        ensure_draft_content_within_bound(content)
         # Lazy imports keep this method self-contained against the knowledge
         # vertical (avoids top-level cycles between service and persistence).
         from faultmaven.modules.knowledge.domain.models.knowledge_item import (
@@ -2381,9 +2390,6 @@ class KnowledgeService:
         try:
             import uuid as _uuid
 
-            from faultmaven.modules.knowledge.draft_content import (
-                ensure_draft_content_within_bound,
-            )
             from faultmaven.utils.frontmatter import extract_frontmatter_metadata
             from faultmaven.utils.runbook_id import authored_item_id
 
@@ -3545,9 +3551,6 @@ class KnowledgeService:
             )
             from faultmaven.modules.knowledge.domain.models.knowledge_item import (
                 KnowledgeItemType,
-            )
-            from faultmaven.modules.knowledge.draft_content import (
-                ensure_draft_content_within_bound,
             )
             from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (  # noqa: E501
                 DatabaseKnowledgeItemRepository,

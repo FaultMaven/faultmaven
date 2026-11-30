@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.6.0
+**Version:** 16.7.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -2959,6 +2959,11 @@ The published title is redacted before anything is written (#1981). If that
 check cannot run (the sanitizer or its pseudonym key is unavailable) the
 request answers **503**, a retryable server-side condition, with a generic
 detail, and the draft stays a draft.
+
+Verifying rewrites the frontmatter, which can lengthen the text; a verified
+text longer than a draft may be (100,000 characters) is refused **422**
+before anything is written, its detail naming both lengths, and the draft
+stays a draft (#3155).
 
 With ``INDEX_REQUEST_WINDOW_SECONDS`` set, a draft whose indexing would not
 fit the window is refused before anything is written, and stays a draft:

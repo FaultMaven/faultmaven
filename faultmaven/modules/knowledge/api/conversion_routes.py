@@ -703,6 +703,11 @@ async def verify_draft(
     request answers **503**, a retryable server-side condition, with a generic
     detail, and the draft stays a draft.
 
+    Verifying rewrites the frontmatter, which can lengthen the text; a verified
+    text longer than a draft may be (100,000 characters) is refused **422**
+    before anything is written, its detail naming both lengths, and the draft
+    stays a draft (#3155).
+
     With ``INDEX_REQUEST_WINDOW_SECONDS`` set, a draft whose indexing would not
     fit the window is refused before anything is written, and stays a draft:
     **413** ``KNOWLEDGE_DOCUMENT_TOO_LARGE`` or **503**
