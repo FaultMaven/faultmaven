@@ -2757,7 +2757,7 @@
         "description": "The jobs' address-space caps beside the container's memory limit (#2921).\n\nThe bounded terms of Principle 14's worst-overlap formula (*Container\nmemory*): every slot of every worker pool held at once, each job at its\n``RLIMIT_AS``, with the buffers its serving process holds for it, and the KB\nencode, once, as while the host lock holds. Caps, not resident use.\nReported, never refused.",
         "properties": {
           "buffers_bytes": {
-            "description": "serving_processes x each pool's slots x its job's buffers, U the upload limit; an answer counts its output limit times the most the process holds of it per byte, reading and parsing it: preparation, 13 x its output limit; Tier 1, 2 x 3U in and 12 x its output limit; the gate, 2 x two texts at the draft bound (4 bytes a character) in and 9 x its output limit (the text verify publishes, re-emitted up to about 4.5x its draft, is outside it, #2674); a token count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U in and 7 x its output limit at a file of U MB.",
+            "description": "serving_processes x each pool's slots x its job's buffers, U the upload limit; an answer counts its output limit times the most the process holds of it per byte, reading and parsing it: preparation, 13 x its output limit; Tier 1, 2 x 3U in and 12 x its output limit; the gate, 2 x two texts at the draft bound (4 bytes a character) in and 9 x its output limit (the text verify publishes included: it is refused over the draft bound before the gate call, #3155); a token count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U in and 7 x its output limit at a file of U MB.",
             "title": "Buffers Bytes",
             "type": "integer"
           },
@@ -15100,7 +15100,7 @@
     },
     "/api/v1/knowledge/drafts/verify-batch": {
       "post": {
-        "description": "Activate multiple drafts sequentially (verify + ingest into KB).\n\nWith ``INDEX_REQUEST_WINDOW_SECONDS`` set, the drafts share the request's\nwindow (#2055): a draft the window has no room left for is ``deferred``\n(unverified; verify it again), as is every draft after it, and the envelope\ncounts them in ``deferred``. A draft too large for any window is\n``failed``. From the first draft the runbook check is busy for or cannot\nrun on, every draft is ``deferred`` too; one it stops for its input alone\nis ``failed`` with the reason's sentence, and one whose check raised is\n``failed`` by the error's class (#2661).",
+        "description": "Activate multiple drafts sequentially (verify + ingest into KB).\n\nWith ``INDEX_REQUEST_WINDOW_SECONDS`` set, the drafts share the request's\nwindow (#2055): a draft the window has no room left for is ``deferred``\n(unverified; verify it again), as is every draft after it, and the envelope\ncounts them in ``deferred``. A draft too large for any window is\n``failed``. From the first draft the runbook check is busy for or cannot\nrun on, every draft is ``deferred`` too; one it stops for its input alone\nis ``failed`` with the reason's sentence, and one whose check raised is\n``failed`` by the error's class (#2661). A draft whose verified text would\nbe longer than a draft may be (100,000 characters) is ``failed`` with the\nrefusal's sentence, and stays a draft (#3155).",
         "operationId": "verify_batch_api_v1_knowledge_drafts_verify_batch_post",
         "requestBody": {
           "content": {

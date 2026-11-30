@@ -659,7 +659,9 @@ async def verify_batch(
     ``failed``. From the first draft the runbook check is busy for or cannot
     run on, every draft is ``deferred`` too; one it stops for its input alone
     is ``failed`` with the reason's sentence, and one whose check raised is
-    ``failed`` by the error's class (#2661).
+    ``failed`` by the error's class (#2661). A draft whose verified text would
+    be longer than a draft may be (100,000 characters) is ``failed`` with the
+    refusal's sentence, and stays a draft (#3155).
     """
     result = await service.verify_batch(
         draft_refs=[(ref.conversion_id, ref.draft_id) for ref in body.draft_ids],

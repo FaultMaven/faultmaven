@@ -8,9 +8,10 @@ answer past the output limit. One that depends on load is a 503 with
 ``Retry-After`` (``GateUnavailable``): no slot within the wait, the wall-clock
 backstop, a kill, or a worker that could not start. A check that raises is a
 defect in it: the generic 500 (``GateFailed``). Every input is bounded at
-100,000 characters first, except the text verify publishes: its frontmatter is
-re-emitted in block style, up to about 4.5x its length, since no frontmatter
-load accepts a YAML anchor, an alias or nesting past three levels (#2674).
+100,000 characters first, the text verify publishes included: its re-emitted
+frontmatter can grow it several times over (no frontmatter load accepts a YAML
+anchor, an alias or nesting past three levels, #2674), so verify refuses a text
+over ``DRAFT_CONTENT_MAX_CHARS`` before calling the gate (#3155).
 """
 
 import asyncio

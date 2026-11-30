@@ -3534,7 +3534,9 @@ counts them in ``deferred``. A draft too large for any window is
 ``failed``. From the first draft the runbook check is busy for or cannot
 run on, every draft is ``deferred`` too; one it stops for its input alone
 is ``failed`` with the reason's sentence, and one whose check raised is
-``failed`` by the error's class (#2661).
+``failed`` by the error's class (#2661). A draft whose verified text would
+be longer than a draft may be (100,000 characters) is ``failed`` with the
+refusal's sentence, and stays a draft (#3155).
 
 **Tags:** `knowledge-conversion`
 
@@ -5537,7 +5539,7 @@ Reported, never refused.
 
 **Properties:**
 
-- `buffers_bytes` (integer, required) — serving_processes x each pool's slots x its job's buffers, U the upload limit; an answer counts its output limit times the most the process holds of it per byte, reading and parsing it: preparation, 13 x its output limit; Tier 1, 2 x 3U in and 12 x its output limit; the gate, 2 x two texts at the draft bound (4 bytes a character) in and 9 x its output limit (the text verify publishes, re-emitted up to about 4.5x its draft, is outside it, #2674); a token count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U in and 7 x its output limit at a file of U MB.
+- `buffers_bytes` (integer, required) — serving_processes x each pool's slots x its job's buffers, U the upload limit; an answer counts its output limit times the most the process holds of it per byte, reading and parsing it: preparation, 13 x its output limit; Tier 1, 2 x 3U in and 12 x its output limit; the gate, 2 x two texts at the draft bound (4 bytes a character) in and 9 x its output limit (the text verify publishes included: it is refused over the draft bound before the gate call, #3155); a token count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U in and 7 x its output limit at a file of U MB.
 - `cgroup_source` (string, required) — Where the limit was read: 'absent' when neither version's limit file exists; 'unreadable' or 'invalid' when it could not be read or held neither a non-negative integer nor 'max' (v2's no limit, reported as cgroup_v2).
 - `encode_bytes` (integer, required) — The KB encode's RLIMIT_AS, once per container under the host lock.
 - `encode_without_host_lock_bytes` (integer, required) — serving_processes x the encode's RLIMIT_AS, the term when no process holds the host lock (knowledge_indexing.host_lock_available).

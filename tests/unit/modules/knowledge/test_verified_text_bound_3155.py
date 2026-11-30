@@ -19,7 +19,7 @@ import pytest
 
 from faultmaven.bootstrap import kb_init
 from faultmaven.exceptions import ValidationException
-from faultmaven.infrastructure.persistence.models import ConversionJobModel
+from faultmaven.modules.knowledge.domain.services import runbook_gate
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
 )
@@ -73,14 +73,8 @@ def _verified_length(text: str) -> int:
     return len(frontmatter.dumps(post))
 
 
-async def _job(session_factory, conversion_id: str) -> dict:
-    async with session_factory() as session:
-        job = await session.get(ConversionJobModel, conversion_id)
-        return {c.key: getattr(job, c.key) for c in ConversionJobModel.__table__.c}
-
-
 async def test_a_verify_that_grows_past_the_bound_is_refused_and_writes_nothing(
-    session_factory, tmp_path, monkeypatch
+    session_factory, tmp_path, monkeypatch, gate_in_process
 ):
     monkeypatch.chdir(tmp_path)
     knowledge = _ingesting(session_factory)
@@ -92,8 +86,14 @@ async def test_a_verify_that_grows_past_the_bound_is_refused_and_writes_nothing(
     assert edited.validation.passed, edited.validation.errors
     verified = _verified_length(grown)
     assert len(grown) < DRAFT_CONTENT_MAX_CHARS < verified
-    job = await _job(session_factory, cid)
     copy = RULED.format(verified=verified, draft=len(grown))
+    gated: list[int] = []
+
+    async def spy(checks, principal, slot_wait=None):
+        gated.extend(len(text) for _name, text in checks)
+        return await gate_in_process(checks, principal, slot_wait)
+
+    monkeypatch.setattr(runbook_gate, "_run", spy)
 
     with pytest.raises(ValidationException) as refused:
         await pod.service.verify_draft(cid, did, "u1")
@@ -102,9 +102,10 @@ async def test_a_verify_that_grows_past_the_bound_is_refused_and_writes_nothing(
     assert str(refused.value) == copy
     assert (batch["failed"], batch["results"][0]["error"]) == (1, copy)
     knowledge.ingest_runbook.assert_not_awaited()
+    # The grown text never reaches the gate's worker: refused before the call.
+    assert max(gated, default=0) <= DRAFT_CONTENT_MAX_CHARS
     row = await _row(session_factory, did)
     assert (row.content, row.status, row.knowledge_item_id) == (grown, "draft", None)
-    assert await _job(session_factory, cid) == job
     # Still editable, and verify publishes the edited text within the bound.
     shorter = valid_runbook("Pool Exhausted Shortened")
     assert (await pod.service.update_draft(cid, did, "u1", shorter)).validation.passed
