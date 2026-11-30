@@ -124,7 +124,7 @@ gh search prs --owner FaultMaven --match body "FaultMaven/faultmaven#<n>" --limi
 | 5 | its PR in the merge queue at a merge-ready's `H`, with none of row 6's triggers (`gh api graphql -f query='{repository(owner:"FaultMaven",name:"faultmaven"){pullRequest(number:<p>){isInMergeQueue timelineItems(last:5,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason}}}}}}'`) | leave it |
 | 6 | its PR open after a merge-ready, and code after the merge-ready's head (the vouched-head check), an owner comment after the merge-ready, a conflict with `main`, a queue removal dated after it with the PR not back in the queue (row 5's query; quote its `reason`), or a red required check | refresh: merge `main` in, the change made (by the lane, by you for a conflict), a delta of what changed (step 4.5), CI, merge-ready again; a refresh with a `## Delta` after the merge-ready goes on at row 8 or 9, unless an owner comment, a conflict or a red check is newer than that delta. A `fixed` finding in that delta gets one fix commit and one delta; a `fixed` finding in that one pulls the item. A red check the merge base also has makes it row 4, never a pull. A queue removal is not a code change when its `reason` is `failed_checks`; every failed test in the merge-group run is the test an open flake issue names, with the same assertion; that issue records an occurrence on a run without this PR's commits; and a re-run of that required check on `H` after the removal is green. Re-queuing past it is re-running past the flake, so 4.6's flake rule applies. When the flake's code is on this PR's seam, its fix in this PR is this row's refresh, not a re-queue. Otherwise, met while settling (step 1), the flake's fix is the first row of the next proposal's *Building*, outside its items. Then post merge-ready again at the same head, quoting the run and the `reason`; the owner re-queues, or you do under a merge authority transcribed that session (*Rules*). Once per PR: a second such removal waits until the flake fix's PR merges. Anything else is this row's refresh |
 | 7 | its PR open after a merge-ready at `H` | merge-ready: carried under *Yours to run*; while an item it closes is in `pile:blocked` (other than one a stage's PR closes whose line is `**Blocked on:** #<root>` for that stage's root), it is not merge-ready and waits on that item's blocker |
-| 8 | its PR open; its newest `## Review` or `## Delta` has a `fixed` finding neither landed nor waived by a live ruling | a pull trigger met since its newest live ruling, or ever when it has none, pulls it: the cap or size (step 4.5), or a `fixed` finding in a re-entry delta (row 12) or in a refresh's second delta (row 6), or a stage's PR not converging (step 4). Else the fix commit, then a delta of the commits since `R` (row 12's, when its live ruling grants a re-entry) |
+| 8 | its PR open; its newest `## Review` or `## Delta` has a `fixed` finding neither landed nor waived by a live ruling | a pull trigger met since its newest live ruling, or ever when it has none, pulls it: the cap or size (step 4.5), or a `fixed` finding in a re-entry delta (row 12) or in a refresh's second delta (row 6), or a stage's PR not converging (step 4), or a finding's fix past its bounds, or a `fixed` finding that would take it past them (*Filing what you find*). Else the fix commit, then a delta of the commits since `R` (row 12's, when its live ruling grants a re-entry) |
 | 9 | its PR open; its newest `## Review` or `## Delta` is clean, or its findings are waived by a live ruling | the vouched-head check from `R` (step 4.6); code after `R` gets a delta first; then merge-ready, or row 7's wait while an item it closes is in `pile:blocked` |
 | 10 | its PR open, no review | *Verify*, then the review (steps 4.3–4.4) |
 | 11 | a `## Plan — round <N>` newer than any pull, live ruling and PR of the item, and no open PR | resume a lane on that plan, in the branch and worktree it names |
@@ -153,7 +153,8 @@ loses no round; the last it prints, the open one, is the Queue you post to:
 2. **Each issue row**, taking the first that matches: **closed**, nothing to do; **open with its PR merged**, close it
    if everything it asked for is delivered, else edit it down to the remainder, title and body; **`pulled`, or its PR
    closed unmerged**, `pile:blocked` with `**Blocked on:** an owner ruling on …` naming what stopped it, unless an
-   owner ruling recorded since then places it.
+   owner ruling recorded since then places it or it is a finding's fix pulled at its bounds or at its first fix delta
+   (*Filing what you find*), which stays in `pile:ready`.
 
 ## 2. Propose
 
@@ -374,7 +375,10 @@ echo "since the last proposal: merged $(jq length <<<"$mp") · PRs opened $(gh p
        then the other `P2`s, oldest first within each, defects on one seam sharing a lane. A chore or a `P3` item leads
        no such lane; a `P3` one goes in the P3 batch, when one runs.
      - **Next** items follow the lanes' order in every round: design stages first, within the design cap, then the
-       defect order while a ready `P0`–`P2` defect exists, else the ordinary order. A P3 batch is never a Next item.
+       defect order while a ready `P0`–`P2` defect exists, else the ordinary order. A P3 batch is never a Next item. A
+       finding's fix (*Filing what you find*) is dispatched once no `P1` **Next** item step 4 admits waits, ahead of
+       the `P2` and `P3` ones still waiting, design stages included (a stage's priority is its own label, else its
+       root's) (owner ruling, 2026-11-30).
      - **Otherwise,** the lanes design leaves follow the ordinary order.
      - **`P1` and `P2` before `P3`** (owner ruling, 2026-11-19: "making the system sound and robust is [the primary
        goal] … so P1 and P2 should be resolved before P3"). A `P3` item leads only a lane no ready `P0`–`P2` item can
@@ -408,12 +412,13 @@ echo "since the last proposal: merged $(jq length <<<"$mp") · PRs opened $(gh p
      Skip an item that an open PR from an earlier round still carries (its PR, *Where an item stands*), and any item
      on that PR's seam until it merges.
    - Items on one seam share a lane and a PR.
-   - Size the round by review effort: at most 10 items and 4 lanes, plus up to 3 **Next** items the approval also covers,
-     none a migration; a flake's fix (4.6) takes a lane but is not an item. An item touching a security boundary
-     (authentication, authorization, tenancy, secrets, TLS, or the validation of untrusted input) or storage (a schema,
-     a migration, or how persisted data is written or deleted) takes its own lane and PR; a migration is alone in its round, with no Next items. The proposal states the
-     round's expected agent count (lanes, reviews, deltas, critiques), at most about 16; at most four reviews or
-     critiques run at once. A usage-limit stop is reported in the result, and the next round is sized down.
+   - Size the round by review effort: at most 10 items and 4 lanes, plus up to 3 **Next** items the approval also
+     covers, none a migration; a flake's fix (4.6) or a finding's fix (*Filing what you find*) takes a lane but is not
+     an item. An item touching a security boundary (authentication, authorization, tenancy, secrets, TLS, or the
+     validation of untrusted input) or storage (a schema, a migration, or how persisted data is written or deleted)
+     takes its own lane and PR; a migration is alone in its round, with no Next items. The proposal states the round's
+     expected agent count (lanes, reviews, deltas, critiques), at most about 16; at most four reviews or critiques run
+     at once. A usage-limit stop is reported in the result, and the next round is sized down.
 3. **Check premises.** `git fetch origin main`, then confirm each picked item's code points still show the defect. An
    item whose premise looks dead is built as a **verification** item (step 4), which never closes an engine conclusion
    or recommendation for not reproducing. This is a first look only; the full triage is the plan's (4.1).
@@ -425,7 +430,7 @@ echo "since the last proposal: merged $(jq length <<<"$mp") · PRs opened $(gh p
    ### Design pass (per root: statement · level · principle · design change · open count · state; look rows: chain · counts · check)
    ### Building
    | # | P | class | root (one line) | done when (observable behaviour) | size (product / test lines, est.) |
-   ### Next (same columns; each starts when a lane's PR is merge-ready or pulled, or its item closes, after any flake's fix)
+   ### Next (same columns; each starts when a lane's PR is merge-ready or pulled, or its item closes, after any flake's fix, and a `P2` or `P3` one, once no `P1` one step 4 admits waits, after any finding's fix)
    ### Needs your call
    At most five, ranked: question · options · recommendation · what it unblocks. First any unanswered for two rounds;
    then, while the `pulled` count is past its limit, the oldest pulls, as many as bring it down to the limit; then
@@ -453,12 +458,14 @@ question; unanswered questions stay where they are.
 
 ## 4. Build
 
-Dispatch only approved items that the ready query returns with a single pile label, and, when a lane's PR is merge-ready
-or pulled or its item closes, a flake's fix (4.6) first, then the first **Next** item not on any open PR's seam, a design stage only within Pick's design cap, else the next **Next** item (a
-refresh waits for a free lane), and nothing new but a flake's fix while the health block's `in flight` line is past a
-limit. Each starts at its row in
-*Where an item stands*; one whose plan (newer than any pull) says `Shares lane with #<lead>`, at its lead's. A design stage's PR open at two consecutive results, neither merged nor
-merge-ready at either and not waiting at row 4 at the second, has not converged: it is pulled with a re-plan into
+Dispatch only approved items that the ready query returns with a single pile label, and, when a lane's PR is
+merge-ready or pulled or its item closes, a flake's fix (4.6) first, then a finding's fix (*Filing what you find*)
+while no `P1` **Next** item this sentence admits waits (a stage's priority is its own label, else its root's), then
+the first **Next** item not on any open PR's seam, a design stage only within Pick's design cap, else the next
+**Next** item (a refresh waits for a free lane), and nothing new but a flake's fix while the health block's `in
+flight` line is past a limit. Each starts at its row in *Where an item stands*; one whose plan (newer than any pull)
+says `Shares lane with #<lead>`, at its lead's. A design stage's PR open at two consecutive results, neither merged
+nor merge-ready at either and not waiting at row 4 at the second, has not converged: it is pulled with a re-plan into
 smaller sub-stages (4.1) recommended, never given more fix rounds.
 
 1. **Plan** it yourself on `origin/main`, posted on the issue as `## Plan — round <N>` (for an engine conclusion or
@@ -583,15 +590,17 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      Post its verdict on the PR as `## Delta — <head>`, with the reviewed head, the reviewer and each finding's
      landing.
 
-   - **A fix delta with any `fixed` finding** gets one more fix and delta. A second fix delta with any `fixed`
-     finding pulls the item, unless each such finding is either a comment, docstring, document or missing test whose
-     fix touches only comments, docstrings no code reads (not a model's or a route's), `docs/` or `tests/`, or local:
-     its fix is in one file, at most 10 lines, with no new mechanism. That fix, if its commit keeps to those bounds,
-     gets one exception commit and delta, once, outside the cap, where a `fixed` finding pulls the item.
+   - **A fix delta with any `fixed` finding** gets one more fix and delta (a finding's fix's first one pulls it
+     instead, *Filing what you find*). A second fix delta with any `fixed` finding pulls the item, unless each such
+     finding is either a comment, docstring, document or missing test whose fix touches only comments, docstrings no
+     code reads (not a model's or a route's), `docs/` or `tests/`, or local: its fix is in one file, at most 10 lines,
+     with no new mechanism. That fix, if its commit keeps to those bounds, gets one exception commit and delta, once,
+     outside the cap, where a `fixed` finding pulls the item.
    - **Size.** Passing twice the plan's product budget (or the newest budget an owner ruling set after it; never one
-     you restated) and 50 lines over it pulls the item, as does growth carrying an owner-reserved decision. Test lines
-     never count against it (#2198). Any smaller overrun, and any test overrun, is stated, with the new estimate, in
-     the delta and the merge-ready.
+     you restated) and 50 lines over it pulls the item, as does growth carrying an owner-reserved decision, and a
+     finding's fix past its bounds, or a `fixed` finding that would take it past them (*Filing what you find*). Test
+     lines never count against it (#2198). Any smaller overrun, and any test overrun, is stated, with the new
+     estimate, in the delta and the merge-ready.
    - **Never review the same code twice.** Each plan gets at most one design critique, and each PR one adversarial
      review and two fix deltas, plus the exception one above; more fix rounds pull the item to the owner (a
      rebuild, row 13, is a new plan and PR). A re-entry, a refresh, a conflict resolution or a change the owner asks
@@ -711,8 +720,28 @@ To **pull** an item:
   finding that belongs to none of this PR's items (4.4's `fixed` says which do), however found, is never fixed in this
   PR, even in code the PR edits, unless the owner orders it (a live ruling on one of its items, or a change the owner
   asks for, 4.5) or 4.6 places a flake's fix here (owner ruling, 2026-11-29). These rules place its fix: an open
-  issue's PR, its own PR, the P3 batch, a stage, the lane of the seam it is on once this PR merges (*Pick*), or, for a
-  flake on the item's seam, this PR (4.6).
+  issue's PR, its own PR, the P3 batch, a stage, its own PR this round when it qualifies (next bullet), else the lane
+  of the seam it is on once this PR merges (*Pick*), or, for a flake on the item's seam, this PR (4.6).
+- **A finding's fix is built in the same round** (owner rulings, 2026-11-30). A finding qualifies when it is filed
+  between this round's approval (step 3) and its result, from a plan, review, delta or lane's return, and, after its
+  plan's triage (4.1), is a `class:defect` `P1` or `P2` issue in this repo's `pile:ready`, reachable today by its
+  `**Reach:**` line; is not a `main red` or a flake (4.6); is not on an open root's or `root-candidate`'s seam;
+  touches no security boundary or storage (*Pick*); and its plan needs no owner-reserved decision and no design
+  critique, and states a fix of at most one file outside `tests/` and `docs/` and 30 added product lines. A triage
+  re-set below `P2` or out of `class:defect` disqualifies it (4.1's "does not unapprove" does not apply here); a
+  finding filed earlier goes to the proposal. Qualifying findings on one seam share one PR and count as one; the
+  bounds hold for the whole PR, and one that qualifies after that PR's review waits for the next proposal. Its fix is
+  approved work, at most two dispatched a round (at each dispatch, of those the agent count admits, the
+  highest-priority one waiting, then the earliest filed), each counted as three agents (lane, review, one delta), plus
+  one when it shares a seam with an open PR (row 6's refresh), and dispatched only while the proposal's stated agent
+  count plus every finding's fix dispatched this round, this one included, stays at most 16. It is based on
+  `origin/main`: the open-PR seam skip (*Pick*) does not hold it, and whichever of it and the PR on that seam merges
+  second takes row 6's refresh. Its review is briefed on these bounds. A head past either bound at Verify (4.3), a
+  `fixed` finding whose fix would pass one, or any `fixed` finding in its first fix delta (4.5; a refresh's delta
+  follows row 6) pulls it: its PR is closed under `## Pulled` and it returns to `pile:ready` for the next proposal as
+  an ordinary item, awaiting no ruling (in place of *To pull an item*'s step 2), and it still counts toward the cap.
+  Its own findings are placed by these rules, never built that round. One that the cap, the agent count or the `in
+  flight` limit leaves unbuilt waits in `pile:ready` for the next proposal.
 
 ## 5. Report on the Queue
 
@@ -722,15 +751,16 @@ To **pull** an item:
 Closed <x> · Filed <y> · Net lines: product <p>, tests <t> · Open <before> → <after>
 Data: 14-day ratio <r> · open at the last four proposals <a> → <b> → <c> → <d>
 Filed: #<n> (P<k>) — <what, found while working on #<m>> — one line each, and each line added to an earlier round's batch issue
+Waiting: #<n> — a qualifying finding not built (*Filing what you find*): cap · agent count · in flight · after the review of the finding's fix on its seam — one line each
 Waiting on you: queue each PR at its vouched head: gh pr merge <n> -R FaultMaven/<repo> --match-head-commit <sha> (plus --squash outside core)
 ```
 
-Post it when every dispatched item and flake's fix is merged, merge-ready, closed, pulled, blocked on a condition or
-waiting, with a row per item and its PR (none for one blocked on a condition), and one per flake's fix (4.6); the PR
-column reads `private` for a private repo's PR (*Rules*).
-Every report states those four numbers, lists every issue filed and every line added to an earlier batch issue. It carries forward a row for every PR still open
-from an earlier round, until that PR merges or closes; a carried row adds nothing to the four numbers, which count
-each PR in the round that first reports it. Then stop.
+Post it when every dispatched item, flake's fix and finding's fix is merged, merge-ready, closed, pulled, blocked on a
+condition or waiting, with a row per item and its PR (none for one blocked on a condition), and one per flake's fix
+(4.6) and finding's fix; the PR column reads `private` for a private repo's PR (*Rules*). Every report states those
+four numbers, lists every issue filed and every line added to an earlier batch issue. It carries forward a row for
+every PR still open from an earlier round, until that PR merges or closes; a carried row adds nothing to the four
+numbers, which count each PR in the round that first reports it. Then stop.
 
 ## Lane rules (sent verbatim)
 
