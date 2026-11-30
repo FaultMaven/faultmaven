@@ -2,18 +2,17 @@
 Tests for StructuredConfigExtractor.
 
 Covers:
-- R5.2: detect-secrets integration for enhanced secret detection
-- Secret redaction: regex patterns + detect-secrets second pass
+- Secret redaction: the shared secret grammar (``SECRET_PATTERNS``) over every
+  leaf, plus the extractor's key rule and opaque-value rule (#3174)
 - Non-secret values preserved
 """
 
 import json
-from unittest.mock import patch
+from pathlib import Path
 
 import pytest
 
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
-    DETECT_SECRETS_AVAILABLE,
     StructuredConfigExtractor,
 )
 
@@ -61,62 +60,6 @@ class TestConfigExtractor:
         config = json.dumps({"hostname": "my-server.example.com"})
         result = extractor.extract(config)
         assert "my-server.example.com" in result.file_extract
-
-    # --- R5.2: detect-secrets second-pass ---
-
-    @pytest.mark.skipif(
-        not DETECT_SECRETS_AVAILABLE, reason="detect-secrets not installed"
-    )
-    def test_jwt_token_redacted(self, extractor):
-        """JWT tokens detected by detect-secrets should be redacted."""
-        jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
-        config = json.dumps({"auth_token": jwt, "public": "key"})
-        result = extractor.extract(config)
-        assert "[REDACTED]" in result.file_extract
-        assert jwt not in result.file_extract
-
-    @pytest.mark.skipif(
-        not DETECT_SECRETS_AVAILABLE, reason="detect-secrets not installed"
-    )
-    def test_github_token_redacted(self, extractor):
-        """GitHub tokens detected by detect-secrets should be redacted."""
-        config = json.dumps(
-            {
-                "github_token": "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-                "public": "key",
-            }
-        )
-        result = extractor.extract(config)
-        assert "[REDACTED]" in result.file_extract
-
-    @pytest.mark.skipif(
-        not DETECT_SECRETS_AVAILABLE, reason="detect-secrets not installed"
-    )
-    def test_non_secret_long_string_preserved(self, extractor):
-        """Long but non-secret base64 config values should be preserved."""
-        # This is a non-secret config value — detect-secrets (with no entropy detectors)
-        # should not flag it
-        config = json.dumps({"log_level": "debug", "max_retries": 5})
-        result = extractor.extract(config)
-        assert "debug" in result.file_extract
-
-    def test_fallback_when_detect_secrets_unavailable(self, extractor):
-        """Config extraction works without detect-secrets (regex only)."""
-        config = json.dumps(
-            {
-                "database_password": "secret123",
-                "host": "localhost",
-            }
-        )
-        with patch(
-            "faultmaven.modules.preprocessing.extractors.config_extractor.DETECT_SECRETS_AVAILABLE",
-            False,
-        ):
-            result = extractor.extract(config)
-            assert (
-                "[REDACTED]" in result.file_extract
-            )  # Regex still catches password key
-            assert "localhost" in result.file_extract
 
     # --- Config format parsing ---
 
@@ -324,12 +267,14 @@ client = {{
         assert "true" in result.file_extract
         assert "[REDACTED]" not in result.file_extract
 
-    def test_token_with_bearer_enum_not_redacted(self, extractor):
-        """token=bearer is a mode enum, not a credential."""
+    def test_token_with_bearer_enum_is_redacted_by_the_grammar(self, extractor):
+        """The key rule skips token=bearer as a mode enum, but the shared
+        grammar reads it as a token's value, and the grammar is not subject
+        to the key rule's bypass (#3174)."""
         config = json.dumps({"token": "bearer"})
         result = extractor.extract(config)
-        assert "bearer" in result.file_extract
-        assert "[REDACTED]" not in result.file_extract
+        assert "bearer" not in result.file_extract
+        assert result.file_meta["fully_redacted"] is True
 
     def test_secret_key_with_real_value_still_redacted(self, extractor):
         """require_password with an actual password value is still redacted."""
@@ -382,3 +327,369 @@ client = {{
         result = extractor.extract(config)
         assert "[WARNING: Fully Redacted Config" in result.file_extract
         assert "[REDACTED]" not in result.file_extract
+
+
+# --- #3174: every leaf meets the shared secret grammar ---
+
+JWT = (
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+    "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+)
+PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun\n"
+    "VTLw7onLRnrq0/IzW7yWR7QkrmBL7jTKEn5u+qKhbwKfBstIs+bMY2Zkp18gnTxK\n"
+    "-----END RSA PRIVATE KEY-----\n"
+)
+PEM_YAML = "tls:\n  key: |\n" + "".join(f"    {line}\n" for line in PEM.splitlines())
+
+# origin/main 6bfd318a2's extract over the corpus: 33 pairs in six forms
+# (``grid_<form>``), every content the config-extractor tests extract, and a
+# nested, a list and a block-scalar case. Captured before the change.
+ORACLE = json.loads(
+    (Path(__file__).parent / "config_redaction_oracle_3174.json").read_text()
+)["cases"]
+
+# What main printed in clear and the grammar now redacts. In the grid, by key:
+# in every form, and in the ``export KEY=`` form (main's ``^``-anchored key
+# patterns failed after the space) six more. Elsewhere, main's text and now.
+NEWLY_IN_EVERY_FORM = {
+    "token_header": "[REDACTED]",  # a JWT
+    "slack_hook": "[REDACTED]",
+    "gh": "[REDACTED]",
+    "gl": "[REDACTED]",
+    "llm": "[REDACTED]",  # an sk-proj- key
+    "dsn": "[REDACTED]/app",  # a credential URL: the path is kept
+    "auth_header": "Bearer [REDACTED]",
+}
+NEWLY_IN_EXPORT_FORM = dict.fromkeys(
+    ["password", "credentials", "access_key", "private_key", "api_key", "secret"],
+    "[REDACTED]",
+)
+NEWLY_ELSEWHERE = {
+    "nested": [
+        ("postgres://app:Sup3rS3cret@db.example.com:5432/app", "[REDACTED]/app")
+    ],
+    "list": [
+        ("- ghp_0000EXAMPLE0000EXAMPLE0000EXAMPLE000", "- [REDACTED]"),
+        ("--password=hunter2hunter2", "--password=[REDACTED]"),
+    ],
+    "block_scalar": [
+        (PEM.rstrip("\n"), "[REDACTED]"),
+        ("TOKEN=abc-def-ghi", "TOKEN=[REDACTED]"),
+    ],
+    "test_config_extractor::TestConfigExtractor::test_token_with_bearer_enum_not_redacted": [
+        (
+            "token: bearer",
+            "[WARNING: Fully Redacted Config - No structural metadata available]\n\n",
+        )
+    ],
+}
+
+
+def _extract(content: str):
+    return StructuredConfigExtractor().extract(content)
+
+
+def _every_field(result) -> str:
+    return (
+        result.file_extract + (result.search_map or "") + json.dumps(result.file_meta)
+    )
+
+
+@pytest.mark.parametrize("name", sorted(ORACLE))
+def test_main_redactions_hold_and_only_the_listed_values_change(name):
+    """Pin 1: the extract is main's, line for line, but for the listed values
+    the grammar now redacts; so every value main redacted still is, and
+    every value it kept is kept unless listed."""
+    case = ORACLE[name]
+    expected, gone = "\n".join(case["extract"]), []
+    if name.startswith("grid_"):
+        newly = dict(NEWLY_IN_EVERY_FORM)
+        if name == "grid_export":
+            newly.update(NEWLY_IN_EXPORT_FORM)
+        lines = []
+        for line in case["extract"]:
+            indent, printed = line[: len(line) - len(line.lstrip())], line.lstrip()
+            key, _, value = printed.partition(": ")
+            new = newly.get(key.removeprefix("export ").lower())
+            lines.append(f"{indent}{key}: {new}" if new else line)
+            gone += [value] if new else []
+        assert len(gone) == len(newly)
+        expected = "\n".join(lines)
+    for old, new in NEWLY_ELSEWHERE.get(name, []):
+        assert old in expected
+        expected, gone = expected.replace(old, new), gone + [old]
+
+    result = _extract(case["content"])
+
+    assert result.file_extract == expected
+    for value in gone:
+        assert value not in json.dumps(result.file_meta)
+
+
+@pytest.mark.parametrize(
+    ("content", "secret", "shown"),
+    [
+        (
+            {"tls": {"key": PEM}},
+            "MIIEowIBAAKCAQEAu1SU1",
+            "  key: [REDACTED]",
+        ),
+        (PEM_YAML + "host: db\n", "MIIEowIBAAKCAQEAu1SU1", "  key: [REDACTED]"),
+        (
+            {"dsn": "postgres://app:Sup3rS3cret@db.example.com:5432/app"},
+            "Sup3rS3cret",
+            "dsn: [REDACTED]/app",
+        ),
+        (
+            {"mirror": "https://deploy:hunter2pass@registry.example.com/v2"},
+            "hunter2pass",
+            "mirror: [REDACTED]/v2",
+        ),
+        (
+            {"ci": "ghp_0000EXAMPLE0000EXAMPLE0000EXAMPLE000"},
+            "0000EXAMPLE0000EXAMPLE",
+            "ci: [REDACTED]",
+        ),
+        (
+            {"hook": "xoxb-0000-EXAMPLE-SLACK-TOKEN-AbCdEfGhIj"},
+            "EXAMPLE-SLACK-TOKEN",
+            "hook: [REDACTED]",
+        ),
+        ({"gl": "glpat-xxxxXXXXxxxxXXXXxxxx"}, "glpat-", "gl: [REDACTED]"),
+        (
+            {"llm": "sk-proj-aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789aBcDeFgHiJ"},
+            "aBcDeFgHiJk",
+            "llm: [REDACTED]",
+        ),
+        (
+            {"llm": "pk-aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"},
+            "aBcDeFgHiJk",
+            "llm: [REDACTED]",
+        ),
+        (
+            {"note": "rotated AKIAIOSFODNN7EXAMPLE today"},
+            "AKIAIOSFODNN7EXAMPLE",
+            "note: rotated [REDACTED] today",
+        ),
+        (
+            {"run": "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"},
+            "wJalrXUtnFEMI",
+            "run: [REDACTED]",
+        ),
+        ({"token_header": JWT}, JWT[:24], "token_header: [REDACTED]"),
+        (
+            {"auth_header": "Bearer abcDEF123456.ghiJKL789"},
+            "abcDEF123456",
+            "auth_header: Bearer [REDACTED]",
+        ),
+        (
+            {"authorization": "Basic dXNlcjpwYXNzd29yZA=="},
+            "dXNlcjpwYXNz",
+            "authorization: Basic [REDACTED]",
+        ),
+        (
+            {"curl_header": "Authorization: Basic dXNlcjpwYXNzd29yZA=="},
+            "dXNlcjpwYXNz",
+            "curl_header: Authorization: Basic [REDACTED]",
+        ),
+        (
+            {"ref": "k8s-secret-0123456789abcdef0123456789abcdef"},
+            "0123456789abcdef0123",
+            "ref: [REDACTED]",
+        ),
+        (
+            {"note": "use apikey-0123456789abcdef0123456789abcdef now"},
+            "0123456789abcdef0123",
+            "note: use [REDACTED] now",
+        ),
+        ("PGPASSWORD=hunter2\nHOST=db\n", "hunter2", "PGPASSWORD: [REDACTED]"),
+        ({"pwd": "hunter2"}, "hunter2", "pwd: [REDACTED]"),
+        (
+            {"clientSecret": "c1i3nt-s3cr3t"},
+            "c1i3nt",
+            "clientSecret: [REDACTED]",
+        ),
+        (
+            {"githubToken": "abc-def-ghi"},
+            "abc-def-ghi",
+            "githubToken: [REDACTED]",
+        ),
+        (
+            {"args": "--password=hunter2 --verbose"},
+            "hunter2",
+            "args: --password=[REDACTED] --verbose",
+        ),
+        (
+            {"args": "--api-key=abc123short"},
+            "abc123short",
+            "args: --api-key=[REDACTED]",
+        ),
+    ],
+    ids=[
+        "pem_json_leaf",
+        "pem_yaml_leaf",
+        "database_url",
+        "credential_url",
+        "github",
+        "slack",
+        "gitlab",
+        "sk_key",
+        "pk_key",
+        "aws_key_id_in_prose",
+        "aws_secret_key",
+        "jwt",
+        "bearer",
+        "basic_authorization_key",
+        "basic_in_value",
+        "k8s_secret",
+        "api_key_hex",
+        "keyed_password_compound",
+        "keyed_pwd",
+        "keyed_secret_camel",
+        "keyed_token_camel",
+        "keyed_password_flag",
+        "keyed_api_key_flag",
+    ],
+)
+def test_each_grammar_kind_is_redacted_under_a_key_that_names_no_secret(
+    content, secret, shown
+):
+    """Pin 2: main printed each in clear. A kept key beside it keeps the
+    extract from reading as fully redacted."""
+    if isinstance(content, dict):
+        content = json.dumps({**content, "host": "db"})
+    result = _extract(content)
+
+    assert secret not in _every_field(result)
+    assert shown in result.file_extract.split("\n")
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+@pytest.mark.parametrize(
+    ("content", "detected", "shown"),
+    [
+        (json.dumps({"app": {"token_header": JWT, "port": 8080}}), "json", "  "),
+        (f"app:\n  token_header: {JWT}\n  port: 8080\n", "yaml", "  "),
+        (f'[app]\ntoken_header = "{JWT}"\nport = 8080\n', "toml", "  "),
+        (f"[app]\ntoken_header = {JWT}\nport = 8080\n", "key-value", "  "),
+        (f"TOKEN_HEADER={JWT}\nPORT=8080\n", "key-value", "TOKEN_"),
+        (f"export TOKEN={JWT}\nexport PORT=8080\n", "key-value", "export "),
+        (f"TOKEN_HEADER={JWT}\nPORT=8080\nHOST=db\nready\n", "key-value", "TOKEN_"),
+    ],
+    ids=["json", "yaml", "toml", "ini", "env", "export", "key_value_fallback"],
+)
+def test_every_format_redacts_through_the_grammar(content, detected, shown):
+    result = _extract(content)
+
+    assert result.file_meta["format"] == detected
+    assert JWT[:24] not in _every_field(result)
+    assert any(
+        line.startswith(shown) and line.endswith(": [REDACTED]")
+        for line in result.file_extract.split("\n")
+    )
+    assert "8080" in result.file_extract
+
+
+def test_export_token_is_redacted():
+    result = _extract("export TOKEN=abc-def-ghi\nexport HOST=db\n")
+
+    assert "abc-def-ghi" not in _every_field(result)
+    assert result.file_extract == "export TOKEN: [REDACTED]\nexport HOST: db"
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+@pytest.mark.parametrize("form", ["json", "export"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "credentials",
+        "credential",
+        "access_key",
+        "private_key",
+        "signing_key",
+        "encryption_key",
+    ],
+)
+def test_the_key_families_the_grammar_does_not_read_stay_redacted(key, form):
+    """Pin 3: only the extractor's key rule reads these keys."""
+    content = (
+        json.dumps({key: "plainvalue1", "host": "db"})
+        if form == "json"
+        else f"export {key.upper()}=plainvalue1\nexport HOST=db\n"
+    )
+    result = _extract(content)
+
+    assert "plainvalue1" not in _every_field(result)
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+def test_a_partial_span_keeps_the_rest_and_is_not_fully_redacted():
+    result = _extract(json.dumps({"dsn": "postgres://app:pw@db/app"}))
+
+    assert result.file_extract == "dsn: [REDACTED]/app"
+    assert result.file_meta["fully_redacted"] is None
+    assert result.file_meta["top_level_keys"] == "dsn"
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+@pytest.mark.parametrize(
+    ("line", "secret", "key"),
+    [
+        (
+            "Authorization: Bearer abcDEF123456.ghiJKL789==",
+            "abcDEF123456",
+            "Authorization: Bearer [REDACTED]",
+        ),
+        (
+            "redis://app:hunter2pass@cache:6379/0?timeout=5",
+            "hunter2pass",
+            "[REDACTED]/0?timeout",
+        ),
+        (
+            "password: hunter2xyz # retries=3",
+            "hunter2xyz",
+            "password: [REDACTED] # retries",
+        ),
+    ],
+    ids=["bearer", "credential_url", "password"],
+)
+def test_a_secret_in_a_key_is_masked_where_the_key_prints(line, secret, key):
+    """The key=value reading makes the text before the first ``=`` the key."""
+    result = _extract(f"HOST=db\n{line}\nPORT=5432\n")
+
+    assert secret not in _every_field(result)
+    assert f"\n{key}: " in result.file_extract
+    assert result.file_meta["top_level_keys"] == f"HOST, {key}, PORT"
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+def test_an_int_leaf_meets_the_rules_as_its_text():
+    result = _extract("password: 12345678\nport: 8080\n")
+
+    assert result.file_extract == "password: [REDACTED]\nport: 8080"
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+def test_a_list_leaf_is_read_under_its_key():
+    """A list item is read under the key that holds the list, and a list
+    with fewer keys than items is not fully redacted while a key is kept."""
+    result = _extract("password:\n  - hunter2a\n  - hunter2b\nport: 8080\n")
+
+    assert (
+        result.file_extract == "password:\n  - [REDACTED]\n  - [REDACTED]\nport: 8080"
+    )
+    assert result.file_meta["fully_redacted"] is None
+    assert result.file_meta["secrets_redacted"] == 2
+
+
+def test_a_leaf_every_rule_reads_counts_once():
+    """The key rule, the grammar's keyed rule and its bearer rule all read
+    the one leaf; a key and a value span in one leaf count once too."""
+    whole = _extract(json.dumps({"password": "Bearer abcDEF123456.ghiJKL789"}))
+    both = _extract("Authorization: Bearer abcDEF123456.ghiJKL789==\nHOST=db\n")
+
+    assert whole.file_meta["secrets_redacted"] == 1
+    assert whole.file_meta["fully_redacted"] is True
+    assert both.file_meta["secrets_redacted"] == 1

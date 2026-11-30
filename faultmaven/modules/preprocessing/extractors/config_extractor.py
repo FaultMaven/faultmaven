@@ -4,8 +4,8 @@ STRUCTURED_CONFIG Extractor
 Parses configuration files (YAML, JSON, TOML, INI, .env) and extracts
 key settings while redacting secrets. No LLM calls required.
 
-Uses detect-secrets for enhanced secret detection when available,
-falling back to regex patterns.
+Every leaf is read by the shared secret grammar (``SECRET_PATTERNS``) and by
+two config-only rules, its key and its opaque shape (#3174).
 """
 
 import bisect
@@ -28,41 +28,6 @@ from faultmaven.modules.preprocessing.extractors.utils import (
     has_content,
     truncate_output,
 )
-
-try:
-    from detect_secrets import settings as _ds_settings
-    from detect_secrets.core.scan import scan_line as _ds_scan_line
-
-    DETECT_SECRETS_AVAILABLE = True
-except ImportError:
-    DETECT_SECRETS_AVAILABLE = False
-
-# detect-secrets plugin config: only structured-pattern detectors (no entropy-based)
-_DS_PLUGINS = {
-    "plugins_used": [
-        {"name": "ArtifactoryDetector"},
-        {"name": "AWSKeyDetector"},
-        {"name": "AzureStorageKeyDetector"},
-        {"name": "BasicAuthDetector"},
-        {"name": "CloudantDetector"},
-        {"name": "DiscordBotTokenDetector"},
-        {"name": "GitHubTokenDetector"},
-        {"name": "GitLabTokenDetector"},
-        {"name": "IbmCloudIamDetector"},
-        {"name": "IbmCosHmacDetector"},
-        {"name": "JwtTokenDetector"},
-        {"name": "MailchimpDetector"},
-        {"name": "NpmDetector"},
-        {"name": "OpenAIDetector"},
-        {"name": "SendGridDetector"},
-        {"name": "SlackDetector"},
-        {"name": "SoftlayerDetector"},
-        {"name": "SquareOAuthDetector"},
-        {"name": "StripeDetector"},
-        {"name": "TelegramBotTokenDetector"},
-        {"name": "TwilioKeyDetector"},
-    ]
-}
 
 
 class _RepeatedKey(ValueError):
@@ -193,6 +158,15 @@ def _dropped_block(content: str, dropped: list[tuple[int, str]]) -> tuple[str, i
     return "\n".join(lines) + "\n\n", len(touched)
 
 
+def _masked(text: str, spans: list[tuple[int, int]]) -> str:
+    """``text`` with each ``(start, end)`` span, in order, read ``[REDACTED]``."""
+    pieces, position = [], 0
+    for start, end in spans:
+        pieces += [text[position:start], "[REDACTED]"]
+        position = end
+    return "".join(pieces) + text[position:]
+
+
 def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
     """The dropped lines' numbers as ranges (``249-263``), the first ``most``
     of them named, as ``top_level_keys`` names 10 keys at most."""
@@ -319,15 +293,15 @@ class StructuredConfigExtractor:
                 dropped = skipped
         dropped_block, dropped_redacted = _dropped_block(content, dropped)
 
-        # Count keys before redaction
-        top_keys = list(config_data.keys()) if isinstance(config_data, dict) else []
         total_keys = self._count_keys(config_data)
+        sanitized, (redaction_count, whole, leaves) = self._redact_secrets_counted(
+            config_data
+        )
+        # The keys as they print: a secret the grammar finds in a key is masked
+        top_keys = list(sanitized.keys()) if isinstance(sanitized, dict) else []
 
-        # Redact secrets
-        sanitized, redaction_count = self._redact_secrets_counted(config_data)
-
-        # Fully redacted check
-        fully_redacted = total_keys > 0 and redaction_count == total_keys
+        # Fully redacted only when every leaf, and nothing else, is [REDACTED]
+        fully_redacted = total_keys > 0 and whole == leaves == total_keys
 
         # Format output
         if fully_redacted:
@@ -463,50 +437,79 @@ class StructuredConfigExtractor:
 
         return result, read, total, repeated, dropped
 
-    def _redact_secrets_counted(self, data: Any, path: str = "") -> tuple[Any, int]:
-        """Recursively redact secrets from config data, counting redactions.
+    def _redact_secrets_counted(
+        self, data: Any, key: str = ""
+    ) -> tuple[Any, list[int]]:
+        """Redact every leaf, read under ``key``, the nearest mapping key.
 
-        Returns:
-            (sanitized_data, redaction_count)
+        Returns the sanitized data and three counts of leaves: those with
+        anything redacted (the value, part of it, or the key; each leaf
+        counts once, and this is ``secrets_redacted``), those whose value
+        reads wholly ``[REDACTED]``, and all of them.
         """
+        counts = [0, 0, 0]
         if isinstance(data, dict):
-            result = {}
-            count = 0
-            for key, value in data.items():
-                new_path = f"{path}.{key}" if path else key
-                sanitized, c = self._redact_secrets_counted(value, new_path)
-                result[key] = sanitized
-                count += c
-            return result, count
+            result: Any = {}
+            for name, value in data.items():
+                if isinstance(value, (dict, list)):
+                    shown, (value, got) = name, self._redact_secrets_counted(
+                        value, str(name)
+                    )
+                else:
+                    shown, value, got = self._redact_leaf(name, value)
+                result[shown] = value
+                counts = [a + b for a, b in zip(counts, got)]
         elif isinstance(data, list):
             result = []
-            count = 0
-            for i, item in enumerate(data):
-                sanitized, c = self._redact_secrets_counted(item, f"{path}[{i}]")
-                result.append(sanitized)
-                count += c
-            return result, count
-        elif isinstance(data, str):
-            if self._is_secret_key(path, value=data):
-                return "[REDACTED]", 1
-            if self._is_secret_value(data, key_path=path):
-                return "[REDACTED]", 1
-            return data, 0
+            for item in data:
+                if isinstance(item, (dict, list)):
+                    item, got = self._redact_secrets_counted(item, key)
+                else:
+                    _, item, got = self._redact_leaf(key, item)
+                result.append(item)
+                counts = [a + b for a, b in zip(counts, got)]
         else:
-            return data, 0
+            _, result, counts = self._redact_leaf(key, data)
+        return result, counts
 
-    def _is_secret_key(self, key_path: str, value: str = "") -> bool:
+    def _redact_leaf(self, name: Any, value: Any) -> tuple[Any, Any, list[int]]:
+        """One leaf as it prints, its key and its value, and its counts (see
+        ``_redact_secrets_counted``).
+
+        A string, int or float (as ``str``) is read three ways: the key rule
+        and the opaque-value rule read the original value and redact it
+        whole; the shared grammar reads the pair ``key=value``, and each span
+        it finds reads ``[REDACTED]`` in the value or in the key, the rest
+        kept. Booleans and None are never secret.
+        """
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            return name, value, [0, 0, 1]
+        key, text = str(name), str(value)
+        pair, at = f"{key}={text}", len(key) + 1
+        spans = find_redaction_spans(pair, SECRET_PATTERNS)
+        in_key = [(s.start, min(s.end, len(key))) for s in spans if s.start < len(key)]
+        shown = _masked(key, in_key) if in_key else name
+        if self._is_secret_key(key, value=text) or self._is_secret_value(text):
+            return shown, "[REDACTED]", [1, 1, 1]
+        in_value = [(max(s.start, at) - at, s.end - at) for s in spans if s.end > at]
+        if in_value:
+            masked = _masked(text, in_value)
+            return shown, masked, [1, int(masked.strip() == "[REDACTED]"), 1]
+        return shown, value, [int(bool(in_key)), 0, 1]
+
+    def _is_secret_key(self, key: str, value: str = "") -> bool:
         """Check if key name suggests it holds a secret value.
 
-        Matches against the terminal segment of the dotted key path
-        (the last component after '.') to avoid false positives from
-        parent key names like 'auth' in 'auth.method'.
+        Matches against the terminal segment of the key (the last component
+        after '.', then its last whitespace-separated word, so ``export
+        TOKEN`` reads as ``TOKEN``) to avoid false positives from parent key
+        names like 'auth' in 'auth.method'.
 
         Also skips redaction when the value is an obvious non-secret
         (boolean, enum, small integer).
         """
-        # Extract terminal key segment
-        terminal_key = key_path.rsplit(".", 1)[-1].lower()
+        words = key.rsplit(".", 1)[-1].split()
+        terminal_key = words[-1].lower() if words else ""
 
         is_match = any(
             re.search(pattern, terminal_key) for pattern in self.SECRET_KEY_PATTERNS
@@ -521,32 +524,12 @@ class StructuredConfigExtractor:
 
         return True
 
-    def _is_secret_value(self, value: str, key_path: str = "") -> bool:
-        """Check if value looks like a secret.
-
-        Uses regex patterns as fast first-pass, then detect-secrets
-        as second-pass for structured API token detection.
-        """
+    def _is_secret_value(self, value: str) -> bool:
+        """Check if value has an opaque token's shape, whatever its key."""
         # Don't redact short values
         if len(value) < 16:
             return False
-
-        # First pass: regex patterns
-        if any(re.match(pattern, value) for pattern in self.SECRET_VALUE_PATTERNS):
-            return True
-
-        # Second pass: detect-secrets (structured token detectors only)
-        if DETECT_SECRETS_AVAILABLE:
-            try:
-                with _ds_settings.transient_settings(_DS_PLUGINS):
-                    synthetic_line = f"{key_path}={value}" if key_path else value
-                    results = list(_ds_scan_line(synthetic_line))
-                    if results:
-                        return True
-            except Exception:
-                pass
-
-        return False
+        return any(re.match(pattern, value) for pattern in self.SECRET_VALUE_PATTERNS)
 
     def _format_config(self, data: Any, indent: int = 0, cut: bool = True) -> str:
         """
