@@ -28,7 +28,10 @@ from faultmaven.core.investigation.terminal_transitions import (
     _execute_closed_transition,
 )
 from faultmaven.modules.case.contracts import (
+    AttemptOutcome,
     ClosureReason,
+    FixWindowRecord,
+    FixWindowState,
     MitigationRecord,
     WritePoint,
 )
@@ -572,3 +575,140 @@ async def test_each_note_states_why_on_its_own_shape(summary, shape):
     assert _FIX in proposed
     assert [note for note in _NOTES if note in report] == [_SHAPES[shape]]
     assert "## Solution Applied" not in report
+
+
+# ---------------------------------------------------------------------------
+# #3140 S4c-2b: a pending mitigation or diagnostic is no proposed fix (ruled
+# Q1-Q3), and the window-0 note (Q4)
+# ---------------------------------------------------------------------------
+
+_NONE_RAN = "No mitigation was recorded as executed."
+_ROTATE, _GATEWAY, _AUTOMATE = (
+    "Rotate the AppRole secret-id",
+    "Restart the api-gateway pods",
+    "Automate the secret-id rotation",
+)
+
+
+def _pending(case: Case) -> Case:
+    """``case_e68e6df4d3ff``'s actions: a pending DIAGNOSTIC, MITIGATION and
+    SOLUTION, each with its ``Solution``."""
+    for text, kind, turn in (
+        (_ROTATE, _DIAGNOSTIC, 5),
+        (_GATEWAY, _MITIGATION, 7),
+        (_AUTOMATE, _SOLUTION, 9),
+    ):
+        case.proposed_actions.append(_action(case.case_id, text, "pending", turn, kind))
+        case.solutions.append(_solution(text, title=f"Fix: {text}"))
+    return case
+
+
+@pytest.mark.parametrize("summary", ["resolution", "declined"])
+async def test_the_proposed_solution_lists_no_pending_mitigation_or_diagnostic(
+    summary,
+):
+    """Q1/Q2, Q3, amendment 3: only the pending SOLUTION is proposed. The
+    diagnostic's content stays matched, so its Solution is not re-listed as
+    one no action matches, and neither summary renders Mitigation Status."""
+    if summary == "resolution":
+        report = await _resolution(_folded(_pending(_resolved_case())))
+    else:
+        case = _pending(_investigating_case())
+        report = await _closed(case, ClosureReason.RESOLUTION_DECLINED)
+
+    assert _entries(_section(report, "## Proposed Solution")) == [
+        f"**1. Fix: {_AUTOMATE}**"
+    ]
+    assert _GATEWAY not in report and _ROTATE not in report
+    assert "## Mitigation Status" not in report
+
+
+async def test_a_closed_case_lists_its_pending_mitigation_under_mitigation_status():
+    """Q1/Q2: with no mitigation accepted, the section renders for the
+    pending one, saying none ran, then lists it before the pending fix."""
+    case = _pending(_investigating_case())
+
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+
+    status = _section(report, "## Mitigation Status")
+    assert status.split("\n\n")[1] == _NONE_RAN
+    assert _entries(status) == [
+        "**Proposed, not recorded as executed:**",
+        f"**1. Fix: {_GATEWAY}**",
+        f"**2. Fix: {_AUTOMATE}**",
+    ]
+    assert _ROTATE not in report
+
+
+@pytest.mark.parametrize("on_record", [True, False], ids=["record", "action"])
+async def test_none_ran_is_not_said_once_a_mitigation_was_accepted(on_record):
+    """Amendment 4: an accepted mitigation on the record, or (the record's
+    mitigation removed) an applied MITIGATION action, opens no such line."""
+    case = _mitigated_case((_GATEWAY, "pending", _MITIGATION, 8))
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+    if not on_record:
+        case.progress.outcome.mitigation = None
+        report = await ReportGenerationService()._generate_closure_summary(case, {})
+
+    status = _section(report, "## Mitigation Status")
+    assert _NONE_RAN not in report
+    assert _entries(status) == [
+        "**1.**",
+        "**Proposed, not recorded as executed:**",
+        f"**1. Fix: {_GATEWAY}**",
+    ]
+
+
+async def test_a_pending_diagnostic_does_not_shadow_a_pending_fix_of_its_content():
+    """Amendment 5: pending actions are split by type before the content
+    de-duplication."""
+    case = _resolved_case()
+    case.solutions = [_solution(_AUTOMATE)]
+    case.proposed_actions = [
+        _action(case.case_id, _AUTOMATE, "pending", 4, _DIAGNOSTIC),
+        _action(case.case_id, _AUTOMATE, "pending", 6),
+    ]
+
+    assert _AUTOMATE in _section(
+        await _resolution(_folded(case)), "## Proposed Solution"
+    )
+
+
+_SEEN = "_No proposed fix was recorded as executed; before any fix was carried out "
+_STANDING = "This was the standing proposal when the case resolved._"
+
+
+@pytest.mark.parametrize(
+    "state, note",
+    [
+        (
+            FixWindowState.SUCCEEDED,
+            f"{_SEEN}in the case, the cause and the problem were both seen gone. "
+            f"{_STANDING}",
+        ),
+        (
+            FixWindowState.FAILED,
+            f"{_SEEN}in the case, the problem was seen gone, then seen again "
+            f"(turn 5). {_STANDING}",
+        ),
+        (
+            FixWindowState.UNKNOWN,
+            "_No fix was recorded as executed; this was the standing proposal "
+            "when the case resolved._",
+        ),
+    ],
+)
+async def test_the_standing_note_beside_window_0_takes_the_ruled_copy(state, note):
+    """Q4: what window 0 saw, in the ruled window copy; a FAILED window 0 is
+    a relapse (amendment 6: no relief guard); any other state keeps the
+    sentence."""
+    case = _resolved_case()
+    case.solutions = [_solution(_AUTOMATE)]
+    case.proposed_actions = [_action(case.case_id, _AUTOMATE, "pending", 6)]
+    _folded(case).progress.outcome.attempts = [
+        AttemptOutcome(window=FixWindowRecord(state=state, failure_turn=5))
+    ]
+
+    proposed = _section(await _resolution(case), "## Proposed Solution")
+
+    assert proposed.split("\n\n")[1] == note

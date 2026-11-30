@@ -17,9 +17,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from faultmaven.modules.case.contracts import (
     SolutionOutcome,
     action_content_key,
-    classify_solution_outcome,
+    executed_actions,
     mechanism_for_display,
     solution_content_key,
+    solution_outcome,
 )
 from faultmaven.modules.knowledge.domain.models.validation import (
     QualityScore,
@@ -388,16 +389,25 @@ class CaseConversionRequest(BaseModel):
         #
         # Each is classified against only the actions with its content key, the
         # only ones the classifier reads, indexed once: linear in solutions and
-        # actions, not their product (#3116 B5b).
+        # actions, not their product (#3116 B5b). Which ran is the record's
+        # (``progress.outcome``, read duck-typed; #3140 S4c-2b), read once:
+        # ``solution_outcome`` with no record is the rule for the rest.
+        record = getattr(getattr(case, "progress", None), "outcome", None)
+        actions = list(getattr(case, "proposed_actions", []) or [])
+        ran = {action_content_key(a) for a in executed_actions(record, actions)}
         actions_by_key: Dict[tuple, list] = {}
-        for action in getattr(case, "proposed_actions", []) or []:
+        for action in actions:
             actions_by_key.setdefault(action_content_key(action), []).append(action)
         applied_blocks: List[str] = []
         proposed_blocks: List[str] = []
         for sol in getattr(case, "solutions", []) or []:
             key = solution_content_key(sol)
             matching = [] if key is None else actions_by_key.get(key, [])
-            outcome = classify_solution_outcome(sol, matching)
+            outcome = (
+                SolutionOutcome.APPLIED
+                if key in ran
+                else solution_outcome(sol, matching, None)
+            )
             if outcome == SolutionOutcome.FAILED:
                 continue
             parts = []

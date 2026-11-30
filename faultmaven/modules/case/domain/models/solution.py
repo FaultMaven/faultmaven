@@ -9,6 +9,7 @@ from .causal import InterventionQuadrant
 
 if TYPE_CHECKING:
     from .case import Case
+    from .outcome import CaseOutcome
 
 # ============================================================
 # Solution Models (Section 7)
@@ -528,23 +529,45 @@ def reported_change_turns(case: "Case") -> list[int]:
     return [a.reported_done_in_turn for a in unregistered_reported_changes(case)]
 
 
-def classify_solution_outcome(
-    solution: "Solution", proposed_actions: List["ProposedAction"]
+def executed_actions(record: Optional["CaseOutcome"], actions: list) -> list:
+    """The actions that ran (#3140 S4c-2b): each accepted one whose
+    ``action_id`` the record's attempts hold (every accepted SOLUTION), and
+    each accepted MITIGATION, which the record does not hold. With no
+    record, none: nothing records which fix ran."""
+    if record is None:
+        return []
+    tried = {a.action_id for a in record.attempts if a.action_id is not None}
+    return [
+        a
+        for a in actions or []
+        if getattr(a, "state", None) == "accepted"
+        and (
+            getattr(a, "action_id", None) in tried
+            or _action_type_value(a) == InvestigationActionType.MITIGATION.value
+        )
+    ]
+
+
+def solution_outcome(
+    solution: "Solution",
+    proposed_actions: List["ProposedAction"],
+    record: Optional["CaseOutcome"],
 ) -> SolutionOutcome:
-    """Classify a proposed ``Solution`` by the outcome of its ``ProposedAction``.
+    """A proposed ``Solution``'s outcome, read off the actions of its content.
 
     A ``Solution`` and its ``ProposedAction`` are created together from one LLM
     proposal, so they carry the same ``description`` (``Solution.immediate_action``)
     and ``commands``. We correlate on that content rather than on the Solution's own
     lifecycle fields, which the engine never populates.
 
-    - ``APPLIED``  — a matching action is ``accepted`` (the user executed it) and
-      actionable (not a downgraded DIAGNOSTIC). Biases to inclusion: any accepted
-      actionable match wins even if a same-content sibling was superseded.
-    - ``FAILED``   — matching action(s) exist but none was executed as a fix: every
-      one is superseded/rejected (never run) or an engine-downgraded DIAGNOSTIC.
-    - ``PROPOSED`` — no matching resolved action (pending or uncorrelated); the
-      safe default so an un-instrumented solution is surfaced, not dropped.
+    - ``APPLIED``  — a matching action ran (``executed_actions``: the record's
+      attempts and the accepted mitigations). Any executed match wins, even
+      beside a superseded same-content sibling.
+    - ``FAILED``   — no matching action was accepted as a fix, and one was
+      superseded/rejected (never run) or accepted as an engine-downgraded
+      DIAGNOSTIC.
+    - ``PROPOSED`` — otherwise (pending, uncorrelated, or accepted but not on
+      an absent or stale record); the safe default, surfaced, not dropped.
 
     We deliberately do NOT demote an earlier executed fix just because a later
     SOLUTION exists: an accepted fix that failed is indistinguishable from one step
@@ -552,27 +575,26 @@ def classify_solution_outcome(
     real remediation (and could block a legitimate conversion). Excluding only the
     unambiguous never-executed/refused cases keeps the guarantee one-directional —
     we never launder a never-run fix in, and never drop a fix the user actually ran.
-
-    Duck-typed on ``solution``/``proposed_actions`` so stub cases (no
-    ``proposed_actions``) classify everything ``PROPOSED`` — the pre-existing
-    "surface every solution" behavior.
     """
     key = solution_content_key(solution)
     # Nothing to correlate on — treat as an unconfirmed proposal (surfaced).
     if key is None:
         return SolutionOutcome.PROPOSED
-
-    saw_terminal = False
-    for action in proposed_actions or []:
-        if action_content_key(action) != key:
-            continue
+    matched = [a for a in proposed_actions or [] if action_content_key(a) == key]
+    if executed_actions(record, matched):
+        return SolutionOutcome.APPLIED
+    accepted_fix = refused = False
+    for action in matched:
         state = getattr(action, "state", None)
-        if state == "accepted":
-            if _action_type_value(action) == InvestigationActionType.DIAGNOSTIC.value:
-                # Engine refused this as a fix (M5/3D downgrade) — not remediation.
-                saw_terminal = True
-                continue
-            return SolutionOutcome.APPLIED
-        if state in ("superseded", "rejected"):
-            saw_terminal = True
-    return SolutionOutcome.FAILED if saw_terminal else SolutionOutcome.PROPOSED
+        diagnostic = (
+            _action_type_value(action) == InvestigationActionType.DIAGNOSTIC.value
+        )
+        accepted_fix |= state == "accepted" and not diagnostic
+        refused |= state in ("superseded", "rejected") or (
+            state == "accepted" and diagnostic
+        )
+    return (
+        SolutionOutcome.FAILED
+        if refused and not accepted_fix
+        else SolutionOutcome.PROPOSED
+    )

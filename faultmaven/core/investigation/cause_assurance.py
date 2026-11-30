@@ -68,7 +68,7 @@ from faultmaven.modules.case.contracts import (
     SolutionOutcome,
     UncitedKind,
     UncitedRecheck,
-    classify_solution_outcome,
+    solution_outcome,
 )
 
 if TYPE_CHECKING:
@@ -1486,7 +1486,7 @@ def fix_application_turn(case: "Case") -> int | None:
     The authoritative record is a ``ProposedAction`` in state ``accepted`` whose
     type is **SOLUTION** — a MITIGATION is by definition not a fix of the cause
     (INV-42), so a failed workaround must never establish that the cause was
-    addressed. Per ``classify_solution_outcome``, ``accepted`` means the user
+    addressed. Per ``solution_outcome``, ``accepted`` means the user
     *executed* it, and the turn is read from ``accepted_in_turn`` (EXECUTION),
     never ``proposed_in_turn`` (the OFFER). The NEWEST such turn wins — a failed
     fix is disconfirmed by what happened after the LAST fix, not the first.
@@ -1527,7 +1527,7 @@ def _dated_fixes(case: "Case") -> list:
         # never establish "the cause was addressed yet the problem persisted"
         # and refute the root at belief 0.
         #
-        # Enum OR raw string, the same read ``classify_solution_outcome`` does
+        # Enum OR raw string, the same read ``solution_outcome`` does
         # (its ``_action_type_value`` is private to the domain module, so the
         # one-line equivalent is inlined rather than crossing the contracts
         # boundary): reading only ``.value`` would silently miss a string-typed
@@ -3539,16 +3539,16 @@ def has_actionable_solution(case: "Case") -> bool:
     — does not count, so a case whose only actionable fixes were never run is not
     offered for conversion (its runbook would launder a never-run fix's commands into
     the remediation slot). Cases with no compliance chain classify their solutions
-    ``PROPOSED`` and still count, preserving the prior behavior."""
+    ``PROPOSED`` and still count, preserving the prior behavior. The record
+    (``progress.outcome``, read duck-typed) says which ran (``solution_outcome``)."""
     proposed_actions = getattr(case, "proposed_actions", None) or []
+    record = getattr(getattr(case, "progress", None), "outcome", None)
     for sol in case.solutions or []:
         if (
             getattr(sol, "commands", None)
             or getattr(sol, "implementation_steps", None)
             or getattr(sol, "longterm_fix", None)
-        ) and classify_solution_outcome(
-            sol, proposed_actions
-        ) != SolutionOutcome.FAILED:
+        ) and solution_outcome(sol, proposed_actions, record) != SolutionOutcome.FAILED:
             return True
     return False
 

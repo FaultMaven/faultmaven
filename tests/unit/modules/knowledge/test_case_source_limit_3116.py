@@ -65,6 +65,12 @@ def _case(fields: dict) -> SimpleNamespace:
 
     case = ns({k: v for k, v in fields.items() if k != "hypotheses"})
     case.hypotheses = {k: ns(v) for k, v in fields["hypotheses"].items()}
+    # The record the fold writes: an attempt per accepted SOLUTION (#3140 S4c-2b).
+    ran = [a for a in case.proposed_actions if a.state == "accepted"]
+    for i, action in enumerate(ran):
+        action.action_id = f"act_{i}"
+    attempts = [SimpleNamespace(action_id=a.action_id) for a in ran]
+    case.progress = SimpleNamespace(outcome=SimpleNamespace(attempts=attempts))
     return case
 
 
