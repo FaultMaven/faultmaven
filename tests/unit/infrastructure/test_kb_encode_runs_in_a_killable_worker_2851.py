@@ -11,15 +11,18 @@ skipped without the snapshot.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
 import os
 import signal
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import numpy as np
 import pytest
 
 from faultmaven.core.preprocessing.models import UnifiedDataType
@@ -449,34 +452,47 @@ async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
     """The query embed returns its vector, so within ``EMBED_TIMEOUT_SECONDS``,
     beside an evidence encode whose worker holds the interpreter lock in C:
     while it answers, the encode runs in a child process and no thread of
-    this one is inside it. On ``main`` that encode ran on a thread of this
-    process."""
+    this one is inside it. The model also serves an in-process encode, which
+    blocks until the query has answered, so an encode run on a thread of this
+    process (as on ``main``) fails those two assertions, not a wait."""
     caplog.set_level(logging.WARNING, logger=_STUBS)
     encode_stub("holds_the_lock_in_c")
-    vector, seen = SimpleNamespace(tolist=lambda: [0.5] * 1024), {}
+    answered, in_process, seen = threading.Event(), [], {}
 
-    def _query(_text):
-        seen.update(pids=_entered_pids(caplog), inside=_threads_inside_an_encode())
-        return vector
+    def _encode(texts, **_kwargs):
+        if isinstance(texts, list):  # an evidence encode, in this process
+            in_process.append(os.getpid())
+            answered.wait(30)
+            return np.zeros((len(texts), 1024), dtype="<f4")
+        pids = _entered_pids(caplog) + in_process
+        seen.update(in_child=bool(pids) and os.getpid() not in pids)
+        seen.update(inside=_threads_inside_an_encode())
+        return np.full(1024, 0.5, dtype="<f4")
 
-    model = SimpleNamespace(encode=_query)
+    model = SimpleNamespace(
+        encode=_encode, tokenizer=lambda t, **_k: {"input_ids": [[0] for _ in t]}
+    )
     monkeypatch.setattr(model_cache, "get_bge_m3_model", lambda *_a: model)
     evidence = asyncio.create_task(
         embed_texts_or_raise(["a"], subject="E", operation="t")
     )
-    await asyncio.wait_for(_until(lambda: _entered_pids(caplog)), 60)
+    started = lambda: _entered_pids(caplog) or in_process  # noqa: E731
+    await asyncio.wait_for(_until(started), 60)
 
     answer = await embed_query_or_raise("why OOMKilled?", subject="S", operation="t")
     alive = [p.returncode is None for p in spawned]
+    answered.set()
     evidence.cancel()
-    with pytest.raises(asyncio.CancelledError):
+    with contextlib.suppress(asyncio.CancelledError):
         await evidence
     await asyncio.wait_for(_until(lambda: not index_slot.evidence_slot.queued()), 30)
 
+    assert (seen["in_child"], seen["inside"]) == (
+        True,
+        [],
+    ), "while the query answered, the encode ran in this process"
     assert answer == [0.5] * 1024
     assert alive == [True], "the encode worker ended before the query answered"
-    assert seen["pids"] and os.getpid() not in seen["pids"]
-    assert seen["inside"] == [], "a thread of this process was inside the encode"
     assert spawned[0].returncode == -signal.SIGKILL
 
 
