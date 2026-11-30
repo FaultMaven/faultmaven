@@ -27,6 +27,12 @@ archive`` extract of ``main`` at ``78b0e8669``, never typed by hand::
         <scratch>/tests/unit/modules/report/
     cd <scratch> && python -c "from tests.unit.modules.report import \\
         report_outcome_cases_3140 as c; c.capture_all()"
+
+``observe`` is what the knowledge harvest and the conversion gate read of a
+case (#3140 S4c-2b), on the corpus and on ``MATRIX``; its output on ``main``
+at ``8f4976019`` is ``solution_outcome_oracle_3140.json``, captured the same
+way with ``c.capture_outcomes(lambda s, actions, record:
+classify_solution_outcome(s, actions))``.
 """
 
 from __future__ import annotations
@@ -44,6 +50,8 @@ from faultmaven.core.investigation.terminal_transitions import (
     _execute_resolved_transition,
 )
 from faultmaven.modules.case.contracts import (
+    AttemptOutcome,
+    CaseOutcome,
     CaseState,
     ClosureReason,
     EvidenceCategory,
@@ -445,3 +453,96 @@ def capture_all() -> None:
         Path(faultmaven.__file__).resolve().is_relative_to(root)
     ), f"faultmaven loads from {faultmaven.__file__}, not {root}"
     ORACLE.write_text(json.dumps(render_all(), indent=2, sort_keys=True) + "\n")
+
+
+OUTCOME_ORACLE = Path(__file__).with_name("solution_outcome_oracle_3140.json")
+
+
+def _cell(state: str, kind, record: str, sibling: bool):
+    """One Solution and its action (``state``, ``kind``), with a superseded
+    sibling of its content or not; its record holds the action's attempt
+    (``held``: an accepted SOLUTION's, as the fold writes one), holds none
+    (``stale``) or is None (``absent``)."""
+    action = ProposedAction(
+        case_id="case_m", action_type=kind, description=FIX, proposed_in_turn=2
+    )
+    action.state = state
+    actions = [action]
+    if sibling:
+        actions.insert(
+            0,
+            ProposedAction(
+                case_id="case_m",
+                action_type=_SOLUTION,
+                description=FIX,
+                proposed_in_turn=1,
+                state="superseded",
+            ),
+        )
+    fold = record == "held" and state == "accepted" and kind == _SOLUTION
+    attempts = [AttemptOutcome(action_id=action.action_id)] if fold else []
+    held = (
+        None if record == "absent" else CaseOutcome.model_construct(attempts=attempts)
+    )
+    solution = Solution(
+        solution_type=SolutionType.CONFIG_CHANGE, title="Fix", immediate_action=FIX
+    )
+    return solution, actions, held
+
+
+#: Action state x action type x record x sibling (#3140 S4c-2b, amendment 1).
+MATRIX = {
+    f"{state}-{kind.value}-{record}{'-sibling' if sibling else ''}": (
+        state,
+        kind,
+        record,
+        sibling,
+    )
+    for state in ("pending", "accepted", "superseded", "rejected")
+    for kind in (_SOLUTION, _MITIGATION, _DIAGNOSTIC)
+    for record in ("held", "stale", "absent")
+    for sibling in (False, True)
+}
+
+
+def observe(case, outcome_of) -> dict:
+    """Each Solution's ``outcome_of(solution, actions, record)``,
+    ``has_actionable_solution`` and the harvest's blocks
+    (``CaseConversionRequest.from_case``)."""
+    from faultmaven.core.investigation.cause_assurance import (
+        has_actionable_solution,
+    )
+    from faultmaven.modules.knowledge.domain.models.conversion import (
+        CaseConversionRequest,
+    )
+
+    request = CaseConversionRequest.from_case(case)
+    record = case.progress.outcome
+    return {
+        "outcomes": [
+            outcome_of(s, case.proposed_actions, record).value for s in case.solutions
+        ],
+        "actionable": has_actionable_solution(case),
+        "applied": request.applied_solutions,
+        "proposed": request.proposed_solutions,
+    }
+
+
+def observe_all(outcome_of) -> dict:
+    return {
+        "corpus": {name: observe(build(name), outcome_of) for name in sorted(ALL)},
+        "matrix": {
+            name: outcome_of(*_cell(*cell)).value for name, cell in MATRIX.items()
+        },
+    }
+
+
+def capture_outcomes(outcome_of) -> None:
+    """Write ``observe_all(outcome_of)`` to ``OUTCOME_ORACLE``."""
+    import faultmaven
+
+    root = Path(__file__).resolve().parents[4]
+    assert Path(faultmaven.__file__).resolve().is_relative_to(root)
+    OUTCOME_ORACLE.write_text(
+        json.dumps(observe_all(outcome_of), indent=2, sort_keys=True) + "\n"
+    )

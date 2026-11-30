@@ -25,10 +25,10 @@ Module level is ``<module>``. Three tables:
   deciders. A call counts, and so does a bare reference, as a
   name or an attribute (``ca.fix_windows``, ``callback=fix_windows``); an
   import or the ``def`` does not. ``case.contracts`` exports
-  ``classify_solution_outcome`` (a re-export stage S4 removes), and
   ``unregistered_reported_changes`` and ``reported_change_turns`` (#3140
-  S4c-2a), so the narration package's import contract cannot see a narrator's
-  use of them; only this census does.
+  S4c-2a), and ``executed_actions`` and ``solution_outcome`` (S4c-2b), so the
+  narration package's import contract cannot see a narrator's use of them;
+  only this census does.
 * ``FIELD_READS``: every attribute Load of a field in ``FIELDS``:
   ``completed_milestones``, ``solution_verified``, its alias property
   ``resolution_complete`` (no reader today), a mitigation's ``verified`` and
@@ -184,7 +184,11 @@ DERIVATIONS: dict[str, str] = {
         _TT,
     ),
     "failed_fix_of": _DISCONF,
-    "classify_solution_outcome": _CASE + "domain/models/solution.py",
+    # #3140 S4c-2b: which actions ran (the record's attempts and the accepted
+    # mitigations), and a Solution's outcome read through it, for the report's
+    # fix sections, the harvest and the conversion gate.
+    "executed_actions": _CASE + "domain/models/solution.py",
+    "solution_outcome": _CASE + "domain/models/solution.py",
     # #3140 S4c-2a: the changes the user reported carrying out that registered
     # as no fix, read off the actions; the record holds their turns
     # (``CaseOutcome.reported_change_turns``), derived on every fold.
@@ -352,7 +356,7 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # fresh read; every window decider reads it (``CARRIED_VIEW_SITES``).
     (_CA, "carried_fix_windows"): {"fix_windows": 1},
     (_CA, "fix_windows"): {"_pool_legs": 1},
-    (_CA, "has_actionable_solution"): {"classify_solution_outcome": 1},
+    (_CA, "has_actionable_solution"): {"solution_outcome": 1},
     (_CA, "has_resolution_confirmation"): {"resolution_confirmation_rows": 1},
     (_CA, "off_cause_attempt"): {"_cause_pool": 1},
     (_CA, "problem_leg_anchor"): {"confirming_window": 1},
@@ -650,7 +654,9 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (
         "faultmaven/modules/knowledge/domain/models/conversion.py",
         "CaseConversionRequest.from_case",
-    ): {"classify_solution_outcome": 1},
+    ): {"executed_actions": 1, "solution_outcome": 1},
+    (_REPORT, "ReportGenerationService._fix_entries"): {"executed_actions": 1},
+    (_CASE + "domain/models/solution.py", "solution_outcome"): {"executed_actions": 1},
 }
 
 #: (path, qualname) -> {field: attribute reads}.

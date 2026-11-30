@@ -974,7 +974,7 @@ def _execute_resolved_transition(case: Case, user_id: str):
     # (Solution.applied_at / ProposedAction have no outcome field). Stamping
     # every pending offer ``accepted`` with a fabricated full-confidence
     # ActionAttempt claimed the user EXECUTED fixes they may never have run
-    # (out-of-band resolution), and R5's ``classify_solution_outcome`` then
+    # (out-of-band resolution), and R5's classifier (``solution_outcome``) then
     # laundered them into generated runbooks as "applied". A pending offer
     # classifies as PROPOSED at the conversion boundary — surfaced, flagged
     # unconfirmed — which is the honest ceiling until a per-action outcome

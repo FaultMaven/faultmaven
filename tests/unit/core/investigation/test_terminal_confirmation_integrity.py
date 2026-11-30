@@ -47,7 +47,7 @@ from faultmaven.modules.case.domain.models.solution import (
     Solution,
     SolutionOutcome,
     SolutionType,
-    classify_solution_outcome,
+    solution_outcome,
 )
 from tests.case_builders import investigating_case, with_open_offer
 
@@ -405,7 +405,9 @@ class TestNoBlanketAcceptAtResolution:
 
         _execute_resolved_transition(case, user_id="user_test")
 
-        outcome = classify_solution_outcome(solution, case.proposed_actions)
+        outcome = solution_outcome(
+            solution, case.proposed_actions, case.progress.outcome
+        )
         assert outcome == SolutionOutcome.PROPOSED, (
             "#787: a never-run offer classified as "
             f"{outcome} — a generated runbook would claim the user "

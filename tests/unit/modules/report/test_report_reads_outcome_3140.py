@@ -46,7 +46,7 @@ from faultmaven.modules.case.contracts import (
     EvidenceCategory,
     SolutionOutcome,
     WritePoint,
-    classify_solution_outcome,
+    solution_outcome,
 )
 from faultmaven.modules.report.domain.services import report_generation_service
 from faultmaven.modules.report.domain.services.report_generation_service import (
@@ -631,19 +631,21 @@ def test_the_fix_sections_are_rendered_on_the_corpus():
             read()
 
 
+def _outcome(case, solution) -> SolutionOutcome:
+    return solution_outcome(solution, case.proposed_actions, case.progress.outcome)
+
+
 def test_an_attempt_the_record_does_not_hold_is_not_listed():
     """Discriminating (critique point 7, review item 6): the action reads
-    accepted, and its row classifies APPLIED by content, but the record holds
-    no attempt of it, so the report does not list it as applied, and the
-    pending proposal is no longer a restatement of an executed fix (review
-    item 3: ``permanent`` is the applied entries')."""
+    accepted, but the record holds no attempt of it, so the report does not
+    list it as applied, and the pending proposal is no longer a restatement
+    of an executed fix (review item 3: ``permanent`` is the applied
+    entries'). The harvest reads the same (#3140 S4c-2b): unconfirmed."""
     case = _case("resolved_applied")
     (accepted,) = [a for a in case.proposed_actions if a.state == "accepted"]
     (pending,) = [a for a in case.proposed_actions if a.state == "pending"]
     assert accepted.action_id in {a.action_id for a in case.progress.outcome.attempts}
-    assert classify_solution_outcome(case.solutions[0], case.proposed_actions) == (
-        SolutionOutcome.APPLIED
-    ), "premise: the content classification lists it"
+    assert _outcome(case, case.solutions[0]) == SolutionOutcome.APPLIED, "premise"
     assert corpus.FIX in _fix_sections(case, None)
     assert pending.description not in _fix_sections(case, None), "premise"
 
@@ -652,6 +654,7 @@ def test_an_attempt_the_record_does_not_hold_is_not_listed():
     sections = _fix_sections(case, None)
     assert corpus.FIX not in sections
     assert "## Proposed Solution" in sections and pending.description in sections
+    assert _outcome(case, case.solutions[0]) == SolutionOutcome.PROPOSED
 
 
 def test_an_accepted_mitigation_no_solution_states_is_listed():
@@ -661,7 +664,7 @@ def test_an_accepted_mitigation_no_solution_states_is_listed():
     case = _case("resolved_mitigated")
     (mitigation,) = case.proposed_actions
     assert SolutionOutcome.APPLIED not in {
-        classify_solution_outcome(s, case.proposed_actions) for s in case.solutions
+        _outcome(case, s) for s in case.solutions
     }, "premise: the content classification lists nothing"
     applied = _fix_sections(case, None).split("## Solution Applied\n")[1]
     assert applied.startswith(f"\n**1.**\n\n{mitigation.description}\n")
@@ -676,7 +679,7 @@ def test_the_report_names_no_content_classification():
             names.add(node.attr)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             names.update(alias.name for alias in node.names)
-    assert {"classify_solution_outcome", "SolutionOutcome"}.isdisjoint(names)
+    assert {"solution_outcome", "SolutionOutcome"}.isdisjoint(names)
     assert "grade_cause_assurance" in names, "a positive control"
 
 

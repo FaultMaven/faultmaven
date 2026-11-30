@@ -1,0 +1,267 @@
+{
+  "corpus": {
+    "closed_false_alarm": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "closed_inquiry_only": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "closed_insufficient_evidence": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "closed_mitigated_fixes": {
+      "actionable": false,
+      "applied": [
+        "Outcome: applied \u2014 the user executed this fix\nSolution: Replica\nImmediate action: route orders to the replica",
+        "Outcome: applied \u2014 the user executed this fix\nSolution: Proposed at turn 9\nImmediate action: route orders to the replica"
+      ],
+      "outcomes": [
+        "failed",
+        "applied",
+        "proposed",
+        "applied"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Proposed at turn 8\nImmediate action: Add a second replica"
+      ]
+    },
+    "closed_mitigation_sufficient": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "closed_rca_infeasible": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "closed_resolution_declined": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "closed_resolution_declined_mitigated": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "closed_restatement_held": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "closed_solution_deferred": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "relapsed_closed": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "resolved": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "resolved_applied": {
+      "actionable": true,
+      "applied": [
+        "Outcome: applied \u2014 the user executed this fix\nSolution: Correct the OIDC provider client ID\nImmediate action: Set the provider ClientIDList to sts.amazonaws.com.\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com.",
+        "Outcome: applied \u2014 the user executed this fix\nSolution: Correct the OIDC provider client ID\nImmediate action: Set the provider ClientIDList to sts.amazonaws.com.\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ],
+      "outcomes": [
+        "applied",
+        "applied",
+        "failed",
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Proposed at turn 1\nImmediate action: Pin the projected audience"
+      ]
+    },
+    "resolved_cause_leg_only": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "resolved_mitigated": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "resolved_pre_2a": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "resolved_stop_gap": {
+      "actionable": true,
+      "applied": [
+        "Outcome: applied \u2014 the user executed this fix\nSolution: Proposed at turn 0\nImmediate action: Restart the data-processor pods"
+      ],
+      "outcomes": [
+        "proposed",
+        "applied"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nImmediate action: Set the provider ClientIDList to sts.amazonaws.com.\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "resolved_two_roots_2500": {
+      "actionable": false,
+      "applied": [],
+      "outcomes": [],
+      "proposed": []
+    },
+    "unread_declined_no_record": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "unread_declined_raised_fold": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    },
+    "unread_resolved_no_record": {
+      "actionable": true,
+      "applied": [],
+      "outcomes": [
+        "proposed"
+      ],
+      "proposed": [
+        "Outcome: proposed \u2014 not executed / not confirmed\nSolution: Correct the OIDC provider client ID\nPermanent fix: Set the provider ClientIDList to sts.amazonaws.com."
+      ]
+    }
+  },
+  "matrix": {
+    "accepted-diagnostic-absent": "failed",
+    "accepted-diagnostic-absent-sibling": "failed",
+    "accepted-diagnostic-held": "failed",
+    "accepted-diagnostic-held-sibling": "failed",
+    "accepted-diagnostic-stale": "failed",
+    "accepted-diagnostic-stale-sibling": "failed",
+    "accepted-mitigation-absent": "applied",
+    "accepted-mitigation-absent-sibling": "applied",
+    "accepted-mitigation-held": "applied",
+    "accepted-mitigation-held-sibling": "applied",
+    "accepted-mitigation-stale": "applied",
+    "accepted-mitigation-stale-sibling": "applied",
+    "accepted-solution-absent": "applied",
+    "accepted-solution-absent-sibling": "applied",
+    "accepted-solution-held": "applied",
+    "accepted-solution-held-sibling": "applied",
+    "accepted-solution-stale": "applied",
+    "accepted-solution-stale-sibling": "applied",
+    "pending-diagnostic-absent": "proposed",
+    "pending-diagnostic-absent-sibling": "failed",
+    "pending-diagnostic-held": "proposed",
+    "pending-diagnostic-held-sibling": "failed",
+    "pending-diagnostic-stale": "proposed",
+    "pending-diagnostic-stale-sibling": "failed",
+    "pending-mitigation-absent": "proposed",
+    "pending-mitigation-absent-sibling": "failed",
+    "pending-mitigation-held": "proposed",
+    "pending-mitigation-held-sibling": "failed",
+    "pending-mitigation-stale": "proposed",
+    "pending-mitigation-stale-sibling": "failed",
+    "pending-solution-absent": "proposed",
+    "pending-solution-absent-sibling": "failed",
+    "pending-solution-held": "proposed",
+    "pending-solution-held-sibling": "failed",
+    "pending-solution-stale": "proposed",
+    "pending-solution-stale-sibling": "failed",
+    "rejected-diagnostic-absent": "failed",
+    "rejected-diagnostic-absent-sibling": "failed",
+    "rejected-diagnostic-held": "failed",
+    "rejected-diagnostic-held-sibling": "failed",
+    "rejected-diagnostic-stale": "failed",
+    "rejected-diagnostic-stale-sibling": "failed",
+    "rejected-mitigation-absent": "failed",
+    "rejected-mitigation-absent-sibling": "failed",
+    "rejected-mitigation-held": "failed",
+    "rejected-mitigation-held-sibling": "failed",
+    "rejected-mitigation-stale": "failed",
+    "rejected-mitigation-stale-sibling": "failed",
+    "rejected-solution-absent": "failed",
+    "rejected-solution-absent-sibling": "failed",
+    "rejected-solution-held": "failed",
+    "rejected-solution-held-sibling": "failed",
+    "rejected-solution-stale": "failed",
+    "rejected-solution-stale-sibling": "failed",
+    "superseded-diagnostic-absent": "failed",
+    "superseded-diagnostic-absent-sibling": "failed",
+    "superseded-diagnostic-held": "failed",
+    "superseded-diagnostic-held-sibling": "failed",
+    "superseded-diagnostic-stale": "failed",
+    "superseded-diagnostic-stale-sibling": "failed",
+    "superseded-mitigation-absent": "failed",
+    "superseded-mitigation-absent-sibling": "failed",
+    "superseded-mitigation-held": "failed",
+    "superseded-mitigation-held-sibling": "failed",
+    "superseded-mitigation-stale": "failed",
+    "superseded-mitigation-stale-sibling": "failed",
+    "superseded-solution-absent": "failed",
+    "superseded-solution-absent-sibling": "failed",
+    "superseded-solution-held": "failed",
+    "superseded-solution-held-sibling": "failed",
+    "superseded-solution-stale": "failed",
+    "superseded-solution-stale-sibling": "failed"
+  }
+}

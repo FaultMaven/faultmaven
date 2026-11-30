@@ -329,10 +329,13 @@ class TestTheReason:
         svc = object.__new__(ReportGenerationService)
         summary = await svc._generate_closure_summary(_closed_as(case, _REASON), {})
         assert "## Proposed Solution" in summary
+        # Window 0 SUCCEEDED: the S4c-2 copy ruling's Q4 sentence (#3140).
         assert (
-            "_No fix was recorded as executed; this was the standing proposal "
-            "when the case closed._"
+            "_No proposed fix was recorded as executed; before any fix was carried "
+            "out in the case, the cause and the problem were both seen gone. This "
+            "was the standing proposal when the case closed._"
         ) in summary
+        assert "_No fix was recorded as executed;" not in summary
 
 
 class TestEveryReasonTableIsTheVocabulary:

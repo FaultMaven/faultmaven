@@ -13,7 +13,7 @@ Architecture Reference: docs/architecture/investigation-engine/investigation-lif
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional
 
 from faultmaven.exceptions import (
     QUOTA_EXHAUSTED,
@@ -39,6 +39,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     CauseAssuranceGrade,
     ClosureReason,
+    FixWindowState,
     ICaseRepository,
     InvestigationActionType,
     NeedObtainability,
@@ -50,6 +51,7 @@ from faultmaven.modules.case.contracts import (
     WritePoint,
     action_content_key,
     established_by_for_display,
+    executed_actions,
     mechanism_for_display,
     solution_content_key,
 )
@@ -57,6 +59,17 @@ from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
 
 logger = logging.getLogger(__name__)
+
+
+class _FixEntries(NamedTuple):
+    """What the fix sections list (``_fix_entries``, #3140 S4c-2b)."""
+
+    applied: list
+    proposed: list
+    mitigations: list
+    permanent: bool
+    mitigated: bool
+
 
 #: Why a summary lists the case's solutions under "Solutions Proposed": no
 #: terminal record, or no ProposedAction, records which fix ran (#3140); with
@@ -763,48 +776,43 @@ class ReportGenerationService:
     @staticmethod
     def _fix_entries(
         case: Case, record: Optional[CaseOutcome]
-    ) -> Optional[tuple[list, list, bool]]:
-        """The fixes the report lists (#3140 S4b-2, #2410): ``(applied,
-        pending, permanent)``, or None when nothing records which fix ran:
-        no terminal record, or no ProposedAction (``_unattributed``). The
-        report's one read of ``proposed_actions``, a declared source.
+    ) -> Optional[_FixEntries]:
+        """The fixes the report lists (#3140 S4b-2, S4c-2b, #2410), or None
+        when nothing records which fix ran: no terminal record, or no
+        ProposedAction (``_unattributed``). The report's one read of
+        ``proposed_actions``, a declared source.
 
-        ``applied`` holds one ``(action, solution)`` per fix: the record's
-        attempts (accepted SOLUTION actions) and the accepted MITIGATION
-        actions, which the record does not hold, each while its action reads
-        accepted, ordered by acceptance (an undated one last), the first of
-        each content (``action_content_key``) kept. Its ``solution`` is the
-        first content-matched ``Solution`` (``solution_content_key``), else
-        None. One executed fix is one entry, however many rows or actions
+        ``applied`` holds one ``(action, solution)`` per fix: the actions
+        that ran (``executed_actions``: the record's attempts and the accepted
+        MITIGATION actions), ordered by acceptance (an undated one last), the
+        first of each content (``action_content_key``) kept. Its ``solution``
+        is the first content-matched ``Solution`` (``solution_content_key``),
+        else None. One executed fix is one entry, however many rows or actions
         restate it.
 
-        ``pending`` holds, in ``case.solutions`` order, the first matched
-        ``Solution`` of each pending action's content, of any type, unless an
-        applied action has that content, and each ``Solution`` no action
-        matches (ruling R2), the first of each content (every one with none).
-        A superseded or rejected proposal never ran, and an accepted
-        DIAGNOSTIC was refused as a fix, so neither list holds them.
+        ``proposed`` holds, in ``case.solutions`` order, the first matched
+        ``Solution`` of each pending SOLUTION's content, unless an applied
+        action has that content, and each ``Solution`` no action matches
+        (ruling R2), the first of each content (every one with none).
+        ``mitigations`` holds one ``(action, solution)`` per pending
+        MITIGATION, in action order, with its matched ``Solution`` or None,
+        de-duplicated by Mitigation Status, not here. A pending DIAGNOSTIC
+        was refused as a fix: it is in no list, and its content still counts
+        as matched (Q3). A superseded or rejected proposal never ran, and an
+        accepted DIAGNOSTIC was refused, so no list holds them.
 
         ``permanent``: an attempted SOLUTION ran, counted before the content
         de-duplication (it may restate an applied mitigation), so a pending
         proposal restates the executed fix rather than the one still
-        outstanding beside an executed stop-gap (fm#1091).
+        outstanding beside an executed stop-gap (fm#1091). ``mitigated``: an
+        accepted MITIGATION ran, counted the same way.
         """
         actions = list(case.proposed_actions or []) if record is not None else []
         if not actions:
             return None
         solutions = list(case.solutions or [])
-        tried = {a.action_id for a in record.attempts if a.action_id is not None}
         ran = sorted(
-            (
-                a
-                for a in actions
-                if a.state == "accepted"
-                and (
-                    a.action_id in tried
-                    or a.action_type == InvestigationActionType.MITIGATION
-                )
-            ),
+            executed_actions(record, actions),
             key=lambda a: (
                 a.accepted_in_turn is None,
                 a.accepted_in_turn or 0,
@@ -827,22 +835,31 @@ class ReportGenerationService:
             key = action_content_key(action)
             return next((s for s in solutions if solution_content_key(s) == key), None)
 
+        def pending(kind: InvestigationActionType) -> list:
+            return [
+                a for a in actions if a.state == "pending" and a.action_type == kind
+            ]
+
         applied = first(ran)
         acted = {action_content_key(a) for a in actions}
-        pending = first([a for a in actions if a.state == "pending"])
-        proposed = {id(matched(a)) for a in pending}
+        fixes = {
+            id(matched(a)) for a in first(pending(InvestigationActionType.SOLUTION))
+        }
+        stop_gaps = pending(InvestigationActionType.MITIGATION)
         listed, stated = [], set()
         for sol in solutions:
             key = solution_content_key(sol)
-            if id(sol) in proposed:
+            if id(sol) in fixes:
                 listed.append(sol)
             elif key not in acted and (key is None or key not in stated):
                 stated.add(key)
                 listed.append(sol)
-        return (
+        return _FixEntries(
             [(a, matched(a)) for a in applied],
             listed,
+            [(a, matched(a)) for a in stop_gaps],
             any(a.action_type == InvestigationActionType.SOLUTION for a in ran),
+            any(a.action_type == InvestigationActionType.MITIGATION for a in ran),
         )
 
     def _unattributed(self, case: Case, record: Optional[CaseOutcome]) -> List[str]:
@@ -863,8 +880,8 @@ class ReportGenerationService:
         return parts
 
     def _entry_block(self, action: Any, sol: Any, index: int) -> List[str]:
-        """An applied entry: its matched ``Solution``'s block, else the
-        action's description."""
+        """An applied or pending entry: its matched ``Solution``'s block, else
+        the action's description."""
         if sol is not None:
             return self._format_solution_block(sol, index)
         return [f"**{index}.**\n", f"{action.description}\n"]
@@ -1220,38 +1237,62 @@ class ReportGenerationService:
         entries = self._fix_entries(case, record)
         if entries is None:
             return self._unattributed(case, record)
-        applied, pending, permanent = entries
+        applied, proposed, _, permanent, _ = entries
         parts: List[str] = []
         if applied:
             parts.append("## Solution Applied\n")
             for i, (action, sol) in enumerate(applied, 1):
                 parts.extend(self._entry_block(action, sol, i))
-        if pending and not permanent:
+        if proposed and not permanent:
             parts.append("## Proposed Solution\n")
             parts.append(
                 "_The permanent fix below was proposed but not recorded as "
                 "executed._\n"
                 if applied
-                else "_No fix was recorded as executed; this was the standing "
-                f"proposal when the case {ended}._\n"
+                else self._standing_note(record, ended)
             )
-            for i, sol in enumerate(pending, 1):
+            for i, sol in enumerate(proposed, 1):
                 parts.extend(self._format_solution_block(sol, i))
         return parts
+
+    @staticmethod
+    def _standing_note(record: CaseOutcome, ended: str) -> str:
+        """The note on a standing proposal when no fix ran: beside a window-0
+        attempt seen to succeed or relapse, what was seen before any fix, in
+        the ruled window copy (#3140 S4c-2b, Q4)."""
+        w = next((a.window for a in record.attempts if a.action_id is None), None)
+        seen = {
+            FixWindowState.SUCCEEDED: "the cause and the problem were both seen gone",
+            FixWindowState.FAILED: "the problem was seen gone, then seen again "
+            f"(turn {getattr(w, 'failure_turn', None)})",
+        }.get(getattr(w, "state", None))
+        if seen is None:
+            return (
+                "_No fix was recorded as executed; this was the standing "
+                f"proposal when the case {ended}._\n"
+            )
+        return (
+            "_No proposed fix was recorded as executed; before any fix was "
+            f"carried out in the case, {seen}. This was the standing proposal "
+            f"when the case {ended}._\n"
+        )
 
     def _mitigation_status(
         self, case: Case, record: Optional[CaseOutcome], reason: Optional[str]
     ) -> List[str]:
-        """Mitigation Status, only when a mitigation was accepted (the "stop
-        the bleeding" move): what the record holds about it, composed from
-        its ``mitigation`` (``mitigation_line``, #2100, #3140 S4c-2a: its
-        current disposition, not its relief and persistence history, #3119),
-        then the fixes applied and those
-        still proposed (``_fix_entries``). A false alarm's problem was not
-        present, so its section names no relief. With no record, or no
-        ProposedAction, the solutions as proposed (``_unattributed``). A
-        resolution_declined close rendered its fixes above. ``reason``: the
-        summary's closure reason (``_bound_closure_reason``)."""
+        """Mitigation Status, when a mitigation was accepted (the "stop the
+        bleeding" move) or one is pending (#3140 S4c-2b, Q1/Q2): what the
+        record holds about it, composed from its ``mitigation``
+        (``mitigation_line``, #2100, #3140 S4c-2a: its current disposition,
+        not its relief and persistence history, #3119), or, with none
+        accepted, that none was recorded as executed; then the fixes applied
+        and, under one label, the pending mitigations and the fixes still
+        proposed (``_fix_entries``), each content once. A false alarm's
+        problem was not present, so its section names no relief. With no
+        record, or no ProposedAction, the solutions as proposed
+        (``_unattributed``). A resolution_declined close rendered its fixes
+        above. ``reason``: the summary's closure reason
+        (``_bound_closure_reason``)."""
         # Function-local import: the _assurance_note precedent for report →
         # core.investigation reads.
         from faultmaven.core.investigation.narration.offers import (
@@ -1264,23 +1305,39 @@ class ReportGenerationService:
         entries = self._fix_entries(case, record)
         was_mitigated = record is not None and record.mitigation is not None
         parts: List[str] = []
-        if was_mitigated:
+        stop_gap = entries is not None and (entries.mitigated or entries.mitigations)
+        if was_mitigated or stop_gap:
+            applied, proposed, mitigations, _, mitigated = entries or _FixEntries(
+                [], [], [], False, False
+            )
             line = (
                 mitigation_line(record.mitigation)
-                if reason != ClosureReason.CLOSED_FALSE_ALARM
+                if was_mitigated and reason != ClosureReason.CLOSED_FALSE_ALARM
                 else None
             )
-            applied, pending, _ = entries or ([], [], False)
+            listed = {action_content_key(a) for a, _ in applied}
+            pending = []
+            for action, sol in [*mitigations, *((None, s) for s in proposed)]:
+                key = (
+                    solution_content_key(sol)
+                    if action is None
+                    else action_content_key(action)
+                )
+                if key is None or key not in listed:
+                    listed.add(key)
+                    pending.append((action, sol))
             if line or applied or pending:
                 parts.append("## Mitigation Status\n")
+            if not was_mitigated and not mitigated:
+                parts.append("No mitigation was recorded as executed.\n")
             if line:
                 parts.append(f"{mitigation_sentence(line)}\n")
             for i, (action, sol) in enumerate(applied, 1):
                 parts.extend(self._entry_block(action, sol, i))
             if pending:
                 parts.append("**Proposed, not recorded as executed:**\n")
-            for i, sol in enumerate(pending, 1):
-                parts.extend(self._format_solution_block(sol, i))
+            for i, (action, sol) in enumerate(pending, 1):
+                parts.extend(self._entry_block(action, sol, i))
         if entries is None and (was_mitigated or record is None):
             parts.extend(self._unattributed(case, record))
         return parts
@@ -1385,9 +1442,10 @@ class ReportGenerationService:
         - Solution Applied and Confirming Evidence (resolution_declined: the
           confirmed fix, rendered as the resolution summary renders it)
         - Leading Hypotheses (top 5 by confidence)
-        - Mitigation Status (when a mitigation was accepted): the line
-          composed from the record's ``mitigation``, then the fixes applied
-          and those proposed
+        - Mitigation Status (when a mitigation was accepted, or one is
+          pending): the line composed from the record's ``mitigation`` (with
+          none accepted, "No mitigation was recorded as executed."), then the
+          fixes applied, and the pending mitigations and the fixes proposed
           (``_fix_entries``)
         - Timeline
         - Recommendation (closed_insufficient_evidence: where to restart;
