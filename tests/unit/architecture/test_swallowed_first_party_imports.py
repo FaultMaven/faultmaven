@@ -105,17 +105,24 @@ _MIN_FILES_EXPECTED = {"tests": 600, "faultmaven": 600}
 # construct, or that no-opped on repo paths while still biting the synthetic
 # probes below. This is the count of first-party imports the scan found inside a
 # swallowing construct and resolved: the population it is actually checking.
+# Each tree is held the way its population behaves.
 #
-# Pinned at the ACTUAL value rather than comfortably below it. An earlier draft
+# tests/ is pinned at the ACTUAL value rather than comfortably below it. An earlier draft
 # used 3 against a population of 6 — a floor that lets a third of the gate's
 # reach disappear while it still reads green, which is the same "green means
 # nothing" failure the floor exists to prevent. Two of the six live in
 # tests/conftest.py alone, so one file's cleanup would have crossed it
 # invisibly. If a legitimate change moves this number, move it deliberately.
 # 6 -> 5 (#1897): the suggestion-extraction eval harness, which held one, was
-# removed with the knowledge-suggestion subsystem. faultmaven/ joined the scan
-# with #3116 B5c at 125.
-_GUARDED_IMPORTS_EXPECTED = {"tests": 5, "faultmaven": 125}
+# removed with the knowledge-suggestion subsystem.
+_GUARDED_IMPORTS_EXPECTED = {"tests": 5}
+
+# faultmaven/ (scanned since #3116 B5c, 125 when it joined) gets a floor
+# instead. Its count is large and moves with ordinary product edits: it read
+# between 125 and 130 over the last 200 commits, across 45 files, so an exact
+# pin would fail unrelated changes and collide across lanes. A scan that stops
+# recognising the construct drops the count towards 0, which the floor catches.
+_MIN_GUARDED_IMPORTS = {"faultmaven": 60}
 
 # Repo-root packages whose absence is a defect rather than an uninstalled
 # dependency. `alembic` is deliberately absent: it is also the name of the
@@ -268,11 +275,20 @@ def test_no_first_party_import_is_silently_swallowed(tree):
         "or under a non-.py suffix:\n" + "\n".join(f"  - {u}" for u in unreadable)
     )
     # Violations first: they are the substantive finding, and reporting the
-    # population instead would hide them behind a count. The pin below exists
-    # only to make a *clean* result mean something, so it is checked second.
+    # population instead would hide them behind a count. The pin or floor below
+    # exists only to make a *clean* result mean something, so it is checked
+    # second.
     assert not violations, "first-party imports that can never resolve:\n" + "\n".join(
         f"  - {v}" for v in violations
     )
+    if tree in _MIN_GUARDED_IMPORTS:
+        assert resolved >= _MIN_GUARDED_IMPORTS[tree], (
+            f"the scan resolved only {resolved} first-party imports under {tree}/ "
+            "inside ImportError-swallowing constructs, below the floor of "
+            f"{_MIN_GUARDED_IMPORTS[tree]} — the scan has stopped recognising the "
+            "construct, so a green result would mean nothing."
+        )
+        return
     assert resolved == _GUARDED_IMPORTS_EXPECTED[tree], (
         f"the scan resolved {resolved} first-party imports under {tree}/ inside "
         "ImportError-swallowing constructs, expected "
