@@ -1183,9 +1183,11 @@ class ReportGenerationService:
         case: Case, record: Optional[CaseOutcome], declined: bool
     ) -> set:
         """The rows the record holds confirmed; none, logged and counted, for
-        a resolution_declined close (``declined``, the summary's bound
-        reason) whose record predates the shape that holds them (the release
-        window before ``fm-backfill-case-outcome`` runs)."""
+        a resolution_declined close whose record predates the shape that holds
+        them (the release window before ``fm-backfill-case-outcome`` runs).
+        ``declined``: the closure summary's bound reason
+        (``_bound_closure_reason``), or the resolution summary's
+        ``record.closure.reason``; never the column."""
         if record is None:
             return set()
         if declined and record.shape < _DECLINED_CONFIRMATION_SHAPE:
@@ -1293,8 +1295,10 @@ class ReportGenerationService:
         sections. Also rendered for a close the user chose over a confirmed
         resolution (``resolution_declined``, #2360), so that report names the
         fix it says was confirmed. ``record``: the case's terminal record
-        (``_terminal_record``). ``ended`` is the terminal state's verb;
-        ``declined``: a resolution_declined close (``_bound_closure_reason``).
+        (``_terminal_record``). ``ended`` is the terminal state's verb.
+        ``declined``, required: a resolution_declined close, from the closure
+        summary's bound reason (``_bound_closure_reason``) or the resolution
+        summary's ``record.closure.reason``.
         """
         rcc = case.root_cause_conclusion
         evidence_items = case.evidence or []

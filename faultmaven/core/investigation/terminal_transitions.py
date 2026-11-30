@@ -499,10 +499,10 @@ def mitigation_closure_line(case: "Case") -> Optional[str]:
 
 
 def _fix_documented_not_applied(case: "Case") -> bool:
-    """Whether the cause is identified and a fix is on record, read when the
-    case closes unresolved (``derive_closure_reason``: ``solution_deferred``).
-    Whether the fix was applied it does not know: one never run, one run
-    out-of-band and one applied and never confirmed all hold (#2421).
+    """Whether the cause is identified and a fix is on record: the condition of
+    ``derive_closure_reason``'s ``solution_deferred`` branch. Whether the fix
+    was applied it does not know: one never run, one run out-of-band and one
+    applied and never confirmed all hold (#2421).
 
     Three conditions, each load-bearing:
 

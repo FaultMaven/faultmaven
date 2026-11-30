@@ -274,18 +274,28 @@ _DECLINED = ClosureReason.RESOLUTION_DECLINED
 _OLDER = "a declined close's older record"
 
 
+def _resolution_summary(case) -> str:
+    svc = object.__new__(ReportGenerationService)
+    return asyncio.run(svc._generate_resolution_summary(case, {}))
+
+
 @pytest.mark.parametrize(
-    "name, reason, guarded",
-    [("relapsed_closed", _DECLINED, True),
-     ("closed_resolution_declined", _INSUFFICIENT, False)],
-    ids=["record_declined", "column_declined"],
+    "name, reason, render, guarded",
+    [("relapsed_closed", _DECLINED, _report, True),
+     ("relapsed_closed", _DECLINED, _resolution_summary, True),
+     ("closed_resolution_declined", _INSUFFICIENT, _resolution_summary, False)],
+    ids=["record_declined:closure", "record_declined:resolution",
+         "column_declined:resolution"],
 )  # fmt: skip
-def test_the_older_shape_guard_reads_the_bound_reason(
-    monkeypatch, caplog, name, reason, guarded
+def test_the_older_shape_guard_reads_the_records_reason(
+    monkeypatch, caplog, name, reason, render, guarded
 ):
-    """A shape-5 record: the declined close's guard (no confirmed rows,
-    logged and counted) applies when the record's reason is
-    resolution_declined, whatever the column says, and not otherwise."""
+    """A shape-5 record of a CLOSED case: the declined close's guard (no
+    confirmed rows, logged and counted) applies when the record's reason is
+    resolution_declined, whatever the column says, and not otherwise. The
+    column direction runs through the resolution summary, which reaches the
+    guard whatever the reason; the closure summary reaches it only on a
+    declined reason."""
     case = _with_record(_case(name), reason=reason)
     assert (case.closure_reason == _DECLINED) is not guarded, "premise"
     case.progress.outcome = case.progress.outcome.model_copy(update={"shape": 5})
@@ -293,7 +303,7 @@ def test_the_older_shape_guard_reads_the_bound_reason(
     monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
     logger = "faultmaven.modules.report.domain.services.report_generation_service"
     with caplog.at_level(logging.WARNING, logger=logger):
-        _report(case)
+        render(case)
     older = [r for r in caplog.records if _OLDER in r.getMessage()]
     assert len(older) == (1 if guarded else 0)
     assert counter.at == ([WritePoint.READ] if guarded else [])
