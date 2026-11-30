@@ -69,14 +69,12 @@ _REQUIRED_STAND_INS = frozenset(
         "transformers.utils",
         "sentence_transformers",
         "sklearn",
-        "sklearn.ensemble",
-        "sklearn.preprocessing",
     }
 )
 
 # There is deliberately NO separate `len(HARNESS_STAND_INS) >= N` floor here.
-# The registry holds 11 entries as measured (the 10 above plus a `ctypes`
-# compat shim), so any floor safe to assert would be <= 10 — implied by the
+# The registry holds 9 entries as measured (the 8 above plus a `ctypes`
+# compat shim), so any floor safe to assert would be <= 8 — implied by the
 # required set above and therefore unable to ever fire on its own. A floor that
 # cannot bind reads as coverage and is not. The enumeration is the floor:
 # mutating the helper to stop recording installs reds the assertion below.
@@ -88,17 +86,17 @@ _REQUIRED_STAND_INS = frozenset(
 # of a few conftests. It is not implied by anything else in this test.
 _MIN_CONFTESTS_SCANNED = 8
 
-# First-party modules the shadowing sweep must have examined. Importing the
-# four formerly-shadowed modules pulls in 87 transitively when this file runs
+# First-party modules the shadowing sweep must have examined. With the
+# formerly-shadowed modules imported, 139 are loaded when this file runs
 # alone, and far more in a full session. The floor exists because a sweep over
 # an empty — or wrongly-prefixed — set of names is vacuously clean.
 _MIN_FIRST_PARTY_EXAMINED = 60
 
-# The four ``faultmaven.*`` modules the root conftest used to replace with
+# The ``faultmaven.*`` modules the root conftest used to replace with
 # ``SimpleNamespace(...=Mock)`` for the whole session, each with its production
-# importer. Reverting the conftest change reds every assertion about these.
+# importer. Reverting the conftest change reds every assertion about these. A
+# fourth, the log analyzer, was deleted as unreachable (#3116 B5c).
 _FORMERLY_SHADOWED = {
-    "faultmaven.core.processing.log_analyzer": "LogProcessor",
     "faultmaven.infrastructure.observability.alerting": "alert_manager",
     "faultmaven.infrastructure.observability.apm_metrics": "metrics_collector",
     "faultmaven.infrastructure.observability.apm_integration": "apm_integration",
@@ -358,7 +356,7 @@ def test_no_conftest_substitutes_a_module_outside_the_helper():
     "name",
     [
         "faultmaven",
-        "faultmaven.core.processing.log_analyzer",
+        "faultmaven.modules.preprocessing.classifier",
         "faultmaven.infrastructure.observability.alerting",
         "faultmaven.some.module.that.does.not.exist",
     ],
@@ -579,7 +577,7 @@ def test_every_harness_stand_in_answers_a_non_importing_probe():
 
 @pytest.mark.parametrize("name, attr", sorted(_FORMERLY_SHADOWED.items()))
 def test_a_formerly_shadowed_module_is_the_real_module(name, attr):
-    """The four ``faultmaven.*`` modules the conftest replaced must import for
+    """The ``faultmaven.*`` modules the conftest replaced must import for
     real — from a file inside this checkout, not a ``SimpleNamespace``.
 
     ``getattr`` is checked too: the stubs exposed exactly these names, so
@@ -606,7 +604,7 @@ def _defining_module(obj) -> str:
     """Where ``obj`` is defined — the discriminator both stand-in checks use.
 
     A class carries its own ``__module__``; an instance carries its type's.
-    Note this is NOT "is it a Mock": the log_analyzer stub bound the Mock
+    Note this is NOT "is it a Mock": one #942 stub bound the Mock
     CLASS, and ``type(Mock).__module__`` is "builtins", so a not-a-Mock check
     would have passed straight over it.
     """
@@ -695,7 +693,7 @@ def test_the_shadow_sweep_rejects_each_stand_in_shape(tmp_path):
     make the sweep above pass over any shadow at all, which is precisely the
     pre-#942 state it exists to detect.
     """
-    real = importlib.import_module("faultmaven.core.processing.log_analyzer")
+    real = importlib.import_module("faultmaven.modules.preprocessing.classifier")
     assert _is_genuinely_first_party(real) is True
 
     # A REAL namespace package, imported from a directory with no __init__.py,
@@ -735,7 +733,7 @@ def test_the_shadow_sweep_rejects_each_stand_in_shape(tmp_path):
     )
 
     assert (
-        _is_genuinely_first_party(types.SimpleNamespace(LogProcessor=object)) is False
+        _is_genuinely_first_party(types.SimpleNamespace(DataClassifier=object)) is False
     )
     assert _is_genuinely_first_party(types.ModuleType("faultmaven.fake")) is False
 

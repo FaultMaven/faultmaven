@@ -172,14 +172,12 @@ class TestDIContainerComponentCreation:
         assert hasattr(container, "sanitizer")
         assert hasattr(container, "tracer")
         assert hasattr(container, "data_classifier")
-        assert hasattr(container, "log_processor")
 
         # Components should not be None
         assert container.llm_provider is not None
         assert container.sanitizer is not None
         assert container.tracer is not None
         assert container.data_classifier is not None
-        assert container.log_processor is not None
 
     @pytest.mark.asyncio
     async def test_tools_layer_creation(self):
@@ -204,12 +202,10 @@ class TestDIContainerComponentCreation:
 
         # Should have all service components
         assert hasattr(container, "investigation_service")
-        assert hasattr(container, "data_service")
         assert hasattr(container, "session_service")
 
         # Services should not be None
         assert container.investigation_service is not None
-        assert container.data_service is not None
         assert container.session_service is not None
 
         # Knowledge service is optional
@@ -245,14 +241,12 @@ class TestDIContainerGetterMethods:
 
         expected_getters = [
             "get_investigation_service",
-            "get_data_service",
             "get_knowledge_service",
             "get_llm_provider",
             "get_sanitizer",
             "get_tracer",
             "get_tools",
             "get_data_classifier",
-            "get_log_processor",
             "get_vector_store",
             "get_session_store",
             "get_session_service",
@@ -343,9 +337,7 @@ class TestDIContainerHealthCheck:
             "tracer",
             "tools_count",
             "investigation_service",
-            "data_service",
             "data_classifier",
-            "log_processor",
         ]
 
         for component in expected_components:
@@ -368,11 +360,9 @@ class TestDIContainerHealthCheck:
             "vector_store",
             "session_store",
             "investigation_service",
-            "data_service",
             "knowledge_service",
             "session_service",
             "data_classifier",
-            "log_processor",
         ]
 
         for component in boolean_components:
@@ -517,7 +507,6 @@ class TestDIContainerErrorHandling:
 
             # Other services should work
             assert container.get_investigation_service() is not None
-            assert container.get_data_service() is not None
 
             # Knowledge service should be handled gracefully
             knowledge_service = container.get_knowledge_service()

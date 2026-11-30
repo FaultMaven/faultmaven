@@ -248,7 +248,7 @@ Use unified logger for domain logic and processing:
 
 ```python
 from faultmaven.infrastructure.logging.unified import get_unified_logger
-from faultmaven.core.processing.data_classifier import DataType
+from faultmaven.models.api import DataType
 
 class DataProcessor:
     def __init__(self):

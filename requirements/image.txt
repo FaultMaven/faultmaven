@@ -416,8 +416,6 @@ numpy==1.26.4
     #   blis
     #   chromadb
     #   onnxruntime
-    #   pandas
-    #   pandas-stubs
     #   scikit-learn
     #   scipy
     #   sentence-transformers
@@ -563,14 +561,6 @@ packaging==26.3
     #   thinc
     #   transformers
     #   weasel
-pandas==3.0.2
-    # via
-    #   -c requirements/cloud.txt
-    #   faultmaven (pyproject.toml)
-pandas-stubs==3.0.0.260204
-    # via
-    #   -c requirements/cloud.txt
-    #   faultmaven (pyproject.toml)
 phonenumbers==9.0.28
     # via
     #   -c requirements/cloud.txt
@@ -685,7 +675,6 @@ python-dateutil==2.9.0.post0
     #   -c requirements/cloud.txt
     #   botocore
     #   kubernetes
-    #   pandas
 python-docx==1.2.0
     # via
     #   -c requirements/cloud.txt

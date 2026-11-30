@@ -117,13 +117,6 @@ def create_da_provider() -> tuple[Any | None, str | None]:
     return None, None
 
 
-def create_log_processor() -> Any:
-    """Create legacy log processor."""
-    from faultmaven.core.processing.log_analyzer import LogProcessor
-
-    return LogProcessor()
-
-
 def create_data_classifier() -> Any:
     """Create data classifier for preprocessing."""
     from faultmaven.modules.preprocessing.classifier import DataClassifier
@@ -660,10 +653,6 @@ async def register_infrastructure(container: BaseDIContainer) -> None:
     # LLM
     llm_provider = create_llm_provider(settings, sanitizer)
     container._register_service("llm_provider", llm_provider)
-
-    # Processing
-    log_processor = create_log_processor()
-    container._register_service("log_processor", log_processor)
 
     # Data classification
     data_classifier = create_data_classifier()

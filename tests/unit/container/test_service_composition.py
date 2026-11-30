@@ -45,14 +45,12 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
 
 #: Infrastructure the service layer reads out of the container. These are the
 #: real boundary: each one owns a socket or a model, and ``register_services``
-#: only passes them along. Four of them are fetched with ``required=True``, so
-#: they cannot simply be absent.
+#: only passes them along. Two of them (``sanitizer``, ``tracer``) are fetched
+#: with ``required=True``, so they cannot simply be absent.
 BOUNDARY_SERVICES = (
     "session_store",
     "vector_store",
     "llm_provider",
-    "data_classifier",
-    "log_processor",
     "sanitizer",
     "tracer",
     "preprocessing_service",
@@ -157,7 +155,6 @@ class TestOAuthDeploymentComposes:
             "tenant_provider",
             "case_service",
             "session_service",
-            "data_service",
             "investigation_service",
         ):
             assert container.get_service(name) is not None, name

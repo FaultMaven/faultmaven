@@ -3,7 +3,7 @@
 This module contains foundational models used throughout the application:
 - SessionContext: Session management and state tracking
 - AgentState: Agent workflow and execution state
-- API Response models: DataInsightsResponse, TroubleshootingResponse
+- API Response models: TroubleshootingResponse
 - Search models: SearchRequest, SearchResult
 
 Note: Datetime utility functions (utc_timestamp, parse_utc_timestamp) have been
@@ -18,16 +18,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import TypedDict
 
 from faultmaven.utils.serialization import to_json_compatible
-
-
-class AgentStateEnum(str, Enum):
-    """Enumeration of agent states for testing and status tracking"""
-
-    IDLE = "idle"
-    RUNNING = "running"
-    PENDING = "pending"
-    COMPLETED = "completed"
-    FAILED = "failed"
 
 
 class AgentState(TypedDict):
@@ -113,31 +103,6 @@ class SessionContext(BaseModel):
     # instead of being silently dropped (#1638). Both session stores rebuild this
     # model field by field, so an old stored session never reaches it as extras.
     model_config = ConfigDict(extra="forbid")
-
-
-class DataInsightsResponse(BaseModel):
-    """Response model for data insights"""
-
-    data_id: str = Field(..., description="Identifier of the processed data")
-    data_type: str = Field(
-        ..., description="Type of the processed data"
-    )  # Changed from DataType enum to string
-    insights: Dict[str, Any] = Field(
-        ..., description="Extracted insights from the data"
-    )
-    confidence_score: float = Field(
-        ..., description="Confidence in the insights (0.0-1.0)"
-    )
-    processing_time_ms: int = Field(..., description="Time taken to process the data")
-    anomalies_detected: List[Dict[str, Any]] = Field(
-        default_factory=list, description="List of detected anomalies"
-    )
-    recommendations: List[str] = Field(
-        default_factory=list, description="Initial recommendations based on insights"
-    )
-
-    # json_encoders removed in Pydantic V2 - datetime serialization handled by default
-    model_config = ConfigDict()
 
 
 class TroubleshootingResponse(BaseModel):

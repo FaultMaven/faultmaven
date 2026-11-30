@@ -247,7 +247,6 @@ class FallbackRecoveryStrategy(RecoveryStrategy):
             "llm_provider": self._fallback_llm_response,
             "knowledge_base": self._fallback_knowledge_response,
             "session_store": self._fallback_session_operation,
-            "data_service": self._fallback_data_operation,
         }
 
     @property
@@ -346,23 +345,6 @@ class FallbackRecoveryStrategy(RecoveryStrategy):
             return True
 
         # For other operations, provide partial success
-        return False
-
-    async def _fallback_data_operation(
-        self, error: Exception, context: Dict[str, Any]
-    ) -> bool:
-        """Provide fallback data processing."""
-        operation = context.get("operation", "unknown")
-
-        if operation == "classify":
-            # Provide basic classification
-            context["fallback_classification"] = {
-                "category": "general",
-                "confidence": 0.3,
-                "fallback": True,
-            }
-            return True
-
         return False
 
     async def _generic_fallback(

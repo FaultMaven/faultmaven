@@ -307,7 +307,7 @@ async def execute(self, params: Dict) -> ToolResult:
 - Fast execution
 - Full control
 
-**Examples**: Log Analyzer, Data Classifier
+**Examples**: Data Classifier
 
 **Interface Pattern**:
 ```python

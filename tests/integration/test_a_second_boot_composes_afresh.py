@@ -25,7 +25,6 @@ _HOLD_THE_REDIS_CLIENT = (
     "session_service",
     "user_service",
     "case_service",
-    "data_service",
     "knowledge_service",
     "conversion_service",
     "investigation_service",

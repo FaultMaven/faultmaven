@@ -203,7 +203,7 @@ pytest tests/unit/tools/test_my_custom_tool.py -v
 - ✅ Full control
 - ✅ Easy testing
 
-**Example**: Log Analyzer, Data Classifier
+**Example**: Data Classifier
 
 ```python
 @register_tool("pattern_analyzer")

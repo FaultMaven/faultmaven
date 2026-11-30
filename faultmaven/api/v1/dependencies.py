@@ -196,11 +196,6 @@ async def get_orchestration_service(request: Request):
     return request.app.state.orchestration_service
 
 
-async def get_data_service(request: Request):
-    """Get DataService instance from app.state (Composition Root)"""
-    return request.app.state.data_service
-
-
 # A second ``get_knowledge_service`` used to sit here, reading the same
 # app.state slot as the one in modules/knowledge/api/routes.py. Deleted rather
 # than given the same 503 guard (#899): no route depended on it, and its only

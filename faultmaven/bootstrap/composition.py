@@ -572,7 +572,6 @@ async def _wire_composition_root(app: FastAPI, settings: "FaultMavenSettings") -
     app.state.web_search_tool = getattr(container, "web_search_tool", None)
     app.state.preprocessing_service = container.get_preprocessing_service()
     app.state.orchestration_service = container.get_orchestration_service()
-    app.state.data_service = container.get_data_service()
     # Organization rows (the tenant substrate, ADR-010 D4). Management is the
     # hosted admin composed module; the core exposes the repository so read
     # paths like the /auth/me tenant label resolve it through DI.

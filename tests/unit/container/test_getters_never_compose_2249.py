@@ -21,7 +21,6 @@ pytestmark = pytest.mark.unit
 
 _GETTERS = (
     "get_investigation_service",
-    "get_data_service",
     "get_knowledge_service",
     "get_oauth_service",
 )

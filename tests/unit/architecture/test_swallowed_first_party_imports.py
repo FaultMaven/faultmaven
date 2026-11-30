@@ -66,24 +66,19 @@ Deliberately NOT flagged:
   that may re-raise, a handler chain whose first matching arm is a project
   exception, an aliased exception name. Each is a deliberate false negative,
   taken because the alternative is a red gate on correct code.
-* **Anything outside ``tests/``.** The scope is deliberate, not an oversight.
-  Running this same scan over ``faultmaven/`` finds 103 first-party imports
-  inside a swallowing construct (446 files, 102 resolved) and exactly one that
-  cannot resolve — ``case_data_ingestion_service.py``'s
-  ``faultmaven.core.processing.classifier``, which keeps
-  ``ENHANCED_COMPONENTS_AVAILABLE`` permanently False. That one is already known
-  and annotated at its own call site as a deliberate hold pending removal of the
-  remaining ``if self._enhanced_mode:`` guards. Widening this gate would mean
-  shipping it with a standing exemption on day one — whether as a registry here
-  or a marker there — which is how an exemption becomes a place to park
-  violations. Widen the scope when that site is closed, not before.
+* **Anything outside ``tests/`` and ``faultmaven/``.** The gate covered only
+  ``tests/`` while ``faultmaven/`` held one unresolvable guarded import, a
+  deliberate hold in a data ingestion service, because widening it then would
+  have shipped a standing exemption on day one — which is how an exemption
+  becomes a place to park violations. That service was deleted as unreachable
+  (#3116 B5c), and the scan now covers ``faultmaven/`` with no exemption.
 
 One accepted cost, stated so it is not a surprise: a ``.py`` file under
-``tests/`` that cannot be parsed fails this gate rather than dropping silently
-out of the population. A file the scan cannot read is a file it is not
-checking. There are none today; a deliberately-malformed fixture must live
-outside ``tests/`` or carry a non-``.py`` suffix, and the failure message says
-so.
+``tests/`` or ``faultmaven/`` that cannot be parsed fails this gate rather than
+dropping silently out of the population. A file the scan cannot read is a file
+it is not checking. There are none today; a deliberately-malformed fixture must
+live outside both trees or carry a non-``.py`` suffix, and the failure message
+says so.
 """
 
 import ast
@@ -100,18 +95,19 @@ from tests.import_guard_ast import (
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
-TESTS_ROOT = REPO_ROOT / "tests"
 
 # A scan that walked zero files reports zero violations and passes. Moving this
-# test, or a layout change, would do exactly that — silently.
-_MIN_FILES_EXPECTED = 600
+# test, or a layout change, would do exactly that — silently. Per scanned tree:
+# its minimum file count (tests/ had 1,471 and faultmaven/ 671 when measured).
+_MIN_FILES_EXPECTED = {"tests": 600, "faultmaven": 600}
 
 # ...and so would a scan that walked every file but stopped recognising the
 # construct, or that no-opped on repo paths while still biting the synthetic
 # probes below. This is the count of first-party imports the scan found inside a
 # swallowing construct and resolved: the population it is actually checking.
+# Each tree is held the way its population behaves.
 #
-# Pinned at the ACTUAL value rather than comfortably below it. An earlier draft
+# tests/ is pinned at the ACTUAL value rather than comfortably below it. An earlier draft
 # used 3 against a population of 6 — a floor that lets a third of the gate's
 # reach disappear while it still reads green, which is the same "green means
 # nothing" failure the floor exists to prevent. Two of the six live in
@@ -119,7 +115,14 @@ _MIN_FILES_EXPECTED = 600
 # invisibly. If a legitimate change moves this number, move it deliberately.
 # 6 -> 5 (#1897): the suggestion-extraction eval harness, which held one, was
 # removed with the knowledge-suggestion subsystem.
-_GUARDED_IMPORTS_EXPECTED = 5
+_GUARDED_IMPORTS_EXPECTED = {"tests": 5}
+
+# faultmaven/ (scanned since #3116 B5c, 125 when it joined) gets a floor
+# instead. Its count is large and moves with ordinary product edits: it read
+# between 125 and 130 over the last 200 commits, across 45 files, so an exact
+# pin would fail unrelated changes and collide across lanes. A scan that stops
+# recognising the construct drops the count towards 0, which the floor catches.
+_MIN_GUARDED_IMPORTS = {"faultmaven": 60}
 
 # Repo-root packages whose absence is a defect rather than an uninstalled
 # dependency. `alembic` is deliberately absent: it is also the name of the
@@ -249,35 +252,47 @@ def _scan(paths) -> tuple[list[str], int, list[str]]:
     return violations, resolved, unreadable
 
 
-def test_no_first_party_import_is_silently_swallowed():
+@pytest.mark.parametrize("tree", sorted(_MIN_FILES_EXPECTED))
+def test_no_first_party_import_is_silently_swallowed(tree):
     """A new instance of the #947 shape fails here rather than in six months.
 
     #947 sat undetected for the life of the file precisely because its failure
     mode is a pass: the fixture kept working, on a stub.
     """
-    assert TESTS_ROOT.is_dir(), f"{TESTS_ROOT} is not a directory"
-    files = sorted(TESTS_ROOT.rglob("*.py"))
-    assert len(files) >= _MIN_FILES_EXPECTED, (
-        f"scanned only {len(files)} files under {TESTS_ROOT} — the scan is not "
-        "reaching the test tree, so a green result means nothing"
+    root = REPO_ROOT / tree
+    assert root.is_dir(), f"{root} is not a directory"
+    files = sorted(root.rglob("*.py"))
+    assert len(files) >= _MIN_FILES_EXPECTED[tree], (
+        f"scanned only {len(files)} files under {root} — the scan is not "
+        "reaching the tree, so a green result means nothing"
     )
 
     violations, resolved, unreadable = _scan(files)
 
     assert not unreadable, (
         "the scan could not read these files, so they were not checked. A "
-        "deliberately-malformed fixture belongs outside tests/ or under a "
-        "non-.py suffix:\n" + "\n".join(f"  - {u}" for u in unreadable)
+        "deliberately-malformed fixture belongs outside tests/ and faultmaven/ "
+        "or under a non-.py suffix:\n" + "\n".join(f"  - {u}" for u in unreadable)
     )
     # Violations first: they are the substantive finding, and reporting the
-    # population instead would hide them behind a count. The pin below exists
-    # only to make a *clean* result mean something, so it is checked second.
+    # population instead would hide them behind a count. The pin or floor below
+    # exists only to make a *clean* result mean something, so it is checked
+    # second.
     assert not violations, "first-party imports that can never resolve:\n" + "\n".join(
         f"  - {v}" for v in violations
     )
-    assert resolved == _GUARDED_IMPORTS_EXPECTED, (
-        f"the scan resolved {resolved} first-party imports inside "
-        f"ImportError-swallowing constructs, expected {_GUARDED_IMPORTS_EXPECTED}. "
+    if tree in _MIN_GUARDED_IMPORTS:
+        assert resolved >= _MIN_GUARDED_IMPORTS[tree], (
+            f"the scan resolved only {resolved} first-party imports under {tree}/ "
+            "inside ImportError-swallowing constructs, below the floor of "
+            f"{_MIN_GUARDED_IMPORTS[tree]} — the scan has stopped recognising the "
+            "construct, so a green result would mean nothing."
+        )
+        return
+    assert resolved == _GUARDED_IMPORTS_EXPECTED[tree], (
+        f"the scan resolved {resolved} first-party imports under {tree}/ inside "
+        "ImportError-swallowing constructs, expected "
+        f"{_GUARDED_IMPORTS_EXPECTED[tree]}. "
         "Either the scan stopped recognising the construct (a green result would "
         "then mean nothing), or the population legitimately changed — in which "
         "case move _GUARDED_IMPORTS_EXPECTED deliberately."
