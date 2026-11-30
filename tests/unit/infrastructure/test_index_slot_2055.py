@@ -557,14 +557,15 @@ def _evidence(text):
 
 
 async def test_an_abandoned_evidence_encode_holds_the_one_order(encodes):
-    """A re-trigger while an abandoned encode still runs queues behind it and,
-    given up, never starts; a KB encode waits for it too (#2920); a later
-    re-trigger runs once the first settles."""
+    """The order is held while a fake encode that ignores its caller's cancel
+    runs (a real one's worker is reaped first, #2851's tests): a re-trigger
+    queues behind it and, given up, never starts; a KB encode waits for it too
+    (#2920); a later re-trigger runs once the first settles."""
     encodes.held = {"first"}
     slot = index_slot.evidence_slot
     first = asyncio.create_task(_evidence("first"))
     await _entered(encodes, "first")
-    first.cancel()  # its caller gave up; the encode runs on
+    first.cancel()  # its caller gave up; this fake ignores it
     with pytest.raises(asyncio.CancelledError):
         await first
 
@@ -718,6 +719,7 @@ async def test_a_reactive_vectorization_that_times_out_behind_a_kb_encode_never_
     monkeypatch.setattr(
         get_settings().agent, "vectorization_reactive_timeout_seconds", 1
     )
+    monkeypatch.setattr(index_slot, "WORKER_LOAD_SECONDS", 0.0)
     engine = MilestoneEngine(
         llm_provider=AsyncMock(),
         repository=MagicMock(save=AsyncMock()),

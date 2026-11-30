@@ -747,8 +747,8 @@ class ContainerMemoryStatus(BaseModel):
 
     The bounded terms of Principle 14's worst-overlap formula (*Container
     memory*): every slot of every worker pool held at once, each job at its
-    ``RLIMIT_AS``, with the buffers its serving process holds for it, and the KB
-    encode, once, as while the host lock holds. Caps, not resident use.
+    ``RLIMIT_AS``, with the buffers its serving process holds for it, and an
+    indexing encode, KB or evidence, once, as while the host lock holds. Caps, not resident use.
     Reported, never refused.
     """
 

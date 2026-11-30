@@ -428,16 +428,38 @@ async def test_a_hung_evidence_encode_is_killed_and_the_next_vectorize_succeeds(
     assert store.add_documents.await_args.kwargs["embeddings"] == [[0.25] * 1024]
 
 
+def _threads_inside_an_encode() -> list:
+    """The threads of this process whose stack is in an encode: the model's,
+    the worker job's or a stub's work."""
+    files = {encode_worker.__file__, model_worker_stubs.__file__}
+    names = {"encode_texts", "embed_texts_sync"}
+    inside = []
+    for thread_id, frame in sys._current_frames().items():
+        while frame is not None:
+            if frame.f_code.co_filename in files or frame.f_code.co_name in names:
+                inside.append(thread_id)
+                break
+            frame = frame.f_back
+    return inside
+
+
 async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
     encode_stub, spawned, settled, caplog, monkeypatch
 ):
     """The query embed returns its vector, so within ``EMBED_TIMEOUT_SECONDS``,
-    beside an evidence encode whose worker holds the interpreter lock in C. On
-    ``main`` that encode ran on a thread of this process."""
+    beside an evidence encode whose worker holds the interpreter lock in C:
+    while it answers, the encode runs in a child process and no thread of
+    this one is inside it. On ``main`` that encode ran on a thread of this
+    process."""
     caplog.set_level(logging.WARNING, logger=_STUBS)
     encode_stub("holds_the_lock_in_c")
-    vector = SimpleNamespace(tolist=lambda: [0.5] * 1024)
-    model = SimpleNamespace(encode=lambda _text: vector)
+    vector, seen = SimpleNamespace(tolist=lambda: [0.5] * 1024), {}
+
+    def _query(_text):
+        seen.update(pids=_entered_pids(caplog), inside=_threads_inside_an_encode())
+        return vector
+
+    model = SimpleNamespace(encode=_query)
     monkeypatch.setattr(model_cache, "get_bge_m3_model", lambda *_a: model)
     evidence = asyncio.create_task(
         embed_texts_or_raise(["a"], subject="E", operation="t")
@@ -453,6 +475,8 @@ async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
 
     assert answer == [0.5] * 1024
     assert alive == [True], "the encode worker ended before the query answered"
+    assert seen["pids"] and os.getpid() not in seen["pids"]
+    assert seen["inside"] == [], "a thread of this process was inside the encode"
     assert spawned[0].returncode == -signal.SIGKILL
 
 

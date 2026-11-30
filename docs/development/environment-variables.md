@@ -567,8 +567,8 @@ per container, KB indexing and case evidence alike: in each serving process
 they share one queue, run in the order they were submitted, and each takes the
 container's host lock (#2920). A pending evidence encode counts as queue ahead of
 a KB write, charged at its UTF-8 bytes plus 2 a text at the same 25 core-ms
-(never priced by length) plus the worker's 30 s load, an upper bound of about 2-3x its tokens, so a `Retry-After` given beside one is
-an upper estimate. The queue counts this process's encodes only: an encode
+(never priced by length), an upper bound of about 2-3x its tokens, plus the
+worker's 30 s load, so a `Retry-After` given beside one is an upper estimate. The queue counts this process's encodes only: an encode
 in another serving process is waited for on the host lock, so an evidence
 encode behind it waits within its own time bound alone. Every encode is
 killed at its time bound and reaped before its slot frees, so one that never

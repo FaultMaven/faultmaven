@@ -440,9 +440,6 @@ class EncodeSlot:
     #: True while the order's thread is blocked in ``flock``.
     waiting_for_host_lock = False
 
-    #: What each ticket is charged beyond its estimate: its worker's load.
-    load_seconds = WORKER_LOAD_SECONDS
-
     def admit_forced(
         self, chunks: List[str], tokens: Optional[int], *, principal=None
     ) -> IndexTicket:
@@ -476,7 +473,7 @@ class EncodeSlot:
     ) -> IndexTicket:
         estimate = index_estimate_seconds(tokens) if tokens is not None else 0.0
         ticket = IndexTicket(
-            self, chunks, tokens, estimate + self.load_seconds, principal
+            self, chunks, tokens, estimate + WORKER_LOAD_SECONDS, principal
         )
         self._tickets.append(ticket)
         return ticket
