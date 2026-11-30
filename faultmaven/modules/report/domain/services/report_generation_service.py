@@ -52,6 +52,7 @@ from faultmaven.modules.case.contracts import (
     action_content_key,
     established_by_for_display,
     executed_actions,
+    in_acceptance_order,
     mechanism_for_display,
     solution_content_key,
 )
@@ -811,15 +812,7 @@ class ReportGenerationService:
         if not actions:
             return None
         solutions = list(case.solutions or [])
-        ran = sorted(
-            executed_actions(record, actions),
-            key=lambda a: (
-                a.accepted_in_turn is None,
-                a.accepted_in_turn or 0,
-                a.proposed_in_turn,
-                a.action_id,
-            ),
-        )
+        ran = in_acceptance_order(executed_actions(record, actions))
         seen: set = set()
 
         def first(of: list) -> list:

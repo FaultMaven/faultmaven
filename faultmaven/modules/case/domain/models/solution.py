@@ -548,6 +548,21 @@ def executed_actions(record: Optional["CaseOutcome"], actions: list) -> list:
     ]
 
 
+def in_acceptance_order(actions: list) -> list:
+    """``actions`` in the order the readers of what ran list them (#3140
+    S4c-3): by acceptance turn, an undated one last, then proposal turn,
+    then action id."""
+    return sorted(
+        actions,
+        key=lambda a: (
+            a.accepted_in_turn is None,
+            a.accepted_in_turn or 0,
+            a.proposed_in_turn,
+            a.action_id,
+        ),
+    )
+
+
 def solution_outcome(
     solution: "Solution",
     proposed_actions: List["ProposedAction"],
