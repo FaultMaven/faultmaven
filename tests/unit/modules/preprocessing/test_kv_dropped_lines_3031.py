@@ -4,8 +4,8 @@ Content most of which is ``Key=value`` (``systemctl show``) is read by the
 config extractor's fallback, which kept only lines holding an ``=``: a paste
 ending in ``ls`` / ``dpkg`` output lost that output without a word. Each such
 line now opens the extract, ahead of the prompt's 4,000-character head cut,
-at its upload line number (a secret value redacted), and ``file_meta`` names
-the ranges. Content with no dropped line is unchanged: the oracle is ``main``
+at its upload line number (each secret the shared grammar finds masked), and
+``file_meta`` names the ranges. Content with no dropped line is unchanged: the oracle is ``main``
 at 8f4976019 run on the same inputs.
 """
 
@@ -127,20 +127,48 @@ def test_the_fully_redacted_extract_opens_with_the_block():
     assert result.file_meta["dropped_lines"] == "3"
 
 
-def test_a_dropped_secret_is_redacted_by_the_extractor_detectors():
-    token = "8f3k2j4h5g6f7d8s9a0q1w2e3r4t5y6u"
-    result = _extract(
-        "HOST=db\nDB_PASSWORD=s3cr3t-value\nPORT=5432\nMODE=prod\n"
-        f"password: hunter2\nAuthorization: Bearer {token}\nUser-Agent: curl/8.4\n"
-    )
+JWT = (
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+    "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+)
+PEM = [
+    "-----BEGIN RSA PRIVATE KEY-----",
+    "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun",
+    "VTLw7onLRnrq0/IzW7yWR7QkrmBL7jTKEn5u+qKhbwKfBstIs+bMY2Zkp18gnTxK",
+    "-----END RSA PRIVATE KEY-----",
+]
+CONTAINER = "4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8"
+KEPT = [
+    f"Error: container {CONTAINER} exited",
+    "Error: build failed at 9fceb02d0ae5" "98e95dc970b74767f19372d61af8",
+]
 
+
+@pytest.mark.parametrize(
+    ("stray", "shown", "spans"),
+    [
+        (["sk-proj4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1"], ["[REDACTED]"], 1),
+        (PEM, ["[REDACTED]"] * 4, 1),
+        ([f"Authorization: Bearer {JWT}"], ["Authorization: Bearer [REDACTED]"], 1),
+        (["conn: postgres://app:hunter2pass@db:5432/app"], ["conn: [REDACTED]/app"], 1),
+        (
+            ['"password": "hunter2"', "- password: hunter2"],
+            ['"password": "[REDACTED]"', "- password: [REDACTED]"],
+            2,
+        ),
+        (KEPT, KEPT, 0),
+    ],
+    ids=["sk_token", "pem_block", "bearer_jwt", "url_password", "password", "ids_kept"],
+)
+def test_dropped_lines_are_masked_by_the_shared_secret_grammar(stray, shown, spans):
+    pairs = ["HOST=db", "DB_PASSWORD=s3cr3t-value"] + [f"K{i}=v" for i in range(4)]
+    result = _extract("\n".join(pairs + stray) + "\n")
+
+    lines = [f"line {n}: {line}" for n, line in enumerate(shown, 7)]
     assert result.file_extract.startswith(
-        f"{HEADING} (3):\nline 5: password: [REDACTED]\n"
-        "line 6: Authorization: [REDACTED]\nline 7: User-Agent: curl/8.4\n\n"
+        "\n".join([f"{HEADING} ({len(stray)}):", *lines]) + "\n\nHOST: db\n"
     )
-    assert "hunter2" not in result.file_extract
-    assert token not in result.file_extract
-    assert result.file_meta["secrets_redacted"] == 3  # the pair and two lines
+    assert result.file_meta["secrets_redacted"] == 1 + spans  # the pair, the spans
 
 
 @pytest.mark.parametrize(
@@ -165,15 +193,22 @@ def test_dropped_lines_where_they_fall(content, block, ranges):
     assert UNPARSED_META_KEY not in result.file_meta
 
 
-def test_the_block_sits_inside_the_extract_budget():
+def test_one_cut_over_the_block_and_the_config_counts_the_whole_cut():
+    stray = [f"$ systemctl status exporter-{i:02d} --no-pager" for i in range(60)]
     pairs = [f"KEY_{i:04d}=/var/lib/exporter/state/{i:04d}/value" for i in range(600)]
-    result = _extract("$ systemctl show exporter\n" + "\n".join(pairs) + "\n")
-
-    assert result.file_extract.startswith(
-        f"{HEADING} (1):\nline 1: $ systemctl show exporter\n\nKEY_0000: "
+    block = "\n".join(
+        [f"{HEADING} (60):", *(f"line {n}: {s}" for n, s in enumerate(stray, 1))]
     )
-    assert len(result.file_extract) <= MAX_STRUCTURAL_INDEX_CHARS
-    assert "[Truncated " in result.file_extract
+    config = "\n".join(p.replace("=", ": ", 1) for p in pairs)
+    assert len(block) > 2_000 and len(config) > MAX_STRUCTURAL_INDEX_CHARS
+
+    extract = _extract("\n".join(stray + pairs) + "\n").file_extract
+
+    whole = len(block) + 2 + len(config)
+    assert extract.count("[Truncated ") == 1
+    assert f"[Truncated {whole - 8_000} characters" in extract
+    assert extract.startswith(block + "\n\nKEY_0000: ")
+    assert len(extract) <= MAX_STRUCTURAL_INDEX_CHARS
 
 
 def test_more_than_ten_ranges_are_named_ten_and_counted():

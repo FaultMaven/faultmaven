@@ -15,6 +15,11 @@ from typing import Any
 import tomli
 import yaml
 
+from faultmaven.infrastructure.security.secret_patterns import (
+    SECRET_PATTERNS,
+    RedactionSpan,
+    redact_spans,
+)
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
@@ -160,7 +165,27 @@ class _UniqueKeyLoader(yaml.SafeLoader):
                     seen.add(key)
 
 
-_NAMED_VALUE_RE = re.compile(r"([\w.-]+)(?::\s*|\s+)(\S.*)")
+def _dropped_block(dropped: list[tuple[int, str]]) -> tuple[str, int]:
+    """The block that opens the extract with the lines the key=value reading
+    dropped, and how many secrets it masked. The lines are scanned together,
+    in upload order, by the shared secret grammar (``SECRET_PATTERNS``), so its
+    block and next-line rules see their neighbours; each span it finds reads
+    ``[REDACTED]`` on every line it covers, and the rest of a line is kept."""
+    if not dropped:
+        return "", 0
+    spans: list[RedactionSpan] = []
+
+    def mask(span: RedactionSpan, value: str) -> str:
+        spans.append(span)
+        return "\n".join("[REDACTED]" for _ in value.split("\n"))
+
+    text = redact_spans("\n".join(line for _, line in dropped), SECRET_PATTERNS, mask)
+    lines = [
+        f"line {n}: {line}"
+        for (n, _), line in zip(dropped, text.split("\n"), strict=True)
+    ]
+    heading = f"Lines not read as key=value pairs ({len(dropped)}):"
+    return "\n".join([heading, *lines]) + "\n\n", len(spans)
 
 
 def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
@@ -283,7 +308,7 @@ class StructuredConfigExtractor:
                 # Read: the lines it dropped open the extract, ahead of the
                 # prompt's head cut (#3031); unparsed content is kept whole.
                 dropped = skipped
-        dropped_block, dropped_redacted = self._dropped_block(dropped)
+        dropped_block, dropped_redacted = _dropped_block(dropped)
 
         # Count keys before redaction
         top_keys = list(config_data.keys()) if isinstance(config_data, dict) else []
@@ -299,8 +324,8 @@ class StructuredConfigExtractor:
         if fully_redacted:
             result = "[WARNING: Fully Redacted Config - No structural metadata available]\n\n"
         else:
-            result = self._format_config(sanitized)
-        if dropped_block:
+            result = self._format_config(sanitized, cut=not dropped_block)
+        if dropped_block:  # one cut, over the block and the config together
             result = truncate_output(dropped_block + result)
 
         return ExtractResult(
@@ -429,26 +454,6 @@ class StructuredConfigExtractor:
 
         return result, read, total, repeated, dropped
 
-    def _dropped_block(self, dropped: list[tuple[int, str]]) -> tuple[str, int]:
-        """The block that opens the extract with the lines the key=value
-        reading dropped, and how many of them it redacted. A ``<name>:
-        <value>`` or ``<name> <value>`` line whose name, value or value's last
-        word the pair detectors call secret reads ``<name>: [REDACTED]``."""
-        if not dropped:
-            return "", 0
-        lines, redacted = [], 0
-        for number, line in dropped:
-            named = _NAMED_VALUE_RE.fullmatch(line.strip())
-            if named and (
-                self._is_secret_key(named[1], named[2])
-                or self._is_secret_value(named[2], named[1])
-                or self._is_secret_value(named[2].split()[-1], named[1])
-            ):
-                line, redacted = f"{named[1]}: [REDACTED]", redacted + 1
-            lines.append(f"line {number}: {line}")
-        heading = f"Lines not read as key=value pairs ({len(dropped)}):"
-        return "\n".join([heading, *lines]) + "\n\n", redacted
-
     def _redact_secrets_counted(self, data: Any, path: str = "") -> tuple[Any, int]:
         """Recursively redact secrets from config data, counting redactions.
 
@@ -534,13 +539,14 @@ class StructuredConfigExtractor:
 
         return False
 
-    def _format_config(self, data: Any, indent: int = 0) -> str:
+    def _format_config(self, data: Any, indent: int = 0, cut: bool = True) -> str:
         """
         Format config data as readable text
 
         Args:
             data: Sanitized config data
             indent: Current indentation level
+            cut: Hold the output to ``truncate_output``'s budget
 
         Returns:
             Formatted string
@@ -552,14 +558,14 @@ class StructuredConfigExtractor:
             for key, value in data.items():
                 if isinstance(value, (dict, list)):
                     lines.append(f"{prefix}{key}:")
-                    lines.append(self._format_config(value, indent + 1))
+                    lines.append(self._format_config(value, indent + 1, cut))
                 else:
                     lines.append(f"{prefix}{key}: {value}")
         elif isinstance(data, list):
             for i, item in enumerate(data):
                 if isinstance(item, (dict, list)):
                     lines.append(f"{prefix}[{i}]:")
-                    lines.append(self._format_config(item, indent + 1))
+                    lines.append(self._format_config(item, indent + 1, cut))
                 else:
                     lines.append(f"{prefix}- {item}")
         else:
@@ -567,4 +573,4 @@ class StructuredConfigExtractor:
 
         output = "\n".join(lines)
 
-        return truncate_output(output)
+        return truncate_output(output) if cut else output
