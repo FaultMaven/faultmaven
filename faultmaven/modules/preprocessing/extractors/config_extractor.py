@@ -8,8 +8,10 @@ Uses detect-secrets for enhanced secret detection when available,
 falling back to regex patterns.
 """
 
+import bisect
 import json
 import re
+from itertools import accumulate
 from typing import Any
 
 import tomli
@@ -17,8 +19,7 @@ import yaml
 
 from faultmaven.infrastructure.security.secret_patterns import (
     SECRET_PATTERNS,
-    RedactionSpan,
-    redact_spans,
+    find_redaction_spans,
 )
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
@@ -165,27 +166,31 @@ class _UniqueKeyLoader(yaml.SafeLoader):
                     seen.add(key)
 
 
-def _dropped_block(dropped: list[tuple[int, str]]) -> tuple[str, int]:
+def _dropped_block(content: str, dropped: list[tuple[int, str]]) -> tuple[str, int]:
     """The block that opens the extract with the lines the key=value reading
-    dropped, and how many secrets it masked. The lines are scanned together,
-    in upload order, by the shared secret grammar (``SECRET_PATTERNS``), so its
-    block and next-line rules see their neighbours; each span it finds reads
-    ``[REDACTED]`` on every line it covers, and the rest of a line is kept."""
+    dropped, and how many secrets it masked. A dropped line's text reads
+    ``[REDACTED]`` wherever a span the shared secret grammar
+    (``SECRET_PATTERNS``) finds over the whole content covers it, so a block or
+    next-line rule anchored on a line read as a pair still holds; the rest of
+    the line is kept, and each span touching a dropped line counts once."""
     if not dropped:
         return "", 0
-    spans: list[RedactionSpan] = []
-
-    def mask(span: RedactionSpan, value: str) -> str:
-        spans.append(span)
-        return "\n".join("[REDACTED]" for _ in value.split("\n"))
-
-    text = redact_spans("\n".join(line for _, line in dropped), SECRET_PATTERNS, mask)
-    lines = [
-        f"line {n}: {line}"
-        for (n, _), line in zip(dropped, text.split("\n"), strict=True)
-    ]
-    heading = f"Lines not read as key=value pairs ({len(dropped)}):"
-    return "\n".join([heading, *lines]) + "\n\n", len(spans)
+    spans = find_redaction_spans(content, SECRET_PATTERNS)
+    ends = [span.end for span in spans]
+    starts = list(accumulate((len(raw) + 1 for raw in content.split("\n")), initial=0))
+    touched: set[int] = set()
+    lines = [f"Lines not read as key=value pairs ({len(dropped)}):"]
+    for number, line in dropped:  # ``line`` is content[begin:end], rstripped
+        begin = position = starts[number - 1]
+        end, pieces = begin + len(line), []
+        i = bisect.bisect_right(ends, begin)
+        while i < len(spans) and spans[i].start < end:
+            pieces += [content[position : max(spans[i].start, begin)], "[REDACTED]"]
+            position = min(spans[i].end, end)
+            touched.add(i)
+            i += 1
+        lines.append(f"line {number}: {''.join(pieces)}{content[position:end]}")
+    return "\n".join(lines) + "\n\n", len(touched)
 
 
 def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
@@ -308,7 +313,7 @@ class StructuredConfigExtractor:
                 # Read: the lines it dropped open the extract, ahead of the
                 # prompt's head cut (#3031); unparsed content is kept whole.
                 dropped = skipped
-        dropped_block, dropped_redacted = _dropped_block(dropped)
+        dropped_block, dropped_redacted = _dropped_block(content, dropped)
 
         # Count keys before redaction
         top_keys = list(config_data.keys()) if isinstance(config_data, dict) else []

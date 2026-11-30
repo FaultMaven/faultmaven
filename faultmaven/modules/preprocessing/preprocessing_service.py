@@ -115,7 +115,7 @@ TIER1_OUTPUT_MIB_PER_MB = 6
 #: The ``file_meta`` collections users grow are capped: severities by
 #: ``SEVERITY_WEIGHTS`` (``logs_extractor.py:91``), ``top``'s breakdown at 4
 #: keys (``command_output_extractor.py:165``), and names joined from 10 at most
-#: (``config_extractor.py:337``, ``:200``, ``metrics_extractor.py:191``,
+#: (``config_extractor.py:342``, ``:205``, ``metrics_extractor.py:191``,
 #: ``source_code_extractor.py:177``). Three are bounded only by the output
 #: limit: ``exception_types`` (``error_report_extractor.py:117``), iostat's
 #: device lists (``command_output_extractor.py:928-930``) and the metrics

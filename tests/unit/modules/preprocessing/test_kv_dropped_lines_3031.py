@@ -137,7 +137,7 @@ PEM = [
     "VTLw7onLRnrq0/IzW7yWR7QkrmBL7jTKEn5u+qKhbwKfBstIs+bMY2Zkp18gnTxK",
     "-----END RSA PRIVATE KEY-----",
 ]
-CONTAINER = "4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8"
+CONTAINER = "4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a"
 KEPT = [
     f"Error: container {CONTAINER} exited",
     "Error: build failed at 9fceb02d0ae5" "98e95dc970b74767f19372d61af8",
@@ -191,6 +191,22 @@ def test_dropped_lines_where_they_fall(content, block, ranges):
     assert result.file_extract.startswith(HEADING)
     assert result.file_meta["dropped_lines"] == ranges
     assert UNPARSED_META_KEY not in result.file_meta
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_a_secret_anchored_on_a_line_read_as_a_pair_is_masked(eol):
+    # The grammar runs over the whole content: the PEM opens on a pair, and
+    # the password's value sits on the line after its ``password=`` pair.
+    pairs = [f"K{i}=v" for i in range(8)]
+    pem = [f'PRIVATE_KEY="{PEM[0]}', *PEM[1:3], f'{PEM[3]}"']
+    result = _extract(eol.join(pairs + pem + ["password=", "hunter2xyz"]) + eol)
+
+    assert result.file_extract.startswith(
+        f"{HEADING} (4):\nline 10: [REDACTED]\nline 11: [REDACTED]\n"
+        'line 12: [REDACTED]"\nline 14: [REDACTED]\n\nK0: v\n'
+    )
+    assert result.file_meta["dropped_lines"] == "10-12, 14"
+    assert result.file_meta["secrets_redacted"] == 4  # two pairs, two spans
 
 
 def test_one_cut_over_the_block_and_the_config_counts_the_whole_cut():
