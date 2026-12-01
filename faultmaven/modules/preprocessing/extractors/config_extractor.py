@@ -506,10 +506,11 @@ class StructuredConfigExtractor:
         a repeat (a systemd unit's several ``Environment=``, an ``.env`` that
         sets a name twice, a section opened twice) loses the others (#2791).
         A section named as a top-level key is one too, its pairs kept under
-        the next free ``name#2``, ``name#3``... (#3193). Last, each other
-        non-blank, non-comment line, which it drops, with its 1-based line
-        number (#3031). And, by path, where each
-        section name, key and value it keeps starts and the key ends.
+        the next free ``name#2``, ``name#3``..., as is one named as such a
+        renamed section (#3193). Last, each other non-blank, non-comment line,
+        which it drops, with its 1-based line number (#3031). And, by path,
+        where each section name, key and value it keeps starts and the key
+        ends.
         """
         result = {}
         current_section = None
@@ -534,8 +535,12 @@ class StructuredConfigExtractor:
                 read += 1
                 name = line[1:-1]
                 current_section = renamed.get(name, name)
-                if name and not isinstance(result.get(current_section, {}), dict):
-                    # A key's name: kept as keys that print alike are (#3193)
+                if name not in renamed and (
+                    name in renamed.values()
+                    or (name and not isinstance(result.get(name, {}), dict))
+                ):
+                    # A key's name, or one a renamed section took: kept as
+                    # keys that print alike are (#3193)
                     repeated = (
                         repeated or f"section [{name}] is named as the key {name!r}"
                     )
