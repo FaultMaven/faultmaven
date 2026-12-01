@@ -210,9 +210,9 @@ class QueryWorker:
         left = deadline - self.loop.time()
         if left < QUERY_SEND_MIN_SECONDS:
             logger.warning(
-                "A query with %.1f s of its deadline left, under the %.1f s send "
+                "A query with %.2f s of its deadline left, under the %.2f s send "
                 "floor, was refused unsent",
-                left,
+                int(left * 100) / 100,  # truncated, so it reads under the floor
                 QUERY_SEND_MIN_SECONDS,
             )
             raise QueryEmbedTimeout("too little of the deadline left to send")

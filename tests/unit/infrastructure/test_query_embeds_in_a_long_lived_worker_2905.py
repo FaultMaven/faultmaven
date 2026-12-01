@@ -416,11 +416,26 @@ async def test_a_query_with_too_little_deadline_left_is_not_sent(
     with pytest.raises(QueryEmbedTimeout, match="too little"):
         await _query("never sent", 1.0)
 
-    floor = [m for m in caplog.messages if "under the 5.0 s send floor" in m]
+    floor = [m for m in caplog.messages if "under the 5.00 s send floor" in m]
     assert len(floor) == 1, caplog.messages
     assert _worker().proc is proc and proc.returncode is None
     assert not [m for m in caplog.messages if m.startswith(query_worker_stub.ENTERED)]
     assert await _query("next") == echo("next")
+
+
+async def test_time_just_under_the_send_floor_reads_under_it(monkeypatch, caplog):
+    """The floor's warning truncates the time left, so 4.9999 s against a
+    5 s floor never reads as 5."""
+    caplog.set_level(logging.WARNING, logger=query_embedder.__name__)
+    monkeypatch.setattr(query_embedder, "QUERY_SEND_MIN_SECONDS", 5.0)
+    worker = query_embedder.QueryWorker(asyncio.get_running_loop())
+
+    with pytest.raises(QueryEmbedTimeout, match="too little"):
+        await worker._ask(None, "q", worker.loop.time() + 4.9999)
+
+    (message,) = [m for m in caplog.messages if "send floor" in m]
+    left = float(message.split("A query with ")[1].split(" s ")[0])
+    assert left < 5.0 and "under the 5.00 s send floor" in message, message
 
 
 async def test_a_query_that_waited_for_the_lock_refuses_and_kills_nothing(
