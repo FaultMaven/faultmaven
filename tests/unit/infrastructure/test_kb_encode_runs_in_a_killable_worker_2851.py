@@ -19,7 +19,6 @@ import os
 import signal
 import sys
 import threading
-import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -465,7 +464,9 @@ async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
     the query worker (``query_worker_stub``, echoing the query), and no
     thread of this process is inside either. A query whose worker hangs
     beside it refuses within ``EMBED_TIMEOUT_SECONDS`` and the caller's
-    backstop, ``QUERY_REAP_SECONDS``: its worker is killed at the deadline."""
+    backstop, ``QUERY_REAP_SECONDS``, read with no clock: the caller waits
+    that long at most, and receives the exchange's own refusal, its worker
+    killed at the deadline, not the backstop's."""
     caplog.set_level(logging.WARNING, logger=_STUBS)
     encode_stub("holds_the_lock_in_c")
     monkeypatch.setattr(query_embedder, "_QUERY_WORKER", query_worker_stub.__name__)
@@ -475,17 +476,24 @@ async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
         embed_texts_or_raise(["a"], subject="E", operation="t")
     )
     await asyncio.wait_for(_until(lambda: _entered_pids(caplog)), 60)
+    ends, real_embed = [], query_embedder.QueryWorker.embed
 
+    async def embed(self, text, timeout):
+        try:
+            return await real_embed(self, text, timeout)
+        except query_embedder.QueryEmbedTimeout as e:
+            ends.append((timeout, str(e)))
+            raise
+
+    monkeypatch.setattr(query_embedder.QueryWorker, "embed", embed)
     try:
         answer = await embed_query_or_raise(
             "why OOMKilled?", subject="S", operation="t"
         )
         inside = _threads_inside_an_encode()
         alive = [p.returncode is None for p in spawned]
-        began = time.monotonic()
         with pytest.raises(KnowledgeBaseError) as refused:
             await embed_query_or_raise("hang on", subject="S", operation="t")
-        waited = time.monotonic() - began
         hung = spawned[1]
     finally:
         evidence.cancel()
@@ -499,7 +507,7 @@ async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
     assert alive == [True, True], "a worker ended before the query answered"
     assert spawned[0].returncode == -signal.SIGKILL
     assert refused.value.error_code == "KNOWLEDGE_EMBEDDER_TIMEOUT"
-    assert waited <= EMBED_TIMEOUT_SECONDS + query_embedder.QUERY_REAP_SECONDS
+    assert ends == [(EMBED_TIMEOUT_SECONDS, "the query worker passed the deadline")]
     assert hung.returncode == -signal.SIGKILL
 
 
