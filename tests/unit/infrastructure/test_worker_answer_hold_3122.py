@@ -7,9 +7,10 @@ from steering text (a BMP character, the text, an escaped newline, then an
 astral one, so the decode widens twice and a parse's string builder widens at
 its over-allocated size) and sized to the output limit; it is read through the
 real reader and parsed as the caller parses it, under ``tracemalloc``, in a
-fresh process that runs its main thread alone: ``tracemalloc`` counts every
+spawned process that runs its main thread alone: ``tracemalloc`` counts every
 thread's allocations, so no thread of the test process reaches the peaks
-(#3190). The hold is that peak less the same path's over an empty answer:
+(#3190). The same path also runs in the test process, unasserted, so coverage
+traces it. The hold is that peak less the same path's over an empty answer:
 above the constant less one, at most the constant plus ``TRACE_SLACK_BYTES``,
 and more than the output limit once, which is what the status counted before.
 Tier 1 and preparation, which can receive a lone surrogate, are also read with
@@ -24,8 +25,9 @@ import multiprocessing
 import sys
 import threading
 import tracemalloc
+from concurrent.futures import ProcessPoolExecutor
 from types import SimpleNamespace
-from typing import Any, Callable, List, Tuple
+from typing import Any, Callable, Iterator, List, Tuple
 
 import pytest
 
@@ -38,6 +40,7 @@ from faultmaven.modules.knowledge.domain.services import (
 )
 from faultmaven.modules.preprocessing import extraction_worker, preprocessing_service
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
+from tests import network_guard
 
 pytestmark = pytest.mark.unit
 
@@ -204,21 +207,44 @@ CALLERS = {
 }
 
 
-def _measured(caller: str, shape: str) -> Tuple[int, int]:
-    """The empty and the worst answer's peaks, in a process whose main thread
-    runs alone."""
+def _alone() -> None:
     assert threading.active_count() == 1, threading.enumerate()
+
+
+def _measured(
+    caller: str, shape: str, check: Callable[[], None] = _alone
+) -> Tuple[int, int]:
+    """The empty and the worst answer's peaks, ``check`` before and after each."""
     _, limit, writer, read, received, parse = CALLERS[caller]
     steer = SHAPES[shape]
+    check()
     empty = _peak(writer(""), limit, read, received, parse)
+    check()
     worst = _fit(lambda n: writer(steer(n)), limit - received)
-    return empty, _peak(worst, limit, read, received, parse)
+    peak = _peak(worst, limit, read, received, parse)
+    check()
+    return empty, peak
 
 
-def _in_fresh_process(cases: List[Tuple[str, str]]) -> List[Tuple[int, int]]:
-    """``_measured`` for each ``(caller, shape)`` in a spawned child."""
-    with multiprocessing.get_context("spawn").Pool(1) as pool:
-        return [pool.apply(_measured, case) for case in cases]
+def _in_child(caller: str, shape: str) -> Tuple[int, int]:
+    """``_measured`` in the child, where a refusal fails it as it fails a test."""
+    peaks = _measured(caller, shape)
+    refused = network_guard.drain_refusals()
+    assert not refused, refused
+    return peaks
+
+
+@pytest.fixture(scope="module")
+def child() -> Iterator[ProcessPoolExecutor]:
+    """One spawned process for the file's measurements, guarded as this one is.
+
+    A child that dies raises ``BrokenProcessPool`` rather than hanging.
+    """
+    spawn = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(
+        1, mp_context=spawn, initializer=network_guard.install
+    ) as executor:
+        yield executor
 
 
 @pytest.mark.parametrize(
@@ -227,10 +253,11 @@ def _in_fresh_process(cases: List[Tuple[str, str]]) -> List[Tuple[int, int]]:
     + [("tier1", "lone surrogate"), ("preparation", "lone surrogate")],
 )
 def test_the_worst_answer_at_the_limit_is_held_within_the_callers_constant(
-    caller, shape
+    caller, shape, child
 ):
     hold, limit, *_ = CALLERS[caller]
-    [(empty, worst)] = _in_fresh_process([(caller, shape)])
+    _measured(caller, shape, check=lambda: None)  # for coverage, not asserted
+    empty, worst = child.submit(_in_child, caller, shape).result()
 
     held = worst - empty
 
@@ -239,7 +266,7 @@ def test_the_worst_answer_at_the_limit_is_held_within_the_callers_constant(
     assert held > limit  # the status's term before #3122: the limit once
 
 
-def test_another_thread_of_this_process_does_not_reach_the_empty_peaks():
+def test_another_thread_of_this_process_does_not_reach_the_empty_peaks(child):
     # On a slow runner such a thread's allocation landed in the window (#3190).
     stop = threading.Event()
 
@@ -252,7 +279,7 @@ def test_another_thread_of_this_process_does_not_reach_the_empty_peaks():
     sys.setswitchinterval(1e-6)
     thread.start()
     try:
-        peaks = _in_fresh_process([(caller, "plain") for caller in CALLERS])
+        peaks = [child.submit(_in_child, c, "plain").result() for c in CALLERS]
     finally:
         stop.set()
         thread.join()
