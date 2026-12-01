@@ -526,6 +526,16 @@ _MYSQL_3180 = [
     ('mysql "-ptrue"x', 'true"x'),
     ("mysql '-p3306'x", "3306'x"),
     ('{"cmd": "mysql -pa\\"b c\\"d db"}', 'a\\"b c\\"d'),
+    # The #3189 delta at 8c6ec3a3: inside quotes, the exemptions run to the
+    # closing quote only, never to a blank.
+    ('mysql "-p3306 S3cret"', "3306 S3cret"),
+    ('mysql "-ptrue S3cret"', "true S3cret"),
+    ('mysql "-p<X> S3cret"', "<X> S3cret"),
+    ('mysql "-p${PW} S3cret"', "${PW} S3cret"),
+    ('mysql "-p$(cat /x) S3cret"', "$(cat /x) S3cret"),
+    ('mysql "-p{{ S3cret"', "{{ S3cret"),
+    ('mysql -p"3306 S3cret" db', "3306 S3cret"),
+    ("mysql -p'<X> S3cret' db", "<X> S3cret"),
 ]  # fmt: skip
 POSITIVE += [
     (f"mysql-p-{i}", text, "PASSWORD", value)
@@ -1068,7 +1078,10 @@ MYSQL_LINES = [
     # Exempt to a quoted argument's or an element's end: a spaced expression,
     # a reference, a placeholder.
     'mysql "-p${MYSQL_PWD}"<dump.sql',
-    '["mysql" , "-p${{ secrets.PW }}","db"]',
+    'mysql "-p3306"',
+    'mysql "-p${PW}"',
+    'mysql "-p$(cat /x)"',
+    'mysql -p"3306" db',
     '["mysql", "-p$(cat /run/secrets/pw)"]',
     "['mysql', '-p{{ .Values.pw }}']",
     "[mysql, -p$(cat /x)]",
@@ -1985,6 +1998,9 @@ def test_the_finder_agrees_with_an_independent_reference():
         *_CONTINUED,
         '["mysql", "--password=A", "-pB"]',
         '["mysql","--password=A","-pB"]',
+        'mysql -p"${PW}">o -h db -pB',
+        'mysql "-p<X> S3cret"',
+        'mysql "-pA","x" -p"x"y db',
     ],
 )
 def test_a_shape_the_round_three_fuzz_found_is_idempotent(sanitizer, text):
@@ -2598,6 +2614,8 @@ _MYSQL_COSTS = [
     ('["docker","run","--name","mysql","-pS3cret"]', ["S3cret"]),
     ('test: ["CMD-SHELL", "mysqladmin ping -uroot -pS3cret"]', ['S3cret"]']),
     ('{"cmd": "mysql -pS3cret", "u": "b"}', ['S3cret", "u": "b"}']),
+    # A list's exempt element whose shell word goes on (`-p${{ x }},db]`).
+    ('["mysql" , "-p${{ secrets.PW }}","db"]', ['${{ secrets.PW }}","db"]']),
     (
         'mysql "-p<PASSWORD_0123456789abcdef>","db"',
         ['<PASSWORD_0123456789abcdef>","db"'],
@@ -2663,7 +2681,13 @@ _MYSQL_EVERY_VALUE = [
     ("mysql '-pWv5','x' -pQz7", ["Wv5','x'", "Qz7"]),
     ('mysql "-pWv5")"x" -pQz7', ['Wv5")"x"', "Qz7"]),
     ("mysql \"-pWv5\",'x y' -pQz7", ["Wv5\",'x y'", "Qz7"]),
-    ('mysql "-p Wv5"<host> -pQz7', [" Wv5", "Qz7"]),
+    ('mysql "-p Wv5"<in.sql -pQz7', [" Wv5", "Qz7"]),
+    ('mysql "-p Wv5"<host> -pQz7', [' Wv5"<host>', "Qz7"]),
+    # An exempt quoted value before a redirection is read with its word, and
+    # the read goes on (the #3189 delta at 8c6ec3a3).
+    ('mysql -p"${PW}">o -h db -pQz7', ['${PW}">o', "Qz7"]),
+    ("mysql -p'${PW}'>o -pQz7", ["${PW}'>o", "Qz7"]),
+    ('mysql -p"true"<in -pQz7', ['true"<in', "Qz7"]),
 ]
 
 
@@ -2697,6 +2721,9 @@ _TYPED = [
     " x",
     'q"r',
     "pa ss",
+    "3306 x",
+    "${PW} x",
+    "$(cat /x) y",
     "$(x)S3cret$(y)",
     "{{x}}S3cret}}",
     "$(X)S3cret)",

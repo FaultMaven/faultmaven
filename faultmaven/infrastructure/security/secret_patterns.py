@@ -482,8 +482,11 @@ def _exempt_to(end: str, part: str) -> str:
 #: argument (``argq``: `"-pS3cret"`, `\"-pS3cret\"` in a JSON string; `\` is
 #: literal inside `'`) ends at its closing quote, and is exempt to there, only
 #: where that quote and punctuation glued to it end the word (``_CLOSED``: a
-#: blank, `;`, `|`, `&`, `<`, `>`); otherwise its value runs on to the word's.
-_CLOSED = r"[,;)\]}]*+(?=[<>]|(?:\s|\Z))"
+#: blank, or `;`, `|` or `&` glued to a client's bare name; for a quoted
+#: argument, a redirection that is not a placeholder too); otherwise its value
+#: runs on to the word's. Inside closed quotes the blank-ended exemptions do
+#: not apply: `"-p3306 S3cret"` is read.
+_CLOSED = rf"[,;)\]}}]*+(?=(?(argq)(?!{_PLACEHOLDER})[<>]|(?!))|(?:\s|\Z))"
 _DQ, _SQ = r'\\[^\r\n]|[^"\\\r\n]', r"''|[^'\r\n]"
 _ARGQ_PART = r"(?!(?P=argq))(?(argsq)[^\r\n]|(?:\\[^\r\n]|[^\\\r\n]))"
 _Q = "(?(argq)(?P=argq)|(?P=quote))"
@@ -497,7 +500,8 @@ _COMMAND_VALUE = (
     (
         rf"(?!(?(argq){_exempt_to(f'(?P=argq){_CLOSED}', _ARGQ_PART)}"
         rf"""|(?:"{_exempt_to(f'"{_CLOSED}', _DQ)}|'{_exempt_to(f"'{_CLOSED}", _SQ)})))"""
-        rf"{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}{_VALUE_BODY}"
+        rf"""(?:(?=(?(argq)(?:{_ARGQ_PART})*+(?P=argq)|(?:"(?:{_DQ})*+"|'(?:\\[^\r\n]"""
+        rf"""|[^'\\\r\n])*+')))|{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}){_VALUE_BODY}"""
     )
     .replace(r"""(?P<quote>["'])?""", r"""(?P<quote>(?(argq)|["']))?""")
     .replace("(?P=quote)", _Q)
