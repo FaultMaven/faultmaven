@@ -58,3 +58,37 @@ def test_the_terminal_state_does_not_say_a_closed_case_was_not_investigated(
     state = schemas["CaseUIResponse_Resolved"]["properties"]["state"]
     assert "without investigation" not in state["description"]
     assert "A closed case may carry an investigation" in state["description"]
+
+
+#: (component, field): the words each corrected text states, as the adapter
+#: (``_transform_resolved`` and its helpers) and the case-ui route fill it.
+_CORRECTED = {
+    ("CaseUIResponse_Resolved", "resolved_at"): ["`resolved_at`", "last update"],
+    ("CaseUIResponse_Resolved", "problem_statement"): ["`case.description`"],
+    ("CaseUIResponse_Resolved", "root_cause"): ["concluded, if any"],
+    ("CaseUIResponse_Resolved", "solution_applied"): ["holds as executed"],
+    ("CaseUIResponse_Resolved", "verification_status"): ["confirms the fix"],
+    ("CaseUIResponse_Resolved", "reports_available"): ["summary report", "runbook"],
+    ("RootCauseSummary", "description"): ["No root cause was recorded."],
+    ("RootCauseSummary", "root_cause_id"): ["hypothesis", "'unknown'"],
+    ("RootCauseSummary", "category"): ["database", "security", "'other'"],
+    ("SolutionSummary", "description"): ["No fix was recorded as executed."],
+    ("SolutionVerificationData", "verified"): ["`resolution_declined`"],
+    ("SolutionVerificationData", "verification_method"): [
+        "'Evidence recorded in the case'",
+        "'Not verified'",
+        "'Not recorded'",
+    ],
+    ("SolutionVerificationData", "details"): ["closure's statement"],
+    ("ResolutionSummary", "total_duration_minutes"): ["`resolved_at`", "0 when"],
+    ("ResolutionSummary", "key_insights"): ["contributing factors"],
+    ("ReportAvailability", "status"): ["auto_generated | skipped", "available | draft"],
+    ("ReportAvailability", "reason"): ["skipped", "the draft's title"],
+}
+
+
+@pytest.mark.parametrize("component, field", sorted(_CORRECTED))
+def test_each_corrected_text_states_what_the_adapter_fills(schemas, component, field):
+    text = schemas[component]["properties"][field]["description"]
+    for words in _CORRECTED[(component, field)]:
+        assert words in text, (component, field, words)
