@@ -12,7 +12,7 @@ import bisect
 import json
 import re
 from itertools import accumulate
-from typing import Any
+from typing import Any, ClassVar
 
 import tomli
 import yaml
@@ -209,6 +209,10 @@ def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
 
 class StructuredConfigExtractor:
     """Parse and sanitize configuration files (0 LLM calls)"""
+
+    #: Secret redaction is this extractor's contract, so its upload is stored
+    #: redacted on every route that skips it (``Extractor``, #3179).
+    REDACTS_SECRETS: ClassVar[bool] = True
 
     # Key-name patterns that indicate the VALUE is a secret.
     # Matched against the TERMINAL segment (last component after '.') of the

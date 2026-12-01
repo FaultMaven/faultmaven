@@ -16,10 +16,18 @@ Provides:
   ``faultmaven/utils/host_port.py``)
 """
 
+import logging
 import re
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Optional
+
+from faultmaven.infrastructure.security.secret_patterns import (
+    _PEM_BEGIN,
+    SECRET_PATTERNS,
+    find_redaction_spans,
+)
+from faultmaven.utils.exception_name import exception_log_name
 
 if TYPE_CHECKING:
     pass
@@ -218,14 +226,32 @@ def truncate_output(text: str, max_chars: int = MAX_STRUCTURAL_INDEX_CHARS) -> s
 UNPARSED_META_KEY = "unparsed"
 
 
-def unparsed_preview(content: str, reason: str) -> str:
-    """The upload as uploaded, under a marker naming what was not parsed.
+def unparsed_preview(content: str, reason: str, *, redacted: bool = False) -> str:
+    """The upload as uploaded, under a marker naming what was not parsed, and,
+    when ``redacted`` (#3179), that secrets read ``[REDACTED]``.
 
     No part of the content is replaced by a summary of it. Past
     ``MAX_STORED_EXTRACT_CHARS`` the store cuts it, head and tail, like any
     extract (``cut_to_budget``, #2789).
     """
-    return f"[Not parsed: {reason}. The content follows as uploaded.]\n\n{content}"
+    shown = "; values read as secrets show as [REDACTED]" if redacted else ""
+    return (
+        f"[Not parsed: {reason}. The content follows as uploaded{shown}.]\n\n{content}"
+    )
+
+
+def _cut_marker(omitted: int) -> str:
+    return f"\n\n... [{omitted} characters of the upload cut here] ...\n\n"
+
+
+def _kept_ranges(length: int, max_chars: int) -> tuple[int, int] | None:
+    """The head and tail lengths ``cut_to_budget`` keeps; None when it all fits.
+    The marker is sized for the longest count first: the real one is no longer;
+    a budget too small for it keeps the head alone (tail 0)."""
+    if length <= max_chars:
+        return None
+    room = max_chars - len(_cut_marker(length))
+    return (room // 2, room - room // 2) if room > 0 else (max_chars, 0)
 
 
 def cut_to_budget(text: str, max_chars: int) -> str:
@@ -235,19 +261,176 @@ def cut_to_budget(text: str, max_chars: int) -> str:
     The marker names no tool: stored text reaches prompts whatever tools a
     turn is given, and the prompt says itself where a raw file can be read.
     """
-    if len(text) <= max_chars:
+    kept = _kept_ranges(len(text), max_chars)
+    if kept is None:
         return text
+    head, tail = kept
+    if not tail:
+        return text[:head]
+    return text[:head] + _cut_marker(len(text) - head - tail) + text[len(text) - tail :]
 
-    def marker(omitted: int) -> str:
-        return f"\n\n... [{omitted} characters of the upload cut here] ...\n\n"
 
-    # Sized for the longest count first: the real one is no longer.
-    room = max_chars - len(marker(len(text)))
-    if room <= 0:  # a budget too small for the marker: the head alone
-        return text[:max_chars]
-    head = room // 2
-    tail = room - head
-    return text[:head] + marker(len(text) - head - tail) + text[len(text) - tail :]
+#: How far past each cut ``kept_upload`` lets the secret grammar read (#3179).
+REDACTION_MARGIN = 8 * 1024
+#: Stored in place of an upload whose secret redaction failed (#3179).
+WITHHELD = (
+    "[Content withheld: secret redaction failed on this upload, "
+    "so none of it is shown here.]"
+)
+_SPACE, _INDENT = re.compile(r"\s"), re.compile(r"[ \t]*")
+_PRIVATE_KEY = re.compile(_PEM_BEGIN, re.IGNORECASE)
+
+logger = logging.getLogger(__name__)
+
+
+def kept_upload(
+    content: str, max_chars: int, *, redact: bool
+) -> tuple[str, int | None]:
+    """``content`` as stored in place of an extract, cut as ``cut_to_budget``
+    cuts, and how many spans it redacted. Under ``redact`` (#3179) every span
+    the shared secret grammar finds reads ``[REDACTED]`` on the side of a cut
+    it is kept, the rest as uploaded, within ``max_chars``; the grammar reads
+    the whole text only when it fits ``max_chars + 2 * REDACTION_MARGIN``
+    (``_edge_spans``). A failed redaction stores ``WITHHELD``, counting None."""
+    if not redact:
+        return cut_to_budget(content, max_chars), 0
+    try:
+        return _redacted_cut(content, max_chars)
+    except Exception as exc:
+        logger.warning("Secret redaction failed: %s", exception_log_name(exc))
+        return WITHHELD, None
+
+
+def _redacted_cut(text: str, max_chars: int) -> tuple[str, int]:
+    n = len(text)
+    head, tail = _kept_ranges(n, max_chars) or (n - n // 2, n // 2)
+    if n <= max_chars + 2 * REDACTION_MARGIN:
+        spans = [(s.start, s.end) for s in find_redaction_spans(text, SECRET_PATTERNS)]
+    else:
+        spans = _edge_spans(text, head, n - tail)
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        elif start < end:
+            merged.append([start, end])
+
+    def masked(begin: int, end: int, touched: set[int]) -> str:
+        pieces, position = [], begin
+        for i, (start, stop) in enumerate(merged):
+            if start < end and stop > begin:
+                pieces += [text[position : max(start, begin)], "[REDACTED]"]
+                position = min(stop, end)
+                touched.add(i)
+        return "".join(pieces) + text[position:end]
+
+    def shown(keep: int) -> tuple[str, int]:  # ``keep`` upload chars, head and tail
+        first, start, touched = keep // 2, n - (keep - keep // 2), set()
+        if start <= first:
+            return masked(0, n, touched), len(touched)
+        cut = masked(0, first, touched) + _cut_marker(start - first)
+        return cut + masked(start, n, touched), len(touched)
+
+    low, high = 0, head + tail
+    best = shown(high)
+    if len(best[0]) > max_chars:  # redaction inflated it: the most upload that fits
+        best, high = shown(0), high - 1
+        while low < high:
+            middle = (low + high + 1) // 2
+            if len((tried := shown(middle))[0]) <= max_chars:
+                low, best = middle, tried
+            else:
+                high = middle - 1
+    return best[0][:max_chars], best[1]
+
+
+def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
+    """The grammar's spans over ``text[:head]`` and ``text[start:]``, each
+    read with ``REDACTION_MARGIN`` past its cut, and, failing closed, what the
+    margin hides from it (#3179): the run of non-space across a cut whose far
+    end (head) lies past the margin, or (tail) whose line or the line before
+    starts before it; a private key's BEGIN open across a cut, from it to the
+    head cut or from the tail cut through its END line; and an indented block
+    across the tail cut whose opener reads as a secret (``_block_end``)."""
+    margin, n = REDACTION_MARGIN, len(text)
+    window = start - margin
+    spans = [
+        (s.start, s.end)
+        for s in find_redaction_spans(text[: head + margin], SECRET_PATTERNS)
+    ]
+    spans += [
+        (s.start + window, s.end + window)
+        for s in find_redaction_spans(text[window:], SECRET_PATTERNS)
+    ]
+    if not _SPACE.search(text, head - 1, head + margin):
+        spans.append((max(text.rfind(c, 0, head) for c in " \t\n\r\f\v") + 1, head))
+    if text.count("\n", window, start) < 2 and not _SPACE.search(
+        text, start - 1, start + 1
+    ):
+        spans.append(
+            (start, match.start() if (match := _SPACE.search(text, start)) else n)
+        )
+    begins, ends = re.compile("-{5}BEGIN", re.I), re.compile("-{5}END", re.I)
+    begin = max((m.start() for m in begins.finditer(text, 0, head)), default=-1)
+    if _PRIVATE_KEY.match(text, begin) and not ends.search(text, begin, head + margin):
+        spans.append((begin, head))
+    begin = max((m.start() for m in begins.finditer(text, 0, start)), default=-1)
+    last_end = max((m.start() for m in ends.finditer(text, 0, start)), default=-1)
+    if begin > last_end and _PRIVATE_KEY.match(text, begin):
+        found = ends.search(text, begin)
+        end = text.find("\n", found.start() if found else n)
+        spans.append((start, end % (n + 1)))
+    return spans + [(start, _block_end(text, start))]
+
+
+def _block_end(text: str, start: int) -> int:
+    """Where the indented block across ``start`` ends when an opener above it,
+    with the first line below it neither blank nor a comment, reads as a
+    secret, or when no opener lies within 16 margins; else ``start``. Each
+    less-indented line up is asked."""
+    line = position = text.rfind("\n", 0, start) + 1
+    below, indent = _content_line(text, line)
+    depth, limit = indent - below, max(0, line - 16 * REDACTION_MARGIN)
+    while below >= 0 and depth and position:
+        above = text.rfind("\n", limit, position - 1) + 1
+        if not above and limit:
+            return _body_end(text, start, 0)
+        indent = _INDENT.match(text, above).end()
+        if _is_content(text, indent) and indent - above < depth:
+            depth, opened = indent - above, text.find("\n", above)
+            body = _content_line(text, opened + 1)[0]
+            question = text[above : min(opened, above + REDACTION_MARGIN)] + "\n"
+            question += text[body : text.find("\n", body) % (len(text) + 1)][
+                :REDACTION_MARGIN
+            ]
+            if body >= 0 and find_redaction_spans(question, SECRET_PATTERNS):
+                return _body_end(text, start, depth)
+        position = above
+    return start
+
+
+def _is_content(text: str, indent_end: int) -> bool:
+    return text[indent_end : indent_end + 1] not in ("", "\n", "\r", "#")
+
+
+def _content_line(text: str, position: int) -> tuple[int, int]:
+    """The first line from ``position`` neither blank nor a comment: its
+    start and its indent's end, or -1s at the end of the text."""
+    while not _is_content(text, indent := _INDENT.match(text, position).end()):
+        if not (position := text.find("\n", indent) + 1):
+            return -1, -1
+    return position, indent
+
+
+def _body_end(text: str, start: int, depth: int) -> int:
+    """The end of the lines from ``start`` blank, comments or past ``depth``."""
+    newline = text.find("\n", start)
+    while newline >= 0:
+        indent = _INDENT.match(text, newline + 1).end()
+        if _is_content(text, indent) and indent - newline - 1 <= depth:
+            return newline
+        newline = text.find("\n", newline + 1)
+    return len(text)
 
 
 # ---------------------------------------------------------------------------
