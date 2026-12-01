@@ -444,6 +444,65 @@ POSITIVE = [
     ),
 ]
 
+#: #3175: a MySQL-family client's glued `-p<password>`, on a shell command
+#: line: (text, the password).
+_MYSQL_FLAGS = [
+    ("mysql -u root -pHunter2Hunter2!", "Hunter2Hunter2!"),
+    ("mysqldump -uroot -ps3cr3t db > x.sql", "s3cr3t"),
+    ("mariadb -pS3cret", "S3cret"),
+    ("mysqladmin -u root -p'pa ss' status", "pa ss"),
+    ("sudo mysql -h db -pS3cret -e 'show databases'", "S3cret"),
+    ("mysql -u root \\\n  -pS3cret", "S3cret"),
+    ("mysql -u root \\\r\n -pS3cret db", "S3cret"),
+    ("$ mysql --user=root -pX9y", "X9y"),
+    ("/usr/bin/mysql -pS3cret", "S3cret"),
+    ('"/usr/bin/mysql" -uroot -pS3cret', "S3cret"),
+    ('"C:\\Program Files\\MySQL\\bin\\mysql.exe" -uroot -pS3cret', "S3cret"),
+    ("MYSQL.EXE -uroot -pS3cret", "S3cret"),
+    ("mysql.exe -pS3cret", "S3cret"),
+    ("kubectl exec db -- mysql -uroot -pS3cret", "S3cret"),
+    ("docker exec -it db mysql -uroot -pS3cret", "S3cret"),
+    *[
+        (f"{client} -pS3cret", "S3cret")
+        for client in ("mysqlpump", "mysqlbinlog", "mysqlsh", "mysql_upgrade")
+    ],
+    ("mariadb-dump -pS3cret", "S3cret"),
+    ("mysql -e 'select 1; select 2' -pS3cret", "S3cret"),
+    ('mysql -e "a | b" -pS3cret', "S3cret"),
+    ("mysql -uroot -p$MYSQL_PWD", "$MYSQL_PWD"),
+    ('mysql -uroot -p"$PW"', "$PW"),
+    ("mysql -uroot -p -pS3cret", "S3cret"),
+    ("mysql -h mysql:3306 -uroot -pS3cret", "S3cret"),
+    ("mysql -u'mysql' -pS3cret", "S3cret"),
+    ("mysql -p1:2:3", "1:2:3"),
+    # The #3183 review: a placeholder, a redirection, a JSON escape before the
+    # client or a quote, a glued continuation, `-p` then a continuation, a
+    # recipe's `@`, a plain key's `=`.
+    ("mysql -h <IP_ADDRESS_0123456789abcdef> -u root -pS3cret", "S3cret"),
+    ("mysql -h <host> -u admin -pS3cret", "S3cret"),
+    ("mysql -uroot db < dump.sql 2>&1 -pS3cret", "S3cret"),
+    ('{"args": ["-c", "set -e\\nmysql -uroot -pS3cret db"]}', "S3cret"),
+    ('{"cmd": "mysql -e \\"SHOW DATABASES\\" -uroot -pS3cret"}', "S3cret"),
+    ('command: ["sh", "-c", "mysql -e \\"select 1\\" -uroot -pS3cret"]', "S3cret"),
+    ("mysql -uroot\\\n  -pS3cret", "S3cret"),
+    ("mysql -uroot 'x'\\\n  -pS3cret", "S3cret"),
+    ("mysql -u root -p\\\nS3cret", "S3cret"),
+    ("db:\n\t@mysql -uroot -prootpass < schema.sql", "rootpass"),
+    ("command=mysqldump -uroot -pS3cret app", "S3cret"),
+    ("BACKUP_CMD=mysqldump -u root -pS3cret db", "S3cret"),
+    ("mysql -u root --database=mysql -pS3cret", "S3cret"),
+    ("mysql -p[REDACTED:password] -pS3cret", "S3cret"),
+    ('test: ["CMD-SHELL", "mysqladmin ping -uroot -pS3cret"]', "S3cret"),
+    (
+        "0 2 * * * /usr/local/bin/mysqldump -u backup -pB4ckup! db | gzip > /b.gz",
+        "B4ckup!",
+    ),
+]
+POSITIVE += [
+    (f"mysql-p-{i}", text, "PASSWORD", value)
+    for i, (text, value) in enumerate(_MYSQL_FLAGS)
+]
+
 
 @pytest.mark.parametrize(
     "text,entity_type,secret", [r[1:] for r in POSITIVE], ids=[r[0] for r in POSITIVE]
@@ -927,7 +986,46 @@ JUSTIFIED = {
     "ASIAPACIFICSOUTHEAST region list": [("AWS_ACCESS_KEY", "ASIAPACIFICSOUTHEAST")],
 }
 
-NEGATIVE = P11 + LINES + REVIEW_LINES + ["Token: expired"]
+#: #3175: `-p` alone, a port or a port mapping, another tool's `-p`, a word
+#: that only holds a client's name, and prose.
+MYSQL_LINES = [
+    "mysql -p",
+    "mysql -u root -p",
+    "mysql -u root -p mydb",
+    "mysql -P 3306 -h db",
+    "ssh -p 22 host",
+    "mkdir -p /var/lib/mysql",
+    "mkdir -p /var/lib/mysql && chown mysql /x",
+    "docker run -p 3306:3306 mysql:8",
+    "apt install mysql-client -y -p",
+    "the mysql -p flag prompts for a password",
+    "mysql -u root -p\nEnter password:",
+    "cp -p a b && mysql -uroot",
+    "mysql -e 'select 1' | grep -pfoo",
+    "mysql -u root -p${MYSQL_PWD}",
+    "mysql -p$(cat /run/pw)",
+    "mysql -p<password>",
+    "mysql -p[REDACTED:password]",
+    "docker run -d --name mysql -p3306:3306 mysql:8",
+    "docker run --name mysql -p127.0.0.1:3306:3306 mysql:8",
+    "docker run --name mysql -p[::1]:3306:3306 mysql",
+    "docker run --name mysql -p3306-3310:3306-3310 mysql",
+    "docker run mysql -p3306:3306/tcp",
+    "nmap mysql -p3306,33060",
+    "nmap mysql -p1-1000",
+    "docker run --name=mysql -pS3cret img",
+    "ssh root@mysql -p2222",
+    "ssh mysql -p2222",
+    "ls /tmp/mysql.sock -pX",
+    "image:mysql -pX",
+    "mysql -ptrue",
+    "mysql -pnull",
+    "--name=mysql -pS3cret",
+    "x@mysql -pX",
+    "docker run -e DB_HOST=mysql -p3306:3306 img",
+]
+
+NEGATIVE = P11 + LINES + REVIEW_LINES + MYSQL_LINES + ["Token: expired"]
 
 
 def test_the_corpus_is_the_size_the_issue_asks_for():
@@ -1140,11 +1238,20 @@ _UNICODE = [
     "\u0130\n10.0.0.5password:\n    520",
     "\u0130\n10.0.0.5password=\n520",
 ]
+#: #3175 R5: a `-p` read across two continuations ends two lines past its
+#: client, outside the `"keyed"` scope (one pass missed it, a second pass and
+#: the ungated scan read it). One continuation at most: the two-line form is
+#: read in one pass, the three-line form in none.
+_CONTINUED = [
+    f"{lead}mysql \\\n{more} -e 'token=a'b c' -pS3cret"
+    for lead in ("", "\u0130 ")
+    for more in (" -u root \\\n", "")
+]
 
 
 @pytest.mark.parametrize(
     "text",
-    [r[1] for r in POSITIVE] + NEGATIVE + _UNICODE,
+    [r[1] for r in POSITIVE] + NEGATIVE + _UNICODE + _CONTINUED,
 )
 def test_gating_finds_what_an_ungated_scan_finds(text):
     assert find_redaction_spans(text, SANITIZER_PATTERNS) == find_redaction_spans(
@@ -1224,6 +1331,8 @@ _ATOMS = [
     "-----BEGIN PRIVATE KEY-----MIIEowIBAAKCAQEA7bq98EXAMPLE-----END PRIVATE KEY-----",
     "--password Hunter2pw",
     "X-Auth-Token: 9f8e7d6c5b4a",
+    "mysql -uroot -pS3cret",
+    "mysqldump -u x \\\n -pB4ckup!",
 ]
 #: Glue between atoms: nothing, separators, and a letter, a digit, a hex
 #: letter — what makes one span's edge another's context.
@@ -1600,6 +1709,7 @@ _JWT = (
                 f"Authorization: Bearer {_JWT}",
                 f"callback id_token={_JWT}",
                 f'{{"access_token": "{_JWT}"}}',
+                f"mysql -uroot -p{_JWT}",
             ],
         ),
         (
@@ -1704,7 +1814,8 @@ _GEN_ATOMS = [
     "İ", "ı", "K8s_secret_0123456789abcdef0123456789abcdef", "ошибка", "失败", "é",
     "the bearer of bad news", "Token: expired", "users see password: incorrect",
     "--password Hunter2pw", "--token Zk91abc", "def f(password: str)", "if password == '':",
-    "PWD=/home/runner", "failed_password: 520",
+    "PWD=/home/runner", "failed_password: 520", "mysql -uroot -pS3cret",
+    "/usr/bin/mysqldump -u x \\\n -p'pa ss'", "ls mysql -plah",
 ]  # fmt: skip
 _GEN_GLUE = ["", "", " ", " ", "\n", "\r\n", "\t", "_", "-", ".", ":", "=", "/", "@", ",", ";",
              "x", "5", "E", '"', "'", "(", ")", "\\n", "%3D", "#"]  # fmt: skip
@@ -1734,8 +1845,9 @@ def _reference_matches(pattern, view: str) -> list:
     except a command-line flag match (its ``flag`` group took part) whose
     word does not start with ``-``: dropped, and the scan goes on one past
     its start (#2025). The word is the run of ``[A-Za-z0-9_.-]`` ending at the
-    key, found from scratch each time, nothing cached."""
-    if "flag" not in pattern.regex.groupindex:
+    key, found from scratch each time, nothing cached. A match and its links
+    (``_links``, #3175) are one match: the scan goes on from the last."""
+    if "flag" not in pattern.regex.groupindex and pattern.then is None:
         return list(pattern.regex.finditer(view))
     matches = []
     pos = 0
@@ -1745,12 +1857,27 @@ def _reference_matches(pattern, view: str) -> list:
             break
         word = re.search(r"[A-Za-z0-9_.-]*\Z", view[: match.start()]).group()
         long_option = view[max(match.start() - 2, 0) : match.start()] == "--"
-        if match.start("flag") != -1 and not (long_option or word.startswith("-")):
+        flag = "flag" in pattern.regex.groupindex and match.start("flag") != -1
+        if flag and not (long_option or word.startswith("-")):
             pos = match.start() + 1
             continue
-        matches.append(match)
-        pos = max(match.end(), match.start() + 1)
+        matches.extend(_links(pattern, view, match))
+        pos = max(matches[-1].end(), match.start() + 1)
     return matches
+
+
+def _links(pattern, view: str, match) -> list:
+    """``match``, then ``pattern.then`` read on from its end, match after
+    match, while the run crosses at most one newline (#3175)."""
+    found = [match]
+    newlines = match.group().count("\n")
+    while pattern.then is not None:
+        link = pattern.then.match(view, found[-1].end())
+        if link is None or newlines + link.group().count("\n") > 1:
+            break
+        newlines += link.group().count("\n")
+        found.append(link)
+    return found
 
 
 def _reference_spans(text: str, patterns) -> list:
@@ -1806,6 +1933,7 @@ def test_the_finder_agrees_with_an_independent_reference():
         "x)PWD: \n k8s_secret_0123456789abcdef0123456789abcdef.",
         "token=" + _JWT + ".",
         "password='x y';[REDACTED:token]_DB_PASSWORD:Optional[str]",
+        *_CONTINUED,
     ],
 )
 def test_a_shape_the_round_three_fuzz_found_is_idempotent(sanitizer, text):
@@ -1959,6 +2087,32 @@ _HOSTILE = {
     "block-tag-colons": (lambda n: "password " + ":!" * n + "\n  v\n", 256, 1),
     "gitlab-run": (lambda n: "glpat-" * n, 128, 1),
     "gitlab-short-tokens": (lambda n: "glpat-0123456789abcdefghi " * n, 64, 1),
+    # #3175: clients with no `-p`, each an attempt that reads its command's
+    # words; without the stop at the next client, each read the rest of the
+    # line. Inside quotes too: an escaped quote, or one quote holding clients.
+    "mysql-clients": (lambda n: "mysql " * n, 64, 1),
+    "mysql-flag-words": (lambda n: "mysql -u x " * n, 64, 1),
+    "mysql-plain-words": (lambda n: "mysql a b c d " * n, 32, 1),
+    "mysql-path-clients": (lambda n: "/x/mysql " * n, 64, 1),
+    "mysql-open-quotes": (lambda n: "mysql 'a " * n, 64, 1),
+    "mysql-escaped-quotes": (lambda n: 'mysql \\"a ' * n, 64, 1),
+    "mysql-clients-in-quotes": (lambda n: 'mysql "' + 'a mysql b\\" ' * n, 32, 1),
+    # The #3183 review: an escaped character read past a client after `\`;
+    # every value read, one link after another; clients after a plain key.
+    "mysql-escaped-clients": (lambda n: '\\mysql \\"' * n, 64, 1),
+    "mariadb-escaped-clients": (lambda n: '\\mariadb \\"' * n, 64, 1),
+    "exe-escaped-clients": (lambda n: '\\MYSQL.EXE \\"' * n, 64, 1),
+    "mysql-escaped-clients-unmapped": (lambda n: "İ " + '\\mysql \\"' * n, 64, 1),
+    "mysql-chained-values": (lambda n: "mysql " + "-pA " * n, 64, 1),
+    "mysql-key-clients": (lambda n: "a=mysql " * n, 64, 1),
+    # The #3183 delta: a client inside a value a chain read starts no chain
+    # of its own over the same text.
+    "mysql-clients-in-values": (lambda n: "mysql" + " -p/mysql" * n, 64, 1),
+    "mysql-clients-in-quoted-values": (lambda n: "mysql" + ' -p"x mysql"' * n, 64, 1),
+    # A value ends before a separator glued to the next client: each separator
+    # looks one character ahead, so a run of them is read once.
+    "mysql-separated-clients": (lambda n: "mysql -pA" + ";mysql -pA" * n, 64, 1),
+    "mysql-separator-run": (lambda n: "mysql -pa" + "&" * n + "b", 512, 1),
 }
 
 
@@ -2327,6 +2481,148 @@ def test_a_flag_still_takes_its_value(sanitizer, text, value):
         text, SANITIZER_PATTERNS
     )
     assert value not in sanitizer.apply_regex_redaction(text, {})
+
+
+#: #3175's stated costs, each what the shared grammar reads (the values).
+_MYSQL_COSTS = [
+    # R1: a whole port, range, list or mapping is not read, a password too.
+    ("mysql -u root -p12345", []),
+    ("mysql -p1234-5678", []),
+    ("mysql -p123:456", []),
+    # R2: a single-dash `p…` word after a word that names a client.
+    ("kubectl logs mysql -previous", ["revious"]),
+    ("the mysql -purge option", ["urge"]),
+    ("ls mysql -plah", ["lah"]),
+    ("cp /etc/mysql -pr /bak", ["r"]),
+    ("mysql -uUSER -pYOUR_PASSWORD db", ["YOUR_PASSWORD"]),
+    # R4: an unbraced variable is read, as `password=$PW` is.
+    ("mysql -uroot -p$$X", ["$$X"]),
+    # R5: a `-p` on the third line or later.
+    ("mysql \\\n -u root \\\n -pS3cret", []),
+    ("mysql \\\n -u root -p\\\nS3cret", []),
+    # #3181: a next command glued to a value through a path is read as part of
+    # that value, so its password on the third line stays in clear.
+    ("mysql -u root \\\n  -pQz7;/usr/bin/mysql \\\n  -pB9q", ["Qz7;/usr/bin/mysql"]),
+    # R6: a client and a blank inside a quoted argument stop the read; an
+    # exempt `-p` word that is not placeholder-shaped is not passed; tails; a
+    # capitalised client.
+    ('mysql -e "use mysql ; select 1" -pS3cret', []),
+    ("mysql -p3306 -pS3cret", []),
+    ("mysql -uroot -p`cat pw`", ["`cat"]),
+    ("mysql -uroot -pa\\ b db", ["a\\"]),
+    ("mysql -uroot -p$'a b' db", ["$'a"]),
+    ("MySQL -pS3cret", []),
+]
+
+
+@pytest.mark.parametrize("text,values", _MYSQL_COSTS)
+def test_the_mysql_flags_stated_costs_hold(text, values):
+    """Pinned, so a change to one is a decision, not a drift."""
+    assert [v for _, v in _spans(text)] == values
+    assert find_redaction_spans(text, _UNGATED) == find_redaction_spans(
+        text, SANITIZER_PATTERNS
+    )
+
+
+#: The #3183 review: every glued `-p` value of a command is read (MySQL takes
+#: the last), in one round, with what other patterns read between them.
+_MYSQL_EVERY_VALUE = [
+    ("mysql -pS3cret -pOther", ["S3cret", "Other"]),
+    ('mysql -p"a b" -pX9y', ["a b", "X9y"]),
+    ("mysql -p'' -pS3cret", ["''", "S3cret"]),
+    ("mysql -pS3cret \\\n -pOther", ["S3cret", "Other"]),
+    # The #3183 delta: a `\` glued to a value is the continuation.
+    ("mysql -pS3cret\\\n  -pOther", ["S3cret", "Other"]),
+    ("mysql -uroot -pS3cret\\\n  -h db -pOther", ["S3cret", "Other"]),
+    ("mysql -p'S3cret'\\\n  -pOther", ["S3cret", "Other"]),
+    # A separator glued before the next client ends a value (#3183 delta 2):
+    # that client's own password is read in its window.
+    ("mysql -pWv5 \\\n -pQz7;mysql \\\n -pB9q", ["Wv5", "Qz7", "B9q"]),
+    ("mysql -pWv5 \\\n -pQz7&&mysql \\\n -pB9q", ["Wv5", "Qz7&", "B9q"]),
+    ("mysql -pWv5 \\\n -pQz7|mysql \\\n -pB9q", ["Wv5", "Qz7", "B9q"]),
+    ("mysql -u root \\\n -pQz7;mysql \\\n -pB9q", ["Qz7", "B9q"]),
+    # Glued to anything but a bare client name, the separator and the word
+    # after it are the value's, and the read goes on through that command.
+    ("mysql -pQz7;/usr/bin/mysql -pB9q", ["Qz7;/usr/bin/mysql", "B9q"]),
+    ("mysql -pQz7;/usr/bin/mysql \\\n-pB9q", ["Qz7;/usr/bin/mysql", "B9q"]),
+    # An escaped backslash is the value's; only an unescaped one continues.
+    ("mysql -pS3cret\\\\\n  -h db", ["S3cret\\\\"]),
+    ("mysql -p'S3cret'\\\\\n  -h db", ["'S3cret'\\\\"]),
+    ("mysql -pS3cret | grep -pfoo", ["S3cret"]),
+    ("mysql --token=x&y -pS3cret", ["x&y", "S3cret"]),
+    ("mysql --token=a|b -pS3cret", ["a|b", "S3cret"]),
+    ("mysql --password=a;b -pS3cret", ["a;b", "S3cret"]),
+    ("mysql api_key=abc/<PASSWORD_0123> -pA&B", ["abc/<PASSWORD_0123>", "A&B"]),
+    ("mariadb-dump --token=a|b \\\n -p'q r' -pOther", ["a|b", "q r", "Other"]),
+]
+
+
+@pytest.mark.parametrize("text,values", _MYSQL_EVERY_VALUE)
+def test_every_glued_value_of_a_mysql_command_is_read(sanitizer, text, values):
+    assert [v for _, v in _spans(text)] == values
+    assert len(find_redaction_spans(text, SANITIZER_PATTERNS)) == len(values)
+    for out in (
+        sanitizer.apply_regex_redaction(text, {}),
+        redact_sensitive_content(text)[0],
+        _scrub_title_source(text, sanitizer),
+    ):
+        assert not any(value in out for value in values), out
+
+
+_COMMAND_WORDS = [
+    "-uroot", "-h", "db", "10.0.0.5", "--password=hunter2", "--token=x&y", "token=a|b",
+    "password=a;b", "api_key=abc/<PASSWORD_0123>", _JWT, "'a b'", '"a b"', '\\"x\\"', "'mysql'",
+    "-p", "-p3306", "-p${PW}", "-p<X>", "-p[REDACTED:password]", "<host>", "[REDACTED:token]",
+    "[token]", "<", "2>&1", "|", ";", "&&", "\\\n", "mysql", "-e", "'select 1'", "İ", "x",
+    "Bearer abc.def.ghi1", "postgresql://app:pw4321@db:5432", "00:1A:2B:3C:4D:5E", "\\n",
+]  # fmt: skip
+
+
+def _command_generated(rng: random.Random) -> str:
+    """A command line: clients, other patterns' atoms and spans, separators,
+    escapes, placeholders, markers, and glued `-p` values between them."""
+    parts = [rng.choice(["", "İ ", "$ ", '{"cmd": "', "x=", "\t@", "\\n"])]
+    for _ in range(rng.randint(1, 3)):
+        parts.append(
+            rng.choice(["mysql", "/usr/bin/mysqldump", '"mysql"', "MYSQL.EXE"])
+        )
+        for _ in range(rng.randint(0, 5)):
+            parts.append(
+                rng.choice([" ", " ", "", "\t", "="]) + rng.choice(_COMMAND_WORDS)
+            )
+        for _ in range(rng.randint(1, 2)):
+            parts.append(rng.choice([" ", " \\\n "]) + "-p")
+            parts.append(
+                rng.choice(["S3cret", "'q r'", '"x"y', "A&B", "X", _JWT, "\\\nS3"])
+            )
+        parts.append(rng.choice(["", " db", "\n", "; ", " | gzip", '"}']))
+    return "".join(parts)
+
+
+def test_command_lines_are_idempotent_and_gated_alike_on_every_path(sanitizer):
+    """The #3183 review: other spans, placeholders, markers, separators and
+    escapes between a client and its `-p` values change nothing a second
+    pass, the ungated scan or the reference reads."""
+    rng = random.Random("3175-commands")
+    differ = []
+    for _ in range(1500):
+        text = _command_generated(rng)
+        for patterns in (SANITIZER_PATTERNS, SECRET_PATTERNS):
+            if find_redaction_spans(text, patterns) != _reference_spans(text, patterns):
+                differ.append(("reference", text))
+        if find_redaction_spans(text, _UNGATED) != find_redaction_spans(
+            text, SANITIZER_PATTERNS
+        ):
+            differ.append(("ungated", text))
+        for path in (
+            lambda x: sanitizer.apply_regex_redaction(x, {}),
+            lambda x: redact_sensitive_content(x)[0],
+            lambda x: _scrub_title_source(x, sanitizer),
+        ):
+            once = path(text)
+            if path(once) != once:
+                differ.append(("idempotent", text))
+    assert differ == [], differ[:3]
 
 
 _PACK = (
