@@ -1036,3 +1036,47 @@ def test_a_secret_used_as_a_key_is_masked_wherever_the_key_prints(content):
     assert "0000EXAMPLE" not in result.file_extract
     assert "0000EXAMPLE" not in result.file_meta["top_level_keys"]
     assert result.file_meta["top_level_keys"].startswith("[REDACTED], ")
+
+
+NUMBERS = """port: 8080
+ratio: -2.5e-07
+huge: 1234567890123456789012345
+token: 123456
+api_port: 9000
+password: 12345678
+db_password: 123
+ids: [1, 22, 1234567890123456789012345]
+tokens: [7, 8]
+passwords: [12345678]
+nested: {a: 1, b: [2, 3], secret: 99999}
+"""
+
+
+@pytest.mark.parametrize(
+    "content",
+    [f"{NUMBERS}long: {LONG_INT}\nnan: .nan\n", json.dumps(yaml.safe_load(NUMBERS))],
+    ids=["yaml", "json"],
+)
+def test_numbers_under_a_clear_key_skip_the_grammar_as_it_would_read_them(
+    content, monkeypatch
+):
+    """The numeric fast path (#3174 ruling) prints what the full read prints:
+    under a plain key, a trigger key (``token``, ``api_port``) and a key the
+    key rule names (``password``), in mappings and lists."""
+    assert config_extractor._NUMBERS_UNREAD  # the current grammar allows it
+    read = []
+    full = config_extractor.StructuredConfigExtractor._read
+    monkeypatch.setattr(
+        config_extractor.StructuredConfigExtractor,
+        "_read",
+        lambda self, *args: read.append(args[:2]) or full(self, *args),
+    )
+    fast = _extract(content)
+    taken = len(read)
+    monkeypatch.setattr(config_extractor, "_NUMBERS_UNREAD", False)
+    slow = _extract(content)
+
+    assert (fast.file_extract, fast.file_meta) == (slow.file_extract, slow.file_meta)
+    assert taken < len(read) - 8  # the fast path ran
+    assert ("token", "123456") in read[:taken]  # a trigger key is read
+    assert "huge: [REDACTED]" in fast.file_extract

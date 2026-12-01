@@ -187,6 +187,20 @@ def _masked(text: str, spans: list[tuple[int, int]]) -> str:
 READ_BUDGET_UNITS = 262_144
 _CALL_UNITS = 64
 
+_NUMBERS = (int, float)  # by ``type``: a bool is no number here
+#: Every character ``_text`` prints for an int or a float (``-0x1f``, ``1e+22``,
+#: ``nan``, ``-inf``).
+_NUMBER_TEXT = frozenset("0123456789abcdefinx+-.")
+#: A number under a key the grammar cannot read is read by no pattern either:
+#: every pattern needs a trigger, and none fits in a number or spans the ``=``
+#: (no hint, no pattern scanned whatever the text). Computed, so a grammar
+#: change that breaks it turns the shortcut off (#3174).
+_NUMBERS_UNREAD = all(
+    p.triggers and p.hint is None for p in SECRET_PATTERNS
+) and not any(
+    "=" in t or set(t) <= _NUMBER_TEXT for p in SECRET_PATTERNS for t in p.triggers
+)
+
 
 class _Grammar:
     """The shared grammar's spans, each distinct text read once, while the
@@ -205,8 +219,8 @@ class _Grammar:
     def spans(self, text: str) -> tuple | None:
         if text not in self.cache:
             if not may_match(text, SECRET_PATTERNS):
-                self.cache[text] = ()
-            elif self.charge(len(text) + _CALL_UNITS):
+                return ()  # cleared again where it recurs: cheaper than kept
+            if self.charge(len(text) + _CALL_UNITS):
                 found = find_redaction_spans(text, SECRET_PATTERNS)
                 self.cache[text] = tuple((span.start, span.end) for span in found)
             else:
@@ -218,16 +232,18 @@ def _text(value: Any) -> str:
     """A parsed key or scalar as it prints (#3185): an int past CPython's
     digit limit in hex, a set's or tuple's items each as their text (a set's
     sorted), anything else as ``str`` (``True``, ``None``, a date)."""
-    if isinstance(value, str):
+    if type(value) is str:
         return value
+    if type(value) in _NUMBERS:
+        try:
+            return str(value)
+        except ValueError:  # only an int past the limit refuses to print
+            return hex(value)
     if isinstance(value, (set, frozenset)):
         return "{" + ", ".join(sorted(_text(item) for item in value)) + "}"
     if isinstance(value, tuple):
         return "(" + ", ".join(_text(item) for item in value) + ")"
-    try:
-        return str(value)
-    except ValueError:  # only an int past the limit refuses to print
-        return hex(value)
+    return str(value)
 
 
 def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
@@ -549,7 +565,12 @@ class StructuredConfigExtractor:
         text = _text(value) if scalar else None
         read = (key, text, in_list, isinstance(value, str), located is None)
         value = text if scalar else value  # the dump prints the text (#3185)
-        found = cache.get(read) or cache.setdefault(read, self._read(*read, grammar))
+        if len(key) + len(text or "") > 64:  # an aliased long text is read once
+            found = cache.get(read) or cache.setdefault(
+                read, self._read(*read, grammar)
+            )
+        else:  # a short one is cheaper to read again than to keep
+            found = self._read(*read, grammar)
         whole, key_spans, value_spans, main = found
         if located is not None and path in located and not in_list:
             at, end, value_at = located[path]
@@ -559,12 +580,26 @@ class StructuredConfigExtractor:
             key_spans = key_spans + tuple(hit[1:] for hit in hits)
             value_spans = value_spans + tuple(hit[1:] for hit in value_hits)
         if isinstance(value, list):
-            value = [self._entry(key, item, True, path, context)[1] for item in value]
+            fast = self._numbers_clear(key, True, cache)
+            value = [
+                (
+                    self._number(item, tally)
+                    if fast and type(item) in _NUMBERS
+                    else self._entry(key, item, True, path, context)[1]
+                )
+                for item in value
+            ]
         elif nested:
             value, mapping = {}, value
             for child, item in mapping.items():
-                sub = path + (child,) if located is not None else path
-                shown, item = self._entry(child, item, False, sub, context)
+                shown = child if type(child) is str else _text(child)
+                if type(item) in _NUMBERS and (
+                    cache.get(shown) or self._numbers_clear(shown, False, cache)
+                ):
+                    item = self._number(item, tally)
+                else:
+                    sub = path + (child,) if located is not None else path
+                    shown, item = self._entry(child, item, False, sub, context)
                 unique, n = shown, 2
                 while unique in value:  # two keys masked alike both print
                     unique, n = f"{shown}#{n}", n + 1
@@ -573,10 +608,34 @@ class StructuredConfigExtractor:
             masked = "[REDACTED]" if whole else _masked(text, value_spans)
             whole = not masked.replace("[REDACTED]", "").strip()
             value = "[REDACTED]" if whole else masked
-        tally["main"] += main
         tally["kept"] += not whole
-        tally["redacted"] += bool(key_spans or value_spans or whole)
+        if main or key_spans or value_spans or whole:
+            tally["main"] += main
+            tally["redacted"] += bool(key_spans or value_spans or whole)
         return (_masked(key, key_spans) if key_spans else key), value
+
+    def _numbers_clear(self, key: str, in_list: bool, cache: dict) -> bool:
+        """Whether a number under ``key`` skips ``_read``: neither the key rule
+        nor the grammar can read the key, so only the opaque-value rule can
+        read the number (``_NUMBERS_UNREAD``). Decided once per key, cached by the key (a list's in a tuple).
+        """
+        slot = (key,) if in_list else key
+        clear = cache.get(slot)
+        if clear is None:
+            read = key[-32:] if in_list else key
+            clear = cache[slot] = _NUMBERS_UNREAD and not (
+                self._is_secret_key(key) or may_match(read + "=", SECRET_PATTERNS)
+            )
+        return clear
+
+    def _number(self, value: Any, tally: dict) -> str:
+        """A number under a clear key as it prints, as ``_entry`` would."""
+        text = _text(value)
+        if len(text) >= 16 and self._is_secret_value(text):
+            tally["redacted"] += 1
+            return "[REDACTED]"
+        tally["kept"] += 1
+        return text
 
     def _read(
         self, key: str, text: Any, in_list: bool, is_str: bool, scan: bool, grammar
