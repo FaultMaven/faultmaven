@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -40,6 +41,7 @@ from faultmaven.infrastructure import (
     worker_process,
 )
 from faultmaven.infrastructure.embedding_guard import (
+    EMBED_TIMEOUT_SECONDS,
     QUERY_MAX_TOKENS,
     TOKEN_COUNT_SLOTS,
     count_index_tokens,
@@ -461,7 +463,9 @@ async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
     ``EMBED_TIMEOUT_SECONDS``, beside an evidence encode whose worker holds
     the interpreter lock in C: each runs in a worker of its own, the query in
     the query worker (``query_worker_stub``, echoing the query), and no
-    thread of this process is inside either."""
+    thread of this process is inside either. A query whose worker hangs
+    beside it refuses within ``EMBED_TIMEOUT_SECONDS`` and the caller's
+    backstop, ``QUERY_REAP_SECONDS``: its worker is killed at the deadline."""
     caplog.set_level(logging.WARNING, logger=_STUBS)
     encode_stub("holds_the_lock_in_c")
     monkeypatch.setattr(query_embedder, "_QUERY_WORKER", query_worker_stub.__name__)
@@ -478,6 +482,11 @@ async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
         )
         inside = _threads_inside_an_encode()
         alive = [p.returncode is None for p in spawned]
+        began = time.monotonic()
+        with pytest.raises(KnowledgeBaseError) as refused:
+            await embed_query_or_raise("hang on", subject="S", operation="t")
+        waited = time.monotonic() - began
+        hung = spawned[1]
     finally:
         evidence.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -489,6 +498,9 @@ async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
     assert inside == [], "while the query answered, a thread here was inside"
     assert alive == [True, True], "a worker ended before the query answered"
     assert spawned[0].returncode == -signal.SIGKILL
+    assert refused.value.error_code == "KNOWLEDGE_EMBEDDER_TIMEOUT"
+    assert waited <= EMBED_TIMEOUT_SECONDS + query_embedder.QUERY_REAP_SECONDS
+    assert hung.returncode == -signal.SIGKILL
 
 
 # ---------------------------------------------------------------------------
@@ -704,6 +716,7 @@ async def test_model_workers_on_the_real_model(monkeypatch, caplog):
     try:
         short = await embed_query_or_raise(_SHORT, subject="S", operation="t")
         long = await embed_query_or_raise(_LONG, subject="S", operation="t")
+        cut = await embed_query_or_raise(_CUT, subject="S", operation="t")
     finally:
         await query_embedder.stop()
 
@@ -711,6 +724,10 @@ async def test_model_workers_on_the_real_model(monkeypatch, caplog):
     assert _cosine(short, reference["short"]) >= 0.9999
     assert _cosine(long, reference["head"]) >= 0.9999
     assert reference["long_tokens"] > QUERY_MAX_TOKENS
+    # Cut at QUERY_SENT_MAX_CHARS before it is sent, it embeds as its first
+    # QUERY_MAX_TOKENS tokens do.
+    assert len(_CUT) > query_embedder.QUERY_SENT_MAX_CHARS
+    assert _cosine(cut, reference["cut_head"]) >= 0.9999
     assert any("embedded on its first 256" in r.getMessage() for r in caplog.records)
     assert len(vectors) == 3 and all(len(v) == 1024 for v in vectors)
     assert (
@@ -728,6 +745,7 @@ async def test_model_workers_on_the_real_model(monkeypatch, caplog):
 
 _SHORT = "Why does the nginx upstream time out after the deploy?"
 _LONG = "kafka consumer lag spiked after the deploy and pods were OOMKilled. " * 30
+_CUT = "disk pressure evicted the pod from node-7 at 03:14; " * 250
 
 
 def _cosine(a, b) -> float:
@@ -742,10 +760,13 @@ from faultmaven.infrastructure.embedding_guard import QUERY_MAX_TOKENS
 from faultmaven.infrastructure.model_cache import (
     BGE_M3_MAX_SEQ_LENGTH, BGE_M3_MODEL_ID, encode_texts, model_cache,
 )
-texts, short, long = json.loads(sys.stdin.read())
+texts, short, long, cut = json.loads(sys.stdin.read())
 tokenizer = AutoTokenizer.from_pretrained(BGE_M3_MODEL_ID, local_files_only=True)
-ids = tokenizer(long)["input_ids"]
-head = tokenizer.decode(ids[1 : QUERY_MAX_TOKENS - 1])
+def first_tokens(text):
+    ids = tokenizer(text)["input_ids"]
+    return ids, tokenizer.decode(ids[1 : QUERY_MAX_TOKENS - 1])
+ids, head = first_tokens(long)
+_, cut_head = first_tokens(cut)
 def count(batch):
     ids = tokenizer(
         batch, add_special_tokens=True, truncation=True,
@@ -756,6 +777,7 @@ model = model_cache.get_bge_m3_model()
 print(json.dumps({
     "short": model.encode(short).tolist(),
     "head": model.encode(head).tolist(),
+    "cut_head": model.encode(cut_head).tolist(),
     "long_tokens": len(ids),
     "vectors": encode_texts(model, texts).tolist(),
     "tokens": count(texts),
@@ -774,7 +796,7 @@ async def _in_process_reference(texts) -> dict:
         cwd=worker_process._PACKAGE_ROOT,
         env={**os.environ, "HF_HUB_OFFLINE": "1"},
     )
-    out, _ = await proc.communicate(json.dumps([texts, _SHORT, _LONG]).encode())
+    out, _ = await proc.communicate(json.dumps([texts, _SHORT, _LONG, _CUT]).encode())
     assert proc.returncode == 0
     return json.loads(out)
 
