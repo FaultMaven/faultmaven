@@ -42,6 +42,7 @@ import json
 import pathlib
 import random
 import re
+import shlex
 import string
 
 import pytest
@@ -497,7 +498,22 @@ _MYSQL_FLAGS = [
         "0 2 * * * /usr/local/bin/mysqldump -u backup -pB4ckup! db | gzip > /b.gz",
         "B4ckup!",
     ),
-]
+    # #3180: one-line argument lists, a quoted argument, a quoted part, a
+    # client that is another command's value (read as the shell form is).
+    ('test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-pS3cret"]', "S3cret"),
+    ("test: ['CMD', 'mysqladmin', 'ping', '-pS3cret']", "S3cret"),
+    ('command: ["mysql", "-uroot", "-pS3cret"]', "S3cret"),
+    ("command: [mysql, -uroot, -pS3cret]", "S3cret"),
+    ('{"args":["/usr/bin/mysql","-uroot","-pS3cret"]}', "S3cret"),
+    ("['mysql', '-pa''b']", "a''b"),
+    ('mysql "-pS3cret"', "S3cret"),
+    ("mysqldump '-pS3cret' db", "S3cret"),
+    ("mysql -pab'c d' db", "ab'c d'"),
+    ('mysql -pab"c d"', 'ab"c d"'),
+    ("mysql -uroot -p$'a b' db", "$'a b'"),
+    ("psql -e mysql -pS3cret", "S3cret"),
+]  # fmt: skip
+_MYSQL_3180 = _MYSQL_FLAGS[-12:]
 POSITIVE += [
     (f"mysql-p-{i}", text, "PASSWORD", value)
     for i, (text, value) in enumerate(_MYSQL_FLAGS)
@@ -1023,6 +1039,19 @@ MYSQL_LINES = [
     "--name=mysql -pS3cret",
     "x@mysql -pX",
     "docker run -e DB_HOST=mysql -p3306:3306 img",
+    # #3180: the same in argument lists, and prose and code around a `-p`.
+    '["docker", "run", "-p3306:3306", "mysql"]',
+    '["ssh", "mysql", "-p2222"]',
+    '["mysql", "-u", "root", "-p"]',
+    '["--name", "mysql", "-p3306:3306"]',
+    '["mysql-client", "-pX"]',
+    'Run "mysql" first. Then "-p" makes it prompt for the password.',
+    '["mysql", "-p", "S3cret"]',
+    '["mysql","-p3306","x"]',
+    "[mysql, -ptrue, db]",
+    '["mysql","-p<password>","db"]',
+    'run(["mysql", f"-p{pw}"])',
+    'run(["mysql", "-p" + pw])',
 ]
 
 NEGATIVE = P11 + LINES + REVIEW_LINES + MYSQL_LINES + ["Token: expired"]
@@ -1934,6 +1963,8 @@ def test_the_finder_agrees_with_an_independent_reference():
         "token=" + _JWT + ".",
         "password='x y';[REDACTED:token]_DB_PASSWORD:Optional[str]",
         *_CONTINUED,
+        '["mysql", "--password=A", "-pB"]',
+        '["mysql","--password=A","-pB"]',
     ],
 )
 def test_a_shape_the_round_three_fuzz_found_is_idempotent(sanitizer, text):
@@ -2113,6 +2144,16 @@ _HOSTILE = {
     # looks one character ahead, so a run of them is read once.
     "mysql-separated-clients": (lambda n: "mysql -pA" + ";mysql -pA" * n, 64, 1),
     "mysql-separator-run": (lambda n: "mysql -pa" + "&" * n + "b", 512, 1),
+    # #3180: a client's list of other elements; clients, by path too, each an
+    # attempt that stops at the next; quoted clients that are no element; a
+    # chain of values; open quotes in values.
+    "mysql-list-elements": (lambda n: '["mysql", ' + '"-u", ' * n + '"x"]', 64, 1),
+    "mysql-list-clients": (lambda n: '"mysql", ' * n, 64, 1),
+    "mysql-flow-clients": (lambda n: "mysql, " * n, 64, 1),
+    "mysql-list-path-clients": (lambda n: '"/x/mysql", ' * n, 64, 1),
+    "mysql-list-escaped-quotes": (lambda n: '"mysql \\"a", ' * n, 64, 1),
+    "mysql-list-chained-values": (lambda n: '["mysql", ' + '"-pa", ' * n, 64, 1),
+    "mysql-value-open-quotes": (lambda n: "mysql -pa'b \"c " * n, 64, 1),
 }
 
 
@@ -2510,8 +2551,19 @@ _MYSQL_COSTS = [
     ("mysql -p3306 -pS3cret", []),
     ("mysql -uroot -p`cat pw`", ["`cat"]),
     ("mysql -uroot -pa\\ b db", ["a\\"]),
-    ("mysql -uroot -p$'a b' db", ["$'a"]),
     ("MySQL -pS3cret", []),
+    # #3180: a list over several lines (PR 2 reads it); prose and an option's
+    # value read as a list; a quoted part with more of the word after it; a
+    # value the shell form reads to its run's end; a quoted argument or a list
+    # inside a JSON string.
+    ("- mysqladmin\n- -uroot\n- -pS3cret", []),
+    ('["mysql",\n "-uroot",\n "-pS3cret"]', []),
+    ("mysql, -pfoo", ["foo"]),
+    ("mysql -pa'b c'd db", ["a'b"]),
+    ('["docker","run","--name","mysql","-pS3cret"]', ["S3cret"]),
+    ('test: ["CMD-SHELL", "mysqladmin ping -uroot -pS3cret"]', ['S3cret"]']),
+    ('{"cmd": "mysql \\"-pS3cret\\" db"}', []),
+    ('{"x": "[\\"mysql\\", \\"-pS3cret\\"]"}', []),
 ]
 
 
@@ -2554,6 +2606,11 @@ _MYSQL_EVERY_VALUE = [
     ("mysql --password=a;b -pS3cret", ["a;b", "S3cret"]),
     ("mysql api_key=abc/<PASSWORD_0123> -pA&B", ["abc/<PASSWORD_0123>", "A&B"]),
     ("mariadb-dump --token=a|b \\\n -p'q r' -pOther", ["a|b", "q r", "Other"]),
+    # #3180: a list's every `-p` element, and a quoted argument's.
+    ('["/usr/bin/mysql", "-pWv5", "db", "-pQz7"]', ["Wv5", "Qz7"]),
+    ('["mysql", "--password=Wv5", "-pQz7"]', ['Wv5",', "Qz7"]),
+    ("[mysql,-p<X>,-pWv5 , '-pq r']", ["Wv5", "q r"]),
+    ("mysql \"-pWv5\" -h db '-pQz7'", ["Wv5", "Qz7"]),
 ]
 
 
@@ -2567,6 +2624,80 @@ def test_every_glued_value_of_a_mysql_command_is_read(sanitizer, text, values):
         _scrub_title_source(text, sanitizer),
     ):
         assert not any(value in out for value in values), out
+
+
+@pytest.mark.parametrize("text,value", _MYSQL_3180)
+def test_a_list_or_quoted_value_is_read_to_its_end(text, value):
+    """#3180: the span is the value exactly, as typed, no quote around it."""
+    assert [v for _, v in _spans(text)] == [value]
+
+
+def _list_forms(words: list) -> list:
+    """``words`` as a JSON array, spaced and compact, a single-quoted array
+    and, when no word holds a flow indicator, a YAML flow sequence."""
+    quoted = ", ".join("'" + w.replace("'", "''") + "'" for w in words)
+    forms = [json.dumps(words), json.dumps(words, separators=(",", ":"))]
+    forms.append(f"[{quoted}]")
+    if not any(set(w) & set(",[]{}\"'") for w in words):
+        forms.append(f"[{', '.join(words)}]")
+    return forms
+
+
+#: Shell syntax a list does not have: operators, redirections, continuations
+#: (a recipe's `@` is on a line of its own), `KEY=cmd`, and commands already
+#: inside JSON or a list.
+_SHELL_ONLY = re.compile(
+    r"""[|;&\n]|\s[<>]\s|\[["'a-z]|\{"|(?<![\w-])\w+=(?:/|mysql)"""
+)
+
+
+def test_a_list_reads_what_its_shell_form_reads():
+    """The #3180 parity oracle: every operator-free row, as each list form,
+    reads exactly the typed password, and a negative row reads nothing."""
+    forms, differ = [], []
+    for text, value in [*((t, None) for t in MYSQL_LINES), *_MYSQL_FLAGS]:
+        if _SHELL_ONLY.search(text):
+            continue
+        words = shlex.split(text)
+        if value is not None and f"-p{value}" not in words:
+            continue  # a quoted part: the list holds the word unquoted
+        for form in _list_forms(words):
+            forms.append(form)
+            if [v for _, v in _spans(form)] != ([value] if value else []):
+                differ.append((form, _spans(form)))
+    assert differ == [] and len(forms) > 200, differ[:3]
+
+
+_LIST_WORDS = [
+    "mysql", "/usr/bin/mysqldump", "-uroot", "-p", "-p3306", "-p<X>", "-pS3cret",
+    "-pa b", "--password=A", "db", "it's", 'say "hi"', "a\\b", "İ", "10.0.0.5",
+]  # fmt: skip
+
+
+def test_lists_are_idempotent_and_gated_alike_on_every_path(sanitizer):
+    """#3180: lists of clients, values, exempt and placeholder elements, in
+    every form, change nothing a second pass, the ungated scan or the
+    reference reads."""
+    rng = random.Random("3180-lists")
+    differ = []
+    for _ in range(600):
+        words = [rng.choice(_LIST_WORDS) for _ in range(rng.randint(2, 6))]
+        form = rng.choice(_list_forms(words) + [", ".join(words)])
+        for text in (form, f"cmd: {form}\n", f'{{"args": {form}}}'):
+            if find_redaction_spans(text, _UNGATED) != find_redaction_spans(
+                text, SANITIZER_PATTERNS
+            ) or find_redaction_spans(text, SECRET_PATTERNS) != _reference_spans(
+                text, SECRET_PATTERNS
+            ):
+                differ.append(("gated", text))
+            for path in (
+                lambda x: sanitizer.apply_regex_redaction(x, {}),
+                lambda x: redact_sensitive_content(x)[0],
+            ):
+                once = path(text)
+                if path(once) != once:
+                    differ.append(("idempotent", text))
+    assert differ == [], differ[:3]
 
 
 _COMMAND_WORDS = [

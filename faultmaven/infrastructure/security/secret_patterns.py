@@ -182,10 +182,9 @@ _NON_SECRET_WORDS = (
     r"yes|no|true|false|null|required|expired|n/a|incorrect|invalid_grant"
     r"|changed|rotated|missing|not|str|optional\[str\]"
 )
+_STATUS = rf"{_NON_SECRET_WORDS}|\*{{3,}}"
 _NOT_A_STATUS = (
-    _not_the_whole_value(
-        rf"{_NON_SECRET_WORDS}|\*{{3,}}", r"""["']?[.,;:!?)\]}]*(?:\s|\Z)"""
-    )
+    _not_the_whole_value(_STATUS, r"""["']?[.,;:!?)\]}]*(?:\s|\Z)""")
     + rf"""(?!""{_QUOTED_END})"""
 )
 #: The value, and nothing else: it is the span replaced, so the key and a
@@ -444,30 +443,39 @@ _MYSQL_CLIENT = (
 _N = rf"""(?!{_MYSQL_CLIENT}["']?+(?=[ \t]|\\\r?\n))"""
 #: A placeholder-shaped `-p` value, as a pass writes one (a placeholder, a
 #: marker, a stand-in): read past, a raw `<password>` too.
-_READ_VALUE = (
-    r"""["']?+(?:<[A-Za-z][\w-]*>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]"""
-    r"""|\[[A-Z][A-Z0-9_]*_REDACTED\])["']?+[,;.)\]}]*+(?=\s|\\\r?\n|\Z)"""
-)
+_PLACEHOLDER = r"(?:<[A-Za-z][\w-]*>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\])"
+_READ_VALUE = rf"""["']?+{_PLACEHOLDER}["']?+[,;.)\]}}]*+(?=\s|\\\r?\n|\Z)"""
 #: One word of the command: a quoted argument, read whole, or a run to a
 #: blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes the next character
-#: (`\"` is no quote). Never a glued `-p…` unless placeholder-shaped: that
-#: is the value, or, exempt, where the read ends.
+#: (`\"` is no quote). Never a glued `-p…`, quoted or not, unless
+#: placeholder-shaped: that is the value, or, exempt, where the read ends.
 _COMMAND_WORD = (
-    rf"""(?!-p(?!{_READ_VALUE}|\\\r?\n)\S)(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
+    rf"""(?!["']?+-p(?!{_READ_VALUE}|\\\r?\n|["'](?:\s|\Z))\S)"""
+    rf"""(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
     rf"""(?:{_N}[^'\r\n])*+'|{_N}(?:[^\s|;&"'\\]|\\{_N}[^\r\n]|(?<=>)&|&(?=>)))++"""
 )
 #: A `-p` value that is, whole, a port or a port mapping (`-p3306:3306/tcp`,
 #: `-p127.0.0.1:80:80`, `-p1-1000`), as `docker run` and `nmap` write one.
-_NOT_A_PORT = _not_the_whole_value(
+_PORT = (
     r"(?:(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]{2,45}\]):)?"
     r"\d{1,5}(?:[-,]\d{1,5})*(?::\d{1,5}(?:[-,]\d{1,5})*)?(?:/(?:tcp|udp))?"
 )
-#: The value as ``_VALUE`` reads it, but its run reads `\` as a pair, so only
-#: an unescaped `\` before a newline ends it (the continuation: `-pS3cret\`,
-#: then `-pOther`), and it ends before `;`, `|` or `&` and a client.
+_NOT_A_PORT = _not_the_whole_value(_PORT)
+#: The value as ``_VALUE`` reads it, but its run is a shell word: a quoted part
+#: that ends the word is the value's (`-pab'c d'`, #3180), `\` reads a pair,
+#: so only an unescaped `\` before a newline ends it (the continuation:
+#: `-pS3cret\`, then `-pOther`), and it ends before `;`, `|` or `&` and a
+#: client. A quoted argument (`"-pS3cret"`, ``argq``) is its value's quote.
+_WORD_END = r"(?=[\s;|&]|\\\r?\n|\Z)"
 _COMMAND_VALUE = (
     (_NOT_A_PORT + _VALUE)
-    .replace(r"\S", rf"(?:(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))")
+    .replace(r"""(?P<quote>["'])?""", r"""(?P<quote>(?(argq)|["']))?""")
+    .replace("(?P=quote)", "(?(argq)(?P=argq)|(?P=quote))")
+    .replace(
+        r"\S",
+        rf"""(?:"(?:\\[^\r\n]|[^"\\\r\n])*+"{_WORD_END}|'[^'\r\n]*+'{_WORD_END}|"""
+        rf"(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))",
+    )
     .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
 )
 #: The next glued `-p<password>`, after the command's other words: on its
@@ -476,10 +484,34 @@ _COMMAND_VALUE = (
 #: read on from the last (``_chained``), so every value is one span.
 _MYSQL_NEXT_FLAG = (
     rf"(?:[ \t]++{_COMMAND_WORD})*?(?:[ \t]*+\\\r?\n[ \t]*+"
-    rf"(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)?-p(?!\\\r?\n)"
-    rf"|[ \t]++-p(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n))){_COMMAND_VALUE}"
+    rf"(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)?(?P<cont>)|[ \t]++)"
+    rf"""(?:(?P<argq>["'])-p(?!(?P=argq)|\s)|-p(?(cont)(?!\\\r?\n)"""
+    rf"|(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n)))){_COMMAND_VALUE}"
 )
 _MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
+#: The same client's `-p<password>` in a one-line argument list (#3180): a JSON
+#: or single-quoted array, or a YAML flow sequence (`["mysql", "-pS3cret"]`,
+#: `[mysql, -pS3cret]`). Its elements are quoted strings (`\"` and `''` read
+#: as pairs) or flow scalars, joined by ``_LIST_SEPARATOR``; an element holding
+#: a client before a separator is where the next attempt starts (``_LN``). The
+#: value is the element's content, and its guards end at the element's end.
+_LIST_SEPARATOR = r"[ \t]*+,[ \t]*+"
+_LIST_END = r"""["']?+[ \t]*+(?:[,\[\]{}]|(?![^\r\n]))"""
+_LN = rf"""(?!{_MYSQL_CLIENT}["']?+{_LIST_SEPARATOR})"""
+_LIST_ELEMENT = (
+    rf"""(?!["']?+-p(?!{_PLACEHOLDER}{_LIST_END})[^\s"',\]])"""
+    rf"""(?:"(?:\\{_LN}[^\r\n]|{_LN}[^"\\\r\n])*+"|'(?:''|{_LN}[^'\r\n])*+'"""
+    rf"""|{_LN}[^\s,"'\[\]{{}}](?:{_LN}[^,\[\]{{}}\r\n])*+)"""
+)
+_LIST_NEXT_FLAG = (
+    rf"""(?:{_LIST_SEPARATOR}{_LIST_ELEMENT})*?{_LIST_SEPARATOR}(?P<lq>["'])?+-p"""
+    + "".join(
+        _not_the_whole_value(shape, rf"(?(lq)(?P=lq)|{_LIST_END})")
+        for shape in (_PORT, _STATUS, _REFERENCE)
+    )
+    + r"""(?P<secret>(?(lq)(?:\\[^\r\n]|''|(?!(?P=lq))[^\\\r\n])++"""
+    r"""|[^\s,\[\]{}]++(?:[ \t]++[^\s,\[\]{}]++)*+))(?(lq)(?P=lq))"""
+)
 
 
 def _pattern(
@@ -709,6 +741,15 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         scope="keyed",
         names_a_value=True,
         then=_MYSQL_NEXT_FLAG,
+    ),
+    _pattern(
+        "PASSWORD",
+        rf"""{_MYSQL_CLIENT}["']?+{_LIST_NEXT_FLAG}""",
+        0,
+        ("mysql", "mariadb"),
+        scope="keyed",
+        names_a_value=True,
+        then=_LIST_NEXT_FLAG,
     ),
     # A secret or a token named `namespace/name` is a Kubernetes object, not
     # its value (`Secret: monitoring/grafana-admin not found`).
