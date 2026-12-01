@@ -14,9 +14,17 @@ from pathlib import Path
 import pytest
 import yaml
 
+from faultmaven.container.providers.infrastructure import create_extractors
+from faultmaven.modules.preprocessing import preprocessing_service as ps
+from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors import config_extractor
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
     StructuredConfigExtractor,
+)
+from faultmaven.modules.preprocessing.extractors.utils import (
+    MAX_STORED_EXTRACT_CHARS,
+    kept_upload,
+    unparsed_preview,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
@@ -1199,3 +1207,34 @@ def test_each_set_is_read_for_itself():
 
     assert "BBBBB" not in result.file_extract
     assert result.file_extract.count("  - -p[REDACTED]") == 2
+
+
+SECTION_NAMED_AS_A_KEY = "foo=bar\n[foo]\nx=1\nsigning_key=Zq8vT2mLk4Rw9xYb\n"
+
+
+async def test_a_section_named_as_a_key_is_a_repeat_not_a_crash():
+    """#3193: a [section] whose name a top-level key already holds raised
+    ``TypeError``, its first pair assigned into the key's string, and the
+    upload took the error fallback. It is a repeat (#2791): reported as one,
+    and stored as every repeat is, the upload with the grammar's spans
+    redacted."""
+    reason = _extract(SECTION_NAMED_AS_A_KEY).file_meta["unparsed"]
+    assert reason.startswith("the section [foo] repeats")
+
+    service = ps.PreprocessingService(
+        classifier=DataClassifier(), **create_extractors()
+    )
+    extraction = await service._extract_with_timeout(
+        StructuredConfigExtractor(), SECTION_NAMED_AS_A_KEY, "app.ini", principal="u1"
+    )
+
+    assert extraction.metadata["unparsed"] == reason
+    assert "error" not in extraction.metadata
+    assert (
+        extraction.content
+        == kept_upload(
+            unparsed_preview(SECTION_NAMED_AS_A_KEY, reason, redacted=True),
+            MAX_STORED_EXTRACT_CHARS,
+            redact=True,
+        )[0]
+    )

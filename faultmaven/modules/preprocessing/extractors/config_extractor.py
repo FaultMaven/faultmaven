@@ -504,8 +504,9 @@ class StructuredConfigExtractor:
         many lines are neither blank nor comments, and the first key or
         section that repeats (``None`` when none does): this reading keeps one
         value per key, so a repeat (a systemd unit's several ``Environment=``,
-        an ``.env`` that sets a name twice, a section opened twice) loses the
-        others (#2791). Last, each other non-blank, non-comment line, which it
+        an ``.env`` that sets a name twice, a section opened twice or named
+        as a top-level key, #3193) loses the others (#2791). Last, each other
+        non-blank, non-comment line, which it
         drops, with its 1-based line number (#3031). And, by path, where each
         section name, key and value it keeps starts and the key ends.
         """
@@ -533,7 +534,9 @@ class StructuredConfigExtractor:
                 located[(current_section,)] = (at + 1, at + len(line) - 1, -1)
                 if current_section in result:
                     repeated = repeated or f"section [{current_section}]"
-                result.setdefault(current_section, {})
+                section = result.setdefault(current_section, {})
+                if not isinstance(section, dict):  # a key's name: a repeat (#3193)
+                    section = {}  # its pairs go into a dict of their own
                 continue
 
             # Key=value pair
@@ -547,7 +550,7 @@ class StructuredConfigExtractor:
                 path = (current_section, key) if current_section else (key,)
                 located[path] = (at, at + len(key), start)
 
-                target = result[current_section] if current_section else result
+                target = section if current_section else result
                 if key in target:
                     repeated = repeated or f"key {key!r}"
                 target[key] = value
