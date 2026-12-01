@@ -9,13 +9,14 @@ the vector (1024 finite float32) before the lock frees, all under the
 caller's deadline. The caller awaits it shielded, so a caller cancelled leaves
 it to that deadline, and an answer always reaches the exchange that asked.
 A query is sent only while ``QUERY_SEND_MIN_SECONDS`` of its deadline remain;
-otherwise, or past the deadline while waiting for the lock or a load, it
-refuses and the worker and its load go on. Past the deadline while the worker
-holds the query, the worker is killed and reaped before the lock frees. That,
-a start passing ``QUERY_START_SECONDS``, a load failure, an exit, or an answer
-malformed, mismatched or past its limit ends the worker, each logged with its
-reason and exit code; a respawn follows a backoff (1 s, doubling to 60 s,
-reset only by a good answer) during which queries refuse.
+otherwise (logged with the time left), or past the deadline while waiting
+for the lock or a load, it refuses and the worker and its load go on. Past
+the deadline while the worker holds the query, the worker is killed and reaped
+before the lock frees. That, a start passing ``QUERY_START_SECONDS``, a load
+failure, an exit, or an answer malformed, mismatched or past its limit ends
+the worker, each logged with its reason and exit code; a respawn follows a
+backoff (1 s, doubling to 60 s, reset only by a good answer) during which
+queries refuse.
 """
 
 import asyncio
@@ -206,7 +207,14 @@ class QueryWorker:
             self._lock.release()
 
     async def _ask(self, proc: Any, text: str, deadline: float) -> List[float]:
-        if deadline - self.loop.time() < QUERY_SEND_MIN_SECONDS:
+        left = deadline - self.loop.time()
+        if left < QUERY_SEND_MIN_SECONDS:
+            logger.warning(
+                "A query with %.1f s of its deadline left, under the %.1f s send "
+                "floor, was refused unsent",
+                left,
+                QUERY_SEND_MIN_SECONDS,
+            )
             raise QueryEmbedTimeout("too little of the deadline left to send")
         n, done = next(self._ids), False
         request = {"id": n, "q": text[:QUERY_SENT_MAX_CHARS]}

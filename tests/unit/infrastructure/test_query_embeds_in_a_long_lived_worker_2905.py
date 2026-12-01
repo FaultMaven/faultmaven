@@ -362,6 +362,50 @@ async def test_each_exchange_forwards_up_to_the_record_cap(stub, caplog):
     assert dropped == ["11 more log records were not forwarded"] * 2
 
 
+async def test_a_stopped_worker_spawns_nothing_after_its_backoff(stub, monkeypatch):
+    """``stop()`` reaps the worker with no respawn behind it: no backoff is
+    pending, and the loop run past the backoff (50 ms) spawns nothing."""
+    spawned = []
+    real = query_embedder._spawn
+
+    async def record(module, start):
+        spawned.append(module)
+        return await real(module, start)
+
+    monkeypatch.setattr(query_embedder, "_spawn", record)
+    await query_embedder.start()
+    worker = _worker()
+    await query_embedder.stop()
+    pending = worker._respawn is not None and not worker._respawn.cancelled()
+    await asyncio.sleep(10 * query_embedder.QUERY_BACKOFF_FIRST_SECONDS)
+
+    assert (pending, len(spawned), worker.proc) == (False, 1, None)
+
+
+async def test_a_start_after_an_exchange_past_its_output_limit_is_not_refused(
+    stub, caplog
+):
+    """A loud query's log records pass the output limit within its exchange;
+    the respawned worker's start counts its own bytes, not those."""
+    with pytest.raises(QueryEmbedUnavailable, match="output limit"):
+        await _query("loud")
+    await asyncio.wait_for(_until(lambda: _worker()._start is not None), 30)
+
+    assert await _query("next") == echo("next")
+
+
+async def test_the_worker_resets_its_record_cap_before_ready(stub, caplog):
+    """A load that logs 60 records forwards 50 and counts the other 10 before
+    ``ready``, so the first query's own record is forwarded."""
+    caplog.set_level(logging.WARNING)
+    stub("chatty_load")
+    await query_embedder.start()
+    assert await _query("first") == echo("first")
+
+    assert "10 more log records were not forwarded" in caplog.messages
+    assert [m for m in caplog.messages if m.startswith(query_worker_stub.ENTERED)]
+
+
 async def test_a_query_with_too_little_deadline_left_is_not_sent(
     stub, monkeypatch, caplog
 ):
@@ -372,6 +416,8 @@ async def test_a_query_with_too_little_deadline_left_is_not_sent(
     with pytest.raises(QueryEmbedTimeout, match="too little"):
         await _query("never sent", 1.0)
 
+    floor = [m for m in caplog.messages if "under the 5.0 s send floor" in m]
+    assert len(floor) == 1, caplog.messages
     assert _worker().proc is proc and proc.returncode is None
     assert not [m for m in caplog.messages if m.startswith(query_worker_stub.ENTERED)]
     assert await _query("next") == echo("next")
