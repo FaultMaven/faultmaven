@@ -14,6 +14,10 @@ print. It renders the whole block. The held need, its mark and ``DECLINE_STILL_B
 from ``pending_symptom_check`` whatever readiness answered, and
 ``declined_stands``; S2b-1b-i). A need whose text does not read raises, so
 the call site prints the declared ``OMITTED`` line, never an empty need.
+After the legs it prints the record's readiness (``resolution.verdict`` and
+``reason``, and the gaps of ``documentation_gaps``), the values alone after
+one label (#3140 S4c-4, ruling D2); a reason ``RESOLUTION_MODEL_TEXT`` lacks
+raises, so the call site omits the block, as for a need.
 
 Where it may differ from a fresh read, it prints the record's: an attempt's
 carried ``accepted_in_turn``, and a carried FAILED attempt whose action no
@@ -35,9 +39,11 @@ from faultmaven.modules.case.contracts import (
     PendingCheckReason,
     RecheckReason,
     ResolutionOutcome,
+    ResolutionReason,
 )
 
 from .needs import NeedsView, _truncate_request_text
+from .prompt_state import RESOLUTION_MODEL_TEXT
 from .rechecks import recheck_text, recorded_why
 
 #: The latest attempts shown.
@@ -308,6 +314,26 @@ def _mitigation_lines(outcome: CaseOutcome, fresh) -> list[str]:
     ]
 
 
+#: The readiness line's label, the one model-facing string the line adds
+#: (#3140 S4c-4, ruling D2): the record's values follow it.
+READINESS_LABEL = "Resolution readiness (the engine's):"
+
+
+def _readiness_line(resolution: ResolutionOutcome) -> str:
+    """The record's readiness, its values alone: the verdict, the reason
+    (``RESOLUTION_MODEL_TEXT``, indexed) and, for ``documentation_gaps``, its
+    gaps. ``missing`` is not printed: its phrases are addressed to the user,
+    and the codes carry the verdict."""
+    line = (
+        f"{READINESS_LABEL} {resolution.verdict.value}, "
+        f"{RESOLUTION_MODEL_TEXT[resolution.reason]}"
+    )
+    gaps = [gap.value for gap in resolution.confirmation_gaps]
+    if resolution.reason == ResolutionReason.DOCUMENTATION_GAPS and gaps:
+        line += "; gaps: " + ", ".join(gaps)
+    return line
+
+
 #: The held mark's addition while the user's decline of the resolution
 #: stands: the answer alone does not lapse it (``offers.decline_stands``).
 DECLINE_STILL_BINDS = (
@@ -374,7 +400,9 @@ def render_fix_verification(
     """The block's lines, its tags included, or None where no block is shown:
     in TREATMENT, and in MITIGATION once a SOLUTION or the mitigation's
     attempt is dated; with only the mitigation dated, its lines alone and no
-    needs (#2100). ``needs`` is called only where the need lines print."""
+    needs (#2100). The readiness line prints wherever the legs print, after
+    them and before the needs, which the cap cuts first. ``needs`` is called
+    only where the need lines print."""
     stage = (
         identity.current_stage if identity.state == CaseState.INVESTIGATING else None
     )
@@ -405,6 +433,7 @@ def render_fix_verification(
             else ["Fix attempts: none recorded"]
         ),
         *_leg_lines(outcome, attempts, fresh),
+        _readiness_line(outcome.resolution),
         *_need_lines(outcome.resolution, needs(), content),
         CLOSE_TAG,
     )

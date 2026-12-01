@@ -9,7 +9,9 @@ cited basis withheld after an off-cause attempt, a repeated pending why, each
 re-check reason's text no parity fixture renders in the block, an id list and
 a description past their bounds, and a problem-gone row outside the latest
 window. ``NEEDS`` adds one per need line or mark (S2b-1b-i). ``DECLARED``
-adds one fixture per declared difference.
+adds one fixture per declared difference, but the readiness line's (#3140
+S4c-4): every block that prints the legs shows it, so its entry names a
+fixture of ``NEEDS`` and adds none.
 
 ``render_all`` renders each through ``build_fix_verification_block``. Its
 output on ``main`` is ``fix_verification_oracle_2811.json``, captured by
@@ -349,6 +351,7 @@ DECLARED = {
     "accepted_in_turn": ("D:carried_turn", _carried_turn),
     "gone_action": ("D:gone_action", _gone_action),
     "omitted": ("D:omitted", _unreadable_record),
+    "resolution_readiness": ("N:held_pending", NEEDS["N:held_pending"]),
 }
 
 #: Every fixture, by name: the parity corpus's 26, the added ones, then the

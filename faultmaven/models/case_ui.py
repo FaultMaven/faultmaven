@@ -19,7 +19,10 @@ from faultmaven.models.api_models import (
     ProgressTransparencyInfo,
 )
 from faultmaven.modules.case.domain.models.conclusion import ConfidenceLevel
-from faultmaven.modules.case.domain.models.hypothesis import HypothesisState
+from faultmaven.modules.case.domain.models.hypothesis import (
+    HypothesisCategory,
+    HypothesisState,
+)
 from faultmaven.modules.case.domain.models.lifecycle import (
     CaseState,
     ClosureReason,
@@ -228,14 +231,23 @@ class EvidenceSummary(BaseModel):
 
 
 class RootCauseSummary(BaseModel):
-    """Root cause information for RESOLVED phase."""
+    """Root cause information for a RESOLVED or CLOSED case."""
 
-    description: str = Field(description="What caused the problem", max_length=1000)
+    description: str = Field(
+        description="The root cause the case concluded, or 'No root cause was "
+        "recorded.' when it concluded none",
+        max_length=1000,
+    )
 
-    root_cause_id: str = Field(description="Root cause identifier")
+    root_cause_id: str = Field(
+        description="When the case concluded a cause, the id of its first "
+        "VALIDATED hypothesis, else of the standing hypothesis the conclusion "
+        "named; otherwise 'unknown'"
+    )
 
     category: str = Field(
-        description="Category: code | config | environment | network | data | hardware | external | human | other",
+        description="The category of the hypothesis `root_cause_id` names, else "
+        "'other': " + " | ".join(c.value for c in HypothesisCategory),
         max_length=100,
     )
 
@@ -257,15 +269,24 @@ class RootCauseSummary(BaseModel):
 
 
 class SolutionSummary(BaseModel):
-    """Solution information for RESOLVED phase."""
+    """Solution information for a RESOLVED or CLOSED case."""
 
     description: str = Field(
-        description="What was done to fix the problem", max_length=2000
+        description="The last fix the case's outcome record holds as executed, "
+        "or 'No fix was recorded as executed.'. The record is read only when it "
+        "was folded under the case's current state; otherwise this reads as no fix",
+        max_length=2000,
     )
 
-    applied_at: datetime = Field(description="When solution was applied")
+    applied_at: datetime = Field(
+        description="A RESOLVED case's `resolved_at`; a CLOSED case has none, so "
+        "its last update: nothing records when a fix ran"
+    )
 
-    applied_by: str = Field(description="Who applied the solution (user_id or 'agent')")
+    applied_by: str = Field(
+        description="The case's effective driver (user_id, ADR-020 D6): nothing "
+        "records who ran a fix"
+    )
 
 
 # Not named ``VerificationStatus``: that collides with the enum of the same
@@ -275,24 +296,39 @@ class SolutionSummary(BaseModel):
 # this component's `description` in the OpenAPI document, so it describes the
 # model rather than explaining the naming.
 class SolutionVerificationData(BaseModel):
-    """Solution verification details for RESOLVED phase."""
+    """Solution verification details for a RESOLVED or CLOSED case."""
 
-    verified: bool = Field(description="Whether solution effectiveness was verified")
+    verified: bool = Field(
+        description="Whether the case's outcome record, folded under the case's "
+        "current state, holds rows confirming the fix; on a CLOSED case, only when "
+        "its closure is on record and the close declined that confirmed resolution "
+        "(`resolution_declined`). False with no such record"
+    )
 
     verification_method: str = Field(
-        description="How verification was done", max_length=500
+        description="'Evidence recorded in the case' when verified; else 'Not "
+        "verified' on a CLOSED case whose closure is on record; else 'Not "
+        "recorded', as with no outcome record folded under the case's current state",
+        max_length=500,
     )
 
     details: str = Field(
-        description="Verification details and metrics", max_length=1000
+        description='"The case\'s outcome was not recorded." with no outcome '
+        "record folded under the case's current state, or on a CLOSED case with no "
+        "closure on it; on a CLOSED case whose closure is on record, the closure's "
+        "statement (its label where the record holds none); on a RESOLVED case, a "
+        "sentence on whether the fix was confirmed",
+        max_length=1000,
     )
 
 
 class ResolutionSummary(BaseModel):
-    """Overall resolution metrics for RESOLVED phase."""
+    """Overall resolution metrics for a RESOLVED or CLOSED case."""
 
     total_duration_minutes: int = Field(
-        ge=0, description="Total time from case creation to resolution"
+        ge=0,
+        description="Minutes from case creation to `resolved_at`; 0 for a CLOSED "
+        "case, which has no `resolved_at`",
     )
 
     milestones_completed: int = Field(
@@ -306,17 +342,23 @@ class ResolutionSummary(BaseModel):
         ),
     )
 
-    hypotheses_tested: int = Field(ge=0, description="Number of hypotheses tested")
+    hypotheses_tested: int = Field(
+        ge=0,
+        description="Every hypothesis except one RETIRED with no evidence linked "
+        "and no chain",
+    )
 
     evidence_collected: int = Field(ge=0, description="Total evidence items collected")
 
     key_insights: List[str] = Field(
-        default_factory=list, description="Key learnings from this investigation"
+        default_factory=list,
+        description="Up to five of the concluded cause's contributing factors (its "
+        "co-necessary conditions); empty without a conclusion",
     )
 
 
 class ReportAvailability(BaseModel):
-    """Report generation availability status for RESOLVED phase."""
+    """Report generation availability status for a RESOLVED or CLOSED case."""
 
     report_type: str = Field(
         description="Type: resolution_summary | closure_summary | runbook",
@@ -324,13 +366,15 @@ class ReportAvailability(BaseModel):
     )
 
     status: str = Field(
-        description="Status: available | recommended | in_progress | not_applicable",
+        description="A summary report: auto_generated | skipped. A runbook: "
+        "available (published) | draft",
         max_length=50,
     )
 
     reason: Optional[str] = Field(
         default=None,
-        description="Reason for status (e.g., why recommended)",
+        description="A summary report: how it was generated, or why it was "
+        "skipped. A runbook: its title",
         max_length=500,
     )
 
@@ -614,16 +658,16 @@ class CaseUIResponse_Investigating(BaseModel):
 
 class CaseUIResponse_Resolved(BaseModel):
     """
-    UI response for RESOLVED phase.
+    UI response for a RESOLVED or CLOSED case.
 
     Focus: Resolution summary, root cause, solution applied, verification.
-    Investigation complete, case closed with solution.
     """
 
     case_id: str = Field(description="Case identifier")
 
     state: Literal[CaseState.RESOLVED, CaseState.CLOSED] = Field(
-        description="Case terminal state: 'resolved' (with solution) or 'closed' (without investigation)",
+        description="The case's terminal state, 'resolved' or 'closed'. A closed "
+        "case may carry an investigation",
     )
 
     title: str = Field(description="Case title", max_length=200)
@@ -658,7 +702,10 @@ class CaseUIResponse_Resolved(BaseModel):
 
     updated_at: datetime = Field(description="Last update timestamp")
 
-    resolved_at: datetime = Field(description="When case was resolved")
+    resolved_at: datetime = Field(
+        description="A RESOLVED case's `resolved_at`; a CLOSED case has none, so "
+        "its last update"
+    )
 
     uploaded_files_count: int = Field(default=0, description="Number of uploaded files")
 
@@ -676,21 +723,25 @@ class CaseUIResponse_Resolved(BaseModel):
 
     problem_statement: Optional[str] = Field(
         default=None,
-        description="Confirmed problem statement carried over from INQUIRY (sourced from case.description).",
+        description="The case's problem statement (`case.description`), null when "
+        "empty. A case closed from INQUIRY confirmed no statement.",
         max_length=1000,
     )
 
     # ============================================================
     # Resolution-Specific Fields
     # ============================================================
-    root_cause: RootCauseSummary = Field(description="What caused the problem")
+    root_cause: RootCauseSummary = Field(
+        description="The root cause the case concluded, if any"
+    )
 
     solution_applied: SolutionSummary = Field(
-        description="Solution that fixed the problem"
+        description="The last executed fix, as `SolutionSummary.description` " "states"
     )
 
     verification_status: SolutionVerificationData = Field(
-        description="How solution effectiveness was verified"
+        description="Whether the fix is confirmed, as `SolutionVerificationData` "
+        "states"
     )
 
     resolution_summary: ResolutionSummary = Field(
@@ -699,7 +750,9 @@ class CaseUIResponse_Resolved(BaseModel):
 
     reports_available: List[ReportAvailability] = Field(
         default_factory=list,
-        description="Available reports (incident report, post-mortem, runbook)",
+        description="The case's summary report (resolution or closure), then its "
+        "runbooks, drafted or published, where the deployment runs the conversion "
+        "service",
     )
 
     problem_verification: Optional[ProblemVerificationData] = Field(

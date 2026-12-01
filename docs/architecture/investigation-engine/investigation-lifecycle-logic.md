@@ -1269,7 +1269,9 @@ written*, as amended by #2811, ruled 2026-11-15):
   (`content_by_id`: a proposed action's description, a need's current
   request text; never a row), the window verdicts the deciders read (the
   carried view, #3046 S3a-2; `FixVerificationFresh`) and the needs pool
-  (`narration.needs.NeedsView`).
+  (`narration.needs.NeedsView`). After the legs it prints the record's
+  readiness, `resolution.verdict` and `reason` as their values
+  (`RESOLUTION_MODEL_TEXT`, pin 6's model half, #3140 S4c-4).
   A need's state is the pool's own, never an outcome fact (ruled 2026-11-17),
   so the narrators read it through that one typed, text-free view, read at
   most once per prompt assembly; the held need, why it holds

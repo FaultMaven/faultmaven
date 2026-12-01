@@ -2590,7 +2590,7 @@
         "type": "object"
       },
       "CaseUIResponse_Resolved": {
-        "description": "UI response for RESOLVED phase.\n\nFocus: Resolution summary, root cause, solution applied, verification.\nInvestigation complete, case closed with solution.",
+        "description": "UI response for a RESOLVED or CLOSED case.\n\nFocus: Resolution summary, root cause, solution applied, verification.",
         "properties": {
           "case_id": {
             "description": "Case identifier",
@@ -2643,7 +2643,7 @@
                 "type": "null"
               }
             ],
-            "description": "Confirmed problem statement carried over from INQUIRY (sourced from case.description).",
+            "description": "The case's problem statement (`case.description`), null when empty. A case closed from INQUIRY confirmed no statement.",
             "title": "Problem Statement"
           },
           "problem_verification": {
@@ -2658,7 +2658,7 @@
             "description": "Where the problem statement stood when the case ended, as on the INVESTIGATING response: a case closed as `closed_false_alarm` carries `invalidated` with its `invalidation_finding`, and a statement a revision or an edit changed carries `original_problem_statement`. Null for a case closed from INQUIRY, which confirmed no statement."
           },
           "reports_available": {
-            "description": "Available reports (incident report, post-mortem, runbook)",
+            "description": "The case's summary report (resolution or closure), then its runbooks, drafted or published, where the deployment runs the conversion service",
             "items": {
               "$ref": "#/components/schemas/ReportAvailability"
             },
@@ -2670,21 +2670,21 @@
             "description": "Overall resolution metrics and insights"
           },
           "resolved_at": {
-            "description": "When case was resolved",
+            "description": "A RESOLVED case's `resolved_at`; a CLOSED case has none, so its last update",
             "format": "date-time",
             "title": "Resolved At",
             "type": "string"
           },
           "root_cause": {
             "$ref": "#/components/schemas/RootCauseSummary",
-            "description": "What caused the problem"
+            "description": "The root cause the case concluded, if any"
           },
           "solution_applied": {
             "$ref": "#/components/schemas/SolutionSummary",
-            "description": "Solution that fixed the problem"
+            "description": "The last executed fix, as `SolutionSummary.description` states"
           },
           "state": {
-            "description": "Case terminal state: 'resolved' (with solution) or 'closed' (without investigation)",
+            "description": "The case's terminal state, 'resolved' or 'closed'. A closed case may carry an investigation",
             "enum": [
               "resolved",
               "closed"
@@ -2720,7 +2720,7 @@
           },
           "verification_status": {
             "$ref": "#/components/schemas/SolutionVerificationData",
-            "description": "How solution effectiveness was verified"
+            "description": "Whether the fix is confirmed, as `SolutionVerificationData` states"
           }
         },
         "required": [
@@ -5898,7 +5898,7 @@
         "type": "object"
       },
       "ReportAvailability": {
-        "description": "Report generation availability status for RESOLVED phase.",
+        "description": "Report generation availability status for a RESOLVED or CLOSED case.",
         "properties": {
           "reason": {
             "anyOf": [
@@ -5910,7 +5910,7 @@
                 "type": "null"
               }
             ],
-            "description": "Reason for status (e.g., why recommended)",
+            "description": "A summary report: how it was generated, or why it was skipped. A runbook: its title",
             "title": "Reason"
           },
           "report_type": {
@@ -5920,7 +5920,7 @@
             "type": "string"
           },
           "status": {
-            "description": "Status: available | recommended | in_progress | not_applicable",
+            "description": "A summary report: auto_generated | skipped. A runbook: available (published) | draft",
             "maxLength": 50,
             "title": "Status",
             "type": "string"
@@ -6207,7 +6207,7 @@
         "type": "object"
       },
       "ResolutionSummary": {
-        "description": "Overall resolution metrics for RESOLVED phase.",
+        "description": "Overall resolution metrics for a RESOLVED or CLOSED case.",
         "properties": {
           "evidence_collected": {
             "description": "Total evidence items collected",
@@ -6216,13 +6216,13 @@
             "type": "integer"
           },
           "hypotheses_tested": {
-            "description": "Number of hypotheses tested",
+            "description": "Every hypothesis except one RETIRED with no evidence linked and no chain",
             "minimum": 0.0,
             "title": "Hypotheses Tested",
             "type": "integer"
           },
           "key_insights": {
-            "description": "Key learnings from this investigation",
+            "description": "Up to five of the concluded cause's contributing factors (its co-necessary conditions); empty without a conclusion",
             "items": {
               "type": "string"
             },
@@ -6236,7 +6236,7 @@
             "type": "integer"
           },
           "total_duration_minutes": {
-            "description": "Total time from case creation to resolution",
+            "description": "Minutes from case creation to `resolved_at`; 0 for a CLOSED case, which has no `resolved_at`",
             "minimum": 0.0,
             "title": "Total Duration Minutes",
             "type": "integer"
@@ -6341,10 +6341,10 @@
         "type": "object"
       },
       "RootCauseSummary": {
-        "description": "Root cause information for RESOLVED phase.",
+        "description": "Root cause information for a RESOLVED or CLOSED case.",
         "properties": {
           "category": {
-            "description": "Category: code | config | environment | network | data | hardware | external | human | other",
+            "description": "The category of the hypothesis `root_cause_id` names, else 'other': code | config | environment | network | data | database | hardware | security | external | human | other",
             "maxLength": 100,
             "title": "Category",
             "type": "string"
@@ -6362,13 +6362,13 @@
             "type": "boolean"
           },
           "description": {
-            "description": "What caused the problem",
+            "description": "The root cause the case concluded, or 'No root cause was recorded.' when it concluded none",
             "maxLength": 1000,
             "title": "Description",
             "type": "string"
           },
           "root_cause_id": {
-            "description": "Root cause identifier",
+            "description": "When the case concluded a cause, the id of its first VALIDATED hypothesis, else of the standing hypothesis the conclusion named; otherwise 'unknown'",
             "title": "Root Cause Id",
             "type": "string"
           }
@@ -6823,21 +6823,21 @@
         "type": "object"
       },
       "SolutionSummary": {
-        "description": "Solution information for RESOLVED phase.",
+        "description": "Solution information for a RESOLVED or CLOSED case.",
         "properties": {
           "applied_at": {
-            "description": "When solution was applied",
+            "description": "A RESOLVED case's `resolved_at`; a CLOSED case has none, so its last update: nothing records when a fix ran",
             "format": "date-time",
             "title": "Applied At",
             "type": "string"
           },
           "applied_by": {
-            "description": "Who applied the solution (user_id or 'agent')",
+            "description": "The case's effective driver (user_id, ADR-020 D6): nothing records who ran a fix",
             "title": "Applied By",
             "type": "string"
           },
           "description": {
-            "description": "What was done to fix the problem",
+            "description": "The last fix the case's outcome record holds as executed, or 'No fix was recorded as executed.'. The record is read only when it was folded under the case's current state; otherwise this reads as no fix",
             "maxLength": 2000,
             "title": "Description",
             "type": "string"
@@ -6852,22 +6852,22 @@
         "type": "object"
       },
       "SolutionVerificationData": {
-        "description": "Solution verification details for RESOLVED phase.",
+        "description": "Solution verification details for a RESOLVED or CLOSED case.",
         "properties": {
           "details": {
-            "description": "Verification details and metrics",
+            "description": "\"The case's outcome was not recorded.\" with no outcome record folded under the case's current state, or on a CLOSED case with no closure on it; on a CLOSED case whose closure is on record, the closure's statement (its label where the record holds none); on a RESOLVED case, a sentence on whether the fix was confirmed",
             "maxLength": 1000,
             "title": "Details",
             "type": "string"
           },
           "verification_method": {
-            "description": "How verification was done",
+            "description": "'Evidence recorded in the case' when verified; else 'Not verified' on a CLOSED case whose closure is on record; else 'Not recorded', as with no outcome record folded under the case's current state",
             "maxLength": 500,
             "title": "Verification Method",
             "type": "string"
           },
           "verified": {
-            "description": "Whether solution effectiveness was verified",
+            "description": "Whether the case's outcome record, folded under the case's current state, holds rows confirming the fix; on a CLOSED case, only when its closure is on record and the close declined that confirmed resolution (`resolution_declined`). False with no such record",
             "title": "Verified",
             "type": "boolean"
           }
