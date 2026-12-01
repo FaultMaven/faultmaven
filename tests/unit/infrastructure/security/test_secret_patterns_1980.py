@@ -520,6 +520,12 @@ _MYSQL_3180 = [
     ('mysql "-p"S3cret', "S3cret"),
     ('mysql "-p S3cret"', " S3cret"),
     ("[mysql, -p S3cret]", " S3cret"),
+    # The #3189 delta: an argument whose word goes on is the word; `\"`
+    # quoted parts inside a word in a JSON string.
+    ('mysql "-p3306"x', '3306"x'),
+    ('mysql "-ptrue"x', 'true"x'),
+    ("mysql '-p3306'x", "3306'x"),
+    ('{"cmd": "mysql -pa\\"b c\\"d db"}', 'a\\"b c\\"d'),
 ]  # fmt: skip
 POSITIVE += [
     (f"mysql-p-{i}", text, "PASSWORD", value)
@@ -1062,7 +1068,6 @@ MYSQL_LINES = [
     # Exempt to a quoted argument's or an element's end: a spaced expression,
     # a reference, a placeholder.
     'mysql "-p${MYSQL_PWD}"<dump.sql',
-    'mysql "-p<PASSWORD_0123456789abcdef>","db"',
     '["mysql" , "-p${{ secrets.PW }}","db"]',
     '["mysql", "-p$(cat /run/secrets/pw)"]',
     "['mysql', '-p{{ .Values.pw }}']",
@@ -2176,6 +2181,16 @@ _HOSTILE = {
     "mysql-open-spaced-args": (lambda n: 'mysql "-p$( ' * n, 64, 1),
     "mysql-value-quoted-parts": (lambda n: "mysql -pa'b c'" * n, 64, 1),
     "mysql-list-placeholders": (lambda n: '["mysql", ' + '"-p<X>", ' * n, 64, 1),
+    # The #3189 delta: words that go on after a quoted argument, redirections
+    # glued to one, open `\"` parts, exempt paired expressions in a list.
+    "mysql-args-glued-words": (lambda n: 'mysql "-pA","x"' * n, 64, 1),
+    "mysql-args-redirections": (lambda n: 'mysql "-pA"<x ' * n, 64, 1),
+    "mysql-open-escaped-parts": (lambda n: 'mysql -pa\\"b ' * n, 64, 1),
+    "mysql-list-paired-refs": (
+        lambda n: '["mysql", ' + '"-p$(x)", "-p{{y}}", ' * n,
+        64,
+        1,
+    ),
 }
 
 
@@ -2583,6 +2598,10 @@ _MYSQL_COSTS = [
     ('["docker","run","--name","mysql","-pS3cret"]', ["S3cret"]),
     ('test: ["CMD-SHELL", "mysqladmin ping -uroot -pS3cret"]', ['S3cret"]']),
     ('{"cmd": "mysql -pS3cret", "u": "b"}', ['S3cret", "u": "b"}']),
+    (
+        'mysql "-p<PASSWORD_0123456789abcdef>","db"',
+        ['<PASSWORD_0123456789abcdef>","db"'],
+    ),
     ('{"x": "[\\"mysql\\", \\"-pS3cret\\"]"}', []),
 ]
 
@@ -2619,7 +2638,7 @@ _MYSQL_EVERY_VALUE = [
     ("mysql -pQz7;/usr/bin/mysql \\\n-pB9q", ["Qz7;/usr/bin/mysql", "B9q"]),
     # An escaped backslash is the value's; only an unescaped one continues.
     ("mysql -pS3cret\\\\\n  -h db", ["S3cret\\\\"]),
-    ("mysql -p'S3cret'\\\\\n  -h db", ["'S3cret'\\\\"]),
+    ("mysql -p'S3cret'\\\\\n  -h db", ["S3cret'\\\\"]),
     ("mysql -pS3cret | grep -pfoo", ["S3cret"]),
     ("mysql --token=x&y -pS3cret", ["x&y", "S3cret"]),
     ("mysql --token=a|b -pS3cret", ["a|b", "S3cret"]),
@@ -2637,6 +2656,14 @@ _MYSQL_EVERY_VALUE = [
     ("mysql '-ptrue' \"-p${OLD}\" -pWv5", ["Wv5"]),
     ("mysql '-p'x'' -pQz7", ["x''", "Qz7"]),
     ('mysql "-pz", -pQz7', ["z", "Qz7"]),
+    # The #3189 delta: a quoted argument whose word goes on is the word, and
+    # the read goes on after it; a redirection glued to its quote is passed.
+    ('mysql "-pWv5","x" -pQz7', ['Wv5","x"', "Qz7"]),
+    ('mysql "-pWv5","-pQz7"', ['Wv5","-pQz7"']),
+    ("mysql '-pWv5','x' -pQz7", ["Wv5','x'", "Qz7"]),
+    ('mysql "-pWv5")"x" -pQz7', ['Wv5")"x"', "Qz7"]),
+    ("mysql \"-pWv5\",'x y' -pQz7", ["Wv5\",'x y'", "Qz7"]),
+    ('mysql "-p Wv5"<host> -pQz7', [" Wv5", "Qz7"]),
 ]
 
 
@@ -2660,7 +2687,22 @@ def test_a_list_or_quoted_value_is_read_to_its_end(text, value):
 
 #: #3180: typed values, and values exempt to an element's end, each written
 #: into every list form and quoted argument as that form spells it.
-_TYPED = ["S3cret", "a\\", "a\\'b", "true'x", "11'Za", "<X>''abc", " x", 'q"r', "pa ss"]
+_TYPED = [
+    "S3cret",
+    "a\\",
+    "a\\'b",
+    "true'x",
+    "11'Za",
+    "<X>''abc",
+    " x",
+    'q"r',
+    "pa ss",
+    "$(x)S3cret$(y)",
+    "{{x}}S3cret}}",
+    "$(X)S3cret)",
+    "{{S3cret)",
+    "$(}}",
+]
 _EXEMPT = [
     "3306",
     "true",
@@ -2776,6 +2818,7 @@ _COMMAND_WORDS = [
     "[token]", "<", "2>&1", "|", ";", "&&", "\\\n", "mysql", "-e", "'select 1'", "İ", "x",
     "Bearer abc.def.ghi1", "postgresql://app:pw4321@db:5432", "00:1A:2B:3C:4D:5E", "\\n",
     '"-p3306"', "'-ptrue'", '"-p"x', '\\"-pq\\"', '"-p a"', '"-p$(cat /x)",', "-pa'b c'd",
+    '"-pA","x"', '"-p3306"x', '-pa\\"b c\\"d', '"-p$(x)y"', '"-pA"<x', "'-pA')",
 ]  # fmt: skip
 
 
