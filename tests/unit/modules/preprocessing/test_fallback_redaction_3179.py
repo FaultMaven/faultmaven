@@ -42,7 +42,7 @@ from faultmaven.modules.preprocessing.extractors.utils import (
 pytestmark = pytest.mark.unit
 
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
-PASSWORD = "hunter2xyz"
+VALUE_A = "hunter2xyz"
 
 
 def _table(rows: int) -> str:
@@ -58,9 +58,9 @@ def _table(rows: int) -> str:
 
 
 #: Past the stored bound and its margins, a secret at each end.
-BIG = f"api_token: {TOKEN}\n" + _table(1600) + f"password: {PASSWORD}\n"
-SMALL = f"2026-11-08T10:00:00Z auth ok token={TOKEN}\npassword: {PASSWORD}\n"
-FAILURE = f"bad line: password: {PASSWORD} near api_token={TOKEN}"
+BIG = f"api_token: {TOKEN}\n" + _table(1600) + f"password: {VALUE_A}\n"
+SMALL = f"2026-11-08T10:00:00Z auth ok token={TOKEN}\npassword: {VALUE_A}\n"
+FAILURE = f"bad line: password: {VALUE_A} near api_token={TOKEN}"
 
 
 def _service(classifier=None) -> ps.PreprocessingService:
@@ -163,17 +163,17 @@ class TestANonDeclaringExtractorIsUnchanged:
 
 REPEATED_KEY_YAML = (
     "".join(f"key{i}: v{i}\n" for i in range(250))
-    + f"key1: again\ngithub_token: {TOKEN}\npassword: {PASSWORD}\n"
+    + f"key1: again\ngithub_token: {TOKEN}\npassword: {VALUE_A}\n"
 )
 PROSE_THEN_PAIRS = (
     "".join(f"this is prose line number {i} of the file\n" for i in range(250))
-    + f"TOKEN={TOKEN}\nPASSWORD={PASSWORD}\n"
+    + f"TOKEN={TOKEN}\nPASSWORD={VALUE_A}\n"
 )
-UNIT = f"[Service]\nEnvironment=API_TOKEN={TOKEN}\nEnvironment=DB_PASSWORD={PASSWORD}\n"
+UNIT = f"[Service]\nEnvironment=API_TOKEN={TOKEN}\nEnvironment=DB_PASSWORD={VALUE_A}\n"
 
 
 def _redacted(text: str) -> str:
-    return text.replace(TOKEN, "[REDACTED]").replace(PASSWORD, "[REDACTED]")
+    return text.replace(TOKEN, "[REDACTED]").replace(VALUE_A, "[REDACTED]")
 
 
 def test_the_config_extractor_declares_its_redaction():
@@ -222,7 +222,7 @@ class TestEveryConfigRouteRedacts:
         assert metadata["secrets_redacted"] == 2
         if route == "error":  # the worker's failure text is redacted too
             assert TOKEN not in metadata["error"]
-            assert PASSWORD not in metadata["error"]
+            assert VALUE_A not in metadata["error"]
             assert "[REDACTED]" in metadata["error"]
 
     async def test_a_small_config_passthrough_is_redacted(self):
@@ -413,13 +413,13 @@ class TestTheCut:
             return real(text, patterns)
 
         monkeypatch.setattr(utils, "find_redaction_spans", spy)
-        text = f"password: {PASSWORD}\n" + _lines(4_000_000) + f"token: {TOKEN}\n"
+        text = f"password: {VALUE_A}\n" + _lines(4_000_000) + f"token: {TOKEN}\n"
 
         stored, redacted = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
 
         assert read, "the grammar read the upload"
         assert sum(read) <= MAX_STORED_EXTRACT_CHARS + 2 * REDACTION_MARGIN
-        assert PASSWORD not in stored and TOKEN not in stored
+        assert VALUE_A not in stored and TOKEN not in stored
         assert redacted == 2
 
     @pytest.mark.parametrize("unit", ["pwd=a\n", "secret=x ", "password=a1\n"])

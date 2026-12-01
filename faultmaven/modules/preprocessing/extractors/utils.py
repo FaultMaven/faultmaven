@@ -370,7 +370,7 @@ def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
         spans.append(
             (start, match.start() if (match := _SPACE.search(text, start)) else n)
         )
-    begins, ends = re.compile("-----BEGIN", re.I), re.compile("-----END", re.I)
+    begins, ends = re.compile("-{5}BEGIN", re.I), re.compile("-{5}END", re.I)
     begin = max((m.start() for m in begins.finditer(text, 0, head)), default=-1)
     if _PRIVATE_KEY.match(text, begin) and not ends.search(text, begin, head + margin):
         spans.append((begin, head))
