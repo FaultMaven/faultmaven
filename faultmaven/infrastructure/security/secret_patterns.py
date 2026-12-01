@@ -196,14 +196,14 @@ _NOT_A_STATUS = (
 #: unterminated quote (`"ab` cd: `"ab`, as main) — an escaped `\n` inside it, a
 #: closing bracket or quote at its end, are all part of the value
 #: (`{"msg": "password: x"}` loses its `"}`; a secret never keeps a tail).
-_VALUE = (
-    rf"{_NOT_A_STATUS}{_NOT_A_REFERENCE}"
+_VALUE_BODY = (
     r"""(?P<quote>["'])?(?P<secret>(?(quote)"""
     r"""(?:\\[^\r\n]|(?!(?P=quote))[^\\\r\n])++"""
     r"""|(?:(?P<run_quote>["'])(?:\\[^\r\n]|(?!(?P=run_quote))[^\\\r\n])*+"""
     r"""(?P=run_quote)\S*+|\S++)))"""
     rf"(?(quote)(?P=quote){_QUOTED_END})"
 )
+_VALUE = rf"{_NOT_A_STATUS}{_NOT_A_REFERENCE}{_VALUE_BODY}"
 #: A key on its line, then a value: the next line's first token after `=`
 #: with nothing after it on its own line, as main read it (`password=` then
 #: the value) — unless that line starts a key of its own (`USER=bob`, but not
@@ -447,11 +447,10 @@ _PLACEHOLDER = r"(?:<[A-Za-z][\w-]*>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A
 _READ_VALUE = rf"""["']?+{_PLACEHOLDER}["']?+[,;.)\]}}]*+(?=\s|\\\r?\n|\Z)"""
 #: One word of the command: a quoted argument, read whole, or a run to a
 #: blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes the next character
-#: (`\"` is no quote). Never a glued `-p…`, quoted or not, unless
-#: placeholder-shaped: that is the value, or, exempt, where the read ends.
+#: (`\"` is no quote). Never a glued `-p…` unless placeholder-shaped: that
+#: is the value, or, exempt, where the read ends. A quoted one is read past.
 _COMMAND_WORD = (
-    rf"""(?!["']?+-p(?!{_READ_VALUE}|\\\r?\n|["'](?:\s|\Z))\S)"""
-    rf"""(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
+    rf"""(?!-p(?!{_READ_VALUE}|\\\r?\n)\S)(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
     rf"""(?:{_N}[^'\r\n])*+'|{_N}(?:[^\s|;&"'\\]|\\{_N}[^\r\n]|(?<=>)&|&(?=>)))++"""
 )
 #: A `-p` value that is, whole, a port or a port mapping (`-p3306:3306/tcp`,
@@ -461,56 +460,82 @@ _PORT = (
     r"\d{1,5}(?:[-,]\d{1,5})*(?::\d{1,5}(?:[-,]\d{1,5})*)?(?:/(?:tcp|udp))?"
 )
 _NOT_A_PORT = _not_the_whole_value(_PORT)
-#: The value as ``_VALUE`` reads it, but its run is a shell word: a quoted part
-#: that ends the word is the value's (`-pab'c d'`, #3180), `\` reads a pair,
-#: so only an unescaped `\` before a newline ends it (the continuation:
-#: `-pS3cret\`, then `-pOther`), and it ends before `;`, `|` or `&` and a
-#: client. A quoted argument (`"-pS3cret"`, ``argq``) is its value's quote.
-_WORD_END = r"(?=[\s;|&]|\\\r?\n|\Z)"
+
+
+def _not_exempt_to(end: str, part: str) -> str:
+    """Not a value that is, whole up to ``end`` (a quoted argument's or a list
+    element's end, #3180), a port, a status word, a reference, or a spaced
+    expression (`$(cat /x)`, `{{ .Values.pw }}`) of ``part`` characters."""
+    spaced = rf"(?:\$\{{\{{|\{{\{{|\$\()(?:{part})*+(?:(?<=\}}\}})|(?<=\)))"
+    return rf"(?!(?:{_PORT}|{_STATUS}|{_REFERENCE}|{spaced}){end})"
+
+
+#: The value as ``_VALUE`` reads it, but its run is a shell word: bare
+#: characters and whole quoted parts (`-pab'c d'e`, #3180), `\` read as a
+#: pair, so only an unescaped `\` before a newline ends it (the continuation:
+#: `-pS3cret\`, then `-pOther`), ending before `;`, `|` or `&` and a client.
+#: A quoted argument (``argq``: `"-pS3cret"`, `\"-pS3cret\"` in a JSON string)
+#: is its value's quote (`\` is literal inside `'`), and it is exempt up to
+#: its closing quote too.
+_ARGQ_PART = r"(?!(?P=argq))(?(argsq)[^\r\n]|(?:\\[^\r\n]|[^\\\r\n]))"
+_QUOTED_PART = _ARGQ_PART.replace("(?P=argq)", "(?(argq)(?P=argq)|(?P=quote))")
 _COMMAND_VALUE = (
-    (_NOT_A_PORT + _VALUE)
+    (
+        rf"(?(argq){_not_exempt_to('(?P=argq)', _ARGQ_PART)})"
+        rf"{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}{_VALUE_BODY}"
+        r"(?(quote)[,;)\]}]*+)"
+    )
     .replace(r"""(?P<quote>["'])?""", r"""(?P<quote>(?(argq)|["']))?""")
     .replace("(?P=quote)", "(?(argq)(?P=argq)|(?P=quote))")
     .replace(
+        r"(?:\\[^\r\n]|(?!(?(argq)(?P=argq)|(?P=quote)))[^\\\r\n])++",
+        rf"(?:{_QUOTED_PART})++",
+    )
+    .replace(
         r"\S",
-        rf"""(?:"(?:\\[^\r\n]|[^"\\\r\n])*+"{_WORD_END}|'[^'\r\n]*+'{_WORD_END}|"""
-        rf"(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))",
+        rf"""(?:"(?:\\[^\r\n]|[^"\\\r\n])*+"|'[^'\r\n]*+'"""
+        rf"|(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))",
     )
     .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
 )
 #: The next glued `-p<password>`, after the command's other words: on its
 #: line, or after one `\`-newline (between words or after `-p`), so a match
-#: ends on the line after. The first follows the client; each later one is
-#: read on from the last (``_chained``), so every value is one span.
+#: ends on the line after; a quoted `"-p…"`, or `"-p"` glued to its value. The
+#: first follows the client; each later one is read on from the last
+#: (``_chained``), so every value is one span.
 _MYSQL_NEXT_FLAG = (
     rf"(?:[ \t]++{_COMMAND_WORD})*?(?:[ \t]*+\\\r?\n[ \t]*+"
     rf"(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)?(?P<cont>)|[ \t]++)"
-    rf"""(?:(?P<argq>["'])-p(?!(?P=argq)|\s)|-p(?(cont)(?!\\\r?\n)"""
-    rf"|(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n)))){_COMMAND_VALUE}"
+    rf"""(?:(?P<argq>\\?+(?:"|(?P<argsq>')))-p(?!(?P=argq))"""
+    rf"""|(?P<cq>\\?+["'])-p(?P=cq)(?=\S)"""
+    rf"|-p(?(cont)(?!\\\r?\n)|(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n)))){_COMMAND_VALUE}"
 )
 _MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
 #: The same client's `-p<password>` in a one-line argument list (#3180): a JSON
 #: or single-quoted array, or a YAML flow sequence (`["mysql", "-pS3cret"]`,
-#: `[mysql, -pS3cret]`). Its elements are quoted strings (`\"` and `''` read
-#: as pairs) or flow scalars, joined by ``_LIST_SEPARATOR``; an element holding
-#: a client before a separator is where the next attempt starts (``_LN``). The
-#: value is the element's content, and its guards end at the element's end.
+#: `[mysql, -pS3cret]`). Its elements are `"` strings (`\` escapes), `'`
+#: strings (`''` is a quote) or flow scalars, joined by ``_LIST_SEPARATOR``;
+#: an element holding a client before a separator is where the next attempt
+#: starts (``_LN``). The value is the element's content after `-p`, blanks
+#: included, and its exemptions end at the element's end.
 _LIST_SEPARATOR = r"[ \t]*+,[ \t]*+"
-_LIST_END = r"""["']?+[ \t]*+(?:[,\[\]{}]|(?![^\r\n]))"""
+_BARE_END = r"[ \t]*+(?:[,\[\]{}]|(?![^\r\n]))"
+_LIST_END = rf"""["']?+{_BARE_END}"""
 _LN = rf"""(?!{_MYSQL_CLIENT}["']?+{_LIST_SEPARATOR})"""
+_DQ, _SQ, _BARE = r'\\[^\r\n]|[^"\\\r\n]', r"''|[^'\r\n]", r"[^\s,\[\]{}]++"
+_BARE_PART = r"[^,\[\]\r\n]"
 _LIST_ELEMENT = (
     rf"""(?!["']?+-p(?!{_PLACEHOLDER}{_LIST_END})[^\s"',\]])"""
-    rf"""(?:"(?:\\{_LN}[^\r\n]|{_LN}[^"\\\r\n])*+"|'(?:''|{_LN}[^'\r\n])*+'"""
+    rf"""(?:"(?:{_LN}(?:{_DQ}))*+"|'(?:{_LN}(?:{_SQ}))*+'"""
     rf"""|{_LN}[^\s,"'\[\]{{}}](?:{_LN}[^,\[\]{{}}\r\n])*+)"""
 )
 _LIST_NEXT_FLAG = (
-    rf"""(?:{_LIST_SEPARATOR}{_LIST_ELEMENT})*?{_LIST_SEPARATOR}(?P<lq>["'])?+-p"""
-    + "".join(
-        _not_the_whole_value(shape, rf"(?(lq)(?P=lq)|{_LIST_END})")
-        for shape in (_PORT, _STATUS, _REFERENCE)
-    )
-    + r"""(?P<secret>(?(lq)(?:\\[^\r\n]|''|(?!(?P=lq))[^\\\r\n])++"""
-    r"""|[^\s,\[\]{}]++(?:[ \t]++[^\s,\[\]{}]++)*+))(?(lq)(?P=lq))"""
+    rf"""(?:{_LIST_SEPARATOR}{_LIST_ELEMENT})*?{_LIST_SEPARATOR}"""
+    rf"""(?:(?P<dq>")|(?P<sq>'))?+-p(?(dq){_not_exempt_to('"', _DQ)}"""
+    rf"""|(?(sq){_not_exempt_to("'(?!')", _SQ)}"""
+    rf"|{_not_exempt_to(_BARE_END, _BARE_PART)}))"
+    rf"(?P<secret>(?(dq)(?:{_DQ})++|(?(sq)(?:{_SQ})++"
+    rf"""|[ \t]*+{_BARE}(?:[ \t]++{_BARE})*+)))(?(dq)"|(?(sq)'))"""
 )
 
 
