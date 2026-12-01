@@ -2627,14 +2627,15 @@ _MYSQL_COSTS = [
     ('{"cmd": "mysql -pS3cret", "u": "b"}', ['S3cret", "u": "b"}']),
     # A list's exempt element whose shell word goes on (`-p${{ x }},db]`).
     ('["mysql" , "-p${{ secrets.PW }}","db"]', ['${{ secrets.PW }}","db"]']),
-    # A `;` glued to anything after a closing quote, a client's name
-    # included, runs the value on; a placeholder-shaped `<…>` is no
-    # redirection.
+    # #3180: `;` and redirections after a closing quote; these rows are the
+    # specification the doc points to.
     ('mysql "-p3306";echo hi', ['3306";echo']),
     ('mysql "-pWv5";echo hi', ['Wv5";echo']),
     ('mysql "-ptrue";mysql -pQz7', ['true"', "Qz7"]),
     ('mysql -p"3306";mysql -pQz7', ['3306"', "Qz7"]),
     ('mysql "-p${PW}"<x> -pQz7', ['${PW}"<x>', "Qz7"]),
+    ('{ mysql "-ptrue";}', []),
+    ('x=$(mysql "-p3306";)', []),
     (
         'mysql "-p<PASSWORD_0123456789abcdef>","db"',
         ['<PASSWORD_0123456789abcdef>","db"'],
