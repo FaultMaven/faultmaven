@@ -2272,19 +2272,22 @@ def test_a_chain_of_rounds_is_cut_and_fails_closed():
 
 class _CountingText(str):
     """A ``str`` that counts the characters its ``find``/``rfind`` searches
-    cover: the cost of a line-bound helper, without a clock."""
+    cover, up to where each one stops: the cost of a line-bound helper,
+    without a clock."""
 
     covered = 0
 
     def find(self, sub, start=0, end=None):  # type: ignore[override]
         end = len(self) if end is None else end
-        type(self).covered += max(0, end - start)
-        return str.find(self, sub, start, end)
+        found = str.find(self, sub, start, end)
+        type(self).covered += max(0, (end if found == -1 else found) - start)
+        return found
 
     def rfind(self, sub, start=0, end=None):  # type: ignore[override]
         end = len(self) if end is None else end
-        type(self).covered += max(0, end - start)
-        return str.rfind(self, sub, start, end)
+        found = str.rfind(self, sub, start, end)
+        type(self).covered += max(0, end - (start if found == -1 else found))
+        return found
 
 
 def test_the_line_bounds_read_the_text_once():
@@ -2299,6 +2302,45 @@ def test_the_line_bounds_read_the_text_once():
     lines = secret_patterns._lines_of(_CountingText(text), spans)
     assert lines == [(0, len(text))]
     assert _CountingText.covered <= 2 * len(text), _CountingText.covered
+
+
+def _assert_reads_once(scope: str, helper, key_line: str) -> None:
+    """``helper``, with the hits ``find_redaction_spans`` would give it, over
+    many hits on one line before a key line searches the text about once
+    (a read back to the start per hit reads it about 2000 times), and over
+    many key lines each above an indented one finds every match."""
+    pattern = next(
+        (
+            p
+            for p in SECRET_PATTERNS
+            if p.scope == scope and p.entity_type == "PASSWORD" and "pass" in p.triggers
+        ),
+        None,
+    )
+    assert pattern is not None, f"no {scope!r} PASSWORD pattern triggered by 'pass'"
+    view = secret_patterns._trigger_view
+    text = "password " * 4000 + "\n" + key_line + "\n  hunter2\n"
+    _CountingText.covered = 0
+    found = helper(
+        pattern, _CountingText(text), secret_patterns._hits(pattern, view(text))
+    )
+    assert len(found) == 1
+    assert _CountingText.covered <= 4 * len(text), _CountingText.covered
+    text = (key_line + "\n  hunter2\n") * 2000
+    assert (
+        len(helper(pattern, text, secret_patterns._hits(pattern, view(text)))) == 2000
+    )
+
+
+def test_the_line_matches_read_the_text_once():
+    """``_line_matches`` searches for each newline from where the last search
+    ended (#3198): one back to the text's start per hit is quadratic."""
+    _assert_reads_once("line", secret_patterns._line_matches, "password:")
+
+
+def test_the_block_matches_read_the_text_once():
+    """``_block_matches`` likewise (#3198)."""
+    _assert_reads_once("block", secret_patterns._block_matches, "password: |")
 
 
 # ---------------------------------------------------------------------------
