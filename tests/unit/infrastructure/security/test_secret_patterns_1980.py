@@ -2109,6 +2109,10 @@ _HOSTILE = {
     # of its own over the same text.
     "mysql-clients-in-values": (lambda n: "mysql" + " -p/mysql" * n, 64, 1),
     "mysql-clients-in-quoted-values": (lambda n: "mysql" + ' -p"x mysql"' * n, 64, 1),
+    # A value ends before a separator glued to the next client: each separator
+    # looks one character ahead, so a run of them is read once.
+    "mysql-separated-clients": (lambda n: "mysql -pA" + ";mysql -pA" * n, 64, 1),
+    "mysql-separator-run": (lambda n: "mysql -pa" + "&" * n + "b", 512, 1),
 }
 
 
@@ -2528,6 +2532,15 @@ _MYSQL_EVERY_VALUE = [
     ("mysql -pS3cret\\\n  -pOther", ["S3cret", "Other"]),
     ("mysql -uroot -pS3cret\\\n  -h db -pOther", ["S3cret", "Other"]),
     ("mysql -p'S3cret'\\\n  -pOther", ["S3cret", "Other"]),
+    # A separator glued before the next client ends a value (#3183 delta 2):
+    # that client's own password is read in its window.
+    ("mysql -pWv5 \\\n -pQz7;mysql \\\n -pB9q", ["Wv5", "Qz7", "B9q"]),
+    ("mysql -pWv5 \\\n -pQz7&&mysql \\\n -pB9q", ["Wv5", "Qz7&", "B9q"]),
+    ("mysql -pWv5 \\\n -pQz7|mysql \\\n -pB9q", ["Wv5", "Qz7", "B9q"]),
+    ("mysql -u root \\\n -pQz7;mysql \\\n -pB9q", ["Qz7", "B9q"]),
+    # An escaped backslash is the value's; only an unescaped one continues.
+    ("mysql -pS3cret\\\\\n  -h db", ["S3cret\\\\"]),
+    ("mysql -p'S3cret'\\\\\n  -h db", ["'S3cret'\\\\"]),
     ("mysql -pS3cret | grep -pfoo", ["S3cret"]),
     ("mysql --token=x&y -pS3cret", ["x&y", "S3cret"]),
     ("mysql --token=a|b -pS3cret", ["a|b", "S3cret"]),

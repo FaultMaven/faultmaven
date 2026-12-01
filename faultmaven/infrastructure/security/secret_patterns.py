@@ -462,17 +462,18 @@ _NOT_A_PORT = _not_the_whole_value(
     r"(?:(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]{2,45}\]):)?"
     r"\d{1,5}(?:[-,]\d{1,5})*(?::\d{1,5}(?:[-,]\d{1,5})*)?(?:/(?:tcp|udp))?"
 )
+#: The value as ``_VALUE`` reads it, but its run reads `\` as a pair, so only
+#: an unescaped `\` before a newline ends it (the continuation: `-pS3cret\`,
+#: then `-pOther`), and it ends before `;`, `|` or `&` and a client.
+_COMMAND_VALUE = (
+    (_NOT_A_PORT + _VALUE)
+    .replace(r"\S", rf"(?:(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))")
+    .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
+)
 #: The next glued `-p<password>`, after the command's other words: on its
 #: line, or after one `\`-newline (between words or after `-p`), so a match
 #: ends on the line after. The first follows the client; each later one is
 #: read on from the last (``_chained``), so every value is one span.
-#: The value as ``_VALUE`` reads it, but a `\` before a newline ends it: it
-#: is the continuation, not the password (`-pS3cret\`, then `-pOther`).
-_COMMAND_VALUE = (
-    (_NOT_A_PORT + _VALUE)
-    .replace(r"\S", r"(?:[^\s\\]|\\(?!\r?\n))")
-    .replace(r"(?:\s|\Z)", r"(?:\s|\\\r?\n|\Z)")
-)
 _MYSQL_NEXT_FLAG = (
     rf"(?:[ \t]++{_COMMAND_WORD})*?(?:[ \t]*+\\\r?\n[ \t]*+"
     rf"(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)?-p(?!\\\r?\n)"
