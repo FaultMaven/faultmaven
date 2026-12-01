@@ -1061,8 +1061,8 @@ def test_a_repeated_key_past_the_digit_limit_is_reported():
 
 
 def test_keys_masked_alike_take_the_next_free_suffix():
-    """Review 1: the suffix is found from a per-mapping counter, and still
-    skips a suffix a literal key took."""
+    """Review 1: keys masked alike take #2, #3, ... in order, skipping a
+    suffix a literal key took (the output main's probe from #2 gave)."""
     keys = [GH, "[REDACTED]#3", GH, GH, GH]
     result = _extract(
         json.dumps({k[:-1] + str(i) if k == GH else k: i for i, k in enumerate(keys)})
@@ -1100,6 +1100,7 @@ def test_a_list_past_the_budget_is_not_read_as_one(spelling, monkeypatch):
 
     assert not [text for text in read if "-uroot" in text]
     assert result.file_meta["read_budget_reached"] is True
+    assert "S3cret" not in _every_field(result)  # each string redacted whole
 
 
 @pytest.mark.parametrize("spelling", sorted(ARGUMENT_LISTS))
@@ -1169,3 +1170,32 @@ def test_numbers_under_a_clear_key_skip_the_grammar_as_it_would_read_them(
     assert taken < len(read) - 8  # the fast path ran
     assert ("token", "123456") in read[:taken]  # a trigger key is read
     assert "huge: [REDACTED]" in fast.file_extract
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "root: &a !!omap [{k: *a}]\n",
+        "a0: &a0 !!set {x: null}\n"
+        + "".join(
+            f"a{i}: &a{i} !!pairs [{', '.join([f'{{k: *a{i - 1}}}'] * 10)}]\n"
+            for i in range(1, 7)
+        ),
+    ],
+    ids=["self_reference", "fan_out"],
+)
+def test_aliases_inside_pairs_and_sets_are_bounded_as_in_a_list(content):
+    """Delta 1-2: the node bound counts a pair's and a set's children, so
+    these read as unparsed, as inside a list on main, instead of raising."""
+    assert "unparsed" in _extract(content).file_meta
+
+
+def test_each_set_is_read_for_itself():
+    """Delta 3: a set's sorted list is freed after its walk; its id was the
+    cache key, so the next set took the first one's spans."""
+    result = _extract(
+        'a: !!set {" mysql": null, -pA: null}\nb: !!set {" mysql": null, -pBBBBBB: null}\n'
+    )
+
+    assert "BBBBB" not in result.file_extract
+    assert result.file_extract.count("  - -p[REDACTED]") == 2

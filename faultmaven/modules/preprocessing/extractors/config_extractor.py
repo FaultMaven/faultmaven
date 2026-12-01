@@ -53,7 +53,8 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return mapping
 
 
-# The deepest nesting a parse may hold. The walkers below (``_count_keys``,
+# The deepest nesting a parse may hold, counted through mappings, lists,
+# ``!!omap``/``!!pairs`` pairs and ``!!set``s. The walkers below (``_count_keys``,
 # ``_entry``, ``_format_config``, and ``_text`` over a key) recurse once or twice
 # per level, so a parse deeper than this reads as unparsed by that format instead
 # of exhausting the stack; no parser's own limit is relied on (tomli refuses
@@ -80,7 +81,7 @@ def _too_big_to_walk(data: Any, source_chars: int) -> bool:
             return True
         if isinstance(node, dict):
             children: Any = node.values()
-        elif isinstance(node, list):
+        elif isinstance(node, (list, tuple, set, frozenset)):  # pairs, sets too
             children = node
         else:
             continue
@@ -188,6 +189,8 @@ def _masked(text: str, spans: list[tuple[int, int]]) -> str:
 READ_BUDGET_UNITS = 262_144
 _CALL_UNITS = 64
 
+_LIST = object()  # marks a list read's cache key
+_NO_SPANS: dict = {}  # a list with no client; never written to
 _NUMBERS = (int, float)  # by ``type``: a bool is no number here
 #: Every character ``_text`` prints for an int or a float (``-0x1f``, ``1e+22``,
 #: ``nan``, ``-inf``).
@@ -606,12 +609,18 @@ class StructuredConfigExtractor:
             key_spans = key_spans + tuple(hit[1:] for hit in hits)
             value_spans = value_spans + tuple(hit[1:] for hit in value_hits)
         if isinstance(value, list):
-            fast = self._numbers_clear(key, True, cache)
             found_in = self._list_spans(value, grammar, cache) if len(value) > 1 else {}
+            fast = None  # decided at the first number
             value = [
                 (
                     self._number(item, tally)
-                    if fast and type(item) in _NUMBERS and i not in found_in
+                    if type(item) in _NUMBERS
+                    and i not in found_in
+                    and (
+                        fast
+                        if fast is not None
+                        else (fast := self._numbers_clear(key, True, cache))
+                    )
                     else self._entry(
                         key, item, True, path, context, found_in.get(i, ())
                     )[1]
@@ -648,33 +657,42 @@ class StructuredConfigExtractor:
 
     def _list_spans(self, items: list, grammar: _Grammar, cache: dict) -> dict:
         """By item index, the spans the argument-list rule (#3180) finds with
-        ``items``, scalars, written as one JSON list, charged to the budget;
-        an item written escaped is covered whole. A list with no client is
-        not written; an aliased list, or item, is written once."""
-        if id(items) in cache:
-            return cache[id(items)]
-        probe = {id(item): item for item in items if type(item) is str}
-        if not may_match("\n".join(probe.values()), ARGUMENT_LIST_PATTERNS) or any(
-            isinstance(item, (dict, list, tuple, set, frozenset)) for item in items
-        ):
-            return {}  # no client: cheaper to probe again than to keep
-        texts = {id(item): _text(item) for item in items}
-        written = {k: json.dumps(t, ensure_ascii=False) for k, t in texts.items()}
-        pieces = [written[id(item)] for item in items]
+        ``items``' strings written as one JSON list (a number holds neither a
+        client nor a password), built once its charge fits the budget; an
+        item written escaped is covered whole. Past the budget, each string
+        of a list that holds a client is redacted whole. A list with no client
+        is not written; a list read before, or a repeated string, is not
+        written again."""
+        at = [i for i, item in enumerate(items) if type(item) is str]
+        strings = [items[i] for i in at]
+        # By content, never by id: a set's list is freed after its walk
+        slot = (_LIST, *at, *strings)
+        if slot in cache:
+            return cache[slot]
+        probe = dict.fromkeys(strings)  # an aliased string once
+        if not may_match("\n".join(probe), ARGUMENT_LIST_PATTERNS):
+            return _NO_SPANS  # no client: cheaper to probe again than to keep
+        least = sum(map(len, strings)) + 4 * len(strings) + _CALL_UNITS
+        if least > READ_BUDGET_UNITS - grammar.spent:  # refused before writing
+            grammar.reached = True
+            cache[slot] = {i: ((0, len(items[i])),) for i in at}
+            return cache[slot]
+        written = {text: json.dumps(text, ensure_ascii=False) for text in probe}
+        pieces = [written[text] for text in strings]
         starts = list(accumulate((len(w) + 2 for w in pieces), initial=2))
-        found: dict = {}
         if not grammar.charge(starts[-1] + _CALL_UNITS):
             grammar.reached = True
-        else:
-            line = "[" + ", ".join(pieces) + "]"
-            for span in find_redaction_spans(line, ARGUMENT_LIST_PATTERNS):
-                i = bisect.bisect_right(starts, span.start) - 1
-                text = texts[id(items[i])]
-                start, end = span.start - starts[i], span.end - starts[i]
-                if pieces[i][1:-1] != text:  # escaped: offsets do not map
-                    start, end = 0, len(text)
-                found[i] = found.get(i, ()) + ((start, min(end, len(text))),)
-        cache[id(items)] = found
+            cache[slot] = {i: ((0, len(items[i])),) for i in at}
+            return cache[slot]
+        line, found = "[" + ", ".join(pieces) + "]", {}
+        for span in find_redaction_spans(line, ARGUMENT_LIST_PATTERNS):
+            n = bisect.bisect_right(starts, span.start) - 1
+            text = items[at[n]]
+            start, end = span.start - starts[n], span.end - starts[n]
+            if pieces[n][1:-1] != text:  # escaped: offsets do not map
+                start, end = 0, len(text)
+            found[at[n]] = found.get(at[n], ()) + ((start, min(end, len(text))),)
+        cache[slot] = found
         return found
 
     def _numbers_clear(self, key: str, in_list: bool, cache: dict) -> bool:
