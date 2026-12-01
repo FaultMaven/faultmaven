@@ -151,6 +151,27 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.10.0",
+        level="MINOR",
+        title=(
+            "`GET /admin/config/status`'s `container_memory` gains `query_bytes`, "
+            "each serving process's query worker at its address-space limit, "
+            "counted in `job_caps_bytes` beside the worker's buffers in "
+            "`buffers_bytes` (#2905)."
+        ),
+        body=r"""Query embeds no longer run in the serving process: each serving process
+embeds them in one long-lived worker that holds BGE-M3, killed and reaped at
+a query's deadline. So `job_caps_bytes` grows by `query_bytes`
+(`serving_processes` x the worker's limit) and `buffers_bytes` by one query
+and its answer per serving process; `headroom_bytes` and
+`job_caps_exceed_limit` move with them.
+
+A query over 256 BGE-M3 tokens is now embedded on its first 256 tokens: no
+response shape changes.
+
+MINOR: a new field; nothing existing changes shape.""",
+    ),
+    ContractChange(
         version="16.9.0",
         level="MINOR",
         title=(

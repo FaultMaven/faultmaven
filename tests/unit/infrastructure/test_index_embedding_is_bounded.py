@@ -1,8 +1,9 @@
 """The indexing embed is bounded, by its token count (#953, #2055).
 
-#951 bounded QUERY embedding: ``embed_query_or_raise`` wraps ``aembed_query`` in
-``asyncio.wait_for`` because the call sits outside ``call_external``'s timeout,
-so a cold BGE-M3 load would otherwise hang a tool call to the outer turn budget.
+#951 bounded QUERY embedding: ``embed_query_or_raise`` carries its own deadline,
+kept in the query worker since #2905, because the call sits outside
+``call_external``'s timeout, so a cold BGE-M3 load would otherwise hang a tool
+call to the outer turn budget.
 The indexing path handled the same model's *unavailability* and not its
 *silence* (#953).
 

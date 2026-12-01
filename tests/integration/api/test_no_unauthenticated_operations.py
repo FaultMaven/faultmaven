@@ -640,6 +640,9 @@ def _served_under(**overrides):
         # cached client from another test's event loop going dead), which the
         # network guard refuses. Empty means FakeRedis, with no connection.
         os.environ["REDIS_HOST"] = ""
+        # No preload, stated as the session's is (tests/conftest.py, #2905):
+        # the preload starts the query worker, which no test spawns for real.
+        os.environ["PRELOAD_MODELS"] = "[]"
         for key, value in overrides.items():
             if value is None:
                 os.environ.pop(key, None)

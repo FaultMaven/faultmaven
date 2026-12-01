@@ -747,15 +747,16 @@ class ContainerMemoryStatus(BaseModel):
 
     The bounded terms of Principle 14's worst-overlap formula (*Container
     memory*): every slot of every worker pool held at once, each job at its
-    ``RLIMIT_AS``, with the buffers its serving process holds for it, and an
-    indexing encode, KB or evidence, once, as while the host lock holds. Caps, not resident use.
+    ``RLIMIT_AS``, with the buffers its serving process holds for it, each
+    serving process's query worker, and an indexing encode, KB or evidence,
+    once, as while the host lock holds. Caps, not resident use.
     Reported, never refused.
     """
 
     job_caps_bytes: int = Field(
         description=(
-            "pools_bytes + buffers_bytes + encode_bytes; unbounded_terms are "
-            "outside it. Assumes the host lock holds: without it the encode term "
+            "pools_bytes + buffers_bytes + encode_bytes + query_bytes; "
+            "unbounded_terms are outside it. Assumes the host lock holds: without it the encode term "
             "is encode_without_host_lock_bytes (knowledge_indexing."
             "host_lock_available)."
         )
@@ -777,11 +778,18 @@ class ContainerMemoryStatus(BaseModel):
             "and 9 x its output limit (the text verify publishes included: it is "
             "refused over the draft bound before the gate call, #3155); a token "
             "count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U "
-            "in and 7 x its output limit at a file of U MB."
+            "in and 7 x its output limit at a file of U MB; the query worker, one "
+            "query in (192 KiB) and 4 x its 64 KiB output limit."
         )
     )
     encode_bytes: int = Field(
         description="An encode's RLIMIT_AS, once per container under the host lock."
+    )
+    query_bytes: int = Field(
+        description=(
+            "serving_processes x the query worker's RLIMIT_AS: each serving "
+            "process embeds its queries in one long-lived worker."
+        )
     )
     encode_without_host_lock_bytes: int = Field(
         description=(

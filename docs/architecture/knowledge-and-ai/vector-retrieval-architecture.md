@@ -58,7 +58,7 @@ ChromaDB Instance
 | Dimensions | 1024 |
 | Language support | Multilingual |
 | Similarity metric | Cosine — computed from an `l2` HNSW index (see below) |
-| Loading | Globally cached via `model_cache.get_bge_m3_model()` |
+| Loading | `model_cache.get_bge_m3_model()`, in a worker process only: queries in each serving process's query worker (`query_embedder.py`, at most `QUERY_MAX_TOKENS` = 256 tokens of a query), indexing in encode workers (#2905) |
 
 **The index space is `l2`, not `cosine`, and scores are converted.** No collection declares `hnsw:space`, so every one uses ChromaDB's default `l2`, whose distance is *squared* euclidean. Because BGE-M3 output is L2-normalized, that distance is `2 − 2·cos`. Ranking by it is identical to ranking by cosine **on the pure-vector path** — but the score is not cosine until converted, and any consumer that combines it with another signal or compares it to a constant is affected. `faultmaven/infrastructure/vector_similarity.py` holds the one conversion (`cos = 1 − distance / 2`) that every store calls.
 
@@ -563,7 +563,8 @@ Neither path degrades to a second embedding space when BGE-M3 is unavailable (e.
 | Unified KB tool (scope filter construction) | `faultmaven/modules/agent/tools/kb_qa.py` |
 | KB and evidence tool adapters | `faultmaven/modules/agent/tools/kb_tool_adapter.py` |
 | Frontmatter extraction | `faultmaven/utils/frontmatter.py` |
-| Model cache (BGE-M3 global singleton) | `faultmaven/infrastructure/model_cache.py` |
+| Model cache (BGE-M3, loaded in worker processes) | `faultmaven/infrastructure/model_cache.py` |
+| Query embeds (the serving process's query worker) | `faultmaven/infrastructure/query_embedder.py`, `faultmaven/infrastructure/query_worker.py` |
 | Vector metadata schema | `faultmaven/models/vector_metadata.py` |
 | Evidence chunking service | `faultmaven/modules/preprocessing/chunking_service.py` |
 

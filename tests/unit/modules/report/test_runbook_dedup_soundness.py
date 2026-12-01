@@ -40,6 +40,7 @@ from faultmaven.core.investigation import terminal_transitions as tt
 from faultmaven.core.investigation.milestone_engine.dependencies import EngineDeps
 from faultmaven.core.investigation.milestone_engine.turn_commit import TurnCommitPlan
 from faultmaven.infrastructure.knowledge.runbook_kb import RunbookKnowledgeBase
+from faultmaven.infrastructure.query_embedder import QueryEmbedUnavailable
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.models.report import RunbookMatch
 from faultmaven.modules.report.domain.services.report_recommendation_service import (
@@ -49,7 +50,7 @@ from tests.utils import admit_every_parent
 
 pytestmark = [pytest.mark.unit]
 
-_EMBED_QUERY = "faultmaven.infrastructure.model_cache.model_cache.aembed_query"
+_EMBED_QUERY = "faultmaven.infrastructure.query_embedder.embed"
 
 _SCOPE = {
     "$or": [
@@ -150,7 +151,9 @@ def test_search_by_text_exists_with_the_signature_both_callers_use():
 async def test_unavailable_embedder_refuses_instead_of_recommending_generate():
     service = ReportRecommendationService(runbook_kb=_kb())
 
-    with patch(_EMBED_QUERY, new=AsyncMock(return_value=None)):
+    with patch(
+        _EMBED_QUERY, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))
+    ):
         with pytest.raises(KnowledgeBaseError) as excinfo:
             await service.get_available_report_types(
                 case=_case(),
@@ -178,7 +181,9 @@ async def test_failed_dedup_yields_a_caveat_not_a_clean_suggestion(ready_case):
     reach it, or the verdict states a dedup result never obtained."""
     kb = _kb()
 
-    with patch(_EMBED_QUERY, new=AsyncMock(return_value=None)):
+    with patch(
+        _EMBED_QUERY, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))
+    ):
         suggestion = await tt.evaluate_runbook_suggestion(
             ready_case, kb, scope_resolver=_scope_resolver
         )
@@ -628,7 +633,9 @@ async def test_the_dedup_caveat_reaches_the_user_visible_turn(ready_case, monkey
         classmethod(lambda cls, case, scope="personal": MagicMock()),
     )
 
-    with patch(_EMBED_QUERY, new=AsyncMock(return_value=None)):
+    with patch(
+        _EMBED_QUERY, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))
+    ):
         result = await engine.runbooks.handle_runbook_creation(
             ready_case, metadata={}, plan=TurnCommitPlan()
         )

@@ -7,12 +7,8 @@ Tests cover:
 - Thread safety
 """
 
-import asyncio
-import threading
-import time
 from unittest.mock import MagicMock, patch
 
-import numpy as np
 import pytest
 
 
@@ -150,89 +146,6 @@ class TestModelCacheLazyLoading:
         assert cache.get_cache_info()["cache_size"] == 0
 
 
-class TestAsyncEmbedBoundary:
-    """The `aembed_query` async boundary — the place that runs a query's
-    CPU-bound BGE-M3 `encode()` off the event loop via `asyncio.to_thread`.
-    Every batch encode runs in an encode worker (#2851, #2905).
-
-    This is where the cold-start timeout regression is guarded now: a synchronous
-    `encode()` on the loop thread froze the request loop and starved the k8s
-    liveness probe.
-    """
-
-    @pytest.mark.asyncio
-    async def test_aembed_query_returns_single_vector(self):
-        from faultmaven.infrastructure.model_cache import ModelCache
-
-        cache = ModelCache()
-        mock_model = MagicMock()
-        mock_model.encode.return_value = np.random.rand(1024)
-        cache._models["BAAI/bge-m3"] = mock_model
-
-        result = await cache.aembed_query("query")
-
-        assert result is not None
-        assert len(result) == 1024
-        mock_model.encode.assert_called_once_with("query")
-
-    @pytest.mark.asyncio
-    async def test_aembed_returns_none_when_model_unavailable(self):
-        """When BGE-M3 can't load, the boundary returns None rather than
-        raising — the caller decides what that means (search raises, indexing
-        skips; see #941). What it must never become is a query or a write in a
-        second embedding space."""
-        from faultmaven.infrastructure.model_cache import ModelCache
-
-        cache = ModelCache()
-        with patch(
-            "faultmaven.infrastructure.model_cache.SENTENCE_TRANSFORMERS_AVAILABLE",
-            False,
-        ):
-            assert await cache.aembed_query("a") is None
-
-    @pytest.mark.asyncio
-    async def test_encode_runs_off_the_event_loop(self):
-        """BGE-M3 `encode()` is CPU-bound; the boundary must offload it so the
-        event loop can service concurrent requests (e.g. the liveness probe)
-        while embedding runs.
-
-        Regression guard for the cold-start timeout incident where a synchronous
-        `encode()` froze the request loop. See docs/architecture/data-processing/
-        data-preprocessing-design-specification.md §5.7.
-        """
-        from faultmaven.infrastructure.model_cache import ModelCache
-
-        cache = ModelCache()
-        loop_thread_id = threading.get_ident()
-        encode_thread = {}
-
-        def slow_encode(_text):
-            # Record the thread encode ran on — must NOT be the loop thread.
-            encode_thread["id"] = threading.get_ident()
-            time.sleep(0.05)
-            return np.random.rand(1, 1024)
-
-        mock_model = MagicMock()
-        mock_model.encode.side_effect = slow_encode
-        cache._models["BAAI/bge-m3"] = mock_model
-
-        concurrent_tick = {"ran": False}
-
-        async def concurrent_work():
-            # Yields to the loop — should run while encode sleeps if encode is
-            # correctly offloaded.
-            await asyncio.sleep(0)
-            concurrent_tick["ran"] = True
-
-        await asyncio.gather(cache.aembed_query("content"), concurrent_work())
-
-        assert concurrent_tick["ran"] is True
-        assert encode_thread["id"] != loop_thread_id, (
-            "encode() ran on the event loop thread — asyncio.to_thread offload "
-            "regressed."
-        )
-
-
 class TestLazyLoadingConfiguration:
     """Test lazy loading configuration in settings."""
 
@@ -254,14 +167,17 @@ class TestLazyLoadingConfiguration:
             settings = EmbeddingSettings()
             assert settings.lazy_load_ml_models is False
 
-    def test_preload_models_default_includes_bge_m3(self):
+    def test_preload_models_default_includes_bge_m3(self, monkeypatch):
         """preload_models defaults to ['BAAI/bge-m3'] so the embedding model
         warms at startup instead of stalling the first request path.
 
-        Opting out requires an explicit PRELOAD_MODELS='[]' env var. See
+        Opting out requires an explicit PRELOAD_MODELS='[]' env var, which the
+        test session pins (``tests/conftest.py``). See
         data-preprocessing-design-specification.md §5.7.
         """
         from faultmaven.config.settings import EmbeddingSettings
+
+        monkeypatch.delenv("PRELOAD_MODELS", raising=False)
 
         settings = EmbeddingSettings()
 

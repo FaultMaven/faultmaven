@@ -514,11 +514,12 @@ class _Forward(logging.Handler):
             self._send({"log": [__name__, logging.WARNING, message]})
 
 
-def _bound(parent_pid: int, memory_bytes: int, cpu_seconds: int) -> None:
+def _bound(parent_pid: int, memory_bytes: int, cpu_seconds: Optional[int]) -> None:
     """Die with the parent, raise ``oom_score_adj`` (first choice only where a
     container's OOM is not grouped), and cap CPU time and address space, with
     no core file. A missing ``prctl`` or ``oom_score_adj``
-    is logged."""
+    is logged. ``cpu_seconds`` None sets no ``RLIMIT_CPU``: a long-lived
+    worker's deadlines are its parent's (``query_embedder``)."""
     logger = logging.getLogger(__name__)
     try:
         libc = ctypes.CDLL(None, use_errno=True)
@@ -536,7 +537,8 @@ def _bound(parent_pid: int, memory_bytes: int, cpu_seconds: int) -> None:
     except OSError as e:
         logger.warning("oom_score_adj is not settable: %s", exception_log_name(e))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
+    if cpu_seconds is not None:
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
     resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
 
 
