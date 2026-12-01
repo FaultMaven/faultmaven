@@ -14,6 +14,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from faultmaven.container.providers.infrastructure import create_extractors
+from faultmaven.modules.preprocessing import preprocessing_service as ps
+from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors import config_extractor
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
     StructuredConfigExtractor,
@@ -1199,3 +1202,86 @@ def test_each_set_is_read_for_itself():
 
     assert "BBBBB" not in result.file_extract
     assert result.file_extract.count("  - -p[REDACTED]") == 2
+
+
+GITHUB_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+SECTION_NAMED_AS_A_KEY = (
+    f"foo=bar\n[foo]\nx=1\nsigning_key=Zq8vT2mLk4Rw9xYb\ntoken={GITHUB_TOKEN}\n"
+)
+
+
+def _counts(meta: dict) -> tuple:
+    return meta["total_keys"], meta["secrets_redacted"]
+
+
+async def test_a_section_named_as_a_key_is_a_repeat_that_keeps_its_pairs():
+    """#3193: a [section] whose name a top-level key already holds raised
+    ``TypeError``, its first pair assigned into the key's string, and the
+    upload took the error fallback. It is a repeat (#2791), stored on the
+    unparsed route with a reason saying what happened; its pairs are counted
+    as under a section whose name is its own, and the grammar's secret is
+    stored masked."""
+    ordinary = _extract(SECTION_NAMED_AS_A_KEY.replace("[foo]", "[bar]")).file_meta
+    service = ps.PreprocessingService(
+        classifier=DataClassifier(), **create_extractors()
+    )
+
+    extraction = await service._extract_with_timeout(
+        StructuredConfigExtractor(), SECTION_NAMED_AS_A_KEY, "app.ini", principal="u1"
+    )
+
+    reason = (
+        "the section [foo] is named as the key 'foo', "
+        "and a key=value reading keeps only one value per key"
+    )
+    assert "error" not in extraction.metadata
+    assert extraction.metadata["unparsed"] == reason
+    meta = json.loads(extraction.metadata["extract_result_json"])["file_meta"]
+    assert _counts(meta) == _counts(ordinary) == (5, 2)
+    assert GITHUB_TOKEN not in extraction.content
+    assert "token=[REDACTED]\n" in extraction.content
+
+
+@pytest.mark.parametrize("after", ["", "x=1\n"], ids=["empty", "with-pairs"])
+def test_a_section_named_as_a_key_leaves_the_keys_masks_in_place(after):
+    """#3193 review: the header's location overwrote the key's, so the
+    grammar's mask landed at the wrong offset (``-pHunte[REDACTED]``)."""
+    key = "dsn=mysql -uroot -pHunter2Secret99 db\n"
+
+    clashing = _extract(f"{key}[dsn]\n{after}")
+    ordinary = _extract(f"{key}[other]\n{after}")
+
+    assert "dsn: mysql -uroot -p[REDACTED] db" in clashing.file_extract
+    assert "dsn: mysql -uroot -p[REDACTED] db" in ordinary.file_extract
+    assert "Hunte" not in clashing.file_extract
+    assert _counts(clashing.file_meta) == _counts(ordinary.file_meta)
+
+
+def test_a_header_named_as_a_renamed_section_counts_its_own_pairs():
+    """#3200 delta: a literal ``[foo#2]`` after ``[foo]`` was renamed merged
+    into the renamed section, its pair overwriting the first."""
+    content = (
+        "foo=bar\n[foo]\npw=mysql -pHunter2Secret99\n"
+        "[foo#2]\npw=mysql -pOther9Secret77\n"
+    )
+
+    clashing = _extract(content)
+    ordinary = _extract(content.replace("[foo]", "[bar]"))
+
+    assert _counts(clashing.file_meta) == _counts(ordinary.file_meta) == (5, 2)
+    assert clashing.file_extract.count("pw: mysql -p[REDACTED]") == 2
+    assert "Hunter2" not in clashing.file_extract
+    assert "Other9" not in clashing.file_extract
+
+
+def test_a_renamed_section_a_key_took_back_is_renamed_again():
+    """#3200 delta 2: a key under ``[]`` took the renamed section's name, and
+    the clashing header, opened again, assigned into the key's string."""
+    content = (
+        "foo=1\n[foo]\na=mysql -pHunter2Secret99\n[]\nfoo#2=x\n"
+        "[foo]\nb=mysql -pHunter2Secret99\n"
+    )
+
+    result = _extract(content)
+
+    assert _counts(result.file_meta) == (5, 1)
