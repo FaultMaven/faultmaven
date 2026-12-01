@@ -112,6 +112,11 @@ pytest_plugins = ["tests.ci_shard", "tests.hang_report"]
 # network that the fallback hid. Set here, before any settings object is built.
 os.environ.setdefault("REDIS_HOST", "")
 
+# No test boot preloads BGE-M3: the preload starts the query worker, which no
+# test spawns for real (``_no_real_model_worker``, #2905). Set here, before any
+# settings object is built; a test that empties the environment sets it again.
+os.environ["PRELOAD_MODELS"] = "[]"
+
 # Presidio is a server no test owns. Under the Cloud profile
 # (``SANITIZE_PII=true``) every ``DataSanitizer`` built with service checks on
 # health-checks the analyzer and the anonymizer, and a full composition builds
@@ -851,6 +856,7 @@ def _own_kb_index_host_lock(_kb_index_lock_dir, monkeypatch):
 REAL_MODEL_WORKERS = frozenset(
     {
         "faultmaven.infrastructure.encode_worker",
+        "faultmaven.infrastructure.query_worker",
         "faultmaven.infrastructure.token_count_worker",
     }
 )
@@ -858,7 +864,8 @@ REAL_MODEL_WORKERS = frozenset(
 
 @pytest.fixture(autouse=True)
 def _no_real_model_worker(monkeypatch):
-    """No test spawns the real encode or token-count worker (#2851).
+    """No test spawns the real encode, query or token-count worker (#2851,
+    #2905).
 
     Either would load BGE-M3, or its tokenizer, from a snapshot present on one
     machine and absent on another. A spawn of either is refused as a worker
@@ -866,12 +873,16 @@ def _no_real_model_worker(monkeypatch):
     snapshot; a spawn of the encode worker also fails the test, even when the
     code under test swallowed the refusal: a test of a KB encode serves a stub
     in its place (``index_slot._ENCODE_WORKER``) or replaces
-    ``index_slot.encode_in_worker``. ``test_model_workers_on_the_real_model``
-    lifts this, behind the snapshot, by restoring ``REAL_RUN``.
+    ``index_slot.encode_in_worker``. A query worker's spawn
+    (``query_embedder._spawn``) is refused the same way, and fails the test:
+    a test of a query serves a stub (``query_embedder._QUERY_WORKER``) or
+    replaces ``query_embedder.embed``. The test's query worker is killed after
+    it. ``test_model_workers_on_the_real_model`` lifts this, behind the
+    snapshot, by restoring ``REAL_RUN`` and ``REAL_SPAWN``.
     """
-    from faultmaven.infrastructure import worker_process
+    from faultmaven.infrastructure import query_embedder, worker_process
 
-    real_run = worker_process.run
+    real_run, real_spawn = worker_process.run, query_embedder._spawn
     spawned: list = []
 
     async def guarded(module, *args, **kwargs):
@@ -880,13 +891,25 @@ def _no_real_model_worker(monkeypatch):
             raise worker_process.WorkerNotStarted(f"{module} is not spawned in tests")
         return await real_run(module, *args, **kwargs)
 
+    async def guarded_spawn(module, start):
+        if module in REAL_MODEL_WORKERS:
+            spawned.append(module)
+            raise OSError(f"{module} is not spawned in tests")
+        return await real_spawn(module, start)
+
     guarded.REAL_RUN = real_run
+    guarded_spawn.REAL_SPAWN = real_spawn
     monkeypatch.setattr(worker_process, "run", guarded)
+    monkeypatch.setattr(query_embedder, "_spawn", guarded_spawn)
     yield
-    encodes = [m for m in spawned if m.endswith(".encode_worker")]
-    assert not encodes, (
-        "an un-stubbed path spawned the real encode worker: serve a stub in "
-        "its place, or replace index_slot.encode_in_worker"
+    if query_embedder._current is not None:
+        query_embedder._current.kill_now()
+        query_embedder._current = None
+    unstubbed = [m for m in spawned if not m.endswith(".token_count_worker")]
+    assert not unstubbed, (
+        f"an un-stubbed path spawned the real {unstubbed[0]}: serve a stub in "
+        "its place, or replace index_slot.encode_in_worker or "
+        "query_embedder.embed"
     )
 
 

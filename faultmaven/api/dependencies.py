@@ -121,13 +121,15 @@ def container_memory_status(settings: Any) -> ContainerMemoryStatus:
 
     Principle 14, *Container memory*: per serving process, every pool's slots
     at their ``RLIMIT_AS`` plus the buffers the process holds per job, Tier 1's
-    input at its worst (3 *U*) and each answer at its caller's hold; the
-    encode, KB or evidence, once per container, its buffers unbounded. *U* is in
+    input at its worst (3 *U*) and each answer at its caller's hold, and its
+    query worker; the encode, KB or evidence, once per container, its buffers
+    unbounded. *U* is in
     MiB, as the body-size limit counts it. Tier 1's slots are read as in force;
     a regex search's limits scale with its file, at most *U*.
     """
     from faultmaven.config.worker_stores import serving_processes
     from faultmaven.infrastructure import embedding_guard as count
+    from faultmaven.infrastructure import query_embedder as query
     from faultmaven.infrastructure.model_cache import cgroup_memory
     from faultmaven.modules.agent.tools import search_file_tool as search
     from faultmaven.modules.knowledge.domain.services import (
@@ -166,9 +168,12 @@ def container_memory_status(settings: Any) -> ContainerMemoryStatus:
         + count.TOKEN_COUNT_SLOTS
         * (2 * u + count.TOKEN_COUNT_ANSWER_HOLD * count.TOKEN_COUNT_OUTPUT_LIMIT_BYTES)
         + search.SEARCH_SLOTS * (2 * 3 * u + search.SEARCH_ANSWER_HOLD * search_out)
+        + query.QUERY_REQUEST_BYTES
+        + query.QUERY_ANSWER_HOLD * query.QUERY_OUTPUT_LIMIT_BYTES
     )
     encode = index_slot.ENCODE_MEMORY_BYTES
-    caps = pools + buffers + encode
+    query_bytes = w * query.QUERY_MEMORY_BYTES
+    caps = pools + buffers + encode + query_bytes
     supervised = w > 1 or bool(getattr(settings.server, "reload", False))
     cgroup = cgroup_memory()
     limit = cgroup.memory_max_bytes
@@ -177,6 +182,7 @@ def container_memory_status(settings: Any) -> ContainerMemoryStatus:
         pools_bytes=pools,
         buffers_bytes=buffers,
         encode_bytes=encode,
+        query_bytes=query_bytes,
         encode_without_host_lock_bytes=w * encode,
         serving_processes=w,
         upload_limit_mb=u_mb,

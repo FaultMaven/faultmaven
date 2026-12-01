@@ -467,7 +467,7 @@ class TestRunbookCreationFollowUps:
 # =============================================================================
 
 
-_EMBED_QUERY = "faultmaven.infrastructure.model_cache.model_cache.aembed_query"
+_EMBED_QUERY = "faultmaven.infrastructure.query_embedder.embed"
 _FROM_CASE = (
     "faultmaven.modules.knowledge.domain.models.conversion."
     "CaseConversionRequest.from_case"

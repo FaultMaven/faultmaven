@@ -34,10 +34,13 @@ from faultmaven.infrastructure import (
     embedding_guard,
     encode_worker,
     index_slot,
+    query_embedder,
+    query_worker,
     token_count_worker,
     worker_process,
 )
 from faultmaven.infrastructure.embedding_guard import (
+    QUERY_MAX_TOKENS,
     TOKEN_COUNT_SLOTS,
     count_index_tokens,
     embed_query_or_raise,
@@ -58,7 +61,7 @@ from faultmaven.infrastructure.model_cache import (
     model_cache,
 )
 from faultmaven.models.exceptions import EmbedderUnavailable, KnowledgeBaseError
-from tests.unit.infrastructure import model_worker_stubs
+from tests.unit.infrastructure import model_worker_stubs, query_worker_stub
 
 pytestmark = [pytest.mark.unit]
 
@@ -432,9 +435,14 @@ async def test_a_hung_evidence_encode_is_killed_and_the_next_vectorize_succeeds(
 
 
 def _threads_inside_an_encode() -> list:
-    """The threads of this process whose stack is in an encode: the model's,
-    the worker job's or a stub's work."""
-    files = {encode_worker.__file__, model_worker_stubs.__file__}
+    """The threads of this process whose stack is in an encode or a query:
+    the model's, the worker job's or a stub's work."""
+    files = {
+        encode_worker.__file__,
+        model_worker_stubs.__file__,
+        query_worker.__file__,
+        query_worker_stub.__file__,
+    }
     names = {"encode_texts", "embed_texts_sync"}
     inside = []
     for thread_id, frame in sys._current_frames().items():
@@ -447,52 +455,39 @@ def _threads_inside_an_encode() -> list:
 
 
 async def test_a_query_embed_answers_while_an_evidence_encode_worker_hangs(
-    encode_stub, spawned, settled, caplog, monkeypatch
+    encode_stub, spawned, settled, caplog, monkeypatch, tmp_path
 ):
-    """The query embed returns its vector, so within ``EMBED_TIMEOUT_SECONDS``,
-    beside an evidence encode whose worker holds the interpreter lock in C:
-    while it answers, the encode runs in a child process and no thread of
-    this one is inside it. The model also serves an in-process encode, which
-    blocks until the query has answered, so an encode run on a thread of this
-    process (as on ``main``) fails those two assertions, not a wait."""
+    """Pin (c), #2905: the query embed returns its vector, so within
+    ``EMBED_TIMEOUT_SECONDS``, beside an evidence encode whose worker holds
+    the interpreter lock in C: each runs in a worker of its own, the query in
+    the query worker (``query_worker_stub``, echoing the query), and no
+    thread of this process is inside either."""
     caplog.set_level(logging.WARNING, logger=_STUBS)
     encode_stub("holds_the_lock_in_c")
-    answered, in_process, seen = threading.Event(), [], {}
-
-    def _encode(texts, **_kwargs):
-        if isinstance(texts, list):  # an evidence encode, in this process
-            in_process.append(os.getpid())
-            answered.wait(30)
-            return np.zeros((len(texts), 1024), dtype="<f4")
-        pids = _entered_pids(caplog) + in_process
-        seen.update(in_child=bool(pids) and os.getpid() not in pids)
-        seen.update(inside=_threads_inside_an_encode())
-        return np.full(1024, 0.5, dtype="<f4")
-
-    model = SimpleNamespace(
-        encode=_encode, tokenizer=lambda t, **_k: {"input_ids": [[0] for _ in t]}
-    )
-    monkeypatch.setattr(model_cache, "get_bge_m3_model", lambda *_a: model)
+    monkeypatch.setattr(query_embedder, "_QUERY_WORKER", query_worker_stub.__name__)
+    monkeypatch.setenv("FM_QUERY_STUB", "echo")
+    monkeypatch.setenv("FM_QUERY_GATE", str(tmp_path / "gate"))
     evidence = asyncio.create_task(
         embed_texts_or_raise(["a"], subject="E", operation="t")
     )
-    started = lambda: _entered_pids(caplog) or in_process  # noqa: E731
-    await asyncio.wait_for(_until(started), 60)
+    await asyncio.wait_for(_until(lambda: _entered_pids(caplog)), 60)
 
-    answer = await embed_query_or_raise("why OOMKilled?", subject="S", operation="t")
-    alive = [p.returncode is None for p in spawned]
-    answered.set()
-    evidence.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await evidence
+    try:
+        answer = await embed_query_or_raise(
+            "why OOMKilled?", subject="S", operation="t"
+        )
+        inside = _threads_inside_an_encode()
+        alive = [p.returncode is None for p in spawned]
+    finally:
+        evidence.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await evidence
+        await query_embedder.stop()
     await asyncio.wait_for(_until(lambda: not index_slot.evidence_slot.queued()), 30)
 
-    assert (seen["in_child"], seen["inside"]) == (
-        True,
-        [],
-    ), "while the query answered, the encode ran in this process"
-    assert answer == [0.5] * 1024
-    assert alive == [True], "the encode worker ended before the query answered"
+    assert answer == query_worker_stub.echo("why OOMKilled?")
+    assert inside == [], "while the query answered, a thread here was inside"
+    assert alive == [True, True], "a worker ended before the query answered"
     assert spawned[0].returncode == -signal.SIGKILL
 
 
@@ -680,13 +675,18 @@ def _snapshot_present() -> bool:
 
 
 @pytest.mark.skipif(not _snapshot_present(), reason="no BGE-M3 snapshot here")
-async def test_model_workers_on_the_real_model(monkeypatch):
+async def test_model_workers_on_the_real_model(monkeypatch, caplog):
     """The real workers on the real BGE-M3: the encode worker's vectors match
     an in-process encode within 1e-5; the Rust count is at least
     ``AutoTokenizer``'s and at most 2 over it a text, equal on stripped text.
+    The query worker (#2905): a query under ``QUERY_MAX_TOKENS`` keeps cosine
+    0.9999 against an in-process encode, and a longer one equals the embed of
+    its own first-``QUERY_MAX_TOKENS``-token text, its truncation logged.
     The test process's torch and transformers are stand-ins, so the in-process
     side runs in a subprocess of its own."""
+    caplog.set_level(logging.INFO, logger=query_embedder.__name__)
     monkeypatch.setattr(worker_process, "run", worker_process.run.REAL_RUN)
+    monkeypatch.setattr(query_embedder, "_spawn", query_embedder._spawn.REAL_SPAWN)
     texts = [
         "# Restart nginx\n\nRun `systemctl restart nginx`, then check the logs.",
         "Check /var/log/nginx/error.log for upstream timeouts.",
@@ -700,7 +700,18 @@ async def test_model_workers_on_the_real_model(monkeypatch):
     counted = await count_index_tokens(texts, principal=USER)
     stripped = await count_index_tokens([t.strip() for t in texts[:2]], principal=USER)
 
+    await query_embedder.start()
+    try:
+        short = await embed_query_or_raise(_SHORT, subject="S", operation="t")
+        long = await embed_query_or_raise(_LONG, subject="S", operation="t")
+    finally:
+        await query_embedder.stop()
+
     reference = await _in_process_reference(texts)
+    assert _cosine(short, reference["short"]) >= 0.9999
+    assert _cosine(long, reference["head"]) >= 0.9999
+    assert reference["long_tokens"] > QUERY_MAX_TOKENS
+    assert any("embedded on its first 256" in r.getMessage() for r in caplog.records)
     assert len(vectors) == 3 and all(len(v) == 1024 for v in vectors)
     assert (
         max(
@@ -715,22 +726,38 @@ async def test_model_workers_on_the_real_model(monkeypatch):
     assert stripped[0] == reference["stripped_tokens"]
 
 
+_SHORT = "Why does the nginx upstream time out after the deploy?"
+_LONG = "kafka consumer lag spiked after the deploy and pods were OOMKilled. " * 30
+
+
+def _cosine(a, b) -> float:
+    a, b = np.asarray(a), np.asarray(b)
+    return float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+
 _REFERENCE = """
 import json, sys
 from transformers import AutoTokenizer
+from faultmaven.infrastructure.embedding_guard import QUERY_MAX_TOKENS
 from faultmaven.infrastructure.model_cache import (
     BGE_M3_MAX_SEQ_LENGTH, BGE_M3_MODEL_ID, encode_texts, model_cache,
 )
-texts = json.loads(sys.stdin.read())
+texts, short, long = json.loads(sys.stdin.read())
 tokenizer = AutoTokenizer.from_pretrained(BGE_M3_MODEL_ID, local_files_only=True)
+ids = tokenizer(long)["input_ids"]
+head = tokenizer.decode(ids[1 : QUERY_MAX_TOKENS - 1])
 def count(batch):
     ids = tokenizer(
         batch, add_special_tokens=True, truncation=True,
         max_length=BGE_M3_MAX_SEQ_LENGTH,
     )["input_ids"]
     return sum(len(i) for i in ids)
+model = model_cache.get_bge_m3_model()
 print(json.dumps({
-    "vectors": encode_texts(model_cache.get_bge_m3_model(), texts).tolist(),
+    "short": model.encode(short).tolist(),
+    "head": model.encode(head).tolist(),
+    "long_tokens": len(ids),
+    "vectors": encode_texts(model, texts).tolist(),
     "tokens": count(texts),
     "stripped_tokens": count([t.strip() for t in texts[:2]]),
 }))
@@ -747,7 +774,7 @@ async def _in_process_reference(texts) -> dict:
         cwd=worker_process._PACKAGE_ROOT,
         env={**os.environ, "HF_HUB_OFFLINE": "1"},
     )
-    out, _ = await proc.communicate(json.dumps(texts).encode())
+    out, _ = await proc.communicate(json.dumps([texts, _SHORT, _LONG]).encode())
     assert proc.returncode == 0
     return json.loads(out)
 

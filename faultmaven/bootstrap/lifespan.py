@@ -224,54 +224,7 @@ async def _start_serving(app: FastAPI, settings: "FaultMavenSettings") -> None:
     # SessionManager replaced by services.session.SessionService via DI container
     # Access via: container.get_session_service()
 
-    # ML Model Loading Strategy (configurable lazy vs eager loading)
-    # Default: lazy loading for faster startup, models load on first use
-    try:
-        lazy_load = settings.embedding.lazy_load_ml_models
-        preload_models = settings.embedding.preload_models or []
-
-        if lazy_load and not preload_models:
-            logger.info(
-                "🚀 Lazy ML model loading enabled - models will load on first use"
-            )
-            logger.info("   (Set LAZY_LOAD_ML_MODELS=false for eager loading)")
-        else:
-            # Eager loading or specific models requested
-            logger.info("Pre-loading ML models during startup...")
-            from faultmaven.infrastructure.model_cache import model_cache
-
-            # Determine which models to load
-            models_to_load = []
-            if not lazy_load:
-                # Eager mode: load all default models
-                models_to_load = ["BAAI/bge-m3"]
-            elif preload_models:
-                # Lazy mode with specific preload list
-                models_to_load = preload_models
-
-            for model_name in models_to_load:
-                try:
-                    triggered_by = "startup" if not lazy_load else "preload"
-                    if model_name == "BAAI/bge-m3":
-                        bge_model = model_cache.get_bge_m3_model(
-                            triggered_by=triggered_by
-                        )
-                        if bge_model:
-                            load_info = model_cache.get_model_load_info(model_name)
-                            load_time = (
-                                load_info.load_time_seconds if load_info else "?"
-                            )
-                            logger.info(f"✅ {model_name} pre-loaded in {load_time}s")
-                        else:
-                            logger.warning(f"⚠️ {model_name} not available")
-                    else:
-                        logger.warning(f"Unknown model for preloading: {model_name}")
-                except Exception as e:
-                    logger.warning(
-                        f"Failed to pre-load {model_name}: {exception_log_name(e)}"
-                    )
-    except Exception as e:
-        logger.warning(f"ML model loading configuration error: {exception_log_name(e)}")
+    await _preload_models(settings)
 
     # Check and start local LLM services if needed
     try:
@@ -497,6 +450,34 @@ async def _start_serving(app: FastAPI, settings: "FaultMavenSettings") -> None:
     )
 
 
+async def _preload_models(settings: "FaultMavenSettings") -> None:
+    """The startup preload (``LAZY_LOAD_ML_MODELS`` / ``PRELOAD_MODELS``):
+    BGE-M3 loads in this serving process's query worker, awaited within its
+    start bound (``query_embedder.QUERY_START_SECONDS``), never in this
+    process (#2905). A start that fails is logged, and startup goes on."""
+    lazy_load = settings.embedding.lazy_load_ml_models
+    preload_models = settings.embedding.preload_models or []
+    if lazy_load and not preload_models:
+        logger.info("🚀 Lazy ML model loading enabled - models will load on first use")
+        logger.info("   (Set LAZY_LOAD_ML_MODELS=false for eager loading)")
+        return
+    logger.info("Pre-loading ML models during startup...")
+    from faultmaven.infrastructure import query_embedder
+    from faultmaven.infrastructure.model_cache import BGE_M3_MODEL_ID
+
+    for model_name in preload_models if lazy_load else [BGE_M3_MODEL_ID]:
+        if model_name != BGE_M3_MODEL_ID:
+            logger.warning(f"Unknown model for preloading: {model_name}")
+            continue
+        try:
+            seconds = await query_embedder.start()
+            logger.info(
+                f"✅ {model_name} pre-loaded in the query worker in {seconds:.1f}s"
+            )
+        except Exception as e:
+            logger.warning(f"Failed to pre-load {model_name}: {exception_log_name(e)}")
+
+
 def _unpublish_then_stop(
     app: FastAPI, handle: str, stop: Callable[[Any], Any]
 ) -> Callable[[], Any]:
@@ -551,6 +532,11 @@ def _serving_stops(app: FastAPI) -> tuple[tuple[str, Callable[[], Any]], ...]:
         await apm_integration.flush_metrics()
         logger.info("✅ Phase 2 monitoring components cleaned up")
 
+    async def _stop_query_worker() -> None:
+        from faultmaven.infrastructure import query_embedder
+
+        await query_embedder.stop()
+
     async def _drain_usage_ledger() -> None:
         from faultmaven.infrastructure.llm.usage_ledger import (
             drain_pending_usage_writes,
@@ -596,6 +582,7 @@ def _serving_stops(app: FastAPI) -> tuple[tuple[str, Callable[[], Any]], ...]:
             _unpublish_then_stop(app, "llm_usage_retention_task", cancel_and_wait),
         ),
         ("Phase 2 monitoring cleanup", _clean_up_monitoring),
+        ("Stopping the query worker", _stop_query_worker),
     )
 
 

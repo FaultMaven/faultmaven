@@ -31,8 +31,8 @@ from faultmaven.core.investigation.kb_question import (
     KB_QUESTION_CANDIDATE_FLOOR,
     KB_QUESTION_FETCH_LIMIT,
 )
+from faultmaven.infrastructure import query_embedder
 from faultmaven.infrastructure.knowledge import knowledge_vector_store as kvs
-from faultmaven.infrastructure.model_cache import model_cache
 
 HERE = Path(__file__).resolve().parent
 PACK = HERE.parents[2] / "resources" / "knowledge" / "pack"
@@ -100,8 +100,9 @@ async def _record(scratch: Path) -> dict:
             embeddings=embeddings[start : start + 500],
             collection_name=kvs.KB_COLLECTION,
         )
-    # BGE-M3 loads in ~15 s and the embedder guard times out at 10 s.
-    await model_cache.aembed_query("warmup")
+    # BGE-M3 loads in ~15 s in the query worker and the embedder guard times
+    # out at 10 s.
+    await query_embedder.start()
 
     async def admit(parent_ids):
         return {p: "g1" for p in parent_ids}

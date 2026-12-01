@@ -25,7 +25,7 @@ from faultmaven.infrastructure.persistence.case_vector_store import CaseVectorSt
 
 pytestmark = [pytest.mark.unit]
 
-_EMBEDDER = "faultmaven.infrastructure.model_cache.model_cache.aembed_query"
+_EMBEDDER = "faultmaven.infrastructure.query_embedder.embed"
 _DIM = 8
 _VECTOR = [0.5] * _DIM
 

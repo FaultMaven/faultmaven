@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.9.0",
+  "contractVersion": "16.10.0",
   "entries": [
+    {
+      "body": "Query embeds no longer run in the serving process: each serving process\nembeds them in one long-lived worker that holds BGE-M3, killed and reaped at\na query's deadline. So `job_caps_bytes` grows by `query_bytes`\n(`serving_processes` x the worker's limit) and `buffers_bytes` by one query\nand its answer per serving process; `headroom_bytes` and\n`job_caps_exceed_limit` move with them.\n\nA query over 256 BGE-M3 tokens is now embedded on its first 256 tokens: no\nresponse shape changes.\n\nMINOR: a new field; nothing existing changes shape.",
+      "level": "MINOR",
+      "title": "`GET /admin/config/status`'s `container_memory` gains `query_bytes`, each serving process's query worker at its address-space limit, counted in `job_caps_bytes` beside the worker's buffers in `buffers_bytes` (#2905).",
+      "version": "16.10.0"
+    },
     {
       "body": "`statement` is null on a record below shape 7, the shape that added the\nreported turns, until `fm-backfill-case-outcome` rewrites it, and `closure`\nstays null where it was. `GET /cases/{case_id}` and `GET /admin/cases/{case_id}` carry it, and\nevery response that embeds `CaseDetail`.\n\nThe statement is display copy, not contract: its text may change in any\nrelease without a version step, so a client branches on `reason`. It speaks to\nno particular reader: a `resolution_declined` close reads \"Case closed \u2014 the\nfix was confirmed to work; the case was not marked resolved.\", and a declared\nmitigation reads \"the user reported the mitigation stable\".\n\nMINOR: a new optional field; nothing existing changes.",
       "level": "MINOR",

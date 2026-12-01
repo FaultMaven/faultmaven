@@ -39,6 +39,10 @@ from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
 from faultmaven.infrastructure.knowledge.runbook_kb import RunbookKnowledgeBase
 from faultmaven.infrastructure.persistence.case_vector_store import CaseVectorStore
 from faultmaven.infrastructure.persistence.chromadb_store import ChromaDBVectorStore
+from faultmaven.infrastructure.query_embedder import (
+    QueryEmbedTimeout,
+    QueryEmbedUnavailable,
+)
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.case_evidence_qa import AnswerFromCaseEvidence
@@ -48,7 +52,7 @@ from tests.utils import admit_every_parent
 
 pytestmark = [pytest.mark.unit]
 
-_EMBEDDER = "faultmaven.infrastructure.model_cache.model_cache.aembed_query"
+_EMBEDDER = "faultmaven.infrastructure.query_embedder.embed"
 
 # Claims no retrieval layer is entitled to make about a search that never ran.
 FABRICATED_CAUSES = [
@@ -137,7 +141,7 @@ async def test_no_store_reports_an_unavailable_embedder_as_a_result(make_store, 
     collection = _collection()
     store = make_store(_client(collection))
 
-    with patch(_EMBEDDER, new=AsyncMock(return_value=None)):
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))):
         with pytest.raises(KnowledgeBaseError) as excinfo:
             await search(store)
 
@@ -159,7 +163,7 @@ async def test_no_store_queries_in_a_second_embedding_space(make_store, search):
     collection = _collection(matches=True)
     store = make_store(_client(collection))
 
-    with patch(_EMBEDDER, new=AsyncMock(return_value=None)):
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))):
         with pytest.raises(KnowledgeBaseError):
             await search(store)
 
@@ -181,7 +185,9 @@ async def test_an_embedder_fault_is_not_charged_to_chromadbs_circuit_breaker(
     store = make_store(_client(_collection()))
 
     with patch.object(BaseExternalClient, "call_external") as call_external:
-        with patch(_EMBEDDER, new=AsyncMock(return_value=None)):
+        with patch(
+            _EMBEDDER, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))
+        ):
             with pytest.raises(KnowledgeBaseError):
                 await search(store)
 
@@ -195,20 +201,13 @@ async def test_a_hanging_embedder_fails_closed_instead_of_hanging_the_turn(
 ):
     """Outside ``call_external`` also means outside its timeout, so the hoist
     has to carry its own bound — otherwise a cold BGE-M3 load hangs the tool
-    call all the way to the outer turn budget."""
-    import asyncio
-
-    from faultmaven.infrastructure import embedding_guard
-
-    async def _never_returns(_text):
-        await asyncio.sleep(60)
-
+    call all the way to the outer turn budget. The seam's deadline is
+    ``query_embedder.embed``'s, which raises ``QueryEmbedTimeout``."""
     store = make_store(_client(_collection()))
 
-    with patch.object(embedding_guard, "EMBED_TIMEOUT_SECONDS", 0.05):
-        with patch(_EMBEDDER, new=_never_returns):
-            with pytest.raises(KnowledgeBaseError) as excinfo:
-                await search(store)
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedTimeout("deadline"))):
+        with pytest.raises(KnowledgeBaseError) as excinfo:
+            await search(store)
 
     assert excinfo.value.error_code == "KNOWLEDGE_EMBEDDER_TIMEOUT"
     assert type(excinfo.value) is KnowledgeBaseError  # a search, not a document
@@ -226,7 +225,7 @@ async def test_every_store_states_its_own_subject(make_store, search):
     """
     store = make_store(_client(_collection()))
 
-    with patch(_EMBEDDER, new=AsyncMock(return_value=None)):
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))):
         with pytest.raises(KnowledgeBaseError) as excinfo:
             await search(store)
 
@@ -270,7 +269,7 @@ def _context() -> ToolContext:
 async def test_model_is_told_the_search_failed_not_that_the_case_has_no_evidence():
     adapter = _evidence_adapter(CaseVectorStore(client=_client(_collection())))
 
-    with patch(_EMBEDDER, new=AsyncMock(return_value=None)):
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))):
         result = await adapter.execute_with_context(
             {"question": "what errors are in app.log?"}, _context()
         )

@@ -42,7 +42,7 @@ chunk can hold 50 tokens or 3,000, and the per-chunk rule allowed a
 
 The two bounds are deliberately DIFFERENT numbers, and this module is where
 that stays visible. A query may give up before a cold load finishes, because
-the load continues in the background and the retry finds it warm; an index may
+the query worker's load continues and the retry finds it warm; an index may
 not, because it fails a write rather than a read. Same policy, same error
 codes, different tolerance — see ``EMBED_TIMEOUT_SECONDS`` below and
 ``index_slot.EMBED_BATCH_LOAD_SECONDS``.
@@ -62,7 +62,12 @@ import logging
 import math
 from typing import Any, List, Optional, Sequence
 
-from faultmaven.infrastructure import index_slot, token_count_worker, worker_process
+from faultmaven.infrastructure import (
+    index_slot,
+    query_embedder,
+    token_count_worker,
+    worker_process,
+)
 from faultmaven.infrastructure.model_cache import BGE_M3_MAX_SEQ_LENGTH, priced_tokens
 from faultmaven.models.exceptions import EmbedderUnavailable, KnowledgeBaseError
 from faultmaven.utils.exception_name import exception_log_name
@@ -74,11 +79,17 @@ logger = logging.getLogger(__name__)
 # ceiling for both. Matched to call_external's 10s for consistency.
 #
 # This is SHORTER than a BGE-M3 load takes (about 15 s measured in the image at
-# 2 CPUs, #2851; see ``ModelCache.peek_bge_m3_model``), and deliberately so: a
-# search that gives up fast is recoverable — the load continues on its worker
-# thread and warms the cache, so the retry succeeds. A search is cheap to
-# repeat.
+# 2 CPUs, #2851), and deliberately so: a search that gives up fast is
+# recoverable — the load continues in the query worker (``query_embedder``),
+# so the retry succeeds. A search is cheap to repeat.
 EMBED_TIMEOUT_SECONDS = 10.0
+
+#: A query's size bound, in BGE-M3 tokens, special tokens included: the query
+#: worker embeds a longer query's first 256 and logs its lengths (#2905).
+#: Measured in the image at 2 CPUs, a 1,000-character query took up to 7.41 s
+#: alone and 11.22 s beside an encode at 9-14 ms a token; 256 keeps an English
+#: query at ``KB_QUERY_MAX_CHARS`` nearly whole (273 tokens).
+QUERY_MAX_TOKENS = 256
 
 # The batch equivalent does NOT reuse that number, because a write is not cheap
 # to repeat: a bound that fires during a HEALTHY cold load fails the write. So
@@ -277,21 +288,17 @@ async def embed_query_or_raise(
             (``KNOWLEDGE_EMBEDDER_UNAVAILABLE``). Never an empty result, and
             never a query issued in a different embedding space.
 
-    The timeout bounds the *caller*, not the work: ``aembed_query`` runs the
-    load on a worker thread via ``asyncio.to_thread``, which cannot be
-    cancelled, so a timed-out load keeps running to completion in the
-    background (and populates the cache, so a later call may find it warm).
-    What this guarantees is that the search returns — not that the load stops.
+    The query runs in the serving process's query worker
+    (``query_embedder``), at most ``QUERY_MAX_TOKENS`` of it: past the bound
+    while it embeds, the worker is killed and reaped before the next query;
+    past it while waiting for a load, the load goes on and a retry finds it
+    warm.
     """
-    from faultmaven.infrastructure.model_cache import model_cache
-
     log = log or logger
 
     try:
-        query_embedding = await asyncio.wait_for(
-            model_cache.aembed_query(query), timeout=EMBED_TIMEOUT_SECONDS
-        )
-    except asyncio.TimeoutError:
+        return await query_embedder.embed(query, EMBED_TIMEOUT_SECONDS)
+    except query_embedder.QueryEmbedTimeout:
         log.error(
             f"BGE-M3 embedding timed out after {EMBED_TIMEOUT_SECONDS}s "
             f"for {operation}"
@@ -300,16 +307,13 @@ async def embed_query_or_raise(
             f"{subject} unavailable: embedding the query timed out after "
             f"{EMBED_TIMEOUT_SECONDS}s",
             error_code="KNOWLEDGE_EMBEDDER_TIMEOUT",
-        )
-
-    if query_embedding is None:
+        ) from None
+    except query_embedder.QueryEmbedUnavailable:
         log.error(f"BGE-M3 model unavailable for {operation}")
         raise KnowledgeBaseError(
             f"{subject} unavailable: the embedding model could not be loaded",
             error_code="KNOWLEDGE_EMBEDDER_UNAVAILABLE",
-        )
-
-    return query_embedding
+        ) from None
 
 
 async def embed_texts_or_raise(

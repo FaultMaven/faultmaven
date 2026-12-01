@@ -88,8 +88,10 @@ class TestChromaDBVectorStore:
             "distances": [[0.1, 0.3]],
         }
 
-        with patch("faultmaven.infrastructure.model_cache.model_cache") as mock_cache:
-            mock_cache.aembed_query = AsyncMock(return_value=[0.1] * 1024)
+        with patch(
+            "faultmaven.infrastructure.query_embedder.embed",
+            AsyncMock(return_value=[0.1] * 1024),
+        ):
             results = await store.search("test query", k=2)
 
         collection.query.assert_called_once_with(
@@ -118,8 +120,10 @@ class TestChromaDBVectorStore:
             "distances": [[]],
         }
 
-        with patch("faultmaven.infrastructure.model_cache.model_cache") as mock_cache:
-            mock_cache.aembed_query = AsyncMock(return_value=[0.1] * 1024)
+        with patch(
+            "faultmaven.infrastructure.query_embedder.embed",
+            AsyncMock(return_value=[0.1] * 1024),
+        ):
             await store.search("query", filters={"type": "runbook"})
 
         collection.query.assert_called_once_with(
@@ -141,7 +145,11 @@ class TestChromaDBVectorStore:
             "distances": [[]],
         }
 
-        results = await store.search("nonexistent query")
+        with patch(
+            "faultmaven.infrastructure.query_embedder.embed",
+            AsyncMock(return_value=[0.1] * 1024),
+        ):
+            results = await store.search("nonexistent query")
         assert results == []
 
     @pytest.mark.asyncio
@@ -176,11 +184,13 @@ class TestChromaDBVectorStore:
         collection.query.side_effect = Exception("ChromaDB error")
 
         with (
-            patch("faultmaven.infrastructure.model_cache.model_cache") as mock_cache,
+            patch(
+                "faultmaven.infrastructure.query_embedder.embed",
+                AsyncMock(return_value=[0.1] * 1024),
+            ),
             # The retries' backoff, not under test.
             patch("faultmaven.infrastructure.base_client.asyncio.sleep", AsyncMock()),
         ):
-            mock_cache.aembed_query = AsyncMock(return_value=[0.1] * 1024)
             with pytest.raises(Exception, match="ChromaDB error"):
                 if method == "query_by_embedding":
                     await store.query_by_embedding([0.1] * 1024, top_k=3)
