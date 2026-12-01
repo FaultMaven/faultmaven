@@ -14,6 +14,7 @@ Design Reference:
 
 import asyncio
 import dataclasses
+import functools
 import hashlib
 import logging
 import math
@@ -366,7 +367,7 @@ def _keep_unparsed_content(
     through, puts ``unparsed_preview`` in place of its ``file_extract``. The
     rest of the result (``search_map``, ``file_meta`` with the reason) stays,
     so the model reads why the content arrives as uploaded. Under ``redact``
-    its secrets read ``[REDACTED]`` (``kept_upload``, #3179)."""
+    its secrets, the reason's included, read ``[REDACTED]`` (#3179)."""
     payload = extraction.metadata["extract_result_json"]
     if f'"{UNPARSED_META_KEY}"' not in payload:
         return extraction  # no report: skip parsing what the worker sent
@@ -374,6 +375,8 @@ def _keep_unparsed_content(
     reason = result.file_meta.get(UNPARSED_META_KEY)
     if not reason:
         return extraction
+    if redact:  # a repeated key's reason quotes the key
+        reason = kept_upload(reason, MAX_STORED_EXTRACT_CHARS, redact=True)[0]
     logger.info(
         "Tier 1 %s could not parse %s (%s): keeping the content",
         extractor,
@@ -388,7 +391,8 @@ def _keep_unparsed_content(
         MAX_STORED_EXTRACT_CHARS,
         redact=redact,
     )
-    kept = dataclasses.replace(result, file_extract=preview)
+    meta = {**result.file_meta, UNPARSED_META_KEY: reason}
+    kept = dataclasses.replace(result, file_extract=preview, file_meta=meta)
     # "unparsed" is read by the sanity retry: kept content is not degenerate.
     metadata = {"extract_result_json": kept.to_json(), "unparsed": reason}
     if redact and redacted is not None:
@@ -400,16 +404,18 @@ def _keep_unparsed_content(
 
 def _redacted_passthrough(extraction: ExtractionResult) -> ExtractionResult:
     """A passthrough or fallback of a declaring extractor's upload, stored
-    through ``kept_upload`` with ``secrets_redacted`` beside its flags (#3179)."""
+    through ``kept_upload`` with ``secrets_redacted`` beside its flags, and
+    an ``error`` redacted, then cut (#3179)."""
     stored, redacted = kept_upload(
         extraction.content, MAX_STORED_EXTRACT_CHARS, redact=True
     )
-    counted = {} if redacted is None else {"secrets_redacted": redacted}
-    return ExtractionResult(
-        method=extraction.method,
-        content=stored,
-        metadata={**extraction.metadata, **counted},
-    )
+    metadata = dict(extraction.metadata)
+    if "error" in metadata:
+        error = kept_upload(metadata["error"], MAX_STORED_EXTRACT_CHARS, redact=True)
+        metadata["error"] = error[0][:200]
+    if redacted is not None:
+        metadata["secrets_redacted"] = redacted
+    return ExtractionResult(method=extraction.method, content=stored, metadata=metadata)
 
 
 def _cap_stored_extract(extraction: ExtractionResult) -> ExtractionResult:
@@ -611,7 +617,7 @@ class PreprocessingService:
 
         PII redaction is handled at the LLM boundary (MilestoneEngine),
         not here. Structural indexes are stored raw, save a config's secrets,
-        which every route storing its upload redacts (``kept_upload``, #3179).
+        which the routes storing its upload redact (``kept_upload``, #3179).
 
         ``principal`` is the user whose turn this is: their extraction waits
         for a worker slot under Principle 14's admission rule (#2645).
@@ -786,7 +792,7 @@ class PreprocessingService:
                 metadata={"passthrough": True, "source_type": "small_file"},
             )
             if _redacts(self.extractors.get(detailed_data_type)):  # a config, #3179
-                extraction = _redacted_passthrough(extraction)
+                extraction = await asyncio.to_thread(_redacted_passthrough, extraction)
             return self._build_result(
                 content=content,
                 extraction=extraction,
@@ -1215,6 +1221,8 @@ class PreprocessingService:
             extraction.metadata.get("extract_result_json") or extraction.content
         )
         index_size = len(_index_str.encode("utf-8"))
+        if extraction.method in ("raw_passthrough", "structure_extraction"):
+            index_size = content_size  # the upload stands in, maybe cut (#3179)
         compression_ratio = index_size / max(content_size, 1)
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
 
@@ -1379,14 +1387,16 @@ class PreprocessingService:
         phases, memory_bytes, output_limit_bytes = tier1_limits(self._upload_mb)
         redact = _redacts(extractor)
 
-        def preview(**metadata) -> ExtractionResult:
+        async def preview(**metadata) -> ExtractionResult:
             # Fallback: the content itself, held to the stored-extract bound
             # (head and tail) by ``_build_result`` like any extract (#2789),
-            # its secrets redacted for a declaring extractor (#3179).
+            # its secrets redacted off the loop for a declaring extractor (#3179).
             fallback = ExtractionResult(
                 method="structure_extraction", content=content, metadata=metadata
             )
-            return _redacted_passthrough(fallback) if redact else fallback
+            if not redact:
+                return fallback
+            return await asyncio.to_thread(_redacted_passthrough, fallback)
 
         slots = _tier1_slots()
         slot_key = worker_process.admission_principal(principal)
@@ -1399,7 +1409,7 @@ class PreprocessingService:
                 f"{TIER1_SLOT_WAIT_SECONDS}s for {filename}. "
                 f"Falling back to TEXT preview."
             )
-            return preview(busy_fallback=True)
+            return await preview(busy_fallback=True)
         try:
             end = await worker_process.run(
                 _EXTRACTION_WORKER,
@@ -1415,7 +1425,7 @@ class PreprocessingService:
                     f"Tier 1 extraction timed out after {TIER1_TIMEOUT_SECONDS}s "
                     f"for {filename}. Falling back to TEXT preview."
                 )
-                return preview(timeout_fallback=True)
+                return await preview(timeout_fallback=True)
             if end.timed_out:
                 raise Tier1WorkerFailed(
                     f"the extraction worker ran past its {end.phase} bound",
@@ -1439,11 +1449,13 @@ class PreprocessingService:
                 f"Tier 1 extraction failed for {filename}: {exception_log_name(e)}. "
                 f"Falling back to TEXT preview."
             )
-            error = kept_upload(str(e), 200, redact=True)[0] if redact else str(e)
-            return preview(error_fallback=True, error=error[:200])
+            return await preview(
+                error_fallback=True, error=str(e) if redact else str(e)[:200]
+            )
         finally:
             slots.release(*slot_key)
-        return _keep_unparsed_content(
+        unparsed = functools.partial(
+            _keep_unparsed_content,
             ExtractionResult(
                 method=extractor.strategy_name,
                 # content holds file_extract text for sanity checks;
@@ -1456,3 +1468,4 @@ class PreprocessingService:
             cls.__name__,
             redact,
         )
+        return await asyncio.to_thread(unparsed) if redact else unparsed()

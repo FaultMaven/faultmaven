@@ -301,7 +301,7 @@ def kept_upload(
 
 def _redacted_cut(text: str, max_chars: int) -> tuple[str, int]:
     n = len(text)
-    head, tail = _kept_ranges(n, max_chars) or (n, 0)
+    head, tail = _kept_ranges(n, max_chars) or (n - n // 2, n // 2)
     if n <= max_chars + 2 * REDACTION_MARGIN:
         spans = [(s.start, s.end) for s in find_redaction_spans(text, SECRET_PATTERNS)]
     else:
@@ -310,11 +310,10 @@ def _redacted_cut(text: str, max_chars: int) -> tuple[str, int]:
     for start, end in sorted(spans):
         if merged and start < merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], end)
-        else:
+        elif start < end:
             merged.append([start, end])
-    touched: set[int] = set()
 
-    def masked(begin: int, end: int) -> str:
+    def masked(begin: int, end: int, touched: set[int]) -> str:
         pieces, position = [], begin
         for i, (start, stop) in enumerate(merged):
             if start < end and stop > begin:
@@ -323,24 +322,33 @@ def _redacted_cut(text: str, max_chars: int) -> tuple[str, int]:
                 touched.add(i)
         return "".join(pieces) + text[position:end]
 
-    first = masked(0, head)
-    if not tail:  # nothing cut, or no room for the marker: cut redacted text
-        return cut_to_budget(first, max_chars), len(touched)
-    last, marker = masked(n - tail, n), _cut_marker(n - head - tail)
-    excess = len(first) + len(marker) + len(last) - max_chars
-    if excess > 0:  # a redaction longer than its value: trim beside the cut
-        cut = min(len(first), (excess + 1) // 2)
-        first, last = first[: len(first) - cut], last[excess - cut :]
-    return first + marker + last, len(touched)
+    while True:  # a redaction longer than its value: keep less of the upload
+        touched: set[int] = set()
+        omitted = n - head - tail
+        if not omitted:
+            first, marker, last = masked(0, n, touched), "", ""
+        else:
+            first, last = masked(0, head, touched), masked(n - tail, n, touched)
+            marker = _cut_marker(omitted) if tail else ""
+        excess = len(first) + len(marker) + len(last) - max_chars
+        if excess <= 0:
+            return first + marker + last, len(touched)
+        cut = min(head, (excess + 1) // 2)
+        head, start = head - cut, min(n, n - tail + excess - cut)
+        for begin, end in merged:  # never through a span
+            head = begin if begin < head < end else head
+            start = end if begin < start < end else start
+        tail = n - start
 
 
 def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
     """The grammar's spans over ``text[:head]`` and ``text[start:]``, each
     read with ``REDACTION_MARGIN`` past its cut, and, failing closed, what the
     margin hides from it (#3179): the run of non-space across a cut whose far
-    end (head) or line start (tail) lies past the margin; at the tail, a
-    ``-----BEGIN`` open across the cut, through its END line, and an indented
-    block whose opener reads as a secret (``_block_end``)."""
+    end (head) lies past the margin, or (tail) whose line or the line before
+    starts before it; a ``-----BEGIN`` open across a cut, from it to the head
+    cut or from the tail cut through its END line; and an indented block
+    across the tail cut whose opener reads as a secret (``_block_end``)."""
     margin, n = REDACTION_MARGIN, len(text)
     window = start - margin
     spans = [
@@ -353,12 +361,15 @@ def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
     ]
     if not _SPACE.search(text, head - 1, head + margin):
         spans.append((max(text.rfind(c, 0, head) for c in " \t\n\r\f\v") + 1, head))
-    if text.rfind("\n", window, start) < 0 and not _SPACE.search(
+    if text.count("\n", window, start) < 2 and not _SPACE.search(
         text, start - 1, start + 1
     ):
         spans.append(
             (start, match.start() if (match := _SPACE.search(text, start)) else n)
         )
+    begin = text.rfind("-----BEGIN", 0, head)
+    if begin >= 0 and text.find("-----END", begin, head + margin) < 0:
+        spans.append((begin, head))
     begin = text.rfind("-----BEGIN", 0, start)
     if begin > text.rfind("-----END", 0, start):
         end = text.find("\n", text.find("-----END", begin) % (n + 1))
@@ -368,39 +379,49 @@ def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
 
 def _block_end(text: str, start: int) -> int:
     """Where the indented block across ``start`` ends when an opener above it,
-    with the line below that opener, reads as a secret, or when no opener lies
-    within 16 margins; else ``start``. Each less-indented line up is asked."""
+    with the first line below it neither blank nor a comment, reads as a
+    secret, or when no opener lies within 16 margins; else ``start``. Each
+    less-indented line up is asked."""
     line = position = text.rfind("\n", 0, start) + 1
-    while _blank(text, below := _INDENT.match(text, position).end()):
-        position = text.find("\n", below) + 1
-        if not position:
-            return start
-    depth, position = below - position, line
-    limit = max(0, line - 16 * REDACTION_MARGIN)
-    while depth and position:
+    below, indent = _content_line(text, line)
+    depth, limit = indent - below, max(0, line - 16 * REDACTION_MARGIN)
+    while below >= 0 and depth and position:
         above = text.rfind("\n", limit, position - 1) + 1
         if not above and limit:
             return _body_end(text, start, 0)
         indent = _INDENT.match(text, above).end()
-        if not _blank(text, indent) and indent - above < depth:
-            depth, first = indent - above, text.find("\n", position) % (len(text) + 1)
-            question = text[above : min(first, above + REDACTION_MARGIN)]
-            if find_redaction_spans(question, SECRET_PATTERNS):
+        if _is_content(text, indent) and indent - above < depth:
+            depth, opened = indent - above, text.find("\n", above)
+            body = _content_line(text, opened + 1)[0]
+            question = text[above : min(opened, above + REDACTION_MARGIN)] + "\n"
+            question += text[body : text.find("\n", body) % (len(text) + 1)][
+                :REDACTION_MARGIN
+            ]
+            if body >= 0 and find_redaction_spans(question, SECRET_PATTERNS):
                 return _body_end(text, start, depth)
         position = above
     return start
 
 
-def _blank(text: str, indent_end: int) -> bool:
-    return text[indent_end : indent_end + 1] in ("\n", "\r", "")
+def _is_content(text: str, indent_end: int) -> bool:
+    return text[indent_end : indent_end + 1] not in ("", "\n", "\r", "#")
+
+
+def _content_line(text: str, position: int) -> tuple[int, int]:
+    """The first line from ``position`` neither blank nor a comment: its
+    start and its indent's end, or -1s at the end of the text."""
+    while not _is_content(text, indent := _INDENT.match(text, position).end()):
+        if not (position := text.find("\n", indent) + 1):
+            return -1, -1
+    return position, indent
 
 
 def _body_end(text: str, start: int, depth: int) -> int:
-    """The end of the lines from ``start`` blank or indented past ``depth``."""
+    """The end of the lines from ``start`` blank, comments or past ``depth``."""
     newline = text.find("\n", start)
     while newline >= 0:
         indent = _INDENT.match(text, newline + 1).end()
-        if not _blank(text, indent) and indent - newline - 1 <= depth:
+        if _is_content(text, indent) and indent - newline - 1 <= depth:
             return newline
         newline = text.find("\n", newline + 1)
     return len(text)

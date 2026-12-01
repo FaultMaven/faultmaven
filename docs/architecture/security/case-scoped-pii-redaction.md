@@ -299,7 +299,7 @@ If a user types `<IP_ADDRESS_1>` in their message, `reverse()` would replace it 
 - **Context builder**: assembles raw content; the engine redacts downstream
 - **Router**: its pass in `route()` stays as a safety net for LLM calls the engine layer does not redact
 - **Tool implementations**: `search_file` and `deep_analysis` read raw content, and the engine redacts their results; a tool that calls a model itself redacts what it sends through the turn's context
-- **Storage**: uploads, evidence and preprocessing artifacts are stored raw, never redacted at rest, except a config's extract, whose secrets the config extractor redacts always, on every route that stores its upload in its place too (`data-preprocessing-design-specification.md` §2.4, #3179)
+- **Storage**: uploads, evidence and preprocessing artifacts are stored raw, never redacted at rest, except a config's extract: the config extractor redacts its secrets, and the routes that store the upload in its place redact the shared grammar's spans, within the limits `data-preprocessing-design-specification.md` §2.4 states ("Secrets in content kept as uploaded", #3179)
 
 ## Testing
 

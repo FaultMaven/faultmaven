@@ -16,6 +16,7 @@ import hashlib
 import json
 import random
 import string
+import threading
 
 import pytest
 
@@ -271,9 +272,9 @@ def _lines(size: int) -> str:
     return "".join(lines)[:size]
 
 
-def _pem(size: int) -> tuple[str, str]:
+def _pem(size: int, prefix: str = "", suffix: str = "") -> tuple[str, str]:
     body = _blob(size, string.ascii_letters + string.digits + "+/")
-    rows = "\n".join(body[i : i + 64] for i in range(0, size, 64))
+    rows = "\n".join(prefix + body[i : i + 64] + suffix for i in range(0, size, 64))
     return (
         f"-----BEGIN RSA PRIVATE KEY-----\n{rows}\n-----END RSA PRIVATE KEY-----\n",
         body,
@@ -281,8 +282,9 @@ def _pem(size: int) -> tuple[str, str]:
 
 
 def _shown(stored: str, secret: str) -> bool:
-    """Whether any 24 characters of ``secret`` are in ``stored``."""
-    return any(secret[i : i + 24] in stored for i in range(0, len(secret) - 24, 8))
+    """Whether any 8 characters of ``secret`` survive in ``stored``."""
+    grams = {stored[i : i + 8] for i in range(len(stored) - 7)}
+    return any(secret[i : i + 8] in grams for i in range(len(secret) - 7))
 
 
 SIZE = 400_000
@@ -305,10 +307,19 @@ def _edge_cases():
         f"  {body[i : i + 60]}\n" for i in range(0, len(body), 60)
     )
     url = _blob(20_000)
+    commented, quoted, folded = (
+        _pem(40_000, "# "),
+        _pem(40_000, '"', '"'),
+        _pem(40_000, "> "),
+    )
     return {
         "token": (f"api_token: {token}\n", token),
         "pem": (pem, key),
+        "pem-commented": commented,
+        "pem-quoted": quoted,
+        "pem-folded": folded,
         "block-scalar": (block, body),
+        "block-scalar-blank-line": (block.replace(": |\n", ": |\n\n", 1), body),
         "url": (f"url: postgres://admin:{url}@db.internal/app\n", url),
         "short-token": (f"github_token: {TOKEN}\n", TOKEN),
     }
@@ -327,6 +338,11 @@ class TestTheCut:
         assert redacted >= 1
         assert not _shown(stored, secret)
         assert len(stored) <= MAX_STORED_EXTRACT_CHARS
+        first, last = stored.split("\n\n... [")[0], stored.split("] ...\n\n")[-1]
+        if edge == "head":  # the kept side of the crossing secret is redacted
+            assert first.endswith("[REDACTED]")
+        else:
+            assert last.startswith("[REDACTED]")
 
     @pytest.mark.parametrize("edge", ["head", "tail"])
     def test_one_scan_redacts_a_token_across_a_cut(self, edge):
@@ -347,6 +363,18 @@ class TestTheCut:
         before = _lines(window - len("api_token:"))
         value = _blob(REDACTION_MARGIN + 200)
         text = before + "api_token: " + value + "\n"
+        text += _lines(SIZE - len(text))
+
+        stored, _ = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
+
+        assert not _shown(stored, value)
+
+    def test_a_next_line_value_whose_key_line_the_window_cuts_is_redacted(self):
+        """``password=`` starts before the tail window; its value, on the
+        next line, crosses the cut."""
+        window = SIZE - TAIL - REDACTION_MARGIN
+        value = _blob(REDACTION_MARGIN + 200)
+        text = _lines(window - 3) + "password=\n" + value + "\n"
         text += _lines(SIZE - len(text))
 
         stored, _ = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
@@ -382,3 +410,67 @@ class TestTheCut:
             assert len(stored) <= MAX_STORED_EXTRACT_CHARS
             assert stored.count("characters of the upload cut here") <= 1
             assert "password=a" not in stored
+            assert stored.count("[REDACT") == stored.count("[REDACTED]")
+            if "cut here" in stored:  # the count is of upload characters omitted
+                first, rest = stored.split("\n\n... [")
+                count, last = rest.split(" characters of the upload cut here] ...\n\n")
+                kept = len(first + last) - 8 * (first + last).count("[REDACTED]")
+                assert int(count) == size - kept
+
+    def test_the_error_text_is_redacted_then_cut(self):
+        error = "x " * 95 + f"token={TOKEN} " + "y" * 100_000
+        extraction = ps.ExtractionResult(
+            method="structure_extraction", content="c", metadata={"error": error}
+        )
+
+        stored = ps._redacted_passthrough(extraction).metadata["error"]
+
+        assert stored == ("x " * 95 + "token=[REDACTED]")[:200]
+
+
+async def test_the_unparsed_reason_is_redacted(monkeypatch):
+    """A repeated key quotes the key in the reason: here, a token."""
+    content = f"{TOKEN}: 1\nother: 2\n{TOKEN}: 3\n"
+
+    extraction = await _route(
+        "unparsed", StructuredConfigExtractor(), content, monkeypatch
+    )
+
+    assert "[REDACTED]" in extraction.metadata["unparsed"]
+    assert TOKEN[:8] not in json.dumps(extraction.metadata)
+
+
+@pytest.mark.parametrize("route", ["unparsed", "timeout", "busy", "error"])
+async def test_the_redaction_runs_off_the_event_loop(route, monkeypatch):
+    threads, real = [], utils.find_redaction_spans
+
+    def spy(text, patterns):
+        threads.append(threading.get_ident())
+        return real(text, patterns)
+
+    monkeypatch.setattr(utils, "find_redaction_spans", spy)
+    await _route(route, StructuredConfigExtractor(), REPEATED_KEY_YAML, monkeypatch)
+    await _passthrough(UNIT, override=DataType.STRUCTURED_CONFIG)
+
+    assert threads and threading.get_ident() not in threads
+
+
+async def test_a_cut_fallback_measures_the_upload_it_stands_for(monkeypatch):
+    """The yield and compression read the upload, not its stored cut."""
+
+    async def run(*args, **kwargs):
+        return worker_process.WorkerEnd(timed_out=True, phase="work")
+
+    monkeypatch.setattr(worker_process, "run", run)
+    content = _lines(1_000_000)
+
+    result = await _service().classify_and_extract(
+        content=content,
+        filename="big.yaml",
+        principal="u1",
+        user_override=DataType.STRUCTURED_CONFIG,
+    )
+
+    assert result.extraction_metadata["timeout_fallback"] is True
+    assert len(result.structural_index) <= MAX_STORED_EXTRACT_CHARS
+    assert result.compression_ratio == 1.0
