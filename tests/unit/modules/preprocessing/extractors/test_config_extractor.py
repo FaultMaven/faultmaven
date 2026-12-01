@@ -1272,3 +1272,16 @@ def test_a_header_named_as_a_renamed_section_counts_its_own_pairs():
     assert clashing.file_extract.count("pw: mysql -p[REDACTED]") == 2
     assert "Hunter2" not in clashing.file_extract
     assert "Other9" not in clashing.file_extract
+
+
+def test_a_renamed_section_a_key_took_back_is_renamed_again():
+    """#3200 delta 2: a key under ``[]`` took the renamed section's name, and
+    the clashing header, opened again, assigned into the key's string."""
+    content = (
+        "foo=1\n[foo]\na=mysql -pHunter2Secret99\n[]\nfoo#2=x\n"
+        "[foo]\nb=mysql -pHunter2Secret99\n"
+    )
+
+    result = _extract(content)
+
+    assert _counts(result.file_meta) == (5, 1)

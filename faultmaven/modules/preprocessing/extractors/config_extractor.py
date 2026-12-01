@@ -535,12 +535,11 @@ class StructuredConfigExtractor:
                 read += 1
                 name = line[1:-1]
                 current_section = renamed.get(name, name)
-                if name not in renamed and (
-                    name in renamed.values()
-                    or (name and not isinstance(result.get(name, {}), dict))
+                if (name not in renamed and name in renamed.values()) or (
+                    name and not isinstance(result.get(current_section, {}), dict)
                 ):
-                    # A key's name, or one a renamed section took: kept as
-                    # keys that print alike are (#3193)
+                    # Its section is a key's, or its name a renamed section's:
+                    # kept as keys that print alike are (#3193)
                     repeated = (
                         repeated or f"section [{name}] is named as the key {name!r}"
                     )
