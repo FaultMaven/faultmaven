@@ -849,6 +849,14 @@ NETWORK_ADDRESS_PATTERNS: Tuple[RedactionPattern, ...] = (
     ),
 )
 
+#: The argument-list rule alone (#3180), for a reader that writes a parsed list
+#: as one list text: no other rule then reads across its items.
+ARGUMENT_LIST_PATTERNS: Tuple[RedactionPattern, ...] = tuple(
+    p
+    for p in SECRET_PATTERNS
+    if p.then is not None and p.then.pattern == _LIST_NEXT_FLAG
+)
+
 #: The sanitizer's regex half: every secret, then the network identifiers.
 SANITIZER_PATTERNS: Tuple[RedactionPattern, ...] = (
     SECRET_PATTERNS + NETWORK_ADDRESS_PATTERNS

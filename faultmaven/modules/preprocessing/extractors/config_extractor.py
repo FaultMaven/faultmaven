@@ -18,6 +18,7 @@ import tomli
 import yaml
 
 from faultmaven.infrastructure.security.secret_patterns import (
+    ARGUMENT_LIST_PATTERNS,
     SECRET_PATTERNS,
     RedactionSpan,
     find_redaction_spans,
@@ -53,8 +54,8 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 # The deepest nesting a parse may hold. The walkers below (``_count_keys``,
-# ``_redact_secrets_counted``, ``_format_config``) recurse once or twice per
-# level, so a parse deeper than this reads as unparsed by that format instead
+# ``_entry``, ``_format_config``, and ``_text`` over a key) recurse once or twice
+# per level, so a parse deeper than this reads as unparsed by that format instead
 # of exhausting the stack; no parser's own limit is relied on (tomli refuses
 # depth only from 2.5, json and SafeLoader near the interpreter's limit).
 _MAX_NESTING = 100
@@ -230,7 +231,7 @@ class _Grammar:
 
 def _text(value: Any) -> str:
     """A parsed key or scalar as it prints (#3185): an int past CPython's
-    digit limit in hex, a set's or tuple's items each as their text (a set's
+    digit limit in hex, a container's items each as their text (a set's
     sorted), anything else as ``str`` (``True``, ``None``, a date)."""
     if type(value) is str:
         return value
@@ -241,9 +242,19 @@ def _text(value: Any) -> str:
             return hex(value)
     if isinstance(value, (set, frozenset)):
         return "{" + ", ".join(sorted(_text(item) for item in value)) + "}"
-    if isinstance(value, tuple):
-        return "(" + ", ".join(_text(item) for item in value) + ")"
+    if isinstance(value, (tuple, list)):
+        items = ", ".join(_text(item) for item in value)
+        return f"({items})" if isinstance(value, tuple) else f"[{items}]"
+    if isinstance(value, dict):
+        return (
+            "{" + ", ".join(f"{_text(k)}: {_text(v)}" for k, v in value.items()) + "}"
+        )
     return str(value)
+
+
+def _shown(key: Any) -> str:
+    """A key quoted as ``repr`` quotes it, an int past the limit as its text."""
+    return repr(key) if isinstance(key, str) else _text(key)
 
 
 def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
@@ -337,10 +348,10 @@ class StructuredConfigExtractor:
             parsed = self._parse_config(content)
         except _RepeatedKey as repeated:
             return ExtractResult(
-                file_extract=f"[Repeated key {repeated.key!r}: not parsed]",
+                file_extract=f"[Repeated key {_shown(repeated.key)}: not parsed]",
                 file_meta={
                     UNPARSED_META_KEY: (
-                        f"the key {repeated.key!r} repeats within one mapping, "
+                        f"the key {_shown(repeated.key)} repeats within one mapping, "
                         f"and a parser keeps only its last value"
                     ),
                     "size_bytes": len(content.encode("utf-8", errors="replace")),
@@ -555,11 +566,25 @@ class StructuredConfigExtractor:
         return self._entry("", data, False, (), context)[1], tally
 
     def _entry(
-        self, name: Any, value: Any, in_list: bool, path: tuple, context: tuple
+        self,
+        name: Any,
+        value: Any,
+        in_list: bool,
+        path: tuple,
+        context: tuple,
+        extra: tuple = (),
     ) -> tuple[Any, Any]:
         """One mapping entry or list item as it prints, its key and value.
-        In the key=value reading the content's spans are the grammar's."""
+        In the key=value reading the content's spans are the grammar's;
+        ``extra`` are the spans its list's reading found in it. An
+        ``!!omap``/``!!pairs`` pair is walked as a mapping entry and a
+        ``!!set``'s items as a list's, which main never read or counted."""
         located, spans, ends, tally, cache, grammar = context
+        inner = type(value) in (tuple, set, frozenset)
+        if inner:
+            counted = tally["main"]
+            pair = type(value) is tuple and len(value) == 2
+            value = {_text(value[0]): value[1]} if pair else sorted(value, key=_text)
         nested, key = isinstance(value, (dict, list)), _text(name)
         scalar = not nested and value is not None and not isinstance(value, bool)
         text = _text(value) if scalar else None
@@ -572,6 +597,7 @@ class StructuredConfigExtractor:
         else:  # a short one is cheaper to read again than to keep
             found = self._read(*read, grammar)
         whole, key_spans, value_spans, main = found
+        value_spans += extra
         if located is not None and path in located and not in_list:
             at, end, value_at = located[path]
             hits = _within(spans, ends, at, end - at)
@@ -581,16 +607,19 @@ class StructuredConfigExtractor:
             value_spans = value_spans + tuple(hit[1:] for hit in value_hits)
         if isinstance(value, list):
             fast = self._numbers_clear(key, True, cache)
+            found_in = self._list_spans(value, grammar, cache) if len(value) > 1 else {}
             value = [
                 (
                     self._number(item, tally)
-                    if fast and type(item) in _NUMBERS
-                    else self._entry(key, item, True, path, context)[1]
+                    if fast and type(item) in _NUMBERS and i not in found_in
+                    else self._entry(
+                        key, item, True, path, context, found_in.get(i, ())
+                    )[1]
                 )
-                for item in value
+                for i, item in enumerate(value)
             ]
         elif nested:
-            value, mapping = {}, value
+            value, mapping, suffix = {}, value, {}
             for child, item in mapping.items():
                 shown = child if type(child) is str else _text(child)
                 if type(item) in _NUMBERS and (
@@ -600,9 +629,10 @@ class StructuredConfigExtractor:
                 else:
                     sub = path + (child,) if located is not None else path
                     shown, item = self._entry(child, item, False, sub, context)
-                unique, n = shown, 2
+                unique, n = shown, suffix.get(shown, 2)
                 while unique in value:  # two keys masked alike both print
                     unique, n = f"{shown}#{n}", n + 1
+                    suffix[shown] = n  # every suffix below n is taken
                 value[unique] = item
         elif text is not None and (whole or value_spans):
             masked = "[REDACTED]" if whole else _masked(text, value_spans)
@@ -612,13 +642,46 @@ class StructuredConfigExtractor:
         if main or key_spans or value_spans or whole:
             tally["main"] += main
             tally["redacted"] += bool(key_spans or value_spans or whole)
+        if inner:
+            tally["main"] = counted
         return (_masked(key, key_spans) if key_spans else key), value
+
+    def _list_spans(self, items: list, grammar: _Grammar, cache: dict) -> dict:
+        """By item index, the spans the argument-list rule (#3180) finds with
+        ``items``, scalars, written as one JSON list, charged to the budget;
+        an item written escaped is covered whole. A list with no client is
+        not written; an aliased list, or item, is written once."""
+        if id(items) in cache:
+            return cache[id(items)]
+        probe = {id(item): item for item in items if type(item) is str}
+        if not may_match("\n".join(probe.values()), ARGUMENT_LIST_PATTERNS) or any(
+            isinstance(item, (dict, list, tuple, set, frozenset)) for item in items
+        ):
+            return {}  # no client: cheaper to probe again than to keep
+        texts = {id(item): _text(item) for item in items}
+        written = {k: json.dumps(t, ensure_ascii=False) for k, t in texts.items()}
+        pieces = [written[id(item)] for item in items]
+        starts = list(accumulate((len(w) + 2 for w in pieces), initial=2))
+        found: dict = {}
+        if not grammar.charge(starts[-1] + _CALL_UNITS):
+            grammar.reached = True
+        else:
+            line = "[" + ", ".join(pieces) + "]"
+            for span in find_redaction_spans(line, ARGUMENT_LIST_PATTERNS):
+                i = bisect.bisect_right(starts, span.start) - 1
+                text = texts[id(items[i])]
+                start, end = span.start - starts[i], span.end - starts[i]
+                if pieces[i][1:-1] != text:  # escaped: offsets do not map
+                    start, end = 0, len(text)
+                found[i] = found.get(i, ()) + ((start, min(end, len(text))),)
+        cache[id(items)] = found
+        return found
 
     def _numbers_clear(self, key: str, in_list: bool, cache: dict) -> bool:
         """Whether a number under ``key`` skips ``_read``: neither the key rule
         nor the grammar can read the key, so only the opaque-value rule can
-        read the number (``_NUMBERS_UNREAD``). Decided once per key, cached by the key (a list's in a tuple).
-        """
+        read the number (``_NUMBERS_UNREAD``). Decided once per key, cached
+        by the key (a list's in a tuple)."""
         slot = (key,) if in_list else key
         clear = cache.get(slot)
         if clear is None:

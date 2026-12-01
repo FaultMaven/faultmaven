@@ -348,7 +348,7 @@ PEM = (
 )
 PEM_YAML = "tls:\n  key: |\n" + "".join(f"    {line}\n" for line in PEM.splitlines())
 
-# origin/main 6bfd318a2's extract over the corpus: 33 pairs in six forms
+# origin/main 406689368's extract over the corpus: 33 pairs in six forms
 # (``grid_<form>``), every content the config-extractor tests extract, and a
 # nested, a list and a block-scalar case. Captured before the change.
 ORACLE = json.loads(
@@ -990,15 +990,18 @@ LONG_INT = "0x" + "f" * 6000
     [
         (f"big: {LONG_INT}\n", "\nbig: [REDACTED]\n"),
         (f"big = {LONG_INT}\n", "\nbig: [REDACTED]\n"),
-        (f"big: !!set\n  ? b\n  ? {LONG_INT}\n  ? a\n", "\nbig: {0xff"),
-        (f"big: !!omap\n  - k: {LONG_INT}\n", "\nbig:\n  - (k, 0xff"),
+        (f"big: !!set\n  ? b\n  ? {LONG_INT}\n  ? a\n", "\nbig:\n  - [REDACTED]\n"),
+        (f"big: !!omap\n  - k: {LONG_INT}\n", "\n  [0]:\n    k: [REDACTED]\n"),
+        (
+            f"big: !!omap\n  - k: {{a: [{LONG_INT}]}}\n",
+            "\n      a:\n        - [REDACTED]\n",
+        ),
     ],
-    ids=["yaml", "toml", "yaml_set", "yaml_omap"],
+    ids=["yaml", "toml", "yaml_set", "yaml_omap", "yaml_omap_deeper"],
 )
 def test_an_int_past_the_digit_limit_prints_as_hex(content, shown):
     """#3185: main raised printing it. Its text is hex, which the opaque-value
-    rule redacts as a leaf; inside a set or a pair it prints, a set's items
-    sorted."""
+    rule redacts as a leaf, in a set or an ``!!omap`` pair at any depth too."""
     toml = "=" in content
     if toml:  # a TOML table's keys come first
         result = _extract(f'host = "db"\nsigning_key = "hunter2xyz"\n{content}')
@@ -1021,7 +1024,93 @@ def test_the_long_int_reaches_a_parsed_int_leaf():
 def test_a_set_prints_its_items_sorted():
     result = _extract("tags: !!set\n  ? b\n  ? 2\n  ? a\nhost: db\n")
 
-    assert result.file_extract == "tags: {2, a, b}\nhost: db"
+    assert result.file_extract == "tags:\n  - 2\n  - a\n  - b\nhost: db"
+
+
+@pytest.mark.parametrize(
+    ("content", "shown"),
+    [
+        ("o: !!omap [{password: hunter2xyz}, {port: 1}]\n", "    password: [REDACTED]"),
+        ("o: !!pairs [{api_token: tok-abc}]\n", "    api_token: [REDACTED]"),
+        ("o: !!omap [{note: token=abc-def-ghi}]\n", "    note: token=[REDACTED]"),
+        (f"o: !!omap [{{{GH}: 1}}]\n", "    [REDACTED]: 1"),
+        ("s: !!set {AKIAIOSFODNN7EXAMPLEKEY0123: null}\n", "  - [REDACTED]"),
+    ],
+    ids=["omap_key_rule", "pairs_key_rule", "omap_grammar", "omap_key", "set_opaque"],
+)
+def test_a_pair_is_read_as_an_entry_and_a_set_item_as_a_list_item(content, shown):
+    """Review 2: an ``!!omap``/``!!pairs`` pair printed as one text under its
+    list's key, so neither rule read its own key; a set item skipped the
+    opaque-value rule. main printed each in clear. Nothing inside is counted
+    as main's, so the extract is not called fully redacted."""
+    result = _extract(f"{content}host: db\n")
+
+    assert shown in result.file_extract.split("\n")
+    assert not {"hunter2xyz", "tok-abc", "abc-def", "0000EXAMPLE", "AKIAIOS"} & set(
+        _every_field(result).replace("[", " ").replace(":", " ").split()
+    )
+    assert result.file_meta["fully_redacted"] is None
+
+
+def test_a_repeated_key_past_the_digit_limit_is_reported():
+    """Review 4: the report quoted the key with ``repr``, which raised."""
+    result = _extract(f"? {LONG_INT}\n: 1\n? {LONG_INT}\n: 2\n")
+
+    assert result.file_extract.startswith("[Repeated key 0xfff")
+    assert result.file_meta["unparsed"].startswith("the key 0xfff")
+
+
+def test_keys_masked_alike_take_the_next_free_suffix():
+    """Review 1: the suffix is found from a per-mapping counter, and still
+    skips a suffix a literal key took."""
+    keys = [GH, "[REDACTED]#3", GH, GH, GH]
+    result = _extract(
+        json.dumps({k[:-1] + str(i) if k == GH else k: i for i, k in enumerate(keys)})
+    )
+
+    assert result.file_extract.split("\n") == [
+        "[REDACTED]: 0",
+        "[REDACTED]#3: 1",
+        "[REDACTED]#2: 2",
+        "[REDACTED]#4: 3",
+        "[REDACTED]#5: 4",
+    ]
+
+
+ARGUMENT_LISTS = {
+    "json": '{"cmd": ["%s", "-uroot", "-pS3cret"], "host": "db"}',
+    "yaml_flow": "cmd: [%s, -uroot, -pS3cret]\nhost: db\n",
+    "yaml_block": "cmd:\n  - %s\n  - -uroot\n  - -pS3cret\nhost: db\n",
+}
+
+
+@pytest.mark.parametrize("spelling", sorted(ARGUMENT_LISTS))
+def test_a_list_without_a_client_is_read_item_by_item(spelling):
+    """Negative first: ``-p`` is a port or a flag on other tools."""
+    result = _extract(ARGUMENT_LISTS[spelling] % "psql")
+
+    assert "  - -pS3cret" in result.file_extract.split("\n")
+
+
+@pytest.mark.parametrize("spelling", sorted(ARGUMENT_LISTS))
+def test_a_list_past_the_budget_is_not_read_as_one(spelling, monkeypatch):
+    read = _counted(monkeypatch)
+    monkeypatch.setattr(config_extractor, "READ_BUDGET_UNITS", 0)
+    result = _extract(ARGUMENT_LISTS[spelling] % "mysql")
+
+    assert not [text for text in read if "-uroot" in text]
+    assert result.file_meta["read_budget_reached"] is True
+
+
+@pytest.mark.parametrize("spelling", sorted(ARGUMENT_LISTS))
+def test_a_mysql_password_in_an_argument_list_is_redacted(spelling):
+    """Review 5: each item was read alone, so the grammar's argument-list rule
+    (#3189), which needs the client and ``-p`` in one text, never read it."""
+    result = _extract(ARGUMENT_LISTS[spelling] % "mysql")
+
+    assert "S3cret" not in _every_field(result)
+    assert "  - -p[REDACTED]" in result.file_extract.split("\n")
+    assert "  - -uroot" in result.file_extract.split("\n")
 
 
 @pytest.mark.parametrize(
