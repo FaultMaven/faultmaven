@@ -349,6 +349,19 @@ class TestDictKeySensitivity:
         assert out["privateKey"] == "[KEY_REDACTED]"
         assert out["SecretAccessKey"] == "[SECRET_REDACTED]"
 
+    def test_a_secret_key_with_a_suffix_redacts_value(self):
+        """#3201: the grammar's suffix rule reads the dict key too."""
+        keys = {
+            "password2": "[PASSWORD_REDACTED]",
+            "PASSWORD2": "[PASSWORD_REDACTED]",
+            "db_password2": "[PASSWORD_REDACTED]",
+            "secret2": "[SECRET_REDACTED]",
+            "token2": "[TOKEN_REDACTED]",
+            "api_key2": "[KEY_REDACTED]",
+        }
+        out = DataSanitizer().sanitize(dict.fromkeys(keys, "plainvalue1"))
+        assert out == keys
+
     def test_benign_keys_not_flagged(self):
         sanitizer = DataSanitizer()
         out = sanitizer.sanitize(

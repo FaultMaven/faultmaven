@@ -44,6 +44,7 @@ import random
 import re
 import shlex
 import string
+import zlib
 
 import pytest
 
@@ -554,6 +555,14 @@ SUFFIXED_KEYS = [
     ("secret_value", "SECRET"), ("secret_access_key", "SECRET"),
     ("aws_secret_access_key", "SECRET"), ("clientSecretValue", "SECRET"),
     ("password_a_b_c_d_e_f_g", "PASSWORD"),  # past six segments: still read
+    # A boundary run, and camel humps past 24 characters (the #3209 review).
+    ("DB_PASSWORD__OLD", "PASSWORD"), ("SECRET__VALUE", "SECRET"),
+    ("Jwt__Secret__Current", "SECRET"), ("password--old", "PASSWORD"),
+    ("password_#2", "PASSWORD"), ("password-[0]", "PASSWORD"),
+    ("passwordForTheProductionDatabases", "PASSWORD"),
+    ("secretValueForProductionDatabase", "SECRET"),
+    ("tokenForServiceAccountAuthentication", "TOKEN"),
+    ("password_ab12cd34ef56gh78ij90kl12mn", "PASSWORD"),
 ]  # fmt: skip
 _SCOPES = {
     "line": "{}: Hunter2Secret99",
@@ -1135,6 +1144,10 @@ SUFFIX_LINES = [
 ] + [
     "TokenExpirationSeconds: 3607",
     "token_count: 5123",
+    # Token metrics past the count guard's five digits (the #3209 review).
+    "prompt_token_count=123456",
+    "token_limit: 128000",
+    "token_budget=200000",
     "PASSWORD_MIN_LENGTH=12",
     "db_password2: 12345",
     "imagePullSecrets: regcred",
@@ -1903,6 +1916,59 @@ def test_a_key_holding_two_secret_words_takes_the_first():
     assert _spans("pwd=/home/app") == []
 
 
+def test_a_marker_glued_to_a_secret_word_is_no_suffix():
+    """The #3209 review: a `[` segment needs its `]`, so a pass's marker glued
+    after a secret word is not read as a key, and one pass is idempotent."""
+    assert _spans("token[REDACTED:jwt_token] in log") == []
+    for text in [
+        "passwordAKIAABCDEFGHIJKLMNOP done",
+        "secretAKIAABCDEFGHIJKLMNOP done",
+        "api_keyAKIAABCDEFGHIJKLMNOP done",
+        "pwdAKIAABCDEFGHIJKLMNOP done",
+        f"token{_JWT} done",
+    ]:
+        once = redact_sensitive_content(text)[0]
+        assert redact_sensitive_content(once)[0] == once, text
+
+
+#: Inputs where a suffixed key is followed by the family's next key, whose
+#: value main read (the #3209 review).
+_NEXT_KEYS = [
+    "password_old: password: hunter2",
+    "token_2: token: abc123xyz",
+    "set secretId=secret = Sup3rS3cret",
+    "password_old=password : hunter2",
+    "password_old=hunter2password: x9",
+]
+#: Every span `SECRET_PATTERNS` found on `main` (13a0bf7dd) in ``_corpus()``,
+#: captured by running that commit's grammar, never typed, and keyed by each
+#: text's CRC-32, so the file holds no secret-shaped text.
+_ON_MAIN = pathlib.Path(__file__).with_name("secret_spans_on_main_3201.json")
+
+
+def _corpus() -> list:
+    """The negative corpus, the positives and ``_NEXT_KEYS``."""
+    return NEGATIVE + [r[1] for r in POSITIVE] + _NEXT_KEYS
+
+
+def test_every_span_main_found_is_still_redacted():
+    """#3201's invariant: a suffix only adds what is read. A corpus line
+    edited since the capture fails here: capture again."""
+    texts = {f"{zlib.crc32(t.encode()):08x}": t for t in _corpus()}
+    on_main = json.loads(_ON_MAIN.read_text())["spans"]
+    assert set(on_main) <= set(texts)
+    lost = []
+    for key, spans in on_main.items():
+        covered = set()
+        for span in find_redaction_spans(texts[key], SECRET_PATTERNS):
+            covered.update(range(span.start, span.end))
+        lost += [
+            (texts[key], a, b) for a, b in spans if not covered >= set(range(a, b))
+        ]
+    assert lost == []
+    assert {f"{zlib.crc32(t.encode()):08x}" for t in _NEXT_KEYS} <= set(on_main)
+
+
 def test_the_flag_spelling_takes_no_suffix():
     """#3201: `--password2 x` stays clear, a named limit (84 stored flag
     spellings with a suffix are all non-secrets: `--password-stdin`)."""
@@ -2390,6 +2456,11 @@ _HOSTILE = {
     "suffix-segmentation": (lambda n: ("secret" + "1a" * 36 + " ") * n, 64, 1),
     "suffix-refused-keys-line": (lambda n: "secretIdTtl: 1h " * n + "\n  x", 64, 1),
     "suffix-refused-keys-block": (lambda n: "secretIdTtl: | " * n + "\n  x\n", 64, 1),
+    # The #3209 review: a suffixed key's value read up to the family's next
+    # key, glued or spaced, and one long value holding none.
+    "suffix-next-keys": (lambda n: "password_x=" + "a1password_x=" * n, 64, 1),
+    "suffix-next-keys-spaced": (lambda n: "token_2: token: x " * n, 64, 1),
+    "suffix-long-value": (lambda n: "password_x=" + "pass" * n, 128, 1),
 }
 
 

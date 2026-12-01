@@ -207,4 +207,6 @@ Values of **dict keys that name a secret** (`password`, `api_key`,
 `auth_token`, …) are fully redacted to a fixed `[TYPE_REDACTED]` marker instead
 — the value is discarded, not pseudonymized, because it should never be
 recoverable. Secret-key names are matched as whole segments, so `monkey` /
-`tokenizer` are not mistaken for secrets.
+`tokenizer` are not mistaken for secrets, and as the shared grammar reads a
+secret word with a suffix (`password2`, `api_key2`; the rule is stated in
+[case-scoped-pii-redaction.md](case-scoped-pii-redaction.md), #3201).

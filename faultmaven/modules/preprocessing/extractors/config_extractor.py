@@ -304,25 +304,26 @@ class StructuredConfigExtractor:
     # Key-name patterns that indicate the VALUE is a secret, each with the
     # descriptive suffixes that keep it clear. Matched against the TERMINAL
     # segment (last component after '.') of the dotted key path, as written:
-    # the word is the whole key or follows `_`/`-`, then a suffix as the
-    # grammar reads one (``key_suffix``, #3201), so `password_old` is read and
-    # `token_type` is not. The grammar's words take its families' lists; the
-    # words it lacks take their own, each entry needed by a negative line
+    # the word wherever it starts, as the grammar reads a bare or compound
+    # key, then a suffix as the grammar reads one (``key_suffix``, #3201), so
+    # `password_old` and `clientSecret` are read and `token_type` is not. The
+    # grammar's words take its families' lists; the words it lacks take their
+    # own, each entry needed by a negative line
     # (`test_every_extractor_list_entry_is_needed_by_a_negative_key`).
     #
     # Examples:  password ✓  db_password2 ✓  secretId ✓  AUTH_TYPE ✗  token_type ✗
     SECRET_KEY_PATTERNS = {
-        r"(?:^|[_-])password": PASSWORD_DESCRIPTIVE,
-        r"(?:^|[_-])passwd": PASSWORD_DESCRIPTIVE,
-        r"(?:^|[_-])secret": SECRET_DESCRIPTIVE,
-        r"(?:^|[_-])token": TOKEN_DESCRIPTIVE,  # auth_token YES, token_type NO
-        r"(?:^|[_-])credentials?": _CREDENTIALS_DESCRIPTIVE,
-        r"^api[_-]?key": API_KEY_DESCRIPTIVE,
-        r"^access[_-]?key": _KEY_DESCRIPTIVE,
-        r"^secret[_-]?key": SECRET_DESCRIPTIVE,
-        r"^private[_-]?key": _KEY_DESCRIPTIVE,
-        r"(?:^|[_-])signing[_-]?key": _KEY_DESCRIPTIVE,
-        r"(?:^|[_-])encryption[_-]?key": _KEY_DESCRIPTIVE,
+        "password": PASSWORD_DESCRIPTIVE,
+        "passwd": PASSWORD_DESCRIPTIVE,
+        "secret": SECRET_DESCRIPTIVE,
+        "token": TOKEN_DESCRIPTIVE,  # auth_token YES, token_type NO
+        "credentials?": _CREDENTIALS_DESCRIPTIVE,
+        "api[_-]?key": API_KEY_DESCRIPTIVE,
+        "access[_-]?key": _KEY_DESCRIPTIVE,
+        "secret[_-]?key": SECRET_DESCRIPTIVE,
+        "private[_-]?key": _KEY_DESCRIPTIVE,
+        "signing[_-]?key": _KEY_DESCRIPTIVE,
+        "encryption[_-]?key": _KEY_DESCRIPTIVE,
     }
 
     # Values that are obviously NOT secrets even if the key matches.

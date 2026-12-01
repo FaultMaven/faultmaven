@@ -269,37 +269,46 @@ _BLOCK_LINE_REST = r"(?:[ \t]++#|[ \t]*+(?![^\r\n]))"
 _NOT_A_BLOCK_INDICATOR = rf"(?!{_BLOCK_START}{_BLOCK_LINE_REST})"
 
 
-#: Where a suffix after a secret word starts (#3201): `_`, `-`, `#`, `[`, a
-#: digit, `.` before a digit, or a lower-to-upper camel step, read
-#: case-sensitively. A glued same-case letter starts another word
-#: (`tokenizer`, `imagePullSecrets`), and `.` before a letter a path
-#: (`TokenService.java`).
-_SUFFIX_BOUNDARY = r"(?:[_#-]|\[|\.(?=[0-9])|(?=[0-9])|(?-i:(?<=[a-z])(?=[A-Z])))"
+#: Where a suffix segment after a secret word starts (#3201): a run of `_`,
+#: `-`, `#` (`__`, `_#`), then `[` or not; `.` before a digit; a digit; or a
+#: lower-to-upper camel step, read case-sensitively. A glued same-case letter
+#: starts another word (`tokenizer`, `imagePullSecrets`), and `.` before a
+#: letter a path (`TokenService.java`). The refusal reads the run's last
+#: character as its boundary.
+_CAMEL_STEP = r"(?-i:(?<=[a-z])(?=[A-Z]))"
+_SUFFIX_BOUNDARY = rf"(?:[_#-]|\[|\.(?=[0-9])|(?=[0-9])|{_CAMEL_STEP})"
+#: A segment's body: letters and digits up to the next camel step, so each
+#: hump of `ForTheProduction` is a segment.
+_HUMP = r"(?=[A-Za-z0-9])(?-i:(?:[A-Z0-9]|[a-z](?![A-Z]))*+[a-z]?+)"
 _SUFFIX_CHAR = r"(?:[A-Za-z0-9_#\[\]-]|\.(?=[0-9]))"
 #: The longest suffix read; a key with a longer one is not read.
 SUFFIX_CAP = 80
 #: Each family's descriptive last segments: a key whose suffix ends in one
 #: names something about the secret, not the secret (`secret_id_ttl`,
 #: `secretKeyRef`). Closed lists, each entry needed by a negative line
-#: (`test_every_closed_list_entry_is_needed_by_a_negative_line`). Never `id`
-#: or `key` for a secret, a token's `key` or an API key: Vault's `secretId` is
-#: a credential.
+#: (`test_every_closed_list_entry_is_needed_by_a_negative_line`). `id` only
+#: for a token and `key` only for a password, never either for a secret or an
+#: API key: Vault's `secretId` is a credential.
 API_KEY_DESCRIPTIVE = "(?!)"  # none
 PASSWORD_DESCRIPTIVE = "key|mode"
 SECRET_DESCRIPTIVE = "ttl|ref|accessor|name|arn"
-TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id"
+TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id|count|limit|budget"
 
 
 def key_suffix(descriptive: str) -> str:
     """What may follow a secret word and keep the key a secret's (#3201): an
-    optional suffix of segments, each starting at ``_SUFFIX_BOUNDARY`` and
-    holding up to 24 letters or digits (`[` ones closed by `]`), unless the
-    last is one of ``descriptive``. Any number of segments is read, six and
-    past (closed), up to ``SUFFIX_CAP`` characters; a longer suffix is not
-    read, so neither is its key. The refusal reads ahead whatever the
+    optional suffix of segments, each starting at a boundary and holding a
+    camel hump (``_HUMP``), or letters and digits between `[` and `]`, unless
+    the last is one of ``descriptive``. Any number of segments is read, six
+    and past (closed), up to ``SUFFIX_CAP`` characters; a longer suffix is
+    not read, so neither is its key. The refusal reads ahead whatever the
     segments, then the body is read once (possessive), so a scan stays
-    linear. Public: the config extractor's key rule composes it."""
-    seg = rf"(?:\[[A-Za-z0-9]{{1,24}}+\]?|(?!\[){_SUFFIX_BOUNDARY}[A-Za-z0-9]{{1,24}}+)"
+    linear. Public: the sanitizer's dict keys and the config extractor's key
+    rule compose it."""
+    seg = (
+        rf"(?:[_#-]*+\[[A-Za-z0-9]++\]"
+        rf"|(?:[_#-]++|\.(?=[0-9])|(?=[0-9])|{_CAMEL_STEP}){_HUMP})"
+    )
     end = r"(?![A-Za-z0-9_#\[-])(?!\.[0-9])"
     return (
         rf"(?:(?!{_SUFFIX_CHAR}{{{SUFFIX_CAP + 1}}})"
@@ -312,14 +321,27 @@ def _keys(keywords: str, descriptive: str) -> Tuple[str, str, str, str]:
     """A family's keyword, as a bare key and as a compound key (see
     ``_keyed_secret``), and what follows either: a suffix (``key_suffix``),
     then an optional `_`/`-`. The empty ``named`` group marks a suffix that
-    holds a letter (``password_old``, not ``password2``)."""
+    holds a letter (``password_old``, not ``password2``), and ``suffixed``
+    any suffix (``_NOT_THE_NEXT_KEY``)."""
     key = rf"(?:{keywords})"
     bare = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY}){key}"
     compound = rf"(?<=[A-Za-z0-9_])(?<!{ESCAPED_CONTROL})(?<!%[0-9A-Fa-f]{{2}}){key}"
     tail = (
+        r"(?:(?=[_#-]*+[\[A-Za-z0-9]|\.[0-9])(?P<suffixed>))?+"
         rf"(?:(?=[_#.\[\]0-9-]*+[A-Za-z])(?P<named>))?+{key_suffix(descriptive)}[_-]?"
     )
     return key, bare, compound, tail
+
+
+def _not_the_next_key(keywords: str, descriptive: str) -> str:
+    """After a suffixed key, not a value that holds the family's next key and
+    its separator (`password_old: password: hunter2`, `x=apassword: b`): main
+    never read the first key, so the second's value is read, as main read it
+    (#3201). The read stops at that key, where the next try starts."""
+    return (
+        rf"(?(suffixed)(?!\S*?(?:{keywords}){key_suffix(descriptive)}[_-]?"
+        rf"{_KEY_QUOTE}(?:=|[ \t]*+:|[ \t]++=)))"
+    )
 
 
 def _keyed_secret(keywords: str, descriptive: str, value_guard: str = "") -> str:
@@ -360,6 +382,7 @@ def _keyed_secret(keywords: str, descriptive: str, value_guard: str = "") -> str
     )
     return (
         rf"(?:(?:{bare}|{compound}(?P<compound>)){tail}{separator}{_COUNT_GUARD}"
+        rf"{_not_the_next_key(keywords, descriptive)}"
         rf"|(?<=-){key}(?P<flag>)[ \t]++(?![:=])(?-i:(?!{_PROSE_VALUE})))"
         rf"{value_guard}{_VALUE}"
     )

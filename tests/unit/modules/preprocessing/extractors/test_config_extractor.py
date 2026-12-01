@@ -641,10 +641,17 @@ SUFFIXED_KEYS = [
     "password[0]", "DB_PASSWORD_PROD", "secretId", "secret_id", "secret_value",
     "secret_access_key", "aws_secret_access_key", "credentials_2", "private_key_old",
     "signing_key2", "encryption_key_new", "access_key_prod",
+    # The #3209 review: a boundary run, camel humps, the grammar's left
+    # boundary (a word wherever it starts).
+    "DB_PASSWORD__OLD", "SECRET__VALUE", "Jwt__Secret__Current", "password--old",
+    "password_#2", "password-[0]", "passwordForTheProductionDatabases",
+    "secretValueForProductionDatabase", "tokenForServiceAccountAuthentication",
+    "db_access_key2", "db_access_key", "ssh_private_key2", "aws_access_key_old",
+    "clientSecret", "clientSecretValue", "dbPassword2",
 ]  # fmt: skip
 #: Read by the grammar alone: the key rule reads the segment after the last
-#: `.` (`2`), and a camel step only after `_`/`-` or at the start.
-GRAMMAR_ONLY_KEYS = ["password.2", "clientSecretValue"]
+#: `.` (`2`).
+GRAMMAR_ONLY_KEYS = ["password.2"]
 #: Keys left clear, each by a descriptive last segment (`privateKeySecretRef`
 #: is stored); each entry of the key rule's own lists is needed by one.
 DESCRIPTIVE_KEYS = {
@@ -688,6 +695,15 @@ def test_the_key_rule_reads_a_suffix_as_written(key):
     assert extractor._is_secret_key(f"export {key}")
     assert extractor._is_secret_key(key, word=False)
     assert not extractor._is_secret_key("secretid")
+
+
+@pytest.mark.parametrize("key", ["clientSecret", "clientSecretValue", "dbPassword2"])
+def test_a_key_the_grammar_reads_by_its_name_masks_a_multi_word_value_whole(key):
+    """The #3209 review: the grammar's value is one run (`correct`); the key
+    rule reads the key as the grammar does, so the whole value is masked."""
+    result = _extract(json.dumps({key: "correct horse battery staple", "host": "db"}))
+
+    assert result.file_extract == f"{key}: [REDACTED]\nhost: db"
 
 
 @pytest.mark.parametrize("key", sorted(DESCRIPTIVE_KEYS))
@@ -874,19 +890,13 @@ def test_every_key_is_read_whatever_its_value(content, secret, keys):
             "HOST: db\n[REDACTED]/0?x: 1\n[REDACTED]/0?x#2: 2",
         ),
         (
-            json.dumps(
-                {
-                    # Glued: the key rule reads `aws_secret_access_key`
-                    # (#3201), so only its value is redacted, the key shown.
-                    "awssecretaccesskey": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-                    "AWSSECRETACCESSKEY": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEZ",
-                    "region": "us-east-1",
-                }
-            ),
-            "[REDACTED]: [REDACTED]\n[REDACTED]#2: [REDACTED]\nregion: us-east-1",
+            # Tokens used as keys: the key rule reads every spelling of
+            # `aws_secret_access_key` (#3201), which then prints in clear.
+            json.dumps({GH: "a", GH[:-1] + "1": "b", "region": "us-east-1"}),
+            "[REDACTED]: a\n[REDACTED]#2: b\nregion: us-east-1",
         ),
     ],
-    ids=["url_keys", "aws_secret_keys"],
+    ids=["url_keys", "token_keys"],
 )
 def test_keys_masked_alike_both_print(content, shown):
     result = _extract(content)
