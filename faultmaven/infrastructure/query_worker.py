@@ -9,7 +9,9 @@ parent's deadlines kill it), loads BGE-M3 through ``ModelCache`` with
 ``encode_worker.MODEL_NOT_LOADED``. Then each request line ``{"id", "q"}``
 gets one answer line: ``{"id", "v", "tokens", "truncated"}``, the vector as
 little-endian float32, base64, or ``{"id", "failure"}``, the class's name.
-Frames go to the original stdout only; fd 1 points at stderr.
+Frames go to the original stdout only; fd 1 points at stderr. Each start and
+exchange forwards up to ``worker_process.MAX_FORWARDED_RECORDS`` log records,
+and a count of the rest before its answer.
 """
 
 import base64
@@ -45,6 +47,13 @@ def _answer(model: Any, request: Dict[str, Any], max_tokens: int) -> Dict[str, A
     return {"id": request["id"], "v": vector, "tokens": tokens}
 
 
+def _reset(forward: Any) -> None:
+    """Each start and exchange forwards up to the cap: the records past it are
+    counted, before its answer."""
+    forward.report_dropped()
+    forward._sent = 0
+
+
 def main(
     load: Callable[[int], Any] = _load, answer: Callable[..., Dict] = _answer
 ) -> int:
@@ -59,7 +68,8 @@ def main(
         start = json.loads(sys.stdin.buffer.readline())
         for knob in THREAD_KNOBS:
             os.environ[knob] = str(int(start["threads"]))
-        logging.getLogger().handlers[:] = [worker_process._Forward(send)]
+        forward = worker_process._Forward(send)
+        logging.getLogger().handlers[:] = [forward]
         logging.getLogger().setLevel(start["log_level"])
         worker_process._bound(start["parent_pid"], start["memory_bytes"], None)
         try:
@@ -73,6 +83,7 @@ def main(
             return 1
         max_tokens = int(start["max_tokens"])
         model.max_seq_length = max_tokens
+        _reset(forward)
         send({"phase": "ready"})
         for line in sys.stdin.buffer:
             request = json.loads(line)
@@ -84,6 +95,7 @@ def main(
                 raise
             except Exception as e:
                 frame = {"id": request["id"], "failure": type(e).__name__}
+            _reset(forward)
             send(frame)
     except MemoryError:
         os._exit(worker_process.OUT_OF_MEMORY_EXIT)

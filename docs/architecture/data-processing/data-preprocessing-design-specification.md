@@ -1087,7 +1087,7 @@ The BGE-M3 weights (~2 GB on disk) are expensive to load — about 15 s measured
 
 Preload warms only the serving process's query worker. Every evidence encode loads BGE-M3 in its own `encode_worker` and pays that load, about 20 s, whatever the setting (#2905), so with `PRELOAD_MODELS=[]` an evidence encode no longer warms the query model: the first search after it may refuse once with the recoverable `KNOWLEDGE_EMBEDDER_TIMEOUT` while the query worker loads.
 
-Preload is best-effort: a start that fails or passes its bound is logged as a warning, and the first query starts the worker instead. Preload status is the startup log line (`pre-loaded in the query worker`, or the warning).
+Preload is best-effort: a start that fails or passes its bound is logged as a warning, and the worker respawns after its backoff (1 s, doubling to 60 s). Preload status is the startup log line (`pre-loaded in the query worker`, or the warning).
 
 ### 5.8 Migration from v3.2
 

@@ -3,10 +3,10 @@
 
 It runs the REAL ``query_worker.main`` over a stand-in model: the load is
 picked by ``FM_QUERY_STUB`` (``echo``, ``load_fails``, ``never_ready``,
-``gated_load``), each query's behaviour by its first word (``hang``,
-``gate:``, ``exit``, ``raises``, ``nan``, and, in the answer, ``malformed``,
-``mismatch``, ``huge``); any other query is echoed: its vector holds the
-code points of its first 1,024 characters. A gate is the file
+``gated_load``, ``bad_start``), each query's behaviour by its first word
+(``hang``, ``gate:``, ``exit``, ``chatty``, ``raises``, ``nan``, and, in the
+answer, ``malformed``, ``mismatch``, ``huge``); any other query is echoed:
+its vector holds the code points of its first 1,024 characters. A gate is the file
 ``FM_QUERY_GATE``. Every stub ends by its own state, never by a clock.
 """
 
@@ -55,6 +55,9 @@ class StandIn:
             _gate()
         if text.startswith("exit"):
             os._exit(1)
+        if text.startswith("chatty"):
+            for i in range(60):
+                logger.warning("chatter %d", i)
         if text.startswith("raises"):
             raise RuntimeError("an encode that failed")
         vector = np.array(echo(text), dtype="<f4")
@@ -84,4 +87,7 @@ def _answer(model, request, max_tokens):
 
 
 if __name__ == "__main__":
+    if os.environ.get("FM_QUERY_STUB") == "bad_start":
+        sys.stdout.write("[1]\n")  # a first frame that is no dict
+        sys.exit(0)
     sys.exit(query_worker.main(load=_load, answer=_answer))

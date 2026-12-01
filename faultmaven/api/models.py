@@ -779,7 +779,7 @@ class ContainerMemoryStatus(BaseModel):
             "refused over the draft bound before the gate call, #3155); a token "
             "count, 2U in and 7 x its 1 MiB output limit; a regex search, 2 x 3U "
             "in and 7 x its output limit at a file of U MB; the query worker, one "
-            "query in (96 KiB) and 4 x its 64 KiB output limit."
+            "query in (192 KiB) and 4 x its 64 KiB output limit."
         )
     )
     encode_bytes: int = Field(

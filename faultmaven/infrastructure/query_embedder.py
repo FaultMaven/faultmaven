@@ -7,13 +7,15 @@ at a time. Each exchange is a task the ``QueryWorker`` owns: it takes the
 lock, waits for ``ready``, writes the request, reads the answer and decodes
 the vector (1024 finite float32) before the lock frees, all under the
 caller's deadline. The caller awaits it shielded, so a caller cancelled leaves
-it to that deadline, and an answer always reaches the exchange that asked. Past the deadline while
-waiting for the lock or for a load, the query refuses and the load goes on;
-past it while the worker holds the query, the worker is killed and reaped
-before the lock frees, and a respawn follows a backoff (1 s, doubling to 60 s,
-reset by a good answer) during which queries refuse. A start passing
-``QUERY_START_SECONDS``, a load failure, an exit, or an answer malformed,
-mismatched or past its limit ends the worker, and the next query starts one.
+it to that deadline, and an answer always reaches the exchange that asked.
+A query is sent only while ``QUERY_SEND_MIN_SECONDS`` of its deadline remain;
+otherwise, or past the deadline while waiting for the lock or a load, it
+refuses and the worker and its load go on. Past the deadline while the worker
+holds the query, the worker is killed and reaped before the lock frees. That,
+a start passing ``QUERY_START_SECONDS``, a load failure, an exit, or an answer
+malformed, mismatched or past its limit ends the worker, each logged with its
+reason and exit code; a respawn follows a backoff (1 s, doubling to 60 s,
+reset only by a good answer) during which queries refuse.
 """
 
 import asyncio
@@ -29,6 +31,7 @@ from typing import Any, List, Optional
 
 from faultmaven.infrastructure import index_slot, query_worker, worker_process
 from faultmaven.infrastructure.encode_worker import MODEL_NOT_LOADED
+from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +39,8 @@ logger = logging.getLogger(__name__)
 #: 25.6-27.9 s each, measured in the image at 2 CPUs (#2905).
 QUERY_START_SECONDS = 60.0
 
-#: The respawn's backoff after a deadline kill: the first, and its ceiling.
+#: The respawn's backoff after any end that reaps the worker: the first, and
+#: its ceiling.
 QUERY_BACKOFF_FIRST_SECONDS = 1.0
 QUERY_BACKOFF_MAX_SECONDS = 60.0
 
@@ -56,8 +60,14 @@ QUERY_ANSWER_HOLD = 4
 QUERY_SENT_MAX_CHARS = 8192
 
 #: The request as the parent holds it: its line as text and as UTF-8, each at
-#: most 6 bytes a character (a control character's escape).
-QUERY_REQUEST_BYTES = 2 * 6 * QUERY_SENT_MAX_CHARS
+#: most 12 bytes a character (an astral character's surrogate-pair escape).
+QUERY_REQUEST_BYTES = 2 * 12 * QUERY_SENT_MAX_CHARS
+
+#: The least of a query's deadline left for it to be sent: a query at
+#: ``QUERY_MAX_TOKENS`` took at most 4.29 s beside an encode, measured in the
+#: image at 2 CPUs (#2905), rounded up. A query with less left refuses unsent,
+#: so a deadline kill means the worker itself overran this.
+QUERY_SEND_MIN_SECONDS = 5.0
 
 #: ``RLIMIT_AS`` of the query worker: 1.5 x its VmPeak at ``QUERY_MAX_TOKENS``,
 #: rounded up to 256 MiB. Measured in the image (#2905): 3,883 MiB at 2 CPUs,
@@ -113,6 +123,7 @@ class QueryWorker:
         self._ids = itertools.count(1)
         self._tasks: set = set()
         self._received = 0
+        self._stopped = False
 
     def _own(self, coro: Any) -> asyncio.Task:
         task = self.loop.create_task(coro)
@@ -155,20 +166,21 @@ class QueryWorker:
             proc = await _spawn(_QUERY_WORKER, start)
         except OSError as e:
             self._start = None
-            raise QueryEmbedUnavailable(f"the query worker could not start: {e!r}")
-        self.proc, ok = proc, False
+            self._back_off()
+            raise _unavailable(f"could not start: {exception_log_name(e)}")
+        self.proc, ok, self._received = proc, False, 0
         try:
             async with asyncio.timeout(QUERY_START_SECONDS):
                 frame = await self._frame(proc)
             if frame != {"phase": "ready"}:
-                failure = (frame or {}).get("failure")
+                failure = frame.get("failure") if isinstance(frame, dict) else None
                 if failure != MODEL_NOT_LOADED:
                     failure = f"no ready: {_shape(frame)}"
-                raise QueryEmbedUnavailable(f"the query worker gave {failure}")
+                raise _unavailable(f"gave {failure}")
             ok = True
             return proc
         except TimeoutError:
-            raise QueryEmbedUnavailable("the query worker passed its start bound")
+            raise _unavailable("passed its start bound") from None
         finally:
             if not ok:
                 self._start = None
@@ -182,6 +194,7 @@ class QueryWorker:
             raise QueryEmbedTimeout("waited for another query") from None
         try:
             if self.loop.time() < self._respawn_at:
+                logger.warning("The query worker is restarting: a query refused")
                 raise QueryEmbedTimeout("the query worker is in its backoff")
             try:
                 async with asyncio.timeout_at(deadline):
@@ -193,6 +206,8 @@ class QueryWorker:
             self._lock.release()
 
     async def _ask(self, proc: Any, text: str, deadline: float) -> List[float]:
+        if deadline - self.loop.time() < QUERY_SEND_MIN_SECONDS:
+            raise QueryEmbedTimeout("too little of the deadline left to send")
         n, done = next(self._ids), False
         request = {"id": n, "q": text[:QUERY_SENT_MAX_CHARS]}
         self._received = 0
@@ -206,10 +221,10 @@ class QueryWorker:
             vector = _vector(frame, n)
             done = True
         except TimeoutError:
-            self._back_off()  # its respawn is due after the reap below
+            logger.warning("The query worker passed a query's deadline: killed")
             raise QueryEmbedTimeout("the query worker passed the deadline") from None
         except (BrokenPipeError, ConnectionResetError):
-            raise QueryEmbedUnavailable("the query worker exited") from None
+            raise _unavailable("exited") from None
         finally:
             if not done:
                 await self._reap(proc)
@@ -229,12 +244,12 @@ class QueryWorker:
             try:
                 line = await proc.stdout.readline()
             except ValueError:  # one line past the stream's limit
-                raise QueryEmbedUnavailable("the answer passed its limit") from None
+                raise _unavailable("passed its output limit") from None
             if not line.endswith(b"\n"):
                 return None
             self._received += len(line)
             if self._received > QUERY_OUTPUT_LIMIT_BYTES:
-                raise QueryEmbedUnavailable("the answer passed its limit")
+                raise _unavailable("passed its output limit")
             try:
                 frame = json.loads(line)
                 if isinstance(frame, dict) and "log" in frame:
@@ -243,13 +258,17 @@ class QueryWorker:
                     logging.getLogger(name).log(level, message, extra=extra)
                     continue
             except (ValueError, TypeError) as e:
-                raise QueryEmbedUnavailable("a malformed frame") from e
+                raise _unavailable("wrote a malformed frame") from e
             return frame
 
     def _back_off(self) -> None:
+        if self._stopped:
+            return
         delay = self.backoff * 2 if self.backoff else QUERY_BACKOFF_FIRST_SECONDS
         self.backoff = min(delay, QUERY_BACKOFF_MAX_SECONDS)
         self._respawn_at = self.loop.time() + self.backoff
+        if self._respawn is not None:
+            self._respawn.cancel()
         self._respawn = self.loop.call_later(self.backoff, self.started)
 
     async def _reap(self, proc: Any) -> None:
@@ -267,11 +286,15 @@ class QueryWorker:
             except asyncio.CancelledError as e:
                 cancelled = e
         reaping.exception()
+        level = logging.INFO if self._stopped else logging.WARNING
+        logger.log(level, "Query worker %d reaped (exit %s)", proc.pid, proc.returncode)
+        self._back_off()
         if cancelled is not None:
             raise cancelled
 
     async def stop(self) -> None:
         """Cancel what runs and reap the worker."""
+        self._stopped = True
         if self._respawn is not None:
             self._respawn.cancel()
         tasks = list(self._tasks)
@@ -283,6 +306,7 @@ class QueryWorker:
 
     def kill_now(self) -> None:
         """Synchronously: kill the worker and reap it if it has ended."""
+        self._stopped = True
         if self._respawn is not None:
             self._respawn.cancel()
         proc, self.proc = self.proc, None
@@ -298,26 +322,32 @@ def _shape(frame: Any) -> str:
     return type(frame).__name__ if not isinstance(frame, dict) else str(sorted(frame))
 
 
+def _unavailable(reason: str) -> QueryEmbedUnavailable:
+    """The refusal for ``reason``, logged: what the query worker did."""
+    logger.warning("Query embed unavailable: the query worker %s", reason)
+    return QueryEmbedUnavailable(f"the query worker {reason}")
+
+
 def _vector(frame: Optional[dict], n: int) -> List[float]:
     """The answer to exchange ``n`` as 1024 finite floats; any other end or
     shape is unavailable."""
     import numpy as np
 
     if frame is None:
-        raise QueryEmbedUnavailable("the query worker exited")
+        raise _unavailable("exited")
     if not isinstance(frame, dict) or frame.get("id") != n:
-        raise QueryEmbedUnavailable(f"an answer to another query: {_shape(frame)}")
+        raise _unavailable(f"answered another query: {_shape(frame)}")
     if "failure" in frame:
-        raise QueryEmbedUnavailable(f"the query failed: {frame['failure']}")
+        raise _unavailable(f"failed the query: {frame['failure']}")
     try:
         raw = base64.b64decode(frame["v"], validate=True)
     except (KeyError, TypeError, ValueError):
         raw = b""
     if len(raw) != index_slot._DIMENSIONS * 4:
-        raise QueryEmbedUnavailable(f"a vector of {len(raw)} bytes")
+        raise _unavailable(f"answered a vector of {len(raw)} bytes")
     values = np.frombuffer(raw, dtype="<f4")
     if not np.isfinite(values).all():
-        raise QueryEmbedUnavailable("a vector with a non-finite value")
+        raise _unavailable("answered a vector with a non-finite value")
     return values.tolist()
 
 

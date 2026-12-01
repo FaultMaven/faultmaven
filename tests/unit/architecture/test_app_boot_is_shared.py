@@ -98,15 +98,17 @@ CENSUS_COMMAND = 'grep -rn "with TestClient(" tests/ --include=*.py'
 #: #1806 added one in a child-process string literal (the refused-JWT-secret boot).
 #: #2921 added two real sites (the boot under each cgroup state, and under a
 #: check that raises).
-EXPECTED_TOTAL_SITES = 62
+#: #2905 added one real site (the boot under the default preload).
+EXPECTED_TOTAL_SITES = 63
 
 #: The functions the resolver reads as entering the real application's
 #: lifespan: the EXPECTED entries marked ``"real"``, not the ``with`` statements
 #: and not the lifespans paid. Was 25. fm#1628's controls added nine. Four pay
 #: a lifespan, one of them also holding a nested second site that is refused;
 #: four are refused before theirs starts; and one is the scratch app the
-#: resolver misreads as real, the known residual. #2921 added two.
-EXPECTED_REAL_APP_SITES = 20
+#: resolver misreads as real, the known residual. #2921 added two. #2905 added
+#: one.
+EXPECTED_REAL_APP_SITES = 21
 
 #: Sites that call ``TestClient.__enter__`` by hand rather than through a
 #: ``with``, which a scan for ``with`` statements cannot see, so
@@ -145,6 +147,15 @@ EXPECTED: dict[str, dict[str, tuple[str, int]]] = {
         # is what the helper's docstring is about. A shared boot has one of
         # each, so the three cases cannot be served from it.
         "_serving_with_global_limit": ("real", 1),
+    },
+    "tests/integration/test_query_worker_preload_2905.py": {
+        # Boots under the default preload (#2905), which every other boot opts
+        # out of: startup waits for the query worker, and shutdown reaps it.
+        # Takes ``unshared_app_boot``.
+        "test_the_default_preload_starts_the_query_worker_and_shutdown_reaps_it": (
+            "real",
+            1,
+        ),
     },
     "tests/integration/test_main_app.py": {
         # Boot under an environment of their own (`_settings_under`), so the
