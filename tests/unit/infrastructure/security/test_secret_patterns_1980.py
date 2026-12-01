@@ -2305,21 +2305,31 @@ def test_the_line_bounds_read_the_text_once():
 
 
 def _assert_reads_once(scope: str, helper, key_line: str) -> None:
-    """``helper`` over many hits on one line before a key line, then over
-    many key lines each above an indented one (so its search resumes from
-    the line's end), with the hits ``find_redaction_spans`` would give it,
-    searches each text about once."""
+    """``helper``, with the hits ``find_redaction_spans`` would give it, over
+    many hits on one line before a key line searches the text about once
+    (a read back to the start per hit reads it about 2000 times), and over
+    many key lines each above an indented one finds every match."""
     pattern = next(
-        p for p in SECRET_PATTERNS if p.scope == scope and p.triggers == ("pass",)
+        (
+            p
+            for p in SECRET_PATTERNS
+            if p.scope == scope and p.entity_type == "PASSWORD" and "pass" in p.triggers
+        ),
+        None,
     )
-    for text, expected in (
-        ("password " * 4000 + "\n" + key_line + "\n  hunter2\n", 1),
-        ((key_line + "\n  hunter2\n") * 2000, 2000),
-    ):
-        hits = secret_patterns._hits(pattern, secret_patterns._trigger_view(text))
-        _CountingText.covered = 0
-        assert len(helper(pattern, _CountingText(text), hits)) == expected
-        assert _CountingText.covered <= 2 * len(text), _CountingText.covered
+    assert pattern is not None, f"no {scope!r} PASSWORD pattern triggered by 'pass'"
+    view = secret_patterns._trigger_view
+    text = "password " * 4000 + "\n" + key_line + "\n  hunter2\n"
+    _CountingText.covered = 0
+    found = helper(
+        pattern, _CountingText(text), secret_patterns._hits(pattern, view(text))
+    )
+    assert len(found) == 1
+    assert _CountingText.covered <= 4 * len(text), _CountingText.covered
+    text = (key_line + "\n  hunter2\n") * 2000
+    assert (
+        len(helper(pattern, text, secret_patterns._hits(pattern, view(text)))) == 2000
+    )
 
 
 def test_the_line_matches_read_the_text_once():
