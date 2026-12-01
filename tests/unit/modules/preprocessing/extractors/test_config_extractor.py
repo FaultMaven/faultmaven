@@ -67,7 +67,7 @@ class TestConfigExtractor:
         """Hostnames should NOT be redacted (not matching secret patterns)."""
         config = json.dumps({"hostname": "my-server.example.com"})
         result = extractor.extract(config)
-        assert "my-server.example.com" in result.file_extract
+        assert result.file_extract.splitlines() == ["hostname: my-server.example.com"]
 
     # --- Config format parsing ---
 
