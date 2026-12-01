@@ -1062,7 +1062,7 @@ def test_a_repeated_key_past_the_digit_limit_is_reported():
 
 def test_keys_masked_alike_take_the_next_free_suffix():
     """Review 1: keys masked alike take #2, #3, ... in order, skipping a
-    suffix a literal key took (the output main's probe from #2 gave)."""
+    suffix a literal key took."""
     keys = [GH, "[REDACTED]#3", GH, GH, GH]
     result = _extract(
         json.dumps({k[:-1] + str(i) if k == GH else k: i for i, k in enumerate(keys)})

@@ -190,6 +190,7 @@ READ_BUDGET_UNITS = 262_144
 _CALL_UNITS = 64
 
 _LIST = object()  # marks a list read's cache key
+_CONTAINERS = frozenset((dict, list, tuple, set, frozenset))  # as parsers build them
 _NO_SPANS: dict = {}  # a list with no client; never written to
 _NUMBERS = (int, float)  # by ``type``: a bool is no number here
 #: Every character ``_text`` prints for an int or a float (``-0x1f``, ``1e+22``,
@@ -628,7 +629,7 @@ class StructuredConfigExtractor:
                 for i, item in enumerate(value)
             ]
         elif nested:
-            value, mapping, suffix = {}, value, {}
+            value, mapping, suffix = {}, value, None
             for child, item in mapping.items():
                 shown = child if type(child) is str else _text(child)
                 if type(item) in _NUMBERS and (
@@ -638,10 +639,13 @@ class StructuredConfigExtractor:
                 else:
                     sub = path + (child,) if located is not None else path
                     shown, item = self._entry(child, item, False, sub, context)
-                unique, n = shown, suffix.get(shown, 2)
-                while unique in value:  # two keys masked alike both print
-                    unique, n = f"{shown}#{n}", n + 1
-                    suffix[shown] = n  # every suffix below n is taken
+                unique = shown
+                if unique in value:  # two keys masked alike both print
+                    suffix = {} if suffix is None else suffix
+                    n = suffix.get(shown, 2)
+                    while unique in value:
+                        unique, n = f"{shown}#{n}", n + 1
+                        suffix[shown] = n  # every suffix below n is taken
                 value[unique] = item
         elif text is not None and (whole or value_spans):
             masked = "[REDACTED]" if whole else _masked(text, value_spans)
@@ -659,10 +663,15 @@ class StructuredConfigExtractor:
         """By item index, the spans the argument-list rule (#3180) finds with
         ``items``' strings written as one JSON list (a number holds neither a
         client nor a password), built once its charge fits the budget; an
-        item written escaped is covered whole. Past the budget, each string
-        of a list that holds a client is redacted whole. A list with no client
-        is not written; a list read before, or a repeated string, is not
-        written again."""
+        item written escaped is covered whole. Only a list of scalars holding
+        a string is read so. A list whose strings hold the rule's trigger word anywhere
+        (``["mysql.internal", "localhost", "appuser"]`` too) is written; past
+        the budget, each of its strings is redacted whole. A repeated string
+        is written, and charged, at every position (its encoding is reused);
+        a list read before is not read again."""
+        kinds = set(map(type, items))  # one pass over the list
+        if str not in kinds or not _CONTAINERS.isdisjoint(kinds):
+            return _NO_SPANS  # no string, or a container: read item by item
         at = [i for i, item in enumerate(items) if type(item) is str]
         strings = [items[i] for i in at]
         # By content, never by id: a set's list is freed after its walk
