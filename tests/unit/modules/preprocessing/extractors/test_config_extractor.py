@@ -2,8 +2,8 @@
 Tests for StructuredConfigExtractor.
 
 Covers:
-- Secret redaction: the shared secret grammar (``SECRET_PATTERNS``) over every
-  leaf, plus the extractor's key rule and opaque-value rule (#3174)
+- Secret redaction: the shared secret grammar (``SECRET_PATTERNS``) over every key
+  and scalar, plus the extractor's key rule and opaque-value rule (#3174)
 - Non-secret values preserved
 """
 
@@ -12,9 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from faultmaven.modules.preprocessing.extractors import config_extractor
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
     StructuredConfigExtractor,
 )
+
+pytestmark = [pytest.mark.unit, pytest.mark.security]
 
 
 class TestConfigExtractor:
@@ -375,7 +378,7 @@ NEWLY_ELSEWHERE = {
         ("--password=hunter2hunter2", "--password=[REDACTED]"),
     ],
     "block_scalar": [
-        (PEM.rstrip("\n"), "[REDACTED]"),
+        (PEM, "[REDACTED]"),  # its closing newline too: the value is all spans
         ("TOKEN=abc-def-ghi", "TOKEN=[REDACTED]"),
     ],
     "test_config_extractor::TestConfigExtractor::test_token_with_bearer_enum_not_redacted": [
@@ -693,3 +696,148 @@ def test_a_leaf_every_rule_reads_counts_once():
     assert whole.file_meta["secrets_redacted"] == 1
     assert whole.file_meta["fully_redacted"] is True
     assert both.file_meta["secrets_redacted"] == 1
+
+
+# --- #3174 review: what prints, what counts, what it costs ---
+
+GH = "ghp_" + "0000EXAMPLE" * 3 + "000"
+TOUCHING = "AKIAIOSFODNN7EXAMPLE" + "xoxb-0000-EXAMPLE-SLACK-TOKEN-AbCdEfGhIj"
+
+
+@pytest.mark.parametrize(
+    ("config", "fully", "hidden"),
+    [
+        # main hid the SendGrid key: its two list items made its count
+        (
+            {"keys": ["A" * 24, "B" * 24], "sendgrid": "SG.abcdefghijk.lmnopqrstuv"},
+            True,
+            "SG.",
+        ),
+        ({"x": {}, "password": ["p1", "p2"]}, None, "p1"),  # an empty mapping prints
+        ({"note": TOUCHING}, True, "xoxb"),  # two touching spans: wholly redacted
+        ({"note": TOUCHING, "host": "db"}, None, "xoxb"),
+    ],
+    ids=["main_hid_it", "empty_container", "touching_spans", "touching_spans_kept"],
+)
+def test_fully_redacted_where_main_was_or_nothing_else_prints(config, fully, hidden):
+    result = _extract(json.dumps(config))
+
+    assert result.file_meta["fully_redacted"] is fully
+    assert hidden not in _every_field(result)
+    if config.get("host"):
+        assert result.file_extract == "note: [REDACTED]\nhost: db"
+
+
+@pytest.mark.parametrize(
+    ("content", "secret", "keys"),
+    [
+        (
+            '[mirrors."https://deploy:hunter2pass@registry.example.com"]\nweight = 1\n',
+            "hunter2pass",
+            "mirrors",
+        ),
+        (
+            json.dumps(
+                {
+                    "https://u:hunter2pass@h/a": True,
+                    "https://u:hunter2pass@h/b": None,
+                    "https://u:hunter2pass@h/c": [1],
+                    "https://u:hunter2pass@h/d": {"e": 1},
+                }
+            ),
+            "hunter2pass",
+            "[REDACTED]/a, [REDACTED]/b, [REDACTED]/c, [REDACTED]/d",
+        ),
+        (
+            f'[url "https://user:{GH}@github.com/"]\n\tinsteadOf = https://x/\n',
+            "0000EXAMPLE",
+            'url "[REDACTED]/"',
+        ),
+    ],
+    ids=["toml_table_header", "every_value_type", "section_header"],
+)
+def test_every_key_is_read_whatever_its_value(content, secret, keys):
+    result = _extract(content)
+
+    assert secret not in _every_field(result)
+    assert result.file_meta["top_level_keys"] == keys
+
+
+@pytest.mark.parametrize(
+    ("content", "shown"),
+    [
+        (
+            "HOST=db\nredis://a:p1secret@h/0?x=1\nredis://a:p2secret@h/0?x=2\n",
+            "HOST: db\n[REDACTED]/0?x: 1\n[REDACTED]/0?x#2: 2",
+        ),
+        (
+            json.dumps(
+                {
+                    "aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                    "AWS_SECRET_ACCESS_KEY": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEZ",
+                    "region": "us-east-1",
+                }
+            ),
+            "[REDACTED]: [REDACTED]\n[REDACTED]#2: [REDACTED]\nregion: us-east-1",
+        ),
+    ],
+    ids=["url_keys", "aws_secret_keys"],
+)
+def test_keys_masked_alike_both_print(content, shown):
+    result = _extract(content)
+
+    assert result.file_extract == shown
+    assert result.file_meta["total_keys"] == 3
+    assert result.file_meta["secrets_redacted"] == 2
+
+
+def test_the_content_spans_mask_a_line_read_as_a_pair_and_count_once():
+    pem = PEM.splitlines()
+    pem[2] = pem[2][:60] + "=" + pem[2][60:]  # a body line the reading takes as a pair
+    pairs = [f"K{i}=v" for i in range(8)]
+    result = _extract("\n".join(pairs + pem) + "\n")
+
+    assert pem[2][:24] not in _every_field(result)
+    assert result.file_extract.endswith("K7: v\n[REDACTED]: [REDACTED]")
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+def test_a_next_line_value_read_as_a_pair_is_masked():
+    pairs = [f"K{i}=v" for i in range(6)]
+    result = _extract("\n".join(pairs + ["password:", "  hunter2=xyz"]) + "\n")
+
+    assert "hunter2" not in _every_field(result)
+    assert result.file_extract.endswith("K5: v\n[REDACTED]: [REDACTED]")
+
+
+@pytest.mark.parametrize("value", ["!!binary aHVudGVyMg==", "2024-01-01"])
+def test_a_scalar_of_any_type_is_read_as_it_prints(value):
+    result = _extract(f"password: {value}\nhost: db\n")
+
+    assert result.file_extract == "password: [REDACTED]\nhost: db"
+
+
+def test_the_grammar_reads_an_aliased_value_once(monkeypatch):
+    read = []
+
+    def counted(text, patterns):
+        read.append(text)
+        return find(text, patterns)
+
+    find = config_extractor.find_redaction_spans
+    monkeypatch.setattr(config_extractor, "find_redaction_spans", counted)
+    aliases = ", ".join(["*x"] * 200)
+    result = _extract(f'base: &x "token: abc-def-ghi"\nlist: [{aliases}]\n')
+
+    assert result.file_meta["format"] == "yaml"
+    assert "abc-def-ghi" not in _every_field(result)
+    assert read.count("list=token: abc-def-ghi") == 1
+
+
+def test_distinct_keys_over_one_aliased_value_are_too_big_to_walk():
+    """Each key with the long value is a text the grammar must read."""
+    keys = "".join(f"k{i}: *x\n" for i in range(300))
+    long = "word " * 400
+    result = _extract(f'base: &x "{long}"\n{keys}')
+
+    assert result.file_meta["format"] != "yaml"

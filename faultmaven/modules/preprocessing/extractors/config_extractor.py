@@ -4,8 +4,8 @@ STRUCTURED_CONFIG Extractor
 Parses configuration files (YAML, JSON, TOML, INI, .env) and extracts
 key settings while redacting secrets. No LLM calls required.
 
-Every leaf is read by the shared secret grammar (``SECRET_PATTERNS``) and by
-two config-only rules, its key and its opaque shape (#3174).
+Every key and scalar is read by the shared secret grammar (``SECRET_PATTERNS``)
+and by two config-only rules, its key and its opaque shape (#3174).
 """
 
 import bisect
@@ -19,6 +19,7 @@ import yaml
 
 from faultmaven.infrastructure.security.secret_patterns import (
     SECRET_PATTERNS,
+    RedactionSpan,
     find_redaction_spans,
 )
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
@@ -58,32 +59,40 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 _MAX_NESTING = 100
 
 
-def _too_big_to_walk(data: Any, source_chars: int) -> bool:
-    """True when ``data`` nests past ``_MAX_NESTING``, or holds more nodes than
-    its source has characters.
+def _too_big_to_walk(data: Any, source_chars: int, aliases: bool = False) -> bool:
+    """True when ``data`` nests past ``_MAX_NESTING``, holds more nodes than
+    its source has characters, or, where it can hold ``aliases`` (YAML),
+    gives the secret grammar, which reads each distinct key and text once,
+    more than 4 characters per source character and 33 per node (a list
+    item's key).
 
     Without YAML aliases every node the walkers visit is at least one
     character of the source, so only an alias makes a walk outgrow its text:
     a list of aliases to a list of aliases (``a1: [*a0, *a0, ...]``) multiplies
     at each level, and six levels of ten from 393 bytes are 10^7 nodes. A
     self-referencing structure (``&a [*a]``) is the endless case of the same.
-    Iterative, and stops at the first node past either bound."""
-    stack = [(data, 1)]
-    nodes = 0
+    Iterative, and stops at the first node past any bound."""
+    stack = [(data, 1, "")]
+    nodes = chars = 0
+    seen: set = set()
     while stack:
-        node, depth = stack.pop()
+        node, depth, key = stack.pop()  # a list item's key is already cut
         nodes += 1
-        if nodes > source_chars:
+        if aliases and (key, id(node)) not in seen:  # an alias is the one object again
+            seen.add((key, id(node)))
+            scalar = not isinstance(node, (bool, dict, list)) and node is not None
+            chars += len(key) + (len(str(node)) if scalar else 0)
+        if nodes > source_chars or chars > 4 * source_chars + 33 * nodes:
             return True
         if isinstance(node, dict):
-            children: Any = node.values()
+            children: Any = [(v, depth + 1, str(k)) for k, v in node.items()]
         elif isinstance(node, list):
-            children = node
+            children = [(child, depth + 1, key[-32:]) for child in node]
         else:
             continue
         if depth > _MAX_NESTING:
             return True
-        stack.extend((child, depth + 1) for child in children)
+        stack.extend(children)
     return False
 
 
@@ -131,16 +140,17 @@ class _UniqueKeyLoader(yaml.SafeLoader):
                     seen.add(key)
 
 
-def _dropped_block(content: str, dropped: list[tuple[int, str]]) -> tuple[str, int]:
+def _dropped_block(
+    content: str, dropped: list[tuple[int, str]], spans: list[RedactionSpan]
+) -> tuple[str, set[int]]:
     """The block that opens the extract with the lines the key=value reading
-    dropped, and how many secrets it masked. A dropped line's text reads
-    ``[REDACTED]`` wherever a span the shared secret grammar
+    dropped, and the indices of the ``spans`` it masked. A dropped line's text
+    reads ``[REDACTED]`` wherever a span the shared secret grammar
     (``SECRET_PATTERNS``) finds over the whole content covers it, so a block or
     next-line rule anchored on a line read as a pair still holds; the rest of
-    the line is kept, and each span touching a dropped line counts once."""
+    the line is kept."""
     if not dropped:
-        return "", 0
-    spans = find_redaction_spans(content, SECRET_PATTERNS)
+        return "", set()
     ends = [span.end for span in spans]
     starts = list(accumulate((len(raw) + 1 for raw in content.split("\n")), initial=0))
     touched: set[int] = set()
@@ -155,16 +165,43 @@ def _dropped_block(content: str, dropped: list[tuple[int, str]]) -> tuple[str, i
             touched.add(i)
             i += 1
         lines.append(f"line {number}: {''.join(pieces)}{content[position:end]}")
-    return "\n".join(lines) + "\n\n", len(touched)
+    return "\n".join(lines) + "\n\n", touched
+
+
+def _within(spans: list, ends: list[int], begin: int, length: int) -> list[tuple]:
+    """Each span overlapping ``begin`` + ``length``: index, part from begin."""
+    i, end, hits = bisect.bisect_right(ends, begin), begin + length, []
+    while i < len(spans) and spans[i].start < end:
+        a, b = spans[i].start, spans[i].end
+        hits.append((i, max(a, begin) - begin, min(b, end) - begin))
+        i += 1
+    return hits
 
 
 def _masked(text: str, spans: list[tuple[int, int]]) -> str:
-    """``text`` with each ``(start, end)`` span, in order, read ``[REDACTED]``."""
+    """``text`` with each span read ``[REDACTED]``, overlapping spans once."""
     pieces, position = [], 0
-    for start, end in spans:
-        pieces += [text[position:start], "[REDACTED]"]
-        position = end
+    for start, end in sorted(spans):
+        if start >= position:
+            pieces += [text[position:start], "[REDACTED]"]
+        position = max(position, end)
     return "".join(pieces) + text[position:]
+
+
+#: Every literal some ``SECRET_PATTERNS`` match holds (its ``triggers``);
+#: False, so every text is scanned, if a pattern names none.
+_TRIGGERS = all(p.triggers and not p.hint for p in SECRET_PATTERNS) and re.compile(
+    "|".join(re.escape(t) for p in SECRET_PATTERNS for t in p.triggers)
+)
+
+
+def _grammar_spans(text: str, cache: dict) -> list[tuple[int, int]]:
+    """The grammar's spans in ``text``; an ASCII text with no trigger unscanned."""
+    if text not in cache:
+        quiet = _TRIGGERS and text.isascii() and not _TRIGGERS.search(text.lower())
+        found = [] if quiet else find_redaction_spans(text, SECRET_PATTERNS)
+        cache[text] = [(span.start, span.end) for span in found]
+    return cache[text]
 
 
 def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
@@ -221,12 +258,16 @@ class StructuredConfigExtractor:
         re.IGNORECASE,
     )
 
+    _SECRET_KEY_RE = re.compile("|".join(SECRET_KEY_PATTERNS))
+
     # Values that should be redacted regardless of key name.
     SECRET_VALUE_PATTERNS = [
         r"^[a-zA-Z0-9]{20,}$",  # Long alphanumeric strings (likely tokens)
         r"^sk-[a-zA-Z0-9]+$",  # OpenAI-style keys
         r"^[A-Z0-9]{32,}$",  # All-caps hex strings
     ]
+
+    _SECRET_VALUE_RE = re.compile("|".join(SECRET_VALUE_PATTERNS))
 
     @property
     def strategy_name(self) -> str:
@@ -266,13 +307,16 @@ class StructuredConfigExtractor:
 
         unparsed = None
         dropped: list[tuple[int, str]] = []
+        located, spans = None, []
         if parsed is not None:
             config_data, format_detected = parsed
         else:
             # Couldn't parse - treat as key=value pairs
-            config_data, read, total, repeated, skipped = self._parse_key_value_pairs(
-                content
+            config_data, read, total, repeated, skipped, located = (
+                self._parse_key_value_pairs(content)
             )
+            # The grammar over the whole content masks pairs and dropped lines
+            spans = find_redaction_spans(content, SECRET_PATTERNS)
             format_detected = "key-value"
             # The fallback is a reading of the content only where most of it
             # is key=value pairs; elsewhere (``kubectl describe``) it keeps
@@ -291,17 +335,18 @@ class StructuredConfigExtractor:
                 # Read: the lines it dropped open the extract, ahead of the
                 # prompt's head cut (#3031); unparsed content is kept whole.
                 dropped = skipped
-        dropped_block, dropped_redacted = _dropped_block(content, dropped)
+        dropped_block, dropped_touched = _dropped_block(content, dropped, spans)
 
         total_keys = self._count_keys(config_data)
-        sanitized, (redaction_count, whole, leaves) = self._redact_secrets_counted(
-            config_data
-        )
+        sanitized, tally = self._redact_secrets_counted(config_data, located, spans)
+        redaction_count = tally["redacted"] + len(dropped_touched - tally["touched"])
         # The keys as they print: a secret the grammar finds in a key is masked
         top_keys = list(sanitized.keys()) if isinstance(sanitized, dict) else []
 
-        # Fully redacted only when every leaf, and nothing else, is [REDACTED]
-        fully_redacted = total_keys > 0 and whole == leaves == total_keys
+        # As main counted, or when all that prints is wholly redacted values
+        fully_redacted = total_keys > 0 and (
+            tally["main"] == total_keys or not tally["kept"]
+        )
 
         # Format output
         if fully_redacted:
@@ -320,7 +365,7 @@ class StructuredConfigExtractor:
                     ", ".join(top_keys[:10]) if not fully_redacted else None
                 ),
                 "total_keys": total_keys,
-                "secrets_redacted": redaction_count + dropped_redacted,
+                "secrets_redacted": redaction_count,
                 "size_bytes": len(content.encode("utf-8", errors="replace")),
                 **({"dropped_lines": _line_ranges(dropped)} if dropped else {}),
                 **({UNPARSED_META_KEY: unparsed} if unparsed else {}),
@@ -356,7 +401,9 @@ class StructuredConfigExtractor:
         try:
             result = yaml.load(content, Loader=_UniqueKeyLoader)
             # YAML might parse plain text as a string - we need a dict
-            if isinstance(result, dict) and not _too_big_to_walk(result, len(content)):
+            if isinstance(result, dict) and not _too_big_to_walk(
+                result, len(content), aliases=True
+            ):
                 return result, "yaml"
         except _RepeatedKey:
             raise
@@ -380,7 +427,7 @@ class StructuredConfigExtractor:
 
     def _parse_key_value_pairs(
         self, content: str
-    ) -> tuple[dict[str, Any], int, int, str | None, list[tuple[int, str]]]:
+    ) -> tuple[dict[str, Any], int, int, str | None, list[tuple[int, str]], dict]:
         """
         Parse as simple key=value pairs (.env, .ini style)
 
@@ -396,16 +443,20 @@ class StructuredConfigExtractor:
         value per key, so a repeat (a systemd unit's several ``Environment=``,
         an ``.env`` that sets a name twice, a section opened twice) loses the
         others (#2791). Last, each other non-blank, non-comment line, which it
-        drops, with its 1-based line number (#3031).
+        drops, with its 1-based line number (#3031). And, by path, where each
+        section name, key and value it keeps starts and the key ends.
         """
         result = {}
         current_section = None
         read = total = 0
         repeated: str | None = None
         dropped: list[tuple[int, str]] = []
+        located: dict[tuple, tuple[int, int, int]] = {}
+        begin = 0
 
         for number, raw in enumerate(content.split("\n"), 1):
-            line = raw.strip()
+            line, at = raw.strip(), begin + len(raw) - len(raw.lstrip())
+            begin += len(raw) + 1
 
             # Skip empty lines and comments
             if not line or line.startswith("#") or line.startswith(";"):
@@ -416,6 +467,7 @@ class StructuredConfigExtractor:
             if line.startswith("[") and line.endswith("]"):
                 read += 1
                 current_section = line[1:-1]
+                located[(current_section,)] = (at + 1, at + len(line) - 1, -1)
                 if current_section in result:
                     repeated = repeated or f"section [{current_section}]"
                 result.setdefault(current_section, {})
@@ -424,9 +476,13 @@ class StructuredConfigExtractor:
             # Key=value pair
             if "=" in line:
                 read += 1
-                key, _, value = line.partition("=")
-                key = key.strip()
-                value = value.strip().strip('"').strip("'")
+                key, _, rest = line.partition("=")
+                value = rest.strip()
+                start = at + len(key) + 1 + len(rest) - len(rest.lstrip())
+                start += len(value) - len(value.lstrip('"').lstrip("'"))
+                key, value = key.strip(), value.strip('"').strip("'")
+                path = (current_section, key) if current_section else (key,)
+                located[path] = (at, at + len(key), start)
 
                 target = result[current_section] if current_section else result
                 if key in target:
@@ -435,87 +491,96 @@ class StructuredConfigExtractor:
             else:
                 dropped.append((number, raw.rstrip()))
 
-        return result, read, total, repeated, dropped
+        return result, read, total, repeated, dropped, located
 
-    def _redact_secrets_counted(
-        self, data: Any, key: str = ""
-    ) -> tuple[Any, list[int]]:
-        """Redact every leaf, read under ``key``, the nearest mapping key.
+    def _redact_secrets_counted(self, data: Any, located: Any, spans: list) -> tuple:
+        """Redact every mapping key and scalar of ``data``. Returns it and a
+        tally: ``redacted``, the entries (a key and value, or a list item)
+        with anything redacted, each once; ``main``, the values main's rules
+        redacted; ``kept``, the printed nodes that are not a wholly redacted
+        value; ``touched``, the content ``spans`` that masked something."""
+        tally = {"redacted": 0, "main": 0, "touched": set()}
+        tally["kept"] = -isinstance(data, (dict, list))  # the root prints no line
+        context = (located, spans, [span.end for span in spans], tally, {})
+        return self._entry("", data, False, (), context)[1], tally
 
-        Returns the sanitized data and three counts of leaves: those with
-        anything redacted (the value, part of it, or the key; each leaf
-        counts once, and this is ``secrets_redacted``), those whose value
-        reads wholly ``[REDACTED]``, and all of them.
-        """
-        counts = [0, 0, 0]
-        if isinstance(data, dict):
-            result: Any = {}
-            for name, value in data.items():
-                if isinstance(value, (dict, list)):
-                    shown, (value, got) = name, self._redact_secrets_counted(
-                        value, str(name)
-                    )
-                else:
-                    shown, value, got = self._redact_leaf(name, value)
-                result[shown] = value
-                counts = [a + b for a, b in zip(counts, got)]
-        elif isinstance(data, list):
-            result = []
-            for item in data:
-                if isinstance(item, (dict, list)):
-                    item, got = self._redact_secrets_counted(item, key)
-                else:
-                    _, item, got = self._redact_leaf(key, item)
-                result.append(item)
-                counts = [a + b for a, b in zip(counts, got)]
-        else:
-            _, result, counts = self._redact_leaf(key, data)
-        return result, counts
+    def _entry(
+        self, name: Any, value: Any, in_list: bool, path: tuple, context: tuple
+    ) -> tuple[Any, Any]:
+        """One mapping entry or list item as it prints, its key and value.
+        In the key=value reading the content's spans are the grammar's."""
+        located, spans, ends, tally, cache = context
+        nested, key = isinstance(value, (dict, list)), str(name)
+        scalar = not nested and value is not None and not isinstance(value, bool)
+        text = str(value) if scalar else None
+        read = (key, text, in_list, isinstance(value, str), located is None)
+        found = cache.get(read) or cache.setdefault(read, self._read(*read, cache))
+        whole, key_spans, value_spans, main = found
+        if located is not None and path in located and not in_list:
+            at, end, value_at = located[path]
+            hits = _within(spans, ends, at, end - at)
+            value_hits = _within(spans, ends, value_at, len(text)) if text else []
+            tally["touched"].update(i for i, _, _ in hits + value_hits)
+            key_spans = key_spans + [hit[1:] for hit in hits]
+            value_spans = value_spans + [hit[1:] for hit in value_hits]
+        if isinstance(value, list):
+            value = [self._entry(key, item, True, path, context)[1] for item in value]
+        elif nested:
+            value, mapping = {}, value
+            for child, item in mapping.items():
+                sub = path + (child,) if located is not None else path
+                shown, item = self._entry(child, item, False, sub, context)
+                unique, n = shown, 2
+                while unique in value:  # two keys masked alike both print
+                    unique, n = f"{shown}#{n}", n + 1
+                value[unique] = item
+        elif text is not None and (whole or value_spans):
+            masked = "[REDACTED]" if whole else _masked(text, value_spans)
+            whole = not masked.replace("[REDACTED]", "").strip()
+            value = "[REDACTED]" if whole else masked
+        tally["main"] += main
+        tally["kept"] += not whole
+        tally["redacted"] += bool(key_spans or value_spans or whole)
+        return (_masked(key, key_spans) if key_spans else name), value
 
-    def _redact_leaf(self, name: Any, value: Any) -> tuple[Any, Any, list[int]]:
-        """One leaf as it prints, its key and its value, and its counts (see
-        ``_redact_secrets_counted``).
+    def _read(
+        self, key: str, text: Any, in_list: bool, is_str: bool, scan: bool, cache: dict
+    ) -> tuple[bool, list, list, bool]:
+        """Whether the key or opaque-value rule redacts ``text`` whole, the
+        grammar's spans in ``key=text`` (or the key alone; a list item's key,
+        printed nowhere, cut to 32), and whether main's rules redacted it.
+        The key=value reading does not ``scan``: its content's spans do."""
+        by_key = text is not None and self._is_secret_key(key, value=text)
+        by_value = text is not None and self._is_secret_value(text)
+        by_main_key = by_key and not in_list  # main read the whole last segment
+        if by_main_key and len(key.split()) > 1:
+            by_main_key = self._is_secret_key(key, text or "", word=False)
+        whole, main = by_key or by_value, is_str and (by_value or by_main_key)
+        read = key[-32:] if in_list else key
+        pair = read if whole or text is None else f"{read}={text}"
+        found = _grammar_spans(pair, cache) if scan else []
+        at = len(read) + 1
+        key_spans = [(a, min(b, len(read))) for a, b in found if a < len(read)]
+        value_spans = [(max(a, at) - at, b - at) for a, b in found if b > at]
+        return whole, [] if in_list else key_spans, value_spans, main
 
-        A string, int or float (as ``str``) is read three ways: the key rule
-        and the opaque-value rule read the original value and redact it
-        whole; the shared grammar reads the pair ``key=value``, and each span
-        it finds reads ``[REDACTED]`` in the value or in the key, the rest
-        kept. Booleans and None are never secret.
-        """
-        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-            return name, value, [0, 0, 1]
-        key, text = str(name), str(value)
-        pair, at = f"{key}={text}", len(key) + 1
-        spans = find_redaction_spans(pair, SECRET_PATTERNS)
-        in_key = [(s.start, min(s.end, len(key))) for s in spans if s.start < len(key)]
-        shown = _masked(key, in_key) if in_key else name
-        if self._is_secret_key(key, value=text) or self._is_secret_value(text):
-            return shown, "[REDACTED]", [1, 1, 1]
-        in_value = [(max(s.start, at) - at, s.end - at) for s in spans if s.end > at]
-        if in_value:
-            masked = _masked(text, in_value)
-            return shown, masked, [1, int(masked.strip() == "[REDACTED]"), 1]
-        return shown, value, [int(bool(in_key)), 0, 1]
-
-    def _is_secret_key(self, key: str, value: str = "") -> bool:
+    def _is_secret_key(self, key: str, value: str = "", word: bool = True) -> bool:
         """Check if key name suggests it holds a secret value.
 
         Matches against the terminal segment of the key (the last component
         after '.', then its last whitespace-separated word, so ``export
-        TOKEN`` reads as ``TOKEN``) to avoid false positives from parent key
-        names like 'auth' in 'auth.method'.
+        TOKEN`` reads as ``TOKEN``; main read the whole segment, ``word=False``)
+        to avoid false positives from parent key names like 'auth' in
+        'auth.method'.
 
         Also skips redaction when the value is an obvious non-secret
         (boolean, enum, small integer).
         """
-        words = key.rsplit(".", 1)[-1].split()
-        terminal_key = words[-1].lower() if words else ""
+        terminal_key = key.rsplit(".", 1)[-1].lower()
+        if word:
+            terminal_key = (terminal_key.split() or [""])[-1]
 
-        is_match = any(
-            re.search(pattern, terminal_key) for pattern in self.SECRET_KEY_PATTERNS
-        )
-
-        if not is_match:
+        if not self._SECRET_KEY_RE.search(terminal_key):
             return False
 
         # Even if key matches, skip redaction for obviously non-secret values
@@ -529,7 +594,7 @@ class StructuredConfigExtractor:
         # Don't redact short values
         if len(value) < 16:
             return False
-        return any(re.match(pattern, value) for pattern in self.SECRET_VALUE_PATTERNS)
+        return self._SECRET_VALUE_RE.match(value) is not None
 
     def _format_config(self, data: Any, indent: int = 0, cut: bool = True) -> str:
         """

@@ -338,7 +338,7 @@
     "hostname: my-server.example.com"
    ]
   },
-  "test_config_extractor::TestConfigExtractor::test_fallback_when_detect_secrets_unavailable": {
+  "test_config_extractor::TestConfigExtractor::test_database_password_beside_a_host": {
    "content": "{\"database_password\": \"secret123\", \"host\": \"localhost\"}",
    "extract": [
     "database_password: [REDACTED]",

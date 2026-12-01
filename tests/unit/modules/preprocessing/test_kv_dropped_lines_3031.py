@@ -206,7 +206,9 @@ def test_a_secret_anchored_on_a_line_read_as_a_pair_is_masked(eol):
         'line 12: [REDACTED]"\nline 14: [REDACTED]\n\nK0: v\n'
     )
     assert result.file_meta["dropped_lines"] == "10-12, 14"
-    assert result.file_meta["secrets_redacted"] == 4  # two pairs, two spans
+    # Two pairs, and the password's next-line span; the private key's span
+    # touches its pair as well as dropped lines and counts once (#3174)
+    assert result.file_meta["secrets_redacted"] == 3
 
 
 def test_one_cut_over_the_block_and_the_config_counts_the_whole_cut():
