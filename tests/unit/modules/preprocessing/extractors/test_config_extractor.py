@@ -633,6 +633,104 @@ def test_the_key_families_the_grammar_does_not_read_stay_redacted(key, form):
     assert result.file_meta["secrets_redacted"] == 1
 
 
+#: #3201: a secret-named key with a suffix, the issue's and stored ones, and
+#: the words only the key rule reads, suffixed.
+SUFFIXED_KEYS = [
+    "password2", "password_2", "password-2", "PASSWORD2", "db_password2", "secret2",
+    "token2", "api_key2", "apikey2", "password_old", "password_new", "password#2",
+    "password[0]", "DB_PASSWORD_PROD", "secretId", "secret_id", "secret_value",
+    "secret_access_key", "aws_secret_access_key", "credentials_2", "private_key_old",
+    "signing_key2", "encryption_key_new", "access_key_prod",
+]  # fmt: skip
+#: Read by the grammar alone: the key rule reads the segment after the last
+#: `.` (`2`), and a camel step only after `_`/`-` or at the start.
+GRAMMAR_ONLY_KEYS = ["password.2", "clientSecretValue"]
+#: Keys left clear, each by a descriptive last segment (`privateKeySecretRef`
+#: is stored); each entry of the key rule's own lists is needed by one.
+DESCRIPTIVE_KEYS = {
+    "privateKeySecretRef": "ca-key-pair",
+    "privateKeySecretName": "ca-key-pair",
+    "encryption_key_arn": "arn:aws:kms:us-east-1:123456789012:key/kms-1",
+    "private_key_path": "/etc/ssl/private/server.key",
+    "signing_key_file": "/etc/keys/signing.pem",
+    "credentials_file": "/root/.aws/credentials",
+    "credentials_path": "/var/run/secrets/gcp/key.json",
+    "secret_id_ttl": "2160h",
+    "secretIdTtl": "2160h",
+    "secretKeyRef": "db-creds",
+    "SecretName": "prod-db",
+    "token_policies": "default",
+    "token_type": "jwt",
+    "password_mode": "bearer",
+}
+
+
+@pytest.mark.parametrize("form", ["json", "yaml", "key-value"])
+@pytest.mark.parametrize("key", SUFFIXED_KEYS + GRAMMAR_ONLY_KEYS)
+def test_a_secret_key_with_a_suffix_is_redacted(key, form):
+    content = {
+        "json": json.dumps({key: "Hunter2Secret99", "host": "db"}),
+        "yaml": f"{key}: Hunter2Secret99\nhost: db\n",
+        "key-value": f"{key}=Hunter2Secret99\nhost=db\n",
+    }[form]
+    result = _extract(content)
+
+    assert "Hunter2Secret99" not in _every_field(result)
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+@pytest.mark.parametrize("key", SUFFIXED_KEYS)
+def test_the_key_rule_reads_a_suffix_as_written(key):
+    """The key rule itself, before any lowercasing: `secretId` is read and
+    `secretid` (a glued word) is not, on both of its reads."""
+    extractor = StructuredConfigExtractor()
+    assert extractor._is_secret_key(key)
+    assert extractor._is_secret_key(f"export {key}")
+    assert extractor._is_secret_key(key, word=False)
+    assert not extractor._is_secret_key("secretid")
+
+
+@pytest.mark.parametrize("key", sorted(DESCRIPTIVE_KEYS))
+def test_a_key_with_a_descriptive_suffix_is_not_redacted(key):
+    result = _extract(json.dumps({key: DESCRIPTIVE_KEYS[key]}))
+
+    assert result.file_extract == f"{key}: {DESCRIPTIVE_KEYS[key]}"
+
+
+@pytest.mark.parametrize(
+    "listed,entry",
+    [
+        (name, entry)
+        for name in ("_CREDENTIALS_DESCRIPTIVE", "_KEY_DESCRIPTIVE")
+        for entry in getattr(config_extractor, name).split("|")
+    ],
+)
+def test_every_extractor_list_entry_is_needed_by_a_negative_key(
+    listed, entry, monkeypatch
+):
+    """#3201 (R3): the key rule's own lists stay minimal. Cut an entry, and a
+    key of ``DESCRIPTIVE_KEYS`` is redacted."""
+    words = getattr(config_extractor, listed)
+    rest = "|".join(e for e in words.split("|") if e != entry) or "(?!)"
+    cut = {
+        word: rest if words_of == words else words_of
+        for word, words_of in StructuredConfigExtractor.SECRET_KEY_PATTERNS.items()
+    }
+    before = {
+        key: _extract(json.dumps({key: v})).file_extract
+        for key, v in DESCRIPTIVE_KEYS.items()
+    }
+    monkeypatch.setattr(
+        StructuredConfigExtractor, "_SECRET_KEY_RE", config_extractor._key_rule(cut)
+    )
+    needs = [
+        key
+        for key, value in DESCRIPTIVE_KEYS.items()
+        if _extract(json.dumps({key: value})).file_extract != before[key]
+    ]
+    assert needs, entry
+
+
 def test_a_partial_span_keeps_the_rest_and_is_not_fully_redacted():
     result = _extract(json.dumps({"dsn": "postgres://app:pw@db/app"}))
 
@@ -778,8 +876,10 @@ def test_every_key_is_read_whatever_its_value(content, secret, keys):
         (
             json.dumps(
                 {
-                    "aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-                    "AWS_SECRET_ACCESS_KEY": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEZ",
+                    # Glued: the key rule reads `aws_secret_access_key`
+                    # (#3201), so only its value is redacted, the key shown.
+                    "awssecretaccesskey": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                    "AWSSECRETACCESSKEY": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEZ",
                     "region": "us-east-1",
                 }
             ),

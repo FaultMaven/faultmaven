@@ -231,6 +231,10 @@ _PROSE_VALUE = rf"\(?(?:{_WORD_RUN}|[0-9]{{1,3}})[.,;:!?)\]]*(?=\s|\Z)"
 #: precedent, cut to what the negative corpora need (its flags are status
 #: words already).
 _NOT_A_COUNT = _not_the_whole_value(r"\d{1,5}")
+#: A compound key, or a bare one whose suffix holds a letter
+#: (`token_count: 5123`), takes the count guard; `password2: 12345` is read
+#: as `password: 12345` is (#3201).
+_COUNT_GUARD = rf"(?(compound){_NOT_A_COUNT}|(?(named){_NOT_A_COUNT}))"
 #: `=`, or `=>` before whitespace (`"password" => "x"`; a `>` glued to what
 #: follows is the value's: `password=>x9` is the password `>x9`). A spaced
 #: `==` is a comparison (`if password == "":`), not an assignment; a tight
@@ -265,18 +269,60 @@ _BLOCK_LINE_REST = r"(?:[ \t]++#|[ \t]*+(?![^\r\n]))"
 _NOT_A_BLOCK_INDICATOR = rf"(?!{_BLOCK_START}{_BLOCK_LINE_REST})"
 
 
-def _keys(keywords: str) -> Tuple[str, str, str]:
-    """A family's keyword, as a bare key and as a compound key (see
-    ``_keyed_secret``)."""
-    key = rf"(?:{keywords})"
-    bare = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY}){key}[_-]?"
-    compound = (
-        rf"(?<=[A-Za-z0-9_])(?<!{ESCAPED_CONTROL})(?<!%[0-9A-Fa-f]{{2}})" rf"{key}[_-]?"
+#: Where a suffix after a secret word starts (#3201): `_`, `-`, `#`, `[`, a
+#: digit, `.` before a digit, or a lower-to-upper camel step, read
+#: case-sensitively. A glued same-case letter starts another word
+#: (`tokenizer`, `imagePullSecrets`), and `.` before a letter a path
+#: (`TokenService.java`).
+_SUFFIX_BOUNDARY = r"(?:[_#-]|\[|\.(?=[0-9])|(?=[0-9])|(?-i:(?<=[a-z])(?=[A-Z])))"
+_SUFFIX_CHAR = r"(?:[A-Za-z0-9_#\[\]-]|\.(?=[0-9]))"
+#: The longest suffix read; a key with a longer one is not read.
+SUFFIX_CAP = 80
+#: Each family's descriptive last segments: a key whose suffix ends in one
+#: names something about the secret, not the secret (`secret_id_ttl`,
+#: `secretKeyRef`). Closed lists, each entry needed by a negative line
+#: (`test_every_closed_list_entry_is_needed_by_a_negative_line`). Never `id`
+#: or `key` for a secret, a token's `key` or an API key: Vault's `secretId` is
+#: a credential.
+API_KEY_DESCRIPTIVE = "(?!)"  # none
+PASSWORD_DESCRIPTIVE = "key|mode"
+SECRET_DESCRIPTIVE = "ttl|ref|accessor|name|arn"
+TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id"
+
+
+def key_suffix(descriptive: str) -> str:
+    """What may follow a secret word and keep the key a secret's (#3201): an
+    optional suffix of segments, each starting at ``_SUFFIX_BOUNDARY`` and
+    holding up to 24 letters or digits (`[` ones closed by `]`), unless the
+    last is one of ``descriptive``. Any number of segments is read, six and
+    past (closed), up to ``SUFFIX_CAP`` characters; a longer suffix is not
+    read, so neither is its key. The refusal reads ahead whatever the
+    segments, then the body is read once (possessive), so a scan stays
+    linear. Public: the config extractor's key rule composes it."""
+    seg = rf"(?:\[[A-Za-z0-9]{{1,24}}+\]?|(?!\[){_SUFFIX_BOUNDARY}[A-Za-z0-9]{{1,24}}+)"
+    end = r"(?![A-Za-z0-9_#\[-])(?!\.[0-9])"
+    return (
+        rf"(?:(?!{_SUFFIX_CHAR}{{{SUFFIX_CAP + 1}}})"
+        rf"(?![A-Za-z0-9_#.\[\]-]{{0,{SUFFIX_CAP}}}?{_SUFFIX_BOUNDARY}"
+        rf"(?:{descriptive})\]?{end})(?>(?:{seg})++))?"
     )
-    return key, bare, compound
 
 
-def _keyed_secret(keywords: str, value_guard: str = "") -> str:
+def _keys(keywords: str, descriptive: str) -> Tuple[str, str, str, str]:
+    """A family's keyword, as a bare key and as a compound key (see
+    ``_keyed_secret``), and what follows either: a suffix (``key_suffix``),
+    then an optional `_`/`-`. The empty ``named`` group marks a suffix that
+    holds a letter (``password_old``, not ``password2``)."""
+    key = rf"(?:{keywords})"
+    bare = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY}){key}"
+    compound = rf"(?<=[A-Za-z0-9_])(?<!{ESCAPED_CONTROL})(?<!%[0-9A-Fa-f]{{2}}){key}"
+    tail = (
+        rf"(?:(?=[_#.\[\]0-9-]*+[A-Za-z])(?P<named>))?+{key_suffix(descriptive)}[_-]?"
+    )
+    return key, bare, compound, tail
+
+
+def _keyed_secret(keywords: str, descriptive: str, value_guard: str = "") -> str:
     """``key <separator> value``, for one family of secret-naming keys.
 
     The span is the VALUE (``_VALUE``): the key stays in clear. The spellings:
@@ -308,19 +354,18 @@ def _keyed_secret(keywords: str, value_guard: str = "") -> str:
     ``spring.datasource.password`` and ``"…\\npassword: …"`` hold bare keys
     and ``failed_password`` a compound one.
     """
-    key, bare, compound = _keys(keywords)
+    key, bare, compound, tail = _keys(keywords, descriptive)
     separator = (
         rf"{_KEY_QUOTE}(?:{_ASSIGN}{_NEXT_LINE}|{_COLON}{_NOT_A_BLOCK_INDICATOR})"
     )
     return (
-        rf"(?:{bare}{separator}"
-        rf"|{compound}{separator}{_NOT_A_COUNT}"
+        rf"(?:(?:{bare}|{compound}(?P<compound>)){tail}{separator}{_COUNT_GUARD}"
         rf"|(?<=-){key}(?P<flag>)[ \t]++(?![:=])(?-i:(?!{_PROSE_VALUE})))"
         rf"{value_guard}{_VALUE}"
     )
 
 
-def _keyed_on_next_line(keywords: str, value_guard: str = "") -> str:
+def _keyed_on_next_line(keywords: str, descriptive: str, value_guard: str = "") -> str:
     """``key:`` ending its line, and the value starting the next — only when
     that line is indented deeper than the key's line, as a YAML block writes
     a value it continues (``password:`` then ``    hunter2``), and is not a
@@ -332,12 +377,12 @@ def _keyed_on_next_line(keywords: str, value_guard: str = "") -> str:
     indentation is read; the value is the ``secret`` group, read inside the
     lookahead. Same keys, guards and value as ``_keyed_secret``.
     """
-    _key, bare, compound = _keys(keywords)
+    _key, bare, compound, tail = _keys(keywords, descriptive)
     return (
         r"(?<![^\n])(?=(?P<indent>[ \t]*+)[^\r\n]*?"
-        rf"(?:{bare}|{compound}(?P<compound>)){_KEY_QUOTE}{_COLON}"
+        rf"(?:{bare}|{compound}(?P<compound>)){tail}{_KEY_QUOTE}{_COLON}"
         rf"\r?\n(?P=indent)[ \t]++(?!#){_NOT_A_YAML_KEY_OR_ITEM}"
-        rf"(?(compound){_NOT_A_COUNT}){value_guard}{_VALUE})"
+        rf"{_COUNT_GUARD}{value_guard}{_VALUE})"
     )
 
 
@@ -350,7 +395,7 @@ _DEEPER = r"(?P=indent)(?(item)[ \t]{2})[ \t]++"
 _BODY_LINE = rf"\r?\n{_DEEPER}[^ \t\r\n][^\r\n]*+"
 
 
-def _keyed_block_scalar(keywords: str) -> str:
+def _keyed_block_scalar(keywords: str, descriptive: str) -> str:
     """``key: |`` (or ``>``, with a chomping ``-``/``+`` and an indentation
     digit, after up to two node properties, a tag or an anchor, and with an
     optional comment): the value is the YAML block below it (#2025). The body
@@ -376,11 +421,11 @@ def _keyed_block_scalar(keywords: str) -> str:
     so a scan resumes after it, and a key line inside a body (whose own block
     lies inside the outer one) is not read again.
     """
-    _key, bare, compound = _keys(keywords)
+    _key, bare, compound, tail = _keys(keywords, descriptive)
     return (
         r"(?<![^\n])(?P<indent>[ \t]*+)"
         rf"(?>(?P<item>-[ \t](?=[^ \t]))?"
-        rf"(?>[^\r\n]*?(?:{bare}|{compound}){_KEY_QUOTE}{_COLON}"
+        rf"(?>[^\r\n]*?(?:{bare}|{compound}){tail}{_KEY_QUOTE}{_COLON}"
         rf"{_BLOCK_START}{_BLOCK_LINE_REST})[^\r\n]*+"
         rf"{_BLANK_LINES}\r?\n{_DEEPER})"
         rf"(?!{_REFERENCE}[ \t]*+(?![^\r\n])"
@@ -584,6 +629,7 @@ def _keyed(
     entity_type: str,
     keywords: str,
     triggers: Tuple[str, ...],
+    descriptive: str,
     value_guard: str = "",
 ) -> Tuple[RedactionPattern, RedactionPattern, RedactionPattern]:
     """A family of secret-naming keys, case-insensitive: its value on the
@@ -595,7 +641,7 @@ def _keyed(
     return (
         _pattern(
             entity_type,
-            _keyed_secret(keywords, value_guard),
+            _keyed_secret(keywords, descriptive, value_guard),
             _I,
             triggers,
             scope="keyed",
@@ -603,7 +649,7 @@ def _keyed(
         ),
         _pattern(
             entity_type,
-            _keyed_on_next_line(keywords, value_guard),
+            _keyed_on_next_line(keywords, descriptive, value_guard),
             _I,
             triggers,
             scope="line",
@@ -611,7 +657,7 @@ def _keyed(
         ),
         _pattern(
             entity_type,
-            _keyed_block_scalar(keywords),
+            _keyed_block_scalar(keywords, descriptive),
             _I,
             triggers,
             scope="block",
@@ -771,11 +817,11 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     _pattern("K8S_SECRET", r"k8s[_-]?secret[_-]?[0-9a-fA-F]{32,}", _I, ("k8s",)),
     # `apikey<hex>` with no separator, then the keyed spellings.
     _pattern("API_KEY", r"api[_-]?key[_-]?[0-9a-fA-F]{32,}", _I, ("api",)),
-    *_keyed("API_KEY", r"api[_-]?key", ("api",)),
-    *_keyed("PASSWORD", r"password|passwd|passphrase", ("pass",)),
+    *_keyed("API_KEY", r"api[_-]?key", ("api",), API_KEY_DESCRIPTIVE),
+    *_keyed("PASSWORD", r"password|passwd|passphrase", ("pass",), PASSWORD_DESCRIPTIVE),
     # `pwd` is also the working directory (`PWD=/home/app` in every env
     # dump): a path is not its password.
-    *_keyed("PASSWORD", r"pwd", ("pwd",), value_guard=_NOT_A_PATH),
+    *_keyed("PASSWORD", r"pwd", ("pwd",), PASSWORD_DESCRIPTIVE, _NOT_A_PATH),
     # A MySQL-family client's `-p<password>`, glued as its docs write it: on
     # other tools `-p` is a port, a path or a flag (`ssh -p 22`, `mkdir -p`).
     _pattern(
@@ -798,8 +844,14 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     ),
     # A secret or a token named `namespace/name` is a Kubernetes object, not
     # its value (`Secret: monitoring/grafana-admin not found`).
-    *_keyed("SECRET", r"secret(?:[_-]?key)?", ("secret",), value_guard=_NOT_A_K8S_REF),
-    *_keyed("TOKEN", r"token", ("token",), value_guard=_NOT_A_K8S_REF),
+    *_keyed(
+        "SECRET",
+        r"secret(?:[_-]?key)?",
+        ("secret",),
+        SECRET_DESCRIPTIVE,
+        _NOT_A_K8S_REF,
+    ),
+    *_keyed("TOKEN", r"token", ("token",), TOKEN_DESCRIPTIVE, _NOT_A_K8S_REF),
 )
 
 #: Network identifiers the sanitizer also redacts: internal addresses and
