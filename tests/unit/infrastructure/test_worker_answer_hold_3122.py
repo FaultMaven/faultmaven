@@ -6,20 +6,26 @@ constant. Per caller, its worst answer is written by the worker's own writer
 from steering text (a BMP character, the text, an escaped newline, then an
 astral one, so the decode widens twice and a parse's string builder widens at
 its over-allocated size) and sized to the output limit; it is read through the
-real reader and parsed as the caller parses it, under ``tracemalloc``. The hold
-is that peak less the same path's over an empty answer: above the constant
-less one, at most the constant plus ``TRACE_SLACK_BYTES``, and more than the
-output limit once, which is what the status counted before. Tier 1 and
-preparation, which can receive a lone surrogate, are also read with one.
+real reader and parsed as the caller parses it, under ``tracemalloc``, in a
+fresh process that runs its main thread alone: ``tracemalloc`` counts every
+thread's allocations, so no thread of the test process reaches the peaks
+(#3190). The hold is that peak less the same path's over an empty answer:
+above the constant less one, at most the constant plus ``TRACE_SLACK_BYTES``,
+and more than the output limit once, which is what the status counted before.
+Tier 1 and preparation, which can receive a lone surrogate, are also read with
+one.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import multiprocessing
+import sys
+import threading
 import tracemalloc
 from types import SimpleNamespace
-from typing import Any, Callable, List
+from typing import Any, Callable, List, Tuple
 
 import pytest
 
@@ -42,9 +48,9 @@ BMP, ASTRAL = "€", "\U0001f600"
 #: frames and objects, never the answer's.
 EMPTY_PEAK_BYTES = 64 * 1024
 
-#: Room above the constant for allocations not the reader's: ``tracemalloc``
-#: counts every thread's (an xdist worker's IO thread), and its filters apply
-#: to snapshots, never to the peak, so they cannot be filtered out of it.
+#: Room above the constant for allocations not the reader's (the event loop's,
+#: the parse's): ``tracemalloc``'s filters apply to snapshots, never to the
+#: peak, so they cannot be filtered out of it.
 TRACE_SLACK_BYTES = 64 * 1024
 
 
@@ -198,6 +204,23 @@ CALLERS = {
 }
 
 
+def _measured(caller: str, shape: str) -> Tuple[int, int]:
+    """The empty and the worst answer's peaks, in a process whose main thread
+    runs alone."""
+    assert threading.active_count() == 1, threading.enumerate()
+    _, limit, writer, read, received, parse = CALLERS[caller]
+    steer = SHAPES[shape]
+    empty = _peak(writer(""), limit, read, received, parse)
+    worst = _fit(lambda n: writer(steer(n)), limit - received)
+    return empty, _peak(worst, limit, read, received, parse)
+
+
+def _in_fresh_process(cases: List[Tuple[str, str]]) -> List[Tuple[int, int]]:
+    """``_measured`` for each ``(caller, shape)`` in a spawned child."""
+    with multiprocessing.get_context("spawn").Pool(1) as pool:
+        return [pool.apply(_measured, case) for case in cases]
+
+
 @pytest.mark.parametrize(
     "caller, shape",
     [(caller, "plain") for caller in CALLERS]
@@ -206,16 +229,36 @@ CALLERS = {
 def test_the_worst_answer_at_the_limit_is_held_within_the_callers_constant(
     caller, shape
 ):
-    hold, limit, writer, read, received, parse = CALLERS[caller]
-    steer = SHAPES[shape]
-    empty = _peak(writer(""), limit, read, received, parse)
-    worst = _fit(lambda n: writer(steer(n)), limit - received)
+    hold, limit, *_ = CALLERS[caller]
+    [(empty, worst)] = _in_fresh_process([(caller, shape)])
 
-    held = _peak(worst, limit, read, received, parse) - empty
+    held = worst - empty
 
     assert empty < EMPTY_PEAK_BYTES
     assert (hold - 1) * limit < held <= hold * limit + TRACE_SLACK_BYTES
     assert held > limit  # the status's term before #3122: the limit once
+
+
+def test_another_thread_of_this_process_does_not_reach_the_empty_peaks():
+    # On a slow runner such a thread's allocation landed in the window (#3190).
+    stop = threading.Event()
+
+    def churn() -> None:
+        while not stop.is_set():
+            [bytearray(100_000) for _ in range(5)]
+
+    interval = sys.getswitchinterval()
+    thread = threading.Thread(target=churn, daemon=True)
+    sys.setswitchinterval(1e-6)
+    thread.start()
+    try:
+        peaks = _in_fresh_process([(caller, "plain") for caller in CALLERS])
+    finally:
+        stop.set()
+        thread.join()
+        sys.setswitchinterval(interval)
+
+    assert all(empty < EMPTY_PEAK_BYTES for empty, _ in peaks), peaks
 
 
 def test_the_token_count_and_search_hold_what_the_reader_holds():
