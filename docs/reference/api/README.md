@@ -5492,17 +5492,17 @@ Different from ``valid_next_states`` — that field is which actions the user ma
 - `investigation_turn` (object, optional) — How many of this case's turns so far were investigation work (#1329/#1387) — the same quantity `TurnResponse.investigation_turn` reports, carried on the case read so a header or a resolution summary can show it without having just submitted a turn. Excludes out-of-band turns (small talk, trivia, questions about FaultMaven itself), which are answered outside the investigation: an aside advances `current_turn` and leaves this alone. Null when the server predates the field.
 - `problem_statement` (object, optional) — The case's problem statement (`case.description`), null when empty. A case closed from INQUIRY confirmed no statement.
 - `problem_verification` (object, optional) — Where the problem statement stood when the case ended, as on the INVESTIGATING response: a case closed as `closed_false_alarm` carries `invalidated` with its `invalidation_finding`, and a statement a revision or an edit changed carries `original_problem_statement`. Null for a case closed from INQUIRY, which confirmed no statement.
-- `reports_available` (array, optional) — The case's summary report (resolution or closure) and its runbook drafts
+- `reports_available` (array, optional) — The case's summary report (resolution or closure), then its runbooks, drafted or published, where the deployment runs the conversion service
 - `resolution_summary` (object, required) — Overall resolution metrics and insights
-- `resolved_at` (string, required) — When the case resolved (`resolved_at`), else its last update
+- `resolved_at` (string, required) — A RESOLVED case's `resolved_at`; a CLOSED case has none, so its last update
 - `root_cause` (object, required) — The root cause the case concluded, if any
-- `solution_applied` (object, required) — The last fix the case's outcome record holds as executed, if any
+- `solution_applied` (object, required) — The last executed fix, as `SolutionSummary.description` states
 - `state` (string, required) — The case's terminal state, 'resolved' or 'closed'. A closed case may carry an investigation
 - `title` (string, required) — Case title
 - `updated_at` (string, required) — Last update timestamp
 - `uploaded_files_count` (integer, optional) — Number of uploaded files
 - `valid_next_states` (array, optional) — Case actions the USER may select from the status menu — selectability, not legality. Only CLOSED is ever listed, because closing is the one decision that needs no precondition. The two legal edges that never appear here are earned from case content and offered by the agent through a confirmation handshake: INQUIRY → INVESTIGATING by a confirmed problem statement (Gate 1), and INVESTIGATING → RESOLVED by a confirmed root-cause elimination. Requesting either is refused.
-- `verification_status` (object, required) — Whether the case's outcome record confirms the fix
+- `verification_status` (object, required) — Whether the fix is confirmed, as `SolutionVerificationData` states
 
 ---
 
@@ -6561,9 +6561,9 @@ Report generation availability status for a RESOLVED or CLOSED case.
 
 **Properties:**
 
-- `reason` (object, optional) — A summary report: how it was generated, or why it was skipped. A runbook: the draft's title
+- `reason` (object, optional) — A summary report: how it was generated, or why it was skipped. A runbook: its title
 - `report_type` (string, required) — Type: resolution_summary | closure_summary | runbook
-- `status` (string, required) — A summary report: auto_generated | skipped. A runbook: available | draft
+- `status` (string, required) — A summary report: auto_generated | skipped. A runbook: available (published) | draft
 
 ---
 
@@ -6683,10 +6683,10 @@ Overall resolution metrics for a RESOLVED or CLOSED case.
 **Properties:**
 
 - `evidence_collected` (integer, required) — Total evidence items collected
-- `hypotheses_tested` (integer, required) — Number of hypotheses tested
+- `hypotheses_tested` (integer, required) — Every hypothesis except one RETIRED with no evidence linked and no chain
 - `key_insights` (array, optional) — Up to five of the concluded cause's contributing factors (its co-necessary conditions); empty without a conclusion
 - `milestones_completed` (integer, required) — Count of the milestones `CaseDetail.milestones_completed` lists. A raw count, not a fraction: milestones complete opportunistically and a case can resolve without traversing the mitigation path, so there is no fixed total to compare against.
-- `total_duration_minutes` (integer, required) — Minutes from case creation to `resolved_at`; 0 when the case has no `resolved_at`
+- `total_duration_minutes` (integer, required) — Minutes from case creation to `resolved_at`; 0 for a CLOSED case, which has no `resolved_at`
 
 ---
 
@@ -6748,11 +6748,11 @@ Root cause information for a RESOLVED or CLOSED case.
 
 **Properties:**
 
-- `category` (string, required) — That hypothesis's category, else 'other': code | config | environment | network | data | database | hardware | security | external | human | other
+- `category` (string, required) — The category of the hypothesis `root_cause_id` names, else 'other': code | config | environment | network | data | database | hardware | security | external | human | other
 - `cause_assurance` (string, required) — Engine-derived assurance grade behind this cause (no_root | mechanistic | confirmed), recomputed from the causal graph. The read-time label #572/INV-28 requires beside the cause text: only 'confirmed' is counterfactually verified; 'mechanistic' is identified but unconfirmed; 'no_root' was stated by the assistant without graph validation.
 - `cause_overclaim` (boolean, optional) — True when the conclusion claims 'verified' certainty while the assurance grade is below 'confirmed' (conclusion_overclaims seam). The frontend should surface a caution affordance when set.
 - `description` (string, required) — The root cause the case concluded, or 'No root cause was recorded.' when it concluded none
-- `root_cause_id` (string, required) — The id of the hypothesis behind the cause (a validated one, else the standing one the conclusion named), or 'unknown'
+- `root_cause_id` (string, required) — When the case concluded a cause, the id of its first VALIDATED hypothesis, else of the standing hypothesis the conclusion named; otherwise 'unknown'
 
 ---
 
@@ -6894,9 +6894,9 @@ Solution information for a RESOLVED or CLOSED case.
 
 **Properties:**
 
-- `applied_at` (string, required) — When the case resolved (`resolved_at`), else its last update: nothing records when a fix ran
+- `applied_at` (string, required) — A RESOLVED case's `resolved_at`; a CLOSED case has none, so its last update: nothing records when a fix ran
 - `applied_by` (string, required) — The case's effective driver (user_id, ADR-020 D6): nothing records who ran a fix
-- `description` (string, required) — The last fix the case's outcome record holds as executed, or 'No fix was recorded as executed.'
+- `description` (string, required) — The last fix the case's outcome record holds as executed, or 'No fix was recorded as executed.'. The record is read only when it was folded under the case's current state; otherwise this reads as no fix
 
 ---
 
@@ -6906,9 +6906,9 @@ Solution verification details for a RESOLVED or CLOSED case.
 
 **Properties:**
 
-- `details` (string, required) — A sentence on the fix's confirmation, or that the outcome was not recorded; on a CLOSED case whose closure is on record, the closure's statement (its label where the record holds no statement)
-- `verification_method` (string, required) — 'Evidence recorded in the case' when verified, else 'Not verified' on a CLOSED case whose closure is on record, else 'Not recorded'
-- `verified` (boolean, required) — Whether the case's outcome record holds rows confirming the fix; on a CLOSED case, only when the close declined that confirmed resolution (`resolution_declined`)
+- `details` (string, required) — "The case's outcome was not recorded." with no outcome record folded under the case's current state, or on a CLOSED case with no closure on it; on a CLOSED case whose closure is on record, the closure's statement (its label where the record holds none); on a RESOLVED case, a sentence on whether the fix was confirmed
+- `verification_method` (string, required) — 'Evidence recorded in the case' when verified; else 'Not verified' on a CLOSED case whose closure is on record; else 'Not recorded', as with no outcome record folded under the case's current state
+- `verified` (boolean, required) — Whether the case's outcome record, folded under the case's current state, holds rows confirming the fix; on a CLOSED case, only when its closure is on record and the close declined that confirmed resolution (`resolution_declined`). False with no such record
 
 ---
 

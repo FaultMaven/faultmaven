@@ -92,6 +92,9 @@ ORACLE = json.loads(
 )
 _OMITTED = f"{OPEN_TAG}\n{OMITTED}\n{CLOSE_TAG}"
 _DECLARED_FIXTURES = {name for name, _build in DECLARED.values()}
+#: The declared fixtures that differ in more than the readiness line, which
+#: ``_as_main`` takes out: the poisoned-case read keeps the readiness one.
+_DIFFERING_FIXTURES = _DECLARED_FIXTURES - {DECLARED["resolution_readiness"][0]}
 _NEEDS_HEADER = "Outstanding symptom-verification needs"
 
 
@@ -305,7 +308,7 @@ def _fresh(case, outcome):
 _TEXTS = {"proposed_actions", "evidence_needs"}
 
 
-@pytest.mark.parametrize("name", sorted(set(CASES) - _DECLARED_FIXTURES))
+@pytest.mark.parametrize("name", sorted(set(CASES) - _DIFFERING_FIXTURES))
 async def test_the_renderer_reads_no_case_field(name):
     case = await build(name)
     if not block_module._shown(case):

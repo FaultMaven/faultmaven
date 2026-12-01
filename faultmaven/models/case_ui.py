@@ -240,13 +240,14 @@ class RootCauseSummary(BaseModel):
     )
 
     root_cause_id: str = Field(
-        description="The id of the hypothesis behind the cause (a validated one, "
-        "else the standing one the conclusion named), or 'unknown'"
+        description="When the case concluded a cause, the id of its first "
+        "VALIDATED hypothesis, else of the standing hypothesis the conclusion "
+        "named; otherwise 'unknown'"
     )
 
     category: str = Field(
-        description="That hypothesis's category, else 'other': "
-        + " | ".join(c.value for c in HypothesisCategory),
+        description="The category of the hypothesis `root_cause_id` names, else "
+        "'other': " + " | ".join(c.value for c in HypothesisCategory),
         max_length=100,
     )
 
@@ -272,13 +273,14 @@ class SolutionSummary(BaseModel):
 
     description: str = Field(
         description="The last fix the case's outcome record holds as executed, "
-        "or 'No fix was recorded as executed.'",
+        "or 'No fix was recorded as executed.'. The record is read only when it "
+        "was folded under the case's current state; otherwise this reads as no fix",
         max_length=2000,
     )
 
     applied_at: datetime = Field(
-        description="When the case resolved (`resolved_at`), else its last update: "
-        "nothing records when a fix ran"
+        description="A RESOLVED case's `resolved_at`; a CLOSED case has none, so "
+        "its last update: nothing records when a fix ran"
     )
 
     applied_by: str = Field(
@@ -297,22 +299,25 @@ class SolutionVerificationData(BaseModel):
     """Solution verification details for a RESOLVED or CLOSED case."""
 
     verified: bool = Field(
-        description="Whether the case's outcome record holds rows confirming the "
-        "fix; on a CLOSED case, only when the close declined that confirmed "
-        "resolution (`resolution_declined`)"
+        description="Whether the case's outcome record, folded under the case's "
+        "current state, holds rows confirming the fix; on a CLOSED case, only when "
+        "its closure is on record and the close declined that confirmed resolution "
+        "(`resolution_declined`). False with no such record"
     )
 
     verification_method: str = Field(
-        description="'Evidence recorded in the case' when verified, else 'Not "
-        "verified' on a CLOSED case whose closure is on record, else 'Not recorded'",
+        description="'Evidence recorded in the case' when verified; else 'Not "
+        "verified' on a CLOSED case whose closure is on record; else 'Not "
+        "recorded', as with no outcome record folded under the case's current state",
         max_length=500,
     )
 
     details: str = Field(
-        description="A sentence on the fix's confirmation, or that the outcome was "
-        "not recorded; on a CLOSED case "
-        "whose closure is on record, the closure's statement (its label where the "
-        "record holds no statement)",
+        description='"The case\'s outcome was not recorded." with no outcome '
+        "record folded under the case's current state, or on a CLOSED case with no "
+        "closure on it; on a CLOSED case whose closure is on record, the closure's "
+        "statement (its label where the record holds none); on a RESOLVED case, a "
+        "sentence on whether the fix was confirmed",
         max_length=1000,
     )
 
@@ -322,8 +327,8 @@ class ResolutionSummary(BaseModel):
 
     total_duration_minutes: int = Field(
         ge=0,
-        description="Minutes from case creation to `resolved_at`; 0 when the case "
-        "has no `resolved_at`",
+        description="Minutes from case creation to `resolved_at`; 0 for a CLOSED "
+        "case, which has no `resolved_at`",
     )
 
     milestones_completed: int = Field(
@@ -337,7 +342,11 @@ class ResolutionSummary(BaseModel):
         ),
     )
 
-    hypotheses_tested: int = Field(ge=0, description="Number of hypotheses tested")
+    hypotheses_tested: int = Field(
+        ge=0,
+        description="Every hypothesis except one RETIRED with no evidence linked "
+        "and no chain",
+    )
 
     evidence_collected: int = Field(ge=0, description="Total evidence items collected")
 
@@ -358,14 +367,14 @@ class ReportAvailability(BaseModel):
 
     status: str = Field(
         description="A summary report: auto_generated | skipped. A runbook: "
-        "available | draft",
+        "available (published) | draft",
         max_length=50,
     )
 
     reason: Optional[str] = Field(
         default=None,
         description="A summary report: how it was generated, or why it was "
-        "skipped. A runbook: the draft's title",
+        "skipped. A runbook: its title",
         max_length=500,
     )
 
@@ -694,7 +703,8 @@ class CaseUIResponse_Resolved(BaseModel):
     updated_at: datetime = Field(description="Last update timestamp")
 
     resolved_at: datetime = Field(
-        description="When the case resolved (`resolved_at`), else its last update"
+        description="A RESOLVED case's `resolved_at`; a CLOSED case has none, so "
+        "its last update"
     )
 
     uploaded_files_count: int = Field(default=0, description="Number of uploaded files")
@@ -726,11 +736,12 @@ class CaseUIResponse_Resolved(BaseModel):
     )
 
     solution_applied: SolutionSummary = Field(
-        description="The last fix the case's outcome record holds as executed, if any"
+        description="The last executed fix, as `SolutionSummary.description` " "states"
     )
 
     verification_status: SolutionVerificationData = Field(
-        description="Whether the case's outcome record confirms the fix"
+        description="Whether the fix is confirmed, as `SolutionVerificationData` "
+        "states"
     )
 
     resolution_summary: ResolutionSummary = Field(
@@ -739,8 +750,9 @@ class CaseUIResponse_Resolved(BaseModel):
 
     reports_available: List[ReportAvailability] = Field(
         default_factory=list,
-        description="The case's summary report (resolution or closure) and its "
-        "runbook drafts",
+        description="The case's summary report (resolution or closure), then its "
+        "runbooks, drafted or published, where the deployment runs the conversion "
+        "service",
     )
 
     problem_verification: Optional[ProblemVerificationData] = Field(

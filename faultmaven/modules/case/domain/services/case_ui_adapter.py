@@ -67,10 +67,12 @@ def transform_case_for_ui(case: Case) -> CaseUIResponse:
         case: Internal Case domain model
 
     Returns:
-        Phase-specific UI response (Inquiry, Investigating, or Resolved)
+        Phase-specific UI response (Inquiry, Investigating, or Resolved, which
+        serves RESOLVED and CLOSED cases)
 
     Raises:
-        ValueError: If case status is unsupported (CLOSED without RESOLVED)
+        ValueError: If case state is none of INQUIRY, INVESTIGATING, RESOLVED
+            or CLOSED
     """
     if case.state == CaseState.INQUIRY:
         return _transform_inquiry(case)
@@ -456,7 +458,7 @@ def _executed_fix(case: Case, record: Optional[CaseOutcome]) -> str:
 
 
 def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
-    """Transform case into RESOLVED phase UI response."""
+    """Transform a RESOLVED or CLOSED case into its UI response."""
 
     # The record, when one was folded under the case's state (#3140 S4c-3).
     record = case.progress.outcome
@@ -528,9 +530,9 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
         cause_overclaim=cause_overclaim,
     )
 
-    # ``applied_at`` is ``resolved_at``, else the case's last update, and
-    # ``applied_by`` the case's effective driver (ADR-020 D6): nothing records
-    # when or by whom a fix ran.
+    # ``applied_at`` is ``resolved_at`` (RESOLVED only), else the case's last
+    # update, and ``applied_by`` the case's effective driver (ADR-020 D6):
+    # nothing records when or by whom a fix ran.
     solution_applied = SolutionSummary(
         description=_executed_fix(case, record),
         applied_at=case.resolved_at if case.resolved_at else case.updated_at,
