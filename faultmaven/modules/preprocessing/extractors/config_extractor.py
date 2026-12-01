@@ -195,20 +195,20 @@ class _Grammar:
 
     def __init__(self) -> None:
         self.spent, self.reached = 0, False
-        self.cache: dict[str, list[tuple[int, int]] | None] = {}
+        self.cache: dict[str, tuple | None] = {}  # tuples: no GC tracking
 
     def charge(self, units: int) -> bool:
         fits = self.spent + units <= READ_BUDGET_UNITS
         self.spent += units if fits else 0
         return fits
 
-    def spans(self, text: str) -> list[tuple[int, int]] | None:
+    def spans(self, text: str) -> tuple | None:
         if text not in self.cache:
             if not may_match(text, SECRET_PATTERNS):
-                self.cache[text] = []
+                self.cache[text] = ()
             elif self.charge(len(text) + _CALL_UNITS):
                 found = find_redaction_spans(text, SECRET_PATTERNS)
-                self.cache[text] = [(span.start, span.end) for span in found]
+                self.cache[text] = tuple((span.start, span.end) for span in found)
             else:
                 self.cache[text], self.reached = None, True
         return self.cache[text]
@@ -218,6 +218,8 @@ def _text(value: Any) -> str:
     """A parsed key or scalar as it prints (#3185): an int past CPython's
     digit limit in hex, a set's or tuple's items each as their text (a set's
     sorted), anything else as ``str`` (``True``, ``None``, a date)."""
+    if isinstance(value, str):
+        return value
     if isinstance(value, (set, frozenset)):
         return "{" + ", ".join(sorted(_text(item) for item in value)) + "}"
     if isinstance(value, tuple):
@@ -554,8 +556,8 @@ class StructuredConfigExtractor:
             hits = _within(spans, ends, at, end - at)
             value_hits = _within(spans, ends, value_at, len(text)) if text else []
             tally["touched"].update(i for i, _, _ in hits + value_hits)
-            key_spans = key_spans + [hit[1:] for hit in hits]
-            value_spans = value_spans + [hit[1:] for hit in value_hits]
+            key_spans = key_spans + tuple(hit[1:] for hit in hits)
+            value_spans = value_spans + tuple(hit[1:] for hit in value_hits)
         if isinstance(value, list):
             value = [self._entry(key, item, True, path, context)[1] for item in value]
         elif nested:
@@ -578,7 +580,7 @@ class StructuredConfigExtractor:
 
     def _read(
         self, key: str, text: Any, in_list: bool, is_str: bool, scan: bool, grammar
-    ) -> tuple[bool, list, list, bool]:
+    ) -> tuple[bool, tuple, tuple, bool]:
         """Whether the key or opaque-value rule redacts ``text`` whole, the
         grammar's spans in ``key=text`` (or the key alone; a list item's key,
         printed nowhere, cut to 32), and whether main's rules redacted it.
@@ -593,15 +595,17 @@ class StructuredConfigExtractor:
         whole, main = by_key or by_value, is_str and (by_value or by_main_key)
         read = key[-32:] if in_list else key
         pair = read if whole or text is None else f"{read}={text}"
-        found = grammar.spans(pair) if scan else []
+        found = grammar.spans(pair) if scan else ()
+        if found == ():
+            return whole, (), (), main
         if found is None:
             whole = whole or text is not None
             masked = pair == read or may_match(read, SECRET_PATTERNS)
-            found = [(0, len(read))] if masked else []
+            found = ((0, len(read)),) if masked else ()
         at = len(read) + 1
-        key_spans = [(a, min(b, len(read))) for a, b in found if a < len(read)]
-        value_spans = [(max(a, at) - at, b - at) for a, b in found if b > at]
-        return whole, [] if in_list else key_spans, value_spans, main
+        key_spans = tuple((a, min(b, len(read))) for a, b in found if a < len(read))
+        value_spans = tuple((max(a, at) - at, b - at) for a, b in found if b > at)
+        return whole, () if in_list else key_spans, value_spans, main
 
     def _is_secret_key(self, key: str, value: str = "", word: bool = True) -> bool:
         """Check if key name suggests it holds a secret value.

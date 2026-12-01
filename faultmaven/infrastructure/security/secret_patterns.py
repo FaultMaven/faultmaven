@@ -7,6 +7,7 @@ import re
 import string
 from dataclasses import dataclass, field
 from typing import (
+    Any,
     Callable,
     Dict,
     Iterable,
@@ -896,15 +897,28 @@ def _present(pattern: RedactionPattern, view: str, found: Set[str]) -> bool:
     return pattern.hint is not None and pattern.hint.search(view) is not None
 
 
+#: Each pattern set's skip, by the set's identity: one search for any of its
+#: triggers, its hints, and whether a pattern is scanned whatever the text.
+_SKIPS: Dict[int, Tuple[Sequence[RedactionPattern], Any, Tuple[Any, ...], bool]] = {}
+
+
 def may_match(text: str, patterns: Sequence[RedactionPattern]) -> bool:
     """False only where ``_detect`` skips every pattern, so
     ``find_redaction_spans(text, patterns)`` is empty: no index maps no
     view, and a pattern with neither triggers nor hint is always scanned."""
-    view = _trigger_view(text)
-    if view is None:
+    skip = _SKIPS.get(id(patterns))
+    if skip is None or skip[0] is not patterns:
+        union = sorted({t for pattern in patterns for t in pattern.triggers})
+        skip = _SKIPS[id(patterns)] = (
+            patterns,
+            re.compile("|".join(map(re.escape, union))) if union else None,
+            tuple(pattern.hint for pattern in patterns if pattern.hint is not None),
+            any(not (pattern.triggers or pattern.hint) for pattern in patterns),
+        )
+    view = text.lower() if text.isascii() else _trigger_view(text)
+    if view is None or skip[3] or (skip[1] and skip[1].search(view)):
         return True
-    found = _triggers_in(view, patterns)
-    return any(not (p.triggers or p.hint) or _present(p, view, found) for p in patterns)
+    return bool(skip[2]) and any(hint.search(view) for hint in skip[2])
 
 
 def _hits(pattern: RedactionPattern, view: str) -> List[int]:
