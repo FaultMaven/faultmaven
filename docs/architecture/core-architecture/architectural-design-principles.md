@@ -1193,6 +1193,7 @@ A formula over the container's limit is reported, never refused at startup ([rul
 | `faultmaven/modules/knowledge/api/conversion_routes.py` | Copying and hashing the upload | I/O |
 | `faultmaven/modules/knowledge/api/routes.py` | Hashing the upload for its idempotency fingerprint | I/O |
 | `faultmaven/modules/knowledge/domain/services/knowledge_service.py` | The KB document search's score of each document and excerpt of each result (#3116 B5b) | Work linear in its input (the in-process table's row): a query of at most 1,000 characters over at most 500 documents, each at most 100,000 characters (#3155; rows verified before it may be longer), a thread hop per document and per excerpt, so the loop runs between them (lag at most 121 ms at 1,000,000 characters, scaling linearly past it) |
+| `faultmaven/modules/preprocessing/preprocessing_service.py` | Redacting what a config's unparsed report, Tier 1 fallback or small-file passthrough stores in place of its extract (`kept_upload`, #3179): the grammar over at most about `MAX_STORED_EXTRACT_CHARS` + 2 × `REDACTION_MARGIN` characters of the upload | Redaction |
 
 ---
 
