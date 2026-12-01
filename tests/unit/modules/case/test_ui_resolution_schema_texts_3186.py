@@ -4,7 +4,7 @@ folded into #3140 S4c-4).
 ``_transform_resolved`` serves RESOLVED and CLOSED cases alike, sets
 ``applied_by`` to the case's effective driver (ADR-020 D6) and ``applied_at``
 to ``resolved_at``, else the case's last update: nothing records who ran a fix
-or when.
+or when. A CLOSED case may carry an investigation.
 """
 
 import pytest
@@ -50,3 +50,11 @@ def test_applied_at_names_resolved_at_not_a_fix_time(schemas):
     assert "`resolved_at`" in text
     assert "last update" in text
     assert text != "When solution was applied"
+
+
+def test_the_terminal_state_does_not_say_a_closed_case_was_not_investigated(
+    schemas,
+):
+    state = schemas["CaseUIResponse_Resolved"]["properties"]["state"]
+    assert "without investigation" not in state["description"]
+    assert "A closed case may carry an investigation" in state["description"]

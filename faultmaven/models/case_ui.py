@@ -628,7 +628,8 @@ class CaseUIResponse_Resolved(BaseModel):
     case_id: str = Field(description="Case identifier")
 
     state: Literal[CaseState.RESOLVED, CaseState.CLOSED] = Field(
-        description="Case terminal state: 'resolved' (with solution) or 'closed' (without investigation)",
+        description="The case's terminal state, 'resolved' or 'closed'. A closed "
+        "case may carry an investigation",
     )
 
     title: str = Field(description="Case title", max_length=200)

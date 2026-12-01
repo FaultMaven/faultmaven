@@ -5497,7 +5497,7 @@ Different from ``valid_next_states`` — that field is which actions the user ma
 - `resolved_at` (string, required) — When case was resolved
 - `root_cause` (object, required) — What caused the problem
 - `solution_applied` (object, required) — Solution that fixed the problem
-- `state` (string, required) — Case terminal state: 'resolved' (with solution) or 'closed' (without investigation)
+- `state` (string, required) — The case's terminal state, 'resolved' or 'closed'. A closed case may carry an investigation
 - `title` (string, required) — Case title
 - `updated_at` (string, required) — Last update timestamp
 - `uploaded_files_count` (integer, optional) — Number of uploaded files

@@ -2684,7 +2684,7 @@
             "description": "Solution that fixed the problem"
           },
           "state": {
-            "description": "Case terminal state: 'resolved' (with solution) or 'closed' (without investigation)",
+            "description": "The case's terminal state, 'resolved' or 'closed'. A closed case may carry an investigation",
             "enum": [
               "resolved",
               "closed"
