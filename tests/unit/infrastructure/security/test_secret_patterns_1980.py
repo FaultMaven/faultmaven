@@ -2500,6 +2500,9 @@ _MYSQL_COSTS = [
     # R5: a `-p` on the third line or later.
     ("mysql \\\n -u root \\\n -pS3cret", []),
     ("mysql \\\n -u root -p\\\nS3cret", []),
+    # #3181: a next command glued to a value through a path is read as part of
+    # that value, so its password on the third line stays in clear.
+    ("mysql -u root \\\n  -pQz7;/usr/bin/mysql \\\n  -pB9q", ["Qz7;/usr/bin/mysql"]),
     # R6: a client and a blank inside a quoted argument stop the read; an
     # exempt `-p` word that is not placeholder-shaped is not passed; tails; a
     # capitalised client.
@@ -2538,6 +2541,10 @@ _MYSQL_EVERY_VALUE = [
     ("mysql -pWv5 \\\n -pQz7&&mysql \\\n -pB9q", ["Wv5", "Qz7&", "B9q"]),
     ("mysql -pWv5 \\\n -pQz7|mysql \\\n -pB9q", ["Wv5", "Qz7", "B9q"]),
     ("mysql -u root \\\n -pQz7;mysql \\\n -pB9q", ["Qz7", "B9q"]),
+    # Glued to anything but a bare client name, the separator and the word
+    # after it are the value's, and the read goes on through that command.
+    ("mysql -pQz7;/usr/bin/mysql -pB9q", ["Qz7;/usr/bin/mysql", "B9q"]),
+    ("mysql -pQz7;/usr/bin/mysql \\\n-pB9q", ["Qz7;/usr/bin/mysql", "B9q"]),
     # An escaped backslash is the value's; only an unescaped one continues.
     ("mysql -pS3cret\\\\\n  -h db", ["S3cret\\\\"]),
     ("mysql -p'S3cret'\\\\\n  -h db", ["'S3cret'\\\\"]),
