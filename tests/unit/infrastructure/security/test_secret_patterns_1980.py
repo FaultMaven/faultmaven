@@ -2221,11 +2221,21 @@ _HOSTILE = {
 }
 
 
+#: A shape whose window cannot move up (no escalation at its input's bound):
+#: an undecided window is measured again at the same sizes before it fails.
+_UNDECIDED_REPEATS = {"one-line-of-spans": 2}
+
+
 @pytest.mark.parametrize("name", sorted(_HOSTILE))
 def test_a_hostile_shape_costs_linear_time(sanitizer, name):
     build, small, escalations = _HOSTILE[name]
     assert_linear_growth(
-        _cost(sanitizer), build, small=small, label=name, max_escalations=escalations
+        _cost(sanitizer),
+        build,
+        small=small,
+        label=name,
+        max_escalations=escalations,
+        undecided_repeats=_UNDECIDED_REPEATS.get(name, 0),
     )
 
 
