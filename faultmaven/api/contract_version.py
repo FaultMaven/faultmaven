@@ -151,6 +151,27 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.11.0",
+        level="MINOR",
+        title=(
+            "On a CLOSED case, `GET /cases/{case_id}/ui`'s `resolved_at` and "
+            "`solution_applied.applied_at` hold the case's `closed_at` (they held "
+            "its last update), and `resolution_summary.total_duration_minutes` "
+            "runs from creation to `closed_at` (it was 0) (#3208)."
+        ),
+        body=r"""Each of the three now reads the case's terminal time: `resolved_at` on a
+RESOLVED case (only a RESOLVED case has one), `closed_at` on a CLOSED one.
+A CLOSED case's terminal time therefore no longer moves when
+the case is updated after its close (a driver handoff, for example), and its
+duration is the span it was open. A RESOLVED case's response is unchanged.
+`applied_at` is the terminal time with or without a recorded fix: nothing
+records when a fix ran.
+
+MINOR: no field or shape changes. What three published values hold changes
+for every CLOSED case, to a value a client that falls back from `resolved_at`
+to `closed_at` already reads.""",
+    ),
+    ContractChange(
         version="16.10.0",
         level="MINOR",
         title=(

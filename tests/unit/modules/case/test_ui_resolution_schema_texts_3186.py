@@ -3,8 +3,8 @@ folded into #3140 S4c-4).
 
 ``_transform_resolved`` serves RESOLVED and CLOSED cases alike, sets
 ``applied_by`` to the case's effective driver (ADR-020 D6) and ``applied_at``
-to ``resolved_at``, which only a RESOLVED case has, else the case's last
-update: nothing records who ran a fix or when. A CLOSED case may carry an
+to the case's terminal time, ``resolved_at`` else ``closed_at`` (#3208):
+nothing records who ran a fix or when. A CLOSED case may carry an
 investigation. Each literal a text quotes is what the adapter returns.
 """
 
@@ -54,10 +54,11 @@ def test_applied_by_names_the_effective_driver(schemas):
     assert "agent" not in text
 
 
-def test_applied_at_names_resolved_at_not_a_fix_time(schemas):
+def test_applied_at_names_the_terminal_time_not_a_fix_time(schemas):
     text = schemas["SolutionSummary"]["properties"]["applied_at"]["description"]
     assert "`resolved_at`" in text
-    assert "last update" in text
+    assert "`closed_at`" in text
+    assert "with or without a recorded fix" in text
     assert text != "When solution was applied"
 
 
@@ -73,8 +74,8 @@ def test_the_terminal_state_does_not_say_a_closed_case_was_not_investigated(
 #: (``_transform_resolved`` and its helpers) and the case-ui route fill it.
 _CORRECTED = {
     ("CaseUIResponse_Resolved", "resolved_at"): [
-        "A RESOLVED case's `resolved_at`",
-        "a CLOSED case has none",
+        "a RESOLVED case's `resolved_at`",
+        "a CLOSED case's `closed_at`",
     ],
     ("CaseUIResponse_Resolved", "problem_statement"): ["`case.description`"],
     ("CaseUIResponse_Resolved", "root_cause"): ["concluded, if any"],
@@ -95,7 +96,7 @@ _CORRECTED = {
         "No fix was recorded as executed.",
         "folded under the case's current state",
     ],
-    ("SolutionSummary", "applied_at"): ["a CLOSED case has none"],
+    ("SolutionSummary", "applied_at"): ["a CLOSED case's `closed_at`"],
     ("SolutionVerificationData", "verified"): [
         "`resolution_declined`",
         "folded under the case's current state",
@@ -107,8 +108,8 @@ _CORRECTED = {
     ],
     ("SolutionVerificationData", "details"): ["closure's statement"],
     ("ResolutionSummary", "total_duration_minutes"): [
-        "`resolved_at`",
-        "0 for a CLOSED case",
+        "a RESOLVED case's `resolved_at`",
+        "a CLOSED case's `closed_at`",
     ],
     ("ResolutionSummary", "hypotheses_tested"): ["RETIRED with no evidence"],
     ("ResolutionSummary", "key_insights"): ["contributing factors"],
@@ -169,12 +170,11 @@ def test_each_quoted_literal_is_what_the_adapter_returns(
         assert _quotes(text, got), (case.state, path, got)
 
 
-def test_a_closed_case_reads_its_last_update_and_no_duration(schemas):
+def test_each_terminal_time_is_the_one_the_texts_name(schemas):
     resolved, closed = _no_record_cases()
     view = transform_case_for_ui(closed)
     assert closed.resolved_at is None
-    assert view.resolved_at == view.solution_applied.applied_at == closed.updated_at
-    assert view.resolution_summary.total_duration_minutes == 0
+    assert view.resolved_at == view.solution_applied.applied_at == closed.closed_at
     assert transform_case_for_ui(resolved).resolved_at == resolved.resolved_at
 
 

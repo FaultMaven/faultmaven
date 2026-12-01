@@ -443,6 +443,13 @@ def _verification_status(
     )
 
 
+def _terminal_time(case: Case) -> datetime:
+    """When a terminal case ended (#3208): ``resolved_at``, which only a
+    RESOLVED case has, else ``closed_at``, which every RESOLVED and CLOSED case
+    has."""
+    return case.resolved_at or case.closed_at
+
+
 def _executed_fix(case: Case, record: Optional[CaseOutcome]) -> str:
     """The description of the last executed fix (#3140 S4c-3, amended ruling
     Q2): the last action, in the report's order (``in_acceptance_order``),
@@ -530,21 +537,17 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
         cause_overclaim=cause_overclaim,
     )
 
-    # ``applied_at`` is ``resolved_at`` (RESOLVED only), else the case's last
-    # update, and ``applied_by`` the case's effective driver (ADR-020 D6):
-    # nothing records when or by whom a fix ran.
+    # ``applied_at`` is the terminal time, and ``applied_by`` the case's
+    # effective driver (ADR-020 D6): nothing records when or by whom a fix ran.
     solution_applied = SolutionSummary(
         description=_executed_fix(case, record),
-        applied_at=case.resolved_at if case.resolved_at else case.updated_at,
+        applied_at=_terminal_time(case),
         applied_by=case.effective_driver_id,
     )
     verification_status = _verification_status(case, record)
 
-    # Calculate duration
-    duration_minutes = 0
-    if case.resolved_at:
-        duration = case.resolved_at - case.created_at
-        duration_minutes = int(duration.total_seconds() / 60)
+    duration = _terminal_time(case) - case.created_at
+    duration_minutes = int(duration.total_seconds() / 60)
 
     # Resolution summary
     key_insights = []
@@ -619,7 +622,7 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
         investigation_turn=case.investigation_turn_count,
         created_at=case.created_at,
         updated_at=case.updated_at,
-        resolved_at=case.resolved_at if case.resolved_at else case.updated_at,
+        resolved_at=_terminal_time(case),
         uploaded_files_count=len(case.uploaded_files),
         problem_statement=(case.description or None),
         root_cause=root_cause,
