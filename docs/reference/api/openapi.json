@@ -6826,7 +6826,7 @@
         "description": "Solution information for a RESOLVED or CLOSED case.",
         "properties": {
           "applied_at": {
-            "description": "The case's terminal time: a RESOLVED case's `resolved_at`, a CLOSED case's `closed_at`, which a CLOSED case with no solution carries too. Nothing records when a fix ran",
+            "description": "The case's terminal time, with or without a recorded fix: a RESOLVED case's `resolved_at`, a CLOSED case's `closed_at`. Nothing records when a fix ran",
             "format": "date-time",
             "title": "Applied At",
             "type": "string"
@@ -8146,7 +8146,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "16.10.0"
+    "version": "16.11.0"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -58,7 +58,7 @@ def test_applied_at_names_the_terminal_time_not_a_fix_time(schemas):
     text = schemas["SolutionSummary"]["properties"]["applied_at"]["description"]
     assert "`resolved_at`" in text
     assert "`closed_at`" in text
-    assert "no solution" in text
+    assert "with or without a recorded fix" in text
     assert text != "When solution was applied"
 
 

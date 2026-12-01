@@ -279,9 +279,9 @@ class SolutionSummary(BaseModel):
     )
 
     applied_at: datetime = Field(
-        description="The case's terminal time: a RESOLVED case's `resolved_at`, a "
-        "CLOSED case's `closed_at`, which a CLOSED case with no solution carries "
-        "too. Nothing records when a fix ran"
+        description="The case's terminal time, with or without a recorded fix: a "
+        "RESOLVED case's `resolved_at`, a CLOSED case's `closed_at`. Nothing "
+        "records when a fix ran"
     )
 
     applied_by: str = Field(

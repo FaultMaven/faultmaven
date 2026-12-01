@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.10.0
+**Version:** 16.11.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -6894,7 +6894,7 @@ Solution information for a RESOLVED or CLOSED case.
 
 **Properties:**
 
-- `applied_at` (string, required) — The case's terminal time: a RESOLVED case's `resolved_at`, a CLOSED case's `closed_at`, which a CLOSED case with no solution carries too. Nothing records when a fix ran
+- `applied_at` (string, required) — The case's terminal time, with or without a recorded fix: a RESOLVED case's `resolved_at`, a CLOSED case's `closed_at`. Nothing records when a fix ran
 - `applied_by` (string, required) — The case's effective driver (user_id, ADR-020 D6): nothing records who ran a fix
 - `description` (string, required) — The last fix the case's outcome record holds as executed, or 'No fix was recorded as executed.'. The record is read only when it was folded under the case's current state; otherwise this reads as no fix
 
