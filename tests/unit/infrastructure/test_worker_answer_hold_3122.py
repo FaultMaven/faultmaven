@@ -6,20 +6,28 @@ constant. Per caller, its worst answer is written by the worker's own writer
 from steering text (a BMP character, the text, an escaped newline, then an
 astral one, so the decode widens twice and a parse's string builder widens at
 its over-allocated size) and sized to the output limit; it is read through the
-real reader and parsed as the caller parses it, under ``tracemalloc``. The hold
-is that peak less the same path's over an empty answer: above the constant
-less one, at most the constant plus ``TRACE_SLACK_BYTES``, and more than the
-output limit once, which is what the status counted before. Tier 1 and
-preparation, which can receive a lone surrogate, are also read with one.
+real reader and parsed as the caller parses it, under ``tracemalloc``, in a
+spawned process that runs its main thread alone: ``tracemalloc`` counts every
+thread's allocations, so no thread of the test process reaches the peaks
+(#3190). The same path also runs in the test process, unasserted, so coverage
+traces it. The hold is that peak less the same path's over an empty answer:
+above the constant less one, at most the constant plus ``TRACE_SLACK_BYTES``,
+and more than the output limit once, which is what the status counted before.
+Tier 1 and preparation, which can receive a lone surrogate, are also read with
+one.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import multiprocessing
+import sys
+import threading
 import tracemalloc
+from concurrent.futures import ProcessPoolExecutor
 from types import SimpleNamespace
-from typing import Any, Callable, List
+from typing import Any, Callable, Iterator, List, Tuple
 
 import pytest
 
@@ -32,6 +40,7 @@ from faultmaven.modules.knowledge.domain.services import (
 )
 from faultmaven.modules.preprocessing import extraction_worker, preprocessing_service
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
+from tests import network_guard
 
 pytestmark = pytest.mark.unit
 
@@ -42,9 +51,9 @@ BMP, ASTRAL = "€", "\U0001f600"
 #: frames and objects, never the answer's.
 EMPTY_PEAK_BYTES = 64 * 1024
 
-#: Room above the constant for allocations not the reader's: ``tracemalloc``
-#: counts every thread's (an xdist worker's IO thread), and its filters apply
-#: to snapshots, never to the peak, so they cannot be filtered out of it.
+#: Room above the constant for allocations not the reader's (the event loop's,
+#: the parse's): ``tracemalloc``'s filters apply to snapshots, never to the
+#: peak, so they cannot be filtered out of it.
 TRACE_SLACK_BYTES = 64 * 1024
 
 
@@ -198,24 +207,85 @@ CALLERS = {
 }
 
 
+def _alone() -> None:
+    assert threading.active_count() == 1, threading.enumerate()
+
+
+def _measured(
+    caller: str, shape: str, check: Callable[[], None] = _alone
+) -> Tuple[int, int]:
+    """The empty and the worst answer's peaks, ``check`` before and after each."""
+    _, limit, writer, read, received, parse = CALLERS[caller]
+    steer = SHAPES[shape]
+    check()
+    empty = _peak(writer(""), limit, read, received, parse)
+    check()
+    worst = _fit(lambda n: writer(steer(n)), limit - received)
+    peak = _peak(worst, limit, read, received, parse)
+    check()
+    return empty, peak
+
+
+def _in_child(caller: str, shape: str) -> Tuple[int, int]:
+    """``_measured`` in the child, where a refusal fails it as it fails a test."""
+    peaks = _measured(caller, shape)
+    refused = network_guard.drain_refusals()
+    assert not refused, refused
+    return peaks
+
+
+@pytest.fixture(scope="module")
+def child() -> Iterator[ProcessPoolExecutor]:
+    """One spawned process for the file's measurements, guarded as this one is.
+
+    A child that dies raises ``BrokenProcessPool`` rather than hanging.
+    """
+    spawn = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(
+        1, mp_context=spawn, initializer=network_guard.install
+    ) as executor:
+        yield executor
+
+
 @pytest.mark.parametrize(
     "caller, shape",
     [(caller, "plain") for caller in CALLERS]
     + [("tier1", "lone surrogate"), ("preparation", "lone surrogate")],
 )
 def test_the_worst_answer_at_the_limit_is_held_within_the_callers_constant(
-    caller, shape
+    caller, shape, child
 ):
-    hold, limit, writer, read, received, parse = CALLERS[caller]
-    steer = SHAPES[shape]
-    empty = _peak(writer(""), limit, read, received, parse)
-    worst = _fit(lambda n: writer(steer(n)), limit - received)
+    hold, limit, *_ = CALLERS[caller]
+    _measured(caller, shape, check=lambda: None)  # for coverage, not asserted
+    empty, worst = child.submit(_in_child, caller, shape).result()
 
-    held = _peak(worst, limit, read, received, parse) - empty
+    held = worst - empty
 
     assert empty < EMPTY_PEAK_BYTES
     assert (hold - 1) * limit < held <= hold * limit + TRACE_SLACK_BYTES
     assert held > limit  # the status's term before #3122: the limit once
+
+
+def test_another_thread_of_this_process_does_not_reach_the_empty_peaks(child):
+    # On a slow runner such a thread's allocation landed in the window (#3190).
+    stop = threading.Event()
+
+    def churn() -> None:
+        while not stop.is_set():
+            [bytearray(100_000) for _ in range(5)]
+
+    interval = sys.getswitchinterval()
+    thread = threading.Thread(target=churn, daemon=True)
+    sys.setswitchinterval(1e-6)
+    thread.start()
+    try:
+        peaks = [child.submit(_in_child, c, "plain").result() for c in CALLERS]
+    finally:
+        stop.set()
+        thread.join()
+        sys.setswitchinterval(interval)
+
+    assert all(empty < EMPTY_PEAK_BYTES for empty, _ in peaks), peaks
 
 
 def test_the_token_count_and_search_hold_what_the_reader_holds():
