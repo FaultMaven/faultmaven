@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Optional
 
 from faultmaven.infrastructure.security.secret_patterns import (
+    _PEM_BEGIN,
     SECRET_PATTERNS,
     find_redaction_spans,
 )
@@ -277,6 +278,7 @@ WITHHELD = (
     "so none of it is shown here.]"
 )
 _SPACE, _INDENT = re.compile(r"\s"), re.compile(r"[ \t]*")
+_PRIVATE_KEY = re.compile(_PEM_BEGIN)
 
 logger = logging.getLogger(__name__)
 
@@ -322,23 +324,24 @@ def _redacted_cut(text: str, max_chars: int) -> tuple[str, int]:
                 touched.add(i)
         return "".join(pieces) + text[position:end]
 
-    while True:  # a redaction longer than its value: keep less of the upload
-        touched: set[int] = set()
-        omitted = n - head - tail
-        if not omitted:
-            first, marker, last = masked(0, n, touched), "", ""
-        else:
-            first, last = masked(0, head, touched), masked(n - tail, n, touched)
-            marker = _cut_marker(omitted) if tail else ""
-        excess = len(first) + len(marker) + len(last) - max_chars
-        if excess <= 0:
-            return first + marker + last, len(touched)
-        cut = min(head, (excess + 1) // 2)
-        head, start = head - cut, min(n, n - tail + excess - cut)
-        for begin, end in merged:  # never through a span
-            head = begin if begin < head < end else head
-            start = end if begin < start < end else start
-        tail = n - start
+    def shown(keep: int) -> tuple[str, int]:  # ``keep`` upload chars, head and tail
+        first, start, touched = keep // 2, n - (keep - keep // 2), set()
+        if start <= first:
+            return masked(0, n, touched), len(touched)
+        cut = masked(0, first, touched) + _cut_marker(start - first)
+        return cut + masked(start, n, touched), len(touched)
+
+    low, high = 0, head + tail
+    best = shown(high)
+    if len(best[0]) > max_chars:  # redaction inflated it: the most upload that fits
+        best, high = shown(0), high - 1
+        while low < high:
+            middle = (low + high + 1) // 2
+            if len((tried := shown(middle))[0]) <= max_chars:
+                low, best = middle, tried
+            else:
+                high = middle - 1
+    return best[0][:max_chars], best[1]
 
 
 def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
@@ -346,8 +349,8 @@ def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
     read with ``REDACTION_MARGIN`` past its cut, and, failing closed, what the
     margin hides from it (#3179): the run of non-space across a cut whose far
     end (head) lies past the margin, or (tail) whose line or the line before
-    starts before it; a ``-----BEGIN`` open across a cut, from it to the head
-    cut or from the tail cut through its END line; and an indented block
+    starts before it; a private key's BEGIN open across a cut, from it to the
+    head cut or from the tail cut through its END line; and an indented block
     across the tail cut whose opener reads as a secret (``_block_end``)."""
     margin, n = REDACTION_MARGIN, len(text)
     window = start - margin
@@ -368,10 +371,13 @@ def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
             (start, match.start() if (match := _SPACE.search(text, start)) else n)
         )
     begin = text.rfind("-----BEGIN", 0, head)
-    if begin >= 0 and text.find("-----END", begin, head + margin) < 0:
+    if (
+        _PRIVATE_KEY.match(text, begin)
+        and text.find("-----END", begin, head + margin) < 0
+    ):
         spans.append((begin, head))
     begin = text.rfind("-----BEGIN", 0, start)
-    if begin > text.rfind("-----END", 0, start):
+    if begin > text.rfind("-----END", 0, start) and _PRIVATE_KEY.match(text, begin):
         end = text.find("\n", text.find("-----END", begin) % (n + 1))
         spans.append((start, end % (n + 1)))
     return spans + [(start, _block_end(text, start))]

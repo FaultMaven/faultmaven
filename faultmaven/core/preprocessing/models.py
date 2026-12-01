@@ -167,7 +167,8 @@ class PreprocessingResult(BaseModel):
     a concise summary (for `Evidence.summary`), and extraction metadata.
 
     PII redaction is NOT performed here — it runs at the LLM boundary
-    (MilestoneEngine). Structural indexes are stored raw.
+    (MilestoneEngine). Structural indexes are stored raw, save a config's
+    secrets (data-preprocessing-design-specification.md §2.4, #3179).
 
     Design Reference:
         data-preprocessing-design-specification.md Section 7.1

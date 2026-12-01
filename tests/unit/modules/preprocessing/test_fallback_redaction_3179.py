@@ -34,6 +34,7 @@ from faultmaven.modules.preprocessing.extractors.utils import (
     MAX_STORED_EXTRACT_CHARS,
     REDACTION_MARGIN,
     WITHHELD,
+    cut_to_budget,
     kept_upload,
     unparsed_preview,
 )
@@ -399,23 +400,47 @@ class TestTheCut:
         assert PASSWORD not in stored and TOKEN not in stored
         assert redacted == 2
 
-    def test_redactions_longer_than_their_values_stay_within_the_budget(self):
-        text = "".join(f"password=a{i % 10}\n" for i in range(5_000))
+    @pytest.mark.parametrize("unit", ["pwd=a\n", "secret=x ", "password=a1\n"])
+    @pytest.mark.parametrize("size", [65_000, 400_000, 4_000_000])
+    def test_redactions_longer_than_their_values_keep_the_budget_and_marker(
+        self, unit, size
+    ):
+        """Redaction more than doubles the text: the most upload whose
+        redaction fits is kept, with a marker counting what is omitted."""
+        text = (unit * (size // len(unit) + 1))[:size]
+        value = unit.split("=")[1].strip()
 
-        for size in (MAX_STORED_EXTRACT_CHARS - 100, len(text), SIZE):
-            stored, _ = kept_upload(
-                (text * 20)[:size], MAX_STORED_EXTRACT_CHARS, redact=True
-            )
+        stored, redacted = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
 
-            assert len(stored) <= MAX_STORED_EXTRACT_CHARS
-            assert stored.count("characters of the upload cut here") <= 1
-            assert "password=a" not in stored
-            assert stored.count("[REDACT") == stored.count("[REDACTED]")
-            if "cut here" in stored:  # the count is of upload characters omitted
-                first, rest = stored.split("\n\n... [")
-                count, last = rest.split(" characters of the upload cut here] ...\n\n")
-                kept = len(first + last) - 8 * (first + last).count("[REDACTED]")
-                assert int(count) == size - kept
+        assert MAX_STORED_EXTRACT_CHARS - 64 <= len(stored) <= MAX_STORED_EXTRACT_CHARS
+        assert redacted > 1_000
+        first, rest = stored.split("\n\n... [")
+        count, last = rest.split(" characters of the upload cut here] ...\n\n")
+        kept = first + last
+        assert f"={value}" not in kept
+        assert kept.count("[REDACT") == kept.count("[REDACTED]")
+        upload = len(kept) - (10 - len(value)) * kept.count("[REDACTED]")
+        assert int(count) == size - upload
+
+    def test_an_inflated_unparsed_preview_keeps_its_marker(self):
+        preview = unparsed_preview("pwd=a\n" * 70_000, "why", redacted=True)
+
+        stored, _ = kept_upload(preview, MAX_STORED_EXTRACT_CHARS, redact=True)
+
+        assert stored.startswith("[Not parsed: why. The content follows as uploaded;")
+        assert "characters of the upload cut here" in stored
+
+    def test_a_certificate_mention_redacts_neither_cut(self):
+        """Only a private key's BEGIN opens what the cut rules redact."""
+        mention = (
+            "# tls_cert: paste the PEM, it starts with -----BEGIN CERTIFICATE-----\n"
+        )
+        text = mention + _lines(SIZE // 2) + mention
+        text += _lines(SIZE - len(text))
+
+        stored, redacted = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
+
+        assert (stored, redacted) == (cut_to_budget(text, MAX_STORED_EXTRACT_CHARS), 0)
 
     def test_the_error_text_is_redacted_then_cut(self):
         error = "x " * 95 + f"token={TOKEN} " + "y" * 100_000
