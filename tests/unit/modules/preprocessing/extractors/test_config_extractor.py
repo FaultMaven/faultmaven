@@ -21,11 +21,6 @@ from faultmaven.modules.preprocessing.extractors import config_extractor
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
     StructuredConfigExtractor,
 )
-from faultmaven.modules.preprocessing.extractors.utils import (
-    MAX_STORED_EXTRACT_CHARS,
-    kept_upload,
-    unparsed_preview,
-)
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -1209,32 +1204,54 @@ def test_each_set_is_read_for_itself():
     assert result.file_extract.count("  - -p[REDACTED]") == 2
 
 
-SECTION_NAMED_AS_A_KEY = "foo=bar\n[foo]\nx=1\nsigning_key=Zq8vT2mLk4Rw9xYb\n"
+GITHUB_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+SECTION_NAMED_AS_A_KEY = (
+    f"foo=bar\n[foo]\nx=1\nsigning_key=Zq8vT2mLk4Rw9xYb\ntoken={GITHUB_TOKEN}\n"
+)
 
 
-async def test_a_section_named_as_a_key_is_a_repeat_not_a_crash():
+def _counts(meta: dict) -> tuple:
+    return meta["total_keys"], meta["secrets_redacted"]
+
+
+async def test_a_section_named_as_a_key_is_a_repeat_that_keeps_its_pairs():
     """#3193: a [section] whose name a top-level key already holds raised
     ``TypeError``, its first pair assigned into the key's string, and the
-    upload took the error fallback. It is a repeat (#2791): reported as one,
-    and stored as every repeat is, the upload with the grammar's spans
-    redacted."""
-    reason = _extract(SECTION_NAMED_AS_A_KEY).file_meta["unparsed"]
-    assert reason.startswith("the section [foo] repeats")
-
+    upload took the error fallback. It is a repeat (#2791), stored on the
+    unparsed route with a reason saying what happened; its pairs are counted
+    as under a section whose name is its own, and the grammar's secret is
+    stored masked."""
+    ordinary = _extract(SECTION_NAMED_AS_A_KEY.replace("[foo]", "[bar]")).file_meta
     service = ps.PreprocessingService(
         classifier=DataClassifier(), **create_extractors()
     )
+
     extraction = await service._extract_with_timeout(
         StructuredConfigExtractor(), SECTION_NAMED_AS_A_KEY, "app.ini", principal="u1"
     )
 
-    assert extraction.metadata["unparsed"] == reason
-    assert "error" not in extraction.metadata
-    assert (
-        extraction.content
-        == kept_upload(
-            unparsed_preview(SECTION_NAMED_AS_A_KEY, reason, redacted=True),
-            MAX_STORED_EXTRACT_CHARS,
-            redact=True,
-        )[0]
+    reason = (
+        "the section [foo] is named as the key 'foo', "
+        "and a key=value reading keeps only one value per key"
     )
+    assert "error" not in extraction.metadata
+    assert extraction.metadata["unparsed"] == reason
+    meta = json.loads(extraction.metadata["extract_result_json"])["file_meta"]
+    assert _counts(meta) == _counts(ordinary) == (5, 2)
+    assert GITHUB_TOKEN not in extraction.content
+    assert "token=[REDACTED]\n" in extraction.content
+
+
+@pytest.mark.parametrize("after", ["", "x=1\n"], ids=["empty", "with-pairs"])
+def test_a_section_named_as_a_key_leaves_the_keys_masks_in_place(after):
+    """#3193 review: the header's location overwrote the key's, so the
+    grammar's mask landed at the wrong offset (``-pHunte[REDACTED]``)."""
+    key = "dsn=mysql -uroot -pHunter2Secret99 db\n"
+
+    clashing = _extract(f"{key}[dsn]\n{after}")
+    ordinary = _extract(f"{key}[other]\n{after}")
+
+    assert "dsn: mysql -uroot -p[REDACTED] db" in clashing.file_extract
+    assert "dsn: mysql -uroot -p[REDACTED] db" in ordinary.file_extract
+    assert "Hunte" not in clashing.file_extract
+    assert _counts(clashing.file_meta) == _counts(ordinary.file_meta)

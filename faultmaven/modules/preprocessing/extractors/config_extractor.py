@@ -383,7 +383,7 @@ class StructuredConfigExtractor:
                 )
             elif repeated:
                 unparsed = (
-                    f"the {repeated} repeats, and a key=value reading keeps "
+                    f"the {repeated}, and a key=value reading keeps "
                     f"only one value per key"
                 )
             else:
@@ -501,13 +501,14 @@ class StructuredConfigExtractor:
         - # comments
 
         Returns the pairs, how many lines it read (pairs and headers), how
-        many lines are neither blank nor comments, and the first key or
-        section that repeats (``None`` when none does): this reading keeps one
-        value per key, so a repeat (a systemd unit's several ``Environment=``,
-        an ``.env`` that sets a name twice, a section opened twice or named
-        as a top-level key, #3193) loses the others (#2791). Last, each other
-        non-blank, non-comment line, which it
-        drops, with its 1-based line number (#3031). And, by path, where each
+        many lines are neither blank nor comments, and what the first repeat
+        is (``None`` when none is): this reading keeps one value per key, so
+        a repeat (a systemd unit's several ``Environment=``, an ``.env`` that
+        sets a name twice, a section opened twice) loses the others (#2791).
+        A section named as a top-level key is one too, its pairs kept under
+        the next free ``name#2``, ``name#3``... (#3193). Last, each other
+        non-blank, non-comment line, which it drops, with its 1-based line
+        number (#3031). And, by path, where each
         section name, key and value it keeps starts and the key ends.
         """
         result = {}
@@ -516,6 +517,7 @@ class StructuredConfigExtractor:
         repeated: str | None = None
         dropped: list[tuple[int, str]] = []
         located: dict[tuple, tuple[int, int, int]] = {}
+        renamed: dict[str, str] = {}  # a section named as a key: its name kept
         begin = 0
 
         for number, raw in enumerate(content.split("\n"), 1):
@@ -530,13 +532,21 @@ class StructuredConfigExtractor:
             # Section header [section]
             if line.startswith("[") and line.endswith("]"):
                 read += 1
-                current_section = line[1:-1]
+                name = line[1:-1]
+                current_section = renamed.get(name, name)
+                if name and not isinstance(result.get(current_section, {}), dict):
+                    # A key's name: kept as keys that print alike are (#3193)
+                    repeated = (
+                        repeated or f"section [{name}] is named as the key {name!r}"
+                    )
+                    n = 2
+                    while f"{name}#{n}" in result:
+                        n += 1
+                    current_section = renamed[name] = f"{name}#{n}"
+                elif current_section in result:
+                    repeated = repeated or f"section [{name}] repeats"
                 located[(current_section,)] = (at + 1, at + len(line) - 1, -1)
-                if current_section in result:
-                    repeated = repeated or f"section [{current_section}]"
-                section = result.setdefault(current_section, {})
-                if not isinstance(section, dict):  # a key's name: a repeat (#3193)
-                    section = {}  # its pairs go into a dict of their own
+                result.setdefault(current_section, {})
                 continue
 
             # Key=value pair
@@ -550,9 +560,9 @@ class StructuredConfigExtractor:
                 path = (current_section, key) if current_section else (key,)
                 located[path] = (at, at + len(key), start)
 
-                target = section if current_section else result
+                target = result[current_section] if current_section else result
                 if key in target:
-                    repeated = repeated or f"key {key!r}"
+                    repeated = repeated or f"key {key!r} repeats"
                 target[key] = value
             else:
                 dropped.append((number, raw.rstrip()))
