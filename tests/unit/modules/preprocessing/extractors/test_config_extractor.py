@@ -8,9 +8,11 @@ Covers:
 """
 
 import json
+import random
 from pathlib import Path
 
 import pytest
+import yaml
 
 from faultmaven.modules.preprocessing.extractors import config_extractor
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
@@ -834,10 +836,203 @@ def test_the_grammar_reads_an_aliased_value_once(monkeypatch):
     assert read.count("list=token: abc-def-ghi") == 1
 
 
-def test_distinct_keys_over_one_aliased_value_are_too_big_to_walk():
-    """Each key with the long value is a text the grammar must read."""
-    keys = "".join(f"k{i}: *x\n" for i in range(300))
-    long = "word " * 400
-    result = _extract(f'base: &x "{long}"\n{keys}')
+# --- #3174 rebuild: route parity, the read budget, every key type (#3185) ---
 
-    assert result.file_meta["format"] != "yaml"
+ROUTES = json.loads(
+    (Path(__file__).parent / "config_redaction_oracle_3174.json").read_text()
+)["routes"]
+CA = "".join(f"  MIIB{i:02d}{'Qk' * 30}\n" for i in range(18))
+ALIASED = {
+    "scalar_under_nine_keys": f'v: &x "{"word " * 30}"\n'
+    + "".join(f"key{i}: *x\n" for i in range(9)),
+    "ca_bundle_under_five_keys": f"ca: &ca |\n  -----BEGIN CERTIFICATE-----\n{CA}"
+    "  -----END CERTIFICATE-----\n"
+    + "".join(f"hook{i}:\n  caBundle: *ca\n" for i in range(5))
+    + "postgresql:\n  password: hunter2xyz\n",
+}
+
+
+def _aliased_yaml(rng: random.Random) -> str:
+    """A YAML document whose scalar and list anchors are aliased under other
+    keys, lists of aliases nesting so that some pass main's node bound."""
+    values = ["plain", GH, "postgres://u:pw@h/db", "token=abc", f'"{"w " * 40}"']
+    lines, anchors = [], []
+    for i in range(rng.randint(1, 4)):
+        lines.append(f"a{i}: &a{i} {rng.choice(values)}")
+        anchors.append(f"a{i}")
+    for i in range(rng.randint(0, 4)):
+        items = ", ".join(f"*{rng.choice(anchors)}" for _ in range(rng.randint(1, 12)))
+        lines.append(f"l{i}: &l{i} [{items}]")
+        anchors.append(f"l{i}")
+    words = ["host", "password", "ca", "signing_key", "url", "x"]
+    for i in range(rng.randint(1, 30)):
+        lines.append(f"{rng.choice(words)}{i}: *{rng.choice(anchors)}")
+    return "\n".join(lines) + "\n"
+
+
+def _route(content: str) -> str:
+    meta = _extract(content).file_meta
+    return "unparsed" if "unparsed" in meta else meta["format"]
+
+
+def test_every_route_is_mains_where_main_does_not_raise():
+    """Pin: the oracle corpus, the delta's two alias cases and 300 generated
+    aliased documents take the route main took (captured by running main)."""
+    rng = random.Random(3174)
+    generated = [_aliased_yaml(rng) for _ in range(len(ROUTES["generated"]))]
+    corpus = [(ORACLE[n]["content"], ROUTES["oracle"][n]) for n in sorted(ORACLE)]
+    corpus += [(ALIASED[n], ROUTES["aliased"][n]) for n in sorted(ALIASED)]
+    corpus += [(c, r) for c, r in zip(generated, ROUTES["generated"]) if r != "raises"]
+
+    assert len(corpus) >= 370
+    assert {"yaml", "unparsed"} <= {route for _, route in corpus}
+    assert [route for _, route in corpus] == [_route(c) for c, _ in corpus]
+
+
+def _counted(monkeypatch) -> list[str]:
+    """Each text handed to the grammar, through the extractor's one call."""
+    read: list[str] = []
+    find = config_extractor.find_redaction_spans
+
+    def counted(text, patterns):
+        read.append(text)
+        return find(text, patterns)
+
+    monkeypatch.setattr(config_extractor, "find_redaction_spans", counted)
+    return read
+
+
+def _charged(read: list[str]) -> int:
+    return sum(len(text) + 64 for text in read)
+
+
+def test_the_grammar_reads_within_the_budget_and_redacts_what_it_cannot(monkeypatch):
+    read = _counted(monkeypatch)
+    bulk = "".join(f"  k{i}: token=v{i}\n" for i in range(4000))
+    result = _extract(f"bulk:\n{bulk}api_token_ref: plain\nhost: db\n")
+    lines = result.file_extract.split("\n")
+
+    assert _charged(read) <= config_extractor.READ_BUDGET_UNITS
+    assert result.file_meta["read_budget_reached"] is True
+    assert "  k0: token=[REDACTED]" in lines
+    assert "  k3999: [REDACTED]" in lines  # past the budget: redacted whole
+    assert not any("token=v" in line for line in lines)
+    assert "[REDACTED]: [REDACTED]" in lines  # a key it may match, masked
+    assert result.file_meta["top_level_keys"] == "bulk, [REDACTED], host"
+
+
+def test_a_key_value_file_over_the_budget_is_read_pair_by_pair(monkeypatch):
+    read = _counted(monkeypatch)
+    content = "".join(f"K{i}=token v{i:05d}\n" for i in range(20000))
+    result = _extract(content)
+
+    assert len(content) > config_extractor.READ_BUDGET_UNITS
+    assert result.file_meta["format"] == "key-value"
+    assert "dropped_lines" not in result.file_meta
+    assert content not in read  # no whole-content scan
+    assert _charged(read) <= config_extractor.READ_BUDGET_UNITS
+    assert "token v19999" not in result.file_extract
+
+
+def test_text_the_grammar_cannot_match_is_not_read_or_redacted(monkeypatch):
+    """A CJK config with no trigger, past the budget, prints as it is."""
+    read = _counted(monkeypatch)
+    content = "".join(f"键{i}: 值{'文本' * 20}{i}\n" for i in range(6000))
+    result = _extract(content)
+
+    assert len(content) > config_extractor.READ_BUDGET_UNITS
+    assert read == []
+    assert "read_budget_reached" not in result.file_meta
+    assert f"键5999: 值{'文本' * 20}5999" in result.file_extract
+
+
+def test_an_input_under_the_budget_sets_no_flag():
+    result = _extract(f"token_header: {JWT}\nhost: db\n")
+
+    assert "read_budget_reached" not in result.file_meta
+    assert result.file_extract == "token_header: [REDACTED]\nhost: db"
+
+
+@pytest.mark.parametrize(
+    ("key", "shown"),
+    [
+        ("404", "404"),
+        ("yes", "True"),
+        ("~", "None"),
+        ("2024-01-01", "2024-01-01"),
+        ("1.5", "1.5"),
+        ("0", "0"),
+    ],
+)
+def test_a_key_of_any_type_prints_as_its_text(key, shown):
+    """#3185: main raised on each. ``0`` holds a nested mapping."""
+    value = "\n  a: 1\n  b: {c: 2}" if key == "0" else " not found"
+    result = _extract(f"{key}:{value}\nsigning_key: hunter2xyz\n")
+
+    assert result.file_meta["format"] == "yaml"
+    assert result.file_extract.startswith(f"{shown}:")
+    assert "signing_key: [REDACTED]" in result.file_extract
+    assert "hunter2xyz" not in _every_field(result)
+    assert result.file_meta["top_level_keys"] == f"{shown}, signing_key"
+
+
+def test_keys_that_print_alike_both_print():
+    result = _extract('yes: 1\n"True": 2\n')
+
+    assert result.file_extract == "True: 1\nTrue#2: 2"
+
+
+LONG_INT = "0x" + "f" * 6000
+
+
+@pytest.mark.parametrize(
+    ("content", "shown"),
+    [
+        (f"big: {LONG_INT}\n", "\nbig: [REDACTED]\n"),
+        (f"big = {LONG_INT}\n", "\nbig: [REDACTED]\n"),
+        (f"big: !!set\n  ? b\n  ? {LONG_INT}\n  ? a\n", "\nbig: {0xff"),
+        (f"big: !!omap\n  - k: {LONG_INT}\n", "\nbig:\n  - (k, 0xff"),
+    ],
+    ids=["yaml", "toml", "yaml_set", "yaml_omap"],
+)
+def test_an_int_past_the_digit_limit_prints_as_hex(content, shown):
+    """#3185: main raised printing it. Its text is hex, which the opaque-value
+    rule redacts as a leaf; inside a set or a pair it prints, a set's items
+    sorted."""
+    toml = "=" in content
+    if toml:  # a TOML table's keys come first
+        result = _extract(f'host = "db"\nsigning_key = "hunter2xyz"\n{content}')
+    else:
+        result = _extract(f"host: db\n{content}signing_key: hunter2xyz\n")
+
+    assert result.file_meta["format"] == ("toml" if toml else "yaml")
+    assert shown in result.file_extract + "\n"
+    assert "signing_key: [REDACTED]" in result.file_extract
+    assert "hunter2xyz" not in _every_field(result)
+
+
+def test_the_long_int_reaches_a_parsed_int_leaf():
+    """The YAML spelling parses to an int (a decimal one would not parse)."""
+    leaf = yaml.safe_load(f"big: {LONG_INT}\n")["big"]
+
+    assert isinstance(leaf, int) and leaf.bit_length() == 24000
+
+
+def test_a_set_prints_its_items_sorted():
+    result = _extract("tags: !!set\n  ? b\n  ? 2\n  ? a\nhost: db\n")
+
+    assert result.file_extract == "tags: {2, a, b}\nhost: db"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [f"{GH}: 1\nb: 2\n", f"{GH}=1\nB=two words\nC=3\n"],
+    ids=["yaml", "key_value"],
+)
+def test_a_secret_used_as_a_key_is_masked_wherever_the_key_prints(content):
+    result = _extract(content)
+
+    assert result.file_meta["format"] == ("yaml" if ": " in content else "key-value")
+    assert "0000EXAMPLE" not in result.file_extract
+    assert "0000EXAMPLE" not in result.file_meta["top_level_keys"]
+    assert result.file_meta["top_level_keys"].startswith("[REDACTED], ")

@@ -121,7 +121,7 @@ The existing `sanitize()` and `_sanitize_text()` methods are unchanged.
 
 The sanitizer has two detection stages, both configurable through `ProtectionSettings`:
 
-**Stage 1 — Regex patterns** (`regex_patterns`, which is `SANITIZER_PATTERNS`): `SECRET_PATTERNS`, the one secret-detection set (#1980), then `NETWORK_ADDRESS_PATTERNS` (internal IPs, MAC addresses). The secrets: private keys (a block without its END line too), connection URLs with credentials (postgres, mysql, mariadb, mongodb(+srv), redis(s), amqp(s), and `user:password@` in any other URL), GitHub, GitLab (`glpat-`) and Slack tokens, `sk-`/`pk-` keys, AWS key ids and context-anchored secret keys, JWTs, `Bearer` tokens, `Authorization: Basic` credentials, and `key <separator> value` for the password, secret, token and API-key families. The knowledge document preprocessor detects with `SECRET_PATTERNS` too, so a document and case content are scanned for the same secrets, and so does every path that redacts secrets in a parsed config: the config extractor reads each value it prints with it, beside its two config-only rules ([data-preprocessing-design-specification.md](../data-processing/data-preprocessing-design-specification.md), #3174).
+**Stage 1 — Regex patterns** (`regex_patterns`, which is `SANITIZER_PATTERNS`): `SECRET_PATTERNS`, the one secret-detection set (#1980), then `NETWORK_ADDRESS_PATTERNS` (internal IPs, MAC addresses). The secrets: private keys (a block without its END line too), connection URLs with credentials (postgres, mysql, mariadb, mongodb(+srv), redis(s), amqp(s), and `user:password@` in any other URL), GitHub, GitLab (`glpat-`) and Slack tokens, `sk-`/`pk-` keys, AWS key ids and context-anchored secret keys, JWTs, `Bearer` tokens, `Authorization: Basic` credentials, and `key <separator> value` for the password, secret, token and API-key families. The knowledge document preprocessor detects with `SECRET_PATTERNS` too, so a document and case content are scanned for the same secrets. Every path that redacts secrets reads `SECRET_PATTERNS`, the config extractor included ([data-preprocessing-design-specification.md](../data-processing/data-preprocessing-design-specification.md) Appendix B, #3174).
 
 - Detection runs every pattern on the raw text, and the matches are merged into non-overlapping spans before anything is substituted (`find_redaction_spans`): what one path writes in place of a secret cannot change what is detected, and no placeholder wraps another.
 - Then it runs again on the text with each span masked by a placeholder-shaped stand-in, until the spans stop growing, so one pass finds what a second pass over its own output would: redaction is idempotent, on the sanitizer's path and the preprocessor's alike. A match can need its neighbour gone — in `10.0.0.5password=hunter2` the keyword is glued to the address, and only once the address is a `<placeholder>` is it a key. Real text settles within three rounds; a crafted chain is cut at `_MAX_MASKED_ROUNDS` and each line still growing is redacted whole. Spans that only touch stay two.
@@ -262,11 +262,11 @@ The turn's context is loaded by the service, before the engine's per-case lock (
 
 ### Single Registry Path
 
-When `SANITIZE_PII=true`, all redaction flows through one `CaseRedactionContext` per turn of a case, applied at the LLM boundary only: the prompt, each tool result, and every other model call made on the turn's behalf. There is no "double redaction". Preprocessing does not redact, and the Router's sanitizer sees only placeholders. When `SANITIZE_PII=false`, no redaction occurs at any layer.
+When `SANITIZE_PII=true`, all redaction flows through one `CaseRedactionContext` per turn of a case, applied at the LLM boundary only: the prompt, each tool result, and every other model call made on the turn's behalf. There is no "double redaction". Preprocessing does no PII redaction (a config's secrets aside, *What Redaction Does Not Touch*), and the Router's sanitizer sees only placeholders. When `SANITIZE_PII=false`, no redaction occurs at any layer.
 
 ### Not Implemented: Redaction During Preprocessing
 
-Preprocessing does not redact. An upload's persisted summary and structural index hold raw content, as the upload itself does, and are redacted like any other prompt content when they reach an LLM. Redacting at extraction time, so that the persisted preprocessing artifacts carry placeholders rather than values, would be implemented if it is needed in the future. It would have to use the same case registry, or its placeholders would disagree with the ones the inference layer assigns.
+Preprocessing does no PII redaction (a config's secrets aside, *What Redaction Does Not Touch*). An upload's persisted summary and structural index hold raw content, as the upload itself does, and are redacted like any other prompt content when they reach an LLM. Redacting at extraction time, so that the persisted preprocessing artifacts carry placeholders rather than values, would be implemented if it is needed in the future. It would have to use the same case registry, or its placeholders would disagree with the ones the inference layer assigns.
 
 ### Placeholder in User Message
 
@@ -295,7 +295,7 @@ If a user types `<IP_ADDRESS_1>` in their message, `reverse()` would replace it 
 
 ## What Redaction Does Not Touch
 
-- **Preprocessing**: builds summaries and structural indexes from raw content (see *Not Implemented* above)
+- **Preprocessing**: builds summaries and structural indexes from raw content (see *Not Implemented* above), a config's secrets aside (Storage, below)
 - **Context builder**: assembles raw content; the engine redacts downstream
 - **Router**: its pass in `route()` stays as a safety net for LLM calls the engine layer does not redact
 - **Tool implementations**: `search_file` and `deep_analysis` read raw content, and the engine redacts their results; a tool that calls a model itself redacts what it sends through the turn's context

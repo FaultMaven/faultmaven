@@ -896,6 +896,17 @@ def _present(pattern: RedactionPattern, view: str, found: Set[str]) -> bool:
     return pattern.hint is not None and pattern.hint.search(view) is not None
 
 
+def may_match(text: str, patterns: Sequence[RedactionPattern]) -> bool:
+    """False only where ``_detect`` skips every pattern, so
+    ``find_redaction_spans(text, patterns)`` is empty: no index maps no
+    view, and a pattern with neither triggers nor hint is always scanned."""
+    view = _trigger_view(text)
+    if view is None:
+        return True
+    found = _triggers_in(view, patterns)
+    return any(not (p.triggers or p.hint) or _present(p, view, found) for p in patterns)
+
+
 def _hits(pattern: RedactionPattern, view: str) -> List[int]:
     """Where ``pattern``'s triggers and hint occur in ``view``, sorted."""
     hits = []
