@@ -19,7 +19,6 @@ Configuration:
 - PRELOAD_MODELS='["BAAI/bge-m3"]': Specific models to pre-load (JSON)
 """
 
-import asyncio
 import logging
 import math
 import os
@@ -468,29 +467,11 @@ class ModelCache:
           CPUs, #2851), longer on a slower core. Triggering one from a
           request path would block the loop and trip the k8s liveness probe.
 
-        Whether the model is resident is decided by the documented policy
-        (``LAZY_LOAD_ML_MODELS`` / ``PRELOAD_MODELS``, applied in the web
-        lifespan) or by the first real embed — not by this method.
+        No serving process loads it: queries embed in the query worker
+        (``query_embedder``) and indexing in encode workers (#2905), each
+        loading it through :meth:`get_bge_m3_model` in its own process.
         """
         return self._models.get(BGE_M3_MODEL_ID)
-
-    async def aembed_query(self, text: str) -> Optional[List[float]]:
-        """Embed a SINGLE text (e.g. a search query) → one 1024-dim vector.
-
-        The async boundary for queries: the (lazy, cached) load and the
-        CPU-bound ``encode`` run on a worker thread via ``asyncio.to_thread``,
-        so the event loop never blocks. Returns ``None`` if BGE-M3 is
-        unavailable, and the caller decides what that means (search raises,
-        :mod:`faultmaven.infrastructure.embedding_guard`).
-        """
-
-        def _run() -> Optional[List[float]]:
-            model = self.get_bge_m3_model()
-            if model is None:
-                return None
-            return model.encode(text).tolist()
-
-        return await asyncio.to_thread(_run)
 
     def is_model_loaded(self, model_key: str = BGE_M3_MODEL_ID) -> bool:
         """Check if a model is already loaded in cache."""

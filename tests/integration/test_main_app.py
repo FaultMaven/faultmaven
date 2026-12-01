@@ -680,16 +680,19 @@ def test_environment_configuration_handling(booted_app_client):
 def test_application_uses_configuration_defaults(unshared_app_boot):
     """The application serves on the configuration defaults.
 
-    The environment is emptied but for a chat provider, ``REDIS_HOST`` and
-    ``SKIP_SERVICE_CHECKS``. No Redis is reachable from a test, and with the
-    checks on, composition tries a real one first (the CI jobs set the flag
-    for the same reason). A named Redis host also declines the zero-config
-    ``local`` preset, so the boot is on the settings' own defaults.
+    The environment is emptied but for a chat provider, ``REDIS_HOST``,
+    ``SKIP_SERVICE_CHECKS`` and ``PRELOAD_MODELS``. No Redis is reachable from
+    a test, and with the checks on, composition tries a real one first (the CI
+    jobs set the flag for the same reason). A named Redis host also declines
+    the zero-config ``local`` preset, so the boot is on the settings' own
+    defaults. No test preloads the model: that starts the query worker
+    (tests/conftest.py, #2905).
     """
     minimal_config = {
         "CHAT_PROVIDER": "openai",
         "REDIS_HOST": "localhost",
         "SKIP_SERVICE_CHECKS": "true",
+        "PRELOAD_MODELS": "[]",
     }
 
     with _settings_under(minimal_config, clear=True):

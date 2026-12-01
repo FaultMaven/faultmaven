@@ -26,8 +26,8 @@ itself. It lives here now, once, and every store calls it.
 **The unit-norm assumption is load-bearing.** ``cosine_from_chroma_distance``
 is only cosine because the vectors are normalized; on unnormalized vectors it
 is meaningless. That holds today at every write site because they all embed
-through ``model_cache.aembed_*`` (BGE-M3 ships a ``Normalize`` module) or from
-the pre-normalized KB pack.
+with BGE-M3 in a worker process (it ships a ``Normalize`` module), as every
+query does in the query worker, or come from the pre-normalized KB pack.
 
 **The ``l2`` assumption is load-bearing too, and cannot be fixed by declaring
 cosine.** ChromaDB silently *ignores* a ``configuration`` space that disagrees

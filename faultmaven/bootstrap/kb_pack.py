@@ -216,7 +216,7 @@ class KbPack:
 
             # Embedding-model identity guard. The pack ships build-time vectors,
             # but queries are embedded at runtime by EMBEDDING_MODEL
-            # (model_cache.BGE_M3_MODEL_ID / get_bge_m3_model). If the pack was
+            # (model_cache.BGE_M3_MODEL_ID, loaded in the query worker). If the pack was
             # built with a different embedder, its stored vectors and the runtime
             # query vectors live in different spaces and every similarity is
             # garbage — silently, because the dimension can still match. Refuse

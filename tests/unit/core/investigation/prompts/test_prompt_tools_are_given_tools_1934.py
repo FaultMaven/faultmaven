@@ -1089,7 +1089,7 @@ def test_a_toolless_terminal_prompt_makes_no_claim_about_searchability(
 # one case. The invariant: what it says is true for that case and names only
 # tools the turn gives, and the search leaves no collection behind.
 
-_EMBEDDER = "faultmaven.infrastructure.model_cache.model_cache.aembed_query"
+_EMBEDDER = "faultmaven.infrastructure.query_embedder.embed"
 
 #: What the text said before #1977. Each is false of a case whose uploads are
 #: all under ``vectorization_min_size_bytes``: those files are never indexed,

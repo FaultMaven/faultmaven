@@ -129,7 +129,7 @@ class RunbookKnowledgeBase(BaseExternalClient):
         """Find published runbooks similar to ``query_text``, within a scope.
 
         The text entry point to :meth:`search_runbooks`: embeds the query with
-        BGE-M3 (off the event loop) and delegates. One implementation serves
+        BGE-M3 (in the query worker) and delegates. One implementation serves
         both dedup callers so the refusal semantics cannot drift apart (#944:
         both callers previously concluded "no similar runbook exists" from
         searches that never ran).
@@ -167,11 +167,11 @@ class RunbookKnowledgeBase(BaseExternalClient):
         #
         # Consequence, accepted: a terminal transition during a cold start
         # refuses, and the resolution carries the "dedup could not run" caveat
-        # rather than blocking on the load. The timed-out load does run to
-        # completion and warm the cache, so the refusals stop once it finishes
-        # — but not only the first is affected: ``get_bge_m3_model`` loads under
-        # a ``threading.Lock``, so every embed attempt arriving during the
-        # window blocks on that lock and exhausts its own 10s bound too.
+        # rather than blocking on the load. The timed-out load goes on in the
+        # query worker (``query_embedder``), so the refusals stop once it
+        # finishes — but not only the first is affected: every embed arriving
+        # during the load waits for that worker and exhausts its own 10s bound
+        # too. The query is embedded on its first ``QUERY_MAX_TOKENS`` tokens.
         query_embedding = await embed_query_or_raise(
             query_text,
             subject="Runbook similarity search",

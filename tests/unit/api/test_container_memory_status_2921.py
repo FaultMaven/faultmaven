@@ -170,9 +170,12 @@ def test_the_worked_figures_at_ten_mb_one_process_two_cores(two_cores):
     # Each output limit times its caller's hold (#3122): 2 x 13 x 5
     # + 2 x (2 x 30 + 12 x 61) + 4 x (2 x 0.76 + 9 x 10) + 2 x (2 x 10 + 7 x 1)
     # + 2 x (2 x 30 + 7 x 131) MiB: 4,088.10 MiB, the gate's texts 2 x 2 x
-    # 400,000 bytes each.
-    assert status.buffers_bytes == 4_286_687_372
-    assert status.job_caps_bytes == 25_014_829_216 + 4_286_687_372
+    # 400,000 bytes each; and the query worker's request, 192 KiB, and answer,
+    # 4 x 64 KiB (#2905).
+    assert status.buffers_bytes == 4_286_687_372 + 458_752
+    # The query worker at its RLIMIT_AS, 6,656 MiB.
+    assert status.query_bytes == 6_656 * MIB
+    assert status.job_caps_bytes == 25_014_829_216 + 4_287_146_124 + 6_656 * MIB
     assert (status.serving_processes, status.upload_limit_mb, status.tier1_slots) == (
         1,
         10,
@@ -197,11 +200,11 @@ def test_a_second_serving_process_adds_its_pools_buffers_and_the_supervisor(
     one = container_memory_status(_settings(workers=1))
     two = container_memory_status(_settings(workers=2))
 
-    # One process's pools, 9,600 MiB and 2 x 984.00008 MiB, and its buffers;
-    # the encode stays once.
+    # One process's pools, 9,600 MiB and 2 x 984.00008 MiB, its buffers and
+    # its query worker; the encode stays once.
     assert (
         two.job_caps_bytes - one.job_caps_bytes
-        == 25_014_829_216 - 12_288 * MIB + 4_286_687_372
+        == 25_014_829_216 - 12_288 * MIB + 4_287_146_124 + 6_656 * MIB
     )
     assert two.unbounded_terms == ["api", "supervisor", "encode_buffers"]
     assert two.encode_without_host_lock_bytes == 24 * GIB

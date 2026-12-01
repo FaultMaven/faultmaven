@@ -27,6 +27,10 @@ import pytest
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
     KnowledgeVectorStore,
 )
+from faultmaven.infrastructure.query_embedder import (
+    QueryEmbedTimeout,
+    QueryEmbedUnavailable,
+)
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.kb_configs.unified_kb_config import UnifiedKBConfig
@@ -40,7 +44,7 @@ from tests.utils import admit_every_parent
 
 pytestmark = [pytest.mark.unit]
 
-_EMBEDDER = "faultmaven.infrastructure.model_cache.model_cache.aembed_query"
+_EMBEDDER = "faultmaven.infrastructure.query_embedder.embed"
 
 # Causes no layer of this chain is entitled to assert. The first is the
 # case-evidence text that used to be emitted for knowledge-base queries; the
@@ -100,7 +104,7 @@ def _context() -> ToolContext:
 
 @pytest.mark.asyncio
 async def test_store_search_raises_when_the_embedder_is_unavailable():
-    with patch(_EMBEDDER, new=AsyncMock(return_value=None)):
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))):
         with pytest.raises(KnowledgeBaseError, match="embedding model"):
             await _store().search(
                 collection_name="faultmaven_kb",
@@ -121,7 +125,7 @@ async def test_keyword_arm_does_not_swallow_the_availability_error():
     three lines above it — so this asserts on ``hybrid_search``, the entry the
     tool actually calls, instead of the keyword helper it delegates to.
     """
-    with patch(_EMBEDDER, new=AsyncMock(return_value=None)):
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))):
         with pytest.raises(KnowledgeBaseError):
             await _store().hybrid_search(
                 collection_name="faultmaven_kb",
@@ -169,7 +173,7 @@ async def test_keyword_loop_still_reraises_a_typed_availability_error():
 async def test_model_is_told_the_query_failed_not_that_the_kb_is_empty():
     adapter = _adapter(_store())
 
-    with patch(_EMBEDDER, new=AsyncMock(return_value=None)):
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))):
         result = await adapter.execute_with_context(
             {"question": "how do I drain a node?"}, _context()
         )
@@ -253,22 +257,15 @@ async def test_a_hanging_embedder_fails_closed_instead_of_hanging_the_turn():
     unrecoverable model load would burn ChromaDB's retry budget and trip its
     circuit breaker). That also puts it outside ``call_external``'s timeout, so
     it must carry its own: without one a cold BGE-M3 load hangs the tool call
-    all the way to the outer turn budget."""
-    import asyncio as _asyncio
-
-    from faultmaven.infrastructure import embedding_guard
-
-    async def _never_returns(_text):
-        await _asyncio.sleep(60)
-
-    with patch.object(embedding_guard, "EMBED_TIMEOUT_SECONDS", 0.05):
-        with patch(_EMBEDDER, new=_never_returns):
-            with pytest.raises(KnowledgeBaseError) as excinfo:
-                await _store().search(
-                    collection_name="faultmaven_kb",
-                    query="how do I drain a node?",
-                    where={"scope": "global"},
-                    admit=admit_every_parent,
-                )
+    all the way to the outer turn budget. The seam's deadline is
+    ``query_embedder.embed``'s, which raises ``QueryEmbedTimeout``."""
+    with patch(_EMBEDDER, new=AsyncMock(side_effect=QueryEmbedTimeout("deadline"))):
+        with pytest.raises(KnowledgeBaseError) as excinfo:
+            await _store().search(
+                collection_name="faultmaven_kb",
+                query="how do I drain a node?",
+                where={"scope": "global"},
+                admit=admit_every_parent,
+            )
 
     assert excinfo.value.error_code == "KNOWLEDGE_EMBEDDER_TIMEOUT"

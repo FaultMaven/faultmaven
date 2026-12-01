@@ -68,7 +68,7 @@ class _RecordingRunbookKB(RunbookKnowledgeBase):
 def _available_embedder():
     """These tests are about the scope predicate, not embedding availability."""
     with patch(
-        "faultmaven.infrastructure.model_cache.model_cache.aembed_query",
+        "faultmaven.infrastructure.query_embedder.embed",
         new=AsyncMock(return_value=[0.1] * 1024),
     ):
         yield

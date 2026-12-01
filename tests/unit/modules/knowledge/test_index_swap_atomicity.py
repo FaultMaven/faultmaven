@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
+from faultmaven.infrastructure.query_embedder import QueryEmbedUnavailable
 from faultmaven.models import KnowledgeBaseDocument
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
@@ -345,8 +346,8 @@ async def test_semantic_search_says_unavailable_not_zero_results():
     user.user_id = "u1"
 
     with patch(
-        "faultmaven.infrastructure.model_cache.model_cache.aembed_query",
-        new=AsyncMock(return_value=None),
+        "faultmaven.infrastructure.query_embedder.embed",
+        new=AsyncMock(side_effect=QueryEmbedUnavailable("no model")),
     ):
         result = await service.search_documents(query="drain a node", user=user)
 

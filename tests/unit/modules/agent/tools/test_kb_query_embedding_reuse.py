@@ -21,7 +21,7 @@ from tests.utils import TEST_GENERATION, admit_every_parent
 
 pytestmark = [pytest.mark.unit]
 
-_EMBEDDER = "faultmaven.infrastructure.model_cache.model_cache.aembed_query"
+_EMBEDDER = "faultmaven.infrastructure.query_embedder.embed"
 
 
 def _collection_with_hits(n: int = 5) -> MagicMock:

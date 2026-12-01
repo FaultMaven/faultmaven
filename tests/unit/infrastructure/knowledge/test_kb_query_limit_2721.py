@@ -44,7 +44,7 @@ from tests.wallclock import assert_linear_growth
 
 pytestmark = [pytest.mark.unit]
 
-_EMBEDDER = "faultmaven.infrastructure.model_cache.model_cache.aembed_query"
+_EMBEDDER = "faultmaven.infrastructure.query_embedder.embed"
 
 #: Growth windows are ``small``, ``8*small`` and ``64*small``. The first tops
 #: out at the limit; one too small to decide on a noisy runner moves up past

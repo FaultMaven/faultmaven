@@ -70,6 +70,8 @@ KNOWN_ENV_ACCESS = {
     # process's own environment, never configuration.
     "faultmaven/infrastructure/encode_worker.py": 1,
     "faultmaven/infrastructure/llm/pricing.py": 1,
+    # The query worker pins the same knobs before its load (#2905).
+    "faultmaven/infrastructure/query_worker.py": 1,
     # ``LLM_REQUEST_TIMEOUT`` beats the settings field in the one timeout
     # resolver, moved here from ``router.py`` (#2983).
     "faultmaven/infrastructure/llm/provider_timeout.py": 1,
