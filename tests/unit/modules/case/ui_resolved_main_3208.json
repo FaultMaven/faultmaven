@@ -1,0 +1,46 @@
+{
+  "case_id": "case_3208000000a1",
+  "state": "resolved",
+  "title": "DNS resolution failing",
+  "current_turn": 0,
+  "investigation_turn": 0,
+  "created_at": "2026-11-30T09:00:00Z",
+  "updated_at": "2026-12-01T08:00:00Z",
+  "resolved_at": "2026-11-30T11:30:00Z",
+  "uploaded_files_count": 0,
+  "valid_next_states": [],
+  "disposition_eligibility": null,
+  "problem_statement": "Production DNS failing",
+  "root_cause": {
+    "description": "No root cause was recorded.",
+    "root_cause_id": "unknown",
+    "category": "other",
+    "cause_assurance": "no_root",
+    "cause_overclaim": false
+  },
+  "solution_applied": {
+    "description": "No fix was recorded as executed.",
+    "applied_at": "2026-11-30T11:30:00Z",
+    "applied_by": "test-user"
+  },
+  "verification_status": {
+    "verified": false,
+    "verification_method": "Not recorded",
+    "details": "The case's outcome was not recorded."
+  },
+  "resolution_summary": {
+    "total_duration_minutes": 150,
+    "milestones_completed": 0,
+    "hypotheses_tested": 0,
+    "evidence_collected": 0,
+    "key_insights": []
+  },
+  "reports_available": [
+    {
+      "report_type": "resolution_summary",
+      "status": "auto_generated",
+      "reason": "Auto-generated on resolution"
+    }
+  ],
+  "problem_verification": null
+}

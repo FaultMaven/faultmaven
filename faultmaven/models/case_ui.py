@@ -279,8 +279,9 @@ class SolutionSummary(BaseModel):
     )
 
     applied_at: datetime = Field(
-        description="A RESOLVED case's `resolved_at`; a CLOSED case has none, so "
-        "its last update: nothing records when a fix ran"
+        description="The case's terminal time: a RESOLVED case's `resolved_at`, a "
+        "CLOSED case's `closed_at`, which a CLOSED case with no solution carries "
+        "too. Nothing records when a fix ran"
     )
 
     applied_by: str = Field(
@@ -327,8 +328,8 @@ class ResolutionSummary(BaseModel):
 
     total_duration_minutes: int = Field(
         ge=0,
-        description="Minutes from case creation to `resolved_at`; 0 for a CLOSED "
-        "case, which has no `resolved_at`",
+        description="Minutes from case creation to its terminal time: a RESOLVED "
+        "case's `resolved_at`, a CLOSED case's `closed_at`",
     )
 
     milestones_completed: int = Field(
@@ -703,8 +704,8 @@ class CaseUIResponse_Resolved(BaseModel):
     updated_at: datetime = Field(description="Last update timestamp")
 
     resolved_at: datetime = Field(
-        description="A RESOLVED case's `resolved_at`; a CLOSED case has none, so "
-        "its last update"
+        description="The case's terminal time: a RESOLVED case's `resolved_at`, a "
+        "CLOSED case's `closed_at`"
     )
 
     uploaded_files_count: int = Field(default=0, description="Number of uploaded files")

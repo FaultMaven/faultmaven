@@ -5494,7 +5494,7 @@ Different from ``valid_next_states`` — that field is which actions the user ma
 - `problem_verification` (object, optional) — Where the problem statement stood when the case ended, as on the INVESTIGATING response: a case closed as `closed_false_alarm` carries `invalidated` with its `invalidation_finding`, and a statement a revision or an edit changed carries `original_problem_statement`. Null for a case closed from INQUIRY, which confirmed no statement.
 - `reports_available` (array, optional) — The case's summary report (resolution or closure), then its runbooks, drafted or published, where the deployment runs the conversion service
 - `resolution_summary` (object, required) — Overall resolution metrics and insights
-- `resolved_at` (string, required) — A RESOLVED case's `resolved_at`; a CLOSED case has none, so its last update
+- `resolved_at` (string, required) — The case's terminal time: a RESOLVED case's `resolved_at`, a CLOSED case's `closed_at`
 - `root_cause` (object, required) — The root cause the case concluded, if any
 - `solution_applied` (object, required) — The last executed fix, as `SolutionSummary.description` states
 - `state` (string, required) — The case's terminal state, 'resolved' or 'closed'. A closed case may carry an investigation
@@ -6686,7 +6686,7 @@ Overall resolution metrics for a RESOLVED or CLOSED case.
 - `hypotheses_tested` (integer, required) — Every hypothesis except one RETIRED with no evidence linked and no chain
 - `key_insights` (array, optional) — Up to five of the concluded cause's contributing factors (its co-necessary conditions); empty without a conclusion
 - `milestones_completed` (integer, required) — Count of the milestones `CaseDetail.milestones_completed` lists. A raw count, not a fraction: milestones complete opportunistically and a case can resolve without traversing the mitigation path, so there is no fixed total to compare against.
-- `total_duration_minutes` (integer, required) — Minutes from case creation to `resolved_at`; 0 for a CLOSED case, which has no `resolved_at`
+- `total_duration_minutes` (integer, required) — Minutes from case creation to its terminal time: a RESOLVED case's `resolved_at`, a CLOSED case's `closed_at`
 
 ---
 
@@ -6894,7 +6894,7 @@ Solution information for a RESOLVED or CLOSED case.
 
 **Properties:**
 
-- `applied_at` (string, required) — A RESOLVED case's `resolved_at`; a CLOSED case has none, so its last update: nothing records when a fix ran
+- `applied_at` (string, required) — The case's terminal time: a RESOLVED case's `resolved_at`, a CLOSED case's `closed_at`, which a CLOSED case with no solution carries too. Nothing records when a fix ran
 - `applied_by` (string, required) — The case's effective driver (user_id, ADR-020 D6): nothing records who ran a fix
 - `description` (string, required) — The last fix the case's outcome record holds as executed, or 'No fix was recorded as executed.'. The record is read only when it was folded under the case's current state; otherwise this reads as no fix
 
