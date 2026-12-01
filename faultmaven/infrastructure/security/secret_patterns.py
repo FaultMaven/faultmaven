@@ -442,15 +442,16 @@ _MYSQL_CLIENT = (
 #: Not where the next attempt starts (a client, an optional closing quote, a
 #: blank or `\`-newline): no attempt reads past it, anywhere in a word.
 _N = rf"""(?!{_MYSQL_CLIENT}["']?+(?=[ \t]|\\\r?\n))"""
-#: A `-p` value a pass has already replaced: a placeholder, a marker, a stand-in.
+#: A placeholder-shaped `-p` value, as a pass writes one (a placeholder, a
+#: marker, a stand-in): read past, a raw `<password>` too.
 _READ_VALUE = (
     r"""["']?+(?:<[A-Za-z][\w-]*>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]"""
-    r"""|\[[A-Z][A-Z0-9_]*_REDACTED\])["']?+[,;.)\]}]*+(?!\S)"""
+    r"""|\[[A-Z][A-Z0-9_]*_REDACTED\])["']?+[,;.)\]}]*+(?=\s|\\\r?\n|\Z)"""
 )
 #: One word of the command: a quoted argument, read whole, or a run to a
 #: blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes the next character
-#: (`\"` is no quote). Never a glued `-p…` unless already read: that is the
-#: value, or, exempt, where the read ends.
+#: (`\"` is no quote). Never a glued `-p…` unless placeholder-shaped: that
+#: is the value, or, exempt, where the read ends.
 _COMMAND_WORD = (
     rf"""(?!-p(?!{_READ_VALUE}|\\\r?\n)\S)(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
     rf"""(?:{_N}[^'\r\n])*+'|{_N}(?:[^\s|;&"'\\]|\\{_N}[^\r\n]|(?<=>)&|&(?=>)))++"""
@@ -465,10 +466,17 @@ _NOT_A_PORT = _not_the_whole_value(
 #: line, or after one `\`-newline (between words or after `-p`), so a match
 #: ends on the line after. The first follows the client; each later one is
 #: read on from the last (``_chained``), so every value is one span.
+#: The value as ``_VALUE`` reads it, but a `\` before a newline ends it: it
+#: is the continuation, not the password (`-pS3cret\`, then `-pOther`).
+_COMMAND_VALUE = (
+    (_NOT_A_PORT + _VALUE)
+    .replace(r"\S", r"(?:[^\s\\]|\\(?!\r?\n))")
+    .replace(r"(?:\s|\Z)", r"(?:\s|\\\r?\n|\Z)")
+)
 _MYSQL_NEXT_FLAG = (
     rf"(?:[ \t]++{_COMMAND_WORD})*?(?:[ \t]*+\\\r?\n[ \t]*+"
     rf"(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)?-p(?!\\\r?\n)"
-    rf"|[ \t]++-p(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n))){_NOT_A_PORT}{_VALUE}"
+    rf"|[ \t]++-p(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n))){_COMMAND_VALUE}"
 )
 _MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
 
@@ -879,9 +887,11 @@ def _finditer(
     """``pattern.regex.finditer(text, pos, endpos)``, less the matches
     ``_flag_in_a_word`` drops. After a dropped match the scan resumes one past
     its start, so a match it covered is found, as a scan from each hit finds
-    it (``_keyed_matches``)."""
+    it (``_keyed_matches``). A match's chain (``_chained``) is one match: the
+    scan resumes at its end."""
     end = len(text) if endpos is None else endpos
-    if "flag" not in pattern.regex.groupindex:
+    flagged = "flag" in pattern.regex.groupindex
+    if not flagged and pattern.then is None:
         return pattern.regex.finditer(text, pos, end)
     matches = []
     walked = [-1, -1]
@@ -889,11 +899,11 @@ def _finditer(
         match = pattern.regex.search(text, pos, end)
         if match is None:
             break
-        if _flag_in_a_word(match, text, walked):
+        if flagged and _flag_in_a_word(match, text, walked):
             pos = match.start() + 1
             continue
-        matches.append(match)
-        pos = max(match.end(), match.start() + 1)
+        matches.extend(_chained(pattern, text, match))
+        pos = max(matches[-1].end(), match.start() + 1)
     return matches
 
 
@@ -922,8 +932,10 @@ def _keyed_matches(
 ) -> List["re.Match[str]"]:
     """``finditer`` for a keyed pattern, trying only where its match can
     start — each hit, in order: leftmost first, and the next try from where
-    the last match ended, as ``finditer`` does. A match ``_flag_in_a_word``
-    drops is no match: the next hit is tried, even inside it."""
+    the last match ended, as ``finditer`` does — a chain's last (``_chained``),
+    so no hit inside a value a chain read starts another over the same text.
+    A match ``_flag_in_a_word`` drops is no match: the next hit is tried, even
+    inside it."""
     matches = []
     resume = 0
     flagged = "flag" in pattern.regex.groupindex
@@ -932,8 +944,8 @@ def _keyed_matches(
         if start >= resume:
             match = pattern.regex.match(text, start)
             if match and not (flagged and _flag_in_a_word(match, text, walked)):
-                matches.append(match)
-                resume = match.end()
+                matches.extend(_chained(pattern, text, match))
+                resume = matches[-1].end()
     return matches
 
 
@@ -1161,9 +1173,7 @@ def _detect(
         group = pattern.span_group
         entity_type = pattern.entity_type
         names_a_value = pattern.names_a_value
-        for match in (
-            link for found in matches for link in _chained(pattern, text, found)
-        ):
+        for match in matches:
             start, end = match.span(group)
             if start == -1:  # the span group did not take part
                 start, end = match.span()

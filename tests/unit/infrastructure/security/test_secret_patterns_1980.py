@@ -1845,8 +1845,9 @@ def _reference_matches(pattern, view: str) -> list:
     except a command-line flag match (its ``flag`` group took part) whose
     word does not start with ``-``: dropped, and the scan goes on one past
     its start (#2025). The word is the run of ``[A-Za-z0-9_.-]`` ending at the
-    key, found from scratch each time, nothing cached."""
-    if "flag" not in pattern.regex.groupindex:
+    key, found from scratch each time, nothing cached. A match and its links
+    (``_links``, #3175) are one match: the scan goes on from the last."""
+    if "flag" not in pattern.regex.groupindex and pattern.then is None:
         return list(pattern.regex.finditer(view))
     matches = []
     pos = 0
@@ -1856,27 +1857,26 @@ def _reference_matches(pattern, view: str) -> list:
             break
         word = re.search(r"[A-Za-z0-9_.-]*\Z", view[: match.start()]).group()
         long_option = view[max(match.start() - 2, 0) : match.start()] == "--"
-        if match.start("flag") != -1 and not (long_option or word.startswith("-")):
+        flag = "flag" in pattern.regex.groupindex and match.start("flag") != -1
+        if flag and not (long_option or word.startswith("-")):
             pos = match.start() + 1
             continue
-        matches.append(match)
-        pos = max(match.end(), match.start() + 1)
+        matches.extend(_links(pattern, view, match))
+        pos = max(matches[-1].end(), match.start() + 1)
     return matches
 
 
-def _with_links(pattern, view: str, matches: list) -> list:
-    """Each match, then ``pattern.then`` read on from its end, match after
+def _links(pattern, view: str, match) -> list:
+    """``match``, then ``pattern.then`` read on from its end, match after
     match, while the run crosses at most one newline (#3175)."""
-    found = []
-    for match in matches:
-        found.append(match)
-        newlines = match.group().count("\n")
-        while pattern.then is not None:
-            link = pattern.then.match(view, found[-1].end())
-            if link is None or newlines + link.group().count("\n") > 1:
-                break
-            newlines += link.group().count("\n")
-            found.append(link)
+    found = [match]
+    newlines = match.group().count("\n")
+    while pattern.then is not None:
+        link = pattern.then.match(view, found[-1].end())
+        if link is None or newlines + link.group().count("\n") > 1:
+            break
+        newlines += link.group().count("\n")
+        found.append(link)
     return found
 
 
@@ -1887,7 +1887,7 @@ def _reference_spans(text: str, patterns) -> list:
 
     def scan(view: str) -> None:
         for priority, pattern in enumerate(patterns):
-            for match in _with_links(pattern, view, _reference_matches(pattern, view)):
+            for match in _reference_matches(pattern, view):
                 start, end = match.span(pattern.span_group)
                 if start == -1:
                     start, end = match.span()
@@ -2105,6 +2105,10 @@ _HOSTILE = {
     "mysql-escaped-clients-unmapped": (lambda n: "İ " + '\\mysql \\"' * n, 64, 1),
     "mysql-chained-values": (lambda n: "mysql " + "-pA " * n, 64, 1),
     "mysql-key-clients": (lambda n: "a=mysql " * n, 64, 1),
+    # The #3183 delta: a client inside a value a chain read starts no chain
+    # of its own over the same text.
+    "mysql-clients-in-values": (lambda n: "mysql" + " -p/mysql" * n, 64, 1),
+    "mysql-clients-in-quoted-values": (lambda n: "mysql" + ' -p"x mysql"' * n, 64, 1),
 }
 
 
@@ -2493,8 +2497,8 @@ _MYSQL_COSTS = [
     ("mysql \\\n -u root \\\n -pS3cret", []),
     ("mysql \\\n -u root -p\\\nS3cret", []),
     # R6: a client and a blank inside a quoted argument stop the read; an
-    # exempt `-p` word no pass replaced is not passed; tails; a capitalised
-    # client.
+    # exempt `-p` word that is not placeholder-shaped is not passed; tails; a
+    # capitalised client.
     ('mysql -e "use mysql ; select 1" -pS3cret', []),
     ("mysql -p3306 -pS3cret", []),
     ("mysql -uroot -p`cat pw`", ["`cat"]),
@@ -2520,6 +2524,10 @@ _MYSQL_EVERY_VALUE = [
     ('mysql -p"a b" -pX9y', ["a b", "X9y"]),
     ("mysql -p'' -pS3cret", ["''", "S3cret"]),
     ("mysql -pS3cret \\\n -pOther", ["S3cret", "Other"]),
+    # The #3183 delta: a `\` glued to a value is the continuation.
+    ("mysql -pS3cret\\\n  -pOther", ["S3cret", "Other"]),
+    ("mysql -uroot -pS3cret\\\n  -h db -pOther", ["S3cret", "Other"]),
+    ("mysql -p'S3cret'\\\n  -pOther", ["S3cret", "Other"]),
     ("mysql -pS3cret | grep -pfoo", ["S3cret"]),
     ("mysql --token=x&y -pS3cret", ["x&y", "S3cret"]),
     ("mysql --token=a|b -pS3cret", ["a|b", "S3cret"]),
