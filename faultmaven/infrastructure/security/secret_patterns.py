@@ -7,6 +7,7 @@ import re
 import string
 from dataclasses import dataclass, field
 from typing import (
+    Any,
     Callable,
     Dict,
     Iterable,
@@ -848,6 +849,14 @@ NETWORK_ADDRESS_PATTERNS: Tuple[RedactionPattern, ...] = (
     ),
 )
 
+#: The argument-list rule alone (#3180), for a reader that writes a parsed list
+#: as one list text: no other rule then reads across its items.
+ARGUMENT_LIST_PATTERNS: Tuple[RedactionPattern, ...] = tuple(
+    p
+    for p in SECRET_PATTERNS
+    if p.then is not None and p.then.pattern == _LIST_NEXT_FLAG
+)
+
 #: The sanitizer's regex half: every secret, then the network identifiers.
 SANITIZER_PATTERNS: Tuple[RedactionPattern, ...] = (
     SECRET_PATTERNS + NETWORK_ADDRESS_PATTERNS
@@ -894,6 +903,30 @@ def _present(pattern: RedactionPattern, view: str, found: Set[str]) -> bool:
     if not found.isdisjoint(pattern.triggers):
         return True
     return pattern.hint is not None and pattern.hint.search(view) is not None
+
+
+#: Each pattern set's skip, by the set's identity: one search for any of its
+#: triggers, its hints, and whether a pattern is scanned whatever the text.
+_SKIPS: Dict[int, Tuple[Sequence[RedactionPattern], Any, Tuple[Any, ...], bool]] = {}
+
+
+def may_match(text: str, patterns: Sequence[RedactionPattern]) -> bool:
+    """False only where ``_detect`` skips every pattern, so
+    ``find_redaction_spans(text, patterns)`` is empty: no index maps no
+    view, and a pattern with neither triggers nor hint is always scanned."""
+    skip = _SKIPS.get(id(patterns))
+    if skip is None or skip[0] is not patterns:
+        union = sorted({t for pattern in patterns for t in pattern.triggers})
+        skip = _SKIPS[id(patterns)] = (
+            patterns,
+            re.compile("|".join(map(re.escape, union))) if union else None,
+            tuple(pattern.hint for pattern in patterns if pattern.hint is not None),
+            any(not (pattern.triggers or pattern.hint) for pattern in patterns),
+        )
+    view = text.lower() if text.isascii() else _trigger_view(text)
+    if view is None or skip[3] or (skip[1] and skip[1].search(view)):
+        return True
+    return bool(skip[2]) and any(hint.search(view) for hint in skip[2])
 
 
 def _hits(pattern: RedactionPattern, view: str) -> List[int]:

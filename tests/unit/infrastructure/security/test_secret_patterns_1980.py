@@ -1325,6 +1325,17 @@ def test_gating_finds_what_an_ungated_scan_finds(text):
     )
 
 
+def test_may_match_clears_only_text_with_no_span():
+    """``may_match`` is the gating's own skip (#3174): where it is false, the
+    grammar finds nothing, over the same corpus, so no clearing hides a match."""
+    texts = [r[1] for r in POSITIVE] + NEGATIVE + _UNICODE + _CONTINUED
+    cleared = [t for t in texts if not secret_patterns.may_match(t, SECRET_PATTERNS)]
+
+    assert len(cleared) > 20  # it clears ordinary text
+    assert all(not find_redaction_spans(t, SECRET_PATTERNS) for t in cleared)
+    assert all(secret_patterns.may_match(r[1], SECRET_PATTERNS) for r in POSITIVE)
+
+
 def test_the_gating_controls_detect_something():
     """Positive control for the test above: the folded spellings ARE matched,
     so agreeing with the ungated scan is not agreeing on nothing."""
