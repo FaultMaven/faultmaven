@@ -278,7 +278,7 @@ WITHHELD = (
     "so none of it is shown here.]"
 )
 _SPACE, _INDENT = re.compile(r"\s"), re.compile(r"[ \t]*")
-_PRIVATE_KEY = re.compile(_PEM_BEGIN)
+_PRIVATE_KEY = re.compile(_PEM_BEGIN, re.IGNORECASE)
 
 logger = logging.getLogger(__name__)
 
@@ -370,15 +370,15 @@ def _edge_spans(text: str, head: int, start: int) -> list[tuple[int, int]]:
         spans.append(
             (start, match.start() if (match := _SPACE.search(text, start)) else n)
         )
-    begin = text.rfind("-----BEGIN", 0, head)
-    if (
-        _PRIVATE_KEY.match(text, begin)
-        and text.find("-----END", begin, head + margin) < 0
-    ):
+    begins, ends = re.compile("-----BEGIN", re.I), re.compile("-----END", re.I)
+    begin = max((m.start() for m in begins.finditer(text, 0, head)), default=-1)
+    if _PRIVATE_KEY.match(text, begin) and not ends.search(text, begin, head + margin):
         spans.append((begin, head))
-    begin = text.rfind("-----BEGIN", 0, start)
-    if begin > text.rfind("-----END", 0, start) and _PRIVATE_KEY.match(text, begin):
-        end = text.find("\n", text.find("-----END", begin) % (n + 1))
+    begin = max((m.start() for m in begins.finditer(text, 0, start)), default=-1)
+    last_end = max((m.start() for m in ends.finditer(text, 0, start)), default=-1)
+    if begin > last_end and _PRIVATE_KEY.match(text, begin):
+        found = ends.search(text, begin)
+        end = text.find("\n", found.start() if found else n)
         spans.append((start, end % (n + 1)))
     return spans + [(start, _block_end(text, start))]
 

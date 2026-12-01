@@ -282,6 +282,16 @@ def _pem(size: int, prefix: str = "", suffix: str = "") -> tuple[str, str]:
     )
 
 
+def _relabel(pem: tuple[str, str], begin: str, end: str) -> tuple[str, str]:
+    """``pem`` with its armour lines written ``-----<begin>-----`` and ``-----<end>-----``."""
+    text = (
+        pem[0]
+        .replace("BEGIN RSA PRIVATE KEY", begin)
+        .replace("END RSA PRIVATE KEY", end)
+    )
+    return text, pem[1]
+
+
 def _shown(stored: str, secret: str) -> bool:
     """Whether any 8 characters of ``secret`` survive in ``stored``."""
     grams = {stored[i : i + 8] for i in range(len(stored) - 7)}
@@ -319,6 +329,18 @@ def _edge_cases():
         "pem-commented": commented,
         "pem-quoted": quoted,
         "pem-folded": folded,
+        "pem-mixed-case": _relabel(
+            _pem(40_000), "BEGIN Rsa Private Key", "END Rsa Private Key"
+        ),
+        "pem-encrypted": _relabel(
+            _pem(40_000), "BEGIN ENCRYPTED private key", "END ENCRYPTED private key"
+        ),
+        "pem-commented-lowercase": _relabel(
+            _pem(40_000, "# "), "begin openssh private key", "end openssh private key"
+        ),
+        "pem-lowercase": _relabel(
+            _pem(40_000), "begin openssh private key", "end openssh private key"
+        ),
         "block-scalar": (block, body),
         "block-scalar-blank-line": (block.replace(": |\n", ": |\n\n", 1), body),
         "url": (f"url: postgres://admin:{url}@db.internal/app\n", url),
