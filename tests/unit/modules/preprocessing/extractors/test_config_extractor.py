@@ -257,7 +257,9 @@ client = {{
         """keycloak_url is a service URL, not a secret."""
         config = json.dumps({"keycloak_url": "https://keycloak.example.com"})
         result = extractor.extract(config)
-        assert "https://keycloak.example.com" in result.file_extract
+        assert result.file_extract.splitlines() == [
+            "keycloak_url: https://keycloak.example.com"
+        ]
 
     def test_key_format_not_redacted(self, extractor):
         """key_format describes a format, not a credential."""
