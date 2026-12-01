@@ -481,11 +481,14 @@ def _exempt_to(end: str, part: str) -> str:
 #: `-pOther`), ending before `;`, `|` or `&` and a client. A quoted value or
 #: argument (``argq``: `"-pS3cret"`, `\"-pS3cret\"` in a JSON string; `\` is
 #: literal inside `'`) ends at its closing quote, and is exempt to there, only
-#: where that quote and punctuation glued to it end the word (``_CLOSED``: a
-#: blank, or `;`, `|` or `&` glued to a client's bare name; for a quoted
-#: argument, a redirection that is not a placeholder too); otherwise its value
-#: runs on to the word's. Inside closed quotes the blank-ended exemptions do
-#: not apply: `"-p3306 S3cret"` is read.
+#: where that quote and punctuation glued to it (`,;)]}`) end the word
+#: (``_CLOSED``): a blank, a continuation or the end (`"-p3306"; mysql -pB`
+#: keeps `3306`), `|` or `&` glued to a client's bare name (`"-pA"|mysql`),
+#: and after a quoted argument a redirection that is not a placeholder
+#: (`"-p${PW}"<dump.sql`, but `"-p${PW}"<x>` reads `${PW}"<x>`). Otherwise its
+#: value runs on to the word's, `;` glued to anything included (`"-p3306";echo`
+#: reads `3306";echo`, `"-ptrue";mysql` reads `true"`). Inside closed quotes
+#: the blank-ended exemptions do not apply: `"-p3306 S3cret"` is read.
 _CLOSED = rf"[,;)\]}}]*+(?=(?(argq)(?!{_PLACEHOLDER})[<>]|(?!))|(?:\s|\Z))"
 _DQ, _SQ = r'\\[^\r\n]|[^"\\\r\n]', r"''|[^'\r\n]"
 _ARGQ_PART = r"(?!(?P=argq))(?(argsq)[^\r\n]|(?:\\[^\r\n]|[^\\\r\n]))"

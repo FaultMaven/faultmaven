@@ -1082,6 +1082,10 @@ MYSQL_LINES = [
     'mysql "-p${PW}"',
     'mysql "-p$(cat /x)"',
     'mysql -p"3306" db',
+    # Where a closing quote ends the word (#3189's exception delta): a `;`
+    # before a blank or the end, a continuation.
+    'mysql "-p3306";',
+    'mysql "-p3306"\\\n -h db',
     '["mysql", "-p$(cat /run/secrets/pw)"]',
     "['mysql', '-p{{ .Values.pw }}']",
     "[mysql, -p$(cat /x)]",
@@ -2001,6 +2005,13 @@ def test_the_finder_agrees_with_an_independent_reference():
         'mysql -p"${PW}">o -h db -pB',
         'mysql "-p<X> S3cret"',
         'mysql "-pA","x" -p"x"y db',
+        'mysql "-p3306";echo hi',
+        'mysql "-ptrue";mysql -pB',
+        'mysql -p"3306";mysql -pB',
+        'mysql "-p${PW}"<x> -pB',
+        'mysql "-p3306"; mysql -pB',
+        'mysql "-pA"|mysql -pB',
+        'mysql "-p${PW}"<dump.sql -pB',
     ],
 )
 def test_a_shape_the_round_three_fuzz_found_is_idempotent(sanitizer, text):
@@ -2616,6 +2627,14 @@ _MYSQL_COSTS = [
     ('{"cmd": "mysql -pS3cret", "u": "b"}', ['S3cret", "u": "b"}']),
     # A list's exempt element whose shell word goes on (`-p${{ x }},db]`).
     ('["mysql" , "-p${{ secrets.PW }}","db"]', ['${{ secrets.PW }}","db"]']),
+    # A `;` glued to anything after a closing quote, a client's name
+    # included, runs the value on; a placeholder-shaped `<…>` is no
+    # redirection.
+    ('mysql "-p3306";echo hi', ['3306";echo']),
+    ('mysql "-pWv5";echo hi', ['Wv5";echo']),
+    ('mysql "-ptrue";mysql -pQz7', ['true"', "Qz7"]),
+    ('mysql -p"3306";mysql -pQz7', ['3306"', "Qz7"]),
+    ('mysql "-p${PW}"<x> -pQz7', ['${PW}"<x>', "Qz7"]),
     (
         'mysql "-p<PASSWORD_0123456789abcdef>","db"',
         ['<PASSWORD_0123456789abcdef>","db"'],
@@ -2688,6 +2707,12 @@ _MYSQL_EVERY_VALUE = [
     ('mysql -p"${PW}">o -h db -pQz7', ['${PW}">o', "Qz7"]),
     ("mysql -p'${PW}'>o -pQz7", ["${PW}'>o", "Qz7"]),
     ('mysql -p"true"<in -pQz7', ['true"<in', "Qz7"]),
+    # A closing quote before `; ` or `|`/`&` and a client ends the word.
+    ('mysql "-p3306"; mysql -pQz7', ["Qz7"]),
+    ('mysql "-pWv5"; mysql -pQz7', ["Wv5", "Qz7"]),
+    ('mysql "-pWv5"|mysql -pQz7', ["Wv5", "Qz7"]),
+    ('mysql "-pWv5"&mysql -pQz7', ["Wv5", "Qz7"]),
+    ('mysql "-p${PW}"<dump.sql -pQz7', ["Qz7"]),
 ]
 
 
