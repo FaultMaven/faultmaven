@@ -697,13 +697,48 @@ def test_the_key_rule_reads_a_suffix_as_written(key):
     assert not extractor._is_secret_key("secretid")
 
 
-@pytest.mark.parametrize("key", ["clientSecret", "clientSecretValue", "dbPassword2"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "clientSecret",
+        "clientSecretValue",
+        "dbPassword2",
+        "DB_PWD2",
+        "db_passphrase",
+        "pwd",
+    ],
+)
 def test_a_key_the_grammar_reads_by_its_name_masks_a_multi_word_value_whole(key):
     """The #3209 review: the grammar's value is one run (`correct`); the key
     rule reads the key as the grammar does, so the whole value is masked."""
     result = _extract(json.dumps({key: "correct horse battery staple", "host": "db"}))
 
     assert result.file_extract == f"{key}: [REDACTED]\nhost: db"
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("password2", "Password1="), ("token_2", "abctoken=123"),
+        ("password_old", "Mypassword=1x"), ("api_key2", "k_api_key=1"),
+        ("password_old", "xpassword=yes"), ("password_new", "Pa$$password="),
+        ("password_old", "apassword:"), ("password_old", "password: hunter2"),
+        ("token_2", "token: abc123xyz"), ("password_old", "hunter2password: x9"),
+    ],
+)  # fmt: skip
+def test_a_suffixed_key_whose_value_holds_a_family_key_is_redacted_whole(key, value):
+    """The #3209 delta: the outer key's value and the inner key's are one."""
+    result = _extract(json.dumps({key: value, "host": "db"}))
+
+    assert result.file_extract == f"{key}: [REDACTED]\nhost: db"
+
+
+@pytest.mark.parametrize("key", ["PWD", "OLDPWD", "pwd_2"])
+def test_a_path_under_a_pwd_key_is_kept_as_the_grammar_keeps_it(key):
+    """The #3209 delta: `pwd` is also the working directory."""
+    result = _extract(json.dumps({key: "/home/app", "host": "db"}))
+
+    assert result.file_extract == f"{key}: /home/app\nhost: db"
 
 
 @pytest.mark.parametrize("key", sorted(DESCRIPTIVE_KEYS))

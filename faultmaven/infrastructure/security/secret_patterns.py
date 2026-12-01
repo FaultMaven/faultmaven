@@ -320,28 +320,17 @@ def key_suffix(descriptive: str) -> str:
 def _keys(keywords: str, descriptive: str) -> Tuple[str, str, str, str]:
     """A family's keyword, as a bare key and as a compound key (see
     ``_keyed_secret``), and what follows either: a suffix (``key_suffix``),
-    then an optional `_`/`-`. The empty ``named`` group marks a suffix that
-    holds a letter (``password_old``, not ``password2``), and ``suffixed``
-    any suffix (``_NOT_THE_NEXT_KEY``)."""
+    then any run of `_`/`-` (``PASSWORD__=``). The empty ``named`` group marks
+    a suffix that holds a letter (``password_old``, not ``password2``), and
+    ``suffixed`` any suffix (``_inner_key``)."""
     key = rf"(?:{keywords})"
     bare = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY}){key}"
     compound = rf"(?<=[A-Za-z0-9_])(?<!{ESCAPED_CONTROL})(?<!%[0-9A-Fa-f]{{2}}){key}"
     tail = (
         r"(?:(?=[_#-]*+[\[A-Za-z0-9]|\.[0-9])(?P<suffixed>))?+"
-        rf"(?:(?=[_#.\[\]0-9-]*+[A-Za-z])(?P<named>))?+{key_suffix(descriptive)}[_-]?"
+        rf"(?:(?=[_#.\[\]0-9-]*+[A-Za-z])(?P<named>))?+{key_suffix(descriptive)}[_-]*+"
     )
     return key, bare, compound, tail
-
-
-def _not_the_next_key(keywords: str, descriptive: str) -> str:
-    """After a suffixed key, not a value that holds the family's next key and
-    its separator (`password_old: password: hunter2`, `x=apassword: b`): main
-    never read the first key, so the second's value is read, as main read it
-    (#3201). The read stops at that key, where the next try starts."""
-    return (
-        rf"(?(suffixed)(?!\S*?(?:{keywords}){key_suffix(descriptive)}[_-]?"
-        rf"{_KEY_QUOTE}(?:=|[ \t]*+:|[ \t]++=)))"
-    )
 
 
 def _keyed_secret(keywords: str, descriptive: str, value_guard: str = "") -> str:
@@ -382,7 +371,6 @@ def _keyed_secret(keywords: str, descriptive: str, value_guard: str = "") -> str
     )
     return (
         rf"(?:(?:{bare}|{compound}(?P<compound>)){tail}{separator}{_COUNT_GUARD}"
-        rf"{_not_the_next_key(keywords, descriptive)}"
         rf"|(?<=-){key}(?P<flag>)[ \t]++(?![:=])(?-i:(?!{_PROSE_VALUE})))"
         rf"{value_guard}{_VALUE}"
     )
@@ -488,9 +476,17 @@ _NOT_A_K8S_REF = _not_the_whole_value(r"(?-i:[a-z0-9][-a-z0-9]+/[a-z0-9][-.a-z0-
 #: directory, not a password — as a title's scrub writes it too, its parts
 #: marked (`PWD=[path][email]`, ``_sanitize_title_content``), so a scrubbed
 #: title stays as it is. `pwd=/x$Q9!` is a password.
-_NOT_A_PATH = _not_the_whole_value(
-    r"(?:[/~]|~?(?-i:\[path\]))(?:[\w./@+-]|(?-i:\[[a-z][a-z0-9_]*\]))*+"
-)
+_PATH = r"(?:[/~]|~?(?-i:\[path\]))(?:[\w./@+-]|(?-i:\[[a-z][a-z0-9_]*\]))*+"
+_NOT_A_PATH = _not_the_whole_value(_PATH)
+_WHOLE_PATH = re.compile(_PATH)
+
+
+def is_path(value: str) -> bool:
+    """Whether ``value``, whole, is a path as ``pwd``'s guard reads one: the
+    config extractor and the sanitizer's dict keys spare `PWD=/home/app` too."""
+    return _WHOLE_PATH.fullmatch(value) is not None
+
+
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
 #: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
 #: `\nmysql` in a JSON string, a recipe's `@mysql`, `CMD=mysql`; not
@@ -1082,7 +1078,7 @@ def _finditer(
     ``_flag_in_a_word`` drops. After a dropped match the scan resumes one past
     its start, so a match it covered is found, as a scan from each hit finds
     it (``_keyed_matches``). A match's chain (``_chained``) is one match: the
-    scan resumes at its end."""
+    scan resumes at its end, or at ``_inner_key``'s try."""
     end = len(text) if endpos is None else endpos
     flagged = "flag" in pattern.regex.groupindex
     if not flagged and pattern.then is None:
@@ -1097,7 +1093,8 @@ def _finditer(
             pos = match.start() + 1
             continue
         matches.extend(_chained(pattern, text, match))
-        pos = max(matches[-1].end(), match.start() + 1)
+        inner = _inner_key(pattern, text, match)
+        pos = inner if inner is not None else max(matches[-1].end(), match.start() + 1)
     return matches
 
 
@@ -1121,25 +1118,50 @@ def _chained(
     return links
 
 
+def _inner_key(
+    pattern: RedactionPattern, text: str, match: "re.Match[str]"
+) -> Optional[int]:
+    """After a keyed match whose key took a suffix, the last trigger inside
+    its value, where the next try starts, else None (#3201). Main never read
+    the suffixed key, so a family key inside its value is read too, the spans
+    merged (`password_old=Mypassword=1x`, `password_old: password: hunter2`
+    reads `password:` and `hunter2`): one more try per match. A quoted value
+    holds its keys' values, so it takes no try."""
+    if pattern.scope != "keyed" or "suffixed" not in pattern.regex.groupindex:
+        return None
+    if match.start("suffixed") == -1 or match.start("quote") != -1:
+        return None
+    start, end = match.span(pattern.span_group)
+    view = _trigger_view(text[start:end])
+    if view is None:  # no index maps
+        return None
+    last = max(view.rfind(trigger) for trigger in pattern.triggers)
+    return start + last if last != -1 else None
+
+
 def _keyed_matches(
     pattern: RedactionPattern, text: str, hits: List[int]
 ) -> List["re.Match[str]"]:
     """``finditer`` for a keyed pattern, trying only where its match can
     start — each hit, in order: leftmost first, and the next try from where
     the last match ended, as ``finditer`` does — a chain's last (``_chained``),
-    so no hit inside a value a chain read starts another over the same text.
-    A match ``_flag_in_a_word`` drops is no match: the next hit is tried, even
-    inside it."""
+    so no hit inside a value a chain read starts another over the same text,
+    but for ``_inner_key``'s one try. A match ``_flag_in_a_word`` drops is no
+    match: the next hit is tried, even inside it."""
     matches = []
     resume = 0
     flagged = "flag" in pattern.regex.groupindex
     walked = [-1, -1]
     for start in hits:
-        if start >= resume:
+        if start < resume:
+            continue
+        while start is not None:
             match = pattern.regex.match(text, start)
-            if match and not (flagged and _flag_in_a_word(match, text, walked)):
-                matches.extend(_chained(pattern, text, match))
-                resume = matches[-1].end()
+            if not match or (flagged and _flag_in_a_word(match, text, walked)):
+                break
+            matches.extend(_chained(pattern, text, match))
+            resume = matches[-1].end()
+            start = _inner_key(pattern, text, match)
     return matches
 
 

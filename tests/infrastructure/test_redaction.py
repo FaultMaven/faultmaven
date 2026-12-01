@@ -362,6 +362,16 @@ class TestDictKeySensitivity:
         out = DataSanitizer().sanitize(dict.fromkeys(keys, "plainvalue1"))
         assert out == keys
 
+    def test_a_path_under_a_pwd_key_is_kept(self):
+        """#3201: the grammar's `pwd` path guard holds for dict keys too."""
+        paths = {"OLDPWD": "/home/app", "PWD": "~/src", "db_pwd2": "/srv"}
+        assert DataSanitizer().sanitize(paths) == paths
+        out = DataSanitizer().sanitize({"OLDPWD": "S3cr3t!x", "DB_PWD2": "a b"})
+        assert out == {
+            "OLDPWD": "[PASSWORD_REDACTED]",
+            "DB_PWD2": "[PASSWORD_REDACTED]",
+        }
+
     def test_benign_keys_not_flagged(self):
         sanitizer = DataSanitizer()
         out = sanitizer.sanitize(

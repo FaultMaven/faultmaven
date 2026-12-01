@@ -1931,15 +1931,65 @@ def test_a_marker_glued_to_a_secret_word_is_no_suffix():
         assert redact_sensitive_content(once)[0] == once, text
 
 
-#: Inputs where a suffixed key is followed by the family's next key, whose
-#: value main read (the #3209 review).
-_NEXT_KEYS = [
-    "password_old: password: hunter2",
-    "token_2: token: abc123xyz",
-    "set secretId=secret = Sup3rS3cret",
-    "password_old=password : hunter2",
-    "password_old=hunter2password: x9",
+#: A suffixed key whose value holds a family key (the #3209 delta): (text,
+#: what must not survive). The outer value and the inner key's value are
+#: both read, merged, so neither goes clear and every span main found stays.
+_INNER_KEYS = [
+    ("password2=Password1=", ["Password1="]),
+    ("password_old=Password1= here", ["Password1="]),
+    ("token_2=abctoken=123", ["abctoken=123"]),
+    ("password_old=Mypassword=1x", ["Mypassword=1x"]),
+    ("api_key2=k_api_key=1", ["k_api_key=1"]),
+    ("password_old=xpassword=yes", ["xpassword=yes"]),
+    ("password_new=Pa$$password=", ["Pa$$password="]),
+    ("password_old=apassword:", ["apassword:"]),
+    ('{"password2": "Password1="}', ["Password1="]),
+    ("password_old: password: hunter2", ["password:", "hunter2"]),
+    ("token_2: token: abc123xyz", ["token:", "abc123xyz"]),
+    ("set secretId=secret = Sup3rS3cret", ["secret", "Sup3rS3cret"]),
+    ("password_old=password : hunter2", ["password", "hunter2"]),
+    ("password_old=hunter2password: x9", ["hunter2password:", "x9"]),
 ]
+_NEXT_KEYS = [text for text, _ in _INNER_KEYS]
+#: The `key=value` ones on the next line and as a YAML block, where the
+#: value line is read whole.
+_INNER_KEYS += [
+    (spelling.format(*text.split("=", 1)), [text.split("=", 1)[1].split()[0]])
+    for text, _ in _INNER_KEYS[:7]
+    for spelling in ("{}:\n    {}", "{}: |\n  {}\n")
+]
+
+
+@pytest.mark.parametrize("text,fragments", _INNER_KEYS)
+def test_a_family_key_inside_a_suffixed_keys_value_adds_its_span(
+    sanitizer, text, fragments
+):
+    covered: set = set()
+    for span in find_redaction_spans(text, SANITIZER_PATTERNS):
+        covered.update(range(span.start, span.end))
+    for fragment in fragments:
+        at = text.rindex(fragment)
+        assert covered >= set(range(at, at + len(fragment))), (fragment, _spans(text))
+    for out in (
+        sanitizer.apply_regex_redaction(text, {}),
+        redact_sensitive_content(text)[0],
+    ):
+        assert [f for f in fragments if text.count(f) == 1 and f in out] == []
+        if text.startswith("{"):  # a quoted value takes no inner try: still JSON
+            json.loads(out)
+
+
+@pytest.mark.parametrize(
+    "text", ["PASSWORD__=x9z", "password--: x9z", "PASSWORD__:\n    x9z"]
+)
+def test_a_run_of_underscores_or_dashes_before_the_separator_is_read(text):
+    """The #3209 delta: as a boundary run follows a secret word, so may a run
+    before its separator; `password_=` reads as before."""
+    assert _spans(text) == [("PASSWORD", "x9z")]
+    assert _spans("password--: |\n  x9z\n") == [("PASSWORD", "x9z")]
+    assert _spans("password_=x9z") == [("PASSWORD", "x9z")]
+
+
 #: Every span `SECRET_PATTERNS` found on `main` (13a0bf7dd) in ``_corpus()``,
 #: captured by running that commit's grammar, never typed, and keyed by each
 #: text's CRC-32, so the file holds no secret-shaped text.
@@ -1966,7 +2016,8 @@ def test_every_span_main_found_is_still_redacted():
             (texts[key], a, b) for a, b in spans if not covered >= set(range(a, b))
         ]
     assert lost == []
-    assert {f"{zlib.crc32(t.encode()):08x}" for t in _NEXT_KEYS} <= set(on_main)
+    # The six inner keys main read (`Mypassword=1x`, `password: hunter2`, …).
+    assert sum(f"{zlib.crc32(t.encode()):08x}" in on_main for t in _NEXT_KEYS) == 6
 
 
 def test_the_flag_spelling_takes_no_suffix():
@@ -2148,6 +2199,14 @@ def _reference_matches(pattern, view: str) -> list:
             continue
         matches.extend(_links(pattern, view, match))
         pos = max(matches[-1].end(), match.start() + 1)
+        # #3201: after a key that took a suffix, the scan goes on from the
+        # last trigger in its unquoted value.
+        suffixed = pattern.scope == "keyed" and "suffixed" in pattern.regex.groupindex
+        if suffixed and match.start("suffixed") != -1 and match.start("quote") == -1:
+            start, end = match.span("secret")
+            value = secret_patterns._trigger_view(view[start:end]) or ""
+            last = max(value.rfind(trigger) for trigger in pattern.triggers)
+            pos = start + last if last != -1 else pos
     return matches
 
 
@@ -2456,10 +2515,12 @@ _HOSTILE = {
     "suffix-segmentation": (lambda n: ("secret" + "1a" * 36 + " ") * n, 64, 1),
     "suffix-refused-keys-line": (lambda n: "secretIdTtl: 1h " * n + "\n  x", 64, 1),
     "suffix-refused-keys-block": (lambda n: "secretIdTtl: | " * n + "\n  x\n", 64, 1),
-    # The #3209 review: a suffixed key's value read up to the family's next
-    # key, glued or spaced, and one long value holding none.
-    "suffix-next-keys": (lambda n: "password_x=" + "a1password_x=" * n, 64, 1),
+    # The #3209 delta: suffixed keys glued and spaced, each value's last
+    # family key tried once; one value holding many inner keys, or none.
+    "suffix-glued-keys": (lambda n: "password_x=" * n, 64, 1),
+    "suffix-spaced-keys": (lambda n: "password_x=password_x " * n, 64, 1),
     "suffix-next-keys-spaced": (lambda n: "token_2: token: x " * n, 64, 1),
+    "suffix-inner-keys": (lambda n: "password_x=" + "apassword=" * n, 64, 1),
     "suffix-long-value": (lambda n: "password_x=" + "pass" * n, 128, 1),
 }
 

@@ -26,6 +26,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     TOKEN_DESCRIPTIVE,
     RedactionSpan,
     find_redaction_spans,
+    is_path,
     key_suffix,
     may_match,
 )
@@ -315,6 +316,7 @@ class StructuredConfigExtractor:
     SECRET_KEY_PATTERNS = {
         "password": PASSWORD_DESCRIPTIVE,
         "passwd": PASSWORD_DESCRIPTIVE,
+        "passphrase": PASSWORD_DESCRIPTIVE,
         "secret": SECRET_DESCRIPTIVE,
         "token": TOKEN_DESCRIPTIVE,  # auth_token YES, token_type NO
         "credentials?": _CREDENTIALS_DESCRIPTIVE,
@@ -340,6 +342,9 @@ class StructuredConfigExtractor:
     )
 
     _SECRET_KEY_RE = _key_rule(SECRET_KEY_PATTERNS)
+    # `pwd` is also the working directory: a path under it is not a secret,
+    # as the grammar's path guard reads it (`OLDPWD=/home/app`).
+    _PWD_KEY_RE = _key_rule({"pwd": PASSWORD_DESCRIPTIVE})
 
     # Values that should be redacted regardless of key name.
     SECRET_VALUE_PATTERNS = [
@@ -814,7 +819,9 @@ class StructuredConfigExtractor:
         if word:
             terminal_key = (terminal_key.split() or [""])[-1]
 
-        if not self._SECRET_KEY_RE.search(terminal_key):
+        if not self._SECRET_KEY_RE.search(terminal_key) and not (
+            self._PWD_KEY_RE.search(terminal_key) and not is_path(value.strip())
+        ):
             return False
 
         # Even if key matches, skip redaction for obviously non-secret values

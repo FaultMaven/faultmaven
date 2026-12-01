@@ -51,6 +51,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     RedactionPattern,
     RedactionSpan,
     find_redaction_spans,
+    is_path,
     key_suffix,
     redact_spans,
 )
@@ -369,7 +370,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
             sanitized_key = self.sanitize(key)
 
             # If the key names a secret, redact its whole value.
-            key_redaction = self._sensitive_key_redaction(key)
+            key_redaction = self._sensitive_key_redaction(key, value)
             if key_redaction is not None and isinstance(value, str):
                 sanitized_value = key_redaction
             else:
@@ -385,9 +386,12 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
     # "monkey"/"tokenizer"/"secretary"/"keyboard" are NOT flagged while
     # "apiKey"/"access_token"/"SecretAccessKey" are. The extra all-lowercase
     # concatenations catch common forms that don't split (e.g. "apikey") without
-    # matching benign words like "monkey"/"turnkey" (#654).
+    # matching benign words like "monkey"/"turnkey" (#654). `pwd` is also the
+    # working directory: a path under it is kept, as the grammar's path guard
+    # keeps it (`OLDPWD=/home/app`, #3201).
     _SENSITIVE_KEY_CATEGORIES = (
-        ("[PASSWORD_REDACTED]", frozenset({"password", "passwd", "pwd"})),
+        ("[PASSWORD_REDACTED]", frozenset({"password", "passwd"})),
+        ("[PASSWORD_REDACTED]", frozenset({"pwd"})),
         (
             "[SECRET_REDACTED]",
             frozenset({"secret", "apisecret", "secretkey", "secretaccesskey"}),
@@ -404,7 +408,8 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
     _SUFFIXED_KEY_RULES = tuple(
         re.compile(rf"(?:{words}){key_suffix(descriptive)}$", re.IGNORECASE)
         for words, descriptive in (
-            ("password|passwd|passphrase|pwd", PASSWORD_DESCRIPTIVE),
+            ("password|passwd|passphrase", PASSWORD_DESCRIPTIVE),
+            ("pwd", PASSWORD_DESCRIPTIVE),
             (r"secret(?:[_-]?key)?", SECRET_DESCRIPTIVE),
             ("token", TOKEN_DESCRIPTIVE),
             (r"api[_-]?key", API_KEY_DESCRIPTIVE),
@@ -420,12 +425,15 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         return {t.lower() for t in re.split(r"[^A-Za-z0-9]+", spaced) if t}
 
     @classmethod
-    def _sensitive_key_redaction(cls, key: Any) -> Optional[str]:
-        """Return the placeholder for a secret-naming dict key, else None."""
+    def _sensitive_key_redaction(cls, key: Any, value: Any = None) -> Optional[str]:
+        """Return the placeholder for a secret-naming dict key, else None; a
+        path under a `pwd` key is kept."""
         tokens = cls._key_tokens(str(key))
         categories = zip(cls._SENSITIVE_KEY_CATEGORIES, cls._SUFFIXED_KEY_RULES)
         for (placeholder, words), rule in categories:
             if tokens & words or rule.search(str(key)):
+                if "pwd" in words and isinstance(value, str) and is_path(value):
+                    continue
                 return placeholder
         return None
 
