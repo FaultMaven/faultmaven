@@ -1,0 +1,384 @@
+"""#3179: a config's fallbacks and small-file passthrough store its secrets redacted.
+
+The config extractor's secret redaction is always-on, but every route that
+stored the upload in place of its extract skipped it: the unparsed route, the
+timeout, busy and error fallbacks, and the small-file passthrough. Each now
+stores the upload through ``kept_upload`` when the extractor declares
+``REDACTS_SECRETS``: every span the shared grammar finds in the text kept is
+``[REDACTED]``, the rest as uploaded. A non-declaring extractor's routes are
+byte-identical to ``main`` at ``068799b8a``: the oracle digests below were
+captured by running these drivers there.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import string
+
+import pytest
+
+from faultmaven.container.providers.infrastructure import create_extractors
+from faultmaven.infrastructure import worker_process
+from faultmaven.models.api import ClassificationResult, DataType
+from faultmaven.modules.preprocessing import preprocessing_service as ps
+from faultmaven.modules.preprocessing.classifier import DataClassifier
+from faultmaven.modules.preprocessing.extractors import (
+    CommandOutputExtractor,
+    StructuredConfigExtractor,
+    utils,
+)
+from faultmaven.modules.preprocessing.extractors.utils import (
+    MAX_STORED_EXTRACT_CHARS,
+    REDACTION_MARGIN,
+    WITHHELD,
+    kept_upload,
+    unparsed_preview,
+)
+
+pytestmark = pytest.mark.unit
+
+TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+PASSWORD = "hunter2xyz"
+
+
+def _table(rows: int) -> str:
+    lines = [
+        "NAME                    TYPE           CLUSTER-IP     EXTERNAL-IP   PORT(S)"
+    ]
+    lines += [
+        f"svc-{i:04d}-backend        ClusterIP      10.96.0.{i % 250:<3}    <none>"
+        f"        {8000 + i}/TCP"
+        for i in range(rows)
+    ]
+    return "\n".join(lines) + "\n"
+
+
+#: Past the stored bound and its margins, a secret at each end.
+BIG = f"api_token: {TOKEN}\n" + _table(1600) + f"password: {PASSWORD}\n"
+SMALL = f"2026-11-08T10:00:00Z auth ok token={TOKEN}\npassword: {PASSWORD}\n"
+FAILURE = f"bad line: password: {PASSWORD} near api_token={TOKEN}"
+
+
+def _service(classifier=None) -> ps.PreprocessingService:
+    return ps.PreprocessingService(
+        classifier=classifier or DataClassifier(), **create_extractors()
+    )
+
+
+async def _route(route: str, extractor, content: str, monkeypatch):
+    """The extraction ``route`` gives ``content``: ``unparsed`` through the
+    real worker, the others with the worker's end stubbed or the slots held."""
+    if route == "busy":
+        monkeypatch.setattr(ps, "TIER1_SLOTS", 1)
+        monkeypatch.setattr(ps, "_tier1_slots_state", None)
+        monkeypatch.setattr(ps, "TIER1_SLOT_WAIT_SECONDS", 0)
+        await ps._tier1_slots().acquire("someone-else")
+    elif route != "unparsed":
+        end = {
+            "timeout": worker_process.WorkerEnd(timed_out=True, phase="work"),
+            "error": worker_process.WorkerEnd(failure=FAILURE),
+        }[route]
+
+        async def run(*args, **kwargs):
+            return end
+
+        monkeypatch.setattr(worker_process, "run", run)
+    try:
+        return await _service()._extract_with_timeout(
+            extractor, content, "upload.txt", principal="u1"
+        )
+    finally:
+        if route == "busy":
+            ps._tier1_slots().release("someone-else")
+
+
+def _stored(extraction) -> tuple[str, dict]:
+    """The text the store keeps, and the extraction's metadata."""
+    capped = ps._cap_stored_extract(extraction)
+    payload = capped.metadata.get("extract_result_json")
+    text = json.loads(payload)["file_extract"] if payload else capped.content
+    return text, capped.metadata
+
+
+def _digest(*parts) -> str:
+    blob = json.dumps(parts, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+class _Uncertain:
+    """A classifier whose verdict is an uncertain config."""
+
+    def classify(self, filename, content, **kwargs):
+        return ClassificationResult(
+            data_type=DataType.STRUCTURED_CONFIG,
+            confidence=0.3,
+            source="rule_based",
+            classification_failed=True,
+        )
+
+
+async def _passthrough(content: str, classifier=None, override=None):
+    result = await _service(classifier).classify_and_extract(
+        content=content, filename="unit.txt", principal="u1", user_override=override
+    )
+    meta = {k: v for k, v in result.extraction_metadata.items()}
+    meta.pop("evidence_metadata")
+    return result.structural_index, result.extraction_method, meta
+
+
+#: Captured on ``main`` at ``068799b8a`` by running ``_oracle_digests``.
+ORACLE = {
+    "unparsed": "73059f68ae2991bc618955bf3cb3e34bb8f1576931cee1c7b096815829f924bc",
+    "timeout": "24a0c39e5fe11f636267d4490d68765a243e80047babfd5aa2afaaf952f70c45",
+    "busy": "4031b923abed0ccece08d3b2a3673bfec49470cc68a5f8443b3c00e030367121",
+    "error": "1e225828bff4a0bc4f8639a621d63e948c8ea70a2ebf4fbe7fe561701f389886",
+    "passthrough": "cf9b2c773410eebd4ae0fb9caeb29f23e1ff502627a332427fdb731bbf7b75bc",
+    "uncertain-config": "cf9b2c773410eebd4ae0fb9caeb29f23e1ff502627a332427fdb731bbf7b75bc",
+}
+
+
+async def _oracle_digests(monkeypatch) -> dict[str, str]:
+    digests = {}
+    for route in ("unparsed", "timeout", "busy", "error"):
+        with monkeypatch.context() as patched:
+            stored = _stored(
+                await _route(route, CommandOutputExtractor(), BIG, patched)
+            )
+        digests[route] = _digest(*stored)
+    digests["passthrough"] = _digest(
+        *await _passthrough(SMALL, override=DataType.LOGS_AND_ERRORS)
+    )
+    digests["uncertain-config"] = _digest(*await _passthrough(SMALL, _Uncertain()))
+    return digests
+
+
+class TestANonDeclaringExtractorIsUnchanged:
+    async def test_every_route_matches_main(self, monkeypatch):
+        assert await _oracle_digests(monkeypatch) == ORACLE
+
+
+REPEATED_KEY_YAML = (
+    "".join(f"key{i}: v{i}\n" for i in range(250))
+    + f"key1: again\ngithub_token: {TOKEN}\npassword: {PASSWORD}\n"
+)
+PROSE_THEN_PAIRS = (
+    "".join(f"this is prose line number {i} of the file\n" for i in range(250))
+    + f"TOKEN={TOKEN}\nPASSWORD={PASSWORD}\n"
+)
+UNIT = f"[Service]\nEnvironment=API_TOKEN={TOKEN}\nEnvironment=DB_PASSWORD={PASSWORD}\n"
+
+
+def _redacted(text: str) -> str:
+    return text.replace(TOKEN, "[REDACTED]").replace(PASSWORD, "[REDACTED]")
+
+
+def test_the_config_extractor_declares_its_redaction():
+    assert StructuredConfigExtractor.REDACTS_SECRETS is True
+    assert ps._redacts(StructuredConfigExtractor())
+
+
+class TestEveryConfigRouteRedacts:
+    @pytest.mark.parametrize(
+        "content", [REPEATED_KEY_YAML, PROSE_THEN_PAIRS], ids=["repeated-key", "kv"]
+    )
+    async def test_the_unparsed_route_keeps_the_rest_as_uploaded(
+        self, content, monkeypatch
+    ):
+        extraction = await _route(
+            "unparsed", StructuredConfigExtractor(), content, monkeypatch
+        )
+
+        text, metadata = _stored(extraction)
+        reason = metadata["unparsed"]
+        assert text == unparsed_preview(_redacted(content), reason, redacted=True)
+        assert text.startswith(
+            f"[Not parsed: {reason}. The content follows as uploaded; values read"
+            " as secrets show as [REDACTED].]"
+        )
+        assert metadata["secrets_redacted"] == 2
+
+    @pytest.mark.parametrize(
+        ("route", "flag"),
+        [
+            ("timeout", "timeout_fallback"),
+            ("busy", "busy_fallback"),
+            ("error", "error_fallback"),
+        ],
+    )
+    async def test_each_fallback_keeps_the_rest_as_uploaded(
+        self, route, flag, monkeypatch
+    ):
+        extraction = await _route(
+            route, StructuredConfigExtractor(), REPEATED_KEY_YAML, monkeypatch
+        )
+
+        text, metadata = _stored(extraction)
+        assert text == _redacted(REPEATED_KEY_YAML)
+        assert metadata[flag] is True
+        assert metadata["secrets_redacted"] == 2
+        if route == "error":  # the worker's failure text is redacted too
+            assert TOKEN not in metadata["error"]
+            assert PASSWORD not in metadata["error"]
+            assert "[REDACTED]" in metadata["error"]
+
+    async def test_a_small_config_passthrough_is_redacted(self):
+        index, method, metadata = await _passthrough(
+            UNIT, override=DataType.STRUCTURED_CONFIG
+        )
+
+        assert method == "raw_passthrough"
+        assert index == _redacted(UNIT)
+        assert metadata["secrets_redacted"] == 2
+
+    @pytest.mark.parametrize("route", ["unparsed", "timeout", "busy", "error"])
+    async def test_a_failed_redaction_withholds_the_content(self, route, monkeypatch):
+        def broken(text, patterns):
+            raise RuntimeError(text)
+
+        monkeypatch.setattr(utils, "find_redaction_spans", broken)
+        extraction = await _route(
+            route, StructuredConfigExtractor(), REPEATED_KEY_YAML, monkeypatch
+        )
+
+        text, metadata = _stored(extraction)
+        assert text == WITHHELD
+        assert "secrets_redacted" not in metadata
+        assert TOKEN not in json.dumps(metadata)
+
+    async def test_a_failed_redaction_withholds_a_small_config(self, monkeypatch):
+        monkeypatch.setattr(utils, "find_redaction_spans", None)  # not callable
+
+        index, _, metadata = await _passthrough(
+            UNIT, override=DataType.STRUCTURED_CONFIG
+        )
+
+        assert index == WITHHELD
+        assert "secrets_redacted" not in metadata
+
+
+_RANDOM = random.Random(3179)
+
+
+def _blob(size: int, alphabet: str = string.ascii_letters + string.digits) -> str:
+    return "".join(_RANDOM.choice(alphabet) for _ in range(size))
+
+
+def _lines(size: int) -> str:
+    """``size`` characters of config lines the grammar reads nothing in."""
+    lines = (f"setting_{i}: value_{i * 7919 % 100000}\n" for i in range(size // 16 + 1))
+    return "".join(lines)[:size]
+
+
+def _pem(size: int) -> tuple[str, str]:
+    body = _blob(size, string.ascii_letters + string.digits + "+/")
+    rows = "\n".join(body[i : i + 64] for i in range(0, size, 64))
+    return (
+        f"-----BEGIN RSA PRIVATE KEY-----\n{rows}\n-----END RSA PRIVATE KEY-----\n",
+        body,
+    )
+
+
+def _shown(stored: str, secret: str) -> bool:
+    """Whether any 24 characters of ``secret`` are in ``stored``."""
+    return any(secret[i : i + 24] in stored for i in range(0, len(secret) - 24, 8))
+
+
+SIZE = 400_000
+HEAD, TAIL = utils._kept_ranges(SIZE, MAX_STORED_EXTRACT_CHARS)
+
+
+def _across(block: str, edge: str, size: int = SIZE) -> str:
+    """``size`` characters of config with ``block``'s middle on the cut."""
+    head, tail = utils._kept_ranges(size, MAX_STORED_EXTRACT_CHARS)
+    at = head if edge == "head" else size - tail
+    before = _lines(at - len(block) // 2)
+    return before + block + _lines(size - len(before) - len(block))
+
+
+def _edge_cases():
+    token = _blob(30_000)
+    pem, key = _pem(40_000)
+    body = _blob(60 * 500)
+    block = "password: |\n" + "".join(
+        f"  {body[i : i + 60]}\n" for i in range(0, len(body), 60)
+    )
+    url = _blob(20_000)
+    return {
+        "token": (f"api_token: {token}\n", token),
+        "pem": (pem, key),
+        "block-scalar": (block, body),
+        "url": (f"url: postgres://admin:{url}@db.internal/app\n", url),
+        "short-token": (f"github_token: {TOKEN}\n", TOKEN),
+    }
+
+
+class TestTheCut:
+    @pytest.mark.parametrize("edge", ["head", "tail"])
+    @pytest.mark.parametrize("case", list(_edge_cases()))
+    def test_a_secret_across_a_cut_is_redacted_on_the_kept_side(self, case, edge):
+        block, secret = _edge_cases()[case]
+
+        stored, redacted = kept_upload(
+            _across(block, edge), MAX_STORED_EXTRACT_CHARS, redact=True
+        )
+
+        assert redacted >= 1
+        assert not _shown(stored, secret)
+        assert len(stored) <= MAX_STORED_EXTRACT_CHARS
+
+    @pytest.mark.parametrize("edge", ["head", "tail"])
+    def test_one_scan_redacts_a_token_across_a_cut(self, edge):
+        """Within ``max_chars + 2 * REDACTION_MARGIN`` the grammar reads it all."""
+        text = _across(
+            f"github_token: {TOKEN}\n", edge, MAX_STORED_EXTRACT_CHARS + 9_000
+        )
+
+        stored, redacted = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
+
+        assert redacted == 1
+        assert not _shown(stored, TOKEN) and TOKEN[-8:] not in stored
+
+    def test_a_key_the_tail_window_cuts_off_still_redacts_its_value(self):
+        """The window starts after ``api_token:``: the grammar sees no key,
+        and the value's line starts before the window."""
+        window = SIZE - TAIL - REDACTION_MARGIN
+        before = _lines(window - len("api_token:"))
+        value = _blob(REDACTION_MARGIN + 200)
+        text = before + "api_token: " + value + "\n"
+        text += _lines(SIZE - len(text))
+
+        stored, _ = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
+
+        assert not _shown(stored, value)
+
+    def test_the_grammar_reads_a_bounded_window_of_a_large_upload(self, monkeypatch):
+        read: list[int] = []
+        real = utils.find_redaction_spans
+
+        def spy(text, patterns):
+            read.append(len(text))
+            return real(text, patterns)
+
+        monkeypatch.setattr(utils, "find_redaction_spans", spy)
+        text = f"password: {PASSWORD}\n" + _lines(4_000_000) + f"token: {TOKEN}\n"
+
+        stored, redacted = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
+
+        assert read, "the grammar read the upload"
+        assert sum(read) <= MAX_STORED_EXTRACT_CHARS + 2 * REDACTION_MARGIN
+        assert PASSWORD not in stored and TOKEN not in stored
+        assert redacted == 2
+
+    def test_redactions_longer_than_their_values_stay_within_the_budget(self):
+        text = "".join(f"password=a{i % 10}\n" for i in range(5_000))
+
+        for size in (MAX_STORED_EXTRACT_CHARS - 100, len(text), SIZE):
+            stored, _ = kept_upload(
+                (text * 20)[:size], MAX_STORED_EXTRACT_CHARS, redact=True
+            )
+
+            assert len(stored) <= MAX_STORED_EXTRACT_CHARS
+            assert stored.count("characters of the upload cut here") <= 1
+            assert "password=a" not in stored

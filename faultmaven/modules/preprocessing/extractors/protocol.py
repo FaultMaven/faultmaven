@@ -5,6 +5,12 @@ All extractors must implement:
 - strategy_name: identifies the extraction strategy for logging/metadata
 - llm_calls_used: number of LLM calls (0 for all current extractors)
 - extract(content) -> ExtractResult: the extraction logic
+
+An extractor whose contract is always-on secret redaction declares
+``REDACTS_SECRETS: ClassVar[bool] = True``. Every route that stores its upload
+in place of its extract (the unparsed report, the timeout, busy and error
+fallbacks, the small-file passthrough) then stores it through ``kept_upload``,
+its secrets redacted (#3179).
 """
 
 from __future__ import annotations

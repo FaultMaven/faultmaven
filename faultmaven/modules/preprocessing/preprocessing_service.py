@@ -61,6 +61,7 @@ from faultmaven.modules.preprocessing.extractors.utils import (
     UNPARSED_META_KEY,
     cut_to_budget,
     extract_time_range_ts,
+    kept_upload,
     unparsed_preview,
 )
 from faultmaven.utils.exception_name import exception_log_name
@@ -344,8 +345,18 @@ _NO_BARE_EPOCH_TYPES = frozenset(
 )
 
 
+def _redacts(extractor: object) -> bool:
+    """Whether ``extractor`` declares always-on secret redaction, which the
+    routes storing its upload in place of an extract then keep (#3179)."""
+    return getattr(type(extractor), "REDACTS_SECRETS", False) is True
+
+
 def _keep_unparsed_content(
-    extraction: ExtractionResult, content: str, filename: str, extractor: str
+    extraction: ExtractionResult,
+    content: str,
+    filename: str,
+    extractor: str,
+    redact: bool,
 ) -> ExtractionResult:
     """An extract whose extractor could not parse the shape it was given
     carries the content, not the fragment the extractor made of it (#2791).
@@ -354,7 +365,8 @@ def _keep_unparsed_content(
     to a reason; this, the one place every extractor's result returns
     through, puts ``unparsed_preview`` in place of its ``file_extract``. The
     rest of the result (``search_map``, ``file_meta`` with the reason) stays,
-    so the model reads why the content arrives as uploaded."""
+    so the model reads why the content arrives as uploaded. Under ``redact``
+    its secrets read ``[REDACTED]`` (``kept_upload``, #3179)."""
     payload = extraction.metadata["extract_result_json"]
     if f'"{UNPARSED_META_KEY}"' not in payload:
         return extraction  # no report: skip parsing what the worker sent
@@ -371,13 +383,32 @@ def _keep_unparsed_content(
     PREPROCESSING_UNPARSED_SHAPE_TOTAL.labels(extractor=extractor).inc()
     # Cut here, as the store would, so a multi-MB upload is not serialized
     # whole only to be parsed and cut again in ``_build_result``.
-    preview = cut_to_budget(unparsed_preview(content, reason), MAX_STORED_EXTRACT_CHARS)
+    preview, redacted = kept_upload(
+        unparsed_preview(content, reason, redacted=redact),
+        MAX_STORED_EXTRACT_CHARS,
+        redact=redact,
+    )
     kept = dataclasses.replace(result, file_extract=preview)
+    # "unparsed" is read by the sanity retry: kept content is not degenerate.
+    metadata = {"extract_result_json": kept.to_json(), "unparsed": reason}
+    if redact and redacted is not None:
+        metadata["secrets_redacted"] = redacted
+    return ExtractionResult(
+        method=extraction.method, content=preview, metadata=metadata
+    )
+
+
+def _redacted_passthrough(extraction: ExtractionResult) -> ExtractionResult:
+    """A passthrough or fallback of a declaring extractor's upload, stored
+    through ``kept_upload`` with ``secrets_redacted`` beside its flags (#3179)."""
+    stored, redacted = kept_upload(
+        extraction.content, MAX_STORED_EXTRACT_CHARS, redact=True
+    )
+    counted = {} if redacted is None else {"secrets_redacted": redacted}
     return ExtractionResult(
         method=extraction.method,
-        content=preview,
-        # Read by the sanity retry: kept content is not a degenerate extract.
-        metadata={"extract_result_json": kept.to_json(), "unparsed": reason},
+        content=stored,
+        metadata={**extraction.metadata, **counted},
     )
 
 
@@ -483,8 +514,9 @@ class PreprocessingService:
             command_output_extractor: COMMAND_OUTPUT extractor (optional)
 
         Note:
-            PII/secret redaction is applied at the LLM boundary, not here,
-            so no sanitizer is needed in this pipeline.
+            PII redaction is applied at the LLM boundary, not here, so no
+            sanitizer is needed in this pipeline; a config's secrets are
+            redacted by the grammar its extractor shares (#3179).
         """
         self.classifier = classifier
 
@@ -578,7 +610,8 @@ class PreprocessingService:
         updated evidence row.
 
         PII redaction is handled at the LLM boundary (MilestoneEngine),
-        not here. Structural indexes are stored raw.
+        not here. Structural indexes are stored raw, save a config's secrets,
+        which every route storing its upload redacts (``kept_upload``, #3179).
 
         ``principal`` is the user whose turn this is: their extraction waits
         for a worker slot under Principle 14's admission rule (#2645).
@@ -752,6 +785,8 @@ class PreprocessingService:
                 content=content,
                 metadata={"passthrough": True, "source_type": "small_file"},
             )
+            if _redacts(self.extractors.get(detailed_data_type)):  # a config, #3179
+                extraction = _redacted_passthrough(extraction)
             return self._build_result(
                 content=content,
                 extraction=extraction,
@@ -1342,15 +1377,16 @@ class PreprocessingService:
         """
         cls = type(extractor)
         phases, memory_bytes, output_limit_bytes = tier1_limits(self._upload_mb)
+        redact = _redacts(extractor)
 
         def preview(**metadata) -> ExtractionResult:
             # Fallback: the content itself, held to the stored-extract bound
-            # (head and tail) by ``_build_result`` like any extract (#2789).
-            return ExtractionResult(
-                method="structure_extraction",
-                content=content,
-                metadata=metadata,
+            # (head and tail) by ``_build_result`` like any extract (#2789),
+            # its secrets redacted for a declaring extractor (#3179).
+            fallback = ExtractionResult(
+                method="structure_extraction", content=content, metadata=metadata
             )
+            return _redacted_passthrough(fallback) if redact else fallback
 
         slots = _tier1_slots()
         slot_key = worker_process.admission_principal(principal)
@@ -1403,7 +1439,8 @@ class PreprocessingService:
                 f"Tier 1 extraction failed for {filename}: {exception_log_name(e)}. "
                 f"Falling back to TEXT preview."
             )
-            return preview(error_fallback=True, error=str(e)[:200])
+            error = kept_upload(str(e), 200, redact=True)[0] if redact else str(e)
+            return preview(error_fallback=True, error=error[:200])
         finally:
             slots.release(*slot_key)
         return _keep_unparsed_content(
@@ -1417,4 +1454,5 @@ class PreprocessingService:
             content,
             filename,
             cls.__name__,
+            redact,
         )
