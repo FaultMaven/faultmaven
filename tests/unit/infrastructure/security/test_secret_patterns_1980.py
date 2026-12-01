@@ -2103,8 +2103,9 @@ _HOSTILE = {
     "jwt-run-without-dot": (lambda n: "eyJ" * n, 128, 1),
     # `sk-` after `sk-` with no digit: the digit lookahead read the run.
     "sk-run-without-digit": (lambda n: "sk-" * n, 128, 1),
-    # One line holding every span: a newline search per span read the line
-    # back to its start. That search is C-speed, so it shows only at ~250 KB.
+    # One line holding every span: a per-span read back to the line's start
+    # at Python or allocation speed. The C-speed newline search per span is
+    # too cheap to show as growth here: `test_the_line_bounds_read_the_text_once`.
     "one-line-of-spans": (lambda n: "password: x " * n, 320, 0),
     # Escaped newlines in one JSON string.
     "json-escaped-keys": (lambda n: '{"m":"' + "\\npassword: x" * n + '"}', 32, 1),
@@ -2224,6 +2225,7 @@ _HOSTILE = {
 #: A shape whose window cannot move up (no escalation at its input's bound):
 #: an undecided window is measured again at the same sizes before it fails.
 _UNDECIDED_REPEATS = {"one-line-of-spans": 2}
+assert set(_UNDECIDED_REPEATS) <= set(_HOSTILE), set(_UNDECIDED_REPEATS) - set(_HOSTILE)
 
 
 @pytest.mark.parametrize("name", sorted(_HOSTILE))
