@@ -5477,10 +5477,9 @@ Different from ``valid_next_states`` — that field is which actions the user ma
 
 ### CaseUIResponse_Resolved
 
-UI response for RESOLVED phase.
+UI response for a RESOLVED or CLOSED case.
 
 Focus: Resolution summary, root cause, solution applied, verification.
-Investigation complete, case closed with solution.
 
 **Properties:**
 
@@ -6558,7 +6557,7 @@ Hypothesis linked to this evidence.
 
 ### ReportAvailability
 
-Report generation availability status for RESOLVED phase.
+Report generation availability status for a RESOLVED or CLOSED case.
 
 **Properties:**
 
@@ -6679,7 +6678,7 @@ Version history entry for a report.
 
 ### ResolutionSummary
 
-Overall resolution metrics for RESOLVED phase.
+Overall resolution metrics for a RESOLVED or CLOSED case.
 
 **Properties:**
 
@@ -6745,7 +6744,7 @@ Role assignment response.
 
 ### RootCauseSummary
 
-Root cause information for RESOLVED phase.
+Root cause information for a RESOLVED or CLOSED case.
 
 **Properties:**
 
@@ -6891,19 +6890,19 @@ Response payload for auth session operations - API spec compliance.
 
 ### SolutionSummary
 
-Solution information for RESOLVED phase.
+Solution information for a RESOLVED or CLOSED case.
 
 **Properties:**
 
-- `applied_at` (string, required) — When solution was applied
-- `applied_by` (string, required) — Who applied the solution (user_id or 'agent')
+- `applied_at` (string, required) — When the case resolved (`resolved_at`), else its last update: nothing records when a fix ran
+- `applied_by` (string, required) — The case's effective driver (user_id, ADR-020 D6): nothing records who ran a fix
 - `description` (string, required) — What was done to fix the problem
 
 ---
 
 ### SolutionVerificationData
 
-Solution verification details for RESOLVED phase.
+Solution verification details for a RESOLVED or CLOSED case.
 
 **Properties:**
 

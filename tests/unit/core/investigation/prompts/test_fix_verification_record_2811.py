@@ -9,7 +9,9 @@ corpus (``fix_verification_cases_2811``) it is byte for byte what ``main``
 rendered (``fix_verification_oracle_2811.json``, captured through
 ``build_fix_verification_block``: at 9b4d0b1e1, and the fixtures S2b-1b-i
 adds at 92e98cdbf), but on the one fixture per declared difference, where it
-differs exactly as declared.
+differs exactly as declared. The fifth, the readiness line (#3140 S4c-4), is
+shown wherever the legs print: every other comparison takes it out
+(``_as_main``) after checking where it printed.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from faultmaven.core.investigation.narration.fix_verification import (
     DECLINE_STILL_BINDS,
     OMITTED,
     OPEN_TAG,
+    READINESS_LABEL,
     CaseIdentity,
     FixVerificationFresh,
     content_by_id,
@@ -89,6 +92,22 @@ ORACLE = json.loads(
 )
 _OMITTED = f"{OPEN_TAG}\n{OMITTED}\n{CLOSE_TAG}"
 _DECLARED_FIXTURES = {name for name, _build in DECLARED.values()}
+_NEEDS_HEADER = "Outstanding symptom-verification needs"
+
+
+def _as_main(block: str) -> str:
+    """``block`` without the readiness line, after checking that it printed
+    once, between the last leg line and the needs, exactly where the legs
+    print."""
+    lines = block.splitlines()
+    shown = [i for i, line in enumerate(lines) if line.startswith(READINESS_LABEL)]
+    if "Resolution legs (RESOLVED needs both):" not in lines:
+        assert not shown
+        return block
+    (at,) = shown
+    assert lines[at - 1].startswith("  - problem: ")
+    assert lines[at + 1].startswith(_NEEDS_HEADER)
+    return "\n".join(lines[:at] + lines[at + 1 :])
 
 
 def test_the_oracle_covers_the_corpus():
@@ -97,7 +116,7 @@ def test_the_oracle_covers_the_corpus():
 
 @pytest.mark.parametrize("name", sorted(set(CASES) - _DECLARED_FIXTURES))
 async def test_the_block_renders_as_main_did(name):
-    assert build_fix_verification_block(await build(name)) == ORACLE[name]
+    assert _as_main(build_fix_verification_block(await build(name))) == ORACLE[name]
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +125,13 @@ async def test_the_block_renders_as_main_did(name):
 
 
 def test_the_declared_differences_are_the_plans():
-    assert set(DECLARED) == {"closure", "accepted_in_turn", "gone_action", "omitted"}
+    assert set(DECLARED) == {
+        "closure",
+        "accepted_in_turn",
+        "gone_action",
+        "omitted",
+        "resolution_readiness",
+    }
 
 
 async def _shows_closure(case, block, want):
@@ -121,12 +146,13 @@ async def _shows_accepted_in_turn(case, block, want):
     the deciders read at the action's current turn (the record's FAILED,
     matched by action id, #3046 S3a-2)."""
     assert "executed turn 7: failed at turn 9" in want, "premise: the current turn"
-    return block == want.replace("executed turn 7:", "executed turn 6:")
+    return _as_main(block) == want.replace("executed turn 7:", "executed turn 6:")
 
 
 async def _shows_gone_action(case, block, want):
     """The carried FAILED attempt is listed, its action's text gone; every
     other line is ``main``'s."""
+    block = _as_main(block)
     extra = [line for line in block.splitlines() if line not in want.splitlines()]
     return (
         len(extra) == 1
@@ -140,11 +166,21 @@ async def _shows_omitted(case, block, want):
     return block == _OMITTED and want.startswith(OPEN_TAG)
 
 
+async def _shows_resolution_readiness(case, block, want):
+    """The record's readiness, its values after the label, between the legs
+    and the needs; every other line is ``main``'s."""
+    line = f"{READINESS_LABEL} needs_info, pending_check"
+    return block == want.replace(
+        f"\n{_NEEDS_HEADER}:", f"\n{line}\n{_NEEDS_HEADER}:", 1
+    )
+
+
 _SHOWS = {
     "closure": _shows_closure,
     "accepted_in_turn": _shows_accepted_in_turn,
     "gone_action": _shows_gone_action,
     "omitted": _shows_omitted,
+    "resolution_readiness": _shows_resolution_readiness,
 }
 
 
@@ -289,7 +325,7 @@ async def test_the_renderer_reads_no_case_field(name):
         fresh,
         lambda: needs,
     )
-    assert ("" if lines is None else "\n".join(lines)) == ORACLE[name]
+    assert _as_main("" if lines is None else "\n".join(lines)) == ORACLE[name]
 
 
 async def test_a_gone_action_reads_no_row():
@@ -346,12 +382,14 @@ async def test_an_off_cause_attempt_withholds_the_cited_basis():
 async def test_the_off_cause_turn_is_recorded_whatever_readiness_answers():
     """On a false alarm readiness returns before reading the off-cause
     attempt; the record still holds it, and the block withholds the basis as
-    ``main`` did."""
+    ``main`` did, the readiness line naming the false alarm."""
     case = await build("T:interception_only")
     want = build_fix_verification_block(case)
     case.progress.problem_status = ProblemStatus.INVALIDATED
     assert narration_outcome(case).resolution.off_cause_turn == 3
-    assert build_fix_verification_block(case) == want
+    block = build_fix_verification_block(case)
+    assert f"{READINESS_LABEL} suggest_close, false_alarm\n" in block
+    assert _as_main(block) == _as_main(want)
 
 
 @pytest.mark.parametrize("name", ["R:other_cause", "T:no_dated_fix"])

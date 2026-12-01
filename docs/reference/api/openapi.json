@@ -2590,7 +2590,7 @@
         "type": "object"
       },
       "CaseUIResponse_Resolved": {
-        "description": "UI response for RESOLVED phase.\n\nFocus: Resolution summary, root cause, solution applied, verification.\nInvestigation complete, case closed with solution.",
+        "description": "UI response for a RESOLVED or CLOSED case.\n\nFocus: Resolution summary, root cause, solution applied, verification.",
         "properties": {
           "case_id": {
             "description": "Case identifier",
@@ -5898,7 +5898,7 @@
         "type": "object"
       },
       "ReportAvailability": {
-        "description": "Report generation availability status for RESOLVED phase.",
+        "description": "Report generation availability status for a RESOLVED or CLOSED case.",
         "properties": {
           "reason": {
             "anyOf": [
@@ -6207,7 +6207,7 @@
         "type": "object"
       },
       "ResolutionSummary": {
-        "description": "Overall resolution metrics for RESOLVED phase.",
+        "description": "Overall resolution metrics for a RESOLVED or CLOSED case.",
         "properties": {
           "evidence_collected": {
             "description": "Total evidence items collected",
@@ -6341,7 +6341,7 @@
         "type": "object"
       },
       "RootCauseSummary": {
-        "description": "Root cause information for RESOLVED phase.",
+        "description": "Root cause information for a RESOLVED or CLOSED case.",
         "properties": {
           "category": {
             "description": "Category: code | config | environment | network | data | hardware | external | human | other",
@@ -6823,16 +6823,16 @@
         "type": "object"
       },
       "SolutionSummary": {
-        "description": "Solution information for RESOLVED phase.",
+        "description": "Solution information for a RESOLVED or CLOSED case.",
         "properties": {
           "applied_at": {
-            "description": "When solution was applied",
+            "description": "When the case resolved (`resolved_at`), else its last update: nothing records when a fix ran",
             "format": "date-time",
             "title": "Applied At",
             "type": "string"
           },
           "applied_by": {
-            "description": "Who applied the solution (user_id or 'agent')",
+            "description": "The case's effective driver (user_id, ADR-020 D6): nothing records who ran a fix",
             "title": "Applied By",
             "type": "string"
           },
@@ -6852,7 +6852,7 @@
         "type": "object"
       },
       "SolutionVerificationData": {
-        "description": "Solution verification details for RESOLVED phase.",
+        "description": "Solution verification details for a RESOLVED or CLOSED case.",
         "properties": {
           "details": {
             "description": "Verification details and metrics",

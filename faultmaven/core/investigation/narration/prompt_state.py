@@ -9,8 +9,9 @@ value. The prompt's texts stay with their templates
 (``prompts/templates/assembly.py``, ``prompts/templates/fallback.py``,
 ``prompts/context_builder/assembly.py``, ``prompts/context_builder/history.py``):
 what moves here is the choice of which text applies, which is the
-outcome-bearing decision. The one exception is the closure reason's model
-rendering (pin 6's model half, ruling Q2 (a)), which is the value itself.
+outcome-bearing decision. The exceptions are the closure and resolution
+reasons' model renderings (pin 6's model half, ruling Q2 (a); #3140 S4c-4,
+ruling D2), each the value itself.
 
 The fresh inputs are what the record does not hold: the symptom's currency
 (the wall clock), and the offer facts,
@@ -32,6 +33,7 @@ from faultmaven.modules.case.contracts import (
     CaseOutcome,
     ClosureReason,
     ProblemStatus,
+    ResolutionReason,
 )
 
 from .offer_view import OfferView
@@ -295,3 +297,18 @@ def closure_model_text(reason: ClosureReason) -> Optional[str]:
     """``reason``'s model rendering, or None for a member the map lacks, which
     the caller renders as its value and counts."""
     return CLOSURE_MODEL_TEXT.get(reason)
+
+
+#: Each resolution reason as the ``<fix_verification>`` block renders it to
+#: the model (#2615 pin 6's model half, #3140 S4c-4, ruling D2): the value
+#: alone. Indexed, never ``.get``: a member it lacks raises into the block's
+#: guard, which omits the block and counts it.
+RESOLUTION_MODEL_TEXT: dict[ResolutionReason, str] = {
+    ResolutionReason.FALSE_ALARM: "false_alarm",
+    ResolutionReason.PENDING_CHECK: "pending_check",
+    ResolutionReason.CONFIRMED: "confirmed",
+    ResolutionReason.NOTHING_ON_RECORD: "nothing_on_record",
+    ResolutionReason.FIX_OFF_CAUSE: "fix_off_cause",
+    ResolutionReason.FIX_FAILED: "fix_failed",
+    ResolutionReason.DOCUMENTATION_GAPS: "documentation_gaps",
+}

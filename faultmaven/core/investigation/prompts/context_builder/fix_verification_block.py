@@ -15,6 +15,8 @@ hold (#2427, turn 11). It shows, one line each:
 - the two legs a resolution reads (``cause_elimination_rows`` and
   ``symptom_elimination_rows``), by row id, and the rows that showed the
   problem with no re-check in the problem leg;
+- the record's resolution readiness after them, its verdict, reason and
+  documentation gaps as their values (#3140 S4c-4);
 - the outstanding symptom-verification needs, the one that holds the resolve
   offer (the record's ``resolution.pending_check_need_id``) first and marked;
 - in MITIGATION, the mitigation's attempt, what the problem did after it

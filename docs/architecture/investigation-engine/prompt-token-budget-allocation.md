@@ -338,7 +338,7 @@ exceeding the hard limit).
   only when no whole one fits (the first, head-cut with the record's marker,
   #2499). This is what substantiates INV-2 for the whole reserve, not
   just `user_message`. `<fix_verification>` (#1906 D7: the fix
-  attempts, the resolution legs, the open symptom asks) is bounded by
+  attempts, the resolution legs and readiness, the open symptom asks) is bounded by
   construction and capped at `FIX_VERIFICATION_MAX_TOKENS` with its tags kept;
   it is reserved rather than a floor-0 variable section because pressure is
   what the long post-fix cases that need it bring.

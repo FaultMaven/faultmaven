@@ -228,7 +228,7 @@ class EvidenceSummary(BaseModel):
 
 
 class RootCauseSummary(BaseModel):
-    """Root cause information for RESOLVED phase."""
+    """Root cause information for a RESOLVED or CLOSED case."""
 
     description: str = Field(description="What caused the problem", max_length=1000)
 
@@ -257,15 +257,21 @@ class RootCauseSummary(BaseModel):
 
 
 class SolutionSummary(BaseModel):
-    """Solution information for RESOLVED phase."""
+    """Solution information for a RESOLVED or CLOSED case."""
 
     description: str = Field(
         description="What was done to fix the problem", max_length=2000
     )
 
-    applied_at: datetime = Field(description="When solution was applied")
+    applied_at: datetime = Field(
+        description="When the case resolved (`resolved_at`), else its last update: "
+        "nothing records when a fix ran"
+    )
 
-    applied_by: str = Field(description="Who applied the solution (user_id or 'agent')")
+    applied_by: str = Field(
+        description="The case's effective driver (user_id, ADR-020 D6): nothing "
+        "records who ran a fix"
+    )
 
 
 # Not named ``VerificationStatus``: that collides with the enum of the same
@@ -275,7 +281,7 @@ class SolutionSummary(BaseModel):
 # this component's `description` in the OpenAPI document, so it describes the
 # model rather than explaining the naming.
 class SolutionVerificationData(BaseModel):
-    """Solution verification details for RESOLVED phase."""
+    """Solution verification details for a RESOLVED or CLOSED case."""
 
     verified: bool = Field(description="Whether solution effectiveness was verified")
 
@@ -289,7 +295,7 @@ class SolutionVerificationData(BaseModel):
 
 
 class ResolutionSummary(BaseModel):
-    """Overall resolution metrics for RESOLVED phase."""
+    """Overall resolution metrics for a RESOLVED or CLOSED case."""
 
     total_duration_minutes: int = Field(
         ge=0, description="Total time from case creation to resolution"
@@ -316,7 +322,7 @@ class ResolutionSummary(BaseModel):
 
 
 class ReportAvailability(BaseModel):
-    """Report generation availability status for RESOLVED phase."""
+    """Report generation availability status for a RESOLVED or CLOSED case."""
 
     report_type: str = Field(
         description="Type: resolution_summary | closure_summary | runbook",
@@ -614,10 +620,9 @@ class CaseUIResponse_Investigating(BaseModel):
 
 class CaseUIResponse_Resolved(BaseModel):
     """
-    UI response for RESOLVED phase.
+    UI response for a RESOLVED or CLOSED case.
 
     Focus: Resolution summary, root cause, solution applied, verification.
-    Investigation complete, case closed with solution.
     """
 
     case_id: str = Field(description="Case identifier")
