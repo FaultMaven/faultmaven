@@ -431,6 +431,7 @@ async def test_three_slow_final_stamps_fail_the_revocation(store):
     assert len(holding.writes) == 4
     assert refused.value.error_code == "REVOCATION_STAMP_LATE"
     assert refused.value.watermark_before == _at(t + 0.4) + timedelta(seconds=A)
+    assert refused.value.watermark_is_stamp is True  # #3149 ruling A
     assert refused.value.__cause__ is None
     assert str(refused.value).startswith("Token revocation failed: no final stamp")
 
@@ -461,8 +462,24 @@ async def test_a_failed_write_names_its_mode_and_the_watermark_in_force(
     assert refused.value.error_code == code
     expected = None if in_force is None else _at(t + in_force)
     assert refused.value.watermark_before == expected
+    assert refused.value.watermark_is_stamp is False  # the first write's, or none
     assert isinstance(refused.value.__cause__, ConnectionError)
     assert str(refused.value).startswith("Token revocation failed: ")
+
+
+async def test_a_stamp_that_landed_before_a_later_one_failed_is_flagged(store):
+    """#3149 ruling A: the first stamp lands late, the second raises. The
+    watermark in force is that stamp, so it is flagged as one."""
+    t = _anchor()
+    with (
+        _revoker_clock(t + 0.1, t + 0.2, t + 0.3, monotonic=(0, 1, 1)),
+        pytest.raises(TokenRevocationIncomplete) as refused,
+    ):
+        await _auth_service(_Holding(store, fail={3})).revoke_user_tokens(USER_ID)
+
+    assert refused.value.error_code == "REVOCATION_STAMP_FAILED"
+    assert refused.value.watermark_before == _at(t + 0.2) + timedelta(seconds=A)
+    assert refused.value.watermark_is_stamp is True
 
 
 async def test_no_store_names_its_mode():

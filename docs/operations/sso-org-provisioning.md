@@ -514,7 +514,9 @@ Nothing is renamed. The slug uniqueness index is partial on
 tenant derives the same one.
 
 **What it does, and in this order** (each step idempotent, so re-running an
-interrupted run finishes it):
+interrupted run finishes it — except a failed revocation (step 2) with nothing
+after it outstanding: a re-run then plans nothing, so the run prints no command
+and the failure names the accounts it left unrevoked):
 
 1. soft-deletes the enterprise — the fence, after which no login can enter the
    tenant;
@@ -549,7 +551,7 @@ Read the exit code:
 | 1 | Refused — nothing matched, or a guard tripped; nothing was written |
 | 2 | A bad flag (argparse usage error) — nothing was written |
 | 3 | Nothing to do: already retired with the same `--next-login` policy |
-| 4 | Incomplete: some steps landed and a later one failed. Re-run the printed `--enterprise-id` command to finish it |
+| 4 | Incomplete: some steps landed and a later one failed. Re-run the printed `--enterprise-id` command to finish it; when none is printed (a failed revocation with nothing else outstanding), a re-run plans nothing |
 
 ### Re-anchoring a personal account to a company enterprise
 

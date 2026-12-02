@@ -1188,3 +1188,44 @@ async def test_with_nothing_else_outstanding_no_re_run_is_promised(capsys):
         "u2, u3 are not fully revoked, and a re-run will not revoke them: no "
         "other step is outstanding."
     ) in out
+
+
+@pytest.mark.parametrize(
+    ("fence", "hint"),
+    [
+        ("applies", False),  # exit 4: the fence landed, then the revoke failed
+        ("already_done", False),  # raced: exit 1, and still nothing to re-run
+        ("fails", True),  # the fence failed: a re-run plans both again
+    ],
+)
+async def test_the_finish_hint_follows_the_step_that_failed(
+    db, monkeypatch, capsys, fence, hint
+):
+    """With only [fence, revoke] planned, the hint is printed unless the revoke
+    step failed: a re-run after it plans nothing (#3149)."""
+    original_steps = cli._retirement_steps
+
+    def _fence_and_revoke(state, **kwargs):
+        steps = original_steps(state, **kwargs)
+        kept = [
+            s for s in steps if s.name in ("enterprise_soft_deleted", "tokens_revoked")
+        ]
+        fence_step, revoke_step = kept
+
+        async def _fence():
+            if fence == "fails":
+                raise RuntimeError("injected")
+            return fence == "applies"
+
+        async def _boom():
+            raise RuntimeError("injected")
+
+        fence_step.run, revoke_step.run = _fence, _boom
+        return kept
+
+    monkeypatch.setattr(cli, "_retirement_steps", _fence_and_revoke)
+
+    code = await _retire(db)
+
+    assert code == (cli.EXIT_INCOMPLETE if fence == "applies" else cli.EXIT_REFUSED)
+    assert ("Finish this retirement with" in capsys.readouterr().out) is hint

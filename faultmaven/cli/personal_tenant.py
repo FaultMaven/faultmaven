@@ -183,8 +183,7 @@ class _Refused(Exception):
 
 
 class _RevocationIncomplete(Exception):
-    """The token revocation stopped at one account: which, what that account's
-    failed revocation left in force, and what the others got (#3149)."""
+    """The revocation stopped at one account; it says what each got (#3149)."""
 
 
 @dataclass
@@ -201,6 +200,7 @@ class Step:
     name: str
     description: str
     run: Callable[[], Awaitable[bool]]
+    failed: bool = False  # set by ``_apply`` when ``run`` raised
 
 
 def _print_header(title: str) -> None:
@@ -523,9 +523,8 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
                             if binding or provider_steps
                             else f"{', '.join(accounts[done:])} are not fully "
                             "revoked, and a re-run will not revoke them: no "
-                            "other step is outstanding. The fence refuses their "
-                            "refresh; their access tokens may stay valid until "
-                            "they expire."
+                            "other step is outstanding. Until #3222 is fixed, "
+                            "their tokens can keep minting new ones."
                         )
                     ) from exc
             return True
@@ -556,6 +555,7 @@ async def _apply(steps: list[Step]) -> int:
         try:
             changed = await step.run()
         except SSOProvisioningError as exc:
+            step.failed = True
             print(f"\n❌ {step.name}: {refusal_text(exc)}")
             print(
                 "   The identity provider could not be asked, or refused. "
@@ -563,6 +563,7 @@ async def _apply(steps: list[Step]) -> int:
             )
             return EXIT_INCOMPLETE if applied else EXIT_REFUSED
         except Exception as exc:  # noqa: BLE001 — an operator needs the reason
+            step.failed = True
             print(f"\n❌ {step.name}: {refusal_text(exc)}")
             return EXIT_INCOMPLETE if applied else EXIT_REFUSED
         if changed:
@@ -640,9 +641,8 @@ async def retire(
 
     print("\nApplying:")
     code = await _apply(steps)
-    # [fence, revoke], the revoke failed: a re-run plans nothing (#3149).
-    if code == EXIT_INCOMPLETE and steps[-1].name == "tokens_revoked":
-        return code
+    if steps[-1].name == "tokens_revoked" and steps[-1].failed:
+        return code  # a re-run plans nothing; the failure said so (#3149)
     if code != 0:
         print(
             f"\n   Finish this retirement with:\n"

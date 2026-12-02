@@ -1113,6 +1113,8 @@ def _found(source: str) -> List[Site]:
         "    log.error('x', extra={'body': body})",
         "try:\n    pass\nexcept Exception as e:\n    logger.error(revocation_outcome(e, str(e)))",
         "try:\n    pass\nexcept Exception as e:\n    print(revocation_outcome(e, f'{e}'))",
+        "try:\n    pass\nexcept Exception as e:\n"
+        "    logger.error(revocation_outcome(e, still_valid=str(e)))",
     ],
 )
 def test_a_site_is_found(source):
