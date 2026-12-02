@@ -386,8 +386,11 @@ async def run(
     line = json.dumps(request, ensure_ascii=False).encode("utf-8", "surrogatepass")
     request_bytes = b"".join([line, b"\n", *raw])
     seen: Dict[str, Any] = {"stage": None, "received": 0, "stderr_bytes": 0}
-    try:
-        proc = await asyncio.create_subprocess_exec(
+    # The spawn runs to its end through a cancellation, as _reap's wait does: a
+    # cancellation inside it can leave CPython 3.11's transport waiting forever
+    # on pipes it never connected, with no process handle to kill (#3232).
+    spawning = asyncio.ensure_future(
+        asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
             module,
@@ -397,9 +400,23 @@ async def run(
             cwd=_PACKAGE_ROOT,
             limit=output_limit_bytes,
         )
+    )
+    cancelled: Optional[asyncio.CancelledError] = None
+    while not spawning.done():
+        try:
+            await asyncio.shield(spawning)
+        except asyncio.CancelledError as e:
+            cancelled = e
+    try:
+        proc = spawning.result()
     except OSError as e:
+        if cancelled is not None:
+            raise cancelled from None
         raise WorkerNotStarted(f"the worker could not start: {e!r}") from e
     drain = asyncio.ensure_future(_drain(proc.stderr, seen))
+    if cancelled is not None:
+        await _reap(proc, drain, seen, module)
+        raise cancelled
     if phases is not None:
         try:
             end = await _phased(proc, request_bytes, seen, output_limit_bytes, phases)

@@ -912,7 +912,14 @@ async def _through_workers(monkeypatch, bodies: list[str]) -> None:
         assert {"validation": v.model_dump(), "quality": q.model_dump()} == expected
 
     async with asyncio.timeout(10 * _HARNESS_SECONDS):
-        await asyncio.gather(*(one(i, c) for i, c in enumerate(bodies)))
+        ends = await asyncio.gather(
+            *(one(i, c) for i, c in enumerate(bodies)), return_exceptions=True
+        )
+    # Every call ended before the first failure is raised, so none is left for
+    # the teardown to cancel mid-spawn, which hid the failure (#3232).
+    for end in ends:
+        if isinstance(end, BaseException):
+            raise end
 
 
 async def test_the_pack_sampled_answers_through_a_worker_as_in_process(monkeypatch):
