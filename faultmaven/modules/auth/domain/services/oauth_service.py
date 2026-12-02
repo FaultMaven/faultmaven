@@ -828,6 +828,9 @@ class OAuthServiceImpl(IOAuthService):
                     "error": "ENTERPRISE_UNAVAILABLE",
                 },
             )
+            self._metrics.record_token_refresh(
+                client_id=client_id, success=False, error_code="ENTERPRISE_UNAVAILABLE"
+            )
             raise _enterprise_unavailable() from None
         # The claim revokes the presented token only if no other redemption
         # or revocation has, so of concurrent refreshes at most one delivers a

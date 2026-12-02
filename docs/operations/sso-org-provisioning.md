@@ -521,8 +521,9 @@ and the failure names the accounts it left unrevoked):
 1. soft-deletes the enterprise — the fence, after which no login can enter the
    tenant;
 2. **revokes every outstanding token** of the accounts anchored to the tenant.
-   The callback is not the only way in: a live refresh chain keeps minting for a
-   tenant whose enterprise row is gone;
+   The callback is not the only way in: an outstanding access token stays valid
+   until it expires. Every multi-tenant mint already refuses the fenced
+   enterprise, unless the liveness read fails;
 3. stamps the `sso_personal_enterprises` row as retired (keeping it, with
    `retired_at` + `retirement_state`) — before the provider calls, because
    while it looks live a login will ask the provider to *finish* a membership

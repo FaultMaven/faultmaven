@@ -8,11 +8,12 @@ is stubbed here; ``test_personal_tenant_retirement.py`` reads a real row.
 """
 
 from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import Request
 
-from faultmaven.providers.tenancy.factory import BUILTIN_MULTI
+from faultmaven.config.settings import TenantProvider
 from tests.integration.modules.auth.test_oauth_client_binding import (  # noqa: F401
     COPILOT,
     OAUTH_ENVIRONMENT,
@@ -38,11 +39,17 @@ REFUSED = "[ENTERPRISE_UNAVAILABLE] Enterprise is no longer available"
 
 @pytest.fixture
 def retired(env, monkeypatch):
-    """A multi-tenant account of ENTERPRISE; add ENTERPRISE to retire it."""
+    """A multi-tenant account of ENTERPRISE; add ENTERPRISE to retire it.
+
+    Multi-tenant through the settings the gate reads, as ``as_tenant_provider``
+    does, so a dead tenant-provider gate fails here.
+    """
     from faultmaven.infrastructure.persistence import enterprise_liveness
     from faultmaven.providers.tenancy import factory
 
-    monkeypatch.setattr(factory, "requested_tenant_provider", lambda: BUILTIN_MULTI)
+    settings = MagicMock()
+    settings.providers.tenant_provider = TenantProvider.MULTI
+    monkeypatch.setattr(factory, "get_settings", lambda: settings)
     env.user.enterprise_id = ENTERPRISE
     retired_ids: set = set()
 
@@ -88,12 +95,27 @@ async def test_an_access_token_of_a_retired_enterprise_redeems_no_code(
     assert exchanges[-1]["error_code"] == "ENTERPRISE_UNAVAILABLE"
 
 
-async def test_the_oauth_refresh_grant_refuses_and_does_not_claim(env, retired):
+async def test_the_oauth_refresh_grant_refuses_and_does_not_claim(
+    env, retired, monkeypatch
+):
     token = await _bound_refresh_token(env.client)
     retired.add(ENTERPRISE)
+    refreshes = []
+    monkeypatch.setattr(
+        env.service._metrics,
+        "record_token_refresh",
+        lambda **metric: refreshes.append(metric),
+    )
 
     _assert_refused(await _refresh(env.client, token, COPILOT), REFUSED)
     assert await env.generator.validate_refresh_token(token) is not None
+    assert refreshes == [
+        {
+            "client_id": COPILOT,
+            "success": False,
+            "error_code": "ENTERPRISE_UNAVAILABLE",
+        }
+    ]
 
 
 async def test_auth_refresh_refuses_and_does_not_claim(env, retired):

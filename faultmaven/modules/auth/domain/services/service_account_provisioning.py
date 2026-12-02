@@ -151,6 +151,14 @@ async def provision_service_account_credential(
     # user store is touched, so a refusal creates nothing.
     enterprise_id = (enterprise_id or "").strip() or None
     _validate_enterprise(enterprise_id)
+    # Present only under multi-tenant (above). A retired enterprise is refused
+    # before the account is read or written; the mint's refusal is the backstop.
+    from faultmaven.infrastructure.persistence import enterprise_liveness
+
+    if enterprise_id and not await enterprise_liveness.enterprise_id_is_usable(
+        enterprise_id
+    ):
+        raise ServiceAccountProvisioningError(_retired(enterprise_id))
     if client_id is not None and (
         not client_id
         or client_id != client_id.strip()
@@ -267,10 +275,7 @@ async def provision_service_account_credential(
         )
     except EnterpriseUnavailableError:
         # The mint refuses a retired enterprise (#3222).
-        raise ServiceAccountProvisioningError(
-            f"Enterprise '{anchor_enterprise_id}' is retired; no credential "
-            "can be issued into it."
-        ) from None
+        raise ServiceAccountProvisioningError(_retired(anchor_enterprise_id)) from None
     if not refresh_token:
         raise ServiceAccountProvisioningError(
             f"Token generator returned no refresh token for '{username}'"
@@ -283,6 +288,10 @@ async def provision_service_account_credential(
         account_created=account_created,
         account_kind_corrected=account_kind_corrected,
     )
+
+
+def _retired(enterprise_id: Optional[str]) -> str:
+    return f"Enterprise '{enterprise_id}' is retired; no credential can be issued."
 
 
 def _validate_enterprise(enterprise_id: Optional[str]) -> None:

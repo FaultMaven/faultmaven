@@ -2,7 +2,7 @@
 
 ``deleted_at IS NULL`` was written out at the SSO callback's bind-and-verify
 tail, and would have been written out again at the operator command's tenant
-load and a third time at the refresh guard. Three copies of a liveness rule is
+load and a third time at the token mint. Three copies of a liveness rule is
 how one of them ends up checking a different thing — which matters here, because
 the retirement this rule has to notice is expressed by exactly that column.
 
@@ -35,23 +35,22 @@ def enterprise_is_usable(enterprise: Optional[Any]) -> bool:
 async def enterprise_id_is_usable(enterprise_id: Optional[str]) -> bool:
     """The same question, for callers that hold an id rather than a row.
 
-    Every token mint asks it, once, in ``jwt_token_generator._tenancy_claims``
-    (#3222), so no grant mints into a retired enterprise.
+    Every access and refresh mint asks it once, in ``_tenancy_claims``, and
+    service-account provisioning before it writes; single-tenant never asks.
 
     **Scope, stated precisely.** This answers "was this tenant taken out of
     service?", and only that. Two cases are deliberately NOT refused:
 
     * **no claim at all** — a separate condition with its own handling
       (``resolve_enterprise_claim`` and ``bind_request_enterprise_context``);
-      answering False here would refuse every single-tenant refresh;
-    * **no such row** — absence is not evidence of retirement, and it is the
-      ordinary shape under single-tenant, where the claim is the Standalone
-      sentinel. Retirement never deletes the enterprise row — it soft-deletes
-      it — so the case this guard exists for always has a row to read.
+      answering False here would refuse the mint for the wrong reason;
+    * **no such row** — absence is not evidence of retirement. Retirement never
+      deletes the enterprise row — it soft-deletes it — so the case this guard
+      exists for always has a row to read.
 
     A lookup that fails answers True and logs: the request path still binds the
     tenant and fails closed, and RLS still scopes every read, so a database blip
-    must not turn into a fleet-wide refresh outage.
+    allows the mint rather than becoming a fleet-wide sign-in outage.
     """
     if not enterprise_id:
         return True

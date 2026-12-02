@@ -148,11 +148,13 @@ async def test_service_account_provisioning_refuses_a_retired_enterprise(
     as_tenant_provider(TenantProvider.MULTI)
     retired_enterprises.add(ENTERPRISE)
     generator, _ = _hs256_generator()
+    user_store = _FakeUserStore(_service_user())  # anchored elsewhere: a correction
 
     with pytest.raises(ServiceAccountProvisioningError, match="is retired"):
         await provision_service_account_credential(
             username="slack-agent",
-            user_store=_FakeUserStore(_service_user()),
+            user_store=user_store,
             token_generator=generator,
             enterprise_id=ENTERPRISE,
         )
+    assert user_store.created == [] and user_store.updated == []

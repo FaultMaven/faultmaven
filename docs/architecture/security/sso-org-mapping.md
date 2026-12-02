@@ -205,8 +205,8 @@ multi-tenant.
   revoked.
 - **A retired enterprise mints nothing.** Under multi-tenant every token mint
   reads the enterprise row (`_tenancy_claims`) and refuses one whose
-  `deleted_at` is set; an access token already issued stays valid until it
-  expires (#3222).
+  `deleted_at` is set, unless that read fails, which allows the mint; an access
+  token already issued stays valid until it expires (#3222).
 - **Revocation is the per-user watermark.** Re-anchoring an account does not
   invalidate an outstanding token by itself — bump the user's revocation
   watermark to end the session immediately.

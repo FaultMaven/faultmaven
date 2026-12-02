@@ -1267,17 +1267,18 @@ class InactiveAccountError(AuthorizationError):
     ``jwt_token_generator._refuse_if_deactivated``) is that no caller has to know
     about it; a caller that does not translate it must still not leak a 500.
 
-    Protocol-speaking callers translate it into their own vocabulary first — the
-    OAuth legs into ``InvalidGrantError(USER_INACTIVE)``.
+    Nothing translates the raise: protocol-speaking callers pre-check
+    ``account_may_hold_credentials`` and answer in their own vocabulary — the
+    OAuth legs with ``InvalidGrantError(USER_INACTIVE)``.
     """
 
 
 class EnterpriseUnavailableError(AuthorizationError):
     """A token was asked for an account whose enterprise is retired (#3222).
 
-    Raised by ``jwt_token_generator._tenancy_claims``, the step every mint runs.
-    A 403 by MRO, like ``InactiveAccountError``, for a caller that does not
-    translate it; the token grants translate it into their own answers.
+    Raised by ``jwt_token_generator._tenancy_claims``, the step every access and
+    refresh mint runs. A 403 by MRO for a caller that does not translate it; the
+    token grants translate it into their own answers.
     """
 
     error_code = "ENTERPRISE_UNAVAILABLE"

@@ -34,9 +34,9 @@ The order, and why each step is where it is
    tenant: every resolution branch ends in the bind-and-verify tail, which
    refuses an enterprise carrying ``deleted_at``.
 2. **Revoke the subject's outstanding tokens.** The callback is not the only
-   way in: a live refresh chain keeps minting for a tenant whose enterprise row
-   is fenced. The watermark closes it (and the refresh paths re-check the
-   enterprise row — see ``enterprise_liveness``).
+   way in: an outstanding access token stays valid until it expires. The
+   watermark ends it; every mint already refuses the fenced row, unless the
+   liveness read fails (``enterprise_liveness``).
 3. **Record the retirement on the binding**, and leave the row in place. The
    state lives on ``sso_personal_enterprises`` (``retired_at``,
    ``retirement_state``) rather than on ``enterprises``, because the sign-in

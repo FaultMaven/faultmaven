@@ -359,7 +359,7 @@ def _refuse_if_deactivated(user, token_kind: str) -> None:
     ``account_may_hold_credentials``: a rule that callers must remember is a rule
     that will eventually be forgotten. Callers keep their own checks so they can
     return protocol-correct errors, but correctness no longer depends on them
-    having one. Enterprise liveness has the same chokepoint in
+    having one. Access and refresh mints also refuse a retired enterprise, in
     ``_tenancy_claims`` (#3222).
     """
     if account_may_hold_credentials(user):
@@ -689,10 +689,10 @@ async def _tenancy_claims(
 
     It is also the enterprise-liveness chokepoint, beside
     ``_refuse_if_deactivated`` and for its reason (#3222): every access and
-    refresh mint runs this step, so a retired enterprise mints nothing on any
-    path. It runs before ``_refuse_if_deactivated``, so a caller that does not
-    translate it answers a deactivated account of a retired enterprise with the
-    enterprise refusal.
+    refresh mint runs this step, so a retired enterprise mints nothing unless
+    the liveness read fails, which allows the mint. It runs before
+    ``_refuse_if_deactivated``, so a caller that does not translate it answers a
+    deactivated account of a retired enterprise with the enterprise refusal.
     """
     enterprise_claim = resolve_enterprise_claim(user)
     await _refuse_if_enterprise_retired(user, enterprise_claim)
