@@ -341,8 +341,10 @@ OTHER_KEY_WORDS = {
 #: it cut (``_sanitize_title_content`` writes them from here), and a
 #: placeholder's type lower-cased (``<PASSWORD_…>`` → ``[password]``). A
 #: suffix's `[…]` holds no `_`, so of the types only the one-word ones can
-#: stand there: the families' and the analyzer's default `CRYPTO`. No index
-#: segment is one of them, so a scrubbed title stays as it is.
+#: stand there; refused are this grammar's and the default entity list's
+#: (`CRYPTO`). A placeholder of another one-word type (`<Person_…>`,
+#: `<user_1>`) glued after a secret word becomes an index a second scrub
+#: reads: a named limit, which the disclosure gate covers.
 TITLE_MARKS = ("email", "phone", "ip", "url", "path")
 _ONE_WORD_TYPES = ("password", "secret", "token", "crypto")
 _MARK = rf"(?-i:(?:{'|'.join(TITLE_MARKS + _ONE_WORD_TYPES)})\])"
@@ -504,7 +506,9 @@ _BODY_LINE = rf"\r?\n{_DEEPER}[^ \t\r\n][^\r\n]*+"
 
 #: What a pass writes in a value's place, in the case it writes it: a
 #: placeholder (``<TYPE_digest>``) or a marker (``[REDACTED:type]``, a
-#: title's ``[type]``, ``[TYPE_REDACTED]``).
+#: title's ``[type]``, ``[TYPE_REDACTED]``). Read by shape, so raw text of
+#: that shape is one too (`[hunter2],`), as the same-line read keeps
+#: `password: [hunter2],`.
 _WRITTEN = (
     r"(?-i:<[A-Z][A-Z0-9_]*_[0-9a-f]+>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]"
     r"|\[[A-Z][A-Z0-9_]*_REDACTED\])"
@@ -525,9 +529,9 @@ def _keyed_block_scalar(keywords: str, descriptive: Optional[str] = None) -> str
     end of the last body line, so one placeholder stands at the first line's
     indentation, the text stays YAML, and a second pass reads a block whose
     whole body is a reference (``_REFERENCE``), or what a pass wrote
-    followed by closing punctuation (``_WRITTEN``, as ``_merge`` leaves a
-    provider token's `"}`, #3224): exempt, so one pass is idempotent. Same
-    keys as ``_keyed_secret``, after ``:`` only.
+    followed by closing punctuation (``_WRITTEN``, by shape, as ``_merge``
+    leaves a provider token's `"}`, #3224): exempt, so one pass is
+    idempotent. Same keys as ``_keyed_secret``, after ``:`` only.
 
     Linear: the key line is matched atomically, committing to the first key
     whose indicator ends the line (after a ``#`` everything is comment), and
@@ -1617,9 +1621,9 @@ def find_redaction_spans(
 
     In two phases (#3201): every pattern but the suffix patterns
     (``RedactionPattern.suffix``) settles first, as main's set would, so
-    every span main found stands; then the suffix patterns add their matches
-    on the raw text and all of them settle again, the suffix patterns in the
-    masked rounds too, even when they matched nothing raw (in
+    every span the rest finds stands; then the suffix patterns add their
+    matches on the raw text and all of them settle again, the suffix
+    patterns in the masked rounds too, even when they matched nothing raw (in
     ``10.0.0.5password2: 12345`` the key is one only once the address is
     masked). Only a text holding none of their triggers skips the second
     phase. One union would lose a span main found: in

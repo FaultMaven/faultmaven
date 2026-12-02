@@ -598,8 +598,10 @@ def get_extractive_fallback_title(
 
 
 #: The marks this scrub writes for a value it cut, from the one list the
-#: grammar refuses as a key's index (``TITLE_MARKS``), so a scrubbed title
-#: stays as it is.
+#: grammar refuses as a key's index (``TITLE_MARKS``). A placeholder's type
+#: mark (``_type_marker``) is refused only for the grammar's and the default
+#: entity list's one-word types: another one glued after a secret word
+#: (`password_[person]`) is read by a second scrub, a named limit.
 _EMAIL, _PHONE, _IP, _URL, _PATH = (f"[{word}]" for word in TITLE_MARKS)
 
 

@@ -64,6 +64,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     redact_spans,
 )
 from faultmaven.modules.case.api.title_generation import (
+    _passes_disclosure_gate,
     _sanitize_title_content,
     _scrub_title_source,
 )
@@ -1951,11 +1952,12 @@ def test_an_index_word_is_a_suffix_unless_a_title_scrub_writes_it(
         assert _spans(scope.format(f"password[{mark}]", "abc123x")) == [], mark
 
 
-def test_the_refused_marks_are_every_mark_the_title_scrub_writes():
-    """The scrub writes its value marks from ``TITLE_MARKS``, and a
-    placeholder's type lower-cased: every one-word type this grammar or the
-    analyzer's default entities write is refused too (a `[…]` segment holds
-    no `_`, so no longer type can stand there)."""
+def test_the_refused_marks_are_the_scrubs_value_marks_and_the_known_types():
+    """The scrub writes its value marks from ``TITLE_MARKS``, all refused;
+    and of a placeholder's lower-cased type, every one-word type this grammar
+    or the default entity list writes is refused (a `[…]` segment holds no
+    `_`, so no longer type can stand there). Not every type ``_type_marker``
+    can write: another one is the named limit below."""
     cut = _sanitize_title_content(
         "me@example.com 555-123-4567 (555) 123-4567 8.8.8.8 https://x.io/a"
         " C:\\x\\y /etc/app/"
@@ -1965,6 +1967,32 @@ def test_the_refused_marks_are_every_mark_the_title_scrub_writes():
     types |= set(ProtectionSettings.model_fields["entities_to_protect"].default)
     one_word = {t.lower() for t in types if "_" not in t}
     assert one_word == set(secret_patterns._ONE_WORD_TYPES)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "password_<Person_0a1b2c3d>: hunter2",
+        "token#<NRP_1f>: abc123",
+        "secret_<LOCATION_ab12>: zz9x",
+        "password_<user_1>: hunter2",
+        "password<OLD_1>: hunter2",
+    ],
+)
+async def test_an_unknown_type_mark_after_a_secret_word_is_the_named_limit(
+    sanitizer, text
+):
+    """The #3219 delta, ruled a named limit: a placeholder of a one-word type
+    neither a title mark nor one this grammar or the default entity list
+    writes, glued after a secret word, becomes an index mark. The first scrub
+    leaves its value, as main does; a second scrub reads it; and the
+    disclosure gate refuses the once-scrubbed candidate."""
+    value = text.rsplit(" ", 1)[1]
+    once = _scrub_title_source(text, sanitizer)
+    assert once.endswith(f"]: {value}")
+    twice = _scrub_title_source(once, sanitizer)
+    assert value not in twice and twice.endswith("]")
+    assert await _passes_disclosure_gate(once, sanitizer) is False
 
 
 @pytest.mark.parametrize(
@@ -1978,9 +2006,9 @@ def test_a_run_of_underscores_or_dashes_before_the_separator_is_read(text):
 
 
 def test_each_family_reads_a_suffix_after_mains_patterns():
-    """#3201: each keyed family is main's three patterns, unchanged, then its
-    three suffix patterns, so main's wins a tie (`password_=x` is read by
-    both, once)."""
+    """#3201: each keyed family is main's three patterns (its block pattern
+    with #3224's exemption), then its three suffix patterns, so main's wins a
+    tie (`password_=x` is read by both, once)."""
     families = [
         i for i, p in enumerate(SECRET_PATTERNS) if p.names_a_value and p.then is None
     ]
