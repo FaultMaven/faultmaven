@@ -404,7 +404,7 @@ async def run(
     cancelled: Optional[asyncio.CancelledError] = None
     while not spawning.done():
         try:
-            await asyncio.shield(spawning)
+            await asyncio.wait({spawning})  # never cancels it, never raises its error
         except asyncio.CancelledError as e:
             cancelled = e
     try:
