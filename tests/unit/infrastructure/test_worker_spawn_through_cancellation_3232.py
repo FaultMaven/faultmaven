@@ -123,10 +123,10 @@ async def test_a_gate_check_cancelled_mid_spawn_releases_its_slot(monkeypatch):
     ids=["os-error", "other-error"],
 )
 async def test_a_cancellation_pending_when_the_spawn_fails_is_raised(
-    monkeypatch, error
+    monkeypatch, caplog, error
 ):
     """Never ``WorkerNotStarted`` nor the spawn's error: a timeout above reads
-    only its own cancellation."""
+    only its own cancellation. The spawn's error is logged."""
     stub = _spawn_stub(monkeypatch, hangs_when_cancelled=False, fails_with=error)
     call = asyncio.ensure_future(worker_process.run("any.module", {}, **_LIMITS))
     try:
@@ -135,28 +135,80 @@ async def test_a_cancellation_pending_when_the_spawn_fails_is_raised(
         stub.connected.set()
         with pytest.raises(asyncio.CancelledError):
             await call
+        (logged,) = [r for r in caplog.records if "failed to start" in r.message]
+        assert logged.levelname == "WARNING" and type(error).__name__ in logged.message
     finally:
         await _ended(stub, call)
 
 
-async def test_two_cancellations_mid_spawn_reap_the_worker_and_cancel_once(
+async def test_two_cancellations_mid_spawn_reap_the_worker_and_raise_once(
     monkeypatch,
 ):
-    """A cancellation during ``_reap`` is pinned by #2153's
+    """The caller sees one ``CancelledError``, none left to land after it. A
+    cancellation during ``_reap`` is pinned by #2153's
     ``test_a_second_cancellation_still_waits_for_the_reap``."""
     stub = _spawn_stub(monkeypatch, hangs_when_cancelled=False)
-    before = asyncio.all_tasks()
-    call = asyncio.ensure_future(worker_process.run("any.module", {}, **_LIMITS))
+    before, seen = asyncio.all_tasks(), []
+    ran, after = asyncio.Event(), asyncio.Event()
+
+    async def caller() -> None:
+        for step in (lambda: worker_process.run("m", {}, **_LIMITS), after.wait):
+            try:
+                await step()
+            except asyncio.CancelledError:
+                seen.append("cancelled")
+            ran.set()
+
+    call = asyncio.ensure_future(caller())
     try:
         await stub.started
         for _ in range(2):
             call.cancel()
             await asyncio.sleep(0)  # the call takes each cancellation in turn
         stub.connected.set()
-        with pytest.raises(asyncio.CancelledError):
-            await call
+        await ran.wait()
+        after.set()
+        await call
+        assert seen == ["cancelled"], "the caller saw each cancellation"
         assert not stub.reached.done(), "a cancellation reached the spawn"
         assert stub.spawned[0].returncode == -signal.SIGKILL
         assert asyncio.all_tasks() - before == set()
+    finally:
+        await _ended(stub, call)
+
+
+_REAP = worker_process._reap
+
+
+async def _reap_raises(proc, *args) -> None:
+    await _REAP(proc, *args)
+    raise RuntimeError("the reap failed")
+
+
+@pytest.mark.parametrize("end", ["spawned", "os-error", "reap-raises"])
+async def test_a_timeout_firing_mid_spawn_is_a_timeout_error(monkeypatch, end):
+    """The enclosing ``asyncio.timeout`` reads its own expiry, whatever the
+    spawn or the reap ended in, and leaves no cancel request behind."""
+    error = OSError("no such file") if end == "os-error" else None
+    stub = _spawn_stub(monkeypatch, hangs_when_cancelled=False, fails_with=error)
+    if end == "reap-raises":
+        monkeypatch.setattr(worker_process, "_reap", _reap_raises)
+    bound: list = []
+
+    async def timed() -> int:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(None) as deadline:
+                bound.append(deadline)
+                await worker_process.run("any.module", {}, **_LIMITS)
+        return asyncio.current_task().cancelling()
+
+    call = asyncio.ensure_future(timed())
+    try:
+        await stub.started
+        bound[0].reschedule(asyncio.get_running_loop().time())  # fires next step
+        await asyncio.sleep(0)
+        stub.connected.set()
+        assert await call == 0
+        assert all(p.returncode == -signal.SIGKILL for p in stub.spawned)
     finally:
         await _ended(stub, call)

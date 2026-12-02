@@ -416,14 +416,22 @@ async def run(
     try:
         proc = spawning.result()
     except Exception as e:
-        if cancelled is not None:
-            raise cancelled from e
-        if isinstance(e, OSError):
+        if cancelled is None and isinstance(e, OSError):
             raise WorkerNotStarted(f"the worker could not start: {e!r}") from e
-        raise
+        if cancelled is None:
+            raise
+        logging.getLogger(__name__).warning(
+            "Worker %s failed to start, its caller cancelled: %s",
+            module,
+            exception_log_name(e),
+        )
+        raise cancelled from e
     drain = asyncio.ensure_future(_drain(proc.stderr, seen))
     if cancelled is not None:
-        await _reap(proc, drain, seen, module)
+        try:
+            await _reap(proc, drain, seen, module)
+        except Exception as e:
+            raise cancelled from e  # the cancellation, whatever the reap raised
         raise cancelled
     if phases is not None:
         try:
