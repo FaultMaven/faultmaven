@@ -523,8 +523,9 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
                             if binding or provider_steps
                             else f"{', '.join(accounts[done:])} are not fully "
                             "revoked, and a re-run will not revoke them: no "
-                            "other step is outstanding. Until #3222 is fixed, "
-                            "their tokens can keep minting new ones."
+                            "other step is outstanding. Their outstanding "
+                            "access tokens stay valid until they expire; no "
+                            "grant mints new ones."
                         )
                     ) from exc
             return True

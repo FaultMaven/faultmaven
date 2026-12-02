@@ -23,6 +23,24 @@ from faultmaven.models.interfaces_user import Enterprise
 from tests.utils import InMemoryRevocationStore
 
 
+@pytest.fixture(autouse=True)
+def retired_enterprises(monkeypatch) -> set:
+    """Stub the enterprise-liveness read every multi-tenant mint makes (#3222).
+
+    Usable unless a test adds the id to the returned set, so no mint here reads
+    a database or passes by the predicate swallowing a failed lookup.
+    """
+    from faultmaven.infrastructure.persistence import enterprise_liveness
+
+    retired: set = set()
+
+    async def _usable(enterprise_id):
+        return enterprise_id not in retired
+
+    monkeypatch.setattr(enterprise_liveness, "enterprise_id_is_usable", _usable)
+    return retired
+
+
 @pytest.fixture
 def in_memory_revocation_store() -> InMemoryRevocationStore:
     """A revocation store implementing the full contract, backed by dicts."""

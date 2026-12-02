@@ -35,6 +35,9 @@ def enterprise_is_usable(enterprise: Optional[Any]) -> bool:
 async def enterprise_id_is_usable(enterprise_id: Optional[str]) -> bool:
     """The same question, for callers that hold an id rather than a row.
 
+    Every token mint asks it, once, in ``jwt_token_generator._tenancy_claims``
+    (#3222), so no grant mints into a retired enterprise.
+
     **Scope, stated precisely.** This answers "was this tenant taken out of
     service?", and only that. Two cases are deliberately NOT refused:
 

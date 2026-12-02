@@ -21,6 +21,7 @@ from typing import Any, Optional
 import jwt
 
 from faultmaven.config.tenant_context import get_current_enterprise_id
+from faultmaven.exceptions import EnterpriseUnavailableError
 from faultmaven.modules.auth.domain.display_name import (
     neutral_display_name,
     usable_display_name,
@@ -257,12 +258,19 @@ async def provision_service_account_credential(
     # disagree, which is the failure this whole path had.
     setattr(user, "enterprise_id", anchor_enterprise_id)
 
-    refresh_token = await token_generator.generate_refresh_token(
-        user,
-        state_read_at=state_read_at,
-        # A caller outside this repository passes its own generator.
-        **({"client_id": client_id} if client_id is not None else {}),
-    )
+    try:
+        refresh_token = await token_generator.generate_refresh_token(
+            user,
+            state_read_at=state_read_at,
+            # A caller outside this repository passes its own generator.
+            **({"client_id": client_id} if client_id is not None else {}),
+        )
+    except EnterpriseUnavailableError:
+        # The mint refuses a retired enterprise (#3222).
+        raise ServiceAccountProvisioningError(
+            f"Enterprise '{anchor_enterprise_id}' is retired; no credential "
+            "can be issued into it."
+        ) from None
     if not refresh_token:
         raise ServiceAccountProvisioningError(
             f"Token generator returned no refresh token for '{username}'"

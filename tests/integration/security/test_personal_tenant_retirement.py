@@ -865,7 +865,7 @@ async def test_a_refresh_is_refused_for_a_retired_tenant(
     The revocation watermark stops the chain that exists at retirement time;
     this stops any chain that presents the retired tenant's enterprise claim
     afterwards. The **request** path is out of scope here — this pins the
-    predicate both refresh surfaces call.
+    predicate every token mint calls (#3222).
     """
     from faultmaven.infrastructure.persistence.enterprise_liveness import (
         enterprise_id_is_usable,

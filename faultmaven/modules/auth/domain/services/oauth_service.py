@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from faultmaven.exceptions import EnterpriseUnavailableError
 from faultmaven.models.exceptions import InvalidGrantError, InvalidRequestError
 from faultmaven.modules.auth.contracts import (
     IOAuthCodeRepository,
@@ -33,6 +34,13 @@ from faultmaven.modules.auth.infrastructure.metrics.oauth_metrics import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _enterprise_unavailable() -> InvalidGrantError:
+    """Both grants' answer to a mint refused for a retired enterprise (#3222)."""
+    return InvalidGrantError(
+        "Enterprise is no longer available", error_code="ENTERPRISE_UNAVAILABLE"
+    )
 
 
 def _refuse_overlong_client_id(client_id: str) -> None:
@@ -592,9 +600,27 @@ class OAuthServiceImpl(IOAuthService):
         # resolve the billing organization twice, and a membership write
         # or a transient failure between them splits the pair
         # irrecoverably — the refresh token is its only carrier.
-        access_token, refresh_token = await self.token_generator.generate_token_pair(
-            user, state_read_at=state_read_at, client_id=code_data.client_id
-        )
+        try:
+            access_token, refresh_token = (
+                await self.token_generator.generate_token_pair(
+                    user, state_read_at=state_read_at, client_id=code_data.client_id
+                )
+            )
+        except EnterpriseUnavailableError:
+            # The mint's enterprise-liveness refusal (#3222). The code is spent,
+            # which costs nothing: it would be refused on every retry too.
+            logger.warning(
+                "OAuth token exchange failed: enterprise unavailable",
+                extra={"user_id": code_data.user_id, "error": "ENTERPRISE_UNAVAILABLE"},
+            )
+            self._metrics.record_token_exchange(
+                grant_type="authorization_code",
+                client_id="unknown",
+                duration_seconds=time.time() - start_time,
+                success=False,
+                error_code="ENTERPRISE_UNAVAILABLE",
+            )
+            raise _enterprise_unavailable() from None
 
         logger.info(
             "OAuth tokens issued",
@@ -767,28 +793,6 @@ class OAuthServiceImpl(IOAuthService):
         # re-attached (ADR-017 D9) — see the same step in POST /auth/refresh.
         setattr(user, "organization_id", payload.get("organization_id") or None)
 
-        # The tenant the chain lives inside must still be usable (#1045 D8 R5).
-        # Same reasoning as POST /auth/refresh step 2c: nothing else on this path
-        # reads the enterprise row, so a retired tenant's refresh chain would
-        # keep rotating forever.
-        from faultmaven.infrastructure.persistence.enterprise_liveness import (
-            enterprise_id_is_usable,
-        )
-
-        if not await enterprise_id_is_usable(getattr(user, "enterprise_id", None)):
-            logger.warning(
-                "OAuth token refresh failed: enterprise unavailable",
-                extra={
-                    "user_id": user_id,
-                    "client_id": client_id,
-                    "error": "ENTERPRISE_UNAVAILABLE",
-                },
-            )
-            raise InvalidGrantError(
-                "Enterprise is no longer available",
-                error_code="ENTERPRISE_UNAVAILABLE",
-            )
-
         # Mint the new pair. Rotating the refresh token is the point: the
         # presented one is single-use, also under concurrency (#2764), matching
         # POST /auth/refresh so both refresh paths carry the same contract and
@@ -806,11 +810,25 @@ class OAuthServiceImpl(IOAuthService):
         # claims nothing, so the caller retries with a token that is still
         # valid; a refused claim means another refresh or a revocation got
         # there first, or the token carries no jti.
-        new_access_token, new_refresh_token = (
-            await self.token_generator.generate_token_pair(
-                user, state_read_at=state_read_at, client_id=client_id
+        #
+        # The mint refuses a retired enterprise (#1045 D8 R5, #3222), before the
+        # claim, so a refused refresh leaves the presented token unclaimed.
+        try:
+            new_access_token, new_refresh_token = (
+                await self.token_generator.generate_token_pair(
+                    user, state_read_at=state_read_at, client_id=client_id
+                )
             )
-        )
+        except EnterpriseUnavailableError:
+            logger.warning(
+                "OAuth token refresh failed: enterprise unavailable",
+                extra={
+                    "user_id": user_id,
+                    "client_id": client_id,
+                    "error": "ENTERPRISE_UNAVAILABLE",
+                },
+            )
+            raise _enterprise_unavailable() from None
         # The claim revokes the presented token only if no other redemption
         # or revocation has, so of concurrent refreshes at most one delivers a
         # pair while the entry stands, and a token never forks into two client

@@ -1272,6 +1272,17 @@ class InactiveAccountError(AuthorizationError):
     """
 
 
+class EnterpriseUnavailableError(AuthorizationError):
+    """A token was asked for an account whose enterprise is retired (#3222).
+
+    Raised by ``jwt_token_generator._tenancy_claims``, the step every mint runs.
+    A 403 by MRO, like ``InactiveAccountError``, for a caller that does not
+    translate it; the token grants translate it into their own answers.
+    """
+
+    error_code = "ENTERPRISE_UNAVAILABLE"
+
+
 class ConflictError(ServiceError):
     """Resource conflict (duplicate, state violation, etc.).
 

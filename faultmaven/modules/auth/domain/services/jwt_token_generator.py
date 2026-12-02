@@ -34,7 +34,7 @@ from faultmaven.config.deployment_coherence import (
     DeploymentCoherenceError,
     local_auth_refusal_text,
 )
-from faultmaven.exceptions import InactiveAccountError
+from faultmaven.exceptions import EnterpriseUnavailableError, InactiveAccountError
 from faultmaven.modules.auth.domain.models.user import User
 from faultmaven.modules.auth.exceptions import TokenClientMismatchError
 from faultmaven.utils.exception_name import exception_log_name
@@ -359,7 +359,8 @@ def _refuse_if_deactivated(user, token_kind: str) -> None:
     ``account_may_hold_credentials``: a rule that callers must remember is a rule
     that will eventually be forgotten. Callers keep their own checks so they can
     return protocol-correct errors, but correctness no longer depends on them
-    having one.
+    having one. Enterprise liveness has the same chokepoint in
+    ``_tenancy_claims`` (#3222).
     """
     if account_may_hold_credentials(user):
         return
@@ -639,6 +640,38 @@ async def _resolve_memberships(
         return ()
 
 
+async def _refuse_if_enterprise_retired(user: User, enterprise_claim: str) -> None:
+    """Refuse a mint into a retired enterprise: one row read, multi-tenant only.
+
+    Single-tenant has no retirement and its claim is the sentinel, so it reads
+    nothing. The predicate passes an empty claim, a missing row and a failed
+    lookup (``enterprise_id_is_usable``).
+
+    Raises:
+        EnterpriseUnavailableError: The enterprise row is soft-deleted.
+    """
+    from faultmaven.infrastructure.persistence.enterprise_liveness import (
+        enterprise_id_is_usable,
+    )
+    from faultmaven.providers.tenancy.factory import (
+        BUILTIN_MULTI,
+        requested_tenant_provider,
+    )
+
+    if requested_tenant_provider() != BUILTIN_MULTI:
+        return
+    if await enterprise_id_is_usable(enterprise_claim):
+        return
+    logger.warning(
+        "Refusing to mint a token into a retired enterprise",
+        extra={"user_id": getattr(user, "user_id", "<unknown>")},
+    )
+    # No id in the message: the 403 handler echoes ``str(exc)``.
+    raise EnterpriseUnavailableError(
+        "The enterprise this account belongs to is no longer available."
+    )
+
+
 async def _tenancy_claims(
     user: User,
     resolve_organizations: Optional[OrganizationResolver] = None,
@@ -653,8 +686,16 @@ async def _tenancy_claims(
     The enterprise claim is resolved first and handed to the organization
     resolution, so the two claims are consistent by construction: the token
     cannot name an organization of an enterprise it does not also name.
+
+    It is also the enterprise-liveness chokepoint, beside
+    ``_refuse_if_deactivated`` and for its reason (#3222): every access and
+    refresh mint runs this step, so a retired enterprise mints nothing on any
+    path. It runs before ``_refuse_if_deactivated``, so a caller that does not
+    translate it answers a deactivated account of a retired enterprise with the
+    enterprise refusal.
     """
     enterprise_claim = resolve_enterprise_claim(user)
+    await _refuse_if_enterprise_retired(user, enterprise_claim)
     claims: Dict[str, str] = {"enterprise_id": enterprise_claim}
     organizations = await _resolve_memberships(
         user, enterprise_claim, resolve_organizations

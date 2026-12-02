@@ -1186,7 +1186,8 @@ async def test_with_nothing_else_outstanding_no_re_run_is_promised(capsys):
     assert "Re-run" not in out
     assert (
         "u2, u3 are not fully revoked, and a re-run will not revoke them: no "
-        "other step is outstanding."
+        "other step is outstanding. Their outstanding access tokens stay valid "
+        "until they expire; no grant mints new ones."
     ) in out
 
 
