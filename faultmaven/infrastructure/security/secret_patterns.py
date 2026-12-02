@@ -80,15 +80,15 @@ class RedactionPattern:
     ``names_a_value`` marks a ``key <separator> value`` family: its span is a
     value a key names, and when that value is a provider token (a JWT, an
     ``sk-`` key) the token's own pattern types it, so one secret has one
-    placeholder however it is spelled.
+    placeholder however it is spelled. Its expressions are compiled at their
+    first use (``_Deferred``).
 
     ``then``, when set, reads on from each match's end, match after match
     (``_chained``), each a span too, while the run stays on the match's two
     lines: a client's later ``-p`` values (#3175).
 
     ``suffix`` marks a keyed family's suffix read (#3201, ``_keyed``):
-    ``find_redaction_spans`` adds it once the rest have settled. Its
-    expression is compiled at its first use (``_Deferred``).
+    ``find_redaction_spans`` adds it once the rest have settled.
     """
 
     entity_type: str
@@ -112,11 +112,12 @@ class RedactionPattern:
 
 class _Deferred:
     """An expression compiled at its first use, standing in for its
-    ``re.Pattern`` (#3201). The suffix patterns cost about as much to compile
-    as the rest of the keyed families, and the runbook gate's worker imports
-    this module within its start bound and never runs a keyed family
+    ``re.Pattern`` (#3201, #3212): a family that names a value. Those families
+    are nearly all of this module's compile time, and the runbook gate's
+    worker imports this module within its start bound and never runs one
     (``_SHAPE_PATTERNS``, ``runbook_validator.py``): at import they cost it
-    that start. Once compiled, its methods are the compiled expression's."""
+    that start. A text holding none of a family's triggers never compiles it.
+    Once compiled, its methods are the compiled expression's."""
 
     def __init__(self, pattern: str, flags: int) -> None:
         self.pattern, self.flags = pattern, flags
@@ -832,14 +833,15 @@ def _pattern(
     then: Optional[str] = None,
     suffix: bool = False,
 ) -> RedactionPattern:
+    compile_ = _Deferred if names_a_value else re.compile
     return RedactionPattern(
         entity_type,
-        (_Deferred if suffix else re.compile)(expression, flags),
+        compile_(expression, flags),
         triggers,
         scope,
         re.compile(hint) if hint else None,
         names_a_value,
-        re.compile(then, flags) if then else None,
+        compile_(then, flags) if then else None,
         suffix,
     )
 
