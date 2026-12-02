@@ -43,10 +43,17 @@ import requests
 from faultmaven.infrastructure.base_client import BaseExternalClient
 from faultmaven.infrastructure.security.pseudonym_key import resolve_pseudonym_key
 from faultmaven.infrastructure.security.secret_patterns import (
+    API_KEY_DESCRIPTIVE,
+    OTHER_KEY_WORDS,
+    PASSWORD_DESCRIPTIVE,
     SANITIZER_PATTERNS,
+    SECRET_DESCRIPTIVE,
+    TOKEN_DESCRIPTIVE,
     RedactionPattern,
     RedactionSpan,
     find_redaction_spans,
+    is_path,
+    key_rule,
     redact_spans,
 )
 from faultmaven.models.interfaces import ISanitizer
@@ -364,7 +371,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
             sanitized_key = self.sanitize(key)
 
             # If the key names a secret, redact its whole value.
-            key_redaction = self._sensitive_key_redaction(key)
+            key_redaction = self._sensitive_key_redaction(key, value)
             if key_redaction is not None and isinstance(value, str):
                 sanitized_value = key_redaction
             else:
@@ -393,6 +400,22 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
             frozenset({"key", "apikey", "accesskey", "privatekey"}),
         ),
     )
+    # Then each category's grammar words, read by the grammar's suffix rule
+    # (#3201, ``key_rule``): a key ending in one, or in one and a suffix
+    # (`password2`, `api_key2`, `private_key_old`), unless the suffix ends in
+    # a descriptive segment; the key words the grammar lacks (`credentials`,
+    # `access_key`, …) read as the config extractor reads them. The bare word
+    # `key` takes no suffix. `pwd` is also the working directory: last, a
+    # path under a key only `pwd` reads (`OLDPWD=/home/app`) is kept, as the
+    # grammar's path guard keeps it; a key the words above name, or any other
+    # rule reads, is redacted whatever its value.
+    _SUFFIXED_KEY_RULES = (
+        key_rule({"password|passwd|passphrase": PASSWORD_DESCRIPTIVE}),
+        key_rule({r"secret(?:[_-]?key)?": SECRET_DESCRIPTIVE}),
+        key_rule({"token": TOKEN_DESCRIPTIVE}),
+        key_rule({r"api[_-]?key": API_KEY_DESCRIPTIVE, **OTHER_KEY_WORDS}),
+    )
+    _PWD_RULE = key_rule({"pwd": PASSWORD_DESCRIPTIVE})
 
     @staticmethod
     def _key_tokens(key: str) -> set:
@@ -403,12 +426,20 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         return {t.lower() for t in re.split(r"[^A-Za-z0-9]+", spaced) if t}
 
     @classmethod
-    def _sensitive_key_redaction(cls, key: Any) -> Optional[str]:
-        """Return the placeholder for a secret-naming dict key, else None."""
+    def _sensitive_key_redaction(cls, key: Any, value: Any = None) -> Optional[str]:
+        """Return the placeholder for a secret-naming dict key, else None; a
+        path under a key only `pwd`'s suffix rule reads is kept."""
         tokens = cls._key_tokens(str(key))
-        for placeholder, words in cls._SENSITIVE_KEY_CATEGORIES:
-            if tokens & words:
+        categories = zip(
+            cls._SENSITIVE_KEY_CATEGORIES, cls._SUFFIXED_KEY_RULES, strict=True
+        )
+        for (placeholder, words), rule in categories:
+            if tokens & words or rule.search(str(key)):
                 return placeholder
+        if cls._PWD_RULE.search(str(key)) and not (
+            isinstance(value, str) and is_path(value)
+        ):
+            return "[PASSWORD_REDACTED]"
         return None
 
     def _sanitize_list(self, data: List[Any]) -> List[Any]:

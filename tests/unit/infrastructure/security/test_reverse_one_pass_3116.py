@@ -88,7 +88,7 @@ def _replies(keys: list[str], count: int) -> list[str]:
 def test_reverse_answers_as_mains_loop_on_real_keys():
     ctx = _context()
     keys = list(ctx._reverse)
-    assert len(keys) > len(SANITIZER_PATTERNS)
+    assert len(keys) > len({p.entity_type for p in SANITIZER_PATTERNS})
     # No original holds a bracket, so main's loop chains nothing here.
     assert not any(set(v) & set("<>") for v in ctx._reverse.values())
 

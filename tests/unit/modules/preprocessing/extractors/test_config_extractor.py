@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from faultmaven.container.providers.infrastructure import create_extractors
+from faultmaven.infrastructure.security import secret_patterns
 from faultmaven.modules.preprocessing import preprocessing_service as ps
 from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors import config_extractor
@@ -635,6 +636,165 @@ def test_the_key_families_the_grammar_does_not_read_stay_redacted(key, form):
     assert result.file_meta["secrets_redacted"] == 1
 
 
+#: #3201: a secret-named key with a suffix, the issue's and stored ones, and
+#: the words only the key rule reads, suffixed.
+SUFFIXED_KEYS = [
+    "password2", "password_2", "password-2", "PASSWORD2", "db_password2", "secret2",
+    "token2", "api_key2", "apikey2", "password_old", "password_new", "password#2",
+    "password[0]", "DB_PASSWORD_PROD", "secretId", "secret_id", "secret_value",
+    "secret_access_key", "aws_secret_access_key", "credentials_2", "private_key_old",
+    "signing_key2", "encryption_key_new", "access_key_prod",
+    # The #3209 review: a boundary run, camel humps, the grammar's left
+    # boundary (a word wherever it starts).
+    "DB_PASSWORD__OLD", "SECRET__VALUE", "Jwt__Secret__Current", "password--old",
+    "password_#2", "password-[0]", "passwordForTheProductionDatabases",
+    "secretValueForProductionDatabase", "tokenForServiceAccountAuthentication",
+    "db_access_key2", "db_access_key", "ssh_private_key2", "aws_access_key_old",
+    "clientSecret", "clientSecretValue", "dbPassword2",
+]  # fmt: skip
+#: Read by the grammar alone: the key rule reads the segment after the last
+#: `.` (`2`).
+GRAMMAR_ONLY_KEYS = ["password.2"]
+#: Keys left clear, each by a descriptive last segment (`privateKeySecretRef`
+#: is stored); each entry of the key rule's own lists is needed by one.
+DESCRIPTIVE_KEYS = {
+    "privateKeySecretRef": "ca-key-pair",
+    "privateKeySecretName": "ca-key-pair",
+    "encryption_key_arn": "arn:aws:kms:us-east-1:123456789012:key/kms-1",
+    "private_key_path": "/etc/ssl/private/server.key",
+    "signing_key_file": "/etc/keys/signing.pem",
+    "credentials_file": "/root/.aws/credentials",
+    "credentials_path": "/var/run/secrets/gcp/key.json",
+    "secret_id_ttl": "2160h",
+    "secretIdTtl": "2160h",
+    "secretKeyRef": "db-creds",
+    "SecretName": "prod-db",
+    "token_policies": "default",
+    "token_type": "jwt",
+    "password_mode": "bearer",
+}
+
+
+@pytest.mark.parametrize("form", ["json", "yaml", "key-value"])
+@pytest.mark.parametrize("key", SUFFIXED_KEYS + GRAMMAR_ONLY_KEYS)
+def test_a_secret_key_with_a_suffix_is_redacted(key, form):
+    content = {
+        "json": json.dumps({key: "Hunter2Secret99", "host": "db"}),
+        "yaml": f"{key}: Hunter2Secret99\nhost: db\n",
+        "key-value": f"{key}=Hunter2Secret99\nhost=db\n",
+    }[form]
+    result = _extract(content)
+
+    assert "Hunter2Secret99" not in _every_field(result)
+    assert result.file_meta["secrets_redacted"] == 1
+
+
+@pytest.mark.parametrize("key", SUFFIXED_KEYS)
+def test_the_key_rule_reads_a_suffix_as_written(key):
+    """The key rule itself, before any lowercasing: `secretId` is read and
+    `secretid` (a glued word) is not, on both of its reads."""
+    extractor = StructuredConfigExtractor()
+    assert extractor._is_secret_key(key)
+    assert extractor._is_secret_key(f"export {key}")
+    assert extractor._is_secret_key(key, word=False)
+    assert not extractor._is_secret_key("secretid")
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "clientSecret",
+        "clientSecretValue",
+        "dbPassword2",
+        "DB_PWD2",
+        "db_passphrase",
+        "pwd",
+        # The #3219 review: a run of `_`/`-` before the separator, and `.`
+        # before a digit inside the last component.
+        "PASSWORD__",
+        "DB_PASSWORD__",
+        "password--",
+        "password2_",
+        "token2-",
+        "secretId_",
+        "password.2",
+    ],
+)
+def test_a_key_the_grammar_reads_by_its_name_masks_a_multi_word_value_whole(key):
+    """The #3209 review: the grammar's value is one run (`correct`); the key
+    rule reads the key as the grammar does (``key_suffix``, the one key
+    predicate), so the whole value is masked."""
+    result = _extract(json.dumps({key: "correct horse battery staple", "host": "db"}))
+
+    assert result.file_extract == f"{key}: [REDACTED]\nhost: db"
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("password2", "Password1="), ("token_2", "abctoken=123"),
+        ("password_old", "Mypassword=1x"), ("api_key2", "k_api_key=1"),
+        ("password_old", "xpassword=yes"), ("password_new", "Pa$$password="),
+        ("password_old", "apassword:"), ("password_old", "password: hunter2"),
+        ("token_2", "token: abc123xyz"), ("password_old", "hunter2password: x9"),
+    ],
+)  # fmt: skip
+def test_a_suffixed_key_whose_value_holds_a_family_key_is_redacted_whole(key, value):
+    """The #3209 delta: the outer key's value and the inner key's are one."""
+    result = _extract(json.dumps({key: value, "host": "db"}))
+
+    assert result.file_extract == f"{key}: [REDACTED]\nhost: db"
+
+
+@pytest.mark.parametrize("key", ["PWD", "OLDPWD", "pwd_2"])
+def test_a_path_under_a_pwd_key_is_kept_as_the_grammar_keeps_it(key):
+    """The #3209 delta: `pwd` is also the working directory."""
+    result = _extract(json.dumps({key: "/home/app", "host": "db"}))
+
+    assert result.file_extract == f"{key}: /home/app\nhost: db"
+
+
+@pytest.mark.parametrize("key", sorted(DESCRIPTIVE_KEYS))
+def test_a_key_with_a_descriptive_suffix_is_not_redacted(key):
+    result = _extract(json.dumps({key: DESCRIPTIVE_KEYS[key]}))
+
+    assert result.file_extract == f"{key}: {DESCRIPTIVE_KEYS[key]}"
+
+
+@pytest.mark.parametrize(
+    "listed,entry",
+    [
+        (name, entry)
+        for name in ("CREDENTIALS_DESCRIPTIVE", "KEY_DESCRIPTIVE")
+        for entry in getattr(secret_patterns, name).split("|")
+    ],
+)
+def test_every_extractor_list_entry_is_needed_by_a_negative_key(
+    listed, entry, monkeypatch
+):
+    """#3201 (R3): the key rule's own lists stay minimal. Cut an entry, and a
+    key of ``DESCRIPTIVE_KEYS`` is redacted."""
+    words = getattr(secret_patterns, listed)
+    rest = "|".join(e for e in words.split("|") if e != entry) or "(?!)"
+    cut = {
+        word: rest if words_of == words else words_of
+        for word, words_of in StructuredConfigExtractor.SECRET_KEY_PATTERNS.items()
+    }
+    before = {
+        key: _extract(json.dumps({key: v})).file_extract
+        for key, v in DESCRIPTIVE_KEYS.items()
+    }
+    monkeypatch.setattr(
+        StructuredConfigExtractor, "_SECRET_KEY_RE", secret_patterns.key_rule(cut)
+    )
+    needs = [
+        key
+        for key, value in DESCRIPTIVE_KEYS.items()
+        if _extract(json.dumps({key: value})).file_extract != before[key]
+    ]
+    assert needs, entry
+
+
 def test_a_partial_span_keeps_the_rest_and_is_not_fully_redacted():
     result = _extract(json.dumps({"dsn": "postgres://app:pw@db/app"}))
 
@@ -778,17 +938,13 @@ def test_every_key_is_read_whatever_its_value(content, secret, keys):
             "HOST: db\n[REDACTED]/0?x: 1\n[REDACTED]/0?x#2: 2",
         ),
         (
-            json.dumps(
-                {
-                    "aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-                    "AWS_SECRET_ACCESS_KEY": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEZ",
-                    "region": "us-east-1",
-                }
-            ),
-            "[REDACTED]: [REDACTED]\n[REDACTED]#2: [REDACTED]\nregion: us-east-1",
+            # Tokens used as keys: the key rule reads every spelling of
+            # `aws_secret_access_key` (#3201), which then prints in clear.
+            json.dumps({GH: "a", GH[:-1] + "1": "b", "region": "us-east-1"}),
+            "[REDACTED]: a\n[REDACTED]#2: b\nregion: us-east-1",
         ),
     ],
-    ids=["url_keys", "aws_secret_keys"],
+    ids=["url_keys", "token_keys"],
 )
 def test_keys_masked_alike_both_print(content, shown):
     result = _extract(content)

@@ -43,6 +43,7 @@ from faultmaven.infrastructure.security.case_redaction import (
     load_case_redaction,
 )
 from faultmaven.infrastructure.security.model_content import case_redacted
+from faultmaven.infrastructure.security.secret_patterns import TITLE_MARKS
 from faultmaven.models.interfaces_case import ICaseService
 
 # ``_is_default_case_title``: the alias and why it bounds auto-titling are
@@ -596,6 +597,14 @@ def get_extractive_fallback_title(
     return None
 
 
+#: The marks this scrub writes for a value it cut, from the one list the
+#: grammar refuses as a key's index (``TITLE_MARKS``). A placeholder's type
+#: mark (``_type_marker``) is refused only for the grammar's and the default
+#: entity list's one-word types: another one glued after a secret word
+#: (`password_[person]`) is read by a second scrub, a named limit.
+_EMAIL, _PHONE, _IP, _URL, _PATH = (f"[{word}]" for word in TITLE_MARKS)
+
+
 def _sanitize_title_content(content: str) -> str:
     """Sanitize content for title generation - remove PII, profanity, etc."""
     if not content:
@@ -607,24 +616,24 @@ def _sanitize_title_content(content: str) -> str:
     # rescanned a dotted run from every position in it.
     content = re.sub(
         r"\b[A-Za-z0-9._%+-]++(@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b)?",
-        lambda m: "[email]" if m.group(1) else m.group(0),
+        lambda m: _EMAIL if m.group(1) else m.group(0),
         content,
     )
 
     # Remove phone numbers (basic patterns)
-    content = re.sub(r"\b\d{3}[-.]?\d{3}[-.]?\d{4}\b", "[phone]", content)
+    content = re.sub(r"\b\d{3}[-.]?\d{3}[-.]?\d{4}\b", _PHONE, content)
     # No ``\b`` before ``(``: it needed a word character there (#3135)
-    content = re.sub(r"\(\d{3}\)\s*\d{3}[-.]?\d{4}\b", "[phone]", content)
+    content = re.sub(r"\(\d{3}\)\s*\d{3}[-.]?\d{4}\b", _PHONE, content)
 
     # Remove IP addresses
-    content = re.sub(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", "[ip]", content)
+    content = re.sub(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", _IP, content)
 
     # Remove URLs
-    content = re.sub(r"https?://[^\s]+", "[url]", content)
+    content = re.sub(r"https?://[^\s]+", _URL, content)
 
     # Remove file paths (basic patterns)
-    content = re.sub(r"[A-Za-z]:\\[^\s]+", "[path]", content)
-    content = re.sub(r"/[^\s]+/", "[path]", content)
+    content = re.sub(r"[A-Za-z]:\\[^\s]+", _PATH, content)
+    content = re.sub(r"/[^\s]+/", _PATH, content)
 
     return content.strip()
 

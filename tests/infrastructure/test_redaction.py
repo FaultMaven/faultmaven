@@ -1,4 +1,5 @@
 import asyncio
+import random
 import re
 import threading
 import time
@@ -14,7 +15,14 @@ from faultmaven.infrastructure.security.redaction import (
     DataSanitizer,
     RedactionUnavailableError,
 )
-from faultmaven.infrastructure.security.secret_patterns import SANITIZER_PATTERNS
+from faultmaven.infrastructure.security.secret_patterns import (
+    SANITIZER_PATTERNS,
+    SECRET_PATTERNS,
+    find_redaction_spans,
+)
+from faultmaven.modules.preprocessing.extractors.config_extractor import (
+    StructuredConfigExtractor,
+)
 
 
 class TestDataSanitizer:
@@ -348,6 +356,112 @@ class TestDictKeySensitivity:
         assert out["accesstoken"] == "[TOKEN_REDACTED]"
         assert out["privateKey"] == "[KEY_REDACTED]"
         assert out["SecretAccessKey"] == "[SECRET_REDACTED]"
+
+    def test_a_secret_key_with_a_suffix_redacts_value(self):
+        """#3201: the grammar's suffix rule reads the dict key too."""
+        keys = {
+            "[PASSWORD_REDACTED]": "password2 password_2 password-2 PASSWORD2"
+            " db_password2 password_old password_new password#2 password.2"
+            " password[0] DB_PASSWORD_PROD DB_PASSWORD__OLD"
+            " passwordForTheProductionDatabases"
+            " PASSWORD__ DB_PASSWORD__ password-- password2_",
+            "[SECRET_REDACTED]": "secret2 secretId secret_id secret_value"
+            " aws_secret_access_key clientSecretValue secretId_",
+            "[TOKEN_REDACTED]": "token2 token2-",
+            "[KEY_REDACTED]": "api_key2 apikey2",
+        }
+        expected = {k: mark for mark, ks in keys.items() for k in ks.split()}
+        out = DataSanitizer().sanitize(dict.fromkeys(expected, "Password1="))
+        assert out == expected
+
+    def test_a_path_under_a_pwd_key_is_kept(self):
+        """#3201: the grammar's `pwd` path guard holds for a key only the
+        suffix rule reads."""
+        paths = {"OLDPWD": "/home/app", "db_pwd2": "/srv", "pwd2": "~/src"}
+        assert DataSanitizer().sanitize(paths) == paths
+        out = DataSanitizer().sanitize({"OLDPWD": "S3cr3t!x", "DB_PWD2": "a b"})
+        assert out == {
+            "OLDPWD": "[PASSWORD_REDACTED]",
+            "DB_PWD2": "[PASSWORD_REDACTED]",
+        }
+
+    def test_a_password_word_after_pwd_is_redacted_whatever_its_value(self):
+        """The #3219 delta: the path guard is `pwd`'s alone, so a key another
+        word reads keeps its value redacted (`OLDPWD_PASSWORD2`)."""
+        keys = ["OLDPWD_PASSWORD2", "oldpwd_passphrase_old", "xpwd_xpassword2"]
+        out = DataSanitizer().sanitize(dict.fromkeys(keys, "/S3cr3tP4ss"))
+        assert out == dict.fromkeys(keys, "[PASSWORD_REDACTED]")
+
+    def test_a_pwd_key_holding_a_password_word_reads_as_the_grammar_does(self):
+        """Generated `<x>pwd<sep><password word><suffix>` keys with a path
+        value: the dict redacts it exactly when the grammar reads `key=path`,
+        or when main's word tokens name it (`PWD__PASSWORDOld`: `pwd`)."""
+        rng = random.Random("3219-pwd-password")
+        differ = []
+        for _ in range(400):
+            key = (
+                rng.choice(["", "old", "x", "DB_", "OLD"])
+                + rng.choice(["pwd", "PWD", "Pwd"])
+                + rng.choice(["", "_", "-", "__"])
+                + rng.choice(["password", "PASSWORD", "passwd", "passphrase"])
+                + rng.choice(["", "2", "_old", "_2", "Old", "#2", "[0]", "__"])
+            )
+            value = rng.choice(["/S3cr3tP4ss", "~svc", "/home/app"])
+            redacted = DataSanitizer().sanitize({key: value})[key] != value
+            read = bool(find_redaction_spans(f"{key}={value}", SECRET_PATTERNS))
+            mains = DataSanitizer._key_tokens(key) & {"pwd", "password", "passwd"}
+            if redacted != (read or bool(mains)):
+                differ.append((key, value, redacted))
+        assert differ == [], differ[:3]
+
+    def test_the_key_words_the_grammar_lacks_take_the_suffix_rule(self):
+        """#3201 (ruling 6, R3; reported as #3223): the dict keys read
+        `credentials`, `access_key`, `private_key`, `signing_key` and
+        `encryption_key` as the config extractor does, from one definition
+        (``OTHER_KEY_WORDS``). The bare `key` takes no suffix."""
+        sanitizer = DataSanitizer()
+        keys = ["private_key2", "accessKey2", "signing_key2", "credentials2",
+                "encryption_key_new", "credentials"]  # fmt: skip
+        assert sanitizer.sanitize(dict.fromkeys(keys, "v")) == dict.fromkeys(
+            keys, "[KEY_REDACTED]"
+        )
+        clear = {"credentials_file": "a", "credentials_path": "b", "key2": "c"}
+        assert sanitizer.sanitize(clear) == clear
+
+    def test_the_dict_keys_read_the_extractors_words_as_the_extractor_does(self):
+        """Every key the extractor's rule reads, the dict redacts; and a key
+        the dict redacts that main's word tokens do not name, the extractor's
+        rule reads."""
+        rng = random.Random("3219-other-words")
+        words = ["credentials", "credential", "access_key", "accessKey", "private_key",
+                 "privatekey", "signing-key", "encryptionKey", "token", "password"]  # fmt: skip
+        suffixes = ["", "2", "_old", "Old", "_file", "_path", "Ref", "_name", "_arn",
+                    "_ttl", "__", "[0]", "_x_path"]  # fmt: skip
+        extractor = StructuredConfigExtractor()
+        differ = []
+        for _ in range(500):
+            key = rng.choice(["", "db_", "x", "aws_"]) + rng.choice(words)
+            key += rng.choice(suffixes)
+            by_rule = extractor._is_secret_key(key, "Hunter2Secret99", word=False)
+            by_dict = DataSanitizer._sensitive_key_redaction(key, "Hunter2Secret99")
+            mains = DataSanitizer._key_tokens(key) & set().union(
+                *(w for _p, w in DataSanitizer._SENSITIVE_KEY_CATEGORIES)
+            )
+            if (by_rule and by_dict is None) or (by_dict and not mains and not by_rule):
+                differ.append(key)
+        assert differ == [], differ[:5]
+
+    @pytest.mark.parametrize(
+        "key", ["pwd", "PWD", "DB_PWD", "db-pwd", "pwd_path", "token_pwd", "oldPwd"]
+    )
+    @pytest.mark.parametrize("value", ["/S3cr3tP4ss", "~svc", "/home/app"])
+    def test_a_key_main_redacted_stays_redacted_whatever_its_value(self, key, value):
+        """The #3219 review: the path guard never clears a value main's word
+        tokens redacted (`pwd` among them), so no value main redacts is
+        left clear."""
+        assert DataSanitizer._key_tokens(key) & {"pwd"}
+        out = DataSanitizer().sanitize({key: value})
+        assert out[key] in ("[PASSWORD_REDACTED]", "[TOKEN_REDACTED]")
 
     def test_benign_keys_not_flagged(self):
         sanitizer = DataSanitizer()
