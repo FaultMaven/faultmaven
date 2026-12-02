@@ -157,7 +157,8 @@ _QUOTED_END = r"""(?=[,;)\]}]*+(?:\s|\Z)|[,;)\]}]++["'{\[(])"""
 #: closing punctuation and quotes — the run ``_merge`` leaves after a provider
 #: token (``_TRAILING_PUNCTUATION``), so `token=<JWT_TOKEN_…>.` written by one
 #: pass is a whole reference to the next.
-_VALUE_END = r"""[,;.)\]}'"]*(?:\s|\Z)"""
+_CLOSING = r"""[,;.)\]}'"]"""
+_VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 
 
 def _not_the_whole_value(shape: str, end: str = _VALUE_END) -> str:
@@ -322,13 +323,36 @@ API_KEY_DESCRIPTIVE = "(?!)"  # none
 PASSWORD_DESCRIPTIVE = "key|mode"
 SECRET_DESCRIPTIVE = "ttl|ref|accessor|name|arn"
 TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id|count|limit|budget"
+#: The key words the families lack (#3201, R3), read by the config
+#: extractor's key rule and the sanitizer's dict keys (``key_rule``), each
+#: with its descriptive last segments, each entry needed by a negative key
+#: (`test_every_extractor_list_entry_is_needed_by_a_negative_key`). The bare
+#: word `key` takes no suffix (a named limit).
+CREDENTIALS_DESCRIPTIVE = "file|path"
+KEY_DESCRIPTIVE = "ref|name|arn|path|file"
+OTHER_KEY_WORDS = {
+    "credentials?": CREDENTIALS_DESCRIPTIVE,
+    "access[_-]?key": KEY_DESCRIPTIVE,
+    "private[_-]?key": KEY_DESCRIPTIVE,
+    "signing[_-]?key": KEY_DESCRIPTIVE,
+    "encryption[_-]?key": KEY_DESCRIPTIVE,
+}
+#: The words a case title's scrub writes in brackets: its marks for a value
+#: it cut (``_sanitize_title_content`` writes them from here), and a
+#: placeholder's type lower-cased (``<PASSWORD_…>`` → ``[password]``). A
+#: suffix's `[…]` holds no `_`, so of the types only the one-word ones can
+#: stand there: the families' and the analyzer's default `CRYPTO`. No index
+#: segment is one of them, so a scrubbed title stays as it is.
+TITLE_MARKS = ("email", "phone", "ip", "url", "path")
+_ONE_WORD_TYPES = ("password", "secret", "token", "crypto")
+_MARK = rf"(?-i:(?:{'|'.join(TITLE_MARKS + _ONE_WORD_TYPES)})\])"
 
 
 def key_suffix(descriptive: str) -> str:
     """A suffix after a secret word that keeps the key a secret's (#3201):
     segments, each starting at a boundary and holding a camel hump
     (``_HUMP``), or letters and digits between `[` and `]` that are not a
-    marker's lower-case word (`[path]`, which a title's scrub writes),
+    mark a title's scrub writes (``TITLE_MARKS``: `[path]`, `[password]`),
     unless the last is one of ``descriptive``; then any run of `_`/`-`, or
     that run alone (``PASSWORD__=``). Any number of segments is read, six
     and past (closed), up to ``SUFFIX_CAP`` characters; a longer suffix is
@@ -338,7 +362,7 @@ def key_suffix(descriptive: str) -> str:
     sanitizer's dict keys and the config extractor's key rule all compose
     it, optional in the last two (the word alone is a key too)."""
     seg = (
-        rf"(?:[_#-]*+\[(?!(?-i:[a-z][a-z0-9]*+)\])[A-Za-z0-9]++\]"
+        rf"(?:[_#-]*+\[(?!{_MARK})[A-Za-z0-9]++\]"
         rf"|(?:[_#-]++|\.(?=[0-9])|(?=[0-9])|{_CAMEL_STEP}){_HUMP})"
     )
     end = r"(?![A-Za-z0-9_#\[-])(?!\.[0-9])"
@@ -346,6 +370,18 @@ def key_suffix(descriptive: str) -> str:
         rf"(?:(?!{_SUFFIX_CHAR}{{{SUFFIX_CAP + 1}}})"
         rf"(?![A-Za-z0-9_#.\[\]-]{{0,{SUFFIX_CAP}}}?{_SUFFIX_BOUNDARY}"
         rf"(?:{descriptive})\]?{end})(?>(?:{seg})++)[_-]*+|[_-]++)"
+    )
+
+
+def key_rule(words: Dict[str, str]) -> "re.Pattern[str]":
+    """One expression over a whole key: a word of ``words`` wherever it
+    starts, then its suffix (``key_suffix`` with that word's descriptive
+    list) or none, then the key's end. Case-insensitive but for the
+    suffix's camel step. The config extractor's key rule and the
+    sanitizer's dict keys (#3201)."""
+    return re.compile(
+        "|".join(rf"(?:{word})(?:{key_suffix(words[word])})?$" for word in words),
+        re.IGNORECASE,
     )
 
 
@@ -466,6 +502,15 @@ _DEEPER = r"(?P=indent)(?(item)[ \t]{2})[ \t]++"
 _BODY_LINE = rf"\r?\n{_DEEPER}[^ \t\r\n][^\r\n]*+"
 
 
+#: What a pass writes in a value's place, in the case it writes it: a
+#: placeholder (``<TYPE_digest>``) or a marker (``[REDACTED:type]``, a
+#: title's ``[type]``, ``[TYPE_REDACTED]``).
+_WRITTEN = (
+    r"(?-i:<[A-Z][A-Z0-9_]*_[0-9a-f]+>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]"
+    r"|\[[A-Z][A-Z0-9_]*_REDACTED\])"
+)
+
+
 def _keyed_block_scalar(keywords: str, descriptive: Optional[str] = None) -> str:
     """``key: |`` (or ``>``, with a chomping ``-``/``+`` and an indentation
     digit, after up to two node properties, a tag or an anchor, and with an
@@ -479,8 +524,10 @@ def _keyed_block_scalar(keywords: str, descriptive: Optional[str] = None) -> str
     The span runs from the first body line's first non-blank character to the
     end of the last body line, so one placeholder stands at the first line's
     indentation, the text stays YAML, and a second pass reads a block whose
-    whole body is a reference (``_REFERENCE``): exempt, so one pass is
-    idempotent. Same keys as ``_keyed_secret``, after ``:`` only.
+    whole body is a reference (``_REFERENCE``), or what a pass wrote
+    followed by closing punctuation (``_WRITTEN``, as ``_merge`` leaves a
+    provider token's `"}`, #3224): exempt, so one pass is idempotent. Same
+    keys as ``_keyed_secret``, after ``:`` only.
 
     Linear: the key line is matched atomically, committing to the first key
     whose indicator ends the line (after a ``#`` everything is comment), and
@@ -503,7 +550,7 @@ def _keyed_block_scalar(keywords: str, descriptive: Optional[str] = None) -> str
         rf"(?>[^\r\n]*?{key}{_KEY_QUOTE}{_COLON}"
         rf"{_BLOCK_START}{_BLOCK_LINE_REST})[^\r\n]*+"
         rf"{_BLANK_LINES}\r?\n{_DEEPER})"
-        rf"(?!{_REFERENCE}[ \t]*+(?![^\r\n])"
+        rf"(?!(?:{_REFERENCE}|{_WRITTEN}{_CLOSING}++)[ \t]*+(?![^\r\n])"
         rf"(?!{_BLANK_LINES}\r?\n{_DEEPER}[^ \t\r\n]))"
         rf"(?P<secret>[^ \t\r\n][^\r\n]*+(?:{_BLANK_LINES}{_BODY_LINE})*+)"
     )

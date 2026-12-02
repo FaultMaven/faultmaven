@@ -48,6 +48,7 @@ import zlib
 
 import pytest
 
+from faultmaven.config.settings import ProtectionSettings
 from faultmaven.infrastructure.security import secret_patterns
 from faultmaven.infrastructure.security.case_redaction import (
     REDACTION_PLACEHOLDER_RE,
@@ -62,7 +63,10 @@ from faultmaven.infrastructure.security.secret_patterns import (
     find_redaction_spans,
     redact_spans,
 )
-from faultmaven.modules.case.api.title_generation import _scrub_title_source
+from faultmaven.modules.case.api.title_generation import (
+    _sanitize_title_content,
+    _scrub_title_source,
+)
 from faultmaven.modules.knowledge.domain.services.preparation import (
     redact_sensitive_content,
 )
@@ -1931,6 +1935,38 @@ def test_a_marker_glued_to_a_secret_word_is_no_suffix():
         assert redact_sensitive_content(once)[0] == once, text
 
 
+@pytest.mark.parametrize("scope", ["{}={}", "{}: {}", "{}:\n    {}", "{}: |\n  {}\n"])
+@pytest.mark.parametrize(
+    "key,entity_type",
+    [("password[old]", "PASSWORD"), ("token[prod]", "TOKEN"), ("secret[new]", "SECRET"),
+     ("api_key[v2]", "API_KEY"), ("password[x]", "PASSWORD")],
+)  # fmt: skip
+def test_an_index_word_is_a_suffix_unless_a_title_scrub_writes_it(
+    key, entity_type, scope
+):
+    """The #3219 delta: a `[…]` segment is refused only when it holds a mark
+    the title's scrub writes (``TITLE_MARKS`` and the one-word types)."""
+    assert _spans(scope.format(key, "abc123x")) == [(entity_type, "abc123x")]
+    for mark in secret_patterns.TITLE_MARKS + secret_patterns._ONE_WORD_TYPES:
+        assert _spans(scope.format(f"password[{mark}]", "abc123x")) == [], mark
+
+
+def test_the_refused_marks_are_every_mark_the_title_scrub_writes():
+    """The scrub writes its value marks from ``TITLE_MARKS``, and a
+    placeholder's type lower-cased: every one-word type this grammar or the
+    analyzer's default entities write is refused too (a `[…]` segment holds
+    no `_`, so no longer type can stand there)."""
+    cut = _sanitize_title_content(
+        "me@example.com 555-123-4567 (555) 123-4567 8.8.8.8 https://x.io/a"
+        " C:\\x\\y /etc/app/"
+    )
+    assert set(re.findall(r"\[([a-z_]+)\]", cut)) == set(secret_patterns.TITLE_MARKS)
+    types = {p.entity_type for p in SANITIZER_PATTERNS + SECRET_PATTERNS}
+    types |= set(ProtectionSettings.model_fields["entities_to_protect"].default)
+    one_word = {t.lower() for t in types if "_" not in t}
+    assert one_word == set(secret_patterns._ONE_WORD_TYPES)
+
+
 @pytest.mark.parametrize(
     "text", ["PASSWORD__=x9z", "password--: x9z", "PASSWORD__:\n    x9z"]
 )
@@ -2427,6 +2463,47 @@ def test_both_paths_are_idempotent_over_the_full_generator(sanitizer):
         if redact_sensitive_content(document)[0] != document:
             changed.append(("preprocessor", text))
     assert changed == [], changed[:3]
+
+
+#: #3224: a block whose body is a provider token and closing punctuation.
+#: One pass types the token and leaves the punctuation (``_merge``), so the
+#: next pass reads what a pass wrote, then the punctuation: exempt.
+_BLOCK_TOKEN_BODIES = [
+    'password: |\n  AKIAIOSFODNN7EXAMPLE"}',
+    'password2: |\n  AKIAIOSFODNN7EXAMPLE"}',
+    "secret_value: |\n  AKIAIOSFODNN7EXAMPLE,",
+]
+
+
+def _block_token_texts() -> list:
+    rng = random.Random("3224-block-tokens")
+    keys = ["password", "password2", "secret_value", "token", "api_key", "PWD_2",
+            "db_password", "Password_Old", "secretId", "- password"]  # fmt: skip
+    tokens = ["AKIAIOSFODNN7EXAMPLE", _JWT, _GH, _SL, "glpat-" + _GL,
+              "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890abcd",
+              "k8s_secret_0123456789abcdef0123456789abcdef"]  # fmt: skip
+    closing = ["", '"}', ",", '",', ")", "]", "'", ".", ";", '"}]', "',", '"},']
+    texts = []
+    for _ in range(400):
+        indicator = rng.choice(["|", ">", "|-", ">+", "|2"])
+        body = rng.choice(tokens) + rng.choice(closing)
+        text = f"{rng.choice(keys)}: {indicator}\n  {body}"
+        texts.append(text + rng.choice(["", "\n", "\nnext: 1"]))
+    return _BLOCK_TOKEN_BODIES + texts
+
+
+def test_a_block_of_a_token_and_closing_punctuation_is_idempotent(sanitizer):
+    changed = []
+    for text in _block_token_texts():
+        once = sanitizer.apply_regex_redaction(text, {})
+        if sanitizer.apply_regex_redaction(once, {}) != once:
+            changed.append(("sanitizer", text))
+        document = redact_sensitive_content(text)[0]
+        if redact_sensitive_content(document)[0] != document:
+            changed.append(("preprocessor", text))
+    assert changed == [], changed[:3]
+    for text in _BLOCK_TOKEN_BODIES:
+        assert "AKIAIOSFODNN7EXAMPLE" not in sanitizer.apply_regex_redaction(text, {})
 
 
 @pytest.mark.parametrize(

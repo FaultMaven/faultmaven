@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from faultmaven.container.providers.infrastructure import create_extractors
+from faultmaven.infrastructure.security import secret_patterns
 from faultmaven.modules.preprocessing import preprocessing_service as ps
 from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors import config_extractor
@@ -764,8 +765,8 @@ def test_a_key_with_a_descriptive_suffix_is_not_redacted(key):
     "listed,entry",
     [
         (name, entry)
-        for name in ("_CREDENTIALS_DESCRIPTIVE", "_KEY_DESCRIPTIVE")
-        for entry in getattr(config_extractor, name).split("|")
+        for name in ("CREDENTIALS_DESCRIPTIVE", "KEY_DESCRIPTIVE")
+        for entry in getattr(secret_patterns, name).split("|")
     ],
 )
 def test_every_extractor_list_entry_is_needed_by_a_negative_key(
@@ -773,7 +774,7 @@ def test_every_extractor_list_entry_is_needed_by_a_negative_key(
 ):
     """#3201 (R3): the key rule's own lists stay minimal. Cut an entry, and a
     key of ``DESCRIPTIVE_KEYS`` is redacted."""
-    words = getattr(config_extractor, listed)
+    words = getattr(secret_patterns, listed)
     rest = "|".join(e for e in words.split("|") if e != entry) or "(?!)"
     cut = {
         word: rest if words_of == words else words_of
@@ -784,7 +785,7 @@ def test_every_extractor_list_entry_is_needed_by_a_negative_key(
         for key, v in DESCRIPTIVE_KEYS.items()
     }
     monkeypatch.setattr(
-        StructuredConfigExtractor, "_SECRET_KEY_RE", config_extractor._key_rule(cut)
+        StructuredConfigExtractor, "_SECRET_KEY_RE", secret_patterns.key_rule(cut)
     )
     needs = [
         key
