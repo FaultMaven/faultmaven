@@ -2378,6 +2378,8 @@ class KnowledgeService:
                 at the API boundary. Either is raised before any row is
                 written, so a refusal leaves nothing behind and needs no
                 compensation.
+            ValidationException: the content is over the draft bound
+                (#1950); 422, raised before anything is written.
             IndexAdmissionRefused: indexing the content would not fit the
                 request window (413, or 503 behind other indexing; #2055).
                 Nothing is written, the receipt included.
@@ -2622,16 +2624,18 @@ class KnowledgeService:
 
         except (
             RunbookQualityError,
+            ValidationException,
             KbReceiptExistsError,
             IndexAdmissionRefused,
             GateUnavailable,
         ):
-            # A refused draft is a client-side outcome (422), not a service
-            # fault, and so is a document the indexing window refused (413/503,
-            # #2055). Logged as a warning by the global handler; re-raised here
-            # without the "Failed to upload document" ERROR line, which would
-            # otherwise make every rejected paste look like an outage. A
-            # duplicate under a published key is answered with its receipt.
+            # A refused draft is a client-side outcome (422, the draft bound's
+            # included, #3166), not a service fault, and so is a document the
+            # indexing window refused (413/503, #2055). Logged as a warning by
+            # the global handler; re-raised here without the "Failed to upload
+            # document" ERROR line, which would otherwise make every rejected
+            # paste look like an outage. A duplicate under a published key is
+            # answered with its receipt.
             raise
         except Exception as e:
             # The class, never the text: a failed INSERT's text carries its
