@@ -100,7 +100,7 @@ Exit codes
 | 1 | refused: nothing matched, or a guard tripped — nothing was written |
 | 2 | argparse usage error (a bad flag), reserved by argparse — nothing written |
 | 3 | nothing to do: already fully retired / already re-anchored |
-| 4 | incomplete: some steps landed and a later one failed — re-run to finish |
+| 4 | incomplete: some steps landed and a later one failed — re-run to finish, unless the failure says a re-run cannot |
 """
 
 from __future__ import annotations
@@ -140,13 +140,15 @@ from faultmaven.modules.auth.domain.personal_tenant import (
 from faultmaven.modules.auth.domain.services.jwt_token_generator import (
     account_may_hold_credentials,
 )
-from faultmaven.modules.auth.exceptions import SSOProvisioningError
+from faultmaven.modules.auth.exceptions import (
+    SSOProvisioningError,
+    revocation_outcome,
+)
 from faultmaven.modules.case.contracts import (
     CaseDriverChange,
     CaseDriverChangeReason,
 )
 from faultmaven.modules.case.infrastructure import case_driver_sql
-from faultmaven.utils.exception_name import exception_log_name
 
 #: argparse's ``description``. A literal, not derived from ``__doc__``: ``python
 #: -OO`` strips docstrings, and that expression would raise before argparse ran.
@@ -164,7 +166,8 @@ EXIT_REFUSED = 1
 EXIT_NOTHING_TO_DO = 3
 
 #: Some steps landed and a later one did not. The one outcome that leaves work
-#: outstanding, so it gets its own code; re-running finishes it. Deliberately
+#: outstanding, so it gets its own code; re-running finishes it, but for a failed
+#: revocation with nothing else outstanding (#3149). Deliberately
 #: not 2, which argparse owns.
 EXIT_INCOMPLETE = 4
 
@@ -177,6 +180,10 @@ _NEXT_LOGIN_POLICIES = {
 
 class _Refused(Exception):
     """A guard refused before anything was written."""
+
+
+class _RevocationIncomplete(Exception):
+    """The revocation stopped at one account; it says what each got (#3149)."""
 
 
 @dataclass
@@ -193,6 +200,7 @@ class Step:
     name: str
     description: str
     run: Callable[[], Awaitable[bool]]
+    failed: bool = False  # set by ``_apply`` when ``run`` raised
 
 
 def _print_header(title: str) -> None:
@@ -498,8 +506,27 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
     if accounts:
 
         async def _revoke() -> bool:
-            for user_id in accounts:
-                await auth_service.revoke_user_tokens(user_id)
+            total = len(accounts)
+            for done, user_id in enumerate(accounts):
+                try:
+                    await auth_service.revoke_user_tokens(user_id)
+                except Exception as exc:
+                    raise _RevocationIncomplete(
+                        f"account {done + 1} of {total} ({user_id}): "
+                        + revocation_outcome(
+                            exc, "Their outstanding tokens are STILL VALID."
+                        )
+                        + f" The {done} account(s) before it are fully revoked; "
+                        f"the {total - done - 1} after it were not attempted. "
+                        + (
+                            "Re-run the same command: it revokes every account."
+                            if binding or provider_steps
+                            else f"{', '.join(accounts[done:])} are not fully "
+                            "revoked, and a re-run will not revoke them: no "
+                            "other step is outstanding. Until #3222 is fixed, "
+                            "their tokens can keep minting new ones."
+                        )
+                    ) from exc
             return True
 
         revoke.append(
@@ -528,6 +555,7 @@ async def _apply(steps: list[Step]) -> int:
         try:
             changed = await step.run()
         except SSOProvisioningError as exc:
+            step.failed = True
             print(f"\n❌ {step.name}: {refusal_text(exc)}")
             print(
                 "   The identity provider could not be asked, or refused. "
@@ -535,7 +563,8 @@ async def _apply(steps: list[Step]) -> int:
             )
             return EXIT_INCOMPLETE if applied else EXIT_REFUSED
         except Exception as exc:  # noqa: BLE001 — an operator needs the reason
-            print(f"\n❌ {step.name}: {exception_log_name(exc)}")
+            step.failed = True
+            print(f"\n❌ {step.name}: {refusal_text(exc)}")
             return EXIT_INCOMPLETE if applied else EXIT_REFUSED
         if changed:
             applied += 1
@@ -612,6 +641,8 @@ async def retire(
 
     print("\nApplying:")
     code = await _apply(steps)
+    if steps[-1].name == "tokens_revoked" and steps[-1].failed:
+        return code  # a re-run plans nothing; the failure said so (#3149)
     if code != 0:
         print(
             f"\n   Finish this retirement with:\n"

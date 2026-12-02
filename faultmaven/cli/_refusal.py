@@ -31,6 +31,9 @@ AUDITED_REFUSALS = frozenset(
         # Raises: literals, arguments, ids, and refusal_text or
         # exception_log_name of a caught exception.
         "faultmaven.cli.personal_tenant._Refused",
+        # 1 raise: the account's position and id, literals, and
+        # revocation_outcome of the caught exception.
+        "faultmaven.cli.personal_tenant._RevocationIncomplete",
         "faultmaven.cli.reassign_cases._Refused",
         # 9 raises: literals only.
         "faultmaven.modules.auth.exceptions.SSOProvisioningError",
@@ -44,8 +47,8 @@ AUDITED_REFUSALS = frozenset(
         ".MembershipRemovalMisscoped",
         # 1 raise (through ``incomplete``, shared with the role change):
         # ``what_landed``, ``matched_nothing``, ``still_valid`` and
-        # ``retry_hint`` are ids and literals, the watermark is
-        # revocation_watermark's, and the failure is named by exception_log_name.
+        # ``retry_hint`` are ids and literals, and the revocation's outcome is
+        # revocation_outcome's (the watermark and exception_log_name).
         "faultmaven.modules.auth.domain.services.organization_membership_service"
         ".MembershipRemovalIncomplete",
         # 1 raise: the setting's name and literals.

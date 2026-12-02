@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import importlib.util
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -52,7 +53,11 @@ from faultmaven.modules.auth.domain.personal_tenant import (
     personal_enterprise_slug,
     personal_tenant_key,
 )
-from faultmaven.modules.auth.exceptions import SSOProvisioningError
+from faultmaven.modules.auth.exceptions import (
+    SSOProvisioningError,
+    TokenRevocationIncomplete,
+    revocation_outcome,
+)
 from tests.conftest import RecordingIdP, RecordingRevoker
 
 pytestmark = [
@@ -1074,3 +1079,153 @@ async def test_re_anchor_releases_before_it_moves_the_anchor(db, capsys):
         db, "SELECT driver_id FROM cases WHERE case_id = :c", {"c": DRIVEN_ELSEWHERE}
     )
     assert row.driver_id == USER_A
+
+
+# =============================================================================
+# A revocation that stops at one account says what each account got (#3149)
+# =============================================================================
+
+
+class _RevokerFailingAt:
+    """Revokes in order and raises ``error`` at the account at ``fail_index``."""
+
+    def __init__(self, fail_index: int, error: Exception):
+        self.fail_index = fail_index
+        self.error = error
+        self.attempted: list[str] = []
+
+    async def revoke_user_tokens(self, user_id: str):
+        self.attempted.append(user_id)
+        if len(self.attempted) - 1 == self.fail_index:
+            raise self.error
+        return datetime.now(UTC)
+
+
+_WATERMARK = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+
+
+async def _fail_at_account_2_of_3(error, *, binding):
+    """The revoke step alone, its accounts u1..u3, failing at u2; the fence is
+    outstanding, and the binding step too when ``binding``."""
+    revoker = _RevokerFailingAt(1, error)
+    state = SimpleNamespace(
+        enterprise_retired=False,
+        enterprise_id="ent_x",
+        binding=SimpleNamespace(provider_user_id="user_01X") if binding else None,
+        retirement_policy=None,
+        mapping_provider_org_id=None,
+    )
+    steps = cli._retirement_steps(
+        state,
+        policy="refuse",
+        idp=None,
+        auth_service=revoker,
+        accounts=["u1", "u2", "u3"],
+    )
+    (revoke,) = [step for step in steps if step.name == "tokens_revoked"]
+    assert await cli._apply([revoke]) == cli.EXIT_REFUSED
+    assert revoker.attempted == ["u1", "u2"]
+
+
+@pytest.mark.parametrize(
+    ("code", "watermark"),
+    [
+        ("REVOCATION_STAMP_LATE", _WATERMARK),
+        ("REVOCATION_STAMP_FAILED", _WATERMARK),
+        ("REVOCATION_WRITE_FAILED", None),
+    ],
+)
+async def test_a_revocation_failing_at_account_2_of_3_reports_each_account(
+    capsys, code, watermark
+):
+    """The step's failure names account 2's outcome from its exception, that
+    account 1 is fully revoked, that account 3 was not attempted, and that a
+    re-run revokes all: the binding step is still outstanding, so a re-run
+    plans this step again. Never the exception's own text."""
+    error = TokenRevocationIncomplete(
+        "secret-detail",
+        error_code=code,
+        watermark_before=watermark,
+        watermark_is_stamp=watermark is not None,
+    )
+
+    await _fail_at_account_2_of_3(error, binding=True)
+
+    out = capsys.readouterr().out
+    clause = revocation_outcome(error, "Their outstanding tokens are STILL VALID.")
+    assert (
+        f"❌ tokens_revoked: account 2 of 3 (u2): {clause} The 1 account(s) "
+        "before it are fully revoked; the 1 after it were not attempted. "
+        "Re-run the same command: it revokes every account."
+    ) in out
+    assert ("STILL VALID" in out) is (watermark is None)
+    assert "secret-detail" not in out
+
+
+async def test_with_nothing_else_outstanding_no_re_run_is_promised(capsys):
+    """Fence applied, no binding, no mapping: a re-run plans no step, so it
+    cannot revoke; the accounts left unrevoked are named instead (#3149)."""
+    error = TokenRevocationIncomplete("x", error_code="REVOCATION_WRITE_FAILED")
+
+    await _fail_at_account_2_of_3(error, binding=False)
+
+    fenced = SimpleNamespace(
+        enterprise_retired=True,
+        enterprise_id="ent_x",
+        binding=None,
+        retirement_policy=None,
+        mapping_provider_org_id=None,
+    )
+    assert (
+        cli._retirement_steps(
+            fenced, policy="refuse", idp=None, auth_service=None, accounts=["u2"]
+        )
+        == []
+    ), "the re-run this sentence declines to promise plans nothing"
+    out = capsys.readouterr().out
+    assert "Re-run" not in out
+    assert (
+        "u2, u3 are not fully revoked, and a re-run will not revoke them: no "
+        "other step is outstanding."
+    ) in out
+
+
+@pytest.mark.parametrize(
+    ("fence", "hint"),
+    [
+        ("applies", False),  # exit 4: the fence landed, then the revoke failed
+        ("already_done", False),  # raced: exit 1, and still nothing to re-run
+        ("fails", True),  # the fence failed: a re-run plans both again
+    ],
+)
+async def test_the_finish_hint_follows_the_step_that_failed(
+    db, monkeypatch, capsys, fence, hint
+):
+    """With only [fence, revoke] planned, the hint is printed unless the revoke
+    step failed: a re-run after it plans nothing (#3149)."""
+    original_steps = cli._retirement_steps
+
+    def _fence_and_revoke(state, **kwargs):
+        steps = original_steps(state, **kwargs)
+        kept = [
+            s for s in steps if s.name in ("enterprise_soft_deleted", "tokens_revoked")
+        ]
+        fence_step, revoke_step = kept
+
+        async def _fence():
+            if fence == "fails":
+                raise RuntimeError("injected")
+            return fence == "applies"
+
+        async def _boom():
+            raise RuntimeError("injected")
+
+        fence_step.run, revoke_step.run = _fence, _boom
+        return kept
+
+    monkeypatch.setattr(cli, "_retirement_steps", _fence_and_revoke)
+
+    code = await _retire(db)
+
+    assert code == (cli.EXIT_INCOMPLETE if fence == "applies" else cli.EXIT_REFUSED)
+    assert ("Finish this retirement with" in capsys.readouterr().out) is hint

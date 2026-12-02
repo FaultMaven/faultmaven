@@ -84,7 +84,11 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
     RefreshClaim,
     capture_state_read_at,
 )
-from faultmaven.modules.auth.exceptions import AccountOwnsCasesError
+from faultmaven.modules.auth.exceptions import (
+    AccountOwnsCasesError,
+    revocation_outcome,
+    revocation_watermark,
+)
 from faultmaven.modules.knowledge.contracts import is_global_authoring_allowed
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
@@ -1132,20 +1136,39 @@ async def delete_user(
             # the delete minted from it, and its basis postdates that
             # revocation. If this fails the delete stands, and saying it failed
             # would report a deletion that happened as not done.
+            #
+            # A stamp that landed (after the delete) refuses every token minted
+            # before it, even when a later stamp raises (#3149).
             try:
                 await auth_service.revoke_user_tokens(user.user_id)
             except Exception as e:
-                logger.error(
-                    "Post-delete revocation stamp failed: a token minted from "
-                    "the account just before the delete may stay valid until "
-                    f"it expires: {type(e).__name__}",
-                    extra={"target_user_id": user.user_id},
-                )
-                message += (
-                    ", but the final revocation stamp failed: a token minted "
-                    "from the account just before the delete may stay valid "
-                    "until it expires"
-                )
+                watermark = revocation_watermark(e)
+                if watermark is None or e.watermark_is_stamp is not True:
+                    residual = (
+                        "a token minted from the account just before the "
+                        "delete may stay valid until it expires"
+                    )
+                    logger.error(
+                        f"Post-delete revocation stamp failed: {residual}: "
+                        f"{exception_log_name(e)}",
+                        extra={"target_user_id": user.user_id},
+                    )
+                    message += f", but the final revocation stamp failed: {residual}"
+                else:
+                    logger.error(
+                        "Post-delete revocation stamp incomplete "
+                        f"({exception_log_name(e)}): a revocation stamp at or "
+                        f"after {watermark.isoformat()} IS in force, so a "
+                        "token minted from the account before the delete is "
+                        "refused",
+                        extra={"target_user_id": user.user_id},
+                    )
+                    message += (
+                        ", and the final revocation stamp was not confirmed, "
+                        "but a revocation stamp written after the delete is "
+                        "in force, so a token minted from the account before "
+                        "the delete is refused"
+                    )
             return {"message": message, "user_id": user.user_id}
 
         raise HTTPException(
@@ -1231,7 +1254,7 @@ async def logout(
         # belongs to an account, and the sign-out that reached this handler is
         # no less deliberate for it; returning early on a missing jti would
         # decline to use the one mechanism that still applies.
-        all_sessions_ended = await _revoke_account_wide(
+        all_sessions_ended, watermark_in_force = await _revoke_account_wide(
             auth_service, current_user.user_id
         )
 
@@ -1243,13 +1266,22 @@ async def logout(
             await _end_idp_session_best_effort(
                 request, x_session_id, current_user.user_id
             )
-            return LogoutResponse(
-                message=(
-                    "Logged out successfully"
-                    if all_sessions_ended
-                    else "Logged out, but this token carries no jti and the "
+            # A watermark in force refuses this token: the per-user arm of
+            # ``revocation_reason`` matches ``sub`` and ``iat``, never the jti.
+            if all_sessions_ended:
+                message = "Logged out successfully"
+            elif watermark_in_force:
+                message = (
+                    "Logged out. This token is refused, but a session started "
+                    "while you were signing out may remain usable."
+                )
+            else:
+                message = (
+                    "Logged out, but this token carries no jti and the "
                     "account-wide revocation did not take; it may remain usable"
-                ),
+                )
+            return LogoutResponse(
+                message=message,
                 revoked_tokens=0,
                 all_sessions_ended=all_sessions_ended,
             )
@@ -1606,25 +1638,34 @@ async def auth_health_check(request: Request):
         )
 
 
-async def _revoke_account_wide(auth_service: Any, user_id: str) -> bool:
-    """Revoke every outstanding token for ``user_id``. True if it took.
+async def _revoke_account_wide(auth_service: Any, user_id: str) -> tuple[bool, bool]:
+    """Revoke every outstanding token for ``user_id``: whether it completed, and
+    whether a watermark is in force when it did not.
 
-    Reported rather than raised. The presented token is already revoked by the
-    time this runs, so the caller IS signed out here — failing the request would
-    claim otherwise. But a silent failure would be worse than either: the user
+    Reported rather than raised. Logout then tries to revoke the presented token
+    by its jti; once that lands the caller IS signed out, and failing the request
+    would claim otherwise. But a silent failure would be worse than either: the user
     asked to sign out and would be told they had, while their other clients kept
-    running. The boolean is what lets the client say which actually happened.
+    running. False means the account-wide revocation did not complete, which may
+    leave a watermark in force, refusing every token issued up to it (#3149);
+    the boolean is what lets the client say which actually happened.
     """
     try:
         await auth_service.revoke_user_tokens(user_id)
-        return True
     except Exception as e:
         # Deliberately not re-raised: see above.
         logger.error(
-            f"Account-wide revocation failed for {user_id}; only this session "
-            f"was ended: {type(e).__name__}"
+            f"Account-wide revocation did not complete for {user_id}: "
+            + revocation_outcome(
+                e,
+                "Their outstanding tokens are STILL VALID; logout then tries to "
+                "revoke the presented one by its jti.",
+            )
         )
-        return False
+        watermark_in_force = revocation_watermark(e) is not None
+    else:
+        return True, False
+    return False, watermark_in_force
 
 
 async def _end_idp_session_best_effort(
