@@ -5155,11 +5155,11 @@ Why a CLOSED case ended, as its terminal outcome record states it.
 
 **Properties:**
 
-- `label` (string, required) — The reason's long label, the one the case's closure summary states: a sentence that says the case closed and why, longer than `title` and `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.
+- `label` (string, required) — The closure summary's sentence: the line the case's closure summary states, saying the case closed and why. Display copy, not contract: its text may change in any release, so branch on `reason`.
 - `reason` (object, required)
-- `short_label` (string, required) — The reason's compact form in title case, for a surface that already says the case closed: the shortest of `label`, `title` and `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.
+- `short_label` (string, required) — The reason's compact form in title case, for a surface already saying the case closed. Display copy, not contract: its text may change in any release, so branch on `reason`.
 - `statement` (object, optional) — The case's closing line, composed from its outcome record: the line the chat states when the case closes, for every reader. Display copy, not contract: its text may change in any release, so branch on `reason`. Null on a record below shape 7, the shape that added the reported turns, until `fm-backfill-case-outcome` rewrites it.
-- `title` (string, required) — The reason's name in sentence case, for a heading or after "Closed -": shorter than `label`, which says the case closed, and longer than `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.
+- `title` (string, required) — The reason's name in sentence case, for a heading or after "Closed -". Display copy, not contract: its text may change in any release, so branch on `reason`.
 
 ---
 
@@ -5300,7 +5300,7 @@ A case's outcome, read from its outcome record alone (#2615 S4c-1).
 **Properties:**
 
 - `closure` (object, optional) — Null unless the case is CLOSED and its terminal outcome record is stored: null on a RESOLVED or open case. A client then renders a bare closed state for a CLOSED case, never a label of its own.
-- `solution_label` (object, optional) — The solution row's label, read from the outcome record alone: "Verified" when the record shows `solution_verified`, "Confirmed to work" when the case closed as `resolution_declined`, else "Not verified". Set for every case with an outcome record. Display copy, not contract: its text may change in any release.
+- `solution_label` (object, optional) — The solution row's label, read from the outcome record alone: "Verified" when the record shows `solution_verified`, "Confirmed to work" when the outcome record folded under CLOSED with `resolution_declined`, else "Not verified". Set for every case with an outcome record. Display copy, not contract: its text may change in any release.
 
 ---
 

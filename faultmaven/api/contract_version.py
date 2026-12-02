@@ -155,7 +155,7 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
         level="MINOR",
         title=(
             "`CaseDetail.outcome.closure` gains `title` and `short_label`, the "
-            "closure reason's name and compact form beside its long `label`, "
+            "closure reason's name and compact form beside its `label`, "
             "and `CaseDetail.outcome` gains `solution_label`, the solution "
             "row's label, both read from the outcome record alone (#2615 "
             "stage S5a)."
@@ -169,10 +169,16 @@ record's fields instead:
 - `closure.short_label`: the compact form, for a surface already saying the
   case closed ("Fix Deferred", "Mitigated", ...).
 - `outcome.solution_label`: "Verified" when the record shows
-  `solution_verified`, "Confirmed to work" when the case closed as
-  `resolution_declined`, else "Not verified"; set for every case with an
-  outcome record, RESOLVED and open cases included. `outcome` stays null for
-  a case with no record.
+  `solution_verified`, "Confirmed to work" when the outcome record folded
+  under CLOSED with `resolution_declined`, else "Not verified"; set for every
+  case with an outcome record, RESOLVED and open cases included. `outcome`
+  stays null for a case with no record.
+
+A CLOSED case whose record folded under an open state (its terminal write
+raised) shows "Not verified", where the dashboard derived "Confirmed to work"
+from the `closure_reason` column; and its `closure` is null, so a client shows
+a bare "Closed" where it showed the column's reason, until
+`fm-backfill-case-outcome` repairs the record.
 
 The strings are the clients' current ones, moved verbatim, except one chosen
 rather than moved: `inquiry_only`'s `title` is "Inquiry only" (the copilot

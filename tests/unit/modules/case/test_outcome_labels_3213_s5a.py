@@ -1,9 +1,9 @@
 """The outcome publishes the closure's title and short label and the solution
 row (#3213, #2615 stage S5a).
 
-The record's outcome published one label per closure reason, the long one, so
-the copilot kept ``CLOSURE_DISPLAY_INFO`` and the dashboard
-``CLOSURE_REASON_DISPLAY`` and derived its solution row itself. Now
+The record's outcome published one label per closure reason, the closure
+summary's sentence, so the copilot kept ``CLOSURE_DISPLAY_INFO`` and the
+dashboard ``CLOSURE_REASON_DISPLAY`` and derived its solution row itself. Now
 ``CaseDetail.outcome.closure`` carries ``title`` and ``short_label`` beside
 ``label``, and ``CaseDetail.outcome.solution_label`` the solution row, read
 from the record alone. The strings are the clients' own, captured offline
@@ -27,8 +27,10 @@ from faultmaven.modules.case.contracts import (
     SOLUTION_LABELS,
     CaseState,
     ClosureReason,
+    SolutionRow,
     closure_reason_table,
 )
+from faultmaven.modules.case.domain.models.lifecycle import member_table
 from tests.unit.modules.case import published_milestones_cases_2615 as s4a
 from tests.unit.modules.report import report_outcome_cases_3140 as corpus
 
@@ -76,7 +78,13 @@ def test_every_closure_reason_has_a_title_and_a_short_label(table):
 
 
 def test_the_solution_row_has_a_label_for_each_state():
-    assert set(SOLUTION_LABELS) == {"verified", "confirmed", "not_verified"}
+    """``SOLUTION_LABELS`` is a ``member_table`` over ``SolutionRow``: a table
+    missing a state is refused when the module is imported."""
+    assert set(SOLUTION_LABELS) == set(SolutionRow)
+    assert {r.value for r in SolutionRow} == {"verified", "confirmed", "not_verified"}
+    partial = {k: v for k, v in SOLUTION_LABELS.items() if k != SolutionRow.CONFIRMED}
+    with pytest.raises(ValueError, match="confirmed"):
+        member_table(SolutionRow, partial, noun="a solution-row")
 
 
 def test_the_short_labels_are_the_copilots():
@@ -87,7 +95,7 @@ def test_the_short_labels_are_the_copilots():
 
 
 def test_the_titles_are_the_clients_with_inquiry_only_chosen():
-    """Both clients render one medium set; they disagree on ``inquiry_only``
+    """Both clients render one set of names; they disagree on ``inquiry_only``
     alone, and ``title`` takes the dashboard's sentence case for it."""
     titles = {r.value: v for r, v in CLOSURE_REASON_TITLES.items()}
     assert titles == _DASHBOARD
@@ -99,9 +107,11 @@ def test_the_titles_are_the_clients_with_inquiry_only_chosen():
 
 
 def test_the_solution_labels_are_the_dashboards():
-    assert SOLUTION_LABELS["verified"] == _SOLUTION_ROW["solution_verified"]
-    assert SOLUTION_LABELS["confirmed"] == _SOLUTION_ROW["resolution_declined"]
-    assert SOLUTION_LABELS["not_verified"] == _SOLUTION_ROW["neither"]
+    assert SOLUTION_LABELS[SolutionRow.VERIFIED] == _SOLUTION_ROW["solution_verified"]
+    assert (
+        SOLUTION_LABELS[SolutionRow.CONFIRMED] == _SOLUTION_ROW["resolution_declined"]
+    )
+    assert SOLUTION_LABELS[SolutionRow.NOT_VERIFIED] == _SOLUTION_ROW["neither"]
 
 
 def test_the_tables_are_exported_by_the_case_contract():
@@ -190,13 +200,34 @@ def test_the_row_is_the_one_the_dashboard_derived(name):
     dashboard's derivation from ``milestones_completed`` and ``closure_reason``
     (``IssueTab.tsx``)."""
     detail = CaseDetail.from_case(_case(name))
+    assert detail.outcome.solution_label == _dashboard_row(detail)
+
+
+def _dashboard_row(detail) -> str:
+    """The dashboard's derivation (``IssueTab.tsx``): ``milestones_completed``
+    and the ``closure_reason`` column."""
     if "solution_verified" in detail.milestones_completed:
-        derived = _SOLUTION_ROW["solution_verified"]
-    elif detail.closure_reason == _DECLINED:
-        derived = _SOLUTION_ROW["resolution_declined"]
-    else:
-        derived = _SOLUTION_ROW["neither"]
-    assert detail.outcome.solution_label == derived
+        return _SOLUTION_ROW["solution_verified"]
+    if detail.closure_reason == _DECLINED:
+        return _SOLUTION_ROW["resolution_declined"]
+    return _SOLUTION_ROW["neither"]
+
+
+def test_a_raised_fold_declined_case_differs_from_the_column_row():
+    """A CLOSED ``resolution_declined`` case whose terminal write raised holds
+    a record folded under an open state: the server says "Not verified" with
+    ``closure`` null, where the dashboard derived "Confirmed to work" from the
+    column."""
+    case = _case("unread_declined_raised_fold")
+    record = case.progress.outcome
+    assert case.state == CaseState.CLOSED and case.closure_reason == _DECLINED
+    assert record.folded_under == CaseState.INVESTIGATING, "premise: raised"
+    detail = CaseDetail.from_case(case)
+    assert detail.outcome.model_dump(mode="json") == {
+        "closure": None,
+        "solution_label": "Not verified",
+    }
+    assert _dashboard_row(detail) == "Confirmed to work"
 
 
 @pytest.mark.parametrize(

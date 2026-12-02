@@ -592,6 +592,7 @@ from faultmaven.modules.case.domain.models.lifecycle import (
     DispositionEligibility,
     InvestigationStrategy,
     ResolveEligibility,
+    SolutionRow,
     closure_reason_table,
 )
 from faultmaven.modules.case.domain.models.metadata import (
@@ -904,6 +905,7 @@ __all__ = [
     "CLOSURE_REASON_SHORT_LABELS",
     "CLOSURE_REASON_TITLES",
     "SOLUTION_LABELS",
+    "SolutionRow",
     "closure_reason_table",
     "CloseEligibility",
     "DispositionEligibility",

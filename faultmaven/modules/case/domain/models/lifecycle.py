@@ -470,9 +470,9 @@ _CLOSURE_REASON_MEANINGS: Mapping[ClosureReason, str] = closure_reason_table(
 
 #: Each value's display label: the closure summary's Closure Reason and
 #: ``CaseDetail.outcome.closure.label`` (#3140 S4c-1). One of three closure
-#: label tables, each for its surface (#3213 S5a): this one the long label,
-#: ``CLOSURE_REASON_TITLES`` the reason's name, ``CLOSURE_REASON_SHORT_LABELS``
-#: the compact form. Copy, not contract: editing an entry moves no contract
+#: label tables, each for its surface (#3213 S5a): this one the closure
+#: summary's sentence, ``CLOSURE_REASON_TITLES`` the reason's name,
+#: ``CLOSURE_REASON_SHORT_LABELS`` the compact form. Copy, not contract: editing an entry moves no contract
 #: version.
 CLOSURE_REASON_LABELS: Mapping[ClosureReason, str] = closure_reason_table(
     {
@@ -538,17 +538,28 @@ CLOSURE_REASON_SHORT_LABELS: Mapping[ClosureReason, str] = closure_reason_table(
 )
 
 
-#: The solution row's label by what the outcome record holds:
-#: ``CaseDetail.outcome.solution_label`` (#3213 S5a). ``verified``: the record
-#: shows ``solution_verified``; ``confirmed``: it folded under CLOSED with
-#: ``resolution_declined``; ``not_verified``: neither. The dashboard's strings,
+class SolutionRow(StrEnum):
+    """What the outcome record says of the case's solution (#3213 S5a)."""
+
+    #: The record shows ``solution_verified``.
+    VERIFIED = "verified"
+    #: Else the record folded under CLOSED with ``resolution_declined``.
+    CONFIRMED = "confirmed"
+    #: Neither.
+    NOT_VERIFIED = "not_verified"
+
+
+#: The solution row's label per ``SolutionRow``:
+#: ``CaseDetail.outcome.solution_label`` (#3213 S5a). The dashboard's strings,
 #: moved verbatim. Copy, not contract.
-SOLUTION_LABELS: Mapping[str, str] = MappingProxyType(
+SOLUTION_LABELS: Mapping[SolutionRow, str] = member_table(
+    SolutionRow,
     {
-        "verified": "Verified",
-        "confirmed": "Confirmed to work",
-        "not_verified": "Not verified",
-    }
+        SolutionRow.VERIFIED: "Verified",
+        SolutionRow.CONFIRMED: "Confirmed to work",
+        SolutionRow.NOT_VERIFIED: "Not verified",
+    },
+    noun="a solution-row",
 )
 
 

@@ -1412,7 +1412,7 @@
         "description": "Why a CLOSED case ended, as its terminal outcome record states it.",
         "properties": {
           "label": {
-            "description": "The reason's long label, the one the case's closure summary states: a sentence that says the case closed and why, longer than `title` and `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.",
+            "description": "The closure summary's sentence: the line the case's closure summary states, saying the case closed and why. Display copy, not contract: its text may change in any release, so branch on `reason`.",
             "title": "Label",
             "type": "string"
           },
@@ -1420,7 +1420,7 @@
             "$ref": "#/components/schemas/ClosureReason"
           },
           "short_label": {
-            "description": "The reason's compact form in title case, for a surface that already says the case closed: the shortest of `label`, `title` and `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.",
+            "description": "The reason's compact form in title case, for a surface already saying the case closed. Display copy, not contract: its text may change in any release, so branch on `reason`.",
             "title": "Short Label",
             "type": "string"
           },
@@ -1437,7 +1437,7 @@
             "title": "Statement"
           },
           "title": {
-            "description": "The reason's name in sentence case, for a heading or after \"Closed -\": shorter than `label`, which says the case closed, and longer than `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.",
+            "description": "The reason's name in sentence case, for a heading or after \"Closed -\". Display copy, not contract: its text may change in any release, so branch on `reason`.",
             "title": "Title",
             "type": "string"
           }
@@ -1966,7 +1966,7 @@
                 "type": "null"
               }
             ],
-            "description": "The solution row's label, read from the outcome record alone: \"Verified\" when the record shows `solution_verified`, \"Confirmed to work\" when the case closed as `resolution_declined`, else \"Not verified\". Set for every case with an outcome record. Display copy, not contract: its text may change in any release.",
+            "description": "The solution row's label, read from the outcome record alone: \"Verified\" when the record shows `solution_verified`, \"Confirmed to work\" when the outcome record folded under CLOSED with `resolution_declined`, else \"Not verified\". Set for every case with an outcome record. Display copy, not contract: its text may change in any release.",
             "title": "Solution Label"
           }
         },
