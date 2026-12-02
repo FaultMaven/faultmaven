@@ -151,6 +151,41 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.12.0",
+        level="MINOR",
+        title=(
+            "`CaseDetail.outcome.closure` gains `title` and `short_label`, the "
+            "closure reason's name and compact form beside its long `label`, "
+            "and `CaseDetail.outcome` gains `solution_label`, the solution "
+            "row's label, both read from the outcome record alone (#2615 "
+            "stage S5a)."
+        ),
+        body=r"""The clients kept their own closure-reason tables and derived the solution
+row themselves. The server now publishes each, so a client renders the
+record's fields instead:
+
+- `closure.title`: the reason's name in sentence case, for a heading or
+  after "Closed -" ("Fix deferred", "Mitigation applied", ...).
+- `closure.short_label`: the compact form, for a surface already saying the
+  case closed ("Fix Deferred", "Mitigated", ...).
+- `outcome.solution_label`: "Verified" when the record shows
+  `solution_verified`, "Confirmed to work" when the case closed as
+  `resolution_declined`, else "Not verified"; set for every case with an
+  outcome record, RESOLVED and open cases included. `outcome` stays null for
+  a case with no record.
+
+The strings are the clients' current ones, moved verbatim, except one chosen
+rather than moved: `inquiry_only`'s `title` is "Inquiry only" (the copilot
+showed "Inquiry Only"), matching every other title's sentence case.
+
+`closure` is null unless the case is CLOSED with a stored record (RESOLVED and
+open cases included); a client then renders a bare closed state for a CLOSED
+case, never a label of its own. Every string is display copy, not contract: a
+client branches on `reason`.
+
+MINOR: new response fields; nothing existing changes shape.""",
+    ),
+    ContractChange(
         version="16.11.0",
         level="MINOR",
         title=(

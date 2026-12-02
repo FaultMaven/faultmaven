@@ -1412,12 +1412,17 @@
         "description": "Why a CLOSED case ended, as its terminal outcome record states it.",
         "properties": {
           "label": {
-            "description": "The reason's display label, the one the case's closure summary states. Display copy, not contract: its text may change in any release, so branch on `reason`.",
+            "description": "The reason's long label, the one the case's closure summary states: a sentence that says the case closed and why, longer than `title` and `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.",
             "title": "Label",
             "type": "string"
           },
           "reason": {
             "$ref": "#/components/schemas/ClosureReason"
+          },
+          "short_label": {
+            "description": "The reason's compact form in title case, for a surface that already says the case closed: the shortest of `label`, `title` and `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.",
+            "title": "Short Label",
+            "type": "string"
           },
           "statement": {
             "anyOf": [
@@ -1430,11 +1435,18 @@
             ],
             "description": "The case's closing line, composed from its outcome record: the line the chat states when the case closes, for every reader. Display copy, not contract: its text may change in any release, so branch on `reason`. Null on a record below shape 7, the shape that added the reported turns, until `fm-backfill-case-outcome` rewrites it.",
             "title": "Statement"
+          },
+          "title": {
+            "description": "The reason's name in sentence case, for a heading or after \"Closed -\": shorter than `label`, which says the case closed, and longer than `short_label`. Display copy, not contract: its text may change in any release, so branch on `reason`.",
+            "title": "Title",
+            "type": "string"
           }
         },
         "required": [
           "reason",
-          "label"
+          "label",
+          "title",
+          "short_label"
         ],
         "title": "CaseClosureView",
         "type": "object"
@@ -1655,7 +1667,7 @@
                 "type": "null"
               }
             ],
-            "description": "The case's outcome as its outcome record states it. Null for a case with no outcome record; a client then reads `closure_reason`."
+            "description": "The case's outcome as its outcome record states it. Null for a case with no outcome record; a client then renders a bare closed state for a CLOSED case and no solution row, never a label of its own."
           },
           "pending_milestones": {
             "items": {
@@ -1943,7 +1955,19 @@
                 "type": "null"
               }
             ],
-            "description": "Null unless the case is CLOSED and its terminal outcome record is stored; a client then reads `closure_reason`."
+            "description": "Null unless the case is CLOSED and its terminal outcome record is stored: null on a RESOLVED or open case. A client then renders a bare closed state for a CLOSED case, never a label of its own."
+          },
+          "solution_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The solution row's label, read from the outcome record alone: \"Verified\" when the record shows `solution_verified`, \"Confirmed to work\" when the case closed as `resolution_declined`, else \"Not verified\". Set for every case with an outcome record. Display copy, not contract: its text may change in any release.",
+            "title": "Solution Label"
           }
         },
         "title": "CaseOutcomeView",
@@ -8146,7 +8170,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "16.11.0"
+    "version": "16.12.0"
   },
   "openapi": "3.1.0",
   "paths": {

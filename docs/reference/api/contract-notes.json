@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.11.0",
+  "contractVersion": "16.12.0",
   "entries": [
+    {
+      "body": "The clients kept their own closure-reason tables and derived the solution\nrow themselves. The server now publishes each, so a client renders the\nrecord's fields instead:\n\n- `closure.title`: the reason's name in sentence case, for a heading or\n  after \"Closed -\" (\"Fix deferred\", \"Mitigation applied\", ...).\n- `closure.short_label`: the compact form, for a surface already saying the\n  case closed (\"Fix Deferred\", \"Mitigated\", ...).\n- `outcome.solution_label`: \"Verified\" when the record shows\n  `solution_verified`, \"Confirmed to work\" when the case closed as\n  `resolution_declined`, else \"Not verified\"; set for every case with an\n  outcome record, RESOLVED and open cases included. `outcome` stays null for\n  a case with no record.\n\nThe strings are the clients' current ones, moved verbatim, except one chosen\nrather than moved: `inquiry_only`'s `title` is \"Inquiry only\" (the copilot\nshowed \"Inquiry Only\"), matching every other title's sentence case.\n\n`closure` is null unless the case is CLOSED with a stored record (RESOLVED and\nopen cases included); a client then renders a bare closed state for a CLOSED\ncase, never a label of its own. Every string is display copy, not contract: a\nclient branches on `reason`.\n\nMINOR: new response fields; nothing existing changes shape.",
+      "level": "MINOR",
+      "title": "`CaseDetail.outcome.closure` gains `title` and `short_label`, the closure reason's name and compact form beside its long `label`, and `CaseDetail.outcome` gains `solution_label`, the solution row's label, both read from the outcome record alone (#2615 stage S5a).",
+      "version": "16.12.0"
+    },
     {
       "body": "Each of the three now reads the case's terminal time: `resolved_at` on a\nRESOLVED case (only a RESOLVED case has one), `closed_at` on a CLOSED one.\nA CLOSED case's terminal time therefore no longer moves when\nthe case is updated after its close (a driver handoff, for example), and its\nduration is the span it was open. A RESOLVED case's response is unchanged.\n`applied_at` is the terminal time with or without a recorded fix: nothing\nrecords when a fix ran.\n\nMINOR: no field or shape changes. What three published values hold changes\nfor every CLOSED case, to a value a client that falls back from `resolved_at`\nto `closed_at` already reads.",
       "level": "MINOR",

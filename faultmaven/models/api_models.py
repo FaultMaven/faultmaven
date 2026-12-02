@@ -16,7 +16,12 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from faultmaven.models.api import CaseMessagesResponse, Source
-from faultmaven.modules.case.contracts import CLOSURE_REASON_LABELS
+from faultmaven.modules.case.contracts import (
+    CLOSURE_REASON_LABELS,
+    CLOSURE_REASON_SHORT_LABELS,
+    CLOSURE_REASON_TITLES,
+    SOLUTION_LABELS,
+)
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.lifecycle import CaseState, ClosureReason
 from faultmaven.modules.case.domain.models.metadata import CaseMetadata
@@ -294,9 +299,26 @@ class CaseClosureView(BaseModel):
     reason: ClosureReason
     label: str = Field(
         description=(
-            "The reason's display label, the one the case's closure summary "
-            "states. Display copy, not contract: its text may change in any "
-            "release, so branch on `reason`."
+            "The reason's long label, the one the case's closure summary "
+            "states: a sentence that says the case closed and why, longer "
+            "than `title` and `short_label`. Display copy, not contract: its "
+            "text may change in any release, so branch on `reason`."
+        )
+    )
+    title: str = Field(
+        description=(
+            "The reason's name in sentence case, for a heading or after "
+            '"Closed -": shorter than `label`, which says the case closed, '
+            "and longer than `short_label`. Display copy, not contract: its "
+            "text may change in any release, so branch on `reason`."
+        )
+    )
+    short_label: str = Field(
+        description=(
+            "The reason's compact form in title case, for a surface that "
+            "already says the case closed: the shortest of `label`, `title` "
+            "and `short_label`. Display copy, not contract: its text may "
+            "change in any release, so branch on `reason`."
         )
     )
     statement: Optional[str] = Field(
@@ -319,7 +341,19 @@ class CaseOutcomeView(BaseModel):
         default=None,
         description=(
             "Null unless the case is CLOSED and its terminal outcome record is "
-            "stored; a client then reads `closure_reason`."
+            "stored: null on a RESOLVED or open case. A client then renders a "
+            "bare closed state for a CLOSED case, never a label of its own."
+        ),
+    )
+    solution_label: Optional[str] = Field(
+        default=None,
+        description=(
+            "The solution row's label, read from the outcome record alone: "
+            '"Verified" when the record shows `solution_verified`, '
+            '"Confirmed to work" when the case closed as '
+            '`resolution_declined`, else "Not verified". Set for every case '
+            "with an outcome record. Display copy, not contract: its text may "
+            "change in any release."
         ),
     )
 
@@ -330,8 +364,16 @@ class CaseOutcomeView(BaseModel):
         if record is None:
             return None
         reason = record.closure.reason
-        if record.folded_under != CaseState.CLOSED or reason is None:
-            return cls()
+        closed = record.folded_under == CaseState.CLOSED
+        # An open record's reason is the close it projects (#3213 S5a).
+        if "solution_verified" in record.milestones_shown:
+            solution_label = SOLUTION_LABELS["verified"]
+        elif closed and reason == ClosureReason.RESOLUTION_DECLINED:
+            solution_label = SOLUTION_LABELS["confirmed"]
+        else:
+            solution_label = SOLUTION_LABELS["not_verified"]
+        if not closed or reason is None:
+            return cls(solution_label=solution_label)
         label = CLOSURE_REASON_LABELS[reason]
         statement = None
         if record.shape >= _CLOSURE_STATEMENT_SHAPE:
@@ -343,7 +385,14 @@ class CaseOutcomeView(BaseModel):
 
             statement = closure_statement(record)
         return cls(
-            closure=CaseClosureView(reason=reason, label=label, statement=statement)
+            closure=CaseClosureView(
+                reason=reason,
+                label=label,
+                title=CLOSURE_REASON_TITLES[reason],
+                short_label=CLOSURE_REASON_SHORT_LABELS[reason],
+                statement=statement,
+            ),
+            solution_label=solution_label,
         )
 
 
@@ -420,7 +469,9 @@ class CaseDetail(BaseModel):
         default=None,
         description=(
             "The case's outcome as its outcome record states it. Null for a "
-            "case with no outcome record; a client then reads `closure_reason`."
+            "case with no outcome record; a client then renders a bare closed "
+            "state for a CLOSED case and no solution row, never a label of its "
+            "own."
         ),
     )
 
