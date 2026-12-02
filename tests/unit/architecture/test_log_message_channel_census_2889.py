@@ -80,7 +80,9 @@ iterating alone reads nothing.
 ``type(e)``, ``len(result.stderr)``, ``_arrived_cancelled(e)``,
 ``counts_against_breaker(e)`` and ``is_database_unavailable(e)``, which return a
 ``bool``, ``revocation_watermark(e)``, exactly a ``datetime``, or ``None``,
-``revocation_outcome(e, still_valid)``, that watermark and the class chain,
+``revocation_outcome(e, still_valid)`` in its first argument only, that
+watermark and the class chain (:data:`FIRST_ARG_SAFE_CALLS`; ``still_valid`` is
+read),
 ``describe_request_body(exc.body)``, a body's type and size,
 ``_provider_codes(e)``, a first-party status and a pattern-checked code, ...);
 ``refusal_text(e)`` (:data:`CLI_SAFE_CALLS`), which returns an audited
@@ -208,9 +210,13 @@ SAFE_CALLS = frozenset(
         "counts_against_breaker",
         "is_database_unavailable",
         "revocation_watermark",
-        "revocation_outcome",
     }
 )
+
+#: Calls safe in their FIRST argument only (the exception); every later
+#: argument is read: ``revocation_outcome(e, still_valid)`` renders its
+#: ``still_valid`` text whole.
+FIRST_ARG_SAFE_CALLS = frozenset({"revocation_outcome"})
 
 #: Safe at a print's argument position in a file under ``cli/``, and in a
 #: checked refusal's construction: an audited refusal's sentence, printed whole,
@@ -452,6 +458,9 @@ class _Reads(ast.NodeVisitor):
         ):
             for default in node.args[1:]:
                 self.visit(default)  # ``err.get("loc", ())``
+        elif _callee(node) in FIRST_ARG_SAFE_CALLS:
+            for value in node.args[1:] + [k.value for k in node.keywords]:
+                self.visit(value)
         elif _callee(node) not in self.safe_calls:
             self.generic_visit(node)
 
@@ -1102,6 +1111,8 @@ def _found(source: str) -> List[Site]:
         "    for x in rest:\n        log.warning('%s', x['input'])",
         "def f(exc: RequestValidationError):\n    body = getattr(exc, 'body', None)\n"
         "    log.error('x', extra={'body': body})",
+        "try:\n    pass\nexcept Exception as e:\n    logger.error(revocation_outcome(e, str(e)))",
+        "try:\n    pass\nexcept Exception as e:\n    print(revocation_outcome(e, f'{e}'))",
     ],
 )
 def test_a_site_is_found(source):
@@ -1113,6 +1124,7 @@ def test_a_site_is_found(source):
     [
         "try:\n    pass\nexcept Exception as e:\n    logger.error(f'{exception_log_name(e)}')",
         "try:\n    pass\nexcept Exception as e:\n    log.warning('x', error=e)",
+        "try:\n    pass\nexcept Exception as e:\n    logger.error(revocation_outcome(e, 'x'))",
         "try:\n    pass\nexcept Exception as e:\n    logger.info('x', extra={'e': e})",
         "try:\n    pass\nexcept Exception as e:\n    logger.info(type(e).__name__)",
         "try:\n    pass\nexcept Exception as e:\n    logger.info('x', exc_info=e)",
@@ -1209,6 +1221,7 @@ def _except(cls: str) -> str:
         # a checked refusal's construction reads no exception
         ("cli/x.py", _EXC + "    raise _Refused(f'x {exc}')"),
         ("cli/x.py", _EXC + "    raise _Refused(str(exc))"),
+        ("cli/x.py", _EXC + "    raise _Refused(revocation_outcome(exc, str(exc)))"),
         ("config/x.py", _EXC + "    raise RootSetRefusal(f'TLS root set: {exc}')"),
         ("config/x.py", _EXC + "    raise DatabaseUrlWhitespaceError(str(exc))"),
         ("config/x.py", _EXC + "    raise NonPersistentDatabaseError(exc.args[0])"),
@@ -1279,6 +1292,7 @@ def test_a_refusal_site_is_found(path, source):
         ("cli/x.py", _EXC + "    raise _Refused(refusal_text(exc))"),
         ("modules/x.py", _EXC + "    raise _Refused(refusal_text(exc))"),
         ("cli/x.py", _EXC + "    raise _Refused(f'x {exception_log_name(exc)}')"),
+        ("cli/x.py", _EXC + "    raise _Refused(revocation_outcome(exc, 'x'))"),
         (
             "modules/x.py",
             "def g():\n    f(incomplete=MembershipRemovalIncomplete)\n"

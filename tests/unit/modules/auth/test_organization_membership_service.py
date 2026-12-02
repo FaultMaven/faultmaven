@@ -398,15 +398,23 @@ def test_both_misscoped_errors_share_a_base(misscoped):
 # --- the half-state states what the write and the revocation returned (#3010)
 
 
-@pytest.mark.parametrize("code", ["REVOCATION_STAMP_LATE", "REVOCATION_STAMP_FAILED"])
+@pytest.mark.parametrize(
+    ("code", "is_stamp", "since"),
+    [
+        ("REVOCATION_STAMP_LATE", True, ""),
+        ("REVOCATION_STAMP_FAILED", True, ""),
+        ("REVOCATION_STAMP_FAILED", False, "shortly before or "),
+    ],
+)
 async def test_a_watermark_in_force_is_reported_with_its_residual(
-    service, auth_service, caplog, code
+    service, auth_service, caplog, code, is_stamp, since
 ):
     """A watermark IS in force, so the sentence never says the tokens are STILL
     VALID or the watermark unwritten; no final stamp was confirmed within the
-    allowance, so it names what may survive. One clause for every mode."""
+    allowance, so it names what may survive: one clause, widened to a token
+    minted shortly before the call when the watermark is no stamp (#3149)."""
     auth_service.revoke_user_tokens.side_effect = TokenRevocationIncomplete(
-        "x", error_code=code, watermark_before=REVOKED_AT
+        "x", error_code=code, watermark_before=REVOKED_AT, watermark_is_stamp=is_stamp
     )
 
     with (
@@ -420,7 +428,7 @@ async def test_a_watermark_in_force_is_reported_with_its_residual(
         f"watermark at or after {REVOKED_AT.isoformat()} IS in force, so tokens "
         "issued up to it are refused, but no final stamp was confirmed within the "
         f"clock allowance (TokenRevocationIncomplete[{code}]): a token minted "
-        "while this call ran, on any replica, may survive. Re-run the removal — it is idempotent and will bump the watermark even "
+        f"{since}while this call ran, on any replica, may survive. Re-run the removal — it is idempotent and will bump the watermark even "
         "though the membership row is already gone."
     )
     assert (exc.value.write_matched, exc.value.watermark_before) == (True, REVOKED_AT)

@@ -65,7 +65,10 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
     revocation_reason,
 )
 from faultmaven.modules.auth.domain.services.sso_login_service import SSOLoginService
-from faultmaven.modules.auth.exceptions import TokenRevocationIncomplete
+from faultmaven.modules.auth.exceptions import (
+    TokenRevocationIncomplete,
+    revocation_outcome,
+)
 from faultmaven.modules.auth.infrastructure.stores.token_revocation_store import (
     RedisTokenRevocationStore,
     SqlTokenRevocationStore,
@@ -836,3 +839,32 @@ async def test_a_failed_post_delete_stamp_leaves_the_delete_standing(caplog):
     failures = [r for r in caplog.records if "Post-delete" in r.getMessage()]
     assert failures and failures[0].levelno == logging.ERROR
     assert failures[0].target_user_id == USER_ID
+
+
+async def test_a_first_write_watermark_is_reported_as_one(store):
+    """#3149 ruling A: W1 lands and the stamp fails, so the watermark in force
+    is the first write's bare ``now()``, flagged as no stamp. The shared clause
+    widens to a token minted shortly before the call, and the post-delete route
+    keeps its residual rather than calling that window refused."""
+    t = _anchor()
+    with _revoker_clock(t, t), pytest.raises(TokenRevocationIncomplete) as refused:
+        await _auth_service(_Holding(store, fail={2})).revoke_user_tokens(USER_ID)
+
+    assert refused.value.error_code == "REVOCATION_STAMP_FAILED"
+    assert refused.value.watermark_before == _at(t)
+    assert refused.value.watermark_is_stamp is False
+    assert revocation_outcome(refused.value, "x").endswith(
+        "a token minted shortly before or while this call ran, on any replica, "
+        "may survive."
+    )
+
+    users = _DoomedUsers()
+    holding = _Holding(store, fail={4})  # the post-delete call's stamp
+    with _revoker_clock(t + 1, t + 1, t + 2, t + 2):
+        result = await _delete(_delete_request(_auth_service(holding)), users)
+
+    assert len(holding.writes) == 4 and "doomed" not in users.users
+    assert result["message"].endswith(
+        "but the final revocation stamp failed: a token minted from the account "
+        "just before the delete may stay valid until it expires"
+    )

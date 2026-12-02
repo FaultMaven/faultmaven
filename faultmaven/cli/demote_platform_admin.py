@@ -51,13 +51,11 @@ from faultmaven.modules.auth.contracts import (
     ORG_ADMIN_ROLE,
     PLATFORM_ADMIN_ROLE,
 )
-from faultmaven.modules.auth.exceptions import revocation_outcome
+from faultmaven.modules.auth.exceptions import revocation_outcome, revocation_watermark
 from faultmaven.utils.exception_name import exception_log_name
 
-#: The reach a token that outlives the demotion keeps (#3149). The request path
-#: reads ``roles`` from an access token's claims (``api/v1/auth_dependencies``),
-#: while both refresh paths reload the account and mint from its stored roles
-#: (``refresh_tokens``, ``OAuthService.refresh_access_token``).
+#: An unrevoked token's reach (#3149): the request path reads an access token's
+#: ``roles`` claim; both refresh paths mint from the account's stored roles.
 _SURVIVING_CLAIMS = (
     "A surviving access token carries the roles it was minted with, "
     "'platform_admin' included, until it expires; a refresh re-reads the "
@@ -218,8 +216,10 @@ async def demote_from_platform_admin(
                 )
                 print(
                     "⚠️  The role WAS removed, but token revocation did not "
-                    f"complete: {outcome}\n   {_SURVIVING_CLAIMS}"
+                    f"complete: {outcome}"
                 )
+                if revocation_watermark(revoke_error) is None:
+                    print(f"   {_SURVIVING_CLAIMS}")
             print()
 
         try:

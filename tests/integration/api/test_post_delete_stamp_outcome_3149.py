@@ -1,9 +1,9 @@
 """The delete route's answer when its post-delete stamp fails (#3149).
 
 A full revocation completed before the delete, so the stamp after it covers
-only a token minted from the account just before the delete. With a watermark
-in force that window is covered, and the answer says so; with none known, the
-token may stay valid until it expires. Never "STILL VALID" (the earlier
+only a token minted from the account just before the delete. With a stamp in
+force that window is covered, and the answer says so; with only the first
+write's watermark, or none, the token may stay valid until it expires. Never "STILL VALID" (the earlier
 revocation landed), and never a watermark time or an exception name in the
 response.
 """
@@ -78,16 +78,23 @@ def _client(auth_service, users):
 
 
 @pytest.mark.parametrize(
-    ("code", "watermark"),
+    ("code", "watermark", "is_stamp"),
     [
-        ("REVOCATION_STAMP_LATE", WATERMARK),
-        ("REVOCATION_STAMP_FAILED", WATERMARK),
-        ("REVOCATION_WRITE_FAILED", None),
+        ("REVOCATION_STAMP_LATE", WATERMARK, True),
+        ("REVOCATION_STAMP_FAILED", WATERMARK, True),
+        # Ruling A: the first write's watermark is no stamp, so no "refused".
+        ("REVOCATION_STAMP_FAILED", WATERMARK, False),
+        ("REVOCATION_WRITE_FAILED", None, False),
     ],
 )
-def test_the_answer_states_what_the_failed_stamp_left_in_force(caplog, code, watermark):
+def test_the_answer_states_what_the_failed_stamp_left_in_force(
+    caplog, code, watermark, is_stamp
+):
     error = TokenRevocationIncomplete(
-        "secret-detail", error_code=code, watermark_before=watermark
+        "secret-detail",
+        error_code=code,
+        watermark_before=watermark,
+        watermark_is_stamp=is_stamp,
     )
     auth_service = _AuthService(error)
     users = _Users()
@@ -100,7 +107,7 @@ def test_the_answer_states_what_the_failed_stamp_left_in_force(caplog, code, wat
     assert "doomed" not in users.users
     message = response.json()["message"]
     assert message.startswith("User 'doomed' deleted successfully")
-    if watermark is None:
+    if not is_stamp:
         assert message.endswith(
             ", but the final revocation stamp failed: a token minted from the "
             "account just before the delete may stay valid until it expires"
@@ -108,7 +115,7 @@ def test_the_answer_states_what_the_failed_stamp_left_in_force(caplog, code, wat
     else:
         assert message.endswith(
             ", and the final revocation stamp was not confirmed, but a "
-            "revocation watermark written after the delete is in force, so a "
+            "revocation stamp written after the delete is in force, so a "
             "token minted from the account before the delete is refused"
         )
     assert "STILL VALID" not in message
@@ -121,7 +128,7 @@ def test_the_answer_states_what_the_failed_stamp_left_in_force(caplog, code, wat
     assert line.target_user_id == USER_ID
     logged = line.getMessage()
     assert f"TokenRevocationIncomplete[{code}]" in logged
-    assert ("IS in force" in logged) is (watermark is not None)
-    if watermark is not None:
+    assert ("IS in force" in logged) is is_stamp
+    if is_stamp:
         assert watermark.isoformat() in logged
     assert "secret-detail" not in logged

@@ -182,8 +182,8 @@ async def test_the_log_line_states_what_is_in_force(caplog, code, watermark):
     assert line == "Account-wide revocation did not complete for user-1: " + (
         revocation_outcome(
             error,
-            "Their outstanding tokens are STILL VALID but for the presented "
-            "one, which logout revokes by its jti.",
+            "Their outstanding tokens are STILL VALID; logout then tries to "
+            "revoke the presented one by its jti.",
         )
     )
     assert f"TokenRevocationIncomplete[{code}]" in line

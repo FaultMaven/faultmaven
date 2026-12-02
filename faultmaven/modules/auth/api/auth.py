@@ -1137,14 +1137,13 @@ async def delete_user(
             # revocation. If this fails the delete stands, and saying it failed
             # would report a deletion that happened as not done.
             #
-            # A stamp that raises with a watermark in force still covers that
-            # window: the watermark was written after the delete, so every
-            # token minted before it is refused (#3149).
+            # A stamp that landed (after the delete) refuses every token minted
+            # before it, even when a later stamp raises (#3149).
             try:
                 await auth_service.revoke_user_tokens(user.user_id)
             except Exception as e:
                 watermark = revocation_watermark(e)
-                if watermark is None:
+                if watermark is None or e.watermark_is_stamp is not True:
                     residual = (
                         "a token minted from the account just before the "
                         "delete may stay valid until it expires"
@@ -1158,15 +1157,15 @@ async def delete_user(
                 else:
                     logger.error(
                         "Post-delete revocation stamp incomplete "
-                        f"({exception_log_name(e)}): a revocation watermark at "
-                        f"or after {watermark.isoformat()} IS in force, so a "
+                        f"({exception_log_name(e)}): a revocation stamp at or "
+                        f"after {watermark.isoformat()} IS in force, so a "
                         "token minted from the account before the delete is "
                         "refused",
                         extra={"target_user_id": user.user_id},
                     )
                     message += (
                         ", and the final revocation stamp was not confirmed, "
-                        "but a revocation watermark written after the delete is "
+                        "but a revocation stamp written after the delete is "
                         "in force, so a token minted from the account before "
                         "the delete is refused"
                     )
@@ -1643,9 +1642,9 @@ async def _revoke_account_wide(auth_service: Any, user_id: str) -> tuple[bool, b
     """Revoke every outstanding token for ``user_id``: whether it completed, and
     whether a watermark is in force when it did not.
 
-    Reported rather than raised. The presented token is revoked by its jti
-    after this runs, so the caller IS signed out — failing the request would
-    claim otherwise. But a silent failure would be worse than either: the user
+    Reported rather than raised. Logout then tries to revoke the presented token
+    by its jti; once that lands the caller IS signed out, and failing the request
+    would claim otherwise. But a silent failure would be worse than either: the user
     asked to sign out and would be told they had, while their other clients kept
     running. False means the account-wide revocation did not complete, which may
     leave a watermark in force, refusing every token issued up to it (#3149);
@@ -1659,8 +1658,8 @@ async def _revoke_account_wide(auth_service: Any, user_id: str) -> tuple[bool, b
             f"Account-wide revocation did not complete for {user_id}: "
             + revocation_outcome(
                 e,
-                "Their outstanding tokens are STILL VALID but for the presented "
-                "one, which logout revokes by its jti.",
+                "Their outstanding tokens are STILL VALID; logout then tries to "
+                "revoke the presented one by its jti.",
             )
         )
         watermark_in_force = revocation_watermark(e) is not None

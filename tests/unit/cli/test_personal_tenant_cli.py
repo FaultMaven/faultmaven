@@ -1104,6 +1104,29 @@ class _RevokerFailingAt:
 _WATERMARK = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
 
 
+async def _fail_at_account_2_of_3(error, *, binding):
+    """The revoke step alone, its accounts u1..u3, failing at u2; the fence is
+    outstanding, and the binding step too when ``binding``."""
+    revoker = _RevokerFailingAt(1, error)
+    state = SimpleNamespace(
+        enterprise_retired=False,
+        enterprise_id="ent_x",
+        binding=SimpleNamespace(provider_user_id="user_01X") if binding else None,
+        retirement_policy=None,
+        mapping_provider_org_id=None,
+    )
+    steps = cli._retirement_steps(
+        state,
+        policy="refuse",
+        idp=None,
+        auth_service=revoker,
+        accounts=["u1", "u2", "u3"],
+    )
+    (revoke,) = [step for step in steps if step.name == "tokens_revoked"]
+    assert await cli._apply([revoke]) == cli.EXIT_REFUSED
+    assert revoker.attempted == ["u1", "u2"]
+
+
 @pytest.mark.parametrize(
     ("code", "watermark"),
     [
@@ -1117,30 +1140,17 @@ async def test_a_revocation_failing_at_account_2_of_3_reports_each_account(
 ):
     """The step's failure names account 2's outcome from its exception, that
     account 1 is fully revoked, that account 3 was not attempted, and that a
-    re-run revokes all. Never the exception's own text."""
+    re-run revokes all: the binding step is still outstanding, so a re-run
+    plans this step again. Never the exception's own text."""
     error = TokenRevocationIncomplete(
-        "secret-detail", error_code=code, watermark_before=watermark
+        "secret-detail",
+        error_code=code,
+        watermark_before=watermark,
+        watermark_is_stamp=watermark is not None,
     )
-    revoker = _RevokerFailingAt(1, error)
-    state = SimpleNamespace(
-        enterprise_retired=False,
-        enterprise_id="ent_x",
-        binding=None,
-        retirement_policy=None,
-        mapping_provider_org_id=None,
-    )
-    steps = cli._retirement_steps(
-        state,
-        policy="refuse",
-        idp=None,
-        auth_service=revoker,
-        accounts=["u1", "u2", "u3"],
-    )
-    (revoke,) = [step for step in steps if step.name == "tokens_revoked"]
 
-    assert await cli._apply([revoke]) == cli.EXIT_REFUSED
+    await _fail_at_account_2_of_3(error, binding=True)
 
-    assert revoker.attempted == ["u1", "u2"]
     out = capsys.readouterr().out
     clause = revocation_outcome(error, "Their outstanding tokens are STILL VALID.")
     assert (
@@ -1150,3 +1160,31 @@ async def test_a_revocation_failing_at_account_2_of_3_reports_each_account(
     ) in out
     assert ("STILL VALID" in out) is (watermark is None)
     assert "secret-detail" not in out
+
+
+async def test_with_nothing_else_outstanding_no_re_run_is_promised(capsys):
+    """Fence applied, no binding, no mapping: a re-run plans no step, so it
+    cannot revoke; the accounts left unrevoked are named instead (#3149)."""
+    error = TokenRevocationIncomplete("x", error_code="REVOCATION_WRITE_FAILED")
+
+    await _fail_at_account_2_of_3(error, binding=False)
+
+    fenced = SimpleNamespace(
+        enterprise_retired=True,
+        enterprise_id="ent_x",
+        binding=None,
+        retirement_policy=None,
+        mapping_provider_org_id=None,
+    )
+    assert (
+        cli._retirement_steps(
+            fenced, policy="refuse", idp=None, auth_service=None, accounts=["u2"]
+        )
+        == []
+    ), "the re-run this sentence declines to promise plans nothing"
+    out = capsys.readouterr().out
+    assert "Re-run" not in out
+    assert (
+        "u2, u3 are not fully revoked, and a re-run will not revoke them: no "
+        "other step is outstanding."
+    ) in out

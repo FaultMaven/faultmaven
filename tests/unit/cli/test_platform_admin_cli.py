@@ -490,8 +490,8 @@ async def test_a_failed_demote_revocation_states_what_is_in_force(
 ):
     """#3149: the outcome is read off the exception. A landed watermark refuses
     every token issued up to it, so "STILL VALID" is said only when none
-    landed; the reach is the claims of a surviving access token, since a
-    refresh re-reads the account's roles."""
+    landed; the reach, the claims of an access token issued before now (a
+    refresh re-reads the account's roles), is said only then too."""
     wire(demote_platform_admin, _user(roles=list(PLATFORM_ADMIN_ROLE_SET)))
     auth_service.revoke_user_tokens.side_effect = TokenRevocationIncomplete(
         "secret-detail", error_code=code, watermark_before=watermark
@@ -509,7 +509,7 @@ async def test_a_failed_demote_revocation_states_what_is_in_force(
     assert ("STILL VALID" in out) is (watermark is None)
     if watermark is not None:
         assert f"at or after {watermark.isoformat()} IS in force" in out
-    assert "a refresh re-reads the account's roles and mints without it" in out
+    assert ("'platform_admin' included" in out) is (watermark is None)
     assert "keeps platform-admin reach" not in out
     assert "secret-detail" not in out
 

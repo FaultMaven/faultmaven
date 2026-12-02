@@ -770,6 +770,7 @@ class AuthService:
         # The newest watermark a write returned for: what is in force if a
         # later write fails or lands late.
         in_force: Optional[datetime] = None
+        stamped = False
         try:
             # Full precision, not `int(...)`: a precise basis is compared
             # against it unfloored (#2050).
@@ -785,7 +786,7 @@ class AuthService:
                 await self._revocation_store.revoke_user_tokens_before(
                     user_id, revoked_at.timestamp(), ttl, sweep=False
                 )
-                in_force = revoked_at
+                in_force, stamped = revoked_at, True
                 landed = time.monotonic() - captured
                 if landed <= REVOCATION_CLOCK_ALLOWANCE.total_seconds():
                     break
@@ -795,6 +796,7 @@ class AuthService:
                     f"{_FINAL_STAMP_ATTEMPTS} attempts",
                     error_code="REVOCATION_STAMP_LATE",
                     watermark_before=in_force,
+                    watermark_is_stamp=stamped,
                 )
         except TokenRevocationIncomplete as e:
             logger.error(f"Failed to revoke user tokens: {exception_log_name(e)}")
@@ -806,7 +808,10 @@ class AuthService:
                 f"<- {exception_log_name(e)}"
             )
             raise TokenRevocationIncomplete(
-                str(e), error_code=code, watermark_before=in_force
+                str(e),
+                error_code=code,
+                watermark_before=in_force,
+                watermark_is_stamp=stamped,
             ) from e
 
         logger.info(

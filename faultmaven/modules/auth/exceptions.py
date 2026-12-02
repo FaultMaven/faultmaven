@@ -118,7 +118,8 @@ class TokenRevocationIncomplete(ServiceError):
     ``REVOCATION_STAMP_FAILED`` (a final stamp write raised after the first
     returned) or ``REVOCATION_STAMP_LATE`` (no final stamp landed within the
     allowance). ``watermark_before`` is the newest watermark a write returned
-    for (the first write, or the last stamp), or ``None`` (#3010).
+    for (the first write, or the last stamp), or ``None`` (#3010);
+    ``watermark_is_stamp`` whether it is a stamp (#3149).
     """
 
     def __init__(
@@ -127,9 +128,11 @@ class TokenRevocationIncomplete(ServiceError):
         *,
         error_code: str,
         watermark_before: Optional[datetime] = None,
+        watermark_is_stamp: bool = False,
     ):
         self.error_code = error_code
         self.watermark_before = watermark_before
+        self.watermark_is_stamp = watermark_is_stamp
         super().__init__(
             f"Token revocation failed: {detail}", details={"error_code": error_code}
         )
@@ -149,22 +152,24 @@ def revocation_outcome(exc: BaseException, still_valid: str) -> str:
     """What a failed ``revoke_user_tokens`` left in force, as one clause.
 
     With a watermark (:func:`revocation_watermark`), tokens issued up to it are
-    refused and only one minted while the call ran may survive; with none
-    known, ``still_valid``, the caller's sentence for that case, follows. #3146's ruled wording, shared by every caller that reports
-    the failure (#3149). Built from :func:`exception_log_name`, never the
-    exception's text (#2889)."""
+    refused and one minted while the call ran (or shortly before, when it is
+    the first write's) may survive; with none known, ``still_valid``, the
+    caller's sentence for that case, follows. #3146's ruled wording, shared by
+    every caller that reports the failure (#3149). Built from
+    :func:`exception_log_name`, never the exception's text (#2889)."""
     watermark = revocation_watermark(exc)
     if watermark is None:
         return (
             "their token revocation watermark could not be written: "
             f"{exception_log_name(exc)}. {still_valid}"
         )
+    since = "" if exc.watermark_is_stamp is True else "shortly before or "
     return (
         f"a revocation watermark at or after {watermark.isoformat()} "
         "IS in force, so tokens issued up to it are refused, but no "
         "final stamp was confirmed within the clock allowance "
-        f"({exception_log_name(exc)}): a token minted while this call "
-        "ran, on any replica, may survive."
+        f"({exception_log_name(exc)}): a token minted {since}while this "
+        "call ran, on any replica, may survive."
     )
 
 

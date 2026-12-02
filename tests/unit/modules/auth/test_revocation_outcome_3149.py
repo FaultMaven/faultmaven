@@ -23,18 +23,29 @@ WATERMARK = datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)
 STILL_VALID = "Their outstanding tokens are STILL VALID."
 
 
-@pytest.mark.parametrize("code", ["REVOCATION_STAMP_LATE", "REVOCATION_STAMP_FAILED"])
-def test_a_landed_watermark_is_stated_as_in_force(code):
+@pytest.mark.parametrize(
+    ("code", "is_stamp", "since"),
+    [
+        ("REVOCATION_STAMP_LATE", True, ""),
+        ("REVOCATION_STAMP_FAILED", True, ""),
+        # Ruling A: the first write's bare now() covers no clock allowance.
+        ("REVOCATION_STAMP_FAILED", False, "shortly before or "),
+    ],
+)
+def test_a_landed_watermark_is_stated_as_in_force(code, is_stamp, since):
     error = TokenRevocationIncomplete(
-        "secret-detail", error_code=code, watermark_before=WATERMARK
+        "secret-detail",
+        error_code=code,
+        watermark_before=WATERMARK,
+        watermark_is_stamp=is_stamp,
     )
 
     assert revocation_outcome(error, STILL_VALID) == (
         f"a revocation watermark at or after {WATERMARK.isoformat()} IS in "
         "force, so tokens issued up to it are refused, but no final stamp was "
         "confirmed within the clock allowance "
-        f"(TokenRevocationIncomplete[{code}]): a token minted while this call "
-        "ran, on any replica, may survive."
+        f"(TokenRevocationIncomplete[{code}]): a token minted {since}while this "
+        "call ran, on any replica, may survive."
     )
 
 

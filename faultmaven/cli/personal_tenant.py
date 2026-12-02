@@ -100,7 +100,7 @@ Exit codes
 | 1 | refused: nothing matched, or a guard tripped — nothing was written |
 | 2 | argparse usage error (a bad flag), reserved by argparse — nothing written |
 | 3 | nothing to do: already fully retired / already re-anchored |
-| 4 | incomplete: some steps landed and a later one failed — re-run to finish |
+| 4 | incomplete: some steps landed and a later one failed — re-run to finish, unless the failure says a re-run cannot |
 """
 
 from __future__ import annotations
@@ -166,7 +166,8 @@ EXIT_REFUSED = 1
 EXIT_NOTHING_TO_DO = 3
 
 #: Some steps landed and a later one did not. The one outcome that leaves work
-#: outstanding, so it gets its own code; re-running finishes it. Deliberately
+#: outstanding, so it gets its own code; re-running finishes it, but for a failed
+#: revocation with nothing else outstanding (#3149). Deliberately
 #: not 2, which argparse owns.
 EXIT_INCOMPLETE = 4
 
@@ -517,7 +518,15 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
                         )
                         + f" The {done} account(s) before it are fully revoked; "
                         f"the {total - done - 1} after it were not attempted. "
-                        "Re-run the same command: it revokes every account."
+                        + (
+                            "Re-run the same command: it revokes every account."
+                            if binding or provider_steps
+                            else f"{', '.join(accounts[done:])} are not fully "
+                            "revoked, and a re-run will not revoke them: no "
+                            "other step is outstanding. The fence refuses their "
+                            "refresh; their access tokens may stay valid until "
+                            "they expire."
+                        )
                     ) from exc
             return True
 
@@ -631,6 +640,9 @@ async def retire(
 
     print("\nApplying:")
     code = await _apply(steps)
+    # [fence, revoke], the revoke failed: a re-run plans nothing (#3149).
+    if code == EXIT_INCOMPLETE and steps[-1].name == "tokens_revoked":
+        return code
     if code != 0:
         print(
             f"\n   Finish this retirement with:\n"
