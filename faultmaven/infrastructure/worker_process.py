@@ -364,11 +364,14 @@ async def run(
     phases: Optional[Phases] = None,
     parts: tuple = (),
 ) -> WorkerEnd:
-    """One worker, ``python -m module``, over ``request``: how it ended. A
-    ``deadline_seconds`` runs from the start; ``phases`` (a worker served with
-    ``result_parts``) bound each step, with ``parts`` and the result raw. Raises
-    ``WorkerNotStarted`` or ``WorkerFailed``, the worker reaped first. Its
-    stderr is drained and dropped, only its size logged (:func:`_reap`)."""
+    """One worker, ``python -m module``, over ``request``: how it ended. The
+    spawn runs to its end, unbounded, through a caller's cancellation, which is
+    then re-raised with any started worker reaped; ``deadline_seconds`` runs
+    from the spawn's end, and ``phases`` (a worker served with ``result_parts``)
+    bound each step after it, with ``parts`` and the result raw. Raises
+    ``WorkerNotStarted`` (a spawn's ``OSError``, no cancellation pending) or
+    ``WorkerFailed``, the worker reaped first. Its stderr is drained and
+    dropped, only its size logged (:func:`_reap`)."""
     # Imported here, not at the top: a worker imports this module and never
     # uses asyncio, which costs a start about 50 ms.
     import asyncio
@@ -389,6 +392,9 @@ async def run(
     # The spawn runs to its end through a cancellation, as _reap's wait does: a
     # cancellation inside it can leave CPython 3.11's transport waiting forever
     # on pipes it never connected, with no process handle to kill (#3232).
+    # Limit: a loop-wide cancel (asyncio.run's _cancel_all_tasks) cancels this
+    # task itself and can still wait forever under 3.11; closing that needs a
+    # spawn that bypasses create_subprocess_exec's cancel path.
     spawning = asyncio.ensure_future(
         asyncio.create_subprocess_exec(
             sys.executable,
@@ -409,10 +415,12 @@ async def run(
             cancelled = e
     try:
         proc = spawning.result()
-    except OSError as e:
+    except Exception as e:
         if cancelled is not None:
-            raise cancelled from None
-        raise WorkerNotStarted(f"the worker could not start: {e!r}") from e
+            raise cancelled from e
+        if isinstance(e, OSError):
+            raise WorkerNotStarted(f"the worker could not start: {e!r}") from e
+        raise
     drain = asyncio.ensure_future(_drain(proc.stderr, seen))
     if cancelled is not None:
         await _reap(proc, drain, seen, module)

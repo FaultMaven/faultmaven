@@ -915,11 +915,12 @@ async def _through_workers(monkeypatch, bodies: list[str]) -> None:
         ends = await asyncio.gather(
             *(one(i, c) for i, c in enumerate(bodies)), return_exceptions=True
         )
-    # Every call ended before the first failure is raised, so none is left for
-    # the teardown to cancel mid-spawn, which hid the failure (#3232).
-    for end in ends:
-        if isinstance(end, BaseException):
-            raise end
+    # Unless the harness timeout fired, every call has ended before the
+    # failures are raised: none is left for the teardown to cancel mid-spawn,
+    # which hid them (#3232).
+    failures = [end for end in ends if isinstance(end, BaseException)]
+    if failures:
+        raise BaseExceptionGroup(f"{len(failures)} of {len(ends)} failed", failures)
 
 
 async def test_the_pack_sampled_answers_through_a_worker_as_in_process(monkeypatch):
