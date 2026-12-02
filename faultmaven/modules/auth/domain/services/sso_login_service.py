@@ -75,7 +75,7 @@ import structlog
 from pydantic import EmailStr, TypeAdapter, ValidationError
 
 from faultmaven.config.tenant_context import set_current_enterprise_id, usable_tenant_id
-from faultmaven.exceptions import ConflictError
+from faultmaven.exceptions import ConflictError, EnterpriseUnavailableError
 from faultmaven.infrastructure.persistence.account_anchor import (
     AnchorKind,
     move_account_anchor,
@@ -1396,9 +1396,18 @@ class SSOLoginService:
         # resolve the billing organization twice, and a membership write
         # or a transient failure between them splits the pair
         # irrecoverably — the refresh token is its only carrier.
-        access_token, refresh_token = await self._tokens.generate_token_pair(
-            user, state_read_at=state_read_at
-        )
+        #
+        # A code issued before its enterprise was retired is refused here, by
+        # the mint (#3222): the callback's bind check ran before the fence.
+        try:
+            access_token, refresh_token = await self._tokens.generate_token_pair(
+                user, state_read_at=state_read_at
+            )
+        except EnterpriseUnavailableError:
+            logger.warning(
+                "sso_exchange_enterprise_unavailable", user_id=payload["user_id"]
+            )
+            return None
 
         provider_session_id = payload.get("provider_session_id")
         session_metadata: dict[str, Any] = {

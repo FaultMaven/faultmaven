@@ -1267,9 +1267,21 @@ class InactiveAccountError(AuthorizationError):
     ``jwt_token_generator._refuse_if_deactivated``) is that no caller has to know
     about it; a caller that does not translate it must still not leak a 500.
 
-    Protocol-speaking callers translate it into their own vocabulary first — the
-    OAuth legs into ``InvalidGrantError(USER_INACTIVE)``.
+    The OAuth legs pre-check ``account_may_hold_credentials`` and never see the
+    raise (``InvalidGrantError(USER_INACTIVE)``); the password-reset mint's
+    caller catches it and answers with a decoy (``generate_dummy_reset_token``).
     """
+
+
+class EnterpriseUnavailableError(AuthorizationError):
+    """A token was asked for an account whose enterprise is retired (#3222).
+
+    Raised by ``jwt_token_generator._tenancy_claims``, the step every access and
+    refresh mint runs. A 403 by MRO for a caller that does not translate it; the
+    token grants translate it into their own answers.
+    """
+
+    error_code = "ENTERPRISE_UNAVAILABLE"
 
 
 class ConflictError(ServiceError):

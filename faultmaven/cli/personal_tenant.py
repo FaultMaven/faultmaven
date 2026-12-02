@@ -5,8 +5,8 @@ Personal tenants are the other shape: with ``SSO_JIT_PERSONAL_TENANT_ENABLED``
 on, an SSO identity carrying no IdP organization whose email is at a consumer
 mail domain provisions an enterprise of its own on first sign-in. Nothing
 retired one, and that gap has teeth — soft-deleting the enterprise by hand fails
-every later login of that subject closed with no way back, a live refresh chain
-keeps minting for the dead tenant, and a user re-anchored to a company leaves
+every later login of that subject closed with no way back, its outstanding
+access tokens stay valid until they expire, and a user re-anchored to a company leaves
 their personal tenant dormant for good. This command is the operator's half of
 that lifecycle.
 
@@ -304,7 +304,7 @@ async def _resolve_auth_service() -> Any:
     if auth_service is None:
         raise _Refused(
             "No auth service is available, so the subject's tokens cannot be "
-            "revoked. Refusing: a retirement that leaves live tokens minting "
+            "revoked. Refusing: a retirement that leaves live tokens valid "
             "for the retired tenant has not retired it."
         )
     store = container.get_service("token_revocation_store")
@@ -523,8 +523,10 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
                             if binding or provider_steps
                             else f"{', '.join(accounts[done:])} are not fully "
                             "revoked, and a re-run will not revoke them: no "
-                            "other step is outstanding. Until #3222 is fixed, "
-                            "their tokens can keep minting new ones."
+                            "other step is outstanding. Their outstanding "
+                            "access tokens stay valid until they expire; no "
+                            "grant mints new ones unless the enterprise read "
+                            "fails."
                         )
                     ) from exc
             return True
@@ -533,7 +535,7 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
             Step(
                 "tokens_revoked",
                 f"revoke every outstanding token for {len(accounts)} anchored "
-                "account(s) (a live refresh chain outlives the callback)",
+                "account(s) (an access token outlives the fence)",
                 _revoke,
             )
         )

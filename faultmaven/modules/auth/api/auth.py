@@ -56,7 +56,11 @@ from faultmaven.config.tenant_context import (
     usable_tenant_id,
 )
 from faultmaven.container import container
-from faultmaven.exceptions import FaultMavenException, UserLookupFailed
+from faultmaven.exceptions import (
+    EnterpriseUnavailableError,
+    FaultMavenException,
+    UserLookupFailed,
+)
 from faultmaven.infrastructure.concurrency.bounded import wait_within
 from faultmaven.infrastructure.logging.coordinator import current_correlation_id
 from faultmaven.infrastructure.observability.tracing import trace
@@ -808,19 +812,28 @@ async def refresh_tokens(
         #     next rotation instead of being pinned by a token that predates it.
         setattr(user, "organization_id", claims.get("organization_id") or None)
 
-        # 2c. The tenant the chain lives inside must still be usable (#1045 D8
-        #     R5). Account liveness is checked above and does not notice a tenant
-        #     that was retired: the enterprise row is soft-deleted and nothing
-        #     else on this path reads it, so a live refresh chain would keep
-        #     minting for a retired tenant indefinitely. Retirement also bumps
-        #     the user's revocation watermark, which stops the chain at step 1 —
-        #     this is the second leg, for a chain minted after the watermark or
-        #     for a tenant retired by any other means.
-        from faultmaven.infrastructure.persistence.enterprise_liveness import (
-            enterprise_id_is_usable,
-        )
-
-        if not await enterprise_id_is_usable(getattr(user, "enterprise_id", None)):
+        # 3. Mint a fresh pair.
+        # One resolution for both halves (#1517 review): sequential mints
+        # resolve the billing organization twice, and a membership write
+        # or a transient failure between them splits the pair
+        # irrecoverably — the refresh token is its only carrier.
+        #
+        # The OAuth client the token is bound to rides the new refresh token
+        # (#2750): carried, never dropped, so the OAuth grant can still compare
+        # it.
+        #
+        # The mint refuses a retired enterprise (#1045 D8 R5, #3222): account
+        # liveness above does not notice a retired tenant. It refuses before
+        # step 4, so the presented token stays unclaimed.
+        try:
+            new_access_token, new_refresh_token = (
+                await jwt_generator.generate_token_pair(
+                    user,
+                    state_read_at=state_read_at,
+                    client_id=claims.get("client_id"),
+                )
+            )
+        except EnterpriseUnavailableError:
             raise HTTPException(
                 status_code=401,
                 detail={
@@ -831,20 +844,7 @@ async def refresh_tokens(
                     ),
                 },
                 headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        # 3. Mint a fresh pair.
-        # One resolution for both halves (#1517 review): sequential mints
-        # resolve the billing organization twice, and a membership write
-        # or a transient failure between them splits the pair
-        # irrecoverably — the refresh token is its only carrier.
-        #
-        # The OAuth client the token is bound to rides the new refresh token
-        # (#2750): carried, never dropped, so the OAuth grant can still compare
-        # it.
-        new_access_token, new_refresh_token = await jwt_generator.generate_token_pair(
-            user, state_read_at=state_read_at, client_id=claims.get("client_id")
-        )
+            ) from None
 
         # 4. Rotation: claim the old refresh token, so a leaked/replayed token
         #    cannot be reused after a successful refresh. The claim revokes it
