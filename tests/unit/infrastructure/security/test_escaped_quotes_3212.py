@@ -1,9 +1,10 @@
 """#3212: the secret grammar reads a JSON-escaped quote (1 to 7 backslashes,
 then `"`) as a quote at the key and the value on every keyed scope, so a JSON
 log holding JSON keeps no keyed secret in clear. The rules are the plan's on
-the issue (A1-A7, B1-B4); these tests pin what they read. ``main`` is
-a63b67d11: its spans are captured in ``secret_spans_on_main_3212.json`` by
-running that commit's grammar, never typed, keyed by CRC-32."""
+the issue (A1-A7, B1-B4) and the review's properties (P1-P3); these tests
+pin what they read. ``main`` is a63b67d11: its spans are captured in
+``secret_spans_on_main_3212.json`` by running that commit's grammar, never
+typed."""
 
 from __future__ import annotations
 
@@ -80,21 +81,27 @@ POSITIVE = [
         ["k-1", "t-2", "p 3"],
     ),
     (r"db_password: \"hunter2\"", ["hunter2"]),
-    # An escaped quote inside the value is part of it.
+    # An escaped quote inside the value is part of it, at any depth (P1).
     (_nest({"password": 'hun"ter2'}, 1), [r"hun\\\"ter2"]),
+    (_nest({"password": 'no" way out'}, 1), [r"no\\\" way out"]),
+    ('{"password": "no\\" way out", "user": "bob"}', ['no\\" way out']),
+    ('PASSWORD="no\\" more"', ['no\\" more']),
+    ('{"password": "no` way out"}', ["no` way out"]),
     (_nest({"Authorization": "Basic " + _B64}, 1), [_B64]),
-    # A3: a scalar member ends at the next member, which is read on its own
-    # (main read `true,"password":"correct` and left ` horse` in clear).
-    ('{"token":true,"password":"correct horse"}', ["correct horse"]),
-    (_nest({"token": None, "password": "a b"}, 2, **_COMPACT), ["a b"]),
-    # B2: a flat array member is one span, never exempt. Its stand-in is no
-    # member value, so the masked round reads on over the next member, as main
-    # read it in its first round.
-    ('{"token":[1,2]}', ["[1,2]"]),
-    ('{"token":[1,2],"password":"a b"}', ['[1,2],"password":"a b"}']),
+    # P3: an escaped value closes before the enclosing string's quote.
+    ('{"msg":"login user=bob password=\\"correct horse\\""}', ["correct horse"]),
+    # A3: a nested scalar member ends at the next member, read on its own.
     (
-        _nest({"refresh_token": ["x y"], "msg": "token: hunter2"}, 1),
-        [r"[\"x y\"]", 'hunter2\\"}"}'],
+        _nest({"token": True, "password": "correct horse"}, 1, **_COMPACT),
+        ["correct horse"],
+    ),
+    (_nest({"token": None, "password": "a b"}, 2, **_COMPACT), ["a b"]),
+    # B2: a nested flat array member is one span, never exempt. Its stand-in
+    # is no scalar, so the masked round reads on over the next member.
+    (_nest({"token": [1, 2]}, 1, **_COMPACT), ["[1,2]"]),
+    (
+        _nest({"token": [1, 2], "password": "a b"}, 1, **_COMPACT),
+        ['[1,2],\\"password\\":\\"a b\\"}"}'],
     ),
 ]
 
@@ -111,7 +118,7 @@ def test_an_escaped_aws_secret_key_is_read():
 
 #: Values the whole-value exemptions now cover (#3212's first table): a
 #: placeholder or reference between escaped quotes, a status word, an empty
-#: value, a count before a backtick or as a member.
+#: value, a count before a backtick or as a nested member.
 @pytest.mark.parametrize(
     "text",
     [
@@ -129,11 +136,13 @@ def test_a_value_an_exemption_covers_is_not_redacted(text):
 
 
 #: The stated limits, read as pinned: past 7 backslashes the token is no
-#: quote (R2); a value ending in a backslash at depth runs on (A1); a
+#: quote; a value ending in a backslash at depth runs on (A1); a
 #: backtick-wrapped value is no quoted one (A6); an escaped newline inside an
 #: unquoted run is part of it (B1); a nested member value is read as main read
-#: it (B2); a bare quote's backslash escapes as before (A1); the MySQL family
-#: reads as main (R1).
+#: it (B2); a plain JSON member, and a bare quote's value before an escaped
+#: control, read as on main (P1); an escaped value whose closing token is
+#: glued to more text is a run to the blank, which swallows a key in it (P3);
+#: a backtick-quoted key is no key; the MySQL family reads as main (R1).
 @pytest.mark.parametrize(
     "text,values",
     [
@@ -143,7 +152,14 @@ def test_a_value_an_exemption_covers_is_not_redacted(text):
         (r"password: ${X}\nhunter2", [r"${X}\nhunter2"]),
         (r"password: ${X}\\nhunter2", [r"${X}\\nhunter2"]),
         ('{"token":{"a":[1]},"password":"x y"}', ['{"a":[1]},"password":"x y']),
+        (
+            '{"token":true,"password":"correct horse"}',
+            ['true,"password":"correct horse'],
+        ),
+        (r'password: "x"\nfoo', [r'"x"\nfoo']),
         ('{"password": "my pass\\\\"}', ["my pass\\\\"]),
+        (r"\"token\": \"a,token: b c\\\" d\"x", [r"\"a,token:"]),
+        ('{"log":"password: \\"x\\"\\n`token`=hunter2"}', ["x"]),
         (r'{"cmd": "mysql -p\"3306 S3cret\" db"}', [r"\"3306 S3cret\""]),
     ],
 )
@@ -156,13 +172,9 @@ def test_the_mysql_family_is_mains():
     assert [f"{zlib.crc32(s.encode()):08x}" for s in sources] == _ON_MAIN["mysql"]
 
 
-def _corpus() -> list:
-    """This module's texts, and every negative line escaped once and twice
-    and held in a JSON string at depths 1 and 2."""
-    return [t for t, _ in POSITIVE] + _escaped_negatives()
-
-
 def _escaped_negatives() -> list:
+    """Every negative line escaped once and twice, and held in a JSON string
+    at depths 1 and 2."""
     return [
         form
         for line in NEGATIVE
@@ -175,37 +187,38 @@ def _escaped_negatives() -> list:
     ]
 
 
-#: Texts where a character main covered is no longer covered, other than a
-#: quote token around a value (A5 i), each for its reason.
-_NOW_EXEMPT = {
-    '{"token":true,"password":"correct horse"}': "A3: `true` is a status word (ii)",
-    '{"token":[1,2]}': "B2: the member ends at its closing bracket",
-}
-_TOKEN = re.compile(r'(?<!\\)\\{1,7}"|["\']')
+def _delimiters(text: str, patterns) -> set:
+    """The quote tokens delimiting each value read: the token just before a
+    span and the one just after it, and nothing else."""
+    out = set()
+    for span in find_redaction_spans(text, patterns):
+        before = re.search(r'(?:\\{1,7}"|["\'])\Z', text[: span.start])
+        after = re.match(r'\\{0,7}"|\'', text[span.end :])
+        if before:
+            out.update(range(before.start(), span.start))
+        if after:
+            out.update(range(span.end, span.end + after.end()))
+    return out
 
 
 @pytest.mark.parametrize("name", ["secret", "sanitizer"])
 def test_every_character_main_covered_is_still_covered(name):
-    """A5 over the corpus: a positive text loses only quote tokens and its
-    stated exemption, and no escaped negative line gains a character. An
+    """A5 over the pinned texts: a positive text loses only the quote tokens
+    delimiting a value, and no escaped negative line gains a character. An
     escaped negative line may lose one: it now reads as the line itself does,
     which ``test_secret_patterns_1980`` pins (ii)."""
     patterns = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}[name]
-    texts = _corpus()
+    positive = [t for t, _ in POSITIVE]
+    texts = positive + _escaped_negatives()
     assert f"{zlib.crc32(chr(10).join(texts).encode()):08x}" == _ON_MAIN["corpus"]
-    on_main = _ON_MAIN[name]
     lost, gained = [], []
     for text in texts:
-        main = {
-            i
-            for a, b in on_main.get(f"{zlib.crc32(text.encode()):08x}", [])
-            for i in range(a, b)
-        }
+        spans = _ON_MAIN[name].get(f"{zlib.crc32(text.encode()):08x}", [])
+        main = {i for a, b in spans for i in range(a, b)}
         new = _covered(text, patterns)
-        tokens = {i for m in _TOKEN.finditer(text) for i in range(m.start(), m.end())}
-        if text in dict(POSITIVE) and (main - new) - tokens and text not in _NOW_EXEMPT:
+        if text in positive and (main - new) - _delimiters(text, patterns):
             lost.append(text)
-        if new - main and text not in dict(POSITIVE):
+        if new - main and text not in positive:
             gained.append(text)
     assert (lost, gained) == ([], [])
 
@@ -219,7 +232,13 @@ def test_a_second_pass_over_redacted_escaped_json_changes_nothing():
         assert redact_spans(once, SANITIZER_PATTERNS, lambda s, v: v + "!") == once
 
 
-# --- the seeded fuzz differential (A5, B3) -----------------------------------
+# --- the seeded fuzz differential (A5, B3, P1, P2) ----------------------------
+
+#: The loss classes outside (i)-(iv), each named by the shape of its payload.
+_ENDS_IN_A_BACKSLASH = "a value ending in a backslash beside a quote token"
+_UNREAD_KEY = "a key in escaped single quotes or backticks, which no family reads"
+_SWALLOWED = "a key inside the run of the value before it"
+_BACKTICK_END = "an exempt word ending at a backtick"
 
 #: The design critique's glued generator (`fuzz.py`): keys, key and value
 #: quotes, separators, values and tails glued 1 to 3 at a time. A payload is
@@ -236,11 +255,13 @@ _OTHERS = ["${DB_PASS}", "<DB_PASS>", "null", "0", "520", "12345", "false", "",
            "[REDACTED:password]"]  # fmt: skip
 _TAILS = ["", " ", ",", ", ", "}", '}"}', BS + "n", "\n", ".", "`", "` then", ";", ")",
           BS + '"', '"', BS + "n  ", " x", "10.0.0.5", ",{"]  # fmt: skip
+_GLUED_SEEDS = range(1, 21)
 
 
-def _glued_texts(n: int = 12000) -> list:
-    """(text, payloads): each payload ``(start, end, key quote)``."""
-    rng, out = random.Random(3212), []
+def _glued_texts(seed: int, n: int = 1500) -> list:
+    """(text, payloads): each payload ``(start, end, class, key)``, the class
+    its shape names, if any, and where its key starts."""
+    rng, out = random.Random(seed), []
     for _ in range(n):
         text, payloads = "{" if rng.random() < 0.3 else "", []
         for _ in range(rng.randint(1, 3)):
@@ -248,38 +269,13 @@ def _glued_texts(n: int = 12000) -> list:
             value = rng.choice(_SECRETS + _OTHERS)
             head = text + kq + key + kq + rng.choice(_SEPARATORS) + vq
             if key in _SECRET_KEYS and value in _SECRETS:
-                payloads.append((len(head), len(head) + len(value), kq))
+                named = _UNREAD_KEY if kq in (BS + "'", "`") else None
+                named = _ENDS_IN_A_BACKSLASH if value.endswith(BS) else named
+                at = len(text) + len(kq)
+                payloads.append((len(head), len(head) + len(value), named, at))
             close = vq if rng.random() < 0.85 else ""
             text = head + value + close + rng.choice(_TAILS)
         out.append((text + "}" if text.startswith("{") else text, payloads))
-    return out
-
-
-def _dumps_texts(n: int = 1500) -> list:
-    """Realistic output: objects of secret and other members, nested values
-    included, written compact or indented, then held in a JSON string at
-    depth 1 to 3. A secret is held only under a secret key, as in the glued
-    generator (main covered one under `user` only by a run crossing members,
-    #3229), and a payload is every written form of one."""
-    rng, out = random.Random(3212), []
-    secrets = ["hunter2", "correct horse battery", 'hun"ter2', "C:\\x\\y", "a`b", _SK]
-    others = [None, True, 0, 123456, 1.5, "", "${DB_PASS}", "bob", "token: hunter2",
-              [1, "a"], {"x": "y z"}, "line one\nline two"]  # fmt: skip
-    keys = ["password", "token", "api_key", "secretId", "client_secret", "user", "msg"]
-    for _ in range(n):
-        obj = {}
-        for key in rng.choices(keys, k=3):
-            obj[key] = rng.choice(others + ([] if key in ("user", "msg") else secrets))
-        text = json.dumps(obj, **rng.choice([{}, {"indent": 2}, _COMPACT]))
-        for _ in range(rng.randint(1, 3)):
-            text = (
-                json.dumps({"log": text})
-                if rng.random() < 0.7
-                else "ts=1 msg=" + json.dumps(text)
-            )
-        forms = {f for s in secrets + ["hunter2"] for f in _written(s)}
-        out.append((text, [(m.start(), m.end(), "") for f in sorted(forms)
-                           for m in re.finditer(re.escape(f), text)]))  # fmt: skip
     return out
 
 
@@ -287,75 +283,172 @@ def _written(secret: str) -> list:
     forms = [secret]
     for _ in range(4):
         forms.append(json.dumps(forms[-1])[1:-1])
-    return forms
+    return forms + [repr(secret)[1:-1]]
 
 
-def _losses(texts: list, captured: str) -> list:
-    """(index, key quote, whether main's analog left it in clear) of each
-    payload main covered a character of that is now in clear. ``captured``
-    holds, per text, per payload: `-` (main covered none), else a hex mask of
-    the characters main covered, `!` after it when main's reading of the
-    unescaped analog (each escaped `"` token written `"`) leaves it in clear."""
-    rows = captured.split("|")
-    assert len(rows) == len(texts)
+def _found(text: str, secrets: dict) -> list:
+    """Every written form of each secret in ``text``, with its class."""
+    return [
+        (m.start(), m.end(), named, None)
+        for secret, named in sorted(secrets.items())
+        for form in sorted(set(_written(secret)))
+        for m in re.finditer(re.escape(form), text)
+    ]
+
+
+def _render(obj: dict, rng: random.Random) -> str:
+    """``obj`` as JSON (default, compact or indented), a Python repr, logfmt
+    (values quoted or bare), YAML-like lines or dotenv."""
+    style = rng.randrange(6)
+    if style == 0:
+        return json.dumps(obj, **rng.choice([{}, _COMPACT, {"indent": 2}]))
+    if style == 1:
+        return repr(obj)
+    if style == 2:
+        return " ".join(f"{k}={json.dumps(v)}" for k, v in obj.items())
+    if style == 3:
+        return " ".join(f"{k}={v}" for k, v in obj.items())
+    if style == 4:
+        return "\n".join(f"{k}: {json.dumps(v)}" for k, v in obj.items())
+    return "\n".join(f'{_snake(k).upper()}="{v}"' for k, v in obj.items())
+
+
+def _snake(key: str) -> str:
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", "_", key)
+
+
+#: P1's corpus: a secret that starts with what an exemption reads whole (a
+#: status word, a reference, a mask, a count, a path, a k8s ref), then a
+#: quote, a backtick or punctuation, then more, under a secret key.
+_SHAPES = ["no", "true", "null", "${X}", "<a>", "?", "$1", "****", "1234", "/x",
+           "ns/nm", "expired", "hun"]  # fmt: skip
+_OTHER_VALUES = ["bob", True, None, 3, "a b", [1, 2]]
+
+
+def _plain_texts(n: int = 2000) -> list:
+    rng, out = random.Random(3212), []
+    keys = ["password", "db_password", "token", "secret", "api_key", "pwd",
+            "client_secret", "failed_password"]  # fmt: skip
+    marks = ['"', "'", "`", ",", ".", "}", ";", "", BS + "n", " ", BS]
+    for _ in range(n):
+        obj, secrets = {}, {}
+        for _ in range(rng.randint(1, 3)):
+            if rng.random() < 0.6:
+                mark = rng.choice(marks)
+                value = (
+                    rng.choice(_SHAPES) + mark + rng.choice([" way", "ter2", "", "!z"])
+                )
+                obj[rng.choice(keys)] = value
+                secrets[value] = _BACKTICK_END if mark == "`" else None
+            else:
+                obj[rng.choice(["user", "msg", "n"])] = rng.choice(_OTHER_VALUES)
+        secrets = {v: c for v, c in secrets.items() if v in obj.values()}
+        text = _render(obj, rng)
+        out.append((text, _found(text, secrets)))
+    return out
+
+
+def _dumps_texts(n: int = 1500) -> list:
+    """Realistic output: a rendered object held 1 to 3 times in a JSON log
+    line, a JSON string or a logfmt field. A secret is held only under a
+    secret key, and a payload is every written form of one."""
+    rng, out = random.Random(3212), []
+    secrets = ["hunter2", "correct horse battery", 'hun"ter2', "C:\\x\\y", "a`b", _SK]
+    keys = ["password", "token", "api_key", "secretId", "client_secret", "user", "msg"]
+    for _ in range(n):
+        obj = {}
+        for key in rng.choices(keys, k=3):
+            pool = _OTHER_VALUES + ([] if key in ("user", "msg") else secrets)
+            obj[key] = rng.choice(pool)
+        text = _render(obj, rng)
+        for _ in range(rng.randint(1, 3)):
+            wrap = rng.randrange(3)
+            if wrap == 0:
+                text = json.dumps({"log": text, "stream": "stdout"})
+            else:
+                text = ("ts=1 msg=" if wrap == 1 else "") + json.dumps(text)
+        held = {v: None for v in obj.values() if v in secrets}
+        out.append((text, _found(text, held)))
+    return out
+
+
+def _losses(texts: list, captured: dict) -> list:
+    """(index, class) of each payload main covered a character of that is now
+    in clear, unless main's reading of the unescaped analog (each escaped `"`
+    token written `"`) leaves it in clear too (iv). A payload of no named
+    shape whose key is now inside a span is ``_SWALLOWED``. ``captured`` holds, per
+    text index with one, per payload: `-` (main covered none), else a hex mask
+    of the characters main covered, `!` after it for (iv)."""
     found = []
-    for index, ((text, payloads), row) in enumerate(zip(texts, rows)):
+    for key, row in captured.items():
+        text, payloads = texts[int(key)]
         new = _covered(text)
-        for (start, end, kq), mark in zip(payloads, row.split(",") if row else []):
-            if mark == "-":
+        for (start, end, named, at), mark in zip(payloads, row.split(",")):
+            if mark == "-" or mark.endswith("!"):
                 continue
-            mask = int(mark.rstrip("!"), 16)
+            mask = int(mark, 16)
             if any(mask >> i & 1 and start + i not in new for i in range(end - start)):
-                found.append((index, kq, mark.endswith("!")))
+                swallowed = named is None and at in new
+                found.append((int(key), _SWALLOWED if swallowed else named))
     return found
 
 
-def test_realistic_json_loses_nothing_main_covered():
-    """B3: compact and indented `json.dumps` at depth 1 to 3, zero losses."""
+def _by_class(losses: list, seed=None) -> dict:
+    out: dict = {}
+    for index, named in losses:
+        out.setdefault(named, []).append(index if seed is None else (seed, index))
+    return out
+
+
+def test_realistic_nested_output_loses_nothing_main_covered():
+    """B3: compact and indented `json.dumps`, repr and logfmt at depth 1 to 3."""
     assert _losses(_dumps_texts(), _ON_MAIN["dumps"]) == []
 
 
-#: B3: every glued loss outside (iv), by class, with its text. Each loses
-#: only what is named; all are glued, none is `json.dumps` output.
+def test_plain_text_loses_no_character_main_covered():
+    """P1: a text with no backslash before a quote and no backtick keeps every
+    character main covered but the quote tokens delimiting a value; with a
+    backtick, a payload is lost only to the backtick rule."""
+    texts = _plain_texts()
+    strict = []
+    for key, spans in _ON_MAIN["plain"].items():
+        text = texts[int(key)][0]
+        if re.search(r"\\[\"']|`", text):
+            continue
+        main = {i for a, b in spans for i in range(a, b)}
+        if main - _covered(text) - _delimiters(text, SANITIZER_PATTERNS):
+            strict.append(text)
+    assert strict == []
+    assert _by_class(_losses(texts, _ON_MAIN["plain_payloads"])) == _PLAIN_CLASSES
+
+
+#: The losses outside (iv), by class, with their texts (seed and index).
+#: A value ending in a backslash loses that backslash, or the value, to the
+#: quote token after it (A1). A key in `\'` or backticks is read by no family
+#: (reading a backtick key added four times the swallow losses it removed):
+#: main covered its value only by the run of the value before it, which now
+#: closes or is exempt. A key is swallowed by the run of an escaped value
+#: whose closing token is glued to more text (P3; an escaped run_quote adds
+#: more such losses). The backtick rule: `expired`` is a status word.
 _GLUED_CLASSES = {
-    # A1's limit: the payload's last `\` reads as part of the escaped quote
-    # token after it, so that one character is in clear.
-    "a value ending in a backslash beside a quote token": [
-        '{\\\\"Authorization\\\\":\n    [REDACTED:password]10.0.0.5"secretId": |\n'
-        "    x\\\n'secret':\n    \\\"x\\\"}",
-        '\\\\"db_password\\\\":\n    \\\\"a b\\\\"}db_password = \\\\"C:\\x\\\\"',
-        '\\"api_key\\":\\\\\\"12345\\\\\\"` then\\\\\\"failed_password\\\\\\" = '
-        '\\\\\\"hun\\\\\\"ter2\\\\\\""password:\n    \\"x\\"',
-    ],
-    # A1 reads no `\'`; main reached the key only by the run of the value
-    # before it, which a backtick now ends (`********` is a mask).
-    "a key in escaped single quotes": [
-        "'password2' = '********` then\\'api_key\\'='C:\\x\\'}"
-    ],
-    # An escaped quote opening a value that never closes is read as an
-    # unquoted run, which ends at the space after the next key and swallows
-    # it; main read no escaped key and reached that key.
-    "an escaped value that never closes, swallowing the next key": [
-        '\\"token\\" => \\"${DB_PASS},{token: "a`b",\\\'pwd\\\':\n    `<PASSWORD_ab12> x'
-    ],
+    _ENDS_IN_A_BACKSLASH: [(4, 260), (4, 700), (15, 1411), (20, 553)],
+    _UNREAD_KEY: [(2, 213)],
+    _SWALLOWED: [(10, 1135)],
+}
+_PLAIN_CLASSES = {
+    _BACKTICK_END: [133, 267, 541, 980, 1012, 1093, 1427, 1668, 1668, 1875]
 }
 
 
 def test_the_glued_fuzz_loses_only_the_named_classes():
-    """B3: every loss is (iv), a payload main's own reading of the unescaped
-    analog also leaves in clear, or a text of a class named above."""
-    texts = _glued_texts()
-    named = {text: name for name, listed in _GLUED_CLASSES.items() for text in listed}
+    """B3 over 20 seeds: every loss is (iv) or of a class named above."""
     found: dict = {}
-    for text in sorted(
-        {
-            texts[i][0]
-            for i, _kq, analog in _losses(texts, _ON_MAIN["glued"])
-            if not analog
-        }
-    ):
-        found.setdefault(named.get(text, "unnamed"), []).append(text)
-    assert {n: len(v) for n, v in found.items()} == {
-        n: len(v) for n, v in _GLUED_CLASSES.items()
+    for seed in _GLUED_SEEDS:
+        texts = _glued_texts(seed)
+        losses = _losses(texts, _ON_MAIN["glued"][str(seed)])
+        for named, where in _by_class(losses, seed).items():
+            found.setdefault(named, []).extend(where)
+    assert {k: len(v) for k, v in found.items()} == {
+        k: len(v) for k, v in _GLUED_CLASSES.items()
     }
-    assert found == {name: sorted(listed) for name, listed in _GLUED_CLASSES.items()}
+    assert found == _GLUED_CLASSES
