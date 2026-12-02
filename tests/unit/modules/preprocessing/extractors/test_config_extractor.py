@@ -257,7 +257,9 @@ client = {{
         """keycloak_url is a service URL, not a secret."""
         config = json.dumps({"keycloak_url": "https://keycloak.example.com"})
         result = extractor.extract(config)
-        assert "https://keycloak.example.com" in result.file_extract
+        assert result.file_extract.splitlines() == [
+            "keycloak_url: https://keycloak.example.com"
+        ]
 
     def test_key_format_not_redacted(self, extractor):
         """key_format describes a format, not a credential."""
@@ -706,11 +708,21 @@ def test_the_key_rule_reads_a_suffix_as_written(key):
         "DB_PWD2",
         "db_passphrase",
         "pwd",
+        # The #3219 review: a run of `_`/`-` before the separator, and `.`
+        # before a digit inside the last component.
+        "PASSWORD__",
+        "DB_PASSWORD__",
+        "password--",
+        "password2_",
+        "token2-",
+        "secretId_",
+        "password.2",
     ],
 )
 def test_a_key_the_grammar_reads_by_its_name_masks_a_multi_word_value_whole(key):
     """The #3209 review: the grammar's value is one run (`correct`); the key
-    rule reads the key as the grammar does, so the whole value is masked."""
+    rule reads the key as the grammar does (``key_suffix``, the one key
+    predicate), so the whole value is masked."""
     result = _extract(json.dumps({key: "correct horse battery staple", "host": "db"}))
 
     assert result.file_extract == f"{key}: [REDACTED]\nhost: db"

@@ -355,10 +355,11 @@ class TestDictKeySensitivity:
             "[PASSWORD_REDACTED]": "password2 password_2 password-2 PASSWORD2"
             " db_password2 password_old password_new password#2 password.2"
             " password[0] DB_PASSWORD_PROD DB_PASSWORD__OLD"
-            " passwordForTheProductionDatabases",
+            " passwordForTheProductionDatabases"
+            " PASSWORD__ DB_PASSWORD__ password-- password2_",
             "[SECRET_REDACTED]": "secret2 secretId secret_id secret_value"
-            " aws_secret_access_key clientSecretValue",
-            "[TOKEN_REDACTED]": "token2",
+            " aws_secret_access_key clientSecretValue secretId_",
+            "[TOKEN_REDACTED]": "token2 token2-",
             "[KEY_REDACTED]": "api_key2 apikey2",
         }
         expected = {k: mark for mark, ks in keys.items() for k in ks.split()}
@@ -366,14 +367,27 @@ class TestDictKeySensitivity:
         assert out == expected
 
     def test_a_path_under_a_pwd_key_is_kept(self):
-        """#3201: the grammar's `pwd` path guard holds for dict keys too."""
-        paths = {"OLDPWD": "/home/app", "PWD": "~/src", "db_pwd2": "/srv"}
+        """#3201: the grammar's `pwd` path guard holds for a key only the
+        suffix rule reads."""
+        paths = {"OLDPWD": "/home/app", "db_pwd2": "/srv", "pwd2": "~/src"}
         assert DataSanitizer().sanitize(paths) == paths
         out = DataSanitizer().sanitize({"OLDPWD": "S3cr3t!x", "DB_PWD2": "a b"})
         assert out == {
             "OLDPWD": "[PASSWORD_REDACTED]",
             "DB_PWD2": "[PASSWORD_REDACTED]",
         }
+
+    @pytest.mark.parametrize(
+        "key", ["pwd", "PWD", "DB_PWD", "db-pwd", "pwd_path", "token_pwd", "oldPwd"]
+    )
+    @pytest.mark.parametrize("value", ["/S3cr3tP4ss", "~svc", "/home/app"])
+    def test_a_key_main_redacted_stays_redacted_whatever_its_value(self, key, value):
+        """The #3219 review: the path guard never clears a value main's word
+        tokens redacted (`pwd` among them), so no value main redacts is
+        left clear."""
+        assert DataSanitizer._key_tokens(key) & {"pwd"}
+        out = DataSanitizer().sanitize({key: value})
+        assert out[key] in ("[PASSWORD_REDACTED]", "[TOKEN_REDACTED]")
 
     def test_benign_keys_not_flagged(self):
         sanitizer = DataSanitizer()

@@ -211,4 +211,6 @@ word (`monkey` and `tokenizer` hold none), or when it ends in a secret word,
 glued or not, and a suffix, as the shared grammar reads a key (`password2`,
 `db_password_old`, `api_key2`; the rule is stated in
 [case-scoped-pii-redaction.md](case-scoped-pii-redaction.md), #3201). A path
-under a `pwd` key is kept, as the grammar keeps it (`OLDPWD=/home/app`).
+under a key only the suffix rule reads as `pwd`'s is kept, as the grammar
+keeps it (`OLDPWD=/home/app`); a key holding the word `pwd` (`PWD`, `DB_PWD`)
+is redacted whatever its value, as before.

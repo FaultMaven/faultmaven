@@ -87,7 +87,8 @@ class RedactionPattern:
     lines: a client's later ``-p`` values (#3175).
 
     ``suffix`` marks a keyed family's suffix read (#3201, ``_keyed``):
-    ``find_redaction_spans`` adds it once the rest have settled.
+    ``find_redaction_spans`` adds it once the rest have settled. Its
+    expression is compiled at its first use (``_Deferred``).
     """
 
     entity_type: str
@@ -100,12 +101,40 @@ class RedactionPattern:
     suffix: bool = False
 
     #: The group whose span is replaced: ``secret`` when named, else the
-    #: whole match. Derived from ``regex``, once.
+    #: whole match. Derived from ``regex``'s source, once, so a deferred
+    #: expression is not compiled for it.
     span_group: int | str = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        group = "secret" if "secret" in self.regex.groupindex else 0
+        group = "secret" if "(?P<secret>" in self.regex.pattern else 0
         object.__setattr__(self, "span_group", group)
+
+
+class _Deferred:
+    """An expression compiled at its first use, standing in for its
+    ``re.Pattern`` (#3201). The suffix patterns cost about as much to compile
+    as the rest of the keyed families, and the runbook gate's worker imports
+    this module within its start bound and never runs a keyed family
+    (``_SHAPE_PATTERNS``, ``runbook_validator.py``): at import they cost it
+    that start. Once compiled, its methods are the compiled expression's."""
+
+    def __init__(self, pattern: str, flags: int) -> None:
+        self.pattern, self.flags = pattern, flags
+
+    def __getattr__(self, name: str) -> Any:
+        compiled = re.compile(self.pattern, self.flags)
+        for attr in ("match", "search", "finditer", "groupindex", "groups"):
+            setattr(self, attr, getattr(compiled, attr))
+        return getattr(compiled, name)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Deferred) and (self.pattern, self.flags) == (
+            other.pattern,
+            other.flags,
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.pattern, self.flags))
 
 
 @dataclass(frozen=True)
@@ -298,22 +327,25 @@ TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id|count|limit|budget"
 def key_suffix(descriptive: str) -> str:
     """A suffix after a secret word that keeps the key a secret's (#3201):
     segments, each starting at a boundary and holding a camel hump
-    (``_HUMP``), or letters and digits between `[` and `]`, unless the last
-    is one of ``descriptive``. Any number of segments is read, six and past
-    (closed), up to ``SUFFIX_CAP`` characters; a longer suffix is not read,
-    so neither is its key. The refusal reads ahead whatever the segments,
-    then the body is read once (possessive), so a scan stays linear. Public:
-    the sanitizer's dict keys and the config extractor's key rule compose it,
-    optional there (the word alone is a key too)."""
+    (``_HUMP``), or letters and digits between `[` and `]` that are not a
+    marker's lower-case word (`[path]`, which a title's scrub writes),
+    unless the last is one of ``descriptive``; then any run of `_`/`-`, or
+    that run alone (``PASSWORD__=``). Any number of segments is read, six
+    and past (closed), up to ``SUFFIX_CAP`` characters; a longer suffix is
+    not read, so neither is its key. The refusal reads ahead whatever the
+    segments, then the body is read once (possessive), so a scan stays
+    linear. The one key predicate: the grammar's suffix patterns, the
+    sanitizer's dict keys and the config extractor's key rule all compose
+    it, optional in the last two (the word alone is a key too)."""
     seg = (
-        rf"(?:[_#-]*+\[[A-Za-z0-9]++\]"
+        rf"(?:[_#-]*+\[(?!(?-i:[a-z][a-z0-9]*+)\])[A-Za-z0-9]++\]"
         rf"|(?:[_#-]++|\.(?=[0-9])|(?=[0-9])|{_CAMEL_STEP}){_HUMP})"
     )
     end = r"(?![A-Za-z0-9_#\[-])(?!\.[0-9])"
     return (
-        rf"(?!{_SUFFIX_CHAR}{{{SUFFIX_CAP + 1}}})"
+        rf"(?:(?!{_SUFFIX_CHAR}{{{SUFFIX_CAP + 1}}})"
         rf"(?![A-Za-z0-9_#.\[\]-]{{0,{SUFFIX_CAP}}}?{_SUFFIX_BOUNDARY}"
-        rf"(?:{descriptive})\]?{end})(?>(?:{seg})++)"
+        rf"(?:{descriptive})\]?{end})(?>(?:{seg})++)[_-]*+|[_-]++)"
     )
 
 
@@ -331,16 +363,15 @@ def _keys(keywords: str, after: str = r"[_-]?") -> Tuple[str, str, str]:
 
 
 def _suffixed_key(keywords: str, descriptive: str) -> str:
-    """A suffix pattern's key (#3201): a bare or compound keyword, then a
-    suffix (``key_suffix``) and any run of `_`/`-`, or a run alone
-    (``PASSWORD__=``). The empty ``numbered`` group marks a bare key whose
+    """A suffix pattern's key (#3201): a bare or compound keyword, then its
+    suffix (``key_suffix``, a run of `_`/`-` alone included: ``PASSWORD__=``).
+    The empty ``numbered`` group marks a bare key whose
     suffix holds no letter (``password2``, ``password[0]``): it reads as the
     bare key does, a count included; any other takes the count guard
     (``_SUFFIX_COUNT``), as a compound key does (``token_count: 5123``)."""
     _key, bare, compound = _keys(keywords, after="")
     numbered = r"(?:(?![_#.\[\]0-9-]*+[A-Za-z])(?P<numbered>))?+"
-    tail = rf"(?:{key_suffix(descriptive)}[_-]*+|[_-]++)"
-    return rf"(?:{bare}{numbered}|{compound}){tail}"
+    return rf"(?:{bare}{numbered}|{compound}){key_suffix(descriptive)}"
 
 
 _SUFFIX_COUNT = rf"(?(numbered)|{_NOT_A_COUNT})"
@@ -669,7 +700,7 @@ def _pattern(
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
-        re.compile(expression, flags),
+        (_Deferred if suffix else re.compile)(expression, flags),
         triggers,
         scope,
         re.compile(hint) if hint else None,
@@ -1540,9 +1571,13 @@ def find_redaction_spans(
     In two phases (#3201): every pattern but the suffix patterns
     (``RedactionPattern.suffix``) settles first, as main's set would, so
     every span main found stands; then the suffix patterns add their matches
-    on the raw text and all of them settle again. One union would lose a
-    span main found: in ``password2=10.0.0.5mysql -phunter2`` the suffixed
-    key's value masks ``mysql``, which main's masked round read.
+    on the raw text and all of them settle again, the suffix patterns in the
+    masked rounds too, even when they matched nothing raw (in
+    ``10.0.0.5password2: 12345`` the key is one only once the address is
+    masked). Only a text holding none of their triggers skips the second
+    phase. One union would lose a span main found: in
+    ``password2=10.0.0.5mysql -phunter2`` the suffixed key's value masks
+    ``mysql``, which main's masked round read.
     """
     if not text:
         return []
@@ -1553,11 +1588,10 @@ def find_redaction_spans(
     spans = _settle(text, patterns, candidates, scanned)
     if not suffixed:
         return spans
-    found = len(candidates)
-    scanned |= _detect(text, patterns, candidates=candidates, only=suffixed)
-    if len(candidates) == found:
+    present = _detect(text, patterns, candidates=candidates, only=suffixed)
+    if not present:
         return spans
-    return _settle(text, patterns, candidates, scanned)
+    return _settle(text, patterns, candidates, scanned | present)
 
 
 def _settle(

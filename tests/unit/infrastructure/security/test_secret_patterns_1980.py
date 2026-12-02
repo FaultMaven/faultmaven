@@ -1903,12 +1903,15 @@ def test_a_suffix_is_read_up_to_the_cap_and_not_past_it():
     assert _spans("secret_a_b_c_d_e_f_ttl: 30m") == []
 
 
-def test_a_key_holding_two_secret_words_takes_the_first():
-    """#3201: the suffix after the first word holds the second, and the first
-    family's suffix patterns come before the second's: `password_token` moves
-    from TOKEN to PASSWORD, and `token_pwd` is a token, so a path value loses
-    `pwd`'s path guard (a named cost)."""
+def test_a_key_holding_two_secret_words_takes_the_first_family_reading_it():
+    """#3201: each family that does not refuse the key reads it, and the
+    first of them in the set's order sets the type: `password_token` moves
+    from TOKEN to PASSWORD, `secret_token_name` is a token (`secret` refuses
+    `name`), and `token_pwd` is a token, so a path value loses `pwd`'s path
+    guard (a named cost)."""
     assert _spans("password_token=x") == [("PASSWORD", "x")]
+    assert _spans("secret_token_name=x") == [("TOKEN", "x")]
+    assert _spans("token_secret=x") == [("SECRET", "x")]
     assert _spans("token_pwd=/home/app") == [("TOKEN", "/home/app")]
     assert _spans("pwd=/home/app") == []
 
@@ -2335,11 +2338,45 @@ def _reference_spans(text: str, patterns) -> list:
     return settle()
 
 
+#: The #3219 review: a stand-in glued before a suffixed key makes it one (a
+#: bare key, a count read), so the suffix patterns run in the masked rounds
+#: even when they matched nothing raw.
+_MASKED_BEFORE_A_SUFFIX = [
+    "10.0.0.5password2: 12345",
+    "host 10.0.0.5token_2: 4242",
+    "00:1a:2b:3c:4d:5eapi_key2=31337",
+    "password2=\n10.0.0.5: x",
+    "AKIAIOSFODNN7EXAMPLEpassword2: 12345",
+]
+_SUFFIXED_GLUED = ["password2", "token_2", "api_key2", "secret2", "secretId", "pwd_2",
+                   "PASSWORD_OLD", "password[0]", "password.2", "PASSWORD__"]  # fmt: skip
+_MASKED_ATOMS = ["10.0.0.5", "00:1a:2b:3c:4d:5e", "AKIAIOSFODNN7EXAMPLE", _GH,
+                 "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890abcd", "[REDACTED:token]",
+                 "<IP_ADDRESS_0123456789abcdef>"]  # fmt: skip
+
+
+def _masked_neighbour_glued_to_a_suffixed_key(rng: random.Random) -> str:
+    """A token the first pass masks, glued before a suffixed key, the key's
+    value or the next line holding another."""
+    text = rng.choice(["", "", "host ", "x=", "\n", '{"a": "'])
+    for _ in range(rng.randint(1, 2)):
+        text += rng.choice(_MASKED_ATOMS) + rng.choice(["", "", "_", "-", "x"])
+        text += rng.choice(_SUFFIXED_GLUED) + rng.choice(_SEPS)
+        text += rng.choice(["12345", "4242", "hunter2", "x", "", *_MASKED_ATOMS])
+        text += rng.choice(["", " ", "\n", "\n  "])
+    return text
+
+
+def _suffix_shapes() -> list:
+    rng = random.Random("3219-masked-suffix")
+    generated = [_masked_neighbour_glued_to_a_suffixed_key(rng) for _ in range(600)]
+    return _MASKED_BEFORE_A_SUFFIX + generated
+
+
 def test_the_finder_agrees_with_an_independent_reference():
     rng = random.Random("1980-reference")
     differ = []
-    for _ in range(2000):
-        text = _generated(rng)
+    for text in [_generated(rng) for _ in range(2000)] + _suffix_shapes():
         for patterns in (SANITIZER_PATTERNS, SECRET_PATTERNS):
             if find_redaction_spans(text, patterns) != _reference_spans(text, patterns):
                 differ.append(text)
@@ -2368,6 +2405,7 @@ def test_the_finder_agrees_with_an_independent_reference():
         'mysql "-p3306"; mysql -pB',
         'mysql "-pA"|mysql -pB',
         'mysql "-p${PW}"<dump.sql -pB',
+        *_MASKED_BEFORE_A_SUFFIX,
     ],
 )
 def test_a_shape_the_round_three_fuzz_found_is_idempotent(sanitizer, text):
@@ -2381,8 +2419,7 @@ def test_a_shape_the_round_three_fuzz_found_is_idempotent(sanitizer, text):
 def test_both_paths_are_idempotent_over_the_full_generator(sanitizer):
     rng = random.Random("1980-full-generator")
     changed = []
-    for _ in range(3000):
-        text = _generated(rng)
+    for text in [_generated(rng) for _ in range(3000)] + _suffix_shapes():
         once = sanitizer.apply_regex_redaction(text, {})
         if sanitizer.apply_regex_redaction(once, {}) != once:
             changed.append(("sanitizer", text))
@@ -2401,6 +2438,11 @@ def test_both_paths_are_idempotent_over_the_full_generator(sanitizer):
         "PWD=/home/runner_me@example.com",
         "PWD=/srv/x10.0.0.5 on the box",
         "me@example.com--token Zk91abc",
+        # The #3219 review: a marker glued after a secret word is no suffix.
+        "password_/etc/app/: hunter2",
+        "password_#me@example.com: hunter2",
+        "password_#(555) 123-4567: x9",
+        "password_<PASSWORD_0123456789abcdef>: x9",
     ],
 )
 def test_a_value_the_title_scrub_rewrites_stays_scrubbed(sanitizer, text):

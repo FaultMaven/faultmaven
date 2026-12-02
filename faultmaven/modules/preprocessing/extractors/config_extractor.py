@@ -806,16 +806,17 @@ class StructuredConfigExtractor:
         """Check if key name suggests it holds a secret value.
 
         Matches against the terminal segment of the key (the last component
-        after '.', then its last whitespace-separated word, so ``export
-        TOKEN`` reads as ``TOKEN``; main read the whole segment, ``word=False``)
-        to avoid false positives from parent key names like 'auth' in
+        after a '.' not before a digit, as the grammar reads ``password.2``
+        whole, then its last whitespace-separated word, so ``export TOKEN``
+        reads as ``TOKEN``; main read the whole segment, ``word=False``) to
+        avoid false positives from parent key names like 'auth' in
         'auth.method'. Read as written: a suffix's camel step is
         case-sensitive (``secretId``, #3201).
 
         Also skips redaction when the value is an obvious non-secret
         (boolean, enum, small integer).
         """
-        terminal_key = key.rsplit(".", 1)[-1]
+        terminal_key = re.split(r"\.(?![0-9])", key)[-1]
         if word:
             terminal_key = (terminal_key.split() or [""])[-1]
 
