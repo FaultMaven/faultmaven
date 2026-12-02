@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -585,7 +586,7 @@ class TestTheEditBound:
         ), response.warnings
 
     async def test_an_upload_over_the_bound_is_refused_before_ingest(
-        self, session_factory, tmp_path, monkeypatch
+        self, session_factory, tmp_path, monkeypatch, caplog
     ):
         from faultmaven.modules.knowledge.domain.services import knowledge_service
 
@@ -596,7 +597,10 @@ class TestTheEditBound:
         knowledge = _knowledge(session_factory)
         knowledge.ingest_runbook = AsyncMock(return_value=3)
 
-        with pytest.raises(ValidationException, match="at most 100000 characters"):
+        with (
+            caplog.at_level("ERROR", logger=knowledge_service.__name__),
+            pytest.raises(ValidationException, match="at most 100000 characters"),
+        ):
             await knowledge.upload_document(
                 content=_at_length("Redis Notes", DRAFT_CONTENT_MAX_CHARS + 1),
                 title="Redis Notes",
@@ -605,6 +609,12 @@ class TestTheEditBound:
                 owner_id="u1",
             )
 
+        # A client outcome (422), not an outage (#3166): no ERROR line.
+        assert not [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == knowledge_service.__name__ and r.levelno >= logging.ERROR
+        ]
         knowledge.ingest_runbook.assert_not_awaited()
         gate.assert_not_awaited()
         async with session_factory() as session:
