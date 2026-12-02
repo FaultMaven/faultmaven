@@ -1,0 +1,58 @@
+{
+  "source": {
+    "copilot": "FaultMaven/faultmaven-copilot@cf2947947a24c0518861c682987c2d74b54ef128:packages/copilot-ui/lib/api/services/case-service.ts",
+    "dashboard": [
+      "FaultMaven/faultmaven-dashboard@1d855d594b7ec9a0a8621414b37f7a2a3fed835f:src/lib/cases/closureReason.ts",
+      "FaultMaven/faultmaven-dashboard@1d855d594b7ec9a0a8621414b37f7a2a3fed835f:src/components/IssueTab.tsx"
+    ]
+  },
+  "copilot_closure_display_info": {
+    "closed_false_alarm": {
+      "label": "False alarm",
+      "shortLabel": "False Alarm"
+    },
+    "closed_insufficient_evidence": {
+      "label": "Insufficient evidence",
+      "shortLabel": "Insufficient Evidence"
+    },
+    "closed_rca_infeasible": {
+      "label": "Root cause unreachable",
+      "shortLabel": "Cause Unreachable"
+    },
+    "closed_restatement_held": {
+      "label": "Cause not stated distinctly",
+      "shortLabel": "Not Distinct"
+    },
+    "inquiry_only": {
+      "label": "Inquiry Only",
+      "shortLabel": "Inquiry Only"
+    },
+    "mitigation_sufficient": {
+      "label": "Mitigation applied",
+      "shortLabel": "Mitigated"
+    },
+    "resolution_declined": {
+      "label": "Fix confirmed",
+      "shortLabel": "Fix Confirmed"
+    },
+    "solution_deferred": {
+      "label": "Fix deferred",
+      "shortLabel": "Fix Deferred"
+    }
+  },
+  "dashboard_closure_reason_display": {
+    "closed_false_alarm": "False alarm",
+    "closed_insufficient_evidence": "Insufficient evidence",
+    "closed_rca_infeasible": "Root cause unreachable",
+    "closed_restatement_held": "Cause not stated distinctly",
+    "inquiry_only": "Inquiry only",
+    "mitigation_sufficient": "Mitigation applied",
+    "resolution_declined": "Fix confirmed",
+    "solution_deferred": "Fix deferred"
+  },
+  "dashboard_solution_row": {
+    "solution_verified": "Verified",
+    "resolution_declined": "Confirmed to work",
+    "neither": "Not verified"
+  }
+}

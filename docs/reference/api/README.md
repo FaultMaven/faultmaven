@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.11.0
+**Version:** 16.12.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5155,9 +5155,11 @@ Why a CLOSED case ended, as its terminal outcome record states it.
 
 **Properties:**
 
-- `label` (string, required) — The reason's display label, the one the case's closure summary states. Display copy, not contract: its text may change in any release, so branch on `reason`.
+- `label` (string, required) — The closure summary's sentence: the line the case's closure summary states, saying the case closed and why. Display copy, not contract: its text may change in any release, so branch on `reason`.
 - `reason` (object, required)
+- `short_label` (string, required) — The reason's compact form in title case, for a surface already saying the case closed. Display copy, not contract: its text may change in any release, so branch on `reason`.
 - `statement` (object, optional) — The case's closing line, composed from its outcome record: the line the chat states when the case closes, for every reader. Display copy, not contract: its text may change in any release, so branch on `reason`. Null on a record below shape 7, the shape that added the reported turns, until `fm-backfill-case-outcome` rewrites it.
+- `title` (string, required) — The reason's name in sentence case, for a heading or after "Closed -". Display copy, not contract: its text may change in any release, so branch on `reason`.
 
 ---
 
@@ -5203,7 +5205,7 @@ Detailed case information for single case view.
 - `last_activity_at` (string, required)
 - `milestones_completed` (array, required) — The milestones the case's outcome record shows as reached: the list its report states. A mitigation verified and then seen relapsing on a bound re-check is not listed (#2609). Empty for a case with no outcome record.
 - `organization_id` (object, optional)
-- `outcome` (object, optional) — The case's outcome as its outcome record states it. Null for a case with no outcome record; a client then reads `closure_reason`.
+- `outcome` (object, optional) — The case's outcome as its outcome record states it. Null for a case with no outcome record; a client then renders a bare closed state for a CLOSED case and no solution row, never a label of its own.
 - `pending_milestones` (array, required)
 - `resolved_at` (object, required)
 - `shared_team_ids` (array, optional)
@@ -5297,7 +5299,8 @@ A case's outcome, read from its outcome record alone (#2615 S4c-1).
 
 **Properties:**
 
-- `closure` (object, optional) — Null unless the case is CLOSED and its terminal outcome record is stored; a client then reads `closure_reason`.
+- `closure` (object, optional) — Null unless the case is CLOSED and its terminal outcome record is stored: null on a RESOLVED or open case. A client then renders a bare closed state for a CLOSED case, never a label of its own.
+- `solution_label` (object, optional) — The solution row's label, read from the outcome record alone: "Verified" when the record shows `solution_verified`, "Confirmed to work" when the outcome record folded under CLOSED with `resolution_declined`, else "Not verified". Set for every case with an outcome record. Display copy, not contract: its text may change in any release.
 
 ---
 

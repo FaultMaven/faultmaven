@@ -469,8 +469,11 @@ _CLOSURE_REASON_MEANINGS: Mapping[ClosureReason, str] = closure_reason_table(
 
 
 #: Each value's display label: the closure summary's Closure Reason and
-#: ``CaseDetail.outcome.closure.label`` (#3140 S4c-1). Copy, not contract:
-#: editing an entry moves no contract version.
+#: ``CaseDetail.outcome.closure.label`` (#3140 S4c-1). One of three closure
+#: label tables, each for its surface (#3213 S5a): this one the closure
+#: summary's sentence, ``CLOSURE_REASON_TITLES`` the reason's name,
+#: ``CLOSURE_REASON_SHORT_LABELS`` the compact form. Copy, not contract: editing an entry moves no contract
+#: version.
 CLOSURE_REASON_LABELS: Mapping[ClosureReason, str] = closure_reason_table(
     {
         ClosureReason.INQUIRY_ONLY: "Inquiry only — no investigation started",
@@ -498,6 +501,65 @@ CLOSURE_REASON_LABELS: Mapping[ClosureReason, str] = closure_reason_table(
             "Closed — not resolved; no fix was confirmed to work"
         ),
     }
+)
+
+
+#: Each value's name in sentence case, for a heading or after "Closed -":
+#: ``CaseDetail.outcome.closure.title`` (#3213 S5a). The clients' strings,
+#: moved verbatim but for ``inquiry_only``, chosen on #3213. Copy, not contract.
+CLOSURE_REASON_TITLES: Mapping[ClosureReason, str] = closure_reason_table(
+    {
+        ClosureReason.INQUIRY_ONLY: "Inquiry only",
+        ClosureReason.CLOSED_FALSE_ALARM: "False alarm",
+        ClosureReason.RESOLUTION_DECLINED: "Fix confirmed",
+        ClosureReason.SOLUTION_DEFERRED: "Fix deferred",
+        ClosureReason.CLOSED_RCA_INFEASIBLE: "Root cause unreachable",
+        ClosureReason.MITIGATION_SUFFICIENT: "Mitigation applied",
+        ClosureReason.CLOSED_RESTATEMENT_HELD: "Cause not stated distinctly",
+        ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE: "Insufficient evidence",
+    }
+)
+
+
+#: Each value's compact form, for a surface already saying the case closed:
+#: ``CaseDetail.outcome.closure.short_label`` (#3213 S5a). The copilot's
+#: strings, moved verbatim. Copy, not contract.
+CLOSURE_REASON_SHORT_LABELS: Mapping[ClosureReason, str] = closure_reason_table(
+    {
+        ClosureReason.INQUIRY_ONLY: "Inquiry Only",
+        ClosureReason.CLOSED_FALSE_ALARM: "False Alarm",
+        ClosureReason.RESOLUTION_DECLINED: "Fix Confirmed",
+        ClosureReason.SOLUTION_DEFERRED: "Fix Deferred",
+        ClosureReason.CLOSED_RCA_INFEASIBLE: "Cause Unreachable",
+        ClosureReason.MITIGATION_SUFFICIENT: "Mitigated",
+        ClosureReason.CLOSED_RESTATEMENT_HELD: "Not Distinct",
+        ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE: "Insufficient Evidence",
+    }
+)
+
+
+class SolutionRow(StrEnum):
+    """What the outcome record says of the case's solution (#3213 S5a)."""
+
+    #: The record shows ``solution_verified``.
+    VERIFIED = "verified"
+    #: Else the record folded under CLOSED with ``resolution_declined``.
+    CONFIRMED = "confirmed"
+    #: Neither.
+    NOT_VERIFIED = "not_verified"
+
+
+#: The solution row's label per ``SolutionRow``:
+#: ``CaseDetail.outcome.solution_label`` (#3213 S5a). The dashboard's strings,
+#: moved verbatim. Copy, not contract.
+SOLUTION_LABELS: Mapping[SolutionRow, str] = member_table(
+    SolutionRow,
+    {
+        SolutionRow.VERIFIED: "Verified",
+        SolutionRow.CONFIRMED: "Confirmed to work",
+        SolutionRow.NOT_VERIFIED: "Not verified",
+    },
+    noun="a solution-row",
 )
 
 
