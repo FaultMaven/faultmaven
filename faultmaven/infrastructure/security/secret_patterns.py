@@ -150,16 +150,16 @@ class RedactionSpan:
 
 #: A quote token (#3212): a bare `"` or `'`, or a JSON-escaped `"` (1 to 7
 #: backslashes, three nesting levels; deeper reads as an unquoted run). A
-#: value an escaped token opens closes only on the same run, the guards'
-#: too. A bare-quoted value ends as on main: a `\"` or a backtick in it is
+#: value an escaped token opens closes only on a token of its own length, in
+#: the guards as in the body. A bare-quoted value ends as on main: a `\"` or a backtick in it is
 #: content. Named limits: a value ending in `\` at depth, a backtick-wrapped
 #: value, a nested member value, and an escaped value whose closing token is
 #: glued to more text, read as an unquoted run (to the first blank).
 _ESCAPED_QUOTE = r'\\{1,7}+"'
 _QUOTE = rf"""(?:["']|{_ESCAPED_QUOTE})"""
 #: An escaped newline, tab or return at depth 1, 2 or 3: read as a blank only
-#: where a value an escaped token opened has closed, or after a member's end;
-#: never inside a run.
+#: after an escaped value's closing token or a member's end; never inside a
+#: run.
 _DEEP_CONTROL = r"(?-i:(?:\\{4}|\\{2}|\\)[ntr])"
 #: Where a quoted value's closing quote must stand for the quotes to delimit
 #: it: before closing punctuation and whitespace or the end of the text, or
@@ -203,20 +203,16 @@ def _not_the_whole_value(
     shape: str, ending: str = r"(?:[,;.)\]}]|TOKEN)*", member: bool = False
 ) -> str:
     """Not a value that IS ``shape``: quoted, the whole quoted text as
-    ``_VALUE`` delimits it; with ``member``, a JSON member's scalar
-    (``_SCALAR``); else the whole run, then ``ending`` and whitespace, its
-    ``TOKEN`` a quote token: a bare quote's run ends as on main, an unquoted
-    one also at a backtick or an escaped token, an escaped one's at a
-    backtick or a token no longer than its own, or an escaped control after
-    one. A value that only starts with ``shape`` is not exempt:
+    ``_VALUE`` delimits it, a bare quote's as on main and an escaped token's
+    to the token of its own length where ``_ESCAPED_END`` stands, as the
+    body closes it; with ``member``, a JSON member's scalar (``_SCALAR``);
+    else the unquoted run, then ``ending`` and whitespace, its ``TOKEN`` a
+    quote token: from a bare quote as on main, else also a backtick or an
+    escaped token. A value that only starts with ``shape`` is not exempt:
     `password=${{x` and `password=<a>b` are secrets (#1980 review)."""
     closed = ending.replace("TOKEN", r"""["']""")
     run = ending.replace("TOKEN", rf"""["'`]|{_ESCAPED_QUOTE}""")
-    after = ending.replace("TOKEN", r"""["'`]|(?<!\\)\\{1,N}+\"""")
-    escaped = _by_depth(
-        rf"""\\{{N}}"(?:{shape})(?:(?<!\\)\\{{N}}"{_ESCAPED_END}"""
-        rf"""|{after}(?:\s|\Z|(?<="){_DEEP_CONTROL}))"""
-    )
+    escaped = _by_depth(rf"""\\{{N}}"(?:{shape})(?<!\\)\\{{N}}"{_ESCAPED_END}""")
     scalar = rf"|{_MEMBER}(?={_SCALAR}{_MEMBER_END})(?:{shape}){_MEMBER_END}"
     return (
         rf"""(?!"(?:{shape})"{_QUOTED_END}|'(?:{shape})'{_QUOTED_END}"""

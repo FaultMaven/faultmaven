@@ -88,6 +88,11 @@ POSITIVE = [
     ('PASSWORD="no\\" more"', ['no\\" more']),
     ('{"password": "no` way out"}', ["no` way out"]),
     (_nest({"Authorization": "Basic " + _B64}, 1), [_B64]),
+    # After an escaped opening token an exemption ends only where the value
+    # closes: a token of its own length, then ``_ESCAPED_END``.
+    ('{"log":"password=\\"no` way out\\" user=bob"}', ["no` way out"]),
+    ('password: \\"no"\\nhunter2', ['\\"no"\\nhunter2']),
+    ('password: \\\\\\"no\\"\\nhunter2 x\\\\\\"', ['no\\"\\nhunter2 x']),
     # P3: an escaped value closes before the enclosing string's quote.
     ('{"msg":"login user=bob password=\\"correct horse\\""}', ["correct horse"]),
     # A3: a nested scalar member ends at the next member, read on its own.
