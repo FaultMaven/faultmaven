@@ -80,7 +80,10 @@ from datetime import datetime
 
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.models.interfaces_user import IOrganizationRepository
-from faultmaven.modules.auth.exceptions import revocation_watermark
+from faultmaven.modules.auth.exceptions import (
+    revocation_outcome,
+    revocation_watermark,
+)
 from faultmaven.utils.exception_name import exception_class_name, exception_log_name
 
 logger = logging.getLogger(__name__)
@@ -295,19 +298,7 @@ class OrganizationMembershipService:
                 "none known" if watermark is None else watermark.isoformat(),
                 extra=ids,
             )
-            if watermark is None:
-                tokens = (
-                    "their token revocation watermark could not be written: "
-                    f"{exception_log_name(exc)}. {still_valid}"
-                )
-            else:
-                tokens = (
-                    f"a revocation watermark at or after {watermark.isoformat()} "
-                    "IS in force, so tokens issued up to it are refused, but no "
-                    "final stamp was confirmed within the clock allowance "
-                    f"({exception_log_name(exc)}): a token minted while this call "
-                    "ran, on any replica, may survive."
-                )
+            tokens = revocation_outcome(exc, still_valid)
             error = incomplete(f"{lead}, but {tokens} {retry_hint}")
             error.write_matched = write_matched
             error.watermark_before = watermark

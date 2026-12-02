@@ -80,6 +80,7 @@ iterating alone reads nothing.
 ``type(e)``, ``len(result.stderr)``, ``_arrived_cancelled(e)``,
 ``counts_against_breaker(e)`` and ``is_database_unavailable(e)``, which return a
 ``bool``, ``revocation_watermark(e)``, exactly a ``datetime``, or ``None``,
+``revocation_outcome(e, still_valid)``, that watermark and the class chain,
 ``describe_request_body(exc.body)``, a body's type and size,
 ``_provider_codes(e)``, a first-party status and a pattern-checked code, ...);
 ``refusal_text(e)`` (:data:`CLI_SAFE_CALLS`), which returns an audited
@@ -207,6 +208,7 @@ SAFE_CALLS = frozenset(
         "counts_against_breaker",
         "is_database_unavailable",
         "revocation_watermark",
+        "revocation_outcome",
     }
 )
 

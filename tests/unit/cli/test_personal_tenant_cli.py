@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import importlib.util
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -52,7 +53,11 @@ from faultmaven.modules.auth.domain.personal_tenant import (
     personal_enterprise_slug,
     personal_tenant_key,
 )
-from faultmaven.modules.auth.exceptions import SSOProvisioningError
+from faultmaven.modules.auth.exceptions import (
+    SSOProvisioningError,
+    TokenRevocationIncomplete,
+    revocation_outcome,
+)
 from tests.conftest import RecordingIdP, RecordingRevoker
 
 pytestmark = [
@@ -1074,3 +1079,74 @@ async def test_re_anchor_releases_before_it_moves_the_anchor(db, capsys):
         db, "SELECT driver_id FROM cases WHERE case_id = :c", {"c": DRIVEN_ELSEWHERE}
     )
     assert row.driver_id == USER_A
+
+
+# =============================================================================
+# A revocation that stops at one account says what each account got (#3149)
+# =============================================================================
+
+
+class _RevokerFailingAt:
+    """Revokes in order and raises ``error`` at the account at ``fail_index``."""
+
+    def __init__(self, fail_index: int, error: Exception):
+        self.fail_index = fail_index
+        self.error = error
+        self.attempted: list[str] = []
+
+    async def revoke_user_tokens(self, user_id: str):
+        self.attempted.append(user_id)
+        if len(self.attempted) - 1 == self.fail_index:
+            raise self.error
+        return datetime.now(UTC)
+
+
+_WATERMARK = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("code", "watermark"),
+    [
+        ("REVOCATION_STAMP_LATE", _WATERMARK),
+        ("REVOCATION_STAMP_FAILED", _WATERMARK),
+        ("REVOCATION_WRITE_FAILED", None),
+    ],
+)
+async def test_a_revocation_failing_at_account_2_of_3_reports_each_account(
+    capsys, code, watermark
+):
+    """The step's failure names account 2's outcome from its exception, that
+    account 1 is fully revoked, that account 3 was not attempted, and that a
+    re-run revokes all. Never the exception's own text."""
+    error = TokenRevocationIncomplete(
+        "secret-detail", error_code=code, watermark_before=watermark
+    )
+    revoker = _RevokerFailingAt(1, error)
+    state = SimpleNamespace(
+        enterprise_retired=False,
+        enterprise_id="ent_x",
+        binding=None,
+        retirement_policy=None,
+        mapping_provider_org_id=None,
+    )
+    steps = cli._retirement_steps(
+        state,
+        policy="refuse",
+        idp=None,
+        auth_service=revoker,
+        accounts=["u1", "u2", "u3"],
+    )
+    (revoke,) = [step for step in steps if step.name == "tokens_revoked"]
+
+    assert await cli._apply([revoke]) == cli.EXIT_REFUSED
+
+    assert revoker.attempted == ["u1", "u2"]
+    out = capsys.readouterr().out
+    clause = revocation_outcome(error, "Their outstanding tokens are STILL VALID.")
+    assert (
+        f"❌ tokens_revoked: account 2 of 3 (u2): {clause} The 1 account(s) "
+        "before it are fully revoked; the 1 after it were not attempted. "
+        "Re-run the same command: it revokes every account."
+    ) in out
+    assert ("STILL VALID" in out) is (watermark is None)
+    assert "secret-detail" not in out

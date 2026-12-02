@@ -51,7 +51,18 @@ from faultmaven.modules.auth.contracts import (
     ORG_ADMIN_ROLE,
     PLATFORM_ADMIN_ROLE,
 )
+from faultmaven.modules.auth.exceptions import revocation_outcome
 from faultmaven.utils.exception_name import exception_log_name
+
+#: The reach a token that outlives the demotion keeps (#3149). The request path
+#: reads ``roles`` from an access token's claims (``api/v1/auth_dependencies``),
+#: while both refresh paths reload the account and mint from its stored roles
+#: (``refresh_tokens``, ``OAuthService.refresh_access_token``).
+_SURVIVING_CLAIMS = (
+    "A surviving access token carries the roles it was minted with, "
+    "'platform_admin' included, until it expires; a refresh re-reads the "
+    "account's roles and mints without it."
+)
 
 #: How to enumerate accounts. ``list_users.py`` is a checkout-only dev script
 #: (it is deliberately not a console entrypoint), so a pod needs the API.
@@ -189,8 +200,8 @@ async def demote_from_platform_admin(
             print(
                 "⚠️  No auth service is available, so outstanding tokens were "
                 "NOT revoked.\n"
-                f"   '{username}' keeps platform-admin reach until every token "
-                "issued before now expires."
+                f"   Access tokens issued to '{username}' before now are STILL "
+                f"VALID.\n   {_SURVIVING_CLAIMS}"
             )
         else:
             try:
@@ -200,11 +211,14 @@ async def demote_from_platform_admin(
                     f"before {revoked_before.isoformat()} is now invalid."
                 )
             except Exception as revoke_error:
+                outcome = revocation_outcome(
+                    revoke_error,
+                    f"Access tokens issued to '{username}' before now are STILL "
+                    "VALID.",
+                )
                 print(
-                    f"⚠️  The role WAS removed, but token revocation failed: "
-                    f"{exception_log_name(revoke_error)}\n"
-                    f"   '{username}' keeps platform-admin reach until every "
-                    "token issued before now expires."
+                    "⚠️  The role WAS removed, but token revocation did not "
+                    f"complete: {outcome}\n   {_SURVIVING_CLAIMS}"
                 )
             print()
 

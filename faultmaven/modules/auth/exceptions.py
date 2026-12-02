@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from faultmaven.exceptions import FaultMavenException, ServiceError
+from faultmaven.utils.exception_name import exception_log_name
 
 
 class AuthException(FaultMavenException):
@@ -142,6 +143,29 @@ def revocation_watermark(exc: BaseException) -> Optional[datetime]:
         return None
     watermark = exc.watermark_before
     return watermark if type(watermark) is datetime else None
+
+
+def revocation_outcome(exc: BaseException, still_valid: str) -> str:
+    """What a failed ``revoke_user_tokens`` left in force, as one clause.
+
+    With a watermark (:func:`revocation_watermark`), tokens issued up to it are
+    refused and only one minted while the call ran may survive; with none
+    known, ``still_valid``, the caller's sentence for that case, follows. #3146's ruled wording, shared by every caller that reports
+    the failure (#3149). Built from :func:`exception_log_name`, never the
+    exception's text (#2889)."""
+    watermark = revocation_watermark(exc)
+    if watermark is None:
+        return (
+            "their token revocation watermark could not be written: "
+            f"{exception_log_name(exc)}. {still_valid}"
+        )
+    return (
+        f"a revocation watermark at or after {watermark.isoformat()} "
+        "IS in force, so tokens issued up to it are refused, but no "
+        "final stamp was confirmed within the clock allowance "
+        f"({exception_log_name(exc)}): a token minted while this call "
+        "ran, on any replica, may survive."
+    )
 
 
 class SessionError(AuthException):

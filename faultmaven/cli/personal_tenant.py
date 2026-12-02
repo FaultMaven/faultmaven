@@ -140,13 +140,15 @@ from faultmaven.modules.auth.domain.personal_tenant import (
 from faultmaven.modules.auth.domain.services.jwt_token_generator import (
     account_may_hold_credentials,
 )
-from faultmaven.modules.auth.exceptions import SSOProvisioningError
+from faultmaven.modules.auth.exceptions import (
+    SSOProvisioningError,
+    revocation_outcome,
+)
 from faultmaven.modules.case.contracts import (
     CaseDriverChange,
     CaseDriverChangeReason,
 )
 from faultmaven.modules.case.infrastructure import case_driver_sql
-from faultmaven.utils.exception_name import exception_log_name
 
 #: argparse's ``description``. A literal, not derived from ``__doc__``: ``python
 #: -OO`` strips docstrings, and that expression would raise before argparse ran.
@@ -177,6 +179,11 @@ _NEXT_LOGIN_POLICIES = {
 
 class _Refused(Exception):
     """A guard refused before anything was written."""
+
+
+class _RevocationIncomplete(Exception):
+    """The token revocation stopped at one account: which, what that account's
+    failed revocation left in force, and what the others got (#3149)."""
 
 
 @dataclass
@@ -498,8 +505,20 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
     if accounts:
 
         async def _revoke() -> bool:
-            for user_id in accounts:
-                await auth_service.revoke_user_tokens(user_id)
+            total = len(accounts)
+            for done, user_id in enumerate(accounts):
+                try:
+                    await auth_service.revoke_user_tokens(user_id)
+                except Exception as exc:
+                    raise _RevocationIncomplete(
+                        f"account {done + 1} of {total} ({user_id}): "
+                        + revocation_outcome(
+                            exc, "Their outstanding tokens are STILL VALID."
+                        )
+                        + f" The {done} account(s) before it are fully revoked; "
+                        f"the {total - done - 1} after it were not attempted. "
+                        "Re-run the same command: it revokes every account."
+                    ) from exc
             return True
 
         revoke.append(
@@ -535,7 +554,7 @@ async def _apply(steps: list[Step]) -> int:
             )
             return EXIT_INCOMPLETE if applied else EXIT_REFUSED
         except Exception as exc:  # noqa: BLE001 — an operator needs the reason
-            print(f"\n❌ {step.name}: {exception_log_name(exc)}")
+            print(f"\n❌ {step.name}: {refusal_text(exc)}")
             return EXIT_INCOMPLETE if applied else EXIT_REFUSED
         if changed:
             applied += 1

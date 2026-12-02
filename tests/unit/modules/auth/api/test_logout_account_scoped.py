@@ -12,13 +12,20 @@ Involuntary teardown is not routed through this and stays session-scoped.
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import jwt as jwt_lib
 import pytest
 
+from faultmaven.modules.auth.api import auth as auth_routes
 from faultmaven.modules.auth.api.auth import _revoke_account_wide, logout
+from faultmaven.modules.auth.exceptions import (
+    TokenRevocationIncomplete,
+    revocation_outcome,
+)
 
 
 @pytest.mark.unit
@@ -26,9 +33,10 @@ from faultmaven.modules.auth.api.auth import _revoke_account_wide, logout
 async def test_revokes_every_token_for_the_user():
     auth_service = AsyncMock()
 
-    ended = await _revoke_account_wide(auth_service, "user-1")
+    ended, watermark = await _revoke_account_wide(auth_service, "user-1")
 
     assert ended is True
+    assert watermark is False
     auth_service.revoke_user_tokens.assert_awaited_once_with("user-1")
 
 
@@ -45,9 +53,10 @@ async def test_reports_failure_instead_of_raising():
     auth_service = AsyncMock()
     auth_service.revoke_user_tokens.side_effect = RuntimeError("store down")
 
-    ended = await _revoke_account_wide(auth_service, "user-1")
+    ended, watermark = await _revoke_account_wide(auth_service, "user-1")
 
     assert ended is False
+    assert watermark is False
 
 
 # --------------------------------------------------------------------------- #
@@ -132,3 +141,84 @@ async def test_ordinary_logout_revokes_both_the_jti_and_the_account():
     auth_service.revoke_user_tokens.assert_awaited_once_with("user-1")
     assert result.revoked_tokens == 1
     assert result.all_sessions_ended is True
+
+
+# --------------------------------------------------------------------------- #
+# What a failed account-wide revocation left in force (#3149)
+# --------------------------------------------------------------------------- #
+
+_WATERMARK = datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)
+
+_MODES = [
+    ("REVOCATION_STAMP_LATE", _WATERMARK),
+    ("REVOCATION_STAMP_FAILED", _WATERMARK),
+    ("REVOCATION_WRITE_FAILED", None),
+]
+
+
+def _incomplete(code, watermark):
+    return TokenRevocationIncomplete(
+        "secret-detail", error_code=code, watermark_before=watermark
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("code", "watermark"), _MODES)
+async def test_the_log_line_states_what_is_in_force(caplog, code, watermark):
+    """The log carries the shared clause: the watermark and the exception's
+    name, never its text, and "STILL VALID" only when no watermark landed."""
+    auth_service = AsyncMock()
+    error = _incomplete(code, watermark)
+    auth_service.revoke_user_tokens.side_effect = error
+
+    with caplog.at_level(logging.ERROR, logger=auth_routes.logger.name):
+        ended, in_force = await _revoke_account_wide(auth_service, "user-1")
+
+    assert ended is False
+    assert in_force is (watermark is not None)
+    (line,) = [
+        r.getMessage() for r in caplog.records if "Account-wide" in r.getMessage()
+    ]
+    assert line == "Account-wide revocation did not complete for user-1: " + (
+        revocation_outcome(
+            error,
+            "Their outstanding tokens are STILL VALID but for the presented "
+            "one, which logout revokes by its jti.",
+        )
+    )
+    assert f"TokenRevocationIncomplete[{code}]" in line
+    assert ("STILL VALID" in line) is (watermark is None)
+    assert "only this session was ended" not in line
+    assert "secret-detail" not in line
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("code", "watermark"), _MODES)
+async def test_jti_less_logout_message_states_what_is_in_force(code, watermark):
+    """A watermark in force refuses the presented token (``revocation_reason``
+    matches ``sub`` and ``iat``, not the jti), so the answer says so; with none
+    known, the token may remain usable. Never a time or an exception name."""
+    auth_service = AsyncMock()
+    auth_service.revoke_user_tokens.side_effect = _incomplete(code, watermark)
+
+    result = await logout(
+        request=_request(auth_service),
+        current_user=SimpleNamespace(user_id="user-1"),
+        token=_token({"sub": "user-1", "iat": 1, "exp": 9999999999}),
+        x_session_id=None,
+    )
+
+    assert result.all_sessions_ended is False
+    if watermark is None:
+        assert result.message == (
+            "Logged out, but this token carries no jti and the account-wide "
+            "revocation did not take; it may remain usable"
+        )
+    else:
+        assert result.message == (
+            "Logged out. This token is refused, but a session started while "
+            "you were signing out may remain usable."
+        )
+    assert "2026" not in result.message
+    assert "TokenRevocationIncomplete" not in result.message
+    assert code not in result.message

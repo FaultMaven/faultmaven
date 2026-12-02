@@ -6298,7 +6298,7 @@ so there is no count to report for it.
 
 **Properties:**
 
-- `all_sessions_ended` (boolean, optional) — Whether every session for this account was ended, not just this one. A deliberate sign-out is account-scoped: the dashboard and the browser extension hold independent token chains, so ending only the presented one leaves the other signed in as the previous user. False means the account-wide revocation did not take and other clients may still be active — the caller should say so rather than report a clean sign-out.
+- `all_sessions_ended` (boolean, optional) — Whether every session for this account was ended, not just this one. A deliberate sign-out is account-scoped: the dashboard and the browser extension hold independent token chains, so ending only the presented one leaves the other signed in as the previous user. False means the account-wide revocation did not complete, which may leave a watermark in force that refuses every token issued up to it, and other clients may still be active — the caller should say so rather than report a clean sign-out.
 - `message` (string, optional) — Logout confirmation message
 - `revoked_tokens` (integer, required) — Number of tokens revoked by identifier (the presented one)
 

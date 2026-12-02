@@ -28,6 +28,10 @@ from faultmaven.modules.auth.contracts import (
     PLATFORM_ADMIN_ROLE_SET,
 )
 from faultmaven.modules.auth.domain.models.auth import DevUser
+from faultmaven.modules.auth.exceptions import (
+    TokenRevocationIncomplete,
+    revocation_outcome,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -449,8 +453,65 @@ async def test_demote_still_demotes_when_revocation_fails(
     assert await demote_platform_admin.demote_from_platform_admin("alice") is True
 
     out = capsys.readouterr().out
-    assert "revocation failed" in out
-    assert "keeps platform-admin reach" in out, "the window must be stated"
+    assert "token revocation did not complete" in out
+    assert "STILL VALID" in out, "the window must be stated"
+    assert "redis is down" not in out
+
+
+async def test_demote_without_an_auth_service_states_the_surviving_claims(
+    wire, store, monkeypatch, capsys
+):
+    """Nothing was revoked, so every access token issued before now is still
+    valid, and what it reaches is its own claims until it expires (#3149)."""
+    wire(demote_platform_admin, _user(roles=list(PLATFORM_ADMIN_ROLE_SET)))
+    demote_platform_admin.container.get_auth_service = lambda: None
+
+    assert await demote_platform_admin.demote_from_platform_admin("alice") is True
+
+    out = capsys.readouterr().out
+    assert "Access tokens issued to 'alice' before now are STILL VALID." in out
+    assert "a refresh re-reads the account's roles and mints without it" in out
+    assert "keeps platform-admin reach" not in out
+
+
+_WATERMARK = datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("code", "watermark"),
+    [
+        ("REVOCATION_STAMP_LATE", _WATERMARK),
+        ("REVOCATION_STAMP_FAILED", _WATERMARK),
+        ("REVOCATION_WRITE_FAILED", None),
+    ],
+)
+async def test_a_failed_demote_revocation_states_what_is_in_force(
+    wire, store, auth_service, capsys, code, watermark
+):
+    """#3149: the outcome is read off the exception. A landed watermark refuses
+    every token issued up to it, so "STILL VALID" is said only when none
+    landed; the reach is the claims of a surviving access token, since a
+    refresh re-reads the account's roles."""
+    wire(demote_platform_admin, _user(roles=list(PLATFORM_ADMIN_ROLE_SET)))
+    auth_service.revoke_user_tokens.side_effect = TokenRevocationIncomplete(
+        "secret-detail", error_code=code, watermark_before=watermark
+    )
+
+    assert await demote_platform_admin.demote_from_platform_admin("alice") is True
+
+    out = capsys.readouterr().out
+    expected = revocation_outcome(
+        auth_service.revoke_user_tokens.side_effect,
+        "Access tokens issued to 'alice' before now are STILL VALID.",
+    )
+    assert f"token revocation did not complete: {expected}" in out
+    assert f"TokenRevocationIncomplete[{code}]" in out
+    assert ("STILL VALID" in out) is (watermark is None)
+    if watermark is not None:
+        assert f"at or after {watermark.isoformat()} IS in force" in out
+    assert "a refresh re-reads the account's roles and mints without it" in out
+    assert "keeps platform-admin reach" not in out
+    assert "secret-detail" not in out
 
 
 async def test_the_startup_regrant_is_audited_too(store, audit):
