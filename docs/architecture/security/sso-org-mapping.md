@@ -203,8 +203,8 @@ multi-tenant.
   personal-to-company exception below). Changing a user's tenant is an operator
   action; their existing tokens keep the old claim until they expire or are
   revoked.
-- **A retired enterprise mints nothing.** Under multi-tenant every token mint
-  reads the enterprise row (`_tenancy_claims`) and refuses one whose
+- **A retired enterprise mints nothing.** Under multi-tenant every access and
+  refresh mint reads the enterprise row (`_tenancy_claims`) and refuses one whose
   `deleted_at` is set, unless that read fails, which allows the mint; an access
   token already issued stays valid until it expires (#3222).
 - **Revocation is the per-user watermark.** Re-anchoring an account does not

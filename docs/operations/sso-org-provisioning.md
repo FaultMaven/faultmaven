@@ -522,8 +522,8 @@ and the failure names the accounts it left unrevoked):
    tenant;
 2. **revokes every outstanding token** of the accounts anchored to the tenant.
    The callback is not the only way in: an outstanding access token stays valid
-   until it expires. Every multi-tenant mint already refuses the fenced
-   enterprise, unless the liveness read fails;
+   until it expires. Every multi-tenant access and refresh mint refuses the
+   fenced enterprise, unless the liveness read fails;
 3. stamps the `sso_personal_enterprises` row as retired (keeping it, with
    `retired_at` + `retirement_state`) — before the provider calls, because
    while it looks live a login will ask the provider to *finish* a membership

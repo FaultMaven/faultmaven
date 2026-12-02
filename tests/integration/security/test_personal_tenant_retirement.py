@@ -332,8 +332,8 @@ async def test_every_step_of_a_retirement_lands(owner_url, repository, subject):
     A retirement is reported as a list of steps and then executed from that same
     list, so what a dry run prints and what an ``--apply`` run does cannot drift.
     What that list must actually achieve is here: the enterprise is fenced, the
-    anchored account's tokens are revoked (a live refresh chain outlives the
-    callback, and the enterprise row alone would not stop it), the binding is
+    anchored account's tokens are revoked (an access token outlives the fence),
+    the binding is
     stamped, the IdP organization is deleted **by the id its own mapping row
     records**, and the mapping row goes last so that id is still readable when
     the delete needs it.
@@ -865,7 +865,7 @@ async def test_a_refresh_is_refused_for_a_retired_tenant(
     The revocation watermark stops the chain that exists at retirement time;
     this stops any chain that presents the retired tenant's enterprise claim
     afterwards. The **request** path is out of scope here — this pins the
-    predicate every token mint calls (#3222).
+    predicate every access and refresh mint calls (#3222).
     """
     from faultmaven.infrastructure.persistence.enterprise_liveness import (
         enterprise_id_is_usable,

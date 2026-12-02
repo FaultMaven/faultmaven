@@ -25,7 +25,7 @@ from tests.utils import InMemoryRevocationStore
 
 @pytest.fixture(autouse=True)
 def retired_enterprises(monkeypatch) -> set:
-    """Stub the enterprise-liveness read every multi-tenant mint makes (#3222).
+    """Stub the liveness read of every multi-tenant access/refresh mint (#3222).
 
     Usable unless a test adds the id to the returned set, so no mint here reads
     a database or passes by the predicate swallowing a failed lookup.

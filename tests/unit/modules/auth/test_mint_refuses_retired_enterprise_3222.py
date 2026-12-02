@@ -1,4 +1,4 @@
-"""Every token mint refuses an account whose enterprise is retired (#3222).
+"""Every access and refresh mint refuses an account of a retired enterprise (#3222).
 
 The refusal lives in ``_tenancy_claims``, the step all six public mint methods
 run, so no grant can forget it. Each grant answers it in its own vocabulary; the

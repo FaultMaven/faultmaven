@@ -1267,9 +1267,9 @@ class InactiveAccountError(AuthorizationError):
     ``jwt_token_generator._refuse_if_deactivated``) is that no caller has to know
     about it; a caller that does not translate it must still not leak a 500.
 
-    Nothing translates the raise: protocol-speaking callers pre-check
-    ``account_may_hold_credentials`` and answer in their own vocabulary — the
-    OAuth legs with ``InvalidGrantError(USER_INACTIVE)``.
+    The OAuth legs pre-check ``account_may_hold_credentials`` and never see the
+    raise (``InvalidGrantError(USER_INACTIVE)``); the password-reset mint's
+    caller catches it and answers with a decoy (``generate_dummy_reset_token``).
     """
 
 

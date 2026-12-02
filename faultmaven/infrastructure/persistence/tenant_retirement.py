@@ -35,8 +35,8 @@ The order, and why each step is where it is
    refuses an enterprise carrying ``deleted_at``.
 2. **Revoke the subject's outstanding tokens.** The callback is not the only
    way in: an outstanding access token stays valid until it expires. The
-   watermark ends it; every mint already refuses the fenced row, unless the
-   liveness read fails (``enterprise_liveness``).
+   watermark ends it; every access and refresh mint refuses the fenced row,
+   unless the liveness read fails (``enterprise_liveness``).
 3. **Record the retirement on the binding**, and leave the row in place. The
    state lives on ``sso_personal_enterprises`` (``retired_at``,
    ``retirement_state``) rather than on ``enterprises``, because the sign-in
