@@ -18,10 +18,16 @@ import tomli
 import yaml
 
 from faultmaven.infrastructure.security.secret_patterns import (
+    API_KEY_DESCRIPTIVE,
     ARGUMENT_LIST_PATTERNS,
+    PASSWORD_DESCRIPTIVE,
+    SECRET_DESCRIPTIVE,
     SECRET_PATTERNS,
+    TOKEN_DESCRIPTIVE,
     RedactionSpan,
     find_redaction_spans,
+    is_path,
+    key_suffix,
     may_match,
 )
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
@@ -275,6 +281,20 @@ def _line_ranges(dropped: list[tuple[int, str]], most: int = 10) -> str:
     return ", ".join(named) + more
 
 
+#: The descriptive suffixes of the key rule's words the grammar lacks (#3201).
+_CREDENTIALS_DESCRIPTIVE = "file|path"
+_KEY_DESCRIPTIVE = "ref|name|arn|path|file"
+
+
+def _key_rule(words: dict[str, str]) -> "re.Pattern[str]":
+    """One expression over a terminal key: a word, then its suffix or none,
+    then the key's end. Case-insensitive but for the suffix's camel step."""
+    return re.compile(
+        "|".join(rf"{word}(?:{key_suffix(words[word])})?$" for word in words),
+        re.IGNORECASE,
+    )
+
+
 class StructuredConfigExtractor:
     """Parse and sanitize configuration files (0 LLM calls)"""
 
@@ -282,25 +302,31 @@ class StructuredConfigExtractor:
     #: redacted on every route that skips it (``Extractor``, #3179).
     REDACTS_SECRETS: ClassVar[bool] = True
 
-    # Key-name patterns that indicate the VALUE is a secret.
-    # Matched against the TERMINAL segment (last component after '.') of the
-    # dotted key path. Each pattern uses anchoring so that the secret indicator
-    # must appear as the ENTIRE key or as a SUFFIX preceded by _ or -.
+    # Key-name patterns that indicate the VALUE is a secret, each with the
+    # descriptive suffixes that keep it clear. Matched against the TERMINAL
+    # segment (last component after '.') of the dotted key path, as written:
+    # the word wherever it starts, as the grammar reads a bare or compound
+    # key, then a suffix as the grammar reads one (``key_suffix``, #3201), so
+    # `password_old` and `clientSecret` are read and `token_type` is not. The
+    # grammar's words take its families' lists; the words it lacks take their
+    # own, each entry needed by a negative line
+    # (`test_every_extractor_list_entry_is_needed_by_a_negative_key`).
     #
-    # Examples:  password ✓  db_password ✓  AUTH_TYPE ✗  token_type ✗
-    SECRET_KEY_PATTERNS = [
-        r"(?:^|[_-])password$",
-        r"(?:^|[_-])passwd$",
-        r"(?:^|[_-])secret$",
-        r"(?:^|[_-])token$",  # auth_token YES, token_type NO
-        r"(?:^|[_-])credentials?$",
-        r"^api[_-]?key$",
-        r"^access[_-]?key$",
-        r"^secret[_-]?key$",
-        r"^private[_-]?key$",
-        r"(?:^|[_-])signing[_-]?key$",
-        r"(?:^|[_-])encryption[_-]?key$",
-    ]
+    # Examples:  password ✓  db_password2 ✓  secretId ✓  AUTH_TYPE ✗  token_type ✗
+    SECRET_KEY_PATTERNS = {
+        "password": PASSWORD_DESCRIPTIVE,
+        "passwd": PASSWORD_DESCRIPTIVE,
+        "passphrase": PASSWORD_DESCRIPTIVE,
+        "secret": SECRET_DESCRIPTIVE,
+        "token": TOKEN_DESCRIPTIVE,  # auth_token YES, token_type NO
+        "credentials?": _CREDENTIALS_DESCRIPTIVE,
+        "api[_-]?key": API_KEY_DESCRIPTIVE,
+        "access[_-]?key": _KEY_DESCRIPTIVE,
+        "secret[_-]?key": SECRET_DESCRIPTIVE,
+        "private[_-]?key": _KEY_DESCRIPTIVE,
+        "signing[_-]?key": _KEY_DESCRIPTIVE,
+        "encryption[_-]?key": _KEY_DESCRIPTIVE,
+    }
 
     # Values that are obviously NOT secrets even if the key matches.
     # Booleans, auth-mode enums, algorithm names, small integers.
@@ -315,7 +341,10 @@ class StructuredConfigExtractor:
         re.IGNORECASE,
     )
 
-    _SECRET_KEY_RE = re.compile("|".join(SECRET_KEY_PATTERNS))
+    _SECRET_KEY_RE = _key_rule(SECRET_KEY_PATTERNS)
+    # `pwd` is also the working directory: a path under it is not a secret,
+    # as the grammar's path guard reads it (`OLDPWD=/home/app`).
+    _PWD_KEY_RE = _key_rule({"pwd": PASSWORD_DESCRIPTIVE})
 
     # Values that should be redacted regardless of key name.
     SECRET_VALUE_PATTERNS = [
@@ -780,16 +809,19 @@ class StructuredConfigExtractor:
         after '.', then its last whitespace-separated word, so ``export
         TOKEN`` reads as ``TOKEN``; main read the whole segment, ``word=False``)
         to avoid false positives from parent key names like 'auth' in
-        'auth.method'.
+        'auth.method'. Read as written: a suffix's camel step is
+        case-sensitive (``secretId``, #3201).
 
         Also skips redaction when the value is an obvious non-secret
         (boolean, enum, small integer).
         """
-        terminal_key = key.rsplit(".", 1)[-1].lower()
+        terminal_key = key.rsplit(".", 1)[-1]
         if word:
             terminal_key = (terminal_key.split() or [""])[-1]
 
-        if not self._SECRET_KEY_RE.search(terminal_key):
+        if not self._SECRET_KEY_RE.search(terminal_key) and not (
+            self._PWD_KEY_RE.search(terminal_key) and not is_path(value.strip())
+        ):
             return False
 
         # Even if key matches, skip redaction for obviously non-secret values

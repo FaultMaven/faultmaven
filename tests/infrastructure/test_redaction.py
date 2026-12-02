@@ -349,6 +349,32 @@ class TestDictKeySensitivity:
         assert out["privateKey"] == "[KEY_REDACTED]"
         assert out["SecretAccessKey"] == "[SECRET_REDACTED]"
 
+    def test_a_secret_key_with_a_suffix_redacts_value(self):
+        """#3201: the grammar's suffix rule reads the dict key too."""
+        keys = {
+            "[PASSWORD_REDACTED]": "password2 password_2 password-2 PASSWORD2"
+            " db_password2 password_old password_new password#2 password.2"
+            " password[0] DB_PASSWORD_PROD DB_PASSWORD__OLD"
+            " passwordForTheProductionDatabases",
+            "[SECRET_REDACTED]": "secret2 secretId secret_id secret_value"
+            " aws_secret_access_key clientSecretValue",
+            "[TOKEN_REDACTED]": "token2",
+            "[KEY_REDACTED]": "api_key2 apikey2",
+        }
+        expected = {k: mark for mark, ks in keys.items() for k in ks.split()}
+        out = DataSanitizer().sanitize(dict.fromkeys(expected, "Password1="))
+        assert out == expected
+
+    def test_a_path_under_a_pwd_key_is_kept(self):
+        """#3201: the grammar's `pwd` path guard holds for dict keys too."""
+        paths = {"OLDPWD": "/home/app", "PWD": "~/src", "db_pwd2": "/srv"}
+        assert DataSanitizer().sanitize(paths) == paths
+        out = DataSanitizer().sanitize({"OLDPWD": "S3cr3t!x", "DB_PWD2": "a b"})
+        assert out == {
+            "OLDPWD": "[PASSWORD_REDACTED]",
+            "DB_PWD2": "[PASSWORD_REDACTED]",
+        }
+
     def test_benign_keys_not_flagged(self):
         sanitizer = DataSanitizer()
         out = sanitizer.sanitize(

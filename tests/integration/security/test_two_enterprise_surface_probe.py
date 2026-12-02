@@ -1372,9 +1372,10 @@ async def _seed_case_with_content(
         # measures the substance gate instead of the wall (the battery's revert
         # check thins this very summary to prove the control notices). The
         # marker stays a PREFIX, so every assertion that scans for it is
-        # unaffected.
+        # unaffected, and no separator follows it: `BETA-SECRET-…-payroll-dsn:`
+        # is a secret-named key whose value the grammar redacts (#3201).
         summary=(
-            f"{secret_prefix}-payroll-dsn: the connection pool saturates under "
+            f"{secret_prefix}-payroll-dsn shows the connection pool saturates under "
             "sustained load and the service begins timing out; a restart clears "
             "it for a few minutes and then it returns, which is the symptom "
             "this case exists to explain."

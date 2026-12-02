@@ -85,6 +85,9 @@ class RedactionPattern:
     ``then``, when set, reads on from each match's end, match after match
     (``_chained``), each a span too, while the run stays on the match's two
     lines: a client's later ``-p`` values (#3175).
+
+    ``suffix`` marks a keyed family's suffix read (#3201, ``_keyed``):
+    ``find_redaction_spans`` adds it once the rest have settled.
     """
 
     entity_type: str
@@ -94,6 +97,7 @@ class RedactionPattern:
     hint: Optional["re.Pattern[str]"] = None
     names_a_value: bool = False
     then: Optional["re.Pattern[str]"] = None
+    suffix: bool = False
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``, once.
@@ -265,18 +269,86 @@ _BLOCK_LINE_REST = r"(?:[ \t]++#|[ \t]*+(?![^\r\n]))"
 _NOT_A_BLOCK_INDICATOR = rf"(?!{_BLOCK_START}{_BLOCK_LINE_REST})"
 
 
-def _keys(keywords: str) -> Tuple[str, str, str]:
+#: Where a suffix segment after a secret word starts (#3201): a run of `_`,
+#: `-`, `#` (`__`, `_#`), then `[` or not; `.` before a digit; a digit; or a
+#: lower-to-upper camel step, read case-sensitively. A glued same-case letter
+#: starts another word (`tokenizer`, `imagePullSecrets`), and `.` before a
+#: letter a path (`TokenService.java`). The refusal reads the run's last
+#: character as its boundary.
+_CAMEL_STEP = r"(?-i:(?<=[a-z])(?=[A-Z]))"
+_SUFFIX_BOUNDARY = rf"(?:[_#-]|\[|\.(?=[0-9])|(?=[0-9])|{_CAMEL_STEP})"
+#: A segment's body: letters and digits up to the next camel step, so each
+#: hump of `ForTheProduction` is a segment.
+_HUMP = r"(?=[A-Za-z0-9])(?-i:(?:[A-Z0-9]|[a-z](?![A-Z]))*+[a-z]?+)"
+_SUFFIX_CHAR = r"(?:[A-Za-z0-9_#\[\]-]|\.(?=[0-9]))"
+#: The longest suffix read; a key with a longer one is not read.
+SUFFIX_CAP = 80
+#: Each family's descriptive last segments: a key whose suffix ends in one
+#: names something about the secret, not the secret (`secret_id_ttl`,
+#: `secretKeyRef`). Closed lists, each entry needed by a negative line
+#: (`test_every_closed_list_entry_is_needed_by_a_negative_line`). `id` only
+#: for a token and `key` only for a password, never either for a secret or an
+#: API key: Vault's `secretId` is a credential.
+API_KEY_DESCRIPTIVE = "(?!)"  # none
+PASSWORD_DESCRIPTIVE = "key|mode"
+SECRET_DESCRIPTIVE = "ttl|ref|accessor|name|arn"
+TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id|count|limit|budget"
+
+
+def key_suffix(descriptive: str) -> str:
+    """A suffix after a secret word that keeps the key a secret's (#3201):
+    segments, each starting at a boundary and holding a camel hump
+    (``_HUMP``), or letters and digits between `[` and `]`, unless the last
+    is one of ``descriptive``. Any number of segments is read, six and past
+    (closed), up to ``SUFFIX_CAP`` characters; a longer suffix is not read,
+    so neither is its key. The refusal reads ahead whatever the segments,
+    then the body is read once (possessive), so a scan stays linear. Public:
+    the sanitizer's dict keys and the config extractor's key rule compose it,
+    optional there (the word alone is a key too)."""
+    seg = (
+        rf"(?:[_#-]*+\[[A-Za-z0-9]++\]"
+        rf"|(?:[_#-]++|\.(?=[0-9])|(?=[0-9])|{_CAMEL_STEP}){_HUMP})"
+    )
+    end = r"(?![A-Za-z0-9_#\[-])(?!\.[0-9])"
+    return (
+        rf"(?!{_SUFFIX_CHAR}{{{SUFFIX_CAP + 1}}})"
+        rf"(?![A-Za-z0-9_#.\[\]-]{{0,{SUFFIX_CAP}}}?{_SUFFIX_BOUNDARY}"
+        rf"(?:{descriptive})\]?{end})(?>(?:{seg})++)"
+    )
+
+
+def _keys(keywords: str, after: str = r"[_-]?") -> Tuple[str, str, str]:
     """A family's keyword, as a bare key and as a compound key (see
-    ``_keyed_secret``)."""
+    ``_keyed_secret``), then ``after``: main's optional `_`/`-`, or nothing
+    for a suffix pattern's (``_suffixed_key``)."""
     key = rf"(?:{keywords})"
-    bare = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY}){key}[_-]?"
+    bare = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY}){key}{after}"
     compound = (
-        rf"(?<=[A-Za-z0-9_])(?<!{ESCAPED_CONTROL})(?<!%[0-9A-Fa-f]{{2}})" rf"{key}[_-]?"
+        rf"(?<=[A-Za-z0-9_])(?<!{ESCAPED_CONTROL})(?<!%[0-9A-Fa-f]{{2}})"
+        rf"{key}{after}"
     )
     return key, bare, compound
 
 
-def _keyed_secret(keywords: str, value_guard: str = "") -> str:
+def _suffixed_key(keywords: str, descriptive: str) -> str:
+    """A suffix pattern's key (#3201): a bare or compound keyword, then a
+    suffix (``key_suffix``) and any run of `_`/`-`, or a run alone
+    (``PASSWORD__=``). The empty ``numbered`` group marks a bare key whose
+    suffix holds no letter (``password2``, ``password[0]``): it reads as the
+    bare key does, a count included; any other takes the count guard
+    (``_SUFFIX_COUNT``), as a compound key does (``token_count: 5123``)."""
+    _key, bare, compound = _keys(keywords, after="")
+    numbered = r"(?:(?![_#.\[\]0-9-]*+[A-Za-z])(?P<numbered>))?+"
+    tail = rf"(?:{key_suffix(descriptive)}[_-]*+|[_-]++)"
+    return rf"(?:{bare}{numbered}|{compound}){tail}"
+
+
+_SUFFIX_COUNT = rf"(?(numbered)|{_NOT_A_COUNT})"
+
+
+def _keyed_secret(
+    keywords: str, value_guard: str = "", descriptive: Optional[str] = None
+) -> str:
     """``key <separator> value``, for one family of secret-naming keys.
 
     The span is the VALUE (``_VALUE``): the key stays in clear. The spellings:
@@ -307,11 +379,17 @@ def _keyed_secret(keywords: str, value_guard: str = "") -> str:
     ``X-Auth-Token``,
     ``spring.datasource.password`` and ``"…\\npassword: …"`` hold bare keys
     and ``failed_password`` a compound one.
+
+    Given ``descriptive``, the suffix pattern's (#3201): spellings 1 and 2
+    with a suffixed key (``_suffixed_key``); a flag takes no suffix.
     """
     key, bare, compound = _keys(keywords)
     separator = (
         rf"{_KEY_QUOTE}(?:{_ASSIGN}{_NEXT_LINE}|{_COLON}{_NOT_A_BLOCK_INDICATOR})"
     )
+    if descriptive is not None:
+        suffixed = _suffixed_key(keywords, descriptive)
+        return rf"{suffixed}{separator}{_SUFFIX_COUNT}{value_guard}{_VALUE}"
     return (
         rf"(?:{bare}{separator}"
         rf"|{compound}{separator}{_NOT_A_COUNT}"
@@ -320,7 +398,9 @@ def _keyed_secret(keywords: str, value_guard: str = "") -> str:
     )
 
 
-def _keyed_on_next_line(keywords: str, value_guard: str = "") -> str:
+def _keyed_on_next_line(
+    keywords: str, value_guard: str = "", descriptive: Optional[str] = None
+) -> str:
     """``key:`` ending its line, and the value starting the next — only when
     that line is indented deeper than the key's line, as a YAML block writes
     a value it continues (``password:`` then ``    hunter2``), and is not a
@@ -330,14 +410,19 @@ def _keyed_on_next_line(keywords: str, value_guard: str = "") -> str:
 
     It matches, empty, at the start of the key's line, so the line's
     indentation is read; the value is the ``secret`` group, read inside the
-    lookahead. Same keys, guards and value as ``_keyed_secret``.
+    lookahead. Same keys, guards and value as ``_keyed_secret``, a suffixed
+    key's given ``descriptive``.
     """
     _key, bare, compound = _keys(keywords)
+    key = rf"(?:{bare}|{compound}(?P<compound>))"
+    guard = rf"(?(compound){_NOT_A_COUNT})"
+    if descriptive is not None:
+        key, guard = _suffixed_key(keywords, descriptive), _SUFFIX_COUNT
     return (
         r"(?<![^\n])(?=(?P<indent>[ \t]*+)[^\r\n]*?"
-        rf"(?:{bare}|{compound}(?P<compound>)){_KEY_QUOTE}{_COLON}"
+        rf"{key}{_KEY_QUOTE}{_COLON}"
         rf"\r?\n(?P=indent)[ \t]++(?!#){_NOT_A_YAML_KEY_OR_ITEM}"
-        rf"(?(compound){_NOT_A_COUNT}){value_guard}{_VALUE})"
+        rf"{guard}{value_guard}{_VALUE})"
     )
 
 
@@ -350,7 +435,7 @@ _DEEPER = r"(?P=indent)(?(item)[ \t]{2})[ \t]++"
 _BODY_LINE = rf"\r?\n{_DEEPER}[^ \t\r\n][^\r\n]*+"
 
 
-def _keyed_block_scalar(keywords: str) -> str:
+def _keyed_block_scalar(keywords: str, descriptive: Optional[str] = None) -> str:
     """``key: |`` (or ``>``, with a chomping ``-``/``+`` and an indentation
     digit, after up to two node properties, a tag or an anchor, and with an
     optional comment): the value is the YAML block below it (#2025). The body
@@ -374,13 +459,17 @@ def _keyed_block_scalar(keywords: str) -> str:
     second pass reading a placeholder body must not fall back to the dash's
     depth and take the item's siblings. The match consumes the body,
     so a scan resumes after it, and a key line inside a body (whose own block
-    lies inside the outer one) is not read again.
+    lies inside the outer one) is not read again. A suffixed key's, given
+    ``descriptive`` (#3201).
     """
     _key, bare, compound = _keys(keywords)
+    key = rf"(?:{bare}|{compound})"
+    if descriptive is not None:
+        key = _suffixed_key(keywords, descriptive)
     return (
         r"(?<![^\n])(?P<indent>[ \t]*+)"
         rf"(?>(?P<item>-[ \t](?=[^ \t]))?"
-        rf"(?>[^\r\n]*?(?:{bare}|{compound}){_KEY_QUOTE}{_COLON}"
+        rf"(?>[^\r\n]*?{key}{_KEY_QUOTE}{_COLON}"
         rf"{_BLOCK_START}{_BLOCK_LINE_REST})[^\r\n]*+"
         rf"{_BLANK_LINES}\r?\n{_DEEPER})"
         rf"(?!{_REFERENCE}[ \t]*+(?![^\r\n])"
@@ -420,9 +509,17 @@ _NOT_A_K8S_REF = _not_the_whole_value(r"(?-i:[a-z0-9][-a-z0-9]+/[a-z0-9][-.a-z0-
 #: directory, not a password — as a title's scrub writes it too, its parts
 #: marked (`PWD=[path][email]`, ``_sanitize_title_content``), so a scrubbed
 #: title stays as it is. `pwd=/x$Q9!` is a password.
-_NOT_A_PATH = _not_the_whole_value(
-    r"(?:[/~]|~?(?-i:\[path\]))(?:[\w./@+-]|(?-i:\[[a-z][a-z0-9_]*\]))*+"
-)
+_PATH = r"(?:[/~]|~?(?-i:\[path\]))(?:[\w./@+-]|(?-i:\[[a-z][a-z0-9_]*\]))*+"
+_NOT_A_PATH = _not_the_whole_value(_PATH)
+_WHOLE_PATH = re.compile(_PATH)
+
+
+def is_path(value: str) -> bool:
+    """Whether ``value``, whole, is a path as ``pwd``'s guard reads one: the
+    config extractor and the sanitizer's dict keys spare `PWD=/home/app` too."""
+    return _WHOLE_PATH.fullmatch(value) is not None
+
+
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
 #: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
 #: `\nmysql` in a JSON string, a recipe's `@mysql`, `CMD=mysql`; not
@@ -568,6 +665,7 @@ def _pattern(
     hint: Optional[str] = None,
     names_a_value: bool = False,
     then: Optional[str] = None,
+    suffix: bool = False,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
@@ -577,6 +675,7 @@ def _pattern(
         re.compile(hint) if hint else None,
         names_a_value,
         re.compile(then, flags) if then else None,
+        suffix,
     )
 
 
@@ -585,38 +684,35 @@ def _keyed(
     keywords: str,
     triggers: Tuple[str, ...],
     value_guard: str = "",
-) -> Tuple[RedactionPattern, RedactionPattern, RedactionPattern]:
+    descriptive: str = "(?!)",
+) -> Tuple[RedactionPattern, ...]:
     """A family of secret-naming keys, case-insensitive: its value on the
     key's line (``_keyed_secret``), its value on the next line after ``key:``
     (``_keyed_on_next_line``), and the YAML block after ``key: |``
     (``_keyed_block_scalar``). ``triggers`` must each be the start of a
     keyword (every keyword starts with one): the first starts at a trigger,
-    the other two at the start of a line holding one."""
-    return (
+    the other two at the start of a line holding one.
+
+    Then the same three for a key with a suffix (#3201), unless its last
+    segment is one of ``descriptive``: separate patterns, after main's (which
+    win a tie), so what main's read is never narrowed (``suffix``,
+    ``find_redaction_spans``)."""
+    return tuple(
         _pattern(
             entity_type,
-            _keyed_secret(keywords, value_guard),
+            expression,
             _I,
             triggers,
-            scope="keyed",
+            scope=scope,
             names_a_value=True,
-        ),
-        _pattern(
-            entity_type,
-            _keyed_on_next_line(keywords, value_guard),
-            _I,
-            triggers,
-            scope="line",
-            names_a_value=True,
-        ),
-        _pattern(
-            entity_type,
-            _keyed_block_scalar(keywords),
-            _I,
-            triggers,
-            scope="block",
-            names_a_value=True,
-        ),
+            suffix=suffixed is not None,
+        )
+        for suffixed in (None, descriptive)
+        for expression, scope in (
+            (_keyed_secret(keywords, value_guard, suffixed), "keyed"),
+            (_keyed_on_next_line(keywords, value_guard, suffixed), "line"),
+            (_keyed_block_scalar(keywords, suffixed), "block"),
+        )
     )
 
 
@@ -771,11 +867,16 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     _pattern("K8S_SECRET", r"k8s[_-]?secret[_-]?[0-9a-fA-F]{32,}", _I, ("k8s",)),
     # `apikey<hex>` with no separator, then the keyed spellings.
     _pattern("API_KEY", r"api[_-]?key[_-]?[0-9a-fA-F]{32,}", _I, ("api",)),
-    *_keyed("API_KEY", r"api[_-]?key", ("api",)),
-    *_keyed("PASSWORD", r"password|passwd|passphrase", ("pass",)),
+    *_keyed("API_KEY", r"api[_-]?key", ("api",), descriptive=API_KEY_DESCRIPTIVE),
+    *_keyed(
+        "PASSWORD",
+        r"password|passwd|passphrase",
+        ("pass",),
+        descriptive=PASSWORD_DESCRIPTIVE,
+    ),
     # `pwd` is also the working directory (`PWD=/home/app` in every env
     # dump): a path is not its password.
-    *_keyed("PASSWORD", r"pwd", ("pwd",), value_guard=_NOT_A_PATH),
+    *_keyed("PASSWORD", r"pwd", ("pwd",), _NOT_A_PATH, PASSWORD_DESCRIPTIVE),
     # A MySQL-family client's `-p<password>`, glued as its docs write it: on
     # other tools `-p` is a port, a path or a flag (`ssh -p 22`, `mkdir -p`).
     _pattern(
@@ -798,8 +899,14 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     ),
     # A secret or a token named `namespace/name` is a Kubernetes object, not
     # its value (`Secret: monitoring/grafana-admin not found`).
-    *_keyed("SECRET", r"secret(?:[_-]?key)?", ("secret",), value_guard=_NOT_A_K8S_REF),
-    *_keyed("TOKEN", r"token", ("token",), value_guard=_NOT_A_K8S_REF),
+    *_keyed(
+        "SECRET",
+        r"secret(?:[_-]?key)?",
+        ("secret",),
+        _NOT_A_K8S_REF,
+        SECRET_DESCRIPTIVE,
+    ),
+    *_keyed("TOKEN", r"token", ("token",), _NOT_A_K8S_REF, TOKEN_DESCRIPTIVE),
 )
 
 #: Network identifiers the sanitizer also redacts: internal addresses and
@@ -1429,11 +1536,40 @@ def find_redaction_spans(
     at ``_MAX_MASKED_ROUNDS``, and each line still growing is then redacted
     whole — closed, and in linear time. Spans that only touch stay two (a
     password glued to an address is not hidden under the address's type).
+
+    In two phases (#3201): every pattern but the suffix patterns
+    (``RedactionPattern.suffix``) settles first, as main's set would, so
+    every span main found stands; then the suffix patterns add their matches
+    on the raw text and all of them settle again. One union would lose a
+    span main found: in ``password2=10.0.0.5mysql -phunter2`` the suffixed
+    key's value masks ``mysql``, which main's masked round read.
     """
     if not text:
         return []
     candidates: List[_Candidate] = []
-    scanned = _detect(text, patterns, candidates=candidates)
+    suffixed = {i for i, pattern in enumerate(patterns) if pattern.suffix}
+    rest = None if not suffixed else set(range(len(patterns))) - suffixed
+    scanned = _detect(text, patterns, candidates=candidates, only=rest)
+    spans = _settle(text, patterns, candidates, scanned)
+    if not suffixed:
+        return spans
+    found = len(candidates)
+    scanned |= _detect(text, patterns, candidates=candidates, only=suffixed)
+    if len(candidates) == found:
+        return spans
+    return _settle(text, patterns, candidates, scanned)
+
+
+def _settle(
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    candidates: List[_Candidate],
+    scanned: Set[int],
+) -> List[RedactionSpan]:
+    """The masked rounds over ``candidates`` (``find_redaction_spans``): the
+    ``scanned`` patterns run on the masked text until the spans stop
+    growing, or past ``_MAX_MASKED_ROUNDS`` the lines still growing are
+    redacted whole."""
     spans = _merge(candidates, text)
     grew = spans
     for _round in range(_MAX_MASKED_ROUNDS):

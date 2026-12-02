@@ -44,6 +44,7 @@ import random
 import re
 import shlex
 import string
+import zlib
 
 import pytest
 
@@ -540,6 +541,38 @@ _MYSQL_3180 = [
 POSITIVE += [
     (f"mysql-p-{i}", text, "PASSWORD", value)
     for i, (text, value) in enumerate(_MYSQL_FLAGS + _MYSQL_3180)
+]
+
+#: #3201: a secret word with a suffix after it, (key, entity type). Each is
+#: read on the key's line, on the next after `key:`, and as a YAML block.
+SUFFIXED_KEYS = [
+    ("password2", "PASSWORD"), ("password_2", "PASSWORD"), ("password-2", "PASSWORD"),
+    ("PASSWORD2", "PASSWORD"), ("db_password2", "PASSWORD"), ("secret2", "SECRET"),
+    ("token2", "TOKEN"), ("api_key2", "API_KEY"), ("apikey2", "API_KEY"),
+    ("password_old", "PASSWORD"), ("password_new", "PASSWORD"),
+    ("password#2", "PASSWORD"), ("password.2", "PASSWORD"), ("password[0]", "PASSWORD"),
+    ("DB_PASSWORD_PROD", "PASSWORD"), ("secretId", "SECRET"), ("secret_id", "SECRET"),
+    ("secret_value", "SECRET"), ("secret_access_key", "SECRET"),
+    ("aws_secret_access_key", "SECRET"), ("clientSecretValue", "SECRET"),
+    ("password_a_b_c_d_e_f_g", "PASSWORD"),  # past six segments: still read
+    # A boundary run, and camel humps past 24 characters (the #3209 review).
+    ("DB_PASSWORD__OLD", "PASSWORD"), ("SECRET__VALUE", "SECRET"),
+    ("Jwt__Secret__Current", "SECRET"), ("password--old", "PASSWORD"),
+    ("password_#2", "PASSWORD"), ("password-[0]", "PASSWORD"),
+    ("passwordForTheProductionDatabases", "PASSWORD"),
+    ("secretValueForProductionDatabase", "SECRET"),
+    ("tokenForServiceAccountAuthentication", "TOKEN"),
+    ("password_ab12cd34ef56gh78ij90kl12mn", "PASSWORD"), ("PWD_2", "PASSWORD"),
+]  # fmt: skip
+_SCOPES = {
+    "line": "{}: Hunter2Secret99",
+    "next-line": "{}:\n    Hunter2Secret99",
+    "block": "{}: |\n  Hunter2Secret99\n",
+}
+POSITIVE += [
+    (f"suffix-{scope}-{key}", spelling.format(key), entity_type, "Hunter2Secret99")
+    for key, entity_type in SUFFIXED_KEYS
+    for scope, spelling in _SCOPES.items()
 ]
 
 
@@ -1091,7 +1124,42 @@ MYSQL_LINES = [
     "[mysql, -p$(cat /x)]",
 ]
 
-NEGATIVE = P11 + LINES + REVIEW_LINES + MYSQL_LINES + ["Token: expired"]
+#: #3201: keys whose suffix's last segment says something about the secret,
+#: as stored evidence writes them, each on every keyed scope; counts under a
+#: suffixed key; and the named limits: a glued same-case word or plural, `.`
+#: before a letter, the flag spelling, a suffix past the cap.
+SUFFIX_LINES = [
+    line
+    for key, value in [
+        ("secret_id_ttl", "2160h"), ("SECRET_ID_TTL", "2160h"), ("secretIdTtl", "2160h"),
+        ("token_policies", "default"), ("token_ttl", "1h"),
+        ("secret_id_accessor", "7d3f6a52-0c1e-4b8a-9f2d-2a6c1e8b4d10"),
+        ("secretRef", "app-env"), ("secretKeyRef", "db-creds"), ("SecretName", "prod-db"),
+        ("SecretArn", "arn:aws:secretsmanager:..."),
+        ("password_mode", "bearer"), ("secret_a_b_c_d_e_f_ttl", "30m"),
+    ]
+    for line in (f"{key}: {value}", f"{key}:\n    {value}", f"{key}: |\n  {value}\n")
+] + [
+    "TokenExpirationSeconds: 3607",
+    "token_count: 5123",
+    # Token metrics past the count guard's five digits (the #3209 review).
+    "prompt_token_count=123456",
+    "token_limit: 128000",
+    "token_budget=200000",
+    "PASSWORD_MIN_LENGTH=12",
+    "db_password2: 12345",
+    "imagePullSecrets: regcred",
+    "Action: secretsmanager:GetSecretValue",
+    "tokenizer=bert-base-uncased",
+    "at TokenService.java:42",
+    "secretRef.name: app-env",
+    "echo x | docker login --password-stdin",
+    "--password2 x",
+    "secret" + "_ab" * 30 + ": Hunter2Secret99",
+    "token[REDACTED:jwt_token] in log",
+]  # fmt: skip
+
+NEGATIVE = P11 + LINES + REVIEW_LINES + MYSQL_LINES + SUFFIX_LINES + ["Token: expired"]
 
 
 def test_the_corpus_is_the_size_the_issue_asks_for():
@@ -1117,14 +1185,49 @@ def test_ordinary_text_is_unchanged_but_for_the_justified_spans(sanitizer, text)
         assert document == text
 
 
-def _without(listed: str, entry: str) -> tuple:
-    """The sanitizer set with ``entry`` cut from the closed list ``listed``
-    (the regex source of ``_NON_SECRET_WORDS`` or of the count guard). A
-    YAML block's body has one exemption, a whole reference (#2025), so the
-    block patterns hold no closed list to cut."""
+#: Each keyed family's descriptive suffixes (#3201) and its `_keyed`
+#: arguments, as `SECRET_PATTERNS` builds them.
+_DESCRIPTIVE = {
+    "API_KEY": secret_patterns.API_KEY_DESCRIPTIVE,
+    "PASSWORD": secret_patterns.PASSWORD_DESCRIPTIVE,
+    "SECRET": secret_patterns.SECRET_DESCRIPTIVE,
+    "TOKEN": secret_patterns.TOKEN_DESCRIPTIVE,
+}
+_FAMILIES = {
+    "API_KEY": [(r"api[_-]?key", ("api",), "")],
+    "PASSWORD": [
+        (r"password|passwd|passphrase", ("pass",), ""),
+        (r"pwd", ("pwd",), secret_patterns._NOT_A_PATH),
+    ],
+    "SECRET": [(r"secret(?:[_-]?key)?", ("secret",), secret_patterns._NOT_A_K8S_REF)],
+    "TOKEN": [(r"token", ("token",), secret_patterns._NOT_A_K8S_REF)],
+}
+
+
+def _cut(listed: str, entry: str) -> str:
     entries = listed.split("|")
     assert entry in entries
-    rest = "|".join(e for e in entries if e != entry) or "(?!)"
+    return "|".join(e for e in entries if e != entry) or "(?!)"
+
+
+def _without(listed: str, entry: str) -> tuple:
+    """The sanitizer set with ``entry`` cut from the closed list ``listed``:
+    a family's descriptive suffixes (#3201), on its three suffix patterns;
+    or the regex source of ``_NON_SECRET_WORDS`` or of the count guard. A
+    YAML block's body has one exemption, a whole reference (#2025), so the
+    block patterns hold no value list to cut."""
+    if listed in _FAMILIES:
+        swap = {}
+        for keywords, triggers, guard in _FAMILIES[listed]:
+            full, cut = (
+                secret_patterns._keyed(listed, keywords, triggers, guard, words)
+                for words in (_DESCRIPTIVE[listed], _cut(_DESCRIPTIVE[listed], entry))
+            )
+            swap.update(zip(full, cut))
+        assert len(swap) == 6 * len(_FAMILIES[listed])
+        assert set(swap) <= set(SANITIZER_PATTERNS), listed
+        return tuple(swap.get(p, p) for p in SANITIZER_PATTERNS)
+    rest = _cut(listed, entry)
     variant = []
     for pattern in SANITIZER_PATTERNS:
         source = pattern.regex.pattern
@@ -1137,10 +1240,19 @@ def _without(listed: str, entry: str) -> tuple:
     return tuple(variant)
 
 
-_CLOSED_LISTS = [
-    (secret_patterns._NON_SECRET_WORDS, entry)
-    for entry in secret_patterns._NON_SECRET_WORDS.split("|")
-] + [(r"\d{1,5}", r"\d{1,5}")]
+_CLOSED_LISTS = (
+    [
+        (secret_patterns._NON_SECRET_WORDS, entry)
+        for entry in secret_patterns._NON_SECRET_WORDS.split("|")
+    ]
+    + [(r"\d{1,5}", r"\d{1,5}")]
+    + [
+        (family, entry)
+        for family, words in _DESCRIPTIVE.items()
+        for entry in words.split("|")
+        if entry != "(?!)"
+    ]
+)
 
 
 @pytest.mark.parametrize("listed,entry", _CLOSED_LISTS)
@@ -1769,6 +1881,229 @@ def test_mains_suffixed_spellings_are_read(text):
     assert _spans(text) == [("PASSWORD", "Tr0ub4dor&3xyz")]
 
 
+def test_a_suffix_with_a_letter_takes_the_count_guard_and_a_numeric_one_does_not():
+    """#3201 (R1): `password2` is read as `password` is, a count included; a
+    compound key keeps the guard; a suffix holding a letter takes it."""
+    assert _spans("password2: 12345") == [("PASSWORD", "12345")]
+    assert _spans("password[0]: 12345") == [("PASSWORD", "12345")]
+    assert _spans("db_password2: 12345") == []
+    assert _spans("password_attempts: 5") == []
+    assert _spans("password_attempts: 5x") == [("PASSWORD", "5x")]
+
+
+def test_a_suffix_is_read_up_to_the_cap_and_not_past_it():
+    """#3201 (R2): past six segments the key is read, up to `SUFFIX_CAP`
+    characters of suffix; a longer one is the named limit. Inside the cap a
+    descriptive last segment still refuses."""
+    cap = secret_patterns.SUFFIX_CAP
+    at_cap = "secret" + "_ab" * (cap // 3) + "c" * (cap % 3)
+    assert _spans(f"{at_cap}: Hunter2Secret99") == [("SECRET", "Hunter2Secret99")]
+    assert _spans(f"{at_cap}x: Hunter2Secret99") == []
+    assert _spans("secret_a_b_c_d_e_f_g: x9") == [("SECRET", "x9")]
+    assert _spans("secret_a_b_c_d_e_f_ttl: 30m") == []
+
+
+def test_a_key_holding_two_secret_words_takes_the_first():
+    """#3201: the suffix after the first word holds the second, and the first
+    family's suffix patterns come before the second's: `password_token` moves
+    from TOKEN to PASSWORD, and `token_pwd` is a token, so a path value loses
+    `pwd`'s path guard (a named cost)."""
+    assert _spans("password_token=x") == [("PASSWORD", "x")]
+    assert _spans("token_pwd=/home/app") == [("TOKEN", "/home/app")]
+    assert _spans("pwd=/home/app") == []
+
+
+def test_a_marker_glued_to_a_secret_word_is_no_suffix():
+    """The #3209 review: a `[` segment needs its `]`, so a pass's marker glued
+    after a secret word is not read as a key, and one pass is idempotent."""
+    assert _spans("token[REDACTED:jwt_token] in log") == []
+    for text in [
+        "passwordAKIAABCDEFGHIJKLMNOP done",
+        "secretAKIAABCDEFGHIJKLMNOP done",
+        "api_keyAKIAABCDEFGHIJKLMNOP done",
+        "pwdAKIAABCDEFGHIJKLMNOP done",
+        f"token{_JWT} done",
+    ]:
+        once = redact_sensitive_content(text)[0]
+        assert redact_sensitive_content(once)[0] == once, text
+
+
+@pytest.mark.parametrize(
+    "text", ["PASSWORD__=x9z", "password--: x9z", "PASSWORD__:\n    x9z"]
+)
+def test_a_run_of_underscores_or_dashes_before_the_separator_is_read(text):
+    """The #3209 delta: as a boundary run follows a secret word, so may a run
+    before its separator; `password_=` reads as before."""
+    assert _spans(text) == [("PASSWORD", "x9z")]
+    assert _spans("password--: |\n  x9z\n") == [("PASSWORD", "x9z")]
+
+
+def test_each_family_reads_a_suffix_after_mains_patterns():
+    """#3201: each keyed family is main's three patterns, unchanged, then its
+    three suffix patterns, so main's wins a tie (`password_=x` is read by
+    both, once)."""
+    families = [
+        i for i, p in enumerate(SECRET_PATTERNS) if p.names_a_value and p.then is None
+    ]
+    assert len(families) == 30
+    for start in families[::6]:
+        six = SECRET_PATTERNS[start : start + 6]
+        assert [p.suffix for p in six] == [False] * 3 + [True] * 3
+        assert len({(p.entity_type, p.triggers) for p in six}) == 1
+        assert [p.scope for p in six] == ["keyed", "line", "block"] * 2
+    assert _spans("password_=Tr0ub4dor") == [("PASSWORD", "Tr0ub4dor")]
+
+
+def test_the_flag_spelling_takes_no_suffix():
+    """#3201: `--password2 x` stays clear, a named limit (84 stored flag
+    spellings with a suffix are all non-secrets: `--password-stdin`)."""
+    assert _spans("--password2 x") == []
+    assert _spans("--password-stdin x") == []
+    assert _spans("--password x9") == [("PASSWORD", "x9")]
+
+
+#: A suffixed key whose value holds a family key (F1 and item 2 of the #3209
+#: reviews): (text, what must not survive). The suffix pattern reads the
+#: outer value, main's patterns the inner key's, and both stand.
+_KEYS_IN_A_SUFFIXED_VALUE = [
+    ("password2=Password1=", ["Password1="]),
+    ("password_old=Password1= here", ["Password1="]),
+    ("token_2=abctoken=123", ["abctoken=123"]),
+    ("password_old=Mypassword=1x", ["Mypassword=1x"]),
+    ("api_key2=k_api_key=1", ["k_api_key=1"]),
+    ("password_new=Pa$$password=", ["Pa$$password="]),
+    ('{"password2": "Password1="}', ["Password1="]),
+    ("password_old: password: hunter2", ["password:", "hunter2"]),
+    ("token_2: token: abc123xyz", ["token:", "abc123xyz"]),
+    ("set secretId=secret = Sup3rS3cret", ["secret", "Sup3rS3cret"]),
+    ("password_old=hunter2password: x9", ["hunter2password:", "x9"]),
+    ('password_old=password="xpassword=y z w"', ['password="xpassword=y z w']),
+    ("password_old='apassword=\"b' c d\"", ["apassword=\"b' c d"]),
+    ("password_old: \u0130password: hunter2", ["password:", "hunter2"]),
+    ('token_old=password2="a b c"', ['password2="a b c']),
+    ("password2:\n    Password1=", ["Password1="]),
+    ("password_old: |\n  Mypassword=1x\n", ["Mypassword=1x"]),
+]
+
+
+@pytest.mark.parametrize("text,fragments", _KEYS_IN_A_SUFFIXED_VALUE)
+def test_a_family_key_inside_a_suffixed_keys_value_keeps_both_reads(
+    sanitizer, text, fragments
+):
+    for patterns in (SECRET_PATTERNS, SANITIZER_PATTERNS):
+        covered = _covered(text, patterns)
+        for fragment in fragments:
+            at = text.rindex(fragment)
+            assert set(range(at, at + len(fragment))) <= covered, (fragment, text)
+    if text.startswith("{"):  # a quoted value's quotes stay: still JSON
+        json.loads(sanitizer.apply_regex_redaction(text, {}))
+
+
+#: Item 4 of the round-133 plan, a named limit: a suffixed key inside the
+#: value of a suffixed key of its family, whose own value runs past that
+#: value's end, is not read, as main leaves it (an inner read is quadratic
+#: uncapped). (text, the tail left in clear.)
+_NESTED_SUFFIXED = [
+    ("password2: password_passwordless: hunter2", " hunter2"),
+    ('password_old=password2="x y z"', ' y z"'),
+]
+
+
+@pytest.mark.parametrize("text,tail", _NESTED_SUFFIXED)
+def test_a_suffixed_key_in_a_suffixed_value_is_the_named_limit(text, tail):
+    """Lifting the limit fails this test: the tail is then redacted."""
+    assert text.endswith(tail)
+    (span,) = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert span.end == len(text) - len(tail)
+    assert _covered(text, _mains(SANITIZER_PATTERNS)) <= set(range(span.end))
+
+
+def _covered(text: str, patterns) -> set:
+    covered: set = set()
+    for span in find_redaction_spans(text, patterns):
+        covered.update(range(span.start, span.end))
+    return covered
+
+
+def _mains(patterns) -> tuple:
+    """The set without its suffix patterns: main's, in main's order."""
+    return tuple(p for p in patterns if not p.suffix)
+
+
+#: Lines a one-pass union of main's and the suffix patterns loses a span main
+#: found on (the round-133 design critique, point 1): the suffixed value
+#: masks `mysql`, which main's masked round reads once the address or key
+#: before it is a stand-in.
+_UNION_LOSSES = [
+    "password2=10.0.0.5mysql -phunter2",
+    "password2=AKIAIOSFODNN7EXAMPLEmysql -phunter2",
+]
+_ORACLE_FRAGMENTS = [
+    "password", "password2", "password_old", "Password", "token", "token_2", "secret",
+    "secretId", "api_key", "apikey2", "pwd", "DB_PASSWORD_PROD", "=", ": ", ":", "=>",
+    " ", "\n", "\n  ", ": |\n  ", '"', "'", "10.0.0.5", "hunter2", "x", "y z", "|",
+    "-", "--", "_", "\u0130", "[REDACTED:pw]", "<PASSWORD_1>", "192.168.1.1", "\\n",
+    "%20", "00:1a:2b:3c:4d:5e", "AKIAIOSFODNN7EXAMPLE", "-p", "mysql ", "mysql",
+    "--password ", "10.0.0.5mysql -p", "AKIAIOSFODNN7EXAMPLEmysql -p",
+    "00:1a:2b:3c:4d:5emysql -p", "10.0.0.5--password ", "[", "]", "#", "/home/app",
+    "12345",
+]  # fmt: skip
+
+
+def _oracle_texts() -> list:
+    rng = random.Random("3201-oracle")
+    fuzz = [
+        "".join(rng.choice(_ORACLE_FRAGMENTS) for _ in range(rng.randint(3, 14)))
+        for _ in range(3000)
+    ]
+    return NEGATIVE + [r[1] for r in POSITIVE] + _UNION_LOSSES + fuzz
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_the_suffix_read_never_narrows_mains(patterns):
+    """#3201's invariant, in process against main's own pattern objects:
+    every character the set without its suffix patterns redacts, the whole
+    set redacts. A one-pass union fails it (the positive control)."""
+    mains = _mains(patterns)
+    lost = [t for t in _oracle_texts() if _covered(t, mains) - _covered(t, patterns)]
+    assert lost == [], lost[:3]
+    union = tuple(dataclasses.replace(p, suffix=False) for p in patterns)
+    assert [
+        text for text in _UNION_LOSSES if _covered(text, mains) - _covered(text, union)
+    ] == _UNION_LOSSES[1 if patterns is SECRET_PATTERNS else 0 :]
+
+
+#: Every character `SECRET_PATTERNS` and `SANITIZER_PATTERNS` redact on
+#: `main` (1bcfed8c7) in ``_on_main_corpus()``, captured by running that
+#: commit's grammar, never typed, keyed by each text's CRC-32 so the file
+#: holds no secret-shaped text.
+_ON_MAIN = pathlib.Path(__file__).with_name("secret_spans_on_main_3201.json")
+
+
+def _on_main_corpus() -> list:
+    return (
+        NEGATIVE
+        + [r[1] for r in POSITIVE]
+        + [t for t, _ in _KEYS_IN_A_SUFFIXED_VALUE + _NESTED_SUFFIXED]
+        + _UNION_LOSSES
+    )
+
+
+@pytest.mark.parametrize("name", ["secret", "sanitizer"])
+def test_every_character_main_redacted_is_still_redacted(name):
+    """A corpus line edited since the capture fails here: capture again."""
+    patterns = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}[name]
+    texts = {f"{zlib.crc32(t.encode()):08x}": t for t in _on_main_corpus()}
+    on_main = json.loads(_ON_MAIN.read_text())[name]
+    assert len(on_main) > 150 and set(on_main) <= set(texts)
+    lost = [
+        texts[key]
+        for key, spans in on_main.items()
+        if {i for a, b in spans for i in range(a, b)} - _covered(texts[key], patterns)
+    ]
+    assert lost == []
+
+
 _JWT = (
     "eyJhbGciOiJIUzI1NiJ9."
     + base64.urlsafe_b64encode(b'{"sub":"42"}').decode().rstrip("=")
@@ -1959,11 +2294,15 @@ def _links(pattern, view: str, match) -> list:
 
 def _reference_spans(text: str, patterns) -> list:
     """An independent finder: every pattern on the whole text, every round,
-    no triggers, no scopes, no windows."""
+    no triggers, no scopes, no windows; the suffix patterns once the rest
+    have settled (#3201)."""
     candidates: list = []
+    phase = {False}
 
     def scan(view: str) -> None:
         for priority, pattern in enumerate(patterns):
+            if pattern.suffix not in phase:
+                continue
             for match in _reference_matches(pattern, view):
                 start, end = match.span(pattern.span_group)
                 if start == -1:
@@ -1979,15 +2318,21 @@ def _reference_spans(text: str, patterns) -> list:
                         )
                     )
 
+    def settle() -> list:
+        spans = secret_patterns._merge(candidates, text)
+        while spans:
+            scan(secret_patterns._masked(text, spans))
+            grown = secret_patterns._merge(candidates, text)
+            if [(x.start, x.end) for x in grown] == [(x.start, x.end) for x in spans]:
+                return grown
+            spans = grown
+        return spans
+
     scan(text)
-    spans = secret_patterns._merge(candidates, text)
-    while spans:
-        scan(secret_patterns._masked(text, spans))
-        grown = secret_patterns._merge(candidates, text)
-        if [(x.start, x.end) for x in grown] == [(x.start, x.end) for x in spans]:
-            return grown
-        spans = grown
-    return spans
+    settle()
+    phase.add(True)
+    scan(text)
+    return settle()
 
 
 def test_the_finder_agrees_with_an_independent_reference():
@@ -2230,6 +2575,30 @@ _HOSTILE = {
         64,
         1,
     ),
+    # #3201: suffixes after a secret word. One unbroken run of keywords past
+    # the cap, with a separator and without; repeated keywords in one key;
+    # digit and camel runs; a run every segmentation of which ends in a
+    # descriptive segment but one; refused keys on one line, read by the line
+    # and block patterns; suffixed keys glued with no blank, spaced, or nested
+    # in one value; and the two phases over a span main reads in a round.
+    "suffix-keyword-run": (lambda n: "secret_" * n + "=x", 128, 1),
+    "suffix-keyword-run-unread": (lambda n: "secret_" * n + " x", 128, 1),
+    "suffix-repeated-keywords": (
+        lambda n: "password_password_password: x\n" * n,
+        64,
+        1,
+    ),
+    "suffix-digit-runs": (lambda n: ("password" + "9" * 40 + "=x ") * n, 64, 1),
+    "suffix-camel-runs": (lambda n: ("secret" + "Ab" * 30 + ": x ") * n, 64, 1),
+    "suffix-segmentation": (lambda n: ("secret" + "1a" * 36 + " ") * n, 64, 1),
+    "suffix-refused-keys-line": (lambda n: "secretIdTtl: 1h " * n + "\n  x", 64, 1),
+    "suffix-refused-keys-block": (lambda n: "secretIdTtl: | " * n + "\n  x\n", 64, 1),
+    "suffix-glued-keys": (lambda n: "password_x=" * n, 64, 1),
+    "suffix-spaced-keys": (lambda n: "password_x=password_x " * n, 64, 1),
+    "suffix-next-keys-spaced": (lambda n: "token_2: token: x " * n, 64, 1),
+    "suffix-inner-keys": (lambda n: "password_x=" + "apassword=" * n, 64, 1),
+    "suffix-long-value": (lambda n: "password_x=" + "pass" * n, 128, 1),
+    "suffix-two-phases": (lambda n: "password2=10.0.0.5mysql -phunter2 " * n, 32, 1),
 }
 
 
@@ -2994,8 +3363,11 @@ _PACK = (
 #: 16 of them false positives; the 8 command names (A4) are gone. The keyed
 #: families are not run on runbook bodies (#2012); this pins their precision
 #: on real procedure text, which the conversion preprocessor and logs see.
+#: A suffixed key (#3201) adds three, code and an awk program, not secrets.
 _KEYED_ON_THE_PACK = [
     ("aws-iam-role-assumption-failure.md", 417, "TOKEN", "file://token.jwt"),
+    ("aws-secrets-manager-throttling.md", 146, "SECRET", "cache.get_secret_string('my-secret-name')"),
+    ("aws-secrets-manager-throttling.md", 196, "SECRET", '{secret_name}"'),
     ("aws-secrets-manager-throttling.md", 197, "TOKEN", 'os.environ["AWS_SESSION_TOKEN"]}'),
     ("azure-vm-boot-failure.md", 58, "PASSWORD", "P@ssw0rd1234!"),
     ("datadog-agent-no-metrics.md", 102, "API_KEY", ".*/api_key:"),
@@ -3004,10 +3376,11 @@ _KEYED_ON_THE_PACK = [
     ("eks-cluster-authentication.md", 26, "TOKEN", "AccessDenied:"),
     ("k8s-rbac-forbidden.md", 369, "TOKEN", "false`"),
     ("prometheus-high-cardinality.md", 141, "API_KEY", "..."),
+    ("terraform-plan-failures.md", 181, "SECRET", '"$2"\\nAWS_SESSION_TOKEN="$3}\')'),
 ]  # fmt: skip
 
 
-def test_the_keyed_families_read_nine_spans_of_the_shipped_bodies():
+def test_the_keyed_families_read_twelve_spans_of_the_shipped_bodies():
     keyed = tuple(p for p in SECRET_PATTERNS if p.names_a_value)
     bodies = sorted(_PACK.rglob("*.md"))
     assert len(bodies) == 91
