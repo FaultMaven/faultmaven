@@ -372,9 +372,12 @@ def test_a_declined_close_states_the_ruled_line():
     assert _statement(case) == _BARE[_DECLINED]
 
 
-@pytest.mark.parametrize("name", ["investigating_identified", "resolved"])
-def test_no_statement_without_a_closure(name):
-    assert _api(_case(name)) == {"closure": None}
+@pytest.mark.parametrize(
+    "name, solution_label",
+    [("investigating_identified", "Not verified"), ("resolved", "Verified")],
+)
+def test_no_statement_without_a_closure(name, solution_label):
+    assert _api(_case(name)) == {"closure": None, "solution_label": solution_label}
 
 
 # ---------------------------------------------------------------------------

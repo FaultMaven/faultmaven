@@ -512,8 +512,9 @@ class MitigationOutcome(BaseModel):
 
 
 class ClosureOutcome(BaseModel):
-    """What a close establishes. No label or short label: their copy is the
-    owner's (stage S4)."""
+    """What a close establishes. No label: a reason has three, each for its
+    surface, in ``lifecycle.py`` (``CLOSURE_REASON_LABELS``,
+    ``CLOSURE_REASON_TITLES``, ``CLOSURE_REASON_SHORT_LABELS``; #3213 S5a)."""
 
     eligibility: ClosureEligibility
     reason: Optional[ClosureReason] = None

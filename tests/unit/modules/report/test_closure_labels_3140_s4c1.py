@@ -167,7 +167,13 @@ def test_the_report_and_the_api_state_one_label(name):
     assert _section(_report(case), "## Closure Reason\n") == label
     closure = CaseDetail.from_case(case).model_dump(mode="json")["outcome"]["closure"]
     statement = closure_statement(case.progress.outcome)
-    assert closure == {"reason": reason.value, "label": label, "statement": statement}
+    assert closure == {
+        "reason": reason.value,
+        "label": label,
+        "title": contracts.CLOSURE_REASON_TITLES[reason],
+        "short_label": contracts.CLOSURE_REASON_SHORT_LABELS[reason],
+        "statement": statement,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -335,13 +341,16 @@ def test_2419_the_api_publishes_the_closure_of_an_identified_cause():
         "closure": {
             "reason": _INSUFFICIENT.value,
             "label": _INSUFFICIENT_LABEL,
+            "title": "Insufficient evidence",
+            "short_label": "Insufficient Evidence",
             "statement": (
                 "Case closed — a root cause was identified; no fix of it was "
                 "confirmed. No fix was carried out in the case. The problem was "
                 "observed relieved after the mitigation (turn 7); the problem was "
                 "seen again at turn 9."
             ),
-        }
+        },
+        "solution_label": "Not verified",
     }
 
 
@@ -362,7 +371,7 @@ def test_no_closure_without_a_terminal_closed_record(name):
     record = case.progress.outcome
     assert record is not None and not record.folded_under.is_terminal, "premise"
     outcome = CaseDetail.from_case(case).model_dump(mode="json")["outcome"]
-    assert outcome == {"closure": None}
+    assert outcome == {"closure": None, "solution_label": "Not verified"}
 
 
 def test_a_resolved_case_publishes_no_closure():
@@ -370,12 +379,13 @@ def test_a_resolved_case_publishes_no_closure():
     CLOSED fold."""
     case = _case("resolved")
     assert CaseDetail.from_case(case).model_dump(mode="json")["outcome"] == {
-        "closure": None
+        "closure": None,
+        "solution_label": "Verified",
     }
     case = _with_record(case, reason=_DEFERRED)
     assert case.progress.outcome.folded_under.value == "resolved", "premise"
     outcome = CaseDetail.from_case(case).model_dump(mode="json")["outcome"]
-    assert outcome == {"closure": None}
+    assert outcome == {"closure": None, "solution_label": "Verified"}
 
 
 class _Poisoned:
