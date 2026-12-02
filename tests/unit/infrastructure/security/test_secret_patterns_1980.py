@@ -2140,6 +2140,21 @@ def test_the_suffix_read_never_narrows_mains(patterns):
     ] == _UNION_LOSSES[1 if patterns is SECRET_PATTERNS else 0 :]
 
 
+def test_each_pattern_set_gets_its_own_phases():
+    """The #3219 re-entry: the suffix/rest partition is cached by the set's
+    identity (``_PHASES``), so two distinct set objects, with suffix
+    patterns or without, each get their own."""
+    sets = [SANITIZER_PATTERNS, list(SANITIZER_PATTERNS), _mains(SECRET_PATTERNS)]
+    for patterns in sets:
+        spans = find_redaction_spans("password2=hunter2 token: abc", patterns)
+        cached = secret_patterns._PHASES[id(patterns)]
+        assert cached[0] is patterns
+        assert cached[1] == {i for i, p in enumerate(patterns) if p.suffix}
+        assert spans == find_redaction_spans("password2=hunter2 token: abc", patterns)
+    assert secret_patterns._PHASES[id(sets[2])][2] is None
+    assert len({id(secret_patterns._PHASES[id(p)][1]) for p in sets[:2]}) == 2
+
+
 #: Every character `SECRET_PATTERNS` and `SANITIZER_PATTERNS` redact on
 #: `main` (1bcfed8c7) in ``_on_main_corpus()``, captured by running that
 #: commit's grammar, never typed, keyed by each text's CRC-32 so the file

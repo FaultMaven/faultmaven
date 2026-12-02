@@ -1593,6 +1593,12 @@ def _with_line_before_and_after(
 #: redacted whole: it fails closed, and stays linear.
 _MAX_MASKED_ROUNDS = 8
 
+#: Each pattern set's two phases, by the set's identity: its suffix patterns,
+#: the rest (None without suffix patterns), and the suffix patterns' triggers
+#: when a keyed pattern of the rest shares each, as phase 1 scans one exactly
+#: where its triggers occur (else None: phase 2 always scans).
+_PHASES: Dict[int, Tuple[Sequence[RedactionPattern], Any, Any, Any]] = {}
+
 
 def find_redaction_spans(
     text: str, patterns: Sequence[RedactionPattern]
@@ -1633,11 +1639,22 @@ def find_redaction_spans(
     if not text:
         return []
     candidates: List[_Candidate] = []
-    suffixed = {i for i, pattern in enumerate(patterns) if pattern.suffix}
-    rest = None if not suffixed else set(range(len(patterns))) - suffixed
+    cached = _PHASES.get(id(patterns))
+    if cached is None or cached[0] is not patterns:
+        suffixed = frozenset(i for i, p in enumerate(patterns) if p.suffix)
+        rest = frozenset(range(len(patterns))) - suffixed if suffixed else None
+        keyed = {
+            patterns[i].triggers for i in rest or () if patterns[i].scope == "keyed"
+        }
+        shared = frozenset(patterns[i].triggers for i in suffixed)
+        twins = shared if shared <= keyed else None
+        cached = _PHASES[id(patterns)] = (patterns, suffixed, rest, twins)
+    _patterns, suffixed, rest, twins = cached
     scanned = _detect(text, patterns, candidates=candidates, only=rest)
     spans = _settle(text, patterns, candidates, scanned)
     if not suffixed:
+        return spans
+    if twins is not None and not any(patterns[i].triggers in twins for i in scanned):
         return spans
     present = _detect(text, patterns, candidates=candidates, only=suffixed)
     if not present:
