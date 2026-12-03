@@ -43,7 +43,16 @@ def sanitizer() -> DataSanitizer:
 
 
 def _covered(spans) -> set:
+    assert all(0 <= s.start < s.end for s in spans)  # a position set misses -1
     return {i for s in spans for i in range(s.start, s.end)}
+
+
+def _spans(text: str, patterns) -> list:
+    """``find_redaction_spans``, each span inside ``text``, in order, apart."""
+    spans = find_redaction_spans(text, patterns)
+    assert all(0 <= s.start < s.end <= len(text) for s in spans)
+    assert all(a.end <= b.start for a, b in zip(spans, spans[1:]))
+    return spans
 
 
 def _main(text: str, patterns) -> list:
@@ -174,7 +183,7 @@ def test_every_character_9b3961a0_covers_stays_covered(name, seed):
     patterns = _SETS[name]
     lost, retyped, added = [], [], 0
     for text in _texts(seed):
-        main, new = _main(text, patterns), find_redaction_spans(text, patterns)
+        main, new = _main(text, patterns), _spans(text, patterns)
         if _covered(main) - _covered(new):
             lost.append(text)
         added += bool(_covered(new) - _covered(main))
@@ -195,12 +204,25 @@ _BRIDGE = 'password:\\passwd: \\\\\\"Bearer 456789ab\\\\\\"'
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_span_holding_a_9b3961a0_span_keeps_its_type(name):
     patterns = _SETS[name]
-    main, new = _main(_BRIDGE, patterns), find_redaction_spans(_BRIDGE, patterns)
+    main, new = _main(_BRIDGE, patterns), _spans(_BRIDGE, patterns)
     assert _covered(main) < _covered(new)
     assert [(s.end - s.start, s.entity_type) for s in new] == [
         (len("\\passwd:"), "PASSWORD"),
         (len('\\\\\\"Bearer 456789ab'), "PASSWORD"),  # the first it holds
     ]
+
+
+#: A text that starts inside a literal: a decoded view span starting at 0
+#: once took ``-1`` (``-0`` read as an end), and the whole text stayed in clear.
+_AT_ZERO = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij.passwd=passwd:\\" \\"'
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_span_at_the_texts_start_stays_inside_it(name):
+    patterns = _SETS[name]
+    main, new = _main(_AT_ZERO, patterns), _spans(_AT_ZERO, patterns)
+    assert [(s.start, s.end) for s in main] == [(0, 64)]
+    assert [(s.start, s.end, s.entity_type) for s in new] == [(0, 65, "JWT_TOKEN")]
 
 
 # --- P2: the remainder is read ----------------------------------------------
@@ -218,6 +240,9 @@ READ = [
     # Two literals: the view reads the second, after a span that runs to the
     # first's end, and maps nothing across ``_BETWEEN``.
     json.dumps({"a": 'password=x"y', "b": _SWALLOWED}),
+    # ``:\\/\\/`` is a key trigger only two levels down, where it is ``://``.
+    '{"log":"{\\"cmd\\":\\"postgres:\\\\/\\\\/x@abc:mysql -p=hunter2 '
+    '\\\\\\"q\\\\\\"\\"}"}',
 ]
 
 
@@ -225,7 +250,7 @@ READ = [
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_swallowed_key_in_an_escaped_literal_is_read(name, text):
     patterns = _SETS[name]
-    main, new = _main(text, patterns), find_redaction_spans(text, patterns)
+    main, new = _main(text, patterns), _spans(text, patterns)
     secret = text.rindex("hunter2")
     assert not any(s.start <= secret < s.end for s in main)  # 9b3961a0 left it
     assert any(s.start <= secret < s.end for s in new)
@@ -246,7 +271,7 @@ def test_a_swallowed_key_in_an_escaped_literal_is_read(name, text):
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_text_the_decoded_view_adds_nothing_to_reads_as_9b3961a0(name, text):
     patterns = _SETS[name]
-    assert find_redaction_spans(text, patterns) == _main(text, patterns)
+    assert _spans(text, patterns) == _main(text, patterns)
 
 
 @pytest.mark.parametrize(
@@ -263,7 +288,7 @@ def test_a_text_the_decoded_view_adds_nothing_to_reads_as_9b3961a0(name, text):
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_the_stated_limits_read_as_9b3961a0(name, text):
     patterns = _SETS[name]
-    assert find_redaction_spans(text, patterns) == _main(text, patterns)
+    assert _spans(text, patterns) == _main(text, patterns)
 
 
 # --- P3: a second pass changes nothing ---------------------------------------
@@ -278,7 +303,8 @@ def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
     """The sanitizer's keyed ``<TYPE_digest>`` (``redaction.py``) and the
     knowledge marker ``[REDACTED:type]`` (``preparation.py``)."""
     changed = []
-    for text in [*_escaped(1), *READ, _TOUCHING]:
+    for text in [*_escaped(1), *READ, _TOUCHING, _AT_ZERO]:
+        _spans(text, SECRET_PATTERNS), _spans(text, SANITIZER_PATTERNS)
         for path in (
             lambda x: sanitizer.apply_regex_redaction(x, {}),
             lambda x: redact_sensitive_content(x)[0],
@@ -292,7 +318,7 @@ def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_span_glued_to_a_9b3961a0_span_joins_it(name):
     patterns = _SETS[name]
-    main, new = _main(_TOUCHING, patterns), find_redaction_spans(_TOUCHING, patterns)
+    main, new = _main(_TOUCHING, patterns), _spans(_TOUCHING, patterns)
     assert [(s.start, s.end + (s is main[-1])) for s in main] == [
         (s.start, s.end) for s in new
     ]
@@ -321,6 +347,11 @@ def _reads(text: str, monkeypatch, read=None) -> list:
         _wrap('{"password": "hunter2"}', 1),  # a one-key JSON log line
         _wrap('{"password": "hunter2", "user": "bob"}', 3),
         _wrap("password=hunter2 a,b,c", 2),
+        # ``\\u`` escapes, one to four levels deep: each level is still opened.
+        *(
+            _wrap('{"password": "h\u00e9", "user": "r\u00e9mi"}', d)
+            for d in (1, 2, 3, 4)
+        ),
     ],
 )
 def test_a_text_with_one_decoded_key_takes_no_extra_read(text, monkeypatch):
@@ -338,11 +369,18 @@ def test_the_extra_reads_are_bounded_by_depth(depth, monkeypatch):
         assert extra == depth * (depth + 3) // 2
 
 
-def test_decoding_kept_keeps_an_open_cache():
+def test_decoding_kept_keeps_an_open_cache(monkeypatch):
     """The runbook gate reads one body by each shape inside one
-    ``decoding_kept``: the view's own does not drop what it holds."""
-    text = _wrap(_SWALLOWED, 2)
+    ``decoding_kept``: a second reading there decodes nothing again, the
+    view's own levels included."""
+    text, decoded = _wrap(_SWALLOWED, 3), []
+    decoding = secret_patterns._decoding
+    monkeypatch.setattr(
+        secret_patterns, "_decoding", lambda t: decoded.append(t) or decoding(t)
+    )
     with secret_patterns.decoding_kept():
-        held = secret_patterns._decoded(text)
         find_redaction_spans(text, SECRET_PATTERNS)
-        assert secret_patterns._decoded(text) is held
+        assert len(decoded) >= 3  # each level once
+        decoded.clear()
+        find_redaction_spans(text, SECRET_PATTERNS)
+        assert decoded == []

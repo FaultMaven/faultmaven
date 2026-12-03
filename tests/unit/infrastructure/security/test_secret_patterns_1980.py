@@ -2088,6 +2088,7 @@ def test_a_suffixed_key_in_a_suffixed_value_is_the_named_limit(text, tail):
 def _covered(text: str, patterns) -> set:
     covered: set = set()
     for span in find_redaction_spans(text, patterns):
+        assert 0 <= span.start < span.end <= len(text)  # a set misses -1
         covered.update(range(span.start, span.end))
     return covered
 

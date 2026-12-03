@@ -1810,9 +1810,9 @@ def _joined(
     """``spans`` settled with what ``found`` adds, each naming a value: they
     stand whole, typed as they were, so it only adds."""
     ends = [span.end for span in spans]
-    glued = set(ends) | {-span.start for span in spans}  # ends, and -starts
+    stops, starts = set(ends), {span.start for span in spans}  # 0 can be both
     added = [  # one glued to a span joins it: two placeholders read as one
-        (a - (a in glued), -b - (-b in glued), len(patterns), f.entity_type, True)
+        (a - (a in stops), -b - (b in starts), len(patterns), f.entity_type, True)
         for f in found
         for a, b in [(f.start, f.end)]
         if not _within_a_span(spans, ends, a, b)
@@ -1829,17 +1829,18 @@ def _swallowed_decoded(
     text: str, patterns: Sequence[RedactionPattern], level: int
 ) -> List[RedactionSpan]:
     """What ``_swallowed`` adds to ``_find`` at each decoded level of ``text``,
-    mapped to raw (``_mapped``). A level holding under two triggers and no
-    ``\\u`` is not read: no level below it holds more."""
+    mapped to raw (``_mapped``). A level holding under two triggers adds
+    nothing, so it is not read; the levels below it still are."""
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
         return []
     decoded, starts, pieces = _decoded(text)
-    if not _may_swallow(decoded) and "\\u" not in decoded:
-        return []
-    spans = _find(decoded, patterns, level + 1)
-    view = _swallowed(decoded, patterns, spans)
+    view: List[RedactionSpan] = []
+    if _may_swallow(decoded):
+        spans = _find(decoded, patterns, level + 1)
+        found = _swallowed(decoded, patterns, spans)
+        view = [] if found is spans else found
     below = _swallowed_decoded(decoded, patterns, level + 1)
-    return _mapped(([] if view is spans else view) + below, starts, pieces)
+    return _mapped(view + below, starts, pieces)
 
 
 def _read(

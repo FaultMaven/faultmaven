@@ -40,6 +40,7 @@ def sanitizer() -> DataSanitizer:
 
 
 def _covered(spans) -> set:
+    assert all(0 <= s.start < s.end for s in spans)  # a position set misses -1
     return {i for s in spans for i in range(s.start, s.end)}
 
 
