@@ -127,3 +127,9 @@ def validate_configuration(settings: Any, *, advisories: bool = True) -> None:
     # not from boot. Classifier/synthesis roles are exempt by design.
     if advisories:
         warn_best_effort_enforcement(settings, get_registry())
+        # Fourth advisory: a role whose model a thinking-off request may not
+        # reach, because its control is unmeasured (#3238). Also reported on
+        # GET /admin/config/status as llm_thinking_off_delivered.
+        from faultmaven.config.thinking_off import warn_undelivered_thinking_off
+
+        warn_undelivered_thinking_off(settings.llm, get_registry())

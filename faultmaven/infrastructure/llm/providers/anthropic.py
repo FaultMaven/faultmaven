@@ -51,6 +51,9 @@ _OFF_EFFORT_LOW = _ThinkingOffControl(
 _OFF_NONE_UNMEASURED = _ThinkingOffControl(
     "no thinking key (unmeasured model; it may still think)", {}
 )
+_OFF_NONE_OPT_IN = _ThinkingOffControl(
+    "no thinking key (thinking is opt-in on this model)", {}
+)
 _OFF_NONE_ECHOED_THINKING = _ThinkingOffControl(
     "no thinking key (thinking.type=disabled withheld: the history echoes "
     "thinking blocks)",
@@ -179,6 +182,17 @@ class AnthropicProvider(BaseLLMProvider):
         ("fable", (5, 1)): _OFF_EFFORT_LOW,
         ("sonnet", (5, 5)): _OFF_EFFORT_LOW,
     }
+    # Where omitting `thinking` IS off, per the model docs rather than a
+    # measurement: thinking is opt-in through Opus 4.8, Sonnet 4.6 and Haiku
+    # 4.5, and on by default from Opus 5, Sonnet 5.5, Haiku 5.5 and every Fable
+    # and Mythos model. Those models need no cell. Any other model without a
+    # cell may think through a thinking-off request, and
+    # `thinking_off_delivered` says so (#3238).
+    _OMITTED_THINKING_IS_OFF_THROUGH = {
+        "opus": (4, 8),
+        "sonnet": (4, 6),
+        "haiku": (4, 5),
+    }
     # Model ids whose request shape has been logged: one line per model id per
     # process, not one per call.
     _REQUEST_SHAPE_LOGGED: set[str] = set()
@@ -263,12 +277,15 @@ class AnthropicProvider(BaseLLMProvider):
     ) -> _ThinkingOffControl:
         """How thinking off is sent on this request to *model* (#1800).
 
-        The model's measured cell; no key on a model not measured either way;
-        and no key in place of a `thinking`-key control (disabled) when
-        *messages* echo thinking blocks, which is the pre-#1800 body.
+        The model's measured cell; no key where thinking is opt-in, or on a
+        model not measured either way; and no key in place of a
+        `thinking`-key control (disabled) when *messages* echo thinking
+        blocks, which is the pre-#1800 body.
         """
         control = cls._thinking_off_cell(model)
         if control is None:
+            if cls._accepted_through(model, cls._OMITTED_THINKING_IS_OFF_THROUGH):
+                return _OFF_NONE_OPT_IN
             return _OFF_NONE_UNMEASURED
         if "thinking" in control.body and cls._echoes_thinking_blocks(messages):
             return _OFF_NONE_ECHOED_THINKING
@@ -506,6 +523,17 @@ class AnthropicProvider(BaseLLMProvider):
         ``tool_choice`` as ``auto`` plus an instruction naming the tool: the
         tool call is requested, not enforced (#1695, #1755)."""
         return self._accepts_forced_tool_choice(self._selected_model(model))
+
+    def thinking_off_delivered(self, model: Optional[str] = None) -> bool:
+        """False when *model* has no measured thinking-off control and thinking
+        is not documented as opt-in on it: a thinking-off request (every
+        tool-less call, and a tool call under ``ANTHROPIC_THINKING_MODE=off``)
+        is then sent with no key, and the model may think through it (#3238).
+        Read by the startup advisory and ``GET /admin/config/status``."""
+        return (
+            self._thinking_off_control(self._selected_model(model), None)
+            is not _OFF_NONE_UNMEASURED
+        )
 
     def _selected_model(self, model: Optional[str]) -> str:
         """The model a call is sent to: the caller's, else the configured

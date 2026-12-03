@@ -1002,6 +1002,14 @@ class BaseLLMProvider(ABC):
         Independent of ``get_structured_output_capability``."""
         return True
 
+    def thinking_off_delivered(self, model: Optional[str] = None) -> bool:
+        """Whether a request this provider sends with thinking off reaches
+        *model* (the provider default if None) as off. A provider whose models
+        can think through it, because the control is unmeasured, overrides
+        this (Anthropic, #3238). Read by the startup advisory and
+        ``GET /admin/config/status`` only."""
+        return True
+
     def supports_engine_response_schemas(self, model: Optional[str] = None) -> bool:
         """Whether this provider/model can SERVE the investigation engine's schemas.
 

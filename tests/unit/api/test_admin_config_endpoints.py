@@ -2958,6 +2958,35 @@ def _scenario_llm_retry_ladder_fits(settings, app, monkeypatch, reality):
     settings.agent.timeout_for_provider.return_value = 120 if reality else 240
 
 
+def _scenario_llm_thinking_off_delivered(settings, app, monkeypatch, reality):
+    """Every role on the anchor, anthropic, built by the registry: on
+    claude-sonnet-5-5 thinking off has a measured control (#3238); on
+    claude-sonnet-5 it has none, and the model thinks by default."""
+    from types import SimpleNamespace
+
+    from faultmaven.config.settings import LLM_MODEL_TASKS
+    from faultmaven.infrastructure.llm.providers.anthropic import AnthropicProvider
+    from faultmaven.infrastructure.llm.providers.base import ProviderConfig
+
+    settings.llm.provider = MagicMock(value="anthropic")
+    settings.llm.explicit_role_provider = MagicMock(return_value=None)
+    for role in LLM_MODEL_TASKS:
+        setattr(settings.llm, f"anthropic_{role}_model", None)
+    settings.llm.anthropic_model = "claude-sonnet-5-5" if reality else "claude-sonnet-5"
+    anthropic = AnthropicProvider(
+        ProviderConfig(name="anthropic", api_key="test-key", models=["m"])
+    )
+    registry = MagicMock()
+    registry.get_provider_status.return_value = {"anthropic": {}}
+    registry.get_provider.return_value = anthropic
+    monkeypatch.setattr(
+        app.state,
+        "di_container",
+        SimpleNamespace(llm_provider=SimpleNamespace(registry=registry)),
+        raising=False,
+    )
+
+
 # Members whose subject IS the configuration (see
 # ``TestEveryFeatureReportsEffectNotIntent``, category 2). They cannot register
 # in FEATURE_SCENARIOS: that registry's premise is that a settings-only
@@ -2965,6 +2994,7 @@ def _scenario_llm_retry_ladder_fits(settings, app, monkeypatch, reality):
 # precisely what these members correctly are.
 CONFIGURATION_DERIVED_SCENARIOS = {
     "llm_retry_ladder_fits_turn_budget": _scenario_llm_retry_ladder_fits,
+    "llm_thinking_off_delivered": _scenario_llm_thinking_off_delivered,
 }
 
 
@@ -3580,3 +3610,41 @@ class TestTheTlsRootSetIsReported:
         )
         assert status.config_hint.startswith("Certificates in the set: unknown. ")
         assert "not started through a launcher" in status.config_hint
+
+
+@pytest.mark.asyncio
+async def test_thinking_off_undelivered_names_the_roles_and_the_model(
+    mock_admin_user, mock_settings, rate_limited_app, monkeypatch
+):
+    """#3238: the field says which roles and which model, not only False."""
+    _scenario_llm_thinking_off_delivered(
+        mock_settings, rate_limited_app, monkeypatch, False
+    )
+
+    with patch(SETTINGS_PATCH, return_value=mock_settings):
+        result = await get_env_config_status(
+            request=_request_for(rate_limited_app), current_user=mock_admin_user
+        )
+
+    feature = result.features["llm_thinking_off_delivered"]
+    assert feature.enabled is False
+    assert "chat/" in feature.description
+    assert "on anthropic/claude-sonnet-5:" in feature.description
+
+
+@pytest.mark.asyncio
+async def test_thinking_off_without_a_registry_is_not_reported_delivered(
+    mock_admin_user, mock_settings, rate_limited_app, monkeypatch
+):
+    """No registry built: nothing can be checked, and the field says so rather
+    than reporting every model reached."""
+    monkeypatch.setattr(rate_limited_app.state, "di_container", None, raising=False)
+
+    with patch(SETTINGS_PATCH, return_value=mock_settings):
+        result = await get_env_config_status(
+            request=_request_for(rate_limited_app), current_user=mock_admin_user
+        )
+
+    feature = result.features["llm_thinking_off_delivered"]
+    assert feature.enabled is False
+    assert feature.description.startswith("Cannot be checked")
