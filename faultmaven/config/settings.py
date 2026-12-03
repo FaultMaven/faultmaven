@@ -345,11 +345,13 @@ class LLMSettings(BaseSettings):
     # (#1116). DEFAULT OFF — "off" sends every request the model's measured
     # thinking-off control (#1800): `{"type": "disabled"}` on opus-5,
     # `output_config.effort: "low"` on opus-5-5, fable-5-1 and sonnet-5-5
-    # (#3238; on fable-5-1 that lowers thinking rather than removing it), and
-    # no `thinking` key on
-    # any model not measured. Modes:
+    # (#3238; on fable-5-1 and sonnet-5-5 that lowers thinking rather than
+    # removing it), and no `thinking` key on any model not measured. Modes:
     #   - "adaptive": `{"type": "adaptive"}` — the model decides how much to
-    #     think. Sent as "enabled" on a model that rejects it (4.5 and older).
+    #     think, plus the effort measured for it (`output_config.effort:
+    #     "medium"` on sonnet-5-5, #3243; no effort, so bounded only by
+    #     max_tokens, on every other model). Sent as "enabled" on a model
+    #     that rejects it (4.5 and older).
     #   - "enabled": `{"type": "enabled", "budget_tokens": N}`. Sent as
     #     "adaptive" on a model that rejects budget_tokens (4.7+).
     #     Each substitution logs one WARNING per model. N comes from
