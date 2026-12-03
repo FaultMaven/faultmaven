@@ -599,7 +599,11 @@ cut call as the cause. That is a judgment, not a certainty: the fallback is a
 redraw without tools, which might have finished where the cut call did not,
 so a turn that could have answered by ~116 s now fails at ~61 s. Failing
 fast was the owner's choice on #3238; in the reported turn the attempt the
-registry clamped to what was left timed out. A dedicated
+registry clamped to what was left timed out. Unlike #2802's starved re-issue,
+which asks for less reasoning and so is cheaper by construction, the fallback
+keeps the cap and the thinking control, so the gate takes the whole measured
+cost rather than a fraction of it. An answer that does not fit the cap fails
+either way; its remedy is the cap and thinking sizing (#3243), not this gate. A dedicated
 DA provider's cost says nothing about the router's model, so there the fallback
 starts as before. Before this, a 60 s cut on
 claude-sonnet-5-5 started a doubled send with 55 s left, the registry clamped
