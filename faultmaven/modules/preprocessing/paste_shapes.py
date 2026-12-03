@@ -98,17 +98,30 @@ _TOP_KEY = re.compile(r"^([\w.\-/\"']+):")
 # JSON whose keys mark it as something other than configuration (#2361).
 _TIME_KEYS = {"time", "timestamp", "ts", "@timestamp", "eventtime", "datetime"}
 _EVENT_KEYS = {"level", "severity", "lvl", "message", "msg", "log", "event"}
-# A JSON-lines event: an audit record's ``type`` (request / response) counts.
+# A JSON-lines event: any ``type`` key counts (a Vault audit record's
+# request / response among them).
 _LINE_EVENT_KEYS = _EVENT_KEYS | {"type"}
 
 # The strict reading of a JSON-lines event (#3251): the classifier asks it of
 # an uploaded file, whose extension does not decide, and a paste takes it
-# beside the reading above. Every signal is checked by its value, not only
-# its key's name, since a time key alone marks almost any record.
-_STRICT_TIME_KEYS = _TIME_KEYS | {"@t", "__realtime_timestamp"}
+# beside the reading above. A level, a verb, a status, an event source, a
+# stream and a Vault ``type`` are checked by value, since a time key alone
+# marks almost any record; the other signals are formats' own key names.
+_STRICT_TIME_KEYS = _TIME_KEYS | {"@t", "__realtime_timestamp", "timemillis"}
 _ISO_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 _CLF_DATETIME = re.compile(r"^\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}")
-_LEVEL_KEYS = {"level", "severity", "lvl", "@l", "log.level", "severitytext"}
+_LEVEL_KEYS = {
+    "level",
+    "levelname",
+    "severity",
+    "lvl",
+    "@l",
+    "log.level",
+    "severitytext",
+}
+# A level names a log line's severity only beside the line itself: a finding,
+# an alert or a lint result also carries one.
+_BODY_KEYS = {"msg", "message", "@m", "log", "body", "textpayload", "jsonpayload"}
 _LOG_LEVELS = {
     "trace",
     "debug",
@@ -275,7 +288,8 @@ def _http_status(value: Any) -> bool:
         return False
     if isinstance(value, str) and value.isdigit():
         value = int(value)
-    return isinstance(value, int) and 100 <= value <= 599
+    # 0: Envoy's code when no response was sent (a reset, a disconnect).
+    return type(value) is int and (value == 0 or 100 <= value <= 599)
 
 
 def _strict_event(record: dict) -> bool:
@@ -293,14 +307,14 @@ def _strict_event(record: dict) -> bool:
     )
     if not timed:
         return False
-    level = next((rec[k] for k in _LEVEL_KEYS if k in rec), None)
-    if isinstance(level, str) and (
-        level.lower() in _LOG_LEVELS
-        or (level == "DEFAULT" and keys & {"logname", "insertid"})
-    ):
-        return True
-    if level in _BUNYAN_LEVELS and not isinstance(level, bool) and "msg" in keys:
-        return True
+    for level in (rec[k] for k in _LEVEL_KEYS if k in rec):
+        if isinstance(level, str) and (
+            (level.lower() in _LOG_LEVELS and keys & _BODY_KEYS)
+            or (level == "DEFAULT" and keys & {"logname", "insertid"})
+        ):
+            return True
+        if type(level) is int and level in _BUNYAN_LEVELS and "msg" in keys:
+            return True
     if keys & {"@mt", "@m"} or {"__realtime_timestamp", "message"} <= keys:
         return True
     if isinstance(rec.get("log"), str) and rec.get("stream") in ("stdout", "stderr"):
@@ -310,7 +324,7 @@ def _strict_event(record: dict) -> bool:
         "auth",
     }:
         return True
-    if "auditid" in keys:
+    if "auditid" in keys and keys & {"stage", "requesturi"}:
         return True
     source = rec.get("eventsource")
     if "eventname" in keys and isinstance(source, str):
@@ -318,13 +332,15 @@ def _strict_event(record: dict) -> bool:
             return True
     if keys & _PARENT_SPAN_KEYS:
         return False
-    method = next((rec[k] for k in _HTTP_METHOD_KEYS if k in rec), None)
     request = rec.get("request")
-    verb = method in _HTTP_VERBS or (
-        isinstance(request, str) and bool(_REQUEST_LINE.match(request))
+    verb = any(
+        isinstance(rec[k], str) and rec[k] in _HTTP_VERBS
+        for k in _HTTP_METHOD_KEYS
+        if k in rec
+    ) or (isinstance(request, str) and bool(_REQUEST_LINE.match(request)))
+    return verb and any(
+        _http_status(rec[k]) for k in _HTTP_STATUS_KEYS | {"responsestatus"} if k in rec
     )
-    status = next((rec[k] for k in _HTTP_STATUS_KEYS if k in rec), None)
-    return verb and (_http_status(status) or _http_status(rec.get("responsestatus")))
 
 
 def _strict_line(line: str) -> bool:

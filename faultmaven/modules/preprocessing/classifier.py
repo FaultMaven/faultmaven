@@ -777,12 +777,13 @@ class DataClassifier:
                 classification_failed=False,
             )
 
-        # An uploaded JSON-lines log, read by the paste rule's own test
-        # whatever the extension: audit and access logs carry their time under
-        # keys of their own naming and rarely an error word early, so the
-        # patterns above miss them and they would read as metrics (#3251).
-        # After those patterns, so a file they type as a log is typed as
-        # before. A paste already took this test in its shape rule.
+        # An uploaded JSON-lines log, by the strict reading
+        # (``json_lines_log``) whatever the extension: audit and access logs
+        # carry their time under keys of their own naming and rarely an error
+        # word early, so the patterns above miss them and they would read as
+        # metrics (#3251). After those patterns, so a file they type as a log
+        # is typed as before. A paste took the strict reading, beside the
+        # #2361 one, in its shape rule.
         if not is_paste and json_lines_log(content):
             return ClassificationResult(
                 data_type=DataType.LOGS_AND_ERRORS,

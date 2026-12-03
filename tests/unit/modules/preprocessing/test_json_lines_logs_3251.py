@@ -173,6 +173,51 @@ LOGS = {
             }
         ),
     ),
+    "envoy-access-mostly-reset.log": (
+        "access.log",
+        _records(
+            lambda i: {
+                "start_time": _iso(i),
+                "method": "GET",
+                "path": "/",
+                "response_code": 0 if i % 4 else 503,
+                "response_flags": "UC",
+            }
+        ),
+    ),
+    "python-json-logger.json": (
+        "app.json",
+        _records(
+            lambda i: {
+                "asctime": f"2026-08-02 00:00:{i % 60:02d},123",
+                "levelname": "INFO",
+                "name": "app",
+                "message": "ok",
+            }
+        ),
+    ),
+    "log4j2-json-layout.json": (
+        "app.json",
+        _records(
+            lambda i: {
+                "timeMillis": 1754092800000 + i,
+                "level": "INFO",
+                "loggerName": "app",
+                "message": "ok",
+            }
+        ),
+    ),
+    "a-second-level-key.jsonl": (
+        "app.jsonl",
+        _records(
+            lambda i: {
+                "time": _iso(i),
+                "level": "Metadata",
+                "severity": "INFO",
+                "message": "ok",
+            }
+        ),
+    ),
     "nginx-json-access.log": (
         "access.log",
         _records(
@@ -401,6 +446,22 @@ NOT_LOG_UPLOADS = {
             }
         ),
     ),
+    "critical-security-findings": (
+        "vulns.jsonl",
+        _records(
+            lambda i: {"id": f"CVE-{i}", "severity": "CRITICAL", "timestamp": _iso(i)}
+        ),
+    ),
+    "lint-results": (
+        "lint.jsonl",
+        _records(
+            lambda i: {"time": _iso(i), "level": "error", "ruleId": "x", "file": "a"}
+        ),
+    ),
+    "audits-table-export": (
+        "audits.jsonl",
+        _records(lambda i: {"auditID": f"a{i}", "time": _iso(i), "name": "n"}),
+    ),
     "analytics-events": (
         "events.jsonl",
         _records(
@@ -434,3 +495,30 @@ def test_an_upload_is_not_a_log_by_a_generic_noun(filename, content):
     result = DataClassifier().classify(filename, content, source_metadata=FILE)
 
     assert not _typed_a_log(result)
+
+
+# Values a log key may hold in any JSON: a nested object or a list.
+NESTED_VALUES = {
+    "level-object": lambda i: {
+        "player": i,
+        "level": {"id": 3},
+        "finished_time": _iso(i),
+    },
+    "method-object": lambda i: {
+        "time": _iso(i),
+        "method": {"name": "GET"},
+        "status": 200,
+    },
+    "status-list": lambda i: {"time": _iso(i), "method": "GET", "status": [200]},
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("source", [FILE, PASTE], ids=["upload", "paste"])
+@pytest.mark.parametrize("make", NESTED_VALUES.values(), ids=list(NESTED_VALUES))
+def test_a_nested_value_under_a_log_key_is_read_not_raised(source, make):
+    result = DataClassifier().classify(
+        "x.jsonl", _records(make), source_metadata=source
+    )
+
+    assert result.data_type is not None
