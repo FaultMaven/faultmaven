@@ -2,22 +2,20 @@
 that masks connection strings, a ``grep`` for them) holds no credential: a
 warning, never a block.
 
-The rule (``_holds_credential``, ``_hides_a_credential``) is narrow. The
-userinfo is ``USER:PASS`` or ``:PASS``, PASS made only of ``[^C]+``/``[^C]*``
-(C one to four of ``@:/``), ``.*``/``.+`` (each optionally lazy),
-``\\1``-``\\9``, or one of these in a group; USER the same or a plain name.
-The exemption holds only if no URL window of the text (from each ``://``, in
-any JSON spelling, to the next whitespace or ``://``, read under a stand-in
-scheme) holds a credential or a backslash but a backreference: a glued or
-swallowed scheme can hide a URL the regex was all ``main`` blocked by. A
-placeholder or user-only URL whose host swallows the next URL's ``scheme:``
-has that URL judged by its window, a backslash counting only in its userinfo.
+The rule (``_masks``, ``_hides_a_credential``) is narrow. The userinfo of the
+URL the shape reads raw at the span's start (``main``'s own reading, not what
+#3229's view glues on) is ``USER:PASS`` or ``:PASS``, PASS made only of
+``[^C]+``/``[^C]*`` (C one to four of ``@:/``), ``.*``/``.+`` (each optionally
+lazy), ``\\1``-``\\9``, or one of these in a group; USER the same or a plain
+name. The exemption holds only if no URL window of the text (from each
+``://``, in any JSON spelling, through the next whitespace or ``://``'s colon,
+read under a stand-in scheme) holds a credential, a backslash but a
+backreference, or a separator spelled with a backslash: a glued scheme can
+hide a URL the regex was all ``main`` blocked by.
 
-The governing property (P1): nothing ``main`` blocks becomes a warning, unless
-its only blocking URL is a regex userinfo by the grammar and ``main`` would not
-block the real URL standing alone in the same wrapper; and nothing ``main``
-passes becomes a block, unless a swallowed URL's own userinfo is real.
-``main`` is read here by putting its rule back (``_on_main``)."""
+The property, against ``main`` (``_on_main``): a text ``main`` passes never
+blocks, and one ``main`` blocks warns only if its blocking span's own URL is a
+masking regex and no URL in it is one ``main`` would block standing alone."""
 
 from __future__ import annotations
 
@@ -47,16 +45,13 @@ PW = "S3cretPw9"
 
 @contextmanager
 def _on_main() -> Iterator[None]:
-    """``main``: a masking regex is a credential, and no swallowed URL is read."""
-    names = ("_hides_a_credential", "_window_is_real", "_NOT_BACKREFERENCE_RE")
-    saved = [getattr(rv, name) for name in names]
-    rv._hides_a_credential, rv._window_is_real = (lambda _: True), (lambda _: False)
-    rv._NOT_BACKREFERENCE_RE = re.compile("(?!)")
+    """``main``: no URL masks with a regex, and so nothing else changes."""
+    saved = rv._masks
+    rv._masks = lambda *_: False
     try:
         yield
     finally:
-        for name, value in zip(names, saved):
-            setattr(rv, name, value)
+        rv._masks = saved
 
 
 def _blocks(text: str) -> bool:
@@ -78,10 +73,12 @@ def _body(line: str) -> str:
 
 
 def test_the_main_oracle_gives_mains_verdicts():
-    """The oracle is ``main``: it refuses the issue's sed, and it lets a
-    placeholder URL swallow a real one."""
+    """The oracle is ``main``: it refuses the issue's sed, as #3229's view
+    glues the replacement URL on; it refuses a placeholder swallowing a real
+    URL; it passes the compact config."""
     assert _main_blocks(_body(MASKING[0]))
-    assert not _main_blocks(_body(SWALLOWED[-1]))
+    assert _main_blocks(_body(SWALLOWED[-1]))
+    assert not _main_blocks(_body(CONFIGS[-1]))
     assert not _blocks(_body(MASKING[0]))
 
 
@@ -120,7 +117,8 @@ def test_a_masking_regex_is_a_warning_never_a_block(line):
 
 #: A real password the regex URL swallows (its host takes the next
 #: ``scheme:``), raw, half-escaped, behind a backslash, holding ``//``, down a
-#: chain; and the same past a placeholder URL, which ``main`` let through.
+#: chain; with an empty host (``@://``, delta 1's review); and the same past a
+#: placeholder URL, which ``main``'s view (#3229) reads.
 SWALLOWED = [
     "sed 's|postgres://[^:]+:[^@]+@|postgres://admin:" + PW + "@db|g' f",
     "sed -E 's|postgres://([^:]+):([^@]+)@|postgres://" + B + "1:hunter2pw@|g' f",
@@ -136,6 +134,38 @@ SWALLOWED = [
     "sed 's|postgres://[^:]+:[^@]+@-https://u:" + PW + "@h|g' f",
     "sed 's|redis://:[^@]*@h" + B + "1https://u:" + PW + "@h|g' f",
     _json_sed("redis://:[^@]*@-https://[^:]+:[^@]+@-https://u:" + PW + "@h"),
+    "sed 's|postgres://[^:]+:[^@]+@|https://admin:" + PW + "@://x|' f",
+    "sed 's|postgres://[^:]+:[^@]+@|postgres://admin:" + PW + "@://x|' f",
+    _json_sed("postgres://[^:]+:[^@]+@|https://admin:" + PW + "@://x"),
+    '{"o":"{'
+    + B
+    + Q
+    + "c"
+    + B
+    + Q
+    + ":"
+    + B
+    + Q
+    + "sed "
+    + B * 3
+    + Q
+    + "s|postgres://[^:]+:[^@]+@|https://admin:"
+    + PW
+    + "@://x|g"
+    + B * 3
+    + Q
+    + " f"
+    + B
+    + Q
+    + '}"}',
+    # A separator spelled with a backslash inside the password (delta 1, F2).
+    "sed 's|postgres://[^:]+:[^@]+@|postgres://admin:pa:" + B + "/" + B + "/ss@db|g' f",
+    "sed 's|postgres://[^:]+:[^@]+@|postgres://admin:pa" + B + "u003a//ss@db|g' f",
+    "sed 's|postgres://[^:]+:[^@]+@|postgres://admin:pa:"
+    + B
+    + "u002f"
+    + B
+    + "u002fss@db|g' f",
     "sed 's|postgres://u:***@|postgres://admin:" + PW + "@h|g' f",
 ]
 
@@ -182,13 +212,18 @@ def test_a_glued_url_beside_a_masking_regex_is_refused(line):
     assert errors
 
 
-#: Compact JSON configs: a user-only or placeholder URL whose host runs on
-#: through the next field's ``scheme:``, a backslash later in the window but
-#: not in that URL's userinfo. Each keeps ``main``'s verdict (F2).
+#: Compact JSON configs with no masking regex: a user-only or placeholder URL
+#: whose host runs on through the next field's ``scheme:``, a backslash or a
+#: ``host:port/path@`` after it. Each keeps ``main``'s verdict (delta 1, F3).
 CONFIGS = [
     '{"database_url":"postgres://app' + userinfo + '@db:5432","health":'
     '"http://localhost:8080/health","log_dir":"C:' + B + B + 'logs"}'
     for userinfo in ("", ":<DB_PASSWORD>")
+] + [
+    # A ``host:port/path@`` is no userinfo (delta 1, F3).
+    '{"database_url":"postgres://app@db:5432","api":"http://localhost:8080/users/@me"}',
+    '{"database_url":"postgres://app@db:5432","registry":'
+    '"https://registry.npmjs.org/@scope/pkg"}',
 ]
 
 
@@ -196,6 +231,32 @@ CONFIGS = [
 def test_a_config_keeps_mains_verdict(config):
     assert find_security_hazards(_body(config))[0] == []
     assert not _main_blocks(_body(config))
+
+
+#: The stated limit: a userinfo no shape reads raw standing alone (split by
+#: ``://`` or whitespace, or with no host) warns after a masking regex, as it
+#: does alone on ``main``, which blocked these through the regex span only.
+UNREAD = [
+    (
+        "sed 's|postgres://[^:]+:[^@]+@|postgres://admin:pa://ss@db|g' f",
+        "echo postgres://admin:pa://ss@db",
+    ),
+    (
+        "sed 's|postgres://[^:]+:[^@]+@|postgres://admin:pa ss@db|g' f",
+        "echo postgres://admin:pa ss@db",
+    ),
+    (
+        "grep -E 'postgres://[^:]+:[^@]+@' f; echo postgres://admin:" + PW + "@ x",
+        "echo postgres://admin:" + PW + "@ x",
+    ),
+]
+
+
+@pytest.mark.parametrize("line, alone", UNREAD)
+def test_a_userinfo_no_shape_reads_alone_warns_after_a_masking_regex(line, alone):
+    assert _main_blocks(_body(line)) and not _main_blocks(_body(alone))
+    errors, warnings = find_security_hazards(_body(line))
+    assert errors == [] and warnings
 
 
 #: Passwords that look like a regex and are not one by the grammar: a literal
@@ -412,7 +473,7 @@ def _corpus() -> List[Tuple[str, str]]:
 
 
 def test_the_corpus_gets_mains_verdicts():
-    """No masking regex, and no URL swallowed: every verdict is ``main``'s."""
+    """The corpus holds no raw masking regex: every verdict is ``main``'s."""
     texts = _corpus()
     assert len(texts) >= 690
     assert [name for name, text in texts if _differs(text)] == []
@@ -504,31 +565,17 @@ def _fuzz_cases() -> List[Tuple[Tuple[str, ...], Tuple[str, ...], str]]:
 
 @pytest.mark.parametrize("wrap", sorted(_WRAPS))
 def test_the_fuzz_differs_from_main_only_as_stated(wrap):
-    """A text ``main`` blocks may pass only if ``main`` would not block its real
-    URL standing alone; one ``main`` passes may block only if a URL is
-    swallowed with a real userinfo: its real URL, or the swallowed URL under a
-    stand-in scheme, blocks alone, or a backslash but a backreference stands in it up to
-    its last ``@`` (the userinfo the shapes read)."""
+    """No text ``main`` passes blocks, and one ``main`` blocks passes only if
+    ``main`` would not block its real URL standing alone."""
     wrapper = _WRAPS[wrap]
     kinds: Counter = Counter()
     for urls, seps, real in _fuzz_cases():
-        swallowed = "".join(u + s for u, s in zip(urls, seps))[len(urls[0]) :] + real
-        text = _body(wrapper(urls[0] + swallowed))
+        text = _body(wrapper("".join(u + s for u, s in zip(urls, seps)) + real))
         if not _differs(text):
             continue
-        alone = _main_blocks(_body(wrapper(real)))
-        if _blocks(text):
-            userinfo = swallowed[: swallowed.rfind("@") + 1]
-            stand_in = "postgres:" + swallowed[swallowed.find("//") :]
-            stated = (
-                alone
-                or _main_blocks(_body(wrapper(stand_in)))
-                or re.search(r"\\(?![1-9])", userinfo)
-            )
-            kinds["tightened" if stated else text] += 1  # a swallowed real URL
-        else:
-            kinds["relaxed" if not alone else text] += 1
-    assert set(kinds) <= {"relaxed", "tightened"}, kinds
+        relaxed = not _blocks(text) and not _main_blocks(_body(wrapper(real)))
+        kinds["relaxed" if relaxed else text] += 1
+    assert set(kinds) <= {"relaxed"}, kinds
 
 
 # --- P3: growth ------------------------------------------------------------------
@@ -540,7 +587,8 @@ _INPUT_BOUND = 100_000
 #: long, open and grouped classes; backreference and token runs; ``//`` alone.
 #: A window that ran to the next whitespace instead of the next ``://`` is
 #: quadratic on the chains; so is a text scanned again for each masking
-#: regex, or a ``\\u003a`` separator tried from each backslash of a run.
+#: regex, or a ``\\u003a`` separator tried from each backslash of a run. A
+#: backreference run is decoded once per member, as on ``main``.
 _GROWTH_UNITS = [
     ("", "postgres://[^:]+:[^@]+@|", ""),
     ("", "postgres://[^:]+:[^@]+@x", ""),
@@ -561,6 +609,8 @@ _GROWTH_UNITS = [
     ("grep -E 'postgres://[^:]+:[^@]+@' f ", B, "u003a//x"),
     ("grep -E 'postgres://[^:]+:[^@]+@' f ", "a://", ""),
     ("", "postgres://[^:]+:[^@]+@ ", ""),
+    ("postgres://([^:]+):([^@]+)@", B + "1", ""),
+    ("postgres://", "[^:]+", ":[^@]+@h"),
 ]
 
 
