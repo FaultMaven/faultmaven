@@ -19,7 +19,10 @@ RUN apt-get update && apt-get install -y \
 # with PYTHONDONTWRITEBYTECODE set every worker spawn recompiled what it imports
 # (#3212). As root, so the runtime user only reads it. pip compiles what it
 # installs into site-packages; lib-dynload holds extension modules only.
-RUN python -m compileall -q -x '/site-packages/' \
+# unchecked-hash: an image's sources never change, so a cache is read without
+# a check that a later mtime change (a normalizing build or conversion) would
+# fail; nothing rewrites one at runtime. Tested: test_dockerfile_precompiles_bytecode.py.
+RUN python -m compileall -q --invalidation-mode unchecked-hash -x '/site-packages/' \
     "$(python -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')"
 
 # The base's pip vendors an old CA bundle: PIP_CERT, and the link after the last install, make every pip verify against the OS store.
@@ -140,7 +143,10 @@ USER faultmaven
 # writes its bytecode at runtime, and every spawn would recompile its imports.
 # The variable stops runtime writes only: a worker still reads __pycache__.
 # Run as the runtime user, who owns the copied tree, so it owns the caches.
-RUN python -m compileall -q /app/faultmaven
+# unchecked-hash as above: a source file changed inside a running container is
+# not read until its __pycache__ entry is removed. -f rewrites any cache the
+# build context carried in (a local checkout's), which is timestamp-checked.
+RUN python -m compileall -q -f --invalidation-mode unchecked-hash /app/faultmaven
 
 # Container runtime defaults. With no explicit config the app applies the
 # zero-config "local" preset, which is tuned for a laptop (127.0.0.1:8000,

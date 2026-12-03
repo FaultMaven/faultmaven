@@ -65,9 +65,9 @@ logger = logging.getLogger(__name__)
 GATE_WORK_CPU_SECONDS = 3.0
 
 #: ``RLIMIT_CPU`` for a call of one check, the backstop if the timer fails: the
-#: worker's imports (0.34-0.75 s of CPU, #2661 3b2), the check's deadline and
-#: slack; each further check adds its deadline. SIGXCPU is then reachable only
-#: past a failed timer.
+#: worker's imports (0.67-1.15 s of CPU, ``GATE_START_SECONDS``), the check's
+#: deadline and slack; each further check adds its deadline. SIGXCPU is then
+#: reachable only past a failed timer.
 GATE_CPU_LIMIT_SECONDS = 10
 
 #: The share of the cores a check gets at worst: every slot of every Principle
@@ -83,11 +83,13 @@ _CORES = index_cores()
 _CPU_SHARE = min(1.0, _CORES / (max(2, int(_CORES)) + PREPARATION_SLOTS + GATE_SLOTS))
 
 #: Spawn to ``ready``: 1.0 s of CPU at the worst share. In the image (#3212,
-#: 2026-12-03), over 10 starts, the imports took 0.67-1.15 s of CPU, the
-#: slowest past it. Spawn to ``ready`` took 0.70-1.08 s alone, and on two
-#: cores (a two-CPU quota) with seven busy loops standing in for the other
-#: slots a median of 3.19 s and at most 3.68 s: inside this (4 s), past 0.75
-#: of it (3 s).
+#: 2026-12-03), over 10 starts each. On 48 cores with no CPU quota under a load
+#: average of 9-13 from other work, the imports took 0.67-1.15 s of CPU, and
+#: spawn to ``ready`` 0.70-1.08 s. The slowest import's CPU at the worst share
+#: (a quarter of two cores) is about 4.6 s, past this (4 s). On a two-CPU quota
+#: with seven busy loops standing in for the other slots, spawn to ``ready``
+#: took a median of 3.19 s and at most 3.68 s: inside this (4 s) for that
+#: sample, not as a derived bound, and past 0.75 of it (3 s).
 GATE_START_SECONDS = 1.0 / _CPU_SHARE
 
 #: Each check's wall-clock backstop, a 503: its CPU deadline plus 2 s, at the
