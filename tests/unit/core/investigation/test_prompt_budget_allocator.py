@@ -601,6 +601,27 @@ def test_this_turns_files_arrive_whole_when_they_fit():
     assert ctx["evidence"].startswith(head)
 
 
+def test_this_turns_files_take_the_room_a_short_conversation_leaves():
+    """Continuity is left what its compact render needs, up to its room: a
+    short conversation does not hold back room this turn's files fit in
+    (#3252 review)."""
+    from faultmaven.core.investigation.prompts.fence import PromptFence
+
+    head = "alpha " * 2700
+    history = PromptFence("deadbeef").element("conversation_history", "turn " * 50)
+    budget = _budget_with_section(3000)
+    ctx, _ = _allocate(
+        budget,
+        evidence_str=head + "older " * 500,
+        evidence_head_chars=len(head),
+        graduated_history=history,
+        compact_history=history,
+    )
+
+    assert ctx["evidence"].startswith(head)
+    assert ctx["conversation_history"] == history
+
+
 def _pressure_case():
     """A realistic case whose variable sections all compete: four large logs,
     a twelve-turn history, a journal and KB runbooks."""

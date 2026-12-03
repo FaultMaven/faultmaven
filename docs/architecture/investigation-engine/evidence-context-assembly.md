@@ -69,8 +69,8 @@ while it fits, summary beyond), never evicted by historical evidence, and the
 current-turn spend is **bounded** by the allotment (except the one
 guaranteed-full item and the other files' stubs). The allotment is the
 evidence fraction of what the prompt's reserved sections leave, fitted in chars
-at 4 a token and re-fitted once to the block's measured tokens when it runs
-over (dense content: ids, hex, `key=value` runs). The section allocator's floor
+at 4 a token and re-fitted once to this turn's files' measured tokens when
+they run over (dense content: ids, hex, `key=value` runs). The section allocator's floor
 for evidence is this turn's part of the block, up to what leaves the
 conversation its continuity room, and its cut falls after this turn's files
 whenever that floor holds them ([Prompt Token Budget Allocation §5.1, §7](./prompt-token-budget-allocation.md)). This honors the prompt's `_FILE_SELECTION_DEFAULT` rule

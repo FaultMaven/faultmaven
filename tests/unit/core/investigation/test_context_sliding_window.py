@@ -2225,11 +2225,11 @@ class TestCurrentTurnFloor:
         end = result.find("</uploaded_file", start)
         return "Full content omitted to fit budget" not in result[start:end]
 
-    def _history(self, n: int = 9) -> list:
+    def _history(self, n: int = 9, extract: str = "H" * 600) -> list:
         return [
             _make_evidence(
                 summary=f"turn {i + 1} finding",
-                extract="H" * 600,
+                extract=extract,
                 collected_at_turn=i + 1,
                 source_file_id=f"file_d0d0d0d0{i:04d}",
             )
@@ -2343,35 +2343,51 @@ class TestCurrentTurnFloor:
             _in_upload_order,
         )
 
-        monkeypatch.setenv("TZ", "Asia/Tokyo")
-        time.tzset()
-        try:
-            earlier = self._orphan("file_70f0f0f00001", 7)
-            earlier.uploaded_at = datetime(2026, 8, 2, 0, 10, tzinfo=UTC)
-            later = self._orphan("file_70f0f0f00002", 7)
-            later.uploaded_at = datetime(2026, 8, 2, 0, 30)
-
-            ordered = _in_upload_order([later, earlier])
-        finally:
-            monkeypatch.undo()
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "Asia/Tokyo")
             time.tzset()
+            try:
+                earlier = self._orphan("file_70f0f0f00001", 7)
+                earlier.uploaded_at = datetime(2026, 8, 2, 0, 10, tzinfo=UTC)
+                later = self._orphan("file_70f0f0f00002", 7)
+                later.uploaded_at = datetime(2026, 8, 2, 0, 30)
+
+                ordered = _in_upload_order([later, earlier])
+            finally:
+                m.delenv("TZ", raising=False)
+        time.tzset()
 
         assert [uf.file_id for uf in ordered] == [earlier.file_id, later.file_id]
 
     @pytest.mark.parametrize(
-        "filler,files,max_tokens,provider",
+        "filler,files,max_tokens,provider,history,all_full",
         [
             # Sized from the whole budget, the 5th was cut (review of #3255).
-            ("a" * 4000, 5, 8000, None),
+            ("a" * 4000, 5, 8000, None, "H" * 600, False),
             # A head over the evidence cap: the cut kept it less its marker.
-            ("ab12 " * 800, 3, 6000, "openai"),
+            ("ab12 " * 800, 3, 6000, "openai", "H" * 600, False),
             # About 1.7 chars a token: fitted at 4, the block overran its cap.
-            ("kv=1 " * 800, 5, 12000, "openai"),
+            ("kv=1 " * 800, 5, 12000, "openai", "H" * 600, False),
+            # Dense history: re-fitted to the whole block's ratio, this turn's
+            # prose files were stubbed (review of #3255).
+            (
+                "The pods restarted twice before settling. " * 80,
+                7,
+                15000,
+                "openai",
+                "".join(chr(0x4E00 + i * 7919 % 20000) for i in range(3800)),
+                True,
+            ),
         ],
-        ids=["whole-budget-sizing", "cut-at-the-head", "dense-content"],
+        ids=[
+            "whole-budget-sizing",
+            "cut-at-the-head",
+            "dense-content",
+            "dense-history",
+        ],
     )
     def test_every_file_of_this_turn_reaches_the_assembled_prompt(
-        self, filler, files, max_tokens, provider
+        self, filler, files, max_tokens, provider, history, all_full
     ):
         """INV-EC-1 end to end: the block is sized from what the reserved
         sections leave and re-fitted to its measured tokens, and the
@@ -2381,7 +2397,7 @@ class TestCurrentTurnFloor:
             build_investigation_context,
         )
 
-        case = _make_case_with_evidence(self._history(3))
+        case = _make_case_with_evidence(self._history(3, extract=history))
         case.current_turn = 6
         ids = [f"file_60e0e0e0000{i}" for i in range(files)]
         for i, fid in enumerate(ids):
@@ -2403,9 +2419,14 @@ class TestCurrentTurnFloor:
         for fid in ids:
             start = evidence.index(f'file_id="{fid}"')
             end = evidence.find("</uploaded_file", start)
-            # Whole: closed, and the allocator's cut lands after it.
+            element = evidence[start:end]
+            # Whole: closed, no cut marker of either size, and in full or as
+            # its stub; in full whenever all of them fit (INV-EC-1b).
             assert end != -1, fid
-            assert "Content truncated" not in evidence[start:end], fid
+            assert "[..." not in element, fid
+            assert filler.strip() in element or (
+                not all_full and "[Full content omitted" in element
+            ), fid
 
 
 # ============================================================

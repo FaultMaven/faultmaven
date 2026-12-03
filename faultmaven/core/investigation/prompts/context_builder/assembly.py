@@ -482,21 +482,17 @@ def _allocate_sections(
     trimmed_tokens = budget.count(trimmed_history) if trimmed_history else 0
     evidence_cap = int(section_budget * evidence_fraction)
     evidence_tokens = budget.count(evidence_str) if evidence_str else 0
-    # Evidence floor: guarantee room for at least the current-turn render so
-    # INV-1 (a fresh upload's addressable stub always survives) holds in the
-    # normal path. Granted FIRST in pass A (evidence is priority #1), ahead of
-    # the conversation continuity floor — INV-1 outranks continuity, which
-    # degrades gracefully (and the starvation fallback backstops the extreme
-    # case). Must NOT be capped by leaving room for compact_history, or it
-    # collapses to 0 when the conversation floor is large and the current-turn
-    # upload is dropped.
-    # The floor covers the block's head that holds this turn's files (the
-    # block is sized in chars at 4 a token, and dense content counts more), up
-    # to what leaves the conversation the continuity the starvation trigger
-    # counts on: min_viable less one item (§7, #3252 review).
+    # Evidence floor, granted FIRST in pass A (evidence is priority #1): the
+    # block's head that holds this turn's files (sized in chars at 4 a token,
+    # and dense content counts more), never under one item so INV-1 (a fresh
+    # upload's addressable stub survives) holds, and never more than leaves the
+    # conversation its compact render, up to min_viable less one item — the
+    # continuity the starvation trigger counts on (§7, #3252 review).
     evidence_head = evidence_str[:evidence_head_chars]
     head_tokens = budget.count(evidence_head) if evidence_head else 0
-    continuity_room = max(0, min_viable - EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4)
+    continuity_room = min(
+        compact_tokens, max(0, min_viable - EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4)
+    )
     evidence_floor = min(
         evidence_tokens,
         max(
@@ -1113,15 +1109,16 @@ def build_investigation_context(
             ),
         )
         _fenced["evidence"] = _render_evidence(allotment)
-        # The block is fitted in chars at 4 a token; dense content (ids, hex,
-        # key=value runs) counts more, and the allocator would cut this turn's
-        # files. Re-fitted once to the measured ratio (#3252 review).
-        tokens = budget.count(_fenced["evidence"])
-        if tokens * 4 > allotment > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM:
+        # This turn's files are fitted in chars at 4 a token; dense content
+        # (ids, hex, key=value runs) counts more, and the allocator would cut
+        # them. Re-fitted once to their own measured ratio (#3252 review).
+        head = _fenced["evidence"][: evidence_head[0]] if evidence_head else ""
+        head_tokens = budget.count(head)
+        if head_tokens * 4 > allotment > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM:
             _fenced["evidence"] = _render_evidence(
                 max(
                     EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM,
-                    allotment * allotment // (tokens * 4),
+                    allotment * len(head) // (head_tokens * 4),
                 )
             )
         # Conversation history — its fidelities, all fenced. ``floor`` is the

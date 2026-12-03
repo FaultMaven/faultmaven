@@ -408,9 +408,10 @@ That is a documented non-goal, not an oversight:
 
 - **What it guarantees.** Whenever the main template is used, the allocator's
   section budget is at least `min_viable`. Pass A grants evidence first. Its
-  floor is this turn's files (#3252), but never more than leaves
-  `min_viable − max_chars_per_item/4` tokens of the section budget, nor less
-  than `max_chars_per_item/4`. So the conversation receives at least
+  floor is this turn's files (#3252), but never more than leaves the
+  conversation its compact render, up to `min_viable − max_chars_per_item/4`
+  tokens of the section budget, nor less than `max_chars_per_item/4`. So the
+  conversation receives its compact render or at least
   `min_viable − max_chars_per_item/4` tokens of continuity — **500 at the
   shipped defaults** (1500 − 4000/4). Evidence and
   continuity therefore always carry content on a main-template prompt; the
