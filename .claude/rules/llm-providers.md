@@ -215,7 +215,13 @@ model, since
 an unmeasured control could 400 every call. A thinking-off request is every
 tool-less call, whatever the mode, and a tool call under `off`, an unknown
 mode, a starvation guard or the forced-tool refusal. `disabled` is withheld
-(no key) when the history echoes thinking blocks. Matrix and ceilings:
+(no key) when the history echoes thinking blocks. No key is off where the
+model docs make thinking opt-in (through opus-4-8, sonnet-4-6 and haiku-4-5,
+and Claude 3: `claude_thinking_is_opt_in`). Any other model without a cell may
+think through it, as may an OpenRouter `anthropic/*` route, which is sent no
+control. A sending role on such a model is warned at startup and reported by
+`llm_thinking_off_delivered` on `GET /admin/config/status`
+(`thinking_off_delivered()`, `config/thinking_off.py`, #3238). Matrix and ceilings:
 `docs/reference/llm-model-capabilities.md` §"Anthropic request shape".
 
 ## Stop reasons and truncation

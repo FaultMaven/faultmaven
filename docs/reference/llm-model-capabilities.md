@@ -510,7 +510,25 @@ family and version, not by a ceiling):
 |---|---|
 | `claude-opus-5` (any date suffix) | `thinking: {"type": "disabled"}`, or no key when the history echoes thinking blocks |
 | `claude-opus-5-5`, `claude-fable-5-1`, `claude-sonnet-5-5` (any date suffix) | `output_config: {"effort": "low"}`, merged into any `output_config` already in the body |
+| through `claude-opus-4-8`, `claude-sonnet-4-6` and `claude-haiku-4-5`, and every Claude 3 id (`claude-3-7-sonnet-20250219`, OpenRouter's `claude-3.7-sonnet`) | no `thinking` key, which is off: thinking is opt-in on these models (model docs, not measured; `claude_thinking_is_opt_in`) |
 | every other model, an unparseable id included | no `thinking` key (it may still think) |
+
+A sending role on a model in the last row is warned at startup and reported
+on `GET /admin/config/status` as `llm_thinking_off_delivered: false`, naming
+the roles and the model (#3238). Until its control is measured, the model's
+thinking counts against the output cap and the turn budget unnoticed, as it
+did on `claude-sonnet-5-5`. The roles judged are the ones that send, on the
+model their calls send to (`config/thinking_off.py`): chat on the base
+`ANTHROPIC_MODEL`, investigation on the tool loop's route,
+`structured_output` on `STRUCTURED_OUTPUT_PROVIDER` whenever it is set (the
+single shot and the no-tools fallback send there even beside a
+`DA_PROVIDER`), and classifier, synthesis and knowledge. Only Claude models
+are judged; `true` makes no claim about another provider's thinking. A Claude
+model routed through OpenRouter (`anthropic/*`) is sent no control at all, so
+it is reported unless thinking is opt-in on it. A call whose history echoes
+thinking blocks is outside the field: on `claude-opus-5` its `disabled` is
+withheld there and no key is sent.
+A check that cannot run reports `false`, "Cannot be checked".
 
 An entry moves only on a measured cell: an unmeasured control could 400 every
 call, and omission never 400s. Every entry is above the sampling ceiling, so

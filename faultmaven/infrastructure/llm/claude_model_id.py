@@ -28,3 +28,33 @@ def parse_claude_model_id(model: str | None) -> tuple[str, int, int | None] | No
         return None
     minor = m.group(3)
     return m.group(1), int(m.group(2)), None if minor is None else int(minor)
+
+
+# Through these versions thinking is opt-in, so omitting `thinking` turns it
+# off (the model docs, not a measurement). From Opus 5, Sonnet 5 and Haiku 5.5
+# on, and on every Fable and Mythos model, it is on by default (#3238).
+_THINKING_OPT_IN_THROUGH = {
+    "opus": (4, 8),
+    "sonnet": (4, 6),
+    "haiku": (4, 5),
+}
+# The Claude 3 grammar, ``claude-3[<sep><minor>]-<family>[-<date>|-latest]``,
+# the minor after ``-`` or ``.`` as above (``claude-3.7-sonnet`` on
+# OpenRouter). Thinking is opt-in on every one.
+_CLAUDE_3_MODEL_ID = re.compile(
+    r"claude-3(?:[-.]\d)?-(?:opus|sonnet|haiku)(?:-\d{8}|-latest)?"
+)
+
+
+def claude_thinking_is_opt_in(model: str | None) -> bool:
+    """True when omitting ``thinking`` turns it off on *model*: a parsed id at
+    or below its family's entry above, or a Claude 3 id. False for every other
+    id, an unparseable one included, which may think by default."""
+    if _CLAUDE_3_MODEL_ID.fullmatch((model or "").strip().lower()):
+        return True
+    parsed = parse_claude_model_id(model)
+    if parsed is None:
+        return False
+    family, major, minor = parsed
+    ceiling = _THINKING_OPT_IN_THROUGH.get(family)
+    return ceiling is not None and (major, minor or 0) <= ceiling

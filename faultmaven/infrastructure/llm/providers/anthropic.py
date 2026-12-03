@@ -13,7 +13,10 @@ from typing import List, Mapping, NamedTuple, Optional
 import aiohttp
 
 from faultmaven.exceptions import LLMException
-from faultmaven.infrastructure.llm.claude_model_id import parse_claude_model_id
+from faultmaven.infrastructure.llm.claude_model_id import (
+    claude_thinking_is_opt_in,
+    parse_claude_model_id,
+)
 from faultmaven.infrastructure.llm.prompt_cache import cache_boundary_parts
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability,
@@ -50,6 +53,9 @@ _OFF_EFFORT_LOW = _ThinkingOffControl(
 )
 _OFF_NONE_UNMEASURED = _ThinkingOffControl(
     "no thinking key (unmeasured model; it may still think)", {}
+)
+_OFF_NONE_OPT_IN = _ThinkingOffControl(
+    "no thinking key (thinking is opt-in on this model)", {}
 )
 _OFF_NONE_ECHOED_THINKING = _ThinkingOffControl(
     "no thinking key (thinking.type=disabled withheld: the history echoes "
@@ -263,12 +269,15 @@ class AnthropicProvider(BaseLLMProvider):
     ) -> _ThinkingOffControl:
         """How thinking off is sent on this request to *model* (#1800).
 
-        The model's measured cell; no key on a model not measured either way;
-        and no key in place of a `thinking`-key control (disabled) when
-        *messages* echo thinking blocks, which is the pre-#1800 body.
+        The model's measured cell; no key where thinking is opt-in, or on a
+        model not measured either way; and no key in place of a
+        `thinking`-key control (disabled) when *messages* echo thinking
+        blocks, which is the pre-#1800 body.
         """
         control = cls._thinking_off_cell(model)
         if control is None:
+            if claude_thinking_is_opt_in(model):
+                return _OFF_NONE_OPT_IN
             return _OFF_NONE_UNMEASURED
         if "thinking" in control.body and cls._echoes_thinking_blocks(messages):
             return _OFF_NONE_ECHOED_THINKING
@@ -506,6 +515,20 @@ class AnthropicProvider(BaseLLMProvider):
         ``tool_choice`` as ``auto`` plus an instruction naming the tool: the
         tool call is requested, not enforced (#1695, #1755)."""
         return self._accepts_forced_tool_choice(self._selected_model(model))
+
+    def thinking_off_delivered(self, model: Optional[str] = None) -> bool:
+        """False when *model* has no measured thinking-off control and thinking
+        is not opt-in on it (``claude_thinking_is_opt_in``): a thinking-off
+        request (every tool-less call, and a tool call under
+        ``ANTHROPIC_THINKING_MODE=off``) is then sent with no key, and the
+        model may think through it (#3238). A call whose history echoes
+        thinking blocks is outside this answer: on opus-5 its ``disabled``
+        control is withheld, and no key is sent. Read by the startup advisory
+        and ``GET /admin/config/status``."""
+        return (
+            self._thinking_off_control(self._selected_model(model), None)
+            is not _OFF_NONE_UNMEASURED
+        )
 
     def _selected_model(self, model: Optional[str]) -> str:
         """The model a call is sent to: the caller's, else the configured

@@ -1207,6 +1207,58 @@ async def get_env_config_status(
             ),
         )
 
+        # Whether thinking off reaches the model each role runs on (#3238). A
+        # model with no measured control is sent none and may think through a
+        # thinking-off request, which only shows up as cut answers and slow
+        # turns. Reported here rather than only at boot: the boot line has
+        # rolled out of the logs by the time anyone asks.
+        from faultmaven.config.thinking_off import resolve_thinking_off
+
+        # The registry the composition root built, reached as
+        # ``get_llm_provider`` reaches the router (the API layer imports no
+        # infrastructure).
+        container = getattr(request.app.state, "di_container", None)
+        registry = getattr(getattr(container, "llm_provider", None), "registry", None)
+        verdict = (
+            resolve_thinking_off(settings.llm, registry)
+            if registry is not None
+            else None
+        )
+        parts = []
+        if verdict is None:
+            parts.append("Cannot be checked: the provider registry is not built.")
+        else:
+            if verdict.undelivered:
+                parts.append(
+                    "Thinking off may not reach "
+                    + "; ".join(entry.describe() for entry in verdict.undelivered)
+                    + ": the provider has no measured thinking-off control for "
+                    "the model and sends none, so the model may think through "
+                    "a thinking-off request (every tool-less call), against "
+                    "its output cap and the turn budget."
+                )
+            if verdict.unknown:
+                parts.append(
+                    "Cannot be checked for " + "; ".join(verdict.unknown) + "."
+                )
+            if verdict.delivered:
+                parts.append(
+                    "Every sending role on a Claude model (Anthropic, or an "
+                    "anthropic/* route through OpenRouter) receives a "
+                    "thinking-off control measured for it, or takes thinking "
+                    "as opt-in. Other providers are not judged here."
+                )
+        features["llm_thinking_off_delivered"] = FeatureStatus(
+            enabled=verdict is not None and verdict.delivered,
+            description=" ".join(parts),
+            config_hint=(
+                "False names the roles and models. Move the role to a model "
+                "listed in docs/reference/llm-model-capabilities.md "
+                '§"What thinking off sends", or measure the model\'s control '
+                "and add it to the adapter's table."
+            ),
+        )
+
         # Whether a revocation survives a restart HERE (#828). Read off the
         # store this process actually resolved, not off DEPLOYMENT_MODE: the
         # composition root is what decides, and an operator cannot see which
