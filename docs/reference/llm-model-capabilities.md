@@ -471,13 +471,14 @@ figures are not attributable to the control alone.
 - Omitting `thinking` runs adaptive; the model's documented default effort is
   `high` (not observed by this run). The model docs call omission and
   `thinking: {type: adaptive}` equivalent, so this row is also what a tool
-  call under `ANTHROPIC_THINKING_MODE=adaptive` sends, uncapped (#3243).
+  call under `ANTHROPIC_THINKING_MODE=adaptive` sent before #3243 gave it an
+  effort (below).
   Thinking took 46% of the cap, and a 2,746-character `text` preamble went
   beside it, so the schema answer was cut. The live turn then failed: the doubled-cap retry did not fit what was
   left of the turn.
 - `effort: low` gave no thinking and the whole answer at about a fifth of the
-  output, in one call; on Fable 5.1 the same control lowers thinking without
-  removing it, so one call does not show it never thinks.
+  output on this call. Repeated, it thought on 2 of 5 calls (below): it lowers
+  thinking without removing it, as on Fable 5.1.
 - `between_tools`, the model's documented off switch, answered with two
   `search_file` calls instead of the schema answer, so its tokens and time are
   not comparable with the other rows. The difference is in the answer as well
@@ -493,7 +494,49 @@ figures are not attributable to the control alone.
   rule is the adapter's, not the API's: the model docs have `between_tools`'
   own blocks passed back unchanged. Effort low keeps adaptive thinking on, so
   echoed blocks remain valid beside it; that pairing was not measured on a
-  later iteration.
+  later iteration, and neither was adaptive at effort `medium`.
+
+**Repeated, five calls per control (#3243, #3244).** Measured 2026-12-03 on
+the same captured request, sent with a one-off script (not committed): five
+calls per control, the controls interleaved, none retried. The first
+`effort: low` call and the first `between_tools` call wrote the prompt cache;
+every other call read it.
+
+| control | cut at 8000 | output tokens | of which thinking | first move | elapsed |
+|---|---|---|---|---|---|
+| `thinking: {type: adaptive}` (what `ANTHROPIC_THINKING_MODE=adaptive` sent before #3243) | 4 of 5 (the fifth stopped at 7947) | 7947–8000 | 3136–4190 | the schema answer | 51–55 s |
+| `thinking: {type: adaptive}` + `output_config.effort: medium` | 0 of 5 | 4804–5348 | 1232–1711 | the schema answer | 31–34 s |
+| `output_config.effort: low` (thinking off) | 0 of 5 | 1603–4838 | 0 on 3 calls, 865–1124 on 2 | the schema answer | 11–32 s |
+| `thinking: {type: between_tools}` | 0 of 5 | 114–210 | 0 | `search_file` (1–2 calls) | 1.5–2.2 s |
+
+- Adaptive at the model's default effort was cut on 5 of the 6 calls of this
+  request (with the single call above). At `medium` every call fit, using up
+  to about two thirds of the cap.
+- `effort: low` lowers thinking rather than removing it on this model too,
+  as on Fable 5.1: the single call above happened to think 0.
+- On this request `effort: low` answers at once and `between_tools` gathers
+  evidence first, on every call. Which gives the better final answer is not
+  measured by this table (#3244).
+- The model also called a tool it was not given, `suggested_follow_ups`,
+  beside the schema answer on 3 of the 20 calls; the engine reads the schema
+  answer.
+
+**What adaptive sends (#3243, shipped).** A tool call under
+`ANTHROPIC_THINKING_MODE=adaptive`, or under `enabled` on a model that rejects
+`budget_tokens` (sent as adaptive), carries `thinking: {"type": "adaptive"}`
+plus the effort measured for its exact model (`_ADAPTIVE_EFFORT` in
+`providers/anthropic.py`), merged into any `output_config` already in the
+body:
+
+| model | adaptive thinking is sent with |
+|---|---|
+| `claude-sonnet-5-5` (any date suffix) | `output_config: {"effort": "medium"}` |
+| every other model | no effort: thinking is bounded only by `max_tokens` (a WARNING once per model per process) |
+
+`medium` was measured at `max_tokens` 8000 on one request; a smaller cap is
+not covered. `low` is the model's thinking-off control, so it would make the
+mode the same as off. Opus 5.5 and Fable 5.1 have no cell yet: each needs its
+own measurement (#3243).
 
 `{type: disabled}` is a 400 on Opus 5.5 and Fable 5.1 ("`thinking.type.disabled`
 is not supported for this model. Use `thinking.type.adaptive` and
@@ -543,10 +586,12 @@ on, so echoed blocks stay valid beside it.
 
 The control lowers thinking rather than removing it where the model allows
 no more: on Fable 5.1, `effort: low` gave 893 thinking tokens at the measured
-turn, and an unmeasured model may still think. So a starvation guard
+turn, on Sonnet 5.5 865–1124 on 2 of 5 calls, and an unmeasured model may
+still think. So a starvation guard
 guarantees that the starvable configuration is never sent, not that the
-downgraded call cannot think. `adaptive` and `enabled` tool-call requests are
-unchanged. The forced-tool refusal stays specific to them, so a forced Opus 5
+downgraded call cannot think. `adaptive` and `enabled` tool-call requests do
+not carry it (adaptive carries its own effort where measured, above). The
+forced-tool refusal stays specific to them, so a forced Opus 5
 call refused thinking sends `disabled` beside `tool_choice: any`, the measured
 cell. Each response reports `usage.output_tokens_details.thinking_tokens` as
 `LLMResponse.thinking_tokens` (`None` when the API sends no integer; a part of

@@ -8,7 +8,8 @@ Behind config, DEFAULT OFF. Pins, all asserted on the OUTGOING request payload
      carries NO `thinking` key, temperature is preserved, and forced
      tool_choice is preserved. Section 6 pins the per-model OFF control
      (#1800): `disabled` on opus-5, `output_config.effort: low` on opus-5-5,
-     fable-5-1 and sonnet-5-5 (#3238).
+     fable-5-1 and sonnet-5-5 (#3238). Section 7 pins the effort sent beside
+     adaptive thinking (#3243): medium on sonnet-5-5, none elsewhere.
   2. "adaptive" mode sends ``{"type": "adaptive"}`` on tool-calling calls
      only (structured-output scope, mirroring Gemini) and drops temperature
      (Anthropic rejects a modified temperature with thinking on). When the
@@ -1390,3 +1391,136 @@ class TestThinkingOffShapeLog:
         lines = [r for r in caplog.records if "(#1695)" in r.getMessage()]
         assert len(lines) == 1
         assert "thinking" not in lines[0].getMessage()
+
+
+# =========================================================================
+# 7. Effort beside adaptive thinking (#3243)
+# =========================================================================
+
+_ADAPTIVE_CELLS = sorted(AnthropicProvider._ADAPTIVE_EFFORT)
+_EFFORT_MEDIUM = {"effort": "medium"}
+
+
+def _unbounded_records(caplog):
+    return [
+        r
+        for r in caplog.records
+        if r.levelname == "WARNING" and "sent with no effort" in r.getMessage()
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "cell", _ADAPTIVE_CELLS, ids=[_model_id(*cell) for cell in _ADAPTIVE_CELLS]
+)
+def test_adaptive_cell_is_a_parsed_model_that_takes_adaptive(cell):
+    """A cell on a model sent `enabled` in place of adaptive would never be
+    read."""
+    model = _model_id(*cell)
+
+    assert AnthropicProvider._claude_version(model) == cell
+    assert AnthropicProvider._accepts_adaptive_thinking(model)
+    assert AnthropicProvider._ADAPTIVE_EFFORT[cell] in ("low", "medium", "high")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+class TestAdaptiveEffort:
+    @pytest.fixture(autouse=True)
+    def _fresh_log_memory(self, monkeypatch):
+        monkeypatch.setattr(AnthropicProvider, "_THINKING_SUBSTITUTION_LOGGED", set())
+        monkeypatch.setattr(AnthropicProvider, "_REQUEST_SHAPE_LOGGED", set())
+        monkeypatch.setattr(AnthropicProvider, "_ADAPTIVE_UNBOUNDED_LOGGED", set())
+
+    async def _body(self, model, mode, *, tools=True, **kwargs):
+        provider = AnthropicProvider(_model_config(model, mode))
+        kwargs.setdefault("max_tokens", 8000)
+        kwargs.setdefault("temperature", 0.2)
+        if tools:
+            kwargs["tools"] = _SCHEMA_TOOL
+        return await _sent_request_body(provider, **kwargs)
+
+    @pytest.mark.parametrize(
+        "model", ["claude-sonnet-5-5", "claude-sonnet-5-5-20261101"]
+    )
+    async def test_sonnet_5_5_adaptive_sends_its_measured_effort(self, model, caplog):
+        with caplog.at_level("WARNING"):
+            body = await self._body(model, "adaptive", tool_choice="required")
+
+        assert body["thinking"] == {"type": "adaptive"}
+        assert body["output_config"] == _EFFORT_MEDIUM
+        assert "temperature" not in body
+        assert not _unbounded_records(caplog)
+
+    async def test_enabled_substituted_to_adaptive_sends_the_effort(self, caplog):
+        with caplog.at_level("WARNING"):
+            body = await self._body("claude-sonnet-5-5", "enabled")
+
+        assert body["thinking"] == {"type": "adaptive"}
+        assert body["output_config"] == _EFFORT_MEDIUM
+        (record,) = _substitution_records(caplog)
+        assert "adaptive thinking with effort medium instead" in record.getMessage()
+
+    async def test_effort_is_sent_beside_echoed_thinking(self):
+        body = await self._body(
+            "claude-sonnet-5-5", "adaptive", messages=_echo_history(_THINKING_BLOCK)
+        )
+
+        assert body["thinking"] == {"type": "adaptive"}
+        assert body["output_config"] == _EFFORT_MEDIUM
+
+    async def test_effort_merges_into_an_existing_output_config(self, monkeypatch):
+        build = AnthropicProvider._base_request_body
+        fmt = {"type": "json_schema", "schema": {"type": "object"}}
+
+        def with_output_config(self, model, max_tokens, temperature):
+            body = build(self, model, max_tokens, temperature)
+            body["output_config"] = {"format": dict(fmt)}
+            return body
+
+        monkeypatch.setattr(AnthropicProvider, "_base_request_body", with_output_config)
+
+        body = await self._body("claude-sonnet-5-5", "adaptive")
+
+        assert body["output_config"] == {"format": fmt, "effort": "medium"}
+
+    @pytest.mark.parametrize(
+        ("tools", "max_tokens"),
+        [(False, 8000), (True, 2000)],
+        ids=["toolless", "starvation-guard"],
+    )
+    async def test_thinking_off_calls_keep_the_off_control(self, tools, max_tokens):
+        body = await self._body(
+            "claude-sonnet-5-5", "adaptive", tools=tools, max_tokens=max_tokens
+        )
+
+        assert "thinking" not in body
+        assert body["output_config"] == _EFFORT_LOW
+
+    async def test_model_without_a_cell_is_sent_no_effort_and_warned_once(self, caplog):
+        with caplog.at_level("WARNING"):
+            for _ in range(2):
+                body = await self._body("claude-opus-5-5", "adaptive")
+
+        assert body["thinking"] == {"type": "adaptive"}
+        assert "output_config" not in body
+        (record,) = _unbounded_records(caplog)
+        assert "claude-opus-5-5" in record.getMessage()
+
+    async def test_debug_line_names_the_effort(self, caplog):
+        with caplog.at_level("DEBUG"):
+            await self._body("claude-sonnet-5-5", "adaptive")
+
+        sent = [
+            r.thinking_control for r in caplog.records if hasattr(r, "thinking_control")
+        ]
+        assert sent == ["adaptive, output_config.effort=medium"]
+
+    async def test_shape_line_names_the_effort(self, caplog):
+        with caplog.at_level("INFO"):
+            await self._body("claude-sonnet-5-5", "adaptive")
+
+        (line,) = [r for r in caplog.records if "(#1695)" in r.getMessage()]
+        assert (
+            "adaptive thinking is sent with effort medium (#3243)" in line.getMessage()
+        )

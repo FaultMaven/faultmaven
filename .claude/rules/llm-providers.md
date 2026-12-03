@@ -210,8 +210,8 @@ every model (opus-5-5, fable-5-1 and sonnet-5-5 then run adaptive), so a
 thinking-off request (#1800) sends the control measured for that exact model
 in `_THINKING_OFF_CONTROL`: `thinking: {"type": "disabled"}` on opus-5,
 `output_config.effort: "low"` on opus-5-5, fable-5-1 and sonnet-5-5 (it
-lowers, not removes, thinking on fable-5-1), and no key on any unmeasured
-model, since
+lowers, not removes, thinking on fable-5-1 and sonnet-5-5), and no key on any
+unmeasured model, since
 an unmeasured control could 400 every call. A thinking-off request is every
 tool-less call, whatever the mode, and a tool call under `off`, an unknown
 mode, a starvation guard or the forced-tool refusal. `disabled` is withheld
@@ -221,7 +221,11 @@ and Claude 3: `claude_thinking_is_opt_in`). Any other model without a cell may
 think through it, as may an OpenRouter `anthropic/*` route, which is sent no
 control. A sending role on such a model is warned at startup and reported by
 `llm_thinking_off_delivered` on `GET /admin/config/status`
-(`thinking_off_delivered()`, `config/thinking_off.py`, #3238). Matrix and ceilings:
+(`thinking_off_delivered()`, `config/thinking_off.py`, #3238). A tool call
+under `adaptive` (or `enabled` substituted to it) also carries the effort
+measured for its exact model in `_ADAPTIVE_EFFORT` (`medium` on sonnet-5-5,
+#3243); a model without a cell is sent none, so its thinking is bounded only
+by `max_tokens`, and is warned once per process. Matrix and ceilings:
 `docs/reference/llm-model-capabilities.md` §"Anthropic request shape".
 
 ## Stop reasons and truncation

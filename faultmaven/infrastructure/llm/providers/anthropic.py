@@ -85,8 +85,8 @@ class AnthropicProvider(BaseLLMProvider):
     # leaving the default 4096 budget viable. A configuration that cannot
     # satisfy the floor is never sent: the call is downgraded to the model's
     # thinking-off control with a warning (#1800). On a model where that
-    # control lowers rather than removes thinking (fable-5-1; sonnet-5-5's
-    # effort low removed it in the one call measured, #3238), or one with no
+    # control lowers rather than removes thinking (fable-5-1, and sonnet-5-5,
+    # which thought on 2 of 5 calls at effort low, #3243), or one with no
     # measured control, the downgraded call can still think inside max_tokens.
     _THINKING_MIN_ANSWER_TOKENS = 1024
     # Fallback budget for "enabled" mode when ProviderConfig carries none.
@@ -167,7 +167,10 @@ class AnthropicProvider(BaseLLMProvider):
     #     iteration-0 body of a turn that failed): omitted 3643 thinking tokens
     #     of 8000, cut at max_tokens after 57 s (its documented default effort
     #     is high; not observed); `output_config.effort: low` 0 thinking, 1615
-    #     output tokens, the schema answer whole in 12 s.
+    #     output tokens, the schema answer whole in 12 s. Repeated five times
+    #     (#3243): effort low was never cut and thought on 2 of 5 calls
+    #     (865-1124 thinking tokens), so on this model it lowers thinking
+    #     rather than removing it.
     # Keyed by the EXACT (family, version) `_claude_version` parses, not by a
     # ceiling: a cell moves only on a measured cell. Every other model, an
     # unparseable id included, is sent no control, because an unmeasured
@@ -185,12 +188,38 @@ class AnthropicProvider(BaseLLMProvider):
         ("fable", (5, 1)): _OFF_EFFORT_LOW,
         ("sonnet", (5, 5)): _OFF_EFFORT_LOW,
     }
+    # Effort sent beside adaptive thinking on a tool call (#3243). Adaptive
+    # with no effort runs the model's default effort, and nothing else bounds
+    # thinking's share of max_tokens (the starvation guard fires only below
+    # 2048). Measured live 2026-12-03 on sonnet-5-5, the captured iteration-0
+    # body of the #3238 turn (about 70k input tokens, max_tokens 8000, six
+    # tools), five calls per arm:
+    #   `thinking: {"type": "adaptive"}` alone: cut at max_tokens on 4 of 5
+    #     (3136-4190 thinking tokens, 51-55 s); its documented default effort
+    #     is high.
+    #   adaptive + `output_config.effort: medium`: 0 of 5 cut, at most 5348
+    #     output tokens (1232-1711 thinking), 31-34 s.
+    # Measured at max_tokens 8000 on one request, never beside echoed thinking
+    # blocks; a smaller cap is not covered. `low` is the model's OFF control,
+    # so it would make adaptive mode the same as off here.
+    # Keyed and moved like _THINKING_OFF_CONTROL: an exact parsed (family,
+    # version), and only on a measured cell, since an unmeasured effort could
+    # 400 every call. Every other model is sent adaptive with no effort, as
+    # before, and is warned once per process (#3243 stays open for opus-5-5
+    # and fable-5-1). The effort also reaches an `enabled` call substituted to
+    # adaptive: ANTHROPIC_THINKING_BUDGET_TOKENS does not apply there.
+    _ADAPTIVE_EFFORT = {
+        ("sonnet", (5, 5)): "medium",
+    }
     # Model ids whose request shape has been logged: one line per model id per
     # process, not one per call.
     _REQUEST_SHAPE_LOGGED: set[str] = set()
     # (model id, configured thinking mode) pairs whose shape was substituted:
     # one WARNING per pair per process (#1756).
     _THINKING_SUBSTITUTION_LOGGED: set[tuple[str, str]] = set()
+    # Model ids sent adaptive thinking with no measured effort: one WARNING per
+    # model id per process (#3243).
+    _ADAPTIVE_UNBOUNDED_LOGGED: set[str] = set()
 
     #: This provider's label: what ``provider_name`` returns, what
     #: ``llm_requests_total`` and ``llm_provider_calls_total`` carry, and what
@@ -246,6 +275,14 @@ class AnthropicProvider(BaseLLMProvider):
         if parsed is None:
             return None
         return cls._THINKING_OFF_CONTROL.get(parsed)
+
+    @classmethod
+    def _adaptive_effort(cls, model: str) -> Optional[str]:
+        """*model*'s `_ADAPTIVE_EFFORT` cell, or None when unmeasured."""
+        parsed = cls._claude_version(model)
+        if parsed is None:
+            return None
+        return cls._ADAPTIVE_EFFORT.get(parsed)
 
     @staticmethod
     def _echoes_thinking_blocks(messages: Optional[list]) -> bool:
@@ -320,6 +357,9 @@ class AnthropicProvider(BaseLLMProvider):
         off_cell = self._thinking_off_cell(model)
         if off_cell is not None:
             notes.append(f"thinking off is sent as {off_cell.label} (#1800)")
+        effort = self._adaptive_effort(model)
+        if effort is not None:
+            notes.append(f"adaptive thinking is sent with effort {effort} (#3243)")
         if notes:
             self.logger.info("Anthropic model %s: %s (#1695)", model, "; ".join(notes))
 
@@ -350,6 +390,17 @@ class AnthropicProvider(BaseLLMProvider):
         self._THINKING_SUBSTITUTION_LOGGED.add(key)
         self.logger.warning(msg, model)
 
+    def _log_adaptive_unbounded(self, model: str) -> None:
+        if model in self._ADAPTIVE_UNBOUNDED_LOGGED:
+            return
+        self._ADAPTIVE_UNBOUNDED_LOGGED.add(model)
+        self.logger.warning(
+            "Anthropic adaptive thinking on model %s is sent with no effort: "
+            "none is measured for it, so its thinking is bounded only by "
+            "max_tokens and can cut the answer there (#3243)",
+            model,
+        )
+
     def _configured_thinking_mode(self) -> str:
         """ProviderConfig.thinking_mode, normalised; None reads as "off"."""
         return (self.config.thinking_mode or "off").strip().lower()
@@ -368,14 +419,14 @@ class AnthropicProvider(BaseLLMProvider):
         Modes (from ProviderConfig.thinking_mode, default None → off):
         - "off"/None: thinking off. Each model is sent the control measured for
           it: ``{"type": "disabled"}`` on opus-5, ``output_config.effort:
-          "low"`` on opus-5-5, fable-5-1 and sonnet-5-5 (on fable-5-1 that
-          lowers thinking rather than removing it), and no key on every model
-          not measured
-          either way. This is the shipped default.
+          "low"`` on opus-5-5, fable-5-1 and sonnet-5-5 (on fable-5-1 and
+          sonnet-5-5 that lowers thinking rather than removing it), and no key
+          on every model not measured either way. This is the shipped default.
         - "adaptive": ``{"type": "adaptive"}`` — the mechanism on Claude 4.6+
           (``budget_tokens`` is deprecated on 4.6 and a 400 on 4.7+; the
-          model decides how much to think). A model that rejects it (4.5 and
-          older) is sent "enabled" instead.
+          model decides how much to think). The request build adds the
+          model's measured effort (``_ADAPTIVE_EFFORT``, #3243) beside it. A
+          model that rejects it (4.5 and older) is sent "enabled" instead.
         - "enabled": ``{"type": "enabled", "budget_tokens": N}`` — accepted
           through opus/sonnet 4.6 and haiku 4.5. A model that rejects
           ``budget_tokens`` (4.7+, an unlisted family, a version above its
@@ -389,10 +440,10 @@ class AnthropicProvider(BaseLLMProvider):
         A configuration that cannot leave ``_THINKING_MIN_ANSWER_TOKENS`` for
         the visible answer is never sent: the call is downgraded to the
         model's thinking-off control, with a warning naming it. That control
-        removed thinking where measured on opus-5, opus-5-5 and sonnet-5-5
-        but only lowers it on fable-5-1, and on an unmeasured model it is no
-        key, so there the
-        downgraded call can still think inside ``max_tokens``. An unknown mode
+        removed thinking where measured on opus-5 and opus-5-5 but only lowers
+        it on fable-5-1 and sonnet-5-5, and on an unmeasured model it is no
+        key, so there the downgraded call can still think inside
+        ``max_tokens``. An unknown mode
         is thinking off too, with the same naming.
         """
         mode = self._configured_thinking_mode()
@@ -405,13 +456,15 @@ class AnthropicProvider(BaseLLMProvider):
         parsed = self._claude_version(model) is not None
         if parsed and mode == "enabled" and not self._accepts_budget_tokens(model):
             mode = "adaptive"
+            effort = self._adaptive_effort(model)
             self._log_thinking_substitution(
                 model,
                 configured,
                 "ANTHROPIC_THINKING_MODE=enabled: model %s rejects budget_tokens "
                 "(a 400), so its thinking requests use adaptive thinking "
-                "instead; ANTHROPIC_THINKING_BUDGET_TOKENS does not apply to it "
-                "(#1756)",
+                + (f"with effort {effort} " if effort else "")
+                + "instead; ANTHROPIC_THINKING_BUDGET_TOKENS does not apply to "
+                "it (#1756)",
             )
         elif (
             parsed and mode == "adaptive" and not self._accepts_adaptive_thinking(model)
@@ -810,6 +863,15 @@ class AnthropicProvider(BaseLLMProvider):
         if thinking_param is not None:
             request_body["thinking"] = thinking_param
             thinking_sent = thinking_param["type"]
+            if thinking_param["type"] == "adaptive":
+                # Beside the param, after the forced refusal, so a refused
+                # call carries only its OFF control (#3243).
+                effort = self._adaptive_effort(selected_model)
+                if effort is not None:
+                    request_body.setdefault("output_config", {})["effort"] = effort
+                    thinking_sent = f"adaptive, output_config.effort={effort}"
+                else:
+                    self._log_adaptive_unbounded(selected_model)
             # Thinking is incompatible with temperature modification —
             # only the default (1) is accepted when thinking is on.
             if "temperature" in request_body:
