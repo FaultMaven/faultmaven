@@ -86,7 +86,7 @@ _CPU_SHARE = min(1.0, _CORES / (max(2, int(_CORES)) + PREPARATION_SLOTS + GATE_S
 #: 2026-12-03), over 10 starts each. On 48 cores with no CPU quota under a load
 #: average of 9-13 from other work, the imports took 0.67-1.15 s of CPU, and
 #: spawn to ``ready`` 0.70-1.08 s. The slowest import's CPU at the worst share
-#: (a quarter of two cores) is about 4.6 s, past this (4 s). On a two-CPU quota
+#: (a quarter of a core, on two cores) is about 4.6 s, past this (4 s). On a two-CPU quota
 #: with seven busy loops standing in for the other slots, spawn to ``ready``
 #: took a median of 3.19 s and at most 3.68 s: inside this (4 s) for that
 #: sample, not as a derived bound, and past 0.75 of it (3 s).
