@@ -388,6 +388,22 @@ _SHAPE_PLACEHOLDER_RE = re.compile(
 _CLOSED_REFERENCE_RE = re.compile(r"<[^<>]*>|\$\{[^}]*\}|\{\{[^}]*\}\}|\[[^\]]*\]")
 #: How many line numbers one message lists before it says how many more.
 _MAX_LINES_LISTED = 10
+# A credential URL's userinfo written as a regex (a masking ``sed``, #3240): a
+# user of atoms or a plain name, and a password made wholly of regex atoms, no
+# literal, so ``Pa$$[w0rd]+`` or ``p@ss(w0rd)`` stays a password. An atom is
+# a repeated class (one no word can spell: negated, or holding a range, ``\w``
+# or ``[:alnum:]``), ``.`` or ``\w``; a backreference; or a group of repeated
+# ones.
+_RX_QUANTIFIER = r"(?:[*+]\??|\{\d+,\d*\}\??)"
+_RX_REPEATED = (
+    r"(?:\[(?:\^[^\]\s]+|[^\]\s]*(?:[A-Za-z0-9]-[A-Za-z0-9]|\\[wsdWSD]"
+    rf"|\[:[a-z]+:\])[^\]\s]*)\]|\.|\\[wsdWSD]){_RX_QUANTIFIER}"
+)
+_RX_ATOM = (
+    rf"(?:{_RX_REPEATED}|\\[1-9]"
+    rf"|\\?\((?:\?:)?(?:{_RX_REPEATED})+\\?\){_RX_QUANTIFIER}?)"
+)
+_REGEX_USERINFO_RE = re.compile(rf"(?:(?:{_RX_ATOM})+|[A-Za-z0-9_.-]*):(?:{_RX_ATOM})+")
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -415,6 +431,14 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
         return ".".join(content[span.start : end].split(".")[:3])
     prefix = _TOKEN_PREFIX_RE.match(text)
     return text[prefix.end() :] if prefix else text
+
+
+def _regex_userinfo(content: str, span: RedactionSpan) -> bool:
+    """Whether a credential URL's whole userinfo (``//`` to the last ``@``)
+    is a regex (``_REGEX_USERINFO_RE``): judged whole, as ``[^:]`` holds the
+    ``:`` that ``_secret_portion`` cuts at."""
+    userinfo = json_unescaped(content[span.start : span.end]).split("//", 1)[-1]
+    return _REGEX_USERINFO_RE.fullmatch(userinfo[: userinfo.rfind("@")]) is not None
 
 
 def _is_placeholder(value: str) -> bool:
@@ -494,6 +518,24 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
             and _key_material_after_begin(content, span.start + begin.end())
             >= _KEY_MATERIAL_MIN
         )
+    if entity_type in ("DATABASE_URL", "CREDENTIAL_URL") and _regex_userinfo(
+        content, span
+    ):
+        # A regex holds no credential. Its host stops at a ``/``, so it can
+        # end in the next URL's ``scheme:``, a sed's replacement (#3240): that
+        # URL, read on from the ``@``, is judged in its place. One step only: a
+        # URL that one swallows starts past this span, a detection of its own.
+        swallowed = None
+        if content.startswith("//", span.end):
+            shape = next(p for p in _SHAPE_PATTERNS if p.entity_type == entity_type)
+            swallowed = shape.regex.search(
+                content, content.rfind("@", span.start, span.end) + 1
+            )
+        if swallowed is None or swallowed.start() >= span.end:
+            return False
+        span = RedactionSpan(swallowed.start(), swallowed.end(), entity_type)
+        if _regex_userinfo(content, span):
+            return False
     portion = _secret_portion(entity_type, content, span)
     if not portion:
         return False  # a URL with a user and no password holds no credential
