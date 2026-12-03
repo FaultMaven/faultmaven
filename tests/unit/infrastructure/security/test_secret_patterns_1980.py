@@ -2761,6 +2761,33 @@ _HOSTILE = {
     "suffix-inner-keys": (lambda n: "password_x=" + "apassword=" * n, 64, 1),
     "suffix-long-value": (lambda n: "password_x=" + "pass" * n, 128, 1),
     "suffix-two-phases": (lambda n: "password2=10.0.0.5mysql -phunter2 " * n, 32, 1),
+    # #3212: escaped quote tokens. A run of them with no close, a long
+    # backslash run before a quote (past the 7 a token holds), escaped keys
+    # with no value, backticks; tokens of distinct lengths, which uncapped
+    # each read to the end of the line, and tokens cycling 0-7 backslashes;
+    # member arrays left open, bare and of strings.
+    "escaped-quote-run": (lambda n: "password: " + '\\"' * n, 256, 1),
+    "escaped-quote-backslash-run": (lambda n: "password: " + "\\" * n + '"x', 512, 1),
+    "escaped-keys-without-values": (lambda n: '\\"password\\": ' * n, 64, 1),
+    "backtick-run": (lambda n: "password: " + "`" * n, 512, 1),
+    "escaped-quote-distinct-lengths": (
+        lambda n: " ".join(
+            "password: " + "\\" * i + '"x' for i in range(1, int((2 * n) ** 0.5))
+        ),
+        2048,
+        1,
+    ),
+    "escaped-quote-cycling-depths": (
+        lambda n: " ".join("password: " + "\\" * (i % 8) + '"x' for i in range(n)),
+        64,
+        1,
+    ),
+    "member-open-arrays": (lambda n: '\\"token\\":[1,' * n, 64, 1),
+    "member-open-array-strings": (lambda n: '\\"token\\":[\\"a' * n, 64, 1),
+    # an exempt word after an escaped token, then tokens and closers glued
+    # with no blank; escaped values closing before a bare quote, glued.
+    "escaped-exemption-token-run": (lambda n: 'password: \\"no' + '\\",' * n, 256, 1),
+    "escaped-closes-before-quotes": (lambda n: 'password=\\"a b\\""' * n, 64, 1),
 }
 
 
@@ -3526,6 +3553,9 @@ _PACK = (
 #: families are not run on runbook bodies (#2012); this pins their precision
 #: on real procedure text, which the conversion preprocessor and logs see.
 #: A suffixed key (#3201) adds three, code and an awk program, not secrets.
+#: #3212 removes one: a backtick ends a value for the whole-value exemptions,
+#: so `false` in `automountServiceAccountToken: false` is a status word
+#: (k8s-rbac 369).
 _KEYED_ON_THE_PACK = [
     ("aws-iam-role-assumption-failure.md", 417, "TOKEN", "file://token.jwt"),
     ("aws-secrets-manager-throttling.md", 146, "SECRET", "cache.get_secret_string('my-secret-name')"),
@@ -3536,13 +3566,12 @@ _KEYED_ON_THE_PACK = [
     ("datadog-agent-no-metrics.md", 145, "API_KEY", '$DD_API_KEY"'),
     ("efs-mount-failure.md", 51, "TOKEN", '$TOKEN"'),
     ("eks-cluster-authentication.md", 26, "TOKEN", "AccessDenied:"),
-    ("k8s-rbac-forbidden.md", 369, "TOKEN", "false`"),
     ("prometheus-high-cardinality.md", 141, "API_KEY", "..."),
     ("terraform-plan-failures.md", 181, "SECRET", '"$2"\\nAWS_SESSION_TOKEN="$3}\')'),
 ]  # fmt: skip
 
 
-def test_the_keyed_families_read_twelve_spans_of_the_shipped_bodies():
+def test_the_keyed_families_read_eleven_spans_of_the_shipped_bodies():
     keyed = tuple(p for p in SECRET_PATTERNS if p.names_a_value)
     bodies = sorted(_PACK.rglob("*.md"))
     assert len(bodies) == 91
