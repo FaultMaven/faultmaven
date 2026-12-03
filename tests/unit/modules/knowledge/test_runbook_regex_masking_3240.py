@@ -2,27 +2,30 @@
 that masks connection strings, a ``grep`` for them) holds no credential: a
 warning, never a block.
 
-The rule (``_holds_credential``, ``_swallowed_is_real``) is narrow. The
+The rule (``_holds_credential``, ``_hides_a_credential``) is narrow. The
 userinfo is ``USER:PASS`` or ``:PASS``, PASS made only of ``[^C]+``/``[^C]*``
 (C one to four of ``@:/``), ``.*``/``.+`` (each optionally lazy),
 ``\\1``-``\\9``, or one of these in a group; USER the same or a plain name.
-The span holds no backslash but a backreference, nor do the two characters
-after it. A URL judged not real (placeholder or regex) whose host swallows the
-next URL's ``scheme:`` has that URL judged in its place, raw, from its ``//``
-up to the next whitespace or ``://`` under a stand-in scheme; a backslash
-there, but a backreference, makes it real, and one holding none that swallows
-the next scheme in turn hands the question down the chain.
+The exemption holds only if no URL window of the text (from each ``://``, in
+any JSON spelling, to the next whitespace or ``://``, read under a stand-in
+scheme) holds a credential or a backslash but a backreference: a glued or
+swallowed scheme can hide a URL the regex was all ``main`` blocked by. A
+placeholder or user-only URL whose host swallows the next URL's ``scheme:``
+has that URL judged by its window, a backslash counting only in its userinfo.
 
 The governing property (P1): nothing ``main`` blocks becomes a warning, unless
 its only blocking URL is a regex userinfo by the grammar and ``main`` would not
-block the real URL standing alone in the same wrapper. ``main`` is read here by
-putting its rule back (``_main_rule``)."""
+block the real URL standing alone in the same wrapper; and nothing ``main``
+passes becomes a block, unless a swallowed URL's own userinfo is real.
+``main`` is read here by putting its rule back (``_on_main``)."""
 
 from __future__ import annotations
 
 import itertools
 import json
 import random
+import re
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Tuple
@@ -42,22 +45,18 @@ Q = '"'
 PW = "S3cretPw9"
 
 
-def _main_rule(entity_type, content, span):
-    """``main``'s rule for a credential URL (``_shape_is_real`` at 41d92f946):
-    real unless its password is empty or a placeholder."""
-    portion = rv._secret_portion(entity_type, content, span)
-    return bool(portion) and not rv._is_placeholder(portion)
-
-
 @contextmanager
 def _on_main() -> Iterator[None]:
-    """``main``: its rule, and no swallowed URL judged."""
-    saved = rv._holds_credential, rv._swallowed_is_real
-    rv._holds_credential, rv._swallowed_is_real = _main_rule, lambda *_: False
+    """``main``: a masking regex is a credential, and no swallowed URL is read."""
+    names = ("_hides_a_credential", "_window_is_real", "_NOT_BACKREFERENCE_RE")
+    saved = [getattr(rv, name) for name in names]
+    rv._hides_a_credential, rv._window_is_real = (lambda _: True), (lambda _: False)
+    rv._NOT_BACKREFERENCE_RE = re.compile("(?!)")
     try:
         yield
     finally:
-        rv._holds_credential, rv._swallowed_is_real = saved
+        for name, value in zip(names, saved):
+            setattr(rv, name, value)
 
 
 def _blocks(text: str) -> bool:
@@ -147,6 +146,58 @@ def test_a_real_password_past_a_regex_or_placeholder_is_refused(line):
     assert errors
 
 
+#: A URL whose scheme is glued on (``-``, ``.``, ``+``, a digit), which the
+#: shapes do not see, beside a masking regex: ``main`` blocked it through the
+#: regex alone, so it stays a block, on the regex's line or the next, raw or
+#: JSON-escaped (F1 of the review).
+GLUED = [
+    line
+    for glue in ("-", ".", "+", "1")
+    for line in (
+        "sed 's|postgres://[^:]+:[^@]+@|https://h/"
+        + glue
+        + "https://admin:"
+        + PW
+        + "@h|g' f",
+        MASKING[0] + " && curl -s " + glue + "https://admin:" + PW + "@h/x",
+        MASKING[0] + "\ncurl -s " + glue + "https://admin:" + PW + "@h/x",
+        MASKING[2]
+        + '\n{"c":"'
+        + glue
+        + "https:"
+        + B
+        + "/"
+        + B
+        + "/admin:"
+        + PW
+        + '@h"}',
+    )
+]
+
+
+@pytest.mark.parametrize("line", GLUED)
+def test_a_glued_url_beside_a_masking_regex_is_refused(line):
+    assert _main_blocks(_body(line))
+    errors, _warnings = find_security_hazards(_body(line))
+    assert errors
+
+
+#: Compact JSON configs: a user-only or placeholder URL whose host runs on
+#: through the next field's ``scheme:``, a backslash later in the window but
+#: not in that URL's userinfo. Each keeps ``main``'s verdict (F2).
+CONFIGS = [
+    '{"database_url":"postgres://app' + userinfo + '@db:5432","health":'
+    '"http://localhost:8080/health","log_dir":"C:' + B + B + 'logs"}'
+    for userinfo in ("", ":<DB_PASSWORD>")
+]
+
+
+@pytest.mark.parametrize("config", CONFIGS)
+def test_a_config_keeps_mains_verdict(config):
+    assert find_security_hazards(_body(config))[0] == []
+    assert not _main_blocks(_body(config))
+
+
 #: Passwords that look like a regex and are not one by the grammar: a literal
 #: beside a token, a bracketed word in any script, a class that is not ``[^``
 #: over ``@:/``, a group of a literal. Each a block, as on main.
@@ -216,9 +267,9 @@ def test_the_stated_limits_are_still_refused(line):
 # --- P1: the differential oracle ----------------------------------------------
 
 
-def _relaxed(text: str) -> bool:
-    """Whether ``main`` blocks ``text`` and the rule does not."""
-    return not _blocks(text) and _main_blocks(text)
+def _differs(text: str) -> bool:
+    """Whether the rule's verdict on ``text`` is not ``main``'s."""
+    return _blocks(text) != _main_blocks(text)
 
 
 #: The pack runbooks and generated runbook snippets (#3212's corpus): shell
@@ -360,10 +411,11 @@ def _corpus() -> List[Tuple[str, str]]:
     return texts
 
 
-def test_the_corpus_keeps_every_block_main_gives():
+def test_the_corpus_gets_mains_verdicts():
+    """No masking regex, and no URL swallowed: every verdict is ``main``'s."""
     texts = _corpus()
     assert len(texts) >= 690
-    assert [name for name, text in texts if _relaxed(text)] == []
+    assert [name for name, text in texts if _differs(text)] == []
 
 
 #: The fuzz: regex and placeholder URLs, separators, and a real URL in every
@@ -451,14 +503,32 @@ def _fuzz_cases() -> List[Tuple[Tuple[str, ...], Tuple[str, ...], str]]:
 
 
 @pytest.mark.parametrize("wrap", sorted(_WRAPS))
-def test_the_fuzz_finds_no_real_url_main_refuses_that_now_passes(wrap):
+def test_the_fuzz_differs_from_main_only_as_stated(wrap):
+    """A text ``main`` blocks may pass only if ``main`` would not block its real
+    URL standing alone; one ``main`` passes may block only if a URL is
+    swallowed with a real userinfo: its real URL, or the swallowed URL under a
+    stand-in scheme, blocks alone, or a backslash but a backreference stands in it up to
+    its last ``@`` (the userinfo the shapes read)."""
     wrapper = _WRAPS[wrap]
-    regressions = []
+    kinds: Counter = Counter()
     for urls, seps, real in _fuzz_cases():
-        text = _body(wrapper("".join(u + s for u, s in zip(urls, seps)) + real))
-        if _relaxed(text) and _main_blocks(_body(wrapper(real))):
-            regressions.append(text)
-    assert regressions == []
+        swallowed = "".join(u + s for u, s in zip(urls, seps))[len(urls[0]) :] + real
+        text = _body(wrapper(urls[0] + swallowed))
+        if not _differs(text):
+            continue
+        alone = _main_blocks(_body(wrapper(real)))
+        if _blocks(text):
+            userinfo = swallowed[: swallowed.rfind("@") + 1]
+            stand_in = "postgres:" + swallowed[swallowed.find("//") :]
+            stated = (
+                alone
+                or _main_blocks(_body(wrapper(stand_in)))
+                or re.search(r"\\(?![1-9])", userinfo)
+            )
+            kinds["tightened" if stated else text] += 1  # a swallowed real URL
+        else:
+            kinds["relaxed" if not alone else text] += 1
+    assert set(kinds) <= {"relaxed", "tightened"}, kinds
 
 
 # --- P3: growth ------------------------------------------------------------------
@@ -469,7 +539,8 @@ _INPUT_BOUND = 100_000
 #: next scheme; one swallowing a long tail of ``//x``, backslashes or letters;
 #: long, open and grouped classes; backreference and token runs; ``//`` alone.
 #: A window that ran to the next whitespace instead of the next ``://`` is
-#: quadratic on the chains, and so is a chain walked again from each link.
+#: quadratic on the chains; so is a text scanned again for each masking
+#: regex, or a ``\\u003a`` separator tried from each backslash of a run.
 _GROWTH_UNITS = [
     ("", "postgres://[^:]+:[^@]+@|", ""),
     ("", "postgres://[^:]+:[^@]+@x", ""),
@@ -486,6 +557,10 @@ _GROWTH_UNITS = [
     ("postgres://u:", B + "1", "@db"),
     ("postgres://", ".*", "x:.*@db"),
     ("", "//", ""),
+    ("postgres://[^:]+:[^@]+@", "h://@", ""),
+    ("grep -E 'postgres://[^:]+:[^@]+@' f ", B, "u003a//x"),
+    ("grep -E 'postgres://[^:]+:[^@]+@' f ", "a://", ""),
+    ("", "postgres://[^:]+:[^@]+@ ", ""),
 ]
 
 

@@ -20,6 +20,7 @@ repo's suite (the repos cannot import one another).
 """
 
 import bisect
+import functools
 import re
 from datetime import date
 from pathlib import Path
@@ -398,10 +399,10 @@ _RX_TOKEN = r"(?:\[\^[@:/]{1,4}\][*+]\??|\.[*+]\??|\\[1-9])"
 _RX_TOKENS = rf"(?:{_RX_TOKEN}|\({_RX_TOKEN}\))++"
 _MASKING_USERINFO_RE = re.compile(rf"(?:{_RX_TOKENS}|[A-Za-z0-9._-]++)?:{_RX_TOKENS}")
 _NOT_BACKREFERENCE_RE = re.compile(r"\\(?![1-9])")
-_WINDOW_END_RE = re.compile(r"\s|://")
-#: Each swallowed URL's verdict by the text and the position of its ``//``,
-#: a function of both: emptied as each scan starts, a chain is walked once.
-_SWALLOWED: Dict[Tuple[str, int], bool] = {}
+#: A URL's ``://`` in any JSON spelling; one URL's window ends at the next.
+_SEPARATOR = r"(?::|(?<!\\)\\+u003[aA])(?:\\*/|\\+u002[fF]){2}"
+_SEPARATOR_RE = re.compile(_SEPARATOR)
+_WINDOW_END_RE = re.compile(rf"\s|{_SEPARATOR}")
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -490,57 +491,54 @@ def _key_material_after_begin(content: str, position: int) -> int:
 
 
 def _holds_credential(entity_type: str, content: str, span: RedactionSpan) -> bool:
-    """Whether a credential URL holds one: its password is not empty or a
-    placeholder, nor its raw userinfo a masking regex with no backslash but
-    ``\\1``-``\\9`` in the span or the two characters after it (#3240)."""
-    raw = content[span.start : span.end]
-    userinfo = raw.split("//", 1)[-1]
-    if (
-        _MASKING_USERINFO_RE.fullmatch(userinfo[: userinfo.rfind("@")])
-        and not _NOT_BACKREFERENCE_RE.search(raw)
-        and "\\" not in content[span.end : span.end + 2]
-    ):
+    """Whether a credential URL's password is real, its raw userinfo no masking
+    regex (an escaped one is a block by ``_hides_a_credential``)."""
+    userinfo = content[span.start : span.end].split("//", 1)[-1]
+    if _MASKING_USERINFO_RE.fullmatch(userinfo[: userinfo.rfind("@")]):
         return False
     portion = _secret_portion(entity_type, content, span)
     return bool(portion) and not _is_placeholder(portion)
 
 
-def _swallowed_is_real(entity_type: str, content: str, at: int) -> bool:
-    """Whether the URL whose ``//`` is at ``at``, its scheme swallowed by a URL
-    holding no credential (a sed's replacement), holds one: read raw to the
-    next whitespace or ``://`` under a stand-in scheme (its own can start
-    mid-host, ``@-https:``), real on a backslash but a backreference. One
-    holding none whose host swallows the next scheme hands the question on;
-    a link is read once per scan (``_SWALLOWED``)."""
-    walked = []
-    while (known := _SWALLOWED.get((content, at))) is None:
-        walked.append(at)
-        end = _WINDOW_END_RE.search(content, at + 2)
-        window = "postgres:" + content[at : end.start() if end else None]
-        found = {m.span() for p in _URL_SHAPES for m in p.regex.finditer(window)}
-        real = _NOT_BACKREFERENCE_RE.search(window) is not None or any(
-            _holds_credential(entity_type, window, RedactionSpan(*s, entity_type))
-            for s in found  # one portion rule for both types: judged once
-        )
-        stops = {stop for _, stop in found}
-        if real or not end or end.group() != "://" or len(window) not in stops:
-            break
-        at = end.start() + 1
-    else:
-        real = known
-    for position in walked:
-        _SWALLOWED[(content, position)] = real
-    return real
+def _window_is_real(window: str) -> bool:
+    """Whether a URL read raw past its ``//`` under a stand-in scheme holds one."""
+    window = "postgres://" + window
+    found = {m.span() for p in _URL_SHAPES for m in p.regex.finditer(window)}
+    return any(
+        _holds_credential("DATABASE_URL", window, RedactionSpan(*at, ""))
+        for at in found
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _hides_a_credential(content: str) -> bool:
+    """Whether a URL window of ``content`` holds a credential, or a backslash but
+    a backreference: a masking regex may be all ``main`` blocked it by, as a
+    scheme glued on (``-https:``) hides a URL from the shapes (#3240)."""
+    for here in _SEPARATOR_RE.finditer(content):
+        end = _WINDOW_END_RE.search(content, here.end())
+        window = content[here.end() : end.start() if end else None]
+        if _NOT_BACKREFERENCE_RE.search(window) or _window_is_real(window):
+            return True
+    return False
 
 
 def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
     """Whether a shape detection holds a credential, not a placeholder."""
     if entity_type in ("DATABASE_URL", "CREDENTIAL_URL"):
-        return _holds_credential(entity_type, content, span) or (
-            content[span.end - 1] == ":"
-            and content.startswith("//", span.end)
-            and _swallowed_is_real(entity_type, content, span.end)
-        )
+        if _holds_credential(entity_type, content, span):
+            return True
+        portion = _secret_portion(entity_type, content, span)
+        if portion and not _is_placeholder(portion):  # a masking regex (#3240)
+            return _hides_a_credential(content)
+        # Its host can swallow the next URL's ``scheme:`` (a sed's replacement):
+        # that URL is real by its window or a backslash in its userinfo.
+        if content[span.end - 1] != ":" or not content.startswith("//", span.end):
+            return False
+        end = _WINDOW_END_RE.search(content, span.end + 2)
+        window = content[span.end + 2 : end.start() if end else None]
+        userinfo = window[: window.rfind("@") + 1]
+        return bool(_NOT_BACKREFERENCE_RE.search(userinfo)) or _window_is_real(window)
     if entity_type == "PRIVATE_KEY":
         # Key material between the BEGIN line and the END line (or the end of
         # the span), and on the lines a truncated key runs on through (F9): a
@@ -578,7 +576,6 @@ def _shape_findings(content: str) -> Dict[Tuple[str, bool], Set[int]]:
     own type, unless that detection is a placeholder and another inside it is
     real: then under the real one's type, on the real one's line.
     """
-    _SWALLOWED.clear()
     with decoding_kept():
         return _shape_findings_read(content)
 
