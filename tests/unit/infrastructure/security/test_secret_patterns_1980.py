@@ -2087,7 +2087,10 @@ def test_a_suffixed_key_in_a_suffixed_value_is_the_named_limit(text, tail):
 
 def _covered(text: str, patterns) -> set:
     covered: set = set()
-    for span in find_redaction_spans(text, patterns):
+    spans = find_redaction_spans(text, patterns)
+    assert all(a.end <= b.start for a, b in zip(spans, spans[1:]))  # in order
+    for span in spans:
+        assert 0 <= span.start < span.end <= len(text)  # a set misses -1
         covered.update(range(span.start, span.end))
     return covered
 
@@ -2660,6 +2663,14 @@ for _ in range(secret_patterns._DECODED_LEVELS):
     _FOUR_DEEP = json.dumps({"log": _FOUR_DEEP})
 _PAST_THE_LEVELS = json.dumps({"log": _FOUR_DEEP})
 
+
+def _nested(text: str) -> str:
+    """``text`` as a JSON string ``_DECODED_LEVELS`` deep."""
+    for _ in range(secret_patterns._DECODED_LEVELS):
+        text = json.dumps({"log": text})
+    return text
+
+
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
 #: escalation, if those cannot decide). Every payload stays under ~256 KB.
@@ -2847,6 +2858,18 @@ _HOSTILE = {
     "swallowed-trigger-cells": (lambda n: "password=" + "token," * n + " ok", 32, 1),
     "swallowed-keyed-cells": (lambda n: "password=" + "token:x," * n + " ok", 32, 1),
     "swallowed-glued-chain": (lambda n: "password=abc" + ",token: abc" * n, 32, 1),
+    # #3229: the same view at each decoded level: a glued chain of quoted keys
+    # four levels deep, and a second trigger written only with a ``\\u`` escape.
+    "decoded-swallowed-four-deep-chain": (
+        lambda n: _nested("password=a" + ',"token": "b"' * n),
+        4,
+        1,
+    ),
+    "decoded-only-second-trigger": (
+        lambda n: '{"log":"token=a' + ',\\"p\\u0061ssword\\": \\"b\\"' * n + '"}',
+        16,
+        1,
+    ),
 }
 
 

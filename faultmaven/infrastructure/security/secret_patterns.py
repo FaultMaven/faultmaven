@@ -1671,8 +1671,12 @@ def find_redaction_spans(
     reads is merged into the result, never fed back into its rounds, so every
     character it covers stays covered, a span typed as its first. A key glued
     by a word character (``abc.password:``, ``abc_password:``) stays in it.
+    Each decoded level is read by that view too, apart from main's reading
+    (``_swallowed_decoded``), and what it adds is merged the same way.
     """
-    return _swallowed(text, patterns, _find(text, patterns, 0))
+    spans = _swallowed(text, patterns, _find(text, patterns, 0))
+    with decoding_kept():
+        return _joined(text, patterns, spans, _swallowed_decoded(text, patterns, 0))
 
 
 def _find(
@@ -1793,13 +1797,25 @@ def _swallowed(
             position, first = key, first or key
     if not pieces:
         return spans
+    found = _read("".join(pieces) + text[position:], patterns, [], set())
+    return _joined(text, patterns, spans, [f for f in found if f.start >= first])
+
+
+def _joined(
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    spans: List[RedactionSpan],
+    found: List[RedactionSpan],
+) -> List[RedactionSpan]:
+    """``spans`` settled with what ``found`` adds, each naming a value: they
+    stand whole, typed as they were, so it only adds."""
     ends = [span.end for span in spans]
-    glued = set(ends) | {-span.start for span in spans}  # ends, and -starts
+    stops, starts = set(ends), {span.start for span in spans}  # 0 can be both
     added = [  # one glued to a span joins it: two placeholders read as one
-        (a - (a in glued), -b - (-b in glued), len(patterns), f.entity_type, True)
-        for f in _read("".join(pieces) + text[position:], patterns, [], set())
+        (a - (a in stops), -b - (b in starts), len(patterns), f.entity_type, True)
+        for f in found
         for a, b in [(f.start, f.end)]
-        if a >= first and not _within_a_span(spans, ends, a, b)
+        if not _within_a_span(spans, ends, a, b)
     ]
     if not added:
         return spans
@@ -1807,6 +1823,24 @@ def _swallowed(
     own = [(s.start, -s.end, -1, s.entity_type, False) for s in spans]
     every = set(range(len(patterns)))
     return _typed_as(_settle(text, patterns, own + added, every), spans)
+
+
+def _swallowed_decoded(
+    text: str, patterns: Sequence[RedactionPattern], level: int
+) -> List[RedactionSpan]:
+    """What ``_swallowed`` adds to ``_find`` at each decoded level of ``text``,
+    mapped to raw (``_mapped``). A level holding under two triggers adds
+    nothing, so it is not read; the levels below it still are."""
+    if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
+        return []
+    decoded, starts, pieces = _decoded(text)
+    view: List[RedactionSpan] = []
+    if _may_swallow(decoded):
+        spans = _find(decoded, patterns, level + 1)
+        found = _swallowed(decoded, patterns, spans)
+        view = [] if found is spans else found
+    below = _swallowed_decoded(decoded, patterns, level + 1)
+    return _mapped(view + below, starts, pieces)
 
 
 def _read(
@@ -1959,7 +1993,7 @@ def decoding_kept() -> Iterator[None]:
     """Within it, a text's literals are decoded once in this thread, however
     many pattern sets read it: the runbook gate reads one body by each shape."""
     outer = getattr(_KEPT, "texts", None)
-    _KEPT.texts = {}
+    _KEPT.texts = {} if outer is None else outer  # one open is kept
     try:
         yield
     finally:
@@ -2042,9 +2076,9 @@ def read_units(text: str) -> int:
     level of nesting the longest backslash run before a quote shows (one for
     ``\\"``, two for ``\\\\\\"``, ...). Nesting built with ``\\u`` escapes is
     undercounted (by up to 1.77x, #3212's delta). A text that may take
-    ``_swallowed``'s view, read once more, counts twice (#3229).
-    Measured, the worst case of a budget charged this stays at or below
-    main's (#3212, #3229)."""
+    ``_swallowed``'s view, read once more, counts twice (#3229); the view at
+    each decoded level is charged nothing more. Measured, the worst case of a
+    budget charged this stays at or below main's (#3212, #3229)."""
     units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units
@@ -2060,9 +2094,18 @@ def _decoded_candidates(
     ``text``'s literals, all read in one pass, mapped to the raw characters
     it covers in each literal, whole escapes. A candidate names a value: it
     never stands as a token in ``_merge``, so it cannot drop a raw span."""
-    found: List[_Candidate] = []
     decoded, starts, pieces = _decoded(text)
-    for span in _find(decoded, patterns, level + 1):
+    found = _mapped(_find(decoded, patterns, level + 1), starts, pieces)
+    return [(f.start, -f.end, len(patterns), f.entity_type, True) for f in found]
+
+
+def _mapped(
+    spans: List[RedactionSpan], starts: List[int], pieces: List[_Piece]
+) -> List[RedactionSpan]:
+    """Each of ``spans`` of a decoded text (``_decoding``), mapped to the raw
+    characters it covers in each literal, whole escapes."""
+    found: List[RedactionSpan] = []
+    for span in spans:
         index = bisect.bisect_right(starts, span.start) - 1
         ranges: List[List[int]] = []
         while index < len(pieces) and starts[index] < span.end:
@@ -2075,7 +2118,7 @@ def _decoded_candidates(
             elif plain is not None:
                 ranges.append([first, last])
             index += 1
-        found += [(a, -b, len(patterns), span.entity_type, True) for a, b in ranges]
+        found += [RedactionSpan(a, b, span.entity_type) for a, b in ranges]
     return found
 
 

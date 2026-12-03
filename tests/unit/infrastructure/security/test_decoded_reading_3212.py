@@ -44,7 +44,11 @@ def sanitizer() -> DataSanitizer:
     return DataSanitizer()
 
 
-def _covered(spans) -> set:
+def _covered(spans, text: str) -> set:
+    """The positions ``spans`` cover, each span inside ``text``, in order,
+    apart: a position set alone misses a span at -1 or past the end."""
+    assert all(0 <= s.start < s.end <= len(text) for s in spans)
+    assert all(a.end <= b.start for a, b in zip(spans, spans[1:]))
     return {i for s in spans for i in range(s.start, s.end)}
 
 
@@ -188,8 +192,8 @@ def test_every_character_the_raw_reading_covers_stays_covered(name, seed):
     patterns = _SETS[name]
     lost, added = [], 0
     for text in _corpus(seed) + (_escaped_negatives() if seed == 1 else []):
-        main = _covered(_raw(text, patterns))
-        new = _covered(find_redaction_spans(text, patterns))
+        main = _covered(_raw(text, patterns), text)
+        new = _covered(find_redaction_spans(text, patterns), text)
         if main - new:
             lost.append(text)
         added += bool(new - main)
@@ -243,7 +247,7 @@ NESTED = [
 @pytest.mark.parametrize("text,secrets", NESTED)
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_nested_secret_is_read(name, text, secrets):
-    covered = _covered(find_redaction_spans(text, _SETS[name]))
+    covered = _covered(find_redaction_spans(text, _SETS[name]), text)
     for secret in secrets:
         at = text.index(secret)
         assert set(range(at, at + len(secret))) <= covered, secret
@@ -252,7 +256,7 @@ def test_a_nested_secret_is_read(name, text, secrets):
 def test_main_left_the_nested_secrets_in_clear():
     """The reason for the pass: main's reading leaves each of these in clear."""
     for text, secrets in NESTED[:1] + NESTED[3:9]:
-        main = _covered(_raw(text, SANITIZER_PATTERNS))
+        main = _covered(_raw(text, SANITIZER_PATTERNS), text)
         at = text.index(secrets[0])
         assert not set(range(at, at + len(secrets[0]))) <= main, text
 
