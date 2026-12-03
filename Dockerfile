@@ -15,6 +15,13 @@ RUN apt-get update && apt-get install -y \
     git \
     && rm -rf /var/lib/apt/lists/*
 
+# Compile the standard library: the base image ships it with no bytecode, and
+# with PYTHONDONTWRITEBYTECODE set every worker spawn recompiled what it imports
+# (#3212). As root, so the runtime user only reads it. pip compiles what it
+# installs into site-packages; lib-dynload holds extension modules only.
+RUN python -m compileall -q -x '/site-packages/' \
+    "$(python -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')"
+
 # The base's pip vendors an old CA bundle: PIP_CERT, and the link after the last install, make every pip verify against the OS store.
 # Never ENV a TLS root variable the app owns (tls_root_set.py, #2692): any value but the set's own file, a byte copy of it, or an SSL_CERT_DIR with no hashed entry refuses the start.
 ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt

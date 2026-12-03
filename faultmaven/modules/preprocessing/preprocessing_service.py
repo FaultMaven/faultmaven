@@ -86,8 +86,8 @@ TIER1_SLOT_WAIT_SECONDS = 2.0
 
 #: Spawn to ``ready``: the interpreter and imports. In the image, over 100
 #: starts, one, four and eight at once, on 48 cores with no CPU quota under a
-#: load average of about 10 from other work: median 1.20-1.44 s, at most
-#: 1.87 s; about 1.07x the slowest (#3212, 2026-12-03).
+#: load average of 9-12 from other work: median 0.71-0.90 s, at most 1.21 s;
+#: about 1.65x the slowest (#3212, 2026-12-03).
 TIER1_START_SECONDS = 2.0
 
 #: Each transfer, the request in and the result out. At the 10 MB upload
