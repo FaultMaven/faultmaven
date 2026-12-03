@@ -225,7 +225,7 @@ control. A sending role on such a model is warned at startup and reported by
 under `adaptive` (or `enabled` substituted to it) also carries the effort
 measured for its exact model in `_ADAPTIVE_EFFORT` (`medium` on sonnet-5-5,
 #3243); a model without a cell is sent none, so its thinking is bounded only
-by `max_tokens`, and is warned once per process. Matrix and ceilings:
+by `max_tokens`, and is warned once per model id per process. Matrix and ceilings:
 `docs/reference/llm-model-capabilities.md` §"Anthropic request shape".
 
 ## Stop reasons and truncation

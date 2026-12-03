@@ -40,6 +40,13 @@ from faultmaven.infrastructure.llm.providers.base import ProviderConfig
 from tests.model_content import vetted, vetted_kwargs
 
 
+@pytest.fixture(autouse=True)
+def _fresh_adaptive_warning_memory(monkeypatch):
+    """The no-effort WARNING is once per model id per process (#3243): every
+    test starts with none sent."""
+    monkeypatch.setattr(AnthropicProvider, "_ADAPTIVE_UNBOUNDED_LOGGED", set())
+
+
 def _config(thinking_mode=None, thinking_budget_tokens=None):
     return ProviderConfig(
         name="anthropic",
@@ -1430,7 +1437,6 @@ class TestAdaptiveEffort:
     def _fresh_log_memory(self, monkeypatch):
         monkeypatch.setattr(AnthropicProvider, "_THINKING_SUBSTITUTION_LOGGED", set())
         monkeypatch.setattr(AnthropicProvider, "_REQUEST_SHAPE_LOGGED", set())
-        monkeypatch.setattr(AnthropicProvider, "_ADAPTIVE_UNBOUNDED_LOGGED", set())
 
     async def _body(self, model, mode, *, tools=True, **kwargs):
         provider = AnthropicProvider(_model_config(model, mode))
@@ -1497,6 +1503,20 @@ class TestAdaptiveEffort:
         assert "thinking" not in body
         assert body["output_config"] == _EFFORT_LOW
 
+    async def test_forced_refusal_carries_no_adaptive_effort(self, monkeypatch):
+        """A cell on a model that accepts forcing: the refused call carries
+        only its OFF control, never the effort (the merge follows the
+        refusal)."""
+        monkeypatch.setattr(
+            AnthropicProvider, "_ADAPTIVE_EFFORT", {("opus", (5, 0)): "medium"}
+        )
+
+        body = await self._body("claude-opus-5", "adaptive", tool_choice="required")
+
+        assert body["tool_choice"] == {"type": "any"}
+        assert body["thinking"] == _DISABLED
+        assert "output_config" not in body
+
     async def test_model_without_a_cell_is_sent_no_effort_and_warned_once(self, caplog):
         with caplog.at_level("WARNING"):
             for _ in range(2):
@@ -1516,11 +1536,15 @@ class TestAdaptiveEffort:
         ]
         assert sent == ["adaptive, output_config.effort=medium"]
 
-    async def test_shape_line_names_the_effort(self, caplog):
+    @pytest.mark.parametrize(
+        ("mode", "named"), [("adaptive", True), ("enabled", True), ("off", False)]
+    )
+    async def test_shape_line_names_the_effort_only_when_adaptive_can_be_sent(
+        self, mode, named, caplog
+    ):
         with caplog.at_level("INFO"):
-            await self._body("claude-sonnet-5-5", "adaptive")
+            await self._body("claude-sonnet-5-5", mode)
 
         (line,) = [r for r in caplog.records if "(#1695)" in r.getMessage()]
-        assert (
-            "adaptive thinking is sent with effort medium (#3243)" in line.getMessage()
-        )
+        note = "adaptive thinking is sent with effort medium (#3243)"
+        assert (note in line.getMessage()) is named

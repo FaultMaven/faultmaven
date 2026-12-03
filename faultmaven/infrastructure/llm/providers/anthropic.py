@@ -199,9 +199,13 @@ class AnthropicProvider(BaseLLMProvider):
     #     is high.
     #   adaptive + `output_config.effort: medium`: 0 of 5 cut, at most 5348
     #     output tokens (1232-1711 thinking), 31-34 s.
-    # Measured at max_tokens 8000 on one request, never beside echoed thinking
-    # blocks; a smaller cap is not covered. `low` is the model's OFF control,
-    # so it would make adaptive mode the same as off here.
+    # Measured at max_tokens 8000 on one request (the tool loop's cap), at
+    # iteration 0. A smaller cap is not covered, but no effort there means the
+    # default (high), never less thinking than medium. Later iterations echo
+    # thinking blocks, which are valid on any call with thinking enabled; the
+    # effort does not change that, and withholding it would send those
+    # iterations the measured cut-prone shape. `low` is the model's OFF
+    # control, so it would make adaptive mode the same as off here.
     # Keyed and moved like _THINKING_OFF_CONTROL: an exact parsed (family,
     # version), and only on a measured cell, since an unmeasured effort could
     # 400 every call. Every other model is sent adaptive with no effort, as
@@ -333,9 +337,10 @@ class AnthropicProvider(BaseLLMProvider):
 
         An unparseable id gets a WARNING, because it takes the reduced shape by
         default rather than by measurement. A parsed model above a ceiling gets
-        an INFO naming what is dropped, and, when the model has a measured OFF
-        control (#1800), how thinking off is sent. A model that accepts both
-        and has no OFF control logs nothing.
+        an INFO naming what is dropped, how thinking off is sent when the
+        model has a measured OFF control (#1800), and, when the configured
+        mode can send adaptive thinking, the effort measured beside it
+        (#3243). A model that accepts both and has neither logs nothing.
         """
         if model in self._REQUEST_SHAPE_LOGGED:
             return
@@ -358,7 +363,10 @@ class AnthropicProvider(BaseLLMProvider):
         if off_cell is not None:
             notes.append(f"thinking off is sent as {off_cell.label} (#1800)")
         effort = self._adaptive_effort(model)
-        if effort is not None:
+        if effort is not None and self._configured_thinking_mode() in (
+            "adaptive",
+            "enabled",
+        ):
             notes.append(f"adaptive thinking is sent with effort {effort} (#3243)")
         if notes:
             self.logger.info("Anthropic model %s: %s (#1695)", model, "; ".join(notes))
