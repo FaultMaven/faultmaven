@@ -84,8 +84,12 @@ TIER1_SLOTS = max(2, int(index_cores()))
 #: Past it, the preview with ``busy_fallback``: the server was busy.
 TIER1_SLOT_WAIT_SECONDS = 2.0
 
-#: Spawn to ``ready``: the interpreter and imports. Over 100 starts, one, four
-#: and eight at once: median 125-136 ms, at most 254 ms; about 8x the slowest.
+#: Spawn to ``ready``: the interpreter and imports. In the image (#3212,
+#: 2026-12-03), on 48 cores with no CPU quota under a load average of 9-13
+#: from other work, over 100 starts, one, four and eight at once: median
+#: 0.71-0.90 s, at most 1.21 s. On a two-CPU quota with seven busy loops
+#: standing in for the other slots, over 10 starts: median 2.80 s, at most
+#: 3.29 s, past this bound (before the image held bytecode: 5.60 s, 5.88 s).
 TIER1_START_SECONDS = 2.0
 
 #: Each transfer, the request in and the result out. At the 10 MB upload

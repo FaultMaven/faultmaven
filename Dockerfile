@@ -15,6 +15,16 @@ RUN apt-get update && apt-get install -y \
     git \
     && rm -rf /var/lib/apt/lists/*
 
+# Compile the standard library: the base image ships it with no bytecode, and
+# with PYTHONDONTWRITEBYTECODE set every worker spawn recompiled what it imports
+# (#3212). As root, so the runtime user only reads it. pip compiles what it
+# installs into site-packages; lib-dynload holds extension modules only.
+# unchecked-hash: an image's sources never change, so a cache is read without
+# a check that a later mtime change (a normalizing build or conversion) would
+# fail; nothing rewrites one at runtime. Tested: test_dockerfile_precompiles_bytecode.py.
+RUN python -m compileall -q --invalidation-mode unchecked-hash -x '/site-packages/' \
+    "$(python -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')"
+
 # The base's pip vendors an old CA bundle: PIP_CERT, and the link after the last install, make every pip verify against the OS store.
 # Never ENV a TLS root variable the app owns (tls_root_set.py, #2692): any value but the set's own file, a byte copy of it, or an SSL_CERT_DIR with no hashed entry refuses the start.
 ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt
@@ -126,6 +136,17 @@ RUN --mount=type=bind,source=scripts/check_image_trust_store.py,target=/tmp/chec
 RUN --mount=type=bind,source=scripts/check_pip_root_set.py,target=/tmp/check_pip_root_set.py \
     python /tmp/check_pip_root_set.py
 USER faultmaven
+
+# Compile the application code. Workers start as `python -m` from /app (cwd
+# first on sys.path, worker_process.py), so they import /app/faultmaven, not the
+# site-packages copy pip compiled; with PYTHONDONTWRITEBYTECODE set, nothing
+# writes its bytecode at runtime, and every spawn would recompile its imports.
+# The variable stops runtime writes only: a worker still reads __pycache__.
+# Run as the runtime user, who owns the copied tree, so it owns the caches.
+# unchecked-hash as above: a source file changed inside a running container is
+# not read until its __pycache__ entry is removed. -f rewrites any cache the
+# build context carried in (a local checkout's), which is timestamp-checked.
+RUN python -m compileall -q -f --invalidation-mode unchecked-hash /app/faultmaven
 
 # Container runtime defaults. With no explicit config the app applies the
 # zero-config "local" preset, which is tuned for a laptop (127.0.0.1:8000,
