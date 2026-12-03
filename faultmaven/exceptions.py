@@ -1011,6 +1011,23 @@ class LLMOutputFloorError(LLMException):
     """
 
 
+class TruncationRetryUnaffordable(LLMException):
+    """A cut call's one retry at a bigger cap does not fit the turn (#3238).
+
+    Raised by ``generate_with_truncation_retry`` only for a caller that asks
+    for it (``raise_if_unaffordable``), before the retry is sent: what is left
+    of the turn is less than the cut attempt took, and the retry, at a bigger
+    cap, cannot take less. ``attempt_seconds`` is that measured cost, so the
+    caller's next step can be judged by it. A starved floored attempt's
+    ``LLMOutputFloorError`` is its ``__cause__``. Non-retryable: retrying is
+    what was refused.
+    """
+
+    def __init__(self, message: str, *, attempt_seconds: float):
+        self.attempt_seconds = attempt_seconds
+        super().__init__(message, retryable=False)
+
+
 class CallShapeUnsupported(LLMException):
     """A provider's transport cannot carry this CALL's shape (#2016).
 
@@ -1057,6 +1074,11 @@ class ToolCallingUnsupportedError(LLMException):
     ``deadlines_spent`` is what the tool loop's failing send spent, as
     deadlines per provider configuration (the dispatch's key: label and
     model); the fallback ladders count it (#2319).
+
+    ``unaffordable_seconds`` is set when the loop failed because a cut call's
+    retry did not fit the turn (``TruncationRetryUnaffordable``, #3238): the
+    measured cost of that call, which the fallback's first attempt must also
+    fit before it starts.
     """
 
     def __init__(
@@ -1066,10 +1088,12 @@ class ToolCallingUnsupportedError(LLMException):
         model: Optional[str] = None,
         *,
         deadlines_spent: Optional[Mapping[str, int]] = None,
+        unaffordable_seconds: Optional[float] = None,
     ):
         self.provider = provider
         self.model = model
         self.deadlines_spent: Dict[str, int] = dict(deadlines_spent or {})
+        self.unaffordable_seconds = unaffordable_seconds
         super().__init__(
             message,
             retryable=False,

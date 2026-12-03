@@ -1057,6 +1057,7 @@ class LLMErrorHandler:
         self,
         operation: Callable[[], Awaitable[T]],
         prior_deadlines: Mapping[str, int] = MappingProxyType({}),
+        first_attempt_seconds: Optional[float] = None,
     ) -> Tuple[Optional[T], Optional[ErrorResult]]:
         """
         Execute operation with automatic retry on transient errors.
@@ -1101,9 +1102,17 @@ class LLMErrorHandler:
         failure on another provider configuration never spends it. Empty,
         every attempt counts exactly as it always has.
 
+        ``first_attempt_seconds`` is what the tool loop measured for a cut call
+        whose retry the turn could not afford (#3238). The first attempt is
+        not started unless it fits too, since it asks for the same answer;
+        refused, the ladder ends ``TURN_BUDGET_EXHAUSTED`` at once instead of
+        spending the rest of the turn on an attempt clamped short of it.
+        ``None``, the first attempt always starts.
+
         Args:
             operation: Async operation to execute
             prior_deadlines: Deadlines already spent, by send key
+            first_attempt_seconds: The least the first attempt is known to cost
 
         Returns:
             Tuple of (result, error_result) where result is None if all attempts failed
@@ -1115,6 +1124,23 @@ class LLMErrorHandler:
         # handler serves every turn in the process, so an instance attribute
         # would leak one case's hung provider into another case's budgeting.
         worst_attempt_seconds = 0.0
+
+        if first_attempt_seconds is not None and not can_afford_next_attempt(
+            spendable_turn_budget(), 0.0, first_attempt_seconds
+        ):
+            logger.warning(
+                "Turn budget cannot fit a first attempt of %.1fs; not starting it.",
+                first_attempt_seconds,
+            )
+            return None, ErrorResult(
+                action=ErrorAction.FAIL,
+                message=(
+                    "The request budget left cannot fit another answer. Please "
+                    "try again in a few minutes."
+                ),
+                error_code=TURN_BUDGET_EXHAUSTED,
+                retry_count=0,
+            )
 
         while retry_count <= self.config.max_retries:
             spendable = spendable_turn_budget()

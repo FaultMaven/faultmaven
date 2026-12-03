@@ -97,7 +97,8 @@ attribute in :data:`SAFE_ATTRS`, off any receiver (``e.status_code``,
 ``e.lookup``, the fixed label (``user_id``, ``username`` or ``email``) our code
 sets on ``UserLookupFailed``, whose ``identifier`` stays unsafe,
 ``e.deadlines_spent``, the provider-configuration keys and deadline counts the
-tool loop sets on ``ToolCallingUnsupportedError``, ...); a pydantic error's
+tool loop sets on ``ToolCallingUnsupportedError``, and its
+``e.unaffordable_seconds``, a measured duration, ...); a pydantic error's
 ``loc`` or ``type`` read by key (:data:`SAFE_KEYS`: ``err.get("loc", ())``,
 ``err["type"]``) on a name holding pydantic error dicts (*Blind spots*); and,
 in a print's arguments in a file :data:`PRINT_SAFE_ATTRS` names, the ids our
@@ -244,6 +245,7 @@ SAFE_ATTRS = frozenset(
         "expected_version",
         "actual_version",
         "deadlines_spent",
+        "unaffordable_seconds",
     }
 )
 
@@ -1181,6 +1183,8 @@ def test_a_site_is_found(source):
         "def f(e):\n    s = getattr(getattr(e, 'response', None), 'status_code', None)\n"
         "    d = f'HTTP {s}'\n    logger.error(d)",
         "def f(e):\n    spent = dict(e.deadlines_spent)\n    r = retry(spent)\n"
+        "    logger.error('%s', r)",
+        "def f(e):\n    cost = e.unaffordable_seconds\n    r = retry(cost)\n"
         "    logger.error('%s', r)",
         "def f(c, e, s):\n    obj, paths, rest = _prune_invalid_sub_records(c, e, s)\n"
         '    log.warning(f\'{[(x.get("loc", ()), x["type"]) for x in rest]}\')',

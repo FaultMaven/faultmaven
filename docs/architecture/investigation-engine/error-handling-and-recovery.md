@@ -581,6 +581,20 @@ than no runbook. Case titles fall back to the placeholder without retrying —
 the budget is a handful of tokens, so a cut means the model ignored the length
 instruction, not that it needed more room.
 
+**Inside a turn the helper's retry must fit the turn budget** (#3238). It asks
+for more output than the attempt just cut, so that attempt's measured duration
+is the least it can cost; when `spendable_turn_budget()` is below it, the retry
+is not sent and the call ends as it would at the ceiling (the partial returned,
+a floor error re-raised). The tool loop asks instead for
+`TruncationRetryUnaffordable`, which fails the iteration: the
+`ToolCallingUnsupportedError` carries the cost as `unaffordable_seconds`, and
+the no-tools fallback's `with_retry` takes it as `first_attempt_seconds` and
+does not start an attempt that asks for the same answer unless that cost fits,
+answering `TURN_BUDGET_EXHAUSTED` at once. Before this, a 60 s cut on
+claude-sonnet-5-5 started a doubled send with 55 s left, the registry clamped
+it to a timeout, and the turn answered the same 503 at ~116 s instead of ~61 s.
+Outside a turn the budget reads `None` and nothing changes.
+
 ### 2.x.1 Surfacing a degraded turn
 
 A silent degrade is its own (softer) risk to guarantee 1: the user cannot tell a
