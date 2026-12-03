@@ -1105,9 +1105,12 @@ class LLMErrorHandler:
         ``first_attempt_seconds`` is what the tool loop measured for a cut call
         whose retry the turn could not afford (#3238), passed only when this
         ladder sends to the same receiver. The first attempt is not started
-        unless it fits too, since it asks for the same answer;
-        refused, the ladder ends ``TURN_BUDGET_EXHAUSTED`` at once instead of
-        spending the rest of the turn on an attempt clamped short of it.
+        unless it fits too: it redraws the answer from that receiver at the
+        same cap and thinking control, without tools, so the cut call's
+        duration is the best estimate of its cost, though the redraw might
+        have finished where the cut call did not. Refused, the ladder ends
+        ``TURN_BUDGET_EXHAUSTED`` at once instead of spending the rest of the
+        turn on an attempt clamped short of it.
         ``None``, the first attempt always starts.
 
         Args:

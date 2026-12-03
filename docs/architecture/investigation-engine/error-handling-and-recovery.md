@@ -592,14 +592,22 @@ cache; then a retry that would have fit is not sent. The tool loop instead asks
 for `TruncationRetryUnaffordable`, which fails the iteration: the
 `ToolCallingUnsupportedError` carries the cost as `unaffordable_seconds`. When
 the loop sent through the router (no `DA_PROVIDER`), the no-tools fallback asks
-the same receiver, so its `with_retry` takes the cost as `first_attempt_seconds`.
-It does not start that attempt unless the cost fits, and answers
-`TURN_BUDGET_EXHAUSTED` at once, naming the cut call as the cause. A dedicated
+the same receiver at the same cap and thinking control, so its `with_retry`
+takes the cost as `first_attempt_seconds`. It does not start that attempt
+unless the cost fits, and answers `TURN_BUDGET_EXHAUSTED` at once, naming the
+cut call as the cause. That is a judgment, not a certainty: the fallback is a
+redraw without tools, which might have finished where the cut call did not,
+so a turn that could have answered by ~116 s now fails at ~61 s. Failing
+fast was the owner's choice on #3238; in the reported turn the attempt the
+registry clamped to what was left timed out. A dedicated
 DA provider's cost says nothing about the router's model, so there the fallback
 starts as before. Before this, a 60 s cut on
 claude-sonnet-5-5 started a doubled send with 55 s left, the registry clamped
 it to a timeout, and the turn answered the same 503 at ~116 s instead of ~61 s.
-Outside a turn the budget reads `None` and nothing changes.
+Outside a turn the budget reads `None` and nothing changes. This narrows the
+amplifier; it does not remove it. A first attempt that is slow but not cut
+still spends its share of the turn, and the estimate cannot tell a slow
+receiver from a long answer.
 
 ### 2.x.1 Surfacing a degraded turn
 
