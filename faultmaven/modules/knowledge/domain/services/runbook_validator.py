@@ -28,8 +28,10 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set,
 from faultmaven.infrastructure.security.secret_patterns import (
     SECRET_PATTERNS,
     RedactionSpan,
+    decoding_kept,
     find_redaction_spans,
     is_reference,
+    json_unescaped,
 )
 from faultmaven.modules.knowledge.domain.models.validation import (
     QualityScore,
@@ -398,9 +400,10 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
     ``_JWT_TAIL_RE`` so a ``<signature>`` glued to it is its own (and a query
     string's ``&``, a JSON ``"`` or a trailing ``.xxx`` is not). A bearer or basic credential's
     span is the credential already, as is any type this does not know (a
-    pattern added later).
+    pattern added later). Judged as written, its JSON escapes decoded: the
+    grammar reads a JSON string's content too (#3212).
     """
-    text = content[span.start : span.end]
+    text = json_unescaped(content[span.start : span.end])
     if entity_type in ("DATABASE_URL", "CREDENTIAL_URL"):
         userinfo = text.split("//", 1)[-1]
         userinfo = userinfo[: userinfo.rfind("@")]
@@ -511,6 +514,11 @@ def _shape_findings(content: str) -> Dict[Tuple[str, bool], Set[int]]:
     own type, unless that detection is a placeholder and another inside it is
     real: then under the real one's type, on the real one's line.
     """
+    with decoding_kept():
+        return _shape_findings_read(content)
+
+
+def _shape_findings_read(content: str) -> Dict[Tuple[str, bool], Set[int]]:
     merged = find_redaction_spans(content, _SHAPE_PATTERNS)
     if not merged:
         # Nothing for any shape alone either: a shape's own spans all grow
