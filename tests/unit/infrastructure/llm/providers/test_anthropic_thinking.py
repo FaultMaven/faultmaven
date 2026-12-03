@@ -7,8 +7,8 @@ Behind config, DEFAULT OFF. Pins, all asserted on the OUTGOING request payload
      measured OFF control (sections 1-3 use claude-sonnet-4-6), the request
      carries NO `thinking` key, temperature is preserved, and forced
      tool_choice is preserved. Section 6 pins the per-model OFF control
-     (#1800): `disabled` on opus-5, `output_config.effort: low` on opus-5-5
-     and fable-5-1.
+     (#1800): `disabled` on opus-5, `output_config.effort: low` on opus-5-5,
+     fable-5-1 and sonnet-5-5 (#3238).
   2. "adaptive" mode sends ``{"type": "adaptive"}`` on tool-calling calls
      only (structured-output scope, mirroring Gemini) and drops temperature
      (Anthropic rejects a modified temperature with thinking on). When the
@@ -734,16 +734,19 @@ class TestThinkingShapePerModel:
 # 6. Thinking OFF control per model (#1800)
 # =========================================================================
 #
-# Omitting `thinking` does not turn thinking off on every model: on opus-5-5
-# and fable-5-1 it runs adaptive (1206 and 1720 thinking tokens measured at a
-# real INVESTIGATING call, docs/reference/llm-model-capabilities.md
-# §"Thinking controls at the INVESTIGATING call (#1800)"). So a thinking-off
+# Omitting `thinking` does not turn thinking off on every model: on opus-5-5,
+# fable-5-1 and sonnet-5-5 it runs adaptive (1206, 1720 and 3643 thinking
+# tokens measured at real INVESTIGATING calls, docs/reference/
+# llm-model-capabilities.md §"Thinking controls at the INVESTIGATING call
+# (#1800)", sonnet-5-5 by #3238). So a thinking-off
 # request — every tool-less call whatever the mode, and a tool call under
 # ANTHROPIC_THINKING_MODE=off, an unknown mode, a starvation guard or the
 # forced-tool refusal — sends the control measured for the model:
 # `thinking: {"type": "disabled"}` on opus-5 (withheld when the history
-# echoes thinking blocks), `output_config.effort: "low"` on opus-5-5 and
-# fable-5-1, and nothing on every model not measured.
+# echoes thinking blocks), `output_config.effort: "low"` on opus-5-5,
+# fable-5-1 and sonnet-5-5, and nothing on every model not measured.
+
+_SONNET_5_5_IDS = ("claude-sonnet-5-5", "claude-sonnet-5-5-20261201")
 
 _SCHEMA_TOOL = [
     {
@@ -873,10 +876,37 @@ class TestThinkingOffControl:
 
     @pytest.mark.parametrize(
         ("model", "tools"),
+        [(model, tools) for model in _SONNET_5_5_IDS for tools in (True, False)],
+    )
+    async def test_sonnet_5_5_off_sends_effort_low(self, model, tools):
+        """#3238: omitted, sonnet-5-5 thinks adaptively at its default effort
+        (high); 3643 of an 8000-token cap measured, the answer cut."""
+        body = await self._body(
+            model, "off", **({"tool_choice": "required"} if tools else {"tools": False})
+        )
+
+        assert body["output_config"] == _EFFORT_LOW
+        assert "thinking" not in body
+
+    async def test_sonnet_5_5_effort_low_is_sent_beside_echoed_thinking(self):
+        """A tool loop's later iteration echoes the earlier reply's thinking
+        blocks; the effort control is not a `thinking` key, so it stays."""
+        body = await self._body(
+            "claude-sonnet-5-5",
+            "off",
+            tool_choice="required",
+            messages=_echo_history(_THINKING_BLOCK),
+        )
+
+        assert body["output_config"] == _EFFORT_LOW
+        assert "thinking" not in body
+
+    @pytest.mark.parametrize(
+        ("model", "tools"),
         [
             ("claude-fable-5", True),
             ("claude-opus-5-6", True),
-            ("claude-sonnet-5-5", False),
+            ("claude-sonnet-5", False),
             ("anthropic/claude-opus-5-5", True),
             ("claude-opus-5-5-latest", True),
         ],

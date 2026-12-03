@@ -144,7 +144,8 @@ class AnthropicProvider(BaseLLMProvider):
         "haiku": (4, 5),
     }
     # Thinking OFF control (#1800). Omitting `thinking` does not turn thinking
-    # off on every model: on opus-5-5 and fable-5-1 it runs adaptive. Measured
+    # off on every model: on opus-5-5, fable-5-1 and sonnet-5-5 it runs
+    # adaptive. Measured
     # live 2026-10-02 at a real INVESTIGATING request, one control varied per
     # call (docs/reference/llm-model-capabilities.md §"Thinking controls at
     # the INVESTIGATING call (#1800)"):
@@ -155,6 +156,11 @@ class AnthropicProvider(BaseLLMProvider):
     #     893 (lowered, not removed).
     #   opus-5-5, fable-5-1: `{"type": "disabled"}` 400 ("is not supported for
     #     this model. Use thinking.type.adaptive and output_config.effort").
+    #   sonnet-5-5 (#3238, measured live 2026-12-03 on the captured iteration-0
+    #     body of a turn that failed): omitted 3643 thinking tokens of 8000,
+    #     cut at max_tokens after 57 s; `output_config.effort: low` 0 thinking,
+    #     1615 output tokens, the schema answer whole in 12 s. Omitted runs
+    #     adaptive at the model's default effort, high.
     # Keyed by the EXACT (family, version) `_claude_version` parses, not by a
     # ceiling: a cell moves only on a measured cell. Every other model, an
     # unparseable id included, is sent no control, because an unmeasured
@@ -170,6 +176,7 @@ class AnthropicProvider(BaseLLMProvider):
         ("opus", (5, 0)): _OFF_DISABLED,
         ("opus", (5, 5)): _OFF_EFFORT_LOW,
         ("fable", (5, 1)): _OFF_EFFORT_LOW,
+        ("sonnet", (5, 5)): _OFF_EFFORT_LOW,
     }
     # Model ids whose request shape has been logged: one line per model id per
     # process, not one per call.
