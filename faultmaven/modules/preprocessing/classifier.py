@@ -46,6 +46,7 @@ from faultmaven.models.api import ClassificationResult, DataType
 from faultmaven.modules.preprocessing.paste_shapes import (
     SHAPE_CONFIDENCE,
     json_lines_log,
+    json_lines_near_miss,
     paste_shape,
 )
 
@@ -839,6 +840,28 @@ class DataClassifier:
         config_score = sum(
             1 for p in config_patterns if re.search(p, sample, re.MULTILINE)
         )
+
+        # JSON lines stamped with a time that no rule above typed, where a
+        # config rule below would type them silently: a log in a format the
+        # strict reading does not know, or a dataset. Asked, LOGS first
+        # (#3251). Elsewhere such a file already falls to the ask below with
+        # its scored suggestions; a paste is never typed config by these rules.
+        if (
+            not is_paste
+            and (ext in config_exts or config_score >= 2)
+            and json_lines_near_miss(content)
+        ):
+            return ClassificationResult(
+                data_type=DataType.LOGS_AND_ERRORS,
+                confidence=0.50,
+                source="rule_based_best_effort",
+                classification_failed=True,
+                suggested_types=[
+                    DataType.LOGS_AND_ERRORS,
+                    DataType.METRICS_AND_PERFORMANCE,
+                    DataType.STRUCTURED_CONFIG,
+                ],
+            )
 
         if ext in config_exts:
             return ClassificationResult(

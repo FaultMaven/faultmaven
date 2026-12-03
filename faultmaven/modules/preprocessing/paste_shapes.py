@@ -119,9 +119,28 @@ _LEVEL_KEYS = {
     "log.level",
     "severitytext",
 }
-# A level names a log line's severity only beside the line itself: a finding,
-# an alert or a lint result also carries one.
-_BODY_KEYS = {"msg", "message", "@m", "log", "body", "textpayload", "jsonpayload"}
+# A level names a log line's severity only beside the line itself (its
+# message, payload, rendered template or error): a finding or a lint result
+# with no such key also carries one.
+_BODY_KEYS = {
+    "msg",
+    "message",
+    "@m",
+    "log",
+    "body",
+    "event",
+    "error",
+    "fields",
+    "textpayload",
+    "jsonpayload",
+    "protopayload",
+    "httprequest",
+    "renderedmessage",
+    "messagetemplate",
+    "operationname",
+}
+# A Cloud Logging entry's own keys: its level needs no body key beside them.
+_LOG_ENTRY_KEYS = {"logname", "insertid"}
 _LOG_LEVELS = {
     "trace",
     "debug",
@@ -281,15 +300,24 @@ def _main_stamped(record: dict) -> bool:
     return bool(keys & _TIME_KEYS) and bool(keys & _LINE_EVENT_KEYS)
 
 
-def _http_status(value: Any) -> bool:
+def _http_status(value: Any, no_response: bool = False) -> bool:
+    """A 100-599 status, or 0 where the record says no response was sent
+    (*no_response*: Envoy's ``response_flags``)."""
     if isinstance(value, dict):
         value = value.get("code")
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, str) and value.isdigit():
-        value = int(value)
-    # 0: Envoy's code when no response was sent (a reset, a disconnect).
-    return type(value) is int and (value == 0 or 100 <= value <= 599)
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value) if len(value) <= 3 else -1
+    return type(value) is int and (100 <= value <= 599 or (no_response and value == 0))
+
+
+def _timed(rec: dict) -> bool:
+    """Whether a record's own (lower-cased) keys stamp it with a time."""
+    return bool(rec.keys() & _STRICT_TIME_KEYS) or any(
+        "time" in k
+        and isinstance(v, str)
+        and bool(_ISO_DATETIME.match(v) or _CLF_DATETIME.match(v))
+        for k, v in rec.items()
+    )
 
 
 def _strict_event(record: dict) -> bool:
@@ -299,18 +327,15 @@ def _strict_event(record: dict) -> bool:
     CLEF line (#3251)."""
     rec = {str(k).lower(): v for k, v in record.items()}
     keys = set(rec)
-    timed = bool(keys & _STRICT_TIME_KEYS) or any(
-        "time" in k
-        and isinstance(v, str)
-        and (_ISO_DATETIME.match(v) or _CLF_DATETIME.match(v))
-        for k, v in rec.items()
-    )
-    if not timed:
+    if not _timed(rec):
         return False
     for level in (rec[k] for k in _LEVEL_KEYS if k in rec):
         if isinstance(level, str) and (
             (level.lower() in _LOG_LEVELS and keys & _BODY_KEYS)
-            or (level == "DEFAULT" and keys & {"logname", "insertid"})
+            or (
+                (level.lower() in _LOG_LEVELS or level == "DEFAULT")
+                and keys & _LOG_ENTRY_KEYS
+            )
         ):
             return True
         if type(level) is int and level in _BUNYAN_LEVELS and "msg" in keys:
@@ -338,8 +363,11 @@ def _strict_event(record: dict) -> bool:
         for k in _HTTP_METHOD_KEYS
         if k in rec
     ) or (isinstance(request, str) and bool(_REQUEST_LINE.match(request)))
+    no_response = "response_flags" in keys
     return verb and any(
-        _http_status(rec[k]) for k in _HTTP_STATUS_KEYS | {"responsestatus"} if k in rec
+        _http_status(rec[k], no_response)
+        for k in _HTTP_STATUS_KEYS | {"responsestatus"}
+        if k in rec
     )
 
 
@@ -371,6 +399,22 @@ def json_lines_log(content: str) -> bool:
     sample = content[:SAMPLE_CHARS]
     lines = _lines(sample)
     return len(lines) >= 2 and _share(lines, _strict_line) >= SHAPE_SHARE
+
+
+def json_lines_near_miss(content: str) -> bool:
+    """Whether an upload the strict reading did not take is still JSON lines
+    stamped with a time, the shape of a log in a format the reading does not
+    know: the classifier asks rather than types it (#3251)."""
+    sample = content[:SAMPLE_CHARS]
+    lines = _lines(sample)
+
+    def stamped(line: str) -> bool:
+        record = _line_record(line)
+        return record is not None and _timed(
+            {str(k).lower(): v for k, v in record.items()}
+        )
+
+    return len(lines) >= 2 and _share(lines, stamped) >= SHAPE_SHARE
 
 
 def _log_lines(sample: str, lines: List[str]) -> bool:

@@ -218,6 +218,58 @@ LOGS = {
             }
         ),
     ),
+    "gcp-cloud-audit.json": (
+        "audit.json",
+        _records(
+            lambda i: {
+                "protoPayload": {"methodName": "SetIamPolicy"},
+                "insertId": f"a{i}",
+                "timestamp": _iso(i),
+                "severity": "NOTICE",
+                "logName": "projects/p/logs/cloudaudit.googleapis.com%2Factivity",
+            }
+        ),
+    ),
+    "gcp-load-balancer.json": (
+        "lb.json",
+        _records(
+            lambda i: {
+                "httpRequest": {"requestMethod": "GET", "status": 200},
+                "severity": "INFO",
+                "logName": "projects/p/logs/requests",
+                "insertId": f"b{i}",
+                "timestamp": _iso(i),
+            }
+        ),
+    ),
+    "azure-resource.json": (
+        "azure.json",
+        _records(
+            lambda i: {
+                "time": _iso(i),
+                "resourceId": "/S/X",
+                "category": "AuditEvent",
+                "operationName": "VaultGet",
+                "level": "Informational",
+                "properties": {},
+            }
+        ),
+    ),
+    "serilog-json-formatter.json": (
+        "app.json",
+        _records(
+            lambda i: {
+                "Timestamp": _iso(i),
+                "Level": "Information",
+                "MessageTemplate": "Served {Path}",
+                "RenderedMessage": "Served /",
+            }
+        ),
+    ),
+    "structlog.json": (
+        "app.json",
+        _records(lambda i: {"timestamp": _iso(i), "level": "info", "event": "served"}),
+    ),
     "nginx-json-access.log": (
         "access.log",
         _records(
@@ -462,6 +514,17 @@ NOT_LOG_UPLOADS = {
         "audits.jsonl",
         _records(lambda i: {"auditID": f"a{i}", "time": _iso(i), "name": "n"}),
     ),
+    "outbox-pending-deliveries": (
+        "deliveries.jsonl",
+        _records(
+            lambda i: {
+                "created_time": _iso(i),
+                "method": "POST",
+                "url": "https://x",
+                "status": 0,
+            }
+        ),
+    ),
     "analytics-events": (
         "events.jsonl",
         _records(
@@ -510,6 +573,17 @@ NESTED_VALUES = {
         "status": 200,
     },
     "status-list": lambda i: {"time": _iso(i), "method": "GET", "status": [200]},
+    "status-superscript": lambda i: {"time": _iso(i), "method": "GET", "status": "²"},
+    "status-5000-digits": lambda i: {
+        "time": _iso(i),
+        "method": "GET",
+        "status": "1" * 5000,
+    },
+    "status-code-superscript": lambda i: {
+        "time": _iso(i),
+        "method": "GET",
+        "status": {"code": "³"},
+    },
 }
 
 
@@ -522,3 +596,16 @@ def test_a_nested_value_under_a_log_key_is_read_not_raised(source, make):
     )
 
     assert result.data_type is not None
+
+
+@pytest.mark.unit
+def test_json_lines_no_reading_types_are_asked_not_typed_config():
+    """A ``.json`` upload of time-stamped JSON lines the strict reading does
+    not take is put to the user, logs first, rather than typed config without
+    asking (#3251)."""
+    _, content = NOT_LOG_UPLOADS["analytics-events"]
+
+    result = DataClassifier().classify("events.json", content, source_metadata=FILE)
+
+    assert result.classification_failed is True
+    assert result.suggested_types[0] == DataType.LOGS_AND_ERRORS
