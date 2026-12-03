@@ -3209,19 +3209,6 @@ class InvestigationContextSettings(BaseSettings):
         ),
     )
 
-    current_turn_reserve_fraction: float = Field(
-        default=0.5,
-        gt=0.0,
-        le=1.0,
-        validation_alias="EVIDENCE_CONTEXT_CURRENT_TURN_RESERVE_FRACTION",
-        description=(
-            "Fraction of the effective evidence budget reserved for "
-            "current-turn items (files/evidence created this turn) so a fresh "
-            "upload is always rendered in full and never evicted by historical "
-            "evidence. See evidence-context-assembly.md INV-EC-1."
-        ),
-    )
-
     model_config = {"env_prefix": "", "extra": "ignore"}
 
 

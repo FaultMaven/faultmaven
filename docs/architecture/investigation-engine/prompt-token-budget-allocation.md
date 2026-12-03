@@ -525,7 +525,6 @@ Two tiers, by design (principle 3):
 | `MODEL_CONTEXT_WINDOWS` | — | operator override of the model registry (window **and** `response_reserve`) |
 | `response_reserve` (per model) | 8K–16K by model | registry field; held out of the window before allocation (§3) |
 | `EVIDENCE_CONTEXT_BUDGET_FRACTION` | 0.6 | evidence **cap** (ceiling), as a fraction of `section_budget` |
-| `EVIDENCE_CONTEXT_CURRENT_TURN_RESERVE_FRACTION` | 0.5 | bound on the reserved current-turn stub |
 | `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` | 4000 | per-item upper cap |
 | `KB_MAX_SOLUTION_CHARS` | 800 | per-KB-item upper cap |
 | per-section caps | reuse `HISTORY_*` etc. | ceilings for pass B (already exist as "upper bounds") |

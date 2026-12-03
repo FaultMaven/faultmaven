@@ -42,31 +42,45 @@ Two hard requirements follow:
 
 ## 2. Model: current-turn priority floor + graceful tiered fill
 
-Assembly renders a **reserved current-turn floor first**, then fills the
-remaining budget with the historical evidence tiers, which degrade gracefully
-(full structural index → summary) instead of dropping at a cliff.
+Assembly renders the **current-turn floor first**, then fills what it leaves
+with the historical evidence tiers, which degrade gracefully (full structural
+index → summary) instead of dropping at a cliff.
 
-### 2.1 Current-turn floor (reserved, highest priority, bounded)
+### 2.1 Current-turn floor (highest priority, bounded by the allotment)
 
 Current-turn items are the orphan `UploadedFile` rows with `uploaded_at_turn ==
-current_turn`. They are prioritized into a **reserved slice** of the budget
-(`current_turn_reserve_fraction`, default `0.5`, of the evidence budget,
-floored at one `max_chars_per_item`):
+current_turn`. They draw on the **whole** allotment of the evidence block,
+ahead of every historical item; no share of it is held back for history
+(#3252):
 
-- **Current-turn orphan files** render first, in a dedicated floor pass. Each one
-  is **always present**: rendered in full (structural index, per-item capped)
-  while the reserve has room — the *first* is guaranteed full even if it alone
-  exceeds the reserve — and otherwise as a **summary stub** (the `<uploaded_file>`
-  tag with `file_id`, `file_backed` when its file is stored, and a "use
-  search_file" note when the turn gives `search_file` and the file is stored; no
-  body, #2375). They are marked handled so the historical tiers neither
+- **Current-turn orphan files** render first, in a dedicated floor pass, in
+  upload order. Each one is **always present**: rendered in full (structural
+  index, per-item capped) while it fits the allotment, otherwise as a **summary
+  stub** (the `<uploaded_file>` tag with `file_id`, `file_backed` when its file
+  is stored, and a "use search_file" note when the turn gives `search_file` and
+  the file is stored; no body, #2375). Which ones render in full is chosen
+  **smallest first**, with every stub costed first, so one large file cannot
+  crowd out several small ones. At least one is always in full: the smallest,
+  when none fits. They are marked handled so the historical tiers neither
   re-render nor drop them.
 
 The guarantee is therefore: a current-turn item is **always present** (full
-within the reserve, summary beyond), never evicted by historical evidence, and
-the current-turn spend is **bounded** by the reserve (except the single
-guaranteed-full first orphan). This honors the prompt's `_FILE_SELECTION_DEFAULT`
-rule without letting current-turn input overflow the evidence budget.
+while it fits, summary beyond), never evicted by historical evidence, and the
+current-turn spend is **bounded** by the allotment (except the one
+guaranteed-full item). This honors the prompt's `_FILE_SELECTION_DEFAULT` rule
+without letting current-turn input overflow the evidence budget. History gets
+what this turn leaves, so on a turn whose uploads fill the allotment, history
+degrades to summaries; on a tool-less turn those are not recoverable by a
+search, and current-turn priority is the rule regardless.
+
+Before #3252 the floor was a reserve of half the allotment
+(`current_turn_reserve_fraction`), and it worked as a cap: a small paste
+uploaded beside a large log was stubbed once the log had spent the reserve,
+while older turns' evidence filled the room it left. The setting is removed.
+
+Before a case has any `Evidence` row (INQUIRY), the block renders the uploaded
+files alone, fitted the same way: this turn's files first, then earlier turns'
+files in what they leave, those never forced to full.
 
 Why the floor keys on the **file** and not on the `Evidence` row: the turn
 number advances before the prompt is built, and a file-backed `Evidence` row is
@@ -83,7 +97,7 @@ across all four shapes. `_evidence_data_turn` states the same invariant for the
 Scope note: the floor covers current-turn **file** items. Current-turn
 **engine-inferred** evidence (`source_file_id IS NULL`, the engine's own M6
 failed-treatment disconfirmation row) is rendered in Tier C under the shared budget, not
-the reserved floor.
+the floor.
 
 ### 2.2 Historical tiers (graceful fill of remaining budget)
 
@@ -131,7 +145,7 @@ fit is skipped. Historical
 orphans are filled **greedily, newest-first** — newer orphans are *attempted*
 before older ones, but this is a greedy fit, not a strict newest-wins policy: a
 large newer orphan may be skipped while a smaller older one fits. Current-turn
-items are unaffected by this — they are handled by the reserved floor (§2.1)
+items are unaffected by this — they are handled by the floor (§2.1)
 before the historical fill runs, so nothing here can evict them.
 
 ## 3. Token budget (model-aware)
@@ -158,8 +172,8 @@ The budget is derived from the active model, not a fixed character count.
 - Accounting stays character-based internally (the `TokenBudget` 4-chars≈1-token
   approximation). When no `provider_name` is supplied (tests, internal callers),
   the effective cap falls back to `max_total_chars` (default 16000) so existing
-  behavior and budget-squeeze tests are unchanged. The current-turn floor reserves
-  `current_turn_reserve_fraction` (default `0.5`) of the effective cap.
+  behavior and budget-squeeze tests are unchanged. The current-turn floor may
+  spend the whole effective cap (§2.1).
 
 ## 4. Tool addressability of fresh uploads
 
@@ -200,15 +214,18 @@ same turn or a later one.
   turn `T`, the rendered block at turn `T` contains **every** such file's
   `file_id` (full or as a summary stub), even when the case already has `Evidence`
   rows that fill the historical budget and even for multiple uploads in one turn.
-- **INV-EC-1b (current-turn bound):** total current-turn full-renders are bounded
-  by the reserve (except the single guaranteed-full first orphan); the block does
-  not overshoot the budget by an unbounded amount when many current-turn items
-  exist.
+- **INV-EC-1b (current-turn bound):** current-turn files render in full ahead
+  of all historical evidence while they fit the block's allotment; one that does
+  not fit degrades to a summary stub. Which files render in full is chosen
+  smallest-first; they are emitted in upload order. At least one current-turn
+  file is always rendered in full, the smallest when none fits, so the block
+  exceeds its allotment by at most that one item. No share of the allotment is
+  held back for historical evidence.
 - **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
   it does not `break` and drop every lower-ranked item behind it.
 - **INV-EC-3 (graceful degrade):** a Tier-A evidence item that cannot be rendered
   in full downgrades to a Tier-B summary, and a current-turn orphan that cannot
-  fit the reserve degrades to a summary stub — rather than vanishing. Historical
+  fit the allotment degrades to a summary stub — rather than vanishing. Historical
   orphans are filled greedily newest-first (a large newer orphan may be skipped
   while a smaller older one fits — a greedy fit, not a strict newest-wins rule).
 - **INV-EC-4 (model-aware):** the evidence token budget scales with

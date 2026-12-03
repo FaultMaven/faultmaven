@@ -1693,8 +1693,8 @@ class TestFreshThisTurnAttribute:
         # ``arrived``'s file lands on turn 9 by the fixture's default; only
         # the re-cite needs saying.
         _set_file_turn(case, "file_0a0a0a0a0a01", 3)
-        # Tight budget: the reserve is spent by the first item, so the second
-        # degrades out of Tier A into the summary-only Tier B render.
+        # Tight budget: the first item spends it, so the second degrades out of
+        # Tier A into the summary-only Tier B render.
         result = _build_evidence_context(case, char_budget_override=6000)
 
         recite_line = next(
@@ -2210,10 +2210,128 @@ class TestCurrentTurnFloor:
     # room" carve-out — was deleted as unreachable in #1603 (a file-backed row is
     # always historical at prompt-build time), so the bound it asserted is no
     # longer a thing that can be bounded. INV-EC-1b for the items that DO reach
-    # the floor is covered by
+    # the floor is covered by the tests below and by
     # ``test_multiple_current_turn_orphans_all_present_under_tight_budget``
     # above, and the generic Tier-A -> Tier-B downgrade by
     # ``TestTruncation.test_total_budget_causes_tier_a_downgrade``.
+
+    # --- INV-EC-1b: this turn's files draw on the whole allotment (#3252) ---
+
+    @staticmethod
+    def _rendered_full(result: str, file_id: str) -> bool:
+        """Whether *file_id*'s ``<uploaded_file>`` element carries its body,
+        not the summary stub."""
+        start = result.index(f'file_id="{file_id}"')
+        end = result.find("</uploaded_file", start)
+        return "Full content omitted to fit budget" not in result[start:end]
+
+    def _history(self, n: int = 9) -> list:
+        return [
+            _make_evidence(
+                summary=f"turn {i + 1} finding",
+                extract="H" * 600,
+                collected_at_turn=i + 1,
+                source_file_id=f"file_d0d0d0d0{i:04d}",
+            )
+            for i in range(n)
+        ]
+
+    def test_a_small_paste_beside_a_large_log_renders_in_full(self):
+        """#3252: the log is uploaded first, then a small paste. The paste
+        used to be stubbed once the log had spent half the allotment, while
+        older turns' evidence filled the room it left."""
+        case = _make_case_with_evidence(self._history())
+        case.current_turn = 10
+        case.uploaded_files.append(
+            self._orphan(
+                "file_10a0a0a00001",
+                uploaded_at_turn=10,
+                extract="L" * 4000,
+                filename="vault-audit.log",
+            )
+        )
+        case.uploaded_files.append(
+            self._orphan(
+                "file_10a0a0a00002",
+                uploaded_at_turn=10,
+                extract="secret_id_ttl 2160h\n" + "P" * 2280,
+                filename="pasted-content.txt",
+            )
+        )
+
+        result = _build_evidence_context(case, char_budget_override=12000)
+
+        assert self._rendered_full(result, "file_10a0a0a00001")
+        assert self._rendered_full(result, "file_10a0a0a00002")
+        assert "secret_id_ttl 2160h" in result
+        # Upload order, and both ahead of every historical item.
+        log_at = result.index("file_10a0a0a00001")
+        paste_at = result.index("file_10a0a0a00002")
+        assert log_at < paste_at < result.index("<evidence id=")
+        # History takes what this turn left, within the allotment.
+        assert len(result) <= 12000
+
+    def test_full_renders_are_chosen_smallest_first_and_emitted_in_upload_order(
+        self,
+    ):
+        """One large file does not crowd out several small ones: the large
+        one, uploaded first, is the one stubbed, and it still renders first."""
+        case = _make_case_with_evidence([])
+        case.current_turn = 4
+        ids = ["file_40a0a0a00000", "file_40a0a0a00001", "file_40a0a0a00002"]
+        for fid, size in zip(ids, (4000, 1500, 1500)):
+            case.uploaded_files.append(
+                self._orphan(fid, uploaded_at_turn=4, extract="S" * size)
+            )
+
+        result = _build_evidence_context(case, char_budget_override=5000)
+
+        assert [self._rendered_full(result, fid) for fid in ids] == [
+            False,
+            True,
+            True,
+        ]
+        positions = [result.index(fid) for fid in ids]
+        assert positions == sorted(positions)
+        assert len(result) <= 5000
+
+    def test_the_smallest_file_is_full_when_none_fits(self):
+        """At least one current-turn file is always full: the smallest, when
+        none fits. The block exceeds its allotment by that one item at most."""
+        case = _make_case_with_evidence([])
+        case.current_turn = 4
+        case.uploaded_files.append(
+            self._orphan("file_40b0b0b00000", uploaded_at_turn=4, extract="B" * 3000)
+        )
+        case.uploaded_files.append(
+            self._orphan("file_40b0b0b00001", uploaded_at_turn=4, extract="b" * 2000)
+        )
+
+        result = _build_evidence_context(case, char_budget_override=1000)
+
+        assert not self._rendered_full(result, "file_40b0b0b00000")
+        assert self._rendered_full(result, "file_40b0b0b00001")
+        assert len(result) < 1000 + 2000 + 1000
+
+    def test_before_any_evidence_this_turns_file_comes_first_and_in_full(self):
+        """The INQUIRY render (no Evidence rows yet) is fitted the same way:
+        this turn's file ahead of an earlier turn's, which gets what it leaves
+        and is never forced to full."""
+        case = _make_case_with_evidence([])
+        case.current_turn = 2
+        case.uploaded_files.append(
+            self._orphan("file_20c0c0c00001", uploaded_at_turn=1, extract="o" * 3000)
+        )
+        case.uploaded_files.append(
+            self._orphan("file_20c0c0c00002", uploaded_at_turn=2, extract="n" * 3000)
+        )
+
+        result = _build_evidence_context(case, char_budget_override=4000)
+
+        assert self._rendered_full(result, "file_20c0c0c00002")
+        assert not self._rendered_full(result, "file_20c0c0c00001")
+        assert result.index("file_20c0c0c00002") < result.index("file_20c0c0c00001")
+        assert len(result) <= 4000
 
 
 # ============================================================
