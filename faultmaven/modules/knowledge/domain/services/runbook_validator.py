@@ -20,6 +20,7 @@ repo's suite (the repos cannot import one another).
 """
 
 import bisect
+import functools
 import re
 from datetime import date
 from pathlib import Path
@@ -388,6 +389,22 @@ _SHAPE_PLACEHOLDER_RE = re.compile(
 _CLOSED_REFERENCE_RE = re.compile(r"<[^<>]*>|\$\{[^}]*\}|\{\{[^}]*\}\}|\[[^\]]*\]")
 #: How many line numbers one message lists before it says how many more.
 _MAX_LINES_LISTED = 10
+_URL_SHAPES = {
+    p.entity_type: p for p in _SHAPE_PATTERNS if p.entity_type.endswith("_URL")
+}
+#: A masking regex's userinfo (#3240), ``USER:PASS`` or ``:PASS``. PASS is
+#: tokens: ``[^C]`` over 1-4 of ``@:/`` then ``+``/``*``, ``.*``/``.+`` (each
+#: optionally lazy), ``\1``-``\9``, or one of them in a group; so no letter or
+#: digit outside a backreference. USER is tokens or a plain name. Tokens start
+#: with distinct characters and repeats are possessive: linear.
+_RX_TOKEN = r"(?:\[\^[@:/]{1,4}\][*+]\??|\.[*+]\??|\\[1-9])"
+_RX_TOKENS = rf"(?:{_RX_TOKEN}|\({_RX_TOKEN}\))++"
+_MASKING_USERINFO_RE = re.compile(rf"(?:{_RX_TOKENS}|[A-Za-z0-9._-]++)?:{_RX_TOKENS}")
+_NOT_BACKREFERENCE_RE = re.compile(r"\\(?![1-9])")
+#: A URL's ``://`` in any JSON spelling; one URL's window ends at the next.
+_SEPARATOR = r"(?::|(?<!\\)\\+u003[aA])(?:\\*/|\\+u002[fF]){2}"
+_SEPARATOR_RE = re.compile(_SEPARATOR)
+_WINDOW_END_RE = re.compile(rf"\s|{_SEPARATOR}")
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -475,8 +492,56 @@ def _key_material_after_begin(content: str, position: int) -> int:
         position = newline + 1
 
 
+def _masks(entity_type: str, content: str, start: int) -> bool:
+    """Whether the URL the shape reads raw at ``start`` has a masking regex for
+    its userinfo (#3240): main's own reading, not what the view glued on."""
+    first = _URL_SHAPES[entity_type].regex.match(content, start)
+    userinfo = (first.group() if first else "").split("//", 1)[-1]
+    return _MASKING_USERINFO_RE.fullmatch(userinfo[: userinfo.rfind("@")]) is not None
+
+
+def _window_is_real(window: str) -> bool:
+    """Whether a URL read raw past its ``//`` under a stand-in scheme holds one."""
+    if ":" not in window[: max(window.rfind("@"), 0)]:
+        return False  # no password before its last ``@``: none to hold
+    window = "postgres://" + window
+    for p in _URL_SHAPES.values():
+        for m in p.regex.finditer(window):
+            if _masks(p.entity_type, window, m.start()):
+                continue
+            span = RedactionSpan(m.start(), m.end(), p.entity_type)
+            portion = _secret_portion(p.entity_type, window, span)
+            if portion and not _is_placeholder(portion):
+                return True
+    return False
+
+
+@functools.lru_cache(maxsize=1)
+def _hides_a_credential(content: str) -> bool:
+    """Whether a URL window of ``content`` holds a credential, a backslash but a
+    backreference, or a separator spelled with one: a masking regex may be all
+    ``main`` blocked it by, as a glued scheme (``-https:``) hides it (#3240)."""
+    for here in _SEPARATOR_RE.finditer(content):
+        end = _WINDOW_END_RE.search(content, here.end())
+        # Up to the next ``://``'s colon: an empty host (``@://``) ends a URL.
+        cut = end.start() + (end.group()[0] == ":") if end else None
+        window = content[here.end() : cut]
+        if "\\" in here.group() or _NOT_BACKREFERENCE_RE.search(window):
+            return True  # a backslash, but a backreference
+        if _window_is_real(window):
+            return True
+    return False
+
+
 def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
     """Whether a shape detection holds a credential, not a placeholder."""
+    if entity_type in _URL_SHAPES:
+        portion = _secret_portion(entity_type, content, span)
+        if not portion or _is_placeholder(portion):
+            return False
+        return not _masks(entity_type, content, span.start) or _hides_a_credential(
+            content
+        )
     if entity_type == "PRIVATE_KEY":
         # Key material between the BEGIN line and the END line (or the end of
         # the span), and on the lines a truncated key runs on through (F9): a
