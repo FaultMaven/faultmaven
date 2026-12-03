@@ -1653,8 +1653,8 @@ def find_redaction_spans(
     ``mysql``, which main's masked round read.
 
     Then, where the text holds a JSON-escaped quote, the decoded reading
-    (#3212): each JSON string literal holding an escape is decoded and read
-    the same way, its literals in turn, ``_DECODED_LEVELS`` deep. Its spans
+    (#3212): each JSON string literal holding an escaped quote is decoded and
+    read the same way, its literals in turn, ``_DECODED_LEVELS`` deep. Its spans
     map back to the raw characters they were decoded from, whole escapes,
     and join the candidates, which settle again; it reads the masked text
     too, as a second pass reads it, while it adds, and past
@@ -1836,27 +1836,30 @@ _Piece = Tuple[str, int, int, Optional[bool]]
 
 
 def _literals(text: str) -> List[Tuple[int, int]]:
-    """``(start, end)`` of each run between quotes holding an escape: the
-    body of a JSON string literal in one phase or the other. A window can
-    start inside a literal, so a line is read in both: starting outside a
+    """``(start, end)`` of each run between quotes holding an escaped quote:
+    the body of a JSON string literal holding JSON, in one phase or the
+    other. A run with only other escapes (sed's ``\\/``, ``\\n``, a Windows
+    path) holds no JSON, and is left to the raw reading. A window can start
+    inside a literal, so a line is read in both: starting outside a
     literal, its bodies are every other run, and starting inside, the rest.
     A backslash escapes what follows it, and a newline ends a literal, as
     none holds one; a ``\\`` before a newline is no part of it. One
     non-backtracking character-class scan (``_LITERAL_MARK``), so an
     unterminated literal is linear."""
     found: List[Tuple[int, int]] = []
-    begin, escaped, skip = 0, False, 0
+    begin, quoted, skip = 0, False, 0
     for mark in _LITERAL_MARK.finditer(text):
         at = mark.start()
         if at < skip:
             continue
-        if text[at] == "\\" and text[at + 1 : at + 2] != "\n":
-            escaped, skip = True, at + 2
+        after = text[at + 1 : at + 2]
+        if text[at] == "\\" and after != "\n":
+            quoted, skip = quoted or after == '"', at + 2
             continue
-        if escaped:  # a quote, a newline, or `\` before one ends the run
+        if quoted:  # a quote, a newline, or `\` before one ends the run
             found.append((begin, at))
-        begin, escaped = at + 1, False
-    if escaped:
+        begin, quoted = at + 1, False
+    if quoted:
         found.append((begin, len(text)))
     return found
 
@@ -1947,10 +1950,12 @@ def json_unescaped(text: str) -> str:
 
 
 def read_units(text: str) -> int:
-    """What ``find_redaction_spans`` reads of ``text``, in characters: the
-    text, and ``_UNITS_PER_LEVEL`` times it again for each level the decoded
-    reading can open, by the longest backslash run before a quote (one for
-    ``\\"``, two for ``\\\\\\"``, ...). A budget charged this stays a bound."""
+    """What ``find_redaction_spans`` reads of ``text``, in characters,
+    estimated: the text, and ``_UNITS_PER_LEVEL`` times it again for each
+    level of nesting the longest backslash run before a quote shows (one for
+    ``\\"``, two for ``\\\\\\"``, ...). Nesting built with ``\\u`` escapes is
+    undercounted (by up to 1.77x, #3212's delta). Measured, the worst case of
+    a budget charged this stays at or below main's (#3212)."""
     if '\\"' not in text:
         return len(text)
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1

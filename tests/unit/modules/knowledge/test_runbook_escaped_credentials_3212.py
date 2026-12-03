@@ -29,3 +29,21 @@ def test_an_escaped_url_is_judged_as_its_unescaped_twin(url, real):
     errors, warnings = find_security_hazards(escaped)
     assert (bool(errors), bool(warnings)) == (real, not real)
     assert (errors, warnings) == find_security_hazards(twin)
+
+
+#: The delta's runbook: a credential-masking sed (`\/\/`) and, in another
+#: block or on the same line, `\"` that is shell, not JSON. Clean, as on main:
+#: only a run holding an escaped quote is decoded.
+_SED = 'sed -E "s/postgres:\\/\\/([^:]+):([^@]+)@/postgres:\\/\\/\\1:***@/g" app.log'
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"```bash\n{_SED}\n```\n\n```bash\n"
+        'kubectl exec api -- sh -c "echo \\"ready\\""\n```\n',
+        f'```bash\n{_SED} && echo \\"done\\"\n```\n',
+    ],
+)
+def test_a_credential_masking_sed_beside_shell_quotes_is_clean(body):
+    assert find_security_hazards("# Mask credentials\n\n" + body) == ([], [])
