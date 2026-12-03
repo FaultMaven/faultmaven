@@ -1,6 +1,7 @@
-"""#3212: the secret grammar reads a JSON-escaped quote (1 to 7 backslashes,
-then `"`) as a quote at the key and the value on every keyed scope, so a JSON
-log holding JSON keeps no keyed secret in clear. The rules are the plan's on
+"""#3212: the secret grammar reads a JSON-escaped quote (one backslash, then
+`"`: one nesting level) as a quote at the key and the value on every keyed
+scope, so a JSON log holding JSON keeps no keyed secret in clear. A deeper
+token reads as on main, the stated limit. The rules are the plan's on
 the issue (A1-A7, B1-B4) and the review's properties (P1-P3); these tests
 pin what they read. ``main`` is a63b67d11: its spans are captured in
 ``secret_spans_on_main_3212.json`` by running that commit's grammar, never
@@ -59,20 +60,22 @@ def _nest(obj, depth: int, **dumps) -> str:
 
 _COMPACT = {"separators": (",", ":")}
 
-#: (text, the spans read). The issue's leak at depths 1-3, compact and
-#: indented, each secret alone with its quote tokens in clear.
+#: (text, the spans read). The issue's leak at depth 1, compact and
+#: indented, each secret alone with its quote tokens in clear. At depths 2
+#: and 3 the text reads as on main, which reads none of them: the stated
+#: limit.
 POSITIVE = [
     *[
         (
             _nest({"password": "hunter2", "secretId": "abc-123"}, d),
-            ["hunter2", "abc-123"],
+            ["hunter2", "abc-123"] if d == 1 else [],
         )
         for d in (1, 2, 3)
     ],
     *[
         (
             _nest({"password": "correct horse battery", "user": "bob"}, d, indent=2),
-            ["correct horse battery"],
+            ["correct horse battery"] if d == 1 else [],
         )
         for d in (1, 2, 3)
     ],
@@ -81,7 +84,7 @@ POSITIVE = [
         ["k-1", "t-2", "p 3"],
     ),
     (r"db_password: \"hunter2\"", ["hunter2"]),
-    # An escaped quote inside the value is part of it, at any depth (P1).
+    # An escaped quote inside the value is part of it (P1).
     (_nest({"password": 'hun"ter2'}, 1), [r"hun\\\"ter2"]),
     (_nest({"password": 'no" way out'}, 1), [r"no\\\" way out"]),
     ('{"password": "no\\" way out", "user": "bob"}', ['no\\" way out']),
@@ -89,10 +92,14 @@ POSITIVE = [
     ('{"password": "no` way out"}', ["no` way out"]),
     (_nest({"Authorization": "Basic " + _B64}, 1), [_B64]),
     # After an escaped opening token an exemption ends only where the value
-    # closes: a token of its own length, then ``_ESCAPED_END``.
+    # closes: a lone `\"`, then ``_ESCAPED_END``. A deeper token opens no
+    # value: the run, as on main.
     ('{"log":"password=\\"no` way out\\" user=bob"}', ["no` way out"]),
     ('password: \\"no"\\nhunter2', ['\\"no"\\nhunter2']),
-    ('password: \\\\\\"no\\"\\nhunter2 x\\\\\\"', ['no\\"\\nhunter2 x']),
+    (
+        'password: \\\\\\"no\\"\\nhunter2 x\\\\\\"',
+        ['\\\\\\"no\\"\\nhunter2'],
+    ),
     # P3: an escaped value closes before the enclosing string's quote.
     ('{"msg":"login user=bob password=\\"correct horse\\""}', ["correct horse"]),
     # A3: a nested scalar member ends at the next member, read on its own.
@@ -100,7 +107,8 @@ POSITIVE = [
         _nest({"token": True, "password": "correct horse"}, 1, **_COMPACT),
         ["correct horse"],
     ),
-    (_nest({"token": None, "password": "a b"}, 2, **_COMPACT), ["a b"]),
+    # At depth 2, as main.
+    (_nest({"token": None, "password": "a b"}, 2, **_COMPACT), []),
     # B2: a nested flat array member is one span, never exempt. Its stand-in
     # is no scalar, so the masked round reads on over the next member.
     (_nest({"token": [1, 2]}, 1, **_COMPACT), ["[1,2]"]),
@@ -140,7 +148,7 @@ def test_a_value_an_exemption_covers_is_not_redacted(text):
     assert _values(text) == []
 
 
-#: The stated limits, read as pinned: past 7 backslashes the token is no
+#: The stated limits, read as pinned: past one backslash the token is no
 #: quote; a value ending in a backslash at depth runs on (A1); a
 #: backtick-wrapped value is no quoted one (A6); an escaped newline inside an
 #: unquoted run is part of it (B1); a nested member value is read as main read
@@ -197,8 +205,8 @@ def _delimiters(text: str, patterns) -> set:
     span and the one just after it, and nothing else."""
     out = set()
     for span in find_redaction_spans(text, patterns):
-        before = re.search(r'(?:\\{1,7}"|["\'])\Z', text[: span.start])
-        after = re.match(r'\\{0,7}"|\'', text[span.end :])
+        before = re.search(r'(?:\\"|["\'])\Z', text[: span.start])
+        after = re.match(r'\\?"|\'', text[span.end :])
         if before:
             out.update(range(before.start(), span.start))
         if after:
@@ -263,14 +271,14 @@ _TAILS = ["", " ", ",", ", ", "}", '}"}', BS + "n", "\n", ".", "`", "` then", ";
 _GLUED_SEEDS = range(1, 21)
 
 
-def _glued_texts(seed: int, n: int = 1500) -> list:
+def _glued_texts(seed: int, n: int = 1500, quotes: list = _QUOTES) -> list:
     """(text, payloads): each payload ``(start, end, class, key)``, the class
     its shape names, if any, and where its key starts."""
     rng, out = random.Random(seed), []
     for _ in range(n):
         text, payloads = "{" if rng.random() < 0.3 else "", []
         for _ in range(rng.randint(1, 3)):
-            kq, vq, key = rng.choice(_QUOTES), rng.choice(_QUOTES), rng.choice(_KEYS)
+            kq, vq, key = rng.choice(quotes), rng.choice(quotes), rng.choice(_KEYS)
             value = rng.choice(_SECRETS + _OTHERS)
             head = text + kq + key + kq + rng.choice(_SEPARATORS) + vq
             if key in _SECRET_KEYS and value in _SECRETS:
@@ -432,13 +440,15 @@ def test_plain_text_loses_no_character_main_covered():
 #: quote token after it (A1). A key in `\'` or backticks is read by no family
 #: (reading a backtick key added four times the swallow losses it removed):
 #: main covered its value only by the run of the value before it, which now
-#: closes or is exempt. A key is swallowed by the run of an escaped value
-#: whose closing token is glued to more text (P3; an escaped run_quote adds
-#: more such losses). The backtick rule: `expired`` is a status word.
+#: closes or is exempt. A key is swallowed by the run of the value before
+#: it: here a value a deeper token opens, a run as on main, after a key a
+#: `\"` closes, which main does not read (an escaped value whose closing
+#: token is glued to more text is a run too, P3). The backtick rule:
+#: `expired`` is a status word.
 _GLUED_CLASSES = {
-    _ENDS_IN_A_BACKSLASH: [(4, 260), (4, 700), (15, 1411), (20, 553)],
+    _ENDS_IN_A_BACKSLASH: [(4, 700), (14, 593), (15, 1411)],
     _UNREAD_KEY: [(2, 213)],
-    _SWALLOWED: [(10, 1135)],
+    _SWALLOWED: [(3, 581)],
 }
 _PLAIN_CLASSES = {
     _BACKTICK_END: [133, 267, 541, 980, 1012, 1093, 1427, 1668, 1668, 1875]
@@ -457,3 +467,44 @@ def test_the_glued_fuzz_loses_only_the_named_classes():
         k: len(v) for k, v in _GLUED_CLASSES.items()
     }
     assert found == _GLUED_CLASSES
+
+
+# --- depth 2 and deeper read as on main: the stated limit ---------------------
+
+#: Escaped tokens of 2 to 15 backslashes before `"` or `'`, with bare quotes
+#: and none. A text holding a lone `\"` or `\'`, or a backtick (the backtick
+#: rule is its own difference), is left out, so each escaped token in a text
+#: kept is 2 backslashes or more.
+_DEEP_QUOTES = [BS * k + q for k in (2, 3, 4, 7, 8, 15) for q in "\"'"] + ['"', "'", ""]
+_DEEP_SEEDS = range(1, 6)
+
+
+def _deep_texts(seed: int) -> list:
+    texts = (text for text, _ in _glued_texts(seed, 5000, _DEEP_QUOTES))
+    return [t for t in texts if not re.search(r"(?<!\\)\\[\"']|`", t)]
+
+
+def _digest(texts: list, patterns) -> str:
+    rows = [
+        [t, [[s.start, s.end] for s in find_redaction_spans(t, patterns)]]
+        for t in texts
+    ]
+    return f"{zlib.crc32(json.dumps(rows).encode()):08x}"
+
+
+def test_depth_two_and_deeper_read_as_on_main():
+    """Per token: a text whose escaped tokens are all 2 backslashes or more
+    has main's spans, on both pattern sets: 16,076 of 25,000 glued texts."""
+    for seed in _DEEP_SEEDS:
+        texts = _deep_texts(seed)
+        assert [len(texts), _digest(texts, SECRET_PATTERNS),
+                _digest(texts, SANITIZER_PATTERNS)] == _ON_MAIN["deep"][str(seed)]  # fmt: skip
+
+
+def test_a_lone_escaped_quote_ends_an_exemption_at_two_wraps():
+    """The stated difference at two wraps: the enclosing string's `\\"` is a
+    one-level token, so it ends a whole-value exemption (`password=null\\",`
+    is exempt), where main reads `null\\",` as a run."""
+    text = _nest({"log": "password=null", "stream": "stdout"}, 1)
+    main = [text[a:b] for a, b in _ON_MAIN["two_wraps"]]
+    assert (main, _values(text, SANITIZER_PATTERNS)) == (['null\\",'], [])

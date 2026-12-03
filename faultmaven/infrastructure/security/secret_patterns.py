@@ -148,19 +148,20 @@ class RedactionSpan:
 
 # --- value grammar for `key <separator> value` secrets -----------------------
 
-#: A quote token (#3212): a bare `"` or `'`, or a JSON-escaped `"` (1 to 7
-#: backslashes, three nesting levels; deeper reads as an unquoted run). A
-#: value an escaped token opens closes only on a token of its own length, in
-#: the guards as in the body. A bare-quoted value ends as on main: a `\"` or a backtick in it is
+#: A quote token (#3212): a bare `"` or `'`, or a JSON-escaped `\"` (one
+#: backslash: one nesting level, the depth stored evidence holds; a deeper
+#: token, `\\\"` and on, reads as on main, a stated limit). A value an
+#: escaped token opens closes only on a lone `\"`, in the guards as in the
+#: body. A bare-quoted value ends as on main: a `\"` or a backtick in it is
 #: content. Named limits: a value ending in `\` at depth, a backtick-wrapped
 #: value, a nested member value, and an escaped value whose closing token is
 #: glued to more text, read as an unquoted run (to the first blank).
-_ESCAPED_QUOTE = r'\\{1,7}+"'
+_ESCAPED_QUOTE = r'\\"'
 _QUOTE = rf"""(?:["']|{_ESCAPED_QUOTE})"""
-#: An escaped newline, tab or return at depth 1, 2 or 3: read as a blank only
+#: An escaped newline, tab or return (one backslash): read as a blank only
 #: after an escaped value's closing token or a member's end; never inside a
 #: run.
-_DEEP_CONTROL = r"(?-i:(?:\\{4}|\\{2}|\\)[ntr])"
+_DEEP_CONTROL = r"(?-i:\\[ntr])"
 #: Where a quoted value's closing quote must stand for the quotes to delimit
 #: it: before closing punctuation and whitespace or the end of the text, or
 #: before closing punctuation and the next item (`{"password":"x","u":1}`).
@@ -192,27 +193,19 @@ _FLAT = r"(?:\[[^\[\]{}\r\n]*+\]|\{[^\[\]{}\r\n]*+\})"
 _MEMBER_END = rf"(?=[,}}\]](?:{_DEEP_CONTROL}|[ \t])*+(?:{_QUOTE}|\Z))"
 
 
-def _by_depth(template: str) -> str:
-    """``template`` once per escaped token length, ``N`` its length: what the
-    guards read after an escaped opening token, which only the token of its
-    own length closes (no group: one would cost every match its slot)."""
-    return "|".join(template.replace("N", str(n)) for n in range(1, 8))
-
-
 def _not_the_whole_value(
     shape: str, ending: str = r"(?:[,;.)\]}]|TOKEN)*", member: bool = False
 ) -> str:
     """Not a value that IS ``shape``: quoted, the whole quoted text as
     ``_VALUE`` delimits it, a bare quote's as on main and an escaped token's
-    to the token of its own length where ``_ESCAPED_END`` stands, as the
-    body closes it; with ``member``, a JSON member's scalar (``_SCALAR``);
-    else the unquoted run, then ``ending`` and whitespace, its ``TOKEN`` a
-    quote token: from a bare quote as on main, else also a backtick or an
-    escaped token. A value that only starts with ``shape`` is not exempt:
+    to a lone `\\"` where ``_ESCAPED_END`` stands, as the body closes it;
+    with ``member``, a JSON member's scalar (``_SCALAR``); else the unquoted
+    run, then ``ending`` and whitespace, its ``TOKEN`` a quote token: from a
+    bare quote as on main, else also a backtick or an escaped token. A value that only starts with ``shape`` is not exempt:
     `password=${{x` and `password=<a>b` are secrets (#1980 review)."""
     closed = ending.replace("TOKEN", r"""["']""")
     run = ending.replace("TOKEN", rf"""["'`]|{_ESCAPED_QUOTE}""")
-    escaped = _by_depth(rf"""\\{{N}}"(?:{shape})(?<!\\)\\{{N}}"{_ESCAPED_END}""")
+    escaped = rf"""\\"(?:{shape})(?<!\\)\\"{_ESCAPED_END}"""
     scalar = rf"|{_MEMBER}(?={_SCALAR}{_MEMBER_END})(?:{shape}){_MEMBER_END}"
     return (
         rf"""(?!"(?:{shape})"{_QUOTED_END}|'(?:{shape})'{_QUOTED_END}"""
@@ -268,7 +261,7 @@ _NON_SECRET_WORDS = (
     r"|changed|rotated|missing|not|str|optional\[str\]"
 )
 _STATUS = rf"{_NON_SECRET_WORDS}|\*{{3,}}"
-_EMPTY_PAIR = _by_depth(r'\\{N}"\\{N}"' + _ESCAPED_END)
+_EMPTY_PAIR = r'\\"\\"' + _ESCAPED_END
 _NOT_A_STATUS = (
     _not_the_whole_value(_STATUS, r"(?:TOKEN)?[.,;:!?)\]}]*", member=True)
     + rf"""(?!""{_QUOTED_END}|{_EMPTY_PAIR})"""
