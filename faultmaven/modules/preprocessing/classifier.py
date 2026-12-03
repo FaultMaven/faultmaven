@@ -43,7 +43,11 @@ from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
 
 from faultmaven.infrastructure.observability import opik_sdk
 from faultmaven.models.api import ClassificationResult, DataType
-from faultmaven.modules.preprocessing.paste_shapes import SHAPE_CONFIDENCE, paste_shape
+from faultmaven.modules.preprocessing.paste_shapes import (
+    SHAPE_CONFIDENCE,
+    json_lines_log,
+    paste_shape,
+)
 
 if TYPE_CHECKING:
     from faultmaven.models.api import SourceMetadata
@@ -766,6 +770,19 @@ class DataClassifier:
 
         # Strong log patterns regardless of extension
         if text_score >= 3 or structured_score >= 3:
+            return ClassificationResult(
+                data_type=DataType.LOGS_AND_ERRORS,
+                confidence=min(0.88 + confidence_boost, 0.95),
+                source="rule_based",
+                classification_failed=False,
+            )
+
+        # A JSON-lines log, read by the paste rule's own test whatever the
+        # extension: audit and access logs carry their time under keys of
+        # their own naming and rarely an error word early, so the patterns
+        # above miss them and they would read as metrics (#3251). After those
+        # patterns, so a file they type as a log is typed as before.
+        if json_lines_log(content):
             return ClassificationResult(
                 data_type=DataType.LOGS_AND_ERRORS,
                 confidence=min(0.88 + confidence_boost, 0.95),

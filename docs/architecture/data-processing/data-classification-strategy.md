@@ -232,7 +232,7 @@ A paste's filename is minted by the client (`pasted-content-<ts>.txt`), so for `
   | `systemctl status`: a unit header, then its fields | `COMMAND_OUTPUT` |
   | A unified diff: a file header (`diff --git`, or a `---`/`+++` pair) and a hunk; a bare hunk stays uncertain | `SOURCE_CODE` |
   | A JSON document whose meaning is configuration: not a log event or array of events (time plus level or message keys), a metrics query result or a trace | `STRUCTURED_CONFIG` |
-  | JSON lines, each object with a time key and an event key (level, message, or an audit `type`); a metrics or record dump is not | `LOGS_AND_ERRORS` |
+  | JSON lines, each object stamped with a time (a time key, or an ISO-8601 date and time under a key whose name contains `time`: `start_time`, `stageTimestamp`) and recording an event: an event key (level, message, or an audit `type`), or, with none, a record that is not a measurement sample (no `metric`/`value`-style key, not only numbers beside its time). A metrics dump is not, nor a record dump whose only time is `created_at` | `LOGS_AND_ERRORS` |
   | Timestamped log lines, each with a level: ISO or syslog stamp, or logfmt (a line starting `key=value`, with a time and a level key in any order) | `LOGS_AND_ERRORS` |
   | A column table: all-capitals headers, rows as wide as their header (`kubectl get`; `ps aux` and `df -h` headers are mixed-case and not claimed) | `COMMAND_OUTPUT` |
   | `curl -v`: `*`, `>` and `<` lines | `COMMAND_OUTPUT` |
@@ -270,6 +270,7 @@ Two rules failed the last gate and do not exist: a `vault read` `Key  Value` tab
 2b. **A paste's shape** — pastes only, see above.
 3. **Command output** — see [command-output classification](#command-output-classification).
 4. **`ERROR_REPORT` vs `LOGS_AND_ERRORS`** — stack trace *without* timestamps → ERROR_REPORT; timestamps + log-level patterns → LOGS_AND_ERRORS. `.log` extension lowers the required pattern count (1), `.txt` needs more (2), others need strong patterns (≥3).
+4b. **A JSON-lines log, any extension** — the paste table's JSON-lines rule (`paste_shapes.json_lines_log`), asked of an uploaded file too → 0.88+boost (#3251). Audit and access logs carry their time under keys of their own naming and are mostly successes, so step 4's error-word and fixed-key patterns miss them, and step 5 read them as metrics at 0.50. It runs after step 4, so a file step 4 types as a log is typed as before. `.jsonl`/`.ndjson` get no extension rule: the shape decides, since JSON lines are also datasets and metric dumps.
 5. **`METRICS_AND_PERFORMANCE`** — CSV/TSV with metric-keyword density, or JSON-array time-series shape.
 6. **`STRUCTURED_CONFIG`** — config extension (`.yaml/.yml/.json/.toml/.ini/.env/.config`) → 0.92+boost; or ≥2 config patterns → 0.75+boost (not for a paste).
 7. **`SOURCE_CODE`** — code extension → 0.95+boost; or ≥2 code patterns → 0.80+boost.

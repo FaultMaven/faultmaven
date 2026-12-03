@@ -98,6 +98,12 @@ _TIME_KEYS = {"time", "timestamp", "ts", "@timestamp", "eventtime", "datetime"}
 _EVENT_KEYS = {"level", "severity", "lvl", "message", "msg", "log", "event"}
 # A JSON-lines event: an audit record's ``type`` (request / response) counts.
 _LINE_EVENT_KEYS = _EVENT_KEYS | {"type"}
+# A JSON-lines record's time can sit under a key of its own naming
+# (``start_time``, ``stageTimestamp``): an ISO-8601 date and time of day under
+# a key whose name says time (#3251).
+_ISO_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+# A measurement sample (``{"timestamp", "metric", "value"}``) is not an event.
+_METRIC_KEYS = {"metric", "metric_name", "value", "values", "fields", "measurement"}
 _HTTP_HEADER_KEY = re.compile(r"^(?:[A-Z][a-z0-9]*)(?:-[A-Z][A-Za-z0-9]*)+$|^X-")
 _NOT_CONFIG_KEYS = {
     "resulttype",
@@ -203,22 +209,58 @@ def _json_document(text: str) -> bool:
     return not _is_event(keys) and not keys & _NOT_CONFIG_KEYS
 
 
-def _json_lines_log(sample: str, lines: List[str]) -> bool:
-    # One JSON object per line, each stamped with a time: structured logs
-    # (audit logs, zap/logrus/bunyan JSON output).
-    if len(lines) < 2:
+def _time_named_iso_keys(record: dict) -> set:
+    """Keys of *record* whose name says time and whose value is an ISO-8601
+    date and time of day."""
+    return {
+        k
+        for k, v in record.items()
+        if "time" in str(k).lower() and isinstance(v, str) and _ISO_DATETIME.match(v)
+    }
+
+
+def _is_metric_sample(record: dict, time_keys: set) -> bool:
+    """A measurement, not an event: a metric or value key, or nothing but
+    numbers beside its time."""
+    if {str(k).lower() for k in record} & _METRIC_KEYS:
+        return True
+    rest = [v for k, v in record.items() if k not in time_keys]
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in rest)
+
+
+def _stamped_event(line: str) -> bool:
+    """One JSON object stamped with a time that records an event: an event key
+    beside the time, or, with none, a record that is not a measurement sample
+    (an Envoy access line: ``start_time``, ``method``, ``response_code``)."""
+    line = line.strip()
+    if not line.startswith("{"):
         return False
+    record = _parse_json(line)
+    if not isinstance(record, dict):
+        return False
+    keys = _keys(record)
+    named = _time_named_iso_keys(record)
+    if not (keys & _TIME_KEYS or named):
+        return False
+    if keys & _LINE_EVENT_KEYS:
+        return True
+    time_keys = named | {k for k in record if str(k).lower() in _TIME_KEYS}
+    return not _is_metric_sample(record, time_keys)
 
-    def stamped(line: str) -> bool:
-        line = line.strip()
-        if not line.startswith("{"):
-            return False
-        keys = _keys(_parse_json(line))
-        # A time and an event key: a metrics or record dump with a timestamp
-        # (``{"timestamp", "metric", "value"}``) is not a log.
-        return bool(keys & _TIME_KEYS) and bool(keys & _LINE_EVENT_KEYS)
 
-    return _share(lines, stamped) >= SHAPE_SHARE
+def _json_lines_log(sample: str, lines: List[str]) -> bool:
+    # One JSON object per line, each stamped with a time and recording an
+    # event: structured logs (audit logs, access logs, zap/logrus/bunyan JSON
+    # output). A metrics dump with a timestamp is not a log.
+    return len(lines) >= 2 and _share(lines, _stamped_event) >= SHAPE_SHARE
+
+
+def json_lines_log(content: str) -> bool:
+    """Whether *content* is a JSON-lines log, read as the paste rule reads it
+    (its first ``SAMPLE_CHARS``); the classifier asks this of an uploaded file
+    too, whatever its extension (#3251)."""
+    sample = content[:SAMPLE_CHARS]
+    return _json_lines_log(sample, _lines(sample))
 
 
 def _log_lines(sample: str, lines: List[str]) -> bool:
