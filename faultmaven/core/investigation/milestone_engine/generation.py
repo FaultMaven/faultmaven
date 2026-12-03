@@ -1975,9 +1975,11 @@ class StructuredOutputGenerator:
         # The deadlines the tool loop's failing send spent, handed to both
         # fallback ladders below (#2319); empty on every other path.
         tool_loop_deadlines: Mapping[str, int] = MappingProxyType({})
-        # The cost of a cut tool-loop call whose retry did not fit (#3238): the
-        # fallback's first attempt must fit it too.
+        # The cost of a cut tool-loop call whose retry did not fit (#3238), and
+        # the failure that carried it: the fallback's first attempt must fit it
+        # too, and a refusal names it.
         tool_loop_unaffordable: Optional[float] = None
+        tool_loop_failure: Optional[BaseException] = None
         if investigation_tools and tool_context:
             from faultmaven.exceptions import ToolCallingUnsupportedError
 
@@ -2027,7 +2029,13 @@ class StructuredOutputGenerator:
                     # provider configuration (``with_retry``'s
                     # ``prior_deadlines``, #2319).
                     tool_loop_deadlines = MappingProxyType(dict(e.deadlines_spent))
-                    tool_loop_unaffordable = e.unaffordable_seconds
+                    # Only where the fallback asks the same receiver: the tool
+                    # loop's send went through the router, as the fallback's
+                    # does. A dedicated DA provider's cost says nothing about
+                    # the router's chat or structured-output model.
+                    if self.deps.da_provider is None:
+                        tool_loop_unaffordable = e.unaffordable_seconds
+                        tool_loop_failure = e
                     # The prompt names the tools the turn gave and may have
                     # elided historical evidence on the assumption search_file
                     # would run (directed-analysis index+stub). On the non-tool
@@ -2499,6 +2507,14 @@ class StructuredOutputGenerator:
 
         if result is not None:
             return result
+        if (
+            error_result is not None
+            and error_result.original_exception is None
+            and tool_loop_failure is not None
+        ):
+            # The ladder refused its first attempt on the cut tool-loop call's
+            # cost: that call is the cause the error and its log line name.
+            error_result.original_exception = tool_loop_failure
 
         starved = (
             error_result.original_exception

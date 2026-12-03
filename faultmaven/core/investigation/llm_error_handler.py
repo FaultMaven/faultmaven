@@ -1103,8 +1103,9 @@ class LLMErrorHandler:
         every attempt counts exactly as it always has.
 
         ``first_attempt_seconds`` is what the tool loop measured for a cut call
-        whose retry the turn could not afford (#3238). The first attempt is
-        not started unless it fits too, since it asks for the same answer;
+        whose retry the turn could not afford (#3238), passed only when this
+        ladder sends to the same receiver. The first attempt is not started
+        unless it fits too, since it asks for the same answer;
         refused, the ladder ends ``TURN_BUDGET_EXHAUSTED`` at once instead of
         spending the rest of the turn on an attempt clamped short of it.
         ``None``, the first attempt always starts.
@@ -1112,7 +1113,7 @@ class LLMErrorHandler:
         Args:
             operation: Async operation to execute
             prior_deadlines: Deadlines already spent, by send key
-            first_attempt_seconds: The least the first attempt is known to cost
+            first_attempt_seconds: An estimate of the least the first attempt costs
 
         Returns:
             Tuple of (result, error_result) where result is None if all attempts failed

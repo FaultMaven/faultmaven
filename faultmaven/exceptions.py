@@ -1016,9 +1016,9 @@ class TruncationRetryUnaffordable(LLMException):
 
     Raised by ``generate_with_truncation_retry`` only for a caller that asks
     for it (``raise_if_unaffordable``), before the retry is sent: what is left
-    of the turn is less than the cut attempt took, and the retry, at a bigger
-    cap, cannot take less. ``attempt_seconds`` is that measured cost, so the
-    caller's next step can be judged by it. A starved floored attempt's
+    of the turn is less than the cut attempt took, which estimates what the
+    retry, at a bigger cap, costs at least. ``attempt_seconds`` is that
+    measured duration, so the caller's next step can be judged by it. A starved floored attempt's
     ``LLMOutputFloorError`` is its ``__cause__``. Non-retryable: retrying is
     what was refused.
     """

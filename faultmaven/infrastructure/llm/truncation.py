@@ -37,11 +37,12 @@ floor's whole contract, and returning a partial would hand the caller the
 body it said it cannot use.
 
 Inside a turn the retry is also judged against the turn budget (#3238): it
-asks for a bigger completion than the attempt that was just cut, so it cannot
-cost less than that attempt took. When what is left of the turn is less than
-that, the retry is not sent; the call ends as it would with no headroom, or,
-for a caller that cannot use a partial (``raise_if_unaffordable``), raises
-``TruncationRetryUnaffordable`` carrying the measured cost. Outside a turn the
+asks for a bigger completion than the attempt that was just cut, so that
+attempt's duration estimates the least it costs (see the comment at the check
+for where the estimate runs high). When what is left of the turn is less, the
+retry is not sent. The call ends as it would with no headroom, or, for a
+caller that cannot use a partial (``raise_if_unaffordable``), raises
+``TruncationRetryUnaffordable`` carrying the measured duration. Outside a turn the
 budget reads ``None`` and the check is inert.
 """
 
@@ -187,7 +188,12 @@ async def generate_with_truncation_retry(
     attempt_seconds = time.monotonic() - started
 
     # The retry asks for more output than the attempt just cut, so that
-    # attempt's duration is the least it can cost.
+    # attempt's duration estimates the least it can cost. An estimate, not a
+    # bound: it also holds any 429 wait inside the send, a router failover
+    # before the provider that answered, and a prefill the retry may read from
+    # the prompt cache, so such a first attempt can refuse a retry that would
+    # have fit. No fraction of it is taken: at #3238's 60 s cut and 55 s left,
+    # 0.6 of it would send the retry that could not finish.
     spendable = spendable_turn_budget()
     affordable = can_afford_next_attempt(spendable, 0.0, attempt_seconds)
     if has_headroom and not affordable and raise_if_unaffordable:

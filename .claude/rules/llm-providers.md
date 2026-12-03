@@ -234,9 +234,10 @@ A refusal stated in a provider's own field (`message.refusal`, Gemini's
 alias table lands there — so it must never be collapsed into False, or every `if is_truncated`
 fails open. Consumers recover via
 `infrastructure/llm/truncation.generate_with_truncation_retry` (double the cap
-once, and inside a turn only when the cut attempt's own duration still fits the
-turn budget: the tool loop then fails the iteration and its no-tools fallback
-does not start an attempt that cost does not fit, #3238); what happens if the
+once, and inside a turn only when the cut attempt's own duration, an estimate
+of the retry's least cost, still fits the turn budget: the tool loop then fails
+the iteration, and its no-tools fallback, when it asks the same receiver (no
+`DA_PROVIDER`), does not start an attempt that cost does not fit, #3238); what happens if the
 retry is also cut is per-consumer — read paths
 (KB/evidence QA, tier-2) annotate and return the partial, write paths (runbook
 conversion) refuse to persist. The one exception is a call carrying an output

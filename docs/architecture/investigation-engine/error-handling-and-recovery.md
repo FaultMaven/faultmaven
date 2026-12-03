@@ -583,14 +583,20 @@ instruction, not that it needed more room.
 
 **Inside a turn the helper's retry must fit the turn budget** (#3238). It asks
 for more output than the attempt just cut, so that attempt's measured duration
-is the least it can cost; when `spendable_turn_budget()` is below it, the retry
-is not sent and the call ends as it would at the ceiling (the partial returned,
-a floor error re-raised). The tool loop asks instead for
-`TruncationRetryUnaffordable`, which fails the iteration: the
-`ToolCallingUnsupportedError` carries the cost as `unaffordable_seconds`, and
-the no-tools fallback's `with_retry` takes it as `first_attempt_seconds` and
-does not start an attempt that asks for the same answer unless that cost fits,
-answering `TURN_BUDGET_EXHAUSTED` at once. Before this, a 60 s cut on
+estimates the least it costs. When `spendable_turn_budget()` is below it, the
+retry is not sent, and the call ends as it would at the ceiling: the partial is
+returned (a KB/evidence answer then carries the truncation notice) or a floor
+error is re-raised. The estimate runs high when the first attempt also waited
+out a 429, failed over, or paid a prefill the retry would read from the prompt
+cache; then a retry that would have fit is not sent. The tool loop instead asks
+for `TruncationRetryUnaffordable`, which fails the iteration: the
+`ToolCallingUnsupportedError` carries the cost as `unaffordable_seconds`. When
+the loop sent through the router (no `DA_PROVIDER`), the no-tools fallback asks
+the same receiver, so its `with_retry` takes the cost as `first_attempt_seconds`.
+It does not start that attempt unless the cost fits, and answers
+`TURN_BUDGET_EXHAUSTED` at once, naming the cut call as the cause. A dedicated
+DA provider's cost says nothing about the router's model, so there the fallback
+starts as before. Before this, a 60 s cut on
 claude-sonnet-5-5 started a doubled send with 55 s left, the registry clamped
 it to a timeout, and the turn answered the same 503 at ~116 s instead of ~61 s.
 Outside a turn the budget reads `None` and nothing changes.

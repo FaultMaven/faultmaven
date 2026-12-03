@@ -330,3 +330,91 @@ async def test_the_turn_ends_without_an_attempt_it_cannot_finish(
     else:
         assert raised.value.error_code == TURN_BUDGET_EXHAUSTED
     assert route.await_count == (2 if answered else 1)
+
+
+async def test_the_refusal_names_the_cut_call_as_its_cause(monkeypatch):
+    _clock(monkeypatch, 60.0)
+    route = AsyncMock(return_value=_schema_answer("partial", StopReason.MAX_TOKENS))
+    engine = _engine(route)
+
+    with turn_budget.bind_turn_deadline(RESERVES + 55.0):
+        with pytest.raises(MilestoneEngineError) as raised:
+            await engine.generator.generate_structured_output(
+                prompt="Investigate",
+                schema_model=_Schema,
+                investigation_tools=_TOOLS,
+                tool_context=MagicMock(),
+                redaction_ctx=disabled_redaction(),
+            )
+
+    assert "truncated at max_tokens=8000 after 60.0s" in str(raised.value)
+
+
+async def test_a_dedicated_da_providers_cost_does_not_refuse_the_routers_fallback(
+    monkeypatch,
+):
+    """The fallback goes to the router's model, not the DA provider: the cut
+    DA call's cost says nothing about it, so the fallback starts and answers."""
+    _clock(monkeypatch, 60.0)
+    da_provider = AsyncMock()
+    da_provider.provider_name = "anthropic"
+    da_provider.supports_tool_calling = MagicMock(return_value=True)
+    da_provider._generate = AsyncMock(
+        return_value=_schema_answer("partial", StopReason.MAX_TOKENS)
+    )
+    route = AsyncMock(return_value=_schema_answer("complete", StopReason.TOOL_CALLS))
+    engine = _engine(route)
+    engine.deps.da_provider = da_provider
+    engine.deps.da_model = "claude-sonnet-5-5"
+
+    with turn_budget.bind_turn_deadline(RESERVES + 55.0):
+        result = await engine.generator.generate_structured_output(
+            prompt="Investigate",
+            schema_model=_Schema,
+            investigation_tools=_TOOLS,
+            tool_context=MagicMock(),
+            redaction_ctx=disabled_redaction(),
+        )
+
+    assert result.agent_response == "complete"
+    assert da_provider._generate.await_count == 1
+    assert route.await_count == 1
+
+
+async def test_a_kb_answer_cut_with_no_time_left_returns_its_annotated_partial(
+    monkeypatch,
+):
+    """kb_qa runs inside the turn. A synthesis cut with less of the turn left
+    than it took is not retried: the cut answer is returned under the
+    truncation notice. Before, the retry was sent, clamped to the budget, and
+    timed out, which failed the tool with the turn's time spent."""
+    from types import SimpleNamespace
+
+    from faultmaven.modules.agent.tools.document_qa_tool import DocumentQATool
+    from faultmaven.modules.agent.tools.kb_configs.unified_kb_config import (
+        UnifiedKBConfig,
+    )
+
+    _clock(monkeypatch, 20.0)
+    chunks = [
+        {"content": "chunk", "metadata": {"title": "Node NotReady"}, "score": 0.71}
+    ]
+    vector_store = MagicMock()
+    vector_store.hybrid_search = AsyncMock(return_value=chunks)
+    vector_store.search = AsyncMock(return_value=chunks)
+    router = MagicMock()
+    router.route = AsyncMock(
+        return_value=SimpleNamespace(content="the kubelet ran out", is_truncated=True)
+    )
+    tool = DocumentQATool(vector_store, router, UnifiedKBConfig())
+
+    with turn_budget.bind_turn_deadline(RESERVES + 10.0):
+        result = await tool.answer_question(
+            question="Why is node-3 NotReady?",
+            scope_id=None,
+            k=5,
+            redaction_ctx=disabled_redaction("case_3238"),
+        )
+
+    assert router.route.await_count == 1
+    assert result["answer"].startswith(truncation.TRUNCATION_NOTICE)
