@@ -209,9 +209,9 @@ ceiling is sent `adaptive` (#1756). Omitting `thinking` is not "off" on
 every model (opus-5-5, fable-5-1 and sonnet-5-5 then run adaptive), so a
 thinking-off request (#1800) sends the control measured for that exact model
 in `_THINKING_OFF_CONTROL`: `thinking: {"type": "disabled"}` on opus-5,
-`output_config.effort: "low"` on opus-5-5, fable-5-1 and sonnet-5-5 (#3238:
-omitted, sonnet-5-5 thinks at its default effort `high`) (it lowers, not
-removes, thinking on fable-5-1), and no key on any unmeasured model, since
+`output_config.effort: "low"` on opus-5-5, fable-5-1 and sonnet-5-5 (it
+lowers, not removes, thinking on fable-5-1), and no key on any unmeasured
+model, since
 an unmeasured control could 400 every call. A thinking-off request is every
 tool-less call, whatever the mode, and a tool call under `off`, an unknown
 mode, a starvation guard or the forced-tool refusal. `disabled` is withheld

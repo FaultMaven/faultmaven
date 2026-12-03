@@ -456,9 +456,11 @@ are not attributable to the control alone.
 request of an INVESTIGATING turn that had failed live (schema
 `InvestigationResponse_Diagnosis`, `max_tokens` 8000, about 70k input tokens,
 six tools, `tool_choice: auto` plus the forcing sentence), built offline by the
-API on `main` with every outbound socket blocked. One call per control, in
-table order; the first wrote the prompt cache and the second read it, so the
-elapsed figures are not attributable to the control alone.
+API on `main` with every outbound socket blocked by a scratch harness (not
+committed, like #1800's), and sent with a one-off script, one call per control
+in table order. The first call and the third (whose `thinking` key changed the
+cached prefix) wrote the prompt cache and the second read it, so the elapsed
+figures are not attributable to the control alone.
 
 | model | control | content blocks | output tokens | of which thinking | stop | elapsed |
 |---|---|---|---|---|---|---|
@@ -466,14 +468,20 @@ elapsed figures are not attributable to the control alone.
 | `claude-sonnet-5-5` | `output_config.effort: low` | `tool_use` | 1615 | 0 | `tool_use` | 12 s |
 | `claude-sonnet-5-5` | `thinking: {type: between_tools}` | `text`, `tool_use` ×2 (`search_file`) | 243 | 0 | `tool_use` | 4 s |
 
-- Omitting `thinking` runs adaptive at the model's default effort, `high`.
-  Thinking took 46% of the cap, and a 2,746-character `text` preamble went
-  beside it, so the schema answer was cut. The live turn then failed: the
-  doubled-cap retry did not fit what was left of the turn.
-- `effort: low` gives no thinking and the whole answer at about a fifth of the
-  output. `between_tools`, the model's documented off switch, is a
-  `thinking`-key control, so it would be withheld beside echoed thinking blocks
-  like `disabled`; `effort: low` is not.
+- Omitting `thinking` runs adaptive; the model's documented default effort is
+  `high` (not observed by this run). Thinking took 46% of the cap, and a
+  2,746-character `text` preamble went beside it, so the schema answer was
+  cut. The live turn then failed: the doubled-cap retry did not fit what was
+  left of the turn.
+- `effort: low` gave no thinking and the whole answer at about a fifth of the
+  output, in one call; on Fable 5.1 the same control lowers thinking without
+  removing it, so one call does not show it never thinks.
+- `between_tools`, the model's documented off switch, answered with two
+  `search_file` calls instead of the schema answer, so its tokens and time are
+  not comparable with the other rows. It is a `thinking`-key control, so it
+  would be withheld beside echoed thinking blocks like `disabled`; `effort:
+  low` is not. Effort low keeps adaptive thinking on, so echoed blocks remain
+  valid beside it; that pairing was not measured on a later iteration.
 
 `{type: disabled}` is a 400 on Opus 5.5 and Fable 5.1 ("`thinking.type.disabled`
 is not supported for this model. Use `thinking.type.adaptive` and

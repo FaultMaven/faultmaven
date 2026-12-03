@@ -879,18 +879,25 @@ class TestThinkingOffControl:
         [(model, tools) for model in _SONNET_5_5_IDS for tools in (True, False)],
     )
     async def test_sonnet_5_5_off_sends_effort_low(self, model, tools):
-        """#3238: omitted, sonnet-5-5 thinks adaptively at its default effort
-        (high); 3643 of an 8000-token cap measured, the answer cut."""
+        """#3238: omitted, sonnet-5-5 thinks adaptively (3643 of an
+        8000-token cap measured, the answer cut). Forcing is sent as auto plus
+        the instruction (#1695) and no temperature goes beside the control."""
         body = await self._body(
             model, "off", **({"tool_choice": "required"} if tools else {"tools": False})
         )
 
         assert body["output_config"] == _EFFORT_LOW
         assert "thinking" not in body
+        assert "temperature" not in body
+        if tools:
+            assert body["tool_choice"] == {"type": "auto"}
 
     async def test_sonnet_5_5_effort_low_is_sent_beside_echoed_thinking(self):
         """A tool loop's later iteration echoes the earlier reply's thinking
-        blocks; the effort control is not a `thinking` key, so it stays."""
+        blocks; the effort control is not a `thinking` key, so it stays. Effort
+        low keeps adaptive thinking on, so the echo stays valid beside it; the
+        pairing was not measured on a later iteration (#3238 measured
+        iteration 0)."""
         body = await self._body(
             "claude-sonnet-5-5",
             "off",
@@ -1360,6 +1367,7 @@ class TestThinkingOffShapeLog:
             ("claude-opus-5", "thinking.type=disabled"),
             ("claude-opus-5-5", "output_config.effort=low"),
             ("claude-fable-5-1", "output_config.effort=low"),
+            ("claude-sonnet-5-5", "output_config.effort=low"),
         ],
     )
     async def test_measured_model_names_its_off_control_once(
