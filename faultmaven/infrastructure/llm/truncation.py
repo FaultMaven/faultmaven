@@ -35,12 +35,26 @@ bigger cap. Only when the RETRY also starves (or there is no headroom left to
 retry into) does the error propagate — at that point "fail loudly" is the
 floor's whole contract, and returning a partial would hand the caller the
 body it said it cannot use.
+
+Inside a turn the retry is also judged against the turn budget (#3238): it
+asks for a bigger completion than the attempt that was just cut, so that
+attempt's duration estimates the least it costs (see the comment at the check
+for where the estimate runs high). When what is left of the turn is less, the
+retry is not sent. The call ends as it would with no headroom, or, for a
+caller that cannot use a partial (``raise_if_unaffordable``), raises
+``TruncationRetryUnaffordable`` carrying the measured duration. Outside a turn the
+budget reads ``None`` and the check is inert.
 """
 
 import logging
+import time
 from typing import Awaitable, Callable, Optional
 
-from faultmaven.exceptions import LLMOutputFloorError
+from faultmaven.core.investigation.turn_budget import (
+    can_afford_next_attempt,
+    spendable_turn_budget,
+)
+from faultmaven.exceptions import LLMOutputFloorError, TruncationRetryUnaffordable
 
 from .providers import LLMResponse
 
@@ -92,6 +106,7 @@ async def generate_with_truncation_retry(
     ceiling: Optional[int] = None,
     label: str = "llm call",
     min_output_tokens: Optional[int] = None,
+    raise_if_unaffordable: bool = False,
 ) -> LLMResponse:
     """Run *call*, and retry once with a bigger cap if the body was cut.
 
@@ -124,6 +139,10 @@ async def generate_with_truncation_retry(
             a guaranteed second failure. Passing the floor here makes the
             helper's arithmetic match the router's: the doubling is applied to
             what the first attempt ACTUALLY ran at.
+        raise_if_unaffordable: What a retry the turn cannot afford ends in.
+            False: what no headroom ends in, the partial response returned
+            or the floor error re-raised. True: ``TruncationRetryUnaffordable``,
+            for a caller with a better next step than a partial.
 
     Returns:
         The response from the last attempt — which MAY still be truncated. Read
@@ -136,9 +155,12 @@ async def generate_with_truncation_retry(
 
     Raises:
         LLMOutputFloorError: only for a floor-carrying call whose RETRY was
-            also starved below the floor, or that had no cap headroom left to
-            retry into. A floor violation on the first attempt is recovered
-            here like any other truncation — one retry at the bigger cap.
+            also starved below the floor, or that had no cap headroom (or, by
+            default, no turn budget) left to retry into. A floor violation on
+            the first attempt is recovered here like any other truncation —
+            one retry at the bigger cap.
+        TruncationRetryUnaffordable: with ``raise_if_unaffordable``, when the
+            turn cannot afford the retry.
     """
     # The cap the first attempt ACTUALLY runs at — the router raises anything
     # below the declared floor up to it, so this is what the doubling must be
@@ -153,6 +175,7 @@ async def generate_with_truncation_retry(
     # failure — the answer did not fit — so they share one retry decision
     # rather than two near-identical blocks that can drift apart.
     first_error: Optional[LLMOutputFloorError] = None
+    started = time.monotonic()
     try:
         response = await call(effective_max)
         if not response.is_truncated:
@@ -162,16 +185,49 @@ async def generate_with_truncation_retry(
         first_error = exc
         response = None
         reason = "starved below its output floor"
+    attempt_seconds = time.monotonic() - started
 
-    if not has_headroom:
+    # The retry asks for more output than the attempt just cut, so that
+    # attempt's duration estimates the least it can cost. An estimate, not a
+    # bound: it also holds any 429 wait inside the send, a router failover
+    # before the provider that answered, and a prefill the retry may read from
+    # the prompt cache, so such a first attempt can refuse a retry that would
+    # have fit. No fraction of it is taken: at #3238's 60 s cut and 55 s left,
+    # 0.6 of it would send the retry that could not finish.
+    spendable = spendable_turn_budget()
+    affordable = can_afford_next_attempt(spendable, 0.0, attempt_seconds)
+    if has_headroom and not affordable and raise_if_unaffordable:
         logger.warning(
-            "%s %s at max_tokens=%s, already at the ceiling (%s) — %s",
+            "%s %s at max_tokens=%s after %.1fs; %.1fs of the turn left, "
+            "not retrying at %s",
             label,
             reason,
             effective_max,
-            limit,
+            attempt_seconds,
+            spendable,
+            retry_cap,
+        )
+        raise TruncationRetryUnaffordable(
+            f"{label} {reason} at max_tokens={effective_max} after "
+            f"{attempt_seconds:.1f}s; the turn has {spendable:.1f}s left for "
+            f"a retry at {retry_cap}",
+            attempt_seconds=attempt_seconds,
+        ) from first_error
+
+    if not has_headroom or not affordable:
+        logger.warning(
+            "%s %s at max_tokens=%s, %s — %s",
+            label,
+            reason,
+            effective_max,
             (
-                "no headroom to retry into, re-raising"
+                f"already at the ceiling ({limit})"
+                if not has_headroom
+                else f"after {attempt_seconds:.1f}s with {spendable:.1f}s of "
+                f"the turn left"
+            ),
+            (
+                "no room to retry into, re-raising"
                 if first_error is not None
                 else "returning the partial response"
             ),

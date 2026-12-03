@@ -581,6 +581,38 @@ than no runbook. Case titles fall back to the placeholder without retrying —
 the budget is a handful of tokens, so a cut means the model ignored the length
 instruction, not that it needed more room.
 
+**Inside a turn the helper's retry must fit the turn budget** (#3238). It asks
+for more output than the attempt just cut, so that attempt's measured duration
+estimates the least it costs. When `spendable_turn_budget()` is below it, the
+retry is not sent, and the call ends as it would at the ceiling: the partial is
+returned (a KB/evidence answer then carries the truncation notice) or a floor
+error is re-raised. The estimate runs high when the first attempt also waited
+out a 429, failed over, or paid a prefill the retry would read from the prompt
+cache; then a retry that would have fit is not sent. The tool loop instead asks
+for `TruncationRetryUnaffordable`, which fails the iteration: the
+`ToolCallingUnsupportedError` carries the cost as `unaffordable_seconds`. When
+the loop sent through the router (no `DA_PROVIDER`), the no-tools fallback asks
+the same receiver at the same cap and thinking control, so its `with_retry`
+takes the cost as `first_attempt_seconds`. It does not start that attempt
+unless the cost fits, and answers `TURN_BUDGET_EXHAUSTED` at once, naming the
+cut call as the cause. That is a judgment, not a certainty: the fallback is a
+redraw without tools, which might have finished where the cut call did not,
+so a turn that could have answered by ~116 s now fails at ~61 s. Failing
+fast was the owner's choice on #3238; in the reported turn the attempt the
+registry clamped to what was left timed out. Unlike #2802's starved re-issue,
+which asks for less reasoning and so is cheaper by construction, the fallback
+keeps the cap and the thinking control, so the gate takes the whole measured
+cost rather than a fraction of it. An answer that does not fit the cap fails
+either way; its remedy is the cap and thinking sizing (#3243), not this gate. A dedicated
+DA provider's cost says nothing about the router's model, so there the fallback
+starts as before. Before this, a 60 s cut on
+claude-sonnet-5-5 started a doubled send with 55 s left, the registry clamped
+it to a timeout, and the turn answered the same 503 at ~116 s instead of ~61 s.
+Outside a turn the budget reads `None` and nothing changes. This narrows the
+amplifier; it does not remove it. A first attempt that is slow but not cut
+still spends its share of the turn, and the estimate cannot tell a slow
+receiver from a long answer.
+
 ### 2.x.1 Surfacing a degraded turn
 
 A silent degrade is its own (softer) risk to guarantee 1: the user cannot tell a
