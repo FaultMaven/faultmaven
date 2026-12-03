@@ -1,9 +1,16 @@
 """#3240: a credential URL whose whole userinfo is a regex (a masking ``sed``,
 a ``grep`` for connection strings) holds no credential: a warning, as a
-placeholder is, never a block. The password side must be wholly regex atoms,
-so a real password holding a bracket, a parenthesis or punctuation stays a
-block, and so does a real password in a sed's replacement, which the regex
-URL's host swallows the scheme of."""
+placeholder is, never a block.
+
+The reading is narrow. The password side must be made of regex atoms, one of
+them not a backreference, with no literal; a class must be negated over
+punctuation and ``\\w`` escapes only, or plain with a named set (a range
+starting at ``a``, ``A``, ``0`` or ``1``, a ``\\w`` escape, a POSIX class) and
+no two letters or digits outside a range. A password that is itself written
+as such a regex (``[a-z]+``) is read as one: that is the reading's limit. A
+real password in a sed's replacement, raw or JSON-escaped, stays a block:
+the regex URL's host swallows the replacement URL's ``scheme:``, and that URL
+is judged in its place."""
 
 from __future__ import annotations
 
@@ -12,6 +19,7 @@ import pytest
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
     find_security_hazards,
 )
+from tests.wallclock import assert_linear_growth
 
 pytestmark = [pytest.mark.unit, pytest.mark.knowledge_base, pytest.mark.security]
 
@@ -32,6 +40,9 @@ MASKING = [
     r"grep -E 'mongodb://.*:.*@' app.log",
     r"""grep -E "amqp://\S+:\S+@" app.log""",
     r"""re.sub(r'redis://:(.*)@', 'redis://:***@', line)""",
+    # JSON-escaped replacements holding no password.
+    r"""{"cmd": "sed 's|https://([^:]+):([^@]+)@|https:\/\/\\1:***@|g'"}""",
+    r"""{"log": "{\"cmd\": \"sed 's|https://[^:]+:[^@]+@|https:\/\/***@|g'\"}"}""",
 ]
 
 
@@ -49,9 +60,10 @@ REGEX_USERINFO = [
     "user:(.*)",
     ".+:.+",
     r"(\w+):(\w+)",
-    r"\1:\2",
+    r"\1:[^@]+",
     "[[:alnum:]]+:[^@]{1,}",
     "(?:[^:]+):(?:[^@]+)",
+    "[A-Za-z0-9._-]+:[a-f0-9]{32,}",
 ]
 
 
@@ -73,6 +85,9 @@ REPLACEMENTS = [
     # A chain: each regex swallows the next one's scheme; the last is read
     # as a detection of its own.
     "postgres://[^:]+:[^@]+@xpostgres://[^:]+:[^@]+@xpostgres://u:hunter2@db",
+    # JSON-escaped replacements: judged on their decoded reading.
+    r"""{"log": "{\"cmd\": \"sed 's|https://[^:]+:[^@]+@|https:\/\/admin:hunter2@|g'\"}"}""",
+    r"""{"cmd": "sed 's|https://([^:]+):([^@]+)@|https:\/\/\\1:hunter2@|g'"}""",
 ]
 
 
@@ -82,8 +97,9 @@ def test_a_real_password_in_the_replacement_is_refused(line):
     assert errors
 
 
-#: Passwords that look like a regex: a literal anywhere on the password side,
-#: or a bracketed word, keeps them credentials.
+#: Passwords that look like a regex but are not one under the reading: a
+#: literal on the password side, a bracketed word (hyphenated or negated), a
+#: range of mixed kinds or out of order, or only backreferences.
 LOOK_ALIKES = [
     "app:p@ss(w0rd)",
     "app:[hunter2]x",
@@ -95,10 +111,18 @@ LOOK_ALIKES = [
     "app:.*x",
     "us[er:pa]ss",
     "app:[^@]+hunter2",
+    "app:[hunter-2]+",
+    "app:[super-secret]+",
+    "app:[my-pass]{2,}",
+    "app:[^hunter2]+",
+    "app:[z-a]+",
+    "app:[a-Z]+",
+    r"app:\1",
+    r"app:\1\2",
 ]
 
 
-@pytest.mark.parametrize("scheme", ["postgres", "https"])
+@pytest.mark.parametrize("scheme", ["postgres", "redis", "https"])
 @pytest.mark.parametrize("userinfo", LOOK_ALIKES)
 def test_a_password_look_alike_is_refused(scheme, userinfo):
     errors, _warnings = find_security_hazards(
@@ -107,13 +131,20 @@ def test_a_password_look_alike_is_refused(scheme, userinfo):
     assert errors
 
 
-#: Stated limits: these masking forms are still refused. The first's URL runs
-#: on through the replacement (``\1:***@``), so its userinfo is not a regex;
-#: the second's ``\K`` and lookahead are no regex atoms. A runbook writes them
-#: another way.
+def test_a_password_of_backreferences_alone_is_refused():
+    errors, _warnings = find_security_hazards(_body(r"export URL=redis://:\1\2@db"))
+    assert errors
+
+
+#: Stated limits: these masking forms are still refused, as before #3240.
+#: The first's URL runs on through the replacement (``\1:***@``), so its
+#: userinfo is no regex; so does the third's, whose replacement's ``://`` is
+#: JSON-escaped and so ends no database URL's userinfo; the second's ``\K``
+#: and lookahead are no regex atoms. A runbook writes them another way.
 LIMITS = [
     r"sed -E 's|(postgres://[^:]+):[^@]+@|\1:***@|g' app.log",
     r"grep -oP 'mysql://\w+:\K[^@]+(?=@)' app.log",
+    r"""{"cmd": "sed 's|postgres://([^:]+):([^@]+)@|postgres:\/\/\\1:***@|g'"}""",
 ]
 
 
@@ -121,3 +152,39 @@ LIMITS = [
 def test_the_stated_limits_are_still_refused(line):
     errors, _warnings = find_security_hazards(_body(line))
     assert errors
+
+
+#: The gate's input bound, in characters (``runbook_gate``).
+_INPUT_BOUND = 100_000
+#: Hostile userinfos: a run of atoms that fails at its end, on either side; a
+#: class left open; a chain of swallowed schemes, raw and escaped. A grammar
+#: whose alternatives overlap (``[^a-z]`` read as both negated and ranged)
+#: is exponential in the first row, and one that retries an open class from
+#: each of its characters is quadratic in the open-class rows.
+_GROWTH_UNITS = [
+    ("postgres://u:", "[^a-z]+", "!@db/x"),
+    ("postgres://u:", "[^:]+", "!@db/x"),
+    ("postgres://", "[^:]+", "!:x+@db/x"),
+    ("https://u:", "([^@]+)", "!@db/x"),
+    ("postgres://u:", "[a-zA-Z0-9a-fA-F0-7]+", "!@db/x"),
+    ("postgres://u:", "\\1", "@db/x"),
+    ("postgres://u:[", "a-", "@db/x"),
+    ("postgres://u:[", "a-a", "+@db/x"),
+    ("postgres://u:[^", ":", "@db/x"),
+    ("", "postgres://[^:]+:[^@]+@x", ""),
+    ('{"c": "', "https://[^:]+:[^@]+@xhttps:\\/\\/[^:]+:[^@]+@x", '"}'),
+]
+
+
+@pytest.mark.performance  # a real-timing growth check (#2090)
+@pytest.mark.parametrize("head, unit, tail", _GROWTH_UNITS)
+def test_judging_a_regex_userinfo_grows_linearly(head, unit, tail):
+    top = _INPUT_BOUND // len(unit)
+    assert_linear_growth(
+        find_security_hazards,
+        lambda count: _body(f"{head}{unit * count}{tail}"),
+        small=top // 64,
+        max_escalations=0,
+        undecided_repeats=2,
+        label=f"find_security_hazards over a userinfo run of {unit!r}",
+    )

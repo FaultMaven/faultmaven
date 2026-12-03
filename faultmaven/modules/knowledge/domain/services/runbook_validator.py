@@ -389,21 +389,33 @@ _CLOSED_REFERENCE_RE = re.compile(r"<[^<>]*>|\$\{[^}]*\}|\{\{[^}]*\}\}|\[[^\]]*\
 #: How many line numbers one message lists before it says how many more.
 _MAX_LINES_LISTED = 10
 # A credential URL's userinfo written as a regex (a masking ``sed``, #3240): a
-# user of atoms or a plain name, and a password made wholly of regex atoms, no
-# literal, so ``Pa$$[w0rd]+`` or ``p@ss(w0rd)`` stays a password. An atom is
-# a repeated class (one no word can spell: negated, or holding a range, ``\w``
-# or ``[:alnum:]``), ``.`` or ``\w``; a backreference; or a group of repeated
-# ones.
-_RX_QUANTIFIER = r"(?:[*+]\??|\{\d+,\d*\}\??)"
-_RX_REPEATED = (
-    r"(?:\[(?:\^[^\]\s]+|[^\]\s]*(?:[A-Za-z0-9]-[A-Za-z0-9]|\\[wsdWSD]"
-    rf"|\[:[a-z]+:\])[^\]\s]*)\]|\.|\\[wsdWSD]){_RX_QUANTIFIER}"
+# user of atoms or a plain name, then a password of atoms, one of them not a
+# backreference, and no literal, so ``Pa$$[w0rd]+`` or ``\1`` stays a
+# password. An atom is ``.``, ``\w`` or a class, repeated; a backreference; or
+# a group of repeated ones. A class is negated over punctuation and ``\w``
+# escapes only, or plain with a range up from ``a``, ``A``, ``0`` or ``1``,
+# ``\w`` or ``[:alnum:]`` and no two letters or digits outside a range, so
+# ``[hunter-2]`` or ``[^hunter2]`` is no class. Every part is atomic or
+# possessive, and no two alternatives start alike: linear on any input.
+_RX_QUANTIFIER = r"(?:[*+]\??|\{\d++,\d*+\}\??)"
+_RX_PUNCT = r"(?:[^A-Za-z0-9\s\\\[\]]|\\[^A-Za-z0-9\s])"
+_RX_LONE = r"[A-Za-z0-9](?![A-Za-z0-9-])"
+_RX_NAMED = r"(?:a-[a-z]|A-[A-Z]|0-[0-9]|1-[1-9]|\[:[a-z]++:\]|\\[wsdWSD])"
+_RX_CLASS = (
+    rf"\[(?:\^(?:{_RX_PUNCT}|\\[wsdWSD])++|(?!\^)(?:{_RX_PUNCT}|{_RX_LONE})*+"
+    rf"{_RX_NAMED}(?:{_RX_NAMED}|{_RX_PUNCT}|{_RX_LONE})*+)\]"
 )
-_RX_ATOM = (
-    rf"(?:{_RX_REPEATED}|\\[1-9]"
-    rf"|\\?\((?:\?:)?(?:{_RX_REPEATED})+\\?\){_RX_QUANTIFIER}?)"
+_RX_REPEATED = rf"(?>(?:{_RX_CLASS}|\.|\\[wsdWSD]){_RX_QUANTIFIER})"
+_RX_NOT_BACKREF = (
+    rf"(?>{_RX_REPEATED}|\\?\((?:\?:)?{_RX_REPEATED}++\\?\){_RX_QUANTIFIER}?)"
 )
-_REGEX_USERINFO_RE = re.compile(rf"(?:(?:{_RX_ATOM})+|[A-Za-z0-9_.-]*):(?:{_RX_ATOM})+")
+_RX_ATOM = rf"(?>{_RX_NOT_BACKREF}|\\[1-9])"
+_REGEX_USERINFO_RE = re.compile(
+    rf"(?:{_RX_ATOM}++|[A-Za-z0-9_.-]*+):(?:\\[1-9])*+{_RX_NOT_BACKREF}{_RX_ATOM}*+"
+)
+#: A URL's ``//`` and its ``scheme://`` separator, raw or JSON-escaped.
+_SLASHES_RE = re.compile(r"/\\*/")
+_URL_SEPARATOR_RE = re.compile(r":\\*/\\*/")
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -523,15 +535,18 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
     ):
         # A regex holds no credential. Its host stops at a ``/``, so it can
         # end in the next URL's ``scheme:``, a sed's replacement (#3240): that
-        # URL, read on from the ``@``, is judged in its place. One step only: a
-        # URL that one swallows starts past this span, a detection of its own.
-        swallowed = None
-        if content.startswith("//", span.end):
-            shape = next(p for p in _SHAPE_PATTERNS if p.entity_type == entity_type)
-            swallowed = shape.regex.search(
-                content, content.rfind("@", span.start, span.end) + 1
-            )
-        if swallowed is None or swallowed.start() >= span.end:
+        # URL, read from the ``@`` to the separator after its own, its JSON
+        # escapes decoded (``https:\/\/``), is judged in its place. One step
+        # only: a URL that one swallows starts past this span, a detection of
+        # its own.
+        if not _SLASHES_RE.match(content, span.end):
+            return False
+        at = content.rfind("@", span.start, span.end) + 1
+        after = _URL_SEPARATOR_RE.search(content, span.end + 2)
+        content = json_unescaped(content[at : after.start() if after else None])
+        shape = next(p for p in _SHAPE_PATTERNS if p.entity_type == entity_type)
+        swallowed = shape.regex.search(content)
+        if swallowed is None or swallowed.start() >= span.end - at:
             return False
         span = RedactionSpan(swallowed.start(), swallowed.end(), entity_type)
         if _regex_userinfo(content, span):
