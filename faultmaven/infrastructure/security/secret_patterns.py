@@ -151,33 +151,35 @@ class RedactionSpan:
 #: A quote token (#3212): a bare `"` or `'`, or a JSON-escaped `\"` (one
 #: backslash: one nesting level, the depth stored evidence holds; a deeper
 #: token, `\\\"` and on, reads as on main, a stated limit). A value an
-#: escaped token opens closes only on a lone `\"`, in the guards as in the
-#: body. A bare-quoted value ends as on main: a `\"` or a backtick in it is
-#: content. Named limits: a value ending in `\` at depth, a backtick-wrapped
-#: value, a nested member value, and an escaped value whose closing token is
-#: glued to more text, read as an unquoted run (to the first blank).
+#: escaped token opens closes only on a lone `\"` where ``_ESCAPED_END``
+#: stands, in the guards as in the body. A bare-quoted value ends as on
+#: main: a `\"` or a backtick in it is content. Named limits: a value ending
+#: in `\` at depth, a backtick-wrapped value, a nested member value, and an
+#: escaped value whose closing token is glued to more text, read as an
+#: unquoted run (to the first blank).
 _ESCAPED_QUOTE = r'\\"'
 _QUOTE = rf"""(?:["']|{_ESCAPED_QUOTE})"""
-#: An escaped newline, tab or return (one backslash): read as a blank only
-#: after an escaped value's closing token or a member's end; never inside a
-#: run.
-_DEEP_CONTROL = r"(?-i:\\[ntr])"
+#: An escaped newline, tab or return. Case-sensitive: `\N` escapes nothing.
+#: Before a token a boundary (``ESCAPE_BOUNDARY``); after an escaped value's
+#: closing token or a member's end a blank; never inside a run.
+ESCAPED_CONTROL = r"(?-i:\\[ntr])"
 #: Where a quoted value's closing quote must stand for the quotes to delimit
 #: it: before closing punctuation and whitespace or the end of the text, or
 #: before closing punctuation and the next item (`{"password":"x","u":1}`).
 #: Otherwise (`"ab"cd`) the value is the whole run, quotes and all. After an
-#: escaped closing token, also before an escaped control or a quote token:
-#: the enclosing string's own (`password=\"a b\""}`).
+#: escaped closing token (``_ESCAPED_END``), also before an escaped control,
+#: before the enclosing string's own `"` when a blank, closing punctuation or
+#: the end follows it (`password=\"a b\""}`), and before closing punctuation
+#: and a quote token (`\"a b\",\"user\"`). Any other quote glued to it
+#: (`\"Abc\"'S3cr3t'`, `\"\"\"x`) leaves the value a run, as on main.
 _QUOTED_END = r"""(?=[,;)\]}]*+(?:\s|\Z)|[,;)\]}]++["'{\[(])"""
 _ESCAPED_END = (
-    rf"""(?=[,;)\]}}]*+(?:\s|\Z|{_DEEP_CONTROL}|{_QUOTE})|[,;)\]}}]++[{{\[(])"""
+    rf"""(?=[,;)\]}}]*+(?:\s|\Z|{ESCAPED_CONTROL}|"(?![^\s,;)\]}}]))"""
+    rf"""|[,;)\]}}]++(?:[{{\[(]|{_QUOTE}))"""
 )
-#: Where an unquoted value ends: whitespace or the end of the text, after
-#: closing punctuation and quotes — the run ``_merge`` leaves after a provider
-#: token (``_TRAILING_PUNCTUATION``), so `token=<JWT_TOKEN_…>.` written by one
-#: pass is a whole reference to the next.
+#: Closing punctuation and quotes: the run ``_merge`` leaves after a provider
+#: token (``_TRAILING_PUNCTUATION``).
 _CLOSING = r"""[,;.)\]}'"]"""
-_VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 #: A nested JSON member's scalar (#3212): after a key closed by an escaped
 #: quote token and `:` (``_MEMBER``, a lookbehind: a group would cost every
 #: match its slot), a number, `true`, `false` or `null`, or a flat array or
@@ -190,7 +192,7 @@ _VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 _MEMBER = r"""(?:(?<=\\":)|(?<=\\":[ \t]))"""
 _SCALAR = r"(?:-?+[0-9]++(?:\.[0-9]++)?+|(?-i:true|false|null))"
 _FLAT = r"(?:\[[^\[\]{}\r\n]*+\]|\{[^\[\]{}\r\n]*+\})"
-_MEMBER_END = rf"(?=[,}}\]](?:{_DEEP_CONTROL}|[ \t])*+(?:{_QUOTE}|\Z))"
+_MEMBER_END = rf"(?=[,}}\]](?:{ESCAPED_CONTROL}|[ \t])*+(?:{_QUOTE}|\Z))"
 
 
 def _not_the_whole_value(
@@ -201,8 +203,9 @@ def _not_the_whole_value(
     to a lone `\\"` where ``_ESCAPED_END`` stands, as the body closes it;
     with ``member``, a JSON member's scalar (``_SCALAR``); else the unquoted
     run, then ``ending`` and whitespace, its ``TOKEN`` a quote token: from a
-    bare quote as on main, else also a backtick or an escaped token. A value that only starts with ``shape`` is not exempt:
-    `password=${{x` and `password=<a>b` are secrets (#1980 review)."""
+    bare quote as on main, else also a backtick or an escaped token. A value
+    that only starts with ``shape`` is not exempt: `password=${{x` and
+    `password=<a>b` are secrets (#1980 review)."""
     closed = ending.replace("TOKEN", r"""["']""")
     run = ending.replace("TOKEN", rf"""["'`]|{_ESCAPED_QUOTE}""")
     escaped = rf"""\\"(?:{shape})(?<!\\)\\"{_ESCAPED_END}"""
@@ -327,10 +330,8 @@ _COLON = r"[ \t]*+:[ \t]*+"
 _KEY_QUOTE = rf"{_QUOTE}?+"
 #: An escaped newline, tab or return (`"line one\npassword: …"` in a JSON log
 #: field), or a percent-encoded byte (`%3Dsk-…`), before a token: a boundary,
-#: as the character it encodes would be. Case-sensitive: `\N` escapes
-#: nothing. Public: the log-line redactor's header names share it
-#: (`infrastructure/logging/url_redaction.py`, #2865).
-ESCAPED_CONTROL = r"(?-i:\\[ntr])"
+#: as the character it encodes would be. Public: the log-line redactor's
+#: header names share it (`infrastructure/logging/url_redaction.py`, #2865).
 ESCAPE_BOUNDARY = rf"(?<={ESCAPED_CONTROL})|(?<=%[0-9A-Fa-f]{{2}})"
 #: A YAML block-scalar indicator (`|`, `>`, a chomping `-`/`+` and an
 #: indentation digit, in either order), and what may end its line: a comment
@@ -690,15 +691,13 @@ _PORT = (
     r"(?:(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]{2,45}\]):)?"
     r"\d{1,5}(?:[-,]\d{1,5})*(?::\d{1,5}(?:[-,]\d{1,5})*)?(?:/(?:tcp|udp))?"
 )
+
+
 #: The value pieces as they were before #3212, reading no escaped quote
 #: token, frozen for this family (#3212 R1: its escaped reading is #3180's).
-_UNESCAPED_QUOTED_END = r"""(?=[,;)\]}]*+(?:\s|\Z)|[,;)\]}]++["'{\[(])"""
-
-
 def _unescaped_exemption(shape: str, end: str = r"""[,;.)\]}'"]*(?:\s|\Z)""") -> str:
-    quoted_end = _UNESCAPED_QUOTED_END
     return (
-        rf"""(?!"(?:{shape})"{quoted_end}|'(?:{shape})'{quoted_end}"""
+        rf"""(?!"(?:{shape})"{_QUOTED_END}|'(?:{shape})'{_QUOTED_END}"""
         rf"""|["']?(?:{shape}){end})"""
     )
 
@@ -706,7 +705,7 @@ def _unescaped_exemption(shape: str, end: str = r"""[,;.)\]}'"]*(?:\s|\Z)""") ->
 _UNESCAPED_GUARDS = (
     _unescaped_exemption(_PORT)
     + _unescaped_exemption(_STATUS, r"""["']?[.,;:!?)\]}]*(?:\s|\Z)""")
-    + rf"""(?!""{_UNESCAPED_QUOTED_END})"""
+    + rf"""(?!""{_QUOTED_END})"""
     + _unescaped_exemption(_REFERENCE)
 )
 _UNESCAPED_VALUE_BODY = (
@@ -714,7 +713,7 @@ _UNESCAPED_VALUE_BODY = (
     r"""(?:\\[^\r\n]|(?!(?P=quote))[^\\\r\n])++"""
     r"""|(?:(?P<run_quote>["'])(?:\\[^\r\n]|(?!(?P=run_quote))[^\\\r\n])*+"""
     r"""(?P=run_quote)\S*+|\S++)))"""
-    rf"(?(quote)(?P=quote){_UNESCAPED_QUOTED_END})"
+    rf"(?(quote)(?P=quote){_QUOTED_END})"
 )
 
 
@@ -769,7 +768,7 @@ _COMMAND_VALUE = (
         rf"(?:\\[^\r\n]|(?!{_Q})[^\\\r\n])++",
         rf"(?:{_QUOTED_PART})++(?:(?={_Q}{_CLOSED})|{_Q}{_WORD_PART}*+)",
     )
-    .replace(f"(?(quote){_Q}{_UNESCAPED_QUOTED_END})", f"(?(quote)(?:{_Q}{_CLOSED})?)")
+    .replace(f"(?(quote){_Q}{_QUOTED_END})", f"(?(quote)(?:{_Q}{_CLOSED})?)")
     .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
 )
 #: The next glued `-p<password>`, after the command's other words: on its

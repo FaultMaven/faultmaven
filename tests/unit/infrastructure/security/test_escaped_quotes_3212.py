@@ -102,6 +102,8 @@ POSITIVE = [
     ),
     # P3: an escaped value closes before the enclosing string's quote.
     ('{"msg":"login user=bob password=\\"correct horse\\""}', ["correct horse"]),
+    # A closing token before `,` and the next member's token ends the value.
+    (_nest({"password": "a b", "user": "bob"}, 1, **_COMPACT), ["a b"]),
     # A3: a nested scalar member ends at the next member, read on its own.
     (
         _nest({"token": True, "password": "correct horse"}, 1, **_COMPACT),
@@ -154,8 +156,9 @@ def test_a_value_an_exemption_covers_is_not_redacted(text):
 #: unquoted run is part of it (B1); a nested member value is read as main read
 #: it (B2); a plain JSON member, and a bare quote's value before an escaped
 #: control, read as on main (P1); an escaped value whose closing token is
-#: glued to more text is a run to the blank, which swallows a key in it (P3);
-#: a backtick-quoted key is no key; the MySQL family reads as main (R1).
+#: glued to more text is a run to the blank, which swallows a key in it (P3),
+#: and so is one before a two-backslash control (one level); a backtick-quoted
+#: key is no key; the MySQL family reads as main (R1).
 @pytest.mark.parametrize(
     "text,values",
     [
@@ -174,6 +177,7 @@ def test_a_value_an_exemption_covers_is_not_redacted(text):
         (r"\"token\": \"a,token: b c\\\" d\"x", [r"\"a,token:"]),
         ('{"log":"password: \\"x\\"\\n`token`=hunter2"}', ["x"]),
         (r'{"cmd": "mysql -p\"3306 S3cret\" db"}', [r"\"3306 S3cret\""]),
+        ('{"log":"printf \'password=\\"a b\\"\\\\nuser=bob\'"}', ['\\"a']),
     ],
 )
 def test_the_stated_limits_read_as_pinned(text, values):
@@ -387,8 +391,8 @@ def _dumps_texts(n: int = 1500) -> list:
 
 def _losses(texts: list, captured: dict) -> list:
     """(index, class) of each payload main covered a character of that is now
-    in clear, unless main's reading of the unescaped analog (each escaped `"`
-    token written `"`) leaves it in clear too (iv). A payload of no named
+    in clear, unless main's reading of the unescaped analog (each one-level
+    `\\"` token written `"`) leaves it in clear too (iv). A payload of no named
     shape whose key is now inside a span is ``_SWALLOWED``. ``captured`` holds, per
     text index with one, per payload: `-` (main covered none), else a hex mask
     of the characters main covered, `!` after it for (iv)."""
@@ -418,6 +422,19 @@ def test_realistic_nested_output_loses_nothing_main_covered():
     assert _losses(_dumps_texts(), _ON_MAIN["dumps"]) == []
 
 
+def test_realistic_nested_output_reads_payloads_main_left_in_clear():
+    """B3, positively: the payloads redacted whole here that main left at
+    least partly in clear."""
+    gained = 0
+    for index, (text, payloads) in enumerate(_dumps_texts()):
+        new = _covered(text)
+        row = _ON_MAIN["dumps"].get(str(index), ",".join("-" * len(payloads)))
+        for (start, end, _, _), mark in zip(payloads, row.split(",")):
+            whole = mark != "-" and int(mark.rstrip("!"), 16) == (1 << end - start) - 1
+            gained += not whole and set(range(start, end)) <= new
+    assert gained == 109
+
+
 def test_plain_text_loses_no_character_main_covered():
     """P1: a text with no backslash before a quote and no backtick keeps every
     character main covered but the quote tokens delimiting a value; with a
@@ -440,15 +457,12 @@ def test_plain_text_loses_no_character_main_covered():
 #: quote token after it (A1). A key in `\'` or backticks is read by no family
 #: (reading a backtick key added four times the swallow losses it removed):
 #: main covered its value only by the run of the value before it, which now
-#: closes or is exempt. A key is swallowed by the run of the value before
-#: it: here a value a deeper token opens, a run as on main, after a key a
-#: `\"` closes, which main does not read (an escaped value whose closing
-#: token is glued to more text is a run too, P3). The backtick rule:
-#: `expired`` is a status word.
+#: closes or is exempt. No key is swallowed here outside (iv): one is by
+#: the run of the value before it when that is a run in the analog too. The
+#: backtick rule: `expired`` is a status word.
 _GLUED_CLASSES = {
-    _ENDS_IN_A_BACKSLASH: [(4, 700), (14, 593), (15, 1411)],
+    _ENDS_IN_A_BACKSLASH: [(4, 700), (15, 1411)],
     _UNREAD_KEY: [(2, 213)],
-    _SWALLOWED: [(3, 581)],
 }
 _PLAIN_CLASSES = {
     _BACKTICK_END: [133, 267, 541, 980, 1012, 1093, 1427, 1668, 1668, 1875]
@@ -508,3 +522,27 @@ def test_a_lone_escaped_quote_ends_an_exemption_at_two_wraps():
     text = _nest({"log": "password=null", "stream": "stdout"}, 1)
     main = [text[a:b] for a, b in _ON_MAIN["two_wraps"]]
     assert (main, _values(text, SANITIZER_PATTERNS)) == (['null\\",'], [])
+
+
+#: An escaped value with a quote glued to its closing token (#3212 review):
+#: the closing token ends it only before the enclosing string's own `"`
+#: (then a blank, closing punctuation or the end) or before closing
+#: punctuation, so each is read as main reads it, never with a tail in
+#: clear.
+GLUED_TO_THE_CLOSE = [
+    json.dumps({"log": "export DB_PASSWORD=\"Abc\"'S3cr3t!x'"}),
+    json.dumps({"log": 'password="Abc""S3cr3t!x"'}),
+    json.dumps(
+        {"cell_type": "code", "source": ['db_password = """Tr1ple-S3cret"""\n']}
+    ),
+    json.dumps({"log": "PGPASSWORD=\"${PREFIX}\"'S3cr3t!'"}),
+    json.dumps({"log": "password=\"null\"'hunter2'"}),
+    'password=\\"${X}\\""Zz9pw',
+]
+
+
+@pytest.mark.parametrize("index", range(len(GLUED_TO_THE_CLOSE)))
+def test_a_quote_glued_to_an_escaped_close_never_ends_the_value_early(index):
+    text = GLUED_TO_THE_CLOSE[index]
+    main = {i for a, b in _ON_MAIN["glued_to_the_close"][index] for i in range(a, b)}
+    assert main and main <= _covered(text)

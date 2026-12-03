@@ -2763,9 +2763,9 @@ _HOSTILE = {
     "suffix-two-phases": (lambda n: "password2=10.0.0.5mysql -phunter2 " * n, 32, 1),
     # #3212: escaped quote tokens. A run of them with no close, a long
     # backslash run before a quote (past the one a token holds), escaped keys
-    # with no value, backticks; tokens of distinct lengths, which uncapped
-    # each read to the end of the line, and tokens cycling 0-7 backslashes;
-    # member arrays left open, bare and of strings.
+    # with no value, backticks; backslash runs of distinct lengths and runs
+    # cycling 0-7 backslashes before a quote, each one token at most; member
+    # arrays left open, bare and of strings.
     "escaped-quote-run": (lambda n: "password: " + '\\"' * n, 256, 1),
     "escaped-quote-backslash-run": (lambda n: "password: " + "\\" * n + '"x', 512, 1),
     "escaped-keys-without-values": (lambda n: '\\"password\\": ' * n, 64, 1),
