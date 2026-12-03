@@ -3,15 +3,18 @@ uses (#1980). Standard library only: the document preparation worker imports
 it without the sanitizer's HTTP client and settings (#2622)."""
 
 import bisect
+import contextlib
 import itertools
 import re
 import string
+import threading
 from dataclasses import dataclass, field
 from typing import (
     Any,
     Callable,
     Dict,
     Iterable,
+    Iterator,
     List,
     Optional,
     Sequence,
@@ -1111,7 +1114,7 @@ def may_match(text: str, patterns: Sequence[RedactionPattern]) -> bool:
 def _may_match(text: str, patterns: Sequence[RedactionPattern], level: int) -> bool:
     if _may_match_raw(text, patterns):
         return True
-    decodes = level < _DECODED_LEVELS and '\\"' in text
+    decodes = level < _DECODED_LEVELS and _may_decode(text, patterns)
     return decodes and _may_match(_decoded(text)[0], patterns, level + 1)
 
 
@@ -1653,10 +1656,13 @@ def find_redaction_spans(
     (#3212): each JSON string literal holding an escape is decoded and read
     the same way, its literals in turn, ``_DECODED_LEVELS`` deep. Its spans
     map back to the raw characters they were decoded from, whole escapes,
-    and join the candidates, which settle again; it reads the masked text too,
-    as a second pass reads it, while it adds. It only adds, so every character
-    the raw reading covers stays covered. An escaped and an unescaped copy of
-    one value are two raw values: a keyed placeholder tells them apart.
+    and join the candidates, which settle again; it reads the masked text
+    too, as a second pass reads it, while it adds, and past
+    ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. It
+    only adds, so every character the raw reading covers stays covered, and
+    a span holding a raw one takes its type. An escaped and an unescaped
+    copy of one value are two raw values: a keyed placeholder tells them
+    apart.
     """
     return _find(text, patterns, 0)
 
@@ -1669,13 +1675,14 @@ def _find(
         return []
     candidates: List[_Candidate] = []
     scanned: Set[int] = set()
-    spans = _read(text, patterns, candidates, scanned)
-    if level >= _DECODED_LEVELS or '\\"' not in text:
+    raw = spans = _read(text, patterns, candidates, scanned)
+    if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
         return spans
     # The raw text, then the masked text, as a second pass reads it: a span
-    # over a quote changes which literals there are.
+    # over a quote changes which literals there are. Only the whole text
+    # does: a level below reads once a round, so the work is linear in depth.
     view = text
-    for _round in range(_MAX_MASKED_ROUNDS):
+    for _round in range(_MAX_MASKED_ROUNDS if level == 0 else 1):
         ends = [span.end for span in spans]
         added = [
             candidate
@@ -1688,7 +1695,26 @@ def _find(
         elif view is not text or not spans:
             break
         view = _masked(text, spans)
-    return spans
+    else:  # still adding: the lines it touched, whole, as ``_settle`` fails
+        if level == 0:
+            grew = sorted(RedactionSpan(c[0], -c[1], c[3]) for c in added)
+            spans = _whole_lines(text, spans, grew, candidates)
+    return _typed_as(spans, raw)
+
+
+def _typed_as(
+    spans: List[RedactionSpan], raw: List[RedactionSpan]
+) -> List[RedactionSpan]:
+    """``spans``, each holding a span of ``raw`` typed as the first it holds:
+    a value the raw reading typed keeps its placeholder."""
+    typed, index = [], 0
+    for span in spans:
+        while index < len(raw) and raw[index].end <= span.start:
+            index += 1
+        if index < len(raw) and raw[index].start < span.end:
+            span = RedactionSpan(span.start, span.end, raw[index].entity_type)
+        typed.append(span)
+    return typed
 
 
 def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) -> bool:
@@ -1764,6 +1790,16 @@ def _settle(
         before = {(s.start, s.end) for s in spans}
         grew = [s for s in grown if (s.start, s.end) not in before]
         spans = grown
+    return _whole_lines(text, spans, grew, candidates)
+
+
+def _whole_lines(
+    text: str,
+    spans: List[RedactionSpan],
+    grew: List[RedactionSpan],
+    candidates: List[_Candidate],
+) -> List[RedactionSpan]:
+    """``spans`` with each line ``grew`` touches redacted whole: closed."""
     ends = [span.end for span in spans]
     for start, end in _lines_of(text, grew):
         stop = end - 1 if text[end - 1 : end] == "\n" else end
@@ -1784,6 +1820,12 @@ _JSON_U_ESCAPE = _Deferred(
     r"\\u(?:([dD][89abAB]HH)\\u([dD][c-fC-F]HH)|(HHHH))".replace("H", "[0-9a-fA-F]"),
     0,
 )
+#: A run of backslashes before a quote, from its first backslash.
+_QUOTE_RUN = _Deferred(r'(?<!\\)\\++"', 0)
+#: A run of backslashes before a ``/``, from its first backslash.
+_ESCAPED_SLASH = _Deferred(r"(?<!\\)\\++/", 0)
+#: What one decoded level costs, in readings of the text (``read_units``).
+_UNITS_PER_LEVEL = 4
 _UNESCAPED = dict(zip('"\\/bfnrt', '"\\/\b\f\n\r\t'))
 #: What joins the decoded literals, read in one pass: no pattern reads across
 #: a blank line, nor a block or a private key across a `-----` line.
@@ -1794,69 +1836,126 @@ _Piece = Tuple[str, int, int, Optional[bool]]
 
 
 def _literals(text: str) -> List[Tuple[int, int]]:
-    """``(start, end)`` of the body of each JSON string literal in ``text``
-    holding an escape, in one pass, no regex (an unterminated literal is
-    linear): a backslash escapes what follows it, and a newline ends a
-    literal, as no literal holds one. A line whose first quote is an escaped
-    one starts inside a literal (an escaped body written out, or a window cut
-    mid-literal), any other outside. A literal open at the line's end or the
-    text's (a cut window) is read to there."""
+    """``(start, end)`` of each run between quotes holding an escape: the
+    body of a JSON string literal in one phase or the other. A window can
+    start inside a literal, so a line is read in both: starting outside a
+    literal, its bodies are every other run, and starting inside, the rest.
+    A backslash escapes what follows it, and a newline ends a literal, as
+    none holds one; a ``\\`` before a newline is no part of it. One
+    non-backtracking character-class scan (``_LITERAL_MARK``), so an
+    unterminated literal is linear."""
     found: List[Tuple[int, int]] = []
-    # ``opened``: the body's start, -1 outside; ``maybe``: no quote yet on
-    # this line, so it is inside only if its first quote is escaped.
-    opened, escaped, skip, maybe = 0, False, 0, True
+    begin, escaped, skip = 0, False, 0
     for mark in _LITERAL_MARK.finditer(text):
         at = mark.start()
         if at < skip:
             continue
-        char, after = text[at], text[at + 1 : at + 2]
-        if char == "\\" and after != "\n":
-            escaped, maybe, skip = True, maybe and after != '"', at + 2
-        elif char == '"' and (opened == -1 or maybe):
-            opened, escaped, maybe = at + 1, False, False
-        else:  # a closing quote, or the line's end (a newline, `\` before one)
-            if opened != -1 and escaped and not maybe:
-                found.append((opened, at))
-            line = char != '"'
-            opened, escaped, maybe = (at + 1 if line else -1), False, line
-    if opened != -1 and escaped and not maybe:
-        found.append((opened, len(text)))
+        if text[at] == "\\" and text[at + 1 : at + 2] != "\n":
+            escaped, skip = True, at + 2
+            continue
+        if escaped:  # a quote, a newline, or `\` before one ends the run
+            found.append((begin, at))
+        begin, escaped = at + 1, False
+    if escaped:
+        found.append((begin, len(text)))
     return found
 
 
+_KEPT = threading.local()
+
+
+@contextlib.contextmanager
+def decoding_kept() -> Iterator[None]:
+    """Within it, a text's literals are decoded once in this thread, however
+    many pattern sets read it: the runbook gate reads one body by each shape."""
+    outer = getattr(_KEPT, "texts", None)
+    _KEPT.texts = {}
+    try:
+        yield
+    finally:
+        _KEPT.texts = outer
+
+
 def _decoded(text: str) -> Tuple[str, List[int], List[_Piece]]:
-    """The literals ``_literals`` finds, each decoded per JSON, joined by
-    ``_BETWEEN``; the decoded start of each piece; and the pieces
-    (``_Piece``). What JSON does not define is kept raw, never raised: a
-    lone surrogate as one escape, the backslash of ``\\x`` or ``\\u12`` as
-    text."""
+    """``_decoding(text)``, once per text within ``decoding_kept``."""
+    kept = getattr(_KEPT, "texts", None)
+    if kept is None:
+        return _decoding(text)
+    if text not in kept:
+        kept[text] = _decoding(text)
+    return kept[text]
+
+
+def _decoding(text: str) -> Tuple[str, List[int], List[_Piece]]:
+    """The literals ``_literals`` finds, each decoded (``_decode``), joined by
+    ``_BETWEEN``; the decoded start of each piece; and the pieces."""
     pieces: List[_Piece] = []
     for start, end in _literals(text):
         if pieces:
             pieces.append((_BETWEEN, start, start, None))
-        position = start
-        while position < end:
-            slash = text.find("\\", position, end)
-            stop = end if slash == -1 else slash
-            if stop > position:
-                pieces.append((text[position:stop], position, stop, True))
-            if stop == end:
-                break
-            value = _UNESCAPED.get(text[slash + 1 : slash + 2])
-            escape = None if value else _JSON_U_ESCAPE.match(text, slash, end)
-            if not (value or escape):  # undefined: the backslash is text
-                pieces.append(("\\", slash, slash + 1, True))
-                position = slash + 1
-                continue
-            position = escape.end() if escape else slash + 2
-            if escape and escape.group(1):
-                high, low = int(escape.group(1), 16), int(escape.group(2), 16)
-                value = chr(0x10000 + (high - 0xD800) * 0x400 + low - 0xDC00)
-            elif escape and not 0xD800 <= int(escape.group(3), 16) < 0xE000:
-                value = chr(int(escape.group(3), 16))
-            pieces.append((value or text[slash:position], slash, position, False))
+        _decode(text, start, end, pieces)
     starts = list(itertools.accumulate(len(piece[0]) for piece in pieces))
     return "".join(piece[0] for piece in pieces), [0] + starts, pieces
+
+
+def _decode(text: str, start: int, end: int, pieces: List[_Piece]) -> None:
+    """``text[start:end]`` decoded per JSON, onto ``pieces`` (``_Piece``).
+    What JSON does not define is kept raw, never raised: a lone surrogate as
+    one escape, the backslash of ``\\x`` or ``\\u12`` as text."""
+    position = start
+    while position < end:
+        slash = text.find("\\", position, end)
+        stop = end if slash == -1 else slash
+        if stop > position:
+            pieces.append((text[position:stop], position, stop, True))
+        if stop == end:
+            break
+        value = _UNESCAPED.get(text[slash + 1 : slash + 2])
+        escape = None if value else _JSON_U_ESCAPE.match(text, slash, end)
+        if not (value or escape):  # undefined: the backslash is text
+            pieces.append(("\\", slash, slash + 1, True))
+            position = slash + 1
+            continue
+        position = escape.end() if escape else slash + 2
+        if escape and escape.group(1):
+            high, low = int(escape.group(1), 16), int(escape.group(2), 16)
+            value = chr(0x10000 + (high - 0xD800) * 0x400 + low - 0xDC00)
+        elif escape and not 0xD800 <= int(escape.group(3), 16) < 0xE000:
+            value = chr(int(escape.group(3), 16))
+        pieces.append((value or text[slash:position], slash, position, False))
+
+
+def _may_decode(text: str, patterns: Sequence[RedactionPattern]) -> bool:
+    """Whether ``text`` holds an escaped quote, and its decoded literals may
+    hold what ``patterns`` read: but for ``\\u``, decoding only drops the
+    backslash before a quote, a backslash or a ``/``, or writes a control."""
+    if '\\"' not in text:
+        return False
+    return "\\u" in text or _may_match_raw(_ESCAPED_SLASH.sub("/", text), patterns)
+
+
+def json_unescaped(text: str) -> str:
+    """``text`` with its JSON escapes decoded, level by level, as deep as the
+    decoded reading reads: what a span of it holds, read as written."""
+    for _level in range(_DECODED_LEVELS):
+        if "\\" not in text:
+            break
+        pieces: List[_Piece] = []
+        _decode(text, 0, len(text), pieces)
+        text = "".join(piece[0] for piece in pieces)
+    return text
+
+
+def read_units(text: str) -> int:
+    """What ``find_redaction_spans`` reads of ``text``, in characters: the
+    text, and ``_UNITS_PER_LEVEL`` times it again for each level the decoded
+    reading can open, by the longest backslash run before a quote (one for
+    ``\\"``, two for ``\\\\\\"``, ...). A budget charged this stays a bound."""
+    if '\\"' not in text:
+        return len(text)
+    run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1
+    levels = min(run.bit_length(), _DECODED_LEVELS)
+    return len(text) * (1 + _UNITS_PER_LEVEL * levels)
 
 
 def _decoded_candidates(

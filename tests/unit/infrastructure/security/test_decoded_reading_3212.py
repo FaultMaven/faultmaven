@@ -225,8 +225,12 @@ NESTED = [
     ('{"log":"password: \\"x\\"\\ntoken: hunter2tok"}', ["hunter2tok"]),
     # A key the raw run swallows: the decoded `\n` ends that run.
     ('{"log":"\\"db_password\\" = abc\\ndb_password = hunter2"}', ["abc", "hunter2"]),
-    # A window cut mid-literal: its first line starts inside the literal.
+    # A window cut mid-literal: its first line starts inside the literal;
+    # cut after the literal's last escape, its first quote closes it; and a
+    # line whose first quote is escaped may still open a literal later.
     ('password\\":\\"hunter2\\"}","stream":"stdout"}', ["hunter2"]),
+    ('}"}, {"log":"{\\"token\\":\\"t0ken-v4lue\\"}"}', ["t0ken-v4lue"]),
+    ('grep \\"user\\" log; echo "{\\"password\\":\\"p w\\"}"', ["p w"]),
     # A cut window inverts no other line: each line starts again.
     (
         'x\\"}","a":"b"}\n{"log":"{\\"token\\":\\"t0ken-v4lue\\"}"}',
@@ -267,6 +271,42 @@ def test_a_decoded_value_an_exemption_covers_is_not_read(text):
     assert find_redaction_spans(text, SANITIZER_PATTERNS) == []
 
 
+def test_a_raw_type_stands_when_a_decoded_span_takes_it_in():
+    """A value the raw reading typed keeps its type, so its placeholder:
+    the decoded span over this API key (``\\\"sk-…\\\"10.0.0.5``) is a
+    token's, the raw one an API key's."""
+    text = '\\"token\\": \\\\\\"' + _SK + '\\\\\\"10.0.0.5'
+    [span] = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert text[span.start : span.end].count(_SK) == 1
+    assert span.entity_type == "API_KEY"
+    for patterns in _SETS.values():
+        for text in _corpus(1):
+            raw = _raw(text, patterns)
+            for span in find_redaction_spans(text, patterns):
+                held = [r for r in raw if span.start <= r.start < span.end]
+                assert not held or span.entity_type == held[0].entity_type
+
+
+def test_a_decoded_chain_past_the_rounds_redacts_its_lines_whole(monkeypatch):
+    """The decoded reading on the masked text, while it adds, is capped at
+    ``_MAX_MASKED_ROUNDS``: a chain still growing there is redacted line by
+    line, whole, as ``_settle`` fails closed. No real text was found to need
+    it (a search peaked at three rounds), so the chain is built: each round
+    adds one more span."""
+    text = 'token=\\"x\\" ' + "a " * 30 + "\nnext line"
+    calls = []
+
+    def chain(view, patterns, level):
+        calls.append(level)
+        at = 12 + 2 * len(calls)
+        return [(at, -(at + 1), len(patterns), "TOKEN", True)]
+
+    monkeypatch.setattr(secret_patterns, "_decoded_candidates", chain)
+    spans = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert calls == [0] * secret_patterns._MAX_MASKED_ROUNDS
+    assert [(s.start, s.end) for s in spans] == [(0, text.index("\n"))]
+
+
 def test_past_the_levels_a_text_is_read_raw():
     """``_DECODED_LEVELS`` (4): a secret five levels deep is read as main reads
     it, which is not at all."""
@@ -275,6 +315,23 @@ def test_past_the_levels_a_text_is_read_raw():
 
 
 # --- P3: mapped spans start and end on escape boundaries ---------------------
+
+
+def test_the_work_is_linear_in_depth(monkeypatch):
+    """A level below the text reads once per round of the text's: a secret
+    four levels deep costs one reading per level and round, never 2^depth."""
+    calls: dict = {}
+    find = secret_patterns._find
+
+    def counted(text, patterns, level):
+        calls[level] = calls.get(level, 0) + 1
+        return find(text, patterns, level)
+
+    monkeypatch.setattr(secret_patterns, "_find", counted)
+    text = _nest({"password": "correct horse", "user": "bob"}, 4)
+    assert find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert calls == {0: 1, 1: 2, 2: 2, 3: 2, 4: 2}
+
 
 #: A JSON escape; the backslash of an undefined one is text.
 _ESCAPE = re.compile(r'\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])')

@@ -2598,10 +2598,11 @@ def _cost(sanitizer):
     )
 
 
-#: A secret held in JSON strings one level past ``_DECODED_LEVELS``.
-_PAST_THE_LEVELS = json.dumps({"password": "a b"})
-for _ in range(secret_patterns._DECODED_LEVELS + 1):
-    _PAST_THE_LEVELS = json.dumps({"log": _PAST_THE_LEVELS})
+#: A secret held in JSON strings ``_DECODED_LEVELS`` deep, and one level past.
+_FOUR_DEEP = json.dumps({"password": "a b"})
+for _ in range(secret_patterns._DECODED_LEVELS):
+    _FOUR_DEEP = json.dumps({"log": _FOUR_DEEP})
+_PAST_THE_LEVELS = json.dumps({"log": _FOUR_DEEP})
 
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
@@ -2768,7 +2769,8 @@ _HOSTILE = {
     "suffix-two-phases": (lambda n: "password2=10.0.0.5mysql -phunter2 " * n, 32, 1),
     # #3212: the decoded reading. An unterminated literal of `\"` runs; many
     # short literals and one long one, all read in one pass; nesting past the
-    # levels read; one run of backslashes.
+    # levels read, and a secret at the deepest level read; one run of
+    # backslashes.
     "decoded-open-literal": (lambda n: '{"log":"password=' + '\\"a' * n, 64, 1),
     "decoded-short-literals": (
         lambda n: '{"k":"{\\"password\\":\\"x\\"}"} ' * n,
@@ -2781,6 +2783,7 @@ _HOSTILE = {
         1,
     ),
     "decoded-deep-nesting": (lambda n: (_PAST_THE_LEVELS + "\n") * n, 2, 1),
+    "decoded-four-deep-secret": (lambda n: (_FOUR_DEEP + "\n") * n, 4, 1),
     "decoded-backslash-run": (lambda n: '"password=' + "\\" * n + '"x\\"', 512, 1),
 }
 
@@ -3235,7 +3238,7 @@ _MYSQL_COSTS = [
     ("MySQL -pS3cret", []),
     # #3180: a list over several lines (PR 2 reads it); prose and an option's
     # value read as a list; a value the shell form reads to its run's end, a
-    # JSON string's quotes included; a list inside a JSON string.
+    # JSON string's quotes included.
     ("- mysqladmin\n- -uroot\n- -pS3cret", []),
     ('["mysql",\n "-uroot",\n "-pS3cret"]', []),
     ("mysql, -pfoo", ["foo"]),

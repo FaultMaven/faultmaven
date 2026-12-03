@@ -61,7 +61,11 @@ logger = logging.getLogger(__name__)
 #: 1.15-1.23 s, 1.22-1.28 s) are refused within it, each as the whole
 #: frontmatter of a document whose body is ``# T``. Since #2674 the alias list
 #: and the nested sequences are refused at the frontmatter's parse events
-#: instead, before either cost.
+#: instead, before either cost. Since #3212 the security scan also reads JSON
+#: held in JSON strings (measured 2026-12-03, loaded box): a body of 100,246
+#: characters four levels deep, a credential URL on each line, costs 0.30-0.43 s
+#: of ``find_security_hazards`` (0.03 s before), and a 392,269-character Docker
+#: json-file log two levels deep 0.90-0.96 s (0.11 s before).
 GATE_WORK_CPU_SECONDS = 3.0
 
 #: ``RLIMIT_CPU`` for a call of one check, the backstop if the timer fails: the
