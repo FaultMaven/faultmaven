@@ -5,9 +5,10 @@ Audit and access logs carry their time under keys of their own naming
 (Kubernetes ``stageTimestamp``, Envoy ``start_time``) and are mostly
 successes, so the classifier's error-word and fixed-key patterns missed them
 and a file upload read as metrics at 0.50 and was put to the user. The paste
-rule's JSON-lines test now reads a time from any key whose name says time and
-holds an ISO-8601 date and time; it takes a record with no event key when it
-is not a measurement sample; and the classifier asks it of uploaded files too.
+rule's JSON-lines test now also reads a time from a key whose name says time
+and holds an ISO-8601 date and time, beside an event key or an HTTP method and
+status; it reads a record's own keys, never its ``data`` member's; and the
+classifier asks it of uploaded files too.
 """
 
 from __future__ import annotations
@@ -89,6 +90,20 @@ LOGS = {
     "k8s-audit.log": ("audit.log", _lines(_k8s)),
     "envoy-access.log": ("access.log", _lines(_envoy)),
     "envoy-access.ndjson": ("access.ndjson", _lines(_envoy)),
+    "app-log-carrying-a-trace-id.log": (
+        "app.log",
+        _lines(
+            lambda i: json.dumps(
+                {
+                    "ts": _iso(i),
+                    "level": "info",
+                    "msg": "request served",
+                    "traceId": "ab" * 16,
+                    "status": 200,
+                }
+            )
+        ),
+    ),
 }
 
 
@@ -144,6 +159,99 @@ NOT_LOGS = {
     "record-dump-with-created-at": (
         "users.jsonl",
         _lines(lambda i: json.dumps({"id": i, "name": f"u{i}", "created_at": _iso(i)})),
+    ),
+    "labelled-samples-with-string-tags": (
+        "m.jsonl",
+        _lines(
+            lambda i: json.dumps(
+                {"ts": _iso(i), "host": "web-1", "cpu": 0.4, "mem": 0.7}
+            )
+        ),
+    ),
+    "cloudwatch-datapoints": (
+        "cw.json",
+        _lines(
+            lambda i: json.dumps(
+                {"Timestamp": _iso(i), "Average": 42.1, "Unit": "Percent"}
+            )
+        ),
+    ),
+    "dataset-with-a-time-named-column": (
+        "taxi.jsonl",
+        _lines(
+            lambda i: json.dumps(
+                {
+                    "vendor_id": 2,
+                    "pickup_datetime": f"2026-08-02 00:{i % 60:02d}:20",
+                    "passenger_count": 1,
+                    "trip_distance": 1.6,
+                    "store_and_fwd_flag": "N",
+                }
+            )
+        ),
+    ),
+    "dataset-with-an-epoch-timestamp": (
+        "train.jsonl",
+        _lines(
+            lambda i: json.dumps(
+                {"id": i, "text": "hello", "label": "pos", "timestamp": 1700000000}
+            )
+        ),
+    ),
+    "kafka-consumer-dump": (
+        "topic.jsonl",
+        _lines(
+            lambda i: json.dumps(
+                {
+                    "topic": "orders",
+                    "partition": 0,
+                    "offset": i,
+                    "tstype": "create",
+                    "ts": 1700000000000 + i,
+                    "key": f"k{i}",
+                    "payload": "{}",
+                }
+            )
+        ),
+    ),
+    "zipkin-spans": (
+        "zipkin.jsonl",
+        _lines(
+            lambda i: json.dumps(
+                {
+                    "traceId": "abababababababab",
+                    "id": f"{i:016x}",
+                    "name": "get",
+                    "timestamp": 1700000000000000 + i,
+                    "duration": 12,
+                    "localEndpoint": {"serviceName": "api"},
+                }
+            )
+        ),
+    ),
+    "samples-whose-event-keys-are-in-data": (
+        "g.jsonl",
+        _lines(
+            lambda i: json.dumps(
+                {"timestamp": _iso(i), "data": {"type": "gauge", "value": 3}}
+            )
+        ),
+    ),
+    "gauge-samples-with-a-type": (
+        "g.jsonl",
+        _lines(
+            lambda i: json.dumps(
+                {"timestamp": _iso(i), "type": "gauge", "name": "q", "value": i}
+            )
+        ),
+    ),
+    "job-definitions-with-a-schedule-time": (
+        "jobs.json",
+        _lines(
+            lambda i: json.dumps(
+                {"name": f"job{i}", "schedule_time": _iso(i), "enabled": True}
+            )
+        ),
     ),
     "spans-with-epoch-times": (
         "spans.jsonl",
