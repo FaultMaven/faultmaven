@@ -6,6 +6,7 @@ reasoning and analysis tasks using the Claude API.
 """
 
 import asyncio
+import hashlib
 import json
 import time
 from typing import List, Mapping, NamedTuple, Optional
@@ -33,6 +34,44 @@ from .base import (
 
 # Assistant content blocks that carry signed reasoning, echoed verbatim.
 _THINKING_BLOCK_TYPES = ("thinking", "redacted_thinking")
+
+
+def _thinking_binding(request_body: dict) -> str:
+    """What a thinking block's signature is bound to (#3253): the ``system``
+    and ``tools`` of the request that produced it, as sent.
+
+    Anthropic refuses an echoed block when either differs on the request that
+    echoes it ("The block is bound to a different conversation"): measured on
+    claude-sonnet-5-5, when the tool loop's schema-only send narrowed the
+    tools and its trailing instruction changed the system. A digest of the
+    exact bytes, so any change counts, and a byte-identical one matches.
+    """
+    sent = {"system": request_body.get("system"), "tools": request_body.get("tools")}
+    canonical = json.dumps(sent, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _drop_unbound_thinking(messages: list, stamps: dict, binding: str) -> int:
+    """Remove the thinking blocks from each echoed assistant turn in
+    *messages* whose stamp (from ``stamps``: message index → the binding it
+    was produced under) is not *binding*; return how many were removed.
+
+    Removing the block is the API's own remedy for a binding mismatch, and
+    the turn keeps its text and tool_use blocks, so its tool results still
+    pair with it. A turn with no stamp (one this adapter did not produce) and
+    a turn that would be left empty are echoed as they are. The saved list is
+    never mutated: it is the caller's ``provider_metadata``.
+    """
+    removed = 0
+    for index, stamp in stamps.items():
+        if stamp is None or stamp == binding:
+            continue
+        content = messages[index]["content"]
+        kept = [b for b in content if b.get("type") not in _THINKING_BLOCK_TYPES]
+        if kept and len(kept) < len(content):
+            messages[index] = {"role": "assistant", "content": kept}
+            removed += len(content) - len(kept)
+    return removed
 
 
 class _ThinkingOffControl(NamedTuple):
@@ -663,9 +702,12 @@ class AnthropicProvider(BaseLLMProvider):
             # so it takes the same marks as the tool loop's first message: the
             # boundary splits its durable prefix from this turn's case.
             messages = [{"role": "user", "content": prompt}]
+        # Echoed assistant turns' thinking bindings, by message index (#3253).
+        echo_stamps: dict = {}
         if messages:
             converted = self._convert_messages_to_anthropic(messages)
             anthropic_messages = converted["messages"]
+            echo_stamps = converted["thinking_bindings"]
             if cache_prompt:
                 _mark_cache_boundary(anthropic_messages)
                 # Only a request offering more than one tool can be extended
@@ -805,6 +847,24 @@ class AnthropicProvider(BaseLLMProvider):
                             request_body["system"] = [instruction]
                     else:
                         request_body["tool_choice"] = tool_choice
+
+        # `system` and `tools` are final here. An echoed thinking block bound to
+        # others is refused by the API, so it is removed (#3253): the tool
+        # loop's schema-only send offers fewer tools than the iterations whose
+        # thinking it echoes. Before the thinking-off control is resolved, so
+        # that reads the history as sent.
+        binding = _thinking_binding(request_body)
+        if echo_stamps:
+            dropped = _drop_unbound_thinking(
+                request_body["messages"], echo_stamps, binding
+            )
+            if dropped:
+                self.logger.info(
+                    "Anthropic call: %d echoed thinking block(s) removed: they "
+                    "were produced under a different system prompt or tool "
+                    "list, which the API refuses (#3253)",
+                    dropped,
+                )
 
         # Extended thinking (#1116). The ON modes ("adaptive"/"enabled") apply
         # ONLY to tool-calling (structured-output) requests, mirroring Gemini's
@@ -956,8 +1016,12 @@ class AnthropicProvider(BaseLLMProvider):
         has_thinking_blocks = any(
             block.get("type") in _THINKING_BLOCK_TYPES for block in raw_content_blocks
         )
+        # Stamped with what the blocks are bound to, so a later request that
+        # sends another system or tool list drops them (#3253).
         provider_metadata = (
-            {"assistant_content": raw_content_blocks} if has_thinking_blocks else None
+            {"assistant_content": raw_content_blocks, "thinking_binding": binding}
+            if has_thinking_blocks
+            else None
         )
 
         if "content" in response_data and response_data["content"]:
@@ -1122,10 +1186,15 @@ class AnthropicProvider(BaseLLMProvider):
         - Consecutive tool results grouped into single user message
 
         Returns:
-            Dict with 'messages' list and optional 'system' string.
+            Dict with 'messages' list, optional 'system' string, and
+            'thinking_bindings': for each assistant turn echoed from
+            ``provider_metadata.assistant_content``, its index in 'messages'
+            mapped to the ``thinking_binding`` it was stamped with (None when
+            it carries none).
         """
         system_parts = []
         anthropic_messages = []
+        thinking_bindings: dict = {}
 
         for msg in messages:
             role = msg.get("role", "")
@@ -1149,6 +1218,9 @@ class AnthropicProvider(BaseLLMProvider):
                 msg_pmeta = msg.get("provider_metadata") or {}
                 saved_blocks = msg_pmeta.get("assistant_content")
                 if saved_blocks:
+                    thinking_bindings[len(anthropic_messages)] = msg_pmeta.get(
+                        "thinking_binding"
+                    )
                     anthropic_messages.append(
                         {"role": "assistant", "content": saved_blocks}
                     )
@@ -1209,7 +1281,10 @@ class AnthropicProvider(BaseLLMProvider):
                         }
                     )
 
-        result = {"messages": anthropic_messages}
+        result = {
+            "messages": anthropic_messages,
+            "thinking_bindings": thinking_bindings,
+        }
         if system_parts:
             result["system"] = "\n\n".join(system_parts)
 

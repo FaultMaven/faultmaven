@@ -10,6 +10,8 @@ Behind config, DEFAULT OFF. Pins, all asserted on the OUTGOING request payload
      (#1800): `disabled` on opus-5, `output_config.effort: low` on opus-5-5,
      fable-5-1 and sonnet-5-5 (#3238). Section 7 pins the effort sent beside
      adaptive thinking (#3243): medium on sonnet-5-5, none elsewhere.
+     Section 8 pins the thinking binding (#3253): an echoed block produced
+     under another system or tool list is removed before the send.
   2. "adaptive" mode sends ``{"type": "adaptive"}`` on tool-calling calls
      only (structured-output scope, mirroring Gemini) and drops temperature
      (Anthropic rejects a modified temperature with thinking on). When the
@@ -393,9 +395,15 @@ class TestThinkingRoundTrip:
                 provider, prompt=vetted("Investigate"), tools=_TOOLS, max_tokens=8000
             )
 
-        assert response.provider_metadata == {
-            "assistant_content": _THINKING_TOOL_RESP["content"]
+        assert response.provider_metadata["assistant_content"] == (
+            _THINKING_TOOL_RESP["content"]
+        )
+        # Stamped with what the blocks are bound to (#3253, section 8).
+        assert set(response.provider_metadata) == {
+            "assistant_content",
+            "thinking_binding",
         }
+        assert len(response.provider_metadata["thinking_binding"]) == 64
         # Tool call and visible text extraction are unchanged.
         assert response.tool_calls is not None
         assert response.tool_calls[0].function["name"] == "search_file"
@@ -1577,4 +1585,198 @@ class TestAdaptiveEffort:
         assert any(
             "is sent with output_config.effort=medium" in r.getMessage()
             for r in caplog.records
+        )
+
+
+# =========================================================================
+# 8. Thinking-block binding (#3253)
+# =========================================================================
+#
+# Anthropic binds a thinking block's signature to the `system` and `tools` of
+# the request that produced it, and refuses it echoed on a request whose
+# either differs (measured on claude-sonnet-5-5: 400 "The block is bound to a
+# different conversation ... The `system` prompt and the `tools` list both
+# differ"). The tool loop's schema-only iteration is such a request: it
+# offers the schema tool alone, and above the forcing ceiling the trailing
+# instruction then names that tool.
+
+_ANSWER_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "InvestigationResponse",
+        "description": "Answer",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+class TestThinkingBinding:
+    @staticmethod
+    def _provider(model="claude-sonnet-5-5", mode="adaptive"):
+        return AnthropicProvider(
+            ProviderConfig(
+                name="anthropic",
+                api_key="k",
+                base_url="https://api.anthropic.com/v1",
+                models=[model],
+                default_model=model,
+                timeout=30,
+                thinking_mode=mode,
+            )
+        )
+
+    @staticmethod
+    async def _iteration(provider, history, tools, response_data=_TEXT_RESP):
+        """One tool-loop send as the engine makes it: the DA system message,
+        the history, `tool_choice="required"`, the prompt cache on. Returns
+        (outgoing body, response)."""
+        mock_session = _mock_aiohttp_session(response_data)
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            response = await send_to_model(
+                provider,
+                **vetted_kwargs(
+                    {
+                        "messages": [
+                            {"role": "system", "content": "You investigate."},
+                            *history,
+                        ],
+                        "tools": tools,
+                        "tool_choice": "required",
+                        "max_tokens": 8000,
+                        "cache_prompt": True,
+                    }
+                ),
+            )
+        call = mock_session.post.call_args
+        return call.kwargs.get("json") or call[1].get("json"), response
+
+    @staticmethod
+    def _echo(response):
+        """The assistant turn the tool loop appends (``model_output``)."""
+        return {
+            "role": "assistant",
+            "content": response.content,
+            "tool_calls": [
+                {"id": tc.id, "type": tc.type, "function": tc.function}
+                for tc in response.tool_calls
+            ],
+            "provider_metadata": response.provider_metadata,
+        }
+
+    async def _gathered(self, provider):
+        """Iteration 0 with every tool: thinks and calls search_file. Returns
+        the history the next iteration sends."""
+        _, first = await self._iteration(
+            provider,
+            [{"role": "user", "content": "Investigate"}],
+            [*_TOOLS, _ANSWER_TOOL],
+            response_data=_THINKING_TOOL_RESP,
+        )
+        return [
+            {"role": "user", "content": "Investigate"},
+            self._echo(first),
+            {"role": "tool", "tool_call_id": "toolu_01", "content": "3 hits"},
+        ]
+
+    async def test_same_tools_and_system_echo_the_blocks_verbatim(self):
+        provider = self._provider()
+        history = await self._gathered(provider)
+
+        body, _ = await self._iteration(provider, history, [*_TOOLS, _ANSWER_TOOL])
+
+        assert body["messages"][1]["content"] == _THINKING_TOOL_RESP["content"]
+
+    async def test_schema_only_send_removes_the_blocks_and_keeps_the_rest(self, caplog):
+        """The captured failure's shape: the schema-only send narrows the
+        tools, and on sonnet-5-5 (above the forcing ceiling) its trailing
+        instruction changes the system as well."""
+        provider = self._provider()
+        history = await self._gathered(provider)
+        saved = history[1]["provider_metadata"]["assistant_content"]
+        saved_before = json.loads(json.dumps(saved))
+
+        with caplog.at_level("INFO"):
+            body, _ = await self._iteration(provider, history, [_ANSWER_TOOL])
+
+        assert [t["name"] for t in body["tools"]] == ["InvestigationResponse"]
+        assert body["messages"][1] == {
+            "role": "assistant",
+            "content": [
+                {"type": "text", "text": "Checking the logs."},
+                {
+                    "type": "tool_use",
+                    "id": "toolu_01",
+                    "name": "search_file",
+                    "input": {"query": "OOMKilled"},
+                },
+            ],
+        }
+        # The tool result still answers the kept tool_use.
+        assert body["messages"][2]["content"][0]["tool_use_id"] == "toolu_01"
+        # Thinking stays on for the call itself.
+        assert body["thinking"] == {"type": "adaptive"}
+        # The caller's provider_metadata is not edited in place.
+        assert saved == saved_before
+        assert any(
+            "2 echoed thinking block(s) removed" in r.getMessage()
+            for r in caplog.records
+        )
+
+    async def test_a_changed_system_alone_removes_the_blocks(self):
+        provider = self._provider()
+        history = await self._gathered(provider)
+        history = [{"role": "system", "content": "Something else."}, *history]
+
+        body, _ = await self._iteration(provider, history, [*_TOOLS, _ANSWER_TOOL])
+
+        assert all(
+            block["type"] not in ("thinking", "redacted_thinking")
+            for block in body["messages"][1]["content"]
+        )
+
+    async def test_a_turn_with_no_stamp_is_echoed_as_it_is(self):
+        """Blocks this adapter did not stamp have no known binding."""
+        provider = self._provider()
+        history = await self._gathered(provider)
+        meta = history[1]["provider_metadata"]
+        history[1] = {
+            **history[1],
+            "provider_metadata": {"assistant_content": meta["assistant_content"]},
+        }
+
+        body, _ = await self._iteration(provider, history, [_ANSWER_TOOL])
+
+        assert body["messages"][1]["content"] == _THINKING_TOOL_RESP["content"]
+
+    async def test_disabled_is_sent_once_no_block_is_echoed(self):
+        """The thinking-off control reads the history as sent: on opus-5 a
+        tool-less follow-up whose echoed blocks were all removed gets
+        `disabled`, no longer withheld for them."""
+        provider = self._provider(model="claude-opus-5", mode="off")
+        history = await self._gathered(provider)
+
+        mock_session = _mock_aiohttp_session(_TEXT_RESP)
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            await send_to_model(
+                provider,
+                **vetted_kwargs(
+                    {
+                        "messages": [
+                            {"role": "system", "content": "You investigate."},
+                            *history,
+                        ],
+                        "max_tokens": 8000,
+                    }
+                ),
+            )
+        call = mock_session.post.call_args
+        body = call.kwargs.get("json") or call[1].get("json")
+
+        assert "tools" not in body
+        assert body["thinking"] == {"type": "disabled"}
+        assert all(
+            block["type"] not in ("thinking", "redacted_thinking")
+            for block in body["messages"][1]["content"]
         )
