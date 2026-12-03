@@ -1663,8 +1663,16 @@ def find_redaction_spans(
     a span holding a raw one takes its type. An escaped and an unescaped
     copy of one value are two raw values: a keyed placeholder tells them
     apart.
+
+    A value run does not stop at a separator, so it can swallow the next
+    key, which no masked round reads as a key (#3229). So, once that reading
+    is done, one view of the text is read too: each span's part before the
+    last trigger in it is a stand-in (``_swallowed``), and what that view
+    reads is merged into the result, never fed back into its rounds, so every
+    character it covers stays covered, a span typed as its first. A key glued
+    by a word character (``abc.password:``, ``abc_password:``) stays in it.
     """
-    return _find(text, patterns, 0)
+    return _swallowed(text, patterns, _find(text, patterns, 0))
 
 
 def _find(
@@ -1720,6 +1728,85 @@ def _typed_as(
 def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) -> bool:
     index = bisect.bisect_right(ends, a)
     return index < len(spans) and spans[index].start <= a and b <= ends[index]
+
+
+#: The shipped grammar's triggers, where ``_swallowed`` looks for a key a
+#: value run swallowed, whatever set it reads (#3229), but an address's (a
+#: digit first: ``10.``, which starts no key): in the trigger view,
+#: or case-blind in the text itself where no index maps (``İ``).
+_KEY_TRIGGERS = sorted({t for p in SANITIZER_PATTERNS for t in p.triggers if t > "9"})
+_KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
+_KEY_TRIGGER_FOLDED = _Deferred(_KEY_TRIGGER.pattern, re.IGNORECASE)
+_LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
+_ESCAPED = _Deferred(ESCAPE_BOUNDARY, 0)
+
+
+def _keys_in(text: str) -> Tuple[Any, str]:
+    """The trigger search for ``text`` and the text it reads, index for index."""
+    view = _trigger_view(text)
+    return (_KEY_TRIGGER, view) if view is not None else (_KEY_TRIGGER_FOLDED, text)
+
+
+def _may_swallow(text: str) -> bool:
+    """Whether ``text`` holds two triggers: a swallowed key needs its own and
+    that of the key or shape whose run swallowed it."""
+    keys, view = _keys_in(text)
+    hits = keys.finditer(view)  # non-overlapping: one per key
+    return next(hits, None) is not None and next(hits, None) is not None
+
+
+def _swallowed(
+    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
+) -> List[RedactionSpan]:
+    """``spans`` settled with what ``_read`` finds in one view of ``text``
+    (#3229): in each span, the part before the last trigger that starts in it
+    (with the word it is in), and up to four characters before the span, is
+    written as ``_masked`` writes a stand-in, then a blank (``<XX…X> ``), so a
+    key a value run swallowed is a key again and nothing reads the stand-in. What the view finds from the first such key
+    on adds, naming a value. A text holding fewer than two triggers, or no
+    such key, is not read again. The triggers are the shipped grammar's,
+    whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
+    an ungated set finds what its gated one does."""
+    if not spans or not _may_swallow(text):
+        return spans
+    keys, view = _keys_in(text)
+    pieces: List[str] = []
+    position = first = 0
+    for span in spans:
+        last = -1
+        end = span.end + _LONGEST_TRIGGER - 1
+        for hit in keys.finditer(view, span.start, end):
+            if hit.start() >= span.end:
+                break
+            last = hit.start()
+        key = last
+        while key > span.start and text[key - 1] in _WORD_CHARS:
+            if _ESCAPED.match(text, key):  # ``\n``, ``%0A``: a boundary
+                break
+            key -= 1
+        # Up to four characters before the span (the outer key's separator)
+        # join the stand-in, so the shortest is still ``<X> ``.
+        start = min(span.start, key - 4)
+        if last >= 0 and key > span.start and start >= position:
+            stand_in = "<" + "X" * (key - start - 3) + ">"
+            pieces += [text[position:start], stand_in, " "]
+            position, first = key, first or key
+    if not pieces:
+        return spans
+    ends = [span.end for span in spans]
+    glued = set(ends) | {-span.start for span in spans}  # ends, and -starts
+    added = [  # one glued to a span joins it: two placeholders read as one
+        (a - (a in glued), -b - (-b in glued), len(patterns), f.entity_type, True)
+        for f in _read("".join(pieces) + text[position:], patterns, [], set())
+        for a, b in [(f.start, f.end)]
+        if a >= first and not _within_a_span(spans, ends, a, b)
+    ]
+    if not added:
+        return spans
+    # They settle with ``spans`` whole, apart from the reading that made them.
+    own = [(s.start, -s.end, -1, s.entity_type, False) for s in spans]
+    every = set(range(len(patterns)))
+    return _typed_as(_settle(text, patterns, own + added, every), spans)
 
 
 def _read(
@@ -1954,13 +2041,16 @@ def read_units(text: str) -> int:
     estimated: the text, and ``_UNITS_PER_LEVEL`` times it again for each
     level of nesting the longest backslash run before a quote shows (one for
     ``\\"``, two for ``\\\\\\"``, ...). Nesting built with ``\\u`` escapes is
-    undercounted (by up to 1.77x, #3212's delta). Measured, the worst case of
-    a budget charged this stays at or below main's (#3212)."""
+    undercounted (by up to 1.77x, #3212's delta). A text that may take
+    ``_swallowed``'s view, read once more, counts twice (#3229).
+    Measured, the worst case of a budget charged this stays at or below
+    main's (#3212, #3229)."""
+    units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
-        return len(text)
+        return units
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1
     levels = min(run.bit_length(), _DECODED_LEVELS)
-    return len(text) * (1 + _UNITS_PER_LEVEL * levels)
+    return units * (1 + _UNITS_PER_LEVEL * levels)
 
 
 def _decoded_candidates(
