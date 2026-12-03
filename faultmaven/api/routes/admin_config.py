@@ -1212,39 +1212,43 @@ async def get_env_config_status(
         # thinking-off request, which only shows up as cut answers and slow
         # turns. Reported here rather than only at boot: the boot line has
         # rolled out of the logs by the time anyone asks.
-        from faultmaven.config.thinking_off import resolve_undelivered_thinking_off
+        from faultmaven.config.thinking_off import resolve_thinking_off
 
         # The registry the composition root built, reached as
         # ``get_llm_provider`` reaches the router (the API layer imports no
         # infrastructure).
         container = getattr(request.app.state, "di_container", None)
         registry = getattr(getattr(container, "llm_provider", None), "registry", None)
-        undelivered = (
-            resolve_undelivered_thinking_off(settings.llm, registry)
+        verdict = (
+            resolve_thinking_off(settings.llm, registry)
             if registry is not None
-            else ()
+            else None
         )
-        if registry is None:
-            thinking_off_description = (
-                "Cannot be checked: the provider registry is not built."
-            )
-        elif undelivered:
-            thinking_off_description = (
-                "Thinking off may not reach "
-                + "; ".join(entry.describe() for entry in undelivered)
-                + ": the provider has no measured thinking-off control for "
-                "the model and sends none, so the model may think through a "
-                "thinking-off request (every tool-less call), against its "
-                "output cap and the turn budget."
-            )
+        parts = []
+        if verdict is None:
+            parts.append("Cannot be checked: the provider registry is not built.")
         else:
-            thinking_off_description = (
-                "Every role's model receives a thinking-off control measured "
-                "for it, or takes thinking as opt-in."
-            )
+            if verdict.undelivered:
+                parts.append(
+                    "Thinking off may not reach "
+                    + "; ".join(entry.describe() for entry in verdict.undelivered)
+                    + ": the provider has no measured thinking-off control for "
+                    "the model and sends none, so the model may think through "
+                    "a thinking-off request (every tool-less call), against "
+                    "its output cap and the turn budget."
+                )
+            if verdict.unknown:
+                parts.append(
+                    "Cannot be checked for " + "; ".join(verdict.unknown) + "."
+                )
+            if verdict.delivered:
+                parts.append(
+                    "Every sending role's model receives a thinking-off control "
+                    "measured for it, or takes thinking as opt-in."
+                )
         features["llm_thinking_off_delivered"] = FeatureStatus(
-            enabled=registry is not None and not undelivered,
-            description=thinking_off_description,
+            enabled=verdict is not None and verdict.delivered,
+            description=" ".join(parts),
             config_hint=(
                 "False names the roles and models. Move the role to a model "
                 "listed in docs/reference/llm-model-capabilities.md "

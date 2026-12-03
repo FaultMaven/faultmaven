@@ -17,17 +17,22 @@ import pytest
 from faultmaven.config import thinking_off
 from faultmaven.config.settings import LLM_MODEL_TASKS, LLMSettings
 from faultmaven.config.thinking_off import (
+    ThinkingOffVerdict,
     UndeliveredThinkingOff,
-    resolve_undelivered_thinking_off,
+    resolve_thinking_off,
     warn_undelivered_thinking_off,
 )
+from faultmaven.infrastructure.llm.claude_model_id import claude_thinking_is_opt_in
 from faultmaven.infrastructure.llm.providers.anthropic import AnthropicProvider
 from faultmaven.infrastructure.llm.providers.base import ProviderConfig
+from faultmaven.infrastructure.llm.providers.openrouter_provider import (
+    OpenRouterProvider,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.llm]
 
 _ROLE_ENV = tuple(f"{role.upper()}_PROVIDER" for role in LLM_MODEL_TASKS)
-_MODEL_ENV = ("ANTHROPIC_MODEL", "GEMINI_MODEL") + tuple(
+_MODEL_ENV = ("ANTHROPIC_MODEL", "GEMINI_MODEL", "OPENROUTER_MODEL") + tuple(
     f"ANTHROPIC_{role.upper()}_MODEL" for role in LLM_MODEL_TASKS
 )
 
@@ -99,7 +104,66 @@ def test_an_opt_in_model_is_not_labelled_unmeasured():
 
 
 # ---------------------------------------------------------------------------
-# Per role
+# The shared rule, and the OpenRouter route
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "model, opt_in",
+    [
+        ("claude-opus-4-8", True),
+        ("claude-sonnet-4-6", True),
+        ("claude-sonnet-4.6", True),
+        ("claude-haiku-4-5-20251001", True),
+        ("claude-3-7-sonnet-20250219", True),
+        ("claude-3-5-haiku-latest", True),
+        ("claude-3-opus-20240229", True),
+        ("claude-opus-5", False),
+        ("claude-sonnet-5", False),
+        ("claude-sonnet-5-5", False),
+        ("claude-haiku-5-5", False),
+        ("claude-fable-5-1", False),
+        ("claude-mythos-5", False),
+        ("claude-sonnet-4-6-latest", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_thinking_is_opt_in_through_the_documented_versions(model, opt_in):
+    assert claude_thinking_is_opt_in(model) is opt_in
+
+
+def _openrouter(*models: str) -> OpenRouterProvider:
+    return OpenRouterProvider(
+        ProviderConfig(
+            name="openrouter",
+            api_key="test-key",
+            models=list(models),
+            default_model=models[0],
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "model, delivered",
+    [
+        # No control is sent through the gateway, so even a model with a
+        # measured Anthropic cell may think there.
+        ("anthropic/claude-sonnet-5-5", False),
+        ("anthropic/claude-opus-5", False),
+        ("anthropic/claude-sonnet-4.6", True),
+        ("openai/gpt-5", True),
+        ("google/gemini-3.8-flash", True),
+    ],
+)
+def test_an_openrouter_claude_route_that_thinks_by_default_is_reported(
+    model, delivered
+):
+    assert _openrouter(model).thinking_off_delivered(model) is delivered
+
+
+# ---------------------------------------------------------------------------
+# Per sending role
 # ---------------------------------------------------------------------------
 
 
@@ -128,45 +192,84 @@ def llm(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "anthropic")
 
-    def build(model: str) -> LLMSettings:
+    def build(model: str, **env: str) -> LLMSettings:
         monkeypatch.setenv("ANTHROPIC_MODEL", model)
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
         return LLMSettings()
 
     return build
 
 
+def _registry(**extra):
+    return _Registry({"anthropic": _anthropic(), "gemini": _Delivers(), **extra})
+
+
 def test_roles_on_an_unmeasured_model_are_reported_once_per_model(llm):
-    settings = llm("claude-sonnet-5")
-    registry = _Registry({"anthropic": _anthropic(), "gemini": _Delivers()})
+    verdict = resolve_thinking_off(llm("claude-sonnet-5"), _registry())
 
-    found = resolve_undelivered_thinking_off(settings, registry)
-
-    assert len(found) == 1
-    (entry,) = found
+    assert verdict.unknown == ()
+    (entry,) = verdict.undelivered
     assert (entry.provider, entry.model) == ("anthropic", "claude-sonnet-5")
-    assert "chat" in entry.roles
+    assert entry.roles[:2] == ("chat", "investigation")
     # The pinned roles run on gemini, which is not reported.
-    assert not {"classifier", "synthesis", "multimodal"} & set(entry.roles)
-    assert entry.describe().startswith("chat/")
+    assert not {"classifier", "synthesis"} & set(entry.roles)
+    assert verdict.delivered is False
 
 
 def test_a_measured_model_reports_nothing(llm):
-    settings = llm("claude-sonnet-5-5")
-    registry = _Registry({"anthropic": _anthropic(), "gemini": _Delivers()})
+    verdict = resolve_thinking_off(llm("claude-sonnet-5-5"), _registry())
 
-    assert resolve_undelivered_thinking_off(settings, registry) == ()
+    assert verdict == ThinkingOffVerdict()
+    assert verdict.delivered is True
+
+
+def test_chat_is_judged_on_the_base_model_the_registry_sends_to(llm):
+    """``ANTHROPIC_CHAT_MODEL`` is read by no call: chat sends to the base
+    model the registry built the provider with."""
+    settings = llm("claude-sonnet-5", ANTHROPIC_CHAT_MODEL="claude-sonnet-5-5")
+
+    (entry,) = resolve_thinking_off(settings, _registry()).undelivered
+
+    assert entry.model == "claude-sonnet-5"
+    assert "chat" in entry.roles
+
+
+def test_a_role_with_no_sender_is_not_judged(llm):
+    settings = llm(
+        "claude-sonnet-5-5",
+        ANTHROPIC_CODE_MODEL="claude-sonnet-5",
+        ANTHROPIC_MULTIMODAL_MODEL="claude-sonnet-5",
+    )
+
+    assert resolve_thinking_off(settings, _registry()).undelivered == ()
+
+
+def test_investigation_follows_the_structured_output_route(llm):
+    """No DA_PROVIDER: the tool loop sends to STRUCTURED_OUTPUT_PROVIDER."""
+    settings = llm(
+        "claude-sonnet-5-5",
+        STRUCTURED_OUTPUT_PROVIDER="openrouter",
+        OPENROUTER_MODEL="anthropic/claude-sonnet-5-5",
+    )
+    registry = _registry(openrouter=_openrouter("anthropic/claude-sonnet-5-5"))
+
+    (entry,) = resolve_thinking_off(settings, registry).undelivered
+
+    assert (entry.provider, entry.roles) == ("openrouter", ("investigation",))
 
 
 def test_a_provider_the_registry_did_not_build_is_not_asked(llm):
     """A role pinned to an unbuilt provider is inert: its calls go to the
     chain, so its model is never sent a request."""
     settings = llm("claude-sonnet-5")
-    registry = _Registry({"gemini": _Delivers()})
 
-    assert resolve_undelivered_thinking_off(settings, registry) == ()
+    assert resolve_thinking_off(settings, _Registry({"gemini": _Delivers()})) == (
+        ThinkingOffVerdict()
+    )
 
 
-def test_a_probe_that_raises_is_logged_and_judged_unknown(llm, caplog):
+def test_a_probe_that_raises_is_unknown_not_delivered(llm, caplog):
     class _Raises:
         def thinking_off_delivered(self, model=None):
             raise RuntimeError("boom")
@@ -175,31 +278,38 @@ def test_a_probe_that_raises_is_logged_and_judged_unknown(llm, caplog):
     registry = _Registry({"anthropic": _Raises(), "gemini": _Delivers()})
 
     with caplog.at_level(logging.WARNING, logger=thinking_off.__name__):
-        assert resolve_undelivered_thinking_off(settings, registry) == ()
+        verdict = resolve_thinking_off(settings, registry)
 
+    assert verdict.delivered is False
+    assert "chat on anthropic/claude-sonnet-5" in verdict.unknown
     assert "RuntimeError" in caplog.text
     assert "boom" not in caplog.text
 
 
-def test_the_boot_advisory_names_the_roles_and_the_model(llm, caplog):
-    settings = llm("claude-sonnet-5")
-    registry = _Registry({"anthropic": _anthropic(), "gemini": _Delivers()})
+def test_a_registry_that_raises_is_unknown_for_every_role(llm):
+    class _Broken:
+        def get_provider_status(self):
+            raise RuntimeError("re-initializing")
 
+    verdict = resolve_thinking_off(llm("claude-sonnet-5-5"), _Broken())
+
+    assert verdict.unknown == ("every role",)
+    assert verdict.delivered is False
+
+
+def test_the_boot_advisory_names_the_roles_and_the_model(llm, caplog):
     with caplog.at_level(logging.WARNING, logger=thinking_off.__name__):
-        warn_undelivered_thinking_off(settings, registry)
+        warn_undelivered_thinking_off(llm("claude-sonnet-5"), _registry())
 
     (record,) = caplog.records
     assert record.levelno == logging.WARNING
     assert "anthropic/claude-sonnet-5" in record.getMessage()
-    assert "Thinking off may not reach chat/" in record.getMessage()
+    assert "Thinking off may not reach chat/investigation" in record.getMessage()
 
 
 def test_the_boot_advisory_is_silent_when_every_model_receives_it(llm, caplog):
-    settings = llm("claude-sonnet-5-5")
-    registry = _Registry({"anthropic": _anthropic(), "gemini": _Delivers()})
-
     with caplog.at_level(logging.WARNING, logger=thinking_off.__name__):
-        warn_undelivered_thinking_off(settings, registry)
+        warn_undelivered_thinking_off(llm("claude-sonnet-5-5"), _registry())
 
     assert caplog.records == []
 

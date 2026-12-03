@@ -16,6 +16,7 @@ supports. This subclass detects capability from the routed family instead.
 
 from typing import Optional
 
+from faultmaven.infrastructure.llm.claude_model_id import claude_thinking_is_opt_in
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability,
 )
@@ -75,6 +76,21 @@ class OpenRouterProvider(OpenAIProvider):
         ``_caps_reasoning_effort``). Opt out, mirroring the sibling
         predicates."""
         return False
+
+    def thinking_off_delivered(self, model: Optional[str] = None) -> bool:
+        """False on an ``anthropic/*`` route whose model thinks by default.
+
+        This adapter sends a routed Claude model no thinking control at all
+        (see ``_caps_reasoning_effort``), so a thinking-off request reaches it
+        as an omitted ``thinking``: off where thinking is opt-in
+        (``claude_thinking_is_opt_in``), and possibly thinking on every other
+        Claude model, as claude-sonnet-5-5 did through the Anthropic adapter
+        before its control was measured (#3238). Other vendors' routes keep
+        the base answer."""
+        vendor, _, suffix = self.get_effective_model(model).lower().partition("/")
+        if vendor != "anthropic":
+            return True
+        return claude_thinking_is_opt_in(suffix)
 
     def get_structured_output_capability(
         self, model: Optional[str] = None

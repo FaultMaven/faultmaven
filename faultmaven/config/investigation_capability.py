@@ -110,19 +110,19 @@ def resolve_investigation_route(llm: Any) -> tuple[str, str, str]:
     """
     if llm.da_provider is not None:
         return (
-            _provider_name(llm.get_da_provider()),
+            provider_label(llm.get_da_provider()),
             llm.get_da_model(),
             "DA_PROVIDER",
         )
     so_provider = getattr(llm, "structured_output_provider", None)
     if so_provider is not None:
         return (
-            _provider_name(so_provider),
+            provider_label(so_provider),
             llm.get_structured_output_model(),
             _SO_ROUTE_SOURCE,
         )
     return (
-        _provider_name(llm.get_da_provider()),
+        provider_label(llm.get_da_provider()),
         llm.get_da_model(),
         "CHAT_PROVIDER (no DA_PROVIDER override set)",
     )
@@ -464,7 +464,7 @@ def _forcing_requested_only(registry: Any, provider_name: str, model: str) -> bo
         return False
 
 
-def _base_model(llm: Any, provider_name: str) -> str:
+def base_model(llm: Any, provider_name: str) -> str:
     """The provider's BASE ``{PROVIDER}_MODEL``, or ``""``.
 
     Deliberately NOT ``llm.get_model("chat")``. That resolves
@@ -480,7 +480,8 @@ def _base_model(llm: Any, provider_name: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _provider_name(value: Any) -> str:
+def provider_label(value: Any) -> str:
+    """A provider setting's name: an enum's value, else its string."""
     return value.value if hasattr(value, "value") else str(value)
 
 
@@ -563,14 +564,14 @@ def resolve_enforcement_classes(
 
         route_provider, route_model, _ = resolve_investigation_route(llm)
         investigation = ("investigation", route_provider, route_model)
-        chat_provider_name = _provider_name(llm.provider)
-        chat = ("chat", chat_provider_name, _base_model(llm, chat_provider_name))
+        chat_provider_name = provider_label(llm.provider)
+        chat = ("chat", chat_provider_name, base_model(llm, chat_provider_name))
 
         # Does an explicitly-set structured-output route actually enforce?
         so_provider_name = so_model = None
         so_enforced = so_requested_only = False
         if getattr(llm, "structured_output_provider", None) is not None:
-            so_provider_name = _provider_name(llm.get_structured_output_provider())
+            so_provider_name = provider_label(llm.get_structured_output_provider())
             so_model = llm.get_structured_output_model()
             so_class = _enforcement_class(registry, so_provider_name, so_model)
             so_requested_only = _forcing_requested_only(

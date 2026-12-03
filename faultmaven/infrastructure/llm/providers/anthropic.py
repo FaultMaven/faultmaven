@@ -13,7 +13,10 @@ from typing import List, Mapping, NamedTuple, Optional
 import aiohttp
 
 from faultmaven.exceptions import LLMException
-from faultmaven.infrastructure.llm.claude_model_id import parse_claude_model_id
+from faultmaven.infrastructure.llm.claude_model_id import (
+    claude_thinking_is_opt_in,
+    parse_claude_model_id,
+)
 from faultmaven.infrastructure.llm.prompt_cache import cache_boundary_parts
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability,
@@ -182,17 +185,6 @@ class AnthropicProvider(BaseLLMProvider):
         ("fable", (5, 1)): _OFF_EFFORT_LOW,
         ("sonnet", (5, 5)): _OFF_EFFORT_LOW,
     }
-    # Where omitting `thinking` IS off, per the model docs rather than a
-    # measurement: thinking is opt-in through Opus 4.8, Sonnet 4.6 and Haiku
-    # 4.5, and on by default from Opus 5, Sonnet 5.5, Haiku 5.5 and every Fable
-    # and Mythos model. Those models need no cell. Any other model without a
-    # cell may think through a thinking-off request, and
-    # `thinking_off_delivered` says so (#3238).
-    _OMITTED_THINKING_IS_OFF_THROUGH = {
-        "opus": (4, 8),
-        "sonnet": (4, 6),
-        "haiku": (4, 5),
-    }
     # Model ids whose request shape has been logged: one line per model id per
     # process, not one per call.
     _REQUEST_SHAPE_LOGGED: set[str] = set()
@@ -284,7 +276,7 @@ class AnthropicProvider(BaseLLMProvider):
         """
         control = cls._thinking_off_cell(model)
         if control is None:
-            if cls._accepted_through(model, cls._OMITTED_THINKING_IS_OFF_THROUGH):
+            if claude_thinking_is_opt_in(model):
                 return _OFF_NONE_OPT_IN
             return _OFF_NONE_UNMEASURED
         if "thinking" in control.body and cls._echoes_thinking_blocks(messages):
@@ -526,10 +518,13 @@ class AnthropicProvider(BaseLLMProvider):
 
     def thinking_off_delivered(self, model: Optional[str] = None) -> bool:
         """False when *model* has no measured thinking-off control and thinking
-        is not documented as opt-in on it: a thinking-off request (every
-        tool-less call, and a tool call under ``ANTHROPIC_THINKING_MODE=off``)
-        is then sent with no key, and the model may think through it (#3238).
-        Read by the startup advisory and ``GET /admin/config/status``."""
+        is not opt-in on it (``claude_thinking_is_opt_in``): a thinking-off
+        request (every tool-less call, and a tool call under
+        ``ANTHROPIC_THINKING_MODE=off``) is then sent with no key, and the
+        model may think through it (#3238). A call whose history echoes
+        thinking blocks is outside this answer: on opus-5 its ``disabled``
+        control is withheld, and no key is sent. Read by the startup advisory
+        and ``GET /admin/config/status``."""
         return (
             self._thinking_off_control(self._selected_model(model), None)
             is not _OFF_NONE_UNMEASURED
