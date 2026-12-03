@@ -84,8 +84,10 @@ TIER1_SLOTS = max(2, int(index_cores()))
 #: Past it, the preview with ``busy_fallback``: the server was busy.
 TIER1_SLOT_WAIT_SECONDS = 2.0
 
-#: Spawn to ``ready``: the interpreter and imports. Over 100 starts, one, four
-#: and eight at once: median 125-136 ms, at most 254 ms; about 8x the slowest.
+#: Spawn to ``ready``: the interpreter and imports. In the image, over 100
+#: starts, one, four and eight at once, on 48 cores with no CPU quota under a
+#: load average of about 10 from other work: median 1.20-1.44 s, at most
+#: 1.87 s; about 1.07x the slowest (#3212, 2026-12-03).
 TIER1_START_SECONDS = 2.0
 
 #: Each transfer, the request in and the result out. At the 10 MB upload

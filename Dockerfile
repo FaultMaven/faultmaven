@@ -127,6 +127,14 @@ RUN --mount=type=bind,source=scripts/check_pip_root_set.py,target=/tmp/check_pip
     python /tmp/check_pip_root_set.py
 USER faultmaven
 
+# Compile the application code. Workers start as `python -m` from /app (cwd
+# first on sys.path, worker_process.py), so they import /app/faultmaven, not the
+# site-packages copy pip compiled; with PYTHONDONTWRITEBYTECODE set, nothing
+# writes its bytecode at runtime, and every spawn would recompile its imports.
+# The variable stops runtime writes only: a worker still reads __pycache__.
+# Run as the runtime user, who owns the copied tree, so it owns the caches.
+RUN python -m compileall -q /app/faultmaven
+
 # Container runtime defaults. With no explicit config the app applies the
 # zero-config "local" preset, which is tuned for a laptop (127.0.0.1:8000,
 # reload on). Setting these here makes the image serve on the exposed port

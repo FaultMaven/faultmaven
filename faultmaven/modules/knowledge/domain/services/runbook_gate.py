@@ -82,10 +82,10 @@ GATE_SLOTS = 4
 _CORES = index_cores()
 _CPU_SHARE = min(1.0, _CORES / (max(2, int(_CORES)) + PREPARATION_SLOTS + GATE_SLOTS))
 
-#: Spawn to ``ready``: 1.0 s of CPU at the worst share, which covers the
-#: imports' measured 0.34-0.75 s of CPU (#2661 3b2, 2026-11-16). Spawn to
-#: ``ready`` took 0.36-0.76 s alone and at most 2.36 s at full load on two
-#: cores, inside 0.75 of this (3 s).
+#: Spawn to ``ready``: 1.0 s of CPU at the worst share. In the image (#3212,
+#: 2026-12-03) the imports took 1.23-1.67 s of CPU, past it. Spawn to ``ready``
+#: took 1.05-1.66 s alone and 4.70-6.30 s on two cores (a two-CPU quota) with
+#: seven busy loops standing in for the other slots, past this (4 s).
 GATE_START_SECONDS = 1.0 / _CPU_SHARE
 
 #: Each check's wall-clock backstop, a 503: its CPU deadline plus 2 s, at the
