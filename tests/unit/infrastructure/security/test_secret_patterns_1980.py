@@ -2132,10 +2132,7 @@ def test_the_suffix_read_never_narrows_mains(patterns):
     every character the set without its suffix patterns redacts, the whole
     set redacts. A one-pass union fails it (the positive control)."""
     mains = _mains(patterns)
-    with pytest.MonkeyPatch.context() as patch:  # main's reading: no view (#3229)
-        patch.setattr(secret_patterns, "_swallowed", lambda *args: args[-1])
-        before = {t: _covered(t, mains) for t in _oracle_texts()}
-    lost = [t for t, main in before.items() if main - _covered(t, patterns)]
+    lost = [t for t in _oracle_texts() if _covered(t, mains) - _covered(t, patterns)]
     assert lost == [], lost[:3]
     union = tuple(dataclasses.replace(p, suffix=False) for p in patterns)
     assert [
@@ -2377,11 +2374,10 @@ def _links(pattern, view: str, match) -> list:
     return found
 
 
-def _reference_spans(text: str, patterns, view: bool = True) -> list:
+def _reference_spans(text: str, patterns) -> list:
     """An independent finder: every pattern on the whole text, every round,
     no triggers, no scopes, no windows; the suffix patterns once the rest
-    have settled (#3201); then what one view reads adds (#3229), a span
-    holding a raw one typed as the first it holds."""
+    have settled (#3201)."""
     candidates: list = []
     phase = {False}
 
@@ -2418,47 +2414,61 @@ def _reference_spans(text: str, patterns, view: bool = True) -> list:
     settle()
     phase.add(True)
     scan(text)
-    raw = settle()
-    blanked = _reference_view(text, raw)
-    if not view or blanked == text:
-        return raw
-    for found in _reference_spans(blanked, patterns, view=False):
-        if not any(r.start <= found.start and found.end <= r.end for r in raw):
-            candidates.append(
-                (found.start, -found.end, len(patterns), found.entity_type, True)
-            )
-    typed = []
-    for span in settle():
-        held = [r for r in raw if r.start < span.end and span.start < r.end]
-        kind = held[0].entity_type if held else span.entity_type
-        typed.append(secret_patterns.RedactionSpan(span.start, span.end, kind))
-    return typed
+    return settle()
 
 
-_SHIPPED_TRIGGERS = sorted({t for p in SANITIZER_PATTERNS for t in p.triggers})
+#: Where a key can start: a trigger's word (#3229's accepted vocabulary).
+_KEY_WORD = re.compile(
+    "|".join(re.escape(t) for p in SANITIZER_PATTERNS for t in p.triggers), re.I
+)
 
 
-def _reference_view(text: str, spans: list) -> str:
-    """``text`` with each span's part before the last shipped trigger that
-    starts in it, and the ``[A-Za-z0-9_.-]`` run that trigger is in, written
-    ``XX…X `` (#3229); ``text`` when lower-casing moves its indexes."""
-    lower = text.lower().replace("\u0131", "i").replace("\u017f", "s")
-    if len(lower) != len(text):
-        return text
-    chars = list(text)
-    for span in spans:
-        starts = [
-            i
-            for i in range(span.start, span.end)
-            if any(lower.startswith(t, i) for t in _SHIPPED_TRIGGERS)
-        ]
-        if starts:
-            word = re.search(r"[A-Za-z0-9_.-]*\Z", text[span.start : starts[-1]])
-            if word.start() > 0:
-                chars[span.start : span.start + word.start()] = (
-                    "X" * (word.start() - 1) + " "
-                )
-    return "".join(chars)
+def _agrees_with_the_reference(text: str, patterns) -> bool:
+    """The finder against ``_reference_spans``: span for span with #3229's
+    view off, and with it on, by what the view must do (``_view_faults``)."""
+    reference = _reference_spans(text, patterns)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(secret_patterns, "_swallowed", lambda *args: args[-1])
+        if find_redaction_spans(text, patterns) != reference:
+            return False
+    return _view_faults(text, patterns, reference) == []
+
+
+def _view_faults(text: str, patterns, reference: list) -> list:
+    """What the view (#3229) gets wrong, judged by the reference alone, never
+    by how the view is written. A key a reference span swallowed starts a
+    trigger's word after a character the stated limit does not join (not a
+    letter, digit, ``_``, ``.`` or ``-``), at least four characters into the
+    span (the stated limit: room for a stand-in). Every character the
+    reference covers stays covered; a run of added characters starts after a
+    span that swallowed a key (none is read from in front of one); and what
+    the reference reads in the text from a span's last key on, past the span
+    and on the key's line, is covered."""
+    covered = {
+        i for s in find_redaction_spans(text, patterns) for i in range(s.start, s.end)
+    }
+    raw = {i for s in reference for i in range(s.start, s.end)}
+    faults, first = sorted(raw - covered), None
+    for span in reference:
+        keys = []
+        for hit in _KEY_WORD.finditer(text, span.start, span.end + 32):
+            key = hit.start()
+            while key > span.start and (
+                text[key - 1].isalnum() or text[key - 1] in "_.-"
+            ):
+                key -= 1
+            if span.start + 4 <= key < span.end:
+                keys.append(key)
+        if keys:
+            first = span.start if first is None else first
+            line = text.find("\n", max(keys)) % (len(text) + 1)
+            read = _reference_spans(text[max(keys) :], patterns)
+            owed = {max(keys) + i for s in read for i in range(s.start, s.end)}
+            faults += sorted({i for i in owed if span.end <= i < line} - covered)
+    added = covered - raw
+    return faults + [
+        i for i in sorted(added) if i - 1 not in added and (first is None or i <= first)
+    ]
 
 
 #: The #3219 review: a stand-in glued before a suffixed key makes it one (a
@@ -2501,7 +2511,7 @@ def test_the_finder_agrees_with_an_independent_reference():
     differ = []
     for text in [_generated(rng) for _ in range(2000)] + _suffix_shapes():
         for patterns in (SANITIZER_PATTERNS, SECRET_PATTERNS):
-            if find_redaction_spans(text, patterns) != _reference_spans(text, patterns):
+            if not _agrees_with_the_reference(text, patterns):
                 differ.append(text)
     assert differ == [], differ[:3]
 
@@ -2834,7 +2844,7 @@ _HOSTILE = {
     "swallowed-keyed-csv": (lambda n: "password=" + "ab12," * n + " ok", 64, 1),
     "swallowed-trigger-cells": (lambda n: "password=" + "token," * n + " ok", 32, 1),
     "swallowed-keyed-cells": (lambda n: "password=" + "token:x," * n + " ok", 32, 1),
-    "swallowed-glued-chain": (lambda n: "password=a" + ",token: b" * n, 32, 1),
+    "swallowed-glued-chain": (lambda n: "password=abc" + ",token: abc" * n, 32, 1),
 }
 
 
@@ -3182,7 +3192,7 @@ def test_blocks_agree_with_the_reference_and_the_ungated_scan():
         if i % 5 == 0:
             text = "İ\n" + text
         gated = find_redaction_spans(text, SANITIZER_PATTERNS)
-        if gated != _reference_spans(text, SANITIZER_PATTERNS):
+        if not _agrees_with_the_reference(text, SANITIZER_PATTERNS):
             differ.append(("reference", text))
         if gated != find_redaction_spans(text, _UNGATED):
             differ.append(("ungated", text))
@@ -3525,9 +3535,7 @@ def test_lists_are_idempotent_and_gated_alike_on_every_path(sanitizer):
         for text in (form, f"cmd: {form}\n", f'{{"args": {form}}}'):
             if find_redaction_spans(text, _UNGATED) != find_redaction_spans(
                 text, SANITIZER_PATTERNS
-            ) or find_redaction_spans(text, SECRET_PATTERNS) != _reference_spans(
-                text, SECRET_PATTERNS
-            ):
+            ) or not _agrees_with_the_reference(text, SECRET_PATTERNS):
                 differ.append(("gated", text))
             for path in (
                 lambda x: sanitizer.apply_regex_redaction(x, {}),
@@ -3580,7 +3588,7 @@ def test_command_lines_are_idempotent_and_gated_alike_on_every_path(sanitizer):
     for _ in range(1500):
         text = _command_generated(rng)
         for patterns in (SANITIZER_PATTERNS, SECRET_PATTERNS):
-            if find_redaction_spans(text, patterns) != _reference_spans(text, patterns):
+            if not _agrees_with_the_reference(text, patterns):
                 differ.append(("reference", text))
         if find_redaction_spans(text, _UNGATED) != find_redaction_spans(
             text, SANITIZER_PATTERNS
@@ -3605,8 +3613,6 @@ _PACK = (
 #: families are not run on runbook bodies (#2012); this pins their precision
 #: on real procedure text, which the conversion preprocessor and logs see.
 #: A suffixed key (#3201) adds three, code and an awk program, not secrets.
-#: The view of #3229 adds one: a placeholder a `sed` expression glues `/'` to,
-#: after the key a `.*/` run swallowed, as main reads that key on its own.
 _KEYED_ON_THE_PACK = [
     ("aws-iam-role-assumption-failure.md", 417, "TOKEN", "file://token.jwt"),
     ("aws-secrets-manager-throttling.md", 146, "SECRET", "cache.get_secret_string('my-secret-name')"),
@@ -3614,7 +3620,6 @@ _KEYED_ON_THE_PACK = [
     ("aws-secrets-manager-throttling.md", 197, "TOKEN", 'os.environ["AWS_SESSION_TOKEN"]}'),
     ("azure-vm-boot-failure.md", 58, "PASSWORD", "P@ssw0rd1234!"),
     ("datadog-agent-no-metrics.md", 102, "API_KEY", ".*/api_key:"),
-    ("datadog-agent-no-metrics.md", 102, "API_KEY", "<VALID_API_KEY>/'"),
     ("datadog-agent-no-metrics.md", 145, "API_KEY", '$DD_API_KEY"'),
     ("efs-mount-failure.md", 51, "TOKEN", '$TOKEN"'),
     ("eks-cluster-authentication.md", 26, "TOKEN", "AccessDenied:"),
@@ -3624,7 +3629,7 @@ _KEYED_ON_THE_PACK = [
 ]  # fmt: skip
 
 
-def test_the_keyed_families_read_thirteen_spans_of_the_shipped_bodies():
+def test_the_keyed_families_read_twelve_spans_of_the_shipped_bodies():
     keyed = tuple(p for p in SECRET_PATTERNS if p.names_a_value)
     bodies = sorted(_PACK.rglob("*.md"))
     assert len(bodies) == 91

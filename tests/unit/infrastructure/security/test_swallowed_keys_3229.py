@@ -52,7 +52,8 @@ def _main(texts: list, patterns, monkeypatch) -> list:
 # --- the swallowing corpus: keys glued after values by any glue ---------------
 
 _KEYS = ["password", "db_password", "token", "secret", "api_key", "PGPASSWORD", "pwd",
-         "failed_password", "password2", "old_password", "Authorization"]  # fmt: skip
+         "failed_password", "password2", "old_password", "Authorization",
+         "AWS_SECRET_ACCESS_KEY", "aws_secret_access_key"]  # fmt: skip
 _SEPS = ["=", ": ", ":", " = ", '": ', "=>", " ", "= ", '="', ': "']
 _ATOMS = ["no", "yes", "true", "null", "0", "1234", "${X}", "<pw>", "{{", "${{", "$(cat",
           "/x)", "}}", "way", "out", "hunter2", "S3cret!", "***", "?", "n/a", "3306",
@@ -60,10 +61,12 @@ _ATOMS = ["no", "yes", "true", "null", "0", "1234", "${X}", "<pw>", "{{", "${{",
           "postgres://u:pw9x@db/x", "redis://:hunter2pw@cache:6379", "10.0.0.5",
           "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij", "mysql", "-phunter2", '-p"',
           "-p", "[REDACTED:password]", "<PASSWORD_ab12cd34>", "abc", "x1", "Bearer",
-          "a b"]  # fmt: skip
+          "a b", "AKIAABCDEFGHIJKLMNOP", "xoxb-1234-5678-abcdef", "-abcdef)",
+          "-----BEGIN PRIVATE KEY-----", "defghijklmnopqrstuvwxyz012345", "\u0130",
+          "\u017fecret"]  # fmt: skip
 _GLUE = ["", " ", " ", " ", '"', "'", '"', ",", ",", ";", ";", "&", "|", ".", ")", "}",
          "]", "\n", '\\"', "\\n", "\\t", "\\r", ": ", "=", "`", "!", "{", "[", "(", "?",
-         "+", "/"]  # fmt: skip
+         "+", "/", "@", "\\n@"]  # fmt: skip
 _PRE = ["", "", "", "mysql -u root ", '{"', "- ", "export ", "--", "10.0.0.5", '{"cmd": "',
         '{"log":"', 'sh -c "']  # fmt: skip
 
@@ -124,7 +127,12 @@ SWALLOWED = [
     ('redis://:pw1@cache:6379"redis://:hunter2@cache:6379', "hunter2"),
     # The view is the whole text: a value on the next line is still read.
     ("db_password=abc,password=\nhunter2", "hunter2"),
-    ("token=a;token: b;token: c;token: hunter2 ok", "hunter2"),
+    ("token=abc;token: bcd;token: cde;token: hunter2 ok", "hunter2"),
+    # Case-folding letters: `İ` lower-cases to two characters.
+    *[
+        (f"user={c}lker db_password=abc,password: hunter2 ok", "hunter2")
+        for c in ("\u0130", "\u0131", "\u017f", "\u212a")
+    ],
 ]
 
 
@@ -149,14 +157,47 @@ def test_a_secret_after_an_exempt_quoted_value_stays_read():
     assert _holds(text, "hunter2", find_redaction_spans(text, SECRET_PATTERNS))
 
 
-def test_a_key_glued_by_a_word_character_stays_in_the_run(monkeypatch):
-    """The stated limit: ``.``, ``-``, ``_`` and alphanumerics join a word, so
-    the view backs up over them to the span's start and blanks nothing."""
-    text = "db_password=abc.password: hunter2 ok"
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A key glued by a word character: ``.``, ``-``, ``_`` and alphanumerics
+        # join a word, so the view backs up to the span's start.
+        "db_password=abc.password: hunter2 ok",
+        # A key under four characters into its span: no room for a stand-in
+        # nothing reads (``<X>``), so the span is not blanked.
+        "db_password=ab,password: hunter2 ok",
+    ],
+)
+def test_the_stated_limits_read_as_main(text, monkeypatch):
     for patterns in _SETS.values():
         spans = find_redaction_spans(text, patterns)
         assert spans == _main([text], patterns, monkeypatch)[0]
         assert not _holds(text, "hunter2", spans)
+
+
+#: The review of #3246: texts on which a bare ``XX…X`` blank was read as a
+#: secret (an AWS key's shape, with its key name) and lost a character main
+#: covers, or redacted the key name.
+_REVIEWED = [
+    'AWS_SECRET_ACCESS_KEY=\\"-abcdef)xoxb-1234-5678-abcdef -----BEGIN PRIVATE KEY\\"',
+    'AWS_SECRET_ACCESS_KEY\\":defghijklmnopqrstuvwxyz012345/-----BEGIN PRIVATE KEY-----'
+    "\\n@",
+    "AWS_SECRET_ACCESS_KEY=a1b2c3d4e5f6g7h8i9j0,k1l2m3n4o5p6q7r8s9t0,token: hunter2 ok",
+    "AWS_SECRET_ACCESS_KEY=https://ci.example.com/artifacts/build/release/latest/k8s/"
+    "manifest.yaml",
+]
+
+
+@pytest.mark.parametrize("text", _REVIEWED)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_nothing_is_read_from_the_stand_in(name, text, monkeypatch):
+    """Main's coverage, or more, never the key name."""
+    patterns = _SETS[name]
+    main = _covered(_main([text], patterns, monkeypatch)[0])
+    new = _covered(find_redaction_spans(text, patterns))
+    key = range(text.index("AWS"), text.index("AWS") + len("AWS_SECRET_ACCESS_KEY"))
+    assert main <= new
+    assert not (new - main) & set(key)
 
 
 # --- P3: a second pass changes nothing ---------------------------------------
@@ -232,7 +273,7 @@ def test_a_raw_span_keeps_its_type(name, monkeypatch):
         ("2024-01-01 INFO served in 12ms status=200", 1),  # no span
         ("db_password=abc.password: hunter2 ok", 1),  # a word-joined key
         ("db_password=abc,password: hunter2 ok", 2),
-        ("password=a" + ",token: b" * 500, 2),  # a glued chain
+        ("password=abc" + ",token: abc" * 500, 2),  # a glued chain
         ("password=" + "token:x," * 500 + " ok", 2),  # keyed cells in one value
     ],
 )
@@ -248,3 +289,32 @@ def test_a_text_is_read_again_once_at_most(text, reads, monkeypatch):
     find_redaction_spans(text, SANITIZER_PATTERNS)
     assert len(calls) == reads
     assert all(len(view) == len(text) for view in calls)
+
+
+# --- the read budget charges the view -----------------------------------------
+
+
+def test_a_text_that_takes_the_view_is_charged_twice(monkeypatch):
+    """``read_units`` counts a text twice when it can take the view, at each
+    level; every text that takes one in the corpora is charged so."""
+    text = "db_password=abc,password: hunter2 ok"
+    assert secret_patterns.read_units(text) == 2 * len(text)
+    assert secret_patterns.read_units("password=hunter2 a") == len("password=hunter2 a")
+    viewed = []
+    read = secret_patterns._read
+
+    def recording(view, *args):
+        viewed.append(view)
+        return read(view, *args)
+
+    monkeypatch.setattr(secret_patterns, "_read", recording)
+    undercharged, taken = [], 0
+    for text in _texts(1):
+        viewed.clear()
+        find_redaction_spans(text, SANITIZER_PATTERNS)
+        if any(len(v) == len(text) and v != text for v in viewed):
+            taken += 1
+            if secret_patterns.read_units(text) < 2 * len(text):
+                undercharged.append(text)
+    assert taken > 50
+    assert undercharged == []

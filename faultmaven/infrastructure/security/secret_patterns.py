@@ -1667,9 +1667,10 @@ def find_redaction_spans(
     A value run does not stop at a separator, so it can swallow the next
     key, which no masked round reads as a key (#3229). So, at each decoded
     level, one view of the text is read too: each span's part before the
-    last trigger in it is blanked (``_swallowed``), and what that view reads
-    adds, typed as the raw reading typed it. A key glued by a word character
-    (``abc.password:``, ``abc_password:``) stays in the run.
+    last trigger in it is a stand-in (``_swallowed``), and what that view
+    reads adds, typed as the raw reading typed it. A key glued by a word
+    character (``abc.password:``, ``abc_password:``), or under four characters
+    into its span (``ab,password:``), stays in the run.
     """
     return _find(text, patterns, 0)
 
@@ -1731,10 +1732,31 @@ def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) 
 
 
 #: The shipped grammar's triggers, where ``_swallowed`` looks for a key a
-#: value run swallowed, whatever set it reads (#3229).
+#: value run swallowed, whatever set it reads (#3229): in the trigger view,
+#: or case-blind in the text itself where no index maps (``İ``).
 _KEY_TRIGGERS = sorted({t for pattern in SANITIZER_PATTERNS for t in pattern.triggers})
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
+_KEY_TRIGGER_FOLDED = _Deferred(_KEY_TRIGGER.pattern, re.IGNORECASE)
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
+#: The shortest stand-in nothing reads: ``<X>``, a placeholder (``_PLACEHOLDER``
+#: needs a letter); ``<>`` or a bare ``X`` would be read, a quote before it too.
+_SHORTEST_STAND_IN = 3
+
+
+def _keys_in(text: str) -> Tuple[Any, str]:
+    """The trigger search for ``text`` and the text it reads, index for index."""
+    view = _trigger_view(text)
+    return (_KEY_TRIGGER, view) if view is not None else (_KEY_TRIGGER_FOLDED, text)
+
+
+def _may_swallow(text: str) -> bool:
+    """Whether ``text`` holds two triggers: a swallowed key needs its own and
+    that of the key or shape whose run swallowed it."""
+    keys, view = _keys_in(text)
+    if keys is _KEY_TRIGGER:  # one C-speed count per trigger
+        return sum(view.count(trigger) for trigger in _KEY_TRIGGERS) >= 2
+    hits = keys.finditer(view)
+    return next(hits, None) is not None and next(hits, None) is not None
 
 
 def _swallowed(
@@ -1746,34 +1768,40 @@ def _swallowed(
 ) -> List[RedactionSpan]:
     """``spans`` settled with what ``_read`` finds in one view of ``text``
     (#3229): in each span, the part before the last trigger that starts in it
-    (with the word it is in) is blanked to ``XX…X `` — a value run that
-    swallowed the next key leaves it a key again. Its spans add, naming a
-    value; a text with no such trigger is not read again. The triggers are
-    the shipped grammar's, whatever ``patterns`` declares, so a set's own
-    stay a cost (``_detect``): an ungated set finds what its gated one does."""
-    lower = _trigger_view(text) if spans else None
+    (with the word it is in) is written as ``_masked`` writes a stand-in, then
+    a blank (``<XX…X> ``), so a key a value run swallowed is a key again and
+    nothing reads the stand-in. What the view finds from the first such key
+    on adds, naming a value. A text holding fewer than two triggers, or no
+    such key, is not read again. The triggers are the shipped grammar's,
+    whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
+    an ungated set finds what its gated one does."""
+    if not spans or not _may_swallow(text):
+        return spans
+    keys, view = _keys_in(text)
     pieces: List[str] = []
-    position = 0
-    for span in spans if lower is not None else ():
+    position = first = 0
+    for span in spans:
         last = -1
         end = span.end + _LONGEST_TRIGGER - 1
-        for hit in _KEY_TRIGGER.finditer(lower, span.start, end):
+        for hit in keys.finditer(view, span.start, end):
             if hit.start() >= span.end:
                 break
             last = hit.start()
         key = last
         while key > span.start and text[key - 1] in _WORD_CHARS:
             key -= 1
-        if key > span.start:
-            pieces += [text[position : span.start], "X" * (key - span.start - 1), " "]
-            position = key
+        if key - span.start > _SHORTEST_STAND_IN:  # room for a stand-in and a blank
+            stand_in = "<" + "X" * (key - span.start - 3) + ">"
+            pieces += [text[position : span.start], stand_in, " "]
+            position, first = key, first or key
     if not pieces:
         return spans
     ends = [span.end for span in spans]
     added = [
         (found.start, -found.end, len(patterns), found.entity_type, True)
         for found in _read("".join(pieces) + text[position:], patterns, [], set())
-        if not _within_a_span(spans, ends, found.start, found.end)
+        if found.start >= first
+        and not _within_a_span(spans, ends, found.start, found.end)
     ]
     if not added:
         return spans
@@ -2013,13 +2041,16 @@ def read_units(text: str) -> int:
     estimated: the text, and ``_UNITS_PER_LEVEL`` times it again for each
     level of nesting the longest backslash run before a quote shows (one for
     ``\\"``, two for ``\\\\\\"``, ...). Nesting built with ``\\u`` escapes is
-    undercounted (by up to 1.77x, #3212's delta). Measured, the worst case of
-    a budget charged this stays at or below main's (#3212)."""
+    undercounted (by up to 1.77x, #3212's delta). A text that may take
+    ``_swallowed``'s view, read once more at each level, counts twice (#3229).
+    Measured, the worst case of a budget charged this stays at or below
+    main's (#3212, #3229)."""
+    units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
-        return len(text)
+        return units
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1
     levels = min(run.bit_length(), _DECODED_LEVELS)
-    return len(text) * (1 + _UNITS_PER_LEVEL * levels)
+    return units * (1 + _UNITS_PER_LEVEL * levels)
 
 
 def _decoded_candidates(
