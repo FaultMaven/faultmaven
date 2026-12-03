@@ -1,5 +1,5 @@
 """#3212: the decoded reading. Where a text holds a JSON-escaped quote, each
-JSON string literal holding an escape is decoded and read by the same
+JSON string literal holding an escaped quote is decoded and read by the same
 grammar, its spans mapped back to the raw text and settled with the raw
 reading's. The raw reading (``secret_patterns._read``, main's) is unchanged,
 so these tests compare against it in this tree: P1 never less than it, P2
