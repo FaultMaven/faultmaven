@@ -2,10 +2,11 @@
 next secret's key (``db_password=abc,password: hunter2`` covers
 ``abc,password:``), and no masked round reads a key inside a span. One view
 of the text is read too: each span's part before the last trigger in it is
-blanked (``secret_patterns._swallowed``), and what that view reads adds.
+blanked (``secret_patterns._swallowed``), and what that view reads is merged
+into main's result afterwards, never fed back into a round.
 
-Main's reading is this tree's with that view switched off (``_main``), which
-is 54376f4aa's code path: P1 never less than it, P2 swallowed secrets read,
+Main's reading is ``secret_patterns._find``, 54376f4aa's code unchanged
+(``_main``; the reference tests pin it span for span): P1 never less than it, P2 swallowed secrets read,
 P3 idempotency on both real replace shapes, P4 exempt neighbours add
 nothing, the raw reading's types stand, and P5 one extra read at most."""
 
@@ -44,9 +45,7 @@ def _covered(spans) -> set:
 
 def _main(texts: list, patterns, monkeypatch) -> list:
     """Main's spans of each text: this tree's reading without the view."""
-    with monkeypatch.context() as patch:
-        patch.setattr(secret_patterns, "_swallowed", lambda *args: args[-1])
-        return [find_redaction_spans(text, patterns) for text in texts]
+    return [secret_patterns._find(text, patterns, 0) for text in texts]
 
 
 # --- the swallowing corpus: keys glued after values by any glue ---------------
@@ -134,6 +133,13 @@ SWALLOWED = [
     ("db_password=ab,password: hunter2 ok", "hunter2"),
     ("pwd=a;pwd: zz ok", "zz"),
     ("token=;token: zz ok", "zz"),
+    # An escape or a percent-encoded byte before the key is a boundary, as
+    # ``,`` is: ``\n`` does not glue its ``n`` to ``password``.
+    *[
+        (f"password=a{glue}password: 4821", "4821")
+        for glue in ("\\n", "\\t", "\\r", "\\\\n", "%0A", "%2C", ",")
+    ],
+    ('{"log":"password=a\\npassword: 4821"}', "4821"),
     # Case-folding letters: `İ` lower-cases to two characters.
     *[
         (f"user={c}lker db_password=abc,password: hunter2 ok", "hunter2")
@@ -191,6 +197,24 @@ _REVIEWED = [
 ]
 
 
+#: Delta 2 of #3246: the view's spans, fed back into main's rounds, changed
+#: what its decoded reading read and left ``\thunter2`` in clear.
+_FED_BACK = [
+    'password=a,password = SECRET_KEY=\\" \\"\\thunter2',
+    'password=abcd,password = SECRET_KEY=\\" \\"\\thunter2',
+    '-+AWS_SECRET_ACCESS_KEY=\\": \\"1\\txoxb-:hunter2',
+]
+
+
+@pytest.mark.parametrize("text", _FED_BACK)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_the_view_never_changes_what_main_reads(name, text, monkeypatch):
+    patterns = _SETS[name]
+    [main] = _main([text], patterns, monkeypatch)
+    assert _covered(main) <= _covered(find_redaction_spans(text, patterns))
+    assert _holds(text, "hunter2", find_redaction_spans(text, patterns))
+
+
 @pytest.mark.parametrize("text", _REVIEWED)
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_nothing_is_read_from_the_stand_in(name, text, monkeypatch):
@@ -211,7 +235,11 @@ def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
     knowledge marker ``[REDACTED:type]`` (``preparation.py``)."""
     changed = []
     texts = [t for seed in _SEEDS for t in _swallowing(seed)] + _corpus(1)
-    for text in texts + [t for t, _ in SWALLOWED]:
+    # A view span glued to one of main's (a lone closing quote) joins it.
+    glued = [
+        'mysql --password=\\"")api_key="-)x\\": \\"ab1|api_key=" PGPASSWORD:S3cret! '
+    ]
+    for text in texts + glued + [t for t, _ in SWALLOWED]:
         for path in (
             lambda x: sanitizer.apply_regex_redaction(x, {}),
             lambda x: redact_sensitive_content(x)[0],
@@ -302,7 +330,10 @@ def test_a_text_that_takes_the_view_is_charged_twice(monkeypatch):
     level; every text that takes one in the corpora is charged so."""
     text = "db_password=abc,password: hunter2 ok"
     assert secret_patterns.read_units(text) == 2 * len(text)
-    assert secret_patterns.read_units("password=hunter2 a") == len("password=hunter2 a")
+    # One key trigger, or overlapping ones, or addresses: as on main.
+    for one in ("password=hunter2 a", "Proxy-Authorization: Basic dXNlcjpwYXNz",
+                "host 10.0.0.5 and 10.0.0.6"):  # fmt: skip
+        assert secret_patterns.read_units(one) == len(one)
     viewed = []
     read = secret_patterns._read
 

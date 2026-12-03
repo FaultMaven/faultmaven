@@ -2417,6 +2417,8 @@ def _reference_spans(text: str, patterns) -> list:
     return settle()
 
 
+#: An escaped control or a percent-encoded byte before a key is a boundary.
+_ESCAPE_BEFORE = re.compile(r"(?<=\\[ntr])|(?<=%[0-9A-Fa-f]{2})")
 #: Where a key can start: a trigger's word (#3229's accepted vocabulary).
 _KEY_WORD = re.compile(
     "|".join(re.escape(t) for p in SANITIZER_PATTERNS for t in p.triggers), re.I
@@ -2424,13 +2426,12 @@ _KEY_WORD = re.compile(
 
 
 def _agrees_with_the_reference(text: str, patterns) -> bool:
-    """The finder against ``_reference_spans``: span for span with #3229's
-    view off, and with it on, by what the view must do (``_view_faults``)."""
+    """The finder against ``_reference_spans``: the reading before #3229's
+    view (``_find``) span for span, and with the view merged in, by what the
+    view must do (``_view_faults``)."""
     reference = _reference_spans(text, patterns)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(secret_patterns, "_swallowed", lambda *args: args[-1])
-        if find_redaction_spans(text, patterns) != reference:
-            return False
+    if secret_patterns._find(text, patterns, 0) != reference:
+        return False
     return _view_faults(text, patterns, reference) == []
 
 
@@ -2455,6 +2456,8 @@ def _view_faults(text: str, patterns, reference: list) -> list:
             while key > span.start and (
                 text[key - 1].isalnum() or text[key - 1] in "_.-"
             ):
+                if _ESCAPE_BEFORE.match(text, key):
+                    break
                 key -= 1
             if span.start < key < span.end:
                 keys.append(key)
