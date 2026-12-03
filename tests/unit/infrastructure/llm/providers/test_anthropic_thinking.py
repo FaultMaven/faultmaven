@@ -36,6 +36,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from faultmaven.exceptions import LLMException
 from faultmaven.infrastructure.llm.dispatch import send_to_model
 from faultmaven.infrastructure.llm.providers.anthropic import AnthropicProvider
 from faultmaven.infrastructure.llm.providers.base import ProviderConfig
@@ -1780,3 +1781,127 @@ class TestThinkingBinding:
             block["type"] not in ("thinking", "redacted_thinking")
             for block in body["messages"][1]["content"]
         )
+
+
+def _refusing_then_answering_session(response_data: dict):
+    """A session whose first POST is the API's binding refusal (as captured on
+    claude-sonnet-5-5) and whose second answers."""
+    refused = AsyncMock()
+    refused.status = 400
+    refused.text = AsyncMock(
+        return_value=(
+            '{"type":"error","error":{"type":"invalid_request_error","message":'
+            '"messages.1.content.0: Invalid `signature` in `thinking` block. The '
+            'block is bound to a different conversation."}}'
+        )
+    )
+    refused.__aenter__ = AsyncMock(return_value=refused)
+    refused.__aexit__ = AsyncMock(return_value=False)
+    session = _mock_aiohttp_session(response_data)
+    answered = session.post.return_value
+    session.post_responses = [refused, answered]
+    session.post = MagicMock(side_effect=session.post_responses)
+    return session
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+class TestThinkingBindingNet:
+    """The digest reads `system` and `tools`; if the API binds a block to more
+    than that, its refusal is answered by one re-send without echoed thinking
+    (#3253, live 2026-12-03: the stripped request was accepted at effort low
+    and at adaptive + medium on claude-sonnet-5-5)."""
+
+    async def test_a_refused_block_is_re_sent_once_without_echoed_thinking(
+        self, caplog
+    ):
+        provider = TestThinkingBinding._provider()
+        history = await TestThinkingBinding()._gathered(provider)
+        session = _refusing_then_answering_session(_TEXT_RESP)
+
+        with (
+            caplog.at_level("WARNING"),
+            patch("aiohttp.ClientSession", return_value=session),
+        ):
+            response = await send_to_model(
+                provider,
+                **vetted_kwargs(
+                    {
+                        "messages": [
+                            {"role": "system", "content": "You investigate."},
+                            *history,
+                        ],
+                        "tools": [*_TOOLS, _ANSWER_TOOL],
+                        "tool_choice": "required",
+                        "max_tokens": 8000,
+                        "cache_prompt": True,
+                    }
+                ),
+            )
+
+        assert response.content == "hello"
+        assert session.post.call_count == 2
+        resent = session.post.call_args_list[1].kwargs["json"]
+        types = [b["type"] for b in resent["messages"][1]["content"]]
+        assert "thinking" not in types and "redacted_thinking" not in types
+        assert "tool_use" in types
+        assert any("re-sent once" in r.getMessage() for r in caplog.records)
+
+    async def test_a_second_refusal_is_raised(self):
+        provider = TestThinkingBinding._provider()
+        history = await TestThinkingBinding()._gathered(provider)
+        session = _refusing_then_answering_session(_TEXT_RESP)
+        refused = session.post_responses[0]
+        session.post = MagicMock(side_effect=[refused, refused])
+
+        with (
+            patch("aiohttp.ClientSession", return_value=session),
+            pytest.raises(LLMException, match="400"),
+        ):
+            await send_to_model(
+                provider,
+                **vetted_kwargs(
+                    {
+                        "messages": [
+                            {"role": "system", "content": "You investigate."},
+                            *history,
+                        ],
+                        "tools": [*_TOOLS, _ANSWER_TOOL],
+                        "tool_choice": "required",
+                        "max_tokens": 8000,
+                        "cache_prompt": True,
+                    }
+                ),
+            )
+
+        assert session.post.call_count == 2
+
+    async def test_another_400_is_not_re_sent(self):
+        provider = TestThinkingBinding._provider()
+        history = await TestThinkingBinding()._gathered(provider)
+        session = _refusing_then_answering_session(_TEXT_RESP)
+        refused = session.post_responses[0]
+        refused.text = AsyncMock(return_value='{"error":{"message":"max_tokens"}}')
+        session.post = MagicMock(side_effect=[refused, refused])
+
+        with (
+            patch("aiohttp.ClientSession", return_value=session),
+            pytest.raises(LLMException),
+        ):
+            await send_to_model(
+                provider,
+                **vetted_kwargs(
+                    {
+                        "messages": [
+                            {"role": "system", "content": "You investigate."},
+                            *history,
+                        ],
+                        "tools": [*_TOOLS, _ANSWER_TOOL],
+                        "tool_choice": "required",
+                        "max_tokens": 8000,
+                        "cache_prompt": True,
+                    }
+                ),
+            )
+
+        assert session.post.call_count == 1

@@ -598,6 +598,14 @@ sent; the turn keeps its text and `tool_use` blocks. Removal is the remedy the
 error names; the alternative it names, `thinking.block_binding`, needs a beta
 header and is not sent. A turn with no stamp is echoed as it is.
 
+Measured live 2026-12-03 on `claude-sonnet-5-5`, the captured refused request
+(three calls): unstripped at `effort: low` (the shipped thinking-off shape) was
+refused 400 the same way, so the shipped path reaches it whenever low still
+thinks; stripped, it was accepted at `effort: low` and at `adaptive` +
+`effort: medium`, each answering with the schema tool. The digest reads only
+`system` and `tools`, so a refusal it did not predict is answered by one
+re-send without any echoed thinking; a second refusal is raised.
+
 The control lowers thinking rather than removing it where the model allows
 no more: on Fable 5.1, `effort: low` gave 893 thinking tokens at the measured
 turn, on Sonnet 5.5 865–1124 on 2 of 5 calls, and an unmeasured model may

@@ -74,6 +74,27 @@ def _drop_unbound_thinking(messages: list, stamps: dict, binding: str) -> int:
     return removed
 
 
+# The API's refusal of an echoed block it holds bound to another request.
+_UNBOUND_THINKING_ERROR = "Invalid `signature` in `thinking` block"
+
+
+def _drop_all_thinking(messages: list) -> int:
+    """Remove every thinking block from the assistant turns in *messages*,
+    as :func:`_drop_unbound_thinking` removes one turn's, and return how many
+    were removed: the net under the binding digest, which reads only `system`
+    and `tools` (#3253)."""
+    removed = 0
+    for index, message in enumerate(messages):
+        content = message.get("content")
+        if message.get("role") != "assistant" or not isinstance(content, list):
+            continue
+        kept = [b for b in content if b.get("type") not in _THINKING_BLOCK_TYPES]
+        if kept and len(kept) < len(content):
+            messages[index] = {"role": "assistant", "content": kept}
+            removed += len(content) - len(kept)
+    return removed
+
+
 class _ThinkingOffControl(NamedTuple):
     """One way of sending thinking off (#1800): its log label and the request
     body keys it merges. Each value is merged field by field into the body's
@@ -969,26 +990,45 @@ class AnthropicProvider(BaseLLMProvider):
         url = f"{self.config.base_url.rstrip('/')}/messages"
 
         try:
-            async with aiohttp.ClientSession() as session:
-                async with post_waiting_out_rate_limits(
-                    session,
-                    url,
-                    headers=headers,
-                    json=request_body,
-                    timeout=aiohttp.ClientTimeout(total=self.config.timeout),
-                ) as response:
-                    if response.status != 200:
-                        error_text = await response.text()
-                        # Pass status_code only; LLMException derives
-                        # retryable (429 + 5xx). An explicit
-                        # retryable=status==429 would wrongly force 5xx
-                        # to non-retryable.
-                        raise LLMException(
-                            f"Anthropic API request failed: {response.status} - {error_text}",
-                            status_code=response.status,
-                            provider_error_code=extract_provider_error_code(error_text),
-                        )
-                    response_data = await response.json()
+            # Sent at most twice: once more, without any echoed thinking, if
+            # the API refuses a block the binding digest held valid (it reads
+            # only `system` and `tools`; #3253).
+            for attempt in (0, 1):
+                async with aiohttp.ClientSession() as session:
+                    async with post_waiting_out_rate_limits(
+                        session,
+                        url,
+                        headers=headers,
+                        json=request_body,
+                        timeout=aiohttp.ClientTimeout(total=self.config.timeout),
+                    ) as response:
+                        if response.status != 200:
+                            error_text = await response.text()
+                            if (
+                                attempt == 0
+                                and response.status == 400
+                                and _UNBOUND_THINKING_ERROR in error_text
+                                and _drop_all_thinking(request_body["messages"])
+                            ):
+                                self.logger.warning(
+                                    "Anthropic call: an echoed thinking block was "
+                                    "refused as bound to another request; re-sent "
+                                    "once without echoed thinking (#3253)"
+                                )
+                                continue
+                            # Pass status_code only; LLMException derives
+                            # retryable (429 + 5xx). An explicit
+                            # retryable=status==429 would wrongly force 5xx
+                            # to non-retryable.
+                            raise LLMException(
+                                f"Anthropic API request failed: {response.status} - {error_text}",
+                                status_code=response.status,
+                                provider_error_code=extract_provider_error_code(
+                                    error_text
+                                ),
+                            )
+                        response_data = await response.json()
+                break
         except asyncio.TimeoutError:
             raise LLMException(
                 f"Anthropic API request timed out after {self.config.timeout}s "
