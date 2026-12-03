@@ -67,7 +67,10 @@ ahead of every historical item; no share of it is held back for history
 The guarantee is therefore: a current-turn item is **always present** (full
 while it fits, summary beyond), never evicted by historical evidence, and the
 current-turn spend is **bounded** by the allotment (except the one
-guaranteed-full item). This honors the prompt's `_FILE_SELECTION_DEFAULT` rule
+guaranteed-full item and the other files' stubs). The allotment is the
+evidence fraction of what the prompt's reserved sections leave, and the section
+allocator's floor for evidence is this turn's part of the block, so it never
+cuts a current-turn file ([Prompt Token Budget Allocation §5.1](./prompt-token-budget-allocation.md)). This honors the prompt's `_FILE_SELECTION_DEFAULT` rule
 without letting current-turn input overflow the evidence budget. History gets
 what this turn leaves, so on a turn whose uploads fill the allotment, history
 degrades to summaries; on a tool-less turn those are not recoverable by a
@@ -219,8 +222,8 @@ same turn or a later one.
   not fit degrades to a summary stub. Which files render in full is chosen
   smallest-first; they are emitted in upload order. At least one current-turn
   file is always rendered in full, the smallest when none fits, so the block
-  exceeds its allotment by at most that one item. No share of the allotment is
-  held back for historical evidence.
+  exceeds its allotment by at most that one item and the other files' stubs.
+  No share of the allotment is held back for historical evidence.
 - **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
   it does not `break` and drop every lower-ranked item behind it.
 - **INV-EC-3 (graceful degrade):** a Tier-A evidence item that cannot be rendered

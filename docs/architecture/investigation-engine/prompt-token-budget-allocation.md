@@ -144,7 +144,7 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │        + inquiry_state + pending_action + user_message(bounded) + system_feedback
 │        + exclusions + fix_verification (MITIGATION/TREATMENT, own fixed budget)
 │        + CONTINUITY: guaranteed via the conversation section's floor (§6 as-built)
-│        + CURRENT-TURN EVIDENCE FLOOR: ≥1 fresh upload present (INV-1; §6 as-built)
+│        + CURRENT-TURN EVIDENCE: every fresh upload present (INV-1; §6 as-built)
 │
 ├─ 2. section_budget = max(0, resolved_budget − reserved)
 │        if reserved alone is too large (§6) → starvation backstop (§7)
@@ -160,8 +160,8 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │        journal:  whole entries in keep order (blockers, then decision/finding/ruled_out,
 │                  then the rest, each newest first); [... N entries omitted ...] marker;
 │                  a newest-end fragment when no whole entry is kept
-│        evidence: Tier A/B/C/D window over its allotment (full current-turn extract
-│                  here if it fits; the stub is already reserved in step 1)
+│        evidence: current-turn files first, then the Tier A/B/C/D window over
+│                  what they leave of its allotment (evidence-context-assembly.md §2.1)
 │        KB / hypotheses: rank, keep what fits, drop lowest with a marker
 │
 ├─ 5. ASSEMBLE once; MEASURE the real assembled total in tokens (§8).
@@ -232,8 +232,9 @@ routinely starved (§15.1).
 stage-specific section loading, which already zeroes irrelevant sections so their
 budget redistributes automatically):
 
-1. **Evidence** (historical/Tier-A–D — the *current-turn floor stub is reserved
-   in §4 step 1*, so this competes only for the richer extract + older tiers).
+1. **Evidence** — its pass-A floor is the current-turn part of the block, so
+   the allocator never cuts this turn's files; the historical tiers compete for
+   the rest ([Evidence Context Assembly §2.1](./evidence-context-assembly.md)).
 2. **Older conversation** — turns *beyond* the reserved last exchange. Continuity
    is guaranteed by the reserve (the last user+assistant turn, §4), so this
    variable section carries only the deeper history and needs no separate floor.
@@ -287,11 +288,10 @@ Per-section policies:
   (`_fallback_journal_digest`) is not under that cap: it keeps the same order,
   at most 12 entries, each cut to the fallback's per-entry cap (120 characters
   by default, less when the fallback shrinks to fit its budget).
-- **Evidence** — the existing Tier A/B/C/D sliding window, drawing from its
-  allotment. The current-turn item renders **once**: the reserve (§4) guarantees
-  a stub-sized floor for it, and the evidence section **upgrades that same block
-  in place** to a fuller extract when the allotment allows. It is not emitted
-  twice and its tokens are counted once.
+- **Evidence** — this turn's files, then the existing Tier A/B/C/D sliding
+  window, drawing from its allotment. Each current-turn file renders **once**,
+  in full or as a stub (evidence-context-assembly.md §2.1); the section's floor
+  is that part of the block, so the allocator's head-keeping cut never reaches it.
 - **KB results** — ranked; keep top matches that fit, per-item capped by
   `KB_MAX_SOLUTION_CHARS`.
 - **Hypotheses** — ranked by likelihood; lowest dropped beyond the allotment.
@@ -310,10 +310,10 @@ exceeding the hard limit).
   lands in evidence (compactable) rather than the un-trimmable reserve; what
   remains in `user_message` is truncated with a visible `[… truncated, N
   tokens …]` marker.
-- **Current-turn evidence floor** is reserved as a *bounded addressable stub*
-  (file_id, filename, data_type, `file_backed`, a short head + the `search_file`
-  pointer), **not** the full extract — so a huge fresh upload cannot blow the
-  reserve while INV-1 still holds.
+- **Current-turn evidence** is bounded by the evidence block's allotment, which
+  is sized from what the reserved sections leave: a fresh upload that does not
+  fit renders as a summary stub, so a huge one cannot blow the budget while
+  INV-1 still holds ([Evidence Context Assembly §2.1](./evidence-context-assembly.md)).
 - **Continuity** is guaranteed but **bounded**. *As built*, this is realized via
   the conversation section's **floor** rather than a separately-reserved
   last-exchange render: the conversation section's lowest fidelity is the compact
@@ -575,7 +575,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
 - **INV-1 (current-turn floor / INV-EC-1):** ≥1 current-turn upload is always
   present, at minimum as its `search_file`-addressable stub, regardless of how
   tight the budget is. *As built*: in the normal path via evidence being
-  priority #1 with a floor (+ the evidence block's internal current-turn render);
+  priority #1 with a floor that covers every current-turn file's render;
   in the tightest-budget path via the **`FALLBACK_*` current-turn stub slot**, so
   INV-1 holds even on the starvation/overflow fallback (verified by
   `test_prompt_budget_allocator.py`).

@@ -23,6 +23,9 @@ import re
 import pytest
 
 from faultmaven.config.settings import get_settings
+from faultmaven.core.investigation.prompts.context_builder import (
+    assembly as context_assembly,
+)
 from faultmaven.core.investigation.prompts.context_builder.budget import (
     EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM,
 )
@@ -306,6 +309,15 @@ def test_a_budget_squeeze_cut_renders_beside_the_rule(monkeypatch, caplog):
     )
     context = get_settings().model_context
     monkeypatch.setattr(context, "prompt_target_tokens", context.prompt_target_tokens)
+    # The evidence block sizes itself to the allocator's grant at 4 chars a
+    # token (#3252), so the cut is reached when content is denser than that:
+    # sized here from the whole budget instead, as it was before, so the block
+    # outgrows its grant whatever the paste's density.
+    monkeypatch.setattr(
+        context_assembly,
+        "_evidence_allotment_chars",
+        lambda budget, reserved: int(budget.limit_tokens * 0.6 * 4),
+    )
 
     prompt = _squeeze_prompt(
         case, _starvation_boundary(case, caplog) + _PAST_STARVATION

@@ -945,6 +945,7 @@ def _build_evidence_context(
     char_budget_override: Optional[int] = None,
     given_tools: GivenTools = NO_TOOLS,
     fence: Optional[PromptFence] = None,
+    current_turn_head: Optional[List[int]] = None,
 ) -> str:
     """Render ``<evidence_collected>`` behind a nonce fence (#1217, #1228).
 
@@ -969,6 +970,11 @@ def _build_evidence_context(
     declaration is a property of a whole prompt — exactly one, above the first
     fenced block — and a bare evidence block is not a prompt. That is why
     nothing on the production path calls this without a fence.
+
+    ``current_turn_head``, when given, receives the length of the block's head
+    that holds this turn's files (the opening tag included): the allocator
+    grants that much as the evidence floor, so a cut never reaches them
+    (INV-EC-1, #3252).
     """
     if fence is not None:
         return _render_evidence_block(
@@ -980,6 +986,7 @@ def _build_evidence_context(
             model_name=model_name,
             char_budget_override=char_budget_override,
             given_tools=given_tools,
+            current_turn_head=current_turn_head,
         )
     return render_fenced(
         lambda f: _render_evidence_block(
@@ -991,8 +998,15 @@ def _build_evidence_context(
             model_name=model_name,
             char_budget_override=char_budget_override,
             given_tools=given_tools,
+            current_turn_head=current_turn_head,
         )
     )
+
+
+def _in_upload_order(files: list) -> list:
+    """*files* by upload time, then file id: neither repository loads
+    ``uploaded_files`` in upload order (#3252 review)."""
+    return sorted(files, key=lambda uf: (uf.uploaded_at.timestamp(), str(uf.file_id)))
 
 
 def _render_files_fitted(
@@ -1013,8 +1027,8 @@ def _render_files_fitted(
     ones: every stub is costed first, and a full render costs what it adds
     over its own stub. With *one_in_full* (this turn's files), at least one
     is always in full, the smallest when none fits, so the render exceeds
-    *room* by at most that one item; otherwise it never exceeds *room* by
-    more than its stubs.
+    *room* by at most that one item and the stubs; otherwise by at most the
+    stubs. A stub is never dropped, so many files overshoot by their stubs.
     """
     renders = [
         (
@@ -1054,6 +1068,7 @@ def _render_evidence_block(
     model_name: Optional[str] = None,
     char_budget_override: Optional[int] = None,
     given_tools: GivenTools = NO_TOOLS,
+    current_turn_head: Optional[List[int]] = None,
 ) -> str:
     """
     Build the evidence context section using a three-tier sliding window.
@@ -1108,7 +1123,7 @@ def _render_evidence_block(
                 for this_turn in (True, False):
                     group = [
                         uf
-                        for uf in files_with_content
+                        for uf in _in_upload_order(files_with_content)
                         if (uf.uploaded_at_turn == case.current_turn) is this_turn
                     ]
                     result += _render_files_fitted(
@@ -1120,6 +1135,8 @@ def _render_evidence_block(
                         given_tools,
                         one_in_full=this_turn,
                     )
+                    if this_turn and current_turn_head is not None:
+                        current_turn_head.append(len(result))
                 result += fence.close("evidence_collected")
                 return result
         return (
@@ -1267,7 +1284,7 @@ def _render_evidence_block(
     if current_turn > 0 and getattr(case, "uploaded_files", None):
         current_turn_orphans = [
             uf
-            for uf in case.uploaded_files
+            for uf in _in_upload_order(case.uploaded_files)
             if uf.file_id is not None
             and uf.uploaded_at_turn == current_turn
             and str(uf.file_id) not in referenced_file_ids
@@ -1285,6 +1302,8 @@ def _render_evidence_block(
         result += floor
         total_chars += len(floor)
         handled_file_ids.update(str(uf.file_id) for uf in current_turn_orphans)
+    if current_turn_head is not None:
+        current_turn_head.append(len(result))
 
     # Tier A: Recent data evidence with structural index
     for ev in tier_a:

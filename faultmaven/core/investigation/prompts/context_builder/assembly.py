@@ -326,6 +326,57 @@ def _cut_journal(journal: list, alloc: int, budget: "TokenBudget") -> str:
     return _render_journal(kept, len(journal) - len(kept))
 
 
+def _evidence_fraction() -> float:
+    """The evidence section's share of the section budget."""
+    try:
+        from faultmaven.config.settings import get_settings
+
+        return get_settings().investigation_context.evidence_budget_fraction
+    except Exception:
+        return 0.6
+
+
+def _reserved_texts(
+    *,
+    identity: str,
+    core_context: str,
+    milestones_str: str,
+    inquiry_state_str: str,
+    pending_action_str: str,
+    feedback_str: str,
+    exclusions_str: str,
+    fix_verification_str: str,
+    user_message_block: str,
+    kb_lookup_str: str,
+    budget: "TokenBudget",
+) -> List[str]:
+    """The reserved sections as ``_allocate_sections`` reserves them: the
+    fix-verification block cut to its own cap, the rest as given."""
+    return [
+        identity,
+        core_context,
+        milestones_str,
+        inquiry_state_str,
+        pending_action_str,
+        feedback_str,
+        exclusions_str,
+        cap_fix_verification_block(fix_verification_str, budget),
+        user_message_block,
+        kb_lookup_str,
+    ]
+
+
+def _evidence_allotment_chars(budget: "TokenBudget", reserved: List[str]) -> int:
+    """The chars the evidence block may fill: ``_allocate_sections``' evidence
+    cap (its fraction of the section budget the reserved sections leave), at
+    4 chars a token, and never under one item, the allocator's evidence floor
+    (#3252 review)."""
+    reserve = budget.used_tokens + sum(budget.count(t) for t in reserved if t)
+    section_budget = max(0, budget.limit_tokens - reserve)
+    cap_tokens = int(section_budget * _evidence_fraction())
+    return max(EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM, cap_tokens * 4)
+
+
 def _allocate_sections(
     *,
     budget: "TokenBudget",
@@ -354,6 +405,8 @@ def _allocate_sections(
     # reserved: bounded by construction (kb_question.py)
     kb_lookup_str: str = "",
     trimmed_history: str = "",  # its newest reply smart-truncated (#2101)
+    # the length of evidence_str's head that holds this turn's files (#3252)
+    evidence_head_chars: int = 0,
 ) -> Dict[str, str]:
     """Priority-greedy allocation of ``budget`` across the prompt sections.
 
@@ -374,12 +427,7 @@ def _allocate_sections(
         journal_cap = 1500
         conversation_cap = 8000
 
-    try:
-        evidence_fraction = (
-            get_settings().investigation_context.evidence_budget_fraction
-        )
-    except Exception:
-        evidence_fraction = 0.6
+    evidence_fraction = _evidence_fraction()
 
     ctx: Dict[str, str] = {}
 
@@ -440,7 +488,17 @@ def _allocate_sections(
     # case). Must NOT be capped by leaving room for compact_history, or it
     # collapses to 0 when the conversation floor is large and the current-turn
     # upload is dropped.
-    evidence_floor = min(evidence_tokens, EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4)
+    # The floor covers the block's head that holds this turn's files, so a cut
+    # never reaches one of them while the section budget can hold it: the
+    # block is sized in chars at 4 a token, and dense content counts more
+    # (#3252 review).
+    current_turn_tokens = (
+        budget.count(evidence_str[:evidence_head_chars]) if evidence_head_chars else 0
+    )
+    evidence_floor = min(
+        evidence_tokens,
+        max(EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4, current_turn_tokens),
+    )
 
     # (key, text, size, floor, cap) in PRIORITY order. Conversation uses the
     # graduated size for sizing; its floor is the compact size (continuity).
@@ -974,20 +1032,11 @@ def build_investigation_context(
     # Tier B (older data, summary only), Tier C (user text, summary only).
     # Fixes "I don't have access to file content" bug by including
     # structural indexes in the LLM context for recent evidence.
-    # Under the allocator, size the evidence block to its actual allotment
-    # (≈ evidence_fraction of the section budget) rather than the full model
-    # budget — see _build_evidence_context (avoids the double-budget).
-    evidence_char_override = None
-    if max_tokens:
-        try:
-            from faultmaven.config.settings import get_settings
-
-            _frac = get_settings().investigation_context.evidence_budget_fraction
-        except Exception:
-            _frac = 0.6
-        evidence_char_override = max(
-            2 * EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM, int(max_tokens * _frac * 4)
-        )
+    # Under the allocator, the evidence block is sized to its actual allotment,
+    # evidence_fraction of the section budget the reserved sections leave,
+    # measured inside the fenced render below once they are all rendered
+    # (#3252 review: sized from the whole budget, this turn's files could fill
+    # more than the allocator grants and lose their tail to its cut).
     # --- ONE fence for the whole assembly (#1228, widened in #1256) ---
     # ``<problem_context>``, ``<entity_highlights>``, ``<evidence_collected>``,
     # ``<conversation_history>`` and ``<user_message>`` are the prompt's
@@ -1014,15 +1063,39 @@ def build_investigation_context(
         _fenced["entity_highlights"] = _render_entity_highlights(
             entity_highlight_groups, fence, given_tools
         )
+        _fenced["user_message"] = (
+            fence.element("user_message", capped_user) if capped_user else ""
+        )
+        # The query and every runbook title and excerpt are caller-controlled
+        # (a personal or team runbook is user text), so the block is fenced
+        # with the others.
+        _fenced["kb_lookup"] = render_kb_lookup_block(kb_lookup, fence)
+        evidence_head.clear()
         _fenced["evidence"] = _build_evidence_context(
             case,
             processing_mode=processing_mode,
             user_query=user_message_safe,
             provider_name=provider_name,
             model_name=model_name,
-            char_budget_override=evidence_char_override,
+            char_budget_override=_evidence_allotment_chars(
+                budget,
+                _reserved_texts(
+                    identity=identity,
+                    core_context=_fenced["core_context"],
+                    milestones_str=milestones_str,
+                    inquiry_state_str=inquiry_state_str,
+                    pending_action_str=pending_action_str,
+                    feedback_str=feedback_str,
+                    exclusions_str=exclusions_str,
+                    fix_verification_str=fix_verification_str,
+                    user_message_block=_fenced["user_message"],
+                    kb_lookup_str=_fenced["kb_lookup"],
+                    budget=budget,
+                ),
+            ),
             given_tools=given_tools,
             fence=fence,
+            current_turn_head=evidence_head,
         )
         # Conversation history — its fidelities, all fenced. ``floor`` is the
         # compact one, which always carries the latest turn; ``full`` is the
@@ -1042,19 +1115,10 @@ def build_investigation_context(
         )
         trimmed = not use_state_summary and _build_graduated_history(case, fence, False)
         _fenced["conversation_trimmed"] = trimmed or ""
-        _fenced["user_message"] = (
-            fence.element("user_message", capped_user) if capped_user else ""
-        )
-        # The query and every runbook title and excerpt are caller-controlled
-        # (a personal or team runbook is user text), so the block is fenced
-        # with the others.
-        _fenced["kb_lookup"] = render_kb_lookup_block(kb_lookup, fence)
         # Checked as one corpus; the parts are what the templates interpolate.
         return "\n\n".join(part for part in _fenced.values() if part)
 
-    render_fenced(_render_caller_controlled_blocks)
-    core_context = _fenced["core_context"]
-    evidence_str = _fenced["evidence"]
+    evidence_head: List[int] = []
 
     # 5. Causal graph (hypotheses ARE chains, methodology M3).
     # Rendered by _build_causal_graph_block — see its docstring for the
@@ -1172,7 +1236,6 @@ def build_investigation_context(
     # The state-summary mode used to be an inline second copy of
     # ``_build_compact_history``; it is now that function, so there is one
     # place the conversation channel is fenced rather than two (#1256).
-    recent_history = _fenced["conversation_full"]
 
     # 7. Knowledge Base Results
     # Cap individual solution text to prevent a single verbose runbook from
@@ -1350,14 +1413,20 @@ def build_investigation_context(
     # inside the shared fence. Empty string when the flag is off, the fetch
     # failed, or the case has no extracted entities — safe to always include
     # the key so templates can reference it unconditionally.
-    entity_highlights_str = _fenced["entity_highlights"]
-
     # Evidence-needs Phase 4 — demand-side pool block. Empty string when
     # the pool has no visible needs for this stage (progressive
     # activation; design §10.6).
     evidence_needs_str = _build_evidence_needs_block(case, narration_fold)
     # The fix, its legs and the open asks (#1906 D7): MITIGATION and TREATMENT.
     fix_verification_str = build_fix_verification_block(case, narration_fold)
+
+    # The fenced blocks render last, once every reserved section is built: the
+    # evidence block is sized from what they leave (#3252 review).
+    render_fenced(_render_caller_controlled_blocks)
+    core_context = _fenced["core_context"]
+    evidence_str = _fenced["evidence"]
+    recent_history = _fenced["conversation_full"]
+    entity_highlights_str = _fenced["entity_highlights"]
 
     # =====================================================================
     # Budget allocation
@@ -1390,6 +1459,7 @@ def build_investigation_context(
         entity_highlights_str=entity_highlights_str,
         fix_verification_str=fix_verification_str,
         kb_lookup_str=_fenced["kb_lookup"],
+        evidence_head_chars=evidence_head[0] if evidence_head else 0,
     )
     if kb_rendered is not None:
         kb_rendered[:] = kb_entries_rendered(

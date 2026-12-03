@@ -2333,6 +2333,34 @@ class TestCurrentTurnFloor:
         assert result.index("file_20c0c0c00002") < result.index("file_20c0c0c00001")
         assert len(result) <= 4000
 
+    @pytest.mark.parametrize("filler", ["a" * 4000, "kv=1 " * 800])
+    def test_every_file_of_this_turn_reaches_the_assembled_prompt(self, filler):
+        """INV-EC-1 end to end: the block is sized from what the reserved
+        sections leave, so the allocator never cuts a current-turn element.
+        Sized from the whole budget, the 5th of five files was cut by the
+        section allocator at max_tokens=8000 under a long message (#3252
+        review). The dense filler counts more tokens per char."""
+        from faultmaven.core.investigation.prompts.context_builder.assembly import (
+            build_investigation_context,
+        )
+
+        case = _make_case_with_evidence(self._history(3))
+        case.current_turn = 6
+        ids = [f"file_60e0e0e0000{i}" for i in range(5)]
+        for i, fid in enumerate(ids):
+            case.uploaded_files.append(
+                self._orphan(
+                    fid, uploaded_at_turn=6, extract=filler, filename=f"f{i}.log"
+                )
+            )
+
+        ctx = build_investigation_context(
+            case, "why does the job fail? " * 130, max_tokens=8000
+        )
+
+        for fid in ids:
+            assert f'file_id="{fid}"' in ctx["evidence"], fid
+
 
 # ============================================================
 # Directed-analysis index+stub (tool-gated; historical extract elided)
