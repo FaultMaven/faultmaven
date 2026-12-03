@@ -232,8 +232,9 @@ routinely starved (§15.1).
 stage-specific section loading, which already zeroes irrelevant sections so their
 budget redistributes automatically):
 
-1. **Evidence** — its pass-A floor is the current-turn part of the block, so
-   the allocator never cuts this turn's files; the historical tiers compete for
+1. **Evidence** — its pass-A floor is the current-turn part of the block, up
+   to what leaves the conversation its continuity room (§7), and the cut falls
+   after this turn's files whenever the floor holds them; the historical tiers compete for
    the rest ([Evidence Context Assembly §2.1](./evidence-context-assembly.md)).
 2. **Older conversation** — turns *beyond* the reserved last exchange. Continuity
    is guaranteed by the reserve (the last user+assistant turn, §4), so this
@@ -291,7 +292,8 @@ Per-section policies:
 - **Evidence** — this turn's files, then the existing Tier A/B/C/D sliding
   window, drawing from its allotment. Each current-turn file renders **once**,
   in full or as a stub (evidence-context-assembly.md §2.1); the section's floor
-  is that part of the block, so the allocator's head-keeping cut never reaches it.
+  is that part of the block (bounded as §7 states), and a cut that the floor
+  holds falls after it.
 - **KB results** — ranked; keep top matches that fit, per-item capped by
   `KB_MAX_SOLUTION_CHARS`.
 - **Hypotheses** — ranked by likelihood; lowest dropped beyond the allotment.
@@ -405,10 +407,12 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 That is a documented non-goal, not an oversight:
 
 - **What it guarantees.** Whenever the main template is used, the allocator's
-  section budget is at least `min_viable`. Pass A grants evidence first, and the
-  evidence floor is at most `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM / 4` tokens, so
-  the conversation receives at least `min_viable − max_chars_per_item/4` tokens
-  of continuity — **500 at the shipped defaults** (1500 − 4000/4). Evidence and
+  section budget is at least `min_viable`. Pass A grants evidence first. Its
+  floor is this turn's files (#3252), but never more than leaves
+  `min_viable − max_chars_per_item/4` tokens of the section budget, nor less
+  than `max_chars_per_item/4`. So the conversation receives at least
+  `min_viable − max_chars_per_item/4` tokens of continuity — **500 at the
+  shipped defaults** (1500 − 4000/4). Evidence and
   continuity therefore always carry content on a main-template prompt; the
   guard is `test_no_section_vanishes_unmarked_on_the_assembled_prompt`, which
   sweeps the band just above the fallback. A deployment that raises
@@ -575,7 +579,8 @@ These are properties of the allocator's structure, asserted by tests (§14):
 - **INV-1 (current-turn floor / INV-EC-1):** ≥1 current-turn upload is always
   present, at minimum as its `search_file`-addressable stub, regardless of how
   tight the budget is. *As built*: in the normal path via evidence being
-  priority #1 with a floor that covers every current-turn file's render;
+  priority #1 with a floor that covers the current-turn files' renders up to
+  the continuity room (§7);
   in the tightest-budget path via the **`FALLBACK_*` current-turn stub slot**, so
   INV-1 holds even on the starvation/overflow fallback (verified by
   `test_prompt_budget_allocator.py`).

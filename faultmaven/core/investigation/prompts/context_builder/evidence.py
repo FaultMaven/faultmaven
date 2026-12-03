@@ -973,7 +973,8 @@ def _build_evidence_context(
 
     ``current_turn_head``, when given, receives the length of the block's head
     that holds this turn's files (the opening tag included): the allocator
-    grants that much as the evidence floor, so a cut never reaches them
+    grants that much as the evidence floor, up to what leaves the conversation
+    its continuity room, and cuts after it whenever the floor holds it
     (INV-EC-1, #3252).
     """
     if fence is not None:
@@ -1005,8 +1006,15 @@ def _build_evidence_context(
 
 def _in_upload_order(files: list) -> list:
     """*files* by upload time, then file id: neither repository loads
-    ``uploaded_files`` in upload order (#3252 review)."""
-    return sorted(files, key=lambda uf: (uf.uploaded_at.timestamp(), str(uf.file_id)))
+    ``uploaded_files`` in upload order (#3252 review). A naive time is UTC,
+    as the database stores it."""
+    return sorted(
+        files,
+        key=lambda uf: (
+            uf.uploaded_at.replace(tzinfo=uf.uploaded_at.tzinfo or timezone.utc),
+            str(uf.file_id),
+        ),
+    )
 
 
 def _render_files_fitted(

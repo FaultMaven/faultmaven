@@ -553,6 +553,54 @@ def test_truncate_to_is_empty_at_its_floor_and_marked_just_above():
     )
 
 
+def _budget_with_section(section: int) -> TokenBudget:
+    """A budget whose section budget, after ``_allocate``'s reserve, is
+    *section* tokens."""
+    probe = TokenBudget(10**9, provider_name=PROVIDER, model_name=MODEL)
+    _allocate(probe)
+    return TokenBudget(
+        probe.used_tokens + section, provider_name=PROVIDER, model_name=MODEL
+    )
+
+
+def test_this_turns_files_leave_continuity_its_room():
+    """The evidence floor covers this turn's files only up to what leaves the
+    conversation ``min_viable`` less one item (§7): a head larger than the
+    section budget does not take the latest turn's continuity (#3252 review)."""
+    from faultmaven.config.settings import get_settings
+    from faultmaven.core.investigation.prompts.context_builder.budget import (
+        EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM,
+    )
+    from faultmaven.core.investigation.prompts.fence import PromptFence
+
+    min_viable = get_settings().prompt_budget.min_viable_tokens
+    head = "alpha " * 2500
+    history = PromptFence("deadbeef").element("conversation_history", "turn " * 800)
+    budget = _budget_with_section(min_viable)
+    ctx, _ = _allocate(
+        budget,
+        evidence_str=head + "older " * 500,
+        evidence_head_chars=len(head),
+        graduated_history=history,
+        compact_history=history,
+    )
+
+    room = min_viable - EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4
+    assert _count(ctx["conversation_history"]) >= room - 10
+
+
+def test_this_turns_files_arrive_whole_when_they_fit():
+    """A head over the evidence cap that fits beside continuity is kept whole:
+    the cut falls in the historical items after it (#3252 review)."""
+    head = "alpha " * 3500
+    evidence = head + "older " * 2000
+    budget = _budget_with_section(5000)
+    ctx, _ = _allocate(budget, evidence_str=evidence, evidence_head_chars=len(head))
+
+    assert ctx["evidence"] != evidence
+    assert ctx["evidence"].startswith(head)
+
+
 def _pressure_case():
     """A realistic case whose variable sections all compete: four large logs,
     a twelve-turn history, a journal and KB runbooks."""

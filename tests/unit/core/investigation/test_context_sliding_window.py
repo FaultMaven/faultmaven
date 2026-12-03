@@ -2333,20 +2333,57 @@ class TestCurrentTurnFloor:
         assert result.index("file_20c0c0c00002") < result.index("file_20c0c0c00001")
         assert len(result) <= 4000
 
-    @pytest.mark.parametrize("filler", ["a" * 4000, "kv=1 " * 800])
-    def test_every_file_of_this_turn_reaches_the_assembled_prompt(self, filler):
+    def test_upload_order_reads_a_naive_time_as_utc(self, monkeypatch):
+        """A naive ``uploaded_at`` (as the database stores it) is UTC, on any
+        host: read as local time it sorts against an aware one by the host's
+        offset (#3252 review)."""
+        import time
+
+        from faultmaven.core.investigation.prompts.context_builder.evidence import (
+            _in_upload_order,
+        )
+
+        monkeypatch.setenv("TZ", "Asia/Tokyo")
+        time.tzset()
+        try:
+            earlier = self._orphan("file_70f0f0f00001", 7)
+            earlier.uploaded_at = datetime(2026, 8, 2, 0, 10, tzinfo=UTC)
+            later = self._orphan("file_70f0f0f00002", 7)
+            later.uploaded_at = datetime(2026, 8, 2, 0, 30)
+
+            ordered = _in_upload_order([later, earlier])
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+
+        assert [uf.file_id for uf in ordered] == [earlier.file_id, later.file_id]
+
+    @pytest.mark.parametrize(
+        "filler,files,max_tokens,provider",
+        [
+            # Sized from the whole budget, the 5th was cut (review of #3255).
+            ("a" * 4000, 5, 8000, None),
+            # A head over the evidence cap: the cut kept it less its marker.
+            ("ab12 " * 800, 3, 6000, "openai"),
+            # About 1.7 chars a token: fitted at 4, the block overran its cap.
+            ("kv=1 " * 800, 5, 12000, "openai"),
+        ],
+        ids=["whole-budget-sizing", "cut-at-the-head", "dense-content"],
+    )
+    def test_every_file_of_this_turn_reaches_the_assembled_prompt(
+        self, filler, files, max_tokens, provider
+    ):
         """INV-EC-1 end to end: the block is sized from what the reserved
-        sections leave, so the allocator never cuts a current-turn element.
-        Sized from the whole budget, the 5th of five files was cut by the
-        section allocator at max_tokens=8000 under a long message (#3252
-        review). The dense filler counts more tokens per char."""
+        sections leave and re-fitted to its measured tokens, and the
+        allocator's cut falls after this turn's files, so every current-turn
+        element arrives whole (#3252 review)."""
         from faultmaven.core.investigation.prompts.context_builder.assembly import (
             build_investigation_context,
         )
 
         case = _make_case_with_evidence(self._history(3))
         case.current_turn = 6
-        ids = [f"file_60e0e0e0000{i}" for i in range(5)]
+        ids = [f"file_60e0e0e0000{i}" for i in range(files)]
         for i, fid in enumerate(ids):
             case.uploaded_files.append(
                 self._orphan(
@@ -2355,11 +2392,20 @@ class TestCurrentTurnFloor:
             )
 
         ctx = build_investigation_context(
-            case, "why does the job fail? " * 130, max_tokens=8000
+            case,
+            "why does the job fail? " * 130,
+            max_tokens=max_tokens,
+            provider_name=provider,
+            model_name="gpt-4" if provider else None,
         )
 
+        evidence = ctx["evidence"]
         for fid in ids:
-            assert f'file_id="{fid}"' in ctx["evidence"], fid
+            start = evidence.index(f'file_id="{fid}"')
+            end = evidence.find("</uploaded_file", start)
+            # Whole: closed, and the allocator's cut lands after it.
+            assert end != -1, fid
+            assert "Content truncated" not in evidence[start:end], fid
 
 
 # ============================================================
