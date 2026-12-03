@@ -1663,6 +1663,13 @@ def find_redaction_spans(
     a span holding a raw one takes its type. An escaped and an unescaped
     copy of one value are two raw values: a keyed placeholder tells them
     apart.
+
+    A value run does not stop at a separator, so it can swallow the next
+    key, which no masked round reads as a key (#3229). So, at each decoded
+    level, one view of the text is read too: each span's part before the
+    last trigger in it is blanked (``_swallowed``), and what that view reads
+    adds, typed as the raw reading typed it. A key glued by a word character
+    (``abc.password:``, ``abc_password:``) stays in the run.
     """
     return _find(text, patterns, 0)
 
@@ -1676,8 +1683,9 @@ def _find(
     candidates: List[_Candidate] = []
     scanned: Set[int] = set()
     raw = spans = _read(text, patterns, candidates, scanned)
+    spans = _swallowed(text, patterns, candidates, scanned, spans)
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
-        return spans
+        return _typed_as(spans, raw)
     # The raw text, then the masked text, as a second pass reads it: a span
     # over a quote changes which literals there are. Only the whole text
     # does: a level below reads once a round, so the work is linear in depth.
@@ -1720,6 +1728,57 @@ def _typed_as(
 def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) -> bool:
     index = bisect.bisect_right(ends, a)
     return index < len(spans) and spans[index].start <= a and b <= ends[index]
+
+
+#: The shipped grammar's triggers, where ``_swallowed`` looks for a key a
+#: value run swallowed, whatever set it reads (#3229).
+_KEY_TRIGGERS = sorted({t for pattern in SANITIZER_PATTERNS for t in pattern.triggers})
+_KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
+_LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
+
+
+def _swallowed(
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    candidates: List[_Candidate],
+    scanned: Set[int],
+    spans: List[RedactionSpan],
+) -> List[RedactionSpan]:
+    """``spans`` settled with what ``_read`` finds in one view of ``text``
+    (#3229): in each span, the part before the last trigger that starts in it
+    (with the word it is in) is blanked to ``XX…X `` — a value run that
+    swallowed the next key leaves it a key again. Its spans add, naming a
+    value; a text with no such trigger is not read again. The triggers are
+    the shipped grammar's, whatever ``patterns`` declares, so a set's own
+    stay a cost (``_detect``): an ungated set finds what its gated one does."""
+    lower = _trigger_view(text) if spans else None
+    pieces: List[str] = []
+    position = 0
+    for span in spans if lower is not None else ():
+        last = -1
+        end = span.end + _LONGEST_TRIGGER - 1
+        for hit in _KEY_TRIGGER.finditer(lower, span.start, end):
+            if hit.start() >= span.end:
+                break
+            last = hit.start()
+        key = last
+        while key > span.start and text[key - 1] in _WORD_CHARS:
+            key -= 1
+        if key > span.start:
+            pieces += [text[position : span.start], "X" * (key - span.start - 1), " "]
+            position = key
+    if not pieces:
+        return spans
+    ends = [span.end for span in spans]
+    added = [
+        (found.start, -found.end, len(patterns), found.entity_type, True)
+        for found in _read("".join(pieces) + text[position:], patterns, [], set())
+        if not _within_a_span(spans, ends, found.start, found.end)
+    ]
+    if not added:
+        return spans
+    candidates += added
+    return _settle(text, patterns, candidates, scanned)
 
 
 def _read(

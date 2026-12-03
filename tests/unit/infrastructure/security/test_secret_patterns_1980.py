@@ -2132,7 +2132,10 @@ def test_the_suffix_read_never_narrows_mains(patterns):
     every character the set without its suffix patterns redacts, the whole
     set redacts. A one-pass union fails it (the positive control)."""
     mains = _mains(patterns)
-    lost = [t for t in _oracle_texts() if _covered(t, mains) - _covered(t, patterns)]
+    with pytest.MonkeyPatch.context() as patch:  # main's reading: no view (#3229)
+        patch.setattr(secret_patterns, "_swallowed", lambda *args: args[-1])
+        before = {t: _covered(t, mains) for t in _oracle_texts()}
+    lost = [t for t, main in before.items() if main - _covered(t, patterns)]
     assert lost == [], lost[:3]
     union = tuple(dataclasses.replace(p, suffix=False) for p in patterns)
     assert [
@@ -2374,10 +2377,11 @@ def _links(pattern, view: str, match) -> list:
     return found
 
 
-def _reference_spans(text: str, patterns) -> list:
+def _reference_spans(text: str, patterns, view: bool = True) -> list:
     """An independent finder: every pattern on the whole text, every round,
     no triggers, no scopes, no windows; the suffix patterns once the rest
-    have settled (#3201)."""
+    have settled (#3201); then what one view reads adds (#3229), a span
+    holding a raw one typed as the first it holds."""
     candidates: list = []
     phase = {False}
 
@@ -2414,7 +2418,47 @@ def _reference_spans(text: str, patterns) -> list:
     settle()
     phase.add(True)
     scan(text)
-    return settle()
+    raw = settle()
+    blanked = _reference_view(text, raw)
+    if not view or blanked == text:
+        return raw
+    for found in _reference_spans(blanked, patterns, view=False):
+        if not any(r.start <= found.start and found.end <= r.end for r in raw):
+            candidates.append(
+                (found.start, -found.end, len(patterns), found.entity_type, True)
+            )
+    typed = []
+    for span in settle():
+        held = [r for r in raw if r.start < span.end and span.start < r.end]
+        kind = held[0].entity_type if held else span.entity_type
+        typed.append(secret_patterns.RedactionSpan(span.start, span.end, kind))
+    return typed
+
+
+_SHIPPED_TRIGGERS = sorted({t for p in SANITIZER_PATTERNS for t in p.triggers})
+
+
+def _reference_view(text: str, spans: list) -> str:
+    """``text`` with each span's part before the last shipped trigger that
+    starts in it, and the ``[A-Za-z0-9_.-]`` run that trigger is in, written
+    ``XX…X `` (#3229); ``text`` when lower-casing moves its indexes."""
+    lower = text.lower().replace("\u0131", "i").replace("\u017f", "s")
+    if len(lower) != len(text):
+        return text
+    chars = list(text)
+    for span in spans:
+        starts = [
+            i
+            for i in range(span.start, span.end)
+            if any(lower.startswith(t, i) for t in _SHIPPED_TRIGGERS)
+        ]
+        if starts:
+            word = re.search(r"[A-Za-z0-9_.-]*\Z", text[span.start : starts[-1]])
+            if word.start() > 0:
+                chars[span.start : span.start + word.start()] = (
+                    "X" * (word.start() - 1) + " "
+                )
+    return "".join(chars)
 
 
 #: The #3219 review: a stand-in glued before a suffixed key makes it one (a
@@ -2785,6 +2829,12 @@ _HOSTILE = {
     "decoded-deep-nesting": (lambda n: (_PAST_THE_LEVELS + "\n") * n, 2, 1),
     "decoded-four-deep-secret": (lambda n: (_FOUR_DEEP + "\n") * n, 4, 1),
     "decoded-backslash-run": (lambda n: '"password=' + "\\" * n + '"x\\"', 512, 1),
+    # #3229: one view per text, each span blanked before the last trigger in
+    # it: a keyed CSV, trigger cells and keyed cells in one value, a chain.
+    "swallowed-keyed-csv": (lambda n: "password=" + "ab12," * n + " ok", 64, 1),
+    "swallowed-trigger-cells": (lambda n: "password=" + "token," * n + " ok", 32, 1),
+    "swallowed-keyed-cells": (lambda n: "password=" + "token:x," * n + " ok", 32, 1),
+    "swallowed-glued-chain": (lambda n: "password=a" + ",token: b" * n, 32, 1),
 }
 
 
@@ -3056,8 +3106,9 @@ def test_a_key_line_inside_a_block_is_not_read_again():
     (span,) = find_redaction_spans(text, (dataclasses.replace(block, regex=counting),))
     assert text[span.start : span.end].endswith("hunter2")
     assert text[: span.start] == "password: |\n "
-    # One try in the first round, one in the masked round that confirms it.
-    assert counting.tries <= 2, counting.tries
+    # One try in the first round, one in the masked round that confirms it;
+    # the same again in the view of #3229 (the last key line is in the span).
+    assert counting.tries <= 4, counting.tries
 
 
 _INDICATORS = [
@@ -3226,8 +3277,11 @@ _MYSQL_COSTS = [
     ("mysql \\\n -u root \\\n -pS3cret", []),
     ("mysql \\\n -u root -p\\\nS3cret", []),
     # #3181: a next command glued to a value through a path is read as part of
-    # that value, so its password on the third line stays in clear.
-    ("mysql -u root \\\n  -pQz7;/usr/bin/mysql \\\n  -pB9q", ["Qz7;/usr/bin/mysql"]),
+    # that value; the view of #3229 reads its password on the third line.
+    (
+        "mysql -u root \\\n  -pQz7;/usr/bin/mysql \\\n  -pB9q",
+        ["Qz7;/usr/bin/mysql", "B9q"],
+    ),
     # R6: a client and a blank inside a quoted argument stop the read; an
     # exempt `-p` word that is not placeholder-shaped is not passed; tails; a
     # capitalised client.
@@ -3551,6 +3605,8 @@ _PACK = (
 #: families are not run on runbook bodies (#2012); this pins their precision
 #: on real procedure text, which the conversion preprocessor and logs see.
 #: A suffixed key (#3201) adds three, code and an awk program, not secrets.
+#: The view of #3229 adds one: a placeholder a `sed` expression glues `/'` to,
+#: after the key a `.*/` run swallowed, as main reads that key on its own.
 _KEYED_ON_THE_PACK = [
     ("aws-iam-role-assumption-failure.md", 417, "TOKEN", "file://token.jwt"),
     ("aws-secrets-manager-throttling.md", 146, "SECRET", "cache.get_secret_string('my-secret-name')"),
@@ -3558,6 +3614,7 @@ _KEYED_ON_THE_PACK = [
     ("aws-secrets-manager-throttling.md", 197, "TOKEN", 'os.environ["AWS_SESSION_TOKEN"]}'),
     ("azure-vm-boot-failure.md", 58, "PASSWORD", "P@ssw0rd1234!"),
     ("datadog-agent-no-metrics.md", 102, "API_KEY", ".*/api_key:"),
+    ("datadog-agent-no-metrics.md", 102, "API_KEY", "<VALID_API_KEY>/'"),
     ("datadog-agent-no-metrics.md", 145, "API_KEY", '$DD_API_KEY"'),
     ("efs-mount-failure.md", 51, "TOKEN", '$TOKEN"'),
     ("eks-cluster-authentication.md", 26, "TOKEN", "AccessDenied:"),
@@ -3567,7 +3624,7 @@ _KEYED_ON_THE_PACK = [
 ]  # fmt: skip
 
 
-def test_the_keyed_families_read_twelve_spans_of_the_shipped_bodies():
+def test_the_keyed_families_read_thirteen_spans_of_the_shipped_bodies():
     keyed = tuple(p for p in SECRET_PATTERNS if p.names_a_value)
     bodies = sorted(_PACK.rglob("*.md"))
     assert len(bodies) == 91
