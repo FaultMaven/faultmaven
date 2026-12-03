@@ -525,8 +525,9 @@ single shot and the no-tools fallback send there even beside a
 `DA_PROVIDER`), and classifier, synthesis and knowledge. Only Claude models
 are judged; `true` makes no claim about another provider's thinking. A Claude
 model routed through OpenRouter (`anthropic/*`) is sent no control at all, so
-it is reported unless thinking is opt-in on it. A call whose history echoes thinking blocks is outside the
-field: on `claude-opus-5` its `disabled` is withheld there and no key is sent.
+it is reported unless thinking is opt-in on it. A call whose history echoes
+thinking blocks is outside the field: on `claude-opus-5` its `disabled` is
+withheld there and no key is sent.
 A check that cannot run reports `false`, "Cannot be checked".
 
 An entry moves only on a measured cell: an unmeasured control could 400 every

@@ -30,6 +30,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     is_path,
     key_rule,
     may_match,
+    read_units,
 )
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
@@ -191,8 +192,9 @@ def _masked(text: str, spans: list[tuple[int, int]]) -> str:
 
 
 #: What the grammar may read in one extract, keys and values together, in
-#: cost units: each call is charged its text's length plus ``_CALL_UNITS``,
-#: its overhead (#3174).
+#: cost units: each call is charged what it reads (``read_units``: its text's
+#: length, more for each JSON-escaped level, #3212) plus ``_CALL_UNITS``, its
+#: overhead (#3174).
 READ_BUDGET_UNITS = 262_144
 _CALL_UNITS = 64
 
@@ -232,7 +234,7 @@ class _Grammar:
         if text not in self.cache:
             if not may_match(text, SECRET_PATTERNS):
                 return ()  # cleared again where it recurs: cheaper than kept
-            if self.charge(len(text) + _CALL_UNITS):
+            if self.charge(read_units(text) + _CALL_UNITS):
                 found = find_redaction_spans(text, SECRET_PATTERNS)
                 self.cache[text] = tuple((span.start, span.end) for span in found)
             else:
@@ -405,7 +407,7 @@ class StructuredConfigExtractor:
             # The grammar over the whole content masks pairs and dropped lines
             # where main reads it (dropped lines) or within the budget;
             # otherwise each pair is read on its own, within the budget.
-            if dropped or grammar.charge(len(content) + _CALL_UNITS):
+            if dropped or grammar.charge(read_units(content) + _CALL_UNITS):
                 spans = find_redaction_spans(content, SECRET_PATTERNS)
             else:
                 located = None
@@ -718,11 +720,12 @@ class StructuredConfigExtractor:
         written = {text: json.dumps(text, ensure_ascii=False) for text in probe}
         pieces = [written[text] for text in strings]
         starts = list(accumulate((len(w) + 2 for w in pieces), initial=2))
-        if not grammar.charge(starts[-1] + _CALL_UNITS):
+        line = "[" + ", ".join(pieces) + "]"
+        if not grammar.charge(read_units(line) + _CALL_UNITS):
             grammar.reached = True
             cache[slot] = {i: ((0, len(items[i])),) for i in at}
             return cache[slot]
-        line, found = "[" + ", ".join(pieces) + "]", {}
+        found = {}
         for span in find_redaction_spans(line, ARGUMENT_LIST_PATTERNS):
             n = bisect.bisect_right(starts, span.start) - 1
             text = items[at[n]]
