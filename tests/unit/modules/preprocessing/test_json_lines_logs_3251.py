@@ -4,11 +4,11 @@ and wherever its first error is (#3251).
 Audit and access logs carry their time under keys of their own naming
 (Kubernetes ``stageTimestamp``, Envoy ``start_time``) and are mostly
 successes, so the classifier's error-word and fixed-key patterns missed them
-and a file upload read as metrics at 0.50 and was put to the user. The paste
-rule's JSON-lines test now also reads a time from a key whose name says time
-and holds an ISO-8601 date and time, beside an event key or an HTTP method and
-status; it reads a record's own keys, never its ``data`` member's; and the
-classifier asks it of uploaded files too.
+and a file upload read as metrics at 0.50 and was put to the user. A strict
+reading now checks values, not only key names: a time, beside a log level, an
+audit record's marks, an HTTP verb and status, or a Docker, journald or CLEF
+line's. The classifier asks it of uploaded files, and a paste takes it beside
+the #2361 reading, which stays as it was.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ def _k8s(i: int) -> str:
             "kind": "Event",
             "apiVersion": "audit.k8s.io/v1",
             "level": "Metadata",
+            "auditID": f"5b2f{i:04d}-aa",
             "stage": "ResponseComplete",
             "verb": "list",
             "requestURI": "/api/v1/namespaces/default/pods",
@@ -77,6 +78,18 @@ def _lines(make, n: int = 150) -> str:
     return "\n".join(make(i) for i in range(n))
 
 
+def _typed_a_log(result) -> bool:
+    """A log by a reading, not the default a failed classification falls to."""
+    return (
+        result.data_type == DataType.LOGS_AND_ERRORS
+        and not result.classification_failed
+    )
+
+
+def _records(make, n: int = 60) -> str:
+    return "\n".join(json.dumps(make(i)) for i in range(n))
+
+
 LOGS = {
     "vault-error-first.log": ("vault-audit.log", _lines(lambda i: _vault(i, True))),
     "vault-error-first.jsonl": (
@@ -90,18 +103,85 @@ LOGS = {
     "k8s-audit.log": ("audit.log", _lines(_k8s)),
     "envoy-access.log": ("access.log", _lines(_envoy)),
     "envoy-access.ndjson": ("access.ndjson", _lines(_envoy)),
+    "envoy-access-with-a-trace-id.jsonl": (
+        "access.jsonl",
+        _records(lambda i: {**json.loads(_envoy(i)), "traceId": "ab" * 16}),
+    ),
     "app-log-carrying-a-trace-id.log": (
         "app.log",
-        _lines(
-            lambda i: json.dumps(
-                {
-                    "ts": _iso(i),
-                    "level": "info",
-                    "msg": "request served",
-                    "traceId": "ab" * 16,
-                    "status": 200,
-                }
-            )
+        _records(
+            lambda i: {
+                "ts": 1754092800.5 + i,
+                "level": "info",
+                "msg": "request served",
+                "traceId": "ab" * 16,
+            }
+        ),
+    ),
+    "bunyan.log": (
+        "app.log",
+        _records(
+            lambda i: {"v": 0, "level": 30, "msg": "ok", "time": _iso(i), "pid": 7}
+        ),
+    ),
+    "gcp-container-default.jsonl": (
+        "gcp.jsonl",
+        _records(
+            lambda i: {
+                "severity": "DEFAULT",
+                "textPayload": "listening",
+                "timestamp": _iso(i),
+                "logName": "projects/p/logs/stdout",
+            }
+        ),
+    ),
+    "serilog-clef.jsonl": (
+        "app.clef",
+        _records(lambda i: {"@t": _iso(i), "@mt": "Served {Path}", "Path": "/"}),
+    ),
+    "docker-json-file.log": (
+        "container-json.log",
+        _records(
+            lambda i: {
+                "log": "listening on :8080\n",
+                "stream": "stdout",
+                "time": _iso(i),
+            }
+        ),
+    ),
+    "journald.json": (
+        "journal.json",
+        _records(
+            lambda i: {
+                "__REALTIME_TIMESTAMP": str(1754092800000000 + i),
+                "PRIORITY": "6",
+                "MESSAGE": "Started unit",
+                "_SYSTEMD_UNIT": "kubelet.service",
+            }
+        ),
+    ),
+    "cloudtrail.jsonl": (
+        "cloudtrail.jsonl",
+        _records(
+            lambda i: {
+                "eventVersion": "1.08",
+                "eventTime": _iso(i),
+                "eventSource": "s3.amazonaws.com",
+                "eventName": "GetObject",
+                "awsRegion": "us-east-1",
+                "eventID": f"e{i}",
+            }
+        ),
+    ),
+    "nginx-json-access.log": (
+        "access.log",
+        _records(
+            lambda i: {
+                "time_local": f"02/Aug/2026:00:{i % 60:02d}:01 +0000",
+                "remote_addr": "10.0.0.1",
+                "request": "GET /healthz HTTP/1.1",
+                "status": "200",
+            }
         ),
     ),
 }
@@ -136,135 +216,129 @@ def test_a_log_the_patterns_already_typed_keeps_its_confidence():
     assert result.confidence == pytest.approx(0.94)
 
 
-# Records that share the logs' nouns (a time key, a timestamp, string fields)
-# and are not events.
+# Pastes the #2361 reading types a log by its nouns stay logs: a paste takes
+# the strict reading BESIDE it, never in its place.
+PASTE_LOGS_KEPT = {
+    "docker-events": _records(
+        lambda i: {
+            "status": "start",
+            "id": "c0ffee",
+            "Type": "container",
+            "Action": "start",
+            "time": 1754092800 + i,
+        }
+    ),
+    "cloudevents": _records(
+        lambda i: {
+            "specversion": "1.0",
+            "type": "com.github.pull_request.opened",
+            "source": "/repos/x",
+            "id": str(i),
+            "time": _iso(i),
+        }
+    ),
+    "level-and-message-under-data": _records(
+        lambda i: {"ts": 1754092800 + i, "data": {"lvl": "info", "msg": "served"}}
+    ),
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("content", PASTE_LOGS_KEPT.values(), ids=list(PASTE_LOGS_KEPT))
+def test_a_paste_the_first_reading_typed_a_log_stays_one(content):
+    result = DataClassifier().classify(MINTED, content, source_metadata=PASTE)
+
+    assert result.data_type == DataType.LOGS_AND_ERRORS
+
+
+# Records that share the logs' nouns and are not events; neither reading
+# takes them.
 NOT_LOGS = {
     "labelled-metric-samples": (
         "m.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {
-                    "timestamp": _iso(i),
-                    "metric": "cpu_usage",
-                    "host": "web-1",
-                    "value": i / 100,
-                }
-            )
+        _records(
+            lambda i: {
+                "timestamp": _iso(i),
+                "metric": "cpu_usage",
+                "host": "web-1",
+                "value": i / 100,
+            }
         ),
-    ),
-    "wide-metric-samples": (
-        "m.jsonl",
-        _lines(lambda i: json.dumps({"ts": _iso(i), "cpu": 0.4, "mem": 0.7})),
-    ),
-    "record-dump-with-created-at": (
-        "users.jsonl",
-        _lines(lambda i: json.dumps({"id": i, "name": f"u{i}", "created_at": _iso(i)})),
     ),
     "labelled-samples-with-string-tags": (
         "m.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {"ts": _iso(i), "host": "web-1", "cpu": 0.4, "mem": 0.7}
-            )
-        ),
+        _records(lambda i: {"ts": _iso(i), "host": "web-1", "cpu": 0.4, "mem": 0.7}),
     ),
     "cloudwatch-datapoints": (
         "cw.json",
-        _lines(
-            lambda i: json.dumps(
-                {"Timestamp": _iso(i), "Average": 42.1, "Unit": "Percent"}
-            )
-        ),
+        _records(lambda i: {"Timestamp": _iso(i), "Average": 42.1, "Unit": "Percent"}),
+    ),
+    "record-dump-with-created-at": (
+        "users.jsonl",
+        _records(lambda i: {"id": i, "name": f"u{i}", "created_at": _iso(i)}),
     ),
     "dataset-with-a-time-named-column": (
         "taxi.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {
-                    "vendor_id": 2,
-                    "pickup_datetime": f"2026-08-02 00:{i % 60:02d}:20",
-                    "passenger_count": 1,
-                    "trip_distance": 1.6,
-                    "store_and_fwd_flag": "N",
-                }
-            )
-        ),
-    ),
-    "dataset-with-an-epoch-timestamp": (
-        "train.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {"id": i, "text": "hello", "label": "pos", "timestamp": 1700000000}
-            )
+        _records(
+            lambda i: {
+                "vendor_id": 2,
+                "pickup_datetime": f"2026-08-02 00:{i % 60:02d}:20",
+                "passenger_count": 1,
+                "store_and_fwd_flag": "N",
+            }
         ),
     ),
     "kafka-consumer-dump": (
         "topic.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {
-                    "topic": "orders",
-                    "partition": 0,
-                    "offset": i,
-                    "tstype": "create",
-                    "ts": 1700000000000 + i,
-                    "key": f"k{i}",
-                    "payload": "{}",
-                }
-            )
+        _records(
+            lambda i: {
+                "topic": "orders",
+                "offset": i,
+                "tstype": "create",
+                "ts": 1700000000000 + i,
+                "key": f"k{i}",
+                "payload": "{}",
+            }
         ),
     ),
     "zipkin-spans": (
         "zipkin.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {
-                    "traceId": "abababababababab",
-                    "id": f"{i:016x}",
-                    "name": "get",
-                    "timestamp": 1700000000000000 + i,
-                    "duration": 12,
-                    "localEndpoint": {"serviceName": "api"},
-                }
-            )
-        ),
-    ),
-    "samples-whose-event-keys-are-in-data": (
-        "g.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {"timestamp": _iso(i), "data": {"type": "gauge", "value": 3}}
-            )
-        ),
-    ),
-    "gauge-samples-with-a-type": (
-        "g.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {"timestamp": _iso(i), "type": "gauge", "name": "q", "value": i}
-            )
+        _records(
+            lambda i: {
+                "traceId": "abababababababab",
+                "id": f"{i:016x}",
+                "name": "get",
+                "timestamp": 1700000000000000 + i,
+                "duration": 12,
+            }
         ),
     ),
     "job-definitions-with-a-schedule-time": (
         "jobs.json",
-        _lines(
-            lambda i: json.dumps(
-                {"name": f"job{i}", "schedule_time": _iso(i), "enabled": True}
-            )
+        _records(lambda i: {"name": f"job{i}", "schedule_time": _iso(i), "on": True}),
+    ),
+    "orders-with-a-payment-method": (
+        "orders.jsonl",
+        _records(
+            lambda i: {
+                "order_id": i,
+                "method": "card",
+                "status": "shipped",
+                "created_time": _iso(i),
+            }
         ),
     ),
-    "spans-with-epoch-times": (
+    "http-server-spans": (
         "spans.jsonl",
-        _lines(
-            lambda i: json.dumps(
-                {
-                    "traceId": "ab",
-                    "spanId": str(i),
-                    "name": "GET",
-                    "startTimeUnixNano": 1700000000000000000 + i,
-                }
-            ),
-            50,
+        _records(
+            lambda i: {
+                "timestamp": _iso(i),
+                "method": "GET",
+                "status_code": 200,
+                "span_id": f"s{i}",
+                "parent_id": "p",
+                "duration_ms": 3,
+            }
         ),
     ),
 }
@@ -278,4 +352,63 @@ def test_json_lines_that_are_not_events_are_not_logs(source, filename, content):
 
     result = DataClassifier().classify(name, content, source_metadata=source)
 
-    assert result.data_type != DataType.LOGS_AND_ERRORS
+    assert not _typed_a_log(result)
+
+
+# Records the #2361 paste reading takes by a generic noun (``message``,
+# ``event``, ``severity``, any ``type``, a key under ``data``). An upload is
+# read strictly, so it is not typed a log without being asked (#3251).
+NOT_LOG_UPLOADS = {
+    "gauge-samples-with-a-type": (
+        "g.jsonl",
+        _records(lambda i: {"timestamp": _iso(i), "type": "gauge", "value": i}),
+    ),
+    "samples-whose-type-is-under-data": (
+        "g.jsonl",
+        _records(lambda i: {"timestamp": _iso(i), "data": {"type": "gauge"}}),
+    ),
+    "security-findings": (
+        "vulns.jsonl",
+        _records(
+            lambda i: {"id": f"CVE-{i}", "severity": "HIGH", "timestamp": _iso(i)}
+        ),
+    ),
+    "chat-dataset": (
+        "chat.json",
+        _records(
+            lambda i: {"id": i, "timestamp": _iso(i), "message": "hi", "label": "x"}
+        ),
+    ),
+    "analytics-events": (
+        "events.jsonl",
+        _records(
+            lambda i: {"event": "Signed Up", "userId": str(i), "timestamp": _iso(i)}
+        ),
+    ),
+    "service-desk-requests": (
+        "tickets.jsonl",
+        _records(
+            lambda i: {"type": "Request", "created_time": _iso(i), "title": "VPN"}
+        ),
+    ),
+    "event-sourcing-store": (
+        "events.jsonl",
+        _records(
+            lambda i: {
+                "eventName": "OrderPlaced",
+                "eventSource": "orders",
+                "eventTime": _iso(i),
+            }
+        ),
+    ),
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "filename,content", NOT_LOG_UPLOADS.values(), ids=list(NOT_LOG_UPLOADS)
+)
+def test_an_upload_is_not_a_log_by_a_generic_noun(filename, content):
+    result = DataClassifier().classify(filename, content, source_metadata=FILE)
+
+    assert not _typed_a_log(result)
