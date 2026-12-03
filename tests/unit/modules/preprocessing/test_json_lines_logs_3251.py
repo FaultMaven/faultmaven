@@ -317,6 +317,17 @@ NOT_LOGS = {
         "jobs.json",
         _records(lambda i: {"name": f"job{i}", "schedule_time": _iso(i), "on": True}),
     ),
+    "jobs-with-a-status-message": (
+        "jobs.json",
+        _records(
+            lambda i: {
+                "name": f"job{i}",
+                "schedule_time": _iso(i),
+                "status": "ok",
+                "message": "last run fine",
+            }
+        ),
+    ),
     "orders-with-a-payment-method": (
         "orders.jsonl",
         _records(
@@ -377,6 +388,17 @@ NOT_LOG_UPLOADS = {
         "chat.json",
         _records(
             lambda i: {"id": i, "timestamp": _iso(i), "message": "hi", "label": "x"}
+        ),
+    ),
+    "commit-list": (
+        "commits.json",
+        _records(
+            lambda i: {
+                "sha": f"{i:040x}",
+                "author": "dev",
+                "message": "fix: retry",
+                "timestamp": _iso(i),
+            }
         ),
     ),
     "analytics-events": (
