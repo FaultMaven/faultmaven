@@ -102,7 +102,9 @@ POSITIVE = [
     ),
     # P3: an escaped value closes before the enclosing string's quote.
     ('{"msg":"login user=bob password=\\"correct horse\\""}', ["correct horse"]),
-    # A closing token before `,` and the next member's token ends the value.
+    # A closing token before `,` and the next member's token ends the value,
+    # and so does one before the enclosing string's `"` and the next item.
+    ('{"log":"password=\\"a b\\"","stream":"x"}', ["a b"]),
     (_nest({"password": "a b", "user": "bob"}, 1, **_COMPACT), ["a b"]),
     # A3: a nested scalar member ends at the next member, read on its own.
     (
@@ -157,7 +159,8 @@ def test_a_value_an_exemption_covers_is_not_redacted(text):
 #: it (B2); a plain JSON member, and a bare quote's value before an escaped
 #: control, read as on main (P1); an escaped value whose closing token is
 #: glued to more text is a run to the blank, which swallows a key in it (P3),
-#: and so is one before a two-backslash control (one level); a backtick-quoted
+#: and so is one, or a member's scalar, before a two-backslash control (one
+#: level); a backtick-quoted
 #: key is no key; the MySQL family reads as main (R1).
 @pytest.mark.parametrize(
     "text,values",
@@ -178,6 +181,7 @@ def test_a_value_an_exemption_covers_is_not_redacted(text):
         ('{"log":"password: \\"x\\"\\n`token`=hunter2"}', ["x"]),
         (r'{"cmd": "mysql -p\"3306 S3cret\" db"}', [r"\"3306 S3cret\""]),
         ('{"log":"printf \'password=\\"a b\\"\\\\nuser=bob\'"}', ['\\"a']),
+        ('\\"password\\":true}\\\\n\\"', ['true}\\\\n\\"']),
     ],
 )
 def test_the_stated_limits_read_as_pinned(text, values):
@@ -391,20 +395,23 @@ def _dumps_texts(n: int = 1500) -> list:
 
 def _losses(texts: list, captured: dict) -> list:
     """(index, class) of each payload main covered a character of that is now
-    in clear, unless main's reading of the unescaped analog (each one-level
-    `\\"` token written `"`) leaves it in clear too (iv). A payload of no named
-    shape whose key is now inside a span is ``_SWALLOWED``. ``captured`` holds, per
-    text index with one, per payload: `-` (main covered none), else a hex mask
-    of the characters main covered, `!` after it for (iv)."""
+    in clear, unless main's reading of the unescaped analog leaves EVERY such
+    character in clear too (iv). The analog writes each one-level `\\"` as
+    `"` and each one-level `\\n`, `\\t` and `\\r` as the control it encodes.
+    A payload of no named shape whose key is now inside a span is
+    ``_SWALLOWED``. ``captured`` holds, per text index with one, per payload:
+    `-` (main covered none), else a hex mask of the characters main covered,
+    then `!` and a hex mask of those the analog's reading leaves in clear."""
     found = []
     for key, row in captured.items():
         text, payloads = texts[int(key)]
         new = _covered(text)
         for (start, end, named, at), mark in zip(payloads, row.split(",")):
-            if mark == "-" or mark.endswith("!"):
+            if mark == "-":
                 continue
-            mask = int(mark, 16)
-            if any(mask >> i & 1 and start + i not in new for i in range(end - start)):
+            mask, clear = (int(m, 16) for m in (mark + "!0").split("!")[:2])
+            lost = [i for i in range(end - start) if mask >> i & 1]
+            if any(start + i not in new and not clear >> i & 1 for i in lost):
                 swallowed = named is None and at in new
                 found.append((int(key), _SWALLOWED if swallowed else named))
     return found
@@ -430,7 +437,8 @@ def test_realistic_nested_output_reads_payloads_main_left_in_clear():
         new = _covered(text)
         row = _ON_MAIN["dumps"].get(str(index), ",".join("-" * len(payloads)))
         for (start, end, _, _), mark in zip(payloads, row.split(",")):
-            whole = mark != "-" and int(mark.rstrip("!"), 16) == (1 << end - start) - 1
+            mask = int(mark.partition("!")[0].replace("-", "0"), 16)
+            whole = mask == (1 << end - start) - 1
             gained += not whole and set(range(start, end)) <= new
     assert gained == 109
 
@@ -455,17 +463,13 @@ def test_plain_text_loses_no_character_main_covered():
 #: The losses outside (iv), by class, with their texts (seed and index).
 #: A value ending in a backslash loses that backslash, or the value, to the
 #: quote token after it (A1). A key in `\'` or backticks is read by no family
-#: (reading a backtick key added four times the swallow losses it removed):
-#: main covered its value only by the run of the value before it, which now
-#: closes or is exempt. No key is swallowed here outside (iv): one is by
-#: the run of the value before it when that is a run in the analog too. The
-#: backtick rule: `expired`` is a status word.
-_GLUED_CLASSES = {
-    _ENDS_IN_A_BACKSLASH: [(4, 700), (15, 1411)],
-    _UNREAD_KEY: [(2, 213)],
-}
+#: (reading a backtick key added four times the swallow losses it removed),
+#: and a key can be swallowed by the run of the value before it: here each
+#: such loss is (iv). The backtick rule: `expired`` is a status word.
+_GLUED_CLASSES = {_ENDS_IN_A_BACKSLASH: [(14, 593)]}
 _PLAIN_CLASSES = {
-    _BACKTICK_END: [133, 267, 541, 980, 1012, 1093, 1427, 1668, 1668, 1875]
+    _BACKTICK_END: [133, 267, 541, 692, 748, 749, 980, 1012, 1089, 1093, 1134,
+                    1205, 1427, 1581, 1668, 1668, 1844, 1875, 1995]  # fmt: skip
 }
 
 
@@ -525,10 +529,11 @@ def test_a_lone_escaped_quote_ends_an_exemption_at_two_wraps():
 
 
 #: An escaped value with a quote glued to its closing token (#3212 review):
-#: the closing token ends it only before the enclosing string's own `"`
-#: (then a blank, closing punctuation or the end) or before closing
-#: punctuation, so each is read as main reads it, never with a tail in
-#: clear.
+#: the closing token ends it before the enclosing string's own `"` only
+#: where that `"` ends a quoted value as ``_QUOTED_END`` reads it (closing
+#: punctuation, then a blank, the end or the next item), and before closing
+#: punctuation then the next item. Each text here keeps covered every
+#: character main covers.
 GLUED_TO_THE_CLOSE = [
     json.dumps({"log": "export DB_PASSWORD=\"Abc\"'S3cr3t!x'"}),
     json.dumps({"log": 'password="Abc""S3cr3t!x"'}),
@@ -538,6 +543,13 @@ GLUED_TO_THE_CLOSE = [
     json.dumps({"log": "PGPASSWORD=\"${PREFIX}\"'S3cr3t!'"}),
     json.dumps({"log": "password=\"null\"'hunter2'"}),
     'password=\\"${X}\\""Zz9pw',
+    'echo "PGPASSWORD=\\"Abc\\"",S3cr3t!x"',
+    'password=\\"null\\"",S3cr3t!x',
+    'password=\\"\\"",S3cr3t!x',
+    'password=\\"Abc\\""}S3cr3t!x',
+    'password=\\"Abc\\"")S3cr3t!x',
+    'password=\\"Abc\\"";S3cr3t!x',
+    'password=\\"Abc\\""],S3cr3t!x',
 ]
 
 

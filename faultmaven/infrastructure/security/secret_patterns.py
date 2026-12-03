@@ -168,13 +168,15 @@ ESCAPED_CONTROL = r"(?-i:\\[ntr])"
 #: before closing punctuation and the next item (`{"password":"x","u":1}`).
 #: Otherwise (`"ab"cd`) the value is the whole run, quotes and all. After an
 #: escaped closing token (``_ESCAPED_END``), also before an escaped control,
-#: before the enclosing string's own `"` when a blank, closing punctuation or
-#: the end follows it (`password=\"a b\""}`), and before closing punctuation
-#: and a quote token (`\"a b\",\"user\"`). Any other quote glued to it
-#: (`\"Abc\"'S3cr3t'`, `\"\"\"x`) leaves the value a run, as on main.
+#: before the enclosing string's own `"` where that `"` stands as this
+#: requires (`password=\"a b\""}`, `\"a b\"","x"`), and before closing
+#: punctuation and a quote token (`\"a b\",\"user\"`). Any other quote
+#: glued to it (`\"Abc\"'S3cr3t'`, `\"\"\"x`, `\"Abc\"",S3cr3t`) leaves the
+#: value a run, as on main.
 _QUOTED_END = r"""(?=[,;)\]}]*+(?:\s|\Z)|[,;)\]}]++["'{\[(])"""
 _ESCAPED_END = (
-    rf"""(?=[,;)\]}}]*+(?:\s|\Z|{ESCAPED_CONTROL}|"(?![^\s,;)\]}}]))"""
+    rf"""(?=[,;)\]}}]*+(?:\s|\Z|{ESCAPED_CONTROL}"""
+    rf"""|"(?:[,;)\]}}]*+(?:\s|\Z)|[,;)\]}}]++["'{{\[(]))"""
     rf"""|[,;)\]}}]++(?:[{{\[(]|{_QUOTE}))"""
 )
 #: Closing punctuation and quotes: the run ``_merge`` leaves after a provider
