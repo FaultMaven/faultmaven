@@ -38,10 +38,11 @@ _THINKING_OPT_IN_THROUGH = {
     "sonnet": (4, 6),
     "haiku": (4, 5),
 }
-# The Claude 3 grammar, ``claude-3[-<minor>]-<family>[-<date>|-latest]``.
-# Thinking is opt-in on every one.
+# The Claude 3 grammar, ``claude-3[<sep><minor>]-<family>[-<date>|-latest]``,
+# the minor after ``-`` or ``.`` as above (``claude-3.7-sonnet`` on
+# OpenRouter). Thinking is opt-in on every one.
 _CLAUDE_3_MODEL_ID = re.compile(
-    r"claude-3(?:-\d)?-(?:opus|sonnet|haiku)(?:-\d{8}|-latest)?"
+    r"claude-3(?:[-.]\d)?-(?:opus|sonnet|haiku)(?:-\d{8}|-latest)?"
 )
 
 

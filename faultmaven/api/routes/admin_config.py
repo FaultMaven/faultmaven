@@ -1243,8 +1243,10 @@ async def get_env_config_status(
                 )
             if verdict.delivered:
                 parts.append(
-                    "Every sending role's model receives a thinking-off control "
-                    "measured for it, or takes thinking as opt-in."
+                    "Every sending role on a Claude model (Anthropic, or an "
+                    "anthropic/* route through OpenRouter) receives a "
+                    "thinking-off control measured for it, or takes thinking "
+                    "as opt-in. Other providers are not judged here."
                 )
         features["llm_thinking_off_delivered"] = FeatureStatus(
             enabled=verdict is not None and verdict.delivered,

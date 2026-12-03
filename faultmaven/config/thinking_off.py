@@ -16,6 +16,9 @@ send to:
   call reads;
 * investigation: the tool loop's route (``resolve_investigation_route``:
   ``DA_PROVIDER``, else ``STRUCTURED_OUTPUT_PROVIDER``, else chat);
+* structured_output: ``STRUCTURED_OUTPUT_PROVIDER`` whenever it is set. The
+  single-shot turn and the no-tools fallback send to it even when a
+  ``DA_PROVIDER`` carries the tool loop (``milestone_engine/generation.py``);
 * classifier, synthesis and knowledge: their getters, which their call sites
   read. Code and multimodal have no sender, so they are not judged.
 
@@ -81,6 +84,14 @@ def _sent_routes(llm: Any) -> List[Tuple[str, str, str]]:
     routes = [("chat", anchor, base_model(llm, anchor))]
     investigation_provider, investigation_model, _ = resolve_investigation_route(llm)
     routes.append(("investigation", investigation_provider, investigation_model))
+    if llm.structured_output_provider is not None:
+        routes.append(
+            (
+                "structured_output",
+                provider_label(llm.structured_output_provider),
+                llm.get_structured_output_model(),
+            )
+        )
     for role in _GETTER_ROLES:
         routes.append(
             (

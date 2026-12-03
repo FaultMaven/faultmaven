@@ -118,6 +118,9 @@ def test_an_opt_in_model_is_not_labelled_unmeasured():
         ("claude-3-7-sonnet-20250219", True),
         ("claude-3-5-haiku-latest", True),
         ("claude-3-opus-20240229", True),
+        # OpenRouter spells the Claude 3 minor with a dot.
+        ("claude-3.7-sonnet", True),
+        ("claude-3.5-haiku-20241022", True),
         ("claude-opus-5", False),
         ("claude-sonnet-5", False),
         ("claude-sonnet-5-5", False),
@@ -152,6 +155,7 @@ def _openrouter(*models: str) -> OpenRouterProvider:
         ("anthropic/claude-sonnet-5-5", False),
         ("anthropic/claude-opus-5", False),
         ("anthropic/claude-sonnet-4.6", True),
+        ("anthropic/claude-3.7-sonnet", True),
         ("openai/gpt-5", True),
         ("google/gemini-3.8-flash", True),
     ],
@@ -246,7 +250,8 @@ def test_a_role_with_no_sender_is_not_judged(llm):
 
 
 def test_investigation_follows_the_structured_output_route(llm):
-    """No DA_PROVIDER: the tool loop sends to STRUCTURED_OUTPUT_PROVIDER."""
+    """No DA_PROVIDER: the tool loop sends to STRUCTURED_OUTPUT_PROVIDER, as
+    do the single shot and the no-tools fallback."""
     settings = llm(
         "claude-sonnet-5-5",
         STRUCTURED_OUTPUT_PROVIDER="openrouter",
@@ -256,7 +261,34 @@ def test_investigation_follows_the_structured_output_route(llm):
 
     (entry,) = resolve_thinking_off(settings, registry).undelivered
 
-    assert (entry.provider, entry.roles) == ("openrouter", ("investigation",))
+    assert (entry.provider, entry.roles) == (
+        "openrouter",
+        ("investigation", "structured_output"),
+    )
+
+
+def test_the_structured_output_route_is_judged_beside_a_da_provider(llm):
+    """With DA_PROVIDER set the tool loop goes there, but the single shot and
+    the no-tools fallback still send to STRUCTURED_OUTPUT_PROVIDER."""
+    settings = llm(
+        "claude-sonnet-5-5",
+        DA_PROVIDER="anthropic",
+        STRUCTURED_OUTPUT_PROVIDER="openrouter",
+        OPENROUTER_MODEL="anthropic/claude-sonnet-5-5",
+    )
+    registry = _registry(openrouter=_openrouter("anthropic/claude-sonnet-5-5"))
+
+    (entry,) = resolve_thinking_off(settings, registry).undelivered
+
+    assert (entry.provider, entry.roles) == ("openrouter", ("structured_output",))
+
+
+def test_no_structured_output_role_without_the_override(llm):
+    settings = llm("claude-sonnet-5")
+
+    (entry,) = resolve_thinking_off(settings, _registry()).undelivered
+
+    assert "structured_output" not in entry.roles
 
 
 def test_a_provider_the_registry_did_not_build_is_not_asked(llm):

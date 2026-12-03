@@ -3646,6 +3646,27 @@ async def test_thinking_off_undelivered_names_the_roles_and_the_model(
 
 
 @pytest.mark.asyncio
+async def test_thinking_off_delivered_claims_only_the_claude_models(
+    mock_admin_user, mock_settings, rate_limited_app, monkeypatch
+):
+    """The true answer is scoped: only Claude models are judged, and every
+    other provider reports delivered by default."""
+    _scenario_llm_thinking_off_delivered(
+        mock_settings, rate_limited_app, monkeypatch, True
+    )
+
+    with patch(SETTINGS_PATCH, return_value=mock_settings):
+        result = await get_env_config_status(
+            request=_request_for(rate_limited_app), current_user=mock_admin_user
+        )
+
+    feature = result.features["llm_thinking_off_delivered"]
+    assert feature.enabled is True
+    assert feature.description.startswith("Every sending role on a Claude model")
+    assert "Other providers are not judged here." in feature.description
+
+
+@pytest.mark.asyncio
 async def test_thinking_off_without_a_registry_is_not_reported_delivered(
     mock_admin_user, mock_settings, rate_limited_app, monkeypatch
 ):
