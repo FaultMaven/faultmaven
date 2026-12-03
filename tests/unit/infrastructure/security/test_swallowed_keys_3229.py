@@ -39,8 +39,11 @@ def sanitizer() -> DataSanitizer:
     return DataSanitizer()
 
 
-def _covered(spans) -> set:
-    assert all(0 <= s.start < s.end for s in spans)  # a position set misses -1
+def _covered(spans, text: str) -> set:
+    """The positions ``spans`` cover, each span inside ``text``, in order,
+    apart: a position set alone misses a span at -1 or past the end."""
+    assert all(0 <= s.start < s.end <= len(text) for s in spans)
+    assert all(a.end <= b.start for a, b in zip(spans, spans[1:]))
     return {i for s in spans for i in range(s.start, s.end)}
 
 
@@ -99,7 +102,9 @@ def test_every_character_main_covers_stays_covered(name, seed, monkeypatch):
     patterns, texts = _SETS[name], _texts(seed)
     lost, added = [], 0
     for text, main in zip(texts, _main(texts, patterns, monkeypatch)):
-        old, new = _covered(main), _covered(find_redaction_spans(text, patterns))
+        old, new = _covered(main, text), _covered(
+            find_redaction_spans(text, patterns), text
+        )
         if old - new:
             lost.append(text)
         added += bool(new - old)
@@ -151,7 +156,7 @@ SWALLOWED = [
 
 def _holds(text: str, secret: str, spans) -> bool:
     at = text.rindex(secret)
-    return set(range(at, at + len(secret))) <= _covered(spans)
+    return set(range(at, at + len(secret))) <= _covered(spans, text)
 
 
 @pytest.mark.parametrize("text,secret", SWALLOWED)
@@ -212,7 +217,7 @@ _FED_BACK = [
 def test_the_view_never_changes_what_main_reads(name, text, monkeypatch):
     patterns = _SETS[name]
     [main] = _main([text], patterns, monkeypatch)
-    assert _covered(main) <= _covered(find_redaction_spans(text, patterns))
+    assert _covered(main, text) <= _covered(find_redaction_spans(text, patterns), text)
     assert _holds(text, "hunter2", find_redaction_spans(text, patterns))
 
 
@@ -221,8 +226,8 @@ def test_the_view_never_changes_what_main_reads(name, text, monkeypatch):
 def test_nothing_is_read_from_the_stand_in(name, text, monkeypatch):
     """Main's coverage, or more, never the key name."""
     patterns = _SETS[name]
-    main = _covered(_main([text], patterns, monkeypatch)[0])
-    new = _covered(find_redaction_spans(text, patterns))
+    main = _covered(_main([text], patterns, monkeypatch)[0], text)
+    new = _covered(find_redaction_spans(text, patterns), text)
     key = range(text.index("AWS"), text.index("AWS") + len("AWS_SECRET_ACCESS_KEY"))
     assert main <= new
     assert not (new - main) & set(key)

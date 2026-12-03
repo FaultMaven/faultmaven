@@ -42,8 +42,11 @@ def sanitizer() -> DataSanitizer:
     return DataSanitizer()
 
 
-def _covered(spans) -> set:
-    assert all(0 <= s.start < s.end for s in spans)  # a position set misses -1
+def _covered(spans, text: str) -> set:
+    """The positions ``spans`` cover, each span inside ``text``, in order,
+    apart: a position set alone misses a span at -1 or past the end."""
+    assert all(0 <= s.start < s.end <= len(text) for s in spans)
+    assert all(a.end <= b.start for a, b in zip(spans, spans[1:]))
     return {i for s in spans for i in range(s.start, s.end)}
 
 
@@ -184,9 +187,9 @@ def test_every_character_9b3961a0_covers_stays_covered(name, seed):
     lost, retyped, added = [], [], 0
     for text in _texts(seed):
         main, new = _main(text, patterns), _spans(text, patterns)
-        if _covered(main) - _covered(new):
+        if _covered(main, text) - _covered(new, text):
             lost.append(text)
-        added += bool(_covered(new) - _covered(main))
+        added += bool(_covered(new, text) - _covered(main, text))
         for span in new:
             held = [m for m in main if span.start <= m.start and m.end <= span.end]
             if held and held[0].entity_type != span.entity_type:
@@ -205,7 +208,7 @@ _BRIDGE = 'password:\\passwd: \\\\\\"Bearer 456789ab\\\\\\"'
 def test_a_span_holding_a_9b3961a0_span_keeps_its_type(name):
     patterns = _SETS[name]
     main, new = _main(_BRIDGE, patterns), _spans(_BRIDGE, patterns)
-    assert _covered(main) < _covered(new)
+    assert _covered(main, _BRIDGE) < _covered(new, _BRIDGE)
     assert [(s.end - s.start, s.entity_type) for s in new] == [
         (len("\\passwd:"), "PASSWORD"),
         (len('\\\\\\"Bearer 456789ab'), "PASSWORD"),  # the first it holds
@@ -256,7 +259,8 @@ def test_a_swallowed_key_in_an_escaped_literal_is_read(name, text):
     assert any(s.start <= secret < s.end for s in new)
     # Only literal bodies are added: no quote that opens or closes one.
     assert all(
-        text[i] != '"' or text[i - 1] == "\\" for i in _covered(new) - _covered(main)
+        text[i] != '"' or text[i - 1] == "\\"
+        for i in _covered(new, text) - _covered(main, text)
     )
 
 
