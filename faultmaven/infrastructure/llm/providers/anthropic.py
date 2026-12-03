@@ -221,9 +221,10 @@ class AnthropicProvider(BaseLLMProvider):
     # (model id, configured thinking mode) pairs whose shape was substituted:
     # one WARNING per pair per process (#1756).
     _THINKING_SUBSTITUTION_LOGGED: set[tuple[str, str]] = set()
-    # Model ids sent adaptive thinking with no measured effort: one WARNING per
-    # model id per process (#3243).
-    _ADAPTIVE_UNBOUNDED_LOGGED: set[str] = set()
+    # Model ids sent adaptive thinking: one line per model id per process,
+    # logged when it is first sent, naming the effort or warning there is
+    # none (#3243).
+    _ADAPTIVE_LOGGED: set[str] = set()
 
     #: This provider's label: what ``provider_name`` returns, what
     #: ``llm_requests_total`` and ``llm_provider_calls_total`` carry, and what
@@ -337,10 +338,10 @@ class AnthropicProvider(BaseLLMProvider):
 
         An unparseable id gets a WARNING, because it takes the reduced shape by
         default rather than by measurement. A parsed model above a ceiling gets
-        an INFO naming what is dropped, how thinking off is sent when the
-        model has a measured OFF control (#1800), and, when the configured
-        mode can send adaptive thinking, the effort measured beside it
-        (#3243). A model that accepts both and has neither logs nothing.
+        an INFO naming what is dropped, and, when the model has a measured OFF
+        control (#1800), how thinking off is sent. A model that accepts both
+        and has no OFF control logs nothing. What adaptive thinking is sent
+        with is logged when it is first sent (``_log_adaptive_effort``).
         """
         if model in self._REQUEST_SHAPE_LOGGED:
             return
@@ -362,12 +363,6 @@ class AnthropicProvider(BaseLLMProvider):
         off_cell = self._thinking_off_cell(model)
         if off_cell is not None:
             notes.append(f"thinking off is sent as {off_cell.label} (#1800)")
-        effort = self._adaptive_effort(model)
-        if effort is not None and self._configured_thinking_mode() in (
-            "adaptive",
-            "enabled",
-        ):
-            notes.append(f"adaptive thinking is sent with effort {effort} (#3243)")
         if notes:
             self.logger.info("Anthropic model %s: %s (#1695)", model, "; ".join(notes))
 
@@ -398,10 +393,18 @@ class AnthropicProvider(BaseLLMProvider):
         self._THINKING_SUBSTITUTION_LOGGED.add(key)
         self.logger.warning(msg, model)
 
-    def _log_adaptive_unbounded(self, model: str) -> None:
-        if model in self._ADAPTIVE_UNBOUNDED_LOGGED:
+    def _log_adaptive_effort(self, model: str, effort: Optional[str]) -> None:
+        if model in self._ADAPTIVE_LOGGED:
             return
-        self._ADAPTIVE_UNBOUNDED_LOGGED.add(model)
+        self._ADAPTIVE_LOGGED.add(model)
+        if effort is not None:
+            self.logger.info(
+                "Anthropic adaptive thinking on model %s is sent with "
+                "output_config.effort=%s, the effort measured for it (#3243)",
+                model,
+                effort,
+            )
+            return
         self.logger.warning(
             "Anthropic adaptive thinking on model %s is sent with no effort: "
             "none is measured for it, so its thinking is bounded only by "
@@ -878,8 +881,7 @@ class AnthropicProvider(BaseLLMProvider):
                 if effort is not None:
                     request_body.setdefault("output_config", {})["effort"] = effort
                     thinking_sent = f"adaptive, output_config.effort={effort}"
-                else:
-                    self._log_adaptive_unbounded(selected_model)
+                self._log_adaptive_effort(selected_model, effort)
             # Thinking is incompatible with temperature modification —
             # only the default (1) is accepted when thinking is on.
             if "temperature" in request_body:

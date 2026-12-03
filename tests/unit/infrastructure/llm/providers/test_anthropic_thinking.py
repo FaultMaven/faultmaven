@@ -42,9 +42,9 @@ from tests.model_content import vetted, vetted_kwargs
 
 @pytest.fixture(autouse=True)
 def _fresh_adaptive_warning_memory(monkeypatch):
-    """The no-effort WARNING is once per model id per process (#3243): every
-    test starts with none sent."""
-    monkeypatch.setattr(AnthropicProvider, "_ADAPTIVE_UNBOUNDED_LOGGED", set())
+    """The adaptive-effort line is once per model id per process (#3243):
+    every test starts with none logged."""
+    monkeypatch.setattr(AnthropicProvider, "_ADAPTIVE_LOGGED", set())
 
 
 def _config(thinking_mode=None, thinking_budget_tokens=None):
@@ -1537,14 +1537,44 @@ class TestAdaptiveEffort:
         assert sent == ["adaptive, output_config.effort=medium"]
 
     @pytest.mark.parametrize(
-        ("mode", "named"), [("adaptive", True), ("enabled", True), ("off", False)]
+        ("model", "mode", "logged"),
+        [
+            ("claude-sonnet-5-5", "adaptive", True),
+            ("claude-sonnet-5-5", "enabled", True),
+            ("claude-sonnet-5-5", "off", False),
+            # A cell on a model that keeps budget_tokens: enabled is sent as
+            # enabled, so no adaptive effort is logged.
+            ("claude-opus-4-6", "enabled", False),
+        ],
     )
-    async def test_shape_line_names_the_effort_only_when_adaptive_can_be_sent(
-        self, mode, named, caplog
+    async def test_effort_is_logged_once_when_adaptive_is_sent(
+        self, model, mode, logged, monkeypatch, caplog
     ):
+        monkeypatch.setattr(
+            AnthropicProvider,
+            "_ADAPTIVE_EFFORT",
+            {**AnthropicProvider._ADAPTIVE_EFFORT, ("opus", (4, 6)): "medium"},
+        )
         with caplog.at_level("INFO"):
-            await self._body("claude-sonnet-5-5", mode)
+            for _ in range(2):
+                await self._body(model, mode)
 
-        (line,) = [r for r in caplog.records if "(#1695)" in r.getMessage()]
-        note = "adaptive thinking is sent with effort medium (#3243)"
-        assert (note in line.getMessage()) is named
+        lines = [
+            r
+            for r in caplog.records
+            if "is sent with output_config.effort=medium" in r.getMessage()
+        ]
+        assert len(lines) == (1 if logged else 0)
+        assert all(r.levelname == "INFO" for r in lines)
+
+    async def test_effort_line_follows_the_mode_of_the_first_send(self, caplog):
+        """The shape line is once per model; the effort line waits for a send
+        that carries adaptive, whatever mode an earlier instance ran."""
+        with caplog.at_level("INFO"):
+            await self._body("claude-sonnet-5-5", "off")
+            await self._body("claude-sonnet-5-5", "adaptive")
+
+        assert any(
+            "is sent with output_config.effort=medium" in r.getMessage()
+            for r in caplog.records
+        )
