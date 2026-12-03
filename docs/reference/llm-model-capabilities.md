@@ -452,6 +452,49 @@ are not attributable to the control alone.
   50k input tokens) hit `max_tokens` 8000 on Fable 5.1 with about 954 visible
   tokens, so that headroom is not general.
 
+**Sonnet 5.5 (#3238).** Measured 2026-12-03 on the captured iteration-0
+request of an INVESTIGATING turn that had failed live (schema
+`InvestigationResponse_Diagnosis`, `max_tokens` 8000, about 70k input tokens,
+six tools, `tool_choice: auto` plus the forcing sentence), built offline by the
+API on `main` with every outbound socket blocked by a scratch harness (not
+committed, like #1800's), and sent with a one-off script, one call per control
+in table order. The first call and the third (whose `thinking` key changed the
+cached prefix) wrote the prompt cache and the second read it, so the elapsed
+figures are not attributable to the control alone.
+
+| model | control | content blocks | output tokens | of which thinking | stop | elapsed |
+|---|---|---|---|---|---|---|
+| `claude-sonnet-5-5` | omitted (`off` before #3238) | `thinking`, `text`, `tool_use` (cut) | 8000 | 3643 | `max_tokens` | 57 s |
+| `claude-sonnet-5-5` | `output_config.effort: low` | `tool_use` | 1615 | 0 | `tool_use` | 12 s |
+| `claude-sonnet-5-5` | `thinking: {type: between_tools}` | `text`, `tool_use` ×2 (`search_file`) | 243 | 0 | `tool_use` | 4 s |
+
+- Omitting `thinking` runs adaptive; the model's documented default effort is
+  `high` (not observed by this run). The model docs call omission and
+  `thinking: {type: adaptive}` equivalent, so this row is also what a tool
+  call under `ANTHROPIC_THINKING_MODE=adaptive` sends, uncapped (#3243).
+  Thinking took 46% of the cap, and a 2,746-character `text` preamble went
+  beside it, so the schema answer was cut. The live turn then failed: the doubled-cap retry did not fit what was
+  left of the turn.
+- `effort: low` gave no thinking and the whole answer at about a fifth of the
+  output, in one call; on Fable 5.1 the same control lowers thinking without
+  removing it, so one call does not show it never thinks.
+- `between_tools`, the model's documented off switch, answered with two
+  `search_file` calls instead of the schema answer, so its tokens and time are
+  not comparable with the other rows. The difference is in the answer as well
+  as the thinking: `effort: low` went straight to a diagnosis, as the omitted
+  arm did, while `between_tools` gathered evidence first. The model docs list
+  adaptive thinking at low effort first and `between_tools` second as ways
+  to turn thinking down; the Sonnet 5 notes add that higher effort shows more
+  tool use. Which one investigates better at this call is unmeasured (one
+  call each; #3244).
+- Why `effort: low` and not `between_tools`: it is outside `thinking`, so it
+  is sent under the adapter's rule that withholds a `thinking`-key OFF control
+  beside echoed thinking blocks (#1800, made for opus-5's `disabled`). That
+  rule is the adapter's, not the API's: the model docs have `between_tools`'
+  own blocks passed back unchanged. Effort low keeps adaptive thinking on, so
+  echoed blocks remain valid beside it; that pairing was not measured on a
+  later iteration.
+
 `{type: disabled}` is a 400 on Opus 5.5 and Fable 5.1 ("`thinking.type.disabled`
 is not supported for this model. Use `thinking.type.adaptive` and
 `output_config.effort` to control thinking behavior", recorded on #1800).
@@ -466,7 +509,7 @@ family and version, not by a ceiling):
 | model | thinking off is sent as |
 |---|---|
 | `claude-opus-5` (any date suffix) | `thinking: {"type": "disabled"}`, or no key when the history echoes thinking blocks |
-| `claude-opus-5-5`, `claude-fable-5-1` (any date suffix) | `output_config: {"effort": "low"}`, merged into any `output_config` already in the body |
+| `claude-opus-5-5`, `claude-fable-5-1`, `claude-sonnet-5-5` (any date suffix) | `output_config: {"effort": "low"}`, merged into any `output_config` already in the body |
 | every other model, an unparseable id included | no `thinking` key (it may still think) |
 
 An entry moves only on a measured cell: an unmeasured control could 400 every

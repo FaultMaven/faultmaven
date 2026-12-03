@@ -344,8 +344,9 @@ class LLMSettings(BaseSettings):
     # Anthropic extended thinking on structured-output (tool-calling) calls
     # (#1116). DEFAULT OFF — "off" sends every request the model's measured
     # thinking-off control (#1800): `{"type": "disabled"}` on opus-5,
-    # `output_config.effort: "low"` on opus-5-5 and fable-5-1 (on fable-5-1
-    # that lowers thinking rather than removing it), and no `thinking` key on
+    # `output_config.effort: "low"` on opus-5-5, fable-5-1 and sonnet-5-5
+    # (#3238; on fable-5-1 that lowers thinking rather than removing it), and
+    # no `thinking` key on
     # any model not measured. Modes:
     #   - "adaptive": `{"type": "adaptive"}` — the model decides how much to
     #     think. Sent as "enabled" on a model that rejects it (4.5 and older).

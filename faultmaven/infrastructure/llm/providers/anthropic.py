@@ -79,7 +79,8 @@ class AnthropicProvider(BaseLLMProvider):
     # leaving the default 4096 budget viable. A configuration that cannot
     # satisfy the floor is never sent: the call is downgraded to the model's
     # thinking-off control with a warning (#1800). On a model where that
-    # control lowers rather than removes thinking (fable-5-1), or one with no
+    # control lowers rather than removes thinking (fable-5-1; sonnet-5-5's
+    # effort low removed it in the one call measured, #3238), or one with no
     # measured control, the downgraded call can still think inside max_tokens.
     _THINKING_MIN_ANSWER_TOKENS = 1024
     # Fallback budget for "enabled" mode when ProviderConfig carries none.
@@ -144,10 +145,11 @@ class AnthropicProvider(BaseLLMProvider):
         "haiku": (4, 5),
     }
     # Thinking OFF control (#1800). Omitting `thinking` does not turn thinking
-    # off on every model: on opus-5-5 and fable-5-1 it runs adaptive. Measured
-    # live 2026-10-02 at a real INVESTIGATING request, one control varied per
-    # call (docs/reference/llm-model-capabilities.md §"Thinking controls at
-    # the INVESTIGATING call (#1800)"):
+    # off on every model: on opus-5-5, fable-5-1 and sonnet-5-5 it runs
+    # adaptive. Measured live at real INVESTIGATING requests, one control
+    # varied per call (docs/reference/llm-model-capabilities.md §"Thinking
+    # controls at the INVESTIGATING call (#1800)"); opus-5, opus-5-5 and
+    # fable-5-1 on 2026-10-02 (#1800):
     #   opus-5: `thinking: {"type": "disabled"}` 200 beside tool_choice any;
     #     0 thinking tokens under every control.
     #   opus-5-5: omitted 1206 thinking tokens; `output_config.effort: low` 0.
@@ -155,6 +157,11 @@ class AnthropicProvider(BaseLLMProvider):
     #     893 (lowered, not removed).
     #   opus-5-5, fable-5-1: `{"type": "disabled"}` 400 ("is not supported for
     #     this model. Use thinking.type.adaptive and output_config.effort").
+    #   sonnet-5-5 (#3238, 2026-12-03, one call per control on the captured
+    #     iteration-0 body of a turn that failed): omitted 3643 thinking tokens
+    #     of 8000, cut at max_tokens after 57 s (its documented default effort
+    #     is high; not observed); `output_config.effort: low` 0 thinking, 1615
+    #     output tokens, the schema answer whole in 12 s.
     # Keyed by the EXACT (family, version) `_claude_version` parses, not by a
     # ceiling: a cell moves only on a measured cell. Every other model, an
     # unparseable id included, is sent no control, because an unmeasured
@@ -170,6 +177,7 @@ class AnthropicProvider(BaseLLMProvider):
         ("opus", (5, 0)): _OFF_DISABLED,
         ("opus", (5, 5)): _OFF_EFFORT_LOW,
         ("fable", (5, 1)): _OFF_EFFORT_LOW,
+        ("sonnet", (5, 5)): _OFF_EFFORT_LOW,
     }
     # Model ids whose request shape has been logged: one line per model id per
     # process, not one per call.
@@ -351,8 +359,9 @@ class AnthropicProvider(BaseLLMProvider):
         Modes (from ProviderConfig.thinking_mode, default None → off):
         - "off"/None: thinking off. Each model is sent the control measured for
           it: ``{"type": "disabled"}`` on opus-5, ``output_config.effort:
-          "low"`` on opus-5-5 and fable-5-1 (on fable-5-1 that lowers thinking
-          rather than removing it), and no key on every model not measured
+          "low"`` on opus-5-5, fable-5-1 and sonnet-5-5 (on fable-5-1 that
+          lowers thinking rather than removing it), and no key on every model
+          not measured
           either way. This is the shipped default.
         - "adaptive": ``{"type": "adaptive"}`` — the mechanism on Claude 4.6+
           (``budget_tokens`` is deprecated on 4.6 and a 400 on 4.7+; the
@@ -371,8 +380,9 @@ class AnthropicProvider(BaseLLMProvider):
         A configuration that cannot leave ``_THINKING_MIN_ANSWER_TOKENS`` for
         the visible answer is never sent: the call is downgraded to the
         model's thinking-off control, with a warning naming it. That control
-        removes thinking on opus-5 and opus-5-5 but only lowers it on
-        fable-5-1, and on an unmeasured model it is no key, so there the
+        removed thinking where measured on opus-5, opus-5-5 and sonnet-5-5
+        but only lowers it on fable-5-1, and on an unmeasured model it is no
+        key, so there the
         downgraded call can still think inside ``max_tokens``. An unknown mode
         is thinking off too, with the same naming.
         """
