@@ -6,11 +6,12 @@ The reading is narrow. The password side must be made of regex atoms, one of
 them not a backreference, with no literal; a class must be negated over
 punctuation and ``\\w`` escapes only, or plain with a named set (a range
 starting at ``a``, ``A``, ``0`` or ``1``, a ``\\w`` escape, a POSIX class) and
-no two letters or digits outside a range. A password that is itself written
-as such a regex (``[a-z]+``) is read as one: that is the reading's limit. A
-real password in a sed's replacement, raw or JSON-escaped, stays a block:
-the regex URL's host swallows the replacement URL's ``scheme:``, and that URL
-is judged in its place."""
+no two letters or digits outside a range. A letter or digit of any script is
+never punctuation. A password that is itself written as such a regex
+(``[a-z]+``) is read as one: that is the reading's limit. A real password in
+a sed's replacement, raw or in any JSON spelling of ``/``, stays a block: the
+regex URL's host swallows the replacement URL's ``scheme:``, and that URL,
+read decoded, is judged in its place."""
 
 from __future__ import annotations
 
@@ -43,6 +44,7 @@ MASKING = [
     # JSON-escaped replacements holding no password.
     r"""{"cmd": "sed 's|https://([^:]+):([^@]+)@|https:\/\/\\1:***@|g'"}""",
     r"""{"log": "{\"cmd\": \"sed 's|https://[^:]+:[^@]+@|https:\/\/***@|g'\"}"}""",
+    r"""{"cmd": "sed 's|postgres://([^:]+):([^@]+)@|postgres:\/\/\\1:***@|g'"}""",
 ]
 
 
@@ -97,9 +99,44 @@ def test_a_real_password_in_the_replacement_is_refused(line):
     assert errors
 
 
+#: The replacement's ``//`` in JSON spellings, raw ``/`` among them, inside a
+#: JSON string whose sed is quoted with ``\"``.
+SLASHES = [
+    "//",
+    r"\/\/",
+    r"\u002f\u002f",
+    r"\u002F\u002F",
+    r"/\u002F",
+    r"\u002F/",
+    r"\/\u002F",
+    r"\u002F\/",
+]
+
+
+@pytest.mark.parametrize("scheme", ["https", "redis", "postgres"])
+@pytest.mark.parametrize("slashes", SLASHES)
+@pytest.mark.parametrize(
+    "replacement, real",
+    [
+        ("admin:hunter2@", True),
+        ("\\\\1:hunter2@", True),
+        ("\\\\1:***@", False),
+        ("***@", False),
+    ],
+)
+def test_an_escaped_replacement_is_judged_decoded(scheme, slashes, replacement, real):
+    line = (
+        f'{{"cmd": "sed \\"s|{scheme}://[^:]+:[^@]+@|{scheme}:{slashes}'
+        f'{replacement}|g\\""}}'
+    )
+    errors, warnings = find_security_hazards(_body(line))
+    assert (bool(errors), bool(warnings)) == (real, not real)
+
+
 #: Passwords that look like a regex but are not one under the reading: a
-#: literal on the password side, a bracketed word (hyphenated or negated), a
-#: range of mixed kinds or out of order, or only backreferences.
+#: literal on the password side, a bracketed word (hyphenated or negated, in
+#: any script), a range of mixed kinds or out of order, or only
+#: backreferences.
 LOOK_ALIKES = [
     "app:p@ss(w0rd)",
     "app:[hunter2]x",
@@ -119,6 +156,13 @@ LOOK_ALIKES = [
     "app:[a-Z]+",
     r"app:\1",
     r"app:\1\2",
+    "app:[^пароль]+",
+    "app:[^密码]+",
+    r"app:[^\п\а]+",
+    "app:[a-zпароль]+",
+    "app:[0-9密码]+",
+    "app:[^κωδικός]+",
+    "app:[a-zçé]+",
 ]
 
 
@@ -138,13 +182,11 @@ def test_a_password_of_backreferences_alone_is_refused():
 
 #: Stated limits: these masking forms are still refused, as before #3240.
 #: The first's URL runs on through the replacement (``\1:***@``), so its
-#: userinfo is no regex; so does the third's, whose replacement's ``://`` is
-#: JSON-escaped and so ends no database URL's userinfo; the second's ``\K``
-#: and lookahead are no regex atoms. A runbook writes them another way.
+#: userinfo is no regex; the second's ``\K`` and lookahead are no regex
+#: atoms. A runbook writes them another way.
 LIMITS = [
     r"sed -E 's|(postgres://[^:]+):[^@]+@|\1:***@|g' app.log",
     r"grep -oP 'mysql://\w+:\K[^@]+(?=@)' app.log",
-    r"""{"cmd": "sed 's|postgres://([^:]+):([^@]+)@|postgres:\/\/\\1:***@|g'"}""",
 ]
 
 
@@ -157,10 +199,12 @@ def test_the_stated_limits_are_still_refused(line):
 #: The gate's input bound, in characters (``runbook_gate``).
 _INPUT_BOUND = 100_000
 #: Hostile userinfos: a run of atoms that fails at its end, on either side; a
-#: class left open; a chain of swallowed schemes, raw and escaped. A grammar
-#: whose alternatives overlap (``[^a-z]`` read as both negated and ranged)
-#: is exponential in the first row, and one that retries an open class from
-#: each of its characters is quadratic in the open-class rows.
+#: class left open; a chain of swallowed schemes, raw and escaped; regex URLs
+#: followed by ``//`` with and without a separator after. A grammar whose
+#: alternatives overlap (``[^a-z]`` read as both negated and ranged) is
+#: exponential in the first row, one that retries an open class from each of
+#: its characters is quadratic in the open-class rows, and a re-read window
+#: that misses a spelling of the separator is quadratic in the ``\u002f`` row.
 _GROWTH_UNITS = [
     ("postgres://u:", "[^a-z]+", "!@db/x"),
     ("postgres://u:", "[^:]+", "!@db/x"),
@@ -173,6 +217,10 @@ _GROWTH_UNITS = [
     ("postgres://u:[^", ":", "@db/x"),
     ("", "postgres://[^:]+:[^@]+@x", ""),
     ('{"c": "', "https://[^:]+:[^@]+@xhttps:\\/\\/[^:]+:[^@]+@x", '"}'),
+    ("", "https://[^:]+:[^@]+@x//", ""),
+    ('{"c": "\\"', "https:\\u002f\\u002f[^:]+:[^@]+@x//", '\\""}'),
+    ("https://[^:]+:[^@]+@x//", "a", ""),
+    ('{"c": "\\"https://[^:]+:[^@]+@x//', "a", '\\""}'),
 ]
 
 

@@ -398,8 +398,8 @@ _MAX_LINES_LISTED = 10
 # ``[hunter-2]`` or ``[^hunter2]`` is no class. Every part is atomic or
 # possessive, and no two alternatives start alike: linear on any input.
 _RX_QUANTIFIER = r"(?:[*+]\??|\{\d++,\d*+\}\??)"
-_RX_PUNCT = r"(?:[^A-Za-z0-9\s\\\[\]]|\\[^A-Za-z0-9\s])"
-_RX_LONE = r"[A-Za-z0-9](?![A-Za-z0-9-])"
+_RX_PUNCT = r"(?:[^\w\s\\\[\]]|_|\\(?:[^\w\s]|_))"
+_RX_LONE = r"[A-Za-z0-9](?![^\W_]|-)"
 _RX_NAMED = r"(?:a-[a-z]|A-[A-Z]|0-[0-9]|1-[1-9]|\[:[a-z]++:\]|\\[wsdWSD])"
 _RX_CLASS = (
     rf"\[(?:\^(?:{_RX_PUNCT}|\\[wsdWSD])++|(?!\^)(?:{_RX_PUNCT}|{_RX_LONE})*+"
@@ -413,9 +413,8 @@ _RX_ATOM = rf"(?>{_RX_NOT_BACKREF}|\\[1-9])"
 _REGEX_USERINFO_RE = re.compile(
     rf"(?:{_RX_ATOM}++|[A-Za-z0-9_.-]*+):(?:\\[1-9])*+{_RX_NOT_BACKREF}{_RX_ATOM}*+"
 )
-#: A URL's ``//`` and its ``scheme://`` separator, raw or JSON-escaped.
-_SLASHES_RE = re.compile(r"/\\*/")
-_URL_SEPARATOR_RE = re.compile(r":\\*/\\*/")
+#: Whitespace, or a URL's ``://`` in any JSON spelling of ``:`` and ``/``.
+_WINDOW_END_RE = re.compile(r"\s|(?::|\\+u003[aA])(?:\\*/|\\+u002[fF]){2}")
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -445,11 +444,11 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
     return text[prefix.end() :] if prefix else text
 
 
-def _regex_userinfo(content: str, span: RedactionSpan) -> bool:
-    """Whether a credential URL's whole userinfo (``//`` to the last ``@``)
-    is a regex (``_REGEX_USERINFO_RE``): judged whole, as ``[^:]`` holds the
-    ``:`` that ``_secret_portion`` cuts at."""
-    userinfo = json_unescaped(content[span.start : span.end]).split("//", 1)[-1]
+def _regex_userinfo(url: str) -> bool:
+    """Whether a decoded credential URL's whole userinfo (``//`` to the last
+    ``@``) is a regex (``_REGEX_USERINFO_RE``): judged whole, as ``[^:]``
+    holds the ``:`` that ``_secret_portion`` cuts at."""
+    userinfo = url.split("//", 1)[-1]
     return _REGEX_USERINFO_RE.fullmatch(userinfo[: userinfo.rfind("@")]) is not None
 
 
@@ -530,27 +529,29 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
             and _key_material_after_begin(content, span.start + begin.end())
             >= _KEY_MATERIAL_MIN
         )
-    if entity_type in ("DATABASE_URL", "CREDENTIAL_URL") and _regex_userinfo(
-        content, span
-    ):
-        # A regex holds no credential. Its host stops at a ``/``, so it can
-        # end in the next URL's ``scheme:``, a sed's replacement (#3240): that
-        # URL, read from the ``@`` to the separator after its own, its JSON
-        # escapes decoded (``https:\/\/``), is judged in its place. One step
-        # only: a URL that one swallows starts past this span, a detection of
-        # its own.
-        if not _SLASHES_RE.match(content, span.end):
-            return False
-        at = content.rfind("@", span.start, span.end) + 1
-        after = _URL_SEPARATOR_RE.search(content, span.end + 2)
-        content = json_unescaped(content[at : after.start() if after else None])
+    if entity_type in ("DATABASE_URL", "CREDENTIAL_URL"):
+        # Read decoded, from the span on to the next whitespace or URL
+        # separator in any JSON spelling (``://``, ``:\/\/``, ``:\u002f\u002f``),
+        # so the window ends where the next URL's would start (#3240).
+        end = _WINDOW_END_RE.search(content, span.end)
+        text = json_unescaped(content[span.start : end.start() if end else None])
         shape = next(p for p in _SHAPE_PATTERNS if p.entity_type == entity_type)
-        swallowed = shape.regex.search(content)
-        if swallowed is None or swallowed.start() >= span.end - at:
-            return False
-        span = RedactionSpan(swallowed.start(), swallowed.end(), entity_type)
-        if _regex_userinfo(content, span):
-            return False
+        first = shape.regex.match(text)
+        if first and _regex_userinfo(first.group()):
+            # A regex holds no credential. Its host stops at a ``/``, so it
+            # can end in the next URL's ``scheme:``, a sed's replacement: that
+            # URL is judged in its place. One step only: a URL that one
+            # swallows starts past this span, a detection of its own.
+            at = text.rfind("@", 0, first.end()) + 1
+            swallowed = shape.regex.search(text, at)
+            if not text.startswith("//", first.end()) or (
+                swallowed is None or swallowed.start() >= first.end()
+            ):
+                return False
+            if _regex_userinfo(swallowed.group()):
+                return False
+            content = text
+            span = RedactionSpan(swallowed.start(), swallowed.end(), entity_type)
     portion = _secret_portion(entity_type, content, span)
     if not portion:
         return False  # a URL with a user and no password holds no credential
