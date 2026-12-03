@@ -128,6 +128,12 @@ SWALLOWED = [
     # The view is the whole text: a value on the next line is still read.
     ("db_password=abc,password=\nhunter2", "hunter2"),
     ("token=abc;token: bcd;token: cde;token: hunter2 ok", "hunter2"),
+    # A key a character or two into its span: the stand-in takes the outer
+    # key's separator too (#3229's own row 3).
+    ("token=x1;token: hunter2 ok", "hunter2"),
+    ("db_password=ab,password: hunter2 ok", "hunter2"),
+    ("pwd=a;pwd: zz ok", "zz"),
+    ("token=;token: zz ok", "zz"),
     # Case-folding letters: `İ` lower-cases to two characters.
     *[
         (f"user={c}lker db_password=abc,password: hunter2 ok", "hunter2")
@@ -163,12 +169,9 @@ def test_a_secret_after_an_exempt_quoted_value_stays_read():
         # A key glued by a word character: ``.``, ``-``, ``_`` and alphanumerics
         # join a word, so the view backs up to the span's start.
         "db_password=abc.password: hunter2 ok",
-        # A key under four characters into its span: no room for a stand-in
-        # nothing reads (``<X>``), so the span is not blanked.
-        "db_password=ab,password: hunter2 ok",
     ],
 )
-def test_the_stated_limits_read_as_main(text, monkeypatch):
+def test_the_stated_limit_reads_as_main(text, monkeypatch):
     for patterns in _SETS.values():
         spans = find_redaction_spans(text, patterns)
         assert spans == _main([text], patterns, monkeypatch)[0]

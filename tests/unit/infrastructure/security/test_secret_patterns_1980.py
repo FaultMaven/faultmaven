@@ -2438,9 +2438,8 @@ def _view_faults(text: str, patterns, reference: list) -> list:
     """What the view (#3229) gets wrong, judged by the reference alone, never
     by how the view is written. A key a reference span swallowed starts a
     trigger's word after a character the stated limit does not join (not a
-    letter, digit, ``_``, ``.`` or ``-``), at least four characters into the
-    span (the stated limit: room for a stand-in). Every character the
-    reference covers stays covered; a run of added characters starts after a
+    letter, digit, ``_``, ``.`` or ``-``). Every character the reference
+    covers stays covered; a run of added characters starts after a
     span that swallowed a key (none is read from in front of one); and what
     the reference reads in the text from a span's last key on, past the span
     and on the key's line, is covered."""
@@ -2457,7 +2456,7 @@ def _view_faults(text: str, patterns, reference: list) -> list:
                 text[key - 1].isalnum() or text[key - 1] in "_.-"
             ):
                 key -= 1
-            if span.start + 4 <= key < span.end:
+            if span.start < key < span.end:
                 keys.append(key)
         if keys:
             first = span.start if first is None else first
@@ -3613,6 +3612,8 @@ _PACK = (
 #: families are not run on runbook bodies (#2012); this pins their precision
 #: on real procedure text, which the conversion preprocessor and logs see.
 #: A suffixed key (#3201) adds three, code and an awk program, not secrets.
+#: The view of #3229 adds one: a placeholder a `sed` expression glues `/'` to,
+#: after the key a `.*/` run swallowed, as main reads that key on its own.
 _KEYED_ON_THE_PACK = [
     ("aws-iam-role-assumption-failure.md", 417, "TOKEN", "file://token.jwt"),
     ("aws-secrets-manager-throttling.md", 146, "SECRET", "cache.get_secret_string('my-secret-name')"),
@@ -3620,6 +3621,7 @@ _KEYED_ON_THE_PACK = [
     ("aws-secrets-manager-throttling.md", 197, "TOKEN", 'os.environ["AWS_SESSION_TOKEN"]}'),
     ("azure-vm-boot-failure.md", 58, "PASSWORD", "P@ssw0rd1234!"),
     ("datadog-agent-no-metrics.md", 102, "API_KEY", ".*/api_key:"),
+    ("datadog-agent-no-metrics.md", 102, "API_KEY", "<VALID_API_KEY>/'"),
     ("datadog-agent-no-metrics.md", 145, "API_KEY", '$DD_API_KEY"'),
     ("efs-mount-failure.md", 51, "TOKEN", '$TOKEN"'),
     ("eks-cluster-authentication.md", 26, "TOKEN", "AccessDenied:"),
@@ -3629,7 +3631,7 @@ _KEYED_ON_THE_PACK = [
 ]  # fmt: skip
 
 
-def test_the_keyed_families_read_twelve_spans_of_the_shipped_bodies():
+def test_the_keyed_families_read_thirteen_spans_of_the_shipped_bodies():
     keyed = tuple(p for p in SECRET_PATTERNS if p.names_a_value)
     bodies = sorted(_PACK.rglob("*.md"))
     assert len(bodies) == 91

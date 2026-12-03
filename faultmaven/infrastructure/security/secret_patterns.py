@@ -1669,8 +1669,7 @@ def find_redaction_spans(
     level, one view of the text is read too: each span's part before the
     last trigger in it is a stand-in (``_swallowed``), and what that view
     reads adds, typed as the raw reading typed it. A key glued by a word
-    character (``abc.password:``, ``abc_password:``), or under four characters
-    into its span (``ab,password:``), stays in the run.
+    character (``abc.password:``, ``abc_password:``) stays in the run.
     """
     return _find(text, patterns, 0)
 
@@ -1738,9 +1737,6 @@ _KEY_TRIGGERS = sorted({t for pattern in SANITIZER_PATTERNS for t in pattern.tri
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
 _KEY_TRIGGER_FOLDED = _Deferred(_KEY_TRIGGER.pattern, re.IGNORECASE)
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
-#: The shortest stand-in nothing reads: ``<X>``, a placeholder (``_PLACEHOLDER``
-#: needs a letter); ``<>`` or a bare ``X`` would be read, a quote before it too.
-_SHORTEST_STAND_IN = 3
 
 
 def _keys_in(text: str) -> Tuple[Any, str]:
@@ -1768,9 +1764,9 @@ def _swallowed(
 ) -> List[RedactionSpan]:
     """``spans`` settled with what ``_read`` finds in one view of ``text``
     (#3229): in each span, the part before the last trigger that starts in it
-    (with the word it is in) is written as ``_masked`` writes a stand-in, then
-    a blank (``<XX…X> ``), so a key a value run swallowed is a key again and
-    nothing reads the stand-in. What the view finds from the first such key
+    (with the word it is in), and up to four characters before the span, is
+    written as ``_masked`` writes a stand-in, then a blank (``<XX…X> ``), so a
+    key a value run swallowed is a key again and nothing reads the stand-in. What the view finds from the first such key
     on adds, naming a value. A text holding fewer than two triggers, or no
     such key, is not read again. The triggers are the shipped grammar's,
     whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
@@ -1790,9 +1786,12 @@ def _swallowed(
         key = last
         while key > span.start and text[key - 1] in _WORD_CHARS:
             key -= 1
-        if key - span.start > _SHORTEST_STAND_IN:  # room for a stand-in and a blank
-            stand_in = "<" + "X" * (key - span.start - 3) + ">"
-            pieces += [text[position : span.start], stand_in, " "]
+        # Up to four characters before the span (the outer key's separator)
+        # join the stand-in, so the shortest is still ``<X> ``.
+        start = min(span.start, key - 4)
+        if last >= 0 and key > span.start and start >= position:
+            stand_in = "<" + "X" * (key - start - 3) + ">"
+            pieces += [text[position:start], stand_in, " "]
             position, first = key, first or key
     if not pieces:
         return spans
