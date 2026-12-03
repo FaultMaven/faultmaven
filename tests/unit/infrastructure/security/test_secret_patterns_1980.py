@@ -2598,6 +2598,11 @@ def _cost(sanitizer):
     )
 
 
+#: A secret held in JSON strings one level past ``_DECODED_LEVELS``.
+_PAST_THE_LEVELS = json.dumps({"password": "a b"})
+for _ in range(secret_patterns._DECODED_LEVELS + 1):
+    _PAST_THE_LEVELS = json.dumps({"log": _PAST_THE_LEVELS})
+
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
 #: escalation, if those cannot decide). Every payload stays under ~256 KB.
@@ -2761,6 +2766,22 @@ _HOSTILE = {
     "suffix-inner-keys": (lambda n: "password_x=" + "apassword=" * n, 64, 1),
     "suffix-long-value": (lambda n: "password_x=" + "pass" * n, 128, 1),
     "suffix-two-phases": (lambda n: "password2=10.0.0.5mysql -phunter2 " * n, 32, 1),
+    # #3212: the decoded reading. An unterminated literal of `\"` runs; many
+    # short literals and one long one, all read in one pass; nesting past the
+    # levels read; one run of backslashes.
+    "decoded-open-literal": (lambda n: '{"log":"password=' + '\\"a' * n, 64, 1),
+    "decoded-short-literals": (
+        lambda n: '{"k":"{\\"password\\":\\"x\\"}"} ' * n,
+        16,
+        1,
+    ),
+    "decoded-long-literal": (
+        lambda n: '{"log":"' + '\\"token\\": \\"x y\\", ' * n + '"}',
+        16,
+        1,
+    ),
+    "decoded-deep-nesting": (lambda n: (_PAST_THE_LEVELS + "\n") * n, 2, 1),
+    "decoded-backslash-run": (lambda n: '"password=' + "\\" * n + '"x\\"', 512, 1),
 }
 
 
@@ -3236,7 +3257,8 @@ _MYSQL_COSTS = [
         'mysql "-p<PASSWORD_0123456789abcdef>","db"',
         ['<PASSWORD_0123456789abcdef>","db"'],
     ),
-    ('{"x": "[\\"mysql\\", \\"-pS3cret\\"]"}', []),
+    # #3212: a list inside a JSON string, read by the decoded reading.
+    ('{"x": "[\\"mysql\\", \\"-pS3cret\\"]"}', ["S3cret"]),
 ]
 
 

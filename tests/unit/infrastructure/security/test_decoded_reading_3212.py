@@ -1,0 +1,332 @@
+"""#3212: the decoded reading. Where a text holds a JSON-escaped quote, each
+JSON string literal holding an escape is decoded and read by the same
+grammar, its spans mapped back to the raw text and settled with the raw
+reading's. The raw reading (``secret_patterns._read``, main's) is unchanged,
+so these tests compare against it in this tree: P1 never less than it, P2
+nested secrets read, P3 mapped spans on escape boundaries, P4 idempotency on
+both real replace shapes, and ``may_match`` clearing only texts with no
+span."""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+
+import pytest
+
+from faultmaven.infrastructure.security import secret_patterns
+from faultmaven.infrastructure.security.redaction import DataSanitizer
+from faultmaven.infrastructure.security.secret_patterns import (
+    SANITIZER_PATTERNS,
+    SECRET_PATTERNS,
+    find_redaction_spans,
+    may_match,
+)
+from faultmaven.modules.knowledge.domain.services.preparation import (
+    redact_sensitive_content,
+)
+from tests.unit.infrastructure.security.test_secret_patterns_1980 import (
+    _JWT,
+    _SK,
+    NEGATIVE,
+)
+
+pytestmark = [pytest.mark.unit, pytest.mark.security]
+
+BS = "\\"
+_SETS = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}
+_SEEDS = (1, 2, 3)
+
+
+@pytest.fixture(scope="module")
+def sanitizer() -> DataSanitizer:
+    return DataSanitizer()
+
+
+def _covered(spans) -> set:
+    return {i for s in spans for i in range(s.start, s.end)}
+
+
+def _raw(text: str, patterns) -> list:
+    """Main's reading: the raw reading alone, in this tree."""
+    return secret_patterns._read(text, patterns, [], set())
+
+
+def _nest(obj, depth: int, **dumps) -> str:
+    """``obj`` as JSON, then held as a string ``depth`` times, as a container
+    log writes a JSON line."""
+    text = json.dumps(obj, **dumps)
+    for _ in range(depth):
+        text = json.dumps({"log": text})
+    return text
+
+
+# --- the corpora: glued, plain and realistic nested --------------------------
+
+_KEYS = ["password", "db_password", "failed_password", "token", "api_key", "secretId",
+         "password2", "pwd", "secret", "Authorization", "user", "token_type",
+         "client_secret", "PGPASSWORD"]  # fmt: skip
+_QUOTES = ['"', "'", BS + '"', BS + "'", BS * 3 + '"', BS * 2 + '"', "`", ""]
+_SEPARATORS = [": ", ":", "=", " = ", " => ", ":\n    ", ": |\n    "]
+_SECRETS = ["hunter2", "a b", "hun" + BS * 3 + '"ter2', "C:" + BS + "x" + BS, "x" + BS,
+            "a`b", _SK, _JWT, "S3cr3t!x"]  # fmt: skip
+_OTHERS = ["${DB_PASS}", "<DB_PASS>", "null", "0", "520", "12345", "false", "",
+           "10.0.0.5", "Bearer abc123def456ghi789", "?", "********", "<PASSWORD_ab12>",
+           "[REDACTED:password]", "Abc", "/x"]  # fmt: skip
+_TAILS = ["", " ", ",", ", ", "}", '}"}', BS + "n", "\n", ".", "`", "` then", ";", ")",
+          BS + '"', '"', BS + "n  ", " x", "10.0.0.5", ",{", BS + '",', BS + '""',
+          BS + '"}', BS + '""' + ",", BS + "t"]  # fmt: skip
+_PREFIXES = ["", "", '{"log":"', "msg=", '{"msg":"x ', BS + "n", 'echo "', "export "]
+
+
+def _glued(seed: int, n: int = 600) -> list:
+    """Keys, key and value quotes, separators, values and tails glued 1 to 3
+    at a time, behind a prefix that may open a JSON string (the design
+    critique's glued fuzz and the strict glue fuzz, together)."""
+    rng, out = random.Random(f"3212-glued-{seed}"), []
+    for _ in range(n):
+        prefix = rng.choice(_PREFIXES)
+        text = prefix + ("{" if rng.random() < 0.3 else "")
+        for _ in range(rng.randint(1, 3)):
+            kq, vq = rng.choice(_QUOTES), rng.choice(_QUOTES)
+            text += kq + rng.choice(_KEYS) + kq + rng.choice(_SEPARATORS) + vq
+            text += rng.choice(_SECRETS + _OTHERS)
+            text += (vq if rng.random() < 0.85 else "") + rng.choice(_TAILS)
+        out.append(text + ('"}' if prefix.startswith("{") else ""))
+    return out
+
+
+_COMPACT = {"separators": (",", ":")}
+_OTHER_VALUES = ["bob", True, None, 3, "a b", [1, 2]]
+
+
+def _render(obj: dict, rng: random.Random) -> str:
+    """``obj`` as JSON (default, compact or indented), a Python repr, logfmt
+    (values quoted or bare), YAML-like lines or dotenv."""
+    style = rng.randrange(6)
+    if style == 0:
+        return json.dumps(obj, **rng.choice([{}, _COMPACT, {"indent": 2}]))
+    if style == 1:
+        return repr(obj)
+    if style == 2:
+        return " ".join(f"{k}={json.dumps(v)}" for k, v in obj.items())
+    if style == 3:
+        return " ".join(f"{k}={v}" for k, v in obj.items())
+    if style == 4:
+        return "\n".join(f"{k}: {json.dumps(v)}" for k, v in obj.items())
+    return "\n".join(f'{k.upper()}="{v}"' for k, v in obj.items())
+
+
+def _plain(seed: int, n: int = 400) -> list:
+    """A secret that starts with what an exemption reads whole, then a mark,
+    then more, under a secret key, rendered one level deep at most."""
+    rng, out = random.Random(f"3212-plain-{seed}"), []
+    shapes = ["no", "true", "null", "${X}", "<a>", "?", "$1", "****", "1234", "/x",
+              "ns/nm", "expired", "hun"]  # fmt: skip
+    marks = ['"', "'", "`", ",", ".", "}", ";", "", BS + "n", " ", BS]
+    for _ in range(n):
+        obj: dict = {}
+        for _ in range(rng.randint(1, 3)):
+            if rng.random() < 0.6:
+                value = rng.choice(shapes) + rng.choice(marks)
+                obj[rng.choice(_KEYS[:9])] = value + rng.choice([" way", "ter2", ""])
+            else:
+                obj[rng.choice(["user", "msg", "n"])] = rng.choice(_OTHER_VALUES)
+        text = _render(obj, rng)
+        out.append(json.dumps({"log": text}) if rng.random() < 0.5 else text)
+    return out
+
+
+def _nested(seed: int, n: int = 400) -> list:
+    """Realistic output: a rendered object held 1 to 3 times in a JSON log
+    line, a JSON string or a logfmt field."""
+    rng, out = random.Random(f"3212-nested-{seed}"), []
+    secrets = ["hunter2", "correct horse battery", 'hun"ter2', "C:\\x\\y", "a`b", _SK]
+    keys = ["password", "token", "api_key", "secretId", "client_secret", "user", "msg"]
+    for _ in range(n):
+        obj = {}
+        for key in rng.choices(keys, k=3):
+            pool = _OTHER_VALUES + ([] if key in ("user", "msg") else secrets)
+            obj[key] = rng.choice(pool)
+        text = _render(obj, rng)
+        for _ in range(rng.randint(1, 3)):
+            wrap = rng.randrange(3)
+            if wrap == 0:
+                text = json.dumps({"log": text, "stream": "stdout"})
+            else:
+                text = ("ts=1 msg=" if wrap == 1 else "") + json.dumps(text)
+        out.append(text)
+    return out
+
+
+def _escaped_negatives() -> list:
+    """Every negative line escaped once and twice, and held in a JSON string
+    at depths 1 and 2."""
+    return [
+        form
+        for line in NEGATIVE
+        for form in (
+            json.dumps(line)[1:-1],
+            json.dumps(json.dumps(line))[1:-1],
+            json.dumps({"log": line}),
+            json.dumps({"log": json.dumps({"msg": line})}),
+        )
+    ]
+
+
+def _corpus(seed: int) -> list:
+    return _glued(seed) + _plain(seed) + _nested(seed)
+
+
+# --- P1: never less than main ------------------------------------------------
+
+
+@pytest.mark.parametrize("seed", _SEEDS)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_every_character_the_raw_reading_covers_stays_covered(name, seed):
+    patterns = _SETS[name]
+    lost, added = [], 0
+    for text in _corpus(seed) + (_escaped_negatives() if seed == 1 else []):
+        main = _covered(_raw(text, patterns))
+        new = _covered(find_redaction_spans(text, patterns))
+        if main - new:
+            lost.append(text)
+        added += bool(new - main)
+    assert lost == []
+    assert added > 50  # the decoded reading reads something in each corpus
+
+
+def test_a_text_without_an_escaped_quote_is_read_raw():
+    """No ``\\"``, no decoded reading: main's spans exactly."""
+    texts = [t for seed in _SEEDS for t in _corpus(seed) if BS + '"' not in t]
+    assert len(texts) > 500
+    for patterns in _SETS.values():
+        for text in texts:
+            assert find_redaction_spans(text, patterns) == _raw(text, patterns)
+
+
+# --- P2: nested secrets are read ---------------------------------------------
+
+#: (text, each secret the decoded reading must cover whole).
+NESTED = [
+    ('{"log":"{\\"password\\":\\"correct horse\\"}"}', ["correct horse"]),
+    ('{"msg":"login user=bob password=\\"correct horse\\""}', ["correct horse"]),
+    ('{"args":["--password=\\"Abc\\"","S3cr3tQ"]}', ["Abc", "S3cr3tQ"]),
+    ('{\\"url\\":\\"redis:\\/\\/bob:hunter2pw@db\\"}', ["bob:hunter2pw"]),
+    *[
+        (_nest({"password": "correct horse", "user": "bob"}, d), ["correct horse"])
+        for d in (1, 2, 3, 4)
+    ],
+    (_nest({"password": "correct horse"}, 2, indent=2), ["correct horse"]),
+    # `\uXXXX` in the key and in the value, `\n` inside a value.
+    ('{"log":"{\\"pass\\u0077ord\\":\\"correct horse\\"}"}', ["correct horse"]),
+    ('{"log":"{\\"password\\":\\"corr\\u0065ct horse\\"}"}', ["corr\\u0065ct horse"]),
+    ('{"log":"password: \\"x\\"\\ntoken: hunter2tok"}', ["hunter2tok"]),
+    # A key the raw run swallows: the decoded `\n` ends that run.
+    ('{"log":"\\"db_password\\" = abc\\ndb_password = hunter2"}', ["abc", "hunter2"]),
+    # A window cut mid-literal: its first line starts inside the literal.
+    ('password\\":\\"hunter2\\"}","stream":"stdout"}', ["hunter2"]),
+    # A cut window inverts no other line: each line starts again.
+    (
+        'x\\"}","a":"b"}\n{"log":"{\\"token\\":\\"t0ken-v4lue\\"}"}',
+        ["t0ken-v4lue"],
+    ),
+    ('{"x": "[\\"mysql\\", \\"-pS3cret\\"]"}', ["S3cret"]),
+]
+
+
+@pytest.mark.parametrize("text,secrets", NESTED)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_nested_secret_is_read(name, text, secrets):
+    covered = _covered(find_redaction_spans(text, _SETS[name]))
+    for secret in secrets:
+        at = text.index(secret)
+        assert set(range(at, at + len(secret))) <= covered, secret
+
+
+def test_main_left_the_nested_secrets_in_clear():
+    """The reason for the pass: main's reading leaves each of these in clear."""
+    for text, secrets in NESTED[:1] + NESTED[3:9]:
+        main = _covered(_raw(text, SANITIZER_PATTERNS))
+        at = text.index(secrets[0])
+        assert not set(range(at, at + len(secrets[0]))) <= main, text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"log":"{\\"password\\":\\"<DB_PASS>\\"}"}',
+        '{"log":"{\\"password\\":\\"${DB_PASS}\\",\\"token\\":null}"}',
+        '{"log":"{\\"failed_password\\":520}"}',
+        # An undefined escape, a short `\u`, a lone surrogate: kept raw.
+        '{"log":"{\\"msg\\":\\"C:\\x \\u12 \\ud800 done\\"}"}',
+    ],
+)
+def test_a_decoded_value_an_exemption_covers_is_not_read(text):
+    assert find_redaction_spans(text, SANITIZER_PATTERNS) == []
+
+
+def test_past_the_levels_a_text_is_read_raw():
+    """``_DECODED_LEVELS`` (4): a secret five levels deep is read as main reads
+    it, which is not at all."""
+    text = _nest({"password": "correct horse"}, secret_patterns._DECODED_LEVELS + 1)
+    assert find_redaction_spans(text, SANITIZER_PATTERNS) == []
+
+
+# --- P3: mapped spans start and end on escape boundaries ---------------------
+
+#: A JSON escape; the backslash of an undefined one is text.
+_ESCAPE = re.compile(r'\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])')
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_mapped_span_starts_and_ends_on_escape_boundaries(name):
+    patterns, checked = _SETS[name], 0
+    for text in _corpus(1) + [t for t, _ in NESTED]:
+        inside = set()
+        for start, end in secret_patterns._literals(text):
+            for escape in _ESCAPE.finditer(text, start, end):
+                inside.update(range(escape.start() + 1, escape.end()))
+        for first, negative_last, *_ in secret_patterns._decoded_candidates(
+            text, patterns, 0
+        ):
+            assert first not in inside and -negative_last not in inside, text
+            checked += 1
+    assert checked > 300
+
+
+# --- P4: a second pass changes nothing ---------------------------------------
+
+
+def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
+    """The sanitizer's keyed ``<TYPE_digest>`` (``redaction.py``) and the
+    knowledge marker ``[REDACTED:type]`` (``preparation.py``), each on its
+    own output, the literals now holding placeholders included."""
+    changed = []
+    texts = [t for seed in _SEEDS for t in _corpus(seed)] + _escaped_negatives()
+    for text in texts + [t for t, _ in NESTED]:
+        for path in (
+            lambda x: sanitizer.apply_regex_redaction(x, {}),
+            lambda x: redact_sensitive_content(x)[0],
+        ):
+            once = path(text)
+            if path(once) != once:
+                changed.append(text)
+    assert changed == []
+
+
+# --- may_match clears only a text with no span -------------------------------
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_may_match_clears_only_escaped_text_with_no_span(name):
+    patterns = _SETS[name]
+    texts = _escaped_negatives() + _nested(1) + _glued(1) + [t for t, _ in NESTED]
+    cleared = [t for t in texts if not may_match(t, patterns)]
+    assert len(cleared) > 100
+    assert [t for t in cleared if find_redaction_spans(t, patterns)] == []
+    # A decoded literal's trigger counts: `redis:\/\/` holds no `://`.
+    url = NESTED[3][0]
+    assert not secret_patterns._may_match_raw(url, patterns)
+    assert may_match(url, patterns)

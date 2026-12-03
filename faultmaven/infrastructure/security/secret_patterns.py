@@ -3,6 +3,7 @@ uses (#1980). Standard library only: the document preparation worker imports
 it without the sanitizer's HTTP client and settings (#2622)."""
 
 import bisect
+import itertools
 import re
 import string
 from dataclasses import dataclass, field
@@ -1102,7 +1103,19 @@ _SKIPS: Dict[int, Tuple[Sequence[RedactionPattern], Any, Tuple[Any, ...], bool]]
 def may_match(text: str, patterns: Sequence[RedactionPattern]) -> bool:
     """False only where ``_detect`` skips every pattern, so
     ``find_redaction_spans(text, patterns)`` is empty: no index maps no
-    view, and a pattern with neither triggers nor hint is always scanned."""
+    view, and a pattern with neither triggers nor hint is always scanned.
+    The decoded reading's literals are asked the same, level by level."""
+    return _may_match(text, patterns, 0)
+
+
+def _may_match(text: str, patterns: Sequence[RedactionPattern], level: int) -> bool:
+    if _may_match_raw(text, patterns):
+        return True
+    decodes = level < _DECODED_LEVELS and '\\"' in text
+    return decodes and _may_match(_decoded(text)[0], patterns, level + 1)
+
+
+def _may_match_raw(text: str, patterns: Sequence[RedactionPattern]) -> bool:
     skip = _SKIPS.get(id(patterns))
     if skip is None or skip[0] is not patterns:
         union = sorted({t for pattern in patterns for t in pattern.triggers})
@@ -1635,10 +1648,61 @@ def find_redaction_spans(
     phase. One union would lose a span main found: in
     ``password2=10.0.0.5mysql -phunter2`` the suffixed key's value masks
     ``mysql``, which main's masked round read.
+
+    Then, where the text holds a JSON-escaped quote, the decoded reading
+    (#3212): each JSON string literal holding an escape is decoded and read
+    the same way, its literals in turn, ``_DECODED_LEVELS`` deep. Its spans
+    map back to the raw characters they were decoded from, whole escapes,
+    and join the candidates, which settle again; it reads the masked text too,
+    as a second pass reads it, while it adds. It only adds, so every character
+    the raw reading covers stays covered. An escaped and an unescaped copy of
+    one value are two raw values: a keyed placeholder tells them apart.
     """
+    return _find(text, patterns, 0)
+
+
+def _find(
+    text: str, patterns: Sequence[RedactionPattern], level: int
+) -> List[RedactionSpan]:
+    """``find_redaction_spans`` on a text ``level`` decodings deep."""
     if not text:
         return []
     candidates: List[_Candidate] = []
+    scanned: Set[int] = set()
+    spans = _read(text, patterns, candidates, scanned)
+    if level >= _DECODED_LEVELS or '\\"' not in text:
+        return spans
+    # The raw text, then the masked text, as a second pass reads it: a span
+    # over a quote changes which literals there are.
+    view = text
+    for _round in range(_MAX_MASKED_ROUNDS):
+        ends = [span.end for span in spans]
+        added = [
+            candidate
+            for candidate in _decoded_candidates(view, patterns, level)
+            if not _within_a_span(spans, ends, candidate[0], -candidate[1])
+        ]
+        if added:
+            candidates += added
+            spans = _settle(text, patterns, candidates, scanned)
+        elif view is not text or not spans:
+            break
+        view = _masked(text, spans)
+    return spans
+
+
+def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) -> bool:
+    index = bisect.bisect_right(ends, a)
+    return index < len(spans) and spans[index].start <= a and b <= ends[index]
+
+
+def _read(
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    candidates: List[_Candidate],
+    seen: Set[int],
+) -> List[RedactionSpan]:
+    """The raw reading, both phases; ``seen`` gets the patterns scanned."""
     cached = _PHASES.get(id(patterns))
     if cached is None or cached[0] is not patterns:
         suffixed = frozenset(i for i, p in enumerate(patterns) if p.suffix)
@@ -1651,12 +1715,14 @@ def find_redaction_spans(
         cached = _PHASES[id(patterns)] = (patterns, suffixed, rest, twins)
     _patterns, suffixed, rest, twins = cached
     scanned = _detect(text, patterns, candidates=candidates, only=rest)
+    seen |= scanned
     spans = _settle(text, patterns, candidates, scanned)
     if not suffixed:
         return spans
     if twins is not None and not any(patterns[i].triggers in twins for i in scanned):
         return spans
     present = _detect(text, patterns, candidates=candidates, only=suffixed)
+    seen |= present
     if not present:
         return spans
     return _settle(text, patterns, candidates, scanned | present)
@@ -1704,6 +1770,119 @@ def _settle(
         first = spans[bisect.bisect_right(ends, start)]
         candidates.append((start, -stop, -1, first.entity_type, False))
     return _merge(candidates, text)
+
+
+# --- the decoded reading: JSON string literals (#3212) ------------------------
+
+#: How many levels of JSON string literals the decoded reading opens: a log
+#: line holding JSON that holds JSON is two. Past them a text is read raw.
+_DECODED_LEVELS = 4
+#: What the literal scanner stops at: a quote, a backslash, a newline.
+_LITERAL_MARK = _Deferred(r'["\\\n]', 0)
+#: A JSON ``\\u`` escape: a surrogate pair, or one code unit.
+_JSON_U_ESCAPE = _Deferred(
+    r"\\u(?:([dD][89abAB]HH)\\u([dD][c-fC-F]HH)|(HHHH))".replace("H", "[0-9a-fA-F]"),
+    0,
+)
+_UNESCAPED = dict(zip('"\\/bfnrt', '"\\/\b\f\n\r\t'))
+#: What joins the decoded literals, read in one pass: no pattern reads across
+#: a blank line, nor a block or a private key across a `-----` line.
+_BETWEEN = "\n\n-----\n\n"
+#: A decoded piece: its text, raw ``(start, end)``, and whether it is plain (each
+#: character its own), one escape (each character all of it) or ``_BETWEEN``.
+_Piece = Tuple[str, int, int, Optional[bool]]
+
+
+def _literals(text: str) -> List[Tuple[int, int]]:
+    """``(start, end)`` of the body of each JSON string literal in ``text``
+    holding an escape, in one pass, no regex (an unterminated literal is
+    linear): a backslash escapes what follows it, and a newline ends a
+    literal, as no literal holds one. A line whose first quote is an escaped
+    one starts inside a literal (an escaped body written out, or a window cut
+    mid-literal), any other outside. A literal open at the line's end or the
+    text's (a cut window) is read to there."""
+    found: List[Tuple[int, int]] = []
+    # ``opened``: the body's start, -1 outside; ``maybe``: no quote yet on
+    # this line, so it is inside only if its first quote is escaped.
+    opened, escaped, skip, maybe = 0, False, 0, True
+    for mark in _LITERAL_MARK.finditer(text):
+        at = mark.start()
+        if at < skip:
+            continue
+        char, after = text[at], text[at + 1 : at + 2]
+        if char == "\\" and after != "\n":
+            escaped, maybe, skip = True, maybe and after != '"', at + 2
+        elif char == '"' and (opened == -1 or maybe):
+            opened, escaped, maybe = at + 1, False, False
+        else:  # a closing quote, or the line's end (a newline, `\` before one)
+            if opened != -1 and escaped and not maybe:
+                found.append((opened, at))
+            line = char != '"'
+            opened, escaped, maybe = (at + 1 if line else -1), False, line
+    if opened != -1 and escaped and not maybe:
+        found.append((opened, len(text)))
+    return found
+
+
+def _decoded(text: str) -> Tuple[str, List[int], List[_Piece]]:
+    """The literals ``_literals`` finds, each decoded per JSON, joined by
+    ``_BETWEEN``; the decoded start of each piece; and the pieces
+    (``_Piece``). What JSON does not define is kept raw, never raised: a
+    lone surrogate as one escape, the backslash of ``\\x`` or ``\\u12`` as
+    text."""
+    pieces: List[_Piece] = []
+    for start, end in _literals(text):
+        if pieces:
+            pieces.append((_BETWEEN, start, start, None))
+        position = start
+        while position < end:
+            slash = text.find("\\", position, end)
+            stop = end if slash == -1 else slash
+            if stop > position:
+                pieces.append((text[position:stop], position, stop, True))
+            if stop == end:
+                break
+            value = _UNESCAPED.get(text[slash + 1 : slash + 2])
+            escape = None if value else _JSON_U_ESCAPE.match(text, slash, end)
+            if not (value or escape):  # undefined: the backslash is text
+                pieces.append(("\\", slash, slash + 1, True))
+                position = slash + 1
+                continue
+            position = escape.end() if escape else slash + 2
+            if escape and escape.group(1):
+                high, low = int(escape.group(1), 16), int(escape.group(2), 16)
+                value = chr(0x10000 + (high - 0xD800) * 0x400 + low - 0xDC00)
+            elif escape and not 0xD800 <= int(escape.group(3), 16) < 0xE000:
+                value = chr(int(escape.group(3), 16))
+            pieces.append((value or text[slash:position], slash, position, False))
+    starts = list(itertools.accumulate(len(piece[0]) for piece in pieces))
+    return "".join(piece[0] for piece in pieces), [0] + starts, pieces
+
+
+def _decoded_candidates(
+    text: str, patterns: Sequence[RedactionPattern], level: int
+) -> List[_Candidate]:
+    """Each span of the decoded reading (``find_redaction_spans``) of
+    ``text``'s literals, all read in one pass, mapped to the raw characters
+    it covers in each literal, whole escapes. A candidate names a value: it
+    never stands as a token in ``_merge``, so it cannot drop a raw span."""
+    found: List[_Candidate] = []
+    decoded, starts, pieces = _decoded(text)
+    for span in _find(decoded, patterns, level + 1):
+        index = bisect.bisect_right(starts, span.start) - 1
+        ranges: List[List[int]] = []
+        while index < len(pieces) and starts[index] < span.end:
+            _, first, last, plain = pieces[index]
+            if plain:  # the part of it the span covers
+                last = first + min(span.end - starts[index], last - first)
+                first += max(span.start - starts[index], 0)
+            if plain is not None and ranges and ranges[-1][1] == first:
+                ranges[-1][1] = last
+            elif plain is not None:
+                ranges.append([first, last])
+            index += 1
+        found += [(a, -b, len(patterns), span.entity_type, True) for a, b in ranges]
+    return found
 
 
 def redact_spans(
