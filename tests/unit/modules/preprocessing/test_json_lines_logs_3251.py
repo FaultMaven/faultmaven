@@ -609,3 +609,87 @@ def test_json_lines_no_reading_types_are_asked_not_typed_config():
 
     assert result.classification_failed is True
     assert result.suggested_types[0] == DataType.LOGS_AND_ERRORS
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "filename,source",
+    [("notes.md", FILE), ("notes.rst", FILE), ("notes.txt", FILE), (MINTED, PASTE)],
+    ids=["md", "rst", "txt", "paste"],
+)
+def test_a_documentation_extension_or_paste_is_not_asked_as_a_near_miss(
+    filename, source
+):
+    """The near-miss bypasses only the config rules, which never type a
+    documentation extension or a paste, so these are not asked logs first."""
+    content = "Status: open\nOwner: sre\n" + _records(
+        lambda i: {"ts": _iso(i), "user": "u", "amount": i}, 6
+    )
+
+    result = DataClassifier().classify(filename, content, source_metadata=source)
+
+    asked_logs_first = result.classification_failed and (
+        result.data_type == DataType.LOGS_AND_ERRORS
+    )
+    assert not asked_logs_first
+
+
+@pytest.mark.unit
+async def test_a_near_miss_json_upload_keeps_a_configs_redaction():
+    """Main typed it config, so its secrets were redacted; asked, it keeps
+    that redaction until the user answers (#3251)."""
+    from faultmaven.container.providers.infrastructure import create_extractors
+    from faultmaven.modules.preprocessing.preprocessing_service import (
+        PreprocessingService,
+    )
+
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    content = "\n".join(
+        json.dumps({"event": "Signed Up", "api_token": token, "timestamp": _iso(i)})
+        for i in range(60)
+    )
+    service = PreprocessingService(classifier=DataClassifier(), **create_extractors())
+
+    result = await service.classify_and_extract(
+        content=content, filename="events.json", principal="u1"
+    )
+
+    assert result.extraction_method == "raw_passthrough"
+    assert token not in result.structural_index
+    assert "[REDACTED]" in result.structural_index
+
+
+@pytest.mark.unit
+def test_a_span_with_a_level_is_not_a_log():
+    """A span records its parent; a level beside it does not make it a log."""
+    content = _records(
+        lambda i: {
+            "timestamp": _iso(i),
+            "level": "info",
+            "operationName": "GET /x",
+            "spanId": f"s{i}",
+            "parentSpanId": "p",
+        }
+    )
+
+    result = DataClassifier().classify("spans.jsonl", content, source_metadata=FILE)
+
+    assert not _typed_a_log(result)
+
+
+@pytest.mark.unit
+def test_an_envoy_reset_with_camel_case_flags_is_a_log():
+    """No response is status 0 beside Envoy's flags, in either spelling."""
+    content = _records(
+        lambda i: {
+            "start_time": _iso(i),
+            "method": "GET",
+            "path": "/x",
+            "response_code": 0,
+            "responseFlags": "UC",
+        }
+    )
+
+    result = DataClassifier().classify("envoy.json", content, source_metadata=FILE)
+
+    assert _typed_a_log(result)

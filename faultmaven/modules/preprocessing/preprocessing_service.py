@@ -356,6 +356,16 @@ def _redacts(extractor: object) -> bool:
     return getattr(type(extractor), "REDACTS_SECRETS", False) is True
 
 
+def _redacts_any(extractors: dict, classification, *types) -> bool:
+    """Whether the upload is stored as a declaring extractor's would be: its
+    type or guess declares redaction, or, uncertain, one of the types it is
+    put to the user as does. An upload that may be a config keeps a config's
+    redaction until the user says otherwise (#3179, #3251)."""
+    if classification.classification_failed:
+        types = (*types, *(classification.suggested_types or ()))
+    return any(_redacts(extractors.get(t)) for t in types)
+
+
 def _keep_unparsed_content(
     extraction: ExtractionResult,
     content: str,
@@ -795,7 +805,10 @@ class PreprocessingService:
                 content=content,
                 metadata={"passthrough": True, "source_type": "small_file"},
             )
-            if _redacts(self.extractors.get(detailed_data_type)):  # a config, #3179
+            # ``epoch_policy_type`` is the guess ``_settle_uncertain`` set aside.
+            if _redacts_any(
+                self.extractors, classification, detailed_data_type, epoch_policy_type
+            ):
                 extraction = await asyncio.to_thread(_redacted_passthrough, extraction)
             return self._build_result(
                 content=content,
@@ -829,7 +842,16 @@ class PreprocessingService:
             # questions ("what columns/structure was detected?"). Without this,
             # the placeholder text alone has no concrete data for the agent to
             # cite — it can only repeat the suggested types.
-            preview_block = _build_content_preview(filename, content)
+            # Redacted before the preview cuts its lines, which can cut a
+            # secret short of what the grammar reads (#3251).
+            previewed = content
+            if _redacts_any(self.extractors, classification, detailed_data_type):
+                previewed = (
+                    await asyncio.to_thread(
+                        kept_upload, content, MAX_STORED_EXTRACT_CHARS, redact=True
+                    )
+                )[0]
+            preview_block = _build_content_preview(filename, previewed)
             # This text is not internal: it lands on ``summary`` and
             # ``structural_index``, so it is rendered into <summary> and
             # <file_extract> for the model AND appended verbatim to

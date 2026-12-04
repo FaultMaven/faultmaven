@@ -110,14 +110,18 @@ def _digest(*parts) -> str:
 
 
 class _Uncertain:
-    """A classifier whose verdict is an uncertain config."""
+    """A classifier whose verdict is uncertain: a config guess by default."""
+
+    def __init__(self, guess=DataType.STRUCTURED_CONFIG, suggested=None):
+        self.guess, self.suggested = guess, suggested
 
     def classify(self, filename, content, **kwargs):
         return ClassificationResult(
-            data_type=DataType.STRUCTURED_CONFIG,
+            data_type=self.guess,
             confidence=0.3,
             source="rule_based",
             classification_failed=True,
+            suggested_types=self.suggested,
         )
 
 
@@ -137,7 +141,9 @@ ORACLE = {
     "busy": "4031b923abed0ccece08d3b2a3673bfec49470cc68a5f8443b3c00e030367121",
     "error": "1e225828bff4a0bc4f8639a621d63e948c8ea70a2ebf4fbe7fe561701f389886",
     "passthrough": "cf9b2c773410eebd4ae0fb9caeb29f23e1ff502627a332427fdb731bbf7b75bc",
-    "uncertain-config": "cf9b2c773410eebd4ae0fb9caeb29f23e1ff502627a332427fdb731bbf7b75bc",
+    "uncertain-non-config": (
+        "cf9b2c773410eebd4ae0fb9caeb29f23e1ff502627a332427fdb731bbf7b75bc"
+    ),
 }
 
 
@@ -152,7 +158,16 @@ async def _oracle_digests(monkeypatch) -> dict[str, str]:
     digests["passthrough"] = _digest(
         *await _passthrough(SMALL, override=DataType.LOGS_AND_ERRORS)
     )
-    digests["uncertain-config"] = _digest(*await _passthrough(SMALL, _Uncertain()))
+    # Uncertain, with no config among its guess and suggestions (#3251).
+    digests["uncertain-non-config"] = _digest(
+        *await _passthrough(
+            SMALL,
+            _Uncertain(
+                DataType.LOGS_AND_ERRORS,
+                [DataType.LOGS_AND_ERRORS, DataType.METRICS_AND_PERFORMANCE],
+            ),
+        )
+    )
     return digests
 
 
@@ -233,6 +248,45 @@ class TestEveryConfigRouteRedacts:
         assert method == "raw_passthrough"
         assert index == _redacted(UNIT)
         assert metadata["secrets_redacted"] == 2
+
+    @pytest.mark.parametrize(
+        "classifier",
+        [
+            _Uncertain(),
+            _Uncertain(
+                DataType.LOGS_AND_ERRORS,
+                [DataType.LOGS_AND_ERRORS, DataType.STRUCTURED_CONFIG],
+            ),
+        ],
+        ids=["config-guess", "config-suggested"],
+    )
+    async def test_an_uncertain_upload_that_may_be_a_config_is_redacted(
+        self, classifier
+    ):
+        """It keeps a config's redaction until the user says otherwise
+        (#3251), though its passthrough is typed unstructured text."""
+        index, method, metadata = await _passthrough(UNIT, classifier)
+
+        assert method == "raw_passthrough"
+        assert index == _redacted(UNIT)
+        assert metadata["secrets_redacted"] == 2
+
+    async def test_a_maybe_config_preview_is_redacted_before_its_line_cut(self):
+        """The clarification preview cuts each line; a token the cut would
+        leave too short for the grammar is redacted first (#3251)."""
+        content = (
+            "y" * (ps._PREVIEW_MAX_LINE_CHARS - 10)
+            + f" {TOKEN}\n"
+            + "".join(f"key{i}: v{i}\n" for i in range(250))
+        )
+        result = await _service(_Uncertain()).classify_and_extract(
+            content=content, filename="unit.cfg", principal="u1"
+        )
+
+        assert result.extraction_method == "classification_failed"
+        assert "Preview:" in result.structural_index
+        assert "ghp_" not in result.structural_index
+        assert "[REDACTE" in result.structural_index
 
     @pytest.mark.parametrize("route", ["unparsed", "timeout", "busy", "error"])
     async def test_a_failed_redaction_withholds_the_content(self, route, monkeypatch):

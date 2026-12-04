@@ -844,11 +844,14 @@ class DataClassifier:
         # JSON lines stamped with a time that no rule above typed, where a
         # config rule below would type them silently: a log in a format the
         # strict reading does not know, or a dataset. Asked, LOGS first
-        # (#3251). Elsewhere such a file already falls to the ask below with
-        # its scored suggestions; a paste is never typed config by these rules.
+        # (#3251); the two rules below are the only ones it bypasses, so a
+        # documentation extension and a paste are untouched.
+        doc_exts_early = {".md", ".rst", ".adoc", ".txt"}
         if (
             not is_paste
-            and (ext in config_exts or config_score >= 2)
+            and (
+                ext in config_exts or (config_score >= 2 and ext not in doc_exts_early)
+            )
             and json_lines_near_miss(content)
         ):
             return ClassificationResult(
@@ -875,7 +878,6 @@ class DataClassifier:
         # constructs like [Anchor] and label: that superficially match config
         # patterns. Guard against the false-positive before checking
         # DOCUMENTATION (step 7).
-        doc_exts_early = {".md", ".rst", ".adoc", ".txt"}
         # Not for a paste: a paste is config only where a config parser
         # reads it, which the shape rules decide (#2361 taxonomy).
         if config_score >= 2 and ext not in doc_exts_early and not is_paste:

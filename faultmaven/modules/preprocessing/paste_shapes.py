@@ -327,7 +327,7 @@ def _strict_event(record: dict) -> bool:
     CLEF line (#3251)."""
     rec = {str(k).lower(): v for k, v in record.items()}
     keys = set(rec)
-    if not _timed(rec):
+    if not _timed(rec) or keys & _PARENT_SPAN_KEYS:
         return False
     for level in (rec[k] for k in _LEVEL_KEYS if k in rec):
         if isinstance(level, str) and (
@@ -355,15 +355,13 @@ def _strict_event(record: dict) -> bool:
     if "eventname" in keys and isinstance(source, str):
         if source.endswith(".amazonaws.com"):
             return True
-    if keys & _PARENT_SPAN_KEYS:
-        return False
     request = rec.get("request")
     verb = any(
         isinstance(rec[k], str) and rec[k] in _HTTP_VERBS
         for k in _HTTP_METHOD_KEYS
         if k in rec
     ) or (isinstance(request, str) and bool(_REQUEST_LINE.match(request)))
-    no_response = "response_flags" in keys
+    no_response = bool(keys & {"response_flags", "responseflags"})
     return verb and any(
         _http_status(rec[k], no_response)
         for k in _HTTP_STATUS_KEYS | {"responsestatus"}
