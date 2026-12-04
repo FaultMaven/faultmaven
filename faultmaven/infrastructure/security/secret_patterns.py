@@ -94,9 +94,10 @@ class RedactionPattern:
     ``find_redaction_spans`` adds it once the rest have settled. Its
     expression is compiled at its first use (``_Deferred``).
 
-    ``keyless`` marks a pattern whose triggers start no key, so the swallowed
-    view does not cut a value at them (``_KEY_TRIGGERS``, #3174): `sg.` sits
-    in `dmesg.` inside a value.
+    ``keyless`` marks a token-scope pattern, read on raw text without a key,
+    so its triggers start no key and the swallowed view does not cut a value
+    at them (``_KEY_TRIGGERS``, #3174): `sg.` sits in `dmesg.` inside a
+    value. A keyed run may still cover its match, harmlessly.
     """
 
     entity_type: str
@@ -929,7 +930,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     _pattern(
         "API_KEY",
         rf"(?:(?<![A-Za-z0-9])|{ESCAPE_BOUNDARY})(?:[rs]k_(?:live|test)_"
-        r"[A-Za-z0-9]{20,}+|whsec_[A-Za-z0-9+/]{20,}+={0,2})",
+        r"[A-Za-z0-9]{20,}+|whsec_(?:[A-Za-z0-9]|[+/](?!whsec_)){20,}+={0,2})",
         0,
         ("rk_live_", "rk_test_", "sk_live_", "sk_test_", "whsec_"),
         keyless=True,

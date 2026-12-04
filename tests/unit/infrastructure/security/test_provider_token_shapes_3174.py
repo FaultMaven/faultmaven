@@ -156,6 +156,8 @@ NEGATIVES = [
     "POST https://discord.com/api/webhooks/1234/TOKEN",
     "AC" + "0123456789abcdef0123456789abcdef",  # a Twilio account SID
     "SK" + "0123456789abcdef0123456789abcdef",  # a Twilio API key SID, declined
+    "whsec_" + "test",  # a stub: under the 20-character minimum
+    "path/whsec_/x",
 ]
 
 
@@ -169,10 +171,17 @@ def test_a_near_miss_is_not_a_kind(text):
     [
         "sk_" + "test_" + "X" * 24,
         ".".join(("SG", "X" * 22, "X" * 43)),
+        ".".join(("SG", "x" * 22, "y" * 43)),
         "AccountName=acct;AccountKey=" + "X" * 86 + "==;EndpointSuffix=x",
         "SharedAccessKeyName=root;SharedAccessKey=" + "X" * 43 + "=",
     ],
-    ids=["stripe", "sendgrid", "azure-account-key", "azure-shared-access-key"],
+    ids=[
+        "stripe",
+        "sendgrid",
+        "sendgrid-x-and-y",
+        "azure-account-key",
+        "azure-shared-access-key",
+    ],
 )
 def test_a_runbook_placeholder_of_a_kind_is_a_warning(placeholder):
     """The runbook scan judges what follows a fixed prefix (``_TOKEN_PREFIX_RE``):
@@ -181,6 +190,22 @@ def test_a_runbook_placeholder_of_a_kind_is_a_warning(placeholder):
     errors, warnings = find_security_hazards(f"Set it to {placeholder}")
     assert errors == []
     assert any("an API key" in warning for warning in warnings)
+
+
+def test_a_real_shaped_runbook_key_is_still_an_error():
+    errors, _ = find_security_hazards(f"Set it to {SENDGRID}")
+    assert any("an API key" in error for error in errors)
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize("joint", ["/", "+"])
+def test_two_joined_webhook_secrets_are_both_read(joint, patterns):
+    """A ``/`` or ``+`` that starts another ``whsec_`` ends the first body,
+    so each secret is its own span and no match reads over the next one."""
+    second = "whsec_" + "Zq7Wm2Kx9Lp4Rt6Yv3BnQ8"
+    text = STRIPE_WEBHOOK + joint + second
+    spans = find_redaction_spans(text, patterns)
+    assert [text[s.start : s.end] for s in spans] == [STRIPE_WEBHOOK, second]
 
 
 @pytest.mark.parametrize(
@@ -260,6 +285,25 @@ def test_a_json_escaped_slash_is_the_named_limit(secret, text):
     assert not any(s.start <= start and start + len(escaped) <= s.end for s in found)
 
 
+def test_a_webhook_secret_is_read_up_to_a_json_escaped_slash():
+    """``whsec_``'s body holds ``/``, so JSON's ``\\/`` ends it: the span stops
+    at the ``\\`` and the tail after it stays in clear, a named limit."""
+    tail = "Zq7Wm2Kx9Lp4Rt6Yv3BnQ8"
+    text = json.dumps({"signing": STRIPE_WEBHOOK + "/" + tail}).replace("/", "\\/")
+    escape = text.index("\\")
+    spans = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert [(text[s.start : s.end], s.end) for s in spans] == [(STRIPE_WEBHOOK, escape)]
+    assert text.index(tail) >= escape + 2
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_a_keyless_pattern_is_a_token_scope_pattern(patterns):
+    """A ``keyless`` pattern reads raw text without a key: its scope is
+    ``token``."""
+    assert all(p.scope == "token" for p in patterns if p.keyless)
+    assert any(p.keyless for p in patterns)
+
+
 def test_the_extractors_numeric_shortcut_stays_on():
     """No added trigger holds ``=`` or only number characters, and no added
     pattern has a hint, so the extractor's computed premise still holds."""
@@ -280,9 +324,13 @@ _HOSTILE = {
     "discord-id-run": lambda n: "discord.com/api/webhooks/" + "1" * n,
     "discord-hook-run": lambda n: "discord.com/api/webhooks/1/" * n,
     "whsec-base64-run": lambda n: "whsec_" + "a+/" * n + "===",
+    "whsec-joined-run": lambda n: "whsec_" + "a" * 20 + "/whsec_" * n,
 }
-#: A shape whose small window is too cheap to decide at 64.
-_SMALL = {"discord-id-run": 256}
+#: A shape that adds one character per unit: too cheap to decide below 4096.
+_SMALL = dict.fromkeys(
+    ("azure-long-value", "stripe-long-body", "sendgrid-long-part", "discord-id-run"),
+    4096,
+)
 
 
 @pytest.mark.parametrize("name", sorted(_HOSTILE))

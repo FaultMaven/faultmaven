@@ -380,7 +380,7 @@ _SHAPE_PLACEHOLDER_RE = re.compile(
       | example[A-Za-z_-]*
       | placeholder[A-Za-z_-]*
       | redacted
-      | x{3,}(?:\.x{3,})?={0,2}  # SendGrid's two parts; base64 padding
+      | x{3,}(?:\.[xy]{3,})?={0,2}  # SendGrid's two parts; base64 padding
       | todo
       | \.\.\.
       | \*+
