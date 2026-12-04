@@ -297,9 +297,7 @@ LIMITS = [
 ]
 
 
-#: A named limit (#3268), main too (each text's spans): a client command
-#: inside quotes with a word after it and no inner key word has no `-p` after
-#: the closing quote read; nor has one in a secret's keyed value read whole.
+#: `S3cret` is not read in these rows, as on main (#3268).
 _P_NOT_READ = [
     ('run "mysql -u root" -pS3cret db', []),
     (
@@ -307,17 +305,13 @@ _P_NOT_READ = [
         ['a mysql -u root password: x"'],
     ),
 ]
-#: With an inner key word the `-p` is read, main too: the inner value's span
-#: ends at the closing quote, and masking it opens the command line.
+#: `x"` and `S3cret` are read here, as on main.
 _P_INNER_KEY = [('run "mysql -u root password: x" -pS3cret', ['x"', "S3cret"])]
-#: Main exempted this keyed value and read only the inner key's value, its
-#: closing quote included (`x"`), so it read `S3cret` too. Here the value is
-#: read whole, closing quote included, its span masks the client word, and
-#: `S3cret` stays in clear.
+#: Main reads `x"` and `S3cret`; here the value is read, not `S3cret` (#3268).
 _P_AFTER_QUOTED = 'secret: "no mysql -u root password: x" -pS3cret db'
-#: A quoted client with nothing after it is followed.
+#: `S3cret` is read here, as on main.
 _P_READ = ['token: "no mysql" -pS3cret']
-#: An unquoted client after a quoted keyed value: its `-p` is read.
+#: `S3cret` is read here, as on main.
 _P_AFTER_KEYED = ['PASSWORD="yes it is" mysqldump -uroot -pS3cret db']
 
 
@@ -386,9 +380,9 @@ def test_a_marker_after_the_closing_quote_reads_the_same_twice():
     assert idempotent(_I2, SANITIZER_PATTERNS, redact_spans)
 
 
-#: An unclosed outer quote: the command family reads as main (#3272).
+#: Nothing is read here, as on main (#3272).
 _UNCLOSED = """mysql "-p'no way out' -pOther db"""
-#: The command family's own `-p` arguments, read as main reads them.
+#: Each row's spans, as on main.
 _P_AS_MAIN = [
     ("mysql -u root -pS3cret db", ["S3cret"]),
     ("mysql -p'S3cret x' db", ["S3cret x"]),
@@ -418,7 +412,7 @@ def test_the_preprocessors_mark_reads_nothing_on_a_second_pass(name, text):
     assert idempotent(text, _SETS[name], redact_spans)
 
 
-#: A `-p` value that is the preprocessor's mark reads as main reads it.
+#: `[REDACTED]` is read here, as on main.
 _P_MARKED = ["mysql -u root -p[REDACTED] db", 'mysql -u root "-p[REDACTED]" db']
 
 
