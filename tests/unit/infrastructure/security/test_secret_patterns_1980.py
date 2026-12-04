@@ -2870,6 +2870,31 @@ _HOSTILE = {
         16,
         1,
     ),
+    # #3231: the first-word pass, each candidate read to the next same quote,
+    # behind a key so it runs: open quotes of every opener and shape, the
+    # other quote inside, escaped quotes, closed and nested expressions,
+    # mixed quotes, quoted values after a key, and a value per line.
+    "first-word-open-subst": (lambda n: "password: " + '"$(a ' * n, 64, 1),
+    "first-word-open-subst-sq": (lambda n: "password: " + "'$(a " * n + '"', 64, 1),
+    "first-word-open-templates": (lambda n: "password: " + '"{{ a ' * n, 64, 1),
+    "first-word-open-paths": (lambda n: "password: " + '"/a ' * n, 64, 1),
+    "first-word-open-references": (lambda n: "password: " + '"<a ' * n, 64, 1),
+    "first-word-dq-then-sq": (lambda n: 'password: "no ' + "'no " * n, 64, 1),
+    "first-word-escaped-quotes": (
+        lambda n: 'password: "no ' + '\\" ' * n + '"',
+        64,
+        1,
+    ),
+    "first-word-open-escapes": (lambda n: 'password: "no \\' * n, 64, 1),
+    "first-word-closed-templates": (lambda n: "password: " + '"{{ a }} ' * n, 64, 1),
+    "first-word-nested-subst": (
+        lambda n: 'password: "$(a ' + "$(a " * n + '"',
+        64,
+        1,
+    ),
+    "first-word-mixed-quotes": (lambda n: "password: " + "\"no '" * n, 64, 1),
+    "first-word-quotes-after-a-key": (lambda n: "password: x " + '"no a" ' * n, 64, 1),
+    "first-word-values": (lambda n: 'password: "no way out"\n' * n, 64, 1),
 }
 
 

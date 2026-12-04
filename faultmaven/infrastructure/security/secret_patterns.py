@@ -590,7 +590,8 @@ _PEM_TRUNCATED_BODY = (
 _I = re.IGNORECASE
 #: `namespace/name`, each part two or more DNS-label characters (`n/a` is a
 #: status, not a namespace).
-_NOT_A_K8S_REF = _not_the_whole_value(r"(?-i:[a-z0-9][-a-z0-9]+/[a-z0-9][-.a-z0-9]+)")
+_K8S_REF = r"(?-i:[a-z0-9][-a-z0-9]+/[a-z0-9][-.a-z0-9]+)"
+_NOT_A_K8S_REF = _not_the_whole_value(_K8S_REF)
 #: A path, the whole value (`PWD=/home/app`, `pwd: ~/src`): the working
 #: directory, not a password — as a title's scrub writes it too, its parts
 #: marked (`PWD=[path][email]`, ``_sanitize_title_content``), so a scrubbed
@@ -656,6 +657,24 @@ def _exempt_to(end: str, part: str) -> str:
         rf"|\$?\{{\{{(?:(?!\}}\}})(?:{part}))*+\}}\}})"
     )
     return rf"(?:{_PORT}|{_STATUS}|{_REFERENCE}|{spaced}){end}"
+
+
+#: A quote opening a value exempt by its first word alone (#3231), as the run
+#: arm of ``_not_the_whole_value`` reads to the first blank: a status word, a
+#: reference, a count or port, a k8s ref or a path, closing punctuation and a
+#: blank, then the same quote on its line. Not a whole exemption
+#: (``_exempt_to``, as a quoted MySQL argument), nor what a pass wrote
+#: (`"<PASSWORD_ab12> x"`: a second pass changes nothing). Linear: each read
+#: stops at the next same quote, escapes unread.
+_SAME = "(?!(?P=quote))"
+_IN_QUOTES = _SAME + r"[^\r\n]"
+_FIRST_WORD = _Deferred(
+    rf"""(?P<quote>["'])(?!{_PLACEHOLDER})(?=(?P<word>(?:{_STATUS}|{_REFERENCE}|{_PORT}"""
+    rf"""|{_K8S_REF}|{_PATH})(?:{_SAME}[.,;:!?)\]}}'"])*+)[ \t])"""
+    rf"(?!{_exempt_to('(?P=quote)', _IN_QUOTES)}|(?:{_K8S_REF}|{_PATH})(?P=quote))"
+    rf"(?=(?:{_IN_QUOTES})*+(?P=quote))",
+    re.IGNORECASE,
+)
 
 
 #: The value as ``_VALUE`` reads it, but its run is a shell word
@@ -1673,10 +1692,16 @@ def find_redaction_spans(
     by a word character (``abc.password:``, ``abc_password:``) stays in it.
     Each decoded level is read by that view too, apart from main's reading
     (``_swallowed_decoded``), and what it adds is merged the same way.
+
+    Last, a quoted value exempt by its first word alone (``_FIRST_WORD``,
+    #3231: `"no way out"`) is read again with that word's first character
+    written `!`, at each decoded level too (``_first_words``), and what the
+    keyed and line patterns read past the word is merged the same way.
     """
     spans = _swallowed(text, patterns, _find(text, patterns, 0))
     with decoding_kept():
-        return _joined(text, patterns, spans, _swallowed_decoded(text, patterns, 0))
+        spans = _joined(text, patterns, spans, _swallowed_decoded(text, patterns, 0))
+        return _joined(text, patterns, spans, _first_words(text, patterns, 0))
 
 
 def _find(
@@ -1841,6 +1866,34 @@ def _swallowed_decoded(
         view = [] if found is spans else found
     below = _swallowed_decoded(decoded, patterns, level + 1)
     return _mapped(view + below, starts, pieces)
+
+
+def _first_words(
+    text: str, patterns: Sequence[RedactionPattern], level: int
+) -> List[RedactionSpan]:
+    """What the keyed and line patterns read of each value ``_FIRST_WORD``
+    opens, its first character written `!` (no shape), from its quote or just
+    after it; at each decoded level too, mapped to raw (``_mapped``)."""
+    found: List[RedactionSpan] = []
+    quoted = ('"' in text or "'" in text) and _may_match_raw(text, patterns)
+    words = _FIRST_WORD.finditer(text) if quoted else ()
+    wanted = {match.end(): match.end("word") for match in words}
+    if wanted:
+        view = list(text)
+        for at in wanted:
+            view[at] = "!"
+        marks = [RedactionSpan(at, at + 1, "") for at in sorted(wanted)]
+        only = {i for i, p in enumerate(patterns) if p.scope in ("keyed", "line")}
+        candidates: List[_Candidate] = []
+        _detect("".join(view), patterns, _lines_of(text, marks), candidates, only)
+        for start, end, _priority, entity_type, named in candidates:
+            at = start if start in wanted else start + 1
+            if named and -end > wanted.get(at, -end):  # past the first word
+                found.append(RedactionSpan(start, -end, entity_type))
+    if level < _DECODED_LEVELS and _may_decode(text, patterns):
+        decoded, starts, pieces = _decoded(text)
+        found += _mapped(_first_words(decoded, patterns, level + 1), starts, pieces)
+    return found
 
 
 def _read(
@@ -2078,7 +2131,7 @@ def read_units(text: str) -> int:
     undercounted (by up to 1.77x, #3212's delta). A text that may take
     ``_swallowed``'s view, read once more, counts twice (#3229); the view at
     each decoded level is charged nothing more. Measured, the worst case of a
-    budget charged this stays at or below main's (#3212, #3229)."""
+    budget charged this stays at or below main's (#3212, #3229, #3231)."""
     units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units

@@ -202,12 +202,16 @@ def test_every_character_the_raw_reading_covers_stays_covered(name, seed):
 
 
 def test_a_text_without_an_escaped_quote_is_read_raw():
-    """No ``\\"``, no decoded reading: main's spans exactly."""
+    """No ``\\"``, no decoded reading: main's spans, joined with what the
+    first-word pass reads (#3231), which reads raw text too and only adds: a
+    quoted value exempt by its first word (`"no way"`) is now read."""
     texts = [t for seed in _SEEDS for t in _corpus(seed) if BS + '"' not in t]
     assert len(texts) > 500
     for patterns in _SETS.values():
         for text in texts:
-            assert find_redaction_spans(text, patterns) == _raw(text, patterns)
+            first = secret_patterns._first_words(text, patterns, 0)
+            raw = secret_patterns._joined(text, patterns, _raw(text, patterns), first)
+            assert find_redaction_spans(text, patterns) == raw
 
 
 # --- P2: nested secrets are read ---------------------------------------------
