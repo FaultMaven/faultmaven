@@ -2895,6 +2895,16 @@ _HOSTILE = {
     "first-word-mixed-quotes": (lambda n: "password: " + "\"no '" * n, 64, 1),
     "first-word-quotes-after-a-key": (lambda n: "password: x " + '"no a" ' * n, 64, 1),
     "first-word-values": (lambda n: 'password: "no way out"\n' * n, 64, 1),
+    "first-word-swallowed-view": (
+        lambda n: "token=abc,token: " + '"no a" ' * n,
+        64,
+        1,
+    ),
+    "first-word-decoded-view": (
+        lambda n: '{"log":"token=abc,token: ' + '\\"no a\\" ' * n + '"}',
+        64,
+        1,
+    ),
 }
 
 

@@ -209,7 +209,8 @@ def test_a_text_without_an_escaped_quote_is_read_raw():
     assert len(texts) > 500
     for patterns in _SETS.values():
         for text in texts:
-            first = secret_patterns._first_words(text, patterns, 0)
+            main = secret_patterns._find(text, patterns, 0)
+            first = secret_patterns._first_words(text, patterns, 0, main)
             raw = secret_patterns._joined(text, patterns, _raw(text, patterns), first)
             assert find_redaction_spans(text, patterns) == raw
 

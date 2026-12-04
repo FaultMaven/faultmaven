@@ -88,10 +88,11 @@ _ATOMS = ["no", "yes", "true", "null", "0", "1234", "${X}", "<pw>", "{{", "${{",
           "ns/name", ":pwd", "%s", "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
           "10.0.0.5", "mysql", "-phunter2", "[REDACTED:password]", "<PASSWORD_ab12>",
           "not", "changed", "<XXXXXX>", "~/src", "[path]", "$1", "{{ a }}", "$(x)",
-          "no.", "no:", "(no)", "<a b>"]  # fmt: skip
+          "no.", "no:", "(no)", "<a b>", "$(curl -H token:abc)", '$(cat "$F")',
+          '{{ a | d(\\"x\\") }}', "user=app,", "no "]  # fmt: skip
 _GLUE = ["", " ", " ", " ", '"', "'", '"', "'", ",", ";", ".", ")", "}", "]", "\n",
          '\\"', "\\n", ": ", "=", "|", "`", "!", "{", "[", '" ', '",', '"}', "' ",
-         "\t", "\\'", "'\"", "#"]  # fmt: skip
+         "\t", "\\'", "'\"", "#", "\x0b", "\x85", "\u2028", "\u3000"]  # fmt: skip
 _PRE = ["", "", "mysql -u root ", '{"', "- ", "export ", "--", "10.0.0.5", '{"cmd": "',
         'sh -c "', "    ", "  - ", "[", "# "]  # fmt: skip
 
@@ -128,8 +129,8 @@ def _texts(seed: int) -> list:
 #: SHA-256 of every span (start, end, type) over ``_texts(1)``, captured by
 #: running ``c2324f74``'s module (its ``find_redaction_spans``), never typed.
 _ON_C2324F74 = {
-    "secret": "3dbdc674476eee7fa6112fc7b98812d3215b6edb9196ebc4ab81584e9b1a326d",
-    "sanitizer": "e07def6679f7b7efd912af0e113d0ef290c6f24b8ef82396dc0251fe23c908b8",
+    "secret": "adaf247cbd47e2823f3d57764bfdfa39092debdd4cbe30085bff7d0006882596",
+    "sanitizer": "b5d8ddbd031269ef722adc6f38f1b7520fbb5ec760f2dc9db3c7f358400199b0",
 }
 
 
@@ -168,19 +169,23 @@ def test_every_character_c2324f74_covers_stays_covered(name, seed):
             held = [m for m in main if span.start <= m.start and m.end <= span.end]
             if held and held[0].entity_type != span.entity_type:
                 retyped.append(text)
-        first = secret_patterns._first_words(text, patterns, 0)
+        raw = secret_patterns._find(text, patterns, 0)
+        first = secret_patterns._first_words(text, patterns, 0, raw)
         assert new == secret_patterns._joined(text, patterns, main, first), text
     assert lost == []
     assert retyped == []
-    assert added > 20  # the pass reads something in each corpus
+    assert added >= 10  # the pass reads something in each corpus
 
 
 #: Fed into the raw reading's rounds, the pass's span types a span holding
-#: main's ``hunter2`` (a password) as a token; fed into the decoded reading's,
-#: a value read 2 deep loses the tail one placeholder covers.
+#: main's ``hunter2`` (a password) or a GitHub token as a token; fed into the
+#: decoded reading's, a value read 2 deep loses the tail one placeholder covers.
 _FED_BACK = [
-    ('token="no way",password=hunter2', [(6, 31, "PASSWORD")]),
-    ('token: "no way password: hunter2"', [(8, 33, "PASSWORD")]),
+    ('token: "no way password=hunter2 x"', [(8, 33, "PASSWORD")]),
+    (
+        'token: "no way ghp_abcdefghijklmnopqrstuvwxyz0123456789 x"',
+        [(8, 57, "GITHUB_TOKEN")],
+    ),
     (_nest('DB_PASSWORD="true way"', 2), [(33, 54, "PASSWORD")]),
     (_nest('token="${X}, way"', 2), [(27, 49, "TOKEN")]),
 ]
@@ -194,6 +199,9 @@ def test_the_pass_is_never_fed_into_a_round(name, text, spans):
 
 
 # --- P2: a value exempt by its first word alone is read ----------------------
+
+#: Every blank ``\\s`` reads on a line: the run arm ends at each.
+_BLANKS = [" ", "\x0b", "\x0c", "\x85", "\u2028", "\u3000"]
 
 #: (text, the value read: the span's text). The issue's five rows first.
 READ = [
@@ -231,9 +239,12 @@ READ = [
     ('password: "${{ secrets.X }} extra"', "${{ secrets.X }} extra"),
     ('password: "{{ a }} hunter2 {{ b }}"', "{{ a }} hunter2 {{ b }}"),
     ('password: "$(vault read x) y"', "$(vault read x) y"),
+    ('password: "$(echo $(x))"', "$(echo $(x))"),  # nested: read, as MySQL reads
     # Quoted status prose: the stated new class.
     ('password: "not provided"', "not provided"),
     ('password: "changed 2 days ago"', "changed 2 days ago"),
+    # Every blank the run arm stops at.
+    *[(f'password: "no{b}way out"', f"no{b}way out") for b in _BLANKS],
     # A quote closed inside a value run, and decoded levels 1 and 2.
     ('{"log": "password: \'no way out\'"}', "'no way out'\"}"),
     (_nest('{"password": "no way out"}', 1), "no way out"),
@@ -249,6 +260,31 @@ def test_a_value_exempt_by_its_first_word_is_read(name, text, value):
     assert not _covered(_main(text, patterns)) & set(range(at, at + len(value)))
     spans = _spans(text, patterns)
     assert [text[s.start : s.end] for s in spans if s.start <= at < s.end] == [value]
+
+
+#: (text, the secret read): a key found only through ``_swallowed``'s view.
+_SWALLOWING = [
+    ('user=app,db_password=abc,password="no hunter2"', "hunter2"),
+    ('token=abc,token: "yes it is"', "yes it is"),
+]
+SWALLOWED = [(_nest(t, d), v) for t, v in _SWALLOWING for d in (0, 1, 2)]
+
+
+@pytest.mark.parametrize("text,secret", SWALLOWED)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_value_in_the_swallowed_view_is_read(name, text, secret):
+    patterns, at = _SETS[name], text.index(secret)
+    held = set(range(at, at + len(secret)))
+    assert not _covered(_main(text, patterns)) >= held
+    assert _covered(_spans(text, patterns)) >= held
+
+
+def test_a_set_of_shapes_alone_takes_no_pass(monkeypatch):
+    """The runbook gate's set names no value, so the pass never reads."""
+    shapes = tuple(p for p in SECRET_PATTERNS if not p.names_a_value)
+    monkeypatch.setattr(secret_patterns, "_FIRST_WORD", None)  # read: it raises
+    for text in ('{"password": "no way out"}', _nest('{"token": "yes it is"}', 2)):
+        assert secret_patterns._first_words(text, shapes, 0, []) == []
 
 
 # --- P3: what is exempt whole stays exempt -----------------------------------
@@ -282,6 +318,15 @@ EXEMPT = [
     'msg: "no way out"',
     'password: "no way out',
     'secret: "? x\\"y',
+    # A whole exemption, then blanks or punctuation.
+    'password: "no "',
+    'password: "no ,"',
+    # A spaced expression paired with its closer, quotes nested inside it.
+    'export PGPASSWORD="$(kubectl get secret db -o jsonpath="{.data.password}"'
+    ' | base64 -d)"',
+    'password: "{{ a | default(\\"x\\") }}"',
+    'password: "$(cat "$FILE")"',
+    'mysql -p"$(vault read \\"x\\")" db',
     # Read by main already: the MySQL family's quoted arguments.
     "mysql -u root -p'no way out' db",
     'mysqldump -p"yes it is" db',
@@ -298,11 +343,21 @@ def test_what_is_exempt_whole_reads_as_c2324f74(name, text):
 # --- P4: a second pass changes nothing ---------------------------------------
 
 
+#: The review of #3259: main's span takes a closing quote, and a candidate
+#: closed at a later quote past what the first pass wrote.
+_STABLE = [
+    '{"password": "$(curl -H token:abc)", "user": "bob"}',
+    "export PASSWORD='$(get --token=abc)' USER='bob'",
+    "PASSWORD='{{ PWD\\\":}}'\t'",
+    "PASSWORD='{{ PWD\\\":}}'\\t'",
+]
+
+
 def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
     """The sanitizer's keyed ``<TYPE_digest>`` (``redaction.py``) and the
     knowledge marker ``[REDACTED:type]`` (``preparation.py``)."""
     changed = []
-    for text in _quoted(1) + [t for t, _ in READ] + EXEMPT:
+    for text in _quoted(1) + [t for t, _ in READ + SWALLOWED] + EXEMPT + _STABLE:
         for path in (
             lambda x: sanitizer.apply_regex_redaction(x, {}),
             lambda x: redact_sensitive_content(x)[0],

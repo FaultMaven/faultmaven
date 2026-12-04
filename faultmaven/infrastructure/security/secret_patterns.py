@@ -659,22 +659,22 @@ def _exempt_to(end: str, part: str) -> str:
     return rf"(?:{_PORT}|{_STATUS}|{_REFERENCE}|{spaced}){end}"
 
 
-#: A quote opening a value exempt by its first word alone (#3231), as the run
-#: arm of ``_not_the_whole_value`` reads to the first blank: a status word, a
-#: reference, a count or port, a k8s ref or a path, closing punctuation and a
-#: blank, then the same quote on its line. Not a whole exemption
-#: (``_exempt_to``, as a quoted MySQL argument), nor what a pass wrote
-#: (`"<PASSWORD_ab12> x"`: a second pass changes nothing). Linear: each read
-#: stops at the next same quote, escapes unread.
+#: A quote opening a value exempt by its first word alone (#3231): a status word,
+#: a reference, a count or port, a k8s ref or a path, punctuation and a blank, then
+#: the same quote on its line, ending the value, nothing a pass wrote before it. Not,
+#: whole, one of them or a paired spaced expression, then blanks or punctuation.
 _SAME = "(?!(?P=quote))"
-_IN_QUOTES = _SAME + r"[^\r\n]"
+_PUNCT = rf"""{_SAME}[.,;:!?)\]}}'"]"""
+_END = rf"(?:{_PUNCT}|(?![\r\n])\s)*+(?P=quote)"
+_OUTER = r"(?!\$?\{\{|\$\()[^\r\n]"  # quotes, but no expression, inside one: linear
 _FIRST_WORD = _Deferred(
-    rf"""(?P<quote>["'])(?!{_PLACEHOLDER})(?=(?P<word>(?:{_STATUS}|{_REFERENCE}|{_PORT}"""
-    rf"""|{_K8S_REF}|{_PATH})(?:{_SAME}[.,;:!?)\]}}'"])*+)[ \t])"""
-    rf"(?!{_exempt_to('(?P=quote)', _IN_QUOTES)}|(?:{_K8S_REF}|{_PATH})(?P=quote))"
-    rf"(?=(?:{_IN_QUOTES})*+(?P=quote))",
+    rf"""(?P<quote>["'])(?!{_PLACEHOLDER})(?=(?P<word>(?:{_STATUS}|{_REFERENCE}"""
+    rf"|{_PORT}|{_K8S_REF}|{_PATH})(?:{_PUNCT})*+)(?![\r\n])\s)"
+    rf"(?!{_exempt_to(_END, _OUTER)}|(?:{_K8S_REF}|{_PATH}){_END})"
+    rf"(?=(?P=word)(?:(?!{_WRITTEN}){_SAME}[^\r\n])*+(?P=quote){_VALUE_END})",
     re.IGNORECASE,
 )
+_WRITTEN_SHAPE = _Deferred(_WRITTEN, 0)
 
 
 #: The value as ``_VALUE`` reads it, but its run is a shell word
@@ -1693,15 +1693,13 @@ def find_redaction_spans(
     Each decoded level is read by that view too, apart from main's reading
     (``_swallowed_decoded``), and what it adds is merged the same way.
 
-    Last, a quoted value exempt by its first word alone (``_FIRST_WORD``,
-    #3231: `"no way out"`) is read again with that word's first character
-    written `!`, at each decoded level too (``_first_words``), and what the
-    keyed and line patterns read past the word is merged the same way.
+    Last, a quoted value exempt by its first word alone (#3231) is read again
+    in the text, that view and each decoded level, merged the same way.
     """
-    spans = _swallowed(text, patterns, _find(text, patterns, 0))
+    spans = _swallowed(text, patterns, main := _find(text, patterns, 0))
     with decoding_kept():
         spans = _joined(text, patterns, spans, _swallowed_decoded(text, patterns, 0))
-        return _joined(text, patterns, spans, _first_words(text, patterns, 0))
+        return _joined(text, patterns, spans, _first_words(text, patterns, 0, main))
 
 
 def _find(
@@ -1796,8 +1794,17 @@ def _swallowed(
     such key, is not read again. The triggers are the shipped grammar's,
     whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
     an ungated set finds what its gated one does."""
-    if not spans or not _may_swallow(text):
+    view = _swallowed_view(text, spans)
+    if view is None:
         return spans
+    found = _read(view[0], patterns, [], set())
+    return _joined(text, patterns, spans, [f for f in found if f.start >= view[1]])
+
+
+def _swallowed_view(text: str, spans: List[RedactionSpan]) -> Optional[Tuple[str, int]]:
+    """The view ``_swallowed`` reads, and where its first key starts."""
+    if not spans or not _may_swallow(text):
+        return None
     keys, view = _keys_in(text)
     pieces: List[str] = []
     position = first = 0
@@ -1821,9 +1828,8 @@ def _swallowed(
             pieces += [text[position:start], stand_in, " "]
             position, first = key, first or key
     if not pieces:
-        return spans
-    found = _read("".join(pieces) + text[position:], patterns, [], set())
-    return _joined(text, patterns, spans, [f for f in found if f.start >= first])
+        return None
+    return "".join(pieces) + text[position:], first
 
 
 def _joined(
@@ -1869,30 +1875,43 @@ def _swallowed_decoded(
 
 
 def _first_words(
-    text: str, patterns: Sequence[RedactionPattern], level: int
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    level: int,
+    main: List[RedactionSpan],
 ) -> List[RedactionSpan]:
-    """What the keyed and line patterns read of each value ``_FIRST_WORD``
-    opens, its first character written `!` (no shape), from its quote or just
-    after it; at each decoded level too, mapped to raw (``_mapped``)."""
+    """What the patterns naming a value read of each value ``_FIRST_WORD``
+    opens (its first character `!`), from its quote or after it, past the word,
+    holding nothing a pass wrote: in ``text``, in the view ``_swallowed`` reads
+    with ``main`` (main's spans), and at each decoded level."""
+    named = {i for i, p in enumerate(patterns) if p.names_a_value}
+    if not named:  # a set of shapes alone (the runbook gate's) reads none
+        return []
     found: List[RedactionSpan] = []
     quoted = ('"' in text or "'" in text) and _may_match_raw(text, patterns)
-    words = _FIRST_WORD.finditer(text) if quoted else ()
-    wanted = {match.end(): match.end("word") for match in words}
-    if wanted:
-        view = list(text)
-        for at in wanted:
+    views = [(text, 0), _swallowed_view(text, main)] if quoted else []
+    for source, first in filter(None, views):
+        read = _masked(source, main) if first == 0 else source  # main's: none
+        words = {m.end(): m.end("word") for m in _FIRST_WORD.finditer(read)}
+        if not words:
+            continue
+        view = list(source)
+        for at in words:
             view[at] = "!"
-        marks = [RedactionSpan(at, at + 1, "") for at in sorted(wanted)]
-        only = {i for i, p in enumerate(patterns) if p.scope in ("keyed", "line")}
+        marks = [RedactionSpan(at, at + 1, "") for at in sorted(words)]
         candidates: List[_Candidate] = []
-        _detect("".join(view), patterns, _lines_of(text, marks), candidates, only)
-        for start, end, _priority, entity_type, named in candidates:
-            at = start if start in wanted else start + 1
-            if named and -end > wanted.get(at, -end):  # past the first word
+        _detect("".join(view), patterns, _lines_of(source, marks), candidates, named)
+        for start, end, _priority, entity_type, _named in candidates:
+            at = start if start in words else start + 1
+            if start >= first and -end > words.get(at, -end):  # past the word
                 found.append(RedactionSpan(start, -end, entity_type))
+    found = [f for f in found if not _WRITTEN_SHAPE.search(text, f.start, f.end)]
     if level < _DECODED_LEVELS and _may_decode(text, patterns):
         decoded, starts, pieces = _decoded(text)
-        found += _mapped(_first_words(decoded, patterns, level + 1), starts, pieces)
+        held = _FIRST_WORD.search(decoded)
+        below = _find(decoded, patterns, level + 1) if held else []
+        below = _first_words(decoded, patterns, level + 1, below)
+        found += _mapped(below, starts, pieces)
     return found
 
 
@@ -2131,7 +2150,7 @@ def read_units(text: str) -> int:
     undercounted (by up to 1.77x, #3212's delta). A text that may take
     ``_swallowed``'s view, read once more, counts twice (#3229); the view at
     each decoded level is charged nothing more. Measured, the worst case of a
-    budget charged this stays at or below main's (#3212, #3229, #3231)."""
+    budget charged this stays at or below main's (#3212, #3229)."""
     units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units
