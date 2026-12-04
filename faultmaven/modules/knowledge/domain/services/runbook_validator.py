@@ -405,6 +405,15 @@ _NOT_BACKREFERENCE_RE = re.compile(r"\\(?![1-9])")
 _SEPARATOR = r"(?::|(?<!\\)\\+u003[aA])(?:\\*/|\\+u002[fF]){2}"
 _SEPARATOR_RE = re.compile(_SEPARATOR)
 _WINDOW_END_RE = re.compile(rf"\s|{_SEPARATOR}")
+#: A backslash another URL's window may keep past JSON decoding (which takes
+#: the JSON escapes) beside a masking regex (#3279): a grep's ``\s \S \d \w
+#: \.`` or a backreference. Any other may hide a ``:`` or ``@``, so it blocks.
+#: Stated limits: the set stays closed to what a grep beside a masking regex
+#: needs, so another BRE or PCRE escape (``\+``, ``\(``, ``\W``) blocks; and a
+#: JSON-escaped URL whose path or query percent-encodes a ``:``, ``@`` or ``/``
+#: (``group%2Fproj``) blocks; other percent escapes warn.
+_UNSAFE_BACKSLASH_RE = re.compile(r"\\(?![sSdw.1-9])")
+_PERCENT_DELIMITER_RE = re.compile(r"%(?:3a|40|2f)", re.IGNORECASE)
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -516,21 +525,43 @@ def _window_is_real(window: str) -> bool:
     return False
 
 
-@functools.lru_cache(maxsize=1)
-def _hides_a_credential(content: str) -> bool:
-    """Whether a URL window of ``content`` holds a credential, a backslash but a
-    backreference, or a separator spelled with one: a masking regex may be all
-    ``main`` blocked it by, as a glued scheme (``-https:``) hides it (#3240)."""
-    for here in _SEPARATOR_RE.finditer(content):
-        end = _WINDOW_END_RE.search(content, here.end())
+def _url_windows(content: str, start: int, end: int) -> Iterator[Tuple[str, str]]:
+    """Each ``://`` in ``content[start:end]`` and the URL window after it."""
+    for here in _SEPARATOR_RE.finditer(content, start, end):
+        stop = _WINDOW_END_RE.search(content, here.end())
         # Up to the next ``://``'s colon: an empty host (``@://``) ends a URL.
-        cut = end.start() + (end.group()[0] == ":") if end else None
-        window = content[here.end() : cut]
-        if "\\" in here.group() or _NOT_BACKREFERENCE_RE.search(window):
-            return True  # a backslash, but a backreference
+        cut = stop.start() + (stop.group()[0] == ":") if stop else None
+        yield here.group(), content[here.end() : cut]
+
+
+@functools.lru_cache(maxsize=1)
+def _holds_a_real_url(content: str) -> bool:
+    """Whether a URL window of ``content`` may hold a credential: a masking
+    regex may be all ``main`` blocked it by, as a glued scheme (``-https:``)
+    hides it (#3240). A window written with a backslash is read JSON-decoded,
+    and blocks if that keeps a backslash outside the benign set or a
+    percent-encoded ``:``, ``@`` or ``/`` (#3279)."""
+    for separator, window in _url_windows(content, 0, len(content)):
         if _window_is_real(window):
             return True
+        if "\\" in separator or "\\" in window:
+            decoded = json_unescaped(window)
+            if (
+                _window_is_real(decoded)
+                or _UNSAFE_BACKSLASH_RE.search(decoded)
+                or _PERCENT_DELIMITER_RE.search(decoded)
+            ):
+                return True
     return False
+
+
+def _escapes_its_url(content: str, span: RedactionSpan) -> bool:
+    """Whether a URL window of this detection, not of another line (#3279),
+    holds a backslash but a backreference, or a separator spelled with one."""
+    return any(
+        "\\" in separator or _NOT_BACKREFERENCE_RE.search(window)
+        for separator, window in _url_windows(content, span.start, span.end)
+    )
 
 
 def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
@@ -539,8 +570,10 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
         portion = _secret_portion(entity_type, content, span)
         if not portion or _is_placeholder(portion):
             return False
-        return not _masks(entity_type, content, span.start) or _hides_a_credential(
-            content
+        return (
+            not _masks(entity_type, content, span.start)
+            or _escapes_its_url(content, span)
+            or _holds_a_real_url(content)
         )
     if entity_type == "PRIVATE_KEY":
         # Key material between the BEGIN line and the END line (or the end of
