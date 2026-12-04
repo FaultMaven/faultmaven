@@ -523,8 +523,8 @@ def get_prompt_for_case(
         prompt_report: When given, set on every build to whether the minimal
             fallback replaced the assembled prompt, as ``kb_rendered`` is
             refilled: the last build is the prompt the model answered from.
-        gathered_results: The text of each result the tool loop's tools
-            returned before tool calling failed: the non-tool
+        gathered_results: The text of each result the tool loop's finding
+            tools returned before tool calling failed: the non-tool
             fallback's rebuild carries them (#3253). The minimal fallback
             prompt does not.
 

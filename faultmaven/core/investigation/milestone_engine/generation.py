@@ -3,9 +3,10 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from faultmaven.config.tenant_context import usable_tenant_id
@@ -141,8 +142,8 @@ STRUCTURED_OUTPUT_MAX_TOKENS_CEILING = 16000
 REFUSAL_OMITTED_FIELDS = frozenset({"evidence_trail"})
 
 
-#: Rebuilds the turn's prompt for the non-tool fallback, carrying the text of
-#: each result the tool loop's tools returned (#3253).
+#: Rebuilds the turn's prompt for the non-tool fallback, carrying the texts
+#: the tool loop's finding tools returned (#3253, ``_carried_results``).
 FallbackPromptBuilder = Callable[[Sequence[str]], str]
 
 
@@ -813,9 +814,9 @@ class StructuredOutputGenerator:
         )
         deep_analysis_count = 0
         # What the finding tools returned, for the non-tool fallback (#3253):
-        # their own output, before the loop's advisories, uncut by the loop's
-        # message bound. Redacted with the prompt it is rebuilt into.
-        gathered: list[str] = []
+        # each tool's data, before the loop's advisories, uncut by the loop's
+        # message bound; made into text only if the loop fails.
+        gathered: list[tuple[str, Any]] = []
 
         # Per-evidence DA failure tracking for auto-vectorization (v5.2)
         # Same pattern as deep_analysis_count above — mechanical counters
@@ -1090,7 +1091,9 @@ class StructuredOutputGenerator:
                         if isinstance(e, TruncationRetryUnaffordable)
                         else None
                     ),
-                    gathered=tuple(gathered),
+                    gathered=await self._carried_results(
+                        gathered, offered_tool_names, redaction_ctx
+                    ),
                 ) from e
 
             # A refusal (#1770), before any tool runs: a CONTENT_FILTER reply
@@ -1184,7 +1187,9 @@ class StructuredOutputGenerator:
                         ),
                         provider=provider_name,
                         model=self.deps.da_model,
-                        gathered=tuple(gathered),
+                        gathered=await self._carried_results(
+                            gathered, offered_tool_names, redaction_ctx
+                        ),
                     )
 
                 # A forced call's reply with no tool call, neither cut nor
@@ -1371,11 +1376,7 @@ class StructuredOutputGenerator:
                             and getattr(tool_result, "success", True)
                             and tool_result.data is not None
                         ):
-                            gathered.append(
-                                self._truncate_tool_result(result_text, func_name)[0]
-                                if len(result_text) > self.TOOL_RESULT_MAX_CHARS
-                                else result_text
-                            )
+                            gathered.append((func_name, tool_result.data))
 
                         # --- Per-evidence DA failure tracking (v5.2) ---
                         # Track search_file empty results and check vectorization
@@ -1726,6 +1727,59 @@ class StructuredOutputGenerator:
         # because the cap means something different here. Left alone
         # deliberately (#1088).
         return text[:cap] + fixed_text_like(text, marker), max(0, len(text) - cap)
+
+    async def _carried_results(
+        self,
+        gathered: list[tuple[str, Any]],
+        offered: frozenset[str],
+        redaction_ctx: Any,
+    ) -> tuple[str, ...]:
+        """The texts the non-tool fallback carries (#3253): each finding tool's
+        data as the loop formats it, without the guidance that names a tool
+        (a top-level text field of a dict result, a line of a text result:
+        the fallback's prompt gives none, #1939), redacted, then cut to the
+        per-result cap, so no cut splits a secret before the redactor sees
+        it. A result left empty is not carried."""
+        if not gathered:
+            return ()
+        registry = self.deps.investigation_tools
+        names = sorted(
+            (
+                offered
+                | {
+                    str(getattr(t, "name", "") or "")
+                    for t in (registry.get_all_tools() if registry else ())
+                }
+            )
+            - {""}
+        )
+        names_tool = re.compile(
+            r"\b(?:" + "|".join(re.escape(n) for n in names) + r")\b"
+            if names
+            else r"(?!)"  # matches nothing
+        )
+        carried = []
+        for tool_name, data in gathered:
+            if isinstance(data, dict):
+                data = {
+                    key: value
+                    for key, value in data.items()
+                    if not (isinstance(value, str) and names_tool.search(value))
+                }
+            text = self._format_tool_result(
+                SimpleNamespace(success=True, data=data, error=None),
+                tool_name=tool_name,
+            )
+            if not isinstance(data, dict):
+                text = "\n".join(
+                    line for line in text.splitlines() if not names_tool.search(line)
+                )
+            text = str.__str__(await case_redacted(text, redaction_ctx))
+            if len(text) > self.TOOL_RESULT_MAX_CHARS:
+                text = self._truncate_tool_result(text, tool_name)[0]
+            if text.strip():
+                carried.append(text)
+        return tuple(carried)
 
     @staticmethod
     def _format_tool_result(result: Any, tool_name: str = "") -> str:

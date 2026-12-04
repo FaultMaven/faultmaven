@@ -1080,9 +1080,9 @@ class ToolCallingUnsupportedError(LLMException):
     measured cost of that call, which the fallback's first attempt must also
     fit before it starts.
 
-    ``gathered`` is what the loop's tools returned before it failed, each
-    result's text in call order, redacted and cut as the model read them. The fallback carries them, so a cause they found is not lost
-    with the loop (#3253).
+    ``gathered`` is what the loop's finding tools returned before it failed,
+    in call order, each redacted and cut to the per-result cap. The fallback
+    carries them, so a cause they found is not lost with the loop (#3253).
     """
 
     def __init__(

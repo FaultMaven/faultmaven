@@ -192,12 +192,14 @@ fails after its tools ran (a send the provider refuses, or a forced schema call
 it will not make), `ToolCallingUnsupportedError.gathered` carries, in call
 order, each successful result of a finding tool (`search_file`,
 `deep_analysis`, `case_evidence_search`, `web_search` and the entity tools),
-as the tool returned it, cut to its per-result cap, before the loop's
-advisories. Not carried: a `kb_qa` answer, whose runbook citations a fallback
-reply cannot confirm; the actions (`vectorize_file`, `reclassify_evidence`),
-whose text directs the next tool call; and refusals and failures. The
-fallback's prompt is rebuilt for no tools with those results in a
-`<tool_results>` block, redacted with the rest of that prompt: one fenced leaf
+formatted as the loop formats it but without the loop's advisories or the
+tool's guidance that names a tool (a dict result's top-level text field, a
+line of a text result), then redacted, then cut to its per-result cap, so no
+cut splits a secret. A result left empty is not carried, nor is a `kb_qa`
+answer, whose runbook citations a fallback reply cannot confirm, an action's
+text (`vectorize_file`, `reclassify_evidence`), which directs the next tool
+call, or a refusal or failure. The fallback's prompt is rebuilt for no tools
+with those results in a `<tool_results>` block: one fenced leaf
 headed by a sentence saying no tool is available now, each result numbered and
 listed newest first, none named by its tool, since the prompt gives none
 (#1939). The advisor rule that lists what may be cited names the block as a

@@ -898,8 +898,8 @@ def build_investigation_context(
     """
     Gather and format context elements within token budget.
 
-    ``gathered_results`` is the text of each result the tool loop's tools
-    returned before tool calling failed, rendered as
+    ``gathered_results`` is the text of each result the tool loop's finding
+    tools returned before tool calling failed, rendered as
     ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
     every other build, it renders nothing.
 
@@ -1095,7 +1095,7 @@ def build_investigation_context(
         # (a personal or team runbook is user text), so the block is fenced
         # with the others.
         _fenced["kb_lookup"] = render_kb_lookup_block(kb_lookup, fence)
-        # Tool output is file and knowledge-base content (#3253).
+        # Tool output is file and web content (#3253).
         _fenced["tool_results"] = _render_gathered_results(gathered_results, fence)
         # Checked as one corpus; the parts are what the templates interpolate.
         return "\n\n".join(part for part in _fenced.values() if part)

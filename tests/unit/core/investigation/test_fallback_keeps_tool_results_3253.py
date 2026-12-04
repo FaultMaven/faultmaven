@@ -10,6 +10,7 @@ own state, named as a source.
 """
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -114,9 +115,8 @@ async def test_the_fallback_is_built_from_what_the_tools_returned(refusal):
 
     assert result.agent_response == "fell back"
     (gathered,) = handed
-    # The tools' own output, in call order, plain text; redacted with the
-    # prompt it is rebuilt into.
-    assert gathered == (FOUND, f"owner {RAW}")
+    # The tools' own output, in call order, redacted, plain text.
+    assert gathered == (FOUND, f"owner {PSEUDONYM}")
     assert all(type(text) is str for text in gathered)
     (single_shot,) = [c for c in calls if not c.get("messages")]
     assert single_shot["prompt"].startswith("REBUILT")
@@ -171,6 +171,116 @@ async def test_only_what_the_finding_tools_found_is_carried():
     )
 
     assert handed == [(FOUND,)]
+
+
+def _tool(name: str) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": name,
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+
+
+async def _carried(
+    names, results, *, registered=(), args='{"query": "q"}', engine_hook=None
+):
+    """Run the loop through one call per name, then fail; what it carried."""
+    calls: list[dict] = []
+
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        if kwargs.get("messages"):
+            n = sum(1 for c in calls if c.get("messages"))
+            if n <= len(names):
+                response = _search_call(f"call_{n}", names[n - 1])
+                response.tool_calls[0].function["arguments"] = args
+                return response
+            raise RuntimeError("400 invalid signature in thinking block")
+        return _schema_call("fell back")
+
+    registry = _registry(*results)
+    registry.get_all_tools.return_value = [
+        SimpleNamespace(name=name) for name in registered
+    ]
+    engine = _engine(generate, registry=registry)
+    if engine_hook:
+        engine_hook(engine)
+    handed: list = []
+    await engine.generator.generate_structured_output(
+        "PROMPT",
+        _Schema,
+        investigation_tools=[_tool(n) for n in dict.fromkeys(names)],
+        tool_context=MagicMock(),
+        redaction_ctx=_MarkingRedaction(),
+        fallback_prompt_builder=lambda gathered: handed.append(gathered) or "REBUILT",
+    )
+    (gathered,) = handed
+    return gathered
+
+
+@pytest.mark.asyncio
+async def test_a_result_is_redacted_before_it_is_cut():
+    """An oversized result is cut to the per-result cap after redaction: cut
+    first, the cap could split a secret into a prefix the redactor no longer
+    matches (review of #3263)."""
+    from faultmaven.core.investigation.milestone_engine.generation import (
+        StructuredOutputGenerator,
+    )
+
+    cap = StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS
+    big = "x" * (cap - 5) + RAW + " tail " * 50
+
+    (text,) = await _carried(["search_file"], [big])
+
+    assert "alice" not in text
+    assert len(text) <= cap + 200  # the cap and its marker
+
+
+@pytest.mark.asyncio
+async def test_guidance_that_names_a_tool_is_not_carried():
+    """A finding tool's own text can direct the loop's next call: a dict
+    result's note, a line of a text answer. The no-tools prompt names no
+    tool (#1939), so that guidance is left out and the finding kept; an
+    answer left with nothing is not carried."""
+    entities = {
+        "entities": [{"entity_value": "ci-deploy", "mention_count": 7}],
+        "note": "Use find_entity with the value to list all evidence.",
+    }
+    answer = "The secret_id was issued at 10:02.\nUse search_file to read more."
+
+    carried = await _carried(
+        ["list_top_entities", "case_evidence_search", "case_evidence_search"],
+        [entities, answer, "search_file reads this case's files, by id."],
+        registered=("find_entity", "search_file"),
+    )
+
+    assert len(carried) == 2
+    assert "ci-deploy" in carried[0] and "find_entity" not in carried[0]
+    assert carried[1] == "The secret_id was issued at 10:02."
+
+
+@pytest.mark.asyncio
+async def test_the_loops_advisory_is_not_carried():
+    """What the loop appends to a search's result for its next step is not
+    the tool's finding."""
+
+    def hook(engine):
+        async def track(**kwargs):
+            return kwargs["result_text"] + "\n[SYSTEM] reactive indexing started"
+
+        engine.generator.vectorizer.track_da_result = track
+
+    (text,) = await _carried(
+        ["search_file"],
+        [FOUND],
+        args='{"query": "q", "evidence_id": "ev-1"}',
+        engine_hook=hook,
+    )
+
+    assert text == FOUND
 
 
 def _case(state: CaseState = CaseState.INVESTIGATING):
