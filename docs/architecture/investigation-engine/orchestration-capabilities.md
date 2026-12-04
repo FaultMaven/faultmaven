@@ -193,12 +193,13 @@ it will not make), `ToolCallingUnsupportedError.gathered` carries, in call
 order, each successful result of a finding tool (`search_file`,
 `deep_analysis`, `case_evidence_search`, `web_search` and the entity tools),
 formatted as the loop formats it but without the loop's advisories or the
-tool's guidance that names a tool (a dict result's top-level text field, a
-line of a text result), then redacted, then cut to its per-result cap, so no
-cut splits a secret. A result left empty is not carried, nor is a `kb_qa`
-answer, whose runbook citations a fallback reply cannot confirm, an action's
-text (`vectorize_file`, `reclassify_evidence`), which directs the next tool
-call, or a refusal or failure. The fallback's prompt is rebuilt for no tools
+tool's advisory fields (`note`, `truncation_note`), then redacted, then cut to
+its per-result cap, so no cut splits a secret. Not carried: an empty
+case-evidence search, which is no finding; a `kb_qa` answer, whose runbook
+citations a fallback reply cannot confirm; an action's text
+(`vectorize_file`, `reclassify_evidence`), which directs the next tool call;
+and a refusal or failure. If preparing them fails, the fallback runs without
+them. The fallback's prompt is rebuilt for no tools
 with those results in a `<tool_results>` block: one fenced leaf
 headed by a sentence saying no tool is available now, each result numbered and
 listed newest first, none named by its tool, since the prompt gives none

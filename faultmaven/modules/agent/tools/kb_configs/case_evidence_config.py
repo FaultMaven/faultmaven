@@ -9,6 +9,17 @@ from typing import Optional
 from faultmaven.config.settings import get_settings
 from faultmaven.modules.agent.tools.kb_config import KBConfig
 
+#: How every empty case-evidence search answer starts (``empty_result_for``).
+EMPTY_RESULT_LEAD = (
+    "No file of this case has been indexed for semantic search, so there was "
+    "nothing to search."
+)
+
+
+def is_empty_result(answer: str) -> bool:
+    """Whether a case-evidence search answer is the empty one: no finding."""
+    return answer.startswith(EMPTY_RESULT_LEAD)
+
 
 class CaseEvidenceConfig(KBConfig):
     """
@@ -99,8 +110,7 @@ class CaseEvidenceConfig(KBConfig):
         """
         min_size = get_settings().agent.vectorization_min_size_bytes
         text = (
-            "No file of this case has been indexed for semantic search, so "
-            "there was nothing to search. Semantic search covers only files of "
+            EMPTY_RESULT_LEAD + " Semantic search covers only files of "
             f"at least {min_size:,} bytes that have been indexed; a smaller "
             "file is never indexed."
         )

@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import re
 import time
 from dataclasses import dataclass
 from types import MappingProxyType, SimpleNamespace
@@ -98,6 +97,9 @@ from faultmaven.infrastructure.security.model_content import (
     model_output,
     non_case_text,
 )
+from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
+    is_empty_result,
+)
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.schema_converter import omit_schema_properties
 
@@ -150,7 +152,9 @@ FallbackPromptBuilder = Callable[[Sequence[str]], str]
 #: The tools whose results the non-tool fallback carries (#3253): what they
 #: return is a finding about the case. Not kb_qa, whose answer brings runbook
 #: citations a fallback reply cannot confirm, nor the actions (vectorize_file,
-#: reclassify_evidence), whose text directs the loop's next tool call.
+#: reclassify_evidence), whose text directs the loop's next tool call. A tool
+#: added here lists in ``_ADVISORY_KEYS`` any field it writes to direct the
+#: loop's next call, and says how its empty answer is told apart.
 _FALLBACK_CARRIED_TOOLS = frozenset(
     {
         "search_file",
@@ -161,6 +165,11 @@ _FALLBACK_CARRIED_TOOLS = frozenset(
         "list_top_entities",
     }
 )
+
+#: The fields a carried dict result loses: what its tool wrote to direct the
+#: loop's next call (list_top_entities' ``note`` names find_entity,
+#: search_file's ``truncation_note`` a parameter), not a finding (#3253).
+_ADVISORY_KEYS = frozenset({"note", "truncation_note"})
 
 
 def _tool_call_ids(messages: list[dict]) -> frozenset[str]:
@@ -1091,9 +1100,7 @@ class StructuredOutputGenerator:
                         if isinstance(e, TruncationRetryUnaffordable)
                         else None
                     ),
-                    gathered=await self._carried_results(
-                        gathered, offered_tool_names, redaction_ctx
-                    ),
+                    gathered=await self._carried_results(gathered, redaction_ctx),
                 ) from e
 
             # A refusal (#1770), before any tool runs: a CONTENT_FILTER reply
@@ -1187,9 +1194,7 @@ class StructuredOutputGenerator:
                         ),
                         provider=provider_name,
                         model=self.deps.da_model,
-                        gathered=await self._carried_results(
-                            gathered, offered_tool_names, redaction_ctx
-                        ),
+                        gathered=await self._carried_results(gathered, redaction_ctx),
                     )
 
                 # A forced call's reply with no tool call, neither cut nor
@@ -1729,57 +1734,40 @@ class StructuredOutputGenerator:
         return text[:cap] + fixed_text_like(text, marker), max(0, len(text) - cap)
 
     async def _carried_results(
-        self,
-        gathered: list[tuple[str, Any]],
-        offered: frozenset[str],
-        redaction_ctx: Any,
+        self, gathered: list[tuple[str, Any]], redaction_ctx: Any
     ) -> tuple[str, ...]:
         """The texts the non-tool fallback carries (#3253): each finding tool's
-        data as the loop formats it, without the guidance that names a tool
-        (a top-level text field of a dict result, a line of a text result:
-        the fallback's prompt gives none, #1939), redacted, then cut to the
-        per-result cap, so no cut splits a secret before the redactor sees
-        it. A result left empty is not carried."""
-        if not gathered:
-            return ()
-        registry = self.deps.investigation_tools
-        names = sorted(
-            (
-                offered
-                | {
-                    str(getattr(t, "name", "") or "")
-                    for t in (registry.get_all_tools() if registry else ())
-                }
-            )
-            - {""}
-        )
-        names_tool = re.compile(
-            r"\b(?:" + "|".join(re.escape(n) for n in names) + r")\b"
-            if names
-            else r"(?!)"  # matches nothing
-        )
-        carried = []
-        for tool_name, data in gathered:
-            if isinstance(data, dict):
-                data = {
-                    key: value
-                    for key, value in data.items()
-                    if not (isinstance(value, str) and names_tool.search(value))
-                }
-            text = self._format_tool_result(
-                SimpleNamespace(success=True, data=data, error=None),
-                tool_name=tool_name,
-            )
-            if not isinstance(data, dict):
-                text = "\n".join(
-                    line for line in text.splitlines() if not names_tool.search(line)
+        data as the loop formats it, without the tool's advisory fields
+        (``_ADVISORY_KEYS``), redacted, then cut to the per-result cap, so no
+        cut splits a secret before the redactor sees it. An empty case-evidence
+        search is no finding and is not carried. Never fails: on an error the
+        fallback runs without them."""
+        try:
+            carried = []
+            for tool_name, data in gathered:
+                if isinstance(data, dict):
+                    data = {k: v for k, v in data.items() if k not in _ADVISORY_KEYS}
+                elif tool_name == "case_evidence_search" and is_empty_result(str(data)):
+                    continue
+                text = self._format_tool_result(
+                    SimpleNamespace(success=True, data=data, error=None),
+                    tool_name=tool_name,
                 )
-            text = str.__str__(await case_redacted(text, redaction_ctx))
-            if len(text) > self.TOOL_RESULT_MAX_CHARS:
-                text = self._truncate_tool_result(text, tool_name)[0]
-            if text.strip():
-                carried.append(text)
-        return tuple(carried)
+                text = str.__str__(await case_redacted(text, redaction_ctx))
+                if len(text) > self.TOOL_RESULT_MAX_CHARS:
+                    text = self._truncate_tool_result(text, tool_name)[0]
+                if text.strip():
+                    carried.append(text)
+            return tuple(carried)
+        except RawModelContentRefused:
+            # A refusal is a programming error, never a fallback (#1998).
+            raise
+        except Exception as exc:  # never break the fallback
+            logger.warning(
+                "fallback tool results not carried (non-fatal): %s",
+                exception_log_name(exc),
+            )
+            return ()
 
     @staticmethod
     def _format_tool_result(result: Any, tool_name: str = "") -> str:

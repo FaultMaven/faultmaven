@@ -185,7 +185,7 @@ def _tool(name: str) -> dict:
 
 
 async def _carried(
-    names, results, *, registered=(), args='{"query": "q"}', engine_hook=None
+    names, results, *, args='{"query": "q"}', engine_hook=None, ctx=None
 ):
     """Run the loop through one call per name, then fail; what it carried."""
     calls: list[dict] = []
@@ -201,11 +201,7 @@ async def _carried(
             raise RuntimeError("400 invalid signature in thinking block")
         return _schema_call("fell back")
 
-    registry = _registry(*results)
-    registry.get_all_tools.return_value = [
-        SimpleNamespace(name=name) for name in registered
-    ]
-    engine = _engine(generate, registry=registry)
+    engine = _engine(generate, registry=_registry(*results))
     if engine_hook:
         engine_hook(engine)
     handed: list = []
@@ -214,7 +210,7 @@ async def _carried(
         _Schema,
         investigation_tools=[_tool(n) for n in dict.fromkeys(names)],
         tool_context=MagicMock(),
-        redaction_ctx=_MarkingRedaction(),
+        redaction_ctx=ctx or _MarkingRedaction(),
         fallback_prompt_builder=lambda gathered: handed.append(gathered) or "REBUILT",
     )
     (gathered,) = handed
@@ -240,26 +236,97 @@ async def test_a_result_is_redacted_before_it_is_cut():
 
 
 @pytest.mark.asyncio
-async def test_guidance_that_names_a_tool_is_not_carried():
-    """A finding tool's own text can direct the loop's next call: a dict
-    result's note, a line of a text answer. The no-tools prompt names no
-    tool (#1939), so that guidance is left out and the finding kept; an
-    answer left with nothing is not carried."""
+async def test_a_tools_advisory_fields_are_not_carried_and_its_findings_are():
+    """What a tool writes to direct the loop's next call is left out by its
+    field (list_top_entities' note names find_entity, search_file's
+    truncation_note a parameter), never by what a value says: a finding that
+    quotes a tool's name, file content included, is carried whole."""
     entities = {
         "entities": [{"entity_value": "ci-deploy", "mention_count": 7}],
         "note": "Use find_entity with the value to list all evidence.",
     }
+    analysis = {
+        "answer": "ERROR find_entity: secret_id expired at 10:02",
+        "excerpts": "10:02 ERROR find_entity: secret_id expired",
+        "confidence": 0.9,
+    }
+    search = {
+        "label": "web_search.log",
+        "query": "search_file",
+        "results_count": 1,
+        "results": [{"line": 40, "content": "x"}],
+        "truncation_note": "Results are capped, use output_format='count'.",
+    }
     answer = "The secret_id was issued at 10:02.\nUse search_file to read more."
 
     carried = await _carried(
-        ["list_top_entities", "case_evidence_search", "case_evidence_search"],
-        [entities, answer, "search_file reads this case's files, by id."],
-        registered=("find_entity", "search_file"),
+        ["list_top_entities", "deep_analysis", "search_file", "case_evidence_search"],
+        [entities, analysis, search, answer],
     )
 
-    assert len(carried) == 2
     assert "ci-deploy" in carried[0] and "find_entity" not in carried[0]
-    assert carried[1] == "The secret_id was issued at 10:02."
+    assert "secret_id expired at 10:02" in carried[1]
+    assert "10:02 ERROR find_entity" in carried[1]
+    assert "In web_search.log" in carried[2] and '"query": "search_file"' in carried[2]
+    assert "output_format" not in carried[2]
+    assert carried[3] == answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("search_file_offered", [True, False])
+async def test_an_empty_case_evidence_search_is_not_carried(search_file_offered):
+    """Its answer says the index held nothing (and names search_file when
+    the loop offered it): no finding."""
+    from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
+        CaseEvidenceConfig,
+    )
+
+    empty = CaseEvidenceConfig().empty_result_for(
+        search_file_offered=search_file_offered, readable_files=" app.log (ev-1)"
+    )
+
+    carried = await _carried(
+        ["case_evidence_search", "search_file"],
+        [CaseEvidenceConfig().format_response(empty, [], 0, 0.0), FOUND],
+    )
+
+    assert carried == (FOUND,)
+
+
+class _FailingOnTheCarry(_MarkingRedaction):
+    """Redacts the loop's texts; fails on the carry's, the second time a
+    result's text is handed to it."""
+
+    def __init__(self, exc: Exception) -> None:
+        super().__init__()
+        self.exc = exc
+
+    async def asanitize(self, text: str) -> str:
+        if FOUND in text and any(FOUND in seen for seen in self.seen):
+            raise self.exc
+        return await super().asanitize(text)
+
+
+@pytest.mark.asyncio
+async def test_a_failure_preparing_the_results_still_falls_back():
+    """The results are redacted as the fallback is prepared: a redaction
+    that fails there leaves the fallback without them, never fails the
+    turn (review of #3263)."""
+    ctx = _FailingOnTheCarry(RuntimeError("redaction unavailable"))
+
+    assert await _carried(["search_file"], [FOUND], ctx=ctx) == ()
+    assert sum(FOUND in seen for seen in ctx.seen) == 1  # the loop's own pass
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_preparing_the_results_is_not_swallowed():
+    """A raw send refused while the results are prepared is a programming
+    error, never a reason to fall back without them (#1998)."""
+    from faultmaven.exceptions import RawModelContentRefused
+
+    refusal = RawModelContentRefused("raw model content")
+    with pytest.raises(RawModelContentRefused):
+        await _carried(["search_file"], [FOUND], ctx=_FailingOnTheCarry(refusal))
 
 
 @pytest.mark.asyncio
