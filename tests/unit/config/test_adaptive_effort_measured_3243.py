@@ -14,6 +14,10 @@ import pytest
 from faultmaven.config.thinking_off import resolve_adaptive_effort
 from faultmaven.infrastructure.llm.providers.anthropic import AnthropicProvider
 from faultmaven.infrastructure.llm.providers.base import ProviderConfig
+from faultmaven.infrastructure.llm.providers.openrouter_provider import (
+    OpenRouterProvider,
+)
+from faultmaven.infrastructure.llm.providers.registry import PROVIDER_SCHEMA
 from tests.unit.config.test_thinking_off_delivered_3238 import (  # noqa: F401
     _Registry,
     llm,
@@ -48,6 +52,7 @@ class _Bounded:
         ("claude-sonnet-4-5", "adaptive", True),
         # An unparseable id is sent the configured mode, with no cell.
         ("my-claude-deployment", "adaptive", False),
+        ("my-claude-deployment", "enabled", True),
         ("claude-fable-5-1", "off", True),
     ],
 )
@@ -77,3 +82,62 @@ def test_a_measured_or_non_adaptive_model_reports_nothing(llm, model, mode):
     verdict = resolve_adaptive_effort(llm(model), registry)
 
     assert verdict.undelivered == () and verdict.unknown == ()
+
+
+def test_a_provider_that_sends_no_adaptive_thinking_is_bounded():
+    """Gemini, the shipped default, and an OpenRouter route send no adaptive
+    thinking control, so this question does not apply to them; thinking off
+    on an OpenRouter Claude route is ``llm_thinking_off_delivered``'s."""
+    route = "anthropic/claude-fable-5-1"
+    openrouter = OpenRouterProvider(
+        ProviderConfig(
+            name="openrouter", api_key="k", models=[route], default_model=route
+        )
+    )
+    assert openrouter.adaptive_effort_bounded(route) is True
+    gemini_class = PROVIDER_SCHEMA["gemini"]["provider_class"]
+    gemini = gemini_class(
+        ProviderConfig(name="gemini", api_key="k", models=["gemini-3.8-flash"])
+    )
+    assert gemini.adaptive_effort_bounded("gemini-3.8-flash") is True
+
+
+def test_the_getter_roles_are_not_judged(llm):
+    """Classifier, synthesis and knowledge calls carry no tools, so each is a
+    thinking-off call whatever the mode; pinned to an unmeasured model they
+    are not reported here."""
+    settings = llm(
+        "claude-sonnet-5-5",
+        CLASSIFIER_PROVIDER="anthropic",
+        SYNTHESIS_PROVIDER="anthropic",
+        KNOWLEDGE_PROVIDER="anthropic",
+        ANTHROPIC_CLASSIFIER_MODEL="claude-fable-5-1",
+        ANTHROPIC_SYNTHESIS_MODEL="claude-fable-5-1",
+        ANTHROPIC_KNOWLEDGE_MODEL="claude-fable-5-1",
+    )
+    registry = _Registry({"anthropic": _provider("adaptive")})
+
+    assert resolve_adaptive_effort(settings, registry).undelivered == ()
+
+
+def test_a_probe_that_raises_is_unknown(llm):
+    class _Raises:
+        def adaptive_effort_bounded(self, model=None):
+            raise RuntimeError("boom")
+
+    registry = _Registry({"anthropic": _Raises(), "gemini": _Bounded()})
+
+    verdict = resolve_adaptive_effort(llm("claude-fable-5-1"), registry)
+
+    assert "chat on anthropic/claude-fable-5-1" in verdict.unknown
+    assert verdict.delivered is False
+
+
+def test_a_registry_that_raises_is_unknown_for_every_role(llm):
+    class _Broken:
+        def get_provider_status(self):
+            raise RuntimeError("re-initializing")
+
+    verdict = resolve_adaptive_effort(llm("claude-sonnet-5-5"), _Broken())
+
+    assert verdict.unknown == ("every role",)

@@ -531,8 +531,8 @@ body:
 | model | adaptive thinking is sent with |
 |---|---|
 | `claude-sonnet-5-5` (any date suffix) | `output_config: {"effort": "medium"}` |
-| `claude-opus-5-5` (any date suffix) | `output_config: {"effort": "low"}`, the same as its thinking-off control, which omits `thinking` (the model then runs adaptive): adaptive mode is thinking off on this model |
-| every other model, `claude-fable-5-1` and an unparseable id included | no effort: thinking is bounded only by `max_tokens`, and a cut answer has only the doubled-cap retry, which runs where it fits the turn (#3241). A WARNING once per model per process, and `llm_adaptive_effort_measured: false` on `GET /admin/config/status`, naming the roles and the model |
+| `claude-opus-5-5` (any date suffix) | `output_config: {"effort": "low"}`, the effort its thinking-off control sends. Adaptive + low still thinks (719–1188 thinking tokens, below); thinking omitted + low was not run on this request |
+| every other model, `claude-fable-5-1` and an unparseable id included | no effort: thinking is bounded only by `max_tokens`, and a cut answer has only the doubled-cap retry, which runs where it fits the turn (#3238). A WARNING once per model per process, and `llm_adaptive_effort_measured: false` on `GET /admin/config/status`, naming the roles and the model |
 
 `medium` was measured at `max_tokens` 8000 on one request; a smaller cap is
 not covered. `low` is sonnet-5-5's thinking-off control, so it would make the

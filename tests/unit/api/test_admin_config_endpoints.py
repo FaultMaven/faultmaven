@@ -3760,6 +3760,29 @@ async def test_adaptive_effort_measured_where_sent_or_not_adaptive(
 
 
 @pytest.mark.asyncio
+async def test_adaptive_effort_that_cannot_be_judged_says_so(
+    mock_admin_user, mock_settings, rate_limited_app, monkeypatch
+):
+    """A probe that raises is "cannot be checked", never measured."""
+    _scenario_llm_adaptive_effort_measured(
+        mock_settings, rate_limited_app, monkeypatch, True
+    )
+    registry = rate_limited_app.state.di_container.llm_provider.registry
+    registry.get_provider.return_value.adaptive_effort_bounded = MagicMock(
+        side_effect=RuntimeError("boom")
+    )
+
+    with patch(SETTINGS_PATCH, return_value=mock_settings):
+        result = await get_env_config_status(
+            request=_request_for(rate_limited_app), current_user=mock_admin_user
+        )
+
+    feature = result.features["llm_adaptive_effort_measured"]
+    assert feature.enabled is False
+    assert "Cannot be checked for chat on anthropic/" in feature.description
+
+
+@pytest.mark.asyncio
 async def test_thinking_off_without_a_registry_is_not_reported_delivered(
     mock_admin_user, mock_settings, rate_limited_app, monkeypatch
 ):

@@ -31,10 +31,12 @@ before anyone asks.
 It never raises. What it could not judge it returns as ``unknown``, so a
 reader can say "cannot be checked" instead of reading silence as success.
 
-The same walk answers the adaptive-thinking question (#3243): which roles
-send to a model a tool call reaches with adaptive thinking and no effort
-(``BaseLLMProvider.adaptive_effort_bounded``), reported as
-``llm_adaptive_effort_measured``. The verdict shape is shared:
+The same walk, without the getter roles, answers the adaptive-thinking
+question (#3243): which roles send a tool call to a model it reaches with
+adaptive thinking and no effort (``BaseLLMProvider.adaptive_effort_bounded``),
+reported as ``llm_adaptive_effort_measured``. Adaptive thinking is sent on
+tool calls only, and no classifier, synthesis or knowledge call carries
+tools: each is a thinking-off call. The verdict shape is shared:
 ``undelivered`` lists the models whose probe answered False.
 """
 
@@ -84,8 +86,9 @@ class ThinkingOffVerdict:
         return not self.undelivered and not self.unknown
 
 
-def _sent_routes(llm: Any) -> List[Tuple[str, str, str]]:
-    """(role, provider, model) for every role that sends."""
+def _sent_routes(llm: Any, getters: bool = True) -> List[Tuple[str, str, str]]:
+    """(role, provider, model) for every role that sends; without
+    *getters*, for the roles that can send a tool call."""
     anchor = provider_label(llm.provider)
     routes = [("chat", anchor, base_model(llm, anchor))]
     investigation_provider, investigation_model, _ = resolve_investigation_route(llm)
@@ -98,7 +101,7 @@ def _sent_routes(llm: Any) -> List[Tuple[str, str, str]]:
                 llm.get_structured_output_model(),
             )
         )
-    for role in _GETTER_ROLES:
+    for role in _GETTER_ROLES if getters else ():
         routes.append(
             (
                 role,
@@ -117,16 +120,21 @@ def resolve_thinking_off(llm: Any, registry: Any) -> ThinkingOffVerdict:
 
 
 def resolve_adaptive_effort(llm: Any, registry: Any) -> ThinkingOffVerdict:
-    """Judge every sending role, as :func:`resolve_thinking_off` does, on
-    whether a tool call reaches its model with adaptive thinking and no
-    effort (#3243)."""
-    return _resolve(llm, registry, "adaptive_effort_bounded", "adaptive effort")
+    """Judge each role that can send a tool call (chat, investigation,
+    structured_output), as :func:`resolve_thinking_off` does, on whether a
+    tool call reaches its model with adaptive thinking and no effort
+    (#3243)."""
+    return _resolve(
+        llm, registry, "adaptive_effort_bounded", "adaptive effort", getters=False
+    )
 
 
-def _resolve(llm: Any, registry: Any, probe_name: str, what: str) -> ThinkingOffVerdict:
+def _resolve(
+    llm: Any, registry: Any, probe_name: str, what: str, getters: bool = True
+) -> ThinkingOffVerdict:
     try:
         built = set(registry.get_provider_status())
-        routes = _sent_routes(llm)
+        routes = _sent_routes(llm, getters)
     except Exception as exc:  # advisory: never raises
         logger.warning(
             "Could not resolve the roles to check %s against: %s",

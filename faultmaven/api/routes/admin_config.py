@@ -1287,19 +1287,22 @@ async def get_env_config_status(
                 parts.append("Cannot be checked for " + "; ".join(effort.unknown) + ".")
             if effort.delivered:
                 parts.append(
-                    "No sending role's tool calls reach a model with adaptive "
-                    "thinking and no effort: the mode is not adaptive there, "
-                    "or the model has an effort measured for it. Other "
-                    "providers are not judged here."
+                    "Wherever adaptive thinking is sent on a tool call (chat, "
+                    "investigation, structured output), an effort measured for "
+                    "the model goes with it. Where the mode is off, whether "
+                    "thinking is off is llm_thinking_off_delivered's answer. "
+                    "Other providers are not judged here."
                 )
         features["llm_adaptive_effort_measured"] = FeatureStatus(
             enabled=effort is not None and effort.delivered,
             description=" ".join(parts),
             config_hint=(
                 "False names the roles and models. Move the role to a model "
-                "listed in docs/reference/llm-model-capabilities.md "
-                '§"What adaptive sends", set ANTHROPIC_THINKING_MODE=off, '
-                "or measure an effort and add it to the adapter's table."
+                "with a measured effort (docs/reference/llm-model-capabilities"
+                '.md, §"Anthropic request shape", "What adaptive sends"), '
+                "measure one and add it to the adapter's table, or set "
+                "ANTHROPIC_THINKING_MODE=off where llm_thinking_off_delivered "
+                "is true."
             ),
         )
 

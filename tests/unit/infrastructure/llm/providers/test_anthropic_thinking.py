@@ -1530,7 +1530,7 @@ class TestAdaptiveEffort:
         assert "claude-fable-5-1" in record.getMessage()
 
     async def test_opus_5_5_is_sent_its_measured_effort(self):
-        """Measured 2026-12-04: adaptive alone and with medium were cut on 9
+        """Measured 2026-12-03/04: adaptive alone and with medium were cut on 9
         of 10 calls, with low on none (#3243)."""
         body = await self._body("claude-opus-5-5", "adaptive")
 

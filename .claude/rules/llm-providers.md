@@ -226,7 +226,8 @@ under `adaptive` (or `enabled` substituted to it) also carries the effort
 measured for its exact model in `_ADAPTIVE_EFFORT` (`medium` on sonnet-5-5,
 `low` on opus-5-5, #3243); a model without a cell (fable-5-1 included) is
 sent none, so its thinking is bounded only by `max_tokens`. It is warned once
-per model id per process, and a sending role on it is reported by
+per model id per process, and a role whose tool calls reach it (chat,
+investigation, structured output) is reported by
 `llm_adaptive_effort_measured` on `GET /admin/config/status`
 (`resolve_adaptive_effort`, `config/thinking_off.py`). Matrix and ceilings:
 `docs/reference/llm-model-capabilities.md` §"Anthropic request shape".
