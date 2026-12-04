@@ -289,13 +289,29 @@ LIMITS = [
     # (`[info]`, as `[password]` a title writes), so the quote does not
     # delimit: the residual of marks read by shape.
     '{"password":"no way out"}[info]',
+    # The uppercase marks a pass writes, after the same `"}`: main exempts
+    # these too.
+    '{"password":"no way out"}[REDACTED]',
+    '{"password":"no way out"}[PASSWORD_REDACTED]',
+    '{"password":"no way out"}[REDACTED:password]',
 ]
 
 
-#: A named limit (#3268), main's own mechanism: a client command and any
-#: inner key word inside a keyed value: a later `-p` outside it is not read
-#: (main too). Here the quoted value is read whole and `S3cret` is not.
+#: A named limit (#3268): a client command inside quotes with a word after it
+#: has no `-p` after the closing quote read, main too (each text's spans).
+_P_NOT_READ = [
+    ('run "mysql -u root" -pS3cret db', []),
+    (
+        'password: "a mysql -u root password: x" -pS3cret',
+        ['a mysql -u root password: x"'],
+    ),
+]
+#: Main exempted this keyed value and read only the inner key's value, its
+#: closing quote included (`x"`); masking that opened the command line, so
+#: main read `S3cret` too. Here the value is read whole, its span masks the
+#: client word, and `S3cret` stays in clear.
 _P_AFTER_QUOTED = 'secret: "no mysql -u root password: x" -pS3cret db'
+#: A quoted client with nothing after it is followed.
 _P_READ = [
     'token: "no mysql" -pS3cret',
     'PASSWORD="yes it is" mysqldump -uroot -pS3cret db',
@@ -305,10 +321,11 @@ _P_READ = [
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_p_password_after_a_quoted_command_is_the_named_limit(name):
     text, patterns = _P_AFTER_QUOTED, _SETS[name]
-    value, at = "no mysql -u root password: x", text.index("S3cret")
-    spans = covered(_spans(text, patterns))
-    assert spans >= set(range(text.index(value), text.index(value) + len(value)))
-    assert not spans & set(range(at, at + len("S3cret")))
+    spans = _spans(text, patterns)
+    assert [text[s.start : s.end] for s in spans] == ['no mysql -u root password: x"']
+    for text, read in _P_NOT_READ:
+        spans = _spans(text, patterns)
+        assert [text[s.start : s.end] for s in spans] == read
     for text in _P_READ:
         at = text.index("S3cret")
         assert covered(_spans(text, patterns)) >= set(range(at, at + len("S3cret")))
@@ -368,11 +385,19 @@ def test_a_marker_after_the_closing_quote_reads_the_same_twice():
 
 #: An unclosed outer quote: the command family reads as main (#3272).
 _UNCLOSED = """mysql "-p'no way out' -pOther db"""
+#: The command family's own `-p` arguments, read as main reads them.
+_P_AS_MAIN = [
+    ("mysql -u root -pS3cret db", ["S3cret"]),
+    ("mysql -p'S3cret x' db", ["S3cret x"]),
+]
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_an_unclosed_outer_quote_is_the_named_limit(name):
     assert _spans(_UNCLOSED, _SETS[name]) == []
+    for text, read in _P_AS_MAIN:
+        spans = _spans(text, _SETS[name])
+        assert [text[s.start : s.end] for s in spans] == read
 
 
 #: The preprocessor's `[REDACTED]` (``config_extractor.py``, ``utils.py``)

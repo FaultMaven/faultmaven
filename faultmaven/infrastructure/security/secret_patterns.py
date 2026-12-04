@@ -165,12 +165,15 @@ _CLOSING = r"""[,;.)\]}'"]"""
 _VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 
 
-#: What a pass writes (a placeholder, a marker, a stand-in), a raw
-#: `<password>` too: a `-p` value read past, and a quoted value's first word
-#: that keeps the value exempt, as main read it (`"<a> b c"`, #3231). A
-#: marker is matched in the shapes and case passes write (`[REDACTED]`,
+#: A marker a pass wrote, in the shapes and case passes write (`[REDACTED]`,
 #: `[REDACTED:type]`, a title's `[type]`, `[TYPE_REDACTED]`): `[ERROR]` is
-#: not one, a lowercase `[info]` has the shape.
+#: not one, a lowercase `[info]` has the shape. Each, after a closing quote
+#: and its closing punctuation (`"…"}[REDACTED]`), keeps the quote from
+#: delimiting the value. ``_PLACEHOLDER`` adds a placeholder, a raw
+#: `<password>` too; as main read them, a command line's `-p` value that is
+#: one is read past, and a quoted value whose first word is one stays exempt
+#: (`"<a> b c"`, #3231), except `[REDACTED]`: main read it in both places
+#: (`-p[REDACTED]`, `"[REDACTED] x"`).
 _PASS_MARK = (
     r"(?-i:\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\]"
     r"|\[REDACTED\])"
