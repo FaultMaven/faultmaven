@@ -363,7 +363,7 @@ class TestEvidenceContextRender:
         path from Tier A and leaked independently."""
         case = _case([_pasted_file()], [_evidence()])
         # A budget of ~0 forces every item down to the Tier B path.
-        result = _build_evidence_context(case, char_budget_override=1)
+        result = _build_evidence_context(case, token_budget=1)
         assert LEAKED_NAME not in result
 
     def test_label_and_source_line_agree(self):
@@ -986,7 +986,7 @@ def test_no_render_path_emits_a_minted_name(minted):
     surfaces = [
         _build_evidence_context(ev_case),
         _build_evidence_context(_case([uf], [])),
-        _build_evidence_context(_case([uf], [_evidence()]), char_budget_override=1),
+        _build_evidence_context(_case([uf], [_evidence()]), token_budget=1),
         _fallback_current_turn_evidence(_case([uf], [])),
         generate_implicit_query([uf]),
         _upload_subject(uf),

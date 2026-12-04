@@ -555,7 +555,7 @@ def renders(g: frozenset[str]) -> dict[str, str]:
             entity_highlight_groups=_GROUPS,
         )
     out["evidence_over_budget"] = _build_evidence_context(
-        _crowded_case(), char_budget_override=12_000, given_tools=g
+        _crowded_case(), token_budget=3000, given_tools=g
     )
     for state in (CaseState.INQUIRY, CaseState.INVESTIGATING, CaseState.RESOLVED):
         out[f"fallback_{state.value}"] = get_fallback_prompt_for_case(

@@ -309,14 +309,14 @@ def test_a_budget_squeeze_cut_renders_beside_the_rule(monkeypatch, caplog):
     )
     context = get_settings().model_context
     monkeypatch.setattr(context, "prompt_target_tokens", context.prompt_target_tokens)
-    # The evidence block sizes itself to the allocator's grant at 4 chars a
-    # token (#3252), so the cut is reached when content is denser than that:
-    # sized here from the whole budget instead, as it was before, so the block
-    # outgrows its grant whatever the paste's density.
+    # The evidence block is fitted to the allocator's own bounds (#3252), so
+    # the allocator's cut is only a net: reached here by a block rendered
+    # past them, which is what the net exists for.
+    render = context_assembly._build_evidence_context
     monkeypatch.setattr(
         context_assembly,
-        "_evidence_allotment_chars",
-        lambda budget, reserved: int(budget.limit_tokens * 0.6 * 4),
+        "_build_evidence_context",
+        lambda *a, **k: render(*a, **{**k, "token_budget": 10**6, "head_limit": None}),
     )
 
     prompt = _squeeze_prompt(

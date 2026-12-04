@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from faultmaven.core.investigation.kb_push import (
     KB_PROMPT_MAX_ENTRIES,
@@ -381,15 +381,35 @@ def _reserved_texts(
     }
 
 
-def _evidence_allotment_chars(budget: "TokenBudget", reserved: Dict[str, str]) -> int:
-    """The chars the evidence block may fill: ``_allocate_sections``' evidence
-    cap (its fraction of the section budget the reserved sections leave), at
-    4 chars a token, and never under one item, the allocator's evidence floor
-    (#3252 review)."""
-    reserve = budget.used_tokens + sum(budget.count(t) for t in reserved.values() if t)
-    section_budget = max(0, budget.limit_tokens - reserve)
-    cap_tokens = int(section_budget * _evidence_fraction())
-    return max(EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM, cap_tokens * 4)
+def _min_viable_tokens() -> int:
+    """``PROMPT_MIN_VIABLE_TOKENS``: the starvation trigger's bar (§7)."""
+    try:
+        from faultmaven.config.settings import get_settings
+
+        return get_settings().prompt_budget.min_viable_tokens
+    except Exception:
+        return 1500
+
+
+def _evidence_bounds(section_budget: int, compact_tokens: int) -> Tuple[int, int]:
+    """The evidence block's two bounds in tokens, the one statement of them
+    that the renderer fits to and the allocator grants (#3252 review):
+
+    - the cap: its fraction of the section budget, and no more than pass B
+      can grant beside the conversation's compact floor, which pass A
+      reserves before evidence's extra;
+    - the head limit, for this turn's files: what leaves the conversation its
+      compact render, up to ``min_viable`` less one item, the continuity the
+      starvation trigger counts on (§7).
+
+    Neither under one item (INV-1)."""
+    item = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4
+    continuity = min(compact_tokens, max(0, _min_viable_tokens() - item))
+    cap = min(
+        int(section_budget * _evidence_fraction()),
+        section_budget - min(compact_tokens, section_budget),
+    )
+    return max(item, cap), max(item, section_budget - continuity)
 
 
 def _allocate_sections(
@@ -438,13 +458,9 @@ def _allocate_sections(
         pb = get_settings().prompt_budget
         journal_cap = pb.journal_max_tokens
         conversation_cap = pb.conversation_history_max_tokens
-        min_viable = pb.min_viable_tokens
     except Exception:
         journal_cap = 1500
         conversation_cap = 8000
-        min_viable = 1500
-
-    evidence_fraction = _evidence_fraction()
 
     ctx: Dict[str, str] = {}
 
@@ -480,26 +496,21 @@ def _allocate_sections(
     graduated_tokens = budget.count(graduated_history)
     compact_tokens = budget.count(compact_history)
     trimmed_tokens = budget.count(trimmed_history) if trimmed_history else 0
-    evidence_cap = int(section_budget * evidence_fraction)
     evidence_tokens = budget.count(evidence_str) if evidence_str else 0
-    # Evidence floor, granted FIRST in pass A (evidence is priority #1): the
-    # block's head that holds this turn's files (sized in chars at 4 a token,
-    # and dense content counts more), never under one item so INV-1 (a fresh
-    # upload's addressable stub survives) holds, and never more than leaves the
-    # conversation its compact render, up to min_viable less one item — the
-    # continuity the starvation trigger counts on (§7, #3252 review).
+    # Evidence, granted FIRST in pass A (priority #1). The renderer fitted the
+    # block to these same bounds, in this budget's own counts, so it is never
+    # cut here: its floor is the head holding this turn's files, and when that
+    # head is past the cap (so nothing else of the block was rendered), the
+    # whole block, which the renderer kept within the head limit (#3252).
+    evidence_cap, head_limit = _evidence_bounds(section_budget, compact_tokens)
     evidence_head = evidence_str[:evidence_head_chars]
     head_tokens = budget.count(evidence_head) if evidence_head else 0
-    continuity_room = min(
-        compact_tokens, max(0, min_viable - EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4)
+    evidence_floor = max(
+        EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4, min(head_tokens, head_limit)
     )
-    evidence_floor = min(
-        evidence_tokens,
-        max(
-            EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4,
-            min(head_tokens, section_budget - continuity_room),
-        ),
-    )
+    if head_tokens > evidence_cap:
+        evidence_floor = max(evidence_floor, head_limit)
+    evidence_floor = min(evidence_tokens, evidence_floor)
 
     # (key, text, size, floor, cap) in PRIORITY order. Conversation uses the
     # graduated size for sizing; its floor is the compact size (continuity).
@@ -599,12 +610,15 @@ def _allocate_sections(
             cut := _cut_journal(case.investigation_journal, alloc, budget)
         ):
             rendered = cut
-        elif key == "evidence" and head_tokens and alloc >= head_tokens:
-            # This turn's files kept whole: the cut falls after them, in the
-            # historical items, then the block is re-closed (#3252 review).
-            rest = budget._truncate_to(text[len(evidence_head) :], alloc - head_tokens)
-            rendered = reseal(evidence_head + (rest or _SECTION_DROPPED_MARKER), text)
         else:
+            if key == "evidence":
+                # Unreachable while the renderer fits the block to
+                # ``_evidence_bounds``; the cut below is the net (#3252).
+                logger.warning(
+                    "Evidence block cut by the allocator: %d tokens into %d",
+                    size,
+                    alloc,
+                )
             # The journal is recency-ordered (oldest anchors first, newest last)
             # and is anti-amnesia memory: under hard truncation keep the TAIL so
             # the most-recent decisions/findings/blockers survive — dropping the
@@ -1038,12 +1052,12 @@ def build_investigation_context(
     # Tier B (older data, summary only), Tier C (user text, summary only).
     # Fixes "I don't have access to file content" bug by including
     # structural indexes in the LLM context for recent evidence.
-    # Under the allocator, the evidence block is sized to its actual allotment,
-    # evidence_fraction of the section budget the reserved sections leave,
-    # measured inside the fenced render below once they are all rendered, and
-    # re-fitted once to the block's measured tokens (#3252 review: sized from
-    # the whole budget, or in chars on dense content, this turn's files could
-    # fill more than the allocator grants and lose their tail to its cut).
+    # The evidence block is fitted in tokens, measured with the budget's own
+    # counter piece by piece, to the bounds ``_evidence_bounds`` states and the
+    # allocator grants: its cap, and the head limit for this turn's files,
+    # from the section budget the reserved sections leave (rendered first,
+    # below) beside the conversation's compact floor. What does not fit is
+    # named in the block's omitted marker, never cut by the allocator (#3252).
     # --- ONE fence for the whole assembly (#1228, widened in #1256) ---
     # ``<problem_context>``, ``<entity_highlights>``, ``<evidence_collected>``,
     # ``<conversation_history>`` and ``<user_message>`` are the prompt's
@@ -1078,49 +1092,6 @@ def build_investigation_context(
         # with the others.
         _fenced["kb_lookup"] = render_kb_lookup_block(kb_lookup, fence)
 
-        def _render_evidence(allotment: int) -> str:
-            evidence_head.clear()
-            return _build_evidence_context(
-                case,
-                processing_mode=processing_mode,
-                user_query=user_message_safe,
-                provider_name=provider_name,
-                model_name=model_name,
-                char_budget_override=allotment,
-                given_tools=given_tools,
-                fence=fence,
-                current_turn_head=evidence_head,
-            )
-
-        allotment = _evidence_allotment_chars(
-            budget,
-            _reserved_texts(
-                identity=identity,
-                core_context=_fenced["core_context"],
-                milestones_str=milestones_str,
-                inquiry_state_str=inquiry_state_str,
-                pending_action_str=pending_action_str,
-                feedback_str=feedback_str,
-                exclusions_str=exclusions_str,
-                fix_verification_str=fix_verification_str,
-                user_message_block=_fenced["user_message"],
-                kb_lookup_str=_fenced["kb_lookup"],
-                budget=budget,
-            ),
-        )
-        _fenced["evidence"] = _render_evidence(allotment)
-        # This turn's files are fitted in chars at 4 a token; dense content
-        # (ids, hex, key=value runs) counts more, and the allocator would cut
-        # them. Re-fitted once to their own measured ratio (#3252 review).
-        head = _fenced["evidence"][: evidence_head[0]] if evidence_head else ""
-        head_tokens = budget.count(head)
-        if head_tokens * 4 > allotment > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM:
-            _fenced["evidence"] = _render_evidence(
-                max(
-                    EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM,
-                    allotment * len(head) // (head_tokens * 4),
-                )
-            )
         # Conversation history — its fidelities, all fenced. ``floor`` is the
         # compact one, which always carries the latest turn; ``full`` is the
         # graduated transcript, or the SAME compact string once the case is
@@ -1139,6 +1110,43 @@ def build_investigation_context(
         )
         trimmed = not use_state_summary and _build_graduated_history(case, fence, False)
         _fenced["conversation_trimmed"] = trimmed or ""
+        reserve = budget.used_tokens + sum(
+            budget.count(text)
+            for text in _reserved_texts(
+                identity=identity,
+                core_context=_fenced["core_context"],
+                milestones_str=milestones_str,
+                inquiry_state_str=inquiry_state_str,
+                pending_action_str=pending_action_str,
+                feedback_str=feedback_str,
+                exclusions_str=exclusions_str,
+                fix_verification_str=fix_verification_str,
+                user_message_block=_fenced["user_message"],
+                kb_lookup_str=_fenced["kb_lookup"],
+                budget=budget,
+            ).values()
+            if text
+        )
+        token_budget, head_limit = _evidence_bounds(
+            max(0, budget.limit_tokens - reserve),
+            budget.count(_fenced["conversation_floor"]),
+        )
+        evidence_head.clear()
+        _fenced["evidence"] = _build_evidence_context(
+            case,
+            processing_mode=processing_mode,
+            user_query=user_message_safe,
+            provider_name=provider_name,
+            model_name=model_name,
+            token_budget=token_budget,
+            given_tools=given_tools,
+            fence=fence,
+            current_turn_head=evidence_head,
+            head_limit=head_limit,
+            # Measured piece by piece, the allocator measures the whole: one
+            # token a piece covers a merge across a seam.
+            measure=lambda text: budget.count(text) + 1,
+        )
         # Checked as one corpus; the parts are what the templates interpolate.
         return "\n\n".join(part for part in _fenced.values() if part)
 

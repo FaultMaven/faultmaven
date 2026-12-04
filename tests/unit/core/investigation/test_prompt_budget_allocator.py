@@ -590,15 +590,13 @@ def test_this_turns_files_leave_continuity_its_room():
 
 
 def test_this_turns_files_arrive_whole_when_they_fit():
-    """A head over the evidence cap that fits beside continuity is kept whole:
-    the cut falls in the historical items after it (#3252 review)."""
+    """A block whose head of this turn's files is past the evidence cap, and
+    which the renderer kept within the head limit, is granted whole (#3252)."""
     head = "alpha " * 3500
-    evidence = head + "older " * 2000
     budget = _budget_with_section(5000)
-    ctx, _ = _allocate(budget, evidence_str=evidence, evidence_head_chars=len(head))
+    ctx, _ = _allocate(budget, evidence_str=head, evidence_head_chars=len(head))
 
-    assert ctx["evidence"] != evidence
-    assert ctx["evidence"].startswith(head)
+    assert ctx["evidence"] == head
 
 
 def test_this_turns_files_take_the_room_a_short_conversation_leaves():
@@ -612,13 +610,13 @@ def test_this_turns_files_take_the_room_a_short_conversation_leaves():
     budget = _budget_with_section(3000)
     ctx, _ = _allocate(
         budget,
-        evidence_str=head + "older " * 500,
+        evidence_str=head,
         evidence_head_chars=len(head),
         graduated_history=history,
         compact_history=history,
     )
 
-    assert ctx["evidence"].startswith(head)
+    assert ctx["evidence"] == head
     assert ctx["conversation_history"] == history
 
 

@@ -568,7 +568,7 @@ class TestRelevanceOrder:
 
         # Room for two full renders and the third row's summary, not three
         # full renders — so exactly one downgrade is forced.
-        result = _build_evidence_context(case, char_budget_override=7500)
+        result = _build_evidence_context(case, token_budget=1875)
         assert sum(_full(result, m) for m in ("<OLD>", "<MID>", "<NEW>")) == 2
 
         assert _full(result, "<OLD>"), "the most relevant row lost its full render"
@@ -611,7 +611,7 @@ class TestRelevanceOrder:
         )
         case = _make_case_with_evidence(_as_loaded([earlier, later], order))
         case.current_turn = 2
-        result = _build_evidence_context(case, char_budget_override=5000)
+        result = _build_evidence_context(case, token_budget=1250)
 
         assert _full(result, "<LATER>") and not _full(result, "<EARLY>")
         assert "earlier" in result  # downgraded to its summary, not dropped
@@ -643,7 +643,7 @@ class TestRelevanceOrder:
         ]
         case = _make_case_with_evidence(_as_loaded(rows, order))
         case.current_turn = 5
-        result = _build_evidence_context(case, char_budget_override=8500)
+        result = _build_evidence_context(case, token_budget=2125)
 
         # Premise: two full renders, HI downgraded, and room for ONE summary.
         assert _full(result, "<H3>") and _full(result, "<H2>")
@@ -686,7 +686,7 @@ class TestRelevanceOrder:
         gets the room. Walked oldest first, pressure dropped the newest."""
         case = _make_case_with_evidence(_as_loaded(self._chat_rows(), order))
         case.current_turn = 9
-        result = _build_evidence_context(case, char_budget_override=700)
+        result = _build_evidence_context(case, token_budget=175)
 
         present = [t for t in range(1, 9) if f"chat row from turn {t} " in result]
         # Premise: the budget really does squeeze the five.
@@ -1695,7 +1695,7 @@ class TestFreshThisTurnAttribute:
         _set_file_turn(case, "file_0a0a0a0a0a01", 3)
         # Tight budget: the first item spends it, so the second degrades out of
         # Tier A into the summary-only Tier B render.
-        result = _build_evidence_context(case, char_budget_override=6000)
+        result = _build_evidence_context(case, token_budget=1500)
 
         recite_line = next(
             line for line in result.splitlines() if recite.evidence_id in line
@@ -2259,7 +2259,7 @@ class TestCurrentTurnFloor:
             )
         )
 
-        result = _build_evidence_context(case, char_budget_override=12000)
+        result = _build_evidence_context(case, token_budget=3000)
 
         assert self._rendered_full(result, "file_10a0a0a00001")
         assert self._rendered_full(result, "file_10a0a0a00002")
@@ -2284,7 +2284,7 @@ class TestCurrentTurnFloor:
                 self._orphan(fid, uploaded_at_turn=4, extract="S" * size)
             )
 
-        result = _build_evidence_context(case, char_budget_override=5000)
+        result = _build_evidence_context(case, token_budget=1250)
 
         assert [self._rendered_full(result, fid) for fid in ids] == [
             False,
@@ -2307,7 +2307,7 @@ class TestCurrentTurnFloor:
             self._orphan("file_40b0b0b00001", uploaded_at_turn=4, extract="b" * 2000)
         )
 
-        result = _build_evidence_context(case, char_budget_override=1000)
+        result = _build_evidence_context(case, token_budget=250)
 
         assert not self._rendered_full(result, "file_40b0b0b00000")
         assert self._rendered_full(result, "file_40b0b0b00001")
@@ -2326,7 +2326,7 @@ class TestCurrentTurnFloor:
             self._orphan("file_20c0c0c00002", uploaded_at_turn=2, extract="n" * 3000)
         )
 
-        result = _build_evidence_context(case, char_budget_override=4000)
+        result = _build_evidence_context(case, token_budget=1000)
 
         assert self._rendered_full(result, "file_20c0c0c00002")
         assert not self._rendered_full(result, "file_20c0c0c00001")
@@ -2536,7 +2536,7 @@ def test_evidence_omitted_marker_when_budget_drops_items():
     case = _make_case_with_evidence(evs)
     case.current_turn = 5
     # Tight char budget → most items can't fit → some are skipped.
-    out = _build_evidence_context(case, char_budget_override=600)
+    out = _build_evidence_context(case, token_budget=150)
     assert "<evidence_omitted" in out, "omitted evidence must be marked (INV-4)"
     assert 'reason="prompt_budget"' in out
 

@@ -60,20 +60,32 @@ ahead of every historical item; no share of it is held back for history
   is stored, and a "use search_file" note when the turn gives `search_file` and
   the file is stored; no body, #2375). Which ones render in full is chosen
   **smallest first**, with every stub costed first, so one large file cannot
-  crowd out several small ones. At least one is always in full: the smallest,
-  when none fits. They are marked handled so the historical tiers neither
-  re-render nor drop them.
+  crowd out several small ones. At least one is in full: the smallest, when
+  none fits the cap, while it fits the head limit below. They are marked
+  handled so the historical tiers neither re-render nor drop them.
+
+The block is fitted in **tokens**, each piece measured with the prompt
+budget's own counter (one token more a piece, for a merge across a seam), to
+two bounds one function states and the section allocator grants
+(`_evidence_bounds`): the **cap**, the evidence fraction of what the reserved
+sections leave and no more than leaves the conversation its compact floor;
+and the **head limit** for this turn's files, what leaves the conversation
+the continuity the starvation trigger counts on ([Prompt Token Budget
+Allocation §5.1, §7](./prompt-token-budget-allocation.md)). The compact
+history is rendered before the block, so both are known. The close tag and
+the omitted marker are reserved up front, and each entry is rendered,
+measured, and rolled back if it does not fit. A forced-full file is allowed
+only within the head limit; a stub past it is left out (at least one is
+kept), and the files left out are named in the omitted marker as this
+turn's (`current_turn_count`, and `current_turn_file_ids` for the first 20).
+The block never exceeds what the allocator grants, so the allocator does not
+cut it; its cut of an evidence block remains only as a net, logged as a
+warning.
 
 The guarantee is therefore: a current-turn item is **always present** (full
-while it fits, summary beyond), never evicted by historical evidence, and the
-current-turn spend is **bounded** by the allotment (except the one
-guaranteed-full item and the other files' stubs). The allotment is the
-evidence fraction of what the prompt's reserved sections leave, fitted in chars
-at 4 a token and re-fitted once to this turn's files' measured tokens when
-they run over (dense content: ids, hex, `key=value` runs). The section allocator's floor
-for evidence is this turn's part of the block, up to what leaves the
-conversation its continuity room, and its cut falls after this turn's files
-whenever that floor holds them ([Prompt Token Budget Allocation §5.1, §7](./prompt-token-budget-allocation.md)). This honors the prompt's `_FILE_SELECTION_DEFAULT` rule
+while it fits, summary beyond) or, past the head limit, **named as this
+turn's** in the omitted marker; it is never evicted by historical evidence,
+and the block never exceeds its bounds. This honors the prompt's `_FILE_SELECTION_DEFAULT` rule
 without letting current-turn input overflow the evidence budget. History gets
 what this turn leaves, so on a turn whose uploads fill the allotment, history
 degrades to summaries; on a tool-less turn those are not recoverable by a
@@ -175,11 +187,10 @@ The budget is derived from the active model, not a fixed character count.
   flat 16K-char cap — while a 6K-token Cohere/Fireworks budget yields a
   proportionally smaller, safe evidence block. The budget shrinks and grows with
   the model instead of being a single magic constant tuned for none of them.
-- Accounting stays character-based internally (the `TokenBudget` 4-chars≈1-token
-  approximation). When no `provider_name` is supplied (tests, internal callers),
-  the effective cap falls back to `max_total_chars` (default 16000) so existing
-  behavior and budget-squeeze tests are unchanged. The current-turn floor may
-  spend the whole effective cap (§2.1).
+- Under the allocator the block is fitted in tokens with the prompt budget's
+  counter (§2.1). When no token budget is supplied (tests, internal callers),
+  the cap falls back to `max_total_chars` (default 16000) at 4 chars a token.
+  The current-turn floor may spend the whole cap (§2.1).
 
 ## 4. Tool addressability of fresh uploads
 
@@ -217,16 +228,20 @@ same turn or a later one.
 ## 6. Invariants (for regression tests)
 
 - **INV-EC-1 (current-turn presence):** when one or more files are uploaded on
-  turn `T`, the rendered block at turn `T` contains **every** such file's
-  `file_id` (full or as a summary stub), even when the case already has `Evidence`
-  rows that fill the historical budget and even for multiple uploads in one turn.
+  turn `T`, the rendered block at turn `T` accounts for **every** such file:
+  rendered (full or as a summary stub), or, past the head limit, counted in the
+  omitted marker's `current_turn_count` and named by `file_id` in its
+  `current_turn_file_ids` while the first 20 are listed. This holds even when
+  the case already has `Evidence` rows that fill the historical budget, and for
+  multiple uploads in one turn. Every rendered element is closed.
 - **INV-EC-1b (current-turn bound):** current-turn files render in full ahead
-  of all historical evidence while they fit the block's allotment; one that does
-  not fit degrades to a summary stub. Which files render in full is chosen
+  of all historical evidence while they fit the block's cap; one that does not
+  fit degrades to a summary stub. Which files render in full is chosen
   smallest-first; they are emitted in upload order. At least one current-turn
-  file is always rendered in full, the smallest when none fits, so the block
-  exceeds its allotment by at most that one item and the other files' stubs.
-  No share of the allotment is held back for historical evidence.
+  file renders in full, the smallest when none fits the cap, while it fits the
+  head limit; the block never exceeds the head limit, and the section
+  allocator never cuts it. No share of the cap is held back for historical
+  evidence.
 - **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
   it does not `break` and drop every lower-ranked item behind it.
 - **INV-EC-3 (graceful degrade):** a Tier-A evidence item that cannot be rendered
