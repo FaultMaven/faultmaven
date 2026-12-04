@@ -333,7 +333,7 @@ _SHAPE_NAMES: Dict[str, Tuple[str, str]] = {
 _TOKEN_PREFIX_RE = re.compile(
     r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-|sk-|pk-|akia|asia"
     r"|k8s[_-]?secret[_-]?|api[_-]?key[_-]?"
-    r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-",
+    r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-|sg\.",
     re.IGNORECASE,
 )
 #: The end of a PEM marker line (``-{5}`` rather than five literal dashes: a
@@ -380,7 +380,7 @@ _SHAPE_PLACEHOLDER_RE = re.compile(
       | example[A-Za-z_-]*
       | placeholder[A-Za-z_-]*
       | redacted
-      | x{3,}
+      | x{3,}(?:\.x{3,})?={0,2}  # SendGrid's two parts; base64 padding
       | todo
       | \.\.\.
       | \*+

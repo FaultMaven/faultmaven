@@ -19,6 +19,7 @@ import json
 
 import pytest
 
+from faultmaven.infrastructure.security import secret_patterns
 from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
@@ -44,6 +45,7 @@ _B64 = "Ab3+dEf/Gh1JkLmn0PqRsTuvWxYz" * 4
 STRIPE_SECRET = "sk_" + "live_" + _BODY
 STRIPE_RESTRICTED = "rk_" + "test_" + _BODY
 STRIPE_WEBHOOK = "whsec_" + _BODY
+SVIX_WEBHOOK = "whsec_" + "Ab3+dEf/Gh1JkLmn0PqRsTuv" + "=="  # base64
 SENDGRID = ".".join(
     ("SG", "aB3dEfGh1JkLmn0PqRsTuv", ("Zq7Wm2Kx9Lp4Rt6Yv3Bn_-" * 2)[:43])
 )
@@ -53,6 +55,7 @@ AZURE_ACCOUNT_KEY = _B64[:86] + "=="
 AZURE_SAS_KEY = _B64[:43] + "="
 DISCORD_TOKEN = "Zq7Wm2Kx9Lp4Rt6Yv3Bn_-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefgh"
 DISCORD_HOOK = "https://discord.com/api/webhooks/123456789012345678/" + DISCORD_TOKEN
+DISCORD_LEGACY = DISCORD_HOOK.replace("discord.com", "discordapp.com")
 AZURE_STORAGE = (
     "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey="
     + AZURE_ACCOUNT_KEY
@@ -68,12 +71,14 @@ KINDS = [
     ("stripe-secret", STRIPE_SECRET, STRIPE_SECRET),
     ("stripe-restricted", STRIPE_RESTRICTED, STRIPE_RESTRICTED),
     ("stripe-webhook", STRIPE_WEBHOOK, STRIPE_WEBHOOK),
+    ("stripe-webhook-base64", SVIX_WEBHOOK, SVIX_WEBHOOK),
     ("sendgrid", SENDGRID, SENDGRID),
     ("square-token", SQUARE_TOKEN, SQUARE_TOKEN),
     ("square-secret", SQUARE_SECRET, SQUARE_SECRET),
     ("azure-account-key", AZURE_ACCOUNT_KEY, AZURE_STORAGE),
     ("azure-shared-access-key", AZURE_SAS_KEY, AZURE_BUS),
     ("discord-webhook", DISCORD_TOKEN, DISCORD_HOOK),
+    ("discord-webhook-legacy-host", DISCORD_TOKEN, DISCORD_LEGACY),
 ]
 
 
@@ -159,12 +164,81 @@ def test_a_near_miss_is_not_a_kind(text):
     assert find_redaction_spans(text, SANITIZER_PATTERNS) == []
 
 
-def test_a_runbook_placeholder_after_a_vendor_prefix_is_a_warning():
+@pytest.mark.parametrize(
+    "placeholder",
+    [
+        "sk_" + "test_" + "X" * 24,
+        ".".join(("SG", "X" * 22, "X" * 43)),
+        "AccountName=acct;AccountKey=" + "X" * 86 + "==;EndpointSuffix=x",
+        "SharedAccessKeyName=root;SharedAccessKey=" + "X" * 43 + "=",
+    ],
+    ids=["stripe", "sendgrid", "azure-account-key", "azure-shared-access-key"],
+)
+def test_a_runbook_placeholder_of_a_kind_is_a_warning(placeholder):
     """The runbook scan judges what follows a fixed prefix (``_TOKEN_PREFIX_RE``):
-    ``sk_test_XXXX…`` is a placeholder, not a credential."""
-    errors, warnings = find_security_hazards("Set it to sk_" + "test_" + "X" * 24)
+    an X-filled key, SendGrid's two parts and base64 padding included, is a
+    placeholder, not a credential."""
+    errors, warnings = find_security_hazards(f"Set it to {placeholder}")
     assert errors == []
     assert any("an API key" in warning for warning in warnings)
+
+
+@pytest.mark.parametrize(
+    "text", [f"rotate {SENDGRID}.", f"rotate {SENDGRID}...", f"saved {SENDGRID}.txt"]
+)
+def test_a_sendgrid_key_is_its_69_characters(text):
+    """A sentence's `.` or `...` after a key ends it; so does a file
+    extension: `SG.<key>.txt` reads the key and keeps `.txt`."""
+    spans = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert [text[s.start : s.end] for s in spans] == [SENDGRID]
+
+
+def test_the_swallowed_views_triggers_are_mains():
+    """A vendor pattern is ``keyless``: its triggers start no key, so the
+    swallowed view (#3229) cuts a value only where main's does."""
+    assert secret_patterns._KEY_TRIGGERS == [
+        "://", "akia", "api", "asia", "authorization", "bearer", "eyj", "gho_",
+        "ghp_", "ghr_", "ghs_", "ghu_", "github_pat_", "glpat-", "k8s", "mariadb",
+        "mysql", "pass", "pk-", "private key", "proxy-authorization", "pwd",
+        "secret", "sk-", "token", "xapp-", "xox",
+    ]  # fmt: skip
+
+
+#: Each new trigger inside a swallowed value, with the end of the one span
+#: main's grammar (``b953a1316``) reads in each of three spellings: a value
+#: run over the next key, the same in a JSON log, and an empty value before
+#: a quoted one. Captured by running that module, never typed.
+_SWALLOWED = {
+    "dmesg.": (50, 64, 31),
+    "sk_live_": (52, 66, 33),
+    "sk_test_": (52, 66, 33),
+    "rk_live_": (52, 66, 33),
+    "rk_test_": (52, 66, 33),
+    "whsec_": (50, 64, 31),
+    "sq0atp-": (51, 65, 32),
+    "sq0csp-": (51, 65, 32),
+    "accountkey": (54, 68, 35),
+    "SharedAccessKey": (59, 73, 40),
+    "discord.com/api": (47, 57, 32),  # main cuts at its own `api`
+    "discordapp.com/api": (50, 60, 35),
+}
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize("trigger", sorted(_SWALLOWED))
+def test_a_new_trigger_in_a_swallowed_value_covers_what_main_did(trigger, patterns):
+    texts = [
+        f'db_password=abc,password="{trigger}S3cret pass phrase"',
+        json.dumps({"log": f'db_password=abc,password="{trigger}S3cret pass phrase"'}),
+        f'token=;token="{trigger}ABC def ghi"',
+    ]
+    for text, start, end in zip(texts, (12, 21, 6), _SWALLOWED[trigger]):
+        covered = {
+            i
+            for s in find_redaction_spans(text, patterns)
+            for i in range(s.start, s.end)
+        }
+        assert set(range(start, end)) <= covered, text
 
 
 @pytest.mark.parametrize(
@@ -205,7 +279,10 @@ _HOSTILE = {
     "azure-sas-run": lambda n: "SharedAccessKey=" + "SharedAccessKey=A" * n,
     "discord-id-run": lambda n: "discord.com/api/webhooks/" + "1" * n,
     "discord-hook-run": lambda n: "discord.com/api/webhooks/1/" * n,
+    "whsec-base64-run": lambda n: "whsec_" + "a+/" * n + "===",
 }
+#: A shape whose small window is too cheap to decide at 64.
+_SMALL = {"discord-id-run": 256}
 
 
 @pytest.mark.parametrize("name", sorted(_HOSTILE))
@@ -213,7 +290,7 @@ def test_a_kinds_hostile_shape_costs_linear_time(name):
     assert_linear_growth(
         lambda text: find_redaction_spans(text, SANITIZER_PATTERNS),
         _HOSTILE[name],
-        small=64,
+        small=_SMALL.get(name, 64),
         label=name,
         max_escalations=1,
     )

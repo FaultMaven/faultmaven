@@ -93,6 +93,10 @@ class RedactionPattern:
     ``suffix`` marks a keyed family's suffix read (#3201, ``_keyed``):
     ``find_redaction_spans`` adds it once the rest have settled. Its
     expression is compiled at its first use (``_Deferred``).
+
+    ``keyless`` marks a pattern whose triggers start no key, so the swallowed
+    view does not cut a value at them (``_KEY_TRIGGERS``, #3174): `sg.` sits
+    in `dmesg.` inside a value.
     """
 
     entity_type: str
@@ -103,6 +107,7 @@ class RedactionPattern:
     names_a_value: bool = False
     then: Optional["re.Pattern[str]"] = None
     suffix: bool = False
+    keyless: bool = False
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``'s source, once, so a deferred
@@ -752,6 +757,7 @@ def _pattern(
     names_a_value: bool = False,
     then: Optional[str] = None,
     suffix: bool = False,
+    keyless: bool = False,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
@@ -762,6 +768,7 @@ def _pattern(
         names_a_value,
         re.compile(then, flags) if then else None,
         suffix,
+        keyless,
     )
 
 
@@ -870,25 +877,28 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         0,
         ("glpat-",),
     ),
-    # Vendor tokens (#3174), typed as API keys. Where a vendor documents no
-    # length, 20 or more characters keeps a stub (`sk_test_123`) out.
+    # Vendor tokens (#3174), typed as API keys, ``keyless``. Where a vendor
+    # documents no length, 20 or more characters keep a stub (`sk_test_123`) out.
     # Stripe secret, restricted (docs.stripe.com/keys) and webhook signing
-    # keys (docs.stripe.com/webhooks); not after a letter: `risk_live_…`.
+    # keys (docs.stripe.com/webhooks; base64 too, as Svix writes them); not
+    # after a letter: `risk_live_…`.
     _pattern(
         "API_KEY",
-        rf"(?:(?<![A-Za-z0-9])|{ESCAPE_BOUNDARY})"
-        r"(?:[rs]k_(?:live|test)_|whsec_)[A-Za-z0-9]{20,}+",
+        rf"(?:(?<![A-Za-z0-9])|{ESCAPE_BOUNDARY})(?:[rs]k_(?:live|test)_"
+        r"[A-Za-z0-9]{20,}+|whsec_[A-Za-z0-9+/]{20,}+={0,2})",
         0,
         ("rk_live_", "rk_test_", "sk_live_", "sk_test_", "whsec_"),
+        keyless=True,
     ),
-    # SendGrid: `SG.` and two dot-joined parts, 69 characters in all
+    # SendGrid: `SG.`, 22 and 43 characters, 69 in all
     # (twilio.com/docs/sendgrid/ui/account-and-settings/api-keys).
     _pattern(
         "API_KEY",
-        rf"(?:(?<![A-Za-z0-9_.-])|{ESCAPE_BOUNDARY})(?=[\w.-]{{69}}+(?![\w.-]))"
-        r"SG\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++(?![\w.-])",
+        rf"(?:(?<![A-Za-z0-9_.-])|{ESCAPE_BOUNDARY})"
+        r"SG\.[\w-]{22}\.[\w-]{43}(?![\w-])",
         re.ASCII,
         ("sg.",),
+        keyless=True,
     ),
     # Square `sq0atp-` access tokens (developer.squareup.com/blog/oauth-with-
     # php-part-two-refreshing-revoking-tokens) and `sq0csp-` application
@@ -898,6 +908,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         rf"(?:(?<![A-Za-z0-9])|{ESCAPE_BOUNDARY})sq0(?:atp|csp)-[\w-]{{20,}}+",
         re.ASCII,
         ("sq0atp-", "sq0csp-"),
+        keyless=True,
     ),
     # Azure keys in a connection string, base64 to the `;`: a storage
     # `AccountKey=`, 512 bits (learn.microsoft.com/azure/storage/common/
@@ -909,14 +920,18 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         r"|sharedaccesskey=(?=[A-Za-z0-9+/]{43}=(?![\w+/=])))(?P<secret>[\w+/=]++)",
         _I | re.ASCII,
         ("accountkey", "sharedaccesskey"),
+        keyless=True,
     ),
     # A Discord webhook URL's token (docs.discord.com/developers/resources/
-    # webhook; the base URL: docs.discord.com/developers/reference).
+    # webhook; the base URL: docs.discord.com/developers/reference), on the
+    # legacy `discordapp.com` host too.
     _pattern(
         "API_KEY",
-        r"discord\.com/api(?:/v[0-9]++)?/webhooks/[0-9]++/(?P<secret>[\w-]{20,}+)",
+        r"discord(?:app)?\.com/api(?:/v[0-9]++)?/webhooks/[0-9]++/"
+        r"(?P<secret>[\w-]{20,}+)",
         _I | re.ASCII,
-        ("discord.com/api",),
+        ("discord.com/api", "discordapp.com/api"),
+        keyless=True,
     ),
     # OpenAI-style keys, `sk-proj-…`/`sk-ant-…` included, and `pk-` keys.
     # Not after a letter: `task-0123…abcdef` is a task id, not a key (a
@@ -1784,9 +1799,11 @@ def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) 
 
 #: The shipped grammar's triggers, where ``_swallowed`` looks for a key a
 #: value run swallowed, whatever set it reads (#3229), but an address's (a
-#: digit first: ``10.``, which starts no key): in the trigger view,
-#: or case-blind in the text itself where no index maps (``İ``).
-_KEY_TRIGGERS = sorted({t for p in SANITIZER_PATTERNS for t in p.triggers if t > "9"})
+#: digit first: ``10.``, which starts no key) and a ``keyless`` pattern's:
+#: in the trigger view, or case-blind in the text itself where no index maps (``İ``).
+_KEY_TRIGGERS = sorted(
+    {t for p in SANITIZER_PATTERNS if not p.keyless for t in p.triggers if t > "9"}
+)
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
 _KEY_TRIGGER_FOLDED = _Deferred(_KEY_TRIGGER.pattern, re.IGNORECASE)
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))

@@ -170,10 +170,9 @@ def test_the_reading_without_the_decoded_view_is_9b3961a0s(name):
     spans = [
         [(s.start, s.end, s.entity_type) for s in _main(t, patterns)] for t in texts
     ]
-    candidates = [
-        [c[:2] + c[3:] for c in secret_patterns._decoded_candidates(t, patterns, 0)]
-        for t in texts
-    ]
+    read = [secret_patterns._decoded_candidates(t, patterns, 0) for t in texts]
+    assert {c[2] for found in read for c in found} == {len(patterns)}
+    candidates = [[c[:2] + c[3:] for c in found] for found in read]
     assert (_digest(spans), _digest(candidates)) == _ON_9B3961A0[name]
 
 
