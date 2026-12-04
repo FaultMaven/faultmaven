@@ -667,8 +667,15 @@ def test_no_section_vanishes_unmarked_on_the_assembled_prompt(monkeypatch):
     continuity content on every main-template prompt at the shipped settings.
     """
     from faultmaven.config.settings import get_settings
+    from faultmaven.core.investigation.prompts import fence
     from faultmaven.core.investigation.prompts.context_builder import assembly as cb
     from faultmaven.core.investigation.prompts.templates import assembly as tp
+
+    # The per-render fence token moves the reserve by up to 25 tokens a call,
+    # and the squeeze strip is narrower: unpinned, a run may never land in it.
+    # Pinned, the strip is fixed, so a template change that empties it fails
+    # on the PR that causes it. (00000000 collides with the case's file ids.)
+    monkeypatch.setattr(fence, "mint_token", lambda: "a1b2c3d4")
 
     settings = get_settings()
     real_allocate = cb._allocate_sections
