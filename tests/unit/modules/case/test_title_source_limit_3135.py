@@ -482,11 +482,12 @@ _AMONG_WORDS_TOP = (TITLE_SOURCE_MAX_CHARS - 32) // STEP**2
 class _Unredacted:
     """A sanitizer that redacts nothing, so the growth of the title module's
     own steps (the two reads, the placeholder pass, ``_sanitize_title_content``)
-    is measured without the sanitizer's fixed per-call cost (#3262). With it,
-    a window of words around a dotted run, which cannot move past
-    ``TITLE_SOURCE_MAX_CHARS``, grew about 11.5x end to end, the least growth
-    at which a window may decide. The sanitizer's own growth is guarded at
-    unbounded sizes in ``test_secret_patterns_1980.py``."""
+    is measured without the sanitizer's fixed per-call cost (#3262). Through
+    the real sanitizer, a window of words around a dotted run, which cannot
+    move past ``TITLE_SOURCE_MAX_CHARS``, grew about 11.5x end to end, the
+    least growth at which a window may decide. The sanitizer's growth on a
+    dotted run is still measured here, by the bare ``"a."`` and dotted-runs
+    window tests, which use the real sanitizer."""
 
     def apply_regex_redaction(self, text, registry):
         return text
