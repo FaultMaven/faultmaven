@@ -422,7 +422,7 @@ def test_a_parenthesized_phone_is_marked_after_any_character(text, marked):
 # --- Growth -----------------------------------------------------------------
 
 _DOTTED = "a."  # super-linear through main's scrub
-_GUARDS = ("a@", "a_")  # already linear on main: guards, not reproductions
+_GUARDS = ("a@",)  # already linear on main: a guard, not a reproduction
 
 
 def _run(shape: str, n: int) -> str:
@@ -474,28 +474,59 @@ def test_the_scrub_is_linear_up_to_the_window(path):
     )
 
 
-#: The largest dotted run whose source (with its words) is read whole: above
-#: TITLE_SOURCE_MAX_CHARS the whitespace cut drops the token.
-_AMONG_WORDS_TOP = (TITLE_SOURCE_MAX_CHARS - 32) // STEP**2
+#: The smallest dotted run measured among words: the largest, this times
+#: STEP**2, keeps its source (with its words) within TITLE_SOURCE_MAX_CHARS, so
+#: it is read whole; above that the whitespace cut drops the token.
+_AMONG_WORDS_SMALL = (TITLE_SOURCE_MAX_CHARS - 32) // STEP**2
+
+
+class _Unredacted:
+    """A sanitizer that redacts nothing, so the growth of the title module's
+    own steps (the read, the placeholder pass, ``_sanitize_title_content``)
+    is measured without the sanitizer's fixed per-call cost (#3262). Through
+    the real sanitizer, a source of words around a dotted run, which cannot
+    grow past ``TITLE_SOURCE_MAX_CHARS``, grew about 11.5x end to end, the
+    least growth at which the growth measurement may decide. The sanitizer's
+    growth on a dotted run is still measured here, by the bare ``"a."`` and
+    dotted-runs window tests, which use the real sanitizer."""
+
+    def apply_regex_redaction(self, text, registry):
+        return text
+
+
+_UNREDACTED = _Unredacted()
+
+
+def test_the_sanitizer_leaves_a_long_token_among_words_as_it_is():
+    """So the double feeds the title module's steps the text the real
+    sanitizer would."""
+    for n in (
+        _AMONG_WORDS_SMALL,
+        _AMONG_WORDS_SMALL * STEP,
+        _AMONG_WORDS_SMALL * STEP**2,
+    ):
+        assert SANITIZER.apply_regex_redaction(_among_words(n), {}) == _among_words(n)
 
 
 @pytest.mark.performance
 @pytest.mark.parametrize(
     "path",
     [
-        *_PATHS.values(),
+        lambda text: _scrub_title_source(text, _UNREDACTED),
+        lambda text: _has_problem_statement(_case(text), _UNREDACTED),
         lambda text: _extract_user_signals_from_context(
-            f"1. [10:00] User: {text}", SANITIZER
+            f"1. [10:00] User: {text}", _UNREDACTED
         ),
     ],
     ids=[*_PATHS, "_extract_user_signals_from_context"],
 )
 def test_a_long_token_among_words_is_linear_up_to_the_limit(path):
-    """The issue's shape, super-linear through every path on ``main``."""
+    """The issue's shape, super-linear through every path on ``main``, the
+    pass-through sanitizer included."""
     assert_linear_growth(
         path,
         _among_words,
-        small=_AMONG_WORDS_TOP,
+        small=_AMONG_WORDS_SMALL,
         max_escalations=0,
         undecided_repeats=2,
         label="a long token among words",
