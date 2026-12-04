@@ -405,9 +405,11 @@ _NOT_BACKREFERENCE_RE = re.compile(r"\\(?![1-9])")
 _SEPARATOR = r"(?::|(?<!\\)\\+u003[aA])(?:\\*/|\\+u002[fF]){2}"
 _SEPARATOR_RE = re.compile(_SEPARATOR)
 _WINDOW_END_RE = re.compile(rf"\s|{_SEPARATOR}")
-#: A ``\x3a``, ``\u{3a}`` or octal ``\072``: a window that holds one may hide
-#: a ``:`` or ``@`` the shapes cannot read (#3279).
-_NUMERIC_ESCAPE_RE = re.compile(r"\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]+\}|0[0-7]{2})")
+#: A backslash another URL's window may keep past JSON decoding (which takes
+#: ``\n`` and ``\t``) beside a masking regex (#3279): a grep's ``\s \S \d \w
+#: \.`` or a backreference. Any other may hide a ``:`` or ``@``, so it blocks.
+_UNSAFE_BACKSLASH_RE = re.compile(r"\\(?![sSdw.1-9])")
+_PERCENT_DELIMITER_RE = re.compile(r"%(?:3a|40|2f)", re.IGNORECASE)
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -530,16 +532,23 @@ def _url_windows(content: str, start: int, end: int) -> Iterator[Tuple[str, str]
 
 @functools.lru_cache(maxsize=1)
 def _holds_a_real_url(content: str) -> bool:
-    """Whether a URL window of ``content`` holds a credential, read raw or JSON-
-    unescaped, or a numeric escape: a masking regex may be all ``main`` blocked
-    it by, as a glued scheme (``-https:``) or an escaped ``:`` hides it (#3240,
-    #3279)."""
-    return any(
-        _NUMERIC_ESCAPE_RE.search(w)
-        or _window_is_real(w)
-        or _window_is_real(json_unescaped(w))
-        for _, w in _url_windows(content, 0, len(content))
-    )
+    """Whether a URL window of ``content`` may hold a credential: a masking
+    regex may be all ``main`` blocked it by, as a glued scheme (``-https:``)
+    hides it (#3240). A window written with a backslash is read JSON-decoded,
+    and blocks if that keeps a backslash outside the benign set or a
+    percent-encoded ``:``, ``@`` or ``/`` (#3279)."""
+    for separator, window in _url_windows(content, 0, len(content)):
+        if _window_is_real(window):
+            return True
+        if "\\" in separator or "\\" in window:
+            decoded = json_unescaped(window)
+            if (
+                _window_is_real(decoded)
+                or _UNSAFE_BACKSLASH_RE.search(decoded)
+                or _PERCENT_DELIMITER_RE.search(decoded)
+            ):
+                return True
+    return False
 
 
 def _escapes_its_url(content: str, span: RedactionSpan) -> bool:

@@ -2,18 +2,19 @@
 that masks connection strings, a ``grep`` for them) holds no credential: a
 warning, never a block.
 
-The rule (``_masks``, ``_hides_a_credential``) is narrow. The userinfo of the
-URL the shape reads raw at the span's start (``main``'s own reading, not what
-#3229's view glues on) is ``USER:PASS`` or ``:PASS``, PASS made only of
+The rule (``_masks``, ``_escapes_its_url``, ``_holds_a_real_url``) is
+narrow. The userinfo of the URL the shape reads raw at the span's start
+(``main``'s own reading, not what #3229's view glues on) is ``USER:PASS`` or ``:PASS``, PASS made only of
 ``[^C]+``/``[^C]*`` (C one to four of ``@:/``), ``.*``/``.+`` (each optionally
 lazy), ``\\1``-``\\9``, or one of these in a group; USER the same or a plain
 name. The exemption holds only if no URL window of the text (from each
 ``://``, in any JSON spelling, through the next whitespace or ``://``'s colon,
-read under a stand-in scheme, raw and JSON-unescaped) holds a credential or a
-numeric escape (``\\x3a``, ``\\u{3a}``, ``\\072``), and no window of the
+read under a stand-in scheme) holds a credential, and no window of the
 regex's own URL holds a backslash but a backreference or a separator spelled
-with one (#3279): a glued scheme can hide a URL the regex was all ``main``
-blocked by.
+with one. A window written with a backslash is also read JSON-decoded, and
+then holds no credential, no backslash outside ``\\s \\S \\d \\w \\.`` and
+``\\1``-``\\9`` (decoding takes ``\\n`` and ``\\t``), and no ``%3A``/``%40``/``%2F`` (#3279): a glued scheme
+can hide a URL the regex was all ``main`` blocked by.
 
 The property, against ``main`` (``_on_main``): a text ``main`` passes never
 blocks, and one ``main`` blocks warns only if its blocking span's own URL is a
@@ -340,23 +341,31 @@ def test_the_stated_limits_are_still_refused(line):
 
 # --- #3279: a backslash blocks only in the regex's own URL ---------------------
 
-#: Another line's backslash or URL beside a correct masking sed: a warning.
+#: Another line's URL beside a correct masking sed, written with a benign
+#: backslash, one row per member of the set, and ``\\n``/``\\t``, which JSON
+#: decoding takes: a warning.
 OTHER_LINE = [
     "grep -oE 'https?://[^" + B + "s]+' access.log",
-    "sed 's/http:" + B + "/" + B + "/old/http:" + B + "/" + B + "/new/' f",
+    "grep -oE 'https?://" + B + "S+' access.log",
+    "grep -E 'https://api" + B + ".example" + B + ".com:" + B + "d+' f",
+    "grep -oE 'https?://" + B + "w+' access.log",
     'echo "see https://wiki.example.com/db' + B + 'n"',
+    'printf "https://wiki.example.com/db' + B + 't%s" x',
+    "sed -E 's|https://(h)/x|https://" + B + "1/y|' f",
+    "sed 's/http:" + B + "/" + B + "/old/http:" + B + "/" + B + "/new/' f",
 ]
 
 
 @pytest.mark.parametrize("line", OTHER_LINE)
-def test_another_lines_backslash_leaves_a_masking_regex_a_warning(line):
+def test_another_lines_benign_backslash_leaves_a_masking_regex_a_warning(line):
     errors, warnings = find_security_hazards(_body(MASKING[0] + "\n" + line))
     assert errors == []
     assert warnings
 
 
-#: A real password on another line, raw or with its ``:``/``@``/``//`` escaped:
-#: ``main`` blocked each beside the regex, and so does the gate.
+#: A real password with its ``:``, ``@`` or ``//`` escaped, split by an escaped
+#: blank or newline, or percent-encoded after an escape: ``main`` blocked each
+#: beside the regex through its backslash, and so does the gate.
 ESCAPED_ELSEWHERE = [
     "export DATABASE_URL=postgres://admin:" + PW + "@db/x",
     "curl https:" + B + "/" + B + "/admin:" + PW + "@h/x",
@@ -368,23 +377,45 @@ ESCAPED_ELSEWHERE = [
     "curl https://admin" + B + "u{3a}" + PW + "@h",
     "curl https://admin:" + PW + B + "u{40}h",
     "curl https://admin" + B + ":" + PW + B + "@h",
+    "curl https://admin:" + PW + B + "x{40}h",
+    "curl https://admin:" + PW + B + "U00000040h",
+    "curl https://admin" + B + "U0000003a" + PW + "@h",
+    "curl https://admin:" + PW + B + "N{COMMERCIAL AT}h",
+    "curl https://admin:" + PW + B + "o{100}h",
+    "curl https://admin:" + PW + B + "uu0040h",
+    "curl https://admin:pw" + B + "x{40}h",
+    "curl https://admin:pa" + B + " ssw0rd9@h",
+    "curl https://admin:pa" + B + "\nssw0rd9@h",
+    '{"u":"https://admin' + B + "u003a" + PW + '%40h"}',
+    "curl https:" + B + "/" + B + "/admin:" + PW + "%40h",
 ]
 
 
+@pytest.mark.parametrize("glue", ["\n", " ; "])
 @pytest.mark.parametrize("line", ESCAPED_ELSEWHERE)
-def test_a_real_password_on_another_line_is_refused(line):
-    errors, _warnings = find_security_hazards(_body(MASKING[0] + "\n" + line))
+def test_a_real_password_beside_a_masking_regex_is_refused(line, glue):
+    errors, _warnings = find_security_hazards(_body(MASKING[0] + glue + line))
     assert errors
 
 
-def test_percent_and_entity_escapes_warn_as_on_main():
-    """No backslash, so ``main``'s rule never read them either: a warning."""
-    for line in (
-        "curl https://admin%3A" + PW + "%40h",
-        "curl https://admin&#58;" + PW + "&#64;h",
-    ):
-        errors, warnings = find_security_hazards(_body(MASKING[0] + "\n" + line))
-        assert errors == [] and warnings
+#: Stated limits, as on ``main``: no backslash, so a percent or entity escape
+#: warns (never percent-decoded); bash octal ``\\100`` reads as a
+#: backreference and warns; ``\\x`` is outside the benign set, so ``[^\\x20]``
+#: blocks where ``[^\\s]`` warns.
+STATED = [
+    ("curl https://admin%3A" + PW + "%40h", False),
+    ("curl https://admin:" + PW + "%40h", False),
+    ("curl https://admin&#58;" + PW + "&#64;h", False),
+    ("curl https://admin:" + PW + B + "100h", False),
+    ("grep -oE 'https://[^" + B + "x20]+' f", True),
+]
+
+
+@pytest.mark.parametrize("line, blocks", STATED)
+def test_the_stated_limits_beside_a_masking_regex(line, blocks):
+    errors, warnings = find_security_hazards(_body(MASKING[0] + "\n" + line))
+    assert bool(errors) is blocks
+    assert blocks or warnings
 
 
 # --- P1: the differential oracle ----------------------------------------------
