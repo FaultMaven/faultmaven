@@ -165,14 +165,38 @@ _CLOSING = r"""[,;.)\]}'"]"""
 _VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 
 
+#: What a pass writes (a placeholder, a marker, a stand-in), a raw
+#: `<password>` too: a `-p` value read past, and a quoted value's first word
+#: that keeps the value exempt, as main read it (`"<a> b c"`, #3231).
+_MARK = r"\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\]"
+_PLACEHOLDER = rf"(?:<[A-Za-z][\w-]*>|{_MARK})"
+#: A closing quote that delimits the value: a marker a pass wrote after it is
+#: not the next item (`"*** null"}[REDACTED:ip_address]`), so the reading
+#: holds on a second pass.
+_DELIMITS = rf"{_QUOTED_END}(?![,;)\]}}]++(?:{_MARK}))"
+_DQ, _ESCAPED_SQ = r'\\[^\r\n]|[^"\\\r\n]', r"\\[^\r\n]|[^'\\\r\n]"
+
+
+def _spaced(part: str) -> str:
+    """One spaced expression of ``part`` characters, its opener paired with
+    its own closer (`$(cat /x)`, `{{ .Values.pw }}`, `${{ secrets.PW }}`)."""
+    return (
+        rf"(?:\$\((?:(?!\))(?:{part}))*+\)"
+        rf"|\$?\{{\{{(?:(?!\}}\}})(?:{part}))*+\}}\}})"
+    )
+
+
 def _not_the_whole_value(shape: str, end: str = _VALUE_END) -> str:
     """Not a value that IS ``shape``: quoted, the whole quoted text as
-    ``_VALUE`` delimits it; else the whole run, to ``end``. A value that only
-    starts with ``shape`` is not exempt: `password=${{x` and `password=<a>b`
-    are secrets (#1980 review)."""
+    ``_VALUE`` delimits it; else the whole run, to ``end``, from a quote only
+    where it delimits nothing or before what a pass wrote: the first word of
+    `"no way out"` is not the value (#3231). A value that only starts with
+    ``shape`` is not exempt: `password=${{x` and `password=<a>b` are secrets
+    (#1980 review)."""
     return (
         rf"""(?!"(?:{shape})"{_QUOTED_END}|'(?:{shape})'{_QUOTED_END}"""
-        rf"""|["']?(?:{shape}){end})"""
+        rf"""|(?:["'](?={_PLACEHOLDER})|"(?!(?:{_DQ})++"{_DELIMITS})"""
+        rf"""|'(?!(?:{_ESCAPED_SQ})++'{_DELIMITS}))?+(?:{shape}){end})"""
     )
 
 
@@ -194,7 +218,10 @@ _REFERENCE = (
     r"|\?|\$[0-9]{1,4}|(?-i::[a-z_][a-z0-9_]*|:[A-Z_][A-Z0-9_]*)|%s"
     r"|%\([A-Za-z_][A-Za-z0-9_]*\)s)"
 )
-_NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE)
+#: Quoted, a value that is, whole, one spaced expression is a reference too.
+_NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE) + (
+    rf"""(?!"{_spaced(_DQ)}"{_QUOTED_END}|'{_spaced(_ESCAPED_SQ)}'{_QUOTED_END})"""
+)
 _WHOLE_REFERENCE = re.compile(_REFERENCE, re.IGNORECASE)
 
 
@@ -625,9 +652,6 @@ _MYSQL_CLIENT = (
 #: Not where the next attempt starts (a client, an optional closing quote, a
 #: blank or `\`-newline): no attempt reads past it, anywhere in a word.
 _N = rf"""(?!{_MYSQL_CLIENT}["']?+(?=[ \t]|\\\r?\n))"""
-#: A placeholder-shaped `-p` value, as a pass writes one (a placeholder, a
-#: marker, a stand-in): read past, a raw `<password>` too.
-_PLACEHOLDER = r"(?:<[A-Za-z][\w-]*>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\])"
 _READ_VALUE = rf"""["']?+{_PLACEHOLDER}["']?+[,;.)\]}}]*+(?=\s|\\\r?\n|\Z)"""
 #: One word of the command: a quoted argument, read whole, or a run to a
 #: blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes the next character
@@ -651,11 +675,7 @@ def _exempt_to(end: str, part: str) -> str:
     element's end, #3180), a port, a status word, a reference, or one spaced
     expression of ``part`` characters, its opener paired with its own closer
     (`$(cat /x)`, `{{ .Values.pw }}`, `${{ secrets.PW }}`)."""
-    spaced = (
-        rf"(?:\$\((?:(?!\))(?:{part}))*+\)"
-        rf"|\$?\{{\{{(?:(?!\}}\}})(?:{part}))*+\}}\}})"
-    )
-    return rf"(?:{_PORT}|{_STATUS}|{_REFERENCE}|{spaced}){end}"
+    return rf"(?:{_PORT}|{_STATUS}|{_REFERENCE}|{_spaced(part)}){end}"
 
 
 #: The value as ``_VALUE`` reads it, but its run is a shell word
@@ -674,7 +694,7 @@ def _exempt_to(end: str, part: str) -> str:
 #: reads `3306";echo`, `"-ptrue";mysql` reads `true"`). Inside closed quotes
 #: the blank-ended exemptions do not apply: `"-p3306 S3cret"` is read.
 _CLOSED = rf"[,;)\]}}]*+(?=(?(argq)(?!{_PLACEHOLDER})[<>]|(?!))|(?:\s|\Z))"
-_DQ, _SQ = r'\\[^\r\n]|[^"\\\r\n]', r"''|[^'\r\n]"
+_SQ = r"''|[^'\r\n]"
 _ARGQ_PART = r"(?!(?P=argq))(?(argsq)[^\r\n]|(?:\\[^\r\n]|[^\\\r\n]))"
 _Q = "(?(argq)(?P=argq)|(?P=quote))"
 _QUOTED_PART = _ARGQ_PART.replace("(?P=argq)", _Q)

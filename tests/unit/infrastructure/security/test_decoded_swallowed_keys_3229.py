@@ -7,8 +7,8 @@ what it adds is mapped back to the raw text and merged once, after the
 reading of ``9b3961a0`` (main's spans and the raw view's), never fed into a
 round. Main's reading here is ``_swallowed(text, patterns, _find(text,
 patterns, 0))``, the decoded pass off; the refactor that shares the view's
-union and the decoded mapping is pinned against ``9b3961a0``'s module span
-for span (``test_the_reading_without_the_decoded_view_is_9b3961a0s``)."""
+union and the decoded mapping is pinned span for span against that reading
+as #3231 changed it (``test_the_reading_without_the_decoded_view_is_pinned``)."""
 
 from __future__ import annotations
 
@@ -143,16 +143,17 @@ def _texts(seed: int) -> list:
 
 #: SHA-256 of every span (start, end, type) of ``_main`` and of
 #: ``_decoded_candidates(text, patterns, 0)`` over ``_texts(1)``, captured by
-#: running ``9b3961a0``'s module (its ``find_redaction_spans`` and
-#: ``_decoded_candidates``), never typed.
-_ON_9B3961A0 = {
+#: running the module, never typed: ``9b3961a0``'s reading as #3231 changed
+#: it, a quoted value no longer exempt by its first word: run both ways, 18
+#: of the 1,000 texts read differently and none loses a character.
+_WITHOUT_THE_DECODED_VIEW = {
     "secret": (
-        "de6a2cfb2f2e53b70f5612946ed6afd1999aeb367ccf17b76fbfe84e83326396",
-        "54d3c41a6a4d655924c447cdfdb388d0698942d1275b327d06b18d30f6e645ee",
+        "854da4efc4e0480529a605a4a630447c8bc20e98d48a92d6806d6f82a87df2fd",
+        "dfaa5eee14d080d597f04e19e494dcdcc16ecac16ba3d63fe40e54b6c443094d",
     ),
     "sanitizer": (
-        "b6ee007b3fee2e756dce2ceb3ed63acbacbe14e6c48e0e5ef25fd672d6bc73bc",
-        "b8aba2670a4284265f20d39fef9968530a4ef053902655f9ee55593f541966a7",
+        "48f0e2104c4c6726e704f41f946e1eac74cd001499453cd15c289fe05c1fb6f4",
+        "b395fcf4399cf43584f4e691024f59ffe6bb2d606f4af8d675057cb93ee0d384",
     ),
 }
 
@@ -162,7 +163,7 @@ def _digest(rows) -> str:
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_the_reading_without_the_decoded_view_is_9b3961a0s(name):
+def test_the_reading_without_the_decoded_view_is_pinned(name):
     """``_swallowed`` and ``_decoded_candidates`` share their union and their
     mapping with the decoded view; the code they share reads as before."""
     patterns, texts = _SETS[name], _texts(1)
@@ -170,7 +171,7 @@ def test_the_reading_without_the_decoded_view_is_9b3961a0s(name):
         [(s.start, s.end, s.entity_type) for s in _main(t, patterns)] for t in texts
     ]
     candidates = [secret_patterns._decoded_candidates(t, patterns, 0) for t in texts]
-    assert (_digest(spans), _digest(candidates)) == _ON_9B3961A0[name]
+    assert (_digest(spans), _digest(candidates)) == _WITHOUT_THE_DECODED_VIEW[name]
 
 
 # --- P1: never less than 9b3961a0, its types standing -----------------------

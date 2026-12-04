@@ -178,7 +178,7 @@ NEGATIVES = [
 
 POSITIVES = [
     Row("data:\n  password: " + B64 + "\n  username: YWRtaW4=", (B64,), _K),
-    Row("stringData:\n  password: " + Q + "no way out" + Q, ("no way out",), _K, known="#3231"),
+    Row("stringData:\n  password: " + Q + "no way out" + Q, ("no way out",), _K),
     Row("stringData:\n  DB_PASSWORD: fake-db-pass-01", ("fake-db-pass-01",), _K),
     Row("    env:\n    - name: DB_PASSWORD\n      value: fake-db-pass-02",
         ("fake-db-pass-02",), _K, known="(unplaced)"),
@@ -198,8 +198,8 @@ POSITIVES = [
     Row("  adminPassword: fake-admin-pass-06", ("fake-admin-pass-06",), _HELM),
     Row("DB_PASSWORD=fake-db-pass-07", ("fake-db-pass-07",), _ENV, clear=("DB_PASSWORD",)),
     Row("API_KEY=fake_api_key_0008", ("fake_api_key_0008",), _ENV),
-    Row("SECRET_KEY=" + "'" + "not so secret phrase" + "'", ("not so secret phrase",), _ENV, known="#3231"),
-    Row("POSTGRES_PASSWORD=" + Q + "yes it is" + Q, ("yes it is",), _ENV, known="#3231"),
+    Row("SECRET_KEY=" + "'" + "not so secret phrase" + "'", ("not so secret phrase",), _ENV),
+    Row("POSTGRES_PASSWORD=" + Q + "yes it is" + Q, ("yes it is",), _ENV),
     Row("STRIPE_SECRET_KEY=" + STRIPE, (STRIPE,), _ENV),
     Row("AWS_ACCESS_KEY_ID=" + AKIA, (AKIA,), _ENV),
     Row("GITHUB_TOKEN=" + GHP, (GHP,), _ENV),
@@ -220,12 +220,12 @@ POSITIVES = [
     Row('{"level":"debug","msg":"connecting","dsn":"postgres://app:'
         + "fake-pw-17@db:5432/orders" + Q + "}", ("fake-pw-17",), _LOG),
     Row('{"event":"login","user":"bob","password":' + Q + "no way out" + Q + "}",
-        ("no way out",), _LOG, known="#3231"),
+        ("no way out",), _LOG),
     Row('{"headers":{"Authorization":"Bearer ' + JWT + Q + "}}", (JWT,), _LOG),
     Row('{"level":"error","msg":"auth failed","token":' + Q + "fake-token-18" + Q + "}",
         ("fake-token-18",), _LOG, clear=('"level":"error"',)),
     Row('{"msg":"login","password":' + Q + "1234 abcd" + Q + "}", ("1234 abcd",), _LOG),
-    Row('{"msg":"login","password":' + Q + "${X} rest" + Q + "}", ("${X} rest",), _LOG, known="#3231"),
+    Row('{"msg":"login","password":' + Q + "${X} rest" + Q + "}", ("${X} rest",), _LOG),
     Row('{"config":{"db_password":' + Q + "fake-db-pass-19" + Q + ',"pool":5}}',
         ("fake-db-pass-19",), _LOG, clear=('"pool":5',)),
     Row(_runtime("{" + Q + "password" + Q + ":" + Q + "correct horse" + Q + "}"),
@@ -259,7 +259,7 @@ POSITIVES = [
     Row("db_password = " + Q + "fake-tf-db-pass-32" + Q, ("fake-tf-db-pass-32",), _TF),
     Row("admin_password = " + Q + "correct horse battery" + Q,
         ("correct horse battery",), _TF),
-    Row("api_token = " + Q + "no way out" + Q, ("no way out",), _TF, known="#3231"),
+    Row("api_token = " + Q + "no way out" + Q, ("no way out",), _TF),
     Row("sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to "
         "postgres://app:" + "fake-pw-33@10.0.0.5:5432/orders failed",
         ("fake-pw-33",), _PY),
