@@ -1,7 +1,7 @@
 """The secret grammar's acceptance bar (#3268; the owner's ruling of
 2026-12-04 on Queue #2853, item c), on the realistic corpus
 (``grammar_corpus.py``), against main's reading captured by
-``scripts/grammar_bar.py capture`` into ``grammar_baseline.json``:
+``tests/eval/secret_grammar/grammar_bar.py capture`` into ``grammar_baseline.json``:
 
 1. no character main covered is lost, but a marked row's edge delimiters;
 2. every marked secret is covered, but the rows ``known`` to leak;
@@ -159,8 +159,9 @@ def test_without_the_masked_rounds_a_glued_client_is_not_idempotent(monkeypatch)
 
 
 def test_the_baseline_is_current_for_the_corpus():
-    """An edited or added row fails here: capture again
-    (``python scripts/grammar_bar.py capture --ref origin/main``)."""
+    """An edited or added row fails here: capture again, from the repository
+    root: ``python -m tests.eval.secret_grammar.grammar_bar capture --ref
+    origin/main``."""
     assert re.fullmatch(r"[0-9a-f]{40} \S.*", BASELINE["commit"])  # sha subject
     for name in SETS:
         assert set(BASELINE["spans"][name]) == set(TEXTS), "capture again"

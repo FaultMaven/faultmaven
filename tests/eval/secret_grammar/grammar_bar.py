@@ -1,9 +1,9 @@
 """The secret grammar's acceptance bar, for a grammar lane (#3268). Not run in
-CI: the tests read only the baseline this writes.
+CI: the tests read only the baseline this writes. From the repository root:
 
-    python scripts/grammar_bar.py capture --ref origin/main
-    python scripts/grammar_bar.py diff --base origin/main [--head worktree] \\
-        [--stored DIR ...] [--fuzz SEED ...]
+    python -m tests.eval.secret_grammar.grammar_bar capture --ref origin/main
+    python -m tests.eval.secret_grammar.grammar_bar diff --base origin/main \\
+        [--head worktree] [--stored DIR ...] [--fuzz SEED ...]
 
 ``capture`` writes ``grammar_baseline.json``: for each pattern set and corpus
 text (``grammar_corpus.corpus_texts``), the spans ``<ref>``'s grammar finds
@@ -15,6 +15,11 @@ that loses a character or turns non-idempotent. A loss made only of edge
 delimiters (``grammar_corpus.excusable``) is counted apart. It exits 1 on a
 value loss or a new idempotency failure in the corpus or stored text; fuzz
 findings are printed for the PR to list.
+
+Stored text has no ground truth, and an unmarked corpus text marks no
+secret: a real secret can end in ``)`` or ``.``. So every edge-delimiter-only
+loss printed for stored or corpus input does not fail the run, and is listed
+in the PR body for a person to read.
 
 Each grammar is ``git show <ref>:faultmaven/infrastructure/security/
 secret_patterns.py``, run as a module of its own (it imports only the
@@ -32,7 +37,7 @@ import subprocess
 import sys
 import types
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
 from tests.unit.infrastructure.security import grammar_corpus as corpus  # noqa: E402

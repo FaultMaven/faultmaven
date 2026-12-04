@@ -11,9 +11,9 @@ credentials or a quoted keyed value is assembled (``+``, as
 ``test_secret_patterns_1980.py`` builds ``_SLACK_USER``), so no literal is
 secret-shaped to the pre-commit scanners.
 
-``scripts/grammar_bar.py`` reads this module too: ``corpus_texts`` is the
-text set ``grammar_baseline.json`` is keyed by, and ``idempotent`` and
-``excusable`` are the bar's one definition of each.
+``tests/eval/secret_grammar/grammar_bar.py`` reads this module too:
+``corpus_texts`` is the text set ``grammar_baseline.json`` is keyed by, and
+``idempotent`` and ``excusable`` are the bar's one definition of each.
 """
 
 from __future__ import annotations
