@@ -9,9 +9,11 @@ URL the shape reads raw at the span's start (``main``'s own reading, not what
 lazy), ``\\1``-``\\9``, or one of these in a group; USER the same or a plain
 name. The exemption holds only if no URL window of the text (from each
 ``://``, in any JSON spelling, through the next whitespace or ``://``'s colon,
-read under a stand-in scheme) holds a credential, a backslash but a
-backreference, or a separator spelled with a backslash: a glued scheme can
-hide a URL the regex was all ``main`` blocked by.
+read under a stand-in scheme, raw and JSON-unescaped) holds a credential or a
+numeric escape (``\\x3a``, ``\\u{3a}``, ``\\072``), and no window of the
+regex's own URL holds a backslash but a backreference or a separator spelled
+with one (#3279): a glued scheme can hide a URL the regex was all ``main``
+blocked by.
 
 The property, against ``main`` (``_on_main``): a text ``main`` passes never
 blocks, and one ``main`` blocks warns only if its blocking span's own URL is a
@@ -315,6 +317,17 @@ LIMITS = [
     _json_sed("postgres:" + B + "u002f" + B + "u002f[^:]+:[^@]+@|x"),
     _json_sed("postgres://[^" + B + "u003a]+:[^@]+@|x"),
     "grep -E 'postgres://u:[^пароль]+@' f",
+    # #3279's bullets 1 and 3, stated design per the owner (2026-12-04): a sed
+    # double-quoted inside a shell string (``\\"`` in its own URL), a class
+    # outside the grammar.
+    'sh -c "sed -E '
+    + B
+    + '"s|postgres://([^:]+):([^@]+)@|postgres://'
+    + B
+    + "1:***@|g"
+    + B
+    + '" app.log"',
+    "sed -E 's|postgres://[^:]+:[^@]{1,}@|postgres://***@|g' f",
 ]
 
 
@@ -323,6 +336,55 @@ def test_the_stated_limits_are_still_refused(line):
     assert _main_blocks(_body(line))
     errors, _warnings = find_security_hazards(_body(line))
     assert errors
+
+
+# --- #3279: a backslash blocks only in the regex's own URL ---------------------
+
+#: Another line's backslash or URL beside a correct masking sed: a warning.
+OTHER_LINE = [
+    "grep -oE 'https?://[^" + B + "s]+' access.log",
+    "sed 's/http:" + B + "/" + B + "/old/http:" + B + "/" + B + "/new/' f",
+    'echo "see https://wiki.example.com/db' + B + 'n"',
+]
+
+
+@pytest.mark.parametrize("line", OTHER_LINE)
+def test_another_lines_backslash_leaves_a_masking_regex_a_warning(line):
+    errors, warnings = find_security_hazards(_body(MASKING[0] + "\n" + line))
+    assert errors == []
+    assert warnings
+
+
+#: A real password on another line, raw or with its ``:``/``@``/``//`` escaped:
+#: ``main`` blocked each beside the regex, and so does the gate.
+ESCAPED_ELSEWHERE = [
+    "export DATABASE_URL=postgres://admin:" + PW + "@db/x",
+    "curl https:" + B + "/" + B + "/admin:" + PW + "@h/x",
+    '{"u":"https://admin' + B + "u003a" + PW + '@h"}',
+    "curl postgres://admin:" + PW + B + "u0040h",
+    "curl https://admin" + B + "x3a" + PW + "@h",
+    "curl https://admin:" + PW + B + "x40h",
+    "curl https://admin" + B + "072" + PW + "@h",
+    "curl https://admin" + B + "u{3a}" + PW + "@h",
+    "curl https://admin:" + PW + B + "u{40}h",
+    "curl https://admin" + B + ":" + PW + B + "@h",
+]
+
+
+@pytest.mark.parametrize("line", ESCAPED_ELSEWHERE)
+def test_a_real_password_on_another_line_is_refused(line):
+    errors, _warnings = find_security_hazards(_body(MASKING[0] + "\n" + line))
+    assert errors
+
+
+def test_percent_and_entity_escapes_warn_as_on_main():
+    """No backslash, so ``main``'s rule never read them either: a warning."""
+    for line in (
+        "curl https://admin%3A" + PW + "%40h",
+        "curl https://admin&#58;" + PW + "&#64;h",
+    ):
+        errors, warnings = find_security_hazards(_body(MASKING[0] + "\n" + line))
+        assert errors == [] and warnings
 
 
 # --- P1: the differential oracle ----------------------------------------------

@@ -405,6 +405,9 @@ _NOT_BACKREFERENCE_RE = re.compile(r"\\(?![1-9])")
 _SEPARATOR = r"(?::|(?<!\\)\\+u003[aA])(?:\\*/|\\+u002[fF]){2}"
 _SEPARATOR_RE = re.compile(_SEPARATOR)
 _WINDOW_END_RE = re.compile(rf"\s|{_SEPARATOR}")
+#: A ``\x3a``, ``\u{3a}`` or octal ``\072``: a window that holds one may hide
+#: a ``:`` or ``@`` the shapes cannot read (#3279).
+_NUMERIC_ESCAPE_RE = re.compile(r"\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]+\}|0[0-7]{2})")
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -516,21 +519,36 @@ def _window_is_real(window: str) -> bool:
     return False
 
 
-@functools.lru_cache(maxsize=1)
-def _hides_a_credential(content: str) -> bool:
-    """Whether a URL window of ``content`` holds a credential, a backslash but a
-    backreference, or a separator spelled with one: a masking regex may be all
-    ``main`` blocked it by, as a glued scheme (``-https:``) hides it (#3240)."""
-    for here in _SEPARATOR_RE.finditer(content):
-        end = _WINDOW_END_RE.search(content, here.end())
+def _url_windows(content: str, start: int, end: int) -> Iterator[Tuple[str, str]]:
+    """Each ``://`` in ``content[start:end]`` and the URL window after it."""
+    for here in _SEPARATOR_RE.finditer(content, start, end):
+        stop = _WINDOW_END_RE.search(content, here.end())
         # Up to the next ``://``'s colon: an empty host (``@://``) ends a URL.
-        cut = end.start() + (end.group()[0] == ":") if end else None
-        window = content[here.end() : cut]
-        if "\\" in here.group() or _NOT_BACKREFERENCE_RE.search(window):
-            return True  # a backslash, but a backreference
-        if _window_is_real(window):
-            return True
-    return False
+        cut = stop.start() + (stop.group()[0] == ":") if stop else None
+        yield here.group(), content[here.end() : cut]
+
+
+@functools.lru_cache(maxsize=1)
+def _holds_a_real_url(content: str) -> bool:
+    """Whether a URL window of ``content`` holds a credential, read raw or JSON-
+    unescaped, or a numeric escape: a masking regex may be all ``main`` blocked
+    it by, as a glued scheme (``-https:``) or an escaped ``:`` hides it (#3240,
+    #3279)."""
+    return any(
+        _NUMERIC_ESCAPE_RE.search(w)
+        or _window_is_real(w)
+        or _window_is_real(json_unescaped(w))
+        for _, w in _url_windows(content, 0, len(content))
+    )
+
+
+def _escapes_its_url(content: str, span: RedactionSpan) -> bool:
+    """Whether a URL window of this detection, not of another line (#3279),
+    holds a backslash but a backreference, or a separator spelled with one."""
+    return any(
+        "\\" in separator or _NOT_BACKREFERENCE_RE.search(window)
+        for separator, window in _url_windows(content, span.start, span.end)
+    )
 
 
 def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
@@ -539,8 +557,10 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
         portion = _secret_portion(entity_type, content, span)
         if not portion or _is_placeholder(portion):
             return False
-        return not _masks(entity_type, content, span.start) or _hides_a_credential(
-            content
+        return (
+            not _masks(entity_type, content, span.start)
+            or _escapes_its_url(content, span)
+            or _holds_a_real_url(content)
         )
     if entity_type == "PRIVATE_KEY":
         # Key material between the BEGIN line and the END line (or the end of
