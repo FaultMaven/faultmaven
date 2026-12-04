@@ -173,6 +173,9 @@ READ = [
     # Decoded levels 1 and 2.
     (_nest('{"password": "no way out"}', 1), "no way out"),
     (_nest('{"password": "no way out"}', 2), "no way out"),
+    # A log level after the closing `"}` is no mark a pass wrote: marks are
+    # matched in the case a pass writes them.
+    ('{"password":"no way out"}[ERROR] login failed', "no way out"),
     # Read by main already: the MySQL family's quoted arguments.
     ("mysql -u root -p'no way out' db", "no way out"),
     ('mysqldump -p"yes it is" db', "yes it is"),
@@ -282,7 +285,34 @@ EXEMPT = [
 LIMITS = [
     'password: "no way out".',
     '{"log": "password: \'no way out\'"}',
+    # A lowercase bracketed word after the closing `"}` has a marker's shape
+    # (`[info]`, as `[password]` a title writes), so the quote does not
+    # delimit: the residual of marks read by shape.
+    '{"password":"no way out"}[info]',
 ]
+
+
+#: A named limit (#3268): with a secret-named key, a quoted value holding a
+#: DB-client command and an inner key word, and a `-p` outside the quotes,
+#: the quoted value is read whole and the `-p` password is not (main read
+#: `x"` and `S3cret`). Without the inner key, both are read.
+_P_AFTER_QUOTED = 'secret: "no mysql -u root password: x" -pS3cret db'
+_P_READ = [
+    'token: "no mysql" -pS3cret',
+    'PASSWORD="yes it is" mysqldump -uroot -pS3cret db',
+]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_p_password_after_a_quoted_command_is_the_named_limit(name):
+    text, patterns = _P_AFTER_QUOTED, _SETS[name]
+    value, at = "no mysql -u root password: x", text.index("S3cret")
+    spans = covered(_spans(text, patterns))
+    assert spans >= set(range(text.index(value), text.index(value) + len(value)))
+    assert not spans & set(range(at, at + len("S3cret")))
+    for text in _P_READ:
+        at = text.index("S3cret")
+        assert covered(_spans(text, patterns)) >= set(range(at, at + len("S3cret")))
 
 
 @pytest.mark.parametrize("text", EXEMPT + LIMITS)

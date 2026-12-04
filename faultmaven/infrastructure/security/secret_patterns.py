@@ -167,14 +167,24 @@ _VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 
 #: What a pass writes (a placeholder, a marker, a stand-in), a raw
 #: `<password>` too: a `-p` value read past, and a quoted value's first word
-#: that keeps the value exempt, as main read it (`"<a> b c"`, #3231).
-_MARK = r"\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\]"
-_PLACEHOLDER = rf"(?:<[A-Za-z][\w-]*>|{_MARK})"
+#: that keeps the value exempt, as main read it (`"<a> b c"`, #3231). A
+#: marker is matched in the case a pass writes it (`[ERROR]` is not one).
+_PASS_MARK = r"(?-i:\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\])"
+_PLACEHOLDER = rf"(?:<[A-Za-z][\w-]*>|{_PASS_MARK})"
 #: A closing quote that delimits the value: a marker a pass wrote after it is
 #: not the next item (`"*** null"}[REDACTED:ip_address]`), so the reading
 #: holds on a second pass.
-_DELIMITS = rf"{_QUOTED_END}(?![,;)\]}}]++(?:{_MARK}))"
-_DQ, _ESCAPED_SQ = r'\\[^\r\n]|[^"\\\r\n]', r"\\[^\r\n]|[^'\\\r\n]"
+_DELIMITS = rf"{_QUOTED_END}(?![,;)\]}}]++{_PASS_MARK})"
+#: Read once where a keyed value starts, before every guard: the quote it
+#: opens with (``vq``), and whether that quote delimits a closed value
+#: (``delimits``), unless what a pass wrote follows it.
+_IN_VQ = r"(?!(?P=vq))(?:\\[^\r\n]|[^\\\r\n])"
+_QUOTE_READ = (
+    rf"""(?:(?=(?P<vq>["'])))?+(?:(?!(?P=vq){_PLACEHOLDER})"""
+    rf"(?=(?P=vq)(?:{_IN_VQ})++(?P=vq){_DELIMITS})(?P<delimits>))?+"
+)
+#: The guards' run arm takes an opening quote only where it does not delimit.
+_RUN_QUOTE = r"""(?(delimits)(?!)|["']?)"""
 
 
 def _spaced(part: str) -> str:
@@ -195,8 +205,7 @@ def _not_the_whole_value(shape: str, end: str = _VALUE_END) -> str:
     (#1980 review)."""
     return (
         rf"""(?!"(?:{shape})"{_QUOTED_END}|'(?:{shape})'{_QUOTED_END}"""
-        rf"""|(?:["'](?={_PLACEHOLDER})|"(?!(?:{_DQ})++"{_DELIMITS})"""
-        rf"""|'(?!(?:{_ESCAPED_SQ})++'{_DELIMITS}))?+(?:{shape}){end})"""
+        rf"""|{_RUN_QUOTE}(?:{shape}){end})"""
     )
 
 
@@ -219,13 +228,14 @@ _REFERENCE = (
     r"|%\([A-Za-z_][A-Za-z0-9_]*\)s)"
 )
 #: Quoted, a value that is, whole, one spaced expression is a reference too,
-#: when its opening word is one as main read it (`"$(cat /x)"`, not
-#: `"$(/bin/echo x)"`): never exempt where main was not.
-_OPENS = rf"(?={_REFERENCE}\s)"
-_NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE) + (
-    rf"""(?!"{_OPENS}{_spaced(_DQ)}"{_QUOTED_END}"""
-    rf"""|'{_OPENS}{_spaced(_ESCAPED_SQ)}'{_QUOTED_END})"""
-)
+#: when its opening word is one as main read it, then a blank (`"$(cat /x)"`,
+#: not `"$(/bin/echo x)"`): never exempt where main was not. Only these
+#: ``_REFERENCE`` openings can begin a whole one.
+_OPENS = r"(?=(?:\$?\{\{|\$\((?-i:[a-z][a-z0-9_.-]*))\s)"
+_NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE)
+#: Where a keyed value starts, read once: ``_QUOTE_READ``, and not a quoted
+#: spaced expression (above).
+_VALUE_START = rf"{_QUOTE_READ}(?!(?P=vq){_OPENS}{_spaced(_IN_VQ)}(?P=vq){_QUOTED_END})"
 _WHOLE_REFERENCE = re.compile(_REFERENCE, re.IGNORECASE)
 
 
@@ -493,12 +503,13 @@ def _keyed_secret(
     )
     if descriptive is not None:
         suffixed = _suffixed_key(keywords, descriptive)
-        return rf"{suffixed}{separator}{_SUFFIX_COUNT}{value_guard}{_VALUE}"
+        return (
+            rf"{suffixed}{separator}{_VALUE_START}{_SUFFIX_COUNT}{value_guard}{_VALUE}"
+        )
     return (
-        rf"(?:{bare}{separator}"
-        rf"|{compound}{separator}{_NOT_A_COUNT}"
+        rf"(?:{bare}{separator}|{compound}{separator}(?P<counted>)"
         rf"|(?<=-){key}(?P<flag>)[ \t]++(?![:=])(?-i:(?!{_PROSE_VALUE})))"
-        rf"{value_guard}{_VALUE}"
+        rf"{_VALUE_START}(?(counted){_NOT_A_COUNT}){value_guard}{_VALUE}"
     )
 
 
@@ -526,7 +537,7 @@ def _keyed_on_next_line(
         r"(?<![^\n])(?=(?P<indent>[ \t]*+)[^\r\n]*?"
         rf"{key}{_KEY_QUOTE}{_COLON}"
         rf"\r?\n(?P=indent)[ \t]++(?!#){_NOT_A_YAML_KEY_OR_ITEM}"
-        rf"{guard}{value_guard}{_VALUE})"
+        rf"{_VALUE_START}{guard}{value_guard}{_VALUE})"
     )
 
 
@@ -698,7 +709,7 @@ def _exempt_to(end: str, part: str) -> str:
 #: reads `3306";echo`, `"-ptrue";mysql` reads `true"`). Inside closed quotes
 #: the blank-ended exemptions do not apply: `"-p3306 S3cret"` is read.
 _CLOSED = rf"[,;)\]}}]*+(?=(?(argq)(?!{_PLACEHOLDER})[<>]|(?!))|(?:\s|\Z))"
-_SQ = r"''|[^'\r\n]"
+_DQ, _SQ = r'\\[^\r\n]|[^"\\\r\n]', r"''|[^'\r\n]"
 _ARGQ_PART = r"(?!(?P=argq))(?(argsq)[^\r\n]|(?:\\[^\r\n]|[^\\\r\n]))"
 _Q = "(?(argq)(?P=argq)|(?P=quote))"
 _QUOTED_PART = _ARGQ_PART.replace("(?P=argq)", _Q)
@@ -723,6 +734,7 @@ _COMMAND_VALUE = (
     )
     .replace(f"(?(quote){_Q}{_QUOTED_END})", f"(?(quote)(?:{_Q}{_CLOSED})?)")
     .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
+    .replace(_RUN_QUOTE, r"""["']?""")  # main's run arm: no ``_QUOTE_READ`` here
 )
 #: The next glued `-p<password>`, after the command's other words: on its
 #: line, or after one `\`-newline (between words or after `-p`), so a match

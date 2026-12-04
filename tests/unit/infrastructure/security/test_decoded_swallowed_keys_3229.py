@@ -165,7 +165,9 @@ def _digest(rows) -> str:
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_the_reading_without_the_decoded_view_is_pinned(name):
     """``_swallowed`` and ``_decoded_candidates`` share their union and their
-    mapping with the decoded view; the code they share reads as before."""
+    mapping with the decoded view; this pins their reading as #3231 changed
+    it. The texts that read differently from ``9b3961a0``'s all gain
+    characters (both readings run, in #3280's review)."""
     patterns, texts = _SETS[name], _texts(1)
     spans = [
         [(s.start, s.end, s.entity_type) for s in _main(t, patterns)] for t in texts
