@@ -204,8 +204,8 @@ class AnthropicProvider(BaseLLMProvider):
     # default (high), never less thinking than medium. Later iterations echo
     # thinking blocks, which are valid on any call with thinking enabled; the
     # effort does not change that, and withholding it would send those
-    # iterations the measured cut-prone shape. `low` is the model's OFF
-    # control, so it would make adaptive mode the same as off here.
+    # iterations the measured cut-prone shape. `low` is the effort the
+    # model's OFF control sends; adaptive + low was not run on it.
     # The same body, 2026-12-03/04, five calls per arm:
     #   opus-5-5, adaptive alone: cut on 4 of 5 (one rep called a search
     #     tool), 2420-3279 thinking tokens, about 66 s; adaptive + medium: cut

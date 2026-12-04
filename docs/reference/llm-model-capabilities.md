@@ -535,8 +535,8 @@ body:
 | every other model, `claude-fable-5-1` and an unparseable id included | no effort: thinking is bounded only by `max_tokens`, and a cut answer has only the doubled-cap retry, which runs where it fits the turn (#3238). A WARNING once per model per process, and `llm_adaptive_effort_measured: false` on `GET /admin/config/status`, naming the roles and the model |
 
 `medium` was measured at `max_tokens` 8000 on one request; a smaller cap is
-not covered. `low` is sonnet-5-5's thinking-off control, so it would make the
-mode the same as off there.
+not covered. `low`, the effort sonnet-5-5's thinking-off control sends, was
+not run with adaptive on it.
 
 **Opus 5.5 and Fable 5.1, five calls per control (#3243).** Measured
 2026-12-03/04 on the same captured request (iteration 0, `max_tokens` 8000),
