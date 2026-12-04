@@ -604,8 +604,8 @@ refused 400 the same way, so the shipped path reaches it whenever low still
 thinks; stripped, it was accepted at `effort: low` and at `adaptive` +
 `effort: medium`, each answering with the schema tool. The digest reads only
 `system` and `tools`, so a refusal it did not predict is answered by one
-re-send without the echoed thinking of any turn that holds other content; a
-second refusal is raised.
+re-send without the echoed thinking of every turn that holds other content;
+a second refusal is raised, as is the first when no such turn holds any.
 
 The control lowers thinking rather than removing it where the model allows
 no more: on Fable 5.1, `effort: low` gave 893 thinking tokens at the measured

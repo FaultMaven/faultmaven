@@ -991,10 +991,11 @@ class AnthropicProvider(BaseLLMProvider):
         url = f"{self.config.base_url.rstrip('/')}/messages"
 
         try:
-            # Attempted at most twice (each attempt's POST waits out a 429 as
-            # any does): once more, without echoed thinking, if the API
+            # Attempted at most twice (each attempt's POST waits out the 429s
+            # ``rate_limit_wait`` allows, as any does): once more if the API
             # refuses a block the binding digest held valid (it reads only
-            # `system` and `tools`; #3253).
+            # `system` and `tools`) and ``_drop_all_thinking`` removed some
+            # (#3253).
             for attempt in (0, 1):
                 async with aiohttp.ClientSession() as session:
                     async with post_waiting_out_rate_limits(
@@ -1015,7 +1016,7 @@ class AnthropicProvider(BaseLLMProvider):
                                 self.logger.warning(
                                     "Anthropic call: an echoed thinking block was "
                                     "refused as bound to another request; re-sent "
-                                    "once without echoed thinking (#3253)"
+                                    "once without the echoed thinking it removed (#3253)"
                                 )
                                 continue
                             # Pass status_code only; LLMException derives
