@@ -679,9 +679,11 @@ def _allocate_sections(
             # ``remaining``: a section ends up empty only when its allotment
             # could not hold its content, so there is nothing to take the
             # marker's tokens from. 1-2 tokens per section (measured), under
-            # 20 across all eight, against ``overhead_margin_tokens`` (256);
+            # 20 across all nine, against ``overhead_margin_tokens`` (256);
             # ``used_tokens`` below counts them, so the running total stays
-            # honest.
+            # honest. The tool results' marker is then replaced by
+            # ``GATHERED_RESULTS_DROPPED`` (about 25 tokens, uncounted), which
+            # the margin also absorbs.
             rendered = _SECTION_DROPPED_MARKER
 
         ctx[key] = rendered

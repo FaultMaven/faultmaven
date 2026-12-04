@@ -268,8 +268,24 @@ async def test_a_tools_advisory_fields_are_not_carried_and_its_findings_are():
     assert "secret_id expired at 10:02" in carried[1]
     assert "10:02 ERROR find_entity" in carried[1]
     assert "In web_search.log" in carried[2] and '"query": "search_file"' in carried[2]
-    assert "output_format" not in carried[2]
+    assert "Results are capped" not in carried[2]
     assert carried[3] == answer
+
+
+@pytest.mark.asyncio
+async def test_a_caveat_under_an_advisory_fields_name_is_carried():
+    """The advisory fields are per tool: find_entity's note says what an
+    empty list means, a finding's caveat, and is carried (review of #3263)."""
+    lookup = {
+        "entity_value": "10.0.0.5",
+        "count": 0,
+        "matches": [],
+        "note": "Empty list means this value was never extracted for the case.",
+    }
+
+    (carried,) = await _carried(["find_entity"], [lookup])
+
+    assert "never extracted for the case" in carried
 
 
 @pytest.mark.asyncio

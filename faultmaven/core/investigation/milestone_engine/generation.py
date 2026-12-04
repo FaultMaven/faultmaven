@@ -154,7 +154,8 @@ FallbackPromptBuilder = Callable[[Sequence[str]], str]
 #: citations a fallback reply cannot confirm, nor the actions (vectorize_file,
 #: reclassify_evidence), whose text directs the loop's next tool call. A tool
 #: added here lists in ``_ADVISORY_KEYS`` any field it writes to direct the
-#: loop's next call, and says how its empty answer is told apart.
+#: loop's next call, and an empty answer of it that says no more than that
+#: is left out (``case_evidence_search``'s is).
 _FALLBACK_CARRIED_TOOLS = frozenset(
     {
         "search_file",
@@ -166,10 +167,17 @@ _FALLBACK_CARRIED_TOOLS = frozenset(
     }
 )
 
-#: The fields a carried dict result loses: what its tool wrote to direct the
-#: loop's next call (list_top_entities' ``note`` names find_entity,
-#: search_file's ``truncation_note`` a parameter), not a finding (#3253).
-_ADVISORY_KEYS = frozenset({"note", "truncation_note"})
+#: The fields a carried dict result loses, per tool: what the tool wrote to
+#: direct the loop's next call (list_top_entities' ``note`` names
+#: find_entity, search_file's ``truncation_note`` a parameter), not a finding
+#: (#3253). find_entity's ``note``, which says what an empty list means, is
+#: carried.
+_ADVISORY_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "list_top_entities": frozenset({"note"}),
+        "search_file": frozenset({"truncation_note"}),
+    }
+)
 
 
 def _tool_call_ids(messages: list[dict]) -> frozenset[str]:
@@ -1746,7 +1754,8 @@ class StructuredOutputGenerator:
             carried = []
             for tool_name, data in gathered:
                 if isinstance(data, dict):
-                    data = {k: v for k, v in data.items() if k not in _ADVISORY_KEYS}
+                    advisory = _ADVISORY_KEYS.get(tool_name, frozenset())
+                    data = {k: v for k, v in data.items() if k not in advisory}
                 elif tool_name == "case_evidence_search" and is_empty_result(str(data)):
                     continue
                 text = self._format_tool_result(

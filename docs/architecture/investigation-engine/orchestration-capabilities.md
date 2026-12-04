@@ -193,7 +193,8 @@ it will not make), `ToolCallingUnsupportedError.gathered` carries, in call
 order, each successful result of a finding tool (`search_file`,
 `deep_analysis`, `case_evidence_search`, `web_search` and the entity tools),
 formatted as the loop formats it but without the loop's advisories or the
-tool's advisory fields (`note`, `truncation_note`), then redacted, then cut to
+tool's advisory fields (`list_top_entities`' `note`, `search_file`'s
+`truncation_note`), then redacted, then cut to
 its per-result cap, so no cut splits a secret. Not carried: an empty
 case-evidence search, which is no finding; a `kb_qa` answer, whose runbook
 citations a fallback reply cannot confirm; an action's text
