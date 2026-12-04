@@ -154,8 +154,8 @@ FallbackPromptBuilder = Callable[[Sequence[str]], str]
 #: citations a fallback reply cannot confirm, nor the actions (vectorize_file,
 #: reclassify_evidence), whose text directs the loop's next tool call. A tool
 #: added here lists in ``_ADVISORY_KEYS`` any field it writes to direct the
-#: loop's next call, and an empty answer of it that says no more than that
-#: is left out (``case_evidence_search``'s is).
+#: loop's next call. An empty case-evidence search is not carried: it says
+#: the index held nothing, and names search_file when the loop offered it.
 _FALLBACK_CARRIED_TOOLS = frozenset(
     {
         "search_file",
@@ -169,7 +169,8 @@ _FALLBACK_CARRIED_TOOLS = frozenset(
 
 #: The fields a carried dict result loses, per tool: what the tool wrote to
 #: direct the loop's next call (list_top_entities' ``note`` names
-#: find_entity, search_file's ``truncation_note`` a parameter), not a finding
+#: find_entity; search_file's ``truncation_note`` names a parameter in its
+#: excerpts form, and its counts are carried in other fields), not a finding
 #: (#3253). find_entity's ``note``, which says what an empty list means, is
 #: carried.
 _ADVISORY_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
