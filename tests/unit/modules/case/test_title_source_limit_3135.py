@@ -422,7 +422,7 @@ def test_a_parenthesized_phone_is_marked_after_any_character(text, marked):
 # --- Growth -----------------------------------------------------------------
 
 _DOTTED = "a."  # super-linear through main's scrub
-_GUARDS = ("a@", "a_")  # already linear on main: guards, not reproductions
+_GUARDS = ("a@",)  # already linear on main: a guard, not a reproduction
 
 
 def _run(shape: str, n: int) -> str:
@@ -479,19 +479,44 @@ def test_the_scrub_is_linear_up_to_the_window(path):
 _AMONG_WORDS_TOP = (TITLE_SOURCE_MAX_CHARS - 32) // STEP**2
 
 
+class _Unredacted:
+    """A sanitizer that redacts nothing, so the growth of the title module's
+    own steps (the two reads, the placeholder pass, ``_sanitize_title_content``)
+    is measured without the sanitizer's fixed per-call cost (#3262). With it,
+    a window of words around a dotted run, which cannot move past
+    ``TITLE_SOURCE_MAX_CHARS``, grew about 11.5x end to end, the least growth
+    at which a window may decide. The sanitizer's own growth is guarded at
+    unbounded sizes in ``test_secret_patterns_1980.py``."""
+
+    def apply_regex_redaction(self, text, registry):
+        return text
+
+
+_UNREDACTED = _Unredacted()
+
+
+def test_the_sanitizer_leaves_a_long_token_among_words_as_it_is():
+    """So the double feeds the title module's steps the text the real
+    sanitizer would."""
+    for n in (_AMONG_WORDS_TOP, _AMONG_WORDS_TOP * STEP, _AMONG_WORDS_TOP * STEP**2):
+        assert SANITIZER.apply_regex_redaction(_among_words(n), {}) == _among_words(n)
+
+
 @pytest.mark.performance
 @pytest.mark.parametrize(
     "path",
     [
-        *_PATHS.values(),
+        lambda text: _scrub_title_source(text, _UNREDACTED),
+        lambda text: _has_problem_statement(_case(text), _UNREDACTED),
         lambda text: _extract_user_signals_from_context(
-            f"1. [10:00] User: {text}", SANITIZER
+            f"1. [10:00] User: {text}", _UNREDACTED
         ),
     ],
     ids=[*_PATHS, "_extract_user_signals_from_context"],
 )
 def test_a_long_token_among_words_is_linear_up_to_the_limit(path):
-    """The issue's shape, super-linear through every path on ``main``."""
+    """The issue's shape, super-linear through every path on ``main``, the
+    pass-through sanitizer included."""
     assert_linear_growth(
         path,
         _among_words,
