@@ -1,11 +1,10 @@
 import re
 from datetime import datetime, time, timezone
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from faultmaven.core.investigation.coverage_trust import is_inferred, is_vouched
 from faultmaven.core.investigation.prompts.fence import (
     PromptFence,
-    delimiter_overhead_chars,
     render_fenced,
 )
 from faultmaven.core.investigation.prompts.templates.tool_text import (
@@ -706,28 +705,88 @@ def _effective_evidence_char_budget(
     return max(2 * EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM, model_aware)
 
 
-def _current_turn_reserve_fraction() -> float:
-    """Fraction of the evidence budget reserved for current-turn items."""
-    try:
-        from faultmaven.config.settings import get_settings
+def _evidence_allotment(
+    token_budget: Optional[int],
+    provider_name: Optional[str],
+    model_name: Optional[str],
+) -> int:
+    """The tokens the ``<evidence_collected>`` block may fill: the allocator's
+    allotment when it passes one, else the model-aware budget at 4 chars a
+    token."""
+    if token_budget is not None:
+        return token_budget
+    return _effective_evidence_char_budget(provider_name, model_name) // 4
 
-        return get_settings().investigation_context.current_turn_reserve_fraction
-    except Exception:
-        return 0.5
+
+def _chars_as_tokens(text: str) -> int:
+    """The 4-chars-a-token estimate a render without a token counter uses."""
+    return -(-len(text) // 4)
 
 
-#: Delimiters on a fully-populated Tier-A item: evidence / summary /
-#: file_extract / verbatim_quote / search_map / file_meta, open + close.
-_TIER_A_DELIMITERS = 12
+#: The most file ids the omission marker names.
+_OMITTED_IDS_SHOWN = 20
 
-#: Flat per-item allowance for a Tier-A item's own markup in the budget
-#: estimate — the tags, not the bodies. The 200 is the pre-fence element
-#: skeleton (unchanged); the rest is DERIVED from ``fence`` rather than written
-#: out, so changing ``FENCE_ATTR`` or the token length cannot silently skew
-#: every Tier-A budget decision. Still an approximation, and still bounded
-#: upstream by the GAP-3 whole-prompt overflow backstop, which measures the
-#: assembled prompt for real.
-_TIER_A_MARKUP_OVERHEAD_CHARS = 200 + _TIER_A_DELIMITERS * delimiter_overhead_chars()
+
+def _omitted_marker(
+    fence: PromptFence,
+    n_history: int,
+    this_turn: List[str],
+    given_tools: GivenTools,
+    shown: int = _OMITTED_IDS_SHOWN,
+) -> str:
+    """INV-4's ``<evidence_omitted>``: how many items did not fit, and which
+    of them are files uploaded this turn, the first *shown* by id, so the
+    model can reach them rather than read them as old evidence (#3252)."""
+    if not n_history and not this_turn:
+        return ""
+    reach = (
+        "use search_file to reach it"
+        if has(given_tools, "search_file")
+        else "ask for what you need"
+    )
+    attrs = f' count="{n_history + len(this_turn)}"'
+    if this_turn:
+        attrs += f' current_turn_count="{len(this_turn)}"' + _attr(
+            "current_turn_file_ids", " ".join(this_turn[:shown])
+        )
+    return (
+        "  "
+        + fence.empty(
+            "evidence_omitted",
+            attrs + ' reason="prompt_budget" note="More evidence exists but did '
+            f'not fit this turn; {reach}."',
+        )
+        + "\n"
+    )
+
+
+def _fit_omitted_marker(
+    fence: PromptFence,
+    n_history: int,
+    this_turn: List[str],
+    given_tools: GivenTools,
+    measure: Callable[[str], int],
+    room: Optional[int],
+    *,
+    close: str = "",
+    shown: int = _OMITTED_IDS_SHOWN,
+) -> Tuple[int, int]:
+    """How many of *this_turn*'s ids the omission marker names, and what it
+    costs measured after *close*: up to *shown*, fewer when that marker would
+    not fit *room* (None: no bound), so the marker is never cut; its counts
+    are always there (#3252)."""
+    shown = min(shown, len(this_turn))
+
+    def cost() -> int:
+        return measure(
+            close + _omitted_marker(fence, n_history, this_turn, given_tools, shown)
+        )
+
+    spent = cost()
+    while room is not None and shown and spent > room:
+        shown -= 1
+        spent = cost()
+    return shown, spent
 
 
 def _open_evidence_collected(fence: PromptFence) -> str:
@@ -788,7 +847,7 @@ def _render_orphan_file_block(
     data_type, freshness, observation time, ``file_backed``) without the
     ``file_extract`` body —
     the graceful-degradation render used when a current-turn file can't fit its
-    full structural index within the reserve. The file stays present and
+    full structural index within the allotment. The file stays present and
     addressable (the LLM can still ``search_file`` it by ``file_id``) instead of
     vanishing (INV-EC-1 / INV-EC-3).
 
@@ -940,9 +999,12 @@ def _build_evidence_context(
     user_query: str = "",
     provider_name: Optional[str] = None,
     model_name: Optional[str] = None,
-    char_budget_override: Optional[int] = None,
+    token_budget: Optional[int] = None,
     given_tools: GivenTools = NO_TOOLS,
     fence: Optional[PromptFence] = None,
+    current_turn_head: Optional[List[int]] = None,
+    head_limit: Optional[int] = None,
+    measure: Optional[Callable[[str], int]] = None,
 ) -> str:
     """Render ``<evidence_collected>`` behind a nonce fence (#1217, #1228).
 
@@ -967,6 +1029,13 @@ def _build_evidence_context(
     declaration is a property of a whole prompt — exactly one, above the first
     fenced block — and a bare evidence block is not a prompt. That is why
     nothing on the production path calls this without a fence.
+
+    The block is fitted in tokens, by ``measure`` (the prompt budget's own
+    counter; 4 chars a token without one), to ``token_budget``, and this turn's
+    files to ``head_limit`` (unbounded when absent): the allocator's own
+    numbers, so it never cuts the block (#3252). ``current_turn_head``, when
+    given, receives the length of the block's head that holds this turn's
+    files (the opening tag included): the allocator's evidence floor.
     """
     if fence is not None:
         return _render_evidence_block(
@@ -976,8 +1045,11 @@ def _build_evidence_context(
             user_query=user_query,
             provider_name=provider_name,
             model_name=model_name,
-            char_budget_override=char_budget_override,
+            token_budget=token_budget,
             given_tools=given_tools,
+            current_turn_head=current_turn_head,
+            head_limit=head_limit,
+            measure=measure,
         )
     return render_fenced(
         lambda f: _render_evidence_block(
@@ -987,10 +1059,92 @@ def _build_evidence_context(
             user_query=user_query,
             provider_name=provider_name,
             model_name=model_name,
-            char_budget_override=char_budget_override,
+            token_budget=token_budget,
             given_tools=given_tools,
+            current_turn_head=current_turn_head,
+            head_limit=head_limit,
+            measure=measure,
         )
     )
+
+
+def _in_upload_order(files: list) -> list:
+    """*files* by upload time, then file id: neither repository loads
+    ``uploaded_files`` in upload order (#3252 review). A naive time is UTC,
+    as the database stores it."""
+    return sorted(
+        files,
+        key=lambda uf: (
+            uf.uploaded_at.replace(tzinfo=uf.uploaded_at.tzinfo or timezone.utc),
+            str(uf.file_id),
+        ),
+    )
+
+
+def _render_files_fitted(
+    files: list,
+    room: int,
+    limit: Optional[int],
+    hash_first_seen: dict,
+    current_turn: int,
+    fence: PromptFence,
+    given: GivenTools,
+    measure: Callable[[str], int],
+    *,
+    one_in_full: bool,
+) -> Tuple[str, list]:
+    """Render *files* as ``<uploaded_file>`` elements, in their order, into
+    *room* tokens, never past *limit* (INV-EC-1b, #3252). Returns the render
+    and the files left out.
+
+    Each is in full or a summary stub. Which are in full is chosen smallest
+    first, so one large file cannot crowd out several small ones: every stub
+    is costed first, and a full render costs what it adds over its own stub.
+    With *one_in_full* (this turn's files), one is in full even past *room*,
+    the smallest, while it fits *limit*. Stubs are kept in order while they
+    fit *limit*; the rest are left out, for the omission marker to name.
+    *limit* None is no limit.
+    """
+    renders = [
+        (
+            _render_orphan_file_block(
+                uf, hash_first_seen, current_turn, fence=fence, given=given
+            ),
+            _render_orphan_file_block(
+                uf,
+                hash_first_seen,
+                current_turn,
+                summary_only=True,
+                fence=fence,
+                given=given,
+            ),
+        )
+        for uf in files
+    ]
+    stubs = [measure(stub) for _, stub in renders]
+    kept = len(renders)
+    if limit is not None:
+        kept, used = 0, 0
+        for cost in stubs:
+            if used + cost > limit:
+                break
+            used, kept = used + cost, kept + 1
+    room -= sum(stubs[:kept])
+    hard = None if limit is None else limit - sum(stubs[:kept])
+    in_full: set[int] = set()
+    fulls = [measure(full) for full, _ in renders[:kept]]
+    for i in sorted(range(kept), key=lambda i: (fulls[i], i)):
+        extra = fulls[i] - stubs[i]
+        if extra <= room or (
+            one_in_full and not in_full and (hard is None or extra <= hard)
+        ):
+            in_full.add(i)
+            room -= extra
+            hard = None if hard is None else hard - extra
+    text = "".join(
+        full if i in in_full else stub for i, (full, stub) in enumerate(renders[:kept])
+    )
+    return text, files[kept:]
 
 
 def _render_evidence_block(
@@ -1001,8 +1155,11 @@ def _render_evidence_block(
     user_query: str = "",
     provider_name: Optional[str] = None,
     model_name: Optional[str] = None,
-    char_budget_override: Optional[int] = None,
+    token_budget: Optional[int] = None,
     given_tools: GivenTools = NO_TOOLS,
+    current_turn_head: Optional[List[int]] = None,
+    head_limit: Optional[int] = None,
+    measure: Optional[Callable[[str], int]] = None,
 ) -> str:
     """
     Build the evidence context section using a three-tier sliding window.
@@ -1028,6 +1185,9 @@ def _render_evidence_block(
     # shared across the INQUIRY fallback, Tier A/B file-backed evidence,
     # and Tier D orphan rendering below.
     hash_first_seen = _build_hash_first_seen(case)
+    measure = measure or _chars_as_tokens
+    allotment = _evidence_allotment(token_budget, provider_name, model_name)
+    close = fence.close("evidence_collected")
 
     if not case.evidence:
         # Post-010 strict evidence model: during INQUIRY, files are stored on
@@ -1046,18 +1206,56 @@ def _render_evidence_block(
                 # it. The copy that used to live here was verbatim, which is
                 # exactly why it was a liability — every change to the
                 # <uploaded_file> markup had to be made twice, and the #666
-                # naming change was the second time that bill came due.
+                # naming change was the second time that bill came due. Fitted
+                # to the allotment as the evidence path is (INV-EC-1b): this
+                # turn's files first, ahead of earlier turns', which get what
+                # they leave.
                 result = _open_evidence_collected(fence)
-                for uf in files_with_content:
-                    result += _render_orphan_file_block(
-                        uf,
+                left_out: dict = {}
+                shown = _OMITTED_IDS_SHOWN
+                for this_turn in (True, False):
+                    group = [
+                        uf
+                        for uf in _in_upload_order(files_with_content)
+                        if (uf.uploaded_at_turn == case.current_turn) is this_turn
+                    ]
+                    limit = head_limit if this_turn else allotment
+                    # Room for the close and a marker naming every file; the
+                    # ids it names are settled against this turn's head limit.
+                    base = measure(result)
+                    shown, marker = _fit_omitted_marker(
+                        fence,
+                        len(files_with_content),
+                        [str(uf.file_id) for uf in files_with_content],
+                        given_tools,
+                        measure,
+                        None if limit is None or not this_turn else limit - base,
+                        close=close,
+                        shown=shown,
+                    )
+                    used = base + marker
+                    text, left_out[this_turn] = _render_files_fitted(
+                        group,
+                        allotment - used,
+                        None if limit is None else limit - used,
                         hash_first_seen,
                         case.current_turn,
-                        fence=fence,
-                        given=given_tools,
+                        fence,
+                        given_tools,
+                        measure,
+                        one_in_full=this_turn,
                     )
-                result += fence.close("evidence_collected")
-                return result
+                    result += text
+                    if this_turn and current_turn_head is not None:
+                        current_turn_head.append(len(result))
+                result += _omitted_marker(
+                    fence,
+                    len(left_out[False]),
+                    [str(uf.file_id) for uf in left_out[True]],
+                    given_tools,
+                    shown,
+                )
+                return result + close
         return (
             _open_evidence_collected(fence)
             + "No formal evidence collected yet.\n"
@@ -1141,20 +1339,10 @@ def _render_evidence_block(
 
     # Model-aware budget; falls back to the module-level char cap when the
     # provider is unknown (read live so test monkeypatching still drives it).
-    # Under the allocator, the caller passes the evidence section's actual
-    # allotment (char_budget_override) so the block sizes itself to what it will
-    # be granted — not the full model budget — avoiding the double-budget where
-    # evidence self-sizes large and is then re-truncated, and so the current-turn
-    # floor below is computed against the real allotment (INV-1).
-    effective_total_chars = (
-        char_budget_override
-        if char_budget_override is not None
-        else _effective_evidence_char_budget(provider_name, model_name)
-    )
-    current_turn_floor_chars = max(
-        EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM,
-        int(effective_total_chars * _current_turn_reserve_fraction()),
-    )
+    # Under the allocator, the caller passes the bounds it will grant, in its
+    # own token counts (``token_budget``, ``head_limit`` and ``measure``), so the
+    # block fits what it will be granted and is not re-truncated (INV-EC-1b),
+    # while the head limit holds the envelope and a marker of counts alone.
 
     # Directed-analysis index+stub: in DA turns, historical evidence carries only
     # its addressable stub + search_map, not the large <file_extract> body — the
@@ -1177,15 +1365,17 @@ def _render_evidence_block(
     )
 
     result = _open_evidence_collected(fence)
-    # The fenced envelope is ~55 chars of the block's budget (it was ~280 while
-    # the fence declaration was emitted here; since #1228 the declaration is a
-    # per-PROMPT line above <problem_context>, not a per-block one) and used to
-    # be spent without being counted. ``first_item_rendered`` carries the
-    # "nothing has been emitted yet" question that ``total_chars == 0`` used to
-    # answer, so the current-turn floor still guarantees the first upload a
-    # full render (INV-EC-1) now that the counter no longer starts at zero.
-    total_chars = len(result)
-    first_item_rendered = False
+    # The fenced envelope, the close and the omission marker are counted up
+    # front, so the block fits its allotment whole (#3252).
+    total = measure(result) + measure(
+        close
+        + _omitted_marker(
+            fence,
+            len(case.evidence) + len(getattr(case, "uploaded_files", None) or []),
+            [],
+            given_tools,
+        )
+    )
     # INV-4: count evidence items skipped for budget (Tiers B/C/D) so their
     # omission is never silent — a marker is emitted before the closing tag.
     n_omitted = 0
@@ -1197,50 +1387,59 @@ def _render_evidence_block(
         str(ev.source_file_id) for ev in case.evidence if ev.source_file_id is not None
     }
 
-    # === Current-turn orphan-file floor (INV-EC-1) ===
+    # === Current-turn orphan-file floor (INV-EC-1, INV-EC-1b) ===
     # Files uploaded THIS turn with no Evidence row yet are the exact blind spot
     # that made the agent read a stale file: they used to land in the historical
     # Tier-D fill, after older evidence had consumed the budget, and get dropped.
-    # Render them FIRST from a reserved slice. Every current-turn orphan is
-    # ALWAYS rendered and ALWAYS marked handled (so Tier D neither re-renders nor
-    # drops it): in full while the reserve has room (the first one is guaranteed
-    # full even if it alone exceeds the reserve), otherwise as a summary stub
+    # Every current-turn orphan is ALWAYS rendered, FIRST, and ALWAYS marked
+    # handled (so Tier D neither re-renders nor drops it): in full while it fits
+    # the block's allotment, ahead of all history, otherwise as a summary stub
     # that keeps the file present and search_file-addressable (INV-EC-1/EC-3).
+    # Nothing is held back for history: it gets what this turn leaves (#3252;
+    # this used to be a reserve of half the allotment that capped this turn's
+    # full renders, so a small paste beside a large log was stubbed while
+    # older turns filled the room it left).
     handled_file_ids: set[str] = set()
+    omitted_this_turn: List[str] = []
+    shown_ids = _OMITTED_IDS_SHOWN
     if current_turn > 0 and getattr(case, "uploaded_files", None):
         current_turn_orphans = [
             uf
-            for uf in case.uploaded_files
+            for uf in _in_upload_order(case.uploaded_files)
             if uf.file_id is not None
             and uf.uploaded_at_turn == current_turn
             and str(uf.file_id) not in referenced_file_ids
             and structural_index_is_searchable(uf.structural_index)
         ]
-        for uf in current_turn_orphans:
-            full_entry = _render_orphan_file_block(
-                uf, hash_first_seen, current_turn, fence=fence, given=given_tools
-            )
-            # First item renders full unconditionally; later items render full
-            # only while within the reserve, else degrade to a summary stub.
-            # Never dropped — current-turn uploads are always present.
-            if not first_item_rendered or (
-                total_chars + len(full_entry) <= current_turn_floor_chars
-            ):
-                result += full_entry
-                total_chars += len(full_entry)
-            else:
-                summary_entry = _render_orphan_file_block(
-                    uf,
-                    hash_first_seen,
-                    current_turn,
-                    summary_only=True,
-                    fence=fence,
-                    given=given_tools,
-                )
-                result += summary_entry
-                total_chars += len(summary_entry)
-            first_item_rendered = True
-            handled_file_ids.add(str(uf.file_id))
+        # The marker names this turn's files left out by id: room for all
+        # while the head limit holds them.
+        shown_ids, names = _fit_omitted_marker(
+            fence,
+            0,
+            [str(uf.file_id) for uf in current_turn_orphans],
+            given_tools,
+            measure,
+            None if head_limit is None else head_limit - total,
+        )
+        floor, left_out = _render_files_fitted(
+            current_turn_orphans,
+            allotment - total - names,
+            None if head_limit is None else head_limit - total - names,
+            hash_first_seen,
+            current_turn,
+            fence,
+            given_tools,
+            measure,
+            one_in_full=True,
+        )
+        result += floor
+        total += measure(floor)
+        omitted_this_turn = [str(uf.file_id) for uf in left_out]
+        if omitted_this_turn:
+            total += names
+        handled_file_ids.update(str(uf.file_id) for uf in current_turn_orphans)
+    if current_turn_head is not None:
+        current_turn_head.append(len(result))
 
     # Tier A: Recent data evidence with structural index
     for ev in tier_a:
@@ -1290,23 +1489,12 @@ def _render_evidence_block(
             truncated = True
 
         # Total budget cap. A suppressed extract contributes no extract bytes to
-        # the estimate. No item here is exempt: the current-turn reserve is spent
-        # by the orphan floor above, which is the only place a current-turn item
-        # renders, so the carve-out this loop used to carry ("skip the downgrade
-        # while the reserve has room") guarded a row that cannot exist (#1603).
-        entry_estimate = (
-            (0 if suppress_extract else len(file_extract))
-            + len(ev.summary or "")
-            + len(ev.extract or "")
-            + _TIER_A_MARKUP_OVERHEAD_CHARS
-        )
-        if total_chars + entry_estimate > effective_total_chars:
-            # Downgrade to Tier B (summary only). ``tier_a`` is in relevance
-            # order, so the row that gives way is the least relevant one that
-            # does not fit — not the oldest (#1609). Skip, not break: a smaller,
-            # less relevant row behind it may still fit.
-            continue
-        rendered_full.add(id(ev))
+        # the estimate. No item here is exempt: the orphan floor above is the
+        # only place a current-turn item renders, so the carve-out this loop
+        # used to carry ("skip the downgrade while the reserve has room")
+        # guarded a row that cannot exist (#1603).
+        # Rendered, then measured: a row that does not fit is taken back out.
+        entry_start = len(result)
 
         data_type_attr = _attr(
             "data_type", ev.source_type.value if ev.source_type else None
@@ -1411,7 +1599,16 @@ def _render_evidence_block(
                 + "\n"
             )
         result += "  " + fence.close("evidence") + "\n"
-        total_chars += entry_estimate
+        cost = measure(result[entry_start:])
+        if total + cost > allotment:
+            # Downgrade to Tier B (summary only). ``tier_a`` is in relevance
+            # order, so the row that gives way is the least relevant one that
+            # does not fit — not the oldest (#1609). Skip, not break: a smaller,
+            # less relevant row behind it may still fit.
+            result = result[:entry_start]
+            continue
+        rendered_full.add(id(ev))
+        total += cost
 
     # Tier B: every file-backed row without a full render (summary only), in
     # relevance order — the rows downgraded out of Tier A first.
@@ -1442,11 +1639,12 @@ def _render_evidence_block(
         )
         # Skip (not break) over-budget summaries so a single large item never
         # drops every lower-ranked item behind it (INV-EC-2).
-        if total_chars + len(entry) > effective_total_chars:
+        cost = measure(entry)
+        if total + cost > allotment:
             n_omitted += 1
             continue
         result += entry
-        total_chars += len(entry)
+        total += cost
 
     # Tier C: engine inferences (never file-backed — no source file;
     # source_file_id IS NULL here per the source-invariant). The summary
@@ -1497,11 +1695,12 @@ def _render_evidence_block(
             + fence.close("evidence")
             + "\n"
         )
-        if total_chars + len(entry) > effective_total_chars:
+        cost = measure(entry)
+        if total + cost > allotment:
             n_omitted += 1
             continue
         result += entry
-        total_chars += len(entry)
+        total += cost
 
     # Tier D — pending uploads not yet promoted to Evidence.
     #
@@ -1552,31 +1751,18 @@ def _render_evidence_block(
             # greedy fit, not a strict newest-wins policy — a large newer orphan
             # may be skipped while a smaller older one fits. Current-turn files
             # are never affected (handled by the floor above).
-            if total_chars + len(entry) > effective_total_chars:
+            cost = measure(entry)
+            if total + cost > allotment:
                 n_omitted += 1
                 continue
             result += entry
-            total_chars += len(entry)
+            total += cost
 
     # INV-4: never drop evidence silently. If any item was skipped for budget,
     # say so — the agent can then search_file (when this turn gives it) or ask
     # for it rather than assume the shown set is exhaustive.
-    if n_omitted:
-        reach = (
-            "use search_file to reach it"
-            if has(given_tools, "search_file")
-            else "ask for what you need"
-        )
-        result += (
-            "  "
-            + fence.empty(
-                "evidence_omitted",
-                f' count="{n_omitted}" '
-                f'reason="prompt_budget" note="More evidence exists but did not fit '
-                f'this turn; {reach}."',
-            )
-            + "\n"
-        )
+    result += _omitted_marker(
+        fence, n_omitted, omitted_this_turn, given_tools, shown_ids
+    )
 
-    result += fence.close("evidence_collected")
-    return result
+    return result + close

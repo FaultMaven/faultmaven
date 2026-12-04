@@ -380,7 +380,6 @@ __all__ = [
     "PromptFence",
     "PromptFenceError",
     "absorbed_delimiters",
-    "delimiter_overhead_chars",
     "mint_token",
     "render_fenced",
     "reseal",
@@ -411,16 +410,6 @@ TERMINATOR_NOTE = (
     "[fence: the quoted content above ends with an unterminated tag; the "
     "terminator here is the renderer's, not part of the evidence]"
 )
-
-
-def delimiter_overhead_chars() -> int:
-    """Characters one fence attribute adds to a delimiter.
-
-    Exported so budget estimates elsewhere are derived from this module rather
-    than from a literal that silently goes stale when ``FENCE_ATTR`` or
-    ``_TOKEN_BYTES`` changes.
-    """
-    return len(f' {FENCE_ATTR}=""') + 2 * _TOKEN_BYTES
 
 
 #: What may follow ``<`` for it to open a tag. A NameStartChar (letter, ``_``,
