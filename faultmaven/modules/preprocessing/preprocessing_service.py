@@ -725,17 +725,33 @@ class PreprocessingService:
                         classification, filename, content, detailed_data_type
                     )
                 )
+                metadata = {
+                    "passthrough": True,
+                    "source_type": "page_capture",
+                    "shape_signals": {
+                        "captured_at_preamble": has_captured_at,
+                        "h2_heading": has_h2_heading,
+                    },
+                }
+                # As the small-file passthrough: one that may be a config is
+                # stored as a config is (#3251).
+                if _redacts_any(
+                    self.extractors,
+                    classification,
+                    detailed_data_type,
+                    epoch_policy_type,
+                ):
+                    stored, redacted = await asyncio.to_thread(
+                        kept_upload, content, MAX_STRUCTURAL_INDEX_CHARS, redact=True
+                    )
+                    if redacted is not None:
+                        metadata["secrets_redacted"] = redacted
+                else:
+                    stored = self._fallback_direct_extraction(content)
                 extraction = ExtractionResult(
                     method="page_capture_passthrough",
-                    content=self._fallback_direct_extraction(content),
-                    metadata={
-                        "passthrough": True,
-                        "source_type": "page_capture",
-                        "shape_signals": {
-                            "captured_at_preamble": has_captured_at,
-                            "h2_heading": has_h2_heading,
-                        },
-                    },
+                    content=stored,
+                    metadata=metadata,
                 )
                 return self._build_result(
                     content=content,

@@ -635,9 +635,15 @@ def test_a_documentation_extension_or_paste_is_not_asked_as_a_near_miss(
 
 
 @pytest.mark.unit
-async def test_a_near_miss_json_upload_keeps_a_configs_redaction():
+@pytest.mark.parametrize(
+    "lines, method",
+    [(60, "raw_passthrough"), (250, "classification_failed")],
+    ids=["passthrough", "clarification-preview"],
+)
+async def test_a_near_miss_json_upload_keeps_a_configs_redaction(lines, method):
     """Main typed it config, so its secrets were redacted; asked, it keeps
-    that redaction until the user answers (#3251)."""
+    that redaction until the user answers (#3251). Its guess is a log, so
+    only the types it is put to the user as name a config."""
     from faultmaven.container.providers.infrastructure import create_extractors
     from faultmaven.modules.preprocessing.preprocessing_service import (
         PreprocessingService,
@@ -646,7 +652,7 @@ async def test_a_near_miss_json_upload_keeps_a_configs_redaction():
     token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
     content = "\n".join(
         json.dumps({"event": "Signed Up", "api_token": token, "timestamp": _iso(i)})
-        for i in range(60)
+        for i in range(lines)
     )
     service = PreprocessingService(classifier=DataClassifier(), **create_extractors())
 
@@ -654,7 +660,57 @@ async def test_a_near_miss_json_upload_keeps_a_configs_redaction():
         content=content, filename="events.json", principal="u1"
     )
 
-    assert result.extraction_method == "raw_passthrough"
+    assert result.extraction_method == method
+    assert token not in result.structural_index
+    assert "[REDACTE" in result.structural_index  # a preview line is cut at 240
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("filename", ["app.jsonl", MINTED])
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"level": "info", "msg": "comment created", "comment_id": "c9"},
+        {"levelname": "INFO", "message": "task done", "task_id": "t1"},
+    ],
+    ids=["comment", "celery-task"],
+)
+def test_a_log_with_its_own_parent_id_is_a_log(record, filename):
+    """An application's ``parent_id`` (a comment's, a task's) is not a parent
+    span's; only beside a span's own keys does it make the record a span."""
+    content = _records(lambda i: {"time": _iso(i), **record, "parent_id": "p1"})
+    source = PASTE if filename == MINTED else FILE
+
+    result = DataClassifier().classify(filename, content, source_metadata=source)
+
+    assert _typed_a_log(result)
+
+
+@pytest.mark.unit
+async def test_a_page_capture_that_may_be_a_config_is_stored_redacted():
+    """A shape-valid page capture takes its passthrough as a small upload
+    does, and keeps a config's redaction while it may be one (#3251)."""
+    from faultmaven.container.providers.infrastructure import create_extractors
+    from faultmaven.modules.preprocessing.preprocessing_service import (
+        PreprocessingService,
+    )
+
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    content = (
+        "[captured_at: 2026-12-01T00:00:00Z]\n## Deploy notice\n"
+        "Release v2.3.8 ships tonight.\nContact: ops@example.com\n"
+        f"Owner: sre\nToken: {token}\n"
+    )
+    service = PreprocessingService(classifier=DataClassifier(), **create_extractors())
+
+    result = await service.classify_and_extract(
+        content=content,
+        filename="capture.txt",
+        source_metadata=SourceMetadata(source_type="page_capture"),
+        principal="u1",
+    )
+
+    assert result.extraction_method == "page_capture_passthrough"
     assert token not in result.structural_index
     assert "[REDACTED]" in result.structural_index
 

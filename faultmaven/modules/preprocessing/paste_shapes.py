@@ -177,9 +177,21 @@ _HTTP_VERBS = {
 _HTTP_METHOD_KEYS = {"method", "request_method", "http_method", "httpmethod"}
 _HTTP_STATUS_KEYS = {"status", "status_code", "response_code", "response_status"}
 _REQUEST_LINE = re.compile(r"^[A-Z]+ \S+ HTTP/")
-# A span records its parent; a log line may carry a trace or span id, never
-# a parent's.
+# A span records its parent. A log line may carry a trace or span id, and an
+# application's own ``parent_id`` (a comment's, a task's), never a parent
+# span's: a parent id beside a span's own keys is a span's.
 _PARENT_SPAN_KEYS = {"parent_id", "parentid", "parent_span_id", "parentspanid"}
+_SPAN_KEYS = {"span_id", "spanid", "operationname"}
+
+
+def _is_span(keys: set) -> bool:
+    """A record that names its parent span, whatever else it carries."""
+    return bool(
+        keys & {"parent_span_id", "parentspanid"}
+        or (keys & {"parent_id", "parentid"} and keys & _SPAN_KEYS)
+    )
+
+
 _HTTP_HEADER_KEY = re.compile(r"^(?:[A-Z][a-z0-9]*)(?:-[A-Z][A-Za-z0-9]*)+$|^X-")
 _NOT_CONFIG_KEYS = {
     "resulttype",
@@ -327,7 +339,7 @@ def _strict_event(record: dict) -> bool:
     CLEF line (#3251)."""
     rec = {str(k).lower(): v for k, v in record.items()}
     keys = set(rec)
-    if not _timed(rec) or keys & _PARENT_SPAN_KEYS:
+    if not _timed(rec) or _is_span(keys):
         return False
     for level in (rec[k] for k in _LEVEL_KEYS if k in rec):
         if isinstance(level, str) and (
@@ -355,6 +367,8 @@ def _strict_event(record: dict) -> bool:
     if "eventname" in keys and isinstance(source, str):
         if source.endswith(".amazonaws.com"):
             return True
+    if keys & _PARENT_SPAN_KEYS:  # an HTTP call's span, not its access line
+        return False
     request = rec.get("request")
     verb = any(
         isinstance(rec[k], str) and rec[k] in _HTTP_VERBS
