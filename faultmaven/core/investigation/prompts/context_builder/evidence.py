@@ -1472,9 +1472,10 @@ def _render_evidence_block(
             and structural_index_is_searchable(uf.structural_index)
         ]
 
-        # The marker names this turn's files left out by id, as many as the
-        # head limit holds. ``total`` holds it counting alone; the room its
-        # ids add is set aside only when a file is left out, once (#3264).
+        # The marker names this turn's files left out by id. ``total`` holds
+        # it counting alone; the room its ids add is set aside only when a
+        # file is left out, once, measured on this turn's first files within
+        # the head limit, and the ids named are settled within it (#3264).
         def marker_room() -> int:
             nonlocal shown_ids
             shown_ids, named = _fit_omitted_marker(
