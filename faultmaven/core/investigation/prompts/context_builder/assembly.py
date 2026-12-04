@@ -505,8 +505,9 @@ def _allocate_sections(
     # block to these same bounds, in this budget's own counts, so it is not
     # cut here while the head limit holds its envelope and a marker of counts:
     # its floor is the head holding this turn's files, and when the block is
-    # past the cap (only the forced-full file of this turn's puts it there),
-    # the whole block, which the renderer kept within the head limit (#3252).
+    # past the cap (this turn's files and the ids naming those left out put it
+    # there), the whole block, which the renderer kept within the head limit
+    # (#3252).
     evidence_cap, head_limit = _evidence_bounds(section_budget, compact_tokens)
     evidence_head = evidence_str[:evidence_head_chars]
     head_tokens = budget.count(evidence_head) if evidence_head else 0
