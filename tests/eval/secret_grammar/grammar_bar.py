@@ -1,36 +1,49 @@
-"""The secret grammar's acceptance bar, for a grammar lane (#3268). Not run in
-CI: the tests read only the baseline this writes. From the repository root,
-after ``git fetch origin``:
+"""The secret grammar's acceptance bar, for a grammar lane (#3268). CI never
+runs it as a command: the tests import its compare and read the baseline it
+writes. From the repository root, after ``git fetch origin``:
 
     python -m tests.eval.secret_grammar.grammar_bar capture [--ref worktree] \\
-        [--accept-loss CRC=REASON ...]
+        [--accept-loss CRC=REASON ...] [--accept-not-idempotent CRC=REASON ...] \\
+        [--remove-row CRC=REASON ...]
     python -m tests.eval.secret_grammar.grammar_bar diff --base origin/main \\
         [--head worktree] [--stored DIR ...] [--fuzz SEED ...]
 
-``capture`` reads the corpus (``grammar_corpus.corpus_texts``) with
-``--ref``'s grammar: for each pattern set and text, the spans it finds and
-whether it is idempotent there. It compares that reading with the baseline
-committed on ``origin/main``, never the file on disk, and refuses any text
-that loses a character the base covered: it exits 1 and writes nothing. On a
-marked row a loss of edge delimiters only is accepted (``excusable``); any
-other loss is accepted only when ``--accept-loss`` names its CRC with a
-reason. ``grammar_baseline.json`` then records the reading, ``base`` (the
-``origin/main`` commit compared against) and ``accepted_losses``, this
-capture's only: rewritten each time, never accumulated.
+``capture`` runs once ``origin/main`` is an ancestor of ``HEAD``; else it
+says to fetch and merge, and exits 1. It reads the corpus
+(``grammar_corpus.corpus_texts``) with ``--ref``'s grammar and with
+``origin/main``'s: for each pattern set and text, the spans found and whether
+the text is idempotent there. It refuses, exits 1 and writes nothing on any
+of these, until the flag named with it gives the text's CRC and a reason:
+
+- a text that loses a character main's grammar covers (``--accept-loss``);
+  on a marked row a loss of edge delimiters only is accepted unnamed
+  (``excusable``), recorded with the reason "edge delimiters";
+- a text not idempotent where main's grammar is (``--accept-not-idempotent``);
+- a key of the baseline committed on ``origin/main`` that is no longer a
+  corpus text, an edited row's old text included (``--remove-row``).
+
+A name that matches nothing refused, or that lacks ``=`` or a reason, is a
+usage error. ``grammar_baseline.json`` then records the reading, ``base``
+(the ``origin/main`` commit read, with its subject), and this capture's
+``accepted_losses``, ``accepted_not_idempotent`` and ``removed_rows``:
+rewritten each time, never accumulated. CI never calls git: the tests run
+the compare in process (``reading``, ``gate``, ``settle``) and read only the
+committed baseline.
 
 ``diff`` compares ``--head``'s grammar (a ref, or the working tree) with
 ``--base``'s on the corpus, on every file under each ``--stored`` directory
 (read only), and on the round-134 critique's fuzz generator per seed: it
 prints the counts, and every text that loses a character or turns
-non-idempotent. On the corpus it excuses what ``capture`` excuses. It exits
-1 on a value loss or a new idempotency failure in the corpus or stored text;
-fuzz findings are printed for the PR to list.
+non-idempotent. On the corpus it excuses only a marked row's edge
+delimiters. It does not read ``accepted_losses``, so a loss ``capture``
+accepted by name still makes ``diff`` exit 1, and the PR body lists it. It
+exits 1 on any other value loss or a new idempotency failure in the corpus
+or stored text; fuzz findings are printed for the PR to list.
 
 Stored and generated text has no ground truth: a real secret can end in
 ``)`` or ``.``. So a loss there made only of edge delimiters is counted
 apart and does not fail the run, and every one printed for stored text is
-listed in the PR body for a person to read. On the corpus only a marked
-row's edge delimiters are excused; an unmarked text's loss fails.
+listed in the PR body for a person to read.
 
 Each grammar is ``git show <ref>:faultmaven/infrastructure/security/
 secret_patterns.py``, run as a module of its own (it imports only the
@@ -67,10 +80,17 @@ BASELINE = REPO / "tests/unit/infrastructure/security/grammar_baseline.json"
 SETS = ("secret", "sanitizer")
 
 
-def _git(*args: str) -> str:
+def _run(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", "-C", str(REPO), *args], check=True, capture_output=True, text=True
-    ).stdout
+        ["git", "-C", str(REPO), *args], capture_output=True, text=True
+    )
+
+
+def _git(*args: str) -> str:
+    done = _run(*args)
+    if done.returncode:
+        raise SystemExit(f"git {' '.join(args)}: {done.stderr.strip()}")
+    return done.stdout
 
 
 def load(ref: str) -> types.ModuleType:
@@ -95,12 +115,53 @@ def _sets(module: types.ModuleType) -> dict:
 
 # --- capture -----------------------------------------------------------------
 
+#: What ``capture`` refuses unless it is named, each with its flag: a text
+#: that loses a character main's grammar covers, a text that turns
+#: non-idempotent, and a key of main's committed baseline no longer in the
+#: corpus.
+KINDS = {
+    "accepted_losses": "--accept-loss",
+    "accepted_not_idempotent": "--accept-not-idempotent",
+    "removed_rows": "--remove-row",
+}
+
+
+class UsageError(Exception):
+    """A name given to ``capture`` that is malformed or matches nothing."""
+
+
+def named(values: list, flag: str) -> dict:
+    """``CRC=REASON`` arguments as a map; a missing ``=``, CRC or reason is a
+    usage error."""
+    names = {}
+    for value in values:
+        key, _, reason = value.partition("=")
+        if not key.strip() or not reason.strip():
+            raise UsageError(f"{flag} takes CRC=REASON, a non-empty reason: {value!r}")
+        names[key.strip()] = reason
+    return names
+
 
 def _dump(data: dict) -> str:
-    """JSON with each text's spans on one line."""
-    flat = re.compile(r"\[(?:[^\[\]{}]|\[[^\[\]{}]*\])*\]")
-    text = json.dumps(data, indent=1, sort_keys=True)
-    return flat.sub(lambda m: json.dumps(json.loads(m.group())), text) + "\n"
+    """The baseline as JSON, each text's spans on one line: every value is
+    written by ``json.dumps`` and the document assembled around them."""
+    entries = []
+    for key in sorted(data):
+        value = data[key]
+        if key == "spans":
+            sets = []
+            for name in sorted(value):
+                rows = [
+                    f"   {json.dumps(crc)}: {json.dumps(spans)}"
+                    for crc, spans in sorted(value[name].items())
+                ]
+                body = "{\n" + ",\n".join(rows) + "\n  }" if rows else "{}"
+                sets.append(f"  {json.dumps(name)}: {body}")
+            text = "{\n" + ",\n".join(sets) + "\n }"
+        else:
+            text = json.dumps(value, sort_keys=True)
+        entries.append(f" {json.dumps(key)}: {text}")
+    return "{\n" + ",\n".join(entries) + "\n}\n"
 
 
 def reading(module: types.ModuleType, texts: list) -> dict:
@@ -124,72 +185,92 @@ class _Span:
         self.start, self.end = start, end
 
 
-def gate(base: dict, new: dict, accept: dict) -> tuple:
-    """(accepted losses, refused texts) of ``new`` against ``base``, by CRC:
-    each text that loses a character ``base`` covered, in either set. On a
-    marked row a loss of edge delimiters only is accepted as "edge
-    delimiters"; any other loss is accepted only when ``accept`` names it."""
-    texts = {corpus.crc(t): t for t in corpus.corpus_texts()}
+def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
+    """(what ``new`` records, by kind; what it refuses, as (kind, CRC)).
+    ``base`` is main's grammar's reading of the same ``texts`` (by CRC), and
+    ``old_keys`` the keys of main's committed baseline. Refused unless
+    ``names[kind]`` names it: a text that loses a character ``base`` covers in
+    either set, but on a marked row a loss of edge delimiters only, which is
+    accepted as "edge delimiters"; a text not idempotent where ``base`` is;
+    an old key no longer in ``texts``. A name that matches nothing refused
+    is a ``UsageError``."""
     marks = {corpus.crc(r.text): r.secrets for r in corpus.ROWS}
-    accepted, refused = {}, []
-    for key in sorted(set(texts) & set(new["spans"]["secret"])):
-        lost = False
+    found: dict = {kind: {} for kind in KINDS}
+    for key, text in texts.items():
         for name in SETS:
-            old = [_Span(a, b) for a, b in base["spans"].get(name, {}).get(key, [])]
+            old = [_Span(a, b) for a, b in base["spans"][name][key]]
             now = [_Span(a, b) for a, b in new["spans"][name][key]]
             gone = corpus.covered(old) - corpus.covered(now)
-            if gone - corpus.excusable(texts[key], old, marks.get(key, ())):
-                lost = True
+            if gone - corpus.excusable(text, old, marks.get(key, ())):
+                found["accepted_losses"][key] = None
             elif gone:
-                accepted.setdefault(key, "edge delimiters")
-        if lost and key in accept:
-            accepted[key] = accept[key]
-        elif lost:
-            refused.append(key)
-    return accepted, refused
+                found["accepted_losses"].setdefault(key, "edge delimiters")
+            if (
+                key in new["not_idempotent"][name]
+                and key not in base["not_idempotent"][name]
+            ):
+                found["accepted_not_idempotent"][key] = None
+    for key in old_keys:
+        if key not in texts:
+            found["removed_rows"][key] = None
+    record: dict = {}
+    refused = []
+    for kind, flag in KINDS.items():
+        given = names.get(kind, {})
+        unused = set(given) - {k for k, why in found[kind].items() if why is None}
+        if unused:
+            raise UsageError(f"{flag} names nothing it refuses: {sorted(unused)}")
+        record[kind] = {}
+        for key, why in sorted(found[kind].items()):
+            if why is None and key not in given:
+                refused.append((kind, key))
+            else:
+                record[kind][key] = why or given[key]
+    return record, refused
 
 
-def settle(path: pathlib.Path, base: dict, new: dict, accept: dict, name: str):
-    """Write ``new`` to ``path`` with its accepted losses and ``name`` as its
-    base; write nothing and return the refused texts if any loss is not
-    accepted."""
-    accepted, refused = gate(base, new, accept)
-    if refused:
-        return refused
-    path.write_text(_dump({"base": name, "accepted_losses": accepted, **new}))
-    return []
+def settle(
+    path: pathlib.Path,
+    base: dict,
+    new: dict,
+    texts: dict,
+    names: dict,
+    name: str,
+    old_keys=(),
+) -> list:
+    """Write ``new`` to ``path`` with what it records and ``name`` as its
+    base (``gate``); write nothing and return the refusals if any."""
+    record, refused = gate(base, new, texts, names, old_keys)
+    if not refused:
+        path.write_text(_dump({"base": name, **record, **new}))
+    return refused
 
 
-def _base() -> tuple:
-    """``origin/main``'s committed baseline and its name. Until the baseline
-    is on ``origin/main``, its grammar's reading of the corpus."""
-    name = _git("rev-parse", "--verify", "origin/main^{commit}").strip()
-    name += " " + _git("log", "-1", "--format=%s", name).strip()
-    path = BASELINE.relative_to(REPO).as_posix()
-    shown = subprocess.run(
-        ["git", "-C", str(REPO), "show", f"origin/main:{path}"],
-        capture_output=True,
-        text=True,
-    )
-    if shown.returncode == 0:
-        return json.loads(shown.stdout), name
-    print(f"no {path} on origin/main: comparing with its grammar's reading")
-    return reading(load("origin/main"), corpus.corpus_texts()), name
-
-
-def capture(ref: str, accept: dict) -> int:
-    texts = corpus.corpus_texts()
+def capture(ref: str, names: dict, out: pathlib.Path = BASELINE, texts=None) -> int:
+    """Read the corpus with ``ref``'s grammar and settle it against
+    ``origin/main``'s grammar's reading of the same texts, once ``origin/main``
+    is an ancestor of ``HEAD``."""
+    texts = corpus.corpus_texts() if texts is None else texts
     by_crc = {corpus.crc(t): t for t in texts}
     assert len(by_crc) == len(texts), "a CRC collides"
-    base, name = _base()
-    module = load(ref)
-    refused = settle(BASELINE, base, reading(module, texts), accept, name)
-    for key in refused:
-        print(f"refused: {key} loses a character the base covered: {by_crc[key]!r}")
-    if refused:
-        print("nothing written: name each accepted loss with --accept-loss CRC=REASON")
+    if _run("merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
+        print("origin/main is not an ancestor of HEAD: fetch and merge it first")
         return 1
-    print(f"captured {len(texts)} texts at {module.ref} against {name}")
+    main = load("origin/main")
+    committed = _run("show", f"origin/main:{BASELINE.relative_to(REPO).as_posix()}")
+    old_keys = set()
+    if committed.returncode == 0:
+        old_keys = set(json.loads(committed.stdout)["spans"]["secret"])
+    base = reading(main, texts)
+    new = reading(load(ref), texts)
+    refused = settle(out, base, new, by_crc, names, main.ref, old_keys)
+    for kind, key in refused:
+        text = by_crc.get(key, "(no longer in the corpus)")
+        print(f"refused: {key} ({KINDS[kind]}): {text!r}")
+    if refused:
+        print("nothing written: name each with its flag, CRC=REASON")
+        return 1
+    print(f"captured {len(texts)} texts at {ref} against {main.ref}")
     return 0
 
 
@@ -259,8 +340,9 @@ def _compare(base, head, items: list, quote: bool) -> bool:
     lost or newly non-idempotent; whether any value character was lost or
     any text turned non-idempotent. ``secrets`` None: stored or generated
     text, with no ground truth, whose edge-delimiter-only losses are counted
-    apart for a person to read; else a corpus text, excused as the capture
-    gate excuses it (``grammar_corpus.excusable``, marked rows only)."""
+    apart for a person to read; else a corpus text, of which only a marked
+    row's edge delimiters are excused (``grammar_corpus.excusable``), never a
+    loss ``accepted_losses`` names."""
     failed = False
     for name in SETS:
         old, new = _sets(base)[name], _sets(head)[name]
@@ -328,9 +410,10 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     capture_parser = commands.add_parser("capture", help="write the baseline")
     capture_parser.add_argument("--ref", default="worktree")
-    capture_parser.add_argument(
-        "--accept-loss", action="append", default=[], metavar="CRC=REASON"
-    )
+    for flag in KINDS.values():
+        capture_parser.add_argument(
+            flag, action="append", default=[], metavar="CRC=REASON"
+        )
     diff_parser = commands.add_parser("diff", help="compare two grammars")
     diff_parser.add_argument("--base", required=True)
     diff_parser.add_argument("--head", default="worktree")
@@ -338,8 +421,14 @@ def main() -> int:
     diff_parser.add_argument("--fuzz", type=int, nargs="*", default=[12])
     args = parser.parse_args()
     if args.command == "capture":
-        accept = dict(item.split("=", 1) for item in args.accept_loss)
-        return capture(args.ref, accept)
+        try:
+            names = {
+                kind: named(getattr(args, flag[2:].replace("-", "_")), flag)
+                for kind, flag in KINDS.items()
+            }
+            return capture(args.ref, names)
+        except UsageError as error:
+            capture_parser.error(str(error))
     return diff(args.base, args.head, args.stored, args.fuzz)
 
 

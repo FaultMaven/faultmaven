@@ -1,10 +1,9 @@
 {
  "accepted_losses": {},
+ "accepted_not_idempotent": {},
  "base": "9f5692b12fd30001520798581daa7bb425e04044 test(case): the title scrub's growth guards decide under load (#3262) (#3266)",
- "not_idempotent": {
-  "sanitizer": ["0a145b87"],
-  "secret": ["0a145b87"]
- },
+ "not_idempotent": {"sanitizer": ["0a145b87"], "secret": ["0a145b87"]},
+ "removed_rows": {},
  "spans": {
   "sanitizer": {
    "005371c3": [],

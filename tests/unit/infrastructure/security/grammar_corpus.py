@@ -14,8 +14,8 @@ secret-shaped to the pre-commit scanners.
 ``tests/eval/secret_grammar/grammar_bar.py`` reads this module too:
 ``corpus_texts`` is the text set ``grammar_baseline.json`` is keyed by, and
 ``idempotent`` and ``excusable`` are the bar's one definition of each: the
-capture gate and the script's corpus compare excuse a loss only by
-``excusable``, on a marked row.
+capture gate accepts a loss no flag names, and the script's ``diff`` any
+corpus loss, only by ``excusable``, on a marked row.
 """
 
 from __future__ import annotations

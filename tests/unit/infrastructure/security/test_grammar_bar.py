@@ -8,18 +8,22 @@ the grammar on ``main`` reads in each corpus text, written by
 2. every marked secret is covered, but the rows ``known`` to leak;
 3. no negative gets a secret-typed span and no ``clear`` part is covered,
    but the rows ``known`` to over-redact;
-4. the texts that are not idempotent are the baseline's, and those are the
-   ones named in ``NOT_IDEMPOTENT_ON_MAIN``;
+4. the texts that are not idempotent are the baseline's, per set, and
+   those are the ones named in ``NOT_IDEMPOTENT_ON_MAIN``;
 5. the baseline is current for the corpus.
 
 So a grammar PR that changes any reading recaptures in the same PR, and the
-JSON diff is the change a review reads. The capture is the gate: it
-compares with the baseline committed on ``origin/main`` and refuses a text
-that loses a character unless the loss is named (``accepted_losses``); on a
-marked row a loss of edge delimiters only is accepted. Parallel grammar PRs
-fail in the merge queue after the first merges: rebase, then recapture.
-``known`` is strict too: a row that no longer fails is pruned with its fix.
-CI never calls git.
+JSON diff is the change a review reads. The capture is the gate: once
+``origin/main`` is an ancestor of ``HEAD``, it compares the new reading with
+``origin/main``'s grammar's reading of the same, current corpus texts, and
+refuses, unless each is named: a text that loses a character (on a marked
+row a loss of edge delimiters only is accepted), a text that turns
+non-idempotent, and a key of ``origin/main``'s committed baseline no longer
+in the corpus. Parallel grammar PRs fail in the merge queue after the first
+merges: rebase, then recapture. ``known`` is strict too: a row that no
+longer fails is pruned with its fix. CI never calls git: the gate's tests
+run its compare in process (``reading``, ``gate``, ``settle``) and give
+``capture`` a stand-in for git.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import subprocess
 
 import pytest
 
@@ -39,7 +44,14 @@ from faultmaven.infrastructure.security.secret_patterns import (
     find_redaction_spans,
     redact_spans,
 )
-from tests.eval.secret_grammar.grammar_bar import reading, settle
+from tests.eval.secret_grammar import grammar_bar
+from tests.eval.secret_grammar.grammar_bar import (
+    UsageError,
+    capture,
+    named,
+    reading,
+    settle,
+)
 from tests.unit.infrastructure.security.grammar_corpus import (
     ROWS,
     corpus_texts,
@@ -48,8 +60,10 @@ from tests.unit.infrastructure.security.grammar_corpus import (
     excusable,
     idempotent,
     occurrences,
+    placeholder,
 )
 from tests.unit.infrastructure.security.test_secret_patterns_1980 import _GL
+from tests.utils import regex_only_sanitizer
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -63,9 +77,13 @@ RECAPTURE = (
     "the reading changed: python -m tests.eval.secret_grammar.grammar_bar capture"
 )
 
-#: Main's own idempotency failures, each with its issue.
+#: Main's own idempotency failures: each with its issue and the sets it
+#: fails in.
 NOT_IDEMPOTENT_ON_MAIN = {
-    f"git clone https://glpat-{_GL}@gitlab.com/acme/app.git": "#3270",
+    f"git clone https://glpat-{_GL}@gitlab.com/acme/app.git": (
+        "#3270",
+        ("secret", "sanitizer"),
+    ),
 }
 
 
@@ -84,6 +102,10 @@ def _differing(name: str, patterns) -> list:
 
 @pytest.mark.parametrize("name", SETS)
 def test_every_text_reads_as_the_baseline_records(name):
+    """Per text and per set, the set of character indices any span covers,
+    exactly, in both directions: the ruled bar ("no value character lost").
+    Span boundaries and entity types are not compared, so a span split,
+    merged or retyped over the same characters passes."""
     assert _differing(name, SETS[name]) == [], RECAPTURE
 
 
@@ -117,19 +139,118 @@ def test_each_reading_switched_off_loses_a_named_row(
     assert main - covered(find_redaction_spans(row, patterns)), layer  # a loss
 
 
+def _decoded_row() -> str:
+    [row] = [r.text for r in ROWS if '\\"password\\":\\"correct horse' in r.text]
+    return row
+
+
 def test_the_capture_refuses_an_unnamed_loss_and_writes_nothing(tmp_path, monkeypatch):
     """The gate's positive control, in process: the decoded reading off
-    loses a marked secret; the compare refuses it until it is named."""
-    [row] = [r.text for r in ROWS if '\\"password\\":\\"correct horse' in r.text]
+    loses a marked secret; the compare refuses it until it is named, and a
+    reason holding brackets and quotes is written as given."""
+    row, reason = _decoded_row(), 'ruled [a] {b} "c"'
+    texts = {crc(row): row}
+    base = reading(secret_patterns, [row])
     monkeypatch.setattr(secret_patterns, "_DECODED_LEVELS", 0)
     new = reading(secret_patterns, [row])
     out = tmp_path / "baseline.json"
-    assert settle(out, BASELINE, new, {}, "base") == [crc(row)]
+    assert settle(out, base, new, texts, {}, "base") == [("accepted_losses", crc(row))]
     assert not out.exists()
-    assert settle(out, BASELINE, new, {crc(row): "ruled"}, "base") == []
+    names = {"accepted_losses": {crc(row): reason}}
+    assert settle(out, base, new, texts, names, "base") == []
     written = json.loads(out.read_text())
-    assert written["accepted_losses"] == {crc(row): "ruled"}
+    assert written["accepted_losses"] == {crc(row): reason}
     assert written["base"] == "base"
+
+
+def test_a_new_idempotency_failure_is_refused_until_named(tmp_path, monkeypatch):
+    text = "10.0.0.5mysql -phunter2"
+    texts, out = {crc(text): text}, tmp_path / "baseline.json"
+    base = reading(secret_patterns, [text])
+    monkeypatch.setattr(secret_patterns, "_settle", _settle_unmasked)
+    new = reading(secret_patterns, [text])
+    loss = {"accepted_losses": {crc(text): "ruled"}}
+    refused = settle(out, base, new, texts, loss, "base")
+    assert refused == [("accepted_not_idempotent", crc(text))] and not out.exists()
+    names = {**loss, "accepted_not_idempotent": {crc(text): "#1"}}
+    assert settle(out, base, new, texts, names, "base") == []
+    assert json.loads(out.read_text())["accepted_not_idempotent"] == {crc(text): "#1"}
+
+
+def test_a_name_that_matches_nothing_is_a_usage_error(tmp_path):
+    text = _decoded_row()
+    texts, out = {crc(text): text}, tmp_path / "baseline.json"
+    base = reading(secret_patterns, [text])
+    for kind in grammar_bar.KINDS:
+        with pytest.raises(UsageError):
+            settle(out, base, base, texts, {kind: {crc(text): "x"}}, "base")
+    assert not out.exists()
+    for value in ("abc", "abc=", "=reason", "abc=  "):
+        with pytest.raises(UsageError):
+            named([value], "--accept-loss")
+    assert named(["abc=a=b [c]"], "--accept-loss") == {"abc": "a=b [c]"}
+
+
+#: The suffix phase switched off in a grammar's source (``_read``).
+_SUFFIX_PHASE = "    if not suffixed:\n        return spans"
+
+
+def _git(monkeypatch, *, ancestor=True, committed=None):
+    """``grammar_bar``'s git, stood in: ``origin/main`` is this tree's grammar
+    and its committed baseline ``committed``; the ref ``lossy`` is this
+    grammar with its suffix phase switched off."""
+    source = (grammar_bar.REPO / grammar_bar.GRAMMAR).read_text()
+    assert source.count(_SUFFIX_PHASE) == 1
+    shas = {"origin/main": "a" * 40, "lossy": "b" * 40}
+    sources = {shas["origin/main"]: source}
+    sources[shas["lossy"]] = source.replace(
+        _SUFFIX_PHASE, _SUFFIX_PHASE.replace("not suffixed", "True")
+    )
+    calls = []
+
+    def run(*args):
+        calls.append(args)
+        code, out = 0, ""
+        if args[0] == "merge-base":
+            code = 0 if ancestor else 1
+        elif args[0] == "rev-parse":
+            out = shas[args[2].split("^")[0]]
+        elif args[0] == "log":
+            out = "subject"
+        elif args[1].startswith("origin/main:"):
+            code, out = (1, "") if committed is None else (0, json.dumps(committed))
+        else:
+            out = sources[args[1].split(":")[0]]
+        return subprocess.CompletedProcess(args, code, out, "")
+
+    monkeypatch.setattr(grammar_bar, "_run", run)
+    return calls
+
+
+def test_the_capture_reads_an_edited_row_on_its_new_text(tmp_path, monkeypatch):
+    """An edited row, one character appended: its old key leaves main's
+    committed baseline and is refused until named, and its new text is read
+    against main's grammar, so the loss the suffix phase off carries is
+    refused too."""
+    [row] = [r.text for r in ROWS if "fake-redis-pass-09" in r.text]
+    edited, out = row + "x", tmp_path / "baseline.json"
+    _git(monkeypatch, committed={"spans": {"secret": {crc(row): []}}})
+    removed = {"removed_rows": {crc(row): "edited"}}
+    assert capture("lossy", {}, out, [edited]) == 1
+    assert capture("lossy", removed, out, [edited]) == 1 and not out.exists()
+    loss = {"accepted_losses": {crc(edited): "ruled"}}
+    assert capture("lossy", {**removed, **loss}, out, [edited]) == 0
+    written = json.loads(out.read_text())
+    assert written["removed_rows"] == {crc(row): "edited"}
+    assert written["accepted_losses"] == {crc(edited): "ruled"}
+    assert written["base"] == "a" * 40 + " subject"
+
+
+def test_the_capture_refuses_a_stale_base(tmp_path, monkeypatch):
+    out = tmp_path / "baseline.json"
+    calls = _git(monkeypatch, ancestor=False)
+    assert capture("worktree", {}, out, [_decoded_row()]) == 1
+    assert not out.exists() and [c[0] for c in calls] == ["merge-base"]
 
 
 def test_a_marked_rows_opening_bracket_and_quote_are_excusable():
@@ -190,7 +311,18 @@ def test_idempotency_is_as_the_baseline_records(name):
 @pytest.mark.parametrize("name", SETS)
 def test_mains_idempotency_failures_are_named(name):
     failing = {TEXTS[key] for key in BASELINE["not_idempotent"][name]}
-    assert failing == set(NOT_IDEMPOTENT_ON_MAIN)
+    named_here = {t for t, (_, sets) in NOT_IDEMPOTENT_ON_MAIN.items() if name in sets}
+    assert failing == named_here
+
+
+def test_the_keyed_placeholder_has_redactions_shape():
+    """``placeholder`` writes what ``DataSanitizer._hashed_placeholder``
+    writes: the same prefix and length (16 hex digits)."""
+    span = RedactionSpan(0, 7, "PASSWORD")
+    product = regex_only_sanitizer()._hashed_placeholder("PASSWORD", "hunter2")
+    ours = placeholder(span, "hunter2")
+    assert ours[: len("<PASSWORD_")] == product[: len("<PASSWORD_")] == "<PASSWORD_"
+    assert len(ours) == len(product) and ours.endswith(">")
 
 
 def test_without_the_masked_rounds_a_glued_client_is_not_idempotent(monkeypatch):
@@ -205,6 +337,8 @@ def test_the_baseline_is_current_for_the_corpus():
     """An edited or added row fails here: capture again."""
     assert re.fullmatch(r"[0-9a-f]{40} \S.*", BASELINE["base"])  # sha subject
     assert set(BASELINE["accepted_losses"]) <= set(TEXTS)
+    assert set(BASELINE["accepted_not_idempotent"]) <= set(TEXTS)
+    assert not set(BASELINE["removed_rows"]) & set(TEXTS)
     for name in SETS:
         assert set(BASELINE["spans"][name]) == set(TEXTS), RECAPTURE
         assert set(BASELINE["not_idempotent"][name]) <= set(TEXTS)
