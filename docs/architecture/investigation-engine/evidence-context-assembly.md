@@ -74,10 +74,11 @@ the continuity the starvation trigger counts on ([Prompt Token Budget
 Allocation §5.1, §7](./prompt-token-budget-allocation.md)). Neither exceeds
 the section budget, all the allocator can grant. The compact
 history is rendered before the block, so both are known. The close tag and
-the omitted marker counting alone are reserved up front; the room the
-marker's file ids add is set aside only when a file of this turn is left
-out, and once (#3264). Each entry is rendered, measured, and rolled back if
-it does not fit. A forced-full file is allowed
+the omitted marker as it stands are reserved up front (counting the items
+that may yet be left out); the room the marker's file ids add is set aside
+only when a file is left out, and once, and the ids it names are settled
+within that room, since ids differ in token count (#3264). Each entry is
+rendered, measured, and rolled back if it does not fit. A forced-full file is allowed
 only within the head limit; a stub past it is left out, and the files left
 out are named in the omitted marker as this turn's (`current_turn_count`,
 and `current_turn_file_ids` for the first 20, or as many as the head limit

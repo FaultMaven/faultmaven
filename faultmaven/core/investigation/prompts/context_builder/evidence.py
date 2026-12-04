@@ -1285,7 +1285,7 @@ def _render_evidence_block(
                             )
                         return max(0, cost - now)
 
-                    text, left_out[this_turn], _ = _fit_files_marking_omissions(
+                    text, left_out[this_turn], extra = _fit_files_marking_omissions(
                         group,
                         allotment - base - now,
                         None if limit is None else limit - base - now,
@@ -1297,6 +1297,19 @@ def _render_evidence_block(
                         measure,
                         one_in_full=this_turn,
                     )
+                    if this_turn and left_out[True]:
+                        # The room was set aside for this turn's first files;
+                        # the ids named are those left out, settled within it.
+                        shown, _ = _fit_omitted_marker(
+                            fence,
+                            n_rest,
+                            [str(uf.file_id) for uf in left_out[True]],
+                            given_tools,
+                            measure,
+                            now + extra,
+                            close=close,
+                            shown=shown,
+                        )
                     result += text
                     if this_turn and current_turn_head is not None:
                         current_turn_head.append(len(result))
@@ -1422,6 +1435,7 @@ def _render_evidence_block(
     n_items = len(case.evidence) + len(getattr(case, "uploaded_files", None) or [])
     counted = measure(close + _omitted_marker(fence, n_items, [], given_tools))
     total = measure(result) + counted
+    marker_room_set_aside = counted
     # INV-4: count evidence items skipped for budget (Tiers B/C/D) so their
     # omission is never silent — a marker is emitted before the closing tag.
     n_omitted = 0
@@ -1488,6 +1502,7 @@ def _render_evidence_block(
         )
         result += floor
         total += measure(floor) + extra
+        marker_room_set_aside += extra
         omitted_this_turn = [str(uf.file_id) for uf in left_out]
         handled_file_ids.update(str(uf.file_id) for uf in current_turn_orphans)
     if current_turn_head is not None:
@@ -1813,6 +1828,19 @@ def _render_evidence_block(
     # INV-4: never drop evidence silently. If any item was skipped for budget,
     # say so — the agent can then search_file (when this turn gives it) or ask
     # for it rather than assume the shown set is exhaustive.
+    if omitted_this_turn:
+        # The room was set aside for this turn's first files; the ids named
+        # are those left out, settled within it (their tokens differ).
+        shown_ids, _ = _fit_omitted_marker(
+            fence,
+            n_omitted,
+            omitted_this_turn,
+            given_tools,
+            measure,
+            marker_room_set_aside,
+            close=close,
+            shown=shown_ids,
+        )
     result += _omitted_marker(
         fence, n_omitted, omitted_this_turn, given_tools, shown_ids
     )

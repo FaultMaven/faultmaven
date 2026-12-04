@@ -11,6 +11,7 @@ later tiers.
 
 from __future__ import annotations
 
+import random
 import re
 
 import pytest
@@ -78,6 +79,7 @@ def test_this_turns_files_left_out_leave_the_later_tiers_their_room():
 
         assert any(f'file_id="{fid}"' not in out for fid in ids)  # the premise
         assert len(rows) < 80
+        assert _tokens(out) <= budget
         assert budget - _tokens(out) < max(map(_tokens, rows)), budget
 
 
@@ -101,3 +103,57 @@ def test_a_stub_beside_one_left_out_has_the_marker_reserved_once():
 
     assert f'file_id="{ids[0]}"' in out
     assert f'current_turn_file_ids="{ids[1]}"' in out
+
+
+@pytest.mark.parametrize("rows", [8, 0])
+@pytest.mark.parametrize(
+    "head, head_len, history, budget, msg_reps",
+    [("prose", 919, "x " * 154, 941, 27), ("cjk", 2413, "x " * 110, 1045, 23)],
+    ids=["prose-941", "cjk-1045"],
+)
+def test_the_marker_naming_the_files_left_out_fits_the_room_set_aside(
+    head, head_len, history, budget, msg_reps, rows, caplog, monkeypatch
+):
+    """File ids as production mints them (``file_`` and 12 hex digits) cost
+    different token counts: the room is set aside for this turn's first
+    files, and the ids named are the files left out, settled within it, so
+    the allocator never cuts the block. Where its cap is its head limit (a
+    small section budget), a marker over that room was cut away, and this
+    turn's files left out were then neither rendered nor counted (review of
+    #3264). On both paths: with evidence rows and without."""
+    import logging
+
+    from faultmaven.core.investigation.prompts import fence
+    from faultmaven.core.investigation.prompts.context_builder.assembly import (
+        build_investigation_context,
+    )
+
+    rnd = random.Random(3264)
+    # The fence token moves the token counts: seeded, so the run is the same.
+    monkeypatch.setattr(fence, "mint_token", lambda: f"{rnd.getrandbits(32):08x}")
+    for _ in range(6):
+        case, ids = _case(HEADS[head][:head_len], 40, history, 2, rows=rows)
+        # The first files' ids cheap, the rest as costly as production's get:
+        # the files left out are the later ones.
+        minted = {
+            fid: f"file_{i:012d}" if i < 20 else f"file_{rnd.getrandbits(48):012x}"
+            for i, fid in enumerate(ids)
+        }
+        for uf in case.uploaded_files:
+            uf.file_id = minted.get(uf.file_id, uf.file_id)
+        with caplog.at_level(logging.WARNING):
+            for _ in range(8):
+                build_investigation_context(
+                    case,
+                    "why does the job fail? " * msg_reps,
+                    max_tokens=budget,
+                    provider_name="openai",
+                    model_name="gpt-4",
+                )
+        cut = [
+            r.getMessage()
+            for r in caplog.records
+            if "Evidence block cut by the allocator" in r.getMessage()
+        ]
+        caplog.clear()
+        assert not cut, cut
