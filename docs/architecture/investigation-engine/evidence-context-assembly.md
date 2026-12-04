@@ -74,12 +74,17 @@ the continuity the starvation trigger counts on ([Prompt Token Budget
 Allocation §5.1, §7](./prompt-token-budget-allocation.md)). Neither exceeds
 the section budget, all the allocator can grant. The compact
 history is rendered before the block, so both are known. The close tag and
-the omitted marker are reserved up front, and each entry is rendered,
-measured, and rolled back if it does not fit. A forced-full file is allowed
+the omitted marker as it stands are reserved up front (counting the items
+that may yet be left out); the room the marker's file ids add is set aside
+only when a file is left out, and once, and the ids it names are settled
+within that room, since ids differ in token count (#3264). Each entry is
+rendered, measured, and rolled back if it does not fit. A forced-full file is allowed
 only within the head limit; a stub past it is left out, and the files left
 out are named in the omitted marker as this turn's (`current_turn_count`,
-and `current_turn_file_ids` for the first 20, or as many as the head limit
-holds). The block never exceeds what the allocator grants, so the allocator
+and `current_turn_file_ids` for as many of the first 20 as the room set
+aside holds: fewer when the ids left out cost more tokens than the ones that
+room was measured on, even where the block has room to spare, and never
+more ids than that measurement named). The block never exceeds what the allocator grants, so the allocator
 does not cut it, while the head limit holds the block's envelope and a marker
 of counts alone (about 80 tokens); its cut of an evidence block remains as a
 net, logged as a warning.
@@ -233,7 +238,8 @@ same turn or a later one.
   turn `T`, the rendered block at turn `T` accounts for **every** such file:
   rendered (full or as a summary stub), or, past the head limit, counted in the
   omitted marker's `current_turn_count` and named by `file_id` in its
-  `current_turn_file_ids`, the first 20 or as many as the head limit holds. This holds even when
+  `current_turn_file_ids`, as many of the first 20 as the room set aside for
+  them holds (§5). This holds even when
   the case already has `Evidence` rows that fill the historical budget, and for
   multiple uploads in one turn. Every rendered element is closed.
 - **INV-EC-1b (current-turn bound):** current-turn files render in full ahead
