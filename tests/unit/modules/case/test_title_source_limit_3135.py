@@ -474,14 +474,15 @@ def test_the_scrub_is_linear_up_to_the_window(path):
     )
 
 
-#: The largest dotted run whose source (with its words) is read whole: above
-#: TITLE_SOURCE_MAX_CHARS the whitespace cut drops the token.
+#: The smallest dotted run measured among words: the largest, this times
+#: STEP**2, keeps its source (with its words) within TITLE_SOURCE_MAX_CHARS, so
+#: it is read whole; above that the whitespace cut drops the token.
 _AMONG_WORDS_TOP = (TITLE_SOURCE_MAX_CHARS - 32) // STEP**2
 
 
 class _Unredacted:
     """A sanitizer that redacts nothing, so the growth of the title module's
-    own steps (the two reads, the placeholder pass, ``_sanitize_title_content``)
+    own steps (the read, the placeholder pass, ``_sanitize_title_content``)
     is measured without the sanitizer's fixed per-call cost (#3262). Through
     the real sanitizer, a window of words around a dotted run, which cannot
     move past ``TITLE_SOURCE_MAX_CHARS``, grew about 11.5x end to end, the
