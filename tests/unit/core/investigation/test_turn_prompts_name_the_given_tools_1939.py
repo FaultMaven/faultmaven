@@ -167,10 +167,14 @@ async def test_a_tool_loop_turn_names_the_tools_the_loop_sends():
         target_tokens=10**6, provider_name=None, model_name=None
     )
     assert _prefix(resized) == _prefix(prompt)
-    # The non-tool fallback is built for no tools.
-    fallback = call.kwargs["fallback_prompt_builder"]()
+    # The non-tool fallback is built for no tools, and carries what the
+    # tools returned (#3253).
+    fallback = call.kwargs["fallback_prompt_builder"](())
     assert tools_line(NO_TOOLS) in fallback
     assert _named(fallback) == set()
+    carried = call.kwargs["fallback_prompt_builder"](("secret_id issued 10:02",))
+    assert "Result 1:\nsecret_id issued 10:02" in carried
+    assert _named(carried) == set()
 
 
 async def test_a_single_shot_turn_names_no_tool():
@@ -280,8 +284,11 @@ async def test_the_terminal_prompt_points_at_the_suggestions_its_reply_gets(
         target_tokens=10**6, provider_name=None, model_name=None
     )
     assert tools_line(frozenset(sent)) in resized
-    fallback = call.kwargs["fallback_prompt_builder"]()
+    fallback = call.kwargs["fallback_prompt_builder"](())
     assert tools_line(NO_TOOLS) in fallback and _named(fallback) == set()
+    carried = call.kwargs["fallback_prompt_builder"](("rotate the secret_id",))
+    assert "Result 1:\nrotate the secret_id" in carried
+    assert _named(carried) == set()
 
 
 async def test_the_terminal_turn_offers_nothing_on_an_exhausted_closed_case(

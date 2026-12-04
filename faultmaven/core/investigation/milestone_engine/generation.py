@@ -5,8 +5,8 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Any, Callable, Mapping, Optional
+from types import MappingProxyType, SimpleNamespace
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from faultmaven.config.tenant_context import usable_tenant_id
 from faultmaven.core.investigation.lifecycle_metrics import (
@@ -97,6 +97,9 @@ from faultmaven.infrastructure.security.model_content import (
     model_output,
     non_case_text,
 )
+from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
+    is_empty_result,
+)
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.schema_converter import omit_schema_properties
 
@@ -139,6 +142,43 @@ STRUCTURED_OUTPUT_MAX_TOKENS_CEILING = 16000
 # What a refused structured call is re-issued without, once (#1770 ruling): the
 # optional field the reasoning-first gate already handles the absence of.
 REFUSAL_OMITTED_FIELDS = frozenset({"evidence_trail"})
+
+
+#: Rebuilds the turn's prompt for the non-tool fallback, carrying the texts
+#: the tool loop's finding tools returned (#3253, ``_carried_results``).
+FallbackPromptBuilder = Callable[[Sequence[str]], str]
+
+
+#: The tools whose results the non-tool fallback carries (#3253): what they
+#: return is a finding about the case. Not kb_qa, whose answer brings runbook
+#: citations a fallback reply cannot confirm, nor the actions (vectorize_file,
+#: reclassify_evidence), whose text directs the loop's next tool call. A tool
+#: added here lists in ``_ADVISORY_KEYS`` any field it writes to direct the
+#: loop's next call. An empty case-evidence search is not carried: it says
+#: the index held nothing, and names search_file when the loop offered it.
+_FALLBACK_CARRIED_TOOLS = frozenset(
+    {
+        "search_file",
+        "deep_analysis",
+        "case_evidence_search",
+        "web_search",
+        "find_entity",
+        "list_top_entities",
+    }
+)
+
+#: The fields a carried dict result loses, per tool: what the tool wrote to
+#: direct the loop's next call (list_top_entities' ``note`` names
+#: find_entity; search_file's ``truncation_note`` names a parameter in its
+#: excerpts form, and its counts are carried in other fields), not a finding
+#: (#3253). find_entity's ``note``, which says what an empty list means, is
+#: carried.
+_ADVISORY_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "list_top_entities": frozenset({"note"}),
+        "search_file": frozenset({"truncation_note"}),
+    }
+)
 
 
 def _tool_call_ids(messages: list[dict]) -> frozenset[str]:
@@ -791,6 +831,10 @@ class StructuredOutputGenerator:
             token_cache=_msg_token_cache,
         )
         deep_analysis_count = 0
+        # What the finding tools returned, for the non-tool fallback (#3253):
+        # each tool's data, before the loop's advisories, uncut by the loop's
+        # message bound; made into text only if the loop fails.
+        gathered: list[tuple[str, Any]] = []
 
         # Per-evidence DA failure tracking for auto-vectorization (v5.2)
         # Same pattern as deep_analysis_count above — mechanical counters
@@ -1065,6 +1109,7 @@ class StructuredOutputGenerator:
                         if isinstance(e, TruncationRetryUnaffordable)
                         else None
                     ),
+                    gathered=await self._carried_results(gathered, redaction_ctx),
                 ) from e
 
             # A refusal (#1770), before any tool runs: a CONTENT_FILTER reply
@@ -1158,6 +1203,7 @@ class StructuredOutputGenerator:
                         ),
                         provider=provider_name,
                         model=self.deps.da_model,
+                        gathered=await self._carried_results(gathered, redaction_ctx),
                     )
 
                 # A forced call's reply with no tool call, neither cut nor
@@ -1339,6 +1385,12 @@ class StructuredOutputGenerator:
                         result_text = self._format_tool_result(
                             tool_result, tool_name=func_name
                         )
+                        if (
+                            func_name in _FALLBACK_CARRIED_TOOLS
+                            and getattr(tool_result, "success", True)
+                            and tool_result.data is not None
+                        ):
+                            gathered.append((func_name, tool_result.data))
 
                         # --- Per-evidence DA failure tracking (v5.2) ---
                         # Track search_file empty results and check vectorization
@@ -1690,6 +1742,43 @@ class StructuredOutputGenerator:
         # deliberately (#1088).
         return text[:cap] + fixed_text_like(text, marker), max(0, len(text) - cap)
 
+    async def _carried_results(
+        self, gathered: list[tuple[str, Any]], redaction_ctx: Any
+    ) -> tuple[str, ...]:
+        """The texts the non-tool fallback carries (#3253): each finding tool's
+        data as the loop formats it, without the tool's advisory fields
+        (``_ADVISORY_KEYS``), redacted, then cut to the per-result cap, so no
+        cut splits a secret before the redactor sees it. An empty case-evidence
+        search is no finding and is not carried. Never fails: on an error the
+        fallback runs without them."""
+        try:
+            carried = []
+            for tool_name, data in gathered:
+                if isinstance(data, dict):
+                    advisory = _ADVISORY_KEYS.get(tool_name, frozenset())
+                    data = {k: v for k, v in data.items() if k not in advisory}
+                elif tool_name == "case_evidence_search" and is_empty_result(str(data)):
+                    continue
+                text = self._format_tool_result(
+                    SimpleNamespace(success=True, data=data, error=None),
+                    tool_name=tool_name,
+                )
+                text = str.__str__(await case_redacted(text, redaction_ctx))
+                if len(text) > self.TOOL_RESULT_MAX_CHARS:
+                    text = self._truncate_tool_result(text, tool_name)[0]
+                if text.strip():
+                    carried.append(text)
+            return tuple(carried)
+        except RawModelContentRefused:
+            # A refusal is a programming error, never a fallback (#1998).
+            raise
+        except Exception as exc:  # never break the fallback
+            logger.warning(
+                "fallback tool results not carried (non-fatal): %s",
+                exception_log_name(exc),
+            )
+            return ()
+
     @staticmethod
     def _format_tool_result(result: Any, tool_name: str = "") -> str:
         """Format a ToolResult into a string for the LLM."""
@@ -1811,7 +1900,7 @@ class StructuredOutputGenerator:
         force_tool_use: bool = False,
         case: Any | None = None,
         user_message: Optional[str] = None,
-        fallback_prompt_builder: Optional[Callable[[], str]] = None,
+        fallback_prompt_builder: Optional[FallbackPromptBuilder] = None,
         reasoning_intent: Optional[Any] = None,
         min_output_tokens: Optional[int] = None,
         base_prompt_builder: Optional[Callable[..., str]] = None,
@@ -1925,7 +2014,7 @@ class StructuredOutputGenerator:
         tool_context: Any | None = None,
         force_tool_use: bool = False,
         case: Any | None = None,
-        fallback_prompt_builder: Optional[Callable[[], str]] = None,
+        fallback_prompt_builder: Optional[FallbackPromptBuilder] = None,
         reasoning_intent: Optional[Any] = None,
         min_output_tokens: Optional[int] = None,
         base_prompt_builder: Optional[Callable[..., str]] = None,
@@ -2046,10 +2135,12 @@ class StructuredOutputGenerator:
                     # The rebuild is raw case content assembled AFTER the
                     # redaction above, so it is redacted again (#1949). A
                     # failure here keeps the already-redacted ``prompt``.
+                    # It carries what the loop's tools returned, so a cause
+                    # they found survives the loop (#3253).
                     if fallback_prompt_builder is not None:
                         try:
                             prompt = await case_redacted(
-                                fallback_prompt_builder(), redaction_ctx
+                                fallback_prompt_builder(e.gathered), redaction_ctx
                             )
                         except RawModelContentRefused:
                             # A refusal is a programming error, never a fallback (#1998).

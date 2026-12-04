@@ -596,7 +596,8 @@ the same receiver at the same cap and thinking control, so its `with_retry`
 takes the cost as `first_attempt_seconds`. It does not start that attempt
 unless the cost fits, and answers `TURN_BUDGET_EXHAUSTED` at once, naming the
 cut call as the cause. That is a judgment, not a certainty: the fallback is a
-redraw without tools, which might have finished where the cut call did not,
+redraw without tools (carrying what the tool loop's finding tools returned, #3253), which might
+have finished where the cut call did not,
 so a turn that could have answered by ~116 s now fails at ~61 s. Failing
 fast was the owner's choice on #3238; in the reported turn the attempt the
 registry clamped to what was left timed out. Unlike #2802's starved re-issue,

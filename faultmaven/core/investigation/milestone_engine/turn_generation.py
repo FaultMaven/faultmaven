@@ -1,7 +1,7 @@
 """Generating the LLM (or single-shot) response for a turn."""
 
 import logging
-from typing import Optional
+from typing import Optional, Sequence
 
 from faultmaven.core.investigation.kb_tool_citations import add_kb_qa_entries
 from faultmaven.core.investigation.milestone_engine.generation import (
@@ -139,6 +139,7 @@ async def _generate_turn_response(
         target_tokens: Optional[int] = None,
         sizing_provider: Optional[str] = provider_name,
         sizing_model: Optional[str] = model_name,
+        gathered_results: Sequence[str] = (),
     ) -> str:
         return get_prompt_for_case(
             case,
@@ -153,6 +154,7 @@ async def _generate_turn_response(
             kb_rendered=kb_rendered,
             kb_lookup=kb_lookup,
             prompt_report=prompt_report,
+            gathered_results=gathered_results,
         )
 
     def _build_tool_loop_base(
@@ -290,9 +292,12 @@ async def _generate_turn_response(
             kb_rendered=kb_rendered,
             prompt_report=prompt_report,
             # The non-tool fallback rebuilds for no tools: no tool names,
-            # full evidence. Nothing to rebuild when nothing was given.
+            # full evidence, and what the tools returned (#3253). Nothing to
+            # rebuild when nothing was given.
             fallback_prompt_builder=(
-                (lambda: _build_prompt(NO_TOOLS)) if given else None
+                (lambda gathered: _build_prompt(NO_TOOLS, gathered_results=gathered))
+                if given
+                else None
             ),
             base_prompt_builder=_build_tool_loop_base,
         )

@@ -251,7 +251,10 @@ budget redistributes automatically):
    that would otherwise drop it.)
 4. **Working conclusion.**
 5. **KB results.**
-6. **Hypotheses.**
+6. **Hypotheses.** Next, on the non-tool fallback's prompt only, **tool
+   results**: what the tool loop's finding tools returned before it failed
+   (#3253), no floor, newest first and head-cut, after the case's own state,
+   which the fallback's answer updates.
 7. **Evidence needs.**
 8. **Entity highlights** — convenience surface; first to go.
 

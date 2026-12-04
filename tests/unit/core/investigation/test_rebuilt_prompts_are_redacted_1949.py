@@ -200,7 +200,7 @@ class TestTheToolCallingFallbackPromptIsRedacted:
             investigation_tools=[_SEARCH_TOOL],
             tool_context=MagicMock(),
             redaction_ctx=redaction,
-            fallback_prompt_builder=lambda: f"FULL EVIDENCE {RAW}",
+            fallback_prompt_builder=lambda gathered: f"FULL EVIDENCE {RAW}",
         )
 
         assert result.agent_response == "fell back"
@@ -228,7 +228,7 @@ class TestTheToolCallingFallbackPromptIsRedacted:
                 raise RuntimeError("provider rejected tools")
             return _schema_call()
 
-        def broken_builder():
+        def broken_builder(gathered):
             raise ValueError("assembly failed")
 
         engine = _engine(generate)

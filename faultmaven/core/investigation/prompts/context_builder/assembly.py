@@ -446,6 +446,8 @@ def _allocate_sections(
     trimmed_history: str = "",  # its newest reply smart-truncated (#2101)
     # the length of evidence_str's head that holds this turn's files (#3252)
     evidence_head_chars: int = 0,
+    # variable, after hypotheses: the non-tool fallback's tool results (#3253)
+    tool_results_str: str = "",
 ) -> Dict[str, str]:
     """Priority-greedy allocation of ``budget`` across the prompt sections.
 
@@ -558,6 +560,16 @@ def _allocate_sections(
         ),
         ("kb_results", kb_str, budget.count(kb_str), 0, section_budget),
         ("hypotheses", hypothesis_str, budget.count(hypothesis_str), 0, section_budget),
+        # What this turn's tools returned before tool calling failed (#3253):
+        # after the case's own state, which the fallback's answer updates, so
+        # it never displaces it. Head-cut, newest first.
+        (
+            "tool_results",
+            tool_results_str,
+            budget.count(tool_results_str),
+            0,
+            section_budget,
+        ),
         (
             "evidence_needs",
             evidence_needs_str,
@@ -667,9 +679,11 @@ def _allocate_sections(
             # ``remaining``: a section ends up empty only when its allotment
             # could not hold its content, so there is nothing to take the
             # marker's tokens from. 1-2 tokens per section (measured), under
-            # 20 across all eight, against ``overhead_margin_tokens`` (256);
+            # 20 across all nine, against ``overhead_margin_tokens`` (256);
             # ``used_tokens`` below counts them, so the running total stays
-            # honest.
+            # honest. The tool results' marker is then replaced by
+            # ``GATHERED_RESULTS_DROPPED`` (about 25 tokens, uncounted), which
+            # the margin also absorbs.
             rendered = _SECTION_DROPPED_MARKER
 
         ctx[key] = rendered
@@ -871,6 +885,34 @@ CONTEST_OMITTED = (
 )
 
 
+#: Said before the gathered tool results, outside their fence (#3253).
+GATHERED_RESULTS_PREAMBLE = (
+    "TOOL RESULTS FROM THIS TURN: what your tools returned before tool "
+    "calling failed, newest first. No tool is available now; answer from these "
+    "results and the rest of this prompt."
+)
+
+#: In their place when none of them fit the prompt's budget (#3253).
+GATHERED_RESULTS_DROPPED = (
+    "TOOL RESULTS FROM THIS TURN: your tools returned results before tool "
+    "calling failed, but none fit this prompt."
+)
+
+
+def _render_gathered_results(gathered: Sequence[str], fence: PromptFence) -> str:
+    """The non-tool fallback's tool results (#3253): one fenced leaf, each
+    result numbered in call order and listed newest first, so a head cut drops
+    the oldest (the loop's own bound keeps its newest too) and the block
+    re-seals whole. No tool is named: this prompt gives none (#1939). Empty
+    when nothing was gathered."""
+    if not gathered:
+        return ""
+    body = "\n\n".join(
+        f"Result {i}:\n{gathered[i - 1]}" for i in range(len(gathered), 0, -1)
+    )
+    return f"{GATHERED_RESULTS_PREAMBLE}\n{fence.element('tool_results', body)}"
+
+
 def _milestone_lines(status: MilestoneStatus, symptom_note: str) -> str:
     """The stage-gate and progress-indicator tags for ``status``;
     ``symptom_note`` qualifies ``- symptom_verified`` with its currency.
@@ -937,9 +979,15 @@ def build_investigation_context(
     kb_rendered: Optional[List[Dict[str, Any]]] = None,
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
+    gathered_results: Sequence[str] = (),
 ) -> Dict[str, str]:
     """
     Gather and format context elements within token budget.
+
+    ``gathered_results`` is the text of each result the tool loop's finding
+    tools returned before tool calling failed, rendered as
+    ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
+    every other build, it renders nothing.
 
     ``kb_rendered``, when given, is refilled with the KB entries whose header
     survived the section budget in the returned ``kb_results`` text — what the
@@ -1153,6 +1201,8 @@ def build_investigation_context(
             # token a piece covers a merge across a seam.
             measure=lambda text: budget.count(text) + 1,
         )
+        # Tool output is file and web content (#3253).
+        _fenced["tool_results"] = _render_gathered_results(gathered_results, fence)
         # Checked as one corpus; the parts are what the templates interpolate.
         return "\n\n".join(part for part in _fenced.values() if part)
 
@@ -1498,7 +1548,12 @@ def build_investigation_context(
         fix_verification_str=fix_verification_str,
         kb_lookup_str=_fenced["kb_lookup"],
         evidence_head_chars=evidence_head[0] if evidence_head else 0,
+        tool_results_str=_fenced["tool_results"],
     )
+    if ctx["tool_results"] == _SECTION_DROPPED_MARKER:
+        ctx["tool_results"] = GATHERED_RESULTS_DROPPED
+    if ctx["tool_results"]:  # its slot sits on the line before another block's
+        ctx["tool_results"] += "\n\n"
     if kb_rendered is not None:
         kb_rendered[:] = kb_entries_rendered(
             ctx.get("kb_results", ""), all_kb_results[:KB_PROMPT_MAX_ENTRIES]

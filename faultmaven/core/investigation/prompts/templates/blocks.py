@@ -645,11 +645,20 @@ You are an ADVISOR who helps users troubleshoot. You:
 )
 
 
-def tool_results_note(given: GivenTools) -> str:
+def tool_results_note(given: GivenTools, carried: bool = False) -> str:
     """``{tool_results_rule}`` in the advisor block: tool calls are not the
-    actions the ban covers. Rendered only on a turn that gives tools (#1939)."""
+    actions the ban covers. Rendered only on a turn that gives tools (#1939);
+    on the non-tool fallback that carries this turn's tool results, it names
+    them as a source instead (#3253)."""
     if not given:
-        return ""
+        return (
+            """\
+- The results in <tool_results> came from tools run earlier this turn: they
+  are a source like <evidence_collected>; reference them in past tense
+"""
+            if carried
+            else ""
+        )
     return """\
 - Tool calls actually available to you this turn (e.g. searching
   already-submitted evidence) are outside the ban above — they complete within
