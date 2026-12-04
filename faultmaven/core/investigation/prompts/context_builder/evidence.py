@@ -732,9 +732,10 @@ def _omitted_marker(
     n_history: int,
     this_turn: List[str],
     given_tools: GivenTools,
+    shown: int = _OMITTED_IDS_SHOWN,
 ) -> str:
     """INV-4's ``<evidence_omitted>``: how many items did not fit, and which
-    of them are files uploaded this turn, by id while the ids fit, so the
+    of them are files uploaded this turn, the first *shown* by id, so the
     model can reach them rather than read them as old evidence (#3252)."""
     if not n_history and not this_turn:
         return ""
@@ -746,7 +747,7 @@ def _omitted_marker(
     attrs = f' count="{n_history + len(this_turn)}"'
     if this_turn:
         attrs += f' current_turn_count="{len(this_turn)}"' + _attr(
-            "current_turn_file_ids", " ".join(this_turn[:_OMITTED_IDS_SHOWN])
+            "current_turn_file_ids", " ".join(this_turn[:shown])
         )
     return (
         "  "
@@ -757,6 +758,35 @@ def _omitted_marker(
         )
         + "\n"
     )
+
+
+def _fit_omitted_marker(
+    fence: PromptFence,
+    n_history: int,
+    this_turn: List[str],
+    given_tools: GivenTools,
+    measure: Callable[[str], int],
+    room: Optional[int],
+    *,
+    close: str = "",
+    shown: int = _OMITTED_IDS_SHOWN,
+) -> Tuple[int, int]:
+    """How many of *this_turn*'s ids the omission marker names, and what it
+    costs measured after *close*: up to *shown*, fewer when that marker would
+    not fit *room* (None: no bound), so the marker is never cut; its counts
+    are always there (#3252)."""
+    shown = min(shown, len(this_turn))
+
+    def cost() -> int:
+        return measure(
+            close + _omitted_marker(fence, n_history, this_turn, given_tools, shown)
+        )
+
+    spent = cost()
+    while room is not None and shown and spent > room:
+        shown -= 1
+        spent = cost()
+    return shown, spent
 
 
 def _open_evidence_collected(fence: PromptFence) -> str:
@@ -1072,8 +1102,8 @@ def _render_files_fitted(
     is costed first, and a full render costs what it adds over its own stub.
     With *one_in_full* (this turn's files), one is in full even past *room*,
     the smallest, while it fits *limit*. Stubs are kept in order while they
-    fit *limit*, at least one with *one_in_full*; the rest are left out, for
-    the omission marker to name. *limit* None is no limit.
+    fit *limit*; the rest are left out, for the omission marker to name.
+    *limit* None is no limit.
     """
     renders = [
         (
@@ -1096,7 +1126,7 @@ def _render_files_fitted(
     if limit is not None:
         kept, used = 0, 0
         for cost in stubs:
-            if used + cost > limit and (kept or not one_in_full):
+            if used + cost > limit:
                 break
             used, kept = used + cost, kept + 1
     room -= sum(stubs[:kept])
@@ -1182,23 +1212,27 @@ def _render_evidence_block(
                 # they leave.
                 result = _open_evidence_collected(fence)
                 left_out: dict = {}
+                shown = _OMITTED_IDS_SHOWN
                 for this_turn in (True, False):
                     group = [
                         uf
                         for uf in _in_upload_order(files_with_content)
                         if (uf.uploaded_at_turn == case.current_turn) is this_turn
                     ]
-                    # Room for the close and a marker naming every file.
-                    used = measure(result) + measure(
-                        close
-                        + _omitted_marker(
-                            fence,
-                            len(files_with_content),
-                            [str(uf.file_id) for uf in files_with_content],
-                            given_tools,
-                        )
-                    )
                     limit = head_limit if this_turn else allotment
+                    # Room for the close and a marker naming every file.
+                    base = measure(result)
+                    shown, marker = _fit_omitted_marker(
+                        fence,
+                        len(files_with_content),
+                        [str(uf.file_id) for uf in files_with_content],
+                        given_tools,
+                        measure,
+                        None if limit is None else limit - base,
+                        close=close,
+                        shown=shown,
+                    )
+                    used = base + marker
                     text, left_out[this_turn] = _render_files_fitted(
                         group,
                         allotment - used,
@@ -1218,6 +1252,7 @@ def _render_evidence_block(
                     len(left_out[False]),
                     [str(uf.file_id) for uf in left_out[True]],
                     given_tools,
+                    shown,
                 )
                 return result + close
         return (
@@ -1305,7 +1340,8 @@ def _render_evidence_block(
     # provider is unknown (read live so test monkeypatching still drives it).
     # Under the allocator, the caller passes the bounds it will grant, in its
     # own token counts (``token_budget``, ``head_limit`` and ``measure``), so the
-    # block fits what it will be granted and is never re-truncated (INV-EC-1b).
+    # block fits what it will be granted and is not re-truncated (INV-EC-1b),
+    # while the head limit holds the envelope and a marker of counts alone.
 
     # Directed-analysis index+stub: in DA turns, historical evidence carries only
     # its addressable stub + search_map, not the large <file_extract> body — the
@@ -1364,6 +1400,7 @@ def _render_evidence_block(
     # older turns filled the room it left).
     handled_file_ids: set[str] = set()
     omitted_this_turn: List[str] = []
+    shown_ids = _OMITTED_IDS_SHOWN
     if current_turn > 0 and getattr(case, "uploaded_files", None):
         current_turn_orphans = [
             uf
@@ -1373,11 +1410,15 @@ def _render_evidence_block(
             and str(uf.file_id) not in referenced_file_ids
             and structural_index_is_searchable(uf.structural_index)
         ]
-        # The marker names this turn's files left out by id: room for all.
-        names = measure(
-            _omitted_marker(
-                fence, 0, [str(uf.file_id) for uf in current_turn_orphans], given_tools
-            )
+        # The marker names this turn's files left out by id: room for all
+        # while the head limit holds them.
+        shown_ids, names = _fit_omitted_marker(
+            fence,
+            0,
+            [str(uf.file_id) for uf in current_turn_orphans],
+            given_tools,
+            measure,
+            None if head_limit is None else head_limit - total,
         )
         floor, left_out = _render_files_fitted(
             current_turn_orphans,
@@ -1719,6 +1760,8 @@ def _render_evidence_block(
     # INV-4: never drop evidence silently. If any item was skipped for budget,
     # say so — the agent can then search_file (when this turn gives it) or ask
     # for it rather than assume the shown set is exhaustive.
-    result += _omitted_marker(fence, n_omitted, omitted_this_turn, given_tools)
+    result += _omitted_marker(
+        fence, n_omitted, omitted_this_turn, given_tools, shown_ids
+    )
 
     return result + close

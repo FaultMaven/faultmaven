@@ -76,17 +76,17 @@ the section budget, all the allocator can grant. The compact
 history is rendered before the block, so both are known. The close tag and
 the omitted marker are reserved up front, and each entry is rendered,
 measured, and rolled back if it does not fit. A forced-full file is allowed
-only within the head limit; a stub past it is left out (at least one is
-kept), and the files left out are named in the omitted marker as this
-turn's (`current_turn_count`, and `current_turn_file_ids` for the first 20).
-The block never exceeds what the allocator grants, so the allocator does not
-cut it; its cut of an evidence block remains only as a net, logged as a
-warning.
+only within the head limit; a stub past it is left out, and the files left
+out are named in the omitted marker as this turn's (`current_turn_count`,
+and `current_turn_file_ids` for the first 20, or as many as the head limit
+holds). The block never exceeds what the allocator grants, so the allocator
+does not cut it, while the head limit holds the block's envelope and a marker
+of counts alone (about 80 tokens); its cut of an evidence block remains as a
+net, logged as a warning.
 
 The guarantee is therefore: a current-turn item is **always present** (full
 while it fits, summary beyond) or, past the head limit, **named as this
-turn's** in the omitted marker; it is never evicted by historical evidence,
-and the block never exceeds its bounds. This honors the prompt's `_FILE_SELECTION_DEFAULT` rule
+turn's** in the omitted marker; it is never evicted by historical evidence. This honors the prompt's `_FILE_SELECTION_DEFAULT` rule
 without letting current-turn input overflow the evidence budget. History gets
 what this turn leaves, so on a turn whose uploads fill the allotment, history
 degrades to summaries; on a tool-less turn those are not recoverable by a
@@ -175,7 +175,7 @@ The budget is derived from the active model, not a fixed character count.
   and computes the whole-prompt budget via `get_token_budget_for_provider`.
   `_build_evidence_context` receives the same values and sizes the evidence block
   as a fraction (`evidence_budget_fraction`, default `0.6`) of that prompt
-  budget, clamped to `[min_total_tokens, max_total_tokens]`.
+  budget, and no less than twice `max_chars_per_item`, so one full item fits.
 - Accounting is in **tokens** (via `faultmaven.utils.token_estimation`), with the
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
   (`max_chars_per_item`) still bounds any one structural index. What accompanies
@@ -233,7 +233,7 @@ same turn or a later one.
   turn `T`, the rendered block at turn `T` accounts for **every** such file:
   rendered (full or as a summary stub), or, past the head limit, counted in the
   omitted marker's `current_turn_count` and named by `file_id` in its
-  `current_turn_file_ids` while the first 20 are listed. This holds even when
+  `current_turn_file_ids`, the first 20 or as many as the head limit holds. This holds even when
   the case already has `Evidence` rows that fill the historical budget, and for
   multiple uploads in one turn. Every rendered element is closed.
 - **INV-EC-1b (current-turn bound):** current-turn files render in full ahead
@@ -241,8 +241,8 @@ same turn or a later one.
   fit degrades to a summary stub. Which files render in full is chosen
   smallest-first; they are emitted in upload order. At least one current-turn
   file renders in full, the smallest when none fits the cap, while it fits the
-  head limit; the block never exceeds the head limit, and the section
-  allocator never cuts it. No share of the cap is held back for historical
+  head limit; the block stays within the head limit, above the floor in §2.1,
+  and the section allocator does not cut it. No share of the cap is held back for historical
   evidence.
 - **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
   it does not `break` and drop every lower-ranked item behind it.

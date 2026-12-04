@@ -3,8 +3,8 @@ the allocator never cuts it, across head density, history density, file
 count, conversation length and budget.
 
 Every element the block renders is closed, and every file uploaded this turn
-is rendered or counted (and, among the first 20, named) in the omitted marker
-as this turn's.
+is rendered or counted (and, among the first 20, named while the head limit
+holds them) in the omitted marker as this turn's.
 """
 
 from __future__ import annotations
@@ -77,7 +77,14 @@ def _case(head: str, files: int, history: str, turns: int):
     return case, ids
 
 
-def _assert_fitted(case, ids, budget, caplog, message="why does the job fail? " * 40):
+def _assert_fitted(
+    case,
+    ids,
+    budget,
+    caplog,
+    message="why does the job fail? " * 40,
+    every_id_shown=True,
+):
     with caplog.at_level(logging.WARNING):
         ctx = build_investigation_context(
             case,
@@ -99,7 +106,8 @@ def _assert_fitted(case, ids, budget, caplog, message="why does the job fail? " 
     if missing:
         assert f'current_turn_count="{len(missing)}"' in evidence
         named = re.search(r'current_turn_file_ids="([^"]*)"', evidence)
-        assert named and named.group(1).split() == missing[:20]
+        shown = named.group(1).split() if named else []
+        assert shown == missing[: 20 if every_id_shown else len(shown)]
 
 
 @pytest.mark.parametrize("budget", [2600, 6000, 16000])
@@ -112,6 +120,21 @@ def test_the_allocator_never_cuts_the_evidence_block(
 ):
     case, ids = _case(HEADS[head], files, HISTORIES[history], turns)
     _assert_fitted(case, ids, budget, caplog)
+
+
+@pytest.mark.parametrize("budget", range(560, 1000, 20))
+@pytest.mark.parametrize("files", [1, 5, 30])
+@pytest.mark.parametrize("head", ["prose", "kv"])
+def test_a_head_limit_too_small_for_a_stub_and_twenty_ids_is_not_cut(
+    head, files, budget, caplog
+):
+    """A section budget of a few hundred tokens: the first stub of this turn
+    was kept past the head limit, and the marker reserved room for 20 ids
+    the limit did not hold, so the allocator cut the block through the
+    marker (review of #3255). No stub passes the limit now, and the marker
+    names as many ids as fit, with every count."""
+    case, ids = _case(HEADS[head], files, HISTORIES["plain"], 2)
+    _assert_fitted(case, ids, budget, caplog, every_id_shown=False)
 
 
 def _hex_log() -> str:
