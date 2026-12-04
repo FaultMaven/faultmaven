@@ -146,14 +146,20 @@ REFUSAL_OMITTED_FIELDS = frozenset({"evidence_trail"})
 FallbackPromptBuilder = Callable[[Sequence[str]], str]
 
 
-def _gathered_results(messages: list[dict]) -> tuple[str, ...]:
-    """The text of each result the loop's tools returned, in call order, as
-    plain text: the results the fallback carries (#3253)."""
-    return tuple(
-        str.__str__(message.get("content") or "")
-        for message in messages
-        if message.get("role") == "tool"
-    )
+#: The tools whose results the non-tool fallback carries (#3253): what they
+#: return is a finding about the case. Not kb_qa, whose answer brings runbook
+#: citations a fallback reply cannot confirm, nor the actions (vectorize_file,
+#: reclassify_evidence), whose text directs the loop's next tool call.
+_FALLBACK_CARRIED_TOOLS = frozenset(
+    {
+        "search_file",
+        "deep_analysis",
+        "case_evidence_search",
+        "web_search",
+        "find_entity",
+        "list_top_entities",
+    }
+)
 
 
 def _tool_call_ids(messages: list[dict]) -> frozenset[str]:
@@ -806,6 +812,10 @@ class StructuredOutputGenerator:
             token_cache=_msg_token_cache,
         )
         deep_analysis_count = 0
+        # What the finding tools returned, for the non-tool fallback (#3253):
+        # their own output, before the loop's advisories, uncut by the loop's
+        # message bound. Redacted with the prompt it is rebuilt into.
+        gathered: list[str] = []
 
         # Per-evidence DA failure tracking for auto-vectorization (v5.2)
         # Same pattern as deep_analysis_count above — mechanical counters
@@ -1080,7 +1090,7 @@ class StructuredOutputGenerator:
                         if isinstance(e, TruncationRetryUnaffordable)
                         else None
                     ),
-                    gathered=_gathered_results(messages),
+                    gathered=tuple(gathered),
                 ) from e
 
             # A refusal (#1770), before any tool runs: a CONTENT_FILTER reply
@@ -1174,7 +1184,7 @@ class StructuredOutputGenerator:
                         ),
                         provider=provider_name,
                         model=self.deps.da_model,
-                        gathered=_gathered_results(messages),
+                        gathered=tuple(gathered),
                     )
 
                 # A forced call's reply with no tool call, neither cut nor
@@ -1356,6 +1366,16 @@ class StructuredOutputGenerator:
                         result_text = self._format_tool_result(
                             tool_result, tool_name=func_name
                         )
+                        if (
+                            func_name in _FALLBACK_CARRIED_TOOLS
+                            and getattr(tool_result, "success", True)
+                            and tool_result.data is not None
+                        ):
+                            gathered.append(
+                                self._truncate_tool_result(result_text, func_name)[0]
+                                if len(result_text) > self.TOOL_RESULT_MAX_CHARS
+                                else result_text
+                            )
 
                         # --- Per-evidence DA failure tracking (v5.2) ---
                         # Track search_file empty results and check vectorization

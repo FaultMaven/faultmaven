@@ -581,7 +581,9 @@ def get_prompt_for_case(
         # What this turn's tools are, stated once at the top of every template
         # (#1939). Sorted, so one set renders one byte string (#613 prefix).
         ctx["tools_this_turn"] = tools_line(given_tools)
-        ctx["tool_results_rule"] = tool_results_note(given_tools)
+        ctx["tool_results_rule"] = tool_results_note(
+            given_tools, carried="<tool_results" in ctx.get("tool_results", "")
+        )
         # Both templates that render a cut, elided or omitted item (#2401).
         ctx["unseen_text"] = unseen_text_rule(given_tools)
 

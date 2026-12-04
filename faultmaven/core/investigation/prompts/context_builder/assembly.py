@@ -354,7 +354,7 @@ def _allocate_sections(
     # reserved: bounded by construction (kb_question.py)
     kb_lookup_str: str = "",
     trimmed_history: str = "",  # its newest reply smart-truncated (#2101)
-    # variable, after evidence: the non-tool fallback's tool results (#3253)
+    # variable, after hypotheses: the non-tool fallback's tool results (#3253)
     tool_results_str: str = "",
 ) -> Dict[str, str]:
     """Priority-greedy allocation of ``budget`` across the prompt sections.
@@ -454,15 +454,6 @@ def _allocate_sections(
             evidence_floor,
             max(evidence_cap, evidence_floor),
         ),
-        # What this turn's tools returned before tool calling failed: this
-        # turn's findings, after this turn's uploads (#3253). Head-cut.
-        (
-            "tool_results",
-            tool_results_str,
-            budget.count(tool_results_str),
-            0,
-            section_budget,
-        ),
         (
             "conversation_history",
             graduated_history,
@@ -493,6 +484,16 @@ def _allocate_sections(
         ),
         ("kb_results", kb_str, budget.count(kb_str), 0, section_budget),
         ("hypotheses", hypothesis_str, budget.count(hypothesis_str), 0, section_budget),
+        # What this turn's tools returned before tool calling failed (#3253):
+        # after the case's own state, which the fallback's answer updates, so
+        # it never displaces it. Head-cut, newest first.
+        (
+            "tool_results",
+            tool_results_str,
+            budget.count(tool_results_str),
+            0,
+            section_budget,
+        ),
         (
             "evidence_needs",
             evidence_needs_str,
@@ -801,19 +802,28 @@ CONTEST_OMITTED = (
 #: Said before the gathered tool results, outside their fence (#3253).
 GATHERED_RESULTS_PREAMBLE = (
     "TOOL RESULTS FROM THIS TURN: what your tools returned before tool "
-    "calling failed. No tool is available now; answer from these results and "
-    "the rest of this prompt."
+    "calling failed, newest first. No tool is available now; answer from these "
+    "results and the rest of this prompt."
+)
+
+#: In their place when none of them fit the prompt's budget (#3253).
+GATHERED_RESULTS_DROPPED = (
+    "TOOL RESULTS FROM THIS TURN: your tools returned results before tool "
+    "calling failed, but none fit this prompt."
 )
 
 
 def _render_gathered_results(gathered: Sequence[str], fence: PromptFence) -> str:
     """The non-tool fallback's tool results (#3253): one fenced leaf, each
-    result numbered, in call order, so a head cut keeps the first and the
-    block re-seals whole. No tool is named: this prompt gives none (#1939).
-    Empty when nothing was gathered."""
+    result numbered in call order and listed newest first, so a head cut drops
+    the oldest (the loop's own bound keeps its newest too) and the block
+    re-seals whole. No tool is named: this prompt gives none (#1939). Empty
+    when nothing was gathered."""
     if not gathered:
         return ""
-    body = "\n\n".join(f"Result {i}:\n{text}" for i, text in enumerate(gathered, 1))
+    body = "\n\n".join(
+        f"Result {i}:\n{gathered[i - 1]}" for i in range(len(gathered), 0, -1)
+    )
     return f"{GATHERED_RESULTS_PREAMBLE}\n{fence.element('tool_results', body)}"
 
 
@@ -1430,6 +1440,8 @@ def build_investigation_context(
         kb_lookup_str=_fenced["kb_lookup"],
         tool_results_str=_fenced["tool_results"],
     )
+    if ctx["tool_results"] == _SECTION_DROPPED_MARKER:
+        ctx["tool_results"] = GATHERED_RESULTS_DROPPED
     if ctx["tool_results"]:  # its slot sits on the line before another block's
         ctx["tool_results"] += "\n\n"
     if kb_rendered is not None:

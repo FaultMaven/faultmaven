@@ -187,21 +187,28 @@ See [Data Preprocessing](../data-processing/data-preprocessing-design-specificat
 the text of a result the agent does see — a tool result is either present in full
 or absent with the marker accounting for it.
 
-**The non-tool fallback keeps what the tools returned (#3253).** When the loop
+**The non-tool fallback keeps what the tools found (#3253).** When the loop
 fails after its tools ran (a send the provider refuses, or a forced schema call
-it will not make), `ToolCallingUnsupportedError.gathered` carries the text of
-each tool result in call order, as the loop's messages held it: redacted, and
-cut to its per-result cap. The fallback's prompt is rebuilt for no tools with
-those results in a `<tool_results>` block, one fenced leaf headed by a
-sentence saying no tool is available now, each result numbered and none named
-by its tool, since the prompt gives none (#1939). It sits in the per-turn tail
-before the user's message, on the INQUIRY, INVESTIGATING and terminal
-templates, and is the variable section right after evidence: given less room
-than it needs, it keeps its first results and is re-sealed. Until #3253 the
-fallback carried only the turn's original prompt, so a cause the searches had
-found could come back as "cannot be read". The minimal prompt after a
-context-length rejection carries none of them, and a reply from the fallback
-cites no `kb_qa` section ([Knowledge Base Architecture](../knowledge-and-ai/knowledge-base-architecture.md)).
+it will not make), `ToolCallingUnsupportedError.gathered` carries, in call
+order, each successful result of a finding tool (`search_file`,
+`deep_analysis`, `case_evidence_search`, `web_search` and the entity tools),
+as the tool returned it, cut to its per-result cap, before the loop's
+advisories. Not carried: a `kb_qa` answer, whose runbook citations a fallback
+reply cannot confirm; the actions (`vectorize_file`, `reclassify_evidence`),
+whose text directs the next tool call; and refusals and failures. The
+fallback's prompt is rebuilt for no tools with those results in a
+`<tool_results>` block, redacted with the rest of that prompt: one fenced leaf
+headed by a sentence saying no tool is available now, each result numbered and
+listed newest first, none named by its tool, since the prompt gives none
+(#1939). The advisor rule that lists what may be cited names the block as a
+source. It sits in the per-turn tail before the user's message, on the
+INQUIRY, INVESTIGATING and terminal templates, and is the variable section
+after hypotheses, so it never displaces the case's own state: given less room
+than it needs, it keeps its newest results and is re-sealed, and given none, a
+line says results were returned and none fit. Until #3253 the fallback carried
+only the turn's original prompt, so a cause the searches had found could come
+back as "cannot be read". The minimal prompt after a context-length rejection
+carries none of them ([Knowledge Base Architecture](../knowledge-and-ai/knowledge-base-architecture.md)).
 
 > **Changed in #982.** The previous net counted characters against a fixed 30K
 > `TOOL_RESULT_BUDGET` and compressed individual results by keyword-filtering

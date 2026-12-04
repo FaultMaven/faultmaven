@@ -3,9 +3,10 @@
 When the tool loop failed after its tools had run, the fallback was one call
 carrying only the turn's original prompt: every ``search_file`` result was
 lost, and a cause the searches had found came back as "cannot be read". The
-loop now hands what its tools returned to the fallback
+loop now hands what its finding tools returned to the fallback
 (``ToolCallingUnsupportedError.gathered``), and the fallback's rebuilt prompt
-carries them as one fenced, budgeted section.
+carries them as one fenced, budgeted section, newest first, after the case's
+own state, named as a source.
 """
 
 from datetime import UTC, datetime
@@ -14,9 +15,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
+    GATHERED_RESULTS_DROPPED,
     GATHERED_RESULTS_PREAMBLE,
+    _allocate_sections,
     build_investigation_context,
 )
+from faultmaven.core.investigation.prompts.context_builder.budget import TokenBudget
 from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
@@ -43,7 +47,7 @@ pytestmark = pytest.mark.unit
 FOUND = "10:02:11 secret_id issued to role ci-deploy by approle"
 
 
-def _search_call(call_id: str) -> LLMResponse:
+def _search_call(call_id: str, name: str = "search_file") -> LLMResponse:
     return LLMResponse(
         content="",
         confidence=0.9,
@@ -55,17 +59,20 @@ def _search_call(call_id: str) -> LLMResponse:
             ToolCall(
                 id=call_id,
                 type="function",
-                function={"name": "search_file", "arguments": '{"query": "q"}'},
+                function={"name": name, "arguments": '{"query": "q"}'},
             )
         ],
     )
 
 
-def _registry(*results: str) -> MagicMock:
+def _registry(*results) -> MagicMock:
     registry = MagicMock()
     registry.get_all_tools.return_value = []
     registry.execute_tool = AsyncMock(
-        side_effect=[ToolResult(success=True, data=r) for r in results]
+        side_effect=[
+            r if isinstance(r, ToolResult) else ToolResult(success=True, data=r)
+            for r in results
+        ]
     )
     return registry
 
@@ -107,13 +114,63 @@ async def test_the_fallback_is_built_from_what_the_tools_returned(refusal):
 
     assert result.agent_response == "fell back"
     (gathered,) = handed
-    # As the model read them, in call order: redacted on their way into the
-    # loop, and plain text.
-    assert gathered == (FOUND, f"owner {PSEUDONYM}")
+    # The tools' own output, in call order, plain text; redacted with the
+    # prompt it is rebuilt into.
+    assert gathered == (FOUND, f"owner {RAW}")
     assert all(type(text) is str for text in gathered)
     (single_shot,) = [c for c in calls if not c.get("messages")]
     assert single_shot["prompt"].startswith("REBUILT")
     assert FOUND in single_shot["prompt"]
+    assert PSEUDONYM in single_shot["prompt"] and RAW not in single_shot["prompt"]
+
+
+_KB_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "kb_qa",
+        "description": "Ask the knowledge base",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+    },
+}
+
+
+@pytest.mark.asyncio
+async def test_only_what_the_finding_tools_found_is_carried():
+    """A kb_qa answer (its runbook citations cannot be confirmed by a
+    fallback reply), a call the turn does not offer (its refusal names the
+    turn's tools), and a failed search are not carried: none is a finding,
+    and each would name a tool or a source in a prompt that gives none."""
+    calls: list[dict] = []
+    names = ["search_file", "kb_qa", "vectorize_file", "search_file"]
+
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        if kwargs.get("messages"):
+            n = sum(1 for c in calls if c.get("messages"))
+            if n <= len(names):
+                return _search_call(f"call_{n}", names[n - 1])
+            raise RuntimeError("400 invalid signature in thinking block")
+        return _schema_call("fell back")
+
+    handed: list = []
+    engine = _engine(
+        generate,
+        registry=_registry(
+            FOUND,
+            "rotate it, per the runbook. Sources: [Vault secret_id]",
+            ToolResult(success=False, data=None, error="Use deep_analysis instead"),
+        ),
+    )
+    await engine.generator.generate_structured_output(
+        "PROMPT",
+        _Schema,
+        investigation_tools=[_SEARCH_TOOL, _KB_TOOL],
+        tool_context=MagicMock(),
+        redaction_ctx=_MarkingRedaction(),
+        fallback_prompt_builder=lambda gathered: handed.append(gathered) or "REBUILT",
+    )
+
+    assert handed == [(FOUND,)]
 
 
 def _case(state: CaseState = CaseState.INVESTIGATING):
@@ -141,8 +198,13 @@ def test_every_template_carries_the_gathered_results(state):
     assert GATHERED_RESULTS_PREAMBLE in prompt
     assert f"Result 1:\n{FOUND}" in prompt
     assert "Result 2:\nrotate the secret_id" in prompt
+    # Newest first.
+    assert prompt.index("Result 2:") < prompt.index("Result 1:")
     # Before the user's message, as the turn's other lookup is.
     assert prompt.index(FOUND) < prompt.index("CURRENT USER MESSAGE")
+    # Named as a source, wherever the template restricts what may be cited.
+    if "Reference data ONLY from" in prompt:
+        assert "The results in <tool_results> came from tools" in prompt
 
 
 @pytest.mark.parametrize(
@@ -158,7 +220,7 @@ def test_a_prompt_without_gathered_results_has_no_block(state):
 
     assert ctx["tool_results"] == ""
     assert GATHERED_RESULTS_PREAMBLE not in prompt
-    assert "<tool_results" not in prompt
+    assert "tool_results" not in prompt
 
 
 def test_the_results_are_fenced_and_a_forged_close_cannot_end_them():
@@ -179,9 +241,10 @@ def test_the_results_are_fenced_and_a_forged_close_cannot_end_them():
     assert block.index(forged) < block.index(closing)
 
 
-def test_results_past_their_room_are_cut_at_the_head_and_resealed():
-    """A section like the others: given less room than it needs it keeps its
-    first results, closed, and evidence keeps its place ahead of it."""
+def test_results_past_their_room_keep_the_newest_and_are_resealed():
+    """Given less room than it needs, the block keeps the newest results (the
+    loop's own bound keeps its newest exchanges too), closed, and evidence
+    keeps its place ahead of it."""
     big = tuple(f"result {i} " + "y " * 3000 for i in range(6))
 
     ctx = build_investigation_context(
@@ -189,8 +252,71 @@ def test_results_past_their_room_are_cut_at_the_head_and_resealed():
     )
 
     block = ctx["tool_results"]
-    assert "result 0 " in block
-    assert "result 5 " not in block
+    assert "result 5 " in block
+    assert "result 0 " not in block
     token = block.split('fence="', 1)[1].split('"', 1)[0]
     assert block.rstrip().endswith(f'</tool_results fence="{token}">')
     assert ctx["evidence"]
+
+
+def _allocated(budget_tokens: int, **variable) -> dict:
+    sections = dict(
+        evidence_str="",
+        graduated_history="",
+        compact_history="",
+        journal_str="",
+        conclusion_str="",
+        kb_str="",
+        hypothesis_str="",
+        evidence_needs_str="",
+        entity_highlights_str="",
+    )
+    sections.update(variable)
+    return _allocate_sections(
+        budget=TokenBudget(budget_tokens, provider_name="openai", model_name="gpt-4"),
+        case=_case(),
+        identity="IDENTITY",
+        core_context="CORE",
+        milestones_str="MILESTONES",
+        inquiry_state_str="",
+        pending_action_str="",
+        user_message_block="the user asks",
+        feedback_str="",
+        exclusions_str="",
+        **sections,
+    )
+
+
+def test_results_never_displace_the_cases_own_state():
+    """The fallback's answer updates the case's hypotheses and working
+    conclusion, and cites its pushed runbooks: results larger than the room
+    take what those leave."""
+    state = dict(
+        conclusion_str="CONCLUSION " * 40,
+        kb_str="RUNBOOK " * 400,
+        hypothesis_str="HYPOTHESIS h1 " * 40,
+    )
+    alone = _allocated(2000, **state)
+
+    ctx = _allocated(2000, tool_results_str="r " * 20000, **state)
+
+    for key in ("working_conclusion", "kb_results", "hypotheses"):
+        assert ctx[key] == alone[key]
+    assert ctx["tool_results"]
+
+
+def test_results_with_no_room_say_so():
+    """No bare ``[...]`` before the user's message: the line says results
+    were returned and none fit."""
+    case = _make_case_with_evidence(
+        [
+            _make_evidence(summary=f"finding {i} " * 30, collected_at_turn=1)
+            for i in range(6)
+        ]
+    )
+
+    ctx = build_investigation_context(
+        case, "why? " * 50, max_tokens=600, gathered_results=("x " * 40000,)
+    )
+
+    assert ctx["tool_results"] == GATHERED_RESULTS_DROPPED + "\n\n"
