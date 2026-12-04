@@ -84,6 +84,8 @@ _SH = "shell history"
 _TF = "Terraform tfvars"
 _PY = "Python traceback"
 _JV = "Java stack trace"
+_LF = "logfmt log"
+_TXT = "plain-text note"
 
 NEGATIVES = [
     Row(
@@ -109,6 +111,7 @@ NEGATIVES = [
     Row("redis:\n  auth:\n    enabled: true\n    password: " + Q + Q, (), _HELM),
     Row("  password: {{ .Values.db.password | quote }}", (), _HELM),
     Row("  password: " + Q + "{{ .Values.db.password }}" + Q, (), _HELM),
+    Row("  password: " + Q + "{{ .Values.a }}-{{ .Values.b }}" + Q, (), _HELM, known="#3278"),
     Row('  token: {{ required "token is required" .Values.token | quote }}', (), _HELM),
     Row("serviceAccount:\n  automountServiceAccountToken: false", (), _HELM),
     Row("DB_PASSWORD=${DB_PASSWORD}", (), _ENV),
@@ -226,6 +229,9 @@ POSITIVES = [
         ("fake-token-18",), _LOG, clear=('"level":"error"',)),
     Row('{"msg":"login","password":' + Q + "1234 abcd" + Q + "}", ("1234 abcd",), _LOG),
     Row('{"msg":"login","password":' + Q + "${X} rest" + Q + "}", ("${X} rest",), _LOG),
+    Row('{"log": "password: ' + "'no way out'" + Q + "}", ("no way out",), _LOG, known="#3231"),
+    Row('msg="password: ' + "'no way out'" + Q, ("no way out",), _LF, known="#3231"),
+    Row("password: " + Q + "no way out" + Q + ".", ("no way out",), _TXT, known="#3231"),
     Row('{"config":{"db_password":' + Q + "fake-db-pass-19" + Q + ',"pool":5}}',
         ("fake-db-pass-19",), _LOG, clear=('"pool":5',)),
     Row(_runtime("{" + Q + "password" + Q + ":" + Q + "correct horse" + Q + "}"),

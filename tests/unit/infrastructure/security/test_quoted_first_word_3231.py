@@ -145,6 +145,25 @@ READ = [
     ('password: "changed 2 days ago"', "changed 2 days ago"),
     ('password: "{{ a }}{{ b }}"', "{{ a }}{{ b }}"),
     ('password: "{{ x }} y"', "{{ x }} y"),
+    ('password: "{{ a }}-{{ b }}"', "{{ a }}-{{ b }}"),
+    ('password: "{{ a }} {{ b }}"', "{{ a }} {{ b }}"),
+    ('password: "$(cat /x) $(cat /y)"', "$(cat /x) $(cat /y)"),
+    (
+        'password: "$(vault read -field=pw secret/db) extra"',
+        "$(vault read -field=pw secret/db) extra",
+    ),
+    # One spaced expression whose opening word main did not read as a
+    # reference: read, as on main (the spike's F5).
+    *[
+        (f'password: "{v}"', v)
+        for v in (
+            "$(/usr/local/bin/fetch-secret --name db)",
+            "$(./get-pw.sh x)",
+            "$(Get-Secret -Name db)",
+            "$(/bin/echo s3cr3t)",
+            "{{Hunter2 x}}",
+        )
+    ],
     # A whole exemption with a blank or punctuation inside the quotes: no
     # longer exempt (#3259 kept these two).
     ('password: "no "', "no "),
@@ -213,6 +232,11 @@ EXEMPT = [
     "password: '{{ db_password }}'",
     'password: "$(vault read secret/x)"',
     'password: "$(cat /x)"',
+    'password: "${{ secrets.DB_PASSWORD }}"',
+    'password: "$(cat /run/secrets/pw)"',
+    'password: "$(echo "a b")"',
+    'password: "{{ include "db.password" . }}"',
+    'password: "{{ .Values.pw | default "x y" }}"',
     # Closed quoted placeholders followed by punctuation.
     'password="true".',
     'password: "<your-password>".',

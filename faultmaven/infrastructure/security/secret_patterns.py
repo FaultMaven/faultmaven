@@ -218,9 +218,13 @@ _REFERENCE = (
     r"|\?|\$[0-9]{1,4}|(?-i::[a-z_][a-z0-9_]*|:[A-Z_][A-Z0-9_]*)|%s"
     r"|%\([A-Za-z_][A-Za-z0-9_]*\)s)"
 )
-#: Quoted, a value that is, whole, one spaced expression is a reference too.
+#: Quoted, a value that is, whole, one spaced expression is a reference too,
+#: when its opening word is one as main read it (`"$(cat /x)"`, not
+#: `"$(/bin/echo x)"`): never exempt where main was not.
+_OPENS = rf"(?={_REFERENCE}\s)"
 _NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE) + (
-    rf"""(?!"{_spaced(_DQ)}"{_QUOTED_END}|'{_spaced(_ESCAPED_SQ)}'{_QUOTED_END})"""
+    rf"""(?!"{_OPENS}{_spaced(_DQ)}"{_QUOTED_END}"""
+    rf"""|'{_OPENS}{_spaced(_ESCAPED_SQ)}'{_QUOTED_END})"""
 )
 _WHOLE_REFERENCE = re.compile(_REFERENCE, re.IGNORECASE)
 
