@@ -79,10 +79,11 @@ _UNBOUND_THINKING_ERROR = "Invalid `signature` in `thinking` block"
 
 
 def _drop_all_thinking(messages: list) -> int:
-    """Remove every thinking block from the assistant turns in *messages*,
-    as :func:`_drop_unbound_thinking` removes one turn's, and return how many
-    were removed: the net under the binding digest, which reads only `system`
-    and `tools` (#3253)."""
+    """Remove the thinking blocks of every assistant turn in *messages* that
+    holds other content, as :func:`_drop_unbound_thinking` removes one turn's,
+    and return how many were removed: the net under the binding digest, which
+    reads only `system` and `tools` (#3253). A turn of thinking alone is kept,
+    since removing it would leave the turn empty."""
     removed = 0
     for index, message in enumerate(messages):
         content = message.get("content")
@@ -990,9 +991,10 @@ class AnthropicProvider(BaseLLMProvider):
         url = f"{self.config.base_url.rstrip('/')}/messages"
 
         try:
-            # Sent at most twice: once more, without any echoed thinking, if
-            # the API refuses a block the binding digest held valid (it reads
-            # only `system` and `tools`; #3253).
+            # Attempted at most twice (each attempt's POST waits out a 429 as
+            # any does): once more, without echoed thinking, if the API
+            # refuses a block the binding digest held valid (it reads only
+            # `system` and `tools`; #3253).
             for attempt in (0, 1):
                 async with aiohttp.ClientSession() as session:
                     async with post_waiting_out_rate_limits(
