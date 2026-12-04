@@ -870,6 +870,54 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         0,
         ("glpat-",),
     ),
+    # Vendor tokens (#3174), typed as API keys. Where a vendor documents no
+    # length, 20 or more characters keeps a stub (`sk_test_123`) out.
+    # Stripe secret, restricted (docs.stripe.com/keys) and webhook signing
+    # keys (docs.stripe.com/webhooks); not after a letter: `risk_live_…`.
+    _pattern(
+        "API_KEY",
+        rf"(?:(?<![A-Za-z0-9])|{ESCAPE_BOUNDARY})"
+        r"(?:[rs]k_(?:live|test)_|whsec_)[A-Za-z0-9]{20,}+",
+        0,
+        ("rk_live_", "rk_test_", "sk_live_", "sk_test_", "whsec_"),
+    ),
+    # SendGrid: `SG.` and two dot-joined parts, 69 characters in all
+    # (twilio.com/docs/sendgrid/ui/account-and-settings/api-keys).
+    _pattern(
+        "API_KEY",
+        rf"(?:(?<![A-Za-z0-9_.-])|{ESCAPE_BOUNDARY})(?=[\w.-]{{69}}+(?![\w.-]))"
+        r"SG\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++(?![\w.-])",
+        re.ASCII,
+        ("sg.",),
+    ),
+    # Square `sq0atp-` access tokens (developer.squareup.com/blog/oauth-with-
+    # php-part-two-refreshing-revoking-tokens) and `sq0csp-` application
+    # secrets (developer.squareup.com/reference/square/oauth-api/obtain-token).
+    _pattern(
+        "API_KEY",
+        rf"(?:(?<![A-Za-z0-9])|{ESCAPE_BOUNDARY})sq0(?:atp|csp)-[\w-]{{20,}}+",
+        re.ASCII,
+        ("sq0atp-", "sq0csp-"),
+    ),
+    # Azure keys in a connection string, base64 to the `;`: a storage
+    # `AccountKey=`, 512 bits (learn.microsoft.com/azure/storage/common/
+    # storage-account-keys-manage), and a `SharedAccessKey=`, 256 bits
+    # (learn.microsoft.com/azure/service-bus-messaging/service-bus-sas).
+    _pattern(
+        "API_KEY",
+        r"(?:accountkey=(?=[A-Za-z0-9+/]{86}==(?![\w+/=]))"
+        r"|sharedaccesskey=(?=[A-Za-z0-9+/]{43}=(?![\w+/=])))(?P<secret>[\w+/=]++)",
+        _I | re.ASCII,
+        ("accountkey", "sharedaccesskey"),
+    ),
+    # A Discord webhook URL's token (docs.discord.com/developers/resources/
+    # webhook; the base URL: docs.discord.com/developers/reference).
+    _pattern(
+        "API_KEY",
+        r"discord\.com/api(?:/v[0-9]++)?/webhooks/[0-9]++/(?P<secret>[\w-]{20,}+)",
+        _I | re.ASCII,
+        ("discord.com/api",),
+    ),
     # OpenAI-style keys, `sk-proj-…`/`sk-ant-…` included, and `pk-` keys.
     # Not after a letter: `task-0123…abcdef` is a task id, not a key (a
     # listed trade: main read `xsk-…`). The digit a dashed key must hold is

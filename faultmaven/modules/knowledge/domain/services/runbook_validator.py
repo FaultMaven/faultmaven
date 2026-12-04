@@ -332,7 +332,8 @@ _SHAPE_NAMES: Dict[str, Tuple[str, str]] = {
 #: A fixed-prefix token's prefix: its secret is what follows.
 _TOKEN_PREFIX_RE = re.compile(
     r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-|sk-|pk-|akia|asia"
-    r"|k8s[_-]?secret[_-]?|api[_-]?key[_-]?",
+    r"|k8s[_-]?secret[_-]?|api[_-]?key[_-]?"
+    r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-",
     re.IGNORECASE,
 )
 #: The end of a PEM marker line (``-{5}`` rather than five literal dashes: a

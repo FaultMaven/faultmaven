@@ -144,15 +144,16 @@ def _texts(seed: int) -> list:
 #: SHA-256 of every span (start, end, type) of ``_main`` and of
 #: ``_decoded_candidates(text, patterns, 0)`` over ``_texts(1)``, captured by
 #: running ``9b3961a0``'s module (its ``find_redaction_spans`` and
-#: ``_decoded_candidates``), never typed.
+#: ``_decoded_candidates``), never typed. A candidate's rank, after every
+#: pattern (``len(patterns)``), is left out: an added pattern moves it (#3174).
 _ON_9B3961A0 = {
     "secret": (
         "de6a2cfb2f2e53b70f5612946ed6afd1999aeb367ccf17b76fbfe84e83326396",
-        "54d3c41a6a4d655924c447cdfdb388d0698942d1275b327d06b18d30f6e645ee",
+        "0e8dda40b9fe3f80f13e89549ed1d3d7d07aa7485757b4bd415fa71e5edf15b5",
     ),
     "sanitizer": (
         "b6ee007b3fee2e756dce2ceb3ed63acbacbe14e6c48e0e5ef25fd672d6bc73bc",
-        "b8aba2670a4284265f20d39fef9968530a4ef053902655f9ee55593f541966a7",
+        "3cf5b86b1125e2f0c3d1edf9cf6dc8c0a8857fdc63bbfcd81bafcad903cbfd1a",
     ),
 }
 
@@ -169,7 +170,10 @@ def test_the_reading_without_the_decoded_view_is_9b3961a0s(name):
     spans = [
         [(s.start, s.end, s.entity_type) for s in _main(t, patterns)] for t in texts
     ]
-    candidates = [secret_patterns._decoded_candidates(t, patterns, 0) for t in texts]
+    candidates = [
+        [c[:2] + c[3:] for c in secret_patterns._decoded_candidates(t, patterns, 0)]
+        for t in texts
+    ]
     assert (_digest(spans), _digest(candidates)) == _ON_9B3961A0[name]
 
 
