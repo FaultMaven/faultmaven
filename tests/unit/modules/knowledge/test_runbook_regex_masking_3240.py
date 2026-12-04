@@ -13,8 +13,9 @@ read under a stand-in scheme) holds a credential, and no window of the
 regex's own URL holds a backslash but a backreference or a separator spelled
 with one. A window written with a backslash is also read JSON-decoded, and
 then holds no credential, no backslash outside ``\\s \\S \\d \\w \\.`` and
-``\\1``-``\\9`` (decoding takes ``\\n`` and ``\\t``), and no ``%3A``/``%40``/``%2F`` (#3279): a glued scheme
-can hide a URL the regex was all ``main`` blocked by.
+``\\1``-``\\9`` (decoding takes the JSON escapes), and no ``%3A``/``%40``/
+``%2F`` (#3279): a glued scheme can hide a URL the regex was all ``main``
+blocked by.
 
 The property, against ``main`` (``_on_main``): a text ``main`` passes never
 blocks, and one ``main`` blocks warns only if its blocking span's own URL is a
@@ -342,8 +343,8 @@ def test_the_stated_limits_are_still_refused(line):
 # --- #3279: a backslash blocks only in the regex's own URL ---------------------
 
 #: Another line's URL beside a correct masking sed, written with a benign
-#: backslash, one row per member of the set, and ``\\n``/``\\t``, which JSON
-#: decoding takes: a warning.
+#: backslash, one row per member of the set, and ``\\n``/``\\t``, JSON escapes
+#: that decoding takes: a warning.
 OTHER_LINE = [
     "grep -oE 'https?://[^" + B + "s]+' access.log",
     "grep -oE 'https?://" + B + "S+' access.log",
@@ -401,13 +402,31 @@ def test_a_real_password_beside_a_masking_regex_is_refused(line, glue):
 #: Stated limits, as on ``main``: no backslash, so a percent or entity escape
 #: warns (never percent-decoded); bash octal ``\\100`` reads as a
 #: backreference and warns; ``\\x`` is outside the benign set, so ``[^\\x20]``
-#: blocks where ``[^\\s]`` warns.
+#: blocks where ``[^\\s]`` warns. Two more block, as on ``main``: another BRE
+#: or PCRE escape (``\\+``), as the set stays closed to what a grep beside a
+#: masking regex needs; and a JSON-escaped URL with a percent-encoded path or
+#: query (``group%2Fproj``), the fail-closed rule's cost.
 STATED = [
     ("curl https://admin%3A" + PW + "%40h", False),
     ("curl https://admin:" + PW + "%40h", False),
     ("curl https://admin&#58;" + PW + "&#64;h", False),
     ("curl https://admin:" + PW + B + "100h", False),
     ("grep -oE 'https://[^" + B + "x20]+' f", True),
+    ("grep -o 'https://[a-z.]" + B + "+' access.log", True),
+    (
+        '{"url":"https:'
+        + (B + "/") * 2
+        + "gitlab.example.com"
+        + B
+        + "/api"
+        + B
+        + "/v4"
+        + B
+        + "/projects"
+        + B
+        + '/group%2Fproj"}',
+        True,
+    ),
 ]
 
 

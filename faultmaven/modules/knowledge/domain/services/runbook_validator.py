@@ -406,8 +406,12 @@ _SEPARATOR = r"(?::|(?<!\\)\\+u003[aA])(?:\\*/|\\+u002[fF]){2}"
 _SEPARATOR_RE = re.compile(_SEPARATOR)
 _WINDOW_END_RE = re.compile(rf"\s|{_SEPARATOR}")
 #: A backslash another URL's window may keep past JSON decoding (which takes
-#: ``\n`` and ``\t``) beside a masking regex (#3279): a grep's ``\s \S \d \w
+#: the JSON escapes) beside a masking regex (#3279): a grep's ``\s \S \d \w
 #: \.`` or a backreference. Any other may hide a ``:`` or ``@``, so it blocks.
+#: Stated limits: the set stays closed to what a grep beside a masking regex
+#: needs, so another BRE or PCRE escape (``\+``, ``\(``, ``\W``) blocks; and a
+#: JSON-escaped URL with a percent-encoded path or query (``group%2Fproj``)
+#: blocks, the fail-closed rule's cost.
 _UNSAFE_BACKSLASH_RE = re.compile(r"\\(?![sSdw.1-9])")
 _PERCENT_DELIMITER_RE = re.compile(r"%(?:3a|40|2f)", re.IGNORECASE)
 
