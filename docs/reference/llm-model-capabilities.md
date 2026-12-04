@@ -352,6 +352,29 @@ unless it is at or below the entry). Otherwise:
   the tool set does. The block trails the cached system block, so the cached
   prefix is unchanged. It sits in `system` rather than in a message because
   the tool loop resends its message list on every iteration.
+- **The reply is also written as text (#3258).** On `claude-opus-5-5` and
+  `claude-sonnet-5-5`, a schema answer sent under this sentence carries a
+  text block before the tool call, holding the same reply as the tool's
+  `agent_response`. Measured 2026-12-03/04 on one captured request
+  (iteration 0 of the tool loop, a forced call offering six tools,
+  `max_tokens` 8000), with a one-off script (not committed):
+  - **Under the multi-tool sentence above: every schema answer, 16 of 16.**
+    Equal length in 14 calls on opus-5-5 (#3243), and byte-identical in one
+    call each on opus-5-5 and sonnet-5-5.
+  - **Two stronger sentences did not remove it, in 5 of 5 calls,
+    byte-identical.** One said that text outside a tool call is discarded and
+    never shown (3 calls: 2 on opus-5-5, 1 on sonnet-5-5). The other added
+    that the reply is the schema tool's `agent_response` field (2 calls, on
+    opus-5-5). Neither had a measurable effect on output tokens: opus-5-5
+    gave 4809–5978 under them against 5095 under the shipped sentence.
+  - **So the duplicate is not bound to the wording.**
+
+  Nothing is lost: the engine never reads text beside a tool call. The cost
+  is the duplicate's output, an estimated 12–15% of the call's output tokens
+  (from its characters at about 4 per token). No call measured at the
+  shipped efforts (adaptive + low on opus-5-5, adaptive + medium on
+  sonnet-5-5) was cut. Not measured: `claude-fable-5-1`, whose answering call is unmeasured
+  (below), and a `tool_choice="auto"` turn, which carries no sentence.
 - **`auto` asks; it does not force.** A reply can still carry no tool call.
   The engine decides from the reply (#1755): a forced call's reply with no tool
   call, whose stop reason is neither `MAX_TOKENS` nor `CONTENT_FILTER` (with no
