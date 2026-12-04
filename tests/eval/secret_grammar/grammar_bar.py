@@ -1,25 +1,36 @@
 """The secret grammar's acceptance bar, for a grammar lane (#3268). Not run in
-CI: the tests read only the baseline this writes. From the repository root:
+CI: the tests read only the baseline this writes. From the repository root,
+after ``git fetch origin``:
 
-    python -m tests.eval.secret_grammar.grammar_bar capture --ref origin/main
+    python -m tests.eval.secret_grammar.grammar_bar capture [--ref worktree] \\
+        [--accept-loss CRC=REASON ...]
     python -m tests.eval.secret_grammar.grammar_bar diff --base origin/main \\
         [--head worktree] [--stored DIR ...] [--fuzz SEED ...]
 
-``capture`` writes ``grammar_baseline.json``: for each pattern set and corpus
-text (``grammar_corpus.corpus_texts``), the spans ``<ref>``'s grammar finds
-and whether it is idempotent there. ``diff`` compares ``--head``'s grammar
-(a ref, or the working tree) with ``--base``'s on the corpus, on every file
-under each ``--stored`` directory (read only), and on the round-134
-critique's fuzz generator per seed: it prints the counts, and every text
-that loses a character or turns non-idempotent. A loss made only of edge
-delimiters (``grammar_corpus.excusable``) is counted apart. It exits 1 on a
-value loss or a new idempotency failure in the corpus or stored text; fuzz
-findings are printed for the PR to list.
+``capture`` reads the corpus (``grammar_corpus.corpus_texts``) with
+``--ref``'s grammar: for each pattern set and text, the spans it finds and
+whether it is idempotent there. It compares that reading with the baseline
+committed on ``origin/main``, never the file on disk, and refuses any text
+that loses a character the base covered: it exits 1 and writes nothing. On a
+marked row a loss of edge delimiters only is accepted (``excusable``); any
+other loss is accepted only when ``--accept-loss`` names its CRC with a
+reason. ``grammar_baseline.json`` then records the reading, ``base`` (the
+``origin/main`` commit compared against) and ``accepted_losses``, this
+capture's only: rewritten each time, never accumulated.
 
-Stored text has no ground truth, and an unmarked corpus text marks no
-secret: a real secret can end in ``)`` or ``.``. So every edge-delimiter-only
-loss printed for stored or corpus input does not fail the run, and is listed
-in the PR body for a person to read.
+``diff`` compares ``--head``'s grammar (a ref, or the working tree) with
+``--base``'s on the corpus, on every file under each ``--stored`` directory
+(read only), and on the round-134 critique's fuzz generator per seed: it
+prints the counts, and every text that loses a character or turns
+non-idempotent. On the corpus it excuses what ``capture`` excuses. It exits
+1 on a value loss or a new idempotency failure in the corpus or stored text;
+fuzz findings are printed for the PR to list.
+
+Stored and generated text has no ground truth: a real secret can end in
+``)`` or ``.``. So a loss there made only of edge delimiters is counted
+apart and does not fail the run, and every one printed for stored text is
+listed in the PR body for a person to read. On the corpus only a marked
+row's edge delimiters are excused; an unmarked text's loss fails.
 
 Each grammar is ``git show <ref>:faultmaven/infrastructure/security/
 secret_patterns.py``, run as a module of its own (it imports only the
@@ -92,11 +103,10 @@ def _dump(data: dict) -> str:
     return flat.sub(lambda m: json.dumps(json.loads(m.group())), text) + "\n"
 
 
-def capture(ref: str) -> None:
-    module = load(ref)
-    texts = corpus.corpus_texts()
-    assert len({corpus.crc(t) for t in texts}) == len(texts), "a CRC collides"
-    data: dict = {"commit": module.ref, "spans": {}, "not_idempotent": {}}
+def reading(module: types.ModuleType, texts: list) -> dict:
+    """``module``'s spans of each text, per set, and the texts it is not
+    idempotent on."""
+    data: dict = {"spans": {}, "not_idempotent": {}}
     for name, patterns in _sets(module).items():
         spans = data["spans"][name] = {}
         failing = data["not_idempotent"][name] = []
@@ -106,8 +116,81 @@ def capture(ref: str) -> None:
             if not corpus.idempotent(text, patterns, module.redact_spans):
                 failing.append(corpus.crc(text))
         failing.sort()
-    BASELINE.write_text(_dump(data))
-    print(f"captured {len(texts)} texts at {module.ref} into {BASELINE}")
+    return data
+
+
+class _Span:
+    def __init__(self, start: int, end: int) -> None:
+        self.start, self.end = start, end
+
+
+def gate(base: dict, new: dict, accept: dict) -> tuple:
+    """(accepted losses, refused texts) of ``new`` against ``base``, by CRC:
+    each text that loses a character ``base`` covered, in either set. On a
+    marked row a loss of edge delimiters only is accepted as "edge
+    delimiters"; any other loss is accepted only when ``accept`` names it."""
+    texts = {corpus.crc(t): t for t in corpus.corpus_texts()}
+    marks = {corpus.crc(r.text): r.secrets for r in corpus.ROWS}
+    accepted, refused = {}, []
+    for key in sorted(set(texts) & set(new["spans"]["secret"])):
+        lost = False
+        for name in SETS:
+            old = [_Span(a, b) for a, b in base["spans"].get(name, {}).get(key, [])]
+            now = [_Span(a, b) for a, b in new["spans"][name][key]]
+            gone = corpus.covered(old) - corpus.covered(now)
+            if gone - corpus.excusable(texts[key], old, marks.get(key, ())):
+                lost = True
+            elif gone:
+                accepted.setdefault(key, "edge delimiters")
+        if lost and key in accept:
+            accepted[key] = accept[key]
+        elif lost:
+            refused.append(key)
+    return accepted, refused
+
+
+def settle(path: pathlib.Path, base: dict, new: dict, accept: dict, name: str):
+    """Write ``new`` to ``path`` with its accepted losses and ``name`` as its
+    base; write nothing and return the refused texts if any loss is not
+    accepted."""
+    accepted, refused = gate(base, new, accept)
+    if refused:
+        return refused
+    path.write_text(_dump({"base": name, "accepted_losses": accepted, **new}))
+    return []
+
+
+def _base() -> tuple:
+    """``origin/main``'s committed baseline and its name. Until the baseline
+    is on ``origin/main``, its grammar's reading of the corpus."""
+    name = _git("rev-parse", "--verify", "origin/main^{commit}").strip()
+    name += " " + _git("log", "-1", "--format=%s", name).strip()
+    path = BASELINE.relative_to(REPO).as_posix()
+    shown = subprocess.run(
+        ["git", "-C", str(REPO), "show", f"origin/main:{path}"],
+        capture_output=True,
+        text=True,
+    )
+    if shown.returncode == 0:
+        return json.loads(shown.stdout), name
+    print(f"no {path} on origin/main: comparing with its grammar's reading")
+    return reading(load("origin/main"), corpus.corpus_texts()), name
+
+
+def capture(ref: str, accept: dict) -> int:
+    texts = corpus.corpus_texts()
+    by_crc = {corpus.crc(t): t for t in texts}
+    assert len(by_crc) == len(texts), "a CRC collides"
+    base, name = _base()
+    module = load(ref)
+    refused = settle(BASELINE, base, reading(module, texts), accept, name)
+    for key in refused:
+        print(f"refused: {key} loses a character the base covered: {by_crc[key]!r}")
+    if refused:
+        print("nothing written: name each accepted loss with --accept-loss CRC=REASON")
+        return 1
+    print(f"captured {len(texts)} texts at {module.ref} against {name}")
+    return 0
 
 
 # --- the fuzz generator: the round-134 critique's, with #3212's and #3229's ---
@@ -174,7 +257,10 @@ def _stored(directories: list) -> list:
 def _compare(base, head, items: list, quote: bool) -> bool:
     """Print the counts over ``items`` (label, text, secrets) and each text
     lost or newly non-idempotent; whether any value character was lost or
-    any text turned non-idempotent."""
+    any text turned non-idempotent. ``secrets`` None: stored or generated
+    text, with no ground truth, whose edge-delimiter-only losses are counted
+    apart for a person to read; else a corpus text, excused as the capture
+    gate excuses it (``grammar_corpus.excusable``, marked rows only)."""
     failed = False
     for name in SETS:
         old, new = _sets(base)[name], _sets(head)[name]
@@ -185,8 +271,12 @@ def _compare(base, head, items: list, quote: bool) -> bool:
             b = head.find_redaction_spans(text, new)
             gone = corpus.covered(a) - corpus.covered(b)
             if gone:
-                excused = gone <= corpus.excusable(text, a, secrets)
-                (delimiters if excused else lost).append(label)
+                edges = (
+                    corpus.edge_delimiters(text, a)
+                    if secrets is None
+                    else corpus.excusable(text, a, secrets)
+                )
+                (delimiters if gone <= edges else lost).append(label)
             elif corpus.covered(b) - corpus.covered(a):
                 added += 1
             else:
@@ -222,11 +312,11 @@ def diff(base_ref: str, head_ref: str, stored: list, seeds: list) -> int:
         files = _stored(stored)
         size = sum(len(text) for _, text in files)
         print(f"stored: {len(files)} files, {size} characters, in {stored}")
-        failed |= _compare(base, head, [(p, t, ()) for p, t in files], quote=False)
+        failed |= _compare(base, head, [(p, t, None) for p, t in files], quote=False)
     for seed in seeds:
         generated = fuzz(seed)
         print(f"fuzz seed {seed}: {len(generated)} texts (printed, never failing)")
-        _compare(base, head, [(t, t, ()) for t in generated], quote=True)
+        _compare(base, head, [(t, t, None) for t in generated], quote=True)
     print(
         "FAIL: a value character lost or a new idempotency failure" if failed else "ok"
     )
@@ -237,7 +327,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     capture_parser = commands.add_parser("capture", help="write the baseline")
-    capture_parser.add_argument("--ref", required=True)
+    capture_parser.add_argument("--ref", default="worktree")
+    capture_parser.add_argument(
+        "--accept-loss", action="append", default=[], metavar="CRC=REASON"
+    )
     diff_parser = commands.add_parser("diff", help="compare two grammars")
     diff_parser.add_argument("--base", required=True)
     diff_parser.add_argument("--head", default="worktree")
@@ -245,8 +338,8 @@ def main() -> int:
     diff_parser.add_argument("--fuzz", type=int, nargs="*", default=[12])
     args = parser.parse_args()
     if args.command == "capture":
-        capture(args.ref)
-        return 0
+        accept = dict(item.split("=", 1) for item in args.accept_loss)
+        return capture(args.ref, accept)
     return diff(args.base, args.head, args.stored, args.fuzz)
 
 

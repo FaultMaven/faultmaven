@@ -13,7 +13,9 @@ secret-shaped to the pre-commit scanners.
 
 ``tests/eval/secret_grammar/grammar_bar.py`` reads this module too:
 ``corpus_texts`` is the text set ``grammar_baseline.json`` is keyed by, and
-``idempotent`` and ``excusable`` are the bar's one definition of each.
+``idempotent`` and ``excusable`` are the bar's one definition of each: the
+capture gate and the script's corpus compare excuse a loss only by
+``excusable``, on a marked row.
 """
 
 from __future__ import annotations
@@ -35,6 +37,9 @@ from tests.unit.infrastructure.security.test_secret_patterns_1980 import (
 
 @dataclass(frozen=True)
 class Row:
+    """A positive row marks every secret in its text: a character outside
+    every mark is not a secret, so ``excusable`` may give it up."""
+
     text: str
     secrets: Tuple[str, ...]
     source: str
@@ -301,8 +306,10 @@ def covered(spans: Sequence) -> Set[int]:
 
 
 def placeholder(span, value: str) -> str:
-    """The keyed placeholder's shape (``<PASSWORD_digest>``)."""
-    digest = hashlib.sha256(value.encode()).hexdigest()[:8]
+    """The keyed placeholder as redaction writes it: ``<TYPE_`` and 16 hex
+    digits (``DataSanitizer._hashed_placeholder``, ``redaction.py``, whose
+    key needs a key service; the digest here is unkeyed, the shape the same)."""
+    digest = hashlib.sha256(value.encode()).hexdigest()[:16]
     return f"<{span.entity_type}_{digest}>"
 
 
@@ -320,7 +327,8 @@ def idempotent(text: str, patterns, redact_spans: Callable) -> bool:
     return True
 
 
-_DELIMITERS = "\"',;.)]}"
+_CLOSERS = "\"',;.)]}"
+_OPENERS = "\"'[{("
 
 
 def occurrences(text: str, parts: Sequence[str]) -> Set[int]:
@@ -334,16 +342,32 @@ def occurrences(text: str, parts: Sequence[str]) -> Set[int]:
     return at
 
 
-def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:
-    """Characters of ``spans`` (main's) a reading may leave in clear: outside
-    every ``secrets`` occurrence, a quote or closing punctuation in the run
-    of them that ends a span, or a quote that starts one."""
+def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
+    """Characters at the edges of ``spans``: the run of quotes and closing
+    punctuation that ends a span, and the run of quotes, ``[``, ``{``, ``(``
+    and a ``\\`` directly before a quote that starts one."""
     edges: Set[int] = set()
     for span in spans:
         end = span.end
-        while end > span.start and text[end - 1] in _DELIMITERS:
+        while end > span.start and text[end - 1] in _CLOSERS:
             end -= 1
             edges.add(end)
-        if text[span.start] in "\"'":
-            edges.add(span.start)
-    return edges - occurrences(text, secrets)
+        start = span.start
+        while start < end and (
+            text[start] in _OPENERS
+            or text[start] == "\\"
+            and text[start + 1 : start + 2] in ('"', "'")
+        ):
+            edges.add(start)
+            start += 1
+    return edges
+
+
+def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:
+    """Characters of ``spans`` (main's) a reading may leave in clear: edge
+    delimiters outside every ``secrets`` occurrence, on a marked row only.
+    An unmarked text gets no excuse: nothing says which characters are
+    secret."""
+    if not secrets:
+        return set()
+    return edge_delimiters(text, spans) - occurrences(text, secrets)
