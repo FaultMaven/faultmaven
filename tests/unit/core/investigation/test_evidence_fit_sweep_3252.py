@@ -142,8 +142,10 @@ def test_a_case_without_evidence_names_this_turns_files_left_out(budget, caplog)
     """With no Evidence rows, this turn's files past the cap but within the
     head limit: the ids settled for them were shrunk again against the cap
     by the earlier turns' pass, so they were counted but not named (review
-    of #3255)."""
-    case, ids = _case(HEADS["prose"], 30, HISTORIES["plain"], 2, rows=0)
+    of #3255). Forty files, so some are left out whatever the fence token
+    measures: at thirty, all of them can fit once the marker's room is set
+    aside only for a file left out (#3264)."""
+    case, ids = _case(HEADS["prose"], 40, HISTORIES["plain"], 2, rows=0)
     _assert_fitted(case, ids, budget, caplog)
     assert 'current_turn_count="' in _evidence(case, budget)
 

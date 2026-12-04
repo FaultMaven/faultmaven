@@ -1147,6 +1147,34 @@ def _render_files_fitted(
     return text, files[kept:]
 
 
+def _fit_files_marking_omissions(
+    files: list,
+    room: int,
+    limit: Optional[int],
+    marker_room: Callable[[], int],
+    *args,
+    one_in_full: bool,
+) -> Tuple[str, list, int]:
+    """:func:`_render_files_fitted`, with room for the omission marker only
+    when a file is left out (#3264): fitted first without it, and refitted
+    within *room* and *limit* less ``marker_room()`` when one is. Returns the
+    render, the files left out, and the room set aside (0 when none is)."""
+    text, left_out = _render_files_fitted(
+        files, room, limit, *args, one_in_full=one_in_full
+    )
+    if not left_out:
+        return text, left_out, 0
+    extra = marker_room()
+    text, left_out = _render_files_fitted(
+        files,
+        room - extra,
+        None if limit is None else limit - extra,
+        *args,
+        one_in_full=one_in_full,
+    )
+    return text, left_out, extra
+
+
 def _render_evidence_block(
     case: Case,
     fence: PromptFence,
@@ -1211,7 +1239,7 @@ def _render_evidence_block(
                 # turn's files first, ahead of earlier turns', which get what
                 # they leave.
                 result = _open_evidence_collected(fence)
-                left_out: dict = {}
+                left_out: dict = {True: []}
                 shown = _OMITTED_IDS_SHOWN
                 for this_turn in (True, False):
                     group = [
@@ -1220,24 +1248,48 @@ def _render_evidence_block(
                         if (uf.uploaded_at_turn == case.current_turn) is this_turn
                     ]
                     limit = head_limit if this_turn else allotment
-                    # Room for the close and a marker naming every file; the
-                    # ids it names are settled against this turn's head limit.
                     base = measure(result)
-                    shown, marker = _fit_omitted_marker(
-                        fence,
-                        len(files_with_content),
-                        [str(uf.file_id) for uf in files_with_content],
-                        given_tools,
-                        measure,
-                        None if limit is None or not this_turn else limit - base,
-                        close=close,
-                        shown=shown,
+                    # Room for the close and the marker as it stands: this
+                    # turn's group holds a marker counting the earlier turns'
+                    # files; a later group, the one naming this turn's files
+                    # left out. The marker's room for the group's own files is
+                    # set aside only when one is left out (#3264), and this
+                    # turn's group settles the ids it names against the head
+                    # limit.
+                    named = [str(uf.file_id) for uf in left_out[True]]
+                    n_rest = len(files_with_content) - len(group) if this_turn else 0
+                    now = measure(
+                        close
+                        + _omitted_marker(fence, n_rest, named, given_tools, shown)
                     )
-                    used = base + marker
-                    text, left_out[this_turn] = _render_files_fitted(
+
+                    def marker_room(group=group, named=named, base=base, now=now):
+                        nonlocal shown
+                        if this_turn:
+                            shown, cost = _fit_omitted_marker(
+                                fence,
+                                len(files_with_content) - len(group),
+                                [str(uf.file_id) for uf in group],
+                                given_tools,
+                                measure,
+                                None if limit is None else limit - base,
+                                close=close,
+                                shown=shown,
+                            )
+                        else:
+                            cost = measure(
+                                close
+                                + _omitted_marker(
+                                    fence, len(group), named, given_tools, shown
+                                )
+                            )
+                        return max(0, cost - now)
+
+                    text, left_out[this_turn], _ = _fit_files_marking_omissions(
                         group,
-                        allotment - used,
-                        None if limit is None else limit - used,
+                        allotment - base - now,
+                        None if limit is None else limit - base - now,
+                        marker_room,
                         hash_first_seen,
                         case.current_turn,
                         fence,
@@ -1367,15 +1419,9 @@ def _render_evidence_block(
     result = _open_evidence_collected(fence)
     # The fenced envelope, the close and the omission marker are counted up
     # front, so the block fits its allotment whole (#3252).
-    total = measure(result) + measure(
-        close
-        + _omitted_marker(
-            fence,
-            len(case.evidence) + len(getattr(case, "uploaded_files", None) or []),
-            [],
-            given_tools,
-        )
-    )
+    n_items = len(case.evidence) + len(getattr(case, "uploaded_files", None) or [])
+    counted = measure(close + _omitted_marker(fence, n_items, [], given_tools))
+    total = measure(result) + counted
     # INV-4: count evidence items skipped for budget (Tiers B/C/D) so their
     # omission is never silent — a marker is emitted before the closing tag.
     n_omitted = 0
@@ -1411,20 +1457,28 @@ def _render_evidence_block(
             and str(uf.file_id) not in referenced_file_ids
             and structural_index_is_searchable(uf.structural_index)
         ]
-        # The marker names this turn's files left out by id: room for all
-        # while the head limit holds them.
-        shown_ids, names = _fit_omitted_marker(
-            fence,
-            0,
-            [str(uf.file_id) for uf in current_turn_orphans],
-            given_tools,
-            measure,
-            None if head_limit is None else head_limit - total,
-        )
-        floor, left_out = _render_files_fitted(
+
+        # The marker names this turn's files left out by id, as many as the
+        # head limit holds. ``total`` holds it counting alone; the room its
+        # ids add is set aside only when a file is left out, once (#3264).
+        def marker_room() -> int:
+            nonlocal shown_ids
+            shown_ids, named = _fit_omitted_marker(
+                fence,
+                n_items - len(current_turn_orphans),
+                [str(uf.file_id) for uf in current_turn_orphans],
+                given_tools,
+                measure,
+                None if head_limit is None else head_limit - total + counted,
+                close=close,
+            )
+            return max(0, named - counted)
+
+        floor, left_out, extra = _fit_files_marking_omissions(
             current_turn_orphans,
-            allotment - total - names,
-            None if head_limit is None else head_limit - total - names,
+            allotment - total,
+            None if head_limit is None else head_limit - total,
+            marker_room,
             hash_first_seen,
             current_turn,
             fence,
@@ -1433,10 +1487,8 @@ def _render_evidence_block(
             one_in_full=True,
         )
         result += floor
-        total += measure(floor)
+        total += measure(floor) + extra
         omitted_this_turn = [str(uf.file_id) for uf in left_out]
-        if omitted_this_turn:
-            total += names
         handled_file_ids.update(str(uf.file_id) for uf in current_turn_orphans)
     if current_turn_head is not None:
         current_turn_head.append(len(result))
