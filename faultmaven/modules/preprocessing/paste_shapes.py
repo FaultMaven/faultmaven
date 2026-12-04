@@ -177,10 +177,10 @@ _HTTP_VERBS = {
 _HTTP_METHOD_KEYS = {"method", "request_method", "http_method", "httpmethod"}
 _HTTP_STATUS_KEYS = {"status", "status_code", "response_code", "response_status"}
 _REQUEST_LINE = re.compile(r"^[A-Z]+ \S+ HTTP/")
-# A span names its parent span; no log line does. A log line may carry trace,
-# span and parent ids (Sleuth and Brave put all three on every line), an
-# application's own ``parent_id`` (a comment's, a task's) and an operation
-# name (Azure resource logs).
+# A span names its parent under ``parent_span_id``; no log line uses that key.
+# A log line may carry a trace, span and parent id under other names (Sleuth's
+# ``parentId``), an application's own ``parent_id`` (a comment's, a task's)
+# and an operation name (Azure resource logs).
 _SPAN_ONLY_KEYS = {"parent_span_id", "parentspanid"}
 _PARENT_SPAN_KEYS = {"parent_id", "parentid", "parent_span_id", "parentspanid"}
 
@@ -360,8 +360,8 @@ def _strict_event(record: dict) -> bool:
     if "eventname" in keys and isinstance(source, str):
         if source.endswith(".amazonaws.com"):
             return True
-    # Beside an HTTP verb and status, a parent id reads as a call's span
-    # (Zipkin's, a tracer's), not its access line.
+    # Beside a top-level HTTP verb and status, a parent id reads as a flat
+    # tracer record of the call, not its access line.
     if keys & _PARENT_SPAN_KEYS:
         return False
     request = rec.get("request")
