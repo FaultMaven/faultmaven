@@ -1,0 +1,349 @@
+"""The secret grammar's realistic corpus and the bar's shared definitions
+(#3268, the owner's ruling of 2026-12-04, item c).
+
+Each ``Row`` is text as a named format emits it: ``secrets`` are the
+substrings that are secrets (none for a negative), ``clear`` substrings that
+must stay in clear (a value's key: the substitution is value-only,
+``case-scoped-pii-redaction.md:129``), and ``known`` the open issue a row
+fails under, or ``"(unplaced)"``. Rows were written from the formats before
+the grammar was run on them. Secret values are fakes; a token, a URL with
+credentials or a quoted keyed value is assembled (``+``, as
+``test_secret_patterns_1980.py`` builds ``_SLACK_USER``), so no literal is
+secret-shaped to the pre-commit scanners.
+
+``scripts/grammar_bar.py`` reads this module too: ``corpus_texts`` is the
+text set ``grammar_baseline.json`` is keyed by, and ``idempotent`` and
+``excusable`` are the bar's one definition of each.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import zlib
+from dataclasses import dataclass
+from typing import Callable, List, Optional, Sequence, Set, Tuple
+
+from tests.unit.infrastructure.security.test_secret_patterns_1980 import (
+    _KEYS_IN_A_SUFFIXED_VALUE,
+    _NESTED_SUFFIXED,
+    _UNION_LOSSES,
+    NEGATIVE,
+    POSITIVE,
+)
+
+
+@dataclass(frozen=True)
+class Row:
+    text: str
+    secrets: Tuple[str, ...]
+    source: str
+    known: Optional[str] = None
+    clear: Tuple[str, ...] = ()
+
+
+Q = '"'  # a quote after a key's separator, kept out of the literal
+B64 = "aHVudGVyMi1leGFtcGxl"  # base64 of "hunter2-example"
+JWT = ".".join(("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJmYWtlIn0", "ZmFrZXNpZ25hdHVyZQ"))
+GHP = "ghp_" + "FAKEfake0123456789FAKEfake0123456789"
+AKIA = "AKIA" + "FAKEEXAMPLE00001"
+STRIPE = "sk_" + "live_" + "FAKEfakeFAKEfake00000000"
+
+
+def _compact(value) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _runtime(line: str) -> str:
+    """``line`` as the Docker json-file driver logs it: JSON in JSON."""
+    return _compact({"log": line + "\n", "stream": "stdout"})
+
+
+# --- negatives: text a secret key sits in that holds no secret ---------------
+
+# fmt: off
+
+_K = "kubectl get -o yaml"
+_KJ = "kubectl get -o json"
+_HELM = "Helm values.yaml"
+_ENV = ".env"
+_DI = "docker inspect"
+_DC = "docker-compose.yml"
+_GHA = "GitHub Actions YAML"
+_LOG = "JSON structured log"
+_RT = "container runtime JSON log"
+_SP = "application.properties"
+_NG = "nginx.conf"
+_HA = "haproxy.cfg"
+_SH = "shell history"
+_TF = "Terraform tfvars"
+_PY = "Python traceback"
+_JV = "Java stack trace"
+
+NEGATIVES = [
+    Row(
+        "    env:\n    - name: DB_PASSWORD\n      valueFrom:\n        secretKeyRef:\n"
+        "          name: db-credentials\n          key: password",
+        (),
+        _K,
+    ),
+    Row("  passwordSecretRef:\n    name: grafana-admin\n    key: admin-password", (), _K),
+    Row("kind: Secret\nmetadata:\n  name: db-credentials\ntype: Opaque", (), _K),
+    Row("Name:  db-credentials\nType:  Opaque\n\nData\n====\npassword:  16 bytes", (), _K, known="(unplaced)"),
+    Row("  token: null\n  tokenSecretRef: vault-token", (), _K, known="(unplaced)"),
+    Row("data:\n  PASSWORD_MIN_LENGTH: " + Q + "12" + Q, (), _K),
+    Row(
+        '{"name": "DB_PASSWORD", "valueFrom": {"secretKeyRef": '
+        '{"key": "password", "name": "db-creds"}}}',
+        (),
+        _KJ,
+    ),
+    Row('"automountServiceAccountToken": false,', (), _KJ),
+    Row("auth:\n  existingSecret: postgres-credentials\n  secretKeys:\n"
+        "    adminPasswordKey: postgres-password", (), _HELM, known="(unplaced)"),
+    Row("redis:\n  auth:\n    enabled: true\n    password: " + Q + Q, (), _HELM),
+    Row("  password: {{ .Values.db.password | quote }}", (), _HELM),
+    Row("  password: " + Q + "{{ .Values.db.password }}" + Q, (), _HELM),
+    Row('  token: {{ required "token is required" .Values.token | quote }}', (), _HELM),
+    Row("serviceAccount:\n  automountServiceAccountToken: false", (), _HELM),
+    Row("DB_PASSWORD=${DB_PASSWORD}", (), _ENV),
+    Row("API_TOKEN=", (), _ENV),
+    Row("SECRET_KEY_FILE=/run/secrets/secret_key", (), _ENV, known="(unplaced)"),
+    Row("TOKEN_TTL=3600", (), _ENV),
+    Row("PASSWORD_RESET_ENABLED=true", (), _ENV),
+    Row("# password: set in vault, not here", (), _ENV, known="(unplaced)"),
+    Row('"Env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin", '
+        '"POSTGRES_PASSWORD_FILE=' + '/run/secrets/db_password"],', (), _DI,
+        known="(unplaced)"),
+    Row('"Secrets": null,', (), _DI),
+    Row("    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}", (), _DC),
+    Row("    environment:\n      POSTGRES_PASSWORD_FILE: /run/secrets/db_password", (), _DC, known="(unplaced)"),
+    Row("    secrets:\n      - db_password\n      - api_token", (), _DC),
+    Row("      - REDIS_PASSWORD=${REDIS_PASSWORD:?redis password unset}", (), _DC, known="(unplaced)"),
+    Row("          password: ${{ secrets.DOCKERHUB_TOKEN }}", (), _GHA),
+    Row("          token: ${{ secrets.GITHUB_TOKEN }}", (), _GHA),
+    Row("        env:\n          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}", (), _GHA),
+    Row("    permissions:\n      id-token: write\n      contents: read", (), _GHA, known="(unplaced)"),
+    Row('{"level":"info","msg":"password reset email sent","user_id":4211}', (), _LOG),
+    Row('{"level":"warn","event":"login_failed","reason":"invalid password",'
+        '"attempts":3}', (), _LOG),
+    Row('{"level":"info","msg":"token refreshed","token_ttl":3600}', (), _LOG),
+    Row('{"level":"info","msg":"user created","password":"[REDACTED:password]"}', (), _LOG),
+    Row('{"msg":"auth","password":"<PASSWORD_1a2b3c4d>","user":"bob"}', (), _LOG),
+    Row('{"event":"config_loaded","password_set":true,"token":null}', (), _LOG, known="(unplaced)"),
+    Row('{"ts":"2026-11-02T10:14:03Z","msg":"rotating secret","secret_name":'
+        '"db-credentials","secret_version":7}', (), _LOG),
+    Row(_runtime(_compact({"level": "info", "msg": "password changed"})), (), _RT),
+    Row('{"log":"token validation failed: expired\\n","stream":"stderr"}', (), _RT),
+    Row("spring.datasource.password=${DB_PASSWORD}", (), _SP),
+    Row("server.ssl.key-store-password=${KEYSTORE_PASSWORD}", (), _SP),
+    Row("spring.security.oauth2.client.registration.github.client-secret="
+        "${GITHUB_CLIENT_SECRET}", (), _SP),
+    Row("management.endpoint.health.show-details=always", (), _SP),
+    Row("spring.datasource.hikari.max-lifetime=1800000", (), _SP),
+    Row("    auth_basic_user_file /etc/nginx/.htpasswd;", (), _NG),
+    Row("    proxy_set_header Authorization $http_authorization;", (), _NG),
+    Row("    ssl_password_file /etc/nginx/keys/global.pass;", (), _NG),
+    Row("    stats auth admin:${STATS_PASSWORD}", (), _HA),
+    Row("    server db1 10.0.0.5:5432 check inter 2s", (), _HA),
+    Row("mysql -u root -p", (), _SH),
+    Row("psql -h db.internal -U app -d orders", (), _SH),
+    Row('curl -u "$API_USER:$API_PASSWORD" https://api.example.com/v1/health', (), _SH),
+    Row("export PGPASSWORD=$(vault kv get -field=password secret/db)", (), _SH),
+    Row("kubectl create secret generic db --from-file=password=./password.txt", (), _SH, known="(unplaced)"),
+    Row("password = var.db_password", (), _TF, known="(unplaced)"),
+    Row("password = random_password.db.result", (), _TF, known="(unplaced)"),
+    Row("manage_master_user_password = true", (), _TF),
+    Row('  File "/app/auth/password.py", line 42, in verify_password', (), _PY),
+    Row("KeyError: 'password'", (), _PY),
+    Row("ValueError: password must be at least 12 characters", (), _PY),
+    Row("    at com.example.auth.PasswordEncoder.matches(PasswordEncoder.java:57)", (), _JV),
+    Row("org.springframework.security.authentication.BadCredentialsException:"
+        " Bad credentials", (), _JV),
+    Row("java.sql.SQLException: Access denied for user 'root'@'10.0.0.5' "
+        "(using password: YES)", (), _JV),
+    Row("password: none", (), _HELM, known="(unplaced)"),
+    Row("password: ********", (), _K),
+    Row("failed_password_attempts: 3", (), _LOG),
+    Row("token_file: /var/run/secrets/kubernetes.io/serviceaccount/token", (), _HELM),
+    Row("password_file: ~/.pgpass", (), _HELM, known="(unplaced)"),
+]
+
+# --- positives: each secret the format holds ---------------------------------
+
+POSITIVES = [
+    Row("data:\n  password: " + B64 + "\n  username: YWRtaW4=", (B64,), _K),
+    Row("stringData:\n  password: " + Q + "no way out" + Q, ("no way out",), _K, known="#3231"),
+    Row("stringData:\n  DB_PASSWORD: fake-db-pass-01", ("fake-db-pass-01",), _K),
+    Row("    env:\n    - name: DB_PASSWORD\n      value: fake-db-pass-02",
+        ("fake-db-pass-02",), _K, known="(unplaced)"),
+    Row("data:\n  API_TOKEN: fake-api-token-03", ("fake-api-token-03",), _K),
+    Row('"data": {"password": ' + Q + B64 + Q + "}", (B64,), _KJ),
+    Row('{"name": "API_KEY", "value": ' + Q + "fake-api-key-04" + Q + "}",
+        ("fake-api-key-04",), _KJ, known="(unplaced)"),
+    Row("postgresql:\n  auth:\n    password: fake-pg-pass-05", ("fake-pg-pass-05",), _HELM),
+    Row("redis:\n  password: " + Q + "correct horse battery staple" + Q,
+        ("correct horse battery staple",), _HELM),
+    Row("password: ['correct horse battery']", ("correct horse battery",), _HELM, known="#3260"),
+    Row("auth:\n  password: [correct horse]", ("correct horse",), _HELM, known="#3260"),
+    Row("smtp:\n  password: |\n    fake smtp pass line\n  port: 587",
+        ("fake smtp pass line",), _HELM),
+    Row("redis: {password: fake-redis-pass-38,sentinelPassword: fake-sentinel-pass-39}",
+        ("fake-redis-pass-38", "fake-sentinel-pass-39"), _HELM),
+    Row("  adminPassword: fake-admin-pass-06", ("fake-admin-pass-06",), _HELM),
+    Row("DB_PASSWORD=fake-db-pass-07", ("fake-db-pass-07",), _ENV, clear=("DB_PASSWORD",)),
+    Row("API_KEY=fake_api_key_0008", ("fake_api_key_0008",), _ENV),
+    Row("SECRET_KEY=" + "'" + "not so secret phrase" + "'", ("not so secret phrase",), _ENV, known="#3231"),
+    Row("POSTGRES_PASSWORD=" + Q + "yes it is" + Q, ("yes it is",), _ENV, known="#3231"),
+    Row("STRIPE_SECRET_KEY=" + STRIPE, (STRIPE,), _ENV),
+    Row("AWS_ACCESS_KEY_ID=" + AKIA, (AKIA,), _ENV),
+    Row("GITHUB_TOKEN=" + GHP, (GHP,), _ENV),
+    Row("REDIS_PASSWORD_2=fake-redis-pass-09", ("fake-redis-pass-09",), _ENV),
+    Row("DB_PASSWORD_OLD=fake-db-pass-10", ("fake-db-pass-10",), _ENV),
+    Row('"Env": ["POSTGRES_PASSWORD=fake-pg-pass-11", "PATH=/usr/local/bin"],',
+        ("fake-pg-pass-11",), _DI),
+    Row('"Env": ["MYSQL_ROOT_PASSWORD=no way out", "MYSQL_DATABASE=orders"]',
+        ("no way out",), _DI, known="(unplaced)"),
+    Row("    environment:\n      POSTGRES_PASSWORD: fake-pg-pass-12",
+        ("fake-pg-pass-12",), _DC),
+    Row("    environment:\n      - MYSQL_ROOT_PASSWORD=fake-root-pass-13",
+        ("fake-root-pass-13",), _DC),
+    Row("      RABBITMQ_DEFAULT_PASS: fake-rabbit-pass-14", ("fake-rabbit-pass-14",), _DC, known="(unplaced)"),
+    Row("          password: fake-registry-pass-15", ("fake-registry-pass-15",), _GHA),
+    Row("        env:\n          API_TOKEN: fake-api-token-16",
+        ("fake-api-token-16",), _GHA),
+    Row('{"level":"debug","msg":"connecting","dsn":"postgres://app:'
+        + "fake-pw-17@db:5432/orders" + Q + "}", ("fake-pw-17",), _LOG),
+    Row('{"event":"login","user":"bob","password":' + Q + "no way out" + Q + "}",
+        ("no way out",), _LOG, known="#3231"),
+    Row('{"headers":{"Authorization":"Bearer ' + JWT + Q + "}}", (JWT,), _LOG),
+    Row('{"level":"error","msg":"auth failed","token":' + Q + "fake-token-18" + Q + "}",
+        ("fake-token-18",), _LOG, clear=('"level":"error"',)),
+    Row('{"msg":"login","password":' + Q + "1234 abcd" + Q + "}", ("1234 abcd",), _LOG),
+    Row('{"msg":"login","password":' + Q + "${X} rest" + Q + "}", ("${X} rest",), _LOG, known="#3231"),
+    Row('{"config":{"db_password":' + Q + "fake-db-pass-19" + Q + ',"pool":5}}',
+        ("fake-db-pass-19",), _LOG, clear=('"pool":5',)),
+    Row(_runtime("{" + Q + "password" + Q + ":" + Q + "correct horse" + Q + "}"),
+        ("correct horse",), _RT),
+    Row('{"log":"connecting with password=fake-pass-20\\n","stream":"stdout"}',
+        ("fake-pass-20",), _RT),
+    Row(_runtime(_compact({"msg": "login user=bob password=" + Q + "correct horse" + Q})),
+        ("correct horse",), _RT),
+    Row("spring.datasource.password=fake-db-pass-21", ("fake-db-pass-21",), _SP, clear=("spring.datasource.password=",)),
+    Row("spring.mail.password=fake mail pass", ("fake mail pass",), _SP, known="(unplaced)"),
+    Row("jwt.secret=fake-jwt-signing-secret-22", ("fake-jwt-signing-secret-22",), _SP),
+    Row("spring.datasource.url=jdbc:postgresql://db:5432/orders?user=app&password="
+        "fake-pass-23", ("fake-pass-23",), _SP),
+    Row("    proxy_set_header Authorization " + Q + "Basic YWRtaW46ZmFrZXBhc3M=" + Q + ";",
+        ("YWRtaW46ZmFrZXBhc3M=",), _NG, known="(unplaced)"),
+    Row("    stats auth admin:fake-stats-pass-24", ("fake-stats-pass-24",), _HA, known="(unplaced)"),
+    Row("mysql -h 10.0.0.5 -u root -pFakeRootPw25", ("FakeRootPw25",), _SH),
+    Row("mysql -h10.0.0.5 -uroot -pFakeRootPw26 orders", ("FakeRootPw26",), _SH),
+    Row("psql postgres://app:" + "fake-pw-27@db.internal:5432/orders", ("fake-pw-27",), _SH),
+    Row("curl -u admin:fake-pass-28 https://api.example.com/v1/items",
+        ("fake-pass-28",), _SH, known="(unplaced)"),
+    Row("curl -H " + Q + "Authorization: Bearer " + JWT + Q + " https://api.example.com",
+        (JWT,), _SH),
+    Row("docker login -u ci-bot -p fake-registry-pass-29 registry.example.com",
+        ("fake-registry-pass-29",), _SH, known="(unplaced)"),
+    Row("mysqldump -u backup -p'fake backup pw' orders > orders.sql",
+        ("fake backup pw",), _SH),
+    Row("redis-cli -h 10.0.0.7 -a fake-redis-pass-30 ping", ("fake-redis-pass-30",), _SH, known="(unplaced)"),
+    Row("export AWS_SECRET_ACCESS_KEY=fakeSecretAccessKeyEXAMPLE0000000000031",
+        ("fakeSecretAccessKeyEXAMPLE0000000000031",), _SH),
+    Row("db_password = " + Q + "fake-tf-db-pass-32" + Q, ("fake-tf-db-pass-32",), _TF),
+    Row("admin_password = " + Q + "correct horse battery" + Q,
+        ("correct horse battery",), _TF),
+    Row("api_token = " + Q + "no way out" + Q, ("no way out",), _TF, known="#3231"),
+    Row("sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to "
+        "postgres://app:" + "fake-pw-33@10.0.0.5:5432/orders failed",
+        ("fake-pw-33",), _PY),
+    Row("requests.exceptions.HTTPError: 401 Client Error: Unauthorized for url: "
+        "https://api.example.com/v1/items?api_key=fake-key-34", ("fake-key-34",), _PY),
+    Row("  File \"/app/db.py\", line 12, in connect\n    conn = connect(password="
+        + "'" + "fake-pass-35" + "'" + ")", ("fake-pass-35",), _PY),
+    Row("Caused by: org.postgresql.util.PSQLException: FATAL: password authentication"
+        " failed for user app; url=jdbc:postgresql://db:5432/orders?password="
+        "fake-pass-36", ("fake-pass-36",), _JV),
+    Row("javax.naming.AuthenticationException: [LDAP: error code 49]; "
+        "java.naming.security.credentials=fake-ldap-pass-37",
+        ("fake-ldap-pass-37",), _JV, known="(unplaced)"),
+]
+
+# fmt: on
+
+ROWS = NEGATIVES + POSITIVES
+
+# --- the corpus, and the bar's definitions ------------------------------------
+
+
+def floor_texts() -> List[str]:
+    """``test_secret_patterns_1980.py``'s on-main corpus: unmarked rows."""
+    return (
+        NEGATIVE
+        + [r[1] for r in POSITIVE]
+        + [t for t, _ in _KEYS_IN_A_SUFFIXED_VALUE + _NESTED_SUFFIXED]
+        + _UNION_LOSSES
+    )
+
+
+def corpus_texts() -> List[str]:
+    """Every corpus text, once, in order: the rows, then the floor."""
+    return list(dict.fromkeys([r.text for r in ROWS] + floor_texts()))
+
+
+def crc(text: str) -> str:
+    return f"{zlib.crc32(text.encode()):08x}"
+
+
+def covered(spans: Sequence) -> Set[int]:
+    return {i for s in spans for i in range(s.start, s.end)}
+
+
+def placeholder(span, value: str) -> str:
+    """The keyed placeholder's shape (``<PASSWORD_digest>``)."""
+    digest = hashlib.sha256(value.encode()).hexdigest()[:8]
+    return f"<{span.entity_type}_{digest}>"
+
+
+def marker(span, _value: str) -> str:
+    return f"[REDACTED:{span.entity_type.lower()}]"
+
+
+def idempotent(text: str, patterns, redact_spans: Callable) -> bool:
+    """A second pass over one pass's output changes nothing, with both
+    replace shapes."""
+    for replace in (placeholder, marker):
+        once = redact_spans(text, patterns, replace)
+        if redact_spans(once, patterns, replace) != once:
+            return False
+    return True
+
+
+_DELIMITERS = "\"',;.)]}"
+
+
+def occurrences(text: str, parts: Sequence[str]) -> Set[int]:
+    """Every character of every occurrence of each of ``parts``."""
+    at: Set[int] = set()
+    for part in parts:
+        start = text.find(part)
+        while start != -1:
+            at.update(range(start, start + len(part)))
+            start = text.find(part, start + 1)
+    return at
+
+
+def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:
+    """Characters of ``spans`` (main's) a reading may leave in clear: outside
+    every ``secrets`` occurrence, a quote or closing punctuation in the run
+    of them that ends a span, or a quote that starts one."""
+    edges: Set[int] = set()
+    for span in spans:
+        end = span.end
+        while end > span.start and text[end - 1] in _DELIMITERS:
+            end -= 1
+            edges.add(end)
+        if text[span.start] in "\"'":
+            edges.add(span.start)
+    return edges - occurrences(text, secrets)
