@@ -410,8 +410,8 @@ _WINDOW_END_RE = re.compile(rf"\s|{_SEPARATOR}")
 #: \.`` or a backreference. Any other may hide a ``:`` or ``@``, so it blocks.
 #: Stated limits: the set stays closed to what a grep beside a masking regex
 #: needs, so another BRE or PCRE escape (``\+``, ``\(``, ``\W``) blocks; and a
-#: JSON-escaped URL with a percent-encoded path or query (``group%2Fproj``)
-#: blocks, the fail-closed rule's cost.
+#: JSON-escaped URL whose path or query percent-encodes a ``:``, ``@`` or ``/``
+#: (``group%2Fproj``) blocks; other percent escapes warn.
 _UNSAFE_BACKSLASH_RE = re.compile(r"\\(?![sSdw.1-9])")
 _PERCENT_DELIMITER_RE = re.compile(r"%(?:3a|40|2f)", re.IGNORECASE)
 

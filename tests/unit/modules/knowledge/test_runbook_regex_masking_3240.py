@@ -404,8 +404,9 @@ def test_a_real_password_beside_a_masking_regex_is_refused(line, glue):
 #: backreference and warns; ``\\x`` is outside the benign set, so ``[^\\x20]``
 #: blocks where ``[^\\s]`` warns. Two more block, as on ``main``: another BRE
 #: or PCRE escape (``\\+``), as the set stays closed to what a grep beside a
-#: masking regex needs; and a JSON-escaped URL with a percent-encoded path or
-#: query (``group%2Fproj``), the fail-closed rule's cost.
+#: masking regex needs; and a JSON-escaped URL whose path or query
+#: percent-encodes a ``:``, ``@`` or ``/`` (``group%2Fproj``) blocks; other
+#: percent escapes warn.
 STATED = [
     ("curl https://admin%3A" + PW + "%40h", False),
     ("curl https://admin:" + PW + "%40h", False),
