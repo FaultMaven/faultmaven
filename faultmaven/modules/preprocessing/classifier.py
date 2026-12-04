@@ -43,7 +43,12 @@ from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
 
 from faultmaven.infrastructure.observability import opik_sdk
 from faultmaven.models.api import ClassificationResult, DataType
-from faultmaven.modules.preprocessing.paste_shapes import SHAPE_CONFIDENCE, paste_shape
+from faultmaven.modules.preprocessing.paste_shapes import (
+    SHAPE_CONFIDENCE,
+    json_lines_log,
+    json_lines_near_miss,
+    paste_shape,
+)
 
 if TYPE_CHECKING:
     from faultmaven.models.api import SourceMetadata
@@ -773,6 +778,21 @@ class DataClassifier:
                 classification_failed=False,
             )
 
+        # An uploaded JSON-lines log, by the strict reading
+        # (``json_lines_log``) whatever the extension: audit and access logs
+        # carry their time under keys of their own naming and rarely an error
+        # word early, so the patterns above miss them and they would read as
+        # metrics (#3251). After those patterns, so a file they type as a log
+        # is typed as before. A paste took the strict reading, beside the
+        # #2361 one, in its shape rule.
+        if not is_paste and json_lines_log(content):
+            return ClassificationResult(
+                data_type=DataType.LOGS_AND_ERRORS,
+                confidence=min(0.88 + confidence_boost, 0.95),
+                source="rule_based",
+                classification_failed=False,
+            )
+
         # 3. Check for METRICS_AND_PERFORMANCE (before STRUCTURED_CONFIG to avoid JSON misclassification)
         metrics_exts = [".csv", ".tsv"]
         metrics_patterns = [
@@ -821,6 +841,31 @@ class DataClassifier:
             1 for p in config_patterns if re.search(p, sample, re.MULTILINE)
         )
 
+        # JSON lines stamped with a time that no rule above typed, where a
+        # config rule below would type them silently: a log in a format the
+        # strict reading does not know, or a dataset. Asked, LOGS first
+        # (#3251); the two rules below are the only ones it bypasses, so a
+        # documentation extension and a paste are untouched.
+        doc_exts_early = {".md", ".rst", ".adoc", ".txt"}
+        if (
+            not is_paste
+            and (
+                ext in config_exts or (config_score >= 2 and ext not in doc_exts_early)
+            )
+            and json_lines_near_miss(content)
+        ):
+            return ClassificationResult(
+                data_type=DataType.LOGS_AND_ERRORS,
+                confidence=0.50,
+                source="rule_based_best_effort",
+                classification_failed=True,
+                suggested_types=[
+                    DataType.LOGS_AND_ERRORS,
+                    DataType.METRICS_AND_PERFORMANCE,
+                    DataType.STRUCTURED_CONFIG,
+                ],
+            )
+
         if ext in config_exts:
             return ClassificationResult(
                 data_type=DataType.STRUCTURED_CONFIG,
@@ -833,7 +878,6 @@ class DataClassifier:
         # constructs like [Anchor] and label: that superficially match config
         # patterns. Guard against the false-positive before checking
         # DOCUMENTATION (step 7).
-        doc_exts_early = {".md", ".rst", ".adoc", ".txt"}
         # Not for a paste: a paste is config only where a config parser
         # reads it, which the shape rules decide (#2361 taxonomy).
         if config_score >= 2 and ext not in doc_exts_early and not is_paste:

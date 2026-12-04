@@ -23,6 +23,9 @@ import re
 import pytest
 
 from faultmaven.config.settings import get_settings
+from faultmaven.core.investigation.prompts.context_builder import (
+    assembly as context_assembly,
+)
 from faultmaven.core.investigation.prompts.context_builder.budget import (
     EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM,
 )
@@ -306,6 +309,15 @@ def test_a_budget_squeeze_cut_renders_beside_the_rule(monkeypatch, caplog):
     )
     context = get_settings().model_context
     monkeypatch.setattr(context, "prompt_target_tokens", context.prompt_target_tokens)
+    # The evidence block is fitted to the allocator's own bounds (#3252), so
+    # the allocator's cut is only a net: reached here by a block rendered
+    # past them, which is what the net exists for.
+    render = context_assembly._build_evidence_context
+    monkeypatch.setattr(
+        context_assembly,
+        "_build_evidence_context",
+        lambda *a, **k: render(*a, **{**k, "token_budget": 10**6, "head_limit": None}),
+    )
 
     prompt = _squeeze_prompt(
         case, _starvation_boundary(case, caplog) + _PAST_STARVATION

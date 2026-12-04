@@ -6,6 +6,7 @@ reasoning and analysis tasks using the Claude API.
 """
 
 import asyncio
+import hashlib
 import json
 import time
 from typing import List, Mapping, NamedTuple, Optional
@@ -33,6 +34,66 @@ from .base import (
 
 # Assistant content blocks that carry signed reasoning, echoed verbatim.
 _THINKING_BLOCK_TYPES = ("thinking", "redacted_thinking")
+
+
+def _thinking_binding(request_body: dict) -> str:
+    """What a thinking block's signature is bound to (#3253): the ``system``
+    and ``tools`` of the request that produced it, as sent.
+
+    Anthropic refuses an echoed block when either differs on the request that
+    echoes it ("The block is bound to a different conversation"): measured on
+    claude-sonnet-5-5, when the tool loop's schema-only send narrowed the
+    tools and its trailing instruction changed the system. A digest of the
+    exact bytes, so any change counts, and a byte-identical one matches.
+    """
+    sent = {"system": request_body.get("system"), "tools": request_body.get("tools")}
+    canonical = json.dumps(sent, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _drop_unbound_thinking(messages: list, stamps: dict, binding: str) -> int:
+    """Remove the thinking blocks from each echoed assistant turn in
+    *messages* whose stamp (from ``stamps``: message index → the binding it
+    was produced under) is not *binding*; return how many were removed.
+
+    Removing the block is the API's own remedy for a binding mismatch, and
+    the turn keeps its text and tool_use blocks, so its tool results still
+    pair with it. A turn with no stamp (one this adapter did not produce) and
+    a turn that would be left empty are echoed as they are. The saved list is
+    never mutated: it is the caller's ``provider_metadata``.
+    """
+    removed = 0
+    for index, stamp in stamps.items():
+        if stamp is None or stamp == binding:
+            continue
+        content = messages[index]["content"]
+        kept = [b for b in content if b.get("type") not in _THINKING_BLOCK_TYPES]
+        if kept and len(kept) < len(content):
+            messages[index] = {"role": "assistant", "content": kept}
+            removed += len(content) - len(kept)
+    return removed
+
+
+# The API's refusal of an echoed block it holds bound to another request.
+_UNBOUND_THINKING_ERROR = "Invalid `signature` in `thinking` block"
+
+
+def _drop_all_thinking(messages: list) -> int:
+    """Remove the thinking blocks of every assistant turn in *messages* that
+    holds other content, as :func:`_drop_unbound_thinking` removes one turn's,
+    and return how many were removed: the net under the binding digest, which
+    reads only `system` and `tools` (#3253). A turn of thinking alone is kept,
+    since removing it would leave the turn empty."""
+    removed = 0
+    for index, message in enumerate(messages):
+        content = message.get("content")
+        if message.get("role") != "assistant" or not isinstance(content, list):
+            continue
+        kept = [b for b in content if b.get("type") not in _THINKING_BLOCK_TYPES]
+        if kept and len(kept) < len(content):
+            messages[index] = {"role": "assistant", "content": kept}
+            removed += len(content) - len(kept)
+    return removed
 
 
 class _ThinkingOffControl(NamedTuple):
@@ -204,15 +265,28 @@ class AnthropicProvider(BaseLLMProvider):
     # default (high), never less thinking than medium. Later iterations echo
     # thinking blocks, which are valid on any call with thinking enabled; the
     # effort does not change that, and withholding it would send those
-    # iterations the measured cut-prone shape. `low` is the model's OFF
-    # control, so it would make adaptive mode the same as off here.
+    # iterations the measured cut-prone shape. `low` is the effort the
+    # model's OFF control sends; adaptive + low was not run on it.
+    # The same body, 2026-12-03/04, five calls per arm:
+    #   opus-5-5, adaptive alone: cut on 4 of 5 (one rep called a search
+    #     tool), 2420-3279 thinking tokens, about 66 s; adaptive + medium: cut
+    #     on 5 of 5. Adaptive + low: 0 of 5 cut, 719-1188 thinking, 4743-6090
+    #     output tokens, 37-49 s, each answering with the schema tool. `low` is
+    #     the effort its OFF control sends too, but adaptive + low still
+    #     thinks (above); thinking omitted + low was not run on this body.
+    #   fable-5-1: adaptive alone and adaptive + medium were both 0 of 5 cut,
+    #     but every rep called a search tool, so its answering call is
+    #     unmeasured: no cell.
     # Keyed and moved like _THINKING_OFF_CONTROL: an exact parsed (family,
     # version), and only on a measured cell, since an unmeasured effort could
     # 400 every call. Every other model is sent adaptive with no effort, as
-    # before, and is warned once per process (#3243 stays open for opus-5-5
-    # and fable-5-1). The effort also reaches an `enabled` call substituted to
-    # adaptive: ANTHROPIC_THINKING_BUDGET_TOKENS does not apply there.
+    # before, is warned once per process, and is reported by
+    # `llm_adaptive_effort_measured` on GET /admin/config/status
+    # (`adaptive_effort_bounded`). The effort also reaches an `enabled` call
+    # substituted to adaptive: ANTHROPIC_THINKING_BUDGET_TOKENS does not apply
+    # there.
     _ADAPTIVE_EFFORT = {
+        ("opus", (5, 5)): "low",
         ("sonnet", (5, 5)): "medium",
     }
     # Model ids whose request shape has been logged: one line per model id per
@@ -457,16 +531,14 @@ class AnthropicProvider(BaseLLMProvider):
         ``max_tokens``. An unknown mode
         is thinking off too, with the same naming.
         """
-        mode = self._configured_thinking_mode()
-        if mode in ("", "off"):
+        configured = self._configured_thinking_mode()
+        if configured in ("", "off"):
             return None
 
         # Send the shape this model accepts (#1756); the substituted mode's own
-        # guards below then apply. An unparseable id keeps the configured mode.
-        configured = mode
-        parsed = self._claude_version(model) is not None
-        if parsed and mode == "enabled" and not self._accepts_budget_tokens(model):
-            mode = "adaptive"
+        # guards below then apply.
+        mode = self._thinking_mode_for(model)
+        if mode != configured and mode == "adaptive":
             effort = self._adaptive_effort(model)
             self._log_thinking_substitution(
                 model,
@@ -477,10 +549,7 @@ class AnthropicProvider(BaseLLMProvider):
                 + "instead; ANTHROPIC_THINKING_BUDGET_TOKENS does not apply to "
                 "it (#1756)",
             )
-        elif (
-            parsed and mode == "adaptive" and not self._accepts_adaptive_thinking(model)
-        ):
-            mode = "enabled"
+        elif mode != configured and mode == "enabled":
             self._log_thinking_substitution(
                 model,
                 configured,
@@ -594,6 +663,31 @@ class AnthropicProvider(BaseLLMProvider):
             is not _OFF_NONE_UNMEASURED
         )
 
+    def adaptive_effort_bounded(self, model: Optional[str] = None) -> bool:
+        """False when a tool call to *model* is sent adaptive thinking with no
+        effort: the configured mode resolves to adaptive on it (as
+        ``_resolve_thinking`` substitutes) and it has no ``_ADAPTIVE_EFFORT``
+        cell, so its thinking is bounded only by ``max_tokens`` (#3243). An
+        unparseable id is sent the configured mode and has no cell. Read by
+        ``GET /admin/config/status``."""
+        model = self._selected_model(model)
+        return (
+            self._thinking_mode_for(model) != "adaptive"
+            or self._adaptive_effort(model) is not None
+        )
+
+    def _thinking_mode_for(self, model: str) -> str:
+        """The thinking mode a tool call to *model* is sent: the configured
+        one, or the shape this model accepts in its place (#1756). An
+        unparseable id keeps the configured mode."""
+        mode = self._configured_thinking_mode()
+        if self._claude_version(model) is not None:
+            if mode == "enabled" and not self._accepts_budget_tokens(model):
+                return "adaptive"
+            if mode == "adaptive" and not self._accepts_adaptive_thinking(model):
+                return "enabled"
+        return mode
+
     def _selected_model(self, model: Optional[str]) -> str:
         """The model a call is sent to: the caller's, else the configured
         default, else ``claude-sonnet-4-6``."""
@@ -663,9 +757,12 @@ class AnthropicProvider(BaseLLMProvider):
             # so it takes the same marks as the tool loop's first message: the
             # boundary splits its durable prefix from this turn's case.
             messages = [{"role": "user", "content": prompt}]
+        # Echoed assistant turns' thinking bindings, by message index (#3253).
+        echo_stamps: dict = {}
         if messages:
             converted = self._convert_messages_to_anthropic(messages)
             anthropic_messages = converted["messages"]
+            echo_stamps = converted["thinking_bindings"]
             if cache_prompt:
                 _mark_cache_boundary(anthropic_messages)
                 # Only a request offering more than one tool can be extended
@@ -806,6 +903,24 @@ class AnthropicProvider(BaseLLMProvider):
                     else:
                         request_body["tool_choice"] = tool_choice
 
+        # `system` and `tools` are final here. An echoed thinking block bound to
+        # others is refused by the API, so it is removed (#3253): the tool
+        # loop's schema-only send offers fewer tools than the iterations whose
+        # thinking it echoes. Before the thinking-off control is resolved, so
+        # that reads the history as sent.
+        binding = _thinking_binding(request_body)
+        if echo_stamps:
+            dropped = _drop_unbound_thinking(
+                request_body["messages"], echo_stamps, binding
+            )
+            if dropped:
+                self.logger.info(
+                    "Anthropic call: %d echoed thinking block(s) removed: they "
+                    "were produced under a different system prompt or tool "
+                    "list, which the API refuses (#3253)",
+                    dropped,
+                )
+
         # Extended thinking (#1116). The ON modes ("adaptive"/"enabled") apply
         # ONLY to tool-calling (structured-output) requests, mirroring Gemini's
         # structured-only thinkingConfig scope. Every other request is a
@@ -909,26 +1024,47 @@ class AnthropicProvider(BaseLLMProvider):
         url = f"{self.config.base_url.rstrip('/')}/messages"
 
         try:
-            async with aiohttp.ClientSession() as session:
-                async with post_waiting_out_rate_limits(
-                    session,
-                    url,
-                    headers=headers,
-                    json=request_body,
-                    timeout=aiohttp.ClientTimeout(total=self.config.timeout),
-                ) as response:
-                    if response.status != 200:
-                        error_text = await response.text()
-                        # Pass status_code only; LLMException derives
-                        # retryable (429 + 5xx). An explicit
-                        # retryable=status==429 would wrongly force 5xx
-                        # to non-retryable.
-                        raise LLMException(
-                            f"Anthropic API request failed: {response.status} - {error_text}",
-                            status_code=response.status,
-                            provider_error_code=extract_provider_error_code(error_text),
-                        )
-                    response_data = await response.json()
+            # Attempted at most twice (each attempt's POST waits out the 429s
+            # ``rate_limit_wait`` allows, as any does): once more if the API
+            # refuses a block the binding digest held valid (it reads only
+            # `system` and `tools`) and ``_drop_all_thinking`` removed some
+            # (#3253).
+            for attempt in (0, 1):
+                async with aiohttp.ClientSession() as session:
+                    async with post_waiting_out_rate_limits(
+                        session,
+                        url,
+                        headers=headers,
+                        json=request_body,
+                        timeout=aiohttp.ClientTimeout(total=self.config.timeout),
+                    ) as response:
+                        if response.status != 200:
+                            error_text = await response.text()
+                            if (
+                                attempt == 0
+                                and response.status == 400
+                                and _UNBOUND_THINKING_ERROR in error_text
+                                and _drop_all_thinking(request_body["messages"])
+                            ):
+                                self.logger.warning(
+                                    "Anthropic call: an echoed thinking block was "
+                                    "refused as bound to another request; re-sent "
+                                    "once without the echoed thinking it removed (#3253)"
+                                )
+                                continue
+                            # Pass status_code only; LLMException derives
+                            # retryable (429 + 5xx). An explicit
+                            # retryable=status==429 would wrongly force 5xx
+                            # to non-retryable.
+                            raise LLMException(
+                                f"Anthropic API request failed: {response.status} - {error_text}",
+                                status_code=response.status,
+                                provider_error_code=extract_provider_error_code(
+                                    error_text
+                                ),
+                            )
+                        response_data = await response.json()
+                break
         except asyncio.TimeoutError:
             raise LLMException(
                 f"Anthropic API request timed out after {self.config.timeout}s "
@@ -956,8 +1092,12 @@ class AnthropicProvider(BaseLLMProvider):
         has_thinking_blocks = any(
             block.get("type") in _THINKING_BLOCK_TYPES for block in raw_content_blocks
         )
+        # Stamped with what the blocks are bound to, so a later request that
+        # sends another system or tool list drops them (#3253).
         provider_metadata = (
-            {"assistant_content": raw_content_blocks} if has_thinking_blocks else None
+            {"assistant_content": raw_content_blocks, "thinking_binding": binding}
+            if has_thinking_blocks
+            else None
         )
 
         if "content" in response_data and response_data["content"]:
@@ -1122,10 +1262,15 @@ class AnthropicProvider(BaseLLMProvider):
         - Consecutive tool results grouped into single user message
 
         Returns:
-            Dict with 'messages' list and optional 'system' string.
+            Dict with 'messages' list, optional 'system' string, and
+            'thinking_bindings': for each assistant turn echoed from
+            ``provider_metadata.assistant_content``, its index in 'messages'
+            mapped to the ``thinking_binding`` it was stamped with (None when
+            it carries none).
         """
         system_parts = []
         anthropic_messages = []
+        thinking_bindings: dict = {}
 
         for msg in messages:
             role = msg.get("role", "")
@@ -1149,6 +1294,9 @@ class AnthropicProvider(BaseLLMProvider):
                 msg_pmeta = msg.get("provider_metadata") or {}
                 saved_blocks = msg_pmeta.get("assistant_content")
                 if saved_blocks:
+                    thinking_bindings[len(anthropic_messages)] = msg_pmeta.get(
+                        "thinking_binding"
+                    )
                     anthropic_messages.append(
                         {"role": "assistant", "content": saved_blocks}
                     )
@@ -1209,7 +1357,10 @@ class AnthropicProvider(BaseLLMProvider):
                         }
                     )
 
-        result = {"messages": anthropic_messages}
+        result = {
+            "messages": anthropic_messages,
+            "thinking_bindings": thinking_bindings,
+        }
         if system_parts:
             result["system"] = "\n\n".join(system_parts)
 

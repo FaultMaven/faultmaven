@@ -17,7 +17,9 @@ and name each with the one detailed type the #2361 taxonomy assigns it
 Every rule here passed #2361's gate 4: switching it on made no paste wrong
 and confident on either half of the frozen evaluation set. A ``vault read``
 ``Key  Value`` table and a Prometheus exposition each failed it, so they
-have no rule and stay uncertain.
+have no rule and stay uncertain. The JSON-lines rule's strict reading (#3251)
+postdates the gate and only adds to the rule; it changed the verdict of none
+of the 1,548 stored evidence files, read as pastes or as uploads.
 
 Precision comes first: for a short paste a confident wrong type is worse than
 an uncertain one, which passes to the model as unstructured text (#2355). So
@@ -96,8 +98,93 @@ _TOP_KEY = re.compile(r"^([\w.\-/\"']+):")
 # JSON whose keys mark it as something other than configuration (#2361).
 _TIME_KEYS = {"time", "timestamp", "ts", "@timestamp", "eventtime", "datetime"}
 _EVENT_KEYS = {"level", "severity", "lvl", "message", "msg", "log", "event"}
-# A JSON-lines event: an audit record's ``type`` (request / response) counts.
+# A JSON-lines event: any ``type`` key counts (a Vault audit record's
+# request / response among them).
 _LINE_EVENT_KEYS = _EVENT_KEYS | {"type"}
+
+# The strict reading of a JSON-lines event (#3251): the classifier asks it of
+# an uploaded file, whose extension does not decide, and a paste takes it
+# beside the reading above. A level, a verb, a status, an event source, a
+# stream and a Vault ``type`` are checked by value, since a time key alone
+# marks almost any record; the other signals are formats' own key names.
+_STRICT_TIME_KEYS = _TIME_KEYS | {"@t", "__realtime_timestamp", "timemillis"}
+_ISO_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+_CLF_DATETIME = re.compile(r"^\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}")
+_LEVEL_KEYS = {
+    "level",
+    "levelname",
+    "severity",
+    "lvl",
+    "@l",
+    "log.level",
+    "severitytext",
+}
+# A level names a log line's severity only beside the line itself (its
+# message, payload, rendered template or error): a finding or a lint result
+# with no such key also carries one.
+_BODY_KEYS = {
+    "msg",
+    "message",
+    "@m",
+    "log",
+    "body",
+    "event",
+    "error",
+    "fields",
+    "textpayload",
+    "jsonpayload",
+    "protopayload",
+    "httprequest",
+    "renderedmessage",
+    "messagetemplate",
+    "operationname",
+}
+# A Cloud Logging entry's own keys: its level needs no body key beside them.
+_LOG_ENTRY_KEYS = {"logname", "insertid"}
+_LOG_LEVELS = {
+    "trace",
+    "debug",
+    "verbose",
+    "info",
+    "information",
+    "informational",
+    "notice",
+    "warn",
+    "warning",
+    "error",
+    "err",
+    "severe",
+    "critical",
+    "crit",
+    "fatal",
+    "panic",
+    "alert",
+    "emerg",
+    "emergency",
+}
+_BUNYAN_LEVELS = {10, 20, 30, 40, 50, 60}
+_HTTP_VERBS = {
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "HEAD",
+    "OPTIONS",
+    "CONNECT",
+    "TRACE",
+}
+_HTTP_METHOD_KEYS = {"method", "request_method", "http_method", "httpmethod"}
+_HTTP_STATUS_KEYS = {"status", "status_code", "response_code", "response_status"}
+_REQUEST_LINE = re.compile(r"^[A-Z]+ \S+ HTTP/")
+# A span names its parent under ``parent_span_id``; no log line uses that key.
+# A log line may carry a trace, span and parent id under other names (Sleuth's
+# ``parentId``), an application's own ``parent_id`` (a comment's, a task's)
+# and an operation name (Azure resource logs).
+_SPAN_ONLY_KEYS = {"parent_span_id", "parentspanid"}
+_PARENT_SPAN_KEYS = {"parent_id", "parentid", "parent_span_id", "parentspanid"}
+
+
 _HTTP_HEADER_KEY = re.compile(r"^(?:[A-Z][a-z0-9]*)(?:-[A-Z][A-Za-z0-9]*)+$|^X-")
 _NOT_CONFIG_KEYS = {
     "resulttype",
@@ -203,22 +290,138 @@ def _json_document(text: str) -> bool:
     return not _is_event(keys) and not keys & _NOT_CONFIG_KEYS
 
 
-def _json_lines_log(sample: str, lines: List[str]) -> bool:
-    # One JSON object per line, each stamped with a time: structured logs
-    # (audit logs, zap/logrus/bunyan JSON output).
-    if len(lines) < 2:
+def _line_record(line: str) -> Optional[dict]:
+    line = line.strip()
+    if not line.startswith("{"):
+        return None
+    record = _parse_json(line)
+    return record if isinstance(record, dict) else None
+
+
+def _main_stamped(record: dict) -> bool:
+    # A time and an event key: a metrics or record dump with a timestamp
+    # (``{"timestamp", "metric", "value"}``) is not a log.
+    keys = _keys(record)
+    return bool(keys & _TIME_KEYS) and bool(keys & _LINE_EVENT_KEYS)
+
+
+def _http_status(value: Any, no_response: bool = False) -> bool:
+    """A 100-599 status, or 0 where the record says no response was sent
+    (*no_response*: Envoy's ``response_flags``)."""
+    if isinstance(value, dict):
+        value = value.get("code")
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value) if len(value) <= 3 else -1
+    return type(value) is int and (100 <= value <= 599 or (no_response and value == 0))
+
+
+def _timed(rec: dict) -> bool:
+    """Whether a record's own (lower-cased) keys stamp it with a time."""
+    return bool(rec.keys() & _STRICT_TIME_KEYS) or any(
+        "time" in k
+        and isinstance(v, str)
+        and bool(_ISO_DATETIME.match(v) or _CLF_DATETIME.match(v))
+        for k, v in rec.items()
+    )
+
+
+def _strict_event(record: dict) -> bool:
+    """A record whose own keys stamp it with a time and whose values mark the
+    event it records: a log level; an audit record (Vault, Kubernetes,
+    CloudTrail); an HTTP request (verb and status); a Docker, journald or
+    CLEF line (#3251)."""
+    rec = {str(k).lower(): v for k, v in record.items()}
+    keys = set(rec)
+    if not _timed(rec) or keys & _SPAN_ONLY_KEYS:
         return False
+    for level in (rec[k] for k in _LEVEL_KEYS if k in rec):
+        if isinstance(level, str) and (
+            (level.lower() in _LOG_LEVELS and keys & _BODY_KEYS)
+            or (
+                (level.lower() in _LOG_LEVELS or level == "DEFAULT")
+                and keys & _LOG_ENTRY_KEYS
+            )
+        ):
+            return True
+        if type(level) is int and level in _BUNYAN_LEVELS and "msg" in keys:
+            return True
+    if keys & {"@mt", "@m"} or {"__realtime_timestamp", "message"} <= keys:
+        return True
+    if isinstance(rec.get("log"), str) and rec.get("stream") in ("stdout", "stderr"):
+        return True
+    if str(rec.get("type", "")).lower() in {"request", "response"} and keys & {
+        "request",
+        "auth",
+    }:
+        return True
+    if "auditid" in keys and keys & {"stage", "requesturi"}:
+        return True
+    source = rec.get("eventsource")
+    if "eventname" in keys and isinstance(source, str):
+        if source.endswith(".amazonaws.com"):
+            return True
+    # Beside a top-level HTTP verb and status, a parent id reads as a flat
+    # tracer record of the call, not its access line.
+    if keys & _PARENT_SPAN_KEYS:
+        return False
+    request = rec.get("request")
+    verb = any(
+        isinstance(rec[k], str) and rec[k] in _HTTP_VERBS
+        for k in _HTTP_METHOD_KEYS
+        if k in rec
+    ) or (isinstance(request, str) and bool(_REQUEST_LINE.match(request)))
+    no_response = bool(keys & {"response_flags", "responseflags"})
+    return verb and any(
+        _http_status(rec[k], no_response)
+        for k in _HTTP_STATUS_KEYS | {"responsestatus"}
+        if k in rec
+    )
+
+
+def _strict_line(line: str) -> bool:
+    record = _line_record(line)
+    return record is not None and _strict_event(record)
+
+
+def _paste_line(line: str) -> bool:
+    record = _line_record(line)
+    return record is not None and (_main_stamped(record) or _strict_event(record))
+
+
+def _json_lines_log(sample: str, lines: List[str]) -> bool:
+    # One JSON object per line, each stamped with a time and recording an
+    # event: structured logs (audit logs, access logs, zap/logrus/bunyan JSON
+    # output). A paste is read as before (#2361) or strictly; a paste the
+    # first reading typed a log stays one (#3251).
+    return len(lines) >= 2 and _share(lines, _paste_line) >= SHAPE_SHARE
+
+
+def json_lines_log(content: str) -> bool:
+    """Whether an uploaded file is a JSON-lines log, by the strict reading
+    alone, of its first ``SAMPLE_CHARS``, whatever its extension (#3251). The
+    paste reading's generic nouns (``message``, ``event``, any ``type``) also
+    mark datasets and event streams, and an upload typed here is accepted
+    without asking, so Docker events or CloudEvents pasted are logs and
+    uploaded are left to the classifier's other checks."""
+    sample = content[:SAMPLE_CHARS]
+    lines = _lines(sample)
+    return len(lines) >= 2 and _share(lines, _strict_line) >= SHAPE_SHARE
+
+
+def json_lines_near_miss(content: str) -> bool:
+    """Whether an upload the strict reading did not take is still JSON lines
+    stamped with a time, the shape of a log in a format the reading does not
+    know: the classifier asks rather than types it (#3251)."""
+    sample = content[:SAMPLE_CHARS]
+    lines = _lines(sample)
 
     def stamped(line: str) -> bool:
-        line = line.strip()
-        if not line.startswith("{"):
-            return False
-        keys = _keys(_parse_json(line))
-        # A time and an event key: a metrics or record dump with a timestamp
-        # (``{"timestamp", "metric", "value"}``) is not a log.
-        return bool(keys & _TIME_KEYS) and bool(keys & _LINE_EVENT_KEYS)
+        record = _line_record(line)
+        return record is not None and _timed(
+            {str(k).lower(): v for k, v in record.items()}
+        )
 
-    return _share(lines, stamped) >= SHAPE_SHARE
+    return len(lines) >= 2 and _share(lines, stamped) >= SHAPE_SHARE
 
 
 def _log_lines(sample: str, lines: List[str]) -> bool:

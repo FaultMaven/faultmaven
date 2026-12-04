@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from faultmaven.core.investigation.kb_push import (
     KB_PROMPT_MAX_ENTRIES,
@@ -326,6 +326,96 @@ def _cut_journal(journal: list, alloc: int, budget: "TokenBudget") -> str:
     return _render_journal(kept, len(journal) - len(kept))
 
 
+def _evidence_fraction() -> float:
+    """The evidence section's share of the section budget."""
+    try:
+        from faultmaven.config.settings import get_settings
+
+        return get_settings().investigation_context.evidence_budget_fraction
+    except Exception:
+        return 0.6
+
+
+def _reserved_texts(
+    *,
+    identity: str,
+    core_context: str,
+    milestones_str: str,
+    inquiry_state_str: str,
+    pending_action_str: str,
+    feedback_str: str,
+    exclusions_str: str,
+    fix_verification_str: str,
+    user_message_block: str,
+    kb_lookup_str: str,
+    budget: "TokenBudget",
+) -> Dict[str, str]:
+    """The reserved sections, by section key, in the order
+    ``_allocate_sections`` reserves them; the evidence allotment is sized from
+    the same texts (#3252 review).
+
+    ``user_message_block`` arrives already capped AND already fenced (the cap
+    runs before the fence in ``build_investigation_context``, or it would cut
+    the rendered element), and ``feedback_str`` arrives bounded to its cap by
+    whole notices (``system_feedback_block``, #2499), so both are only counted.
+    ``exclusions`` is its own section, not appended to the feedback (#1911):
+    the feedback budget drops notices from the tail and would drop the reminder
+    first, and a notice ending mid-tag would absorb it; bounded at
+    MAX_NAMED_EXCLUSIONS ids and two fixed sentences. ``fix_verification`` is
+    reserved within its own fixed budget (#1906 D7), not a floor-0 variable
+    section, which pressure would drop first. ``kb_lookup`` answers what the
+    user asked this turn; bounded by construction (three excerpts of at most
+    KB_QUESTION_EXCERPT_CHARS and a few titles).
+    """
+    return {
+        "identity": identity,
+        "core_context": core_context,
+        "milestones": milestones_str,
+        "inquiry_state": inquiry_state_str,
+        "pending_action": pending_action_str,
+        "system_feedback": feedback_str,
+        "exclusions": exclusions_str,
+        "fix_verification": cap_fix_verification_block(fix_verification_str, budget),
+        "user_message": user_message_block,
+        "kb_lookup": kb_lookup_str,
+    }
+
+
+def _min_viable_tokens() -> int:
+    """``PROMPT_MIN_VIABLE_TOKENS``: the starvation trigger's bar (§7)."""
+    try:
+        from faultmaven.config.settings import get_settings
+
+        return get_settings().prompt_budget.min_viable_tokens
+    except Exception:
+        return 1500
+
+
+def _evidence_bounds(section_budget: int, compact_tokens: int) -> Tuple[int, int]:
+    """The evidence block's two bounds in tokens, the one statement of them
+    that the renderer fits to and the allocator grants (#3252 review):
+
+    - the cap: its fraction of the section budget, and no more than pass B
+      can grant beside the conversation's compact floor, which pass A
+      reserves before evidence's extra;
+    - the head limit, for this turn's files: what leaves the conversation its
+      compact render, up to ``min_viable`` less one item, the continuity the
+      starvation trigger counts on (§7).
+
+    Neither under one item (INV-1), nor over the section budget, all that
+    pass A can grant."""
+    item = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4
+    continuity = min(compact_tokens, max(0, _min_viable_tokens() - item))
+    cap = min(
+        int(section_budget * _evidence_fraction()),
+        section_budget - min(compact_tokens, section_budget),
+    )
+    return (
+        min(section_budget, max(item, cap)),
+        min(section_budget, max(item, section_budget - continuity)),
+    )
+
+
 def _allocate_sections(
     *,
     budget: "TokenBudget",
@@ -354,6 +444,8 @@ def _allocate_sections(
     # reserved: bounded by construction (kb_question.py)
     kb_lookup_str: str = "",
     trimmed_history: str = "",  # its newest reply smart-truncated (#2101)
+    # the length of evidence_str's head that holds this turn's files (#3252)
+    evidence_head_chars: int = 0,
     # variable, after hypotheses: the non-tool fallback's tool results (#3253)
     tool_results_str: str = "",
 ) -> Dict[str, str]:
@@ -376,13 +468,6 @@ def _allocate_sections(
         journal_cap = 1500
         conversation_cap = 8000
 
-    try:
-        evidence_fraction = (
-            get_settings().investigation_context.evidence_budget_fraction
-        )
-    except Exception:
-        evidence_fraction = 0.6
-
     ctx: Dict[str, str] = {}
 
     # --- 1. Reserve (bounded, always present, counted first) ---
@@ -391,35 +476,20 @@ def _allocate_sections(
             budget.used_tokens += budget.count(text)
         return text
 
-    # ``user_message_block`` arrives already capped AND already fenced (the cap
-    # runs before the fence in ``build_investigation_context``, or it would cut
-    # the rendered element), and ``feedback_str`` arrives bounded to its cap by
-    # whole notices (``system_feedback_block``, #2499), so both are only
-    # counted here.
-    ctx["identity"] = _reserve(identity)
-    ctx["core_context"] = _reserve(core_context)
-    ctx["milestones"] = _reserve(milestones_str)
-    ctx["inquiry_state"] = _reserve(inquiry_state_str)
-    ctx["pending_action"] = _reserve(pending_action_str)
-    ctx["system_feedback"] = _reserve(feedback_str)
-    # Its own section, not appended to the feedback (#1911): the feedback
-    # budget drops notices from the tail and would drop the reminder first,
-    # and a notice ending mid-tag would absorb it; as a section of its own it
-    # gets the per-section tag termination below. Bounded: at most
-    # MAX_NAMED_EXCLUSIONS ids and two fixed sentences.
-    ctx["exclusions"] = _reserve(exclusions_str)
-    # Reserved within its own fixed budget (#1906 D7), not a floor-0 variable
-    # section: those are dropped first under pressure, and pressure is what
-    # the long post-fix cases that need the block bring.
-    ctx["fix_verification"] = _reserve(
-        cap_fix_verification_block(fix_verification_str, budget)
-    )
-    ctx["user_message"] = _reserve(user_message_block)
-    # Reserved, not a variable section: it answers what the user asked this
-    # turn, and the variable sections are dropped first under pressure. Bounded
-    # by construction — three excerpts of at most KB_QUESTION_EXCERPT_CHARS and
-    # a few titles.
-    ctx["kb_lookup"] = _reserve(kb_lookup_str)
+    for key, text in _reserved_texts(
+        identity=identity,
+        core_context=core_context,
+        milestones_str=milestones_str,
+        inquiry_state_str=inquiry_state_str,
+        pending_action_str=pending_action_str,
+        feedback_str=feedback_str,
+        exclusions_str=exclusions_str,
+        fix_verification_str=fix_verification_str,
+        user_message_block=user_message_block,
+        kb_lookup_str=kb_lookup_str,
+        budget=budget,
+    ).items():
+        ctx[key] = _reserve(text)
 
     reserve_tokens = budget.used_tokens
     section_budget = max(0, budget.limit_tokens - reserve_tokens)
@@ -432,17 +502,23 @@ def _allocate_sections(
     graduated_tokens = budget.count(graduated_history)
     compact_tokens = budget.count(compact_history)
     trimmed_tokens = budget.count(trimmed_history) if trimmed_history else 0
-    evidence_cap = int(section_budget * evidence_fraction)
     evidence_tokens = budget.count(evidence_str) if evidence_str else 0
-    # Evidence floor: guarantee room for at least the current-turn render so
-    # INV-1 (a fresh upload's addressable stub always survives) holds in the
-    # normal path. Granted FIRST in pass A (evidence is priority #1), ahead of
-    # the conversation continuity floor — INV-1 outranks continuity, which
-    # degrades gracefully (and the starvation fallback backstops the extreme
-    # case). Must NOT be capped by leaving room for compact_history, or it
-    # collapses to 0 when the conversation floor is large and the current-turn
-    # upload is dropped.
-    evidence_floor = min(evidence_tokens, EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4)
+    # Evidence, granted FIRST in pass A (priority #1). The renderer fitted the
+    # block to these same bounds, in this budget's own counts, so it is not
+    # cut here while the head limit holds its envelope and a marker of counts:
+    # its floor is the head holding this turn's files, and when the block is
+    # past the cap (this turn's files and the ids naming those left out put it
+    # there), the whole block, which the renderer kept within the head limit
+    # (#3252).
+    evidence_cap, head_limit = _evidence_bounds(section_budget, compact_tokens)
+    evidence_head = evidence_str[:evidence_head_chars]
+    head_tokens = budget.count(evidence_head) if evidence_head else 0
+    evidence_floor = max(
+        EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4, min(head_tokens, head_limit)
+    )
+    if evidence_tokens > evidence_cap:
+        evidence_floor = max(evidence_floor, head_limit)
+    evidence_floor = min(evidence_tokens, evidence_floor)
 
     # (key, text, size, floor, cap) in PRIORITY order. Conversation uses the
     # graduated size for sizing; its floor is the compact size (continuity).
@@ -553,6 +629,14 @@ def _allocate_sections(
         ):
             rendered = cut
         else:
+            if key == "evidence":
+                # Unreachable while the renderer fits the block to
+                # ``_evidence_bounds``; the cut below is the net (#3252).
+                logger.warning(
+                    "Evidence block cut by the allocator: %d tokens into %d",
+                    size,
+                    alloc,
+                )
             # The journal is recency-ordered (oldest anchors first, newest last)
             # and is anti-amnesia memory: under hard truncation keep the TAIL so
             # the most-recent decisions/findings/blockers survive — dropping the
@@ -1020,20 +1104,12 @@ def build_investigation_context(
     # Tier B (older data, summary only), Tier C (user text, summary only).
     # Fixes "I don't have access to file content" bug by including
     # structural indexes in the LLM context for recent evidence.
-    # Under the allocator, size the evidence block to its actual allotment
-    # (≈ evidence_fraction of the section budget) rather than the full model
-    # budget — see _build_evidence_context (avoids the double-budget).
-    evidence_char_override = None
-    if max_tokens:
-        try:
-            from faultmaven.config.settings import get_settings
-
-            _frac = get_settings().investigation_context.evidence_budget_fraction
-        except Exception:
-            _frac = 0.6
-        evidence_char_override = max(
-            2 * EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM, int(max_tokens * _frac * 4)
-        )
+    # The evidence block is fitted in tokens, measured with the budget's own
+    # counter piece by piece, to the bounds ``_evidence_bounds`` states and the
+    # allocator grants: its cap, and the head limit for this turn's files,
+    # from the section budget the reserved sections leave (rendered first,
+    # below) beside the conversation's compact floor. What does not fit is
+    # named in the block's omitted marker, never cut by the allocator (#3252).
     # --- ONE fence for the whole assembly (#1228, widened in #1256) ---
     # ``<problem_context>``, ``<entity_highlights>``, ``<evidence_collected>``,
     # ``<conversation_history>`` and ``<user_message>`` are the prompt's
@@ -1060,16 +1136,14 @@ def build_investigation_context(
         _fenced["entity_highlights"] = _render_entity_highlights(
             entity_highlight_groups, fence, given_tools
         )
-        _fenced["evidence"] = _build_evidence_context(
-            case,
-            processing_mode=processing_mode,
-            user_query=user_message_safe,
-            provider_name=provider_name,
-            model_name=model_name,
-            char_budget_override=evidence_char_override,
-            given_tools=given_tools,
-            fence=fence,
+        _fenced["user_message"] = (
+            fence.element("user_message", capped_user) if capped_user else ""
         )
+        # The query and every runbook title and excerpt are caller-controlled
+        # (a personal or team runbook is user text), so the block is fenced
+        # with the others.
+        _fenced["kb_lookup"] = render_kb_lookup_block(kb_lookup, fence)
+
         # Conversation history — its fidelities, all fenced. ``floor`` is the
         # compact one, which always carries the latest turn; ``full`` is the
         # graduated transcript, or the SAME compact string once the case is
@@ -1088,21 +1162,49 @@ def build_investigation_context(
         )
         trimmed = not use_state_summary and _build_graduated_history(case, fence, False)
         _fenced["conversation_trimmed"] = trimmed or ""
-        _fenced["user_message"] = (
-            fence.element("user_message", capped_user) if capped_user else ""
+        reserve = budget.used_tokens + sum(
+            budget.count(text)
+            for text in _reserved_texts(
+                identity=identity,
+                core_context=_fenced["core_context"],
+                milestones_str=milestones_str,
+                inquiry_state_str=inquiry_state_str,
+                pending_action_str=pending_action_str,
+                feedback_str=feedback_str,
+                exclusions_str=exclusions_str,
+                fix_verification_str=fix_verification_str,
+                user_message_block=_fenced["user_message"],
+                kb_lookup_str=_fenced["kb_lookup"],
+                budget=budget,
+            ).values()
+            if text
         )
-        # The query and every runbook title and excerpt are caller-controlled
-        # (a personal or team runbook is user text), so the block is fenced
-        # with the others.
-        _fenced["kb_lookup"] = render_kb_lookup_block(kb_lookup, fence)
+        token_budget, head_limit = _evidence_bounds(
+            max(0, budget.limit_tokens - reserve),
+            budget.count(_fenced["conversation_floor"]),
+        )
+        evidence_head.clear()
+        _fenced["evidence"] = _build_evidence_context(
+            case,
+            processing_mode=processing_mode,
+            user_query=user_message_safe,
+            provider_name=provider_name,
+            model_name=model_name,
+            token_budget=token_budget,
+            given_tools=given_tools,
+            fence=fence,
+            current_turn_head=evidence_head,
+            head_limit=head_limit,
+            # Measured piece by piece, the allocator measures the whole: one
+            # token a piece covers a merge across a seam.
+            measure=lambda text: budget.count(text) + 1,
+        )
         # Tool output is file and web content (#3253).
         _fenced["tool_results"] = _render_gathered_results(gathered_results, fence)
         # Checked as one corpus; the parts are what the templates interpolate.
         return "\n\n".join(part for part in _fenced.values() if part)
 
-    render_fenced(_render_caller_controlled_blocks)
-    core_context = _fenced["core_context"]
-    evidence_str = _fenced["evidence"]
+    evidence_head: List[int] = []
 
     # 5. Causal graph (hypotheses ARE chains, methodology M3).
     # Rendered by _build_causal_graph_block — see its docstring for the
@@ -1220,7 +1322,6 @@ def build_investigation_context(
     # The state-summary mode used to be an inline second copy of
     # ``_build_compact_history``; it is now that function, so there is one
     # place the conversation channel is fenced rather than two (#1256).
-    recent_history = _fenced["conversation_full"]
 
     # 7. Knowledge Base Results
     # Cap individual solution text to prevent a single verbose runbook from
@@ -1398,14 +1499,20 @@ def build_investigation_context(
     # inside the shared fence. Empty string when the flag is off, the fetch
     # failed, or the case has no extracted entities — safe to always include
     # the key so templates can reference it unconditionally.
-    entity_highlights_str = _fenced["entity_highlights"]
-
     # Evidence-needs Phase 4 — demand-side pool block. Empty string when
     # the pool has no visible needs for this stage (progressive
     # activation; design §10.6).
     evidence_needs_str = _build_evidence_needs_block(case, narration_fold)
     # The fix, its legs and the open asks (#1906 D7): MITIGATION and TREATMENT.
     fix_verification_str = build_fix_verification_block(case, narration_fold)
+
+    # The fenced blocks render last, once every reserved section is built: the
+    # evidence block is sized from what they leave (#3252 review).
+    render_fenced(_render_caller_controlled_blocks)
+    core_context = _fenced["core_context"]
+    evidence_str = _fenced["evidence"]
+    recent_history = _fenced["conversation_full"]
+    entity_highlights_str = _fenced["entity_highlights"]
 
     # =====================================================================
     # Budget allocation
@@ -1438,6 +1545,7 @@ def build_investigation_context(
         entity_highlights_str=entity_highlights_str,
         fix_verification_str=fix_verification_str,
         kb_lookup_str=_fenced["kb_lookup"],
+        evidence_head_chars=evidence_head[0] if evidence_head else 0,
         tool_results_str=_fenced["tool_results"],
     )
     if ctx["tool_results"] == _SECTION_DROPPED_MARKER:

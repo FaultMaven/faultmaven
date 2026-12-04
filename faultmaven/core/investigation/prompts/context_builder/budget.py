@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -208,16 +208,21 @@ class TokenBudget:
         self.used_tokens = 0
         self._provider = provider_name
         self._model = model_name
+        self._counts: Dict[str, int] = {}
 
     def count(self, text: str) -> int:
-        """Size of *text* in tokens."""
+        """Size of *text* in tokens; a text is tokenized once per budget,
+        which lives for one context build (#3252 review: the evidence
+        allotment and the allocator measure the same sections)."""
         if not text:
             return 0
-        from faultmaven.utils.token_estimation import estimate_tokens
+        if text not in self._counts:
+            from faultmaven.utils.token_estimation import estimate_tokens
 
-        return estimate_tokens(
-            text, provider=self._provider or "local", model=self._model
-        )
+            self._counts[text] = estimate_tokens(
+                text, provider=self._provider or "local", model=self._model
+            )
+        return self._counts[text]
 
     def _truncate_to(self, text: str, token_limit: int, keep: str = "head") -> str:
         """Truncate *text* to ~``token_limit`` tokens with a marker.

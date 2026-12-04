@@ -205,7 +205,10 @@ does not apply. An unparseable id or a version above its ceiling takes
 that newest shape, which every measured model accepts. The thinking shape
 is the exception: no shape is accepted by every model, so an unparseable id
 is sent the configured `ANTHROPIC_THINKING_MODE`, and a parsed id above its
-ceiling is sent `adaptive` (#1756). Omitting `thinking` is not "off" on
+ceiling is sent `adaptive` (#1756). An echoed thinking block produced under another
+`system` or tool list (the tool loop's schema-only send) is removed before the
+send: the API refuses it (#3253); a refusal the digest did not predict is
+re-sent once without echoed thinking. Omitting `thinking` is not "off" on
 every model (opus-5-5, fable-5-1 and sonnet-5-5 then run adaptive), so a
 thinking-off request (#1800) sends the control measured for that exact model
 in `_THINKING_OFF_CONTROL`: `thinking: {"type": "disabled"}` on opus-5,
@@ -224,8 +227,12 @@ control. A sending role on such a model is warned at startup and reported by
 (`thinking_off_delivered()`, `config/thinking_off.py`, #3238). A tool call
 under `adaptive` (or `enabled` substituted to it) also carries the effort
 measured for its exact model in `_ADAPTIVE_EFFORT` (`medium` on sonnet-5-5,
-#3243); a model without a cell is sent none, so its thinking is bounded only
-by `max_tokens`, and is warned once per model id per process. Matrix and ceilings:
+`low` on opus-5-5, #3243); a model without a cell (fable-5-1 included) is
+sent none, so its thinking is bounded only by `max_tokens`. It is warned once
+per model id per process, and a role whose tool calls reach it (chat,
+investigation, structured output) is reported by
+`llm_adaptive_effort_measured` on `GET /admin/config/status`
+(`resolve_adaptive_effort`, `config/thinking_off.py`). Matrix and ceilings:
 `docs/reference/llm-model-capabilities.md` §"Anthropic request shape".
 
 ## Stop reasons and truncation

@@ -42,31 +42,64 @@ Two hard requirements follow:
 
 ## 2. Model: current-turn priority floor + graceful tiered fill
 
-Assembly renders a **reserved current-turn floor first**, then fills the
-remaining budget with the historical evidence tiers, which degrade gracefully
-(full structural index → summary) instead of dropping at a cliff.
+Assembly renders the **current-turn floor first**, then fills what it leaves
+with the historical evidence tiers, which degrade gracefully (full structural
+index → summary) instead of dropping at a cliff.
 
-### 2.1 Current-turn floor (reserved, highest priority, bounded)
+### 2.1 Current-turn floor (highest priority, bounded by the allotment)
 
 Current-turn items are the orphan `UploadedFile` rows with `uploaded_at_turn ==
-current_turn`. They are prioritized into a **reserved slice** of the budget
-(`current_turn_reserve_fraction`, default `0.5`, of the evidence budget,
-floored at one `max_chars_per_item`):
+current_turn`. They draw on the **whole** allotment of the evidence block,
+ahead of every historical item; no share of it is held back for history
+(#3252):
 
-- **Current-turn orphan files** render first, in a dedicated floor pass. Each one
-  is **always present**: rendered in full (structural index, per-item capped)
-  while the reserve has room — the *first* is guaranteed full even if it alone
-  exceeds the reserve — and otherwise as a **summary stub** (the `<uploaded_file>`
-  tag with `file_id`, `file_backed` when its file is stored, and a "use
-  search_file" note when the turn gives `search_file` and the file is stored; no
-  body, #2375). They are marked handled so the historical tiers neither
-  re-render nor drop them.
+- **Current-turn orphan files** render first, in a dedicated floor pass, in
+  upload order. Each one is **always present**: rendered in full (structural
+  index, per-item capped) while it fits the allotment, otherwise as a **summary
+  stub** (the `<uploaded_file>` tag with `file_id`, `file_backed` when its file
+  is stored, and a "use search_file" note when the turn gives `search_file` and
+  the file is stored; no body, #2375). Which ones render in full is chosen
+  **smallest first** in measured tokens, with every stub costed first, so one large file cannot
+  crowd out several small ones. At least one is in full: the smallest, when
+  none fits the cap, while it fits the head limit below. They are marked
+  handled so the historical tiers neither re-render nor drop them.
+
+The block is fitted in **tokens**, each piece measured with the prompt
+budget's own counter (one token more a piece, for a merge across a seam), to
+two bounds one function states and the section allocator grants
+(`_evidence_bounds`): the **cap**, the evidence fraction of what the reserved
+sections leave and no more than leaves the conversation its compact floor;
+and the **head limit** for this turn's files, what leaves the conversation
+the continuity the starvation trigger counts on ([Prompt Token Budget
+Allocation §5.1, §7](./prompt-token-budget-allocation.md)). Neither exceeds
+the section budget, all the allocator can grant. The compact
+history is rendered before the block, so both are known. The close tag and
+the omitted marker are reserved up front, and each entry is rendered,
+measured, and rolled back if it does not fit. A forced-full file is allowed
+only within the head limit; a stub past it is left out, and the files left
+out are named in the omitted marker as this turn's (`current_turn_count`,
+and `current_turn_file_ids` for the first 20, or as many as the head limit
+holds). The block never exceeds what the allocator grants, so the allocator
+does not cut it, while the head limit holds the block's envelope and a marker
+of counts alone (about 80 tokens); its cut of an evidence block remains as a
+net, logged as a warning.
 
 The guarantee is therefore: a current-turn item is **always present** (full
-within the reserve, summary beyond), never evicted by historical evidence, and
-the current-turn spend is **bounded** by the reserve (except the single
-guaranteed-full first orphan). This honors the prompt's `_FILE_SELECTION_DEFAULT`
-rule without letting current-turn input overflow the evidence budget.
+while it fits, summary beyond) or, past the head limit, **named as this
+turn's** in the omitted marker; it is never evicted by historical evidence. This honors the prompt's `_FILE_SELECTION_DEFAULT` rule
+without letting current-turn input overflow the evidence budget. History gets
+what this turn leaves, so on a turn whose uploads fill the allotment, history
+degrades to summaries; on a tool-less turn those are not recoverable by a
+search, and current-turn priority is the rule regardless.
+
+Before #3252 the floor was a reserve of half the allotment
+(`current_turn_reserve_fraction`), and it worked as a cap: a small paste
+uploaded beside a large log was stubbed once the log had spent the reserve,
+while older turns' evidence filled the room it left. The setting is removed.
+
+Before a case has any `Evidence` row (INQUIRY), the block renders the uploaded
+files alone, fitted the same way: this turn's files first, then earlier turns'
+files in what they leave, those never forced to full.
 
 Why the floor keys on the **file** and not on the `Evidence` row: the turn
 number advances before the prompt is built, and a file-backed `Evidence` row is
@@ -83,7 +116,7 @@ across all four shapes. `_evidence_data_turn` states the same invariant for the
 Scope note: the floor covers current-turn **file** items. Current-turn
 **engine-inferred** evidence (`source_file_id IS NULL`, the engine's own M6
 failed-treatment disconfirmation row) is rendered in Tier C under the shared budget, not
-the reserved floor.
+the floor.
 
 ### 2.2 Historical tiers (graceful fill of remaining budget)
 
@@ -131,7 +164,7 @@ fit is skipped. Historical
 orphans are filled **greedily, newest-first** — newer orphans are *attempted*
 before older ones, but this is a greedy fit, not a strict newest-wins policy: a
 large newer orphan may be skipped while a smaller older one fits. Current-turn
-items are unaffected by this — they are handled by the reserved floor (§2.1)
+items are unaffected by this — they are handled by the floor (§2.1)
 before the historical fill runs, so nothing here can evict them.
 
 ## 3. Token budget (model-aware)
@@ -142,7 +175,7 @@ The budget is derived from the active model, not a fixed character count.
   and computes the whole-prompt budget via `get_token_budget_for_provider`.
   `_build_evidence_context` receives the same values and sizes the evidence block
   as a fraction (`evidence_budget_fraction`, default `0.6`) of that prompt
-  budget, clamped to `[min_total_tokens, max_total_tokens]`.
+  budget, and no less than twice `max_chars_per_item`, so one full item fits.
 - Accounting is in **tokens** (via `faultmaven.utils.token_estimation`), with the
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
   (`max_chars_per_item`) still bounds any one structural index. What accompanies
@@ -155,11 +188,11 @@ The budget is derived from the active model, not a fixed character count.
   flat 16K-char cap — while a 6K-token Cohere/Fireworks budget yields a
   proportionally smaller, safe evidence block. The budget shrinks and grows with
   the model instead of being a single magic constant tuned for none of them.
-- Accounting stays character-based internally (the `TokenBudget` 4-chars≈1-token
-  approximation). When no `provider_name` is supplied (tests, internal callers),
-  the effective cap falls back to `max_total_chars` (default 16000) so existing
-  behavior and budget-squeeze tests are unchanged. The current-turn floor reserves
-  `current_turn_reserve_fraction` (default `0.5`) of the effective cap.
+- Under the allocator the block is fitted in tokens with the prompt budget's
+  counter (§2.1). When no token budget is supplied (tests, internal callers),
+  the cap is the model-aware budget above at 4 chars a token, and
+  `max_total_chars` (default 16000) only when no provider is named either.
+  The current-turn floor may spend the whole cap (§2.1).
 
 ## 4. Tool addressability of fresh uploads
 
@@ -197,18 +230,25 @@ same turn or a later one.
 ## 6. Invariants (for regression tests)
 
 - **INV-EC-1 (current-turn presence):** when one or more files are uploaded on
-  turn `T`, the rendered block at turn `T` contains **every** such file's
-  `file_id` (full or as a summary stub), even when the case already has `Evidence`
-  rows that fill the historical budget and even for multiple uploads in one turn.
-- **INV-EC-1b (current-turn bound):** total current-turn full-renders are bounded
-  by the reserve (except the single guaranteed-full first orphan); the block does
-  not overshoot the budget by an unbounded amount when many current-turn items
-  exist.
+  turn `T`, the rendered block at turn `T` accounts for **every** such file:
+  rendered (full or as a summary stub), or, past the head limit, counted in the
+  omitted marker's `current_turn_count` and named by `file_id` in its
+  `current_turn_file_ids`, the first 20 or as many as the head limit holds. This holds even when
+  the case already has `Evidence` rows that fill the historical budget, and for
+  multiple uploads in one turn. Every rendered element is closed.
+- **INV-EC-1b (current-turn bound):** current-turn files render in full ahead
+  of all historical evidence while they fit the block's cap; one that does not
+  fit degrades to a summary stub. Which files render in full is chosen
+  smallest-first; they are emitted in upload order. At least one current-turn
+  file renders in full, the smallest when none fits the cap, while it fits the
+  head limit; the block stays within the head limit, above the floor in §2.1,
+  and the section allocator does not cut it. No share of the cap is held back for historical
+  evidence.
 - **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
   it does not `break` and drop every lower-ranked item behind it.
 - **INV-EC-3 (graceful degrade):** a Tier-A evidence item that cannot be rendered
   in full downgrades to a Tier-B summary, and a current-turn orphan that cannot
-  fit the reserve degrades to a summary stub — rather than vanishing. Historical
+  fit the allotment degrades to a summary stub — rather than vanishing. Historical
   orphans are filled greedily newest-first (a large newer orphan may be skipped
   while a smaller older one fits — a greedy fit, not a strict newest-wins rule).
 - **INV-EC-4 (model-aware):** the evidence token budget scales with
