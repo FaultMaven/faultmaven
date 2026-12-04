@@ -1298,7 +1298,7 @@ async def get_env_config_status(
             config_hint=(
                 "False names the roles and models. Move the role to a model "
                 "listed in docs/reference/llm-model-capabilities.md "
-                '§"Adaptive thinking effort", set ANTHROPIC_THINKING_MODE=off, '
+                '§"What adaptive sends", set ANTHROPIC_THINKING_MODE=off, '
                 "or measure an effort and add it to the adapter's table."
             ),
         )
