@@ -1016,8 +1016,9 @@ class TestThinkingOffControl:
     # --- ON modes on tool calls are unchanged -----------------------------
 
     async def test_adaptive_above_the_floor_is_unchanged(self):
-        """Byte-identical to pre-#1800: adaptive, no output_config."""
-        body = await self._body("claude-opus-5-5", "adaptive", tool_choice="required")
+        """Byte-identical to pre-#1800 on a model with no effort cell:
+        adaptive, no output_config."""
+        body = await self._body("claude-fable-5-1", "adaptive", tool_choice="required")
 
         assert body["thinking"] == {"type": "adaptive"}
         assert set(body) == {
@@ -1135,7 +1136,8 @@ class TestThinkingOffControl:
 
     async def test_echoed_history_on_opus_5_5_keeps_the_on_param(self):
         """opus-5-5 never reaches the refusal (forcing is sent as auto), so
-        the ON param is sent beside the echo, unchanged."""
+        the ON param is sent beside the echo, with its measured effort, which
+        keeps thinking on, so the echoed blocks stay valid (#3243)."""
         body = await self._body(
             "claude-opus-5-5",
             "adaptive",
@@ -1144,7 +1146,7 @@ class TestThinkingOffControl:
         )
 
         assert body["thinking"] == {"type": "adaptive"}
-        assert "output_config" not in body
+        assert body["output_config"] == _EFFORT_LOW
 
     async def test_effort_low_is_sent_beside_echoed_thinking(self):
         """effort low keeps adaptive thinking on, so echoed blocks stay valid
@@ -1351,7 +1353,7 @@ class TestThinkingTokens:
         assert record.thinking_control == "output_config.effort=low"
 
     async def test_debug_line_names_an_on_mode(self, caplog):
-        provider = AnthropicProvider(_model_config("claude-opus-5-5", "adaptive"))
+        provider = AnthropicProvider(_model_config("claude-fable-5-1", "adaptive"))
         mock_session = _mock_aiohttp_session(_usage_resp())
         with (
             caplog.at_level("DEBUG"),
@@ -1529,12 +1531,20 @@ class TestAdaptiveEffort:
     async def test_model_without_a_cell_is_sent_no_effort_and_warned_once(self, caplog):
         with caplog.at_level("WARNING"):
             for _ in range(2):
-                body = await self._body("claude-opus-5-5", "adaptive")
+                body = await self._body("claude-fable-5-1", "adaptive")
 
         assert body["thinking"] == {"type": "adaptive"}
         assert "output_config" not in body
         (record,) = _unbounded_records(caplog)
-        assert "claude-opus-5-5" in record.getMessage()
+        assert "claude-fable-5-1" in record.getMessage()
+
+    async def test_opus_5_5_is_sent_its_measured_effort(self):
+        """Measured 2026-12-03/04: adaptive alone and with medium were cut on 9
+        of 10 calls, with low on none (#3243)."""
+        body = await self._body("claude-opus-5-5", "adaptive")
+
+        assert body["thinking"] == {"type": "adaptive"}
+        assert body["output_config"] == {"effort": "low"}
 
     async def test_debug_line_names_the_effort(self, caplog):
         with caplog.at_level("DEBUG"):

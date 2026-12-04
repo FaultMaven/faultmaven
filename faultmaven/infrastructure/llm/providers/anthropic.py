@@ -265,15 +265,28 @@ class AnthropicProvider(BaseLLMProvider):
     # default (high), never less thinking than medium. Later iterations echo
     # thinking blocks, which are valid on any call with thinking enabled; the
     # effort does not change that, and withholding it would send those
-    # iterations the measured cut-prone shape. `low` is the model's OFF
-    # control, so it would make adaptive mode the same as off here.
+    # iterations the measured cut-prone shape. `low` is the effort the
+    # model's OFF control sends; adaptive + low was not run on it.
+    # The same body, 2026-12-03/04, five calls per arm:
+    #   opus-5-5, adaptive alone: cut on 4 of 5 (one rep called a search
+    #     tool), 2420-3279 thinking tokens, about 66 s; adaptive + medium: cut
+    #     on 5 of 5. Adaptive + low: 0 of 5 cut, 719-1188 thinking, 4743-6090
+    #     output tokens, 37-49 s, each answering with the schema tool. `low` is
+    #     the effort its OFF control sends too, but adaptive + low still
+    #     thinks (above); thinking omitted + low was not run on this body.
+    #   fable-5-1: adaptive alone and adaptive + medium were both 0 of 5 cut,
+    #     but every rep called a search tool, so its answering call is
+    #     unmeasured: no cell.
     # Keyed and moved like _THINKING_OFF_CONTROL: an exact parsed (family,
     # version), and only on a measured cell, since an unmeasured effort could
     # 400 every call. Every other model is sent adaptive with no effort, as
-    # before, and is warned once per process (#3243 stays open for opus-5-5
-    # and fable-5-1). The effort also reaches an `enabled` call substituted to
-    # adaptive: ANTHROPIC_THINKING_BUDGET_TOKENS does not apply there.
+    # before, is warned once per process, and is reported by
+    # `llm_adaptive_effort_measured` on GET /admin/config/status
+    # (`adaptive_effort_bounded`). The effort also reaches an `enabled` call
+    # substituted to adaptive: ANTHROPIC_THINKING_BUDGET_TOKENS does not apply
+    # there.
     _ADAPTIVE_EFFORT = {
+        ("opus", (5, 5)): "low",
         ("sonnet", (5, 5)): "medium",
     }
     # Model ids whose request shape has been logged: one line per model id per
@@ -518,16 +531,14 @@ class AnthropicProvider(BaseLLMProvider):
         ``max_tokens``. An unknown mode
         is thinking off too, with the same naming.
         """
-        mode = self._configured_thinking_mode()
-        if mode in ("", "off"):
+        configured = self._configured_thinking_mode()
+        if configured in ("", "off"):
             return None
 
         # Send the shape this model accepts (#1756); the substituted mode's own
-        # guards below then apply. An unparseable id keeps the configured mode.
-        configured = mode
-        parsed = self._claude_version(model) is not None
-        if parsed and mode == "enabled" and not self._accepts_budget_tokens(model):
-            mode = "adaptive"
+        # guards below then apply.
+        mode = self._thinking_mode_for(model)
+        if mode != configured and mode == "adaptive":
             effort = self._adaptive_effort(model)
             self._log_thinking_substitution(
                 model,
@@ -538,10 +549,7 @@ class AnthropicProvider(BaseLLMProvider):
                 + "instead; ANTHROPIC_THINKING_BUDGET_TOKENS does not apply to "
                 "it (#1756)",
             )
-        elif (
-            parsed and mode == "adaptive" and not self._accepts_adaptive_thinking(model)
-        ):
-            mode = "enabled"
+        elif mode != configured and mode == "enabled":
             self._log_thinking_substitution(
                 model,
                 configured,
@@ -654,6 +662,31 @@ class AnthropicProvider(BaseLLMProvider):
             self._thinking_off_control(self._selected_model(model), None)
             is not _OFF_NONE_UNMEASURED
         )
+
+    def adaptive_effort_bounded(self, model: Optional[str] = None) -> bool:
+        """False when a tool call to *model* is sent adaptive thinking with no
+        effort: the configured mode resolves to adaptive on it (as
+        ``_resolve_thinking`` substitutes) and it has no ``_ADAPTIVE_EFFORT``
+        cell, so its thinking is bounded only by ``max_tokens`` (#3243). An
+        unparseable id is sent the configured mode and has no cell. Read by
+        ``GET /admin/config/status``."""
+        model = self._selected_model(model)
+        return (
+            self._thinking_mode_for(model) != "adaptive"
+            or self._adaptive_effort(model) is not None
+        )
+
+    def _thinking_mode_for(self, model: str) -> str:
+        """The thinking mode a tool call to *model* is sent: the configured
+        one, or the shape this model accepts in its place (#1756). An
+        unparseable id keeps the configured mode."""
+        mode = self._configured_thinking_mode()
+        if self._claude_version(model) is not None:
+            if mode == "enabled" and not self._accepts_budget_tokens(model):
+                return "adaptive"
+            if mode == "adaptive" and not self._accepts_adaptive_thinking(model):
+                return "enabled"
+        return mode
 
     def _selected_model(self, model: Optional[str]) -> str:
         """The model a call is sent to: the caller's, else the configured

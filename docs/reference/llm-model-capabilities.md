@@ -531,12 +531,31 @@ body:
 | model | adaptive thinking is sent with |
 |---|---|
 | `claude-sonnet-5-5` (any date suffix) | `output_config: {"effort": "medium"}` |
-| every other model | no effort: thinking is bounded only by `max_tokens` (a WARNING once per model per process) |
+| `claude-opus-5-5` (any date suffix) | `output_config: {"effort": "low"}`, the effort its thinking-off control sends. Adaptive + low still thinks (719–1188 thinking tokens, below); thinking omitted + low was not run on this request |
+| every other model, `claude-fable-5-1` and an unparseable id included | no effort: thinking is bounded only by `max_tokens`, and a cut answer has only the doubled-cap retry, which runs where it fits the turn (#3238). A WARNING once per model per process, and `llm_adaptive_effort_measured: false` on `GET /admin/config/status`, naming the roles and the model |
 
 `medium` was measured at `max_tokens` 8000 on one request; a smaller cap is
-not covered. `low` is the model's thinking-off control, so it would make the
-mode the same as off. Opus 5.5 and Fable 5.1 have no cell yet: each needs its
-own measurement (#3243).
+not covered. `low`, the effort sonnet-5-5's thinking-off control sends, was
+not run with adaptive on it.
+
+**Opus 5.5 and Fable 5.1, five calls per control (#3243).** Measured
+2026-12-03/04 on the same captured request (iteration 0, `max_tokens` 8000),
+with a one-off script (not committed), the controls interleaved, none retried:
+
+| model | control | cut at 8000 | thinking tokens | first move | elapsed |
+|---|---|---|---|---|---|
+| `claude-opus-5-5` | `thinking: {type: adaptive}` | 4 of 5 | 2420–3279 | the schema answer (one call: `search_file`, 13 s) | about 66 s |
+| `claude-opus-5-5` | adaptive + `effort: medium` | 5 of 5 | 2592–4082 | the schema answer | about 66 s |
+| `claude-opus-5-5` | adaptive + `effort: low` | 0 of 5 | 719–1188 | the schema answer (4743–6090 output tokens) | 37–49 s |
+| `claude-fable-5-1` | `thinking: {type: adaptive}` | 0 of 5 | 3841–5208 | `search_file` (1–3 calls) | 51–73 s |
+| `claude-fable-5-1` | adaptive + `effort: medium` | 0 of 5 | 2769–3796 | `search_file` (1 call) | 40–52 s |
+
+- On opus-5-5 `medium` does not bound the call. Each cut call wrote its
+  answer twice, as a text block and as the schema tool's `agent_response`,
+  and its schema answer lacked `state_updates`; thinking is one of several
+  contributors. The duplicate answer is #3258.
+- Fable 5.1 gathered evidence on every call, so its answering call, which
+  writes the schema answer, is not measured: it has no cell.
 
 `{type: disabled}` is a 400 on Opus 5.5 and Fable 5.1 ("`thinking.type.disabled`
 is not supported for this model. Use `thinking.type.adaptive` and
