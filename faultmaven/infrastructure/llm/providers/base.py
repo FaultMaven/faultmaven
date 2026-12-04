@@ -1010,6 +1010,13 @@ class BaseLLMProvider(ABC):
         ``GET /admin/config/status`` only."""
         return True
 
+    def adaptive_effort_bounded(self, model: Optional[str] = None) -> bool:
+        """Whether a tool call this provider sends with adaptive thinking to
+        *model* carries an effort that bounds it. A provider that can send
+        adaptive thinking with none overrides this (Anthropic, #3243). Read by
+        ``GET /admin/config/status`` only."""
+        return True
+
     def supports_engine_response_schemas(self, model: Optional[str] = None) -> bool:
         """Whether this provider/model can SERVE the investigation engine's schemas.
 

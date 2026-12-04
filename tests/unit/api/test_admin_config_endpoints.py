@@ -2165,6 +2165,18 @@ def _pure_settings_answer(feature: str, settings) -> bool:
             isinstance(model, str)
             and AnthropicProvider._thinking_off_cell(model) is not None
         )
+    if feature == "llm_adaptive_effort_measured":
+        # The obvious version: "the anchor model has a measured effort". It
+        # reports True on a process whose registry built nothing.
+        from faultmaven.infrastructure.llm.providers.anthropic import (
+            AnthropicProvider,
+        )
+
+        model = getattr(settings.llm, "anthropic_model", None)
+        return (
+            isinstance(model, str)
+            and AnthropicProvider._adaptive_effort(model) is not None
+        )
     raise AssertionError(f"no settings-only stand-in defined for {feature}")
 
 
@@ -2965,6 +2977,39 @@ def _scenario_llm_thinking_off_delivered(settings, app, monkeypatch, reality):
     )
 
 
+def _scenario_llm_adaptive_effort_measured(settings, app, monkeypatch, reality):
+    """The anchor on claude-sonnet-5-5 under adaptive thinking, which has a
+    measured effort (#3243). The runtime fact withheld: the provider registry
+    the composition root built, without which nothing can be checked."""
+    from types import SimpleNamespace
+
+    from faultmaven.infrastructure.llm.providers.anthropic import AnthropicProvider
+    from faultmaven.infrastructure.llm.providers.base import ProviderConfig
+
+    settings.llm.provider = MagicMock(value="anthropic")
+    settings.llm.anthropic_model = "claude-sonnet-5-5"
+    registry = MagicMock()
+    registry.get_provider_status.return_value = {"anthropic": {}}
+    registry.get_provider.return_value = AnthropicProvider(
+        ProviderConfig(
+            name="anthropic",
+            api_key="test-key",
+            models=["m"],
+            thinking_mode="adaptive",
+        )
+    )
+    monkeypatch.setattr(
+        app.state,
+        "di_container",
+        (
+            SimpleNamespace(llm_provider=SimpleNamespace(registry=registry))
+            if reality
+            else None
+        ),
+        raising=False,
+    )
+
+
 FEATURE_SCENARIOS = {
     "debug_endpoints": _scenario_debug_endpoints,
     "kb_prefetch": _scenario_kb_prefetch,
@@ -2977,6 +3022,7 @@ FEATURE_SCENARIOS = {
     "llm_usage_metering": _scenario_llm_usage_metering,
     "tls_root_set": _scenario_tls_root_set,
     "llm_thinking_off_delivered": _scenario_llm_thinking_off_delivered,
+    "llm_adaptive_effort_measured": _scenario_llm_adaptive_effort_measured,
 }
 
 
@@ -3663,6 +3709,53 @@ async def test_thinking_off_delivered_claims_only_the_claude_models(
     feature = result.features["llm_thinking_off_delivered"]
     assert feature.enabled is True
     assert feature.description.startswith("Every sending role on a Claude model")
+    assert "Other providers are not judged here." in feature.description
+
+
+@pytest.mark.asyncio
+async def test_adaptive_effort_unmeasured_names_the_roles_and_the_model(
+    mock_admin_user, mock_settings, rate_limited_app, monkeypatch
+):
+    """#3243: a model sent adaptive thinking with no effort is named."""
+    _scenario_llm_adaptive_effort_measured(
+        mock_settings, rate_limited_app, monkeypatch, True
+    )
+    mock_settings.llm.anthropic_model = "claude-fable-5-1"
+
+    with patch(SETTINGS_PATCH, return_value=mock_settings):
+        result = await get_env_config_status(
+            request=_request_for(rate_limited_app), current_user=mock_admin_user
+        )
+
+    feature = result.features["llm_adaptive_effort_measured"]
+    assert feature.enabled is False
+    assert "Adaptive thinking is sent with no effort to chat" in feature.description
+    assert "on anthropic/claude-fable-5-1:" in feature.description
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model,mode",
+    [("claude-sonnet-5-5", "adaptive"), ("claude-opus-5-5", "adaptive")]
+    + [("claude-fable-5-1", "off")],
+)
+async def test_adaptive_effort_measured_where_sent_or_not_adaptive(
+    mock_admin_user, mock_settings, rate_limited_app, monkeypatch, model, mode
+):
+    _scenario_llm_adaptive_effort_measured(
+        mock_settings, rate_limited_app, monkeypatch, True
+    )
+    mock_settings.llm.anthropic_model = model
+    registry = rate_limited_app.state.di_container.llm_provider.registry
+    registry.get_provider.return_value.config.thinking_mode = mode
+
+    with patch(SETTINGS_PATCH, return_value=mock_settings):
+        result = await get_env_config_status(
+            request=_request_for(rate_limited_app), current_user=mock_admin_user
+        )
+
+    feature = result.features["llm_adaptive_effort_measured"]
+    assert feature.enabled is True
     assert "Other providers are not judged here." in feature.description
 
 

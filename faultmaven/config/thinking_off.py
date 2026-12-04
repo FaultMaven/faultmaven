@@ -30,6 +30,12 @@ before anyone asks.
 
 It never raises. What it could not judge it returns as ``unknown``, so a
 reader can say "cannot be checked" instead of reading silence as success.
+
+The same walk answers the adaptive-thinking question (#3243): which roles
+send to a model a tool call reaches with adaptive thinking and no effort
+(``BaseLLMProvider.adaptive_effort_bounded``), reported as
+``llm_adaptive_effort_measured``. The verdict shape is shared:
+``undelivered`` lists the models whose probe answered False.
 """
 
 from __future__ import annotations
@@ -107,12 +113,24 @@ def resolve_thinking_off(llm: Any, registry: Any) -> ThinkingOffVerdict:
     """Judge every sending role. Only providers the registry built are asked:
     a role pinned to a provider that was not built is inert, and its calls go
     to the chain instead."""
+    return _resolve(llm, registry, "thinking_off_delivered", "thinking off")
+
+
+def resolve_adaptive_effort(llm: Any, registry: Any) -> ThinkingOffVerdict:
+    """Judge every sending role, as :func:`resolve_thinking_off` does, on
+    whether a tool call reaches its model with adaptive thinking and no
+    effort (#3243)."""
+    return _resolve(llm, registry, "adaptive_effort_bounded", "adaptive effort")
+
+
+def _resolve(llm: Any, registry: Any, probe_name: str, what: str) -> ThinkingOffVerdict:
     try:
         built = set(registry.get_provider_status())
         routes = _sent_routes(llm)
     except Exception as exc:  # advisory: never raises
         logger.warning(
-            "Could not resolve the roles to check thinking off against: %s",
+            "Could not resolve the roles to check %s against: %s",
+            what,
             exception_log_name(exc),
         )
         return ThinkingOffVerdict(unknown=("every role",))
@@ -124,11 +142,12 @@ def resolve_thinking_off(llm: Any, registry: Any) -> ThinkingOffVerdict:
             continue
         try:
             provider = registry.get_provider(provider_name)
-            probe = getattr(provider, "thinking_off_delivered", None)
+            probe = getattr(provider, probe_name, None)
             undelivered = probe is not None and probe(model) is False
         except Exception as exc:
             logger.warning(
-                "Could not tell whether thinking off reaches %s/%s: %s",
+                "Could not tell whether %s reaches %s/%s: %s",
+                what,
                 provider_name,
                 model,
                 exception_log_name(exc),

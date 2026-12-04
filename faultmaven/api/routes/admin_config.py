@@ -1259,6 +1259,50 @@ async def get_env_config_status(
             ),
         )
 
+        # Whether a tool call under adaptive thinking carries an effort
+        # measured for its model (#3243). One with none runs the model's
+        # default effort, bounded only by max_tokens: measured on sonnet-5-5
+        # and opus-5-5, that cut the answer on most calls.
+        from faultmaven.config.thinking_off import resolve_adaptive_effort
+
+        effort = (
+            resolve_adaptive_effort(settings.llm, registry)
+            if registry is not None
+            else None
+        )
+        parts = []
+        if effort is None:
+            parts.append("Cannot be checked: the provider registry is not built.")
+        else:
+            if effort.undelivered:
+                parts.append(
+                    "Adaptive thinking is sent with no effort to "
+                    + "; ".join(entry.describe() for entry in effort.undelivered)
+                    + ": none is measured for the model, so its thinking on a "
+                    "tool call is bounded only by max_tokens and can cut the "
+                    "answer there; the doubled-cap retry runs only where it "
+                    "fits the turn."
+                )
+            if effort.unknown:
+                parts.append("Cannot be checked for " + "; ".join(effort.unknown) + ".")
+            if effort.delivered:
+                parts.append(
+                    "No sending role's tool calls reach a model with adaptive "
+                    "thinking and no effort: the mode is not adaptive there, "
+                    "or the model has an effort measured for it. Other "
+                    "providers are not judged here."
+                )
+        features["llm_adaptive_effort_measured"] = FeatureStatus(
+            enabled=effort is not None and effort.delivered,
+            description=" ".join(parts),
+            config_hint=(
+                "False names the roles and models. Move the role to a model "
+                "listed in docs/reference/llm-model-capabilities.md "
+                '§"Adaptive thinking effort", set ANTHROPIC_THINKING_MODE=off, '
+                "or measure an effort and add it to the adapter's table."
+            ),
+        )
+
         # Whether a revocation survives a restart HERE (#828). Read off the
         # store this process actually resolved, not off DEPLOYMENT_MODE: the
         # composition root is what decides, and an operator cannot see which
