@@ -1220,7 +1220,8 @@ def _render_evidence_block(
                         if (uf.uploaded_at_turn == case.current_turn) is this_turn
                     ]
                     limit = head_limit if this_turn else allotment
-                    # Room for the close and a marker naming every file.
+                    # Room for the close and a marker naming every file; the
+                    # ids it names are settled against this turn's head limit.
                     base = measure(result)
                     shown, marker = _fit_omitted_marker(
                         fence,
@@ -1228,7 +1229,7 @@ def _render_evidence_block(
                         [str(uf.file_id) for uf in files_with_content],
                         given_tools,
                         measure,
-                        None if limit is None else limit - base,
+                        None if limit is None or not this_turn else limit - base,
                         close=close,
                         shown=shown,
                     )

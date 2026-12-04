@@ -41,7 +41,7 @@ _OPEN = re.compile(r"<(uploaded_file|evidence) [^>]*?(?<!/)>")
 _CLOSE = re.compile(r"</(uploaded_file|evidence) ")
 
 
-def _case(head: str, files: int, history: str, turns: int):
+def _case(head: str, files: int, history: str, turns: int, rows: int = 3):
     case = _make_case_with_evidence(
         [
             _make_evidence(
@@ -50,7 +50,7 @@ def _case(head: str, files: int, history: str, turns: int):
                 collected_at_turn=i + 1,
                 source_file_id=f"file_d0d0d0d0{i:04d}",
             )
-            for i in range(3)
+            for i in range(rows)
         ]
     )
     case.current_turn = turns + 1
@@ -135,6 +135,27 @@ def test_a_head_limit_too_small_for_a_stub_and_twenty_ids_is_not_cut(
     names as many ids as fit, with every count."""
     case, ids = _case(HEADS[head], files, HISTORIES["plain"], 2)
     _assert_fitted(case, ids, budget, caplog, every_id_shown=False)
+
+
+@pytest.mark.parametrize("budget", [2600, 3200])
+def test_a_case_without_evidence_names_this_turns_files_left_out(budget, caplog):
+    """With no Evidence rows, this turn's files past the cap but within the
+    head limit: the ids settled for them were shrunk again against the cap
+    by the earlier turns' pass, so they were counted but not named (review
+    of #3255)."""
+    case, ids = _case(HEADS["prose"], 30, HISTORIES["plain"], 2, rows=0)
+    _assert_fitted(case, ids, budget, caplog)
+    assert 'current_turn_count="' in _evidence(case, budget)
+
+
+def _evidence(case, budget):
+    return build_investigation_context(
+        case,
+        "why does the job fail? " * 40,
+        max_tokens=budget,
+        provider_name="openai",
+        model_name="gpt-4",
+    )["evidence"]
 
 
 def _hex_log() -> str:
