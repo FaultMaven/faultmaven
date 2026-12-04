@@ -213,12 +213,15 @@ OTHER_READERS: dict[tuple[str, str], tuple[int, str]] = {
         "faultmaven/modules/case/infrastructure/postgresql_hybrid_case_repository/rows.py",
         "_case_record_params",
     ): (2, _PERSISTENCE),
-    # The call's ``messages`` keyword, and (#1800) the converted request
-    # messages scanned for echoed thinking blocks before a thinking-off control.
+    # The call's ``messages`` keyword, (#1800) the converted request messages
+    # scanned for echoed thinking blocks before a thinking-off control, and
+    # (#3253) the same messages, whose echoed thinking blocks bound to another
+    # system or tool list are removed, and again, all of them, when the API
+    # refuses one the digest kept (#3253 net).
     (
         "faultmaven/infrastructure/llm/providers/anthropic.py",
         "AnthropicProvider._generate",
-    ): (2, _WIRE),
+    ): (4, _WIRE),
     # #2016: the raw llama.cpp fallback refuses a call that carries a
     # conversation (it takes one prompt) rather than send an empty one.
     (

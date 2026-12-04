@@ -584,6 +584,29 @@ call without thinking enabled, and that pairing was never measured, so such
 a call is sent no key, as before #1800. `effort: low` keeps adaptive thinking
 on, so echoed blocks stay valid beside it.
 
+**An echoed thinking block is bound to the `system` and `tools` it was made
+under (#3253).** Measured 2026-12-03 on `claude-sonnet-5-5` (#3244 round 3):
+the tool loop's schema-only iteration offers only the schema tool, and above
+the forcing ceiling its trailing instruction then names that tool, so both
+differ from the iterations whose blocks it echoes. The API answered 400
+"Invalid `signature` in `thinking` block. The block is bound to a different
+conversation ... The `system` prompt and the `tools` list both differ". The
+adapter stamps each reply that carries thinking with a digest of the `system`
+and `tools` it sent (`thinking_binding` in `provider_metadata`), and removes the
+thinking blocks of any echoed turn whose stamp differs from the request being
+sent; the turn keeps its text and `tool_use` blocks. Removal is the remedy the
+error names; the alternative it names, `thinking.block_binding`, needs a beta
+header and is not sent. A turn with no stamp is echoed as it is.
+
+Measured live 2026-12-03 on `claude-sonnet-5-5`, the captured refused request
+(three calls): unstripped at `effort: low` (the shipped thinking-off shape) was
+refused 400 the same way, so the shipped path reaches it whenever low still
+thinks; stripped, it was accepted at `effort: low` and at `adaptive` +
+`effort: medium`, each answering with the schema tool. The digest reads only
+`system` and `tools`, so a refusal it did not predict is answered by one
+re-send without the echoed thinking of every turn that holds other content;
+a second refusal is raised, as is the first when no such turn holds any.
+
 The control lowers thinking rather than removing it where the model allows
 no more: on Fable 5.1, `effort: low` gave 893 thinking tokens at the measured
 turn, on Sonnet 5.5 865–1124 on 2 of 5 calls, and an unmeasured model may

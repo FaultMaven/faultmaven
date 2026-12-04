@@ -205,7 +205,10 @@ does not apply. An unparseable id or a version above its ceiling takes
 that newest shape, which every measured model accepts. The thinking shape
 is the exception: no shape is accepted by every model, so an unparseable id
 is sent the configured `ANTHROPIC_THINKING_MODE`, and a parsed id above its
-ceiling is sent `adaptive` (#1756). Omitting `thinking` is not "off" on
+ceiling is sent `adaptive` (#1756). An echoed thinking block produced under another
+`system` or tool list (the tool loop's schema-only send) is removed before the
+send: the API refuses it (#3253); a refusal the digest did not predict is
+re-sent once without echoed thinking. Omitting `thinking` is not "off" on
 every model (opus-5-5, fable-5-1 and sonnet-5-5 then run adaptive), so a
 thinking-off request (#1800) sends the control measured for that exact model
 in `_THINKING_OFF_CONTROL`: `thinking: {"type": "disabled"}` on opus-5,
