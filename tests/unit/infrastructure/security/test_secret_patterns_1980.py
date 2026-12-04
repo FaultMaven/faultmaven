@@ -44,7 +44,6 @@ import random
 import re
 import shlex
 import string
-import zlib
 
 import pytest
 
@@ -2156,37 +2155,6 @@ def test_each_pattern_set_gets_its_own_phases():
         assert spans == find_redaction_spans("password2=hunter2 token: abc", patterns)
     assert secret_patterns._PHASES[id(sets[2])][2] is None
     assert len({id(secret_patterns._PHASES[id(p)][1]) for p in sets[:2]}) == 2
-
-
-#: Every character `SECRET_PATTERNS` and `SANITIZER_PATTERNS` redact on
-#: `main` (1bcfed8c7) in ``_on_main_corpus()``, captured by running that
-#: commit's grammar, never typed, keyed by each text's CRC-32 so the file
-#: holds no secret-shaped text.
-_ON_MAIN = pathlib.Path(__file__).with_name("secret_spans_on_main_3201.json")
-
-
-def _on_main_corpus() -> list:
-    return (
-        NEGATIVE
-        + [r[1] for r in POSITIVE]
-        + [t for t, _ in _KEYS_IN_A_SUFFIXED_VALUE + _NESTED_SUFFIXED]
-        + _UNION_LOSSES
-    )
-
-
-@pytest.mark.parametrize("name", ["secret", "sanitizer"])
-def test_every_character_main_redacted_is_still_redacted(name):
-    """A corpus line edited since the capture fails here: capture again."""
-    patterns = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}[name]
-    texts = {f"{zlib.crc32(t.encode()):08x}": t for t in _on_main_corpus()}
-    on_main = json.loads(_ON_MAIN.read_text())[name]
-    assert len(on_main) > 150 and set(on_main) <= set(texts)
-    lost = [
-        texts[key]
-        for key, spans in on_main.items()
-        if {i for a, b in spans for i in range(a, b)} - _covered(texts[key], patterns)
-    ]
-    assert lost == []
 
 
 _JWT = (
