@@ -413,7 +413,8 @@ That is a documented non-goal, not an oversight:
   section budget is at least `min_viable`. Pass A grants evidence first. Its
   floor is this turn's files (#3252), but never more than leaves the
   conversation its compact render, up to `min_viable − max_chars_per_item/4`
-  tokens of the section budget, nor less than `max_chars_per_item/4`. So the
+  tokens of the section budget, nor less than `max_chars_per_item/4` (the
+  section budget itself when that is smaller). So the
   conversation receives its compact render or at least
   `min_viable − max_chars_per_item/4` tokens of continuity — **500 at the
   shipped defaults** (1500 − 4000/4). Evidence and

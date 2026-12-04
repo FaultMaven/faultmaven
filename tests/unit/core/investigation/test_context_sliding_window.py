@@ -2364,7 +2364,8 @@ class TestCurrentTurnFloor:
         [
             # Sized from the whole budget, the 5th was cut (review of #3255).
             ("a" * 4000, 5, 8000, None, "H" * 600, False),
-            # A head over the evidence cap: the cut kept it less its marker.
+            # A head over the evidence cap: an allocator cut used to keep it
+            # less its marker.
             ("ab12 " * 800, 3, 6000, "openai", "H" * 600, False),
             # About 1.7 chars a token: fitted at 4, the block overran its cap.
             ("kv=1 " * 800, 5, 12000, "openai", "H" * 600, False),
@@ -2389,10 +2390,9 @@ class TestCurrentTurnFloor:
     def test_every_file_of_this_turn_reaches_the_assembled_prompt(
         self, filler, files, max_tokens, provider, history, all_full
     ):
-        """INV-EC-1 end to end: the block is sized from what the reserved
-        sections leave and re-fitted to its measured tokens, and the
-        allocator's cut falls after this turn's files, so every current-turn
-        element arrives whole (#3252 review)."""
+        """INV-EC-1 end to end: the block is fitted, in the allocator's own
+        token counts, to the bounds it grants, so the allocator never cuts it
+        and every current-turn element arrives whole (#3252 review)."""
         from faultmaven.core.investigation.prompts.context_builder.assembly import (
             build_investigation_context,
         )

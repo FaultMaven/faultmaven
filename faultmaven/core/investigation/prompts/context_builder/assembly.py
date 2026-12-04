@@ -402,14 +402,18 @@ def _evidence_bounds(section_budget: int, compact_tokens: int) -> Tuple[int, int
       compact render, up to ``min_viable`` less one item, the continuity the
       starvation trigger counts on (§7).
 
-    Neither under one item (INV-1)."""
+    Neither under one item (INV-1), nor over the section budget, all that
+    pass A can grant."""
     item = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4
     continuity = min(compact_tokens, max(0, _min_viable_tokens() - item))
     cap = min(
         int(section_budget * _evidence_fraction()),
         section_budget - min(compact_tokens, section_budget),
     )
-    return max(item, cap), max(item, section_budget - continuity)
+    return (
+        min(section_budget, max(item, cap)),
+        min(section_budget, max(item, section_budget - continuity)),
+    )
 
 
 def _allocate_sections(
@@ -499,16 +503,17 @@ def _allocate_sections(
     evidence_tokens = budget.count(evidence_str) if evidence_str else 0
     # Evidence, granted FIRST in pass A (priority #1). The renderer fitted the
     # block to these same bounds, in this budget's own counts, so it is never
-    # cut here: its floor is the head holding this turn's files, and when that
-    # head is past the cap (so nothing else of the block was rendered), the
-    # whole block, which the renderer kept within the head limit (#3252).
+    # cut here: its floor is the head holding this turn's files, and when the
+    # block is past the cap (only the forced-full file of this turn's puts it
+    # there), the whole block, which the renderer kept within the head limit
+    # (#3252).
     evidence_cap, head_limit = _evidence_bounds(section_budget, compact_tokens)
     evidence_head = evidence_str[:evidence_head_chars]
     head_tokens = budget.count(evidence_head) if evidence_head else 0
     evidence_floor = max(
         EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4, min(head_tokens, head_limit)
     )
-    if head_tokens > evidence_cap:
+    if evidence_tokens > evidence_cap:
         evidence_floor = max(evidence_floor, head_limit)
     evidence_floor = min(evidence_tokens, evidence_floor)
 

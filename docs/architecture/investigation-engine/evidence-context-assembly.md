@@ -59,7 +59,7 @@ ahead of every historical item; no share of it is held back for history
   stub** (the `<uploaded_file>` tag with `file_id`, `file_backed` when its file
   is stored, and a "use search_file" note when the turn gives `search_file` and
   the file is stored; no body, #2375). Which ones render in full is chosen
-  **smallest first**, with every stub costed first, so one large file cannot
+  **smallest first** in measured tokens, with every stub costed first, so one large file cannot
   crowd out several small ones. At least one is in full: the smallest, when
   none fits the cap, while it fits the head limit below. They are marked
   handled so the historical tiers neither re-render nor drop them.
@@ -71,7 +71,8 @@ two bounds one function states and the section allocator grants
 sections leave and no more than leaves the conversation its compact floor;
 and the **head limit** for this turn's files, what leaves the conversation
 the continuity the starvation trigger counts on ([Prompt Token Budget
-Allocation §5.1, §7](./prompt-token-budget-allocation.md)). The compact
+Allocation §5.1, §7](./prompt-token-budget-allocation.md)). Neither exceeds
+the section budget, all the allocator can grant. The compact
 history is rendered before the block, so both are known. The close tag and
 the omitted marker are reserved up front, and each entry is rendered,
 measured, and rolled back if it does not fit. A forced-full file is allowed
@@ -189,7 +190,8 @@ The budget is derived from the active model, not a fixed character count.
   the model instead of being a single magic constant tuned for none of them.
 - Under the allocator the block is fitted in tokens with the prompt budget's
   counter (§2.1). When no token budget is supplied (tests, internal callers),
-  the cap falls back to `max_total_chars` (default 16000) at 4 chars a token.
+  the cap is the model-aware budget above at 4 chars a token, and
+  `max_total_chars` (default 16000) only when no provider is named either.
   The current-turn floor may spend the whole cap (§2.1).
 
 ## 4. Tool addressability of fresh uploads

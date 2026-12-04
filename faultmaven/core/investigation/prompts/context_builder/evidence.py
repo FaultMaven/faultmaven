@@ -1102,8 +1102,9 @@ def _render_files_fitted(
     room -= sum(stubs[:kept])
     hard = None if limit is None else limit - sum(stubs[:kept])
     in_full: set[int] = set()
-    for i in sorted(range(kept), key=lambda i: (len(renders[i][0]), i)):
-        extra = measure(renders[i][0]) - stubs[i]
+    fulls = [measure(full) for full, _ in renders[:kept]]
+    for i in sorted(range(kept), key=lambda i: (fulls[i], i)):
+        extra = fulls[i] - stubs[i]
         if extra <= room or (
             one_in_full and not in_full and (hard is None or extra <= hard)
         ):
@@ -1302,11 +1303,9 @@ def _render_evidence_block(
 
     # Model-aware budget; falls back to the module-level char cap when the
     # provider is unknown (read live so test monkeypatching still drives it).
-    # Under the allocator, the caller passes the evidence section's actual
-    # allotment (char_budget_override) so the block sizes itself to what it will
-    # be granted — not the full model budget — avoiding the double-budget where
-    # evidence self-sizes large and is then re-truncated, and so this turn's
-    # uploads below are fitted to the real allotment (INV-1).
+    # Under the allocator, the caller passes the bounds it will grant, in its
+    # own token counts (``token_budget``, ``head_limit`` and ``measure``), so the
+    # block fits what it will be granted and is never re-truncated (INV-EC-1b).
 
     # Directed-analysis index+stub: in DA turns, historical evidence carries only
     # its addressable stub + search_map, not the large <file_extract> body — the

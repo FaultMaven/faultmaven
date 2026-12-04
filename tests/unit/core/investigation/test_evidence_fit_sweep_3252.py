@@ -10,6 +10,7 @@ as this turn's.
 from __future__ import annotations
 
 import logging
+import random
 import re
 from datetime import UTC, datetime
 
@@ -76,20 +77,11 @@ def _case(head: str, files: int, history: str, turns: int):
     return case, ids
 
 
-@pytest.mark.parametrize("budget", [2600, 6000, 16000])
-@pytest.mark.parametrize("turns", [2, 30])
-@pytest.mark.parametrize("files", [1, 5, 30])
-@pytest.mark.parametrize("history", list(HISTORIES))
-@pytest.mark.parametrize("head", list(HEADS))
-def test_the_allocator_never_cuts_the_evidence_block(
-    head, history, files, turns, budget, caplog
-):
-    case, ids = _case(HEADS[head], files, HISTORIES[history], turns)
-
+def _assert_fitted(case, ids, budget, caplog, message="why does the job fail? " * 40):
     with caplog.at_level(logging.WARNING):
         ctx = build_investigation_context(
             case,
-            "why does the job fail? " * 40,
+            message,
             max_tokens=budget,
             provider_name="openai",
             model_name="gpt-4",
@@ -98,6 +90,7 @@ def test_the_allocator_never_cuts_the_evidence_block(
     assert not any(
         "Evidence block cut by the allocator" in r.getMessage() for r in caplog.records
     )
+    caplog.clear()
     evidence = ctx["evidence"]
     if not evidence:  # the starvation fallback renders its own stub slot
         return
@@ -107,3 +100,101 @@ def test_the_allocator_never_cuts_the_evidence_block(
         assert f'current_turn_count="{len(missing)}"' in evidence
         named = re.search(r'current_turn_file_ids="([^"]*)"', evidence)
         assert named and named.group(1).split() == missing[:20]
+
+
+@pytest.mark.parametrize("budget", [2600, 6000, 16000])
+@pytest.mark.parametrize("turns", [2, 30])
+@pytest.mark.parametrize("files", [1, 5, 30])
+@pytest.mark.parametrize("history", list(HISTORIES))
+@pytest.mark.parametrize("head", list(HEADS))
+def test_the_allocator_never_cuts_the_evidence_block(
+    head, history, files, turns, budget, caplog
+):
+    case, ids = _case(HEADS[head], files, HISTORIES[history], turns)
+    _assert_fitted(case, ids, budget, caplog)
+
+
+def _hex_log() -> str:
+    rng = random.Random(1)
+    return "".join(
+        f"ts=2026-12-0{i % 9 + 1}T00:{i % 60:02d} req={rng.getrandbits(48):012x}"
+        f" span={rng.getrandbits(32):08x} status=503\n"
+        for i in range(200)
+    )
+
+
+class _Frozen(datetime):
+    """A fixed clock: a stamped log renders its ``age``, so the edge below
+    moves with the wall clock."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 10, 12, 0, tzinfo=tz)
+
+
+def test_a_head_within_the_cap_whose_block_is_past_it_is_granted_whole(
+    caplog, monkeypatch
+):
+    """A head at or under the cap, with the close tag and the marker taking
+    the block past it, was cut at the head and this turn's files lost
+    (review of #3255): stepped a character at a time across that edge, which
+    the allocator's old condition cut at five of these lengths."""
+    from faultmaven.core.investigation.prompts.context_builder import evidence
+
+    monkeypatch.setattr(evidence, "datetime", _Frozen)
+    log = _hex_log()
+    for length in range(4030, 4125):
+        case, ids = _case(log[:length], 3, HISTORIES["plain"], 2)
+        _assert_fitted(case, ids, 4500, caplog)
+
+
+@pytest.mark.parametrize("budget", [2000, 3000, 3800])
+def test_a_raised_item_cap_never_bounds_the_block_past_the_section_budget(
+    budget, monkeypatch, caplog
+):
+    """With ``EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM`` raised, one item can be
+    more than the section budget; the bounds stay within it (review of
+    #3255)."""
+    from faultmaven.core.investigation.prompts.context_builder import (
+        assembly,
+        evidence,
+    )
+
+    for module in (assembly, evidence):
+        monkeypatch.setattr(module, "EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM", 16000)
+    case, ids = _case(HEADS["prose"], 5, HISTORIES["plain"], 2)
+    _assert_fitted(case, ids, budget, caplog)
+
+
+def test_smallest_first_is_chosen_in_measured_tokens():
+    """With room for one in full, the file that costs fewer tokens is it, not
+    the one with fewer characters (review of #3255)."""
+    from faultmaven.core.investigation.prompts.context_builder.evidence import (
+        _render_files_fitted,
+    )
+    from faultmaven.core.investigation.prompts.fence import PromptFence, mint_token
+    from tests.unit.core.investigation.given_tools import NO_TOOLS
+
+    def measure(text: str) -> int:  # one a CJK character, a quarter an ASCII one
+        return sum(1 if ord(ch) > 0x2000 else 0.25 for ch in text).__ceil__()
+
+    dense, _ = _case(HEADS["cjk"][:1000], 1, HISTORIES["plain"], 2)
+    cheap, _ = _case("The pods restarted. " * 150, 1, HISTORIES["plain"], 2)
+    files = [dense.uploaded_files[-1], cheap.uploaded_files[-1]]
+    files[1].file_id = "file_60e0e0e09999"
+
+    text, left_out = _render_files_fitted(
+        files,
+        0,
+        None,
+        {},
+        dense.current_turn,
+        PromptFence(mint_token()),
+        NO_TOOLS,
+        measure,
+        one_in_full=True,
+    )
+
+    assert left_out == []
+    assert "The pods restarted." in text
+    assert HEADS["cjk"][:50] not in text
