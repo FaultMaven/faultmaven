@@ -353,7 +353,7 @@ unless it is at or below the entry). Otherwise:
   prefix is unchanged. It sits in `system` rather than in a message because
   the tool loop resends its message list on every iteration.
 - **The reply is also written as text under adaptive thinking (#3258).** On
-  `claude-opus-5-5` and `claude-sonnet-5-5` with thinking on, a schema answer
+  `claude-opus-5-5` and `claude-sonnet-5-5` under adaptive, a schema answer
   sent under the multi-tool sentence carries a text block before the tool
   call, holding the same reply as the tool's `agent_response`. Measured
   2026-12-03/04 on the captured request of the #3238 tables below, with a
@@ -361,25 +361,27 @@ unless it is at or below the entry). Otherwise:
   16 of 16 schema answers: equal length in the 14 on opus-5-5 at adaptive,
   adaptive + medium and adaptive + low (#3243), and byte-identical in one call
   each on opus-5-5 at adaptive + low and sonnet-5-5 at adaptive + medium.
-  Rewording did not remove it, in 5 of 5 calls at those efforts, all
-  byte-identical. One sentence said that text outside a tool call is discarded
-  and never shown (2 calls on opus-5-5, 1 on sonnet-5-5). The other added that
-  the reply is the schema tool's `agent_response` field (2 calls on
-  opus-5-5). Output tokens showed no visible effect: opus-5-5 gave 4809–5978
-  under them, against 5095 under the shipped sentence and 4743–6090 across
-  the five #3243 adaptive + low calls; sonnet-5-5 gave 5232 against 5248.
-  With thinking off (`effort: low`, sent under the default `off` mode), the one
-  call per model measured (the #1800 and #3238 tables below) answered with
-  `tool_use` alone.
+  Rewording did not remove it, in 5 of 5 calls (opus-5-5 at adaptive + low,
+  sonnet-5-5 at adaptive + medium), all byte-identical. One sentence said that
+  text outside a tool call is discarded and never shown (2 calls on opus-5-5,
+  1 on sonnet-5-5). The other added that the reply is the schema tool's
+  `agent_response` field (2 calls on opus-5-5). Output tokens showed no
+  visible effect: opus-5-5 gave 4809–5978 under them, against 5095 under the
+  shipped sentence and 4743–6090 across the five #3243 adaptive + low calls;
+  sonnet-5-5 gave 5232 against 5248. With thinking off (`effort: low`, sent
+  under the default `off` mode), the one call per model whose content blocks
+  were recorded answered with `tool_use` alone (the #1800 table below, on its
+  own request, and the #3238 table).
 
   Nothing is lost: when a reply carries the schema tool call, the engine reads
   only that call's arguments, and the text beside it is dropped. The cost is
-  the duplicate's output: an estimated 12–15% of each call's output tokens in
-  this round's 7 calls (from its characters at about 4 per token). No call
-  measured at the efforts adaptive sends (#3243: low on opus-5-5, medium on
-  sonnet-5-5) was cut. Not measured: `claude-fable-5-1` (its answering call has
-  no cell, below), the named-tool sentence, which the tool loop's schema-only
-  iteration sends, and a `tool_choice="auto"` turn, which carries no sentence.
+  the duplicate's output: an estimated 12–15% (rounded) of each call's output
+  tokens in this round's 7 calls (from its characters at about 4 per token).
+  No call measured at the efforts adaptive sends (#3243: low on opus-5-5,
+  medium on sonnet-5-5) was cut. Not measured: `claude-fable-5-1` (its
+  answering call has no cell, below), the named-tool sentence, which a call
+  offering one tool sends (the single shot, the tool loop's schema-only
+  iteration), and a `tool_choice="auto"` turn, which carries no sentence.
 - **`auto` asks; it does not force.** A reply can still carry no tool call.
   The engine decides from the reply (#1755): a forced call's reply with no tool
   call, whose stop reason is neither `MAX_TOKENS` nor `CONTENT_FILTER` (with no
