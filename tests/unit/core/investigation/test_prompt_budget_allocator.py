@@ -625,6 +625,7 @@ def _pressure_case():
     a twelve-turn history, a journal and KB runbooks."""
     evs = [
         t._make_evidence(
+            evidence_id=f"ev_{i:012x}",
             summary=f"ev {i}",
             extract=f"LOGLINE {i} " * 600,
             source_file_id=f"file_{i:012x}",
@@ -670,12 +671,18 @@ def test_no_section_vanishes_unmarked_on_the_assembled_prompt(monkeypatch):
     from faultmaven.core.investigation.prompts import fence
     from faultmaven.core.investigation.prompts.context_builder import assembly as cb
     from faultmaven.core.investigation.prompts.templates import assembly as tp
+    from faultmaven.core.investigation.prompts.templates import fallback
 
-    # The per-render fence token moves the reserve by up to 25 tokens a call,
-    # and the squeeze strip is narrower: unpinned, a run may never land in it.
-    # Pinned, the strip is fixed, so a template change that empties it fails
-    # on the PR that causes it. (00000000 collides with the case's file ids.)
+    # The per-render fence token (its encoding moves the reserve by up to about
+    # 25 tokens a call) and the evidence ids (a global counter whose start
+    # depends on test order) both move the targets where a section is squeezed
+    # to the marker. Both are fixed here, so a template change that leaves no
+    # squeezed target fails on the PR that causes it; the CURRENT_TIME line
+    # varies but holds its token count. a1b2c3d4 encodes to the most tokens of
+    # the values tried, the widest reserve; another value moves the boundary.
+    # 00000000 collides with the case's file and evidence ids.
     monkeypatch.setattr(fence, "mint_token", lambda: "a1b2c3d4")
+    monkeypatch.setattr(fallback, "mint_token", lambda: "a1b2c3d4")
 
     settings = get_settings()
     real_allocate = cb._allocate_sections
