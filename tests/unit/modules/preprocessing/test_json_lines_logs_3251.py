@@ -666,22 +666,23 @@ async def test_a_near_miss_json_upload_keeps_a_configs_redaction(lines, method):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("filename", ["app.jsonl", MINTED])
+@pytest.mark.parametrize("filename", ["app.jsonl", "app.json"])
 @pytest.mark.parametrize(
     "record",
     [
         {"level": "info", "msg": "comment created", "comment_id": "c9"},
         {"levelname": "INFO", "message": "task done", "task_id": "t1"},
+        # Sleuth / Brave tracing context, on every line of the log.
+        {"level": "INFO", "message": "ok", "traceId": "5c1b", "spanId": "9a"},
     ],
-    ids=["comment", "celery-task"],
+    ids=["comment", "celery-task", "sleuth"],
 )
 def test_a_log_with_its_own_parent_id_is_a_log(record, filename):
-    """An application's ``parent_id`` (a comment's, a task's) is not a parent
-    span's; only beside a span's own keys does it make the record a span."""
+    """A parent id on a log line (an application's own, or a tracer's beside
+    its span id) does not make it a span; a parent span key does."""
     content = _records(lambda i: {"time": _iso(i), **record, "parent_id": "p1"})
-    source = PASTE if filename == MINTED else FILE
 
-    result = DataClassifier().classify(filename, content, source_metadata=source)
+    result = DataClassifier().classify(filename, content, source_metadata=FILE)
 
     assert _typed_a_log(result)
 
