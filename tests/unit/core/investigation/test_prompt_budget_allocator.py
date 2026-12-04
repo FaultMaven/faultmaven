@@ -674,13 +674,16 @@ def test_no_section_vanishes_unmarked_on_the_assembled_prompt(monkeypatch):
     from faultmaven.core.investigation.prompts.templates import fallback
 
     # The per-render fence token (its encoding moves the reserve by up to about
-    # 25 tokens a call) and the evidence ids (a global counter whose start
+    # 35 tokens a call) and the evidence ids (a global counter whose start
     # depends on test order) both move the targets where a section is squeezed
     # to the marker. Both are fixed here, so a template change that leaves no
     # squeezed target fails on the PR that causes it; the CURRENT_TIME line
-    # varies but holds its token count. a1b2c3d4 encodes to the most tokens of
-    # the values tried, the widest reserve; another value moves the boundary.
-    # 00000000 collides with the case's file and evidence ids.
+    # varies but holds its token count except at a whole second. a1b2c3d4
+    # encodes to the most tokens of the values tried, the widest reserve;
+    # another value moves the boundary. 00000000 collides with the case's file
+    # and evidence ids. The fallback pin only makes the fallback text
+    # deterministic: the fallback is chosen before it renders, and the sweep
+    # discards its text.
     monkeypatch.setattr(fence, "mint_token", lambda: "a1b2c3d4")
     monkeypatch.setattr(fallback, "mint_token", lambda: "a1b2c3d4")
 
