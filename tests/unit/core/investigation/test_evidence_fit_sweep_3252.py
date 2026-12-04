@@ -3,8 +3,8 @@ the allocator never cuts it, across head density, history density, file
 count, conversation length and budget.
 
 Every element the block renders is closed, and every file uploaded this turn
-is rendered or counted (and, among the first 20, named while the head limit
-holds them) in the omitted marker as this turn's.
+is rendered or counted (and, among the first 20, named while the room set
+aside for their ids holds them) in the omitted marker as this turn's.
 """
 
 from __future__ import annotations

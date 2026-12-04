@@ -83,7 +83,8 @@ only within the head limit; a stub past it is left out, and the files left
 out are named in the omitted marker as this turn's (`current_turn_count`,
 and `current_turn_file_ids` for as many of the first 20 as the room set
 aside holds: fewer when the ids left out cost more tokens than the ones that
-room was measured on, even where the block has room to spare). The block never exceeds what the allocator grants, so the allocator
+room was measured on, even where the block has room to spare, and never
+more than that measure named). The block never exceeds what the allocator grants, so the allocator
 does not cut it, while the head limit holds the block's envelope and a marker
 of counts alone (about 80 tokens); its cut of an evidence block remains as a
 net, logged as a warning.

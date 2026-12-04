@@ -1253,9 +1253,9 @@ def _render_evidence_block(
                     # turn's group holds a marker counting the earlier turns'
                     # files; a later group, the one naming this turn's files
                     # left out. The marker's room for the group's own files is
-                    # set aside only when one is left out (#3264), and this
-                    # turn's group settles the ids it names against the head
-                    # limit.
+                    # set aside only when one is left out (#3264), measured
+                    # within the head limit, and this turn's group settles the
+                    # ids it names within that room.
                     named = [str(uf.file_id) for uf in left_out[True]]
                     n_rest = len(files_with_content) - len(group) if this_turn else 0
                     now = measure(
@@ -1475,7 +1475,8 @@ def _render_evidence_block(
         # The marker names this turn's files left out by id. ``total`` holds
         # it counting alone; the room its ids add is set aside only when a
         # file is left out, once, measured on this turn's first files within
-        # the head limit, and the ids named are settled within it (#3264).
+        # the head limit, and the ids named are settled within that room
+        # (#3264).
         def marker_room() -> int:
             nonlocal shown_ids
             shown_ids, named = _fit_omitted_marker(
