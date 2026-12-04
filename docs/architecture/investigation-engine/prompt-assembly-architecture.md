@@ -118,7 +118,7 @@ The INQUIRY template includes a SEARCHING UPLOADED FILES block that codifies thi
 | Tool loop | the names of `StructuredOutputGenerator.build_da_tool_schemas()` (the `tools=` the loop sends), via `given_tools()` |
 | Single-shot route (nothing to search, fm#1116) | `NO_TOOLS` |
 | DA provider without tool calling | `NO_TOOLS` (`given_tools()` reads `_da_provider_supports_tools()`, the Layer-1 pre-check's predicate) |
-| `ToolCallingUnsupportedError` fallback | `NO_TOOLS` (the caller's `fallback_prompt_builder`) |
+| `ToolCallingUnsupportedError` fallback | `NO_TOOLS` (the caller's `fallback_prompt_builder`, which carries the loop's tool results unnamed, #3253) |
 | #662 minimal retry | `NO_TOOLS` (`get_fallback_prompt_for_case(..., given_tools=NO_TOOLS)`) |
 | Terminal Q&A | `given_tools(allowed=TERMINAL_QA_TOOLS)`: the registered read-only lookups (#1964), built before the terminal prompt; the loop sends `build_da_tool_schemas(allowed=TERMINAL_QA_TOOLS)`, the same set |
 

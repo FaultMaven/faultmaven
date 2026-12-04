@@ -108,6 +108,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
     },
     "INQUIRY_TEMPLATE": {
         "kb_lookup",
+        "tool_results",
         "agent_meta_instructions",
         "conversation_history",
         "core_context",
@@ -126,6 +127,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
     },
     "TERMINAL_TEMPLATE": {
         "kb_lookup",
+        "tool_results",
         "conversation_history",
         "core_context",
         "identity",
@@ -139,6 +141,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
     },
     "INVESTIGATION_BASE": {
         "kb_lookup",
+        "tool_results",
         "adaptive_instructions",
         "conversation_history",
         "core_context",

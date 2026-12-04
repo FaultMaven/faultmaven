@@ -471,6 +471,7 @@ def get_prompt_for_case(
     terminal_affordances: TerminalAffordances = NO_TERMINAL_AFFORDANCES,
     kb_lookup: Optional[KbLookup] = None,
     prompt_report: Optional[PromptReport] = None,
+    gathered_results: Sequence[str] = (),
 ) -> str:
     """Build the final prompt based on case state and stage.
 
@@ -522,6 +523,10 @@ def get_prompt_for_case(
         prompt_report: When given, set on every build to whether the minimal
             fallback replaced the assembled prompt, as ``kb_rendered`` is
             refilled: the last build is the prompt the model answered from.
+        gathered_results: The text of each result the tool loop's tools
+            returned before tool calling failed: the non-tool
+            fallback's rebuild carries them (#3253). The minimal fallback
+            prompt does not.
 
     Returns:
         Formatted prompt for the LLM
@@ -558,6 +563,7 @@ def get_prompt_for_case(
             kb_rendered=kb_rendered,
             kb_lookup=kb_lookup,
             narration_fold=narration_fold,
+            gathered_results=gathered_results,
         )
 
     rendered: Dict[str, str] = {}

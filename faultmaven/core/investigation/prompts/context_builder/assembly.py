@@ -354,6 +354,8 @@ def _allocate_sections(
     # reserved: bounded by construction (kb_question.py)
     kb_lookup_str: str = "",
     trimmed_history: str = "",  # its newest reply smart-truncated (#2101)
+    # variable, after evidence: the non-tool fallback's tool results (#3253)
+    tool_results_str: str = "",
 ) -> Dict[str, str]:
     """Priority-greedy allocation of ``budget`` across the prompt sections.
 
@@ -451,6 +453,15 @@ def _allocate_sections(
             evidence_tokens,
             evidence_floor,
             max(evidence_cap, evidence_floor),
+        ),
+        # What this turn's tools returned before tool calling failed: this
+        # turn's findings, after this turn's uploads (#3253). Head-cut.
+        (
+            "tool_results",
+            tool_results_str,
+            budget.count(tool_results_str),
+            0,
+            section_budget,
         ),
         (
             "conversation_history",
@@ -787,6 +798,25 @@ CONTEST_OMITTED = (
 )
 
 
+#: Said before the gathered tool results, outside their fence (#3253).
+GATHERED_RESULTS_PREAMBLE = (
+    "TOOL RESULTS FROM THIS TURN: what your tools returned before tool "
+    "calling failed. No tool is available now; answer from these results and "
+    "the rest of this prompt."
+)
+
+
+def _render_gathered_results(gathered: Sequence[str], fence: PromptFence) -> str:
+    """The non-tool fallback's tool results (#3253): one fenced leaf, each
+    result numbered, in call order, so a head cut keeps the first and the
+    block re-seals whole. No tool is named: this prompt gives none (#1939).
+    Empty when nothing was gathered."""
+    if not gathered:
+        return ""
+    body = "\n\n".join(f"Result {i}:\n{text}" for i, text in enumerate(gathered, 1))
+    return f"{GATHERED_RESULTS_PREAMBLE}\n{fence.element('tool_results', body)}"
+
+
 def _milestone_lines(status: MilestoneStatus, symptom_note: str) -> str:
     """The stage-gate and progress-indicator tags for ``status``;
     ``symptom_note`` qualifies ``- symptom_verified`` with its currency.
@@ -853,9 +883,15 @@ def build_investigation_context(
     kb_rendered: Optional[List[Dict[str, Any]]] = None,
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
+    gathered_results: Sequence[str] = (),
 ) -> Dict[str, str]:
     """
     Gather and format context elements within token budget.
+
+    ``gathered_results`` is the text of each result the tool loop's tools
+    returned before tool calling failed, rendered as
+    ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
+    every other build, it renders nothing.
 
     ``kb_rendered``, when given, is refilled with the KB entries whose header
     survived the section budget in the returned ``kb_results`` text — what the
@@ -1049,6 +1085,8 @@ def build_investigation_context(
         # (a personal or team runbook is user text), so the block is fenced
         # with the others.
         _fenced["kb_lookup"] = render_kb_lookup_block(kb_lookup, fence)
+        # Tool output is file and knowledge-base content (#3253).
+        _fenced["tool_results"] = _render_gathered_results(gathered_results, fence)
         # Checked as one corpus; the parts are what the templates interpolate.
         return "\n\n".join(part for part in _fenced.values() if part)
 
@@ -1390,7 +1428,10 @@ def build_investigation_context(
         entity_highlights_str=entity_highlights_str,
         fix_verification_str=fix_verification_str,
         kb_lookup_str=_fenced["kb_lookup"],
+        tool_results_str=_fenced["tool_results"],
     )
+    if ctx["tool_results"]:  # its slot sits on the line before another block's
+        ctx["tool_results"] += "\n\n"
     if kb_rendered is not None:
         kb_rendered[:] = kb_entries_rendered(
             ctx.get("kb_results", ""), all_kb_results[:KB_PROMPT_MAX_ENTRIES]

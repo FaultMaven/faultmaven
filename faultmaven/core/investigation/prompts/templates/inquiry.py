@@ -97,7 +97,7 @@ CONVERSATION HISTORY:
 {conversation_history}
 
 {system_feedback}
-{kb_lookup}CURRENT USER MESSAGE:
+{tool_results}{kb_lookup}CURRENT USER MESSAGE:
 {user_message}
 
 """

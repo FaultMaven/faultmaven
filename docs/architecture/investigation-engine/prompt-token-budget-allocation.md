@@ -234,6 +234,8 @@ budget redistributes automatically):
 
 1. **Evidence** (historical/Tier-A–D — the *current-turn floor stub is reserved
    in §4 step 1*, so this competes only for the richer extract + older tiers).
+   Next, on the non-tool fallback's prompt only, **tool results**: what the
+   tool loop's tools returned before it failed (#3253), no floor, head-cut.
 2. **Older conversation** — turns *beyond* the reserved last exchange. Continuity
    is guaranteed by the reserve (the last user+assistant turn, §4), so this
    variable section carries only the deeper history and needs no separate floor.

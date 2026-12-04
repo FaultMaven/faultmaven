@@ -1,7 +1,7 @@
 """Custom exceptions for FaultMaven application."""
 
 from enum import Enum
-from typing import Any, Dict, Iterator, Mapping, Optional
+from typing import Any, Dict, Iterator, Mapping, Optional, Sequence, Tuple
 
 
 def walk_cause_chain(exc: BaseException) -> Iterator[BaseException]:
@@ -1079,6 +1079,10 @@ class ToolCallingUnsupportedError(LLMException):
     retry did not fit the turn (``TruncationRetryUnaffordable``, #3238): the
     measured cost of that call, which the fallback's first attempt must also
     fit before it starts.
+
+    ``gathered`` is what the loop's tools returned before it failed, each
+    result's text in call order, redacted and cut as the model read them. The fallback carries them, so a cause they found is not lost
+    with the loop (#3253).
     """
 
     def __init__(
@@ -1089,11 +1093,13 @@ class ToolCallingUnsupportedError(LLMException):
         *,
         deadlines_spent: Optional[Mapping[str, int]] = None,
         unaffordable_seconds: Optional[float] = None,
+        gathered: Sequence[str] = (),
     ):
         self.provider = provider
         self.model = model
         self.deadlines_spent: Dict[str, int] = dict(deadlines_spent or {})
         self.unaffordable_seconds = unaffordable_seconds
+        self.gathered: Tuple[str, ...] = tuple(gathered)
         super().__init__(
             message,
             retryable=False,

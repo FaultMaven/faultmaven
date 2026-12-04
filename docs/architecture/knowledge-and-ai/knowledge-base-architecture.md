@@ -336,9 +336,10 @@ user's question about the knowledge base (`metadata.trigger` `question`,
 user only as runbook titles inside its tool result, so a reply grounded in a runbook the
 model fetched cited nothing. Its sections are cited only when the reply the turn returns
 came from the tool loop that ran the search, and only for calls whose result the loop's
-last request still carried: an exchange elided to fit the loop's budget, a reply from the
-no-tools fallback, and one from the minimal prompt after a context-length rejection did
-not see them. At most five sections, two per runbook, the best-scored first. That minimal
+last request still carried: an exchange elided to fit the loop's budget, and a reply from
+the minimal prompt after a context-length rejection, did not see them. A reply from the
+no-tools fallback cites none either: its prompt carries the loop's tool results (#3253),
+but in a block the section budget can cut, so which answers it saw is not known. At most five sections, two per runbook, the best-scored first. That minimal
 prompt carries no pushed runbook either, so after it only the question lookup's entries
 are cited. A section two channels carry is cited once: the lookup's over `kb_qa`'s, and
 either over the push's. A search that takes a pushed section over marks it

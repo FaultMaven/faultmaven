@@ -6,7 +6,7 @@ import logging
 import time
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from faultmaven.config.tenant_context import usable_tenant_id
 from faultmaven.core.investigation.lifecycle_metrics import (
@@ -139,6 +139,21 @@ STRUCTURED_OUTPUT_MAX_TOKENS_CEILING = 16000
 # What a refused structured call is re-issued without, once (#1770 ruling): the
 # optional field the reasoning-first gate already handles the absence of.
 REFUSAL_OMITTED_FIELDS = frozenset({"evidence_trail"})
+
+
+#: Rebuilds the turn's prompt for the non-tool fallback, carrying the text of
+#: each result the tool loop's tools returned (#3253).
+FallbackPromptBuilder = Callable[[Sequence[str]], str]
+
+
+def _gathered_results(messages: list[dict]) -> tuple[str, ...]:
+    """The text of each result the loop's tools returned, in call order, as
+    plain text: the results the fallback carries (#3253)."""
+    return tuple(
+        str.__str__(message.get("content") or "")
+        for message in messages
+        if message.get("role") == "tool"
+    )
 
 
 def _tool_call_ids(messages: list[dict]) -> frozenset[str]:
@@ -1065,6 +1080,7 @@ class StructuredOutputGenerator:
                         if isinstance(e, TruncationRetryUnaffordable)
                         else None
                     ),
+                    gathered=_gathered_results(messages),
                 ) from e
 
             # A refusal (#1770), before any tool runs: a CONTENT_FILTER reply
@@ -1158,6 +1174,7 @@ class StructuredOutputGenerator:
                         ),
                         provider=provider_name,
                         model=self.deps.da_model,
+                        gathered=_gathered_results(messages),
                     )
 
                 # A forced call's reply with no tool call, neither cut nor
@@ -1811,7 +1828,7 @@ class StructuredOutputGenerator:
         force_tool_use: bool = False,
         case: Any | None = None,
         user_message: Optional[str] = None,
-        fallback_prompt_builder: Optional[Callable[[], str]] = None,
+        fallback_prompt_builder: Optional[FallbackPromptBuilder] = None,
         reasoning_intent: Optional[Any] = None,
         min_output_tokens: Optional[int] = None,
         base_prompt_builder: Optional[Callable[..., str]] = None,
@@ -1925,7 +1942,7 @@ class StructuredOutputGenerator:
         tool_context: Any | None = None,
         force_tool_use: bool = False,
         case: Any | None = None,
-        fallback_prompt_builder: Optional[Callable[[], str]] = None,
+        fallback_prompt_builder: Optional[FallbackPromptBuilder] = None,
         reasoning_intent: Optional[Any] = None,
         min_output_tokens: Optional[int] = None,
         base_prompt_builder: Optional[Callable[..., str]] = None,
@@ -2046,10 +2063,12 @@ class StructuredOutputGenerator:
                     # The rebuild is raw case content assembled AFTER the
                     # redaction above, so it is redacted again (#1949). A
                     # failure here keeps the already-redacted ``prompt``.
+                    # It carries what the loop's tools returned, so a cause
+                    # they found survives the loop (#3253).
                     if fallback_prompt_builder is not None:
                         try:
                             prompt = await case_redacted(
-                                fallback_prompt_builder(), redaction_ctx
+                                fallback_prompt_builder(e.gathered), redaction_ctx
                             )
                         except RawModelContentRefused:
                             # A refusal is a programming error, never a fallback (#1998).

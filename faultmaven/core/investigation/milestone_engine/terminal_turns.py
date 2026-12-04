@@ -554,9 +554,15 @@ class TerminalTurnHandler:
             tools_kwargs["force_tool_use"] = False
             tools_kwargs["base_prompt_builder"] = _build_tool_loop_base
             if given:
-                # The non-tool fallback names no tool (#1939).
-                tools_kwargs["fallback_prompt_builder"] = lambda: _build_prompt(
-                    NO_TOOLS, provider_name=provider_name, model_name=model_name
+                # The non-tool fallback names no tool (#1939), and carries
+                # what the tools returned (#3253).
+                tools_kwargs["fallback_prompt_builder"] = lambda gathered: (
+                    _build_prompt(
+                        NO_TOOLS,
+                        provider_name=provider_name,
+                        model_name=model_name,
+                        gathered_results=gathered,
+                    )
                 )
 
         response_obj = await self.generator.generate_structured_output(
