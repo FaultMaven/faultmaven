@@ -144,16 +144,20 @@ def _texts(seed: int) -> list:
 #: SHA-256 of every span (start, end, type) of ``_main`` and of
 #: ``_decoded_candidates(text, patterns, 0)`` over ``_texts(1)``, captured by
 #: running the module, never typed: ``9b3961a0``'s reading as #3231 changed
-#: it, a quoted value no longer exempt by its first word: run both ways, 18
-#: of the 1,000 texts read differently and none loses a character.
+#: it, a quoted value no longer exempt by its first word, and as #3260 did, a
+#: one-line list read through its `]`. Run both ways, 33 of the 1,000 texts
+#: read differently; one loses characters: in `token: [1, 2]\npassword:
+#: \"correct horse battery\""` the list's run takes `\npassword:`, and the
+#: password's escaped closing quote `\""` is left, as both read
+#: `token: abc\npassword: \"…\""`.
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
-        "854da4efc4e0480529a605a4a630447c8bc20e98d48a92d6806d6f82a87df2fd",
-        "dfaa5eee14d080d597f04e19e494dcdcc16ecac16ba3d63fe40e54b6c443094d",
+        "dbefc40c83a6dc4f3fe07b52d679047e491c1b27ec06cb2c5c89346731a2aadb",
+        "50f2abbb1c3ed4911495df15cf48a107b72f0ef4fe2eb5fe5f60051efcc82e9e",
     ),
     "sanitizer": (
-        "48f0e2104c4c6726e704f41f946e1eac74cd001499453cd15c289fe05c1fb6f4",
-        "b395fcf4399cf43584f4e691024f59ffe6bb2d606f4af8d675057cb93ee0d384",
+        "afd7df42621dc0f952a90bfa30e598451a6213348f04ec33044145cf7fbb5b3b",
+        "70a386167bc9e1bd502253fb92fa9d1528b4fd439fb826d0789e4d0267742366",
     ),
 }
 
@@ -166,8 +170,7 @@ def _digest(rows) -> str:
 def test_the_reading_without_the_decoded_view_is_pinned(name):
     """``_swallowed`` and ``_decoded_candidates`` share their union and their
     mapping with the decoded view; this pins their reading as #3231 changed
-    it. The texts that read differently from ``9b3961a0``'s all gain
-    characters (both readings run, in #3280's review)."""
+    it, and as #3260 did (both readings run, ``_WITHOUT_THE_DECODED_VIEW``)."""
     patterns, texts = _SETS[name], _texts(1)
     spans = [
         [(s.start, s.end, s.entity_type) for s in _main(t, patterns)] for t in texts

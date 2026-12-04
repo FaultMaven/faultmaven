@@ -284,10 +284,13 @@ _NOT_A_STATUS = (
 #: unterminated quote (`"ab` cd: `"ab`, as main) — an escaped `\n` inside it, a
 #: closing bracket or quote at its end, are all part of the value
 #: (`{"msg": "password: x"}` loses its `"}`; a secret never keeps a tail).
+#: A run that opens a one-line list is read through its closing bracket
+#: (``_LIST``: `password: ['correct horse battery']`, #3260).
+_LIST = r"""\[(?:"(?:\\[^\r\n]|[^"\\\r\n])*+"|'(?:\\[^\r\n]|[^'\\\r\n])*+'|[^\]"'\r\n])*+\]\S*+|"""
 _VALUE_BODY = (
     r"""(?P<quote>["'])?(?P<secret>(?(quote)"""
     r"""(?:\\[^\r\n]|(?!(?P=quote))[^\\\r\n])++"""
-    r"""|(?:(?P<run_quote>["'])(?:\\[^\r\n]|(?!(?P=run_quote))[^\\\r\n])*+"""
+    rf"""|(?:{_LIST}(?P<run_quote>["'])(?:\\[^\r\n]|(?!(?P=run_quote))[^\\\r\n])*+"""
     r"""(?P=run_quote)\S*+|\S++)))"""
     rf"(?(quote)(?P=quote){_QUOTED_END})"
 )
@@ -733,6 +736,7 @@ _COMMAND_VALUE = (
         rf"""(?:(?=(?(argq)(?:{_ARGQ_PART})*+(?P=argq)|(?:"(?:{_DQ})*+"|'(?:\\[^\r\n]"""
         rf"""|[^'\\\r\n])*+')))|{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}){_VALUE_BODY}"""
     )
+    .replace(_LIST, "")  # a `-p` value reads no list (#3180 reads its elements)
     .replace(r"""(?P<quote>["'])?""", r"""(?P<quote>(?(argq)|["']))?""")
     .replace("(?P=quote)", _Q)
     .replace(r"\S", _WORD_PART)
