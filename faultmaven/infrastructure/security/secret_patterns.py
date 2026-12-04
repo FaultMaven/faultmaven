@@ -168,8 +168,13 @@ _VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 #: What a pass writes (a placeholder, a marker, a stand-in), a raw
 #: `<password>` too: a `-p` value read past, and a quoted value's first word
 #: that keeps the value exempt, as main read it (`"<a> b c"`, #3231). A
-#: marker is matched in the case a pass writes it (`[ERROR]` is not one).
-_PASS_MARK = r"(?-i:\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\])"
+#: marker is matched in the shapes and case passes write (`[REDACTED]`,
+#: `[REDACTED:type]`, a title's `[type]`, `[TYPE_REDACTED]`): `[ERROR]` is
+#: not one, a lowercase `[info]` has the shape.
+_PASS_MARK = (
+    r"(?-i:\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\]"
+    r"|\[REDACTED\])"
+)
 _PLACEHOLDER = rf"(?:<[A-Za-z][\w-]*>|{_PASS_MARK})"
 #: A closing quote that delimits the value: a marker a pass wrote after it is
 #: not the next item (`"*** null"}[REDACTED:ip_address]`), so the reading

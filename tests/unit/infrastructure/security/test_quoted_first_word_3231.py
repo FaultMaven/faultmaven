@@ -292,10 +292,9 @@ LIMITS = [
 ]
 
 
-#: A named limit (#3268): with a secret-named key, a quoted value holding a
-#: DB-client command and an inner key word, and a `-p` outside the quotes,
-#: the quoted value is read whole and the `-p` password is not (main read
-#: `x"` and `S3cret`). Without the inner key, both are read.
+#: A named limit (#3268), main's own mechanism: a client command and any
+#: inner key word inside a keyed value: a later `-p` outside it is not read
+#: (main too). Here the quoted value is read whole and `S3cret` is not.
 _P_AFTER_QUOTED = 'secret: "no mysql -u root password: x" -pS3cret db'
 _P_READ = [
     'token: "no mysql" -pS3cret',
@@ -365,3 +364,38 @@ def test_a_marker_first_in_a_quoted_value_reads_the_same_twice(name, depth):
 
 def test_a_marker_after_the_closing_quote_reads_the_same_twice():
     assert idempotent(_I2, SANITIZER_PATTERNS, redact_spans)
+
+
+#: An unclosed outer quote: the command family reads as main (#3272).
+_UNCLOSED = """mysql "-p'no way out' -pOther db"""
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_an_unclosed_outer_quote_is_the_named_limit(name):
+    assert _spans(_UNCLOSED, _SETS[name]) == []
+
+
+#: The preprocessor's `[REDACTED]` (``config_extractor.py``, ``utils.py``)
+#: after a closing quote is a mark a pass wrote: a second pass reads nothing.
+_PREPROCESSED = [
+    'password: "no way"}[REDACTED] x',
+    '{"password":"yes it is"}[REDACTED]',
+]
+
+
+@pytest.mark.parametrize("text", _PREPROCESSED)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_the_preprocessors_mark_reads_nothing_on_a_second_pass(name, text):
+    assert _spans(text, _SETS[name]) == []
+    assert idempotent(text, _SETS[name], redact_spans)
+
+
+#: A `-p` value that is the preprocessor's mark reads as main reads it.
+_P_MARKED = ["mysql -u root -p[REDACTED] db", 'mysql -u root "-p[REDACTED]" db']
+
+
+@pytest.mark.parametrize("text", _P_MARKED)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_p_value_the_preprocessor_marked_reads_as_main(name, text):
+    spans = _spans(text, _SETS[name])
+    assert [text[s.start : s.end] for s in spans] == ["[REDACTED]"]
