@@ -297,8 +297,9 @@ LIMITS = [
 ]
 
 
-#: A named limit (#3268): a client command inside quotes with a word after it
-#: has no `-p` after the closing quote read, main too (each text's spans).
+#: A named limit (#3268), main too (each text's spans): a client command
+#: inside quotes with a word after it and no inner key word has no `-p` after
+#: the closing quote read; nor has one in a secret's keyed value read whole.
 _P_NOT_READ = [
     ('run "mysql -u root" -pS3cret db', []),
     (
@@ -306,16 +307,18 @@ _P_NOT_READ = [
         ['a mysql -u root password: x"'],
     ),
 ]
+#: With an inner key word the `-p` is read, main too: the inner value's span
+#: ends at the closing quote, and masking it opens the command line.
+_P_INNER_KEY = [('run "mysql -u root password: x" -pS3cret', ['x"', "S3cret"])]
 #: Main exempted this keyed value and read only the inner key's value, its
-#: closing quote included (`x"`); masking that opened the command line, so
-#: main read `S3cret` too. Here the value is read whole, its span masks the
-#: client word, and `S3cret` stays in clear.
+#: closing quote included (`x"`), so it read `S3cret` too. Here the value is
+#: read whole, closing quote included, its span masks the client word, and
+#: `S3cret` stays in clear.
 _P_AFTER_QUOTED = 'secret: "no mysql -u root password: x" -pS3cret db'
 #: A quoted client with nothing after it is followed.
-_P_READ = [
-    'token: "no mysql" -pS3cret',
-    'PASSWORD="yes it is" mysqldump -uroot -pS3cret db',
-]
+_P_READ = ['token: "no mysql" -pS3cret']
+#: An unquoted client after a quoted keyed value: its `-p` is read.
+_P_AFTER_KEYED = ['PASSWORD="yes it is" mysqldump -uroot -pS3cret db']
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
@@ -323,10 +326,10 @@ def test_a_p_password_after_a_quoted_command_is_the_named_limit(name):
     text, patterns = _P_AFTER_QUOTED, _SETS[name]
     spans = _spans(text, patterns)
     assert [text[s.start : s.end] for s in spans] == ['no mysql -u root password: x"']
-    for text, read in _P_NOT_READ:
+    for text, read in _P_NOT_READ + _P_INNER_KEY:
         spans = _spans(text, patterns)
         assert [text[s.start : s.end] for s in spans] == read
-    for text in _P_READ:
+    for text in _P_READ + _P_AFTER_KEYED:
         at = text.index("S3cret")
         assert covered(_spans(text, patterns)) >= set(range(at, at + len("S3cret")))
 

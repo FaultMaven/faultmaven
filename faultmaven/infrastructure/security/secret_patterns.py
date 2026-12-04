@@ -168,8 +168,10 @@ _VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 #: A marker a pass wrote, in the shapes and case passes write (`[REDACTED]`,
 #: `[REDACTED:type]`, a title's `[type]`, `[TYPE_REDACTED]`): `[ERROR]` is
 #: not one, a lowercase `[info]` has the shape. Each, after a closing quote
-#: and its closing punctuation (`"…"}[REDACTED]`), keeps the quote from
-#: delimiting the value. ``_PLACEHOLDER`` adds a placeholder, a raw
+#: and its closing punctuation, keeps a quoted value whose first word is
+#: exempt from being read (`"no way out"}[REDACTED]`); other values are read
+#: as their quotes bound them (`"S3cret x"}[REDACTED]` reads `S3cret x`).
+#: ``_PLACEHOLDER`` adds a placeholder, a raw
 #: `<password>` too; as main read them, a command line's `-p` value that is
 #: one is read past, and a quoted value whose first word is one stays exempt
 #: (`"<a> b c"`, #3231), except `[REDACTED]`: main read it in both places
