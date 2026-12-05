@@ -566,18 +566,19 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      line: its root, and why that root is not this item's;
    - **declined:** one line in the PR body saying why. Either it is not true (not reproduced, not shown at `path:line`
      on `origin/main` or the PR head, and, for an engine conclusion, not shown by a recorded run), or it is not valid
-     (as defined below), or an open issue already covers it (add the evidence there), or, on an exception delta (4.5),
-     it is a mutation-survival or adversarial-edit finding against a test already shown to fail on `main`.
+     (as defined below), or an open issue already covers it (add the evidence there), or, on an exception or
+     statement delta (4.5), it is a mutation-survival or adversarial-edit finding against a test already shown to
+     fail on `main`.
 
    Post the verdict on the PR as `## Review — <head>`, with the fix list, the `evidence` findings and the issues
    filed. A review or delta is
    **clean** when no `fixed` landing is outstanding and unwaived.
 5. **Fix and delta.** The fix list goes to the same lane (`SendMessage`) as one commit. It tells the lane to find,
    in the files the PR touches and in the PR body, the other statements of each fact a fix changes, fix them in the
-   same commit, and list them in its return. Each item states the property the fix must have; a list of cases is
-   never the property. Where it names code to use (a predicate, reader or expression), it states that code's
-   boundaries as read from the code before sending, and the property governs if the two disagree. If the fix
-   redesigns a mechanism, probe the new design first, as in the plan.
+   same commit, and the PR body's by editing it in the same step, and list them in its return. Each item states the
+   property the fix must have; a list of cases is never the property. Where it names code to use (a predicate,
+   reader or expression), it states that code's boundaries as read from the code before sending, and the property
+   governs if the two disagree. If the fix redesigns a mechanism, probe the new design first, as in the plan.
    - **The delta.** An independent reviewer always runs it; the author of the commits never does. It reviews what
      changed since the reviewed head against the fix list and the invariant, and also checks those other statements.
      Brief it with that diff and the lane's list of them. The diff leaves out `main`'s commits; never brief the PR
@@ -608,15 +609,13 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      design statement (*State*) that `origin/main` holds is never a statement finding: there the code is in
      question, and the finding lands as `fixed` on the code or as `evidence`.
 
-     Wherever a `fixed` finding would pull the item, it does not when every such finding is a statement finding.
-     That covers the exception delta, a refresh's second delta (row 6) and a re-entry delta (row 12). Those findings
-     get one statement commit and its delta, once per PR, outside the cap, and any `fixed` finding in that delta
-     pulls the item.
+     In the exception delta, a refresh's second delta (row 6) or a re-entry delta (row 12), a `fixed` finding does
+     not pull the item when every such finding is a statement finding. Those findings get one statement commit and
+     its delta, once per PR, outside the cap, and any `fixed` finding in that delta pulls the item.
 
      The statement delta checks three things: that every file outside `docs/` and `tests/` is unchanged once
      comments and those docstrings are removed; that each corrected statement matches the code (brief it the PR
-     body's text); and that each added test fails under its mutation. A mutation-survival finding against a test
-     already shown to fail on `main` stays `declined` there, as on an exception delta.
+     body's text); and that each added test fails under its mutation.
    - **Size.** Passing twice the plan's product budget (or the newest budget an owner ruling set after it; never one
      you restated) and 50 lines over it pulls the item, as does growth carrying an owner-reserved decision, and a
      finding's fix past its bounds, or a `fixed` finding that would take it past them (*Filing what you find*). Test
