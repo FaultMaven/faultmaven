@@ -121,7 +121,7 @@ fakeredis==2.35.1
     # via faultmaven (pyproject.toml)
 fastapi==0.136.0
     # via faultmaven (pyproject.toml)
-filelock==4.2.4
+filelock==4.3.3
     # via
     #   huggingface-hub
     #   python-discovery
