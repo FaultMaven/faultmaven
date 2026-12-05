@@ -331,8 +331,7 @@ _SHAPE_NAMES: Dict[str, Tuple[str, str]] = {
 }
 #: A fixed-prefix token's prefix: its secret is what follows.
 _TOKEN_PREFIX_RE = re.compile(
-    r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:\d-)?"
-    r"|sk-(?:proj-|svcacct-|ant-(?:api\d\d-)?)?|pk-|akia|asia"
+    r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-|sk-|pk-|akia|asia"
     r"|k8s[_-]?secret[_-]?|api[_-]?key[_-]?"
     r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-|sg\.",
     re.IGNORECASE,
@@ -344,8 +343,8 @@ _TOKEN_PREFIX_RE = re.compile(
 #: (``Asia$unrise`` is a password). The filler is never a ``$name`` read or
 #: a star run: a literal glued before one is a password.
 _URL_TOKEN_PLACEHOLDER_RE = re.compile(
-    r"(?:gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:\d-)?"
-    r"|sk-(?:proj-|svcacct-|ant-(?:api\d\d-)?)?|pk-"
+    r"(?:gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:[0-9]-)?"
+    r"|sk-(?:proj-|svcacct-|ant-(?:api[0-9][0-9]-)?)?|pk-"
     r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-|SG\.)"
     r"(?P<filler>(?i:x{3,}(?:\.[xy]{3,})?={0,2})|<[^<>]*>"
     r"|your[-_][A-Za-z_-]*|example[A-Za-z_-]*|\.\.\.)"

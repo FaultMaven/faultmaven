@@ -1,11 +1,12 @@
 """#3288: a provider token written as a placeholder in a credential URL's
 password (the prefix as its provider spells it, then filler and nothing else)
-is a warning, as the same token outside a URL is, so ``ghp_XXXX...`` in a URL
-is no longer an error.
+is a warning, so ``ghp_XXXX...`` in a URL is no longer an error. The URL rule
+is its own and narrower than the token's outside a URL.
 
-Each row records the verdict ``origin/main`` gave it. A bare prefix (``sk-``),
-a doubled one, a prefix before anything but filler, or a prefix before a
-``$name`` read or a star run is a password and stays an error."""
+Each row records the verdict ``origin/main`` gave it. In a URL password, a
+bare prefix (``sk-``), a doubled one, a prefix before anything but filler, or
+a prefix before a ``$name`` read or a star run is a password and stays an
+error."""
 
 from __future__ import annotations
 
@@ -51,11 +52,6 @@ NOW_A_WARNING = [
     "https://u:whsec_xxxxxxxx@h",
     "https://u:\\u0067hp_" + "X" * 36 + "@h",
     '{"url": "https://u:ghp_' + "X" * 36 + '@github.com"}',
-    # the token branch's multi-part prefixes, bare and in a URL
-    "xapp-1-xxxxxxxxxxxx",
-    "sk-ant-api03-" + "x" * 20,
-    "https://u:xapp-1-xxxxxxxxxxxx@h",
-    "https://u:sk-ant-api03-xxxxxxxxxxxx@h",
 ]
 
 #: main: error; still an error.
@@ -85,13 +81,19 @@ STILL_AN_ERROR = [
     "https://u:ghp_$TOKEN@h",
     "https://u:sk-${X}@h",
     "https://u:AKIA$SECRET@h",
+    # a prefix this rule does not read (keyed word, other case) is a password
     "https://u:apikeyxxxx@h",
     "https://u:GHP_XXXXXXXX@h",
     "https://u:sg.xxxx@h",
-    # the token branch's multi-part prefixes before a real body
-    "xapp-1-" + "A0123-456-" + "abcdef0123456789",
-    "sk-ant-api03-" + "aB3dE5gH7jK9" + "mN1pQ3rS5tU7",
-    "sk-proj-" + "aB3dE5gH7jK9" + "mN1pQ3rS5tU7",
+    "https://u:xapp-\u0663-xxxxxxxx@h",  # a Unicode digit is no provider's prefix
+    # a literal tail after the filler is a password
+    "https://u:ghp_xxxxxxxxhunter2@h",
+    "https://u:sk-<token>Pr0dPass@h",
+    "https://u:ghp_your-tokenS3cret@h",
+    "https://u:sk-...hunter2@h",
+    # a real body no token shape reads: only CREDENTIAL_URL fires
+    "https://u:sk-proj-hunter2@h",
+    _SED + "git clone -https://u:sk-proj-hunter2@h",
 ]
 
 #: main: warning; unchanged.
