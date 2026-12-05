@@ -147,15 +147,17 @@ def _texts(seed: int) -> list:
 #: it, a quoted value no longer exempt by its first word: run both ways, 18
 #: of the 1,000 texts read differently and none loses a character. A
 #: candidate's rank, after every pattern (``len(patterns)``), is left out: an
-#: added pattern moves it (#3174).
+#: added pattern moves it (#3174). #3291's glued scheme retypes one text's
+#: span (`?.https://user:pw@h…`, PASSWORD to CREDENTIAL_URL), every character
+#: still covered.
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
-        "854da4efc4e0480529a605a4a630447c8bc20e98d48a92d6806d6f82a87df2fd",
-        "628869157e2c0cdb0159c5332c6f2008967ee026dbb17ea77226aa3ae29aad98",
+        "1d1bdea20cfb50b821da51bd487b9b756df2a830e3b69a621a809d5081314b7e",
+        "70584e3ecc59828448e7760f0f53a88f5c438dc45d1db772300d226cc00e003a",
     ),
     "sanitizer": (
-        "48f0e2104c4c6726e704f41f946e1eac74cd001499453cd15c289fe05c1fb6f4",
-        "053ecce9749297191ff5a9f7241c7ff0d835aabb8d7e632d3528298afc1b32a7",
+        "d2ff1d372ca2595fe730eb3fecfd2a223efc5af7eb0b9ad70e79828d12a6f14a",
+        "3b30b46c4fa3768ffe3b583669280ed6d16cba4f9f5f5c38ded5c307d552c77a",
     ),
 }
 

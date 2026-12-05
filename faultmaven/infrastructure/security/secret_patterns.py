@@ -662,7 +662,28 @@ def is_path(value: str) -> bool:
     return _WHOLE_PATH.fullmatch(value) is not None
 
 
+#: The spellings of a URL's `://` the URL shapes read (#3291): literal, and
+#: with each `/` escaped as JSON and a sed or regex write it (`:\/\/`). They
+#: are the shapes' triggers too; the escaped one starts no key
+#: (``_KEY_TRIGGERS``). Not read on raw text: `\u002f`, a mixed `:/\/` or
+#: `:\//`, and a nested `:\\/\\/` (the decoded reading reads them in a literal
+#: it decodes).
+URL_SEPARATORS = ("://", ":\\/\\/")
+_URL_SEPARATOR = "(?:" + "|".join(map(re.escape, URL_SEPARATORS)) + ")"
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
+#: After an escaped `:\/\/`, which main's reading of `://` never meets, a URL
+#: is read more narrowly (#3291 review): its userinfo stops at the next
+#: connection URL's start, so each start reads to the next (linear), and its
+#: host is one first character, not a quote, `?` or `#`, and a backslash only
+#: when no quote follows it, then runs to a backslash, a quote or the next
+#: URL's scheme and separator (a scheme up to 32 characters, so each test is
+#: bounded), so each URL of a list is covered.
+_DB_URL_START = rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}"
+_HOST_CHAR = r"[^\s/?#\"'\\]"
+_ESCAPED_HOST = (
+    rf"(?:\\(?![\"'])|{_HOST_CHAR})"
+    rf"(?:(?![A-Za-z][A-Za-z0-9+.-]{{0,31}}{_URL_SEPARATOR}){_HOST_CHAR})*+"
+)
 #: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
 #: `\nmysql` in a JSON string, a recipe's `@mysql`, `CMD=mysql`; not
 #: `root@mysql`, `--name=mysql`, `mysql-client` or `/var/lib/mysql/x`).
@@ -881,21 +902,28 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     # short with its tail in clear.
     _pattern(
         "DATABASE_URL",
-        rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?://"
-        r"(?:(?:(?!://)[^@\s])*+@)++[^/\s]+",
+        rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?"
+        r"(?:://(?:(?:(?!://)[^@\s])*+@)++[^/\s]+"
+        rf"|:\\/\\/(?:(?:(?!://|{_DB_URL_START})[^@\s])*+@)++{_ESCAPED_HOST})",
         _I,
-        ("://",),
+        URL_SEPARATORS,
     ),
     # Any other URL that carries `user:password@`. (A former "docker registry
     # credentials" pattern `email@host.tld:token` was removed in #654 — it
     # false-matched any `user@host.tld:port` in logs/connection strings. This
     # one needs the `scheme://` and the `:password`.)
+    # A scheme starts a run of scheme characters, or follows a glued run of
+    # `+`, `.` and `-` (`-https://`, #3291) that stays in clear (the `secret`
+    # group): one start per run, so linear. Not after a digit (`1https://`,
+    # `1-https://`): skipping digits would cut a `%0A` before the scheme.
     _pattern(
         "CREDENTIAL_URL",
-        rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[A-Za-z][A-Za-z0-9+.-]*://"
-        r"[^\s:/?#@]+:[^\s/?#@]+@[^\s/?#]+",
+        rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[+.-]*+"
+        r"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*"
+        r"(?:://[^\s:/?#@]+:[^\s/?#@]+@[^\s/?#]+"
+        rf"|:\\/\\/[^\s:/?#@]+:[^\s/?#@]+@{_ESCAPED_HOST}))",
         _I,
-        ("://",),
+        URL_SEPARATORS,
     ),
     # Provider tokens with a fixed prefix.
     _pattern(
@@ -1844,10 +1872,18 @@ def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) 
 
 #: The shipped grammar's triggers, where ``_swallowed`` looks for a key a
 #: value run swallowed, whatever set it reads (#3229), but an address's (a
-#: digit first: ``10.``, which starts no key) and a ``keyless`` pattern's:
+#: digit first: ``10.``, which starts no key), a ``keyless`` pattern's, and one
+#: holding a backslash (the URL shapes' ``:\/\/``, #3291: the view's walk-back
+#: stops at an escape, so it would cut a URL's scheme from its value):
 #: in the trigger view, or case-blind in the text itself where no index maps (``İ``).
 _KEY_TRIGGERS = sorted(
-    {t for p in SANITIZER_PATTERNS if not p.keyless for t in p.triggers if t > "9"}
+    {
+        t
+        for p in SANITIZER_PATTERNS
+        if not p.keyless
+        for t in p.triggers
+        if t > "9" and "\\" not in t
+    }
 )
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
 _KEY_TRIGGER_FOLDED = _Deferred(_KEY_TRIGGER.pattern, re.IGNORECASE)
