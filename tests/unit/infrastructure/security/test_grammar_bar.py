@@ -8,7 +8,7 @@ the grammar on ``main`` reads in each corpus text, written by
 2. every marked secret is covered, but the rows ``known`` to leak;
 3. no negative gets a secret-typed span and no ``clear`` part is covered,
    but the rows ``known`` to over-redact;
-4. the texts that are not idempotent are the baseline's, per set, and
+4. each text's failing replace shapes are the baseline's, per set, and
    those are the ones named in ``NOT_IDEMPOTENT_ON_MAIN``;
 5. the baseline is current for the corpus.
 
@@ -17,9 +17,9 @@ JSON diff is the change a review reads. The capture is the gate: once
 ``origin/main`` is an ancestor of ``HEAD``, it compares the new reading with
 ``origin/main``'s grammar's reading of the same, current corpus texts, and
 refuses, unless each is named: a text that loses a character (on a marked
-row a loss of edge delimiters only is accepted), a text that turns
-non-idempotent, and a key of ``origin/main``'s committed baseline no longer
-in the corpus. Parallel grammar PRs fail in the merge queue after the first
+row a loss of edge delimiters only is accepted), a text failing in a
+replace shape it did not fail in with main's grammar, and a key of
+``origin/main``'s committed baseline no longer in the corpus. Parallel grammar PRs fail in the merge queue after the first
 merges: rebase, then recapture. ``known`` is strict too: a row that no
 longer fails is pruned with its fix. CI never calls git: the gate's tests
 run its compare in process (``reading``, ``gate``, ``settle``) and give
@@ -32,6 +32,7 @@ import json
 import pathlib
 import re
 import subprocess
+import types
 
 import pytest
 
@@ -57,7 +58,6 @@ from tests.unit.infrastructure.security.grammar_corpus import (
     corpus_texts,
     covered,
     crc,
-    edge_delimiters,
     excusable,
     failing_shapes,
     occurrences,
@@ -80,10 +80,10 @@ RECAPTURE = (
 
 #: Main's own idempotency failures: each with its issue, the sets it fails
 #: in and the replace shapes it fails in there. The last three fail in the
-#: bare shape only because the mark grammar does not know a bare
-#: ``[REDACTED]``: ``password_old=[REDACTED]"`` is read as a secret on the
-#: second pass, while the placeholder and the marker in the same place are
-#: not (#3272).
+#: bare shape only because ``_REFERENCE``, the reference exemption, has no
+#: bare ``[REDACTED]``: ``password_old=[REDACTED]"`` is read as a secret on
+#: the second pass, while the placeholder and the marker in the same place
+#: are references (#3272).
 NOT_IDEMPOTENT_ON_MAIN = {
     f"git clone https://glpat-{_GL}@gitlab.com/acme/app.git": (
         "#3270",
@@ -283,89 +283,6 @@ def test_a_marked_rows_opening_bracket_and_quote_are_excusable():
     assert excusable(row.text, main, ()) == set()
 
 
-#: (text, base span, head span, what is lost): each span the first
-#: occurrence of its text. A closing quote escaped as the span's opening
-#: quote is, and the escaped controls after it, are edge delimiters
-#: (``edge_delimiters``); a value character, a value's ``\``, and an escape
-#: after a value written without quotes are lost.
-_ESCAPED_EDGES = [
-    (  # a ConfigMap: main's span on this text, and S2's
-        '{"data":{"app.yaml":"password: \\"correct horse battery\\"\\n"}}',
-        '\\"correct horse battery\\"\\n"}}',
-        "correct horse battery",
-        "",
-    ),
-    (
-        '{"data":{"app.yaml":"password: \\"hunter2b\\"\\n"}}',
-        'hunter2b\\"\\n"}}',
-        "hunter2",
-        "b",
-    ),
-    ('{"log":"password=hunter2\\n"}', 'hunter2\\n"}', "hunter2", "\\n"),
-    ('{"log":"password=pw\\r"}', 'pw\\r"}', "pw", "\\r"),
-    ('{"cwd": "C:\\\\dir\\\\"}', 'C:\\\\dir\\\\"}', "C:\\\\dir", "\\\\"),
-    ('{"log":"x: \\\\\\"pw\\\\\\""}', 'pw\\\\\\""}', "pw", ""),  # E is 3
-    (
-        '{"data":{"app.yaml":"password: \\"correct horse\\"\\r\\n"}}',
-        '\\"correct horse\\"\\r\\n"}}',
-        "correct horse",
-        "",
-    ),
-    (
-        '{"data":{"app.yaml":"password: \\"correct horse\\"\\t"}}',
-        '\\"correct horse\\"\\t"}}',
-        "correct horse",
-        "",
-    ),
-    ("password: 'abc\\'", "'abc\\'", "abc", "\\"),
-    ("PASSWORD='C:\\dir\\' ./run", "'C:\\dir\\'", "C:\\dir", "\\"),
-    (  # depth 1, the value C:\dir\: the value's four and the closer's one
-        '{"a":"{\\"cwd\\":\\"C:\\\\\\\\dir\\\\\\\\\\"}"}',
-        '\\"C:\\\\\\\\dir\\\\\\\\\\"}"}',
-        "C:\\\\\\\\dir",
-        "\\\\\\\\\\",
-    ),
-    (  # depth 1, the value ab"\n (a literal backslash-n)
-        '{"a":"{\\"pw\\":\\"ab\\\\\\"\\\\\\\\n\\"}"}',
-        '\\"ab\\\\\\"\\\\\\\\n\\"}"}',
-        "ab",
-        '\\\\\\"\\\\\\\\n',
-    ),
-]
-
-
-@pytest.mark.parametrize("text,base,head,lost", _ESCAPED_EDGES)
-def test_an_escaped_closer_is_an_edge_delimiter(text, base, head, lost):
-    def span(part):
-        return [RedactionSpan(text.index(part), text.index(part) + len(part), "")]
-
-    gone = covered(span(base)) - covered(span(head))
-    left = sorted(gone - edge_delimiters(text, span(base)))
-    assert "".join(text[i] for i in left) == lost
-
-
-@pytest.mark.parametrize("depth", [1, 2, 3])
-@pytest.mark.parametrize("value", ["C:\\dir\\", "abc\\n"])
-def test_a_values_last_character_is_never_an_edge_delimiter(value, depth):
-    """A value ending in ``\\`` or a literal ``\\n``, JSON-encoded ``depth``
-    times inside ``password: "…"`` and a newline; main's span from the
-    opening quote's first ``\\`` to the text's end, a head that drops the
-    value's last character: something is lost."""
-
-    def encode(text):
-        for _ in range(depth):
-            text = json.dumps(text)[1:-1]
-        return text
-
-    text = '{"data":"' + encode('password: "%s"\n' % json.dumps(value)[1:-1]) + '"}'
-    encoded, quote = encode(json.dumps(value)[1:-1]), encode('"')
-    at = text.index("password: ") + len("password: ") + len(quote)
-    assert text[at : at + len(encoded)] == encoded
-    base = [RedactionSpan(at - len(quote), len(text), "")]
-    gone = covered(base) - covered([RedactionSpan(at, at + len(encoded) - 1, "")])
-    assert gone - edge_delimiters(text, base)
-
-
 def test_fuzz_seeds_extend():
     """``--fuzz`` adds seeds; not given, seed 12; given bare, none."""
     parse = grammar_bar.arguments
@@ -455,7 +372,29 @@ def test_a_shape_newly_failing_on_a_failing_text_is_refused(tmp_path):
         for name in grammar_bar.SETS:
             new["not_idempotent"][name] = {key: shapes} if shapes else {}
         found = settle(tmp_path / "baseline.json", base, new, texts, {}, "base")
-        assert (found == [("accepted_not_idempotent", key)]) is refused, shapes
+        assert found == ([("accepted_not_idempotent", key)] if refused else []), shapes
+
+
+def test_diff_refuses_a_shape_newly_failing_on_a_failing_text(capsys):
+    """``_compare`` compares per replace shape too: a head that newly fails
+    ``placeholder`` on a text main fails in ``bare`` only is refused, and the
+    new shape is printed."""
+    text = 'token_old=password2="a b c"'
+    assert failing_shapes(text, SECRET_PATTERNS, redact_spans) == ["bare"]
+
+    def head_redact(text, patterns, replace):
+        if replace.__name__ == "placeholder":  # a second pass always changes it
+            return text + "."
+        return redact_spans(text, patterns, replace)
+
+    head = types.SimpleNamespace(
+        SECRET_PATTERNS=SECRET_PATTERNS,
+        SANITIZER_PATTERNS=SANITIZER_PATTERNS,
+        find_redaction_spans=find_redaction_spans,
+        redact_spans=head_redact,
+    )
+    assert grammar_bar._compare(secret_patterns, head, [(text, text, None)], quote=True)
+    assert f"idempotency: {text!r} (placeholder)" in capsys.readouterr().out
 
 
 def test_the_keyed_placeholder_has_redactions_shape():

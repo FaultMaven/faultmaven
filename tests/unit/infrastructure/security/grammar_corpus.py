@@ -380,75 +380,16 @@ def occurrences(text: str, parts: Sequence[str]) -> Set[int]:
     return at
 
 
-def _backslashes(text: str, floor: int, end: int) -> int:
-    """The length of the run of ``\\`` that ends at ``end``, back to ``floor``."""
-    at = end
-    while at > floor and text[at - 1] == "\\":
-        at -= 1
-    return end - at
-
-
-def _opening_escape(text: str, span) -> Optional[int]:
-    """E: the number of ``\\`` directly before the span's opening ``"``;
-    None when it has none."""
-    if span.start and text[span.start - 1] == '"':
-        return _backslashes(text, 0, span.start - 1)
-    at = span.start
-    while at < span.end and text[at] == "\\":
-        at += 1
-    if at < span.end and text[at] == '"':
-        return _backslashes(text, 0, at)
-    return None
-
-
 def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
     """Characters at the edges of ``spans``: the run of quotes and closing
     punctuation that ends a span, and the run of quotes, ``[``, ``{``, ``(``
-    and a ``\\`` directly before a quote that starts one. At the end, an
-    escaped closer is read from the span's own opening quote:
-
-    - **E** is the number of ``\\`` directly before the span's opening ``"``:
-      the ``"`` directly before ``span.start`` if there is one, else the ``"``
-      that follows the span's own leading ``\\`` run. The run is counted back
-      in the text, past ``span.start``. No such ``"``: there is no E, and
-      nothing below applies.
-    - A closing ``"`` takes the ``\\`` before it only when there are exactly E
-      of them and E > 0. Any other run: the ``"`` alone is taken (main's rule)
-      and the ``\\`` stop the scan, lost.
-    - ``'`` never takes a ``\\`` (``\\'`` is no escape in JSON, YAML single
-      quotes or shell single quotes).
-    - An escaped ``n``, ``r`` or ``t`` is taken only when E > 0, its ``\\`` run
-      is exactly ``(E + 1) // 2``, and the scan then reaches a closer through
-      nothing but such escapes (so ``\\"\\r\\n`` chains). Otherwise it stops
-      the scan.
-    - The start side is main's, unchanged. Everything main's rule takes is
-      still taken.
-
-    Named limit: a value written without quotes has no E, so an escaped
-    newline after it counts as lost; and a closer whose value ends in ``\\``
-    loses its own escape with the value's ``\\`` (the verdict is "lost"
-    either way, which is true)."""
+    and a ``\\`` directly before a quote that starts one."""
     edges: Set[int] = set()
     for span in spans:
-        escape = _opening_escape(text, span) or 0
-        control = (escape + 1) // 2 if escape else 0
-        end, pending = span.end, []  # escaped controls before no closer yet
-        while end > span.start:
-            run = _backslashes(text, span.start, end - 1)
-            if text[end - 1] in _CLOSERS:
-                stop = end - 1
-                if text[stop] == '"' and escape and run == escape:
-                    stop -= escape
-                edges.update(range(stop, end))
-                for low, high in pending:
-                    edges.update(range(low, high))
-                pending = []
-            elif text[end - 1] in "nrt" and control and run == control:
-                stop = end - 1 - run
-                pending.append((stop, end))
-            else:
-                break
-            end = stop
+        end = span.end
+        while end > span.start and text[end - 1] in _CLOSERS:
+            end -= 1
+            edges.add(end)
         start = span.start
         while start < end and (
             text[start] in _OPENERS

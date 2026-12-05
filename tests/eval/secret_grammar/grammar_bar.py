@@ -12,13 +12,14 @@ writes. From the repository root, after ``git fetch origin``:
 says to fetch and merge, and exits 1. It reads the corpus
 (``grammar_corpus.corpus_texts``) with ``--ref``'s grammar and with
 ``origin/main``'s: for each pattern set and text, the spans found and the
-replace shapes a second pass changes there. It refuses, exits 1 and writes nothing on any
-of these, until the flag named with it gives the text's CRC and a reason:
+replace shapes a second pass changes there. It refuses, exits 1 and writes
+nothing on any of these, until the flag named with it gives the text's CRC
+and a reason:
 
 - a text that loses a character main's grammar covers (``--accept-loss``);
   on a marked row a loss of edge delimiters only is accepted unnamed
   (``excusable``), recorded with the reason "edge delimiters";
-- a text failing in a replace shape it does not fail in with main's grammar
+- a text failing in a replace shape it did not fail in with main's grammar
   (``--accept-not-idempotent``);
 - a key of the baseline committed on ``origin/main`` that is no longer a
   corpus text, an edited row's old text included (``--remove-row``).
@@ -35,11 +36,12 @@ committed baseline.
 ``--base``'s on the corpus, on every file under each ``--stored`` directory
 (read only), and on each fuzz family per seed (``fuzz``; ``--fuzz`` adds
 seeds, 12 when it is not given, none when it is given bare): it prints the
-counts, and every text that loses a character or turns non-idempotent. On
+counts, every text that loses a character, and every text failing in a
+replace shape it did not fail in with main's grammar, with those shapes. On
 the corpus it excuses only a marked row's edge delimiters. It does not
 read ``accepted_losses``, so a loss ``capture`` accepted by name still
 makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any other
-value loss or a new idempotency failure in the corpus or stored text; fuzz
+value loss in the corpus or stored text, or on such a text there; fuzz
 findings are printed for the PR to list.
 
 Stored and generated text has no ground truth: a real secret can end in
@@ -129,9 +131,9 @@ def _sets(module: types.ModuleType) -> dict:
 # --- capture -----------------------------------------------------------------
 
 #: What ``capture`` refuses unless it is named, each with its flag: a text
-#: that loses a character main's grammar covers, a text that turns
-#: non-idempotent, and a key of main's committed baseline no longer in the
-#: corpus.
+#: that loses a character main's grammar covers, a text failing in a replace
+#: shape it did not fail in with main's grammar, and a key of main's
+#: committed baseline no longer in the corpus.
 KINDS = {
     "accepted_losses": "--accept-loss",
     "accepted_not_idempotent": "--accept-not-idempotent",
@@ -211,7 +213,7 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
     ``names[kind]`` names it: a text that loses a character ``base`` covers in
     either set, but on a marked row a loss of edge delimiters only, which is
     accepted as "edge delimiters"; a text failing in a replace shape it
-    did not fail in on ``base``;
+    did not fail in with main's grammar (``base``);
     an old key no longer in ``texts``. A name that matches nothing refused
     is a ``UsageError``."""
     marks = {corpus.crc(r.text): r.secrets for r in corpus.ROWS}
@@ -424,9 +426,10 @@ def _stored(directories: list) -> list:
 
 
 def _compare(base, head, items: list, quote: bool) -> bool:
-    """Print the counts over ``items`` (label, text, secrets) and each text
-    lost or newly non-idempotent; whether any value character was lost or
-    any text turned non-idempotent. ``secrets`` None: stored or generated
+    """Print the counts over ``items`` (label, text, secrets), each text
+    lost, and each text failing in a replace shape it did not fail in with
+    main's grammar, with those shapes; whether any value character was lost
+    or any such text was found. ``secrets`` None: stored or generated
     text, with no ground truth, whose edge-delimiter-only losses are counted
     apart for a person to read; else a corpus text, of which only a marked
     row's edge delimiters are excused (``grammar_corpus.excusable``), never a
