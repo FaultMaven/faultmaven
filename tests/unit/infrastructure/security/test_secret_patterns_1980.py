@@ -1254,10 +1254,12 @@ def test_every_closed_list_entry_is_needed_by_a_negative_line(listed, entry):
     """R3 of the #2021 review: the closed lists stay minimal, every entry
     cited by a negative line it spares. Cut the entry, and a line of the
     corpus (ours or the review's) is redacted."""
+    from tests.unit.infrastructure.security.grammar_corpus import NEGATIVES
+
     variant = _without(listed, entry)
     needs = [
         text
-        for text in NEGATIVE
+        for text in NEGATIVE + [row.text for row in NEGATIVES]
         if find_redaction_spans(text, variant)
         != find_redaction_spans(text, SANITIZER_PATTERNS)
     ]
@@ -2001,7 +2003,7 @@ def test_each_family_reads_a_suffix_after_mains_patterns():
     families = [
         i for i, p in enumerate(SECRET_PATTERNS) if p.names_a_value and p.then is None
     ]
-    assert len(families) == 30
+    assert len(families) == 6 * len(secret_patterns.text_families())
     for start in families[::6]:
         six = SECRET_PATTERNS[start : start + 6]
         assert [p.suffix for p in six] == [False] * 3 + [True] * 3

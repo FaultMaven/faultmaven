@@ -418,7 +418,7 @@ class TestDictKeySensitivity:
         """#3201 (ruling 6, R3; reported as #3223): the dict keys read
         `credentials`, `access_key`, `private_key`, `signing_key` and
         `encryption_key` as the config extractor does, from one definition
-        (``OTHER_KEY_WORDS``). The bare `key` takes no suffix."""
+        (``SECRET_KEY_WORDS``). The bare `key` takes no suffix."""
         sanitizer = DataSanitizer()
         keys = ["private_key2", "accessKey2", "signing_key2", "credentials2",
                 "encryption_key_new", "credentials"]  # fmt: skip

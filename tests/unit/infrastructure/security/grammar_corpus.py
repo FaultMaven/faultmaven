@@ -5,7 +5,8 @@ Each ``Row`` is text as a named format emits it: ``secrets`` are the
 substrings that are secrets (none for a negative), ``clear`` substrings that
 must stay in clear (a value's key: the substitution is value-only,
 ``case-scoped-pii-redaction.md:129``), and ``known`` the open issue a row
-fails under, or ``"(unplaced)"``. Rows were written from the formats before
+fails under, ``"(unplaced)"``, or ``"(named limit)"``: an over-read the
+design doc states. Rows were written from the formats before
 the grammar was run on them. Secret values are fakes; a token, a URL with
 credentials or a quoted keyed value is assembled (``+``, as
 ``test_secret_patterns_1980.py`` builds ``_SLACK_USER``), so no literal is
@@ -74,6 +75,49 @@ def _runtime(line: str) -> str:
 # --- negatives: text a secret key sits in that holds no secret ---------------
 
 # fmt: off
+#: #3276's census: the secret key words' negatives text keeps clear, and the
+#: over-reads it names (``case-scoped-pii-redaction.md``, keyed text).
+_KEY_WORD_NEGATIVES = [
+    "--- PASS: TestLogin (0.00s)", "PASS: tests/x.sh", "tests PASSED: 12", "BYPASS=1",
+    "proxy_pass http://backend:8080;", "nginx_proxy_pass: http://backend:8080",
+    "first_pass: done", "pass_rate: 0.98", "test_pass: 12", "test_pass_rate: 0.98",
+    "ssl_pass_through: enabled", "tls-pass-through: enabled", "tests_pass: all",
+    "all_checks_pass: yes, 41 of 41", "health_check.pass: ok", "two-pass: enabled",
+    "x.pass = function() { return 1 }", "result.pass: 14 fail: 0",
+    'assert.pass("worked")', "smoke-pass: 2026-12-01", "TEST_PASS=12", "ALL_PASS: true",
+    "max_pw: 12", ".pw domain: example.pw",
+    "credentials: include", 'credentials: "include"', "  credentials: 'same-origin',",
+    'fetch(url, {credentials: "omit"})', "credentialsId: github-token",
+    "credentialsId: 'github-token'", "withCredentials: true",
+    "GOOGLE_APPLICATION_CREDENTIALS=/var/secrets/key.json",
+    "AWS_SHARED_CREDENTIALS_FILE=/root/.aws/credentials", "Loading credentials: from env",
+    "Invalid credentials: user alice not found",
+    "Error: bad credentials: authentication failed for user bob", "credentials: none",
+    "credentials: ${CREDS}", "credentials:\n  username: admin", "credential: mysecretname",
+    "imagePullSecrets credentials = regcred", "Access-Control-Allow-Credentials: true",
+    "supports_credentials: True", "allow_credentials: true",
+    "credential_source: Ec2InstanceMetadata",
+    "credential_process = /usr/bin/aws-vault exec prod", "credential.helper=store",
+    "git config credential.helper: osxkeychain",
+    "private-key: /etc/gateway/tls/client/tls.key", "private_key_path: /etc/x.pem",
+    "private_key_path: certs/server.key", "private_key_file: key.pem", 'ACCESS_KEY="$2"',
+    "privateKeySecretRef: letsencrypt-prod",
+    "nextPrivateKeySecretName: api-gateway-client-7wq4n",
+    "encryption_key_arn: arn:aws:kms:us-east-1:1:key/abc",
+    "encryption_key_id: arn:aws:kms:us-east-1:1:key/abc", "kms_master_key_id: alias/aws/s3",
+    "signing_key_id: 2f1a", "webapp_key_id: 12", "mapped_key: foo", "snapshot_key: s3/path",
+    "happ_key=1", "access key: abc", "Access key: rotated yesterday by ops",
+    "no private key: skipping TLS", "missing encryption key: set ENCRYPTION_KEY",
+    "The master key: see the vault docs", "the app key: rotate it weekly",
+    "session key: expired for user bob", "auth key: missing from request",
+]
+_KEY_WORD_OVER_READS = [
+    "DB_PASS_FILE=/run/secrets/db", "PROXY_PASS=http://backend:8080", "TESTS_PASS: all",
+    "CHECK_PASS=ok", "kernel.pw: 3", "aws_credentials: default", 'allow_credentials=["*"]',
+    "private_key: server.key", "ssl_private_key: tls.key",
+    "encryption_key: alias/my-kms-key", "master_key: mymaster", "signing_key: RS256",
+    "app_key: user_42", "session_key: user:42", "auth_key: none", "access-key: none",
+]
 
 _K = "kubectl get -o yaml"
 _KJ = "kubectl get -o json"
@@ -96,6 +140,7 @@ _LF = "logfmt log"
 _TXT = "plain-text note"
 _PHP = "PHP json_encode log"
 _DIFF = "unified diff"
+_KV = "key-value config line"
 
 NEGATIVES = [
     Row(
@@ -185,6 +230,8 @@ NEGATIVES = [
     Row("failed_password_attempts: 3", (), _LOG),
     Row("token_file: /var/run/secrets/kubernetes.io/serviceaccount/token", (), _HELM),
     Row("password_file: ~/.pgpass", (), _HELM, known="#3277"),
+    *(Row(text, (), _KV) for text in _KEY_WORD_NEGATIVES),
+    *(Row(text, (), _KV, known="(named limit)") for text in _KEY_WORD_OVER_READS),
 ]
 
 # --- positives: each secret the format holds ---------------------------------

@@ -1417,15 +1417,15 @@ def test_a_header_named_as_a_renamed_section_counts_its_own_pairs():
     """#3200 delta: a literal ``[foo#2]`` after ``[foo]`` was renamed merged
     into the renamed section, its pair overwriting the first."""
     content = (
-        "foo=bar\n[foo]\npw=mysql -pHunter2Secret99\n"
-        "[foo#2]\npw=mysql -pOther9Secret77\n"
+        "foo=bar\n[foo]\ncmd=mysql -pHunter2Secret99\n"
+        "[foo#2]\ncmd=mysql -pOther9Secret77\n"
     )
 
     clashing = _extract(content)
     ordinary = _extract(content.replace("[foo]", "[bar]"))
 
     assert _counts(clashing.file_meta) == _counts(ordinary.file_meta) == (5, 2)
-    assert clashing.file_extract.count("pw: mysql -p[REDACTED]") == 2
+    assert clashing.file_extract.count("cmd: mysql -p[REDACTED]") == 2
     assert "Hunter2" not in clashing.file_extract
     assert "Other9" not in clashing.file_extract
 
