@@ -2304,6 +2304,7 @@ def interception_relief(
     subjects: "SubjectIndex | None" = None,
     *,
     until_next_fix: bool = True,
+    until: int | None = None,
 ) -> tuple[int | None, int | None]:
     """``(relief_turn, present_turn)`` after an interception run at ``turn``,
     which has no window: the latest turn the problem was seen gone, and the
@@ -2312,10 +2313,10 @@ def interception_relief(
     own turn may quote pre-fix lines, and one in the next attempt's turn is
     still this one's. Present after the relief is a relapse. ``subjects`` is
     the caller's ``subject_index(case)``; ``until_next_fix`` False reads on
-    with no end (``mitigation_relief``)."""
+    with no end (``mitigation_relief``), and ``until`` ends it at that turn."""
     subjects = subject_index(case) if subjects is None else subjects
-    fixes = _dated_fix_turns(case) if until_next_fix else []
-    end = next((t for t in fixes if t > turn), None)
+    fixes = _dated_fix_turns(case) if until_next_fix and until is None else []
+    end = next((t for t in fixes if t > turn), until)
     seen: dict = {}
     for e in subjects.rows.values():
         observed = subjects.observed(e)

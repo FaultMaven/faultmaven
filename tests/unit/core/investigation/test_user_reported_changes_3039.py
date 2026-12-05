@@ -22,8 +22,9 @@ out in the case."
   claim is refused, before the deferred-close proposer reads it, over a
   reported fix after which the record shows the problem gone and not back
   (``case_c4594a7b33fa``), and the deferrals it leaves (applied but
-  unverified, a relapse, a workaround, another fix in any state, a mitigation
-  since the report, a registered fix, a problem not verified).
+  unverified, a relapse, a workaround, another fix not superseded, a
+  mitigation or workaround run the record does not show failing before the
+  report, a registered fix, a problem not verified).
 """
 
 from __future__ import annotations
@@ -912,6 +913,48 @@ def _absence_row(case, turn: int, rechecks: str | None = _SYMPTOM_ROW):
     return row
 
 
+def _presence_row(case, turn: int):
+    """A re-check from data uploaded at ``turn`` showing the 203/EXEC failure
+    again: SYMPTOM_EVIDENCE bound to the problem."""
+    row = bound_evidence(
+        EvidenceCategory.SYMPTOM_EVIDENCE,
+        turn=turn,
+        evidence_id=f"ev_5e7e{turn:08x}",
+        rechecks=_SYMPTOM_ROW,
+        summary="billing-exporter failed again with 203/EXEC",
+        source_file_id=upload(case, turn),
+        collected_by="user",
+    )
+    case.evidence.append(row)
+    return row
+
+
+def _workaround(case, reported: int):
+    """A restart downgraded for want of symptom evidence, reported run at
+    ``reported``."""
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.DIAGNOSTIC,
+            description="Restart billing-exporter",
+            proposed_in_turn=2,
+            downgrade_reason=NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
+            reported_done_in_turn=reported,
+        )
+    )
+
+
+def _refuse(case) -> bool:
+    """Run the refusal on a DEFERRED case; whether it refused, with its one
+    notice."""
+    case.progress.solution_feasible = SolutionFeasible.DEFERRED
+    metadata = _meta()
+    _refuse_deferral_over_reported_fix(case, metadata)
+    refused = case.progress.solution_feasible == SolutionFeasible.NOW
+    assert _refusals(_notices(case, metadata)) == int(refused)
+    return refused
+
+
 def _absence_to_add(case):
     return bound_to_add(
         case,
@@ -1213,17 +1256,7 @@ class TestADeferralOverAVerifiedReport:
         case = _deferral_case(turn=8)
         _diagnostic(case).reported_done_in_turn = 5
         _absence_row(case, turn=6)
-        case.evidence.append(
-            bound_evidence(
-                EvidenceCategory.SYMPTOM_EVIDENCE,
-                turn=7,
-                evidence_id=f"ev_5e7e{7:08x}",
-                rechecks=_SYMPTOM_ROW,
-                summary="billing-exporter failed again with 203/EXEC",
-                source_file_id=upload(case, 7),
-                collected_by="user",
-            )
-        )
+        _presence_row(case, turn=7)
 
         metadata = await _apply(
             case, milestones=MilestoneUpdates(solution_feasible="deferred")
@@ -1283,6 +1316,97 @@ class TestADeferralOverAVerifiedReport:
 
         assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
         assert _refusals(_notices(case, metadata)) == 0
+
+    @pytest.mark.parametrize(
+        ("state", "refused"), [("superseded", True), ("rejected", False)]
+    )
+    async def test_a_superseded_fix_of_another_identity_does_not_block(
+        self, state, refused
+    ):
+        """``case_a3dc0fffe4d7``'s shape: the fix first proposed at turn 3 as a
+        SOLUTION, withdrawn ``license_lost`` the same turn, then proposed
+        again, reworded, at turn 7 and downgraded while the why was open; the
+        user reports running it and the problem is seen gone at turn 8. The
+        withdrawn wording documents nothing, so the deferral is refused; the
+        same wording rejected is a fix the close would document."""
+        case = _deferral_case(turn=8)
+        _diagnostic(case).reported_done_in_turn = 7
+        case.proposed_actions.insert(
+            0,
+            ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.SOLUTION,
+                description="Correct the local billing-exporter systemd unit's "
+                "ExecStart path to /usr/bin/billing-exporter, reload systemd and "
+                "restart the service",
+                proposed_in_turn=3,
+                state=state,
+                **(
+                    {"superseded_in_turn": 3, "superseded_reason": "license_lost"}
+                    if state == "superseded"
+                    else {}
+                ),
+            ),
+        )
+        _absence_row(case, turn=8)
+
+        metadata = await _apply(
+            case, milestones=MilestoneUpdates(solution_feasible="deferred")
+        )
+
+        assert case.progress.solution_feasible == (
+            SolutionFeasible.NOW if refused else SolutionFeasible.DEFERRED
+        )
+        assert _refusals(_notices(case, metadata)) == int(refused)
+
+    @pytest.mark.parametrize("presence", [None, 4, 5])
+    async def test_an_earlier_mitigation_explains_the_relief_unless_it_failed(
+        self, presence
+    ):
+        """A mitigation accepted at turn 3, the problem gone at 4, the fix
+        reported at 5, gone at 6: the relief may be the mitigation's, so the
+        deferral stands. A presence bound to the problem after the mitigation
+        and by the report (turn 4 or 5) shows it failed: the deferral is
+        refused."""
+        case = _deferral_case()
+        _diagnostic(case).reported_done_in_turn = 5
+        case.proposed_actions.append(
+            ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.MITIGATION,
+                description="Run billing-exporter from /usr/bin by hand",
+                proposed_in_turn=2,
+                state="accepted",
+                accepted_in_turn=3,
+            )
+        )
+        _absence_row(case, turn=4)
+        if presence is not None:
+            _presence_row(case, turn=presence)
+        _absence_row(case, turn=6)
+
+        assert _refuse(case) is (presence is not None)
+
+    async def test_a_workaround_reported_after_the_fix_leaves_it_deferred(self):
+        case = _deferral_case(turn=7)
+        _diagnostic(case).reported_done_in_turn = 5
+        _workaround(case, reported=6)
+        _absence_row(case, turn=7)
+
+        assert _refuse(case) is False
+
+    @pytest.mark.parametrize("presence", [None, 4])
+    async def test_a_workaround_reported_before_the_fix_counts_unless_it_failed(
+        self, presence
+    ):
+        case = _deferral_case()
+        _diagnostic(case).reported_done_in_turn = 5
+        _workaround(case, reported=3)
+        if presence is not None:
+            _presence_row(case, turn=presence)
+        _absence_row(case, turn=6)
+
+        assert _refuse(case) is (presence is not None)
 
 
 class TestTheRefusalNotice:

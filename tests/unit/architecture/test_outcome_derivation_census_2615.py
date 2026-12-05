@@ -624,10 +624,11 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_CB + "assembly.py", "user_changes_block"): {"unregistered_reported_changes": 1},
     # #3039: the deferral refusal reads the reported changes' actions (their
     # identities, types and report turns, content the record does not hold:
-    # a declared source), and the problem's relief since the newest report,
-    # read as a fix's interception is (``fix_standing``'s reading).
+    # a declared source), the problem's relief since the newest report, read
+    # as a fix's interception is (``fix_standing``'s reading), and its presence
+    # between each mitigation the user ran and that report.
     (_PROPOSALS, "_refuse_deferral_over_reported_fix"): {
-        "interception_relief": 1,
+        "interception_relief": 2,
         "unregistered_reported_changes": 1,
     },
     # #3140 S4c-2a: not the derivation but the record's field of the same

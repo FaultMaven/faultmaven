@@ -51,11 +51,12 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
     """#3039 (INV-49): DEFERRED becomes NOW, with one notice and no offer
     touched, on a verified problem, when the reported fixes (not workarounds)
     are every fix the close would document (no SOLUTION, nor DIAGNOSTIC
-    downgraded from one, of another identity, in any state), no MITIGATION was
-    accepted at or after the newest report, and the problem has been seen gone
-    since that report and not seen present after (``interception_relief``,
-    ``mitigation_holds``). Live cycle only, at its step 1, before
-    ``_maybe_propose_deferred_close`` reads the same state."""
+    downgraded from one, of another identity and not superseded), every
+    mitigation the user ran (the accepted MITIGATION, each reported workaround)
+    came before the newest report with the problem seen present between them,
+    and the problem has been seen gone since that report and not seen present
+    after (``interception_relief``, ``mitigation_holds``). Live cycle only, at
+    its step 1, before ``_maybe_propose_deferred_close`` reads the same state."""
     if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
         return
     # VERIFIED excludes both hold statuses (``PROBLEM_ON_HOLD``).
@@ -68,7 +69,8 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
         return
     identities = {fix_identity(a.description) for a in reported}
     if any(
-        fix_identity(a.description) not in identities
+        a.state != "superseded"
+        and fix_identity(a.description) not in identities
         and (
             a.action_type == InvestigationActionType.SOLUTION
             or a.action_type == InvestigationActionType.DIAGNOSTIC
@@ -80,12 +82,19 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
         return
     newest = max(reported, key=lambda a: a.reported_done_in_turn)
     turn = newest.reported_done_in_turn
-    mitigation = mitigation_attempt_turn(case)
-    if mitigation is not None and mitigation >= turn:
-        return
-    relief, present = interception_relief(
-        case, turn, subject_index(case), until_next_fix=False
-    )
+    subjects = subject_index(case)
+    for ran in [mitigation_attempt_turn(case)] + [
+        a.reported_done_in_turn
+        for a in case.proposed_actions
+        if is_workaround_downgrade(a)
+    ]:
+        # A run the record does not show failing before the fix can be the relief.
+        if ran is not None and (
+            ran >= turn
+            or interception_relief(case, ran, subjects, until=turn)[1] is None
+        ):
+            return
+    relief, present = interception_relief(case, turn, subjects, until_next_fix=False)
     if relief is None or not mitigation_holds(relief, present):
         return
     case.progress.solution_feasible = SolutionFeasible.NOW
