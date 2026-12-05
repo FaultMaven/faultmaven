@@ -602,11 +602,11 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
    - **A statement finding** is a `fixed` finding that one of the texts below, written or edited by this PR, misstates
      code that the delta's verdict shows right, quoting the run that shows it. The texts are a comment, a docstring no
      code reads (not a model's or a route's), a file under `docs/`, the PR body, or a test's name.
-     - Code is right against the plan's invariant and against what the plan or a ruling states for the case in
-       question, whatever the text. For a design statement (*State*), a case that neither states is never a statement
-       finding.
-     - A missing test of code so shown is a statement finding too, when the value it asserts is one the plan, a ruling
-       or the invariant states, not the code's current output.
+     - Code is right against the plan's invariant and against what the plan, its done-when or a ruling states for the
+       case in question, whatever the text. For a design statement (*State*), a case that none of them states is never
+       a statement finding.
+     - A missing test of code so shown is a statement finding too, when the value it asserts is one the plan, its
+       done-when, a ruling or the invariant states, not the code's current output.
      - Its fix changes only those texts and adds new tests. It changes no existing test's body, no pin, and no design
        statement that `origin/main` holds; a finding whose correction would change any of these lands as `fixed` on
        the code or as `evidence`.
