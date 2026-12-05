@@ -145,6 +145,9 @@ IDEMPOTENT = [
     '{"password":"https:\\/\\/deploy:' + _PASSWORD + '@git.example.com"}',
     'password="https:\\/\\/deploy:' + _PASSWORD + '@git.example.com"',
     '{"dsn":"postgres:\\/\\/app:' + _PASSWORD + '@db"}',
+    # The host never takes an escaped quote's backslash.
+    '{"password":"postgres:\\/\\/u:' + _PASSWORD + '@\\""}',
+    '{"password":"postgres:\\/\\/u:' + _PASSWORD + "@\\'\"}",
 ]
 
 
@@ -181,6 +184,13 @@ LIMITS = [
 @pytest.mark.parametrize("text", LIMITS)
 def test_a_named_limit_is_not_read(text):
     assert not _covered(text, _PASSWORD)
+
+
+def test_a_host_that_is_only_an_escaped_quote_is_read_as_on_main():
+    """The raw reading takes no host from `\\"`; the decoded reading reads
+    the URL, as on main, so the escaped quote's backslash is never split."""
+    text = "x postgres:\\/\\/u:" + _PASSWORD + '@\\" y'
+    assert _read(text) == [(text[2:-2], "DATABASE_URL")]
 
 
 def test_a_nested_spelling_with_an_escaped_quote_is_decoded_and_read():
