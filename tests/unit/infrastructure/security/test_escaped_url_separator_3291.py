@@ -106,8 +106,8 @@ def test_a_userinfo_holding_the_escaped_separator_is_read_whole():
 
 
 #: After `:\/\/` the userinfo stops at the next connection URL, and the host
-#: before a quote or the next URL, so a list is read URL by URL (#3291
-#: review): each password is covered, in either spelling of the next URL.
+#: before a backslash, a quote or the next URL, so a list is read URL by URL
+#: (#3291 review): each password is covered, in either spelling of the next URL.
 LISTS = [
     '["postgres:\\/\\/h1\\/a","postgres:\\/\\/u:' + _PASSWORD + '@h2\\/b"]',
     'export URLS="redis:\\/\\/:${REDIS_PASSWORD}@cache,mongodb+srv://app:'
@@ -125,6 +125,11 @@ LISTS = [
     "postgres:\\/\\/app:" + _PASSWORD + "@redis:\\/\\/cache",
     "DSN=postgres:\\/\\/app:" + _PASSWORD + "@db.internal.https:\\/\\/example.com",
     "https:\\/\\/u:" + _PASSWORD + "@abc://x",
+    # A host that starts with a backslash: a socket path, an escaped `.`.
+    '{"url":"postgresql:\\/\\/u:' + _PASSWORD + '@\\/db?host=\\/run\\/pg"}',
+    "mysql:\\/\\/root:" + _PASSWORD + "@\\/var\\/run\\/mysqld.sock",
+    "sed -E 's/https:\\/\\/user:" + _PASSWORD + "@\\.h/x/' f",
+    "https:\\/\\/u:" + _PASSWORD + "@\\db.x",
 ]
 
 

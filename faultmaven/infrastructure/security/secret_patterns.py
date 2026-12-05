@@ -674,14 +674,14 @@ _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|am
 #: After an escaped `:\/\/`, which main's reading of `://` never meets, a URL
 #: is read more narrowly (#3291 review): its userinfo stops at the next
 #: connection URL's start, so each start reads to the next (linear), and its
-#: host is at least its first character, holds no backslash or quote, and
-#: stops before the next URL's scheme and separator (a scheme up to 32
-#: characters, so each test is bounded), so a list of URLs is read one by one
-#: and an escaped `\/` or `\"` after the host stays in clear.
+#: host is at least its first character (a backslash too), then holds no
+#: backslash or quote and stops before the next URL's scheme and separator
+#: (a scheme up to 32 characters, so each test is bounded): a list is read URL
+#: by URL, and this reading leaves an escaped `\/` or `\"` after the host out.
 _DB_URL_START = rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}"
 _HOST_CHAR = r"[^\s/?#\"'\\]"
 _ESCAPED_HOST = (
-    rf"{_HOST_CHAR}"
+    r"[^\s/?#\"']"
     rf"(?:(?![A-Za-z][A-Za-z0-9+.-]{{0,31}}{_URL_SEPARATOR}){_HOST_CHAR})*+"
 )
 #: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
