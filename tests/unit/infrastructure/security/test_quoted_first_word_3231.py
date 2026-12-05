@@ -27,7 +27,10 @@ from faultmaven.infrastructure.security.secret_patterns import (
 from faultmaven.modules.knowledge.domain.services.preparation import (
     redact_sensitive_content,
 )
-from tests.unit.infrastructure.security.grammar_corpus import covered, idempotent
+from tests.unit.infrastructure.security.grammar_corpus import (
+    covered,
+    failing_shapes,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -373,11 +376,15 @@ _I2 = 'password: "no way"}10.0.0.5'
 @pytest.mark.parametrize("depth", [0, 1, 2])
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_marker_first_in_a_quoted_value_reads_the_same_twice(name, depth):
-    assert idempotent(_escaped(_I1, depth), _SETS[name], redact_spans)
+    """In the keyed and marker shapes. In the bare ``[REDACTED]`` shape it is
+    main's own failure (#3257): the span ``apikey:s"`` covers the quote that
+    closes the value, and the second pass pairs the quotes anew."""
+    text = _escaped(_I1, depth)
+    assert failing_shapes(text, _SETS[name], redact_spans) == ["bare"]
 
 
 def test_a_marker_after_the_closing_quote_reads_the_same_twice():
-    assert idempotent(_I2, SANITIZER_PATTERNS, redact_spans)
+    assert failing_shapes(_I2, SANITIZER_PATTERNS, redact_spans) == []
 
 
 #: Nothing is read here, as on main (#3272).
@@ -409,7 +416,7 @@ _PREPROCESSED = [
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_the_preprocessors_mark_reads_nothing_on_a_second_pass(name, text):
     assert _spans(text, _SETS[name]) == []
-    assert idempotent(text, _SETS[name], redact_spans)
+    assert failing_shapes(text, _SETS[name], redact_spans) == []
 
 
 #: `[REDACTED]` is read here, as on main.

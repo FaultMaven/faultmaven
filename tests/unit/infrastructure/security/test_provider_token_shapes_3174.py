@@ -297,11 +297,31 @@ def test_a_webhook_secret_is_read_up_to_a_json_escaped_slash():
 
 
 @pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
-def test_a_webhook_secret_under_20_characters_before_an_escaped_slash_is_not_read(
-    patterns,
+@pytest.mark.parametrize("body", [4, 19, 20])
+def test_a_webhook_secret_is_read_before_an_escaped_slash_from_20_characters(
+    body, patterns
 ):
-    text = '{"s":"whsec_Ab3d\\/EfGh1JkLmn0PqRsTuvWxYz"}'
-    assert find_redaction_spans(text, patterns) == []
+    """Under 20 body characters before ``\\/`` nothing is read; at 20 the
+    span ends at the backslash."""
+    text = '{"s":"whsec_' + _BODY[:body] + '\\/EfGh1JkLmn0PqRsTuvWxYz"}'
+    escape = text.index("\\")
+    found = [(s.start, s.end) for s in find_redaction_spans(text, patterns)]
+    assert found == ([] if body < 20 else [(text.index("whsec_"), escape)])
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize("links", [7, 8])
+def test_a_crafted_webhook_chain_is_cut_at_the_round_cap(links, patterns):
+    """19-character ``whsec_`` bodies glued by ``/`` are read one masked round
+    a link (the ``whsec-round-chain`` growth row below): 7 links settle into
+    8 spans, and 8 reach ``_MAX_MASKED_ROUNDS``, so the line is one span."""
+    assert secret_patterns._MAX_MASKED_ROUNDS == 8
+    text = ("whsec_" + "a" * 19 + "/") * links + "whsec_" + "a" * 20
+    found = [(s.start, s.end) for s in find_redaction_spans(text, patterns)]
+    if links == 7:
+        assert found == [(26 * i, 26 * i + 26) for i in range(8)]
+    else:
+        assert found == [(0, len(text))]
 
 
 @pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])

@@ -8,7 +8,7 @@ the grammar on ``main`` reads in each corpus text, written by
 2. every marked secret is covered, but the rows ``known`` to leak;
 3. no negative gets a secret-typed span and no ``clear`` part is covered,
    but the rows ``known`` to over-redact;
-4. the texts that are not idempotent are the baseline's, per set, and
+4. each text's failing replace shapes are the baseline's, per set, and
    those are the ones named in ``NOT_IDEMPOTENT_ON_MAIN``;
 5. the baseline is current for the corpus.
 
@@ -17,10 +17,11 @@ JSON diff is the change a review reads. The capture is the gate: once
 ``origin/main`` is an ancestor of ``HEAD``, it compares the new reading with
 ``origin/main``'s grammar's reading of the same, current corpus texts, and
 refuses, unless each is named: a text that loses a character (on a marked
-row a loss of edge delimiters only is accepted), a text that turns
-non-idempotent, and a key of ``origin/main``'s committed baseline no longer
-in the corpus. Parallel grammar PRs fail in the merge queue after the first
-merges: rebase, then recapture. ``known`` is strict too: a row that no
+row a loss of edge delimiters only is accepted), a text failing in a
+replace shape it did not fail in with main's grammar, and a key of
+``origin/main``'s committed baseline no longer in the corpus. Parallel
+grammar PRs fail in the merge queue after the first merges: rebase, then
+recapture. ``known`` is strict too: a row that no
 longer fails is pruned with its fix. CI never calls git: the gate's tests
 run its compare in process (``reading``, ``gate``, ``settle``) and give
 ``capture`` a stand-in for git.
@@ -32,6 +33,7 @@ import json
 import pathlib
 import re
 import subprocess
+import types
 
 import pytest
 
@@ -58,7 +60,7 @@ from tests.unit.infrastructure.security.grammar_corpus import (
     covered,
     crc,
     excusable,
-    idempotent,
+    failing_shapes,
     occurrences,
     placeholder,
 )
@@ -77,13 +79,29 @@ RECAPTURE = (
     "the reading changed: python -m tests.eval.secret_grammar.grammar_bar capture"
 )
 
-#: Main's own idempotency failures: each with its issue and the sets it
-#: fails in.
+#: Main's own idempotency failures: each with its issue, the sets it fails
+#: in and the replace shapes it fails in there. The last three fail in the
+#: bare shape only because ``_REFERENCE``, the reference exemption, has no
+#: bare ``[REDACTED]``: ``password_old=[REDACTED]"`` is read as a secret on
+#: the second pass, while the placeholder and the marker in the same place
+#: are references (#3272).
 NOT_IDEMPOTENT_ON_MAIN = {
     f"git clone https://glpat-{_GL}@gitlab.com/acme/app.git": (
         "#3270",
         ("secret", "sanitizer"),
+        ["marker"],
     ),
+    'password_old=password="xpassword=y z w"': (
+        "#3272",
+        ("secret", "sanitizer"),
+        ["bare"],
+    ),
+    "password_old='apassword=\"b' c d\"": (
+        "#3272",
+        ("secret", "sanitizer"),
+        ["bare"],
+    ),
+    'token_old=password2="a b c"': ("#3272", ("secret", "sanitizer"), ["bare"]),
 }
 
 
@@ -266,6 +284,20 @@ def test_a_marked_rows_opening_bracket_and_quote_are_excusable():
     assert excusable(row.text, main, ()) == set()
 
 
+def test_fuzz_seeds_extend():
+    """``--fuzz`` adds seeds; not given, seed 12; given bare, none."""
+    parse = grammar_bar.arguments
+    assert parse(
+        ["diff", "--base", "x", "--fuzz", "12", "--fuzz", "13", "21"]
+    ).fuzz == [
+        12,
+        13,
+        21,
+    ]
+    assert parse(["diff", "--base", "x"]).fuzz == [12]
+    assert parse(["diff", "--base", "x", "--fuzz"]).fuzz == []
+
+
 def _leaks(row, patterns) -> bool:
     spans = find_redaction_spans(row.text, patterns)
     return bool(occurrences(row.text, row.secrets) - covered(spans))
@@ -298,21 +330,79 @@ def test_no_negative_is_redacted(name):
     assert [text for text in known if text not in over] == []  # now clear
 
 
-def _not_idempotent(texts, patterns) -> list:
-    return [text for text in texts if not idempotent(text, patterns, redact_spans)]
+def _not_idempotent(texts, patterns) -> dict:
+    """CRC to the replace shapes each text fails in, the texts failing one."""
+    failing = {crc(t): failing_shapes(t, patterns, redact_spans) for t in texts}
+    return {key: shapes for key, shapes in failing.items() if shapes}
 
 
 @pytest.mark.parametrize("name", SETS)
 def test_idempotency_is_as_the_baseline_records(name):
-    failing = {TEXTS[key] for key in BASELINE["not_idempotent"][name]}
-    assert set(_not_idempotent(TEXTS.values(), SETS[name])) == failing, RECAPTURE
+    measured = _not_idempotent(TEXTS.values(), SETS[name])
+    assert measured == BASELINE["not_idempotent"][name], RECAPTURE
 
 
 @pytest.mark.parametrize("name", SETS)
 def test_mains_idempotency_failures_are_named(name):
-    failing = {TEXTS[key] for key in BASELINE["not_idempotent"][name]}
-    named_here = {t for t, (_, sets) in NOT_IDEMPOTENT_ON_MAIN.items() if name in sets}
+    failing = {
+        TEXTS[key]: shapes for key, shapes in BASELINE["not_idempotent"][name].items()
+    }
+    named_here = {
+        text: shapes
+        for text, (_, sets, shapes) in NOT_IDEMPOTENT_ON_MAIN.items()
+        if name in sets
+    }
     assert failing == named_here
+
+
+def test_a_shape_newly_failing_on_a_failing_text_is_refused(tmp_path):
+    """Idempotency is compared per replace shape: a text main fails in one
+    shape is refused when it fails in another too, not when it fails in the
+    same shapes or in none."""
+    text = _decoded_row()
+    key, texts = crc(text), {crc(text): text}
+    base = reading(secret_patterns, [text])
+    for name in grammar_bar.SETS:
+        base["not_idempotent"][name] = {key: ["bare"]}
+    for shapes, refused in (
+        (["bare", "placeholder"], True),
+        (["bare"], False),
+        (None, False),
+    ):
+        new = json.loads(json.dumps(base))
+        for name in grammar_bar.SETS:
+            new["not_idempotent"][name] = {key: shapes} if shapes else {}
+        found = settle(tmp_path / "baseline.json", base, new, texts, {}, "base")
+        assert found == ([("accepted_not_idempotent", key)] if refused else []), shapes
+
+
+def test_diff_refuses_a_shape_newly_failing_on_a_failing_text(capsys):
+    """``_compare`` compares per replace shape too: a head that newly fails
+    ``placeholder`` on a text the base fails in ``bare`` only is refused, and
+    the new shape is printed. The head is a stand-in for a grammar whose
+    second pass changes the ``placeholder`` shape. Its pattern sets are its
+    own tuples, and it changes that shape only when given them, so the test
+    fails if ``_compare`` judges the head with the base's patterns."""
+    text = 'token_old=password2="a b c"'
+    assert failing_shapes(text, SECRET_PATTERNS, redact_spans) == ["bare"]
+    # Copies, not the base's objects: ``tuple()`` of a tuple returns it.
+    head_secret = tuple(list(SECRET_PATTERNS))
+    head_sanitizer = tuple(list(SANITIZER_PATTERNS))
+
+    def head_redact(text, patterns, replace):
+        own = patterns is head_secret or patterns is head_sanitizer
+        if own and replace.__name__ == "placeholder":
+            return text + "."  # a second pass changes the placeholder shape
+        return redact_spans(text, patterns, replace)
+
+    head = types.SimpleNamespace(
+        SECRET_PATTERNS=head_secret,
+        SANITIZER_PATTERNS=head_sanitizer,
+        find_redaction_spans=find_redaction_spans,
+        redact_spans=head_redact,
+    )
+    assert grammar_bar._compare(secret_patterns, head, [(text, text, None)], quote=True)
+    assert f"idempotency: {text!r} (placeholder)" in capsys.readouterr().out
 
 
 def test_the_keyed_placeholder_has_redactions_shape():
@@ -328,9 +418,9 @@ def test_the_keyed_placeholder_has_redactions_shape():
 def test_without_the_masked_rounds_a_glued_client_is_not_idempotent(monkeypatch):
     """Test 4's positive control: a client glued to an address."""
     text = "10.0.0.5mysql -phunter2"
-    assert _not_idempotent([text], SANITIZER_PATTERNS) == []
+    assert _not_idempotent([text], SANITIZER_PATTERNS) == {}
     monkeypatch.setattr(secret_patterns, "_settle", _settle_unmasked)
-    assert _not_idempotent([text], SANITIZER_PATTERNS) == [text]
+    assert list(_not_idempotent([text], SANITIZER_PATTERNS)) == [crc(text)]
 
 
 def test_the_baseline_is_current_for_the_corpus():

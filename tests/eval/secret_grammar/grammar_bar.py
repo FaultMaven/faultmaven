@@ -11,14 +11,16 @@ writes. From the repository root, after ``git fetch origin``:
 ``capture`` runs once ``origin/main`` is an ancestor of ``HEAD``; else it
 says to fetch and merge, and exits 1. It reads the corpus
 (``grammar_corpus.corpus_texts``) with ``--ref``'s grammar and with
-``origin/main``'s: for each pattern set and text, the spans found and whether
-the text is idempotent there. It refuses, exits 1 and writes nothing on any
-of these, until the flag named with it gives the text's CRC and a reason:
+``origin/main``'s: for each pattern set and text, the spans found and the
+replace shapes a second pass changes there. It refuses, exits 1 and writes
+nothing on any of these, until the flag named with it gives the text's CRC
+and a reason:
 
 - a text that loses a character main's grammar covers (``--accept-loss``);
   on a marked row a loss of edge delimiters only is accepted unnamed
   (``excusable``), recorded with the reason "edge delimiters";
-- a text not idempotent where main's grammar is (``--accept-not-idempotent``);
+- a text failing in a replace shape it did not fail in with main's grammar
+  (``--accept-not-idempotent``);
 - a key of the baseline committed on ``origin/main`` that is no longer a
   corpus text, an edited row's old text included (``--remove-row``).
 
@@ -32,13 +34,16 @@ committed baseline.
 
 ``diff`` compares ``--head``'s grammar (a ref, or the working tree) with
 ``--base``'s on the corpus, on every file under each ``--stored`` directory
-(read only), and on the round-134 critique's fuzz generator per seed: it
-prints the counts, and every text that loses a character or turns
-non-idempotent. On the corpus it excuses only a marked row's edge
-delimiters. It does not read ``accepted_losses``, so a loss ``capture``
-accepted by name still makes ``diff`` exit 1, and the PR body lists it. It
-exits 1 on any other value loss or a new idempotency failure in the corpus
-or stored text; fuzz findings are printed for the PR to list.
+(read only), and on each fuzz family per seed (``fuzz``; ``--fuzz`` adds
+seeds, 12 when it is not given, none when it is given bare): it prints the
+counts, every text that loses a character, and every text failing in a
+replace shape it did not fail in with ``--base``'s grammar, with those
+shapes. On the corpus it excuses only a marked row's edge delimiters. It
+does not read ``accepted_losses``, so a loss ``capture`` accepted by name
+still makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any
+other value loss in the corpus or stored text, or on a corpus or stored
+text failing in a replace shape it did not fail in with ``--base``'s
+grammar; fuzz findings are printed for the PR to list.
 
 Stored and generated text has no ground truth: a real secret can end in
 ``)`` or ``.``. So a loss there made only of edge delimiters is counted
@@ -70,6 +75,17 @@ from tests.unit.infrastructure.security.test_decoded_reading_3212 import (  # no
 )
 from tests.unit.infrastructure.security.test_decoded_swallowed_keys_3229 import (  # noqa: E402
     _escaped,
+)
+from tests.unit.infrastructure.security.test_provider_token_shapes_3174 import (  # noqa: E402
+    AZURE_ACCOUNT_KEY,
+    AZURE_SAS_KEY,
+    DISCORD_HOOK,
+    SENDGRID,
+    SQUARE_TOKEN,
+    STRIPE_RESTRICTED,
+    STRIPE_SECRET,
+    STRIPE_WEBHOOK,
+    SVIX_WEBHOOK,
 )
 from tests.unit.infrastructure.security.test_swallowed_keys_3229 import (  # noqa: E402
     _swallowing,
@@ -116,9 +132,9 @@ def _sets(module: types.ModuleType) -> dict:
 # --- capture -----------------------------------------------------------------
 
 #: What ``capture`` refuses unless it is named, each with its flag: a text
-#: that loses a character main's grammar covers, a text that turns
-#: non-idempotent, and a key of main's committed baseline no longer in the
-#: corpus.
+#: that loses a character main's grammar covers, a text failing in a replace
+#: shape it did not fail in with main's grammar, and a key of main's
+#: committed baseline no longer in the corpus.
 KINDS = {
     "accepted_losses": "--accept-loss",
     "accepted_not_idempotent": "--accept-not-idempotent",
@@ -166,18 +182,24 @@ def _dump(data: dict) -> str:
 
 def reading(module: types.ModuleType, texts: list) -> dict:
     """``module``'s spans of each text, per set, and the texts it is not
-    idempotent on."""
+    idempotent on, each with the replace shapes it fails in."""
     data: dict = {"spans": {}, "not_idempotent": {}}
     for name, patterns in _sets(module).items():
         spans = data["spans"][name] = {}
-        failing = data["not_idempotent"][name] = []
+        failing = data["not_idempotent"][name] = {}
         for text in texts:
             found = module.find_redaction_spans(text, patterns)
             spans[corpus.crc(text)] = [[s.start, s.end] for s in found]
-            if not corpus.idempotent(text, patterns, module.redact_spans):
-                failing.append(corpus.crc(text))
-        failing.sort()
+            shapes = corpus.failing_shapes(text, patterns, module.redact_spans)
+            if shapes:
+                failing[corpus.crc(text)] = shapes
     return data
+
+
+def newly_failing(base: dict, new: dict, key: str) -> set:
+    """The replace shapes that fail on ``new`` and did not on ``base``, for
+    one text and set (each a ``not_idempotent`` map: CRC to shapes)."""
+    return set(new.get(key, ())) - set(base.get(key, ()))
 
 
 class _Span:
@@ -191,7 +213,8 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
     ``old_keys`` the keys of main's committed baseline. Refused unless
     ``names[kind]`` names it: a text that loses a character ``base`` covers in
     either set, but on a marked row a loss of edge delimiters only, which is
-    accepted as "edge delimiters"; a text not idempotent where ``base`` is;
+    accepted as "edge delimiters"; a text failing in a replace shape it
+    did not fail in with main's grammar (``base``);
     an old key no longer in ``texts``. A name that matches nothing refused
     is a ``UsageError``."""
     marks = {corpus.crc(r.text): r.secrets for r in corpus.ROWS}
@@ -205,9 +228,8 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
                 found["accepted_losses"][key] = None
             elif gone:
                 found["accepted_losses"].setdefault(key, "edge delimiters")
-            if (
-                key in new["not_idempotent"][name]
-                and key not in base["not_idempotent"][name]
+            if newly_failing(
+                base["not_idempotent"][name], new["not_idempotent"][name], key
             ):
                 found["accepted_not_idempotent"][key] = None
     for key in old_keys:
@@ -313,10 +335,79 @@ def _esc(text: str, depth: int) -> str:
     return text
 
 
-def fuzz(seed: int, n: int = 3000) -> list:
-    """Each text raw and JSON-escaped once and twice (#3257's 16,575 at 12)."""
-    base = _critic(seed, n) + _swallowing(seed, n // 4) + _escaped(seed, n // 8)
-    return [v for t in base + _corpus(seed) for v in (t, _esc(t, 1), _esc(t, 2))]
+#: Keyed one-line lists, YAML flow and JSON arrays (#3260, #3180), with the
+#: shapes the #3286 review found: blank and nested elements, a missing ``]``,
+#: an unbalanced quote, ``\`` before ``]``, a glued next key, a next line
+#: holding a key with an escaped-quoted value (a ConfigMap) and a MySQL
+#: ``-p`` element.
+_LIST_HEADS = ["{k}: ", "{k}=", '"{k}": ', '{{"{k}": ', "  {k}: ", "- {k}: ", "{k}:",
+               '{{"cmd": "{k}: ']  # fmt: skip
+_CLIENTS = ["", "", "", "mysql", "mysqladmin"]
+_ELEMENTS = ["hunter2", "correct horse", "no way out", "S3cret!", "${X}", "no", "1234", "",
+             " ", "[a", "[[b", "c]", "x'y", 'x"y', "a\\", "-phunter2", "-p'no way out'",
+             '-p\\"S3cret\\"', "-p", "-uroot", "<PASSWORD_ab12>", "[REDACTED]"]  # fmt: skip
+_QUOTES = ["", "", '"', "'", '\\"']
+_COMMAS = [",", ", ", " ,", ",,"]
+_CLOSES = ["]", "]", "]", "", "\\]", "]]", " ]", "]}"]
+_TAILS = ["", "", ",", "}", "password=x9", ",token: abc", "token: abc", " token=abc",
+          "\n  token: \\\"correct horse\\\"", "\\n  token: \\\"correct horse\\\"\\n\"}}",
+          "\n", "\\n", '"}']  # fmt: skip
+
+
+def _lists(seed: int, n: int) -> list:
+    rng, out = random.Random(seed), []
+    for _ in range(n):
+        elements = [rng.choice(_CLIENTS)] if rng.random() < 0.25 else []
+        for _ in range(rng.randint(0, 4)):
+            quote = rng.choice(_QUOTES)
+            close = quote if rng.random() < 0.875 else ""  # an unbalanced quote
+            elements.append(quote + rng.choice(_ELEMENTS) + close)
+        head = rng.choice(_LIST_HEADS).format(k=rng.choice(_KEYS))
+        body = rng.choice(_COMMAS).join(elements) + rng.choice(_CLOSES)
+        out.append(rng.choice(_PRE) + head + "[" + body + rng.choice(_TAILS))
+    return out
+
+
+#: The #3174 vendor tokens, a ``whsec_`` body alphanumeric and base64, and
+#: the triggers that once hid a key (``dmesg.``, ``msg.``), as values glued by
+#: ``/`` and ``+`` too, keyed and swallowed (a key glued after a value).
+_VENDOR = [STRIPE_SECRET, STRIPE_RESTRICTED, STRIPE_WEBHOOK, SVIX_WEBHOOK, SENDGRID,
+           SQUARE_TOKEN, "AccountKey=" + AZURE_ACCOUNT_KEY, "SharedAccessKey=" + AZURE_SAS_KEY,
+           DISCORD_HOOK, "dmesg.", "msg.", "msg.payload", "sk_live_", "whsec_"]  # fmt: skip
+_VENDOR_GLUE = _GLUE + ["/", "+", "", "/", "+", ";"]
+
+
+def _vendor(seed: int, n: int) -> list:
+    rng, out = random.Random(seed), []
+    for _ in range(n):
+        parts = []
+        for _ in range(rng.randint(1, 3)):
+            parts.append(rng.choice(_PRE) + rng.choice(_KEYS) + rng.choice(_SEPS))
+            for _ in range(rng.randint(1, 4)):
+                atom = rng.choice(_VENDOR if rng.random() < 0.6 else _ATOMS)
+                parts.append(rng.choice(_VENDOR_GLUE) + atom)
+            parts.append(rng.choice(_VENDOR_GLUE) + rng.choice(_GLUE))
+        out.append("".join(parts))
+    return out
+
+
+def fuzz(seed: int, n: int = 3000) -> dict:
+    """Each family's texts, each raw and JSON-escaped once and twice:
+    ``critique``, the round-134 critique's with #3212's and #3229's (#3257's
+    16,575 at seed 12, unchanged by the families after it); ``lists`` and
+    ``vendor``, 2,250 each per seed."""
+    families = {
+        "critique": _critic(seed, n)
+        + _swallowing(seed, n // 4)
+        + _escaped(seed, n // 8)
+        + _corpus(seed),
+        "lists": _lists(seed, n // 4),
+        "vendor": _vendor(seed, n // 4),
+    }
+    return {
+        family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]
+        for family, texts in families.items()
+    }
 
 
 # --- diff --------------------------------------------------------------------
@@ -336,9 +427,10 @@ def _stored(directories: list) -> list:
 
 
 def _compare(base, head, items: list, quote: bool) -> bool:
-    """Print the counts over ``items`` (label, text, secrets) and each text
-    lost or newly non-idempotent; whether any value character was lost or
-    any text turned non-idempotent. ``secrets`` None: stored or generated
+    """Print the counts over ``items`` (label, text, secrets), each text
+    lost, and each text failing in a replace shape it did not fail in with
+    ``base``'s grammar, with those shapes; whether any value character was lost
+    or any such text was found. ``secrets`` None: stored or generated
     text, with no ground truth, whose edge-delimiter-only losses are counted
     apart for a person to read; else a corpus text, of which only a marked
     row's edge delimiters are excused (``grammar_corpus.excusable``), never a
@@ -363,21 +455,23 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                 added += 1
             else:
                 same += 1
-            if not corpus.idempotent(text, new, head.redact_spans):
-                if corpus.idempotent(text, old, base.redact_spans):
-                    idem.append(label)
+            now = corpus.failing_shapes(text, new, head.redact_spans)
+            if now:
+                was = corpus.failing_shapes(text, old, base.redact_spans)
+                shapes = newly_failing({0: was}, {0: now}, 0)
+                if shapes:
+                    idem.append((label, ", ".join(sorted(shapes))))
         print(
             f"  {name}: {len(items)} texts, {same} same, {added} added, "
             f"{len(lost)} lost, {len(delimiters)} lost edge delimiters only, "
-            f"{len(idem)} newly not idempotent"
+            f"{len(idem)} newly failing a replace shape"
         )
         for kind, labels in (("lost", lost), ("delimiters", delimiters)):
             for label in labels:
                 print(f"    {kind}: {label!r}" if quote else f"    {kind}: {label}")
-        for label in idem:
-            print(
-                f"    idempotency: {label!r}" if quote else f"    idempotency: {label}"
-            )
+        for label, shapes in idem:
+            shown = repr(label) if quote else label
+            print(f"    idempotency: {shown} ({shapes})")
         failed |= bool(lost or idem)
     return failed
 
@@ -396,19 +490,25 @@ def diff(base_ref: str, head_ref: str, stored: list, seeds: list) -> int:
         print(f"stored: {len(files)} files, {size} characters, in {stored}")
         failed |= _compare(base, head, [(p, t, None) for p, t in files], quote=False)
     for seed in seeds:
-        generated = fuzz(seed)
-        print(f"fuzz seed {seed}: {len(generated)} texts (printed, never failing)")
-        _compare(base, head, [(t, t, None) for t in generated], quote=True)
+        for family, generated in fuzz(seed).items():
+            print(
+                f"fuzz seed {seed}, {family}: {len(generated)} texts "
+                "(printed, never failing)"
+            )
+            _compare(base, head, [(t, t, None) for t in generated], quote=True)
     print(
         "FAIL: a value character lost or a new idempotency failure" if failed else "ok"
     )
     return 1 if failed else 0
 
 
-def main() -> int:
+def arguments(argv=None) -> argparse.Namespace:
+    """The command line. ``--fuzz`` extends: ``--fuzz 12 --fuzz 13`` runs
+    both seeds; not given, seed 12; given bare, no fuzz."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     capture_parser = commands.add_parser("capture", help="write the baseline")
+    capture_parser.set_defaults(usage_error=capture_parser.error)
     capture_parser.add_argument("--ref", default="worktree")
     for flag in KINDS.values():
         capture_parser.add_argument(
@@ -418,8 +518,15 @@ def main() -> int:
     diff_parser.add_argument("--base", required=True)
     diff_parser.add_argument("--head", default="worktree")
     diff_parser.add_argument("--stored", action="append", default=[])
-    diff_parser.add_argument("--fuzz", type=int, nargs="*", default=[12])
-    args = parser.parse_args()
+    diff_parser.add_argument("--fuzz", type=int, nargs="*", action="extend")
+    args = parser.parse_args(argv)
+    if args.command == "diff" and args.fuzz is None:
+        args.fuzz = [12]
+    return args
+
+
+def main() -> int:
+    args = arguments()
     if args.command == "capture":
         try:
             names = {
@@ -428,7 +535,7 @@ def main() -> int:
             }
             return capture(args.ref, names)
         except UsageError as error:
-            capture_parser.error(str(error))
+            args.usage_error(str(error))
     return diff(args.base, args.head, args.stored, args.fuzz)
 
 
