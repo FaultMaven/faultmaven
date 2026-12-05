@@ -145,15 +145,17 @@ def _texts(seed: int) -> list:
 #: ``_decoded_candidates(text, patterns, 0)`` over ``_texts(1)``, captured by
 #: running the module, never typed: ``9b3961a0``'s reading as #3231 changed
 #: it, a quoted value no longer exempt by its first word: run both ways, 18
-#: of the 1,000 texts read differently and none loses a character.
+#: of the 1,000 texts read differently and none loses a character. A
+#: candidate's rank, after every pattern (``len(patterns)``), is left out: an
+#: added pattern moves it (#3174).
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
         "854da4efc4e0480529a605a4a630447c8bc20e98d48a92d6806d6f82a87df2fd",
-        "dfaa5eee14d080d597f04e19e494dcdcc16ecac16ba3d63fe40e54b6c443094d",
+        "628869157e2c0cdb0159c5332c6f2008967ee026dbb17ea77226aa3ae29aad98",
     ),
     "sanitizer": (
         "48f0e2104c4c6726e704f41f946e1eac74cd001499453cd15c289fe05c1fb6f4",
-        "b395fcf4399cf43584f4e691024f59ffe6bb2d606f4af8d675057cb93ee0d384",
+        "053ecce9749297191ff5a9f7241c7ff0d835aabb8d7e632d3528298afc1b32a7",
     ),
 }
 
@@ -172,7 +174,9 @@ def test_the_reading_without_the_decoded_view_is_pinned(name):
     spans = [
         [(s.start, s.end, s.entity_type) for s in _main(t, patterns)] for t in texts
     ]
-    candidates = [secret_patterns._decoded_candidates(t, patterns, 0) for t in texts]
+    read = [secret_patterns._decoded_candidates(t, patterns, 0) for t in texts]
+    assert {c[2] for found in read for c in found} == {len(patterns)}
+    candidates = [[c[:2] + c[3:] for c in found] for found in read]
     assert (_digest(spans), _digest(candidates)) == _WITHOUT_THE_DECODED_VIEW[name]
 
 

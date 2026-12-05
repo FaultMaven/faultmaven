@@ -53,6 +53,13 @@ JWT = ".".join(("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJmYWtlIn0", "ZmFrZXNpZ25hdHVy
 GHP = "ghp_" + "FAKEfake0123456789FAKEfake0123456789"
 AKIA = "AKIA" + "FAKEEXAMPLE00001"
 STRIPE = "sk_" + "live_" + "FAKEfakeFAKEfake00000000"
+WHSEC = "whsec_" + "FAKEfakeFAKEfake0000000000000001"
+SENDGRID = ".".join(
+    ("SG", "FAKEfakeFAKEfake000002", "FAKEfake_FAKEfake-FAKEfake00000000000000002")
+)
+SQUARE = "sq0" + "atp-" + "FAKEfakeFAKEfake000003"
+AZURE_KEY = ("FAKEfake+FAKEfake/" * 5)[:86] + "=="
+DISCORD = "FAKEfake_FAKEfake-FAKEfake0000000000000000000000000000000000000005"
 
 
 def _compact(value) -> str:
@@ -84,6 +91,7 @@ _SH = "shell history"
 _TF = "Terraform tfvars"
 _PY = "Python traceback"
 _JV = "Java stack trace"
+_AM = "Alertmanager YAML"
 _LF = "logfmt log"
 _TXT = "plain-text note"
 
@@ -279,6 +287,14 @@ POSITIVES = [
     Row("javax.naming.AuthenticationException: [LDAP: error code 49]; "
         "java.naming.security.credentials=fake-ldap-pass-37",
         ("fake-ldap-pass-37",), _JV, known="(unplaced)"),
+    # #3174: a vendor token under no secret-named key.
+    Row("Ready! Your webhook signing secret is " + WHSEC + " (^C to quit)", (WHSEC,), _SH),
+    Row("    environment:\n      SENDGRID_KEY: " + SENDGRID, (SENDGRID,), _DC),
+    Row('{"event":"oauth_refreshed","access":"' + SQUARE + '"}', (SQUARE,), _LOG),
+    Row("AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=acct;"
+        "AccountKey=" + AZURE_KEY + ";EndpointSuffix=core.windows.net", (AZURE_KEY,), _ENV),
+    Row("      webhook_configs:\n      - url: https://discord.com/api/webhooks/"
+        "123456789012345678/" + DISCORD, (DISCORD,), _AM),
 ]
 
 # fmt: on
