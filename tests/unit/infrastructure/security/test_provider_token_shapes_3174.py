@@ -297,6 +297,14 @@ def test_a_webhook_secret_is_read_up_to_a_json_escaped_slash():
 
 
 @pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_a_webhook_secret_under_20_characters_before_an_escaped_slash_is_not_read(
+    patterns,
+):
+    text = '{"s":"whsec_Ab3d\\/EfGh1JkLmn0PqRsTuvWxYz"}'
+    assert find_redaction_spans(text, patterns) == []
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
 def test_a_keyless_pattern_is_a_token_scope_pattern(patterns):
     """A ``keyless`` pattern reads raw text without a key: its scope is
     ``token``."""
@@ -325,6 +333,11 @@ _HOSTILE = {
     "discord-hook-run": lambda n: "discord.com/api/webhooks/1/" * n,
     "whsec-base64-run": lambda n: "whsec_" + "a+/" * n + "===",
     "whsec-joined-run": lambda n: "whsec_" + "a" * 20 + "/whsec_" * n,
+    # Each 19-character body is read only once the next is masked: a chain
+    # of masked rounds, cut at the round cap.
+    "whsec-round-chain": lambda n: ("whsec_" + "a" * 19 + "/") * n
+    + "whsec_"
+    + "a" * 20,
 }
 #: A shape that adds one character per unit: too cheap to decide below 4096.
 _SMALL = dict.fromkeys(
