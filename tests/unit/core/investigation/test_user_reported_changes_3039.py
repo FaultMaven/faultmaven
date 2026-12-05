@@ -24,7 +24,8 @@ out in the case."
   (``case_c4594a7b33fa``), and the deferrals it leaves (applied but
   unverified, a relapse, a workaround, another fix not superseded, a
   mitigation or workaround run the record does not show failing before the
-  report, a registered fix, a problem not verified).
+  report (present after it with no relief after that), a registered fix, a
+  problem not verified).
 """
 
 from __future__ import annotations
@@ -944,6 +945,20 @@ def _workaround(case, reported: int):
     )
 
 
+def _mitigation(case, accepted: int):
+    """An accepted MITIGATION, run at ``accepted``."""
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.MITIGATION,
+            description="Run billing-exporter from /usr/bin by hand",
+            proposed_in_turn=2,
+            state="accepted",
+            accepted_in_turn=accepted,
+        )
+    )
+
+
 def _refuse(case) -> bool:
     """Run the refusal on a DEFERRED case; whether it refused, with its one
     notice."""
@@ -1386,6 +1401,40 @@ class TestADeferralOverAVerifiedReport:
         _absence_row(case, turn=6)
 
         assert _refuse(case) is (presence is not None)
+
+    async def test_a_mitigation_that_holds_over_the_window_explains_the_relief(
+        self,
+    ):
+        """Present at 4, gone at 5 after the mitigation run at 3: it holds by
+        the report at 6 (``mitigation_holds`` over (3, 6]), so the relief at 7
+        may be its: the deferral stands, with no notice."""
+        case = _deferral_case(turn=7)
+        _diagnostic(case).reported_done_in_turn = 6
+        _mitigation(case, accepted=3)
+        _presence_row(case, turn=4)
+        _absence_row(case, turn=5)
+        _absence_row(case, turn=7)
+
+        assert _refuse(case) is False
+
+    @pytest.mark.parametrize(
+        ("presence", "absence"),
+        [(3, 6), (6, 7)],
+        ids=["at_the_run", "after_the_report"],
+    )
+    async def test_the_window_is_after_the_run_and_by_the_report(
+        self, presence, absence
+    ):
+        """The run at 3, the fix reported at 5: a presence in the run's own
+        turn (the data may predate it) or after the report is outside (3, 5],
+        so nothing shows the run failing and the deferral stands."""
+        case = _deferral_case(turn=7)
+        _diagnostic(case).reported_done_in_turn = 5
+        _mitigation(case, accepted=3)
+        _presence_row(case, turn=presence)
+        _absence_row(case, turn=absence)
+
+        assert _refuse(case) is False
 
     async def test_a_workaround_reported_after_the_fix_leaves_it_deferred(self):
         case = _deferral_case(turn=7)
