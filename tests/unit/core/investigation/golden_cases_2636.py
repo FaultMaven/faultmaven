@@ -120,6 +120,15 @@ differed.
 ``d08615584``; on the S3d-7 branch the notice states the one reason its
 decider holds, "its fix window failed", in place of "its fix window failed or
 a later fix followed it". No other entry's render differed.
+
+#3039 (the open why is not a recurring state) re-rendered one B1b entry by
+hand, the same way: ``cycle:withdrawn_held_open_beside_a_retired_validated_root``,
+equal to the stored entry on ``main`` at ``131251052``; on the branch the
+held-open withdrawal states clause (b) as the rows on record ("no row yet
+shows how the state came to be, or a row shows a mechanism producing it
+again") and asks once for a record of how the state was issued or set, in
+place of "only intercept a state that comes back", which is stored.
+No other entry's render differed.
 """
 
 import asyncio

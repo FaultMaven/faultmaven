@@ -318,7 +318,8 @@ class InvestigationProgress(BaseModel):
        ``cause_overclaim``, ``verification_status`` and ``solution_state``
        (which mirrors ``solution_proposed``). ``cause_state`` drives whether
        the diagnostic machinery runs. The section also holds state that is not
-       recomputed: the LLM-set ``solution_feasible``, the ``work_gate_crossed``
+       recomputed: the LLM-set ``solution_feasible`` (which the engine resets
+       only by the deferral refusal, INV-49), the ``work_gate_crossed``
        latch (set once, never reset) and the ``last_anti_anchoring_turn``
        cooldown stamp. Declines of the engine's offers are not progress: they
        are answers on the case's offer record (``Case.offer_record``).

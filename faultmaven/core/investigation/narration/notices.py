@@ -210,6 +210,7 @@ READS_THE_RECORD = frozenset(
         NoticeCode.MITIGATION_VERIFY_REFUSED,
         NoticeCode.MITIGATION_DISPOSITION_REFUSED,
         NoticeCode.PENDING_CHECK,
+        NoticeCode.DEFERRAL_REFUSED,
     }
 )
 
@@ -249,24 +250,47 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
         else params["held_open"]
     )
     if held_open:
-        # #2036: the cause holds but its why is open, so the fix acts on a
-        # state something re-creates.
+        # #2036: the cause holds but its why is open (clause b, decided on
+        # the rows on record).
         return [
             "SYSTEM: Your pending SOLUTION proposal was withdrawn: the cause "
             "it targets validated, but its why is open (ROOT-CAUSE TEST, "
-            "clause b), so the fix would only intercept a state that comes "
-            "back. Ask for what produced that state; then re-root onto that "
-            "cause or mark the root terminal (root_is_terminal true, "
-            "citing the causal_evidence row in "
-            "terminal_basis_evidence_ids) and re-propose. To restore "
-            "service now, propose it as a temporary mitigation "
-            "(WORKAROUND)."
+            "clause b): no row yet shows how the state came to be, or a row "
+            "shows a mechanism producing it again. Ask once for a record of "
+            "how it was issued or set, by what act or change. Mark the root "
+            "terminal (root_is_terminal true, citing in "
+            "terminal_basis_evidence_ids "
+            "the causal_evidence row, recorded since the root was posited, "
+            "that shows how it came to be) or re-root onto the mechanism a "
+            "row shows; then re-propose. If the user has not run it, a "
+            "WORKAROUND proposal restores service; if they have, report it as "
+            "IF_CARRIED_OUT says."
         ]
     return [
         "SYSTEM: Your pending SOLUTION proposal was withdrawn because "
         "the root cause it targeted is no longer established. Re-ground "
         "the root cause with evidence before re-proposing a permanent "
         "fix, or propose a temporary mitigation (WORKAROUND) instead."
+    ]
+
+
+@_renders(NoticeCode.DEFERRAL_REFUSED)
+def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list:
+    """The cause clause is the record's (``IF_CARRIED_OUT``'s rule): with no
+    record, the cause is not named, as ``assembly._record_names_a_cause`` reads it."""
+    named = outcome is not None and outcome.cause.identification_leg is not None
+    route = (
+        "The root cause is established: re-propose it, with its description "
+        "unchanged, as a SolutionToAdd and set solution_accepted with "
+        "accepted_action_ref new_index_N naming it, which registers it as the fix."
+        if named
+        else "It needs no re-proposal until its root cause is established."
+    )
+    return [
+        "SYSTEM: solution_feasible 'deferred' was not recorded: the user "
+        f"reported carrying out {params['action_id']} ({params['description']}) "
+        f"at turn {params['turn']}, and the record shows the problem gone after "
+        f"it, so the fix is not waiting on another session. {route}"
     ]
 
 
