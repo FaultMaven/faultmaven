@@ -37,12 +37,13 @@ committed baseline.
 (read only), and on each fuzz family per seed (``fuzz``; ``--fuzz`` adds
 seeds, 12 when it is not given, none when it is given bare): it prints the
 counts, every text that loses a character, and every text failing in a
-replace shape it did not fail in with main's grammar, with those shapes. On
-the corpus it excuses only a marked row's edge delimiters. It does not
-read ``accepted_losses``, so a loss ``capture`` accepted by name still
-makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any other
-value loss in the corpus or stored text, or on such a text there; fuzz
-findings are printed for the PR to list.
+replace shape it did not fail in with ``--base``'s grammar, with those
+shapes. On the corpus it excuses only a marked row's edge delimiters. It
+does not read ``accepted_losses``, so a loss ``capture`` accepted by name
+still makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any
+other value loss in the corpus or stored text, or on a corpus or stored
+text failing in a replace shape it did not fail in with ``--base``'s
+grammar; fuzz findings are printed for the PR to list.
 
 Stored and generated text has no ground truth: a real secret can end in
 ``)`` or ``.``. So a loss there made only of edge delimiters is counted
@@ -428,7 +429,7 @@ def _stored(directories: list) -> list:
 def _compare(base, head, items: list, quote: bool) -> bool:
     """Print the counts over ``items`` (label, text, secrets), each text
     lost, and each text failing in a replace shape it did not fail in with
-    main's grammar, with those shapes; whether any value character was lost
+    ``base``'s grammar, with those shapes; whether any value character was lost
     or any such text was found. ``secrets`` None: stored or generated
     text, with no ground truth, whose edge-delimiter-only losses are counted
     apart for a person to read; else a corpus text, of which only a marked
@@ -463,7 +464,7 @@ def _compare(base, head, items: list, quote: bool) -> bool:
         print(
             f"  {name}: {len(items)} texts, {same} same, {added} added, "
             f"{len(lost)} lost, {len(delimiters)} lost edge delimiters only, "
-            f"{len(idem)} newly not idempotent"
+            f"{len(idem)} newly failing a replace shape"
         )
         for kind, labels in (("lost", lost), ("delimiters", delimiters)):
             for label in labels:

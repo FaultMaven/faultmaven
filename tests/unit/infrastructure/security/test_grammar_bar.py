@@ -19,8 +19,9 @@ JSON diff is the change a review reads. The capture is the gate: once
 refuses, unless each is named: a text that loses a character (on a marked
 row a loss of edge delimiters only is accepted), a text failing in a
 replace shape it did not fail in with main's grammar, and a key of
-``origin/main``'s committed baseline no longer in the corpus. Parallel grammar PRs fail in the merge queue after the first
-merges: rebase, then recapture. ``known`` is strict too: a row that no
+``origin/main``'s committed baseline no longer in the corpus. Parallel
+grammar PRs fail in the merge queue after the first merges: rebase, then
+recapture. ``known`` is strict too: a row that no
 longer fails is pruned with its fix. CI never calls git: the gate's tests
 run its compare in process (``reading``, ``gate``, ``settle``) and give
 ``capture`` a stand-in for git.
@@ -377,19 +378,26 @@ def test_a_shape_newly_failing_on_a_failing_text_is_refused(tmp_path):
 
 def test_diff_refuses_a_shape_newly_failing_on_a_failing_text(capsys):
     """``_compare`` compares per replace shape too: a head that newly fails
-    ``placeholder`` on a text main fails in ``bare`` only is refused, and the
-    new shape is printed."""
+    ``placeholder`` on a text the base fails in ``bare`` only is refused, and
+    the new shape is printed. The head is a stand-in for a grammar whose
+    second pass changes the ``placeholder`` shape. Its pattern sets are its
+    own tuples, and it changes that shape only when given them, so the test
+    fails if ``_compare`` judges the head with the base's patterns."""
     text = 'token_old=password2="a b c"'
     assert failing_shapes(text, SECRET_PATTERNS, redact_spans) == ["bare"]
+    # Copies, not the base's objects: ``tuple()`` of a tuple returns it.
+    head_secret = tuple(list(SECRET_PATTERNS))
+    head_sanitizer = tuple(list(SANITIZER_PATTERNS))
 
     def head_redact(text, patterns, replace):
-        if replace.__name__ == "placeholder":  # a second pass always changes it
-            return text + "."
+        own = patterns is head_secret or patterns is head_sanitizer
+        if own and replace.__name__ == "placeholder":
+            return text + "."  # a second pass changes the placeholder shape
         return redact_spans(text, patterns, replace)
 
     head = types.SimpleNamespace(
-        SECRET_PATTERNS=SECRET_PATTERNS,
-        SANITIZER_PATTERNS=SANITIZER_PATTERNS,
+        SECRET_PATTERNS=head_secret,
+        SANITIZER_PATTERNS=head_sanitizer,
         find_redaction_spans=find_redaction_spans,
         redact_spans=head_redact,
     )
