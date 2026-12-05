@@ -421,7 +421,7 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
     """The part of a detection that is the credential itself.
 
     A credential URL's userinfo password (between the first ``:`` after
-    ``//`` and the last ``@``; empty when there is none); the value after an
+    ``//`` and the last ``@``; empty when there is none), judged like a token's, after its prefix; the value after an
     AWS secret key's separator; a fixed-prefix token's text after its prefix;
     a JWT's first three dot-separated parts, its last part read on through
     ``_JWT_TAIL_RE`` so a ``<signature>`` glued to it is its own (and a query
@@ -434,7 +434,13 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
     if entity_type in ("DATABASE_URL", "CREDENTIAL_URL"):
         userinfo = text.split("//", 1)[-1]
         userinfo = userinfo[: userinfo.rfind("@")]
-        return userinfo.split(":", 1)[1] if ":" in userinfo else ""
+        password = userinfo.split(":", 1)[1] if ":" in userinfo else ""
+        prefix = _TOKEN_PREFIX_RE.match(password)
+        return (
+            password[prefix.end() :]
+            if prefix and prefix.end() < len(password)
+            else password
+        )
     if entity_type == "AWS_SECRET_KEY":
         return re.split(r"[=:]", text, maxsplit=1)[-1].strip().strip("'\"")
     if entity_type == "JWT_TOKEN":
