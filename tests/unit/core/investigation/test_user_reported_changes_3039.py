@@ -1422,7 +1422,7 @@ class TestADeferralOverAVerifiedReport:
         [(3, 6, False), (6, 7, False), (4, 5, True)],
         ids=["at_the_run", "after_the_report", "relief_in_the_report_turn"],
     )
-    async def test_the_window_is_after_the_run_and_by_the_report(
+    async def test_presence_is_read_over_the_run_to_the_report_and_relief_before_it(
         self, presence, absence, refused
     ):
         """The run at 3, the fix reported at 5. Presence is read over (3, 5]:
