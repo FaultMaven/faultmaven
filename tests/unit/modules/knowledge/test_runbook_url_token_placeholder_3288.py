@@ -1,12 +1,12 @@
-"""#3288: a provider token written as a placeholder in a credential URL's
-password (the prefix as its provider spells it, then filler and nothing else)
-is a warning, so ``ghp_XXXX...`` in a URL is no longer an error. The URL rule
-is its own and narrower than the token's outside a URL.
+"""#3288: the URL rule reads a credential URL's password as a placeholder when
+it is one of ``_URL_TOKEN_PLACEHOLDER_RE``'s case-sensitive provider prefixes
+followed by filler only (a ``fullmatch``): only the filler is judged, and it
+warns. Otherwise the whole password is judged: a bare prefix (``sk-``), a
+doubled one, a prefix before anything but filler, or a prefix before a
+``$name`` read or a star run is a password and errors. A token shape that
+fires inside the same URL is judged by the token branch (#3293).
 
-Each row records the verdict ``origin/main`` gave it. In a URL password, a
-bare prefix (``sk-``), a doubled one, a prefix before anything but filler, or
-a prefix before a ``$name`` read or a star run is a password and stays an
-error."""
+Each row records the verdict ``origin/main`` gave it."""
 
 from __future__ import annotations
 
@@ -44,6 +44,16 @@ NOW_A_WARNING = [
     "https://u:sk-proj-" + "x" * 20 + "@h",
     "https://u:sk-ant-xxxxxxxxxxxx@h",
     "https://u:sk-svcacct-xxxxxxxx@h",
+    "https://u:github_pat_" + "x" * 20 + "@h",
+    "https://u:sq0atp-" + "x" * 20 + "@h",
+    "https://u:gho_" + "x" * 20 + "@h",
+    "https://u:xoxp-" + "x" * 20 + "@h",
+    "https://u:sk_test_" + "x" * 20 + "@h",
+    "https://u:ghp_example@h",
+    "https://u:ghp_xxxxxxxx==@h",
+    # a letters-only tail is part of a word filler, as main reads
+    # ``https://u:your-tokenSecret@h`` (a warning)
+    "https://u:ghp_your-tokenSecret@h",
     "https://u:xapp-1-<token>@h",
     "https://u:sk-ant-api03-...@h",
     "https://u:ghp_<token>@h",
@@ -86,7 +96,8 @@ STILL_AN_ERROR = [
     "https://u:GHP_XXXXXXXX@h",
     "https://u:sg.xxxx@h",
     "https://u:xapp-\u0663-xxxxxxxx@h",  # a Unicode digit is no provider's prefix
-    # a literal tail after the filler is a password
+    "https://u:sk-ant-api\u0660\u0663-xxxxxxxx@h",
+    # a tail the filler cannot absorb (a digit, a `$`, a `:`) is a password
     "https://u:ghp_xxxxxxxxhunter2@h",
     "https://u:sk-<token>Pr0dPass@h",
     "https://u:ghp_your-tokenS3cret@h",

@@ -340,8 +340,11 @@ _TOKEN_PREFIX_RE = re.compile(
 #: prefix as its provider spells it, then filler and nothing else. Its own
 #: set, not ``_TOKEN_PREFIX_RE``: case-sensitive, and without the AWS key id
 #: and keyed-word prefixes, which no URL password carries as a token prefix
-#: (``Asia$unrise`` is a password). The filler is never a ``$name`` read or
-#: a star run: a literal glued before one is a password.
+#: (``Asia$unrise`` is a password), and with the multi-part prefixes
+#: (``xapp-N-``, ``sk-proj-``, ``sk-svcacct-``, ``sk-ant-apiNN-``). The filler
+#: is never a ``$name`` read or a star run: a literal glued before one is a
+#: password. A token shape that fires inside the same URL is judged by
+#: ``_TOKEN_PREFIX_RE`` (#3293), so a long-filler ``xapp-1-…`` URL errors.
 _URL_TOKEN_PLACEHOLDER_RE = re.compile(
     r"(?:gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:[0-9]-)?"
     r"|sk-(?:proj-|svcacct-|ant-(?:api[0-9][0-9]-)?)?|pk-"
