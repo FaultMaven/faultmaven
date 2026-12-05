@@ -11,14 +11,15 @@ writes. From the repository root, after ``git fetch origin``:
 ``capture`` runs once ``origin/main`` is an ancestor of ``HEAD``; else it
 says to fetch and merge, and exits 1. It reads the corpus
 (``grammar_corpus.corpus_texts``) with ``--ref``'s grammar and with
-``origin/main``'s: for each pattern set and text, the spans found and whether
-the text is idempotent there. It refuses, exits 1 and writes nothing on any
+``origin/main``'s: for each pattern set and text, the spans found and the
+replace shapes a second pass changes there. It refuses, exits 1 and writes nothing on any
 of these, until the flag named with it gives the text's CRC and a reason:
 
 - a text that loses a character main's grammar covers (``--accept-loss``);
   on a marked row a loss of edge delimiters only is accepted unnamed
   (``excusable``), recorded with the reason "edge delimiters";
-- a text not idempotent where main's grammar is (``--accept-not-idempotent``);
+- a text failing in a replace shape it does not fail in with main's grammar
+  (``--accept-not-idempotent``);
 - a key of the baseline committed on ``origin/main`` that is no longer a
   corpus text, an edited row's old text included (``--remove-row``).
 
@@ -178,18 +179,24 @@ def _dump(data: dict) -> str:
 
 def reading(module: types.ModuleType, texts: list) -> dict:
     """``module``'s spans of each text, per set, and the texts it is not
-    idempotent on."""
+    idempotent on, each with the replace shapes it fails in."""
     data: dict = {"spans": {}, "not_idempotent": {}}
     for name, patterns in _sets(module).items():
         spans = data["spans"][name] = {}
-        failing = data["not_idempotent"][name] = []
+        failing = data["not_idempotent"][name] = {}
         for text in texts:
             found = module.find_redaction_spans(text, patterns)
             spans[corpus.crc(text)] = [[s.start, s.end] for s in found]
-            if not corpus.idempotent(text, patterns, module.redact_spans):
-                failing.append(corpus.crc(text))
-        failing.sort()
+            shapes = corpus.failing_shapes(text, patterns, module.redact_spans)
+            if shapes:
+                failing[corpus.crc(text)] = shapes
     return data
+
+
+def newly_failing(base: dict, new: dict, key: str) -> set:
+    """The replace shapes that fail on ``new`` and did not on ``base``, for
+    one text and set (each a ``not_idempotent`` map: CRC to shapes)."""
+    return set(new.get(key, ())) - set(base.get(key, ()))
 
 
 class _Span:
@@ -203,7 +210,8 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
     ``old_keys`` the keys of main's committed baseline. Refused unless
     ``names[kind]`` names it: a text that loses a character ``base`` covers in
     either set, but on a marked row a loss of edge delimiters only, which is
-    accepted as "edge delimiters"; a text not idempotent where ``base`` is;
+    accepted as "edge delimiters"; a text failing in a replace shape it
+    did not fail in on ``base``;
     an old key no longer in ``texts``. A name that matches nothing refused
     is a ``UsageError``."""
     marks = {corpus.crc(r.text): r.secrets for r in corpus.ROWS}
@@ -217,9 +225,8 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
                 found["accepted_losses"][key] = None
             elif gone:
                 found["accepted_losses"].setdefault(key, "edge delimiters")
-            if (
-                key in new["not_idempotent"][name]
-                and key not in base["not_idempotent"][name]
+            if newly_failing(
+                base["not_idempotent"][name], new["not_idempotent"][name], key
             ):
                 found["accepted_not_idempotent"][key] = None
     for key in old_keys:
@@ -444,9 +451,12 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                 added += 1
             else:
                 same += 1
-            if not corpus.idempotent(text, new, head.redact_spans):
-                if corpus.idempotent(text, old, base.redact_spans):
-                    idem.append(label)
+            now = corpus.failing_shapes(text, new, head.redact_spans)
+            if now:
+                was = corpus.failing_shapes(text, old, base.redact_spans)
+                shapes = newly_failing({0: was}, {0: now}, 0)
+                if shapes:
+                    idem.append((label, ", ".join(sorted(shapes))))
         print(
             f"  {name}: {len(items)} texts, {same} same, {added} added, "
             f"{len(lost)} lost, {len(delimiters)} lost edge delimiters only, "
@@ -455,10 +465,9 @@ def _compare(base, head, items: list, quote: bool) -> bool:
         for kind, labels in (("lost", lost), ("delimiters", delimiters)):
             for label in labels:
                 print(f"    {kind}: {label!r}" if quote else f"    {kind}: {label}")
-        for label in idem:
-            print(
-                f"    idempotency: {label!r}" if quote else f"    idempotency: {label}"
-            )
+        for label, shapes in idem:
+            shown = repr(label) if quote else label
+            print(f"    idempotency: {shown} ({shapes})")
         failed |= bool(lost or idem)
     return failed
 

@@ -2,7 +2,7 @@
  "accepted_losses": {},
  "accepted_not_idempotent": {},
  "base": "c75473f7d972cc0bb3f3ba85505d0d4cbd44f9f5 fix(security): read the provider token shapes the grammar lacks (#3174) (#3282)",
- "not_idempotent": {"sanitizer": ["070eb243", "0a145b87", "8fc4a1e2", "bcd06551"], "secret": ["070eb243", "0a145b87", "8fc4a1e2", "bcd06551"]},
+ "not_idempotent": {"sanitizer": {"070eb243": ["bare"], "0a145b87": ["marker"], "8fc4a1e2": ["bare"], "bcd06551": ["bare"]}, "secret": {"070eb243": ["bare"], "0a145b87": ["marker"], "8fc4a1e2": ["bare"], "bcd06551": ["bare"]}},
  "removed_rows": {},
  "spans": {
   "sanitizer": {

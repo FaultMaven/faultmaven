@@ -240,6 +240,8 @@ POSITIVES = [
     Row('{"log": "password: ' + "'no way out'" + Q + "}", ("no way out",), _LOG, known="#3231"),
     Row('msg="password: ' + "'no way out'" + Q, ("no way out",), _LF, known="#3231"),
     Row("password: " + Q + "no way out" + Q + ".", ("no way out",), _TXT, known="#3231"),
+    # Main's span starts at `$'` / `“`, so a head that reads the value alone
+    # loses those characters and names them with `--accept-loss`.
     Row("password=$'no way out'", ("no way out",), _SH, known="#3272"),
     Row("PASSWORD=$'yes it is' ./run", ("yes it is",), _SH, known="#3272"),
     Row("password: \u201cno way out\u201d", ("no way out",), _TXT, known="#3272"),
@@ -252,7 +254,9 @@ POSITIVES = [
     Row(_runtime(_compact({"msg": "login user=bob password=" + Q + "correct horse" + Q})),
         ("correct horse",), _RT),
     Row("spring.datasource.password=fake-db-pass-21", ("fake-db-pass-21",), _SP, clear=("spring.datasource.password=",)),
-    Row("spring.mail.password=fake mail pass", ("fake mail pass",), _SP, known="#3272"),
+    # #3271's named limit: a bare value ends at the first blank (the owner's
+    # ruling on #3271); S2 does not read the tail.
+    Row("spring.mail.password=fake mail pass", ("fake mail pass",), _SP, known="#3271"),
     Row("jwt.secret=fake-jwt-signing-secret-22", ("fake-jwt-signing-secret-22",), _SP),
     Row("spring.datasource.url=jdbc:postgresql://db:5432/orders?user=app&password="
         "fake-pass-23", ("fake-pass-23",), _SP),
@@ -348,16 +352,17 @@ def bare(_span, _value: str) -> str:
     return "[REDACTED]"
 
 
-def idempotent(
+def failing_shapes(
     text: str, patterns, redact_spans: Callable, shapes=(placeholder, marker, bare)
-) -> bool:
-    """A second pass over one pass's output changes nothing, with each
-    replace shape."""
+) -> List[str]:
+    """The sorted names of the replace shapes whose second pass changes the
+    first pass's output; empty: idempotent."""
+    failing = []
     for replace in shapes:
         once = redact_spans(text, patterns, replace)
         if redact_spans(once, patterns, replace) != once:
-            return False
-    return True
+            failing.append(replace.__name__)
+    return sorted(failing)
 
 
 _CLOSERS = "\"',;.)]}"
@@ -375,42 +380,74 @@ def occurrences(text: str, parts: Sequence[str]) -> Set[int]:
     return at
 
 
-def _backslashes(text: str, start: int, end: int) -> int:
-    """The length of the run of ``\\`` that ends at ``end``, from ``start``."""
+def _backslashes(text: str, floor: int, end: int) -> int:
+    """The length of the run of ``\\`` that ends at ``end``, back to ``floor``."""
     at = end
-    while at > start and text[at - 1] == "\\":
+    while at > floor and text[at - 1] == "\\":
         at -= 1
     return end - at
+
+
+def _opening_escape(text: str, span) -> Optional[int]:
+    """E: the number of ``\\`` directly before the span's opening ``"``;
+    None when it has none."""
+    if span.start and text[span.start - 1] == '"':
+        return _backslashes(text, 0, span.start - 1)
+    at = span.start
+    while at < span.end and text[at] == "\\":
+        at += 1
+    if at < span.end and text[at] == '"':
+        return _backslashes(text, 0, at)
+    return None
 
 
 def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
     """Characters at the edges of ``spans``: the run of quotes and closing
     punctuation that ends a span, and the run of quotes, ``[``, ``{``, ``(``
-    and a ``\\`` directly before a quote that starts one. At the end, a
-    quote takes the run of ``\\`` before it when the run is odd (an escaped
-    quote; an even run is a literal ``\\`` of the value), and an escaped
-    ``n`` or ``r`` is taken only after a closer or an escaped quote, never
-    after a value character."""
+    and a ``\\`` directly before a quote that starts one. At the end, an
+    escaped closer is read from the span's own opening quote:
+
+    - **E** is the number of ``\\`` directly before the span's opening ``"``:
+      the ``"`` directly before ``span.start`` if there is one, else the ``"``
+      that follows the span's own leading ``\\`` run. The run is counted back
+      in the text, past ``span.start``. No such ``"``: there is no E, and
+      nothing below applies.
+    - A closing ``"`` takes the ``\\`` before it only when there are exactly E
+      of them and E > 0. Any other run: the ``"`` alone is taken (main's rule)
+      and the ``\\`` stop the scan, lost.
+    - ``'`` never takes a ``\\`` (``\\'`` is no escape in JSON, YAML single
+      quotes or shell single quotes).
+    - An escaped ``n``, ``r`` or ``t`` is taken only when E > 0, its ``\\`` run
+      is exactly ``(E + 1) // 2``, and the scan then reaches a closer through
+      nothing but such escapes (so ``\\"\\r\\n`` chains). Otherwise it stops
+      the scan.
+    - The start side is main's, unchanged. Everything main's rule takes is
+      still taken.
+
+    Named limit: a value written without quotes has no E, so an escaped
+    newline after it counts as lost; and a closer whose value ends in ``\\``
+    loses its own escape with the value's ``\\`` (the verdict is "lost"
+    either way, which is true)."""
     edges: Set[int] = set()
     for span in spans:
-        end = span.end
+        escape = _opening_escape(text, span) or 0
+        control = (escape + 1) // 2 if escape else 0
+        end, pending = span.end, []  # escaped controls before no closer yet
         while end > span.start:
+            run = _backslashes(text, span.start, end - 1)
             if text[end - 1] in _CLOSERS:
                 stop = end - 1
-                if text[stop] in "\"'":
-                    run = _backslashes(text, span.start, stop)
-                    stop -= run if run % 2 else 0
-            elif text[end - 1] in "nr":
-                stop = end - 1 - _backslashes(text, span.start, end - 1)
-                if (
-                    stop == end - 1
-                    or stop <= span.start
-                    or text[stop - 1] not in _CLOSERS
-                ):
-                    break
+                if text[stop] == '"' and escape and run == escape:
+                    stop -= escape
+                edges.update(range(stop, end))
+                for low, high in pending:
+                    edges.update(range(low, high))
+                pending = []
+            elif text[end - 1] in "nrt" and control and run == control:
+                stop = end - 1 - run
+                pending.append((stop, end))
             else:
                 break
-            edges.update(range(stop, end))
             end = stop
         start = span.start
         while start < end and (

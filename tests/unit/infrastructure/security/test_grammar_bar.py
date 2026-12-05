@@ -59,7 +59,7 @@ from tests.unit.infrastructure.security.grammar_corpus import (
     crc,
     edge_delimiters,
     excusable,
-    idempotent,
+    failing_shapes,
     occurrences,
     placeholder,
 )
@@ -78,19 +78,29 @@ RECAPTURE = (
     "the reading changed: python -m tests.eval.secret_grammar.grammar_bar capture"
 )
 
-#: Main's own idempotency failures: each with its issue and the sets it
-#: fails in. The last three fail in the bare ``[REDACTED]`` shape only: the
-#: outer suffixed key's run and the inner key's quoted value read one value
-#: twice, and the merged span ends before the inner value's closing quote,
-#: which the second pass reads as the value (#3272, one extent capture).
+#: Main's own idempotency failures: each with its issue, the sets it fails
+#: in and the replace shapes it fails in there. The last three fail in the
+#: bare shape only because the mark grammar does not know a bare
+#: ``[REDACTED]``: ``password_old=[REDACTED]"`` is read as a secret on the
+#: second pass, while the placeholder and the marker in the same place are
+#: not (#3272).
 NOT_IDEMPOTENT_ON_MAIN = {
     f"git clone https://glpat-{_GL}@gitlab.com/acme/app.git": (
         "#3270",
         ("secret", "sanitizer"),
+        ["marker"],
     ),
-    'password_old=password="xpassword=y z w"': ("#3272", ("secret", "sanitizer")),
-    "password_old='apassword=\"b' c d\"": ("#3272", ("secret", "sanitizer")),
-    'token_old=password2="a b c"': ("#3272", ("secret", "sanitizer")),
+    'password_old=password="xpassword=y z w"': (
+        "#3272",
+        ("secret", "sanitizer"),
+        ["bare"],
+    ),
+    "password_old='apassword=\"b' c d\"": (
+        "#3272",
+        ("secret", "sanitizer"),
+        ["bare"],
+    ),
+    'token_old=password2="a b c"': ("#3272", ("secret", "sanitizer"), ["bare"]),
 }
 
 
@@ -274,9 +284,10 @@ def test_a_marked_rows_opening_bracket_and_quote_are_excusable():
 
 
 #: (text, base span, head span, what is lost): each span the first
-#: occurrence of its text. An escaped closing quote, and an escaped newline
-#: after one, are edge delimiters; a value character before them, an escaped
-#: newline after a value character and an even run of ``\`` are lost.
+#: occurrence of its text. A closing quote escaped as the span's opening
+#: quote is, and the escaped controls after it, are edge delimiters
+#: (``edge_delimiters``); a value character, a value's ``\``, and an escape
+#: after a value written without quotes are lost.
 _ESCAPED_EDGES = [
     (  # a ConfigMap: main's span on this text, and S2's
         '{"data":{"app.yaml":"password: \\"correct horse battery\\"\\n"}}',
@@ -293,7 +304,33 @@ _ESCAPED_EDGES = [
     ('{"log":"password=hunter2\\n"}', 'hunter2\\n"}', "hunter2", "\\n"),
     ('{"log":"password=pw\\r"}', 'pw\\r"}', "pw", "\\r"),
     ('{"cwd": "C:\\\\dir\\\\"}', 'C:\\\\dir\\\\"}', "C:\\\\dir", "\\\\"),
-    ('{"log":"x: \\\\\\"pw\\\\\\""}', 'pw\\\\\\""}', "pw", ""),  # three: one escape
+    ('{"log":"x: \\\\\\"pw\\\\\\""}', 'pw\\\\\\""}', "pw", ""),  # E is 3
+    (
+        '{"data":{"app.yaml":"password: \\"correct horse\\"\\r\\n"}}',
+        '\\"correct horse\\"\\r\\n"}}',
+        "correct horse",
+        "",
+    ),
+    (
+        '{"data":{"app.yaml":"password: \\"correct horse\\"\\t"}}',
+        '\\"correct horse\\"\\t"}}',
+        "correct horse",
+        "",
+    ),
+    ("password: 'abc\\'", "'abc\\'", "abc", "\\"),
+    ("PASSWORD='C:\\dir\\' ./run", "'C:\\dir\\'", "C:\\dir", "\\"),
+    (  # depth 1, the value C:\dir\: the value's four and the closer's one
+        '{"a":"{\\"cwd\\":\\"C:\\\\\\\\dir\\\\\\\\\\"}"}',
+        '\\"C:\\\\\\\\dir\\\\\\\\\\"}"}',
+        "C:\\\\\\\\dir",
+        "\\\\\\\\\\",
+    ),
+    (  # depth 1, the value ab"\n (a literal backslash-n)
+        '{"a":"{\\"pw\\":\\"ab\\\\\\"\\\\\\\\n\\"}"}',
+        '\\"ab\\\\\\"\\\\\\\\n\\"}"}',
+        "ab",
+        '\\\\\\"\\\\\\\\n',
+    ),
 ]
 
 
@@ -305,6 +342,28 @@ def test_an_escaped_closer_is_an_edge_delimiter(text, base, head, lost):
     gone = covered(span(base)) - covered(span(head))
     left = sorted(gone - edge_delimiters(text, span(base)))
     assert "".join(text[i] for i in left) == lost
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3])
+@pytest.mark.parametrize("value", ["C:\\dir\\", "abc\\n"])
+def test_a_values_last_character_is_never_an_edge_delimiter(value, depth):
+    """A value ending in ``\\`` or a literal ``\\n``, JSON-encoded ``depth``
+    times inside ``password: "…"`` and a newline; main's span from the
+    opening quote's first ``\\`` to the text's end, a head that drops the
+    value's last character: something is lost."""
+
+    def encode(text):
+        for _ in range(depth):
+            text = json.dumps(text)[1:-1]
+        return text
+
+    text = '{"data":"' + encode('password: "%s"\n' % json.dumps(value)[1:-1]) + '"}'
+    encoded, quote = encode(json.dumps(value)[1:-1]), encode('"')
+    at = text.index("password: ") + len("password: ") + len(quote)
+    assert text[at : at + len(encoded)] == encoded
+    base = [RedactionSpan(at - len(quote), len(text), "")]
+    gone = covered(base) - covered([RedactionSpan(at, at + len(encoded) - 1, "")])
+    assert gone - edge_delimiters(text, base)
 
 
 def test_fuzz_seeds_extend():
@@ -353,21 +412,50 @@ def test_no_negative_is_redacted(name):
     assert [text for text in known if text not in over] == []  # now clear
 
 
-def _not_idempotent(texts, patterns) -> list:
-    return [text for text in texts if not idempotent(text, patterns, redact_spans)]
+def _not_idempotent(texts, patterns) -> dict:
+    """CRC to the replace shapes each text fails in, the texts failing one."""
+    failing = {crc(t): failing_shapes(t, patterns, redact_spans) for t in texts}
+    return {key: shapes for key, shapes in failing.items() if shapes}
 
 
 @pytest.mark.parametrize("name", SETS)
 def test_idempotency_is_as_the_baseline_records(name):
-    failing = {TEXTS[key] for key in BASELINE["not_idempotent"][name]}
-    assert set(_not_idempotent(TEXTS.values(), SETS[name])) == failing, RECAPTURE
+    measured = _not_idempotent(TEXTS.values(), SETS[name])
+    assert measured == BASELINE["not_idempotent"][name], RECAPTURE
 
 
 @pytest.mark.parametrize("name", SETS)
 def test_mains_idempotency_failures_are_named(name):
-    failing = {TEXTS[key] for key in BASELINE["not_idempotent"][name]}
-    named_here = {t for t, (_, sets) in NOT_IDEMPOTENT_ON_MAIN.items() if name in sets}
+    failing = {
+        TEXTS[key]: shapes for key, shapes in BASELINE["not_idempotent"][name].items()
+    }
+    named_here = {
+        text: shapes
+        for text, (_, sets, shapes) in NOT_IDEMPOTENT_ON_MAIN.items()
+        if name in sets
+    }
     assert failing == named_here
+
+
+def test_a_shape_newly_failing_on_a_failing_text_is_refused(tmp_path):
+    """Idempotency is compared per replace shape: a text main fails in one
+    shape is refused when it fails in another too, not when it fails in the
+    same shapes or in none."""
+    text = _decoded_row()
+    key, texts = crc(text), {crc(text): text}
+    base = reading(secret_patterns, [text])
+    for name in grammar_bar.SETS:
+        base["not_idempotent"][name] = {key: ["bare"]}
+    for shapes, refused in (
+        (["bare", "placeholder"], True),
+        (["bare"], False),
+        (None, False),
+    ):
+        new = json.loads(json.dumps(base))
+        for name in grammar_bar.SETS:
+            new["not_idempotent"][name] = {key: shapes} if shapes else {}
+        found = settle(tmp_path / "baseline.json", base, new, texts, {}, "base")
+        assert (found == [("accepted_not_idempotent", key)]) is refused, shapes
 
 
 def test_the_keyed_placeholder_has_redactions_shape():
@@ -383,9 +471,9 @@ def test_the_keyed_placeholder_has_redactions_shape():
 def test_without_the_masked_rounds_a_glued_client_is_not_idempotent(monkeypatch):
     """Test 4's positive control: a client glued to an address."""
     text = "10.0.0.5mysql -phunter2"
-    assert _not_idempotent([text], SANITIZER_PATTERNS) == []
+    assert _not_idempotent([text], SANITIZER_PATTERNS) == {}
     monkeypatch.setattr(secret_patterns, "_settle", _settle_unmasked)
-    assert _not_idempotent([text], SANITIZER_PATTERNS) == [text]
+    assert list(_not_idempotent([text], SANITIZER_PATTERNS)) == [crc(text)]
 
 
 def test_the_baseline_is_current_for_the_corpus():

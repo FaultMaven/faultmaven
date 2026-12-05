@@ -28,11 +28,8 @@ from faultmaven.modules.knowledge.domain.services.preparation import (
     redact_sensitive_content,
 )
 from tests.unit.infrastructure.security.grammar_corpus import (
-    bare,
     covered,
-    idempotent,
-    marker,
-    placeholder,
+    failing_shapes,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
@@ -383,12 +380,11 @@ def test_a_marker_first_in_a_quoted_value_reads_the_same_twice(name, depth):
     main's own failure (#3257): the span ``apikey:s"`` covers the quote that
     closes the value, and the second pass pairs the quotes anew."""
     text = _escaped(_I1, depth)
-    assert idempotent(text, _SETS[name], redact_spans, (placeholder, marker))
-    assert not idempotent(text, _SETS[name], redact_spans, (bare,))
+    assert failing_shapes(text, _SETS[name], redact_spans) == ["bare"]
 
 
 def test_a_marker_after_the_closing_quote_reads_the_same_twice():
-    assert idempotent(_I2, SANITIZER_PATTERNS, redact_spans)
+    assert failing_shapes(_I2, SANITIZER_PATTERNS, redact_spans) == []
 
 
 #: Nothing is read here, as on main (#3272).
@@ -420,7 +416,7 @@ _PREPROCESSED = [
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_the_preprocessors_mark_reads_nothing_on_a_second_pass(name, text):
     assert _spans(text, _SETS[name]) == []
-    assert idempotent(text, _SETS[name], redact_spans)
+    assert failing_shapes(text, _SETS[name], redact_spans) == []
 
 
 #: `[REDACTED]` is read here, as on main.
