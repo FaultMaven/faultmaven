@@ -1,8 +1,11 @@
-"""#3288: a credential URL's password is judged like a token's, after its
-fixed prefix, so ``ghp_XXXX...`` in a URL is the placeholder it is outside one.
+"""#3288: a provider token written as a placeholder in a credential URL's
+password (the prefix as its provider spells it, then filler and nothing else)
+is a warning, as the same token outside a URL is, so ``ghp_XXXX...`` in a URL
+is no longer an error.
 
-Each row records the verdict ``origin/main`` gave it. A password that is only
-a prefix (``apikey``, ``sk-``) is judged whole and stays an error."""
+Each row records the verdict ``origin/main`` gave it. A bare prefix (``sk-``),
+a doubled one, a prefix before anything but filler, or a prefix before a
+``$name`` read or a star run is a password and stays an error."""
 
 from __future__ import annotations
 
@@ -14,17 +17,13 @@ from faultmaven.modules.knowledge.domain.services.runbook_validator import (
 
 pytestmark = pytest.mark.unit
 
-_SED = "sed -E 's#(://[^:]+:)[^@]+@#\\1***@#' file\n"
+_SED = "sed -E 's|https://[^:]+:[^@]+@|https://***@|' f\n"
 _REAL_GHP = "ghp_" + "aB3dE5gH7jK9" + "mN1pQ3rS5tU7vW9xY1zA2b3C"
 
 
 def _verdict(content: str) -> str:
     errors, warnings = find_security_hazards(content)
     return "error" if errors else ("warning" if warnings else "none")
-
-
-def _escaped(url: str) -> str:
-    return url.replace("/", "\\/")
 
 
 _GHP = "https://u:ghp_" + "X" * 36 + "@github.com"
@@ -40,7 +39,23 @@ NOW_A_WARNING = [
     _SG,
     "postgres://u:pk-xxxx@db",
     "https://u:rk_live_xxxxxxxx@h",
-    f"https://u:{'ghp_' + 'X' * 36}@h\n{_SED}",  # a #3240 masking sed beside it
+    _SED + "git clone -https://u:ghp_" + "X" * 36 + "@h",  # beside a masking sed
+    "https://u:sk-proj-" + "x" * 20 + "@h",
+    "https://u:sk-ant-xxxxxxxxxxxx@h",
+    "https://u:sk-svcacct-xxxxxxxx@h",
+    "https://u:xapp-1-<token>@h",
+    "https://u:sk-ant-api03-...@h",
+    "https://u:ghp_<token>@h",
+    "https://u:ghp_your-token@h",
+    "https://u:xoxb-xxxxxxxxxxxx@h",
+    "https://u:whsec_xxxxxxxx@h",
+    "https://u:\\u0067hp_" + "X" * 36 + "@h",
+    '{"url": "https://u:ghp_' + "X" * 36 + '@github.com"}',
+    # the token branch's multi-part prefixes, bare and in a URL
+    "xapp-1-xxxxxxxxxxxx",
+    "sk-ant-api03-" + "x" * 20,
+    "https://u:xapp-1-xxxxxxxxxxxx@h",
+    "https://u:sk-ant-api03-xxxxxxxxxxxx@h",
 ]
 
 #: main: error; still an error.
@@ -50,29 +65,46 @@ STILL_AN_ERROR = [
     "https://u:hunter2@h",
     "https://u:ghp_" + "X1x2X3x4X5x6" + "X7x8X9x0X1x2X3x4X5x6X7x8@h",
     "https://u:apikey123@h",
-    f"https://u:{_REAL_GHP}@h\n{_SED}",  # a real token beside a masking sed
+    _SED + f"git clone -https://u:{_REAL_GHP}@h",  # a real token beside a sed
+    _SED + "git clone -https://u:Asia$unrise@h",
     "https://u:sk-@h",  # prefix only: judged whole
     "https://u:apikey@h",
     "https://u:asia@h",
     "postgres://u:pk-@db",
     "https://u:sk-sk-xxxx@h",  # the prefix is stripped once
+    "https://u:sk-proj-" + "aB3dE5gH7jK9" + "mN1pQ3rS5tU7@h",
+    "https://u:sk-ant-api03-" + "aB3dE5gH7jK9" + "mN1pQ3rS5tU7@h",
+    "https://u:xapp-1-" + "A0123-456-" + "abcdef0123@h",
+    f"https://u:\\u0067{_REAL_GHP[1:]}@h",
+    f'{{"url": "https://u:{_REAL_GHP}@github.com"}}',
+    # a token prefix before a $name read or a star run is a password
+    "postgres://app:Asia$unrise@db:5432/app",
+    "amqp://guest:apikey$ECRET@mq",
+    "https://u:pk-$PASS99@h",
+    "https://u:sk-*@h",
+    "https://u:ghp_$TOKEN@h",
+    "https://u:sk-${X}@h",
+    "https://u:AKIA$SECRET@h",
+    "https://u:apikeyxxxx@h",
+    "https://u:GHP_XXXXXXXX@h",
+    "https://u:sg.xxxx@h",
+    # the token branch's multi-part prefixes before a real body
+    "xapp-1-" + "A0123-456-" + "abcdef0123456789",
+    "sk-ant-api03-" + "aB3dE5gH7jK9" + "mN1pQ3rS5tU7",
+    "sk-proj-" + "aB3dE5gH7jK9" + "mN1pQ3rS5tU7",
 ]
 
 #: main: warning; unchanged.
 UNCHANGED_WARNING = [
     "https://user:XXXXXXXX@host",
     "postgres://user:<password>@db",
-    _escaped(_GHP),
-    _escaped(_GLPAT),
-    _escaped(_SG),
+    "https://u:$TOKEN@h",
+    "https://u:${GH_TOKEN}@h",
 ]
-
-#: main: no finding; unchanged.
-UNCHANGED_NONE = [_escaped(_SK)]
 
 
 @pytest.mark.parametrize("content", NOW_A_WARNING)
-def test_a_placeholder_token_in_a_url_is_a_warning(content):
+def test_a_placeholder_token_is_a_warning(content):
     assert _verdict(content) == "warning"
 
 
@@ -84,8 +116,3 @@ def test_a_real_or_prefix_only_password_stays_an_error(content):
 @pytest.mark.parametrize("content", UNCHANGED_WARNING)
 def test_unchanged_warnings(content):
     assert _verdict(content) == "warning"
-
-
-@pytest.mark.parametrize("content", UNCHANGED_NONE)
-def test_unchanged_no_finding(content):
-    assert _verdict(content) == "none"

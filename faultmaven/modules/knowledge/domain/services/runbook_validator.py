@@ -331,10 +331,24 @@ _SHAPE_NAMES: Dict[str, Tuple[str, str]] = {
 }
 #: A fixed-prefix token's prefix: its secret is what follows.
 _TOKEN_PREFIX_RE = re.compile(
-    r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-|sk-|pk-|akia|asia"
+    r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:\d-)?"
+    r"|sk-(?:proj-|svcacct-|ant-(?:api\d\d-)?)?|pk-|akia|asia"
     r"|k8s[_-]?secret[_-]?|api[_-]?key[_-]?"
     r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-|sg\.",
     re.IGNORECASE,
+)
+#: A provider token written as a placeholder in a URL's password (#3288): the
+#: prefix as its provider spells it, then filler and nothing else. Its own
+#: set, not ``_TOKEN_PREFIX_RE``: case-sensitive, and without the AWS key id
+#: and keyed-word prefixes, which no URL password carries as a token prefix
+#: (``Asia$unrise`` is a password). The filler is never a ``$name`` read or
+#: a star run: a literal glued before one is a password.
+_URL_TOKEN_PLACEHOLDER_RE = re.compile(
+    r"(?:gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:\d-)?"
+    r"|sk-(?:proj-|svcacct-|ant-(?:api\d\d-)?)?|pk-"
+    r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-|SG\.)"
+    r"(?P<filler>(?i:x{3,}(?:\.[xy]{3,})?={0,2})|<[^<>]*>"
+    r"|your[-_][A-Za-z_-]*|example[A-Za-z_-]*|\.\.\.)"
 )
 #: The end of a PEM marker line (``-{5}`` rather than five literal dashes: a
 #: dash run is the frontmatter grammar's, and lives in one place).
@@ -421,26 +435,26 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
     """The part of a detection that is the credential itself.
 
     A credential URL's userinfo password (between the first ``:`` after
-    ``//`` and the last ``@``; empty when there is none), judged like a token's, after its prefix; the value after an
-    AWS secret key's separator; a fixed-prefix token's text after its prefix;
-    a JWT's first three dot-separated parts, its last part read on through
-    ``_JWT_TAIL_RE`` so a ``<signature>`` glued to it is its own (and a query
-    string's ``&``, a JSON ``"`` or a trailing ``.xxx`` is not). A bearer or basic credential's
-    span is the credential already, as is any type this does not know (a
-    pattern added later). Judged as written, its JSON escapes decoded: the
-    grammar reads a JSON string's content too (#3212).
+    ``//`` and the last ``@``; empty when there is none), or only its filler
+    when it is a provider token's placeholder
+    (``_URL_TOKEN_PLACEHOLDER_RE``; a bare prefix, or a prefix before
+    anything but filler, is judged whole); the value after an AWS secret
+    key's separator; a fixed-prefix token's text after its prefix; a JWT's
+    first three dot-separated parts, its last part read on through
+    ``_JWT_TAIL_RE`` so a ``<signature>`` glued to it is its own (and a
+    query string's ``&``, a JSON ``"`` or a trailing ``.xxx`` is not). A
+    bearer or basic credential's span is the credential already, as is any
+    type this does not know (a pattern added later). Judged as written, its
+    JSON escapes decoded: the grammar reads a JSON string's content too
+    (#3212).
     """
     text = json_unescaped(content[span.start : span.end])
     if entity_type in ("DATABASE_URL", "CREDENTIAL_URL"):
         userinfo = text.split("//", 1)[-1]
         userinfo = userinfo[: userinfo.rfind("@")]
         password = userinfo.split(":", 1)[1] if ":" in userinfo else ""
-        prefix = _TOKEN_PREFIX_RE.match(password)
-        return (
-            password[prefix.end() :]
-            if prefix and prefix.end() < len(password)
-            else password
-        )
+        token = _URL_TOKEN_PLACEHOLDER_RE.fullmatch(password)
+        return token.group("filler") if token else password
     if entity_type == "AWS_SECRET_KEY":
         return re.split(r"[=:]", text, maxsplit=1)[-1].strip().strip("'\"")
     if entity_type == "JWT_TOKEN":
