@@ -277,13 +277,14 @@ _RECOVERY_NOTES: dict[str, str] = {
         "the alternatives (at most one can be the real cause)"
     ),
     _WHY_OPEN: (
-        " — its WHY is open (ROOT-CAUSE TEST, clause b): ask for "
-        "what produced this state and whether it returns once corrected. Then "
-        "re-root this hypothesis onto that cause, or mark this root terminal on "
-        "its hypotheses_to_update entry: root_is_terminal true, citing in "
-        "terminal_basis_evidence_ids the causal_evidence row that shows how the "
-        "state came to be (no row on record shows a mechanism that produces it "
-        "again). The cause is not identified until one of them is done"
+        " — its WHY is open (ROOT-CAUSE TEST, clause b): no row yet shows how "
+        "the state came to be, or a row shows a mechanism producing it again. "
+        "Mark this root terminal on its hypotheses_to_update entry once a "
+        "causal_evidence row recorded since this root was posited shows how the "
+        "state came to be and none shows a mechanism: root_is_terminal true, "
+        "citing that row in terminal_basis_evidence_ids. Or re-root this "
+        "hypothesis onto the mechanism a row shows. The cause is not identified "
+        "until one of them is done"
     ),
     _VERDICT_REFUSED: (
         " — its root_is_terminal true was refused: it cited no causal_evidence "

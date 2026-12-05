@@ -17,6 +17,11 @@ out in the case."
   the record holds an identified cause.
 - ``TestTheClosureLine`` — "No fix was carried out" is no longer said over a
   report.
+- ``TestADeferralOverAVerifiedReport`` and ``TestTheRefusalNotice`` — the
+  stamp's one reader outside narration and the outcome fold:
+  ``solution_feasible`` does not end a turn deferred over a reported fix the
+  record shows gone after (``case_c4594a7b33fa``), and the deferrals it
+  leaves (applied but unverified, a workaround, another fix, a registered one).
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
     FIX_JUSTIFICATION_KEY,
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
 )
+from faultmaven.core.investigation.narration.codes import NoticeCode
+from faultmaven.core.investigation.narration.notices import render_notice
 from faultmaven.core.investigation.narration.replies import closed_line
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     USER_CHANGES_REGISTER_LINE,
@@ -42,13 +49,25 @@ from faultmaven.core.investigation.prompts.context_builder.assembly import (
     user_changes_block,
 )
 from faultmaven.core.investigation.schemas import MilestoneUpdates, SolutionToAdd
-from faultmaven.modules.case.contracts import ClosureReason, reported_change_turns
+from faultmaven.modules.case.contracts import (
+    ClosureReason,
+    EvidenceCategory,
+    ProblemStatus,
+    SolutionFeasible,
+    reported_change_turns,
+    unregistered_reported_changes,
+)
+from faultmaven.modules.case.domain.models.conclusion import (
+    ConfidenceLevel,
+    RootCauseConclusion,
+)
 from faultmaven.modules.case.domain.models.solution import (
     InvestigationActionType,
     ProposedAction,
     Solution,
     SolutionType,
 )
+from tests.unit.core.investigation.bound_rows import bound_row, bound_to_add
 from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.test_m5_recovery_1679 import (
     _case,
@@ -818,3 +837,326 @@ class TestTheCue:
 
         assert "not registered as the mitigation (no symptom evidence" in block
         assert USER_CHANGES_REGISTER_LINE not in block
+
+
+# ---------------------------------------------------------------------------
+# A deferral over a reported fix the record shows worked (#3039)
+# ---------------------------------------------------------------------------
+
+#: The notice the refusal records, as the model reads it.
+_REFUSED = "solution_feasible 'deferred' was not recorded"
+
+
+def _deferral_case(*, turn: int = 6):
+    """``case_c4594a7b33fa``'s shape: the unit fix M5 downgraded at turn 4
+    while the why was open, the cause established since (the ``rcc`` leg)
+    and the fix documented, so a deferred claim would be offered the close."""
+    case = _downgraded_case()
+    case.current_turn = turn
+    _diagnostic(case).downgrade_reason = WHY_OPEN_DOWNGRADE_REASON
+    case.root_cause_conclusion = RootCauseConclusion(
+        root_cause="the local unit pins ExecStart to /usr/local/bin/billing-exporter",
+        mechanism="the 2.5.0 package moved the binary to /usr/bin (203/EXEC)",
+        confidence_level=ConfidenceLevel.CONFIDENT,
+        likelihood=0.85,
+    )
+    case.solutions.append(
+        Solution(
+            solution_type=SolutionType.CONFIG_CHANGE,
+            title="Point the unit at the packaged binary",
+            immediate_action=_FIX,
+        )
+    )
+    return case
+
+
+def _absence_row(case, turn: int):
+    """The user's re-check showing the unit active, from data uploaded at
+    ``turn``, as stored in ``case_c4594a7b33fa`` (turn 6)."""
+    return bound_row(
+        case,
+        turn=turn,
+        rechecks="ev_000000000001",
+        summary="systemd reports billing-exporter active since the restart",
+        collected_by="user",
+    )
+
+
+def _absence_to_add(case):
+    return bound_to_add(
+        case,
+        summary="systemd reports billing-exporter active since the restart",
+        turn=case.current_turn,
+        rechecks="ev_000000000001",
+    )
+
+
+def _report_and_defer(action, **fields):
+    return MilestoneUpdates(
+        solution_accepted=True,
+        accepted_action_ref=action.action_id,
+        solution_feasible="deferred",
+        **fields,
+    )
+
+
+def _refusals(text: str) -> int:
+    return text.count(_REFUSED)
+
+
+@pytest.mark.asyncio
+class TestADeferralOverAVerifiedReport:
+    async def test_a_report_and_a_deferral_in_one_turn_end_now(self):
+        """(a) The turn stamps the report, records the re-check and claims
+        deferred: the claim is refused, once, and no close is offered."""
+        case = _deferral_case()
+        action = _diagnostic(case)
+
+        metadata = await _apply(
+            case,
+            evidence_to_add=[_absence_to_add(case)],
+            milestones=_report_and_defer(action),
+        )
+
+        assert action.reported_done_in_turn == 6
+        assert case.progress.solution_feasible == SolutionFeasible.NOW
+        assert case.offer_record.open is None
+        text = _notices(case, metadata)
+        assert _refusals(text) == 1
+        assert f"carrying out {action.action_id} ({_FIX}) at turn 6" in text
+
+    async def test_a_deferral_from_an_earlier_turn_is_refused_by_the_report(self):
+        """(b) DEFERRED stands from an earlier turn; the verified report
+        arrives now."""
+        case = _deferral_case()
+        case.progress.solution_feasible = SolutionFeasible.DEFERRED
+        action = _diagnostic(case)
+
+        await _apply(
+            case,
+            evidence_to_add=[_absence_to_add(case)],
+            milestones=MilestoneUpdates(
+                solution_accepted=True, accepted_action_ref=action.action_id
+            ),
+        )
+
+        assert case.progress.solution_feasible == SolutionFeasible.NOW
+        assert case.offer_record.open is None
+
+    async def test_a_reported_fix_not_yet_seen_working_is_deferred(self):
+        """(c) The legitimate deferral: applied, not verified. A re-check
+        from before the report does not count."""
+        case = _deferral_case()
+        action = _diagnostic(case)
+        action.reported_done_in_turn = 5
+        _absence_row(case, turn=4)
+
+        metadata = await _apply(
+            case, milestones=MilestoneUpdates(solution_feasible="deferred")
+        )
+
+        assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
+        offer = case.offer_record.open
+        assert (offer.kind, offer.basis) == ("close", "deferred")
+        assert _refusals(_notices(case, metadata)) == 0
+
+    async def test_a_reported_workaround_leaves_a_deferred_fix_deferred(self):
+        """(d) The user ran a workaround and the record shows service back;
+        the fix itself, documented and no longer pending, is still to be
+        applied out of band."""
+        case = _deferral_case()
+        _diagnostic(case).state = "superseded"
+        case.proposed_actions.append(
+            ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.DIAGNOSTIC,
+                description="Restart billing-exporter",
+                proposed_in_turn=4,
+                downgrade_reason=NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
+                reported_done_in_turn=5,
+            )
+        )
+        _absence_row(case, turn=6)
+
+        await _apply(case, milestones=MilestoneUpdates(solution_feasible="deferred"))
+
+        assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
+        assert case.offer_record.open.basis == "deferred"
+
+    async def test_a_reported_rejected_fix_leaves_a_new_fix_deferred(self):
+        """(e) The fix the close would document is a new pending one, not the
+        reported fix."""
+        case = _deferral_case()
+        case.proposed_actions.clear()
+        case.proposed_actions.append(
+            ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.SOLUTION,
+                description=_FIX,
+                proposed_in_turn=4,
+                state="rejected",
+                reported_done_in_turn=5,
+            )
+        )
+        _absence_row(case, turn=6)
+
+        metadata = await _apply(
+            case,
+            solutions_to_add=_fix_entry("Install the packaged unit drop-in"),
+            milestones=MilestoneUpdates(solution_feasible="deferred"),
+        )
+
+        (pending,) = [
+            a
+            for a in case.proposed_actions
+            if a.action_type == InvestigationActionType.SOLUTION
+            and a.state == "pending"
+        ]
+        assert pending.description == "Install the packaged unit drop-in"
+        assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
+        assert _refusals(_notices(case, metadata)) == 0
+
+    async def test_one_turn_that_registers_the_fix_leaves_the_deferral(self):
+        """(i) Opportunism: the turn stamps, identifies the cause and
+        registers the re-proposal under the fix's identity, then sends
+        deferred. At turn end no reported fix stands unregistered, so the
+        refusal does not apply (a registered fix's deferral is #3300's)."""
+        case = _downgraded_case()
+        case.current_turn = 6
+        action = _diagnostic(case)
+        action.reported_done_in_turn = 6
+        _absence_row(case, turn=6)
+
+        await _apply(
+            case,
+            root_cause_conclusion=SimpleNamespace(
+                root_cause="ExecStart points at a binary the upgrade moved",
+                mechanism="systemd cannot exec the configured path (203/EXEC)",
+                evidence_ids=["ev_000000000001"],
+                likelihood=0.85,
+            ),
+            solutions_to_add=_fix_entry(),
+            milestones=MilestoneUpdates(
+                solution_accepted=True,
+                accepted_action_ref="new_index_0",
+                solution_feasible="deferred",
+            ),
+        )
+
+        assert any(
+            a.action_type == InvestigationActionType.SOLUTION and a.state == "accepted"
+            for a in case.proposed_actions
+        )
+        assert unregistered_reported_changes(case) == []
+        assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
+
+    async def test_an_open_offer_is_not_withdrawn(self):
+        """(h) The close was offered before the report; the refusal changes
+        the flag and no offer."""
+        case = _deferral_case()
+        case.progress.solution_feasible = SolutionFeasible.DEFERRED
+        await _apply(case)
+        offer = case.offer_record.open
+        assert (offer.kind, offer.basis) == ("close", "deferred"), "premise"
+        action = _diagnostic(case)
+
+        await _apply(
+            case,
+            evidence_to_add=[_absence_to_add(case)],
+            milestones=MilestoneUpdates(
+                solution_accepted=True, accepted_action_ref=action.action_id
+            ),
+        )
+
+        assert case.progress.solution_feasible == SolutionFeasible.NOW
+        assert case.offer_record.open is offer
+
+    async def test_a_deferral_on_a_revision_hold_is_refused_once(self):
+        """(g) A revision hold turn carries deferred. ``solution_feasible`` is
+        not cause work, so no bundle stages it (``_STAGED_FIELDS``,
+        ``_STAGED_MILESTONE_FIELDS``): the hold turn's live cycle refuses it,
+        with one notice, and the user's "yes" that replays the staged work
+        adds no second notice and no offer."""
+        from tests.unit.core.investigation import (
+            test_problem_statement_revision_and_false_alarm as revision,
+        )
+
+        engine, case = revision._engine(), revision._case(ProblemStatus.VERIFIED)
+        case.root_cause_conclusion = _deferral_case().root_cause_conclusion
+        case.proposed_actions.append(
+            ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.DIAGNOSTIC,
+                description=_FIX,
+                proposed_in_turn=2,
+                downgrade_reason=WHY_OPEN_DOWNGRADE_REASON,
+                reported_done_in_turn=3,
+            )
+        )
+        case.solutions.append(
+            Solution(
+                solution_type=SolutionType.CONFIG_CHANGE,
+                title="Point the unit at the packaged binary",
+                immediate_action=_FIX,
+            )
+        )
+        _absence_row(case, turn=3)
+        hold = await revision._apply(
+            engine,
+            case,
+            revision._DSU(
+                evidence_to_add=[
+                    revision._row(EvidenceCategory.SYMPTOM_EVIDENCE, "s1")
+                ],
+                verification_updates=revision._revision_update("new_index_0"),
+                milestones=MilestoneUpdates(solution_feasible="deferred"),
+            ),
+        )
+        assert case.progress.problem_status == ProblemStatus.REVISION_PENDING
+        assert _refusals("\n".join(hold["system_notices"])) == 1
+        assert case.progress.solution_feasible == SolutionFeasible.NOW
+        case.current_turn += 1
+
+        await engine.process_turn(case=case, user_message="yes", redaction_ctx=None)
+
+        assert case.progress.problem_status == ProblemStatus.VERIFIED
+        assert case.progress.solution_feasible == SolutionFeasible.NOW
+        assert case.offer_record.open is None
+        assert _refusals("\n".join(case.turn_history[-1].system_notices)) == 0
+
+
+class TestTheRefusalNotice:
+    """(f) The last sentence is the record's: the re-proposal once a cause is
+    identified, else none until it is."""
+
+    _PARAMS = {
+        "action_id": "act_000000000001",
+        "description": _FIX,
+        "turn": 5,
+    }
+
+    @pytest.mark.parametrize(
+        ("outcome", "named"),
+        [
+            (SimpleNamespace(cause=SimpleNamespace(identification_leg="chain")), False),
+            (SimpleNamespace(cause=SimpleNamespace(identification_leg=None)), True),
+            (None, True),
+            (None, False),
+        ],
+    )
+    def test_the_route_follows_the_identified_cause(self, outcome, named):
+        (text,) = render_notice(
+            NoticeCode.DEFERRAL_REFUSED,
+            {**self._PARAMS, "cause_named": named},
+            outcome,
+            [],
+        )
+        assert f"carrying out act_000000000001 ({_FIX}) at turn 5" in text
+        assert "the record shows the problem gone after it" in text
+        cause = named if outcome is None else outcome.cause.identification_leg
+        if cause:
+            assert "re-propose it, with its description unchanged" in text
+            assert "needs no re-proposal" not in text
+        else:
+            assert "needs no re-proposal until its root cause is established" in text
+            assert "re-propose" not in text

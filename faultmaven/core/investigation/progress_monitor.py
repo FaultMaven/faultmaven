@@ -430,9 +430,9 @@ class ProgressMonitor:
     def _held_open_pending_text(case: Case, milestone_name: str) -> Optional[str]:
         """What ``root_cause_identified`` is waiting on while a validated root
         is held open (#3048), not another validation: a validated root marked
-        ``False`` is asked to re-root onto the mechanism its verdict names, a
-        validated root with no verdict for that verdict, and a set holding
-        both gets both lines. None for every other case (an unvalidated held
+        ``False`` (a row shows a mechanism, or none yet shows how its state
+        came to be: clause b) is offered both routes, a validated root with no
+        verdict is asked for one, and a set holding both gets both lines. None for every other case (an unvalidated held
         root included), so the generic description stands."""
         if milestone_name != "root_cause_identified":
             return None
@@ -449,14 +449,14 @@ class ProgressMonitor:
             return None
         lines = []
         if any(node.root_terminal is False for node in validated):
-            # The model said a mechanism produces the state.
+            # False has two meanings: a row shows a mechanism, or none yet
+            # shows how the state came to be.
             lines.append(
                 "A validated root stands and its why-stopping verdict is "
-                "false, which says a mechanism produces its state: re-root the "
-                "hypothesis onto that mechanism, or, if the record shows "
-                "otherwise, re-send root_is_terminal true citing the "
-                "causal_evidence row, recorded since the root was posited, "
-                "that shows how its state came to be"
+                "false (ROOT-CAUSE TEST, clause b): re-root the hypothesis onto "
+                "a mechanism a row shows, or re-send root_is_terminal true "
+                "citing the causal_evidence row, recorded since the root was "
+                "posited, that shows how its state came to be"
             )
         if any(node.root_terminal is not False for node in validated):
             lines.append(

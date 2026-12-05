@@ -829,7 +829,9 @@ evidence directly. You may do several in one turn if the evidence supports it.
        keep the case open waiting for an implementation that won't land this
        session. The system will offer to close the case with the root cause and
        fix documented for the user's team to apply; acknowledge the constraint,
-       confirm the documented fix, and let the close proceed.
+       confirm the documented fix, and let the close proceed. A fix the user
+       reported carrying out, whose effect the record already shows, is not
+       deferred.
 
 **COMPLIANCE DETECTION — recognizing that the user executed your proposed action:**
 The signal is EXECUTION of the proposed fix, not merely new data on the case:

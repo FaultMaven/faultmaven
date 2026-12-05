@@ -990,7 +990,9 @@ def test_target_tokens_is_enforced_by_the_backstop_not_only_the_fill(
     )
 
     caplog.set_level(logging.WARNING)
-    for target in range(full - 3_700, full - 1_300, 97):
+    # A dense step: the targets the fill alone overshoots are few, and they
+    # move with any edit to the prompt's text (#3039 moved them off a 97 grid).
+    for target in range(full - 3_700, full - 1_300, 13):
         capped = get_prompt_for_case(
             case, "why slow?", provider_name=provider, target_tokens=target
         )

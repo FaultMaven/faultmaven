@@ -622,6 +622,14 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
         "unregistered_reported_changes": 1
     },
     (_CB + "assembly.py", "user_changes_block"): {"unregistered_reported_changes": 1},
+    # #3039: the deferral refusal reads the reported changes' actions (their
+    # identities, types and report turns, content the record does not hold:
+    # a declared source), and the identified cause as its notice's fallback
+    # param, which the renderer reads off the record when there is one.
+    (_PROPOSALS, "_refuse_deferral_over_reported_fix"): {
+        "cause_identification_leg": 1,
+        "unregistered_reported_changes": 1,
+    },
     # #3140 S4c-2a: not the derivation but the record's field of the same
     # name, ``record.reported_change_turns``, which a census of names cannot
     # tell apart; pin 2's poisoned-case test of ``outcome.closure.statement``

@@ -212,9 +212,11 @@ def test_a_held_open_validated_root_is_told_its_verdict_is_pending():
 def test_a_validated_root_marked_false_is_told_to_re_root():
     case = _stalled_case(held_open=True, root=NodeState.VALIDATED, verdict=False)
     text = _injection(case)
-    assert "a mechanism produces its state" in text
-    assert "re-root the hypothesis onto that mechanism" in text
+    # #3039: false has two meanings, so both routes are offered.
+    assert "re-root the hypothesis onto a mechanism a row shows" in text
+    assert "re-send root_is_terminal true" in text
     assert "recorded since the root was posited" in text
+    assert "a mechanism produces its state" not in text
     assert "verdict is pending" not in text
 
 
@@ -233,7 +235,7 @@ def test_a_mixed_set_names_both_the_false_and_the_pending_root():
     case.causal_nodes[other.node_id] = other
     case.hypotheses[hyp.hypothesis_id] = hyp
     text = _injection(case)
-    assert "a mechanism produces its state" in text
+    assert "why-stopping verdict is false" in text
     assert "why-stopping verdict is pending" in text
 
 

@@ -519,8 +519,13 @@ def test_pin_6_every_code_has_a_renderer_or_a_composer_and_a_fixture(monkeypatch
     logged = _logged_codes(monkeypatch)
     # A19's context code is logged by the step after the scenarios' cycles
     # (``_record_hypotheses_closed_later``), and B1e's lapse by a lapse no
-    # turn on ``main`` made: their fixtures below.
-    later = {NoticeCode.HYPOTHESIS_RETIRED, NoticeCode.OFFER_LAPSED}
+    # turn on ``main`` made: their fixtures below. #3039's refusal has no
+    # ``main`` text: its fixtures are in ``test_user_reported_changes_3039.py``.
+    later = {
+        NoticeCode.HYPOTHESIS_RETIRED,
+        NoticeCode.OFFER_LAPSED,
+        NoticeCode.DEFERRAL_REFUSED,
+    }
     assert (set(NoticeCode) | set(OfferCode)) - later <= logged
     case, metadata = golden._deferred(confirmed=False)
     # The M5 licence falls: no leg identifies the cause.
