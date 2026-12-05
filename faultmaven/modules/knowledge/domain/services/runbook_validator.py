@@ -352,20 +352,76 @@ _URL_TOKEN_PLACEHOLDER_RE = re.compile(
     r"(?P<filler>(?i:x{3,}(?:\.[xy]{3,})?={0,2})|<[^<>]*>"
     r"|your[-_][A-Za-z_-]*|example[A-Za-z_-]*|\.\.\.)"
 )
-#: The run glued after a fixed-prefix token's span (#3293): a token shape stops
-#: at ``$``, ``:`` and the like, so ``ghp_xxxxxxxx$uperS3cret`` would be judged
-#: on its filler alone. The run takes a ``<…>`` placeholder (not a ``</…>``
-#: closing tag), ``${…}``, ``{{ … }}`` and any character but a blank, a quote, a
-#: backtick, ``, ; ) ] } >``, a query string's ``&``, and ``@ / \ <``. Stated
-#: cost: a tail starting ``@``, ``/``, ``\``, ``&`` or ``<`` is not judged, as
-#: before.
-_TOKEN_RUN_RE = re.compile(
-    r"""(?:<(?!/)[^<>\s]*(?:[ \t][^<>\s]+)*>|\$\{[^}\s]*\}|\{\{[^}\n]*\}\}"""
-    r"""|[^\s"'`,;)\]}>&@/\\<])*+"""
+#: The run glued after a token's span (#3293), read by ``_token_is_placeholder``:
+#: a token shape stops at ``$``, ``:`` and the like, so
+#: ``Bearer ghp_xxxxxxxx$uperS3cret`` would be judged on its filler alone. The
+#: run is pieces: references, each at most 64 characters inside (a ``<…>``, not
+#: a ``</…>`` closing tag; ``${…}``; ``{{ … }}``; ``[…]``), ``:`` separators and
+#: literals. It stops at a blank, a quote, a backtick, ``, ; ) ] } >``,
+#: ``& @ / \ <``, any character outside ASCII (no provider token holds one, and
+#: CJK prose has no blanks), a ``?`` that starts ``name=`` and a ``#`` before a
+#: lowercase slug that ends the run. A bare prefix with nothing glued
+#: (``Bearer github_pat_``) leaves no piece, so it is real. The read stops
+#: ``2 * _RUN_BOUND`` characters after the span, and a run of ``_RUN_BOUND`` or
+#: more is real. Stated costs, judged as on main: a tail starting ``@ / \ &``,
+#: a ``</``, or a ``<`` that closes nothing within 64 characters is not judged;
+#: nor is a query value (``?p=<literal>``, as after ``&``), a lowercase slug
+#: after ``#`` (``#hunter2``) or a tail outside ASCII (``é<literal>``,
+#: ``:пароль123``).
+_RUN_BOUND = 256
+_RUN_STOP = r"""\s"'`,;)\]}>&@/\\<\x80-\U0010ffff"""
+_RUN_PIECE_RE = re.compile(
+    r"""(?P<ref><(?!/)(?=[^<>\n]{0,64}>)[^<>\s]*(?:[ \t][^<>\s]+)*>"""
+    r"""|\$\{[^}\n]{0,64}\}|\{\{[^}\n]{0,64}\}\}|\[[^\]\s]{0,64}\])"""
+    r"""|(?P<sep>:)"""
+    rf"""|(?P<lit>[^{_RUN_STOP}:?#$\[{{]++|[$\[{{]"""
+    r"""|\?(?![A-Za-z_][A-Za-z0-9_.\[\]-]{0,63}=)"""
+    rf"""|\#(?![a-z][a-z0-9-]{{0,63}}(?:[{_RUN_STOP}]|\Z)))"""
 )
-#: Sentence or markdown punctuation a token's run may end with (``ghp_x….``,
-#: ``**ghp_x…**``, ``ghp_x…|``): judged with and without it.
-_RUN_TRAILER_RE = re.compile(r"[.:!?*|]+$")
+_RUN_TRAILER = ".:!?*|"
+
+
+def _run_pieces(text: str, start: int = 0) -> Tuple[List[str], List[str], int]:
+    """The run at ``text[start:]``, read at most twice ``_RUN_BOUND`` on: its
+    literal pieces (split at each reference and ``:``), its references, and
+    where it ends."""
+    literals: List[str] = [""]
+    references: List[str] = []
+    at, limit = start, start + 2 * _RUN_BOUND
+    while (piece := _RUN_PIECE_RE.match(text, at, limit)) is not None:
+        at = piece.end()
+        if piece.lastgroup == "lit":
+            literals[-1] += piece.group()
+            continue
+        if piece.lastgroup == "ref":
+            references.append(piece.group())
+        literals.append("")
+    return literals, references, at
+
+
+def _token_is_placeholder(portion: str, content: str, start: int) -> bool:
+    """Whether a token is a placeholder, read with the run glued after its
+    span (#3293): every literal piece is one (the first with the span's own
+    ``portion``), every reference is one, and there is at least one of
+    either; judged with and without trailing ``_RUN_TRAILER``. A run of
+    ``_RUN_BOUND`` characters or more is not read to its end, so it is real."""
+    end = _run_pieces(content, start)[2]
+    if end - start >= _RUN_BOUND:
+        return False
+    tail = content[start:end]
+    stripped = tail.rstrip(_RUN_TRAILER)
+    for head, run in (
+        (portion, tail),
+        (portion, stripped) if stripped else (portion.rstrip(_RUN_TRAILER), ""),
+    ):
+        literals, references, _ = _run_pieces(run)
+        literals[0] = head + literals[0]
+        pieces = [piece for piece in literals if piece] + references
+        if pieces and all(_is_placeholder(piece) for piece in pieces):
+            return True
+    return False
+
+
 #: The end of a PEM marker line (``-{5}`` rather than five literal dashes: a
 #: dash run is the frontmatter grammar's, and lives in one place).
 _PEM_MARKER_END_RE = re.compile(r"PRIVATE KEY(?: BLOCK)?-{5}", re.IGNORECASE)
@@ -456,8 +512,8 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
     (``_URL_TOKEN_PLACEHOLDER_RE``; a bare prefix, or a prefix before
     anything but filler, is judged whole); the value after an AWS secret
     key's separator; a fixed-prefix token's text after its prefix
-    (``_shape_is_real`` adds the run glued after its span, as after a bearer
-    or basic credential's, ``_TOKEN_RUN_RE``); a JWT's
+    (``_token_is_placeholder`` reads it with the run glued after its span, as
+    a bearer or basic credential's and an AWS secret key's value); a JWT's
     first three dot-separated parts, its last part read on through
     ``_JWT_TAIL_RE`` so a ``<signature>`` glued to it is its own (and a
     query string's ``&``, a JSON ``"`` or a trailing ``.xxx`` is not). A
@@ -635,19 +691,7 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
     if entity_type == "JWT_TOKEN":
         # A ``<payload>``/``<signature>`` part is an illustration.
         return not any(_is_placeholder(part) for part in portion.split(".") if part)
-    if entity_type == "AWS_SECRET_KEY":
-        return not _is_placeholder(portion)
-    # A token is judged with the run glued after its span (#3293), with or
-    # without trailing punctuation; a glued ``:`` part is judged on its own
-    # (``ghp_xxxx…:$PASSWORD``). A bare prefix leaves nothing to call a
-    # placeholder, so it is real: ``Bearer github_pat_$uperS3cret``.
-    tail = content[span.end : _TOKEN_RUN_RE.match(content, span.end).end()]
-    portion += tail
-    for whole in (portion, _RUN_TRAILER_RE.sub("", portion)):
-        parts = [part for part in whole.split(":") if part] if tail else [whole]
-        if parts and all(_is_placeholder(part) for part in parts):
-            return False
-    return True
+    return not _token_is_placeholder(portion, content, span.end)
 
 
 def _shape_findings(content: str) -> Dict[Tuple[str, bool], Set[int]]:
