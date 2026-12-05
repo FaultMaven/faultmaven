@@ -599,12 +599,13 @@ def _escapes_its_url(content: str, span: RedactionSpan) -> bool:
     holds a backslash but a backreference, or a separator spelled with one,
     unless it is the detection's own, which its shape read (``URL_SEPARATORS``,
     #3291): a ``:\\/\\/`` inside its userinfo still escapes it."""
+    windows = list(_url_windows(content, span.start, span.end))
+    # Written with its own `:\/\/`, the detection's `\/` is a slash.
+    slash = bool(windows) and windows[0][0] == URL_SEPARATORS[1]
     return any(
         ("\\" in separator and (index or separator not in URL_SEPARATORS))
-        or _NOT_BACKREFERENCE_RE.search(window)
-        for index, (separator, window) in enumerate(
-            _url_windows(content, span.start, span.end)
-        )
+        or _NOT_BACKREFERENCE_RE.search(window.replace("\\/", "/") if slash else window)
+        for index, (separator, window) in enumerate(windows)
     )
 
 

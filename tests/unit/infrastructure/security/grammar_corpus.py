@@ -311,6 +311,8 @@ POSITIVES = [
     Row('{"context":{"remote":"https:\\/\\/deploy:' + "fake-pass-39"
         + '@git.example.com\\/org\\/repo.git"},"channel":"deploy"}',
         ("fake-pass-39",), _PHP),
+    Row('{"level":"info","context":{"webhook_secret":"https:\\/\\/hook:' + "fake-pass-42"
+        + '@hooks.example.com"}}', ("fake-pass-42",), _PHP),
     Row("--- a/requirements.txt\n+++ b/requirements.txt\n@@ -3 +3 @@\n"
         "-git+https://deploy:" + "fake-pass-40@github.com/org/pkg.git\n"
         "+git+https://deploy:" + "fake-pass-41@github.com/org/pkg.git\n",

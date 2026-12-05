@@ -16,10 +16,12 @@ from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
     find_redaction_spans,
+    redact_spans,
 )
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
     find_security_hazards,
 )
+from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
 from tests.wallclock import assert_linear_growth
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
@@ -69,8 +71,8 @@ READ = [
     ("x .-https://u:Pr0dPassw0rd@h", "https://u:Pr0dPassw0rd@h", "CREDENTIAL_URL"),
     (
         '{"a": "-https:\\/\\/u:Pr0dPassw0rd@h"}',
-        # The host runs over the closing `"}`, as on main for `https://`.
-        'https:\\/\\/u:Pr0dPassw0rd@h"}',
+        # The escaped spelling's host is never a quote.
+        "https:\\/\\/u:Pr0dPassw0rd@h",
         "CREDENTIAL_URL",
     ),
     # A boundary reads as on main: a percent-encoded byte is not cut.
@@ -103,12 +105,55 @@ def test_a_userinfo_holding_the_escaped_separator_is_read_whole():
     assert _covered(text, "admin:pa:\\/\\/ss")
 
 
-def test_an_escaped_second_url_is_read_with_the_first():
-    """The guard does not stop at an escaped second URL, so one span covers
-    both: over-redaction, never a password in clear."""
-    text = '["postgres:\\/\\/h1\\/a","postgres:\\/\\/u:' + _PASSWORD + '@h2\\/b"]'
-    assert _covered(text, "postgres:\\/\\/h1\\/a")
-    assert _covered(text, _PASSWORD)
+#: After `:\/\/` the userinfo stops at the next connection URL, and the host
+#: before a quote or the next URL, so a list is read URL by URL (#3291
+#: review): each password is covered, in either spelling of the next URL.
+LISTS = [
+    '["postgres:\\/\\/h1\\/a","postgres:\\/\\/u:' + _PASSWORD + '@h2\\/b"]',
+    'export URLS="redis:\\/\\/:${REDIS_PASSWORD}@cache,mongodb+srv://app:'
+    + _PASSWORD
+    + '@c0.example.net"',
+    "DSNS=postgres:\\/\\/app:${PW}@db1;postgresql+asyncpg://app:Ab3/"
+    + _PASSWORD
+    + "@db2",
+    'sed -E "s|postgres:\\/\\/[^:]+:[^@]+@db|postgresql+asyncpg://app:N3w/'
+    + _PASSWORD
+    + '@db|g"',
+    "x https:\\/\\/u:p@h,https://v:" + _PASSWORD + "@h2",
+]
+
+
+@pytest.mark.parametrize("text", LISTS)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_list_after_an_escaped_url_is_read_url_by_url(name, text):
+    assert _covered(text, _PASSWORD, _SETS[name])
+
+
+#: A keyed value that is an escaped or glued URL with no path: the host keeps
+#: the closing quote, so a second pass changes nothing in any replace shape.
+IDEMPOTENT = [
+    '{"password":"https:\\/\\/deploy:' + _PASSWORD + '@git.example.com"}',
+    'password="https:\\/\\/deploy:' + _PASSWORD + '@git.example.com"',
+    '{"dsn":"postgres:\\/\\/app:' + _PASSWORD + '@db"}',
+]
+
+
+@pytest.mark.parametrize("text", IDEMPOTENT)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_second_pass_changes_nothing(name, text):
+    patterns = _SETS[name]
+    assert failing_shapes(text, patterns, redact_spans) == []
+
+
+def test_a_url_in_a_swallowed_value_keeps_mains_reading():
+    """The escaped separator starts no key in the swallowed view (#3229): a
+    trigger holding a backslash is no key's, so the value is read whole."""
+    text = (
+        'password=abc,db_password => "git+https:\\/\\/deploy:x@github.com '
+        + _PASSWORD
+        + ' more"'
+    )
+    assert _covered(text, _PASSWORD + " more")
 
 
 #: The named limits: none of these is read.
@@ -142,7 +187,15 @@ TWINS = [
     ('{"url": "https:\\/\\/u:${TOKEN}@h"}', '{"url": "https://u:${TOKEN}@h"}'),
     ("x -https://u:Pr0dPassw0rd@h", "x https://u:Pr0dPassw0rd@h"),
     ("x -https://u:<password>@h", "x https://u:<password>@h"),
-    # A masking regex, escaped or glued.
+    # A masking regex, escaped or glued, with a host or a class after `@`.
+    (
+        'sed -E "s/postgres:\\/\\/[^:]+:[^@]+@db/postgres:\\/\\/***:***@db/g" f',
+        'sed -E "s|postgres://[^:]+:[^@]+@db|postgres://***:***@db|g" f',
+    ),
+    (
+        'grep -oE "postgres:\\/\\/[^:]+:[^@]+@[^\\/]+" f',
+        'grep -oE "postgres://[^:]+:[^@]+@[^/]+" f',
+    ),
     ('sed -E "s/https:\\/\\/[^:]+:[^@]+@/https:\\/\\/***@/" f', _SED),
     ("sed -E 's#git\\+https://[^:]+:[^@]+@#git+https://#' f", _SED),
     ('sed -E "s|-https://[^:]+:[^@]+@|https://***@|" f', _SED),
@@ -176,13 +229,23 @@ def test_the_gate_verdict(text, verdict):
 
 # --- linear time --------------------------------------------------------------
 
+#: Each holds a URL trigger, so the URL shapes run over it (a shape with no
+#: trigger in the text is never scanned, and its cost would decide nothing).
 _HOSTILE = {
-    "glue-run": lambda n: "+.-" * n,
-    "glued-letters": lambda n: "-a" * n,
+    "glue-run": lambda n: "+.-" * n + " h://u:p@h",
+    "glued-letters": lambda n: "-a" * n + " h://u:p@h",
     "escaped-separator-run": lambda n: "x:\\/\\/u:p@" * n,
-    "escaped-boundary-glue": lambda n: "%0A-" * n,
+    "escaped-boundary-glue": lambda n: "%0A-" * n + " h://u:p@h",
     "escaped-scheme-run": lambda n: "\\na:\\/\\/u:p" * n,
+    # The #3291 review's: each start must stop at the next.
+    "escaped-db-url-run": lambda n: "postgres:\\/\\/a" * n,
+    "escaped-separators": lambda n: "redis:\\/\\/" * n,
+    "escaped-dsn-list": lambda n: ",".join(
+        ['"postgres:\\/\\/db.internal:5432\\/app"'] * n
+    ),
+    "escaped-long-host": lambda n: "postgres:\\/\\/u:p@" + "a" * n,
 }
+_SMALL = {"escaped-long-host": 4096}
 
 
 @pytest.mark.parametrize("name", sorted(_HOSTILE))
@@ -190,7 +253,7 @@ def test_a_hostile_shape_costs_linear_time(name):
     assert_linear_growth(
         lambda text: find_redaction_spans(text, SANITIZER_PATTERNS),
         _HOSTILE[name],
-        small=64,
+        small=_SMALL.get(name, 64),
         label=name,
         max_escalations=1,
     )
