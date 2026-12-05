@@ -1189,23 +1189,13 @@ def test_ordinary_text_is_unchanged_but_for_the_justified_spans(sanitizer, text)
         assert document == text
 
 
-#: Each keyed family's descriptive suffixes (#3201) and its `_keyed`
-#: arguments, as `SECRET_PATTERNS` builds them.
-_DESCRIPTIVE = {
-    "API_KEY": secret_patterns.API_KEY_DESCRIPTIVE,
-    "PASSWORD": secret_patterns.PASSWORD_DESCRIPTIVE,
-    "SECRET": secret_patterns.SECRET_DESCRIPTIVE,
-    "TOKEN": secret_patterns.TOKEN_DESCRIPTIVE,
-}
-_FAMILIES = {
-    "API_KEY": [(r"api[_-]?key", ("api",), "")],
-    "PASSWORD": [
-        (r"password|passwd|passphrase", ("pass",), ""),
-        (r"pwd", ("pwd",), secret_patterns._NOT_A_PATH),
-    ],
-    "SECRET": [(r"secret(?:[_-]?key)?", ("secret",), secret_patterns._NOT_A_K8S_REF)],
-    "TOKEN": [(r"token", ("token",), secret_patterns._NOT_A_K8S_REF)],
-}
+#: Each keyed family's `_keyed` arguments, by its descriptive suffixes
+#: (#3201): families sharing a list are cut together (#3276's table).
+_FAMILIES: dict = {}
+for _family, (_keywords, _triggers) in secret_patterns.text_families().items():
+    _FAMILIES.setdefault(_family.descriptive, []).append(
+        (_family.entity_type, _keywords, _triggers, _family.guard)
+    )
 
 
 def _cut(listed: str, entry: str) -> str:
@@ -1222,10 +1212,10 @@ def _without(listed: str, entry: str) -> tuple:
     block patterns hold no value list to cut."""
     if listed in _FAMILIES:
         swap = {}
-        for keywords, triggers, guard in _FAMILIES[listed]:
+        for entity_type, keywords, triggers, guard in _FAMILIES[listed]:
             full, cut = (
-                secret_patterns._keyed(listed, keywords, triggers, guard, words)
-                for words in (_DESCRIPTIVE[listed], _cut(_DESCRIPTIVE[listed], entry))
+                secret_patterns._keyed(entity_type, keywords, triggers, guard, words)
+                for words in (listed, _cut(listed, entry))
             )
             swap.update(zip(full, cut))
         assert len(swap) == 6 * len(_FAMILIES[listed])
@@ -1251,8 +1241,8 @@ _CLOSED_LISTS = (
     ]
     + [(r"\d{1,5}", r"\d{1,5}")]
     + [
-        (family, entry)
-        for family, words in _DESCRIPTIVE.items()
+        (words, entry)
+        for words in _FAMILIES
         for entry in words.split("|")
         if entry != "(?!)"
     ]

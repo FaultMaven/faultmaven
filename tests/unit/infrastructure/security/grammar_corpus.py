@@ -226,7 +226,7 @@ POSITIVES = [
         ("fake-pg-pass-12",), _DC),
     Row("    environment:\n      - MYSQL_ROOT_PASSWORD=fake-root-pass-13",
         ("fake-root-pass-13",), _DC),
-    Row("      RABBITMQ_DEFAULT_PASS: fake-rabbit-pass-14", ("fake-rabbit-pass-14",), _DC, known="#3276"),
+    Row("      RABBITMQ_DEFAULT_PASS: fake-rabbit-pass-14", ("fake-rabbit-pass-14",), _DC),
     Row("          password: fake-registry-pass-15", ("fake-registry-pass-15",), _GHA),
     Row("        env:\n          API_TOKEN: fake-api-token-16",
         ("fake-api-token-16",), _GHA),
@@ -295,7 +295,7 @@ POSITIVES = [
         "fake-pass-36", ("fake-pass-36",), _JV),
     Row("javax.naming.AuthenticationException: [LDAP: error code 49]; "
         "java.naming.security.credentials=fake-ldap-pass-37",
-        ("fake-ldap-pass-37",), _JV, known="#3276"),
+        ("fake-ldap-pass-37",), _JV),
     # #3174: a vendor token under no secret-named key.
     Row("Ready! Your webhook signing secret is " + WHSEC + " (^C to quit)", (WHSEC,), _SH),
     Row("    environment:\n      SENDGRID_KEY: " + SENDGRID, (SENDGRID,), _DC),

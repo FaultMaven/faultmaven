@@ -897,23 +897,44 @@ _PASSWORD = KeyFamily("PASSWORD", "", PASSWORD_DESCRIPTIVE, "[PASSWORD_REDACTED]
 _PWD = KeyFamily("PASSWORD", _NOT_A_PATH, PASSWORD_DESCRIPTIVE, "[PASSWORD_REDACTED]")
 _SECRET = KeyFamily("SECRET", _NOT_A_K8S_REF, SECRET_DESCRIPTIVE, "[SECRET_REDACTED]")
 _TOKEN = KeyFamily("TOKEN", _NOT_A_K8S_REF, TOKEN_DESCRIPTIVE, "[TOKEN_REDACTED]")
-_SECRET_KEY = KeyFamily("SECRET", _NOT_A_PATH, KEY_DESCRIPTIVE, "[KEY_REDACTED]")
+#: A value that starts as a PEM block, or as what a pass wrote over one, keeps
+#: the PEM shape's span and type.
+_NOT_A_PEM = rf"""(?!["']?+(?:-----BEGIN|{_PLACEHOLDER}))"""
+_SECRET_KEY = KeyFamily(
+    "SECRET", _NOT_A_PATH + _NOT_A_PEM, KEY_DESCRIPTIVE, "[KEY_REDACTED]"
+)
+#: A word the extractor and the dict keys read as a whole token.
+_WHOLE = rf"(?:(?<![A-Za-z0-9])|{_CAMEL_STEP})"
 #: Every secret key word, each reader's entry derived from its row: a reader
 #: that does not read a word says so here. `pwd` is also the working
 #: directory (`PWD=/home/app`): a path is not its password. A secret or a
 #: token named `namespace/name` is a Kubernetes object, not its value
-#: (`Secret: monitoring/grafana-admin not found`). The dict keys read every
-#: key holding the token `key` (#654).
+#: (`Secret: monitoring/grafana-admin not found`). Text reads `PASS` only
+#: upper-case after `X_`, and `pw` and `credentials` only after `_` or `.`:
+#: their other spellings are named limits. The dict keys read every key
+#: holding the token `key` (#654).
 SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
     KeyWord(r"api[_-]?key", _API_KEY, ("api",), ("apikey",)),
     KeyWord("password|passwd|passphrase", _PASSWORD, ("pass",), ("password", "passwd")),
+    KeyWord(_WHOLE + "pass", _PASSWORD, ("pass",),
+            text=r"(?-i:(?<=[A-Z0-9]_)PASS)(?![A-Za-z])"),
+    KeyWord(_WHOLE + "pw", _PASSWORD, ("pw",), text=r"(?<=[_.])pw"),
+    KeyWord(_WHOLE + "(?:passcode|pswd)", _PASSWORD, ("pass", "pswd"),
+            text="passcode|pswd"),
+    KeyWord("^_auth$", _PASSWORD),
     KeyWord("pwd", _PWD, ("pwd",), ("pwd",)),
     KeyWord(r"secret(?:[_-]?key)?", _SECRET, ("secret",),
             ("secret", "apisecret", "secretkey", "secretaccesskey")),
     KeyWord("token", _TOKEN, ("token",), ("token", "accesstoken", "authtoken")),
-    KeyWord("credentials?", _SECRET_KEY),
+    KeyWord("credentials?", _SECRET_KEY, ("credentials",),
+            text=r"(?<=[._])credentials"),
     KeyWord(r"(?:access|private|signing|encryption)[_-]?key", _SECRET_KEY,
-            tokens=("accesskey", "privatekey")),
+            ("access", "private", "signing", "encryption"), ("accesskey", "privatekey")),
+    KeyWord(None, _SECRET_KEY, ("master", "license", "app", "auth", "account",
+            "shared", "consumer", "hmac", "jwt", "session", "deploy", "preshared"),
+            text=r"(?:master|license|app|auth|account|shared(?:[_-]?access)?"
+            r"|consumer|hmac|jwt|session|deploy|preshared)[_-]?key"),
+    KeyWord(_WHOLE + "psk", _SECRET_KEY),
     KeyWord(None, _SECRET_KEY, tokens=("key",)),
 )  # fmt: skip
 
@@ -941,21 +962,27 @@ def key_tokens(placeholder: str) -> FrozenSet[str]:
     )
 
 
-def _keyed_families(*entity_types: str) -> Iterator[RedactionPattern]:
-    """The keyed families of ``entity_types``, one per ``KeyFamily`` in table
-    order, each reading its words' text spellings (``_keyed``)."""
-    families: Dict[KeyFamily, List[KeyWord]] = {}
+def text_families() -> Dict[KeyFamily, Tuple[str, Tuple[str, ...]]]:
+    """Each family text reads, in table order: its words' text spellings
+    and their triggers."""
+    words: Dict[KeyFamily, List[KeyWord]] = {}
     for w in SECRET_KEY_WORDS:
-        if w.triggers and w.family.entity_type in entity_types:
-            families.setdefault(w.family, []).append(w)
-    for f, words in families.items():
-        yield from _keyed(
-            f.entity_type,
-            "|".join(w.word if w.text is None else w.text for w in words),
-            tuple(dict.fromkeys(t for w in words for t in w.triggers)),
-            f.guard,
-            f.descriptive,
+        if w.triggers:
+            words.setdefault(w.family, []).append(w)
+    return {
+        f: (
+            "|".join(w.word if w.text is None else w.text for w in ws),
+            tuple(dict.fromkeys(t for w in ws for t in w.triggers)),
         )
+        for f, ws in words.items()
+    }
+
+
+def _keyed_families(*entity_types: str) -> Iterator[RedactionPattern]:
+    """The keyed families of ``entity_types``, in table order (``_keyed``)."""
+    for f, (keywords, triggers) in text_families().items():
+        if f.entity_type in entity_types:
+            yield from _keyed(f.entity_type, keywords, triggers, f.guard, f.descriptive)
 
 
 #: The secret-detection pattern set. Order is the tie-break when two patterns
