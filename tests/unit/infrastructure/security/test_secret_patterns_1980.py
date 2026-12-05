@@ -2864,11 +2864,13 @@ def test_a_chain_of_rounds_is_cut_and_fails_closed():
     """R3: a chain whose every link needs the round before it — one new span
     per masked round — is cut at `_MAX_MASKED_ROUNDS`, and the line still
     growing is redacted whole. Uncapped it costs a round per link: quadratic.
-    No pattern in the set chains on real text (the fuzz settles within three
-    rounds) but ``whsec_``: secrets of 19 characters glued by ``/`` chain one
-    masked round per link, linearly, and the chain ends at the round cap
-    (``test_provider_token_shapes_3174.py``). So the chain here is built from
-    a pattern of its own."""
+    The fuzz settles within three rounds. One shipped pattern chains, on a
+    crafted chain only: ``whsec_`` bodies of 19 characters glued by ``/``,
+    one masked round per link, so 8 links reach the cap
+    (``test_a_crafted_webhook_chain_is_cut_at_the_round_cap`` in
+    ``test_provider_token_shapes_3174.py``). The chain here is built from a
+    pattern of its own so that the cap is pinned apart from any vendor
+    shape: a two-character link, read once the link before it is masked."""
     link = (RedactionPattern("LINK", re.compile(r"(?<![A-Za-z])ab"), ("ab",), "token"),)
     spans = find_redaction_spans("x ab" + "ab" * 40, link)
     assert [(s.start, s.end) for s in spans] == [(0, 84)]  # the whole line

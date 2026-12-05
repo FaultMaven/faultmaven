@@ -57,6 +57,7 @@ from tests.unit.infrastructure.security.grammar_corpus import (
     corpus_texts,
     covered,
     crc,
+    edge_delimiters,
     excusable,
     idempotent,
     occurrences,
@@ -78,12 +79,18 @@ RECAPTURE = (
 )
 
 #: Main's own idempotency failures: each with its issue and the sets it
-#: fails in.
+#: fails in. The last three fail in the bare ``[REDACTED]`` shape only: the
+#: outer suffixed key's run and the inner key's quoted value read one value
+#: twice, and the merged span ends before the inner value's closing quote,
+#: which the second pass reads as the value (#3272, one extent capture).
 NOT_IDEMPOTENT_ON_MAIN = {
     f"git clone https://glpat-{_GL}@gitlab.com/acme/app.git": (
         "#3270",
         ("secret", "sanitizer"),
     ),
+    'password_old=password="xpassword=y z w"': ("#3272", ("secret", "sanitizer")),
+    "password_old='apassword=\"b' c d\"": ("#3272", ("secret", "sanitizer")),
+    'token_old=password2="a b c"': ("#3272", ("secret", "sanitizer")),
 }
 
 
@@ -264,6 +271,54 @@ def test_a_marked_rows_opening_bracket_and_quote_are_excusable():
         gone = covered(main) - covered([RedactionSpan(start, at + size, "")])
         assert gone and (gone <= excusable(row.text, main, row.secrets)) is excused
     assert excusable(row.text, main, ()) == set()
+
+
+#: (text, base span, head span, what is lost): each span the first
+#: occurrence of its text. An escaped closing quote, and an escaped newline
+#: after one, are edge delimiters; a value character before them, an escaped
+#: newline after a value character and an even run of ``\`` are lost.
+_ESCAPED_EDGES = [
+    (  # a ConfigMap: main's span on this text, and S2's
+        '{"data":{"app.yaml":"password: \\"correct horse battery\\"\\n"}}',
+        '\\"correct horse battery\\"\\n"}}',
+        "correct horse battery",
+        "",
+    ),
+    (
+        '{"data":{"app.yaml":"password: \\"hunter2b\\"\\n"}}',
+        'hunter2b\\"\\n"}}',
+        "hunter2",
+        "b",
+    ),
+    ('{"log":"password=hunter2\\n"}', 'hunter2\\n"}', "hunter2", "\\n"),
+    ('{"log":"password=pw\\r"}', 'pw\\r"}', "pw", "\\r"),
+    ('{"cwd": "C:\\\\dir\\\\"}', 'C:\\\\dir\\\\"}', "C:\\\\dir", "\\\\"),
+    ('{"log":"x: \\\\\\"pw\\\\\\""}', 'pw\\\\\\""}', "pw", ""),  # three: one escape
+]
+
+
+@pytest.mark.parametrize("text,base,head,lost", _ESCAPED_EDGES)
+def test_an_escaped_closer_is_an_edge_delimiter(text, base, head, lost):
+    def span(part):
+        return [RedactionSpan(text.index(part), text.index(part) + len(part), "")]
+
+    gone = covered(span(base)) - covered(span(head))
+    left = sorted(gone - edge_delimiters(text, span(base)))
+    assert "".join(text[i] for i in left) == lost
+
+
+def test_fuzz_seeds_extend():
+    """``--fuzz`` adds seeds; not given, seed 12; given bare, none."""
+    parse = grammar_bar.arguments
+    assert parse(
+        ["diff", "--base", "x", "--fuzz", "12", "--fuzz", "13", "21"]
+    ).fuzz == [
+        12,
+        13,
+        21,
+    ]
+    assert parse(["diff", "--base", "x"]).fuzz == [12]
+    assert parse(["diff", "--base", "x", "--fuzz"]).fuzz == []
 
 
 def _leaks(row, patterns) -> bool:
