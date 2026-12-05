@@ -18,17 +18,13 @@ import tomli
 import yaml
 
 from faultmaven.infrastructure.security.secret_patterns import (
-    API_KEY_DESCRIPTIVE,
     ARGUMENT_LIST_PATTERNS,
-    OTHER_KEY_WORDS,
-    PASSWORD_DESCRIPTIVE,
-    SECRET_DESCRIPTIVE,
     SECRET_PATTERNS,
-    TOKEN_DESCRIPTIVE,
     RedactionSpan,
     find_redaction_spans,
     is_path,
     key_rule,
+    key_words,
     may_match,
     read_units,
 )
@@ -292,26 +288,15 @@ class StructuredConfigExtractor:
     REDACTS_SECRETS: ClassVar[bool] = True
 
     # Key-name patterns that indicate the VALUE is a secret, each with the
-    # descriptive suffixes that keep it clear. Matched against the TERMINAL
-    # segment (last component after a '.' not before a digit) of the dotted
-    # key path, as written: the word wherever it starts, as the grammar reads
-    # a bare or compound key, then a suffix as the grammar reads one
-    # (``key_rule``, #3201), so `password_old` and `clientSecret` are read
-    # and `token_type` is not. The grammar's words take its families' lists;
-    # the words it lacks take their own (``OTHER_KEY_WORDS``, shared with the
-    # sanitizer's dict keys).
+    # descriptive suffixes that keep it clear, from the grammar's table
+    # (``SECRET_KEY_WORDS``, #3276). Matched against the TERMINAL segment
+    # (last component after a '.' not before a digit) of the dotted key path,
+    # as written: the word wherever it starts, then a suffix as the grammar
+    # reads one (``key_rule``, #3201), so `password_old` and `clientSecret`
+    # are read and `token_type` is not.
     #
     # Examples:  password ✓  db_password2 ✓  secretId ✓  AUTH_TYPE ✗  token_type ✗
-    SECRET_KEY_PATTERNS = {
-        "password": PASSWORD_DESCRIPTIVE,
-        "passwd": PASSWORD_DESCRIPTIVE,
-        "passphrase": PASSWORD_DESCRIPTIVE,
-        "secret": SECRET_DESCRIPTIVE,
-        "token": TOKEN_DESCRIPTIVE,  # auth_token YES, token_type NO
-        "api[_-]?key": API_KEY_DESCRIPTIVE,
-        "secret[_-]?key": SECRET_DESCRIPTIVE,
-        **OTHER_KEY_WORDS,
-    }
+    SECRET_KEY_PATTERNS = key_words()
 
     # Values that are obviously NOT secrets even if the key matches.
     # Booleans, auth-mode enums, algorithm names, small integers.
@@ -327,9 +312,9 @@ class StructuredConfigExtractor:
     )
 
     _SECRET_KEY_RE = key_rule(SECRET_KEY_PATTERNS)
-    # `pwd` is also the working directory: a path under it is not a secret,
-    # as the grammar's path guard reads it (`OLDPWD=/home/app`).
-    _PWD_KEY_RE = key_rule({"pwd": PASSWORD_DESCRIPTIVE})
+    # A path under a word the path guard reads is not a secret, as the
+    # grammar reads it (`OLDPWD=/home/app`).
+    _PATH_GUARDED_KEY_RE = key_rule(key_words(path=True))
 
     # Values that should be redacted regardless of key name.
     SECRET_VALUE_PATTERNS = [
@@ -807,7 +792,8 @@ class StructuredConfigExtractor:
             terminal_key = (terminal_key.split() or [""])[-1]
 
         if not self._SECRET_KEY_RE.search(terminal_key) and not (
-            self._PWD_KEY_RE.search(terminal_key) and not is_path(value.strip())
+            self._PATH_GUARDED_KEY_RE.search(terminal_key)
+            and not is_path(value.strip())
         ):
             return False
 

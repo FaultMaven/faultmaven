@@ -13,9 +13,11 @@ from typing import (
     Any,
     Callable,
     Dict,
+    FrozenSet,
     Iterable,
     Iterator,
     List,
+    NamedTuple,
     Optional,
     Sequence,
     Set,
@@ -382,20 +384,10 @@ API_KEY_DESCRIPTIVE = "(?!)"  # none
 PASSWORD_DESCRIPTIVE = "key|mode"
 SECRET_DESCRIPTIVE = "ttl|ref|accessor|name|arn"
 TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id|count|limit|budget"
-#: The key words the families lack (#3201, R3), read by the config
-#: extractor's key rule and the sanitizer's dict keys (``key_rule``), each
-#: with its descriptive last segments, each entry needed by a negative key
-#: (`test_every_extractor_list_entry_is_needed_by_a_negative_key`). The bare
-#: word `key` takes no suffix (a named limit).
+#: The key words the families lack, each entry needed by a negative key
+#: (`test_every_extractor_list_entry_is_needed_by_a_negative_key`).
 CREDENTIALS_DESCRIPTIVE = "file|path"
 KEY_DESCRIPTIVE = "ref|name|arn|path|file"
-OTHER_KEY_WORDS = {
-    "credentials?": CREDENTIALS_DESCRIPTIVE,
-    "access[_-]?key": KEY_DESCRIPTIVE,
-    "private[_-]?key": KEY_DESCRIPTIVE,
-    "signing[_-]?key": KEY_DESCRIPTIVE,
-    "encryption[_-]?key": KEY_DESCRIPTIVE,
-}
 #: The words a case title's scrub writes in brackets: its marks for a value
 #: it cut (``_sanitize_title_content`` writes them from here), and a
 #: placeholder's type lower-cased (``<PASSWORD_…>`` → ``[password]``). A
@@ -441,7 +433,8 @@ def key_rule(words: Dict[str, str]) -> "re.Pattern[str]":
     suffix's camel step. The config extractor's key rule and the
     sanitizer's dict keys (#3201)."""
     return re.compile(
-        "|".join(rf"(?:{word})(?:{key_suffix(words[word])})?$" for word in words),
+        "|".join(rf"(?:{word})(?:{key_suffix(words[word])})?$" for word in words)
+        or "(?!)",
         re.IGNORECASE,
     )
 
@@ -875,6 +868,98 @@ def _keyed(
     )
 
 
+class KeyFamily(NamedTuple):
+    """What a secret key word's readers do with it (#3276): the grammar's
+    ``entity_type`` and value ``guard`` (a path guard is every reader's), its
+    ``descriptive`` last segments, and the dict keys' ``placeholder``."""
+
+    entity_type: str
+    guard: str
+    descriptive: str
+    placeholder: str
+
+
+class KeyWord(NamedTuple):
+    """A secret key word, stated once (#3276): ``word`` as the config
+    extractor's key rule and the sanitizer's dict keys read it (``key_rule``;
+    None: neither), its ``family``, the ``triggers`` its text family starts at
+    (none: not read in text), the whole ``tokens`` the dict keys read, and
+    ``text``, the spelling text reads when it is not ``word``."""
+
+    word: Optional[str]
+    family: KeyFamily
+    triggers: Tuple[str, ...] = ()
+    tokens: Tuple[str, ...] = ()
+    text: Optional[str] = None
+
+
+_API_KEY = KeyFamily("API_KEY", "", API_KEY_DESCRIPTIVE, "[KEY_REDACTED]")
+_PASSWORD = KeyFamily("PASSWORD", "", PASSWORD_DESCRIPTIVE, "[PASSWORD_REDACTED]")
+_PWD = KeyFamily("PASSWORD", _NOT_A_PATH, PASSWORD_DESCRIPTIVE, "[PASSWORD_REDACTED]")
+_SECRET = KeyFamily("SECRET", _NOT_A_K8S_REF, SECRET_DESCRIPTIVE, "[SECRET_REDACTED]")
+_TOKEN = KeyFamily("TOKEN", _NOT_A_K8S_REF, TOKEN_DESCRIPTIVE, "[TOKEN_REDACTED]")
+_CREDENTIALS = KeyFamily("SECRET", "", CREDENTIALS_DESCRIPTIVE, "[KEY_REDACTED]")
+_OTHER_KEY = KeyFamily("SECRET", "", KEY_DESCRIPTIVE, "[KEY_REDACTED]")
+#: Every secret key word, each reader's entry derived from its row: a reader
+#: that does not read a word says so here. `pwd` is also the working
+#: directory (`PWD=/home/app`): a path is not its password. A secret or a
+#: token named `namespace/name` is a Kubernetes object, not its value
+#: (`Secret: monitoring/grafana-admin not found`). The dict keys read every
+#: key holding the token `key` (#654).
+SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
+    KeyWord(r"api[_-]?key", _API_KEY, ("api",), ("apikey",)),
+    KeyWord("password|passwd|passphrase", _PASSWORD, ("pass",), ("password", "passwd")),
+    KeyWord("pwd", _PWD, ("pwd",), ("pwd",)),
+    KeyWord(r"secret(?:[_-]?key)?", _SECRET, ("secret",),
+            ("secret", "apisecret", "secretkey", "secretaccesskey")),
+    KeyWord("token", _TOKEN, ("token",), ("token", "accesstoken", "authtoken")),
+    KeyWord("credentials?", _CREDENTIALS),
+    KeyWord(r"(?:access|private|signing|encryption)[_-]?key", _OTHER_KEY,
+            tokens=("accesskey", "privatekey")),
+    KeyWord(None, _OTHER_KEY, tokens=("key",)),
+)  # fmt: skip
+
+
+def key_words(placeholder: Optional[str] = None, path: bool = False) -> Dict[str, str]:
+    """The key rule's words (``key_rule``), each with its descriptive list:
+    those under the dict ``placeholder`` (any, given none), whose value the
+    path guard reads (``path``) or the rest."""
+    return {
+        w.word: w.family.descriptive
+        for w in SECRET_KEY_WORDS
+        if w.word
+        and (_NOT_A_PATH in w.family.guard) == path
+        and placeholder in (None, w.family.placeholder)
+    }
+
+
+def key_tokens(placeholder: str) -> FrozenSet[str]:
+    """The whole tokens the dict keys read under ``placeholder``."""
+    return frozenset(
+        t
+        for w in SECRET_KEY_WORDS
+        if w.family.placeholder == placeholder
+        for t in w.tokens
+    )
+
+
+def _keyed_families(*entity_types: str) -> Iterator[RedactionPattern]:
+    """The keyed families of ``entity_types``, one per ``KeyFamily`` in table
+    order, each reading its words' text spellings (``_keyed``)."""
+    families: Dict[KeyFamily, List[KeyWord]] = {}
+    for w in SECRET_KEY_WORDS:
+        if w.triggers and w.family.entity_type in entity_types:
+            families.setdefault(w.family, []).append(w)
+    for f, words in families.items():
+        yield from _keyed(
+            f.entity_type,
+            "|".join(w.word if w.text is None else w.text for w in words),
+            tuple(dict.fromkeys(t for w in words for t in w.triggers)),
+            f.guard,
+            f.descriptive,
+        )
+
+
 #: The secret-detection pattern set. Order is the tie-break when two patterns
 #: claim the same span (see ``find_redaction_spans``), so the more specific
 #: come first.
@@ -1089,16 +1174,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     _pattern("K8S_SECRET", r"k8s[_-]?secret[_-]?[0-9a-fA-F]{32,}", _I, ("k8s",)),
     # `apikey<hex>` with no separator, then the keyed spellings.
     _pattern("API_KEY", r"api[_-]?key[_-]?[0-9a-fA-F]{32,}", _I, ("api",)),
-    *_keyed("API_KEY", r"api[_-]?key", ("api",), descriptive=API_KEY_DESCRIPTIVE),
-    *_keyed(
-        "PASSWORD",
-        r"password|passwd|passphrase",
-        ("pass",),
-        descriptive=PASSWORD_DESCRIPTIVE,
-    ),
-    # `pwd` is also the working directory (`PWD=/home/app` in every env
-    # dump): a path is not its password.
-    *_keyed("PASSWORD", r"pwd", ("pwd",), _NOT_A_PATH, PASSWORD_DESCRIPTIVE),
+    *_keyed_families("API_KEY", "PASSWORD"),
     # A MySQL-family client's `-p<password>`, glued as its docs write it: on
     # other tools `-p` is a port, a path or a flag (`ssh -p 22`, `mkdir -p`).
     _pattern(
@@ -1119,16 +1195,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         names_a_value=True,
         then=_LIST_NEXT_FLAG,
     ),
-    # A secret or a token named `namespace/name` is a Kubernetes object, not
-    # its value (`Secret: monitoring/grafana-admin not found`).
-    *_keyed(
-        "SECRET",
-        r"secret(?:[_-]?key)?",
-        ("secret",),
-        _NOT_A_K8S_REF,
-        SECRET_DESCRIPTIVE,
-    ),
-    *_keyed("TOKEN", r"token", ("token",), _NOT_A_K8S_REF, TOKEN_DESCRIPTIVE),
+    *_keyed_families("SECRET", "TOKEN"),
 )
 
 #: Network identifiers the sanitizer also redacts: internal addresses and
