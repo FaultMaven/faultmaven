@@ -55,14 +55,14 @@ READ = [
     # The issue's rows.
     (
         '{"url": "postgres:\\/\\/app:Pr0dPassw0rd@db:5432\\/app"}',
-        "postgres:\\/\\/app:Pr0dPassw0rd@db:5432\\",
+        "postgres:\\/\\/app:Pr0dPassw0rd@db:5432",
         "DATABASE_URL",
     ),
     ("https:\\/\\/u:hunter2@h", "https:\\/\\/u:hunter2@h", "CREDENTIAL_URL"),
     # A password holding an escaped `/`.
     (
         '{"a":"mongodb+srv:\\/\\/u:p\\/w@c.x.net\\/db"}',
-        "mongodb+srv:\\/\\/u:p\\/w@c.x.net\\",
+        "mongodb+srv:\\/\\/u:p\\/w@c.x.net",
         "DATABASE_URL",
     ),
     # A glued scheme: the glue stays in clear.
@@ -120,6 +120,11 @@ LISTS = [
     + _PASSWORD
     + '@db|g"',
     "x https:\\/\\/u:p@h,https://v:" + _PASSWORD + "@h2",
+    # A host glued to the next URL: its first character is always read.
+    "postgres:\\/\\/app:" + _PASSWORD + "@db-redis:\\/\\/cache",
+    "postgres:\\/\\/app:" + _PASSWORD + "@redis:\\/\\/cache",
+    "DSN=postgres:\\/\\/app:" + _PASSWORD + "@db.internal.https:\\/\\/example.com",
+    "https:\\/\\/u:" + _PASSWORD + "@abc://x",
 ]
 
 
@@ -178,6 +183,14 @@ def test_a_nested_spelling_with_an_escaped_quote_is_decoded_and_read():
     assert _covered(text, _PASSWORD)
 
 
+def test_an_escaped_url_in_an_escaped_literal_is_read_as_on_main():
+    """The escaped host holds no backslash, so it never takes the `\\` of
+    the `\\"` that closes it: the span is the decoded reading's, as on main."""
+    text = '{"a":"{\\"u\\":\\"postgres:\\/\\/u:' + _PASSWORD + '@db\\"}"}'
+    span = "postgres:\\/\\/u:" + _PASSWORD + '@db\\"}'
+    assert _read(text) == [(span, "DATABASE_URL")]
+
+
 # --- the runbook gate judges each as its literal twin ------------------------
 
 _SED = "sed -E 's|https://[^:]+:[^@]+@|https://***@|' f"
@@ -185,6 +198,10 @@ _SED = "sed -E 's|https://[^:]+:[^@]+@|https://***@|' f"
 TWINS = [
     ('{"url": "https:\\/\\/u:Pr0dPassw0rd@h"}', '{"url": "https://u:Pr0dPassw0rd@h"}'),
     ('{"url": "https:\\/\\/u:${TOKEN}@h"}', '{"url": "https://u:${TOKEN}@h"}'),
+    (
+        "postgres:\\/\\/app:Pr0dPassw0rd@db-redis:\\/\\/cache",
+        "postgres://app:Pr0dPassw0rd@db-redis://cache",
+    ),
     ("x -https://u:Pr0dPassw0rd@h", "x https://u:Pr0dPassw0rd@h"),
     ("x -https://u:<password>@h", "x https://u:<password>@h"),
     # A masking regex, escaped or glued, with a host or a class after `@`.
