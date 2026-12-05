@@ -2313,7 +2313,9 @@ def interception_relief(
     own turn may quote pre-fix lines, and one in the next attempt's turn is
     still this one's. Present after the relief is a relapse. ``subjects`` is
     the caller's ``subject_index(case)``; ``until_next_fix`` False reads on
-    with no end (``mitigation_relief``), and ``until`` ends it at that turn."""
+    with no end (``mitigation_relief``), and ``until`` ends it at that turn:
+    a present row in it is read, a relief in it is not (it belongs to what
+    was done at ``until``)."""
     subjects = subject_index(case) if subjects is None else subjects
     fixes = _dated_fix_turns(case) if until_next_fix and until is None else []
     end = next((t for t in fixes if t > turn), until)

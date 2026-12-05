@@ -53,12 +53,13 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
     are every fix the close would document (no SOLUTION, nor DIAGNOSTIC
     downgraded from one, of another identity and not superseded), every
     mitigation the user ran (the accepted MITIGATION, each reported workaround)
-    came before the newest report, and the record shows it not holding by the
-    report: the problem seen present after it with no relief after that, by
-    the report (``mitigation_holds`` over that window); and the problem has
-    been seen gone since that report and not seen present after
-    (``interception_relief``, ``mitigation_holds``). Live cycle only, at its
-    step 1, before ``_maybe_propose_deferred_close`` reads the same state."""
+    came before the newest report, and the record shows it not holding before
+    the report (``mitigation_holds`` over ``interception_relief`` with
+    ``until`` the report: presence over (run, report], relief over
+    [run, report), so a relief seen in the report turn belongs to the fix);
+    and the problem has been seen gone since that report and not seen present
+    after (``interception_relief``, ``mitigation_holds``). Live cycle only, at
+    its step 1, before ``_maybe_propose_deferred_close`` reads the same state."""
     if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
         return
     # VERIFIED excludes both hold statuses (``PROBLEM_ON_HOLD``).
@@ -90,8 +91,8 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
         for a in case.proposed_actions
         if is_workaround_downgrade(a)
     ]:
-        # A run the record does not show not holding by the report (present
-        # after it, no relief after that) can be the relief.
+        # A run can be the relief unless the record shows it not holding:
+        # present over (ran, turn], no relief after that over [ran, turn).
         if ran is not None and (
             ran >= turn
             or mitigation_holds(*interception_relief(case, ran, subjects, until=turn))

@@ -625,8 +625,8 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # #3039: the deferral refusal reads the reported changes' actions (their
     # identities, types and report turns, content the record does not hold:
     # a declared source), the problem's relief since the newest report, read
-    # as a fix's interception is (``fix_standing``'s reading), and its presence
-    # between each mitigation the user ran and that report.
+    # as a fix's interception is (``fix_standing``'s reading), and whether each
+    # mitigation the user ran holds before that report (presence and relief).
     (_PROPOSALS, "_refuse_deferral_over_reported_fix"): {
         "interception_relief": 2,
         "unregistered_reported_changes": 1,

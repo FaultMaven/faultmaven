@@ -1380,9 +1380,9 @@ class TestADeferralOverAVerifiedReport:
     ):
         """A mitigation accepted at turn 3, the problem gone at 4, the fix
         reported at 5, gone at 6: the relief may be the mitigation's, so the
-        deferral stands. A presence bound to the problem after the mitigation
-        and by the report (turn 4 or 5) shows it failed: the deferral is
-        refused."""
+        deferral stands. A presence bound to the problem over (3, 5] (turn 4
+        or 5) with no relief after it before the report shows it failed: the
+        deferral is refused."""
         case = _deferral_case()
         _diagnostic(case).reported_done_in_turn = 5
         case.proposed_actions.append(
@@ -1405,9 +1405,9 @@ class TestADeferralOverAVerifiedReport:
     async def test_a_mitigation_that_holds_over_the_window_explains_the_relief(
         self,
     ):
-        """Present at 4, gone at 5 after the mitigation run at 3: it holds by
-        the report at 6 (``mitigation_holds`` over (3, 6]), so the relief at 7
-        may be its: the deferral stands, with no notice."""
+        """Present at 4, gone at 5 after the mitigation run at 3: it holds
+        before the report at 6 (presence over (3, 6], relief over [3, 6)), so
+        the relief at 7 may be its: the deferral stands, with no notice."""
         case = _deferral_case(turn=7)
         _diagnostic(case).reported_done_in_turn = 6
         _mitigation(case, accepted=3)
@@ -1418,23 +1418,26 @@ class TestADeferralOverAVerifiedReport:
         assert _refuse(case) is False
 
     @pytest.mark.parametrize(
-        ("presence", "absence"),
-        [(3, 6), (6, 7)],
-        ids=["at_the_run", "after_the_report"],
+        ("presence", "absence", "refused"),
+        [(3, 6, False), (6, 7, False), (4, 5, True)],
+        ids=["at_the_run", "after_the_report", "relief_in_the_report_turn"],
     )
     async def test_the_window_is_after_the_run_and_by_the_report(
-        self, presence, absence
+        self, presence, absence, refused
     ):
-        """The run at 3, the fix reported at 5: a presence in the run's own
-        turn (the data may predate it) or after the report is outside (3, 5],
-        so nothing shows the run failing and the deferral stands."""
+        """The run at 3, the fix reported at 5. Presence is read over (3, 5]:
+        one in the run's own turn (the data may predate it) or after the
+        report is outside, so nothing shows the run failing and the deferral
+        stands. Relief is read over [3, 5): a relief seen in the report turn
+        belongs to the fix, so present at 4 and gone only at 5 shows the run
+        failing, and the deferral is refused."""
         case = _deferral_case(turn=7)
         _diagnostic(case).reported_done_in_turn = 5
         _mitigation(case, accepted=3)
         _presence_row(case, turn=presence)
         _absence_row(case, turn=absence)
 
-        assert _refuse(case) is False
+        assert _refuse(case) is refused
 
     async def test_a_workaround_reported_after_the_fix_leaves_it_deferred(self):
         case = _deferral_case(turn=7)
