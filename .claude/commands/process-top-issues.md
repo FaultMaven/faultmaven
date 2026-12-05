@@ -598,13 +598,13 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      finding is either a comment, docstring, document or missing test whose fix touches only comments, docstrings no
      code reads (not a model's or a route's), `docs/` or `tests/`, or local: its fix is in one file, at most 10 lines,
      with no new mechanism. That fix, if its commit keeps to those bounds, gets one exception commit and delta, once,
-     outside the cap, where a `fixed` finding pulls the item unless each such finding is a statement finding (below).
+     outside the cap, where a `fixed` finding pulls the item, a statement finding aside, once per PR (below).
    - **A statement finding** is a `fixed` finding that one of the texts below, written or edited by this PR, misstates
      code that the delta's verdict shows right, quoting the run that shows it. The texts are a comment, a docstring no
      code reads (not a model's or a route's), a file under `docs/`, the PR body, or a test's name.
-     - Code is right against the plan's invariant. For a design statement (*State*), it must also be right against
-       what the plan or a ruling states for the case in question. A design statement for a case that neither states is
-       never a statement finding.
+     - Code is right against the plan's invariant and against what the plan or a ruling states for the case in
+       question, whatever the text. For a design statement (*State*), a case that neither states is never a statement
+       finding.
      - A missing test of code so shown is a statement finding too, when the value it asserts is one the plan, a ruling
        or the invariant states, not the code's current output.
      - Its fix changes only those texts and adds new tests. It changes no existing test's body, no pin, and no design
@@ -612,9 +612,9 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
        the code or as `evidence`.
 
      In the exception delta, a refresh's second delta (row 6) or a re-entry delta (row 12), a `fixed` finding does not
-     pull the item when every such finding is a statement finding. Those findings get one statement fix and its delta,
-     once per PR, outside the cap. The fix is a commit, a PR-body edit, or both. Any `fixed` finding in that delta
-     pulls the item, and a finding's fix (*Filing what you find*) gets no statement fix.
+     pull the item, once per PR, when every such finding is a statement finding. Those findings get one statement fix
+     and its delta, once per PR, outside the cap. The fix is a commit, a PR-body edit, or both. Any `fixed` finding in
+     that delta pulls the item, and a finding's fix (*Filing what you find*) gets no statement fix.
 
      The statement delta is briefed the diff and the PR body before and after the fix. It checks that:
      - every file outside `docs/` and `tests/` is unchanged once comments and those docstrings are removed;
