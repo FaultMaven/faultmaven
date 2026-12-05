@@ -662,9 +662,12 @@ def is_path(value: str) -> bool:
     return _WHOLE_PATH.fullmatch(value) is not None
 
 
-#: A URL's `://`, literal or in JSON's `\/` escape (#3291).
-_URL_SEPARATOR = r"(?:://|:\\/\\/)"
-_URL_TRIGGERS = ("://", ":\\/\\/")
+#: The spellings of a URL's `://` the URL shapes read (#3291): literal, and
+#: with each `/` escaped as JSON and a sed or regex write it (`:\/\/`). They
+#: are the shapes' triggers too. Not read: `\u002f`, a mixed `:/\/` or `:\//`,
+#: and a nested `:\\/\\/` in a literal the decoded reading does not decode.
+URL_SEPARATORS = ("://", ":\\/\\/")
+_URL_SEPARATOR = "(?:" + "|".join(map(re.escape, URL_SEPARATORS)) + ")"
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
 #: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
 #: `\nmysql` in a JSON string, a recipe's `@mysql`, `CMD=mysql`; not
@@ -887,19 +890,23 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}"
         r"(?:(?:(?!://)[^@\s])*+@)++[^/\s]+",
         _I,
-        _URL_TRIGGERS,
+        URL_SEPARATORS,
     ),
     # Any other URL that carries `user:password@`. (A former "docker registry
     # credentials" pattern `email@host.tld:token` was removed in #654 — it
     # false-matched any `user@host.tld:port` in logs/connection strings. This
     # one needs the `scheme://` and the `:password`.)
+    # A scheme starts a run of scheme characters, or follows a glued run of
+    # `+`, `.` and `-` (`-https://`, #3291) that stays in clear (the `secret`
+    # group): one start per run, so linear. Not after a digit (`1https://`,
+    # `1-https://`): skipping digits would cut a `%0A` before the scheme.
     _pattern(
         "CREDENTIAL_URL",
-        rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[0-9+.-]*+"
+        rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[+.-]*+"
         rf"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*{_URL_SEPARATOR}"
         r"[^\s:/?#@]+:[^\s/?#@]+@[^\s/?#]+)",
         _I,
-        _URL_TRIGGERS,
+        URL_SEPARATORS,
     ),
     # Provider tokens with a fixed prefix.
     _pattern(

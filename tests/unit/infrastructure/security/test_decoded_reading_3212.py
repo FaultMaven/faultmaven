@@ -217,7 +217,8 @@ NESTED = [
     ('{"log":"{\\"password\\":\\"correct horse\\"}"}', ["correct horse"]),
     ('{"msg":"login user=bob password=\\"correct horse\\""}', ["correct horse"]),
     ('{"args":["--password=\\"Abc\\"","S3cr3tQ"]}', ["Abc", "S3cr3tQ"]),
-    ('{\\"url\\":\\"redis:\\/\\/bob:hunter2pw@db\\"}', ["bob:hunter2pw"]),
+    # `\u002f`, which the URL shapes do not read raw (#3291 reads `\/`).
+    ('{\\"url\\":\\"redis:\\u002f\\u002fbob:hunter2pw@db\\"}', ["bob:hunter2pw"]),
     *[
         (_nest({"password": "correct horse", "user": "bob"}, d), ["correct horse"])
         for d in (1, 2, 3, 4)
@@ -387,7 +388,7 @@ def test_may_match_clears_only_escaped_text_with_no_span(name):
     cleared = [t for t in texts if not may_match(t, patterns)]
     assert len(cleared) > 100
     assert [t for t in cleared if find_redaction_spans(t, patterns)] == []
-    # A decoded literal's trigger counts: `redis:\/\/` holds no `://`.
+    # A decoded literal's trigger counts: `redis:\u002f\u002f` holds none.
     url = NESTED[3][0]
     assert not secret_patterns._may_match_raw(url, patterns)
     assert may_match(url, patterns)

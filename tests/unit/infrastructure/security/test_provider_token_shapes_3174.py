@@ -220,9 +220,10 @@ def test_a_sendgrid_key_is_its_69_characters(text):
 
 def test_the_swallowed_views_triggers_are_mains():
     """A vendor pattern is ``keyless``: its triggers start no key, so the
-    swallowed view (#3229) cuts a value only where main's does."""
+    swallowed view (#3229) cuts a value only where main's does. The URL
+    shapes' escaped `:\\/\\/` (#3291) is a URL's, as `://` is."""
     assert secret_patterns._KEY_TRIGGERS == [
-        "://", "akia", "api", "asia", "authorization", "bearer", "eyj", "gho_",
+        "://", ":\\/\\/", "akia", "api", "asia", "authorization", "bearer", "eyj", "gho_",
         "ghp_", "ghr_", "ghs_", "ghu_", "github_pat_", "glpat-", "k8s", "mariadb",
         "mysql", "pass", "pk-", "private key", "proxy-authorization", "pwd",
         "secret", "sk-", "token", "xapp-", "xox",
