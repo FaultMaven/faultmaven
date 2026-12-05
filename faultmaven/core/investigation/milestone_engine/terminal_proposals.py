@@ -5,6 +5,7 @@ from datetime import (
 )
 
 from faultmaven.core.investigation.cause_assurance import (
+    SUBJECT_PROBLEM,
     pending_symptom_check,
     subject_index,
 )
@@ -48,8 +49,8 @@ logger = logging.getLogger(__name__)
 def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
     """#3039 (INV-49): DEFERRED becomes NOW, with one notice and no offer
     touched, when the reported fixes (not workarounds) are every fix the close
-    would document and a symptom_absence row not authored by the engine was
-    observed at or after the newest report. Live cycle only, after its final
+    would document and a symptom_absence row bound to the problem
+    (``SUBJECT_PROBLEM``) was observed at or after the newest report. Live cycle only, after its final
     recompute, so it reads the turn's final state."""
     if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
         return
@@ -76,6 +77,7 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
     subjects = subject_index(case)
     if not any(
         row.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+        and subjects.subject(row) == SUBJECT_PROBLEM
         and subjects.observed(row) >= newest.reported_done_in_turn
         for row in subjects.rows.values()
     ):

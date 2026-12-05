@@ -53,6 +53,7 @@ from faultmaven.modules.case.contracts import (
     ClosureReason,
     EvidenceCategory,
     ProblemStatus,
+    ProblemVerification,
     SolutionFeasible,
     reported_change_turns,
     unregistered_reported_changes,
@@ -67,7 +68,11 @@ from faultmaven.modules.case.domain.models.solution import (
     Solution,
     SolutionType,
 )
-from tests.unit.core.investigation.bound_rows import bound_row, bound_to_add
+from tests.unit.core.investigation.bound_rows import (
+    bound_evidence,
+    bound_to_add,
+    upload,
+)
 from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.test_m5_recovery_1679 import (
     _case,
@@ -853,6 +858,7 @@ def _deferral_case(*, turn: int = 6):
     and the fix documented, so a deferred claim would be offered the close."""
     case = _downgraded_case()
     case.current_turn = turn
+    _verified_on(case)
     _diagnostic(case).downgrade_reason = WHY_OPEN_DOWNGRADE_REASON
     case.root_cause_conclusion = RootCauseConclusion(
         root_cause="the local unit pins ExecStart to /usr/local/bin/billing-exporter",
@@ -870,16 +876,35 @@ def _deferral_case(*, turn: int = 6):
     return case
 
 
-def _absence_row(case, turn: int):
+#: The 203/EXEC symptom row ``_case`` records, which showed the problem.
+_SYMPTOM_ROW = "ev_000000000001"
+
+
+def _verified_on(case, evidence_id: str = _SYMPTOM_ROW) -> None:
+    """Record ``evidence_id`` as a row that showed the problem, as
+    ``case_c4594a7b33fa``'s verification did, so a re-check naming it binds
+    to the problem (``SUBJECT_PROBLEM``)."""
+    if case.problem_verification is None:
+        case.problem_verification = ProblemVerification(
+            symptom_statement=case.description
+        )
+    case.problem_verification.verifying_evidence_ids = [evidence_id]
+
+
+def _absence_row(case, turn: int, rechecks: str | None = _SYMPTOM_ROW):
     """The user's re-check showing the unit active, from data uploaded at
-    ``turn``, as stored in ``case_c4594a7b33fa`` (turn 6)."""
-    return bound_row(
-        case,
+    ``turn``, naming the row it re-checks (None: names none), as stored in
+    ``case_c4594a7b33fa`` (turn 6)."""
+    row = bound_evidence(
         turn=turn,
-        rechecks="ev_000000000001",
+        evidence_id=f"ev_ab5e{turn:08x}",
+        rechecks=rechecks,
         summary="systemd reports billing-exporter active since the restart",
+        source_file_id=upload(case, turn),
         collected_by="user",
     )
+    case.evidence.append(row)
+    return row
 
 
 def _absence_to_add(case):
@@ -887,7 +912,7 @@ def _absence_to_add(case):
         case,
         summary="systemd reports billing-exporter active since the restart",
         turn=case.current_turn,
-        rechecks="ev_000000000001",
+        rechecks=_SYMPTOM_ROW,
     )
 
 
@@ -950,6 +975,34 @@ class TestADeferralOverAVerifiedReport:
         action = _diagnostic(case)
         action.reported_done_in_turn = 5
         _absence_row(case, turn=4)
+
+        metadata = await _apply(
+            case, milestones=MilestoneUpdates(solution_feasible="deferred")
+        )
+
+        assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
+        offer = case.offer_record.open
+        assert (offer.kind, offer.basis) == ("close", "deferred")
+        assert _refusals(_notices(case, metadata)) == 0
+
+    @pytest.mark.parametrize("rechecks", [None, "ev_0000000000ff"])
+    async def test_an_absence_row_not_bound_to_the_problem_leaves_it_deferred(
+        self, rechecks
+    ):
+        """A re-check after the report that names no row, or a row that did
+        not show the problem, does not show the problem gone: the deferral
+        stands and the close is offered."""
+        case = _deferral_case()
+        _diagnostic(case).reported_done_in_turn = 5
+        if rechecks is not None:
+            case.evidence.append(
+                _deferral_case()
+                .evidence[0]
+                .model_copy(
+                    update={"evidence_id": rechecks, "summary": "disk usage 40%"}
+                )
+            )
+        _absence_row(case, turn=6, rechecks=rechecks)
 
         metadata = await _apply(
             case, milestones=MilestoneUpdates(solution_feasible="deferred")
@@ -1023,6 +1076,7 @@ class TestADeferralOverAVerifiedReport:
         refusal does not apply (a registered fix's deferral is #3300's)."""
         case = _downgraded_case()
         case.current_turn = 6
+        _verified_on(case)
         action = _diagnostic(case)
         action.reported_done_in_turn = 6
         _absence_row(case, turn=6)
@@ -1083,6 +1137,8 @@ class TestADeferralOverAVerifiedReport:
 
         engine, case = revision._engine(), revision._case(ProblemStatus.VERIFIED)
         case.root_cause_conclusion = _deferral_case().root_cause_conclusion
+        case.evidence.append(_deferral_case().evidence[0])
+        _verified_on(case)
         case.proposed_actions.append(
             ProposedAction(
                 case_id=case.case_id,
