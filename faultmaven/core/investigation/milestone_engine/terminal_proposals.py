@@ -47,30 +47,38 @@ from .stage_gates import (
 logger = logging.getLogger(__name__)
 
 
-def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
-    """#3039 (INV-49): DEFERRED becomes NOW, with one notice and no offer
-    touched, on a verified problem, when the reported fixes (not workarounds)
-    are every fix the close would document (no SOLUTION, nor DIAGNOSTIC
-    downgraded from one, of another identity and not superseded), every
-    mitigation the user ran (the accepted MITIGATION, each reported workaround)
-    came before the newest report, and the record shows it not holding before
-    the report (``mitigation_holds`` over ``interception_relief`` with
-    ``until`` the report: presence over (run, report], relief over
-    [run, report), so a relief seen in the report turn belongs to the fix);
-    and the problem has been seen gone since that report and not seen present
-    after (``interception_relief``, ``mitigation_holds``). Live cycle only, at
-    its step 1, before ``_maybe_propose_deferred_close`` reads the same state."""
+def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
+    """#3039, #3300 (INV-49): DEFERRED becomes NOW, with one notice and no
+    offer touched, on a verified problem, when the applied fixes (accepted
+    with an ``accepted_in_turn``, or reported and not workarounds) are every
+    fix the close would document (no SOLUTION, nor DIAGNOSTIC downgraded from
+    one, of another identity and not superseded), every mitigation the user
+    ran (the accepted MITIGATION, each reported workaround) came before the
+    newest application and the record shows it not holding before it
+    (``mitigation_holds`` over ``interception_relief`` with ``until`` that
+    turn: presence over (run, turn], relief over [run, turn), so a relief seen
+    in that turn belongs to the fix); and the problem has been seen gone since
+    then and not seen present after. Live cycle only, at its step 1, before
+    ``_maybe_propose_deferred_close`` reads the same state."""
     if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
         return
     # VERIFIED excludes both hold statuses (``PROBLEM_ON_HOLD``).
     if case.progress.problem_status != ProblemStatus.VERIFIED:
         return
-    reported = [
-        a for a in unregistered_reported_changes(case) if not is_workaround_downgrade(a)
+    applied = [
+        (a.reported_done_in_turn, False, a)
+        for a in unregistered_reported_changes(case)
+        if not is_workaround_downgrade(a)
+    ] + [
+        (a.accepted_in_turn, True, a)
+        for a in case.proposed_actions
+        if a.action_type == InvestigationActionType.SOLUTION
+        and a.state == "accepted"
+        and a.accepted_in_turn is not None
     ]
-    if not reported:
+    if not applied:
         return
-    identities = {fix_identity(a.description) for a in reported}
+    identities = {fix_identity(a.description) for _, _, a in applied}
     if any(
         a.state != "superseded"
         and fix_identity(a.description) not in identities
@@ -83,8 +91,7 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
         for a in case.proposed_actions
     ):
         return
-    newest = max(reported, key=lambda a: a.reported_done_in_turn)
-    turn = newest.reported_done_in_turn
+    turn, accepted, newest = max(applied, key=lambda t: t[0])
     subjects = subject_index(case)
     for ran in [mitigation_attempt_turn(case)] + [
         a.reported_done_in_turn
@@ -108,6 +115,7 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
         action_id=newest.action_id,
         description=" ".join((newest.description or "").split())[:200],
         turn=turn,
+        accepted=accepted,
     )
 
 

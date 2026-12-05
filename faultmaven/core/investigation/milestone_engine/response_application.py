@@ -157,7 +157,7 @@ from .statement_revision import (
 from .terminal_proposals import (
     _maybe_propose_deferred_close,
     _maybe_propose_false_alarm_close,
-    _refuse_deferral_over_reported_fix,
+    _refuse_deferral_over_applied_fix,
 )
 
 logger = logging.getLogger(__name__)
@@ -2128,7 +2128,7 @@ class ResponseApplier:
         # the user's "yes" to the revised statement (REPLAY_METADATA_KEY). The
         # live turn that follows the replay runs these with its own metadata.
         if not metadata.get(REPLAY_METADATA_KEY):
-            _refuse_deferral_over_reported_fix(case, metadata)
+            _refuse_deferral_over_applied_fix(case, metadata)
             _maybe_propose_deferred_close(case, metadata)
             # False alarm: offer the close the finding calls for (once).
             _maybe_propose_false_alarm_close(case, metadata)

@@ -44,7 +44,7 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
 )
 from faultmaven.core.investigation.milestone_engine.terminal_proposals import (
-    _refuse_deferral_over_reported_fix,
+    _refuse_deferral_over_applied_fix,
 )
 from faultmaven.core.investigation.narration.codes import NoticeCode
 from faultmaven.core.investigation.narration.notices import render_notice
@@ -964,7 +964,7 @@ def _refuse(case) -> bool:
     notice."""
     case.progress.solution_feasible = SolutionFeasible.DEFERRED
     metadata = _meta()
-    _refuse_deferral_over_reported_fix(case, metadata)
+    _refuse_deferral_over_applied_fix(case, metadata)
     refused = case.progress.solution_feasible == SolutionFeasible.NOW
     assert _refusals(_notices(case, metadata)) == int(refused)
     return refused
@@ -1132,11 +1132,12 @@ class TestADeferralOverAVerifiedReport:
         assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
         assert _refusals(_notices(case, metadata)) == 0
 
-    async def test_one_turn_that_registers_the_fix_leaves_the_deferral(self):
+    async def test_one_turn_that_registers_the_fix_refuses_the_deferral(self):
         """(i) Opportunism: the turn stamps, identifies the cause and
         registers the re-proposal under the fix's identity, then sends
-        deferred. When the refusal reads the state, no reported fix stands
-        unregistered, so it does not apply (a registered fix's deferral is #3300's)."""
+        deferred. No reported fix stands unregistered, but the registered
+        fix is applied and seen working: refused, on the accepted route
+        (#3300)."""
         case = _downgraded_case()
         case.current_turn = 6
         _verified_on(case)
@@ -1144,7 +1145,7 @@ class TestADeferralOverAVerifiedReport:
         action.reported_done_in_turn = 6
         _absence_row(case, turn=6)
 
-        await _apply(
+        metadata = await _apply(
             case,
             root_cause_conclusion=SimpleNamespace(
                 root_cause="ExecStart points at a binary the upgrade moved",
@@ -1165,7 +1166,8 @@ class TestADeferralOverAVerifiedReport:
             for a in case.proposed_actions
         )
         assert unregistered_reported_changes(case) == []
-        assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
+        assert case.progress.solution_feasible == SolutionFeasible.NOW
+        assert "was carried out at turn 6" in _notices(case, metadata)
 
     async def test_an_open_offer_is_not_withdrawn(self):
         """(h) The close was offered before the report; the refusal changes
@@ -1257,7 +1259,7 @@ class TestADeferralOverAVerifiedReport:
         case.progress.problem_status = status
         metadata = _meta()
 
-        _refuse_deferral_over_reported_fix(case, metadata)
+        _refuse_deferral_over_applied_fix(case, metadata)
 
         assert case.progress.solution_feasible == (
             SolutionFeasible.NOW if refused else SolutionFeasible.DEFERRED
@@ -1327,7 +1329,7 @@ class TestADeferralOverAVerifiedReport:
         case.progress.solution_feasible = SolutionFeasible.DEFERRED
         metadata = _meta()
 
-        _refuse_deferral_over_reported_fix(case, metadata)
+        _refuse_deferral_over_applied_fix(case, metadata)
 
         assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
         assert _refusals(_notices(case, metadata)) == 0
