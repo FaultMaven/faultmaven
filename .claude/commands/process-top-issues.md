@@ -122,13 +122,13 @@ gh search prs --owner FaultMaven --match body "FaultMaven/faultmaven#<n>" --limi
 | 3 | the item in `pile:blocked` | it waits on its blocker |
 | 4 | its PR open, its newest `## Review` or `## Delta` clean or its findings waived by a live ruling, and a required check red because `main` is (a `main red` issue, step 4.6) or a service it needs is down; or a stage's PR with an `evidence` finding questioning the stage's own design and no live ruling since | waiting: leave it until that issue closes or the check passes when re-run (`gh run rerun <run-id> --failed`); then merge `main` in and go on at row 6 or 9. On the design finding: waiting on an owner ruling on its design, asked under *Needs your call*; never merge-ready until a live ruling sends it on (row 8 or 9) or rebuilds it (row 13) |
 | 5 | its PR in the merge queue at a merge-ready's `H`, with none of row 6's triggers (`gh api graphql -f query='{repository(owner:"FaultMaven",name:"faultmaven"){pullRequest(number:<p>){isInMergeQueue timelineItems(last:5,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason}}}}}}'`) | leave it |
-| 6 | its PR open after a merge-ready, and code after the merge-ready's head (the vouched-head check), an owner comment after the merge-ready, a conflict with `main`, a queue removal dated after it with the PR not back in the queue (row 5's query; quote its `reason`), or a red required check | refresh: merge `main` in, the change made (by the lane, by you for a conflict), a delta of what changed (step 4.5), CI, merge-ready again; a refresh with a `## Delta` after the merge-ready goes on at row 8 or 9, unless an owner comment, a conflict or a red check is newer than that delta. A `fixed` finding in that delta gets one fix commit and one delta; a `fixed` finding in that one pulls the item, a statement finding aside (4.5). A red check the merge base also has makes it row 4, never a pull. A queue removal is not a code change when its `reason` is `failed_checks`; every failed test in the merge-group run is the test an open flake issue names, with the same assertion; that issue records an occurrence on a run without this PR's commits; and a re-run of that required check on `H` after the removal is green. Re-queuing past it is re-running past the flake, so 4.6's flake rule applies. When the flake's code is on this PR's seam, its fix in this PR is this row's refresh, not a re-queue. Otherwise, met while settling (step 1), the flake's fix is the first row of the next proposal's *Building*, outside its items. Then post merge-ready again at the same head, quoting the run and the `reason`; the owner re-queues, or you do under a merge authority transcribed that session (*Rules*). Once per PR: a second such removal waits until the flake fix's PR merges. Anything else is this row's refresh |
+| 6 | its PR open after a merge-ready, and code after the merge-ready's head (the vouched-head check), an owner comment after the merge-ready, a conflict with `main`, a queue removal dated after it with the PR not back in the queue (row 5's query; quote its `reason`), or a red required check | refresh: merge `main` in, the change made (by the lane, by you for a conflict), a delta of what changed (step 4.5), CI, merge-ready again; a refresh with a `## Delta` after the merge-ready goes on at row 8 or 9, unless an owner comment, a conflict or a red check is newer than that delta. A `fixed` finding in that delta gets one fix commit and one delta; a `fixed` finding in that one pulls the item, a statement finding aside, once per PR (4.5). A red check the merge base also has makes it row 4, never a pull. A queue removal is not a code change when its `reason` is `failed_checks`; every failed test in the merge-group run is the test an open flake issue names, with the same assertion; that issue records an occurrence on a run without this PR's commits; and a re-run of that required check on `H` after the removal is green. Re-queuing past it is re-running past the flake, so 4.6's flake rule applies. When the flake's code is on this PR's seam, its fix in this PR is this row's refresh, not a re-queue. Otherwise, met while settling (step 1), the flake's fix is the first row of the next proposal's *Building*, outside its items. Then post merge-ready again at the same head, quoting the run and the `reason`; the owner re-queues, or you do under a merge authority transcribed that session (*Rules*). Once per PR: a second such removal waits until the flake fix's PR merges. Anything else is this row's refresh |
 | 7 | its PR open after a merge-ready at `H` | merge-ready: carried under *Yours to run*; while an item it closes is in `pile:blocked` (other than one a stage's PR closes whose line is `**Blocked on:** #<root>` for that stage's root), it is not merge-ready and waits on that item's blocker |
-| 8 | its PR open; its newest `## Review` or `## Delta` has a `fixed` finding neither landed nor waived by a live ruling | a pull trigger met since its newest live ruling, or ever when it has none, pulls it: the cap (a statement finding's one commit aside) or size (step 4.5), or a `fixed` finding other than a statement finding (4.5) in a re-entry delta (row 12) or in a refresh's second delta (row 6), or a stage's PR not converging (step 4), or a finding's fix past its bounds, or a `fixed` finding that would take it past them (*Filing what you find*). Else the fix commit, then a delta of the commits since `R` (row 12's, when its live ruling grants a re-entry) |
+| 8 | its PR open; its newest `## Review` or `## Delta` has a `fixed` finding neither landed nor waived by a live ruling | a pull trigger met since its newest live ruling, or ever when it has none, pulls it: the cap (a statement finding's one fix aside, once per PR) or size (step 4.5), or a `fixed` finding in the statement delta, or a `fixed` finding other than a statement finding, once per PR (4.5), in a re-entry delta (row 12) or in a refresh's second delta (row 6), or a stage's PR not converging (step 4), or a finding's fix past its bounds, or a `fixed` finding that would take it past them (*Filing what you find*). Else the fix commit, then a delta of the commits since `R` (row 12's, when its live ruling grants a re-entry) |
 | 9 | its PR open; its newest `## Review` or `## Delta` is clean, or its findings are waived by a live ruling | the vouched-head check from `R` (step 4.6); code after `R` gets a delta first; then merge-ready, or row 7's wait while an item it closes is in `pile:blocked` |
 | 10 | its PR open, no review | *Verify*, then the review (steps 4.3–4.4) |
 | 11 | a `## Plan — round <N>` newer than any pull, live ruling and PR of the item, and no open PR | resume a lane on that plan, in the branch and worktree it names |
-| 12 | a pull that closed its PR, which has not merged since, and a live ruling granting one more fix and delta, an exception commit or a merge as is | re-entry: `gh pr reopen` it. A merge as is waives its outstanding findings, each filed as an issue: row 9. Else the lane adds one commit on its branch, and a delta of only that commit, outside the cap, where a `fixed` finding pulls it again, a statement finding aside (4.5) |
+| 12 | a pull that closed its PR, which has not merged since, and a live ruling granting one more fix and delta, an exception commit or a merge as is | re-entry: `gh pr reopen` it. A merge as is waives its outstanding findings, each filed as an issue: row 9. Else the lane adds one commit on its branch, and a delta of only that commit, outside the cap, where a `fixed` finding pulls it again, a statement finding aside, once per PR (4.5) |
 | 13 | a live ruling implying other work (a re-plan, a build at a new estimate) | rebuild: a plan for this round (step 4.1, with a critique when 4.1 calls for one) on a new branch, with its own review and PR; a closed PR stays closed |
 | 14 | none of the above | new: step 4.1 |
 
@@ -566,23 +566,23 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      line: its root, and why that root is not this item's;
    - **declined:** one line in the PR body saying why. Either it is not true (not reproduced, not shown at `path:line`
      on `origin/main` or the PR head, and, for an engine conclusion, not shown by a recorded run), or it is not valid
-     (as defined below), or an open issue already covers it (add the evidence there), or, on an exception or
-     statement delta (4.5), it is a mutation-survival or adversarial-edit finding against a test already shown to
-     fail on `main`.
+     (as defined below), or an open issue already covers it (add the evidence there), or, on an exception delta (4.5),
+     it is a mutation-survival or adversarial-edit finding against a test already shown to fail on `main`.
 
    Post the verdict on the PR as `## Review — <head>`, with the fix list, the `evidence` findings and the issues
    filed. A review or delta is
    **clean** when no `fixed` landing is outstanding and unwaived.
-5. **Fix and delta.** The fix list goes to the same lane (`SendMessage`) as one commit. It tells the lane to find,
-   in the files the PR touches and in the PR body, the other statements of each fact a fix changes, fix them in the
-   same commit, and the PR body's by editing it in the same step, and list them in its return. Each item states the
-   property the fix must have; a list of cases is never the property. Where it names code to use (a predicate,
-   reader or expression), it states that code's boundaries as read from the code before sending, and the property
-   governs if the two disagree. If the fix redesigns a mechanism, probe the new design first, as in the plan.
+5. **Fix and delta.** The fix list goes to the same lane (`SendMessage`) as one commit. It tells the lane to find, in
+   the files the PR touches and in the PR body, the other statements of each fact a fix changes, fix them in the same
+   commit, and the PR body's in the same step (a REST edit from a non-empty file, read back, its `Closes`/`Refs` lines
+   unchanged), and list them in its return, the body's as old and new sentences. Each item states the property the fix
+   must have; a list of cases is never the property. Where it names code to use (a predicate, reader or expression),
+   it states that code's boundaries as read from the code before sending, and the property governs if the two
+   disagree. If the fix redesigns a mechanism, probe the new design first, as in the plan.
    - **The delta.** An independent reviewer always runs it; the author of the commits never does. It reviews what
      changed since the reviewed head against the fix list and the invariant, and also checks those other statements.
-     Brief it with that diff and the lane's list of them. The diff leaves out `main`'s commits; never brief the PR
-     number, which would re-review the whole PR:
+     Brief it with that diff, the lane's list of them, and the PR body before and after when the fix edited it. The
+     diff leaves out `main`'s commits; never brief the PR number, which would re-review the whole PR:
 
      ```bash
      git fetch -q origin main "pull/<n>/head"
@@ -595,27 +595,33 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
 
    - **A fix delta with any `fixed` finding** gets one more fix and delta (a finding's fix's first one pulls it
      instead, *Filing what you find*). A second fix delta with any `fixed` finding pulls the item, unless each such
-     finding is either a statement finding (below) or local: its fix is in one file, at most 10 lines, with no new
-     mechanism. That fix, if its commit keeps to those bounds, gets one exception commit and delta, once, outside the
-     cap, where a `fixed` finding pulls the item.
-   - **A statement finding** is a `fixed` finding of one of two kinds:
-     - a text this PR wrote or edited misstates code that the delta's verdict shows right against the plan's
-       invariant, quoting the run that shows it. The text is a comment, a docstring no code reads (not a model's or
-       a route's), a file under `docs/`, the PR body, or a test's name;
-     - a boundary of that code, which no test pins, lacks a test.
+     finding is either a comment, docstring, document or missing test whose fix touches only comments, docstrings no
+     code reads (not a model's or a route's), `docs/` or `tests/`, or local: its fix is in one file, at most 10 lines,
+     with no new mechanism. That fix, if its commit keeps to those bounds, gets one exception commit and delta, once,
+     outside the cap, where a `fixed` finding pulls the item unless each such finding is a statement finding (below).
+   - **A statement finding** is a `fixed` finding that one of the texts below, written or edited by this PR, misstates
+     code that the delta's verdict shows right, quoting the run that shows it. The texts are a comment, a docstring no
+     code reads (not a model's or a route's), a file under `docs/`, the PR body, or a test's name.
+     - Code is right against the plan's invariant. For a design statement (*State*), it must also be right against
+       what the plan or a ruling states for the case in question. A design statement for a case that neither states is
+       never a statement finding.
+     - A missing test of code so shown is a statement finding too, when the value it asserts is one the plan, a ruling
+       or the invariant states, not the code's current output.
+     - Its fix changes only those texts and adds new tests. It changes no existing test's body, no pin, and no design
+       statement that `origin/main` holds; a finding whose correction would change any of these lands as `fixed` on
+       the code or as `evidence`.
 
-     Its fix touches only those texts and `tests/`, changes no existing test's body, and adds only tests the delta
-     shows failing under a named mutation. A finding whose correction would change the plan's invariant, a pin, or a
-     design statement (*State*) that `origin/main` holds is never a statement finding: there the code is in
-     question, and the finding lands as `fixed` on the code or as `evidence`.
+     In the exception delta, a refresh's second delta (row 6) or a re-entry delta (row 12), a `fixed` finding does not
+     pull the item when every such finding is a statement finding. Those findings get one statement fix and its delta,
+     once per PR, outside the cap. The fix is a commit, a PR-body edit, or both. Any `fixed` finding in that delta
+     pulls the item, and a finding's fix (*Filing what you find*) gets no statement fix.
 
-     In the exception delta, a refresh's second delta (row 6) or a re-entry delta (row 12), a `fixed` finding does
-     not pull the item when every such finding is a statement finding. Those findings get one statement commit and
-     its delta, once per PR, outside the cap, and any `fixed` finding in that delta pulls the item.
-
-     The statement delta checks three things: that every file outside `docs/` and `tests/` is unchanged once
-     comments and those docstrings are removed; that each corrected statement matches the code (brief it the PR
-     body's text); and that each added test fails under its mutation.
+     The statement delta is briefed the diff and the PR body before and after the fix. It checks that:
+     - every file outside `docs/` and `tests/` is unchanged once comments and those docstrings are removed;
+     - only the texts the findings named, and new tests, changed;
+     - no existing test's body, no pin and no design statement `origin/main` holds changed;
+     - each corrected statement matches the code;
+     - each added test asserts the stated value and fails under a mutation at the boundary it pins.
    - **Size.** Passing twice the plan's product budget (or the newest budget an owner ruling set after it; never one
      you restated) and 50 lines over it pulls the item, as does growth carrying an owner-reserved decision, and a
      finding's fix past its bounds, or a `fixed` finding that would take it past them (*Filing what you find*). Test
@@ -686,9 +692,9 @@ To **pull** an item:
 1. stop its lane;
 2. move it to `pile:blocked` with `**Blocked on:** an owner ruling on …`, stating what stopped it and the options,
    then post `## Pulled` on it, saying why, the narrowest option that closes the item first (the exception or
-   statement commit, 4.5, where it applies). For size or a deep root: build at the new estimate, mitigate now with
-   the root as its own P1, or drop. For the fix cap: one more fix and delta of the named fix first, then merge as
-   is, re-plan, or drop;
+   statement fix, 4.5, where it applies). For size or a deep root: build at the new estimate, mitigate now with the
+   root as its own P1, or drop. For the fix cap: one more fix and delta of the named fix first, then merge as is,
+   re-plan, or drop;
 3. close its PR with a `## Pulled` comment saying why. On a PR shared with other items, have the lane take the
    item's part out instead, and remove its `Closes`/`Refs` line from the PR body (`gh api -X PATCH`, read back).
    Then check that nothing will close it and its body no longer names it: it must print `none` (`error`: unread):
@@ -806,9 +812,9 @@ numbers, which count each PR in the round that first reports it. Then stop.
 - **Closing keywords go in the PR body only**, never in the title or a commit message, one issue per line. The body
   says `Closes #<n>` only when the issue as written is delivered. Otherwise it says `Refs #<n>`, and you comment on
   the issue, under `## Delivered`, naming what was delivered.
-- **Return:** the PR URL, each command with its tail output, `git status --short`, every departure from the
-  plan, and anything outside the plan you found, with its evidence. You do not file it; the owning agent does. For a
-  fix commit, also each other statement of a changed fact you fixed (line, old, new).
+- **Return:** the PR URL, each command with its tail output, `git status --short`, every departure from the plan, and
+  anything outside the plan you found, with its evidence. You do not file it; the owning agent does. For a fix commit,
+  also each other statement of a changed fact you fixed (line, old, new; for the PR body, old and new sentences).
 
 ## Rules
 
