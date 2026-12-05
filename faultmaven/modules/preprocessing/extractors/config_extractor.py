@@ -288,12 +288,13 @@ class StructuredConfigExtractor:
     REDACTS_SECRETS: ClassVar[bool] = True
 
     # Key-name patterns that indicate the VALUE is a secret, each with the
-    # descriptive suffixes that keep it clear, from the grammar's table
-    # (``SECRET_KEY_WORDS``, #3276). Matched against the TERMINAL segment
-    # (last component after a '.' not before a digit) of the dotted key path,
-    # as written: the word wherever it starts, then a suffix as the grammar
-    # reads one (``key_rule``, #3201), so `password_old` and `clientSecret`
-    # are read and `token_type` is not.
+    # descriptive suffixes that keep it clear. Matched against the TERMINAL
+    # segment (last component after a '.' not before a digit) of the dotted
+    # key path, as written: the word wherever it starts, as the grammar reads
+    # a bare or compound key, then a suffix as the grammar reads one
+    # (``key_rule``, #3201), so `password_old` and `clientSecret` are read
+    # and `token_type` is not. The words and their lists are the grammar's
+    # table (``SECRET_KEY_WORDS``, #3276).
     #
     # Examples:  password ✓  db_password2 ✓  secretId ✓  AUTH_TYPE ✗  token_type ✗
     SECRET_KEY_PATTERNS = key_words()

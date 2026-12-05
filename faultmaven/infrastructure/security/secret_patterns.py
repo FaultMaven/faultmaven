@@ -384,10 +384,9 @@ API_KEY_DESCRIPTIVE = "(?!)"  # none
 PASSWORD_DESCRIPTIVE = "key|mode"
 SECRET_DESCRIPTIVE = "ttl|ref|accessor|name|arn"
 TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id|count|limit|budget"
-#: The key words the families lack, each entry needed by a negative key
-#: (`test_every_extractor_list_entry_is_needed_by_a_negative_key`).
-CREDENTIALS_DESCRIPTIVE = "file|path"
-KEY_DESCRIPTIVE = "ref|name|arn|path|file"
+#: A `*_key` word's and `credentials`'s (#3276), each entry needed by a
+#: negative key (`test_every_extractor_list_entry_is_needed_by_a_negative_key`).
+KEY_DESCRIPTIVE = "ref|name|arn|path|file|id"
 #: The words a case title's scrub writes in brackets: its marks for a value
 #: it cut (``_sanitize_title_content`` writes them from here), and a
 #: placeholder's type lower-cased (``<PASSWORD_…>`` → ``[password]``). A
@@ -898,8 +897,7 @@ _PASSWORD = KeyFamily("PASSWORD", "", PASSWORD_DESCRIPTIVE, "[PASSWORD_REDACTED]
 _PWD = KeyFamily("PASSWORD", _NOT_A_PATH, PASSWORD_DESCRIPTIVE, "[PASSWORD_REDACTED]")
 _SECRET = KeyFamily("SECRET", _NOT_A_K8S_REF, SECRET_DESCRIPTIVE, "[SECRET_REDACTED]")
 _TOKEN = KeyFamily("TOKEN", _NOT_A_K8S_REF, TOKEN_DESCRIPTIVE, "[TOKEN_REDACTED]")
-_CREDENTIALS = KeyFamily("SECRET", "", CREDENTIALS_DESCRIPTIVE, "[KEY_REDACTED]")
-_OTHER_KEY = KeyFamily("SECRET", "", KEY_DESCRIPTIVE, "[KEY_REDACTED]")
+_SECRET_KEY = KeyFamily("SECRET", _NOT_A_PATH, KEY_DESCRIPTIVE, "[KEY_REDACTED]")
 #: Every secret key word, each reader's entry derived from its row: a reader
 #: that does not read a word says so here. `pwd` is also the working
 #: directory (`PWD=/home/app`): a path is not its password. A secret or a
@@ -913,10 +911,10 @@ SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
     KeyWord(r"secret(?:[_-]?key)?", _SECRET, ("secret",),
             ("secret", "apisecret", "secretkey", "secretaccesskey")),
     KeyWord("token", _TOKEN, ("token",), ("token", "accesstoken", "authtoken")),
-    KeyWord("credentials?", _CREDENTIALS),
-    KeyWord(r"(?:access|private|signing|encryption)[_-]?key", _OTHER_KEY,
+    KeyWord("credentials?", _SECRET_KEY),
+    KeyWord(r"(?:access|private|signing|encryption)[_-]?key", _SECRET_KEY,
             tokens=("accesskey", "privatekey")),
-    KeyWord(None, _OTHER_KEY, tokens=("key",)),
+    KeyWord(None, _SECRET_KEY, tokens=("key",)),
 )  # fmt: skip
 
 
