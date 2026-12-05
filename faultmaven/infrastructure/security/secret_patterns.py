@@ -674,10 +674,10 @@ _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|am
 #: After an escaped `:\/\/`, which main's reading of `://` never meets, a URL
 #: is read more narrowly (#3291 review): its userinfo stops at the next
 #: connection URL's start, so each start reads to the next (linear), and its
-#: host is at least its first character (a backslash not before a quote, so
-#: never an escaped quote's), then holds no backslash or quote and stops before
-#: the next URL's scheme and separator (a scheme up to 32 characters, so each
-#: test is bounded): a list is read URL by URL, by this reading.
+#: host is one first character, not a quote, `?` or `#`, and a backslash only
+#: when no quote follows it, then runs to a backslash, a quote or the next
+#: URL's scheme and separator (a scheme up to 32 characters, so each test is
+#: bounded), so each URL of a list is covered.
 _DB_URL_START = rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}"
 _HOST_CHAR = r"[^\s/?#\"'\\]"
 _ESCAPED_HOST = (

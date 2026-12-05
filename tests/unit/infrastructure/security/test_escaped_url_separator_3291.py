@@ -106,8 +106,8 @@ def test_a_userinfo_holding_the_escaped_separator_is_read_whole():
 
 
 #: After `:\/\/` the userinfo stops at the next connection URL, and the host
-#: before a backslash, a quote or the next URL, so a list is read URL by URL
-#: (#3291 review): each password is covered, in either spelling of the next URL.
+#: before a backslash, a quote or the next URL, so each URL of a list is
+#: covered (#3291 review): each password, in either spelling of the next URL.
 LISTS = [
     '["postgres:\\/\\/h1\\/a","postgres:\\/\\/u:' + _PASSWORD + '@h2\\/b"]',
     'export URLS="redis:\\/\\/:${REDIS_PASSWORD}@cache,mongodb+srv://app:'
@@ -135,12 +135,12 @@ LISTS = [
 
 @pytest.mark.parametrize("text", LISTS)
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_list_after_an_escaped_url_is_read_url_by_url(name, text):
+def test_each_url_of_a_list_after_an_escaped_url_is_covered(name, text):
     assert _covered(text, _PASSWORD, _SETS[name])
 
 
-#: A keyed value that is an escaped or glued URL with no path: the host keeps
-#: the closing quote, so a second pass changes nothing in any replace shape.
+#: A keyed value that is an escaped or glued URL with no path: the host stops
+#: before the closing quote, so a second pass changes nothing in any shape.
 IDEMPOTENT = [
     '{"password":"https:\\/\\/deploy:' + _PASSWORD + '@git.example.com"}',
     'password="https:\\/\\/deploy:' + _PASSWORD + '@git.example.com"',
@@ -178,6 +178,11 @@ LIMITS = [
     "1https://u:Pr0dPassw0rd@h",  # glued after a digit
     "1-https://u:Pr0dPassw0rd@h",
     "10.0.0.1-https://u:Pr0dPassw0rd@h",
+    # An escaped host starting with a quote, `?`, `#`, or the `\` of `\'`.
+    "x postgres:\\/\\/u:Pr0dPassw0rd@'db' y",
+    "postgresql:\\/\\/u:Pr0dPassw0rd@?host=\\/var\\/run",
+    "x postgres:\\/\\/u:Pr0dPassw0rd@#db y",
+    "x postgres:\\/\\/u:Pr0dPassw0rd@\\' y",
 ]
 
 
@@ -199,8 +204,9 @@ def test_a_nested_spelling_with_an_escaped_quote_is_decoded_and_read():
 
 
 def test_an_escaped_url_in_an_escaped_literal_is_read_as_on_main():
-    """The escaped host holds no backslash, so it never takes the `\\` of
-    the `\\"` that closes it: the span is the decoded reading's, as on main."""
+    """After its first character the escaped host holds no backslash, so it
+    never takes the `\\` of the `\\"` that closes it: the span is the
+    decoded reading's, as on main."""
     text = '{"a":"{\\"u\\":\\"postgres:\\/\\/u:' + _PASSWORD + '@db\\"}"}'
     span = "postgres:\\/\\/u:" + _PASSWORD + '@db\\"}'
     assert _read(text) == [(span, "DATABASE_URL")]

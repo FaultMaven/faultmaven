@@ -541,8 +541,8 @@ def _shape_match(entity_type: str, content: str, start: int) -> Optional[re.Matc
 
 def _masks(entity_type: str, content: str, start: int) -> bool:
     """Whether the URL the shape reads raw at ``start`` has a masking regex for
-    its userinfo (#3240): main's own reading, not what the view glued on. Read
-    with each escaped slash decoded, as the shape reads it (#3291)."""
+    its userinfo (#3240): main's own reading, not what the view glued on, JSON
+    escapes decoded; one only decoding into a masking regex escapes (#3291)."""
     first = _shape_match(entity_type, content, start)
     userinfo = json_unescaped(first.group() if first else "").split("//", 1)[-1]
     return _MASKING_USERINFO_RE.fullmatch(userinfo[: userinfo.rfind("@")]) is not None
