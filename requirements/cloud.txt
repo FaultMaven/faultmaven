@@ -162,7 +162,7 @@ fastapi==0.136.0
     # via faultmaven (pyproject.toml)
 fastuuid==0.14.0
     # via litellm
-filelock==4.2.4
+filelock==4.3.3
     # via
     #   huggingface-hub
     #   tldextract
