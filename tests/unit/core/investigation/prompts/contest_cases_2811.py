@@ -44,8 +44,9 @@ other entry's render differed.
 generator on its branch, the four entries whose ``<causal_graph>`` carries the
 why-open cue: ``R:held_open``, ``C:held_open``, ``C:refused_held_open`` and
 ``C:all_three``. Each differs from ``main`` at 131251052 only in that cue,
-which states clause (b) as the rows on record in place of "whether it returns
-once corrected". The declared differences (``C:retired``, ``C:refuted``,
+which states clause (b) as the rows on record, and asks once for a record of
+how the state was issued or set, in place of "whether it returns once
+corrected". The declared differences (``C:retired``, ``C:refuted``,
 ``D:omitted``) keep ``main``'s text, and no other entry's render differed.
 """
 

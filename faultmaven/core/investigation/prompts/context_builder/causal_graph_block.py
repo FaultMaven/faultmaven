@@ -279,7 +279,8 @@ _RECOVERY_NOTES: dict[str, str] = {
     _WHY_OPEN: (
         " — its WHY is open (ROOT-CAUSE TEST, clause b): no row yet shows how "
         "the state came to be, or a row shows a mechanism producing it again. "
-        "Mark this root terminal on its hypotheses_to_update entry once a "
+        "Ask once for a record of how it was issued or set, by what act or "
+        "change. Mark this root terminal on its hypotheses_to_update entry once a "
         "causal_evidence row recorded since this root was posited shows how the "
         "state came to be and none shows a mechanism: root_is_terminal true, "
         "citing that row in terminal_basis_evidence_ids. Or re-root this "

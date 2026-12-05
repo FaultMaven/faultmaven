@@ -256,8 +256,10 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
             "SYSTEM: Your pending SOLUTION proposal was withdrawn: the cause "
             "it targets validated, but its why is open (ROOT-CAUSE TEST, "
             "clause b): no row yet shows how the state came to be, or a row "
-            "shows a mechanism producing it again. Mark the root terminal "
-            "(root_is_terminal true, citing in terminal_basis_evidence_ids "
+            "shows a mechanism producing it again. Ask once for a record of "
+            "how it was issued or set, by what act or change. Mark the root "
+            "terminal (root_is_terminal true, citing in "
+            "terminal_basis_evidence_ids "
             "the causal_evidence row, recorded since the root was posited, "
             "that shows how it came to be) or re-root onto the mechanism a "
             "row shows; then re-propose. If the user has not run it, a "
@@ -274,12 +276,9 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
 
 @_renders(NoticeCode.DEFERRAL_REFUSED)
 def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list:
-    """The cause clause is the record's (``IF_CARRIED_OUT``'s rule)."""
-    named = (
-        outcome.cause.identification_leg is not None
-        if outcome is not None
-        else params["cause_named"]
-    )
+    """The cause clause is the record's (``IF_CARRIED_OUT``'s rule): with no
+    record, the cause is not named, as ``assembly._record_names_a_cause`` reads it."""
+    named = outcome is not None and outcome.cause.identification_leg is not None
     route = (
         "The root cause is established: re-propose it, with its description "
         "unchanged, as a SolutionToAdd and set solution_accepted with "

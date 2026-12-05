@@ -2533,7 +2533,7 @@
       "narration_conflicts": []
     },
     "notices": [
-      "SYSTEM: Your pending SOLUTION proposal was withdrawn: the cause it targets validated, but its why is open (ROOT-CAUSE TEST, clause b): no row yet shows how the state came to be, or a row shows a mechanism producing it again. Mark the root terminal (root_is_terminal true, citing in terminal_basis_evidence_ids the causal_evidence row, recorded since the root was posited, that shows how it came to be) or re-root onto the mechanism a row shows; then re-propose. If the user has not run it, a WORKAROUND proposal restores service; if they have, report it as IF_CARRIED_OUT says."
+      "SYSTEM: Your pending SOLUTION proposal was withdrawn: the cause it targets validated, but its why is open (ROOT-CAUSE TEST, clause b): no row yet shows how the state came to be, or a row shows a mechanism producing it again. Ask once for a record of how it was issued or set, by what act or change. Mark the root terminal (root_is_terminal true, citing in terminal_basis_evidence_ids the causal_evidence row, recorded since the root was posited, that shows how it came to be) or re-root onto the mechanism a row shows; then re-propose. If the user has not run it, a WORKAROUND proposal restores service; if they have, report it as IF_CARRIED_OUT says."
     ],
     "prose": {}
   },

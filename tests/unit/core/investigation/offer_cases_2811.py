@@ -81,9 +81,9 @@ other entry's render differed.
 #3039 (the open why is not a recurring state) re-rendered
 ``turn:cycle:withdrawn_held_open_beside_a_retired_validated_root`` by hand: it
 equalled the stored entry on ``main`` at 131251052, and on the branch, which
-is stored, its held-open withdrawal states clause (b) as the rows on record
-in place of "only intercept a state that comes back". No other entry's render
-differed.
+is stored, its held-open withdrawal states clause (b) as the rows on record,
+and asks once for a record of how the state was issued or set, in place of
+"only intercept a state that comes back". No other entry's render differed.
 """
 
 from __future__ import annotations

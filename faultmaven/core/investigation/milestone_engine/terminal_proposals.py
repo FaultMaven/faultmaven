@@ -5,7 +5,9 @@ from datetime import (
 )
 
 from faultmaven.core.investigation.cause_assurance import (
-    SUBJECT_PROBLEM,
+    interception_relief,
+    mitigation_attempt_turn,
+    mitigation_holds,
     pending_symptom_check,
     subject_index,
 )
@@ -25,12 +27,12 @@ from faultmaven.modules.case.contracts import (
     TERMINAL_HYPOTHESIS_STATES,
     Case,
     CaseState,
-    EvidenceCategory,
     InvestigationActionType,
     NeedPurpose,
     NeedState,
     OfferBasis,
     OfferKind,
+    ProblemStatus,
     SolutionFeasible,
     fix_identity,
     unregistered_reported_changes,
@@ -40,7 +42,6 @@ from .stage_gates import (
     _solution_cause_validated,
     is_workaround_downgrade,
     record_decision,
-    standing_fix_action,
 )
 
 logger = logging.getLogger(__name__)
@@ -48,11 +49,17 @@ logger = logging.getLogger(__name__)
 
 def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
     """#3039 (INV-49): DEFERRED becomes NOW, with one notice and no offer
-    touched, when the reported fixes (not workarounds) are every fix the close
-    would document and a symptom_absence row bound to the problem
-    (``SUBJECT_PROBLEM``) was observed at or after the newest report. Live cycle only, after its final
-    recompute, so it reads the turn's final state."""
+    touched, on a verified problem, when the reported fixes (not workarounds)
+    are every fix the close would document (no SOLUTION, nor DIAGNOSTIC
+    downgraded from one, of another identity, in any state), no MITIGATION was
+    accepted at or after the newest report, and the problem has been seen gone
+    since that report and not seen present after (``interception_relief``,
+    ``mitigation_holds``). Live cycle only, at its step 1, before
+    ``_maybe_propose_deferred_close`` reads the same state."""
     if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
+        return
+    # VERIFIED excludes both hold statuses (``PROBLEM_ON_HOLD``).
+    if case.progress.problem_status != ProblemStatus.VERIFIED:
         return
     reported = [
         a for a in unregistered_reported_changes(case) if not is_workaround_downgrade(a)
@@ -63,24 +70,23 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
     if any(
         fix_identity(a.description) not in identities
         and (
-            standing_fix_action(case, a.description) is not None
-            if a.action_type == InvestigationActionType.SOLUTION
-            else a.action_type == InvestigationActionType.DIAGNOSTIC
-            and a.state == "pending"
+            a.action_type == InvestigationActionType.SOLUTION
+            or a.action_type == InvestigationActionType.DIAGNOSTIC
             and bool(a.downgrade_reason)
+            and not is_workaround_downgrade(a)
         )
-        and not is_workaround_downgrade(a)
         for a in case.proposed_actions
     ):
         return
     newest = max(reported, key=lambda a: a.reported_done_in_turn)
-    subjects = subject_index(case)
-    if not any(
-        row.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
-        and subjects.subject(row) == SUBJECT_PROBLEM
-        and subjects.observed(row) >= newest.reported_done_in_turn
-        for row in subjects.rows.values()
-    ):
+    turn = newest.reported_done_in_turn
+    mitigation = mitigation_attempt_turn(case)
+    if mitigation is not None and mitigation >= turn:
+        return
+    relief, present = interception_relief(
+        case, turn, subject_index(case), until_next_fix=False
+    )
+    if relief is None or not mitigation_holds(relief, present):
         return
     case.progress.solution_feasible = SolutionFeasible.NOW
     record_decision(
@@ -88,8 +94,7 @@ def _refuse_deferral_over_reported_fix(case: "Case", metadata: dict) -> None:
         NoticeCode.DEFERRAL_REFUSED,
         action_id=newest.action_id,
         description=" ".join((newest.description or "").split())[:200],
-        turn=newest.reported_done_in_turn,
-        cause_named=cause_identification_leg(case) is not None,
+        turn=turn,
     )
 
 

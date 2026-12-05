@@ -126,7 +126,8 @@ hand, the same way: ``cycle:withdrawn_held_open_beside_a_retired_validated_root`
 equal to the stored entry on ``main`` at ``131251052``; on the branch the
 held-open withdrawal states clause (b) as the rows on record ("no row yet
 shows how the state came to be, or a row shows a mechanism producing it
-again") in place of "only intercept a state that comes back", which is stored.
+again") and asks once for a record of how the state was issued or set, in
+place of "only intercept a state that comes back", which is stored.
 No other entry's render differed.
 """
 

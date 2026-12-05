@@ -14,11 +14,14 @@ evidence. Four engine texts then read every open why as the first meaning, and
 after the fix asked, for fifteen replies, whether configuration management
 would rewrite the corrected unit, which the user had said no history shows.
 
-- The ROOT-CAUSE TEST carries the stop rule: the rows on record decide (b).
+- The ROOT-CAUSE TEST asks once for how the state was issued or set, and
+  carries the stop rule: when the user cannot obtain it, nothing more is
+  asked, and (b) is decided on the rows on record as always.
 - A (the why-open graph cue), B (M5's why-open downgrade reason), C (the
   progress monitor's false-verdict line) and D (the held-open withdrawal)
-  each name clause (b), give both meanings, and ask nothing about whether a
-  corrected state returns.
+  each name clause (b) and give both meanings; A, B and D ask for the datum
+  (INV-48: a record of how the state was issued or set, by what act or
+  change), and none asks whether a corrected state returns.
 """
 
 from __future__ import annotations
@@ -62,6 +65,8 @@ RECURRENCE = re.compile(
 #: The two meanings of an open why, as A and D state them.
 NO_ROW_YET = "no row yet shows how the state came to be"
 MECHANISM = "a row shows a mechanism producing it again"
+#: The datum A, B and D ask for (INV-48), never a recurrence.
+ASK = "Ask once for a record of how it was issued or set, by what act or change"
 
 
 def _flat(text: str) -> str:
@@ -75,15 +80,16 @@ def _workaround_sentence(text: str) -> str:
 def test_the_root_cause_test_carries_the_stop_rule():
     for text in (_flat(_ROOT_CAUSE_TEST_BLOCK), _flat(INVESTIGATION_BASE)):
         assert (
-            "When the user cannot obtain that evidence, the rows on record "
-            "decide (b): a row showing how the state came to be, with none "
-            "showing a mechanism, passes." in text
+            "ask once how it was issued or set, its lifetime or limit, and what "
+            "renews, rotates, bounds or reconciles it. When the user cannot "
+            "obtain that, nothing more is asked; (b) is decided, as always, on "
+            "the rows on record." in text
         )
         assert "Whether a corrected state holds over time is not asked." in text
-    # The question itself is kept, asked once.
-    assert "ask once for what would show whether it will recur" in _flat(
-        _ROOT_CAUSE_TEST_BLOCK
-    )
+        # RE-ROOT follows a row showing a mechanism, the one (b) names.
+        assert "When a row shows such a mechanism, RE-ROOT the hypothesis" in text
+        assert "The record decides (b)" in text
+        assert not re.search(r"whether it will recur|recurs?\b", text), text
 
 
 def test_a_the_why_open_cue_states_clause_b_on_the_record():
@@ -102,6 +108,7 @@ def test_a_the_why_open_cue_states_clause_b_on_the_record():
 
     assert cue.startswith("— its WHY is open (ROOT-CAUSE TEST, clause b)")
     assert NO_ROW_YET in cue and MECHANISM in cue
+    assert ASK in cue
     # The re-send, citing the row recorded since the root was posited (INV-48).
     assert "causal_evidence row recorded since this root was posited" in cue
     assert "root_is_terminal true, citing that row in terminal_basis_evidence_ids" in (
@@ -116,6 +123,7 @@ def test_b_the_downgrade_reason_states_clause_b_on_the_record():
     assert len(reason) <= 500  # ProposedAction.downgrade_reason
     assert "ROOT-CAUSE TEST, clause b" in reason
     assert "no row yet showed how the state came to be" in reason
+    assert ASK in reason
     assert "intercepts a recurring" not in reason
     assert not RECURRENCE.search(reason), reason
     assert "a WORKAROUND proposal restores service" in reason
@@ -140,6 +148,7 @@ def test_d_the_held_open_withdrawal_states_clause_b_on_the_record():
 
     assert "its why is open (ROOT-CAUSE TEST, clause b)" in notice
     assert NO_ROW_YET in notice and MECHANISM in notice
+    assert ASK in notice
     assert "recorded since the root was posited" in notice
     assert "root_is_terminal true, citing in terminal_basis_evidence_ids" in notice
     assert "re-root onto the mechanism a row shows" in notice

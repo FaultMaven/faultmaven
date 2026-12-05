@@ -168,13 +168,13 @@ logger = logging.getLogger(__name__)
 #: would send the model round a loop. At most 500 characters
 #: (``ProposedAction.downgrade_reason``).
 WHY_OPEN_DOWNGRADE_REASON = (
-    "Downgraded from SOLUTION: when proposed, the cause had validated but its "
-    "why was open (ROOT-CAUSE TEST, clause b: no row yet showed how the state "
-    "came to be, or one showed a mechanism producing it again). Mark the root "
-    "terminal (root_is_terminal true, citing that causal_evidence row in "
-    "terminal_basis_evidence_ids) or re-root onto the mechanism; then "
-    "re-propose. If the user has not run it, a WORKAROUND proposal restores "
-    "service; if they have, report it as IF_CARRIED_OUT says."
+    "Downgraded from SOLUTION: the cause validated but its why was open "
+    "(ROOT-CAUSE TEST, clause b: no row yet showed how the state came to be, or "
+    "one showed a mechanism producing it again). Ask once for a record of how "
+    "it was issued or set, by what act or change; mark the root terminal citing "
+    "that causal_evidence row, or re-root onto the mechanism; then re-propose. "
+    "If the user has not run it, a WORKAROUND proposal restores service; if they "
+    "have, report it as IF_CARRIED_OUT says."
 )
 
 
