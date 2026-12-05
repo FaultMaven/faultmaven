@@ -341,9 +341,9 @@ _TOKEN_PREFIX_RE = re.compile(
 #: set, not ``_TOKEN_PREFIX_RE``: case-sensitive, and without the AWS key id
 #: and keyed-word prefixes, which no URL password carries as a token prefix
 #: (``Asia$unrise`` is a password), and with the multi-part prefixes
-#: (``xapp-N-``, ``sk-proj-``, ``sk-svcacct-``, ``sk-ant-apiNN-``). The filler
-#: is never a ``$name`` read or a star run: a literal glued before one is a
-#: password. A token shape that fires inside the same URL is judged by
+#: (``xapp-N-``, ``sk-proj-``, ``sk-svcacct-``, ``sk-ant-``, ``sk-ant-apiNN-``).
+#: The filler is never a ``$name`` read or a star run: a literal glued before
+#: one is a password. A token shape that fires inside the same URL is judged by
 #: ``_TOKEN_PREFIX_RE`` (#3293), so a long-filler ``xapp-1-…`` URL errors.
 _URL_TOKEN_PLACEHOLDER_RE = re.compile(
     r"(?:gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:[0-9]-)?"
@@ -352,6 +352,20 @@ _URL_TOKEN_PLACEHOLDER_RE = re.compile(
     r"(?P<filler>(?i:x{3,}(?:\.[xy]{3,})?={0,2})|<[^<>]*>"
     r"|your[-_][A-Za-z_-]*|example[A-Za-z_-]*|\.\.\.)"
 )
+#: The run glued after a fixed-prefix token's span (#3293): a token shape stops
+#: at ``$``, ``:`` and the like, so ``ghp_xxxxxxxx$uperS3cret`` would be judged
+#: on its filler alone. The run takes a ``<…>`` placeholder (not a ``</…>``
+#: closing tag), ``${…}``, ``{{ … }}`` and any character but a blank, a quote, a
+#: backtick, ``, ; ) ] } >``, a query string's ``&``, and ``@ / \ <``. Stated
+#: cost: a tail starting ``@``, ``/``, ``\``, ``&`` or ``<`` is not judged, as
+#: before.
+_TOKEN_RUN_RE = re.compile(
+    r"""(?:<(?!/)[^<>\s]*(?:[ \t][^<>\s]+)*>|\$\{[^}\s]*\}|\{\{[^}\n]*\}\}"""
+    r"""|[^\s"'`,;)\]}>&@/\\<])*+"""
+)
+#: Sentence or markdown punctuation a token's run may end with (``ghp_x….``,
+#: ``**ghp_x…**``, ``ghp_x…|``): judged with and without it.
+_RUN_TRAILER_RE = re.compile(r"[.:!?*|]+$")
 #: The end of a PEM marker line (``-{5}`` rather than five literal dashes: a
 #: dash run is the frontmatter grammar's, and lives in one place).
 _PEM_MARKER_END_RE = re.compile(r"PRIVATE KEY(?: BLOCK)?-{5}", re.IGNORECASE)
@@ -441,7 +455,9 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
     when it is a provider token's placeholder
     (``_URL_TOKEN_PLACEHOLDER_RE``; a bare prefix, or a prefix before
     anything but filler, is judged whole); the value after an AWS secret
-    key's separator; a fixed-prefix token's text after its prefix; a JWT's
+    key's separator; a fixed-prefix token's text after its prefix
+    (``_shape_is_real`` adds the run glued after its span, as after a bearer
+    or basic credential's, ``_TOKEN_RUN_RE``); a JWT's
     first three dot-separated parts, its last part read on through
     ``_JWT_TAIL_RE`` so a ``<signature>`` glued to it is its own (and a
     query string's ``&``, a JSON ``"`` or a trailing ``.xxx`` is not). A
@@ -616,12 +632,22 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
             >= _KEY_MATERIAL_MIN
         )
     portion = _secret_portion(entity_type, content, span)
-    if not portion:
-        return False  # a URL with a user and no password holds no credential
     if entity_type == "JWT_TOKEN":
         # A ``<payload>``/``<signature>`` part is an illustration.
         return not any(_is_placeholder(part) for part in portion.split(".") if part)
-    return not _is_placeholder(portion)
+    if entity_type == "AWS_SECRET_KEY":
+        return not _is_placeholder(portion)
+    # A token is judged with the run glued after its span (#3293), with or
+    # without trailing punctuation; a glued ``:`` part is judged on its own
+    # (``ghp_xxxx…:$PASSWORD``). A bare prefix leaves nothing to call a
+    # placeholder, so it is real: ``Bearer github_pat_$uperS3cret``.
+    tail = content[span.end : _TOKEN_RUN_RE.match(content, span.end).end()]
+    portion += tail
+    for whole in (portion, _RUN_TRAILER_RE.sub("", portion)):
+        parts = [part for part in whole.split(":") if part] if tail else [whole]
+        if parts and all(_is_placeholder(part) for part in parts):
+            return False
+    return True
 
 
 def _shape_findings(content: str) -> Dict[Tuple[str, bool], Set[int]]:

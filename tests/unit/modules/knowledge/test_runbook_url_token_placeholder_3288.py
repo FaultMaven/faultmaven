@@ -97,7 +97,8 @@ STILL_AN_ERROR = [
     "https://u:sg.xxxx@h",
     "https://u:xapp-\u0663-xxxxxxxx@h",  # a Unicode digit is no provider's prefix
     "https://u:sk-ant-api\u0660\u0663-xxxxxxxx@h",
-    # a tail the filler cannot absorb (a digit, a `$`, a `:`) is a password
+    # any tail after an x-run, `<…>` or `...` filler is a password; only a
+    # word filler (`your-…`, `example…`) absorbs a letters-only tail
     "https://u:ghp_xxxxxxxxhunter2@h",
     "https://u:sk-<token>Pr0dPass@h",
     "https://u:ghp_your-tokenS3cret@h",
