@@ -283,7 +283,13 @@ _HOSTILE = {
     ),
     "escaped-long-host": lambda n: "postgres:\\/\\/u:p@" + "a" * n,
 }
-_SMALL = {"escaped-long-host": 4096}
+#: Large enough that the per-call cost does not hide the growth (#3291 CI).
+_SMALL = {
+    "glue-run": 4096,
+    "glued-letters": 4096,
+    "escaped-boundary-glue": 4096,
+    "escaped-long-host": 4096,
+}
 
 
 @pytest.mark.parametrize("name", sorted(_HOSTILE))
@@ -291,7 +297,7 @@ def test_a_hostile_shape_costs_linear_time(name):
     assert_linear_growth(
         lambda text: find_redaction_spans(text, SANITIZER_PATTERNS),
         _HOSTILE[name],
-        small=_SMALL.get(name, 64),
+        small=_SMALL.get(name, 1024),
         label=name,
         max_escalations=1,
     )
