@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set,
 
 from faultmaven.infrastructure.security.secret_patterns import (
     SECRET_PATTERNS,
+    URL_SEPARATORS,
     RedactionSpan,
     decoding_kept,
     find_redaction_spans,
@@ -524,11 +525,26 @@ def _key_material_after_begin(content: str, position: int) -> int:
         position = newline + 1
 
 
+def _shape_match(entity_type: str, content: str, start: int) -> Optional[re.Match]:
+    """The URL shape's raw match whose span starts at ``start``: a glued
+    ``+``/``.``/``-`` before a scheme is matched but not spanned (#3291)."""
+    pattern = _URL_SHAPES[entity_type]
+    glued = start
+    while glued and content[glued - 1] in "+.-":
+        glued -= 1
+    for begin in dict.fromkeys((glued, start)):
+        match = pattern.regex.match(content, begin)
+        if match and match.start(pattern.span_group) == start:
+            return match
+    return None
+
+
 def _masks(entity_type: str, content: str, start: int) -> bool:
     """Whether the URL the shape reads raw at ``start`` has a masking regex for
-    its userinfo (#3240): main's own reading, not what the view glued on."""
-    first = _URL_SHAPES[entity_type].regex.match(content, start)
-    userinfo = (first.group() if first else "").split("//", 1)[-1]
+    its userinfo (#3240): main's own reading, not what the view glued on, JSON
+    escapes decoded; one only decoding into a masking regex escapes (#3291)."""
+    first = _shape_match(entity_type, content, start)
+    userinfo = json_unescaped(first.group() if first else "").split("//", 1)[-1]
     return _MASKING_USERINFO_RE.fullmatch(userinfo[: userinfo.rfind("@")]) is not None
 
 
@@ -539,9 +555,9 @@ def _window_is_real(window: str) -> bool:
     window = "postgres://" + window
     for p in _URL_SHAPES.values():
         for m in p.regex.finditer(window):
-            if _masks(p.entity_type, window, m.start()):
+            if _masks(p.entity_type, window, m.start(p.span_group)):
                 continue
-            span = RedactionSpan(m.start(), m.end(), p.entity_type)
+            span = RedactionSpan(*m.span(p.span_group), p.entity_type)
             portion = _secret_portion(p.entity_type, window, span)
             if portion and not _is_placeholder(portion):
                 return True
@@ -580,10 +596,16 @@ def _holds_a_real_url(content: str) -> bool:
 
 def _escapes_its_url(content: str, span: RedactionSpan) -> bool:
     """Whether a URL window of this detection, not of another line (#3279),
-    holds a backslash but a backreference, or a separator spelled with one."""
+    holds a backslash but a backreference, or a separator spelled with one,
+    unless it is the detection's own, which its shape read (``URL_SEPARATORS``,
+    #3291): a ``:\\/\\/`` inside its userinfo still escapes it."""
+    windows = list(_url_windows(content, span.start, span.end))
+    # Written with its own `:\/\/`, the detection's `\/` is a slash.
+    slash = bool(windows) and windows[0][0] == URL_SEPARATORS[1]
     return any(
-        "\\" in separator or _NOT_BACKREFERENCE_RE.search(window)
-        for separator, window in _url_windows(content, span.start, span.end)
+        ("\\" in separator and (index or separator not in URL_SEPARATORS))
+        or _NOT_BACKREFERENCE_RE.search(window.replace("\\/", "/") if slash else window)
+        for index, (separator, window) in enumerate(windows)
     )
 
 

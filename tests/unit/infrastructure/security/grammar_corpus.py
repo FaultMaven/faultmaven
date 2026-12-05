@@ -94,6 +94,8 @@ _JV = "Java stack trace"
 _AM = "Alertmanager YAML"
 _LF = "logfmt log"
 _TXT = "plain-text note"
+_PHP = "PHP json_encode log"
+_DIFF = "unified diff"
 
 NEGATIVES = [
     Row(
@@ -302,6 +304,19 @@ POSITIVES = [
         "AccountKey=" + AZURE_KEY + ";EndpointSuffix=core.windows.net", (AZURE_KEY,), _ENV),
     Row("      webhook_configs:\n      - url: https://discord.com/api/webhooks/"
         "123456789012345678/" + DISCORD, (DISCORD,), _AM),
+    # #3291: a URL's `://` as JSON's `\/` (PHP's json_encode default), and a
+    # scheme glued after a diff's `-`/`+`.
+    Row('{"level":"error","message":"connect failed","dsn":"postgres:\\/\\/app:'
+        + "fake-pw-38@db:5432\\/orders" + '"}', ("fake-pw-38",), _PHP),
+    Row('{"context":{"remote":"https:\\/\\/deploy:' + "fake-pass-39"
+        + '@git.example.com\\/org\\/repo.git"},"channel":"deploy"}',
+        ("fake-pass-39",), _PHP),
+    Row('{"level":"info","context":{"webhook_secret":"https:\\/\\/hook:' + "fake-pass-42"
+        + '@hooks.example.com"}}', ("fake-pass-42",), _PHP),
+    Row("--- a/requirements.txt\n+++ b/requirements.txt\n@@ -3 +3 @@\n"
+        "-git+https://deploy:" + "fake-pass-40@github.com/org/pkg.git\n"
+        "+git+https://deploy:" + "fake-pass-41@github.com/org/pkg.git\n",
+        ("fake-pass-40", "fake-pass-41"), _DIFF),
 ]
 
 # fmt: on

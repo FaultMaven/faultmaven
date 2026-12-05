@@ -586,10 +586,19 @@ def _corpus() -> List[Tuple[str, str]]:
 
 
 def test_the_corpus_gets_mains_verdicts():
-    """The corpus holds no raw masking regex: every verdict is ``main``'s."""
+    """The corpus holds one raw masking regex, the escaped sed, read since
+    the URL shapes read ``:\\/\\/`` (#3291): it adds no refusal, as on
+    ``main``, which did not read it. Every other verdict is ``main``'s."""
     texts = _corpus()
     assert len(texts) >= 690
-    assert [name for name, text in texts if _differs(text)] == []
+    sed = _snippets(random.Random(0))[0]()
+    assert any(sed in text for _, text in texts)
+    assert [
+        name
+        for name, text in texts
+        if sed in text and _blocks(text) != _main_blocks(text.replace(sed, ""))
+    ] == []
+    assert [name for name, text in texts if sed not in text and _differs(text)] == []
 
 
 #: The fuzz: regex and placeholder URLs, separators, and a real URL in every
