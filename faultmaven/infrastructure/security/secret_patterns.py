@@ -662,6 +662,9 @@ def is_path(value: str) -> bool:
     return _WHOLE_PATH.fullmatch(value) is not None
 
 
+#: A URL's `://`, literal or in JSON's `\/` escape (#3291).
+_URL_SEPARATOR = r"(?:://|:\\/\\/)"
+_URL_TRIGGERS = ("://", ":\\/\\/")
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
 #: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
 #: `\nmysql` in a JSON string, a recipe's `@mysql`, `CMD=mysql`; not
@@ -881,10 +884,10 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     # short with its tail in clear.
     _pattern(
         "DATABASE_URL",
-        rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?://"
+        rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}"
         r"(?:(?:(?!://)[^@\s])*+@)++[^/\s]+",
         _I,
-        ("://",),
+        _URL_TRIGGERS,
     ),
     # Any other URL that carries `user:password@`. (A former "docker registry
     # credentials" pattern `email@host.tld:token` was removed in #654 — it
@@ -892,10 +895,11 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     # one needs the `scheme://` and the `:password`.)
     _pattern(
         "CREDENTIAL_URL",
-        rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[A-Za-z][A-Za-z0-9+.-]*://"
-        r"[^\s:/?#@]+:[^\s/?#@]+@[^\s/?#]+",
+        rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[0-9+.-]*+"
+        rf"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*{_URL_SEPARATOR}"
+        r"[^\s:/?#@]+:[^\s/?#@]+@[^\s/?#]+)",
         _I,
-        ("://",),
+        _URL_TRIGGERS,
     ),
     # Provider tokens with a fixed prefix.
     _pattern(
