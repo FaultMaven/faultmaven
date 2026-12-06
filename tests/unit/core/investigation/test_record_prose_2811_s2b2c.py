@@ -652,7 +652,7 @@ def test_a_lapsed_offer_is_not_compared(monkeypatch):
 def test_the_record_params_of_each_switched_code():
     """What ``record_params`` takes from an agreeing record: the false-alarm
     close the problem's status (its text states none), the deferred close
-    nothing, and a readiness ask the decision's request text where the
+    whether a fix was carried out (#3300), and a readiness ask the decision's request text where the
     record's need has none."""
     from faultmaven.core.investigation.narration.offers import record_params
 
@@ -665,7 +665,10 @@ def test_the_record_params_of_each_switched_code():
         "problem_status": ProblemStatus.REVISION_PENDING,
     }
     params = {"proposal_id": "p", "verdict": ClosureEligibility.HAS_SUBSTANCE}
-    assert record_params(OfferCode.DEFERRED_CLOSE, params, record, "x") is params
+    assert record_params(OfferCode.DEFERRED_CLOSE, params, record, "x") == {
+        **params,
+        "carried_out": False,
+    }
     params = {"reason": record.resolution.reason, "request_text": "the decision's"}
     readiness = record_params(OfferCode.RESOLUTION_NEEDS_INFO, params, record, None)
     assert readiness["request_text"] == "the decision's"

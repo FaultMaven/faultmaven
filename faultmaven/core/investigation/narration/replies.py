@@ -227,6 +227,13 @@ def identified_unconfirmed(
     )
 
 
+def carried_out_fixes(attempts: Sequence[AttemptOutcome]) -> list[AttemptOutcome]:
+    """The accepted attempts (an ``action_id``) whose kind is not an
+    interception (an unkinded one reads as a remediation): the fixes carried
+    out, which the deferred close's copy and ``closed_line`` both read."""
+    return [a for a in attempts if a.action_id is not None and a.kind != "interception"]
+
+
 def closed_line(
     reason: ClosureReason,
     leg: Optional[str],
@@ -234,9 +241,8 @@ def closed_line(
     reported: Sequence[int] = (),
 ) -> str:
     """The closure reason's line, composed from the record where the reason
-    alone says more than it holds (#2419, #2421). An accepted attempt has an
-    ``action_id``; a carried-out fix is one whose kind is not an
-    interception (an unkinded attempt reads as a remediation). A
+    alone says more than it holds (#2419, #2421); the fixes carried out are
+    ``carried_out_fixes``. A
     ``closed_insufficient_evidence`` close with an identification leg and no
     SUCCEEDED window says the cause was identified and what was carried out;
     ``solution_deferred`` says whether its fix was carried out, or only its
@@ -249,7 +255,7 @@ def closed_line(
     Where the line would say nothing was carried out, it says that instead
     (#3039): the record holds the report, so "not carried out" is false."""
     accepted = [a for a in attempts if a.action_id is not None]
-    fixes = [a for a in accepted if a.kind != "interception"]
+    fixes = carried_out_fixes(attempts)
     if reason == ClosureReason.SOLUTION_DEFERRED:
         if any(
             f.window is not None and f.window.state == FixWindowState.FAILED
