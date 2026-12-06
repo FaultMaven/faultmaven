@@ -1855,12 +1855,12 @@ def find_redaction_spans(
 
     Then again on the text with every span masked — the same text a second
     redaction pass would read, a placeholder's edges included — until the
-    spans stop growing. A match can need its neighbour gone: in
-    ``10.0.0.5mysql -phunter2`` the client name is glued to the address and
-    is no command word, but once the address is a ``<placeholder>`` it is
-    one. Without this the first pass left ``hunter2`` in clear and a second
-    pass took it, so redaction was not idempotent (#1980, from the review of
-    #2011).
+    spans stop growing. A match can need its neighbour gone: with the
+    sanitizer set, in ``10.0.0.5mysql -phunter2`` the client name is glued
+    to the address and is no command word, but once the address is a
+    ``<placeholder>`` it is one. Without this the first pass left ``hunter2``
+    in clear and a second pass took it, so redaction was not idempotent
+    (#1980, from the review of #2011).
     The stand-in is placeholder-shaped where a lookaround can read it (``<``
     and ``>``) and nothing can match inside it, as nothing can match inside a
     placeholder. The coverage grows strictly each round. Real text settles in
