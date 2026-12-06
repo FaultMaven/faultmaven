@@ -43,6 +43,9 @@ import requests
 from faultmaven.infrastructure.base_client import BaseExternalClient
 from faultmaven.infrastructure.security.pseudonym_key import resolve_pseudonym_key
 from faultmaven.infrastructure.security.secret_patterns import (
+    ANY,
+    NOT_A_PATH,
+    PLACEHOLDERS,
     SANITIZER_PATTERNS,
     RedactionPattern,
     RedactionSpan,
@@ -379,24 +382,21 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         return sanitized
 
     # Secret-naming key words → the placeholder for their value, from the
-    # grammar's table (``SECRET_KEY_WORDS``, #3276). Ordered: the first
-    # category whose whole tokens (split on separators AND camelCase, see
-    # _key_tokens) or whose key rule (``key_rule``: a word, then a suffix that
-    # does not end in a descriptive segment) reads the key wins, so
-    # "monkey"/"tokenizer" are NOT flagged while "apiKey"/"SecretAccessKey"
-    # are (#654, #3201). Last, a word whose value the path guard reads is
-    # read unless its value is a path (`OLDPWD=/home/app`); a key the rules
-    # above read is redacted whatever its value.
-    _PLACEHOLDERS = (
-        "[PASSWORD_REDACTED]",
-        "[SECRET_REDACTED]",
-        "[TOKEN_REDACTED]",
-        "[KEY_REDACTED]",
-    )
-    _SENSITIVE_KEY_CATEGORIES = tuple((p, key_tokens(p)) for p in _PLACEHOLDERS)
-    _SUFFIXED_KEY_RULES = tuple(key_rule(key_words(p)) for p in _PLACEHOLDERS)
+    # grammar's table (``SECRET_KEY_WORDS``, #3276). Ordered: first category
+    # with a matching word wins. The base words are matched as whole tokens
+    # (split on separators AND camelCase, see _key_tokens), so
+    # "monkey"/"tokenizer"/"secretary"/"keyboard" are NOT flagged while
+    # "apiKey"/"access_token"/"SecretAccessKey" are (#654). Then each
+    # category's words read by the grammar's suffix rule (#3201,
+    # ``key_rule``): a key ending in one, or in one and a suffix (`password2`,
+    # `private_key_old`), unless the suffix ends in a descriptive segment.
+    # Last, a path under a key only a path-guarded word's rule reads
+    # (`OLDPWD=/home/app`) is kept; a key the rules above read is redacted
+    # whatever its value.
+    _SENSITIVE_KEY_CATEGORIES = tuple((p, key_tokens(p)) for p in PLACEHOLDERS)
+    _SUFFIXED_KEY_RULES = tuple(key_rule(key_words(ANY, p)) for p in PLACEHOLDERS)
     _PATH_GUARDED_RULES = tuple(
-        key_rule(key_words(p, path=True)) for p in _PLACEHOLDERS
+        (p, key_rule(key_words(NOT_A_PATH, p))) for p in PLACEHOLDERS
     )
 
     @staticmethod
@@ -418,7 +418,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         for (placeholder, words), rule in categories:
             if tokens & words or rule.search(str(key)):
                 return placeholder
-        for placeholder, rule in zip(cls._PLACEHOLDERS, cls._PATH_GUARDED_RULES):
+        for placeholder, rule in cls._PATH_GUARDED_RULES:
             if rule.search(str(key)) and not (
                 isinstance(value, str) and is_path(value)
             ):

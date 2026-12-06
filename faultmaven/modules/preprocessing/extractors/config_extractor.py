@@ -18,7 +18,9 @@ import tomli
 import yaml
 
 from faultmaven.infrastructure.security.secret_patterns import (
+    ANY,
     ARGUMENT_LIST_PATTERNS,
+    NOT_A_PATH,
     SECRET_PATTERNS,
     RedactionSpan,
     find_redaction_spans,
@@ -297,7 +299,7 @@ class StructuredConfigExtractor:
     # table (``SECRET_KEY_WORDS``, #3276).
     #
     # Examples:  password ✓  db_password2 ✓  secretId ✓  AUTH_TYPE ✗  token_type ✗
-    SECRET_KEY_PATTERNS = key_words()
+    SECRET_KEY_PATTERNS = key_words(ANY)
 
     # Values that are obviously NOT secrets even if the key matches.
     # Booleans, auth-mode enums, algorithm names, small integers.
@@ -313,9 +315,9 @@ class StructuredConfigExtractor:
     )
 
     _SECRET_KEY_RE = key_rule(SECRET_KEY_PATTERNS)
-    # A path under a word the path guard reads is not a secret, as the
-    # grammar reads it (`OLDPWD=/home/app`).
-    _PATH_GUARDED_KEY_RE = key_rule(key_words(path=True))
+    # `pwd` is also the working directory: a path under it is not a secret,
+    # as the grammar's path guard reads it (`OLDPWD=/home/app`).
+    _PATH_GUARDED_KEY_RE = key_rule(key_words(NOT_A_PATH))
 
     # Values that should be redacted regardless of key name.
     SECRET_VALUE_PATTERNS = [

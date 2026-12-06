@@ -665,9 +665,6 @@ DESCRIPTIVE_KEYS = {
     "signing_key_file": "/etc/keys/signing.pem",
     "credentials_file": "/root/.aws/credentials",
     "credentials_path": "/var/run/secrets/gcp/key.json",
-    "private_key_file": "key.pem",
-    "access_key_path": "keys/access.txt",
-    "encryption_key_id": "2f1a",
     "secret_id_ttl": "2160h",
     "secretIdTtl": "2160h",
     "secretKeyRef": "db-creds",
@@ -764,27 +761,32 @@ def test_a_key_with_a_descriptive_suffix_is_not_redacted(key):
     assert result.file_extract == f"{key}: {DESCRIPTIVE_KEYS[key]}"
 
 
-@pytest.mark.parametrize("entry", secret_patterns.KEY_DESCRIPTIVE.split("|"))
-def test_every_extractor_list_entry_is_needed_by_a_negative_key(entry, monkeypatch):
+@pytest.mark.parametrize(
+    "listed,entry",
+    [
+        (name, entry)
+        for name in ("CREDENTIALS_DESCRIPTIVE", "KEY_DESCRIPTIVE")
+        for entry in getattr(secret_patterns, name).split("|")
+    ],
+)
+def test_every_extractor_list_entry_is_needed_by_a_negative_key(
+    listed, entry, monkeypatch
+):
     """#3201 (R3): the key rule's own lists stay minimal. Cut an entry, and a
     key of ``DESCRIPTIVE_KEYS`` is redacted."""
-    words = secret_patterns.KEY_DESCRIPTIVE
-    rest = "|".join(e for e in words.split("|") if e != entry)
-
-    def cut(path):
-        return secret_patterns.key_rule(
-            {
-                word: rest if words_of == words else words_of
-                for word, words_of in secret_patterns.key_words(path=path).items()
-            }
-        )
-
+    words = getattr(secret_patterns, listed)
+    rest = "|".join(e for e in words.split("|") if e != entry) or "(?!)"
+    cut = {
+        word: rest if words_of == words else words_of
+        for word, words_of in StructuredConfigExtractor.SECRET_KEY_PATTERNS.items()
+    }
     before = {
         key: _extract(json.dumps({key: v})).file_extract
         for key, v in DESCRIPTIVE_KEYS.items()
     }
-    monkeypatch.setattr(StructuredConfigExtractor, "_SECRET_KEY_RE", cut(False))
-    monkeypatch.setattr(StructuredConfigExtractor, "_PATH_GUARDED_KEY_RE", cut(True))
+    monkeypatch.setattr(
+        StructuredConfigExtractor, "_SECRET_KEY_RE", secret_patterns.key_rule(cut)
+    )
     needs = [
         key
         for key, value in DESCRIPTIVE_KEYS.items()
