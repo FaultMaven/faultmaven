@@ -151,7 +151,7 @@ async def test_close_turn_renders_the_reason_with_the_llm_analysis():
 
     assert LLM_ANALYSIS in text, "the model's analysis must survive the gate turn"
     assert (
-        "can't be applied or verified during this session" in text
+        "can't be finished and verified during this session" in text
     ), "the close was offered without ever telling the user why"
     assert "---" in text, "the engine reason must be composed below the reply"
     labels = [s["label"] for s in result["suggested_follow_ups"]]
