@@ -285,7 +285,8 @@ def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list
             f"{params['action_id']} was carried out at turn {params['turn']}, and "
             "the record shows the problem gone after it, so it is not waiting on "
             "another session. If other work remains for a later session, propose "
-            "it as its own SolutionToAdd; `deferred` is then recorded."
+            "it as its own fix (a SolutionToAdd, not a workaround, with a "
+            "description of its own); `deferred` is then recorded."
         ]
     named = outcome is not None and outcome.cause.identification_leg is not None
     route = (
