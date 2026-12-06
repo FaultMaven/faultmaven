@@ -1586,13 +1586,14 @@ class TestTheColumnCutComesAfterTheScrub:
 
 
 class TestTheDeepestChainSettlesWithSlack:
-    """``password`` waits on the IP, which waits on the MAC. Main's patterns
+    """The ``-p`` password waits on the client name, which waits on the IP,
+    which waits on the MAC. Main's patterns
     settled one layer per call: three changing calls and one more to see
     nothing change, four, against a bound of six. Since #1980 the regex half
     settles the chain inside one call: one changing call and one to see
     nothing change, two."""
 
-    CHAIN = "Login fails (00:1A:2B:3C:4D:5510.0.0.5password=hunter2)"
+    CHAIN = "Login fails (00:1A:2B:3C:4D:5510.0.0.5mysql -phunter2)"
 
     async def test_it_settles_in_two_calls_inside_the_bound(self):
         counting = _CountingSanitizer(regex_only_sanitizer())
