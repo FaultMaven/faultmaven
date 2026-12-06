@@ -49,28 +49,48 @@ logger = logging.getLogger(__name__)
 
 def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
     """#3039, #3300 (INV-49): DEFERRED becomes NOW, with one notice and no
-    offer touched, on a verified problem, when the applied fixes (accepted
-    with an ``accepted_in_turn``, or reported and not workarounds) are every
-    fix the close would document (no SOLUTION, nor DIAGNOSTIC downgraded from
-    one, of another identity and not superseded), every mitigation the user
-    ran (the accepted MITIGATION, each reported workaround) came before the
-    newest application and the record shows it not holding before it
+    offer touched, on a verified problem, when the applied fixes are every
+    fix the close would document, every mitigation the user ran (the
+    accepted MITIGATION, each reported workaround) came before the newest
+    application and the record shows it not holding before it
     (``mitigation_holds`` over ``interception_relief`` with ``until`` that
     turn: presence over (run, turn], relief over [run, turn), so a relief seen
     in that turn belongs to the fix); and the problem has been seen gone since
     then and not seen present after. Live cycle only, at its step 1, before
-    ``_maybe_propose_deferred_close`` reads the same state."""
+    ``_maybe_propose_deferred_close`` reads the same state.
+
+    A fix the close would document (a SOLUTION, or a DIAGNOSTIC downgraded
+    from one, not superseded) is applied by its own ``accepted_in_turn`` or
+    report stamp, or by a report stamped on an action of its wording (#3302's
+    link: a re-proposal is the fix reported under that wording); never by an
+    acceptance of its wording, so a re-proposal of an accepted fix blocks
+    until it runs. Applied at the earliest of those turns: an accepted fix
+    reported before it registered was applied at the report."""
     if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
         return
     # VERIFIED excludes both hold statuses (``PROBLEM_ON_HOLD``).
     if case.progress.problem_status != ProblemStatus.VERIFIED:
         return
+    reports: dict[str, int] = {}
+    for a in case.proposed_actions:
+        if a.reported_done_in_turn is not None and not is_workaround_downgrade(a):
+            key = fix_identity(a.description)
+            reports[key] = min(
+                reports.get(key, a.reported_done_in_turn), a.reported_done_in_turn
+            )
     applied = [
         (a.reported_done_in_turn, False, a)
         for a in unregistered_reported_changes(case)
         if not is_workaround_downgrade(a)
     ] + [
-        (a.accepted_in_turn, True, a)
+        (
+            min(
+                a.accepted_in_turn,
+                reports.get(fix_identity(a.description), a.accepted_in_turn),
+            ),
+            True,
+            a,
+        )
         for a in case.proposed_actions
         if a.action_type == InvestigationActionType.SOLUTION
         and a.state == "accepted"
@@ -78,10 +98,10 @@ def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
     ]
     if not applied:
         return
-    identities = {fix_identity(a.description) for _, _, a in applied}
     if any(
         a.state != "superseded"
-        and fix_identity(a.description) not in identities
+        and not (a.state == "accepted" and a.accepted_in_turn is not None)
+        and fix_identity(a.description) not in reports
         and (
             a.action_type == InvestigationActionType.SOLUTION
             or a.action_type == InvestigationActionType.DIAGNOSTIC
