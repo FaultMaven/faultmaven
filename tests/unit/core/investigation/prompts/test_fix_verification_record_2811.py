@@ -778,8 +778,8 @@ _ADDED_BY_SHAPE = {
     7: ((None, "reported_change_turns"),),
     # #3299.
     8: tuple(
-        ("problem", f"recheck_{f}")
-        for f in ("gone_turn", "gone_row_id", "present_turn", "present_row_id", "holds")
+        ("problem", f"last_observed_{f}")
+        for f in ("turn", "gone_row_id", "present_row_id")
     ),
 }
 

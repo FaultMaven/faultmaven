@@ -86,6 +86,7 @@ from faultmaven.core.investigation.cause_assurance import (
     _mitigation_verified,
     _outcome_computation,
     _pool_legs,
+    _relief_row,
     carry_verdicts,
     cause_pool_empty_reason,
     cause_recheck_status,
@@ -94,13 +95,11 @@ from faultmaven.core.investigation.cause_assurance import (
     held_check_reason,
     interception_relief,
     latest_disconfirmation_turn,
-    mitigation_holds,
     mitigation_observation,
     mitigation_refusal_reason,
     mitigation_settled,
     off_cause_attempt,
     pending_symptom_check,
-    problem_readings,
     seed_carried_windows,
     subject_index,
     symptom_elimination_rows,
@@ -515,8 +514,8 @@ def _shape_7(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome
 
 
 def _shape_8(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
-    """Shape 7 -> 8 (#3299): the identity. Shape 8 adds the problem's latest
-    re-check, not a carried verdict, so every fold derives it fresh."""
+    """Shape 7 -> 8 (#3299): the identity. Shape 8 adds the problem's last
+    observation, not a carried verdict, so every fold derives it fresh."""
     return prior
 
 
@@ -553,16 +552,36 @@ class _Fold:
 
 
 def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemOutcome:
-    (gone, gone_row), (present, present_row) = problem_readings(subjects)
+    """The problem's last observation (#3299): over every row bound to it and
+    the verifying rows, read as present, the latest turn of the data and what
+    it shows; none while only the verifying rows are bound. It credits no
+    action, so no window's exclusion applies."""
+    verifying = set(subjects.verifying)
+    rows = [
+        e
+        for e in subjects.rows.values()
+        if e.evidence_id in verifying or subjects.subject(e) == SUBJECT_PROBLEM
+    ]
+    turn = gone = present = None
+    if any(e.evidence_id not in verifying for e in rows):
+        turn = max(subjects.observed(e) for e in rows)
+        at = [e for e in rows if subjects.observed(e) == turn]
+        shown = [
+            e
+            for e in at
+            if e.evidence_id in verifying
+            or e.category != EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+        ]
+        present = shown[-1].evidence_id if shown else None
+        if len(shown) < len(at):
+            gone = _relief_row(subjects, turn).evidence_id
     return ProblemOutcome(
         status=case.progress.problem_status,
         verifying_row_ids=list(subjects.verifying),
         statement=statement,
-        recheck_gone_turn=gone,
-        recheck_gone_row_id=gone_row,
-        recheck_present_turn=present,
-        recheck_present_row_id=present_row,
-        recheck_holds=gone is not None and mitigation_holds(gone, present),
+        last_observed_turn=turn,
+        last_observed_gone_row_id=gone,
+        last_observed_present_row_id=present,
     )
 
 

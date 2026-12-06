@@ -241,14 +241,11 @@ class ProblemOutcome(BaseModel):
     statement: str = Field(
         default="", description="The problem statement the rows verified"
     )
-    # The latest re-check, derived fresh on every fold (shape 8, #3299).
-    recheck_gone_turn: Optional[int] = None
-    recheck_gone_row_id: Optional[str] = None
-    recheck_present_turn: Optional[int] = None
-    recheck_present_row_id: Optional[str] = None
-    recheck_holds: bool = Field(
-        default=False, description="The latest re-check showed it gone"
-    )
+    # The problem's last observation, derived fresh on every fold (shape 8,
+    # #3299): the latest turn of the data and the rows it shows.
+    last_observed_turn: Optional[int] = None
+    last_observed_gone_row_id: Optional[str] = None
+    last_observed_present_row_id: Optional[str] = None
 
 
 class CauseOutcome(BaseModel):

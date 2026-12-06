@@ -104,7 +104,7 @@ _IDENTIFIED_FOLLOW_UP = (
 #: (#3140 S4b-1): fixed, so a later shape raise does not refuse it.
 _DECLINED_CONFIRMATION_SHAPE = 6
 
-#: The shape from which the record holds the problem's latest re-check (#3299).
+#: The shape from which the record holds the problem's last observation (#3299).
 _RECHECK_SHAPE = 8
 
 
@@ -512,7 +512,7 @@ class ReportGenerationService:
     ) -> List[str]:
         """The Problem Statement section: the statement in force, and — when
         the evidence revised it — the one originally reported; then, for a
-        verified problem, where the record's latest re-check left it (#3299).
+        verified problem, its last observation on the record (#3299).
         """
         description = case.description or "No description provided."
         lines = ["## Problem Statement\n", f"{description}\n"]
@@ -526,26 +526,23 @@ class ReportGenerationService:
             ReportGenerationService._unread(case, "an older record's problem re-check")
             return lines
         p = record.problem
-        status = "the record holds no re-check of this problem after it was verified"
-        if not p.verifying_row_ids:
-            status = (
-                "nothing on record showed this problem, so no re-check could bind to it"
+        turn, gone, present = (
+            p.last_observed_turn,
+            p.last_observed_gone_row_id,
+            p.last_observed_present_row_id,
+        )
+        if turn is None:
+            seen = "The record binds no later observation to this problem."
+        elif gone and present:
+            seen = (
+                f"Last observed at turn {turn}: that turn's data shows the problem "
+                f"both present (`{present}`) and no longer present (`{gone}`)."
             )
-        elif p.recheck_holds:
-            status = (
-                f"last re-checked at turn {p.recheck_gone_turn}; the problem was "
-                f"no longer present (`{p.recheck_gone_row_id}`)"
-            )
-        elif p.recheck_present_turn is not None:
-            gone, turn = p.recheck_gone_turn, p.recheck_present_turn
-            # A relief before the latest present reading: a relapse.
-            again = gone is not None and gone < turn
-            status = (
-                f"last re-checked at turn {turn}; the problem was "
-                f"{'present again' if again else 'still present'} "
-                f"(`{p.recheck_present_row_id}`)"
-            )
-        return [*lines, f"**Status at close:** {status}.\n"]
+        elif gone:
+            seen = f"Last observed at turn {turn}: no longer present (`{gone}`)."
+        else:
+            seen = f"Last observed at turn {turn}: present (`{present}`)."
+        return [*lines, f"{seen}\n"]
 
     def _false_alarm_finding_block(self, case: Case) -> List[str]:
         """What showed the reported problem was never present, cited."""

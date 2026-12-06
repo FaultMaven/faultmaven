@@ -2319,42 +2319,21 @@ def interception_relief(
     subjects = subject_index(case) if subjects is None else subjects
     fixes = _dated_fix_turns(case) if until_next_fix and until is None else []
     end = next((t for t in fixes if t > turn), until)
-    gone, present = problem_readings(subjects, turn, end)
-    return gone[0], present[0]
-
-
-def problem_readings(
-    subjects: "SubjectIndex", turn: int | None = None, end: int | None = None
-) -> tuple[tuple, tuple]:
-    """The latest bound reading of the problem gone, and present, each as
-    ``(turn, row id)`` or ``(None, None)``: ``interception_relief``'s read
-    from ``turn`` to ``end``, a present row in ``turn`` skipped. With no
-    ``turn``, the latest re-check (#3299): after the verifying rows' latest
-    data, which shows the problem present, a present row skipped in every
-    attempt's own turn, as each window skips it. The gone row is
-    ``_relief_row``'s."""
-    case, rows = subjects.case, subjects.rows
-    own: set = {turn}
-    if turn is None:
-        shown = [subjects.observed(rows[i]) for i in subjects.verifying if i in rows]
-        turn = max(shown, default=-1) + 1
-        own = {*_dated_fix_turns(case), mitigation_attempt_turn(case)}
     seen: dict = {}
-    for e in rows.values():
+    for e in subjects.rows.values():
         observed = subjects.observed(e)
         if subjects.subject(e) != SUBJECT_PROBLEM or observed < turn:
             continue
         if e.category == EvidenceCategory.SYMPTOM_EVIDENCE:
-            if observed in own or (end is not None and observed > end):
+            if observed == turn or (end is not None and observed > end):
                 continue
         elif end is not None and observed >= end:
             continue
-        if observed >= seen.get(e.category, (observed,))[0]:
-            seen[e.category] = (observed, e.evidence_id)
-    gone = seen.get(EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE, (None, None))
-    if gone[0] is not None:
-        gone = (gone[0], _relief_row(subjects, gone[0]).evidence_id)
-    return gone, seen.get(EvidenceCategory.SYMPTOM_EVIDENCE, (None, None))
+        seen[e.category] = max(seen.get(e.category, observed), observed)
+    return (
+        seen.get(EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE),
+        seen.get(EvidenceCategory.SYMPTOM_EVIDENCE),
+    )
 
 
 def mitigation_attempt_turn(case: "Case") -> int | None:
