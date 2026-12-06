@@ -4,6 +4,8 @@ with main's policy for it in each reader. Census v2 pins each key, with its
 own value, through the three readers at main's reading, and every one-cell
 change the test generates is caught by a census row or the table's rule."""
 
+import hashlib
+
 import pytest
 
 from faultmaven.infrastructure.security import secret_patterns
@@ -41,14 +43,13 @@ def _rows(value, text, extractor, placeholder, keys):
 #: (key, value, the text entity type, the extractor reads it, the dict
 #: placeholder), each at main's reading.
 CENSUS = [
-    *_rows(S, None, False, None, "RABBITMQ_DEFAULT_PASS RABBITMQ_PASS SMTP_PASS DB_PASS "
-           "MAIL_PASS EMAIL_HOST_PASS auth_pass smtp.pass mail.smtp.pass pass PASSCODE "
-           "userpass DB_PSWD bind_pw DB_PW ldap.pw pw PW bindpw TS_AUTHKEY psk _auth "
-           "credentials_file monkey"),
+    *_rows(S, None, False, None, "auth_pass smtp.pass mail.smtp.pass pass userpass DB_PSWD "
+           "bind_pw DB_PW ldap.pw pw PW bindpw psk _auth credentials_file monkey DB_PASS_FILE "
+           "X_PASS_RATE DB_PASS_OLD DB_PASS2 passcode_old passcode2 authkey accountkey"),
     *_rows("done", None, False, None, "first_pass"),
-    *_rows("http://backend:8080", None, False, None, "nginx_proxy_pass PROXY_PASS"),
+    *_rows("http://backend:8080", None, False, None, "nginx_proxy_pass"),
     *_rows("0.98", None, False, None, "test_pass_rate"),
-    *_rows("12", None, False, None, "TEST_PASS max_pw"),
+    *_rows("12", None, False, None, "max_pw"),
     *_rows("enabled", None, False, None, "ssl_pass_through two-pass"),
     *_rows("all", None, False, None, "tests_pass"),
     *_rows("ok", None, False, None, "health_check.pass"),
@@ -57,24 +58,22 @@ CENSUS = [
     *_rows("true", None, False, None, "BYPASS"),
     *_rows("3", None, False, None, "PASSED kernel.pw"),
     *_rows(S, None, True, _KEY, "credentials CREDENTIALS DB_CREDENTIALS ldap.bind.credentials "
-           "java.naming.security.credentials credential private_key PRIVATE_KEY PrivateKey "
-           "encryption_key ENCRYPTION_KEY signing_key access_key ACCESS_KEY shared_access_key "
-           "signingkey_id"),
+           "java.naming.security.credentials credential signingkey_id access_key_id "
+           "private_key_id"),
     *_rows("include", None, True, _KEY, "credentials"),
     *_rows("same-origin", None, True, _KEY, "credentials"),
     *_rows("github-token", None, True, _KEY, "credentialsId"),
     *_rows("Ec2InstanceMetadata", None, True, _KEY, "credential_source"),
     *_rows("/var/secrets/key.json", None, True, _KEY, "GOOGLE_APPLICATION_CREDENTIALS"),
     *_rows("none", None, False, _KEY, "credentials"),
-    *_rows(S, None, False, _KEY, "master_key MASTER_KEY license_key NEW_RELIC_LICENSE_KEY "
-           "APP_KEY DD_APP_KEY AUTH_KEY AccountKey account_key SHARED_KEY CONSUMER_KEY "
-           "HMAC_KEY JWT_KEY SESSION_KEY DEPLOY_KEY PresharedKey private_key_ref apikey.x "
-           "accesskey.x privatekey.x key.x"),
+    *_rows(S, None, False, _KEY, "AccountKey private_key_ref apikey.x accesskey.x "
+           "privatekey.x key.x master_key_ref license_key_name deploy_key_arn "
+           "session_key_path jwt_key_file hmac_key_id app_key"),
     *_rows("arn:aws:kms:us-east-1:111122223333:key/1234", None, True, _KEY, "encryption_key_id"),
     *_rows("alias/aws/s3", None, False, _KEY, "kms_master_key_id"),
     *_rows("2f1a", None, True, _KEY, "signing_key_id"),
     *_rows("/etc/gateway/tls/client/tls.key", None, True, _KEY, "private_key"),
-    *_rows("server.key", None, True, _KEY, "private_key"),
+    *_rows("server.key", "SECRET", True, _KEY, "private_key"),
     *_rows("/etc/ssl/k.pem", None, False, _KEY, "private_key_path"),
     *_rows("user_42", None, False, _KEY, "primary_key partition_key routing_key cache_key "
            "public_key sort_key idempotency_key"),
@@ -102,7 +101,7 @@ CENSUS = [
     *_rows("monitoring/grafana-admin", None, True, _TOK, "token"),
     # Each needed by a narrowing of a word, a list or a guard.
     *_rows(S, "API_KEY", True, _KEY, "api-key"), *_rows(S, "PASSWORD", True, _PW, "passwd"),
-    *_rows(S, "SECRET", True, _SEC, "secretkey"), *_rows(S, None, True, _KEY, "private-key"),
+    *_rows(S, "SECRET", True, _SEC, "secretkey"), *_rows(S, "SECRET", True, _KEY, "private-key"),
     *_rows(S, None, False, _PW, "password_mode pwd_mode"),
     *_rows(S, None, False, _SEC, "secret_ref secret_accessor secret_name secret_arn"),
     *_rows(S, None, False, _TOK, "token_policies token_type token_file token_id token_count "
@@ -112,6 +111,25 @@ CENSUS = [
     *_rows("monitoring/grafana-admin", "API_KEY", True, _KEY, "api_key"),
     *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "password"),
     *_rows("5123", "SECRET", False, _SEC, "secret-key secret_key secretkey"),
+    # The words the table adds (#3276): `*_PASS` and `passcode` where the key
+    # ends at the word, and the `*_key` words in text, each reader alike.
+    *_rows(S, "PASSWORD", True, _PW, "RABBITMQ_DEFAULT_PASS RABBITMQ_PASS SMTP_PASS DB_PASS "
+           "MAIL_PASS EMAIL_HOST_PASS PASSCODE DB_PASS_ user_passcode"),
+    *_rows("http://backend:8080", "PASSWORD", True, _PW, "PROXY_PASS"),
+    *_rows("12", None, False, _PW, "TEST_PASS"),
+    *_rows(S, "SECRET", True, _KEY, "private_key PRIVATE_KEY PrivateKey encryption_key "
+           "ENCRYPTION_KEY encryption-key signing_key access_key ACCESS_KEY shared_access_key "
+           "shared-access-key master_key MASTER_KEY masterkey license_key "
+           "NEW_RELIC_LICENSE_KEY APP_KEY APPKEY DD_APP_KEY AUTH_KEY AUTHKEY TS_AUTHKEY "
+           "account_key account-key SHARED_KEY sharedkey CONSUMER_KEY consumer-key HMAC_KEY "
+           "JWT_KEY SESSION_KEY DEPLOY_KEY PresharedKey preshared_key"),
+    *_rows("RS256", "SECRET", False, _KEY, "signing_key"),
+    *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "DB_PASS"),
+    *_rows("<a>b", None, True, _KEY, "license_key private_key"),
+    *_rows("alias/my-kms-key", None, True, _KEY, "encryption_key license_key"),
+    *_rows("/etc/x/lic.key", None, False, _KEY, "license_key"),
+    *_rows("/etc/x/lic.key", None, False, None, "masterkey"),
+    *_rows(S, None, False, _KEY, "private_key_path"),
 ]  # fmt: skip
 
 
@@ -153,11 +171,11 @@ def test_each_reader_reads_a_key_word_as_main_did(
 
 def _holds_no_value_where_unread(table) -> bool:
     """A column a reader does not read holds no value: a row the key rules
-    and text do not read has no word and no descriptive list."""
+    and text do not read has no word and no descriptive list (a word with
+    none ends its key, #3276)."""
     return all(
-        (w.word is None)
-        == (w.descriptive is None)
-        == (w.text is None and w.extractor is None and w.rule is None)
+        (w.word is None) == (w.text is None and w.extractor is None and w.rule is None)
+        and (w.word is not None or w.descriptive is None)
         for w in table
     )
 
@@ -168,18 +186,27 @@ def test_a_column_a_reader_does_not_read_holds_no_value():
 
 def _parse(expr, at=0):
     """``expr`` (a key word or a descriptive list) as alternatives, each a
-    list of [atom, optional]: an atom is a literal, a `[...]` class (a set)
-    or a `(?:...)` group (its alternatives); `(?!)` is one literal."""
+    list of [atom, optional]: an atom is a literal, a `[...]` class (a set;
+    one holding a range is a literal), a `(?:...)` group (its alternatives),
+    a `(?-i:...)` group (a tuple of its opener and alternatives), or a
+    lookbehind, a literal; `(?!)` is one literal."""
     alts, seq = [], []
     while at < len(expr) and expr[at] != ")":
         if expr.startswith("(?!)", at):
             atom, at = "(?!)", at + 4
-        elif expr.startswith("(?:", at):
-            atom, at = _parse(expr, at + 3)
+        elif expr.startswith("(?<=", at):
+            end = expr.index(")", at)
+            atom, at = expr[at : end + 1], end + 1
+        elif expr.startswith("(?:", at) or expr.startswith("(?-i:", at):
+            opener = expr[at : expr.index(":", at) + 1]
+            atom, at = _parse(expr, at + len(opener))
+            atom = atom if opener == "(?:" else (opener, atom)
             at += 1
         elif expr[at] == "[":
             end = expr.index("]", at)
-            atom, at = set(expr[at + 1 : end]), end + 1
+            body = expr[at + 1 : end]
+            ranged = "-" in body.strip("-")
+            atom, at = expr[at : end + 1] if ranged else set(body), end + 1
         elif expr[at] == "|":
             alts.append(seq)
             seq, at = [], at + 1
@@ -196,6 +223,8 @@ def _show(alts) -> str:
     def atom(a):
         if isinstance(a, set):
             return "[" + "".join(sorted(a, key="_-".find)) + "]"
+        if isinstance(a, tuple):
+            return a[0] + _show(a[1]) + ")"
         return "(?:" + _show(a) + ")" if isinstance(a, list) else a
 
     return "|".join("".join(atom(a) + "?" * o for a, o in seq) for seq in alts)
@@ -219,6 +248,10 @@ def _narrowings(alts):
                 yield from (put([atom - {c}, optional]) for c in sorted(atom))
             if isinstance(atom, list):
                 yield from (put([inner, optional]) for inner in _narrowings(atom))
+            if isinstance(atom, tuple):
+                yield from (
+                    put([(atom[0], inner), optional]) for inner in _narrowings(atom[1])
+                )
 
 
 def _others(value, choices):
@@ -230,7 +263,9 @@ def _mutations():
     narrowing of a word or a descriptive list (a missing list gains `id`),
     every other value of each guard, placeholder and entity type, the text
     family moved off its trigger or dropped (or one added where there is
-    none), each token dropped and one added."""
+    none), an added family's guard each dropped, its own descriptive list
+    narrowed and its reach one short (on its first row), each token dropped and one added.
+    """
     entity_types = ("API_KEY", "PASSWORD", "SECRET", "TOKEN")
     for i, w in enumerate(secret_patterns.SECRET_KEY_WORDS):
         expressions = {
@@ -243,18 +278,27 @@ def _mutations():
             expressions["descriptive"] = ["id"]
         text = [TextFamily("SECRET", ("",), ())]
         if w.text:
+            guards = (
+                [tuple(g for g in w.text.guard if g != drop) for drop in w.text.guard]
+                if w.text.added
+                else _others(w.text.guard, ((), (NOT_A_PATH,), (NOT_A_K8S_REF,)))
+            )
             text = [None, w.text._replace(triggers=("zzz",))] + [
                 *(
                     w.text._replace(entity_type=e)
                     for e in _others(w.text.entity_type, entity_types)
                 ),
-                *(
-                    w.text._replace(guard=g)
-                    for g in _others(
-                        w.text.guard, ((), (NOT_A_PATH,), (NOT_A_K8S_REF,))
-                    )
-                ),
+                *(w.text._replace(guard=g) for g in guards),
             ]
+            if w.text.descriptive:
+                text += [
+                    w.text._replace(descriptive=_show(n))
+                    for n in _narrowings(_parse(w.text.descriptive)[0])
+                ]
+            if w.text.reach and w.text not in {
+                v.text for v in secret_patterns.SECRET_KEY_WORDS[:i]
+            }:
+                text.append(w.text._replace(reach=w.text.reach - 1))
         cells = {
             **expressions,
             "text": text,
@@ -282,7 +326,8 @@ def _families(table) -> dict:
     first: dict = {}
     for i, w in enumerate(table):
         if w.text:
-            first.setdefault((w.text, w.descriptive), i)
+            listed = w.descriptive if w.text.descriptive is None else w.text.descriptive
+            first.setdefault((w.text, listed), i)
     return {
         first[family]: (family, words)
         for family, words in secret_patterns.text_families().items()
@@ -360,3 +405,108 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
     if not _holds_no_value_where_unread(table):
         return
     assert _census_under(tuple(table), monkeypatch) != [tuple(r[2:]) for r in CENSUS]
+
+
+# --- the families the table adds (#3276) --------------------------------------
+
+#: Main's patterns (every one but the added families'), in order: entity type,
+#: expression, flags, triggers and scope, hashed. Moves only with a change to a
+#: pattern main reads, never with an added family.
+MAINS_DIGEST = "c23fd16113699657b6e2876bb0eb5087b795d66d099a3bf8fd08dd455d2b6a07"
+
+
+def _added() -> int:
+    """How many patterns the added families emit, last in the set."""
+    return sum(
+        len(secret_patterns._family(family, listed, words))
+        for (family, listed), words in secret_patterns.text_families().items()
+        if family.added
+    )
+
+
+def _mains(patterns) -> tuple:
+    return tuple(patterns[: len(SECRET_PATTERNS) - _added()]) + tuple(
+        patterns[len(SECRET_PATTERNS) :]
+    )
+
+
+def test_every_pattern_main_reads_is_byte_identical_to_mains():
+    """The added families only add second-phase patterns, after main's, and
+    each of main's is as main wrote it."""
+    added = SECRET_PATTERNS[len(SECRET_PATTERNS) - _added() :]
+    assert added and all(p.second_phase for p in added)
+    rows = [
+        (p.entity_type, p.regex.pattern, p.regex.flags, p.triggers, p.scope)
+        for p in _mains(SECRET_PATTERNS)
+    ]
+    assert hashlib.sha256(repr(rows).encode()).hexdigest() == MAINS_DIGEST
+
+
+_AWS = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+#: `AWS_SECRET_ACCESS_KEY` as #3174's, #3229's and #1980's tests write it.
+_AWS_TEXTS = [
+    form.format(k=key, v=value)
+    for key in ("AWS_SECRET_ACCESS_KEY", "aws_secret_access_key")
+    for form in FORMATS + ("--{k} {v}", "export {k}={v}", '{{"log": "{k}=\\"{v}\\""}}')
+    for value in (_AWS, S, "/etc/aws/key", "<a>b")
+] + [
+    'AWS_SECRET_ACCESS_KEY=\\"-abcdef)xoxb-1234-5678-abcdef -----BEGIN PRIVATE KEY\\"',
+    'AWS_SECRET_ACCESS_KEY\\":defghijklmnopqrstuvwxyz012345/-----BEGIN PRIVATE KEY-----',
+    "AWS_SECRET_ACCESS_KEY=a1b2c3d4e5f6g7h8i9j0,k1l2m3n4o5p6q7r8s9t0,token: hunter2 ok",
+    '-+AWS_SECRET_ACCESS_KEY=\\": \\"1\\txoxb-:hunter2',
+    "export AWS_SECRET_ACCESS_KEY=fakeSecretAccessKeyEXAMPLE0000000000031",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_aws_secret_access_key_keeps_mains_span_and_type(patterns):
+    """`access_key` inside it is an added word; main's spans and types stand."""
+    mains = _mains(patterns)
+    assert [
+        t for t in _AWS_TEXTS
+        if find_redaction_spans(t, patterns) != find_redaction_spans(t, mains)
+    ] == []  # fmt: skip
+
+
+#: The added key family built word-start (``_keys``): a trigger per word.
+_WORD_STARTS = ("private", "encryption", "signing", "access", "master", "license",
+                "consumer", "hmac", "jwt", "session", "deploy", "shared", "account",
+                "app", "auth")  # fmt: skip
+
+
+def _word_start(patterns) -> tuple:
+    (family, listed), words = next(
+        (f, w) for f, w in secret_patterns.text_families().items() if f[0].reach
+    )
+    anchored = secret_patterns._family(family, listed, words)
+    built = secret_patterns._family(
+        family._replace(triggers=_WORD_STARTS, reach=0), listed, words
+    )
+    swap = dict(zip(anchored, built, strict=True))
+    assert set(swap) <= set(patterns)
+    return tuple(swap.get(p, p) for p in patterns)
+
+
+_FLAG_FORMS = ("--{k} {v}", "me@example.com--{k} {v}", "x-{k} {v}", "-{k} {v}",
+               "[email]--{k} {v}", "run --{k} {v} --{k}={v}")  # fmt: skip
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_the_key_anchored_family_reads_what_its_word_start_build_reads(patterns):
+    """Anchored on `key` (``reach``), the family reads every census key, in
+    every census format and glued after a flag's `--`, as the same words
+    built with a trigger at each word's start read it: span and type."""
+    built = _word_start(patterns)
+    keys = {row[0] for row in CENSUS} | {
+        k.replace("_", sep) for k in ("x_" + w + "_key" for w in _WORD_STARTS)
+        for sep in "_-"
+    }  # fmt: skip
+    differ = [
+        text
+        for key in sorted(keys)
+        for value in (S, "/etc/x.key", "<a>b", "RS256")
+        for form in FORMATS + _FLAG_FORMS
+        for text in [form.format(k=key, v=value)]
+        if find_redaction_spans(text, patterns) != find_redaction_spans(text, built)
+    ]
+    assert differ == []

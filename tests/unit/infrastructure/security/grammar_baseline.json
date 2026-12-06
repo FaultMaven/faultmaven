@@ -1,7 +1,7 @@
 {
  "accepted_losses": {},
  "accepted_not_idempotent": {},
- "base": "13125105217d84c45ff2dca6363205a730503a8f test(security): the grammar bar checks idempotency per replace shape (bare [REDACTED] included) and fuzzes list and vendor-token families (#3289) (#3294)",
+ "base": "21a0da0baba01c5f8db7fe0f6601378d4034184b refactor(security): the secret key words are stated once, with each reader's policy, and every reader reproduces main (part of #3276) (#3309)",
  "not_idempotent": {"sanitizer": {"070eb243": ["bare"], "0a145b87": ["marker"], "8fc4a1e2": ["bare"], "bcd06551": ["bare"]}, "secret": {"070eb243": ["bare"], "0a145b87": ["marker"], "8fc4a1e2": ["bare"], "bcd06551": ["bare"]}},
  "removed_rows": {},
  "spans": {
@@ -322,7 +322,7 @@
    "617dba9c": [[24, 39]],
    "61db8295": [[42, 57]],
    "62bd4912": [],
-   "62f41efb": [],
+   "62f41efb": [[29, 48]],
    "63198e59": [],
    "632c68fc": [],
    "635ff82f": [[22, 25]],
@@ -1114,7 +1114,7 @@
    "617dba9c": [[24, 39]],
    "61db8295": [[42, 57]],
    "62bd4912": [],
-   "62f41efb": [],
+   "62f41efb": [[29, 48]],
    "63198e59": [],
    "632c68fc": [],
    "635ff82f": [[22, 25]],

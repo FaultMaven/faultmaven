@@ -149,15 +149,16 @@ def _texts(seed: int) -> list:
 #: candidate's rank, after every pattern (``len(patterns)``), is left out: an
 #: added pattern moves it (#3174). #3291's glued scheme retypes one text's
 #: span (`?.https://user:pw@h…`, PASSWORD to CREDENTIAL_URL), every character
-#: still covered.
+#: still covered. #3276's `access_key` adds one text's decoded candidate (an
+#: `aws_secret_access_key=` value), its spans unchanged.
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
         "1d1bdea20cfb50b821da51bd487b9b756df2a830e3b69a621a809d5081314b7e",
-        "70584e3ecc59828448e7760f0f53a88f5c438dc45d1db772300d226cc00e003a",
+        "ba8babc526f780fc5648cc8c952e056840a047174c5ae162e1b8621308c78540",
     ),
     "sanitizer": (
         "d2ff1d372ca2595fe730eb3fecfd2a223efc5af7eb0b9ad70e79828d12a6f14a",
-        "3b30b46c4fa3768ffe3b583669280ed6d16cba4f9f5f5c38ded5c307d552c77a",
+        "9e31fbc9e6a42f1ba2ec8f256da34e5aeada1b82214b2417777847b81efee919",
     ),
 }
 

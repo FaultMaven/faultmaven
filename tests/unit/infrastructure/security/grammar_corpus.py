@@ -5,7 +5,8 @@ Each ``Row`` is text as a named format emits it: ``secrets`` are the
 substrings that are secrets (none for a negative), ``clear`` substrings that
 must stay in clear (a value's key: the substitution is value-only,
 ``case-scoped-pii-redaction.md:129``), and ``known`` the open issue a row
-fails under, or ``"(unplaced)"``. Rows were written from the formats before
+fails under, ``"(unplaced)"``, or ``"(named limit)"`` for a stated limit
+(`credentials` in text, #3276). Rows were written from the formats before
 the grammar was run on them. Secret values are fakes; a token, a URL with
 credentials or a quoted keyed value is assembled (``+``, as
 ``test_secret_patterns_1980.py`` builds ``_SLACK_USER``), so no literal is
@@ -226,7 +227,7 @@ POSITIVES = [
         ("fake-pg-pass-12",), _DC),
     Row("    environment:\n      - MYSQL_ROOT_PASSWORD=fake-root-pass-13",
         ("fake-root-pass-13",), _DC),
-    Row("      RABBITMQ_DEFAULT_PASS: fake-rabbit-pass-14", ("fake-rabbit-pass-14",), _DC, known="#3276"),
+    Row("      RABBITMQ_DEFAULT_PASS: fake-rabbit-pass-14", ("fake-rabbit-pass-14",), _DC),
     Row("          password: fake-registry-pass-15", ("fake-registry-pass-15",), _GHA),
     Row("        env:\n          API_TOKEN: fake-api-token-16",
         ("fake-api-token-16",), _GHA),
@@ -295,7 +296,7 @@ POSITIVES = [
         "fake-pass-36", ("fake-pass-36",), _JV),
     Row("javax.naming.AuthenticationException: [LDAP: error code 49]; "
         "java.naming.security.credentials=fake-ldap-pass-37",
-        ("fake-ldap-pass-37",), _JV, known="#3276"),
+        ("fake-ldap-pass-37",), _JV, known="(named limit)"),
     # #3174: a vendor token under no secret-named key.
     Row("Ready! Your webhook signing secret is " + WHSEC + " (^C to quit)", (WHSEC,), _SH),
     Row("    environment:\n      SENDGRID_KEY: " + SENDGRID, (SENDGRID,), _DC),

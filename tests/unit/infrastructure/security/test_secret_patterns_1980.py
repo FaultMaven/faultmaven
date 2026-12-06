@@ -2007,12 +2007,14 @@ def test_a_run_of_underscores_or_dashes_before_the_separator_is_read(text):
 def test_each_family_reads_a_suffix_after_mains_patterns():
     """#3201: each keyed family is main's three patterns (its block pattern
     with #3224's exemption), then its three suffix patterns, so main's wins a
-    tie (`password_=x` is read by both, once)."""
+    tie (`password_=x` is read by both, once). The families the table adds
+    (#3276) follow, all second-phase."""
     families = [
         i for i, p in enumerate(SECRET_PATTERNS) if p.names_a_value and p.then is None
     ]
-    assert len(families) == 30
-    for start in families[::6]:
+    assert len(families) == 39
+    assert all(SECRET_PATTERNS[i].second_phase for i in families[30:])
+    for start in families[:30:6]:
         six = SECRET_PATTERNS[start : start + 6]
         assert [p.second_phase for p in six] == [False] * 3 + [True] * 3
         assert len({(p.entity_type, p.triggers) for p in six}) == 1

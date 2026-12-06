@@ -938,6 +938,14 @@ class KeyWord(NamedTuple):
     tokens: Tuple[str, ...] = ()
 
 
+#: The families the table adds (#3276): upper-case `*_PASS` and `passcode`,
+#: whose key ends at the word, and the `*_key` words, read from their trigger
+#: `key` back to `encryption-` (``reach``), with ``KEY_DESCRIPTIVE`` and
+#: `id` in text, and not a path, a PEM header or placeholder, or a Kubernetes
+#: `namespace/name`.
+_ADDED_PASSWORD = TextFamily("PASSWORD", ("pass",), (), added=True)
+_ADDED_KEY = TextFamily("SECRET", ("key",), (NOT_A_PATH, NOT_A_PEM, NOT_A_K8S_REF),
+                        KEY_DESCRIPTIVE + "|id", True, len("encryption-"))  # fmt: skip
 _PW, _SEC, _TOK, _KEY = PLACEHOLDERS = (
     "[PASSWORD_REDACTED]", "[SECRET_REDACTED]", "[TOKEN_REDACTED]", "[KEY_REDACTED]"
 )  # fmt: skip
@@ -954,6 +962,7 @@ SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
             ANY, _KEY, ANY, ("apikey",)),
     KeyWord("password|passwd|passphrase", PASSWORD_DESCRIPTIVE,
             TextFamily("PASSWORD", ("pass",), ()), ANY, _PW, ANY, ("password", "passwd")),
+    KeyWord("(?-i:(?<=[A-Z0-9]_)PASS)|passcode", None, _ADDED_PASSWORD, ANY, _PW, ANY),
     KeyWord("pwd", PASSWORD_DESCRIPTIVE, TextFamily("PASSWORD", ("pwd",), (NOT_A_PATH,)),
             NOT_A_PATH, _PW, NOT_A_PATH, ("pwd",)),
     KeyWord(r"secret(?:[_-]?key)?", SECRET_DESCRIPTIVE,
@@ -962,8 +971,11 @@ SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
     KeyWord("token", TOKEN_DESCRIPTIVE, TextFamily("TOKEN", ("token",), (NOT_A_K8S_REF,)),
             ANY, _TOK, ANY, ("token", "accesstoken", "authtoken")),
     KeyWord("credentials?", CREDENTIALS_DESCRIPTIVE, None, ANY, _KEY, ANY),
-    KeyWord(r"(?:access|private|signing|encryption)[_-]?key", KEY_DESCRIPTIVE, None,
+    KeyWord(r"(?:access|private|signing|encryption)[_-]?key", KEY_DESCRIPTIVE, _ADDED_KEY,
             ANY, _KEY, ANY, ("accesskey", "privatekey")),
+    KeyWord(r"(?:master|license|consumer|hmac|jwt|session|deploy|shared)[_-]?key"
+            r"|account[_-]key|(?-i:(?:APP|AUTH)_?KEY)",
+            KEY_DESCRIPTIVE + "|id", _ADDED_KEY, NOT_A_PATH, _KEY, NOT_A_PATH),
     KeyWord(None, None, None, None, _KEY, None, ("key",)),
 )  # fmt: skip
 if any(
