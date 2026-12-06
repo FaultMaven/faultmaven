@@ -242,6 +242,72 @@ _RELABELLED = {
 }
 
 
+#: #3299: each case whose verified problem's terminal record states its last
+#: observation, by what that turn shows. Absent: no line. A relief pasted with
+#: the verifying row (turn 1) shows both; a verifying row alone, present.
+_OBSERVED = {
+    **dict.fromkeys(
+        (
+            "closed_mitigated_fixes",
+            "closed_mitigation_sufficient",
+            "closed_rca_infeasible",
+            "resolved_two_roots_2500",
+        ),
+        "gone",
+    ),
+    **dict.fromkeys(
+        (
+            "relapsed_closed",
+            "closed_solution_deferred",
+            "resolved_cause_leg_only",
+            "resolved_pre_2a",
+        ),
+        "present",
+    ),
+    **dict.fromkeys(
+        (
+            "closed_resolution_declined",
+            "closed_resolution_declined_mitigated",
+            "resolved",
+            "resolved_applied",
+            "resolved_mitigated",
+            "resolved_stop_gap",
+        ),
+        "both",
+    ),
+    "closed_restatement_held": "none",
+}
+
+
+def _observed(report: str, name: str, case) -> str:
+    """#3299: the H1 names the summary and the case follows it; then the
+    problem's last observation directly under the statement in force, before
+    any "Originally reported as" line."""
+    head, rest = report.split("\n", 1)
+    kind, title = head.removeprefix("# ").split(": ", 1)
+    report = f"# {kind}\n\n**Case:** {title}\n{rest}"
+    if name not in _OBSERVED:
+        return report
+    p = case.progress.outcome.problem
+    turn, gone, present = (
+        p.last_observed_turn,
+        p.last_observed_gone_row_id,
+        p.last_observed_present_row_id,
+    )
+    line = {
+        "none": "The record binds no observation to this problem.",
+        "gone": f"Last observed at turn {turn}: no longer present (`{gone}`).",
+        "present": f"Last observed at turn {turn}: present (`{present}`).",
+        "both": f"Last observed at turn {turn}: that turn's data shows the problem "
+        f"both present (`{present}`) and no longer present (`{gone}`).",
+    }[_OBSERVED[name]]
+    statement = (
+        f"## Problem Statement\n\n{case.description or 'No description provided.'}\n\n"
+    )
+    at = report.index(statement) + len(statement)
+    return f"{report[:at]}{line}\n\n{report[at:]}"
+
+
 def _relabelled(report: str) -> str:
     for old, new in _RELABELLED.items():
         report = report.replace(
@@ -257,7 +323,7 @@ def test_each_case_reports_what_main_did_but_for_the_stated_differences(name):
     if name in _STATED:
         want["report"] = _STATED[name](want["report"], case)
         assert want != ORACLE[name], "premise: a stated difference"
-    want["report"] = _relabelled(want["report"])
+    want["report"] = _observed(_relabelled(want["report"]), name, case)
     assert corpus.render(case) == want
 
 
@@ -441,8 +507,11 @@ def test_no_terminal_record_is_logged_counted_and_qualifies_nothing(
     warned = [
         r for r in caplog.records if r.name == logger and r.levelno == logging.WARNING
     ]
-    assert len(warned) == 1 and case.case_id in warned[0].getMessage()
-    assert counter.at == [WritePoint.READ]
+    # #3299: a shape-5 record's problem last observation is unread too.
+    reads = 2 if name == "declined_shape_5" else 1
+    assert len(warned) == reads
+    assert all(case.case_id in r.getMessage() for r in warned)
+    assert counter.at == [WritePoint.READ] * reads
     assert _CITED not in section
 
 
@@ -456,7 +525,7 @@ def test_a_shape_5_resolved_record_still_reads(monkeypatch):
     counter = _Counted()
     monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
     assert _CITED in _section(case)
-    assert counter.at == []
+    assert counter.at == [WritePoint.READ], "the problem last observation's (#3299)"
 
 
 def test_a_metrics_error_never_fails_the_report(monkeypatch):
@@ -703,7 +772,7 @@ def test_a_shape_5_declined_close_is_rewritten_with_its_own_legs():
     assert stepped.resolution.confirmed_row_ids == legs
     for at in (WritePoint.BACKFILL, WritePoint.WRITE):
         folded = compute_case_outcome(old, case, at=at)
-        assert folded.shape == CURRENT_OUTCOME_SHAPE == 7
+        assert folded.shape == CURRENT_OUTCOME_SHAPE == 8
         assert folded.resolution.confirmed_row_ids == legs
         assert not folded.disagreements
     case.progress.outcome = folded
@@ -722,7 +791,7 @@ def test_a_shape_5_declined_close_keeps_its_milestones_and_line(monkeypatch):
     shown = ", ".join(m.replace("_", " ") for m in record.milestones_shown)
     assert record.milestones_shown, "premise"
     assert f"milestones reached: {shown}." in report
-    assert counter.at == [WritePoint.READ]
+    assert counter.at == [WritePoint.READ] * 2, "and the last observation's (#3299)"
     assert _CITED not in report
 
 
@@ -735,7 +804,7 @@ def test_a_declined_close_rendered_as_a_resolution_summary_takes_the_gate(
     counter = _Counted()
     monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
     report = asyncio.run(_svc()._generate_resolution_summary(case, {}))
-    assert counter.at == [WritePoint.READ]
+    assert counter.at == [WritePoint.READ] * 2, "and the last observation's (#3299)"
     assert _CITED not in report
 
 

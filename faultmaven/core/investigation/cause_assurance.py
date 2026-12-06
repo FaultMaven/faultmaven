@@ -2459,10 +2459,27 @@ def _relief_span(row) -> timedelta | None:
     return span if span >= MITIGATION_SPAN_FLOOR else None
 
 
+_NO_TIME = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def reading_order(row) -> tuple:
+    """One total order over a turn's readings, independent of the order the
+    case's evidence was loaded in (#3299): dated by its coverage
+    (``_dated_by_its_coverage``), then that coverage's end, then the time the
+    row was recorded, then its id. The latest is the one a reader cites."""
+    dated = _dated_by_its_coverage(row)
+    recorded = getattr(row, "collected_at", None)
+    return (
+        dated,
+        _as_utc(row.coverage_end_ts) if dated else _NO_TIME,
+        _as_utc(recorded) if recorded is not None else _NO_TIME,
+        row.evidence_id,
+    )
+
+
 def _relief_row(subjects: "SubjectIndex", turn: int):
-    """The bound relief row observed at ``turn``: of those its coverage dates
-    (``_dated_by_its_coverage``), the one ending latest, else the last in the
-    case's order (C10)."""
+    """The bound relief row observed at ``turn``, the latest by
+    ``reading_order`` (C10), or None."""
     rows = [
         e
         for e in subjects.rows.values()
@@ -2470,10 +2487,7 @@ def _relief_row(subjects: "SubjectIndex", turn: int):
         and subjects.subject(e) == SUBJECT_PROBLEM
         and subjects.observed(e) == turn
     ]
-    dated = [e for e in rows if _dated_by_its_coverage(e)]
-    if dated:
-        return max(reversed(dated), key=lambda e: _as_utc(e.coverage_end_ts))
-    return rows[-1] if rows else None
+    return max(rows, key=reading_order, default=None)
 
 
 def mitigation_observation(

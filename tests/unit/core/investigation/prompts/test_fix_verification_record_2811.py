@@ -776,6 +776,11 @@ _ADDED_BY_SHAPE = {
     6: (),
     # #3140 S4c-2a.
     7: ((None, "reported_change_turns"),),
+    # #3299.
+    8: tuple(
+        ("problem", f"last_observed_{f}")
+        for f in ("turn", "gone_row_id", "present_row_id")
+    ),
 }
 
 
