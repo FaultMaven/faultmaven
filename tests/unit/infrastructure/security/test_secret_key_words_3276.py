@@ -1,8 +1,8 @@
-"""#3276: every secret key word some reader reads is stated once
-(``SECRET_KEY_WORDS``), with main's policy for it in each reader: the text
-grammar, the config extractor's key rule and the sanitizer's dict keys.
-Census v2 pins each key, with its own value, through the three readers at
-main's reading, and every cell of the table is needed by a census row."""
+"""#3276: every word of the keyed text families, the config extractor's key
+rule and the sanitizer's dict keys is stated once (``SECRET_KEY_WORDS``),
+with main's policy for it in each reader. Census v2 pins each key, with its
+own value, through the three readers at main's reading, and every one-cell
+change the test generates is caught by a census row or the table's rule."""
 
 import pytest
 
@@ -10,6 +10,7 @@ from faultmaven.infrastructure.security import secret_patterns
 from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secret_patterns import (
     ANY,
+    NOT_A_K8S_REF,
     NOT_A_PATH,
     PLACEHOLDERS,
     SANITIZER_PATTERNS,
@@ -99,6 +100,18 @@ CENSUS = [
     *_rows(S, None, False, _TOK, "token_ttl token.x accesstoken.x authtoken.x"),
     *_rows("monitoring/grafana-admin", None, True, _SEC, "secret"),
     *_rows("monitoring/grafana-admin", None, True, _TOK, "token"),
+    # Each needed by a narrowing of a word, a list or a guard.
+    *_rows(S, "API_KEY", True, _KEY, "api-key"), *_rows(S, "PASSWORD", True, _PW, "passwd"),
+    *_rows(S, "SECRET", True, _SEC, "secretkey"), *_rows(S, None, True, _KEY, "private-key"),
+    *_rows(S, None, False, _PW, "password_mode pwd_mode"),
+    *_rows(S, None, False, _SEC, "secret_ref secret_accessor secret_name secret_arn"),
+    *_rows(S, None, False, _TOK, "token_policies token_type token_file token_id token_count "
+           "token_limit token_budget"),
+    *_rows(S, None, False, None, "credentials_path"),
+    *_rows(S, None, False, _KEY, "private_key_name private_key_arn private_key_file"),
+    *_rows("monitoring/grafana-admin", "API_KEY", True, _KEY, "api_key"),
+    *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "password"),
+    *_rows("5123", "SECRET", False, _SEC, "secret-key secret_key secretkey"),
 ]  # fmt: skip
 
 
@@ -153,38 +166,112 @@ def test_a_column_a_reader_does_not_read_holds_no_value():
     assert _holds_no_value_where_unread(secret_patterns.SECRET_KEY_WORDS)
 
 
-def _flip(guard):
-    return {None: ANY, ANY: NOT_A_PATH, NOT_A_PATH: ANY}[guard]
+def _parse(expr, at=0):
+    """``expr`` (a key word or a descriptive list) as alternatives, each a
+    list of [atom, optional]: an atom is a literal, a `[...]` class (a set)
+    or a `(?:...)` group (its alternatives); `(?!)` is one literal."""
+    alts, seq = [], []
+    while at < len(expr) and expr[at] != ")":
+        if expr.startswith("(?!)", at):
+            atom, at = "(?!)", at + 4
+        elif expr.startswith("(?:", at):
+            atom, at = _parse(expr, at + 3)
+            at += 1
+        elif expr[at] == "[":
+            end = expr.index("]", at)
+            atom, at = set(expr[at + 1 : end]), end + 1
+        elif expr[at] == "|":
+            alts.append(seq)
+            seq, at = [], at + 1
+            continue
+        else:
+            atom, at = expr[at], at + 1
+        optional = expr.startswith("?", at)
+        seq.append([atom, optional])
+        at += optional
+    return alts + [seq], at
+
+
+def _show(alts) -> str:
+    def atom(a):
+        if isinstance(a, set):
+            return "[" + "".join(sorted(a, key="_-".find)) + "]"
+        return "(?:" + _show(a) + ")" if isinstance(a, list) else a
+
+    return "|".join("".join(atom(a) + "?" * o for a, o in seq) for seq in alts)
+
+
+def _narrowings(alts):
+    """Each one-step narrowing: an alternative dropped, a class member
+    dropped, an optional atom dropped or made required; nested too."""
+    for i, seq in enumerate(alts):
+        if len(alts) > 1:
+            yield alts[:i] + alts[i + 1 :]
+        for j, (atom, optional) in enumerate(seq):
+
+            def put(*new, i=i, j=j):
+                return alts[:i] + [seq[:j] + list(new) + seq[j + 1 :]] + alts[i + 1 :]
+
+            if optional:
+                yield put()
+                yield put([atom, False])
+            if isinstance(atom, set) and len(atom) > 1:
+                yield from (put([atom - {c}, optional]) for c in sorted(atom))
+            if isinstance(atom, list):
+                yield from (put([inner, optional]) for inner in _narrowings(atom))
+
+
+def _others(value, choices):
+    return [c for c in choices if c != value]
 
 
 def _mutations():
-    """Each cell of each row changed, one at a time: (id, row, field, value)."""
+    """Every one-cell change of the table this test generates: each
+    narrowing of a word or a descriptive list (a missing list gains `id`),
+    every other value of each guard, placeholder and entity type, the text
+    family moved off its trigger or dropped (or one added where there is
+    none), each token dropped and one added."""
+    entity_types = ("API_KEY", "PASSWORD", "SECRET", "TOKEN")
     for i, w in enumerate(secret_patterns.SECRET_KEY_WORDS):
-        words = (w.descriptive or "").split("|")
+        expressions = {
+            field: (
+                [_show(n) for n in _narrowings(_parse(value)[0])] if value else ["key"]
+            )
+            for field, value in (("word", w.word), ("descriptive", w.descriptive))
+        }
+        if w.descriptive in (None, "(?!)"):
+            expressions["descriptive"] = ["id"]
+        text = [TextFamily("SECRET", ("",), ANY)]
+        if w.text:
+            text = [None, w.text._replace(triggers=("zzz",))] + [
+                *(
+                    w.text._replace(entity_type=e)
+                    for e in _others(w.text.entity_type, entity_types)
+                ),
+                *(
+                    w.text._replace(guard=g)
+                    for g in _others(w.text.guard, (ANY, NOT_A_PATH, NOT_A_K8S_REF))
+                ),
+            ]
         cells = {
-            "word": [w.word + "x" if w.word else "key"],
-            "descriptive": [
-                "id" if w.descriptive in (None, "(?!)") else "|".join(words[1:]) or "(?!)"
-            ],
-            "text": (
-                [TextFamily("SECRET", ("",), "")]
-                if w.text is None
-                else [
-                    None,
-                    w.text._replace(entity_type="BOGUS"),
-                    w.text._replace(triggers=("zzz",)),
-                    w.text._replace(guard="" if w.text.guard else secret_patterns._NOT_A_PATH),
-                ]
-            ),
-            "extractor": [_flip(w.extractor)] + ([None] if w.extractor else []),
-            "placeholder": [PLACEHOLDERS[(PLACEHOLDERS.index(w.placeholder) + 1) % 4]],
-            "rule": [_flip(w.rule)] + ([None] if w.rule is not None else []),
+            **expressions,
+            "text": text,
+            "extractor": _others(w.extractor, (None, ANY, NOT_A_PATH)),
+            "placeholder": _others(w.placeholder, PLACEHOLDERS),
+            "rule": _others(w.rule, (None, ANY, NOT_A_PATH)),
             "tokens": [w.tokens + ("monkey",)]
             + [tuple(t for t in w.tokens if t != drop) for drop in w.tokens],
         }  # fmt: skip
         for field, values in cells.items():
-            for n, value in enumerate(values):
-                yield pytest.param(i, field, value, id=f"{i}-{field}-{n}")
+            for value in values:
+                yield pytest.param(i, field, value, id=f"{i}-{field}-{value}")
+
+
+def test_the_expression_reader_round_trips_every_table_expression():
+    for w in secret_patterns.SECRET_KEY_WORDS:
+        for value in (w.word, w.descriptive):
+            if value:
+                assert _show(_parse(value)[0]) == value
 
 
 def _families(table) -> dict:
@@ -207,7 +294,8 @@ def _rebuilt_sets(full: dict, cut: dict) -> list:
     def keyed(entry):
         (family, descriptive), words = entry
         return secret_patterns._keyed(
-            family.entity_type, "|".join(words), family.triggers, family.guard,
+            family.entity_type, "|".join(words), family.triggers,
+            secret_patterns._TEXT_GUARDS[family.guard],
             descriptive,
         )  # fmt: skip
 
