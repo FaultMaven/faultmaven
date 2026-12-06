@@ -2049,6 +2049,13 @@ _KEYS_IN_A_SUFFIXED_VALUE = [
     ('token_old=password2="a b c"', ['password2="a b c']),
     ("password2:\n    Password1=", ["Password1="]),
     ("password_old: |\n  Mypassword=1x\n", ["Mypassword=1x"]),
+    # A suffixed key starting the value of one of its family, whose own value
+    # runs past that value's end: the view reads it (#3311).
+    (
+        "password2: password_passwordless: hunter2",
+        ["password_passwordless:", "hunter2"],
+    ),
+    ('password_old=password2="x y z"', ['password2="x y z"']),
 ]
 
 
@@ -2063,25 +2070,6 @@ def test_a_family_key_inside_a_suffixed_keys_value_keeps_both_reads(
             assert set(range(at, at + len(fragment))) <= covered, (fragment, text)
     if text.startswith("{"):  # a quoted value's quotes stay: still JSON
         json.loads(sanitizer.apply_regex_redaction(text, {}))
-
-
-#: Item 4 of the round-133 plan, a named limit: a suffixed key inside the
-#: value of a suffixed key of its family, whose own value runs past that
-#: value's end, is not read, as main leaves it (an inner read is quadratic
-#: uncapped). (text, the tail left in clear.)
-_NESTED_SUFFIXED = [
-    ("password2: password_passwordless: hunter2", " hunter2"),
-    ('password_old=password2="x y z"', ' y z"'),
-]
-
-
-@pytest.mark.parametrize("text,tail", _NESTED_SUFFIXED)
-def test_a_suffixed_key_in_a_suffixed_value_is_the_named_limit(text, tail):
-    """Lifting the limit fails this test: the tail is then redacted."""
-    assert text.endswith(tail)
-    (span,) = find_redaction_spans(text, SANITIZER_PATTERNS)
-    assert span.end == len(text) - len(tail)
-    assert _covered(text, _mains(SANITIZER_PATTERNS)) <= set(range(span.end))
 
 
 def _covered(text: str, patterns) -> set:
@@ -2102,8 +2090,11 @@ def _mains(patterns) -> tuple:
 #: Lines a one-pass union of main's and the suffix patterns loses a span main
 #: found on (the round-133 design critique, point 1): the suffixed value
 #: masks `mysql`, which main's masked round reads once the address or key
-#: before it is a stand-in.
+#: before it is a stand-in. Since #3311 the view reads a value that starts
+#: with a trigger again (`10.0.0.5mysql`, `AKIA…mysql`), so only the first
+#: line, whose address the sanitizer set reads, still shows it.
 _UNION_LOSSES = [
+    "password2=00:1a:2b:3c:4d:5emysql -phunter2",
     "password2=10.0.0.5mysql -phunter2",
     "password2=AKIAIOSFODNN7EXAMPLEmysql -phunter2",
 ]
@@ -2139,7 +2130,7 @@ def test_the_suffix_read_never_narrows_mains(patterns):
     union = tuple(dataclasses.replace(p, suffix=False) for p in patterns)
     assert [
         text for text in _UNION_LOSSES if _covered(text, mains) - _covered(text, union)
-    ] == _UNION_LOSSES[1 if patterns is SECRET_PATTERNS else 0 :]
+    ] == _UNION_LOSSES[: patterns is SANITIZER_PATTERNS]
 
 
 def test_each_pattern_set_gets_its_own_phases():
@@ -2394,6 +2385,14 @@ _ESCAPE_BEFORE = re.compile(r"(?<=\\[ntr])|(?<=%[0-9A-Fa-f]{2})")
 _KEY_WORD = re.compile(
     "|".join(re.escape(t) for p in SANITIZER_PATTERNS for t in p.triggers), re.I
 )
+#: A key's word and separator right before a value (#3311).
+_KEY_AND_SEPARATOR = re.compile(r"""([\w.-]+)["']?[ \t]*(=>?|:)[ \t]*\Z""")
+
+
+def _a_keys_value(text: str, start: int) -> bool:
+    """Whether ``start`` starts the value of a key holding a trigger."""
+    before = _KEY_AND_SEPARATOR.search(text[:start])
+    return before is not None and _KEY_WORD.search(before.group(1)) is not None
 
 
 def _agrees_with_the_reference(text: str, patterns) -> bool:
@@ -2410,7 +2409,8 @@ def _view_faults(text: str, patterns, reference: list) -> list:
     """What the view (#3229) gets wrong, judged by the reference alone, never
     by how the view is written. A key a reference span swallowed starts a
     trigger's word after a character the stated limit does not join (not a
-    letter, digit, ``_``, ``.`` or ``-``). Every character the reference
+    letter, digit, ``_``, ``.`` or ``-``), or at the span's start when the
+    span is the value of a key holding a trigger (#3311). Every character the reference
     covers stays covered; a run of added characters starts after a
     span that swallowed a key (none is read from in front of one); and what
     the reference reads in the text from a span's last key on, past the span
@@ -2430,7 +2430,9 @@ def _view_faults(text: str, patterns, reference: list) -> list:
                 if _ESCAPE_BEFORE.match(text, key):
                     break
                 key -= 1
-            if span.start < key < span.end:
+            if span.start < key < span.end or (
+                key == span.start and _a_keys_value(text, key)
+            ):
                 keys.append(key)
         if keys:
             first = span.start if first is None else first

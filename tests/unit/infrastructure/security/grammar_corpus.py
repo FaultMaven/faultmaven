@@ -28,7 +28,6 @@ from typing import Callable, List, Optional, Sequence, Set, Tuple
 
 from tests.unit.infrastructure.security.test_secret_patterns_1980 import (
     _KEYS_IN_A_SUFFIXED_VALUE,
-    _NESTED_SUFFIXED,
     _UNION_LOSSES,
     NEGATIVE,
     POSITIVE,
@@ -331,7 +330,7 @@ def floor_texts() -> List[str]:
     return (
         NEGATIVE
         + [r[1] for r in POSITIVE]
-        + [t for t, _ in _KEYS_IN_A_SUFFIXED_VALUE + _NESTED_SUFFIXED]
+        + [t for t, _ in _KEYS_IN_A_SUFFIXED_VALUE]
         + _UNION_LOSSES
     )
 

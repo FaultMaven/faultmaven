@@ -993,6 +993,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         _I,
         ("private key",),
         scope="text",
+        keyless=True,
     ),
     _pattern(
         "PRIVATE_KEY",
@@ -1000,6 +1001,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         _I,
         ("private key",),
         scope="text",
+        keyless=True,
     ),
     # Connection URLs with a user (and password) before the host. The user
     # part never crosses whitespace — the former `[^@]+` ran on to the next
@@ -1997,15 +1999,41 @@ def _may_swallow(text: str) -> bool:
     return next(hits, None) is not None and next(hits, None) is not None
 
 
+#: A word, then a key's separator, ending where a span starts. A quoted value
+#: is read whole already, and its closing quote is no key's value.
+_KEY_BEFORE = re.compile(r"""([\w.-]++)["']?+[ \t]*+(?:=>?|:)[ \t]*+\Z""")
+
+
+_TO_A_BLANK = re.compile(r"\S*+")
+
+
+def _separator_before(text: str, keys: Any, view: str, span: RedactionSpan) -> int:
+    """Where the separator of a key holding a trigger starts, when ``span`` is
+    that key's whole value run (``user_token=``), so blanking it loses no read
+    past the span; otherwise -1."""
+    start = span.start
+    if _TO_A_BLANK.match(text, start, span.end + 1).end() != span.end:
+        return -1
+    before = _KEY_BEFORE.search(text, max(start - 80, 0), start)
+    if before is None or keys.search(view, before.start(1), before.end(1)) is None:
+        return -1
+    return before.end(1)
+
+
 def _swallowed(
-    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    spans: List[RedactionSpan],
+    decoded: bool = False,
 ) -> List[RedactionSpan]:
     """``spans`` settled with what ``_read`` finds in one view of ``text``
     (#3229): in each span, the part before the last trigger that starts in it
     (with the word it is in), and up to four characters before the span, is
     written as ``_masked`` writes a stand-in, then a blank (``<XX…X> ``), so a
     key a value run swallowed is a key again and nothing reads the stand-in. What the view finds from the first such key
-    on adds, naming a value. A text holding fewer than two triggers, or no
+    on adds, naming a value. A key that starts a span is a key again when the
+    span is the value of a key holding a trigger (#3311): that key's separator
+    is blanked, and nothing else. A text holding fewer than two triggers, or no
     such key, is not read again. The triggers are the shipped grammar's,
     whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
     an ungated set finds what its gated one does."""
@@ -2013,6 +2041,7 @@ def _swallowed(
         return spans
     keys, view = _keys_in(text)
     pieces: List[str] = []
+    blanked: Dict[int, int] = {}
     position = first = 0
     for span in spans:
         last = -1
@@ -2026,17 +2055,38 @@ def _swallowed(
             if _ESCAPED.match(text, key):  # ``\n``, ``%0A``: a boundary
                 break
             key -= 1
-        # Up to four characters before the span (the outer key's separator)
-        # join the stand-in, so the shortest is still ``<X> ``.
-        start = min(span.start, key - 4)
-        if last >= 0 and key > span.start and start >= position:
-            stand_in = "<" + "X" * (key - start - 3) + ">"
-            pieces += [text[position:start], stand_in, " "]
+        if last < 0:
+            continue
+        if key > span.start:
+            # Up to four characters before the span (the outer key's separator)
+            # join the stand-in, so the shortest is still ``<X> ``.
+            start = min(span.start, key - 4)
+            if start >= position:
+                stand_in = "<" + "X" * (key - start - 3) + ">"
+                pieces += [text[position:start], stand_in, " "]
+                position, first = key, first or key
+            continue
+        start = _separator_before(text, keys, view, span)
+        if start >= position:
+            pieces += [text[position:start], " " * (key - start)]
+            blanked.update(dict.fromkeys(range(start, key), key))
             position, first = key, first or key
     if not pieces:
         return spans
     found = _read("".join(pieces) + text[position:], patterns, [], set())
-    return _joined(text, patterns, spans, [f for f in found if f.start >= first])
+    found = [f for f in found if f.start >= first]
+    return _joined(text, patterns, spans, found, blanked, closes=not decoded)
+
+
+def _closed(
+    text: str, spans: List[RedactionSpan], ends: List[int], a: int, b: int
+) -> int:
+    """``b``, or past the quote closing a read from ``a`` whose opening quote
+    a span holds: joined to that span, the read is the whole quoted value."""
+    quote = text[a - 1 : a]
+    if quote in ("'", '"') and text[b : b + 1] == quote:
+        return b + _within_a_span(spans, ends, a - 1, a)
+    return b
 
 
 def _joined(
@@ -2044,15 +2094,25 @@ def _joined(
     patterns: Sequence[RedactionPattern],
     spans: List[RedactionSpan],
     found: List[RedactionSpan],
+    blanked: Optional[Dict[int, int]] = None,
+    closes: bool = False,
 ) -> List[RedactionSpan]:
     """``spans`` settled with what ``found`` adds, each naming a value: they
-    stand whole, typed as they were, so it only adds."""
+    stand whole, typed as they were, so it only adds. A read that stops in a
+    blanked separator (``blanked``: each position, then the span start after
+    it) crosses it to that span, as the separator it hid did (#3311). With
+    ``closes``, on raw text, a quoted read joined to the span holding its
+    opening quote takes its closing one; a decoded level's maps to an escaped
+    quote, which the raw settle reads on from."""
+    blanked = blanked or {}
     ends = [span.end for span in spans]
     stops, starts = set(ends), {span.start for span in spans}  # 0 can be both
     added = [  # one glued to a span joins it: two placeholders read as one
         (a - (a in stops), -b - (b in starts), len(patterns), f.entity_type, True)
         for f in found
-        for a, b in [(f.start, f.end)]
+        for a in [f.start]
+        for b in [blanked.get(f.end, f.end)]
+        for b in [_closed(text, spans, ends, a, b) if closes else b]
         if not _within_a_span(spans, ends, a, b)
     ]
     if not added:
@@ -2075,7 +2135,7 @@ def _swallowed_decoded(
     view: List[RedactionSpan] = []
     if _may_swallow(decoded):
         spans = _find(decoded, patterns, level + 1)
-        found = _swallowed(decoded, patterns, spans)
+        found = _swallowed(decoded, patterns, spans, decoded=True)
         view = [] if found is spans else found
     below = _swallowed_decoded(decoded, patterns, level + 1)
     return _mapped(view + below, starts, pieces)
