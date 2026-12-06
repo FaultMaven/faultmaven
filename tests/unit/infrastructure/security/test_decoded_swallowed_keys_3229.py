@@ -293,27 +293,16 @@ def test_a_text_the_decoded_view_adds_nothing_to_reads_as_9b3961a0(name, text):
         # A literal holding no ``\\"`` is never decoded, as on 9b3961a0: a key
         # quoted only by ``\\u0022`` stays in clear.
         '{"log":"db_password=abc,\\u0022password\\u0022: \\u0022hunter2\\u0022 ok"}',
+        # A glued key starting a value whose own value is quoted: the second
+        # view leaves a quoted read to the merge rule (#3311, #3257).
+        _wrap('db_password=abc.password": "hunter2" ok', 1),
+        _wrap('db_password=abc_password": "hunter2" ok', 2),
     ],
 )
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_the_stated_limits_read_as_9b3961a0(name, text):
     patterns = _SETS[name]
     assert _spans(text, patterns) == _main(text, patterns)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        _wrap('db_password=abc.password": "hunter2" ok', 1),
-        _wrap('db_password=abc_password": "hunter2" ok', 2),
-    ],
-)
-@pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_glued_key_starting_a_value_is_read(name, text):
-    """A key glued by a word character back to the start of the outer key's
-    whole value run, escaped (#3311): once a stated limit."""
-    secret = text.rindex("hunter2")
-    assert any(s.start <= secret < s.end for s in _spans(text, _SETS[name]))
 
 
 # --- P3: a second pass changes nothing ---------------------------------------

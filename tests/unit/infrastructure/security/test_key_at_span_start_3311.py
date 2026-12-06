@@ -1,11 +1,12 @@
 """#3311: a key that starts another key's value (``user_token=`` then
 ``AWS_SECRET_ACCESS_KEY: …``) is a key again in the swallowed-key view
 (``secret_patterns._swallowed``), so its own value is read. Only where the span
-is the whole value run of a key holding a trigger right before it: the view
-then blanks that key's separator, and nothing else, and a read that stops in
-the blank crosses it to the span. A quoted read joined to the span holding its
-opening quote takes its closing one. A PEM header's words start no key
-(``keyless``), so the view leaves the header whole."""
+is the whole value run of a key holding a trigger right before it: a second
+view, read after the first has settled, blanks that key's separator and
+nothing else, so every span the first made stands, and a read that stops in
+the blank crosses it to the span. A value read from a quote is left to the
+merge rule (#3257). A PEM header's words start no key (``keyless``), so the
+view leaves the header whole."""
 
 from __future__ import annotations
 
@@ -55,6 +56,10 @@ MAIN_KEEPS = [
         "\tPWD:redis://u:pw9@h:1#note = x",
         "PWD:redis://u:pw9@h:1#note",
     ),
+    # A key only the first view makes a key: its read stands (the review of
+    # #3311's first build lost the quote and the `)`).
+    ('api_key=k9,token: secret: "k password=z" ok', 'secret: "k password=z"'),
+    ('api_key=k9,token: password2=" ")', 'password2=" ")'),
     # A span narrower than the run its key reads: no separator is blanked.
     (
         "db_password=abc,password: AKIAABCDEFGHIJKLMNOP,xoxb-1234-5678-abcdef&sh ok",
@@ -66,12 +71,15 @@ MAIN_KEEPS = [
     ),
 ]
 
-#: A quoted value of a key inside another key's value: main left its closing
-#: quote after the span, so a second pass read on (the first row on main too).
+#: A value the second view reads from a quote is left to the merge rule
+#: (#3257), as main reads it: joined, it would stop at or before its closing
+#: quote, or take an outer value's (the #3311 review's rows).
 QUOTED = [
-    'db_password=abc,password="x y z"',
     'password_old=password2="x y z"',
     "db_password=abc.password='x y z' ok",
+    'db_password=abc.password:"x y z";',
+    'db_password=abc.passphrase"=\' \',password="m n" o',
+    'db_password=abc.password: "k password=z",password="m n" o',
 ]
 
 
@@ -96,13 +104,6 @@ def test_what_main_covers_stays_covered(text, fragment, patterns):
     assert _holds(text, fragment, find_redaction_spans(text, patterns))
 
 
-@pytest.mark.parametrize("patterns", _SETS)
-@pytest.mark.parametrize("text", QUOTED)
-def test_a_quoted_value_is_read_with_its_quotes(text, patterns):
-    quote = text.rstrip(" ok")[-1]
-    assert _holds(text, quote + "x y z" + quote, find_redaction_spans(text, patterns))
-
-
 def _replaced(text, patterns, shape):
     out = text
     for span in reversed(find_redaction_spans(text, patterns)):
@@ -112,16 +113,14 @@ def _replaced(text, patterns, shape):
 
 @pytest.mark.parametrize("shape", ["<{}_ab12>", "[REDACTED]"])
 @pytest.mark.parametrize("patterns", _SETS)
-@pytest.mark.parametrize(
-    "text", KEY_STARTS_A_VALUE + [t for t, _ in MAIN_KEEPS] + QUOTED
-)
+@pytest.mark.parametrize("text", KEY_STARTS_A_VALUE + [t for t, _ in MAIN_KEEPS])
 def test_a_second_pass_changes_nothing(text, patterns, shape):
     once = _replaced(text, patterns, shape)
     assert _replaced(once, patterns, shape) == once
 
 
 @pytest.mark.parametrize("patterns", _SETS)
-@pytest.mark.parametrize("text", NOT_A_KEYS_VALUE)
+@pytest.mark.parametrize("text", NOT_A_KEYS_VALUE + QUOTED)
 def test_a_span_after_a_values_separator_reads_as_before(text, patterns, monkeypatch):
     now = find_redaction_spans(text, patterns)
     monkeypatch.setattr(secret_patterns, "_separator_before", lambda *a: -1)

@@ -96,10 +96,11 @@ class RedactionPattern:
     ``find_redaction_spans`` adds it once the rest have settled. Its
     expression is compiled at its first use (``_Deferred``).
 
-    ``keyless`` marks a token-scope pattern, read on raw text without a key,
-    so its triggers start no key and the swallowed view does not cut a value
-    at them (``_KEY_TRIGGERS``, #3174): `sg.` sits in `dmesg.` inside a
-    value. A keyed run may still cover its match, harmlessly.
+    ``keyless`` marks a pattern read on raw text without a key (a token
+    scope's, and a PEM header's), so its triggers start no key and the
+    swallowed view does not cut a value at them (``_KEY_TRIGGERS``, #3174,
+    #3311): `sg.` sits in `dmesg.` inside a value. A keyed run may still
+    cover its match, harmlessly.
     """
 
     entity_type: str
@@ -2021,28 +2022,24 @@ def _separator_before(text: str, keys: Any, view: str, span: RedactionSpan) -> i
 
 
 def _swallowed(
-    text: str,
-    patterns: Sequence[RedactionPattern],
-    spans: List[RedactionSpan],
-    decoded: bool = False,
+    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
 ) -> List[RedactionSpan]:
     """``spans`` settled with what ``_read`` finds in one view of ``text``
     (#3229): in each span, the part before the last trigger that starts in it
     (with the word it is in), and up to four characters before the span, is
     written as ``_masked`` writes a stand-in, then a blank (``<XX…X> ``), so a
     key a value run swallowed is a key again and nothing reads the stand-in. What the view finds from the first such key
-    on adds, naming a value. A key that starts a span is a key again when the
-    span is the value of a key holding a trigger (#3311): that key's separator
-    is blanked, and nothing else. A text holding fewer than two triggers, or no
+    on adds, naming a value. A text holding fewer than two triggers, or no
     such key, is not read again. The triggers are the shipped grammar's,
     whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
-    an ungated set finds what its gated one does."""
+    an ungated set finds what its gated one does. A key that starts a span is
+    read in a second view, after the first has settled (``_opened``)."""
     if not spans or not _may_swallow(text):
         return spans
     keys, view = _keys_in(text)
     pieces: List[str] = []
-    blanked: Dict[int, int] = {}
     position = first = 0
+    starting: List[Tuple[RedactionSpan, int]] = []
     for span in spans:
         last = -1
         end = span.end + _LONGEST_TRIGGER - 1
@@ -2055,17 +2052,39 @@ def _swallowed(
             if _ESCAPED.match(text, key):  # ``\n``, ``%0A``: a boundary
                 break
             key -= 1
-        if last < 0:
-            continue
-        if key > span.start:
-            # Up to four characters before the span (the outer key's separator)
-            # join the stand-in, so the shortest is still ``<X> ``.
-            start = min(span.start, key - 4)
-            if start >= position:
-                stand_in = "<" + "X" * (key - start - 3) + ">"
-                pieces += [text[position:start], stand_in, " "]
-                position, first = key, first or key
-            continue
+        if last >= 0 and key == span.start:
+            starting.append((span, key))
+        # Up to four characters before the span (the outer key's separator)
+        # join the stand-in, so the shortest is still ``<X> ``.
+        start = min(span.start, key - 4)
+        if last >= 0 and key > span.start and start >= position:
+            stand_in = "<" + "X" * (key - start - 3) + ">"
+            pieces += [text[position:start], stand_in, " "]
+            position, first = key, first or key
+    if pieces:
+        found = _read("".join(pieces) + text[position:], patterns, [], set())
+        spans = _joined(text, patterns, spans, [f for f in found if f.start >= first])
+    return _opened(text, patterns, spans, starting, keys, view)
+
+
+def _opened(
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    spans: List[RedactionSpan],
+    starting: List[Tuple[RedactionSpan, int]],
+    keys: Any,
+    view: str,
+) -> List[RedactionSpan]:
+    """``spans`` settled with what a second view adds (#3311): a key that
+    starts a span is a key again when the span is the whole value run of a key
+    holding a trigger right before it. That key's separator is blanked, and
+    nothing else, and the view is read after ``_swallowed``'s has settled, so
+    every span it made stands. A read that stops in a blank crosses it to the
+    span (``_joined``); a quoted read is left to the merge rule (#3257)."""
+    pieces: List[str] = []
+    blanked: Dict[int, int] = {}
+    position = first = 0
+    for span, key in starting:
         start = _separator_before(text, keys, view, span)
         if start >= position:
             pieces += [text[position:start], " " * (key - start)]
@@ -2074,19 +2093,12 @@ def _swallowed(
     if not pieces:
         return spans
     found = _read("".join(pieces) + text[position:], patterns, [], set())
-    found = [f for f in found if f.start >= first]
-    return _joined(text, patterns, spans, found, blanked, closes=not decoded)
-
-
-def _closed(
-    text: str, spans: List[RedactionSpan], ends: List[int], a: int, b: int
-) -> int:
-    """``b``, or past the quote closing a read from ``a`` whose opening quote
-    a span holds: joined to that span, the read is the whole quoted value."""
-    quote = text[a - 1 : a]
-    if quote in ("'", '"') and text[b : b + 1] == quote:
-        return b + _within_a_span(spans, ends, a - 1, a)
-    return b
+    found = [
+        f
+        for f in found
+        if f.start >= first and not {text[f.start - 1], text[f.start]} & {"'", '"'}
+    ]
+    return _joined(text, patterns, spans, found, blanked)
 
 
 def _joined(
@@ -2095,24 +2107,18 @@ def _joined(
     spans: List[RedactionSpan],
     found: List[RedactionSpan],
     blanked: Optional[Dict[int, int]] = None,
-    closes: bool = False,
 ) -> List[RedactionSpan]:
     """``spans`` settled with what ``found`` adds, each naming a value: they
     stand whole, typed as they were, so it only adds. A read that stops in a
     blanked separator (``blanked``: each position, then the span start after
-    it) crosses it to that span, as the separator it hid did (#3311). With
-    ``closes``, on raw text, a quoted read joined to the span holding its
-    opening quote takes its closing one; a decoded level's maps to an escaped
-    quote, which the raw settle reads on from."""
+    it) crosses it to that span, as the separator it hid did (#3311)."""
     blanked = blanked or {}
     ends = [span.end for span in spans]
     stops, starts = set(ends), {span.start for span in spans}  # 0 can be both
     added = [  # one glued to a span joins it: two placeholders read as one
         (a - (a in stops), -b - (b in starts), len(patterns), f.entity_type, True)
         for f in found
-        for a in [f.start]
-        for b in [blanked.get(f.end, f.end)]
-        for b in [_closed(text, spans, ends, a, b) if closes else b]
+        for a, b in [(f.start, blanked.get(f.end, f.end))]
         if not _within_a_span(spans, ends, a, b)
     ]
     if not added:
@@ -2135,7 +2141,7 @@ def _swallowed_decoded(
     view: List[RedactionSpan] = []
     if _may_swallow(decoded):
         spans = _find(decoded, patterns, level + 1)
-        found = _swallowed(decoded, patterns, spans, decoded=True)
+        found = _swallowed(decoded, patterns, spans)
         view = [] if found is spans else found
     below = _swallowed_decoded(decoded, patterns, level + 1)
     return _mapped(view + below, starts, pieces)
@@ -2375,8 +2381,10 @@ def read_units(text: str) -> int:
     ``\\"``, two for ``\\\\\\"``, ...). Nesting built with ``\\u`` escapes is
     undercounted (by up to 1.77x, #3212's delta). A text that may take
     ``_swallowed``'s view, read once more, counts twice (#3229); the view at
-    each decoded level is charged nothing more. Measured, the worst case of a
-    budget charged this stays at or below main's (#3212, #3229)."""
+    each decoded level, and the second view of a key starting a span (#3311),
+    are charged nothing more. Measured, the worst case of a budget charged
+    this stays at or below main's (#3212, #3229, #3311: 8,000 key-dense
+    characters read in 37-45 ms against main's 40-46 ms worst)."""
     units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units

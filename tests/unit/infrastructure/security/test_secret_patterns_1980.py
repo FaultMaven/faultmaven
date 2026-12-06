@@ -2055,8 +2055,23 @@ _KEYS_IN_A_SUFFIXED_VALUE = [
         "password2: password_passwordless: hunter2",
         ["password_passwordless:", "hunter2"],
     ),
-    ('password_old=password2="x y z"', ['password2="x y z"']),
 ]
+
+
+#: A named limit: a suffixed key starting the value of one of its family, its
+#: own value quoted and running past that value's end, is read as main reads
+#: it: a quoted read is left to the merge rule (#3311, #3257). (text, the tail
+#: left in clear.)
+_NESTED_SUFFIXED = [('password_old=password2="x y z"', ' y z"')]
+
+
+@pytest.mark.parametrize("text,tail", _NESTED_SUFFIXED)
+def test_a_quoted_suffixed_key_in_a_suffixed_value_is_the_named_limit(text, tail):
+    """Lifting the limit fails this test: the tail is then redacted."""
+    assert text.endswith(tail)
+    (span,) = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert span.end == len(text) - len(tail)
+    assert _covered(text, _mains(SANITIZER_PATTERNS)) <= set(range(span.end))
 
 
 @pytest.mark.parametrize("text,fragments", _KEYS_IN_A_SUFFIXED_VALUE)
@@ -2123,14 +2138,16 @@ def _oracle_texts() -> list:
 def test_the_suffix_read_never_narrows_mains(patterns):
     """#3201's invariant, in process against main's own pattern objects:
     every character the set without its suffix patterns redacts, the whole
-    set redacts. A one-pass union fails it (the positive control)."""
+    set redacts. A one-pass union fails it on the sanitizer set (the positive
+    control); on the secret set the view (#3311) now reads every line that
+    showed it."""
     mains = _mains(patterns)
     lost = [t for t in _oracle_texts() if _covered(t, mains) - _covered(t, patterns)]
     assert lost == [], lost[:3]
     union = tuple(dataclasses.replace(p, suffix=False) for p in patterns)
     assert [
         text for text in _UNION_LOSSES if _covered(text, mains) - _covered(text, union)
-    ] == _UNION_LOSSES[: patterns is SANITIZER_PATTERNS]
+    ] == _UNION_LOSSES[: 1 if patterns is SANITIZER_PATTERNS else 0]
 
 
 def test_each_pattern_set_gets_its_own_phases():
