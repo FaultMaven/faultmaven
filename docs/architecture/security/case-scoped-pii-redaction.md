@@ -177,7 +177,7 @@ A quoted value is judged whole, so a first word exempts nothing: `"no way out"`,
 
 #### One mark grammar
 
-What a pass writes, defined once and read the same way by the reference rule, the suffix reader's index-mark refusal, the MySQL reader and the list reader: a placeholder (`<PASSWORD_ab12>`), `[REDACTED]`, `[REDACTED:<type>]`, `[<TYPE>_REDACTED]`, and a title's `[<mark>]` for the marks the title scrub and this grammar write (`TITLE_MARKS` and the one-word types). Any other bracketed word is text: `password: [hunter2]` and `password: [info]` are secrets. **Not yet (#3272):** main exempts any lower-case bracketed word as a mark (`[hunter2]`, `[info]`) and reads `[REDACTED]` as a secret; a placeholder in backticks (`` `<PASSWORD_ab12>` ``) is read (#3212).
+What a pass writes, defined once and read the same way by the reference rule, the suffix reader's index-mark refusal, the MySQL reader and the list reader: a placeholder (`<PASSWORD_ab12>`), `[REDACTED]`, `[REDACTED:<type>]`, `[<TYPE>_REDACTED]`, and a title's `[<mark>]` for the marks the title scrub writes: `TITLE_MARKS`, and every type a placeholder carries, lower-cased (`<API_KEY_…>` becomes `[api_key]`; `_type_marker` in `title_generation.py`). Any other bracketed word is text: `password: [hunter2]` and `password: [info]` are secrets. **Not yet (#3272):** main exempts any lower-case bracketed word as a mark (`[hunter2]`, `[info]`) and reads `[REDACTED]` as a secret; a placeholder in backticks (`` `<PASSWORD_ab12>` ``) is read (#3212).
 
 #### Idempotency
 
