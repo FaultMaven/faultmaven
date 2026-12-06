@@ -149,7 +149,7 @@ def test_each_reading_switched_off_loses_a_named_row(
     assert row not in _differing("secret", SECRET_PATTERNS)
     patterns = SECRET_PATTERNS
     if attribute is None:
-        patterns = tuple(p for p in SECRET_PATTERNS if not p.suffix)
+        patterns = tuple(p for p in SECRET_PATTERNS if not p.second_phase)
     else:
         monkeypatch.setattr(secret_patterns, attribute, value)
     assert row in _differing("secret", patterns), layer

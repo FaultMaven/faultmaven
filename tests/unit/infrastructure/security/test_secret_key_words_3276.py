@@ -241,7 +241,7 @@ def _mutations():
         }
         if w.descriptive in (None, "(?!)"):
             expressions["descriptive"] = ["id"]
-        text = [TextFamily("SECRET", ("",), ANY)]
+        text = [TextFamily("SECRET", ("",), ())]
         if w.text:
             text = [None, w.text._replace(triggers=("zzz",))] + [
                 *(
@@ -250,7 +250,9 @@ def _mutations():
                 ),
                 *(
                     w.text._replace(guard=g)
-                    for g in _others(w.text.guard, (ANY, NOT_A_PATH, NOT_A_K8S_REF))
+                    for g in _others(
+                        w.text.guard, ((), (NOT_A_PATH,), (NOT_A_K8S_REF,))
+                    )
                 ),
             ]
         cells = {
@@ -293,11 +295,7 @@ def _rebuilt_sets(full: dict, cut: dict) -> list:
 
     def keyed(entry):
         (family, descriptive), words = entry
-        return secret_patterns._keyed(
-            family.entity_type, "|".join(words), family.triggers,
-            secret_patterns._TEXT_GUARDS[family.guard],
-            descriptive,
-        )  # fmt: skip
+        return secret_patterns._family(family, descriptive, words)
 
     swap: dict = {}
     for at, entry in full.items():

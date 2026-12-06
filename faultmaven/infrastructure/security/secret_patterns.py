@@ -92,9 +92,17 @@ class RedactionPattern:
     (``_chained``), each a span too, while the run stays on the match's two
     lines: a client's later ``-p`` values (#3175).
 
-    ``suffix`` marks a keyed family's suffix read (#3201, ``_keyed``):
-    ``find_redaction_spans`` adds it once the rest have settled. Its
-    expression is compiled at its first use (``_Deferred``).
+    ``second_phase`` marks a reading added to the rest (``_keyed``): a keyed
+    family's suffix read (#3201), or a family the word table adds
+    (``TextFamily.added``, #3276). ``find_redaction_spans`` adds its matches
+    once the rest have settled, and its triggers start no key in the
+    swallowed view (``_KEY_TRIGGERS``). Its expression is compiled at its
+    first use (``_Deferred``).
+
+    ``reach``: a keyed match may also start up to that many characters
+    before a trigger, for a family whose trigger ends its words (`key` in
+    `deploy_key`, #3276): one trigger stands for every word, each read
+    from its own start (``_keyed_matches``).
 
     ``keyless`` marks a token-scope pattern, read on raw text without a key,
     so its triggers start no key and the swallowed view does not cut a value
@@ -109,8 +117,9 @@ class RedactionPattern:
     hint: Optional["re.Pattern[str]"] = None
     names_a_value: bool = False
     then: Optional["re.Pattern[str]"] = None
-    suffix: bool = False
+    second_phase: bool = False
     keyless: bool = False
+    reach: int = 0
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``'s source, once, so a deferred
@@ -427,15 +436,18 @@ def key_suffix(descriptive: str) -> str:
     )
 
 
-def key_rule(words: Dict[str, str]) -> "re.Pattern[str]":
+def key_rule(words: Dict[str, Optional[str]]) -> "re.Pattern[str]":
     """One expression over a whole key: a word of ``words`` wherever it
     starts, then its suffix (``key_suffix`` with that word's descriptive
-    list) or none, then the key's end. Case-insensitive but for the
+    list) or none, then the key's end; a word with no list (None) ends the
+    key, or `_`/`-` does, as text reads it. Case-insensitive but for the
     suffix's camel step; no words, no key. The config extractor's key rule
     and the sanitizer's dict keys (#3201)."""
+    tails = {
+        d: "[_-]?" if d is None else f"(?:{key_suffix(d)})?" for d in words.values()
+    }
     return re.compile(
-        "|".join(rf"(?:{word})(?:{key_suffix(words[word])})?$" for word in words)
-        or "(?!)",
+        "|".join(rf"(?:{word}){tails[words[word]]}$" for word in words) or "(?!)",
         re.IGNORECASE,
     )
 
@@ -816,19 +828,21 @@ def _pattern(
     hint: Optional[str] = None,
     names_a_value: bool = False,
     then: Optional[str] = None,
-    suffix: bool = False,
+    second_phase: bool = False,
     keyless: bool = False,
+    reach: int = 0,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
-        (_Deferred if suffix else re.compile)(expression, flags),
+        (_Deferred if second_phase else re.compile)(expression, flags),
         triggers,
         scope,
         re.compile(hint) if hint else None,
         names_a_value,
         re.compile(then, flags) if then else None,
-        suffix,
+        second_phase,
         keyless,
+        reach,
     )
 
 
@@ -837,7 +851,9 @@ def _keyed(
     keywords: str,
     triggers: Tuple[str, ...],
     value_guard: str = "",
-    descriptive: str = "(?!)",
+    descriptive: Optional[str] = "(?!)",
+    added: bool = False,
+    reach: int = 0,
 ) -> Tuple[RedactionPattern, ...]:
     """A family of secret-naming keys, case-insensitive: its value on the
     key's line (``_keyed_secret``), its value on the next line after ``key:``
@@ -848,8 +864,10 @@ def _keyed(
 
     Then the same three for a key with a suffix (#3201), unless its last
     segment is one of ``descriptive``: separate patterns, after main's (which
-    win a tie), so what main's read is never narrowed (``suffix``,
-    ``find_redaction_spans``)."""
+    win a tie), so what main's read is never narrowed (``second_phase``,
+    ``find_redaction_spans``). With ``descriptive`` None the key ends at its
+    word: no suffix is read. An ``added`` family's (``TextFamily.added``)
+    are all second-phase, and each takes ``reach``."""
     return tuple(
         _pattern(
             entity_type,
@@ -858,9 +876,10 @@ def _keyed(
             triggers,
             scope=scope,
             names_a_value=True,
-            suffix=suffixed is not None,
+            second_phase=added or suffixed is not None,
+            reach=reach,
         )
-        for suffixed in (None, descriptive)
+        for suffixed in ((None,) if descriptive is None else (None, descriptive))
         for expression, scope in (
             (_keyed_secret(keywords, value_guard, suffixed), "keyed"),
             (_keyed_on_next_line(keywords, value_guard, suffixed), "line"),
@@ -870,17 +889,35 @@ def _keyed(
 
 
 class TextFamily(NamedTuple):
-    """A text family (``_keyed``): its entity type, triggers and value guard."""
+    """A text family (``_keyed``): its entity type, triggers and value guards
+    (``_TEXT_GUARDS``, none: any value); the descriptive list text reads
+    where it is not its words' (None: theirs); whether the table ``added``
+    it to main's reading (#3276), and its ``reach``
+    (``RedactionPattern.reach``).
+
+    An added family's patterns are second-phase
+    (``RedactionPattern.second_phase``): every span main's first phase
+    settles stands. Its triggers start no key in the swallowed view
+    (``_KEY_TRIGGERS``), and it reads no key a provider shape spells
+    (``_SHAPE_KEYS``)."""
 
     entity_type: str
     triggers: Tuple[str, ...]
-    guard: str
+    guard: Tuple[str, ...]
+    descriptive: Optional[str] = None
+    added: bool = False
+    reach: int = 0
 
 
 #: A reader's value guard: any value, not a path (``is_path``), or (text
-#: only) not a Kubernetes `namespace/name`.
-ANY, NOT_A_PATH, NOT_A_K8S_REF = "any", "path", "k8s-ref"
-_TEXT_GUARDS = {ANY: "", NOT_A_PATH: _NOT_A_PATH, NOT_A_K8S_REF: _NOT_A_K8S_REF}
+#: only) not a Kubernetes `namespace/name`, or not a value that starts with a
+#: PEM header (the private key's own pattern) or a placeholder.
+ANY, NOT_A_PATH, NOT_A_K8S_REF, NOT_A_PEM = "any", "path", "k8s-ref", "pem"
+_TEXT_GUARDS = {
+    NOT_A_PATH: _NOT_A_PATH,
+    NOT_A_K8S_REF: _NOT_A_K8S_REF,
+    NOT_A_PEM: rf"""(?!["']?+(?:-----BEGIN|{_PLACEHOLDER}))""",
+}
 
 
 class KeyWord(NamedTuple):
@@ -889,7 +926,8 @@ class KeyWord(NamedTuple):
     last segments, as every reader that reads it reads them (``key_rule``);
     its ``text`` family; the config ``extractor``'s value guard; the dict
     keys' ``placeholder``, their key rule's value guard (``rule``) and the
-    whole ``tokens`` they read whatever the value (#654)."""
+    whole ``tokens`` they read whatever the value (#654). A word with no
+    ``descriptive`` list takes no suffix in any reader: its key ends at it."""
 
     word: Optional[str]
     descriptive: Optional[str]
@@ -912,16 +950,16 @@ _PW, _SEC, _TOK, _KEY = PLACEHOLDERS = (
 #: not its value (`Secret: monitoring/grafana-admin not found`). The dict
 #: keys read every key holding the token `key` (#654).
 SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
-    KeyWord(r"api[_-]?key", API_KEY_DESCRIPTIVE, TextFamily("API_KEY", ("api",), ANY),
+    KeyWord(r"api[_-]?key", API_KEY_DESCRIPTIVE, TextFamily("API_KEY", ("api",), ()),
             ANY, _KEY, ANY, ("apikey",)),
     KeyWord("password|passwd|passphrase", PASSWORD_DESCRIPTIVE,
-            TextFamily("PASSWORD", ("pass",), ANY), ANY, _PW, ANY, ("password", "passwd")),
-    KeyWord("pwd", PASSWORD_DESCRIPTIVE, TextFamily("PASSWORD", ("pwd",), NOT_A_PATH),
+            TextFamily("PASSWORD", ("pass",), ()), ANY, _PW, ANY, ("password", "passwd")),
+    KeyWord("pwd", PASSWORD_DESCRIPTIVE, TextFamily("PASSWORD", ("pwd",), (NOT_A_PATH,)),
             NOT_A_PATH, _PW, NOT_A_PATH, ("pwd",)),
     KeyWord(r"secret(?:[_-]?key)?", SECRET_DESCRIPTIVE,
-            TextFamily("SECRET", ("secret",), NOT_A_K8S_REF), ANY, _SEC, ANY,
+            TextFamily("SECRET", ("secret",), (NOT_A_K8S_REF,)), ANY, _SEC, ANY,
             ("secret", "apisecret", "secretkey", "secretaccesskey")),
-    KeyWord("token", TOKEN_DESCRIPTIVE, TextFamily("TOKEN", ("token",), NOT_A_K8S_REF),
+    KeyWord("token", TOKEN_DESCRIPTIVE, TextFamily("TOKEN", ("token",), (NOT_A_K8S_REF,)),
             ANY, _TOK, ANY, ("token", "accesstoken", "authtoken")),
     KeyWord("credentials?", CREDENTIALS_DESCRIPTIVE, None, ANY, _KEY, ANY),
     KeyWord(r"(?:access|private|signing|encryption)[_-]?key", KEY_DESCRIPTIVE, None,
@@ -929,14 +967,16 @@ SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
     KeyWord(None, None, None, None, _KEY, None, ("key",)),
 )  # fmt: skip
 if any(
-    (w.text and w.text.guard not in _TEXT_GUARDS)
+    (w.text and set(w.text.guard) - _TEXT_GUARDS.keys())
     or {w.extractor, w.rule} - {None, ANY, NOT_A_PATH}
     for w in SECRET_KEY_WORDS
 ):
     raise ValueError("SECRET_KEY_WORDS: a value guard its reader does not read")
 
 
-def key_words(guard: str, placeholder: Optional[str] = None) -> Dict[str, str]:
+def key_words(
+    guard: str, placeholder: Optional[str] = None
+) -> Dict[str, Optional[str]]:
     """The words a key rule reads under the value ``guard``, each with its
     descriptive list: the config extractor's rule, or the dict keys' rule
     under ``placeholder``."""
@@ -955,31 +995,50 @@ def key_tokens(placeholder: str) -> FrozenSet[str]:
     )
 
 
-def text_families() -> Dict[Tuple[TextFamily, str], Tuple[str, ...]]:
+def text_families() -> Dict[Tuple[TextFamily, Optional[str]], Tuple[str, ...]]:
     """Each family text reads and its descriptive list, in table order: its
     words."""
-    families: Dict[Tuple[TextFamily, str], List[str]] = {}
+    families: Dict[Tuple[TextFamily, Optional[str]], List[str]] = {}
     for w in SECRET_KEY_WORDS:
         if w.text:
-            families.setdefault((w.text, w.descriptive), []).append(w.word)
+            listed = w.descriptive if w.text.descriptive is None else w.text.descriptive
+            families.setdefault((w.text, listed), []).append(w.word)
     return {f: tuple(words) for f, words in families.items()}
 
 
-_EMITTED: List[Tuple[TextFamily, str]] = []
+_EMITTED: List[Tuple[TextFamily, Optional[str]]] = []
+#: The keys a provider shape spells, which only it reads: Azure's
+#: (``SECRET_PATTERNS``), never an added family's (``TextFamily.added``).
+_SHAPE_KEYS = ("accountkey", "sharedaccesskey")
 
 
-def _keyed_families(*entity_types: str) -> Iterator[RedactionPattern]:
-    """The keyed families of ``entity_types``, in table order (``_keyed``)."""
+def _family(
+    family: TextFamily, descriptive: Optional[str], words: Tuple[str, ...]
+) -> Tuple[RedactionPattern, ...]:
+    """A text family's patterns (``_keyed``)."""
+    keywords = "|".join(words)
+    if family.added:
+        keywords = f"(?:{keywords})" + "".join(f"(?<!{k})" for k in _SHAPE_KEYS)
+    return _keyed(
+        family.entity_type,
+        keywords,
+        family.triggers,
+        "".join(_TEXT_GUARDS[guard] for guard in family.guard),
+        descriptive,
+        family.added,
+        family.reach,
+    )
+
+
+def _keyed_families(
+    *entity_types: str, added: bool = False
+) -> Iterator[RedactionPattern]:
+    """The keyed families of ``entity_types`` the table ``added`` or not, in
+    table order (``_family``)."""
     for (family, descriptive), words in text_families().items():
-        if family.entity_type in entity_types:
+        if family.entity_type in entity_types and family.added == added:
             _EMITTED.append((family, descriptive))
-            yield from _keyed(
-                family.entity_type,
-                "|".join(words),
-                family.triggers,
-                _TEXT_GUARDS[family.guard],
-                descriptive,
-            )
+            yield from _family(family, descriptive, words)
 
 
 #: The secret-detection pattern set. Order is the tie-break when two patterns
@@ -1099,7 +1158,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         r"(?:accountkey=(?=[A-Za-z0-9+/]{86}==(?![\w+/=]))"
         r"|sharedaccesskey=(?=[A-Za-z0-9+/]{43}=(?![\w+/=])))(?P<secret>[\w+/=]++)",
         _I | re.ASCII,
-        ("accountkey", "sharedaccesskey"),
+        _SHAPE_KEYS,
         keyless=True,
     ),
     # A Discord webhook URL's token (docs.discord.com/developers/resources/
@@ -1218,8 +1277,9 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         then=_LIST_NEXT_FLAG,
     ),
     *_keyed_families("SECRET", "TOKEN"),
+    *_keyed_families("PASSWORD", "SECRET", added=True),
 )
-if _EMITTED != list(text_families()):
+if sorted(map(repr, _EMITTED)) != sorted(map(repr, text_families())):
     raise ValueError("SECRET_KEY_WORDS: a text family SECRET_PATTERNS does not emit")
 
 #: Network identifiers the sanitizer also redacts: internal addresses and
@@ -1486,17 +1546,19 @@ def _keyed_matches(
     the last match ended, as ``finditer`` does — a chain's last (``_chained``),
     so no hit inside a value a chain read starts another over the same text.
     A match ``_flag_in_a_word`` drops is no match: the next hit is tried, even
-    inside it."""
+    inside it. With a ``reach``, each position from that far before a hit is
+    tried in turn, once."""
     matches = []
     resume = 0
     flagged = "flag" in pattern.regex.groupindex
     walked = [-1, -1]
-    for start in hits:
-        if start >= resume:
+    for hit in hits:
+        for start in range(max(resume, hit - pattern.reach), hit + 1):
             match = pattern.regex.match(text, start)
             if match and not (flagged and _flag_in_a_word(match, text, walked)):
                 matches.extend(_chained(pattern, text, match))
-                resume = matches[-1].end()
+                break
+        resume = max(resume, hit + 1, matches[-1].end() if matches else 0)
     return matches
 
 
@@ -1836,11 +1898,9 @@ def _with_line_before_and_after(
 #: redacted whole: it fails closed, and stays linear.
 _MAX_MASKED_ROUNDS = 8
 
-#: Each pattern set's two phases, by the set's identity: its suffix patterns,
-#: the rest (None without suffix patterns), and the suffix patterns' triggers
-#: when a keyed pattern of the rest shares each, as phase 1 scans one exactly
-#: where its triggers occur (else None: phase 2 always scans).
-_PHASES: Dict[int, Tuple[Sequence[RedactionPattern], Any, Any, Any]] = {}
+#: Each pattern set's two phases, by the set's identity: its second-phase
+#: patterns and the rest (None without second-phase patterns).
+_PHASES: Dict[int, Tuple[Sequence[RedactionPattern], Any, Any]] = {}
 
 
 def find_redaction_spans(
@@ -1868,16 +1928,19 @@ def find_redaction_spans(
     whole — closed, and in linear time. Spans that only touch stay two (a
     password glued to an address is not hidden under the address's type).
 
-    In two phases (#3201): every pattern but the suffix patterns
-    (``RedactionPattern.suffix``) settles first, as main's set would, so
-    every span the rest finds stands; then the suffix patterns add their
-    matches on the raw text and all of them settle again, the suffix
-    patterns in the masked rounds too, even when they matched nothing raw (in
+    In two phases (#3201): every pattern but the second-phase ones
+    (``RedactionPattern.second_phase``: the suffix patterns and the families
+    the word table adds, #3276) settles first, so every span that first
+    phase finds stands; then the second-phase patterns add their matches on
+    the raw text and all of them settle again, the second-phase patterns in
+    the masked rounds too, even when they matched nothing raw (in
     ``10.0.0.5password2: 12345`` the key is one only once the address is
-    masked). Only a text holding none of their triggers skips the second
-    phase. One union would lose a span main found: in
+    masked). One union would lose a span main found: in
     ``password2=10.0.0.5mysql -phunter2`` the suffixed key's value masks
-    ``mysql``, which main's masked round read.
+    ``mysql``, which main's masked round read. What main's own second phase,
+    masked rounds, decoded reading and swallowed view cover is held for an
+    added family by census, not by this construction: its spans are masked
+    in those readings too.
 
     Then, where the text holds a JSON-escaped quote, the decoded reading
     (#3212): each JSON string literal holding an escaped quote is decoded and
@@ -1963,7 +2026,9 @@ def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) 
 
 #: The shipped grammar's triggers, where ``_swallowed`` looks for a key a
 #: value run swallowed, whatever set it reads (#3229), but an address's (a
-#: digit first: ``10.``, which starts no key), a ``keyless`` pattern's, and one
+#: digit first: ``10.``, which starts no key), a ``keyless`` pattern's, a
+#: second-phase pattern's (a suffix pattern shares its family's; an added
+#: family's are its own, #3276), and one
 #: holding a backslash (the URL shapes' ``:\/\/``, #3291: the view's walk-back
 #: stops at an escape, so it would cut a URL's scheme from its value):
 #: in the trigger view, or case-blind in the text itself where no index maps (``İ``).
@@ -1971,7 +2036,7 @@ _KEY_TRIGGERS = sorted(
     {
         t
         for p in SANITIZER_PATTERNS
-        if not p.keyless
+        if not (p.keyless or p.second_phase)
         for t in p.triggers
         if t > "9" and "\\" not in t
     }
@@ -2089,21 +2154,14 @@ def _read(
     """The raw reading, both phases; ``seen`` gets the patterns scanned."""
     cached = _PHASES.get(id(patterns))
     if cached is None or cached[0] is not patterns:
-        suffixed = frozenset(i for i, p in enumerate(patterns) if p.suffix)
+        suffixed = frozenset(i for i, p in enumerate(patterns) if p.second_phase)
         rest = frozenset(range(len(patterns))) - suffixed if suffixed else None
-        keyed = {
-            patterns[i].triggers for i in rest or () if patterns[i].scope == "keyed"
-        }
-        shared = frozenset(patterns[i].triggers for i in suffixed)
-        twins = shared if shared <= keyed else None
-        cached = _PHASES[id(patterns)] = (patterns, suffixed, rest, twins)
-    _patterns, suffixed, rest, twins = cached
+        cached = _PHASES[id(patterns)] = (patterns, suffixed, rest)
+    _patterns, suffixed, rest = cached
     scanned = _detect(text, patterns, candidates=candidates, only=rest)
     seen |= scanned
     spans = _settle(text, patterns, candidates, scanned)
     if not suffixed:
-        return spans
-    if twins is not None and not any(patterns[i].triggers in twins for i in scanned):
         return spans
     present = _detect(text, patterns, candidates=candidates, only=suffixed)
     seen |= present
