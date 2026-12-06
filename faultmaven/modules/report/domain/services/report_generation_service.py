@@ -1010,7 +1010,8 @@ class ReportGenerationService:
         """Generate resolution summary for RESOLVED cases.
 
         Content structure per investigation-lifecycle-logic.md §4.5.0:
-        - Problem Statement
+        - The H1 and the case's title, then the Problem Statement, with its
+          status at close (``_problem_statement_section``)
         - Root Cause (with mechanism if available)
         - Causal Map (gated — established cause, non-trivial graph, no
           validated/refuted contradiction)
@@ -1460,7 +1461,8 @@ class ReportGenerationService:
         """Generate closure summary for CLOSED cases.
 
         Content structure per investigation-lifecycle-logic.md §4.5.0:
-        - Problem Statement
+        - The H1 and the case's title, then the Problem Statement, with its
+          status at close (``_problem_statement_section``)
         - Investigation State (milestone/evidence/hypothesis counts)
         - Closure Reason (with human label)
         - Solution Applied and Confirming Evidence (resolution_declined: the

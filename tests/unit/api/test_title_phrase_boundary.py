@@ -7,7 +7,7 @@ titles were exact 8-word prefixes of the problem statement:
     "The Checkout-api Deployment in Checkout-staging Has Been Repeatedly"
     "Checkout-staging's Checkout-api Became Unavailable And Degraded After Release"
 
-This is the report's most prominent line (the summary H1 is
+This is the report's most prominent line (the summary's title is
 ``f"Resolution Summary: {case.title}"``), and the same string is the case title
 everywhere else, so the two consumers the issue names share one producer.
 

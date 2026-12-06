@@ -59,7 +59,9 @@ stored. The report's mitigation line is composed from the record's
 record's closure statement from the case. Shape 7 (#3140 S4c-2a) adds the
 turns of the changes the user reported carrying out that registered as no fix
 (`reported_change_turns`): until the backfill runs, `GET /cases/{case_id}`
-publishes a closed case's `outcome.closure.statement` as null.
+publishes a closed case's `outcome.closure.statement` as null. Shape 8
+(#3299) adds the problem's latest re-check: until the backfill runs, a
+summary states no status at close, logged and counted the same way.
 
 - It computes each record from the case as stored, a fold over no prior
   (ruled on #2636). A verdict the case overwrote in place before the record
