@@ -382,17 +382,16 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         return sanitized
 
     # Secret-naming key words → the placeholder for their value, from the
-    # grammar's table (``SECRET_KEY_WORDS``, #3276). Ordered: first category
-    # with a matching word wins. The base words are matched as whole tokens
-    # (split on separators AND camelCase, see _key_tokens), so
-    # "monkey"/"tokenizer"/"secretary"/"keyboard" are NOT flagged while
-    # "apiKey"/"access_token"/"SecretAccessKey" are (#654). Then each
-    # category's words read by the grammar's suffix rule (#3201,
-    # ``key_rule``): a key ending in one, or in one and a suffix (`password2`,
-    # `private_key_old`), unless the suffix ends in a descriptive segment.
-    # Last, a path under a key only a path-guarded word's rule reads
-    # (`OLDPWD=/home/app`) is kept; a key the rules above read is redacted
-    # whatever its value.
+    # grammar's table (``SECRET_KEY_WORDS``, #3276). For each category in
+    # order, either its whole tokens or its suffix rule decides, and the first
+    # that reads the key wins. Tokens split on separators AND camelCase (see
+    # _key_tokens), so "monkey"/"tokenizer"/"secretary"/"keyboard" are NOT
+    # flagged while "apiKey"/"access_token"/"SecretAccessKey" are (#654). The
+    # suffix rule (#3201, ``key_rule``) reads a key ending in a category's
+    # word, or in one and a suffix (`password2`, `private_key_old`), unless
+    # the suffix ends in a descriptive segment. Last, a path under a key only
+    # a path-guarded word's rule reads (`OLDPWD=/home/app`) is kept; a key a
+    # category reads is redacted whatever its value.
     _SENSITIVE_KEY_CATEGORIES = tuple((p, key_tokens(p)) for p in PLACEHOLDERS)
     _SUFFIXED_KEY_RULES = tuple(key_rule(key_words(ANY, p)) for p in PLACEHOLDERS)
     _PATH_GUARDED_RULES = tuple(

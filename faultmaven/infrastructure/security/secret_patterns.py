@@ -877,8 +877,10 @@ class TextFamily(NamedTuple):
     guard: str
 
 
-#: A reader's value guard: any value, or not a path (``is_path``).
-ANY, NOT_A_PATH = "", "path"
+#: A reader's value guard: any value, not a path (``is_path``), or (text
+#: only) not a Kubernetes `namespace/name`.
+ANY, NOT_A_PATH, NOT_A_K8S_REF = "any", "path", "k8s-ref"
+_TEXT_GUARDS = {ANY: "", NOT_A_PATH: _NOT_A_PATH, NOT_A_K8S_REF: _NOT_A_K8S_REF}
 
 
 class KeyWord(NamedTuple):
@@ -901,29 +903,37 @@ class KeyWord(NamedTuple):
 _PW, _SEC, _TOK, _KEY = PLACEHOLDERS = (
     "[PASSWORD_REDACTED]", "[SECRET_REDACTED]", "[TOKEN_REDACTED]", "[KEY_REDACTED]"
 )  # fmt: skip
-#: Every secret key word some reader reads, with each reader's entry. `pwd`
+#: Every word of the keyed text families, the config extractor's key rule
+#: and the dict keys, with each reader's entry (the token shapes, `Basic`,
+#: `Bearer` and the AWS pattern read on their own). `pwd`
 #: is also the working directory (`PWD=/home/app`): a path is not its
 #: password, though the dict keys read the whole token `pwd` whatever its
 #: value. A secret or a token named `namespace/name` is a Kubernetes object,
 #: not its value (`Secret: monitoring/grafana-admin not found`). The dict
 #: keys read every key holding the token `key` (#654).
 SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
-    KeyWord(r"api[_-]?key", API_KEY_DESCRIPTIVE, TextFamily("API_KEY", ("api",), ""),
+    KeyWord(r"api[_-]?key", API_KEY_DESCRIPTIVE, TextFamily("API_KEY", ("api",), ANY),
             ANY, _KEY, ANY, ("apikey",)),
     KeyWord("password|passwd|passphrase", PASSWORD_DESCRIPTIVE,
-            TextFamily("PASSWORD", ("pass",), ""), ANY, _PW, ANY, ("password", "passwd")),
-    KeyWord("pwd", PASSWORD_DESCRIPTIVE, TextFamily("PASSWORD", ("pwd",), _NOT_A_PATH),
+            TextFamily("PASSWORD", ("pass",), ANY), ANY, _PW, ANY, ("password", "passwd")),
+    KeyWord("pwd", PASSWORD_DESCRIPTIVE, TextFamily("PASSWORD", ("pwd",), NOT_A_PATH),
             NOT_A_PATH, _PW, NOT_A_PATH, ("pwd",)),
     KeyWord(r"secret(?:[_-]?key)?", SECRET_DESCRIPTIVE,
-            TextFamily("SECRET", ("secret",), _NOT_A_K8S_REF), ANY, _SEC, ANY,
+            TextFamily("SECRET", ("secret",), NOT_A_K8S_REF), ANY, _SEC, ANY,
             ("secret", "apisecret", "secretkey", "secretaccesskey")),
-    KeyWord("token", TOKEN_DESCRIPTIVE, TextFamily("TOKEN", ("token",), _NOT_A_K8S_REF),
+    KeyWord("token", TOKEN_DESCRIPTIVE, TextFamily("TOKEN", ("token",), NOT_A_K8S_REF),
             ANY, _TOK, ANY, ("token", "accesstoken", "authtoken")),
     KeyWord("credentials?", CREDENTIALS_DESCRIPTIVE, None, ANY, _KEY, ANY),
     KeyWord(r"(?:access|private|signing|encryption)[_-]?key", KEY_DESCRIPTIVE, None,
             ANY, _KEY, ANY, ("accesskey", "privatekey")),
     KeyWord(None, None, None, None, _KEY, None, ("key",)),
 )  # fmt: skip
+if any(
+    (w.text and w.text.guard not in _TEXT_GUARDS)
+    or {w.extractor, w.rule} - {None, ANY, NOT_A_PATH}
+    for w in SECRET_KEY_WORDS
+):
+    raise ValueError("SECRET_KEY_WORDS: a value guard its reader does not read")
 
 
 def key_words(guard: str, placeholder: Optional[str] = None) -> Dict[str, str]:
@@ -955,15 +965,19 @@ def text_families() -> Dict[Tuple[TextFamily, str], Tuple[str, ...]]:
     return {f: tuple(words) for f, words in families.items()}
 
 
+_EMITTED: List[Tuple[TextFamily, str]] = []
+
+
 def _keyed_families(*entity_types: str) -> Iterator[RedactionPattern]:
     """The keyed families of ``entity_types``, in table order (``_keyed``)."""
     for (family, descriptive), words in text_families().items():
         if family.entity_type in entity_types:
+            _EMITTED.append((family, descriptive))
             yield from _keyed(
                 family.entity_type,
                 "|".join(words),
                 family.triggers,
-                family.guard,
+                _TEXT_GUARDS[family.guard],
                 descriptive,
             )
 
@@ -1205,6 +1219,8 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     ),
     *_keyed_families("SECRET", "TOKEN"),
 )
+if _EMITTED != list(text_families()):
+    raise ValueError("SECRET_KEY_WORDS: a text family SECRET_PATTERNS does not emit")
 
 #: Network identifiers the sanitizer also redacts: internal addresses and
 #: hardware addresses. Not secrets — see the section comment.
