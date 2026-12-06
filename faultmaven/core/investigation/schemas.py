@@ -629,7 +629,11 @@ class MilestoneUpdates(NullTolerantModel):
             "Whether the selected solution can be applied this session: 'now' "
             "(default) or 'deferred' (known fix, but implementation happens "
             "out-of-band / takes time). 'deferred' means the case should be "
-            "closed with the solution documented, not held open waiting."
+            "closed with the solution documented, not held open waiting. A fix "
+            "carried out (accepted or reported) whose effect the record shows "
+            "is not deferred: propose remaining work as its own fix (not a "
+            "workaround, with a description of its own), and set "
+            "solution_feasible to 'deferred' in that same response."
         ),
     )
 

@@ -276,8 +276,20 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
 
 @_renders(NoticeCode.DEFERRAL_REFUSED)
 def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list:
-    """The cause clause is the record's (``IF_CARRIED_OUT``'s rule): with no
+    """An accepted fix's route is remaining work as its own fix; a reported
+    one's cause clause is the record's (``IF_CARRIED_OUT``'s rule): with no
     record, the cause is not named, as ``assembly._record_names_a_cause`` reads it."""
+    if params.get("accepted"):
+        return [
+            "SYSTEM: solution_feasible is not 'deferred': "
+            f"the fix registered as {params['action_id']} was carried out at turn "
+            f"{params['turn']}, and "
+            "the record shows the problem gone after it, so it is not waiting on "
+            "another session. If other work remains for a later session, propose "
+            "it as its own fix (a SolutionToAdd, not a workaround, with a "
+            "description of its own), and set solution_feasible to 'deferred' in "
+            "that same response."
+        ]
     named = outcome is not None and outcome.cause.identification_leg is not None
     route = (
         "The root cause is established: re-propose it, with its description "
@@ -287,7 +299,7 @@ def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list
         else "It needs no re-proposal until its root cause is established."
     )
     return [
-        "SYSTEM: solution_feasible 'deferred' was not recorded: the user "
+        "SYSTEM: solution_feasible is not 'deferred': the user "
         f"reported carrying out {params['action_id']} ({params['description']}) "
         f"at turn {params['turn']}, and the record shows the problem gone after "
         f"it, so the fix is not waiting on another session. {route}"

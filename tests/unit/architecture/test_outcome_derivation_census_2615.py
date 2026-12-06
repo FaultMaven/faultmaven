@@ -622,15 +622,13 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
         "unregistered_reported_changes": 1
     },
     (_CB + "assembly.py", "user_changes_block"): {"unregistered_reported_changes": 1},
-    # #3039: the deferral refusal reads the reported changes' actions (their
-    # identities, types and report turns, content the record does not hold:
-    # a declared source), the problem's relief since the newest report, read
-    # as a fix's interception is (``fix_standing``'s reading), and whether each
-    # mitigation the user ran holds before that report (presence and relief).
-    (_PROPOSALS, "_refuse_deferral_over_reported_fix"): {
-        "interception_relief": 2,
-        "unregistered_reported_changes": 1,
-    },
+    # #3039, #3300: the deferral refusal reads each fix's runs off its bearers
+    # (accepted and reported turns, content the record does not hold: a
+    # declared source), the problem's readings after each run, read as a
+    # fix's interception is (``fix_standing``'s reading), and whether each
+    # mitigation the user ran holds before it (presence and relief).
+    (_PROPOSALS, "_failed"): {"interception_relief": 1},
+    (_PROPOSALS, "_seen_working"): {"interception_relief": 2},
     # #3140 S4c-2a: not the derivation but the record's field of the same
     # name, ``record.reported_change_turns``, which a census of names cannot
     # tell apart; pin 2's poisoned-case test of ``outcome.closure.statement``

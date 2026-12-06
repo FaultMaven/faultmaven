@@ -79,8 +79,9 @@ class NoticeCode(StrEnum):
     # Context only, written for the decision log: no renderer reads it yet
     # (B3's reads the offer record).
     OFFER_LAPSED = "offer_lapsed"
-    # #3039: a deferred claim refused over a reported fix the record shows
-    # worked; its last sentence reads the record's identified cause.
+    # #3039, #3300: a deferred claim refused over an applied (accepted or
+    # reported) fix the record shows worked; a reported fix's last sentence
+    # reads the record's identified cause.
     DEFERRAL_REFUSED = "deferral_refused"
 
 

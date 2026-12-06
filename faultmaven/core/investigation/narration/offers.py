@@ -477,11 +477,13 @@ _REQUEST_UNMET_CLOSE = (
     "deferred) solution."
 )
 
+#: One copy, true in every cell: whether a fix was carried out, reported or
+#: failed is the closing line's to state (``closed_line``, #3300).
 _DEFERRED_CLOSE = (
-    "The root cause and fix are documented, but the fix can't be applied "
-    "or verified during this session — it needs out-of-band implementation "
-    "(a change request, maintenance window, or another team). Shall I close "
-    "this case with the solution documented for your team to apply?"
+    "The root cause and fix are documented, but the fix can't be finished and "
+    "verified during this session — it needs out-of-band work (a change "
+    "request, maintenance window, or another team). Shall I close this case "
+    "with the solution documented for your team to follow up?"
 )
 
 _READINESS_PARAMS = (
