@@ -5,8 +5,7 @@ is the whole value run of a key holding a trigger right before it: a second
 view, read after the first has settled, blanks that key's separator and
 nothing else, so every span the first made stands, and a read that stops in
 the blank crosses it to the span. A value read from a quote is left to the
-merge rule (#3257). A PEM header's words start no key (``keyless``), so the
-view leaves the header whole."""
+merge rule (#3257)."""
 
 from __future__ import annotations
 
@@ -125,9 +124,3 @@ def test_a_span_after_a_values_separator_reads_as_before(text, patterns, monkeyp
     now = find_redaction_spans(text, patterns)
     monkeypatch.setattr(secret_patterns, "_separator_before", lambda *a: -1)
     assert now == find_redaction_spans(text, patterns)
-
-
-def test_a_pem_headers_words_start_no_key():
-    assert "private key" not in secret_patterns._KEY_TRIGGERS
-    pem = [p for p in SECRET_PATTERNS if p.entity_type == "PRIVATE_KEY"]
-    assert pem and all(p.keyless for p in pem)

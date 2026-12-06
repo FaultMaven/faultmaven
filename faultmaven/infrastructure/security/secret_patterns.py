@@ -96,11 +96,10 @@ class RedactionPattern:
     ``find_redaction_spans`` adds it once the rest have settled. Its
     expression is compiled at its first use (``_Deferred``).
 
-    ``keyless`` marks a pattern read on raw text without a key (a token
-    scope's, and a PEM header's), so its triggers start no key and the
-    swallowed view does not cut a value at them (``_KEY_TRIGGERS``, #3174,
-    #3311): `sg.` sits in `dmesg.` inside a value. A keyed run may still
-    cover its match, harmlessly.
+    ``keyless`` marks a token-scope pattern, read on raw text without a key,
+    so its triggers start no key and the swallowed view does not cut a value
+    at them (``_KEY_TRIGGERS``, #3174): `sg.` sits in `dmesg.` inside a
+    value. A keyed run may still cover its match, harmlessly.
     """
 
     entity_type: str
@@ -994,7 +993,6 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         _I,
         ("private key",),
         scope="text",
-        keyless=True,
     ),
     _pattern(
         "PRIVATE_KEY",
@@ -1002,7 +1000,6 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         _I,
         ("private key",),
         scope="text",
-        keyless=True,
     ),
     # Connection URLs with a user (and password) before the host. The user
     # part never crosses whitespace — the former `[^@]+` ran on to the next
@@ -1900,8 +1897,9 @@ def find_redaction_spans(
     is done, one view of the text is read too: each span's part before the
     last trigger in it is a stand-in (``_swallowed``), and what that view
     reads is merged into the result, never fed back into its rounds, so every
-    character it covers stays covered, a span typed as its first. A key glued
-    by a word character (``abc.password:``, ``abc_password:``) stays in it.
+    character it covers stays covered, a span typed as its first. A key at a
+    span's first character, one glued to it by a word character included
+    (``abc.password:``), is read in a second view (``_opened``, #3311).
     Each decoded level is read by that view too, apart from main's reading
     (``_swallowed_decoded``), and what it adds is merged the same way.
     """
@@ -2030,7 +2028,7 @@ def _swallowed(
     written as ``_masked`` writes a stand-in, then a blank (``<XX…X> ``), so a
     key a value run swallowed is a key again and nothing reads the stand-in. What the view finds from the first such key
     on adds, naming a value. A text holding fewer than two triggers, or no
-    such key, is not read again. The triggers are the shipped grammar's,
+    such key and no key starting a span (``_opened``), is not read again. The triggers are the shipped grammar's,
     whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
     an ungated set finds what its gated one does. A key that starts a span is
     read in a second view, after the first has settled (``_opened``)."""
@@ -2078,27 +2076,45 @@ def _opened(
     """``spans`` settled with what a second view adds (#3311): a key that
     starts a span is a key again when the span is the whole value run of a key
     holding a trigger right before it. That key's separator is blanked, and
-    nothing else, and the view is read after ``_swallowed``'s has settled, so
-    every span it made stands. A read that stops in a blank crosses it to the
-    span (``_joined``); a quoted read is left to the merge rule (#3257)."""
-    pieces: List[str] = []
-    blanked: Dict[int, int] = {}
-    position = first = 0
+    nothing else, and only the key's line is read, after ``_swallowed``'s view
+    has settled. A read stands only from the first such key on, not from or
+    right after a quote (left to the merge rule, #3257), and where it touches
+    at most one span, so every span the first view made stands, typed as it
+    was."""
+    regions: List[List[Any]] = []  # [start, end, blanks]
     for span, key in starting:
         start = _separator_before(text, keys, view, span)
-        if start >= position:
-            pieces += [text[position:start], " " * (key - start)]
-            blanked.update(dict.fromkeys(range(start, key), key))
-            position, first = key, first or key
-    if not pieces:
-        return spans
-    found = _read("".join(pieces) + text[position:], patterns, [], set())
-    found = [
-        f
-        for f in found
-        if f.start >= first and not {text[f.start - 1], text[f.start]} & {"'", '"'}
-    ]
-    return _joined(text, patterns, spans, found, blanked)
+        if start < 0:
+            continue
+        end = text.find("\n", span.end) % (len(text) + 1)
+        if regions and start <= regions[-1][1]:
+            regions[-1][1] = max(regions[-1][1], end)
+            regions[-1][2].append((start, key))
+        else:
+            regions.append([start, end, [(start, key)]])
+    found: List[RedactionSpan] = []
+    for start, end, blanks in regions:
+        pieces, position = [], start
+        for blank, key in blanks:
+            pieces += [text[position:blank], " " * (key - blank)]
+            position = key
+        line = "".join(pieces) + text[position:end]
+        found += [
+            RedactionSpan(a, f.end + start, f.entity_type)
+            for f in _read(line, patterns, [], set())
+            for a in [f.start + start]
+            if a >= blanks[0][1] and not {text[a - 1], text[a]} & {"'", '"'}
+        ]
+    ends = [span.end for span in spans]
+    found = [f for f in found if not _bridges(spans, ends, f.start, f.end)]
+    return _joined(text, patterns, spans, found) if found else spans
+
+
+def _bridges(spans: List[RedactionSpan], ends: List[int], a: int, b: int) -> bool:
+    """Whether ``a``..``b`` touches two of ``spans`` (overlaps or is glued to
+    each), so joining it would merge them under the first one's type."""
+    index = bisect.bisect_left(ends, a)
+    return index + 1 < len(spans) and spans[index + 1].start <= b
 
 
 def _joined(
@@ -2106,19 +2122,15 @@ def _joined(
     patterns: Sequence[RedactionPattern],
     spans: List[RedactionSpan],
     found: List[RedactionSpan],
-    blanked: Optional[Dict[int, int]] = None,
 ) -> List[RedactionSpan]:
     """``spans`` settled with what ``found`` adds, each naming a value: they
-    stand whole, typed as they were, so it only adds. A read that stops in a
-    blanked separator (``blanked``: each position, then the span start after
-    it) crosses it to that span, as the separator it hid did (#3311)."""
-    blanked = blanked or {}
+    stand whole, typed as they were, so it only adds."""
     ends = [span.end for span in spans]
     stops, starts = set(ends), {span.start for span in spans}  # 0 can be both
     added = [  # one glued to a span joins it: two placeholders read as one
         (a - (a in stops), -b - (b in starts), len(patterns), f.entity_type, True)
         for f in found
-        for a, b in [(f.start, blanked.get(f.end, f.end))]
+        for a, b in [(f.start, f.end)]
         if not _within_a_span(spans, ends, a, b)
     ]
     if not added:
@@ -2383,8 +2395,8 @@ def read_units(text: str) -> int:
     ``_swallowed``'s view, read once more, counts twice (#3229); the view at
     each decoded level, and the second view of a key starting a span (#3311),
     are charged nothing more. Measured, the worst case of a budget charged
-    this stays at or below main's (#3212, #3229, #3311: 8,000 key-dense
-    characters read in 37-45 ms against main's 40-46 ms worst)."""
+    this stays at or below main's (#3212, #3229), but for the second view's,
+    about 1.2 times it (#3311: a line of ``token: `` keys)."""
     units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units

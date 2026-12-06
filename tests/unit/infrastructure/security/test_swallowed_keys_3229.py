@@ -316,7 +316,9 @@ def test_a_text_is_read_again_once_at_most(text, reads, monkeypatch):
     monkeypatch.setattr(secret_patterns, "_read", counted)
     find_redaction_spans(text, SANITIZER_PATTERNS)
     assert len(calls) == reads
-    assert all(len(view) == len(text) for view in calls)
+    # The first view is the text's length; the second (#3311) reads lines of it.
+    assert all(len(view) <= len(text) for view in calls)
+    assert sum(len(view) == len(text) for view in calls) <= 2
 
 
 # --- the read budget charges the view -----------------------------------------

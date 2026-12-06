@@ -220,12 +220,11 @@ def test_a_sendgrid_key_is_its_69_characters(text):
 
 def test_the_swallowed_views_triggers_are_mains():
     """A vendor pattern is ``keyless``: its triggers start no key, so the
-    swallowed view (#3229) cuts a value only where main's does, and nor does a
-    PEM header's ``private key`` (#3311)."""
+    swallowed view (#3229) cuts a value only where main's does."""
     assert secret_patterns._KEY_TRIGGERS == [
         "://", "akia", "api", "asia", "authorization", "bearer", "eyj", "gho_",
         "ghp_", "ghr_", "ghs_", "ghu_", "github_pat_", "glpat-", "k8s", "mariadb",
-        "mysql", "pass", "pk-", "proxy-authorization", "pwd",
+        "mysql", "pass", "pk-", "private key", "proxy-authorization", "pwd",
         "secret", "sk-", "token", "xapp-", "xox",
     ]  # fmt: skip
 
@@ -326,11 +325,10 @@ def test_a_crafted_webhook_chain_is_cut_at_the_round_cap(links, patterns):
 
 
 @pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
-def test_a_keyless_pattern_reads_no_key(patterns):
-    """A ``keyless`` pattern reads raw text without a key: a token, or a PEM
-    block (#3311), never a keyed family."""
-    keyless = [p for p in patterns if p.keyless]
-    assert all(p.scope in ("token", "text") and not p.names_a_value for p in keyless)
+def test_a_keyless_pattern_is_a_token_scope_pattern(patterns):
+    """A ``keyless`` pattern reads raw text without a key: its scope is
+    ``token``."""
+    assert all(p.scope == "token" for p in patterns if p.keyless)
     assert any(p.keyless for p in patterns)
 
 
