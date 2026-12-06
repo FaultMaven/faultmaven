@@ -153,8 +153,8 @@ An unclosed `[` or quote falls through to a run (`"ab cd` covers `"ab`, as main)
 
 **The tail.** What is glued after a list's `]` or a quote's closing quote, up to the first blank, is the tail:
 
-- **Delimiting:** the tail is empty, or only closing quotes and punctuation (`,;.)]}'"` and a backtick), or that punctuation then the next item (one or more of `,;)]}` followed by an opener `"'{[(`: `"hunter2","user":"bob"`), or closing punctuation then a mark a pass wrote (`"a b"}[REDACTED:ip_address]`). The span is the content; the delimiters and the tail stay in clear.
-- **Otherwise**, any other tail (`"ab"cd`, `"x",password=y`, `"hunter2":`; `:`, `!` and `?` are not closing punctuation): the content and the tail are one value, and the span runs from the opening delimiter to the end of the run, delimiters included, as main reads `"ab"cd`. **Not yet (#3231):** main reads a quoted value followed by `.` or a glued word to its first blank, so `password: "no way out".` and `password: "no way out"x y` stay in clear, and so does `{"password":"no way out"}[info]`, as main reads a lower-case bracketed word as a mark.
+- **Delimiting:** the tail is empty, or only closing quotes and punctuation (`,;.)]}'"` and a backtick), or that punctuation then the next item (one or more of `,;)]}` followed by an opener `"'{[(`: `"hunter2","user":"bob"`), or closing punctuation then a bracketed mark a pass wrote (`"a b"}[REDACTED:ip_address]`; a placeholder there is a tail like any other, so `"a b"}<IP_ADDRESS_ab12>` is one value, as main). The span is the content; the delimiters and the tail stay in clear.
+- **Otherwise**, any other tail (`"ab"cd`, `"x",password=y`, `"hunter2":`; `:`, `!` and `?` are not closing punctuation): the content and the tail are one value, and the span runs from the opening delimiter to the end of the run, delimiters included, as main reads `"ab"cd`. **Not yet (#3231):** main reads a quoted value followed by `.` or a glued word to its first blank, so `password: "no way out".` and `password: "no way out"x y` stay in clear, and before a bracketed mark, or a lower-case bracketed word main takes for one, main judges the first word alone, so `{"password":"no way out"}[info]` and `{"password":"no way out"}[REDACTED:ip_address]` stay in clear.
 
 **A run's span** is the whole run, trailing punctuation included (`hunter2,`, `x"}`, so `{"msg": "password: x"}` loses its `"}`); the punctuation is dropped only for judging an exemption.
 
@@ -181,7 +181,7 @@ What a pass writes, defined once and read the same way by the reference rule, th
 
 #### Idempotency
 
-One pass finds what a second pass over its own output would (see the masked rounds above). For keyed values: when a span from another reader covers either delimiter of a quoted keyed value, read or exempt, the merged span covers the whole value, both delimiters included, and runs on to the end of the run it ends in, so a second pass meets the key and one placeholder. **Not yet (#3257):** a span the swallowed-key view merges across a value's closing quote re-pairs the quotes on a second pass, which reads the value again over the placeholders.
+One pass finds what a second pass over its own output would (see the masked rounds above). For keyed values: when a span from another reader covers either delimiter of a quoted keyed value, read or exempt, the merged span covers the whole value, both delimiters included, and runs on to the end of the run it ends in, so a second pass meets the key and one placeholder. **Not yet (#3257):** main merges without widening to the delimiters: `a_token=abc,password="a b" c` leaves the closing quote in clear and `password: "a b mysql -pS3cret" c` the opening one (each is stable on a second pass); and a span the swallowed-key view merges across a value's closing quote re-pairs the quotes on a second pass, which reads the value again over the placeholders.
 
 #### Keys
 
