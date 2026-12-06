@@ -126,11 +126,12 @@ class TestTheCensus:
         text = _notices(case, metadata)
         assert _refusals(text) == 1
         assert (
-            f"{fix.action_id} was carried out at turn 7, and the record shows the "
-            "problem gone after it, so it is not waiting on another session. If "
-            "other work remains for a later session, propose it as its own fix "
-            "(a SolutionToAdd, not a workaround, with a description of its own); "
-            "`deferred` is then recorded."
+            f"the fix registered as {fix.action_id} was carried out at turn 7, and "
+            "the record shows the problem gone after it, so it is not waiting on "
+            "another session. If other work remains for a later session, propose "
+            "it as its own fix (a SolutionToAdd, not a workaround, with a "
+            "description of its own), and set solution_feasible to 'deferred' in "
+            "that same response."
         ) in text
 
     def test_an_accepted_fix_with_later_reliefs_is_refused(self):
@@ -630,8 +631,8 @@ class TestTheResolutionOffer:
         (fix,) = [a for a in case.proposed_actions if a.state == "accepted"]
         assert case.progress.solution_feasible == SolutionFeasible.NOW
         assert (
-            f"SYSTEM: solution_feasible is not 'deferred': {fix.action_id} was "
-            "carried out at turn 10"
+            "SYSTEM: solution_feasible is not 'deferred': the fix registered as "
+            f"{fix.action_id} was carried out at turn 10"
         ) in _notices(case, metadata)
 
 
@@ -730,3 +731,254 @@ class TestTheCloseCopy:
                 == _DEFERRED_CLOSE
             )
         assert not any(w in _DEFERRED_CLOSE for w in ("applied", "carried", "failed"))
+
+
+# --------------------------------------------------------------------------
+# The route property (#3300's third ruling): every refused fixture above,
+# answered as its notice asks, keeps ``deferred`` that turn and the next.
+
+_OTHER = "Install the packaged unit drop-in"
+_REMAINING = "Automate the certificate rotation in the deploy pipeline"
+
+
+def _refused_360():
+    case = _registered_case()
+    _absence_row(case, turn=7)
+    return case
+
+
+def _refused_da0a():
+    case = _registered_case(turn=18)
+    _absence_row(case, turn=7)
+    _absence_row(case, turn=11)
+    return case
+
+
+def _refused_4250():
+    case = _deferral_case(turn=9)
+    _diagnostic(case).reported_done_in_turn = 7
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.DIAGNOSTIC,
+            description="Reload systemd and restart billing-exporter",
+            proposed_in_turn=8,
+            downgrade_reason=WHY_OPEN_DOWNGRADE_REASON,
+            reported_done_in_turn=7,
+        )
+    )
+    _absence_row(case, turn=7)
+    _absence_row(case, turn=8)
+    return case
+
+
+def _refused_report(turn: int = 6):
+    case = _deferral_case(turn=turn)
+    _diagnostic(case).reported_done_in_turn = 5
+    _absence_row(case, turn=6)
+    return case
+
+
+def _refused_other_superseded():
+    case = _registered_case(turn=9)
+    _absence_row(case, turn=7)
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.SOLUTION,
+            description=_OTHER,
+            proposed_in_turn=8,
+            state="superseded",
+        )
+    )
+    return case
+
+
+def _refused_grid(reported: int, absent: int):
+    case = _registered_case(turn=10)
+    _diagnostic(case).state = "pending"
+    _diagnostic(case).reported_done_in_turn = reported
+    _absence_row(case, turn=absent)
+    return case
+
+
+def _refused_reproposed_report():
+    case = _deferral_case(turn=7)
+    _diagnostic(case).reported_done_in_turn = 5
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.SOLUTION,
+            description=_FIX,
+            proposed_in_turn=6,
+        )
+    )
+    _absence_row(case, turn=6)
+    return case
+
+
+def _refused_earliest_report(same_action: bool):
+    case = _deferral_case(turn=9)
+    diagnostic = _diagnostic(case)
+    diagnostic.state = "superseded"
+    accepted = _accepted(case, 8, _FIX)
+    (accepted if same_action else diagnostic).reported_done_in_turn = 5
+    _absence_row(case, turn=6)
+    return case
+
+
+def _refused_f1():
+    case = _deferral_case(turn=8)
+    _reported_then_present(case)
+    _mitigation(case, accepted=5)
+    _presence_row(case, turn=6)
+    _accepted(case, 8, _FIX)
+    _absence_row(case, turn=8)
+    return case
+
+
+def _refused_newest(mitigated: bool):
+    case = _deferral_case(turn=9)
+    if mitigated:
+        _mitigation(case, accepted=2)
+    _reported_then_present(case)
+    _accepted(case, 7, _FIX)
+    _absence_row(case, turn=8)
+    return case
+
+
+def _refused_rerun():
+    case = _deferral_case(turn=9)
+    _diagnostic(case).reported_done_in_turn = 7
+    _accepted(case, 3, _FIX)
+    _presence_row(case, turn=4)
+    _mitigation(case, accepted=5)
+    _presence_row(case, turn=6)
+    _absence_row(case, turn=8)
+    return case
+
+
+def _refused_superseded_only():
+    case = _deferral_case(turn=9)
+    _reported_then_present(case)
+    _accepted(case, 7, _OTHER)
+    _absence_row(case, turn=8)
+    return case
+
+
+def _refused_failed_fix(reported: bool):
+    case = _deferral_case(turn=9)
+    if reported:
+        _diagnostic(case).reported_done_in_turn = 3
+    else:
+        _diagnostic(case).state = "superseded"
+        _accepted(case, 3, _FIX)
+    _presence_row(case, turn=4)
+    _accepted(case, 6, _OTHER)
+    _absence_row(case, turn=7)
+    return case
+
+
+def _refused_later_mitigation(workaround: bool):
+    case = _registered_case(fix_turn=3, turn=7)
+    _absence_row(case, turn=4)
+    if workaround:
+        _workaround(case, reported=5)
+    else:
+        _mitigation(case, accepted=5)
+    _absence_row(case, turn=6)
+    return case
+
+
+def _refused_superseded_by_another():
+    case = _deferral_case(turn=8)
+    _diagnostic(case).state = "superseded"
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.SOLUTION,
+            description=_OTHER,
+            proposed_in_turn=4,
+            state="superseded",
+        )
+    )
+    _accepted(case, 6, _FIX)
+    _absence_row(case, turn=7)
+    return case
+
+
+def _refused_no_claim():
+    case = _registered_case(fix_turn=10, turn=10)
+    _absence_row(case, turn=10)
+    return case
+
+
+#: Every refused fixture of this file, by the row it comes from.
+_REFUSED_FIXTURES = {
+    "census_360fea23ebff": _refused_360,
+    "census_da0a3bc562a4": _refused_da0a,
+    "census_4250ec340c1a": _refused_4250,
+    "census_c4594a7b33fa": _refused_report,
+    "grid_other_superseded": _refused_other_superseded,
+    "grid_relief_at_r": lambda: _refused_grid(4, 7),
+    "grid_relief_at_the_report": lambda: _refused_grid(8, 8),
+    "grid_reproposed_report": _refused_reproposed_report,
+    "grid_earliest_report": lambda: _refused_earliest_report(False),
+    "grid_earliest_report_own": lambda: _refused_earliest_report(True),
+    "trace_failed_report": _refused_f1,
+    "trace_newest_mitigated": lambda: _refused_newest(True),
+    "trace_newest": lambda: _refused_newest(False),
+    "trace_rerun": _refused_rerun,
+    "trace_superseded_only": _refused_superseded_only,
+    "trace_failed_accepted": lambda: _refused_failed_fix(False),
+    "trace_failed_reported": lambda: _refused_failed_fix(True),
+    "trace_later_mitigation": lambda: _refused_later_mitigation(False),
+    "trace_later_workaround": lambda: _refused_later_mitigation(True),
+    "trace_superseded_by_another": _refused_superseded_by_another,
+    "offer_registered_after_report": lambda: _refused_report(turn=8),
+    "offer_no_claim": _refused_no_claim,
+}
+
+#: The notice's route: the remaining work alone, or beside the named fix's
+#: re-proposal in either position, that re-proposal registered or not.
+_ROUTES = [
+    (("remaining",), False),
+    (("remaining", "fix"), False),
+    (("remaining", "fix"), True),
+    (("fix", "remaining"), False),
+    (("fix", "remaining"), True),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("order", "registered"),
+    _ROUTES,
+    ids=["-".join(o) + ("-registered" if r else "") for o, r in _ROUTES],
+)
+@pytest.mark.parametrize("name", list(_REFUSED_FIXTURES))
+async def test_the_notice_route_keeps_the_deferral(name, order, registered):
+    """INV-49: a response that follows the notice is never refused, whatever
+    its order, on that turn or the next one that sends no claim."""
+    probe = _REFUSED_FIXTURES[name]()
+    named = _refusal(probe)
+    assert named is not None, "the fixture must be refused"
+    fix = next(a for a in probe.proposed_actions if a.action_id in named).description
+    case = _REFUSED_FIXTURES[name]()
+    texts = {"remaining": _REMAINING, "fix": fix}
+    entries = [entry for kind in order for entry in _fix_entry(texts[kind])]
+    milestones = {"solution_feasible": "deferred"}
+    if registered:
+        milestones.update(
+            solution_accepted=True,
+            accepted_action_ref=f"new_index_{order.index('fix')}",
+        )
+
+    await _apply(
+        case, solutions_to_add=entries, milestones=MilestoneUpdates(**milestones)
+    )
+    assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
+
+    case.current_turn += 1
+    await _apply(case)
+    assert case.progress.solution_feasible == SolutionFeasible.DEFERRED

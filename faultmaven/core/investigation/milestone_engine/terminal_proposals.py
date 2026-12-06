@@ -85,7 +85,8 @@ def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
     never re-dated, merged or inferred (``_failed``, ``_seen_working``, against
     the accepted MITIGATION and each reported workaround). A fix blocks while
     it has no run seen working and a bearer not superseded dates no run, or a
-    run not failed; a superseded bearer never blocks, and its runs count. The
+    run not failed; a bearer superseded by a later turn's proposal never
+    blocks, and its runs count (one superseded in its own turn blocks). The
     notice names the newest run seen working, on the registered route when
     its fix has an accepted bearer. Live cycle only, at its step 1, before
     ``_maybe_propose_deferred_close`` reads the same state."""
@@ -110,7 +111,12 @@ def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
             t for t in (a.accepted_in_turn, a.reported_done_in_turn) if t is not None
         ]
         runs += [(t, key, a) for t in dated]
-        if a.state != "superseded" and (
+        # Superseded in its own turn: a sibling of the response asserted it.
+        asserted = a.state != "superseded" or (
+            a.superseded_reason == "reproposal"
+            and a.superseded_in_turn == a.proposed_in_turn
+        )
+        if asserted and (
             not dated or not all(_failed(case, t, subjects) for t in dated)
         ):
             open_fixes.add(key)

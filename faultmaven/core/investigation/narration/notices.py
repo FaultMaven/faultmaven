@@ -282,11 +282,13 @@ def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list
     if params.get("accepted"):
         return [
             "SYSTEM: solution_feasible is not 'deferred': "
-            f"{params['action_id']} was carried out at turn {params['turn']}, and "
+            f"the fix registered as {params['action_id']} was carried out at turn "
+            f"{params['turn']}, and "
             "the record shows the problem gone after it, so it is not waiting on "
             "another session. If other work remains for a later session, propose "
             "it as its own fix (a SolutionToAdd, not a workaround, with a "
-            "description of its own); `deferred` is then recorded."
+            "description of its own), and set solution_feasible to 'deferred' in "
+            "that same response."
         ]
     named = outcome is not None and outcome.cause.identification_leg is not None
     route = (
