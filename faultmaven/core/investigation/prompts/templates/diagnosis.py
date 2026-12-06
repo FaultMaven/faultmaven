@@ -833,7 +833,8 @@ evidence directly. You may do several in one turn if the evidence supports it.
        carried out (accepted or reported), whose effect the record already
        shows, is not deferred. If other work remains for a later session,
        propose it as its own fix (a SolutionToAdd, not a workaround, with a
-       description of its own); ``deferred`` is then recorded.
+       description of its own), and set solution_feasible to 'deferred' in
+       that same response.
 
 **COMPLIANCE DETECTION — recognizing that the user executed your proposed action:**
 The signal is EXECUTION of the proposed fix, not merely new data on the case:

@@ -632,8 +632,8 @@ class MilestoneUpdates(NullTolerantModel):
             "closed with the solution documented, not held open waiting. A fix "
             "carried out (accepted or reported) whose effect the record shows "
             "is not deferred: propose remaining work as its own fix (not a "
-            "workaround, with a description of its own), and 'deferred' is "
-            "then recorded."
+            "workaround, with a description of its own), and set "
+            "solution_feasible to 'deferred' in that same response."
         ),
     )
 

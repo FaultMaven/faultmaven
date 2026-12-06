@@ -2516,7 +2516,7 @@ _DECLINED_CLOSE_CARDS = {
     ),
     "deferred": (
         "Close with the solution documented",
-        "Close this case with the solution documented for my team to apply.",
+        "Close this case with the solution documented for my team to follow up.",
         "Close the case with the root cause and the fix documented for the "
         "out-of-band change. You confirm on the next step; closing is "
         "irreversible.",
