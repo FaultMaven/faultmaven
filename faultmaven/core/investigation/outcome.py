@@ -552,10 +552,12 @@ class _Fold:
 
 
 def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemOutcome:
-    """The problem's last observation (#3299): over every row bound to it and
-    the verifying rows, read as present, the latest turn of the data and what
-    it shows; none while only the verifying rows are bound. It credits no
-    action, so no window's exclusion applies."""
+    """The problem's last observation (#3299), not a verdict: "over every row
+    bound to the problem and its verifying rows (a verifying row is a present
+    reading), the latest turn of the data, and what that turn's rows show —
+    gone, present, or both. It credits no action, so no window's exclusion
+    applies and no turn bounds it, the verifying turn included."
+    """
     verifying = set(subjects.verifying)
     rows = [
         e
@@ -563,7 +565,7 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
         if e.evidence_id in verifying or subjects.subject(e) == SUBJECT_PROBLEM
     ]
     turn = gone = present = None
-    if any(e.evidence_id not in verifying for e in rows):
+    if rows:
         turn = max(subjects.observed(e) for e in rows)
         at = [e for e in rows if subjects.observed(e) == turn]
         shown = [

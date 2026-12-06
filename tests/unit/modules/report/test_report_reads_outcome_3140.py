@@ -244,7 +244,7 @@ _RELABELLED = {
 
 #: #3299: each case whose verified problem's terminal record states its last
 #: observation, by what that turn shows. Absent: no line. A relief pasted with
-#: the verifying row (turn 1) shows both.
+#: the verifying row (turn 1) shows both; a verifying row alone, present.
 _RECHECKED = {
     **dict.fromkeys(
         (
@@ -255,7 +255,15 @@ _RECHECKED = {
         ),
         "gone",
     ),
-    "relapsed_closed": "present",
+    **dict.fromkeys(
+        (
+            "relapsed_closed",
+            "closed_solution_deferred",
+            "resolved_cause_leg_only",
+            "resolved_pre_2a",
+        ),
+        "present",
+    ),
     **dict.fromkeys(
         (
             "closed_resolution_declined",
@@ -267,15 +275,7 @@ _RECHECKED = {
         ),
         "both",
     ),
-    **dict.fromkeys(
-        (
-            "closed_restatement_held",
-            "closed_solution_deferred",
-            "resolved_cause_leg_only",
-            "resolved_pre_2a",
-        ),
-        "none",
-    ),
+    "closed_restatement_held": "none",
 }
 
 
@@ -294,7 +294,7 @@ def _rechecked(report: str, name: str, case) -> str:
         p.last_observed_present_row_id,
     )
     line = {
-        "none": "The record binds no later observation to this problem.",
+        "none": "The record binds no observation to this problem.",
         "gone": f"Last observed at turn {turn}: no longer present (`{gone}`).",
         "present": f"Last observed at turn {turn}: present (`{present}`).",
         "both": f"Last observed at turn {turn}: that turn's data shows the problem "

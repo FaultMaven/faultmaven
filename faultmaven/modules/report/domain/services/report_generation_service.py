@@ -532,7 +532,7 @@ class ReportGenerationService:
             p.last_observed_present_row_id,
         )
         if turn is None:
-            seen = "The record binds no later observation to this problem."
+            seen = "The record binds no observation to this problem."
         elif gone and present:
             seen = (
                 f"Last observed at turn {turn}: that turn's data shows the problem "

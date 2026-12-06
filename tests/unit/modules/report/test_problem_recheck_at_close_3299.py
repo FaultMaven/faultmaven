@@ -1,14 +1,14 @@
 """#3299: the outcome record states the problem's last observation, and a
 terminal summary of a VERIFIED problem prints it under the statement in force.
 
-The statement (Fable's ruling on #3299 after #3308's round-1 delta): over
-every row bound to the problem, the verifying rows read as present, the latest
-turn of the data and what that turn's rows show: gone, present or both. It
-credits no action, so no window's exclusion applies and no turn bounds it;
-the gone row is ``_relief_row``'s, the mitigation's. The rows are the census
-cells over the dev DB's terminal cases (gone 44, present 1, both 0, none 107,
-69 of them with no verifying row), ``case_4250ec340c1a``, the delta's traces,
-the X1/X2 case and the accepted consequence. No live LLM.
+The amended statement (Fable's ruling on #3299 after #3308's full review):
+"over every row bound to the problem and its verifying rows (a verifying row
+is a present reading), the latest turn of the data, and what that turn's rows
+show — gone, present, or both. It credits no action, so no window's exclusion
+applies and no turn bounds it, the verifying turn included". The rows are the
+census cells over the dev DB's terminal cases (gone 44, present 39, both 0,
+none 69: no verifying row and no bound row), ``case_4250ec340c1a``, the
+delta's traces, the X1/X2 case and the accepted consequences. No live LLM.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ STALE = (
     "The billing-exporter service on metrics-01 has remained unavailable since "
     "the 06:20 maintenance window; the outage is ongoing."
 )
-NONE = "The record binds no later observation to this problem."
+NONE = "The record binds no observation to this problem."
 
 
 def _gone(turn, row):
@@ -160,12 +160,18 @@ def test_both():
     assert _line(_closure(case)) == _line(_resolution(case)) == _both(6, present, gone)
 
 
-@pytest.mark.parametrize("verifying_at", [1, None], ids=["verifying", "no-verifying"])
-def test_none_with_or_without_a_verifying_row(verifying_at):
-    case = _close(_case(verifying_at=verifying_at), 3)
-    assert bool(case.progress.outcome.problem.verifying_row_ids) == bool(verifying_at)
+def test_none_no_verifying_row_and_no_bound_row():
+    case = _close(_case(verifying_at=None), 3)
+    assert not case.progress.outcome.problem.verifying_row_ids, "premise"
     assert case.progress.outcome.problem.last_observed_turn is None
     assert _line(_closure(case)) == NONE
+
+
+def test_accepted_a_verifying_row_alone_is_present():
+    """Ruled: true, since nothing on record showed the problem gone; no turn
+    bounds the read, the verifying turn included."""
+    case = _close(_case(verifying_at=2), 3)
+    assert _line(_closure(case)) == _present(2, VERIFYING_ID)
 
 
 def test_an_unverified_problem_gets_no_line():
