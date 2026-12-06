@@ -24,8 +24,8 @@ out in the case."
   (``case_c4594a7b33fa``), and the deferrals it leaves (applied but
   unverified, a relapse, a workaround, another fix not superseded, a
   mitigation or workaround run the record does not show failing before the
-  report (present after it with no relief after that), a registered fix, a
-  problem not verified).
+  report (present after it with no relief after that), a problem not
+  verified). A registered fix's deferral is ``test_applied_fix_deferral_3300``'s.
 """
 
 from __future__ import annotations
