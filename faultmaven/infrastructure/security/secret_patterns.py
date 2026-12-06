@@ -2076,11 +2076,12 @@ def _opened(
     """``spans`` settled with what a second view adds (#3311): a key that
     starts a span is a key again when the span is the whole value run of a key
     holding a trigger right before it. That key's separator is blanked, and
-    nothing else, and only the key's line is read, after ``_swallowed``'s view
-    has settled. A read stands only from the first such key on, not from or
-    right after a quote (left to the merge rule, #3257), and where it touches
-    at most one span, so every span the first view made stands, typed as it
-    was."""
+    nothing else, and the view is the text from that separator to the line's
+    end, read after ``_swallowed``'s view has settled: every such line in one
+    pass, joined by a blank line, as each line ends in the text. A read stands
+    only from the first such key of its line on, not from or right after a
+    quote (left to the merge rule, #3257), and where it touches at most one
+    span, so every span the first view made stands, typed as it was."""
     regions: List[List[Any]] = []  # [start, end, blanks]
     for span, key in starting:
         start = _separator_before(text, keys, view, span)
@@ -2092,19 +2093,28 @@ def _opened(
             regions[-1][2].append((start, key))
         else:
             regions.append([start, end, [(start, key)]])
-    found: List[RedactionSpan] = []
+    if not regions:
+        return spans
+    lines: List[str] = []
+    begins: List[int] = []  # where each line begins in the view
+    at = 0
     for start, end, blanks in regions:
         pieces, position = [], start
         for blank, key in blanks:
             pieces += [text[position:blank], " " * (key - blank)]
             position = key
-        line = "".join(pieces) + text[position:end]
-        found += [
-            RedactionSpan(a, f.end + start, f.entity_type)
-            for f in _read(line, patterns, [], set())
-            for a in [f.start + start]
-            if a >= blanks[0][1] and not {text[a - 1], text[a]} & {"'", '"'}
-        ]
+        lines.append("".join(pieces) + text[position:end])
+        begins.append(at)
+        at += len(lines[-1]) + len(_A_BLANK_LINE)
+    found: List[RedactionSpan] = []
+    for f in _read(_A_BLANK_LINE.join(lines), patterns, [], set()):
+        index = bisect.bisect_right(begins, f.start) - 1
+        start, end, blanks = regions[index]
+        a, b = f.start - begins[index] + start, f.end - begins[index] + start
+        if a >= end or b > end + 1:  # in or past the line's newline
+            continue
+        if a >= blanks[0][1] and not {text[a - 1], text[a]} & {"'", '"'}:
+            found.append(RedactionSpan(a, min(b, end), f.entity_type))
     ends = [span.end for span in spans]
     found = [f for f in found if not _bridges(spans, ends, f.start, f.end)]
     return _joined(text, patterns, spans, found) if found else spans
@@ -2267,6 +2277,10 @@ _UNESCAPED = dict(zip('"\\/bfnrt', '"\\/\b\f\n\r\t'))
 #: What joins the decoded literals, read in one pass: no pattern reads across
 #: a blank line, nor a block or a private key across a `-----` line.
 _BETWEEN = "\n\n-----\n\n"
+#: What joins the lines of the second view (``_opened``), read in one pass:
+#: each line is followed by a newline, as in the text, and a read that runs
+#: past that newline is dropped.
+_A_BLANK_LINE = "\n\n"
 #: A decoded piece: its text, raw ``(start, end)``, and whether it is plain (each
 #: character its own), one escape (each character all of it) or ``_BETWEEN``.
 _Piece = Tuple[str, int, int, Optional[bool]]
@@ -2392,12 +2406,13 @@ def read_units(text: str) -> int:
     level of nesting the longest backslash run before a quote shows (one for
     ``\\"``, two for ``\\\\\\"``, ...). Nesting built with ``\\u`` escapes is
     undercounted (by up to 1.77x, #3212's delta). A text that may take
-    ``_swallowed``'s view, read once more, counts twice (#3229); the view at
-    each decoded level, and the second view of a key starting a span (#3311),
-    are charged nothing more. Measured, the worst case of a budget charged
-    this stays at or below main's (#3212, #3229), but for the second view's,
-    about 1.2 times it (#3311: a line of ``token: `` keys)."""
-    units = len(text) * (2 if _may_swallow(text) else 1)
+    ``_swallowed``'s view counts three times: read once more for that view
+    (#3229) and once more for the second view of a key starting a span
+    (``_opened``, #3311); the views at each decoded level are charged nothing
+    more. Measured, the worst case of a budget charged this stays at or below
+    the worst before the second view (#3212, #3229): lines of ``pwd=pwd:x``,
+    each line's key read again, cost what a ``mysql -pA -pA …`` chain does."""
+    units = len(text) * (3 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1

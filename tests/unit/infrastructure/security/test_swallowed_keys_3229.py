@@ -303,6 +303,7 @@ def test_a_raw_span_keeps_its_type(name, monkeypatch):
         ("db_password=abc,password: hunter2 ok", 2),
         ("password=abc" + ",token: abc" * 500, 2),  # a glued chain
         ("password=" + "token:x," * 500 + " ok", 2),  # keyed cells in one value
+        ("pwd=pwd:x\n" * 500, 2),  # a key starting each line's value: one read (#3311)
     ],
 )
 def test_a_text_is_read_again_once_at_most(text, reads, monkeypatch):
@@ -316,19 +317,19 @@ def test_a_text_is_read_again_once_at_most(text, reads, monkeypatch):
     monkeypatch.setattr(secret_patterns, "_read", counted)
     find_redaction_spans(text, SANITIZER_PATTERNS)
     assert len(calls) == reads
-    # The first view is the text's length; the second (#3311) reads lines of it.
-    assert all(len(view) <= len(text) for view in calls)
-    assert sum(len(view) == len(text) for view in calls) <= 2
+    # The second view (#3311) reads lines of the text, a blank line between.
+    assert all(len(view) <= len(text) + text.count("\n") for view in calls)
 
 
 # --- the read budget charges the view -----------------------------------------
 
 
-def test_a_text_that_takes_the_view_is_charged_twice(monkeypatch):
-    """``read_units`` counts a text twice when it can take the view, at each
-    level; every text that takes one in the corpora is charged so."""
+def test_a_text_that_takes_the_view_is_charged_three_times(monkeypatch):
+    """``read_units`` counts a text three times when it can take the view, at
+    each level: the view and the second view (#3311) read it again. Every
+    text that takes one in the corpora is charged so."""
     text = "db_password=abc,password: hunter2 ok"
-    assert secret_patterns.read_units(text) == 2 * len(text)
+    assert secret_patterns.read_units(text) == 3 * len(text)
     # One key trigger, or overlapping ones, or addresses: as on main.
     for one in ("password=hunter2 a", "Proxy-Authorization: Basic dXNlcjpwYXNz",
                 "host 10.0.0.5 and 10.0.0.6"):  # fmt: skip
@@ -347,7 +348,7 @@ def test_a_text_that_takes_the_view_is_charged_twice(monkeypatch):
         find_redaction_spans(text, SANITIZER_PATTERNS)
         if any(len(v) == len(text) and v != text for v in viewed):
             taken += 1
-            if secret_patterns.read_units(text) < 2 * len(text):
+            if secret_patterns.read_units(text) < 3 * len(text):
                 undercharged.append(text)
     assert taken > 50
     assert undercharged == []

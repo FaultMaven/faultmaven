@@ -2845,6 +2845,8 @@ _HOSTILE = {
     "swallowed-trigger-cells": (lambda n: "password=" + "token," * n + " ok", 32, 1),
     "swallowed-keyed-cells": (lambda n: "password=" + "token:x," * n + " ok", 32, 1),
     "swallowed-glued-chain": (lambda n: "password=abc" + ",token: abc" * n, 32, 1),
+    # #3311: a key starting a value on each line, each line in the second view.
+    "swallowed-key-starting-each-line": (lambda n: "pwd=pwd:x\n" * n, 32, 1),
     # #3229: the same view at each decoded level: a glued chain of quoted keys
     # four levels deep, and a second trigger written only with a ``\\u`` escape.
     "decoded-swallowed-four-deep-chain": (
