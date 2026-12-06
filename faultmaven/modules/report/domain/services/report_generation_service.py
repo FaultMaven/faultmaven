@@ -44,6 +44,7 @@ from faultmaven.modules.case.contracts import (
     InvestigationActionType,
     NeedObtainability,
     NeedPurpose,
+    ProblemStatus,
     ReportGenerationRequest,
     ReportGenerationResponse,
     ReportStatus,
@@ -102,6 +103,9 @@ _IDENTIFIED_FOLLOW_UP = (
 #: The shape from which a declined close holds the confirmation it declined
 #: (#3140 S4b-1): fixed, so a later shape raise does not refuse it.
 _DECLINED_CONFIRMATION_SHAPE = 6
+
+#: The shape from which the record holds the problem's latest re-check (#3299).
+_RECHECK_SHAPE = 8
 
 
 def _one_line(text: str) -> str:
@@ -503,15 +507,41 @@ class ReportGenerationService:
     # ============================================================
 
     @staticmethod
-    def _problem_statement_section(case: Case) -> List[str]:
+    def _problem_statement_section(
+        case: Case, record: Optional[CaseOutcome]
+    ) -> List[str]:
         """The Problem Statement section: the statement in force, and — when
-        the evidence revised it — the one originally reported."""
+        the evidence revised it — the one originally reported; then, for a
+        verified problem, where the record's latest re-check left it (#3299).
+        """
         description = case.description or "No description provided."
         lines = ["## Problem Statement\n", f"{description}\n"]
         pv = getattr(case, "problem_verification", None)
         original = pv.original_statement(case.description or "") if pv else None
         if original:
             lines.append(f"Originally reported as: {original}\n")
+        if record is None or record.problem.status != ProblemStatus.VERIFIED:
+            return lines
+        if record.shape < _RECHECK_SHAPE:
+            ReportGenerationService._unread(case, "an older record's problem re-check")
+            return lines
+        problem, status = record.problem, "**Status at close:**"
+        if problem.recheck_holds:
+            lines.append(
+                f"{status} last re-checked at turn {problem.recheck_gone_turn}; the "
+                f"problem was no longer present (`{problem.recheck_gone_row_id}`).\n"
+            )
+        elif problem.recheck_present_turn is not None:
+            lines.append(
+                f"{status} last re-checked at turn {problem.recheck_present_turn}; "
+                f"the problem was still present "
+                f"(`{problem.recheck_present_row_id}`).\n"
+            )
+        else:
+            lines.append(
+                f"{status} the record holds no re-check of this problem after "
+                "it was verified.\n"
+            )
         return lines
 
     def _false_alarm_finding_block(self, case: Case) -> List[str]:
@@ -1002,9 +1032,11 @@ class ReportGenerationService:
         duration = context.get("duration", "Unknown")
         hypotheses = self._list_hypotheses(case)
 
+        record = self._terminal_record(case)
         parts = [
-            f"# Resolution Summary: {title}\n",
-            *self._problem_statement_section(case),
+            "# Resolution Summary\n",
+            f"**Case:** {title}\n",
+            *self._problem_statement_section(case, record),
         ]
 
         # Root Cause — prefer the authoritative root_cause_conclusion,
@@ -1093,7 +1125,6 @@ class ReportGenerationService:
         if root_cause_stated:
             parts.extend(self._causal_map_block(case))
 
-        record = self._terminal_record(case)
         # A closed case can be rendered as this summary too: a declined
         # close's record still takes the older-shape guard.
         declined = (
@@ -1473,8 +1504,9 @@ class ReportGenerationService:
         milestones = list(record.milestones_shown) if record is not None else []
 
         parts = [
-            f"# Closure Summary: {title}\n",
-            *self._problem_statement_section(case),
+            "# Closure Summary\n",
+            f"**Case:** {title}\n",
+            *self._problem_statement_section(case, record),
         ]
 
         # Investigation State — how far diagnosis progressed
