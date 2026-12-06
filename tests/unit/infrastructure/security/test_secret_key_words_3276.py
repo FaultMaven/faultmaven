@@ -125,7 +125,9 @@ CENSUS = [
            "JWT_KEY SESSION_KEY DEPLOY_KEY PresharedKey preshared_key"),
     *_rows("RS256", "SECRET", False, _KEY, "signing_key"),
     *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "DB_PASS"),
-    *_rows("<a>b", None, True, _KEY, "license_key private_key"),
+    *_rows("<a>b", "SECRET", True, _KEY, "license_key private_key"),
+    *_rows("-----BEGIN", None, True, _KEY, "license_key private_key"),
+    *_rows("[REDACTED],", None, True, _KEY, "license_key private_key"),
     *_rows("alias/my-kms-key", None, True, _KEY, "encryption_key license_key"),
     *_rows("/etc/x/lic.key", None, False, _KEY, "license_key"),
     *_rows("/etc/x/lic.key", None, False, None, "masterkey"),
@@ -466,6 +468,54 @@ def test_aws_secret_access_key_keeps_mains_span_and_type(patterns):
         t for t in _AWS_TEXTS
         if find_redaction_spans(t, patterns) != find_redaction_spans(t, mains)
     ] == []  # fmt: skip
+
+
+#: A value main's masked round reads after a PEM header, once the header is
+#: a stand-in: the added key whose run holds the header reads the stand-in
+#: too, so the value stays covered (the extended fuzz's loss, #3276 ruling).
+_MASKED_TAILS = [
+    "LICENSEKEY: '10.0.0.5${VAR}password2:-----BEGIN PRIVATE KEY-----hunter2",
+    "LICENSEKEY: '10.0.0.5${VAR}password2:-----BEGIN PRIVATE KEY-----/DB_PASS=\"<PASSWORD_1>",
+    "LICENSEKEY: 'xpassword2:-----BEGIN PRIVATE KEY-----\"hunter2",
+    "LICENSEKEY: 'xpassword2:-----BEGIN PRIVATE KEY-----;hunter2",
+]
+#: A private key as JSON writes it, escaped: the private key's own span and type.
+_PEM_JSON = [
+    '"private_key": "-----BEGIN PRIVATE KEY-----\\nMIIEvQ\\n-----END PRIVATE KEY-----\\n",',
+    'private_key: "-----BEGIN PRIVATE KEY-----\\nMIIEvQ\\n-----END PRIVATE KEY-----\\n"',
+]  # fmt: skip
+
+
+def _covered(text, patterns) -> set:
+    return {
+        i for s in find_redaction_spans(text, patterns) for i in range(s.start, s.end)
+    }
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_a_value_after_a_masked_pem_header_stays_covered(patterns):
+    """The added key reads a stand-in followed by a value, as main's
+    families do, and a PEM header or a whole placeholder not: what main
+    covers stays covered, and a JSON private key keeps main's span and
+    type."""
+    mains = _mains(patterns)
+    assert [
+        t for t in _MASKED_TAILS if not _covered(t, mains) <= _covered(t, patterns)
+    ] == []
+    assert all(
+        _covered(t, patterns) >= {t.rindex("hunter2")} for t in _MASKED_TAILS[::2]
+    )
+    for text in _PEM_JSON:
+        assert find_redaction_spans(text, patterns) == find_redaction_spans(text, mains)
+        assert {s.entity_type for s in find_redaction_spans(text, patterns)} == {
+            "PRIVATE_KEY"
+        }
+    assert [
+        (s.start, s.entity_type)
+        for s in find_redaction_spans("private_key=<a>b", patterns)
+    ] == [(12, "SECRET")]
+    assert find_redaction_spans("private_key=<a>", patterns) == []
+    assert find_redaction_spans('private_key="<a>",', patterns) == []
 
 
 #: The added key family built word-start (``_keys``): a trigger per word.

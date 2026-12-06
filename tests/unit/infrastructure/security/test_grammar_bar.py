@@ -438,3 +438,56 @@ def test_the_baseline_is_current_for_the_corpus():
         sum(not r.secrets for r in ROWS) >= 60
         and sum(bool(r.secrets) for r in ROWS) >= 60
     )
+
+
+@pytest.mark.parametrize(
+    "pieces,accepted",
+    [
+        # Seed 12's text: main covered `<a>` only through the `-p` chain the
+        # added key's run pre-empts; each twin there leaves it clear too.
+        (
+            [
+                ("k", "user_passcode"),
+                ("s", '="'),
+                ("v", "q2Wn8Lr+Tz4xY7/A9b=="),
+                ("c", "mysql"),
+                ("g", " -p"),
+                ("k", "secret"),
+                ("s", '": "'),
+                ("v", "<a>"),
+            ],
+            True,
+        ),
+        # A value each twin covers: the added key's own guard lost it.
+        ([("k", "DEPLOY_KEY"), ("s", "="), ("v", "/S3cr3tP4ss")], False),
+    ],
+)
+def test_a_lost_value_is_class_5_only_where_two_twins_leave_it_clear(
+    pieces, accepted, capsys
+):
+    """``compare_words`` accepts a lost value character only when main,
+    reading the text with each #3276 key replaced by a twin, leaves it clear
+    under two of the three (#3276 ruling, class 5). The base is a stand-in
+    that also covers the text's last value, so the head loses exactly it;
+    the twins are read by the base's own grammar."""
+    text, labels = grammar_bar._labelled(pieces)
+    value = text.rindex(pieces[-1][1])
+
+    def base_spans(t, patterns):
+        spans = find_redaction_spans(t, patterns)
+        if t == text:
+            spans = spans + [RedactionSpan(value, len(text), "SECRET")]
+        return spans
+
+    base = types.SimpleNamespace(
+        SECRET_PATTERNS=SECRET_PATTERNS,
+        SANITIZER_PATTERNS=SANITIZER_PATTERNS,
+        find_redaction_spans=base_spans,
+    )
+    assert covered(find_redaction_spans(text, SECRET_PATTERNS)).isdisjoint(
+        range(value, len(text))
+    )
+    failed = grammar_bar.compare_words(base, secret_patterns, [(text, labels)])
+    assert failed is not accepted
+    out = capsys.readouterr().out
+    assert ("accepted (class 5: user_token, api_key, user_password2" in out) is accepted

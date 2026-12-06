@@ -102,7 +102,8 @@ class RedactionPattern:
     ``reach``: a keyed match may also start up to that many characters
     before a trigger, for a family whose trigger ends its words (`key` in
     `deploy_key`, #3276): one trigger stands for every word, each read
-    from its own start (``_keyed_matches``).
+    from its own start, which ``words`` (the family's keywords) locates
+    first (``_keyed_matches``).
 
     ``keyless`` marks a token-scope pattern, read on raw text without a key,
     so its triggers start no key and the swallowed view does not cut a value
@@ -120,6 +121,7 @@ class RedactionPattern:
     second_phase: bool = False
     keyless: bool = False
     reach: int = 0
+    words: Optional["re.Pattern[str]"] = None
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``'s source, once, so a deferred
@@ -831,6 +833,7 @@ def _pattern(
     second_phase: bool = False,
     keyless: bool = False,
     reach: int = 0,
+    words: Optional[str] = None,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
@@ -843,6 +846,7 @@ def _pattern(
         second_phase,
         keyless,
         reach,
+        _Deferred(words, flags) if words else None,
     )
 
 
@@ -878,6 +882,7 @@ def _keyed(
             names_a_value=True,
             second_phase=added or suffixed is not None,
             reach=reach,
+            words=keywords if reach else None,
         )
         for suffixed in ((None,) if descriptive is None else (None, descriptive))
         for expression, scope in (
@@ -911,12 +916,13 @@ class TextFamily(NamedTuple):
 
 #: A reader's value guard: any value, not a path (``is_path``), or (text
 #: only) not a Kubernetes `namespace/name`, or not a value that starts with a
-#: PEM header (the private key's own pattern) or a placeholder.
+#: PEM header (the private key's own pattern) or is a placeholder with only
+#: closing punctuation after it (a masked round's stand-in then a value reads).
 ANY, NOT_A_PATH, NOT_A_K8S_REF, NOT_A_PEM = "any", "path", "k8s-ref", "pem"
 _TEXT_GUARDS = {
     NOT_A_PATH: _NOT_A_PATH,
     NOT_A_K8S_REF: _NOT_A_K8S_REF,
-    NOT_A_PEM: rf"""(?!["']?+(?:-----BEGIN|{_PLACEHOLDER}))""",
+    NOT_A_PEM: rf"""(?!["']?+(?:-----BEGIN|{_PLACEHOLDER}(?:\\++[ntr]|\\*+[,;.)\]}}'"])*+(?!\S)))""",
 }
 
 
@@ -941,7 +947,7 @@ class KeyWord(NamedTuple):
 #: The families the table adds (#3276): upper-case `*_PASS` and `passcode`,
 #: whose key ends at the word, and the `*_key` words, read from their trigger
 #: `key` back to `encryption-` (``reach``), with ``KEY_DESCRIPTIVE`` and
-#: `id` in text, and not a path, a PEM header or placeholder, or a Kubernetes
+#: `id` in text, and not a path, a PEM header, a whole placeholder or a Kubernetes
 #: `namespace/name`.
 _ADDED_PASSWORD = TextFamily("PASSWORD", ("pass",), (), added=True)
 _ADDED_KEY = TextFamily("SECRET", ("key",), (NOT_A_PATH, NOT_A_PEM, NOT_A_K8S_REF),
@@ -1558,14 +1564,19 @@ def _keyed_matches(
     the last match ended, as ``finditer`` does — a chain's last (``_chained``),
     so no hit inside a value a chain read starts another over the same text.
     A match ``_flag_in_a_word`` drops is no match: the next hit is tried, even
-    inside it. With a ``reach``, each position from that far before a hit is
-    tried in turn, once."""
+    inside it. With a ``reach``, each position from the first of its
+    ``words`` that far before a hit is tried in turn, once; with none, the
+    hit is skipped."""
     matches = []
     resume = 0
     flagged = "flag" in pattern.regex.groupindex
     walked = [-1, -1]
     for hit in hits:
-        for start in range(max(resume, hit - pattern.reach), hit + 1):
+        first = max(resume, hit - pattern.reach)
+        if pattern.words is not None:
+            word = pattern.words.search(text, first, hit + len(pattern.triggers[0]))
+            first = word.start() if word else hit + 1
+        for start in range(first, hit + 1):
             match = pattern.regex.match(text, start)
             if match and not (flagged and _flag_in_a_word(match, text, walked)):
                 matches.extend(_chained(pattern, text, match))

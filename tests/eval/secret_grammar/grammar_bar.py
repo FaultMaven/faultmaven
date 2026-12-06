@@ -586,12 +586,39 @@ def _compare(base, head, items: list, quote: bool) -> bool:
 #: as the tail of another key's run (#3276). Any other label, a value
 #: included, is a loss.
 _ACCEPTED = {"k": "key", "s": "separator", "g": "glue", "c": "command word"}
+#: Class 5 (#3276 ruling): a value main covered only through a reading that
+#: any key at that place pre-empts. Main re-reads the text with every #3276
+#: key replaced by each twin in turn; the loss is accepted only where every
+#: lost value character stays clear under two of the three.
+_TWINS = ("user_token", "api_key", "user_password2")
+_WORDS_KEYS = frozenset(_NEW_KEYS) | frozenset(_NEW_PASS)
+
+
+def _twin_clear(base, old, text: str, labels: str, values: set) -> list:
+    """The twins (``_TWINS``) under which ``base`` leaves every index of
+    ``values`` in clear, each twin standing in for every #3276 key."""
+    clear = []
+    for twin in _TWINS:
+        pieces, moved, at = [], {}, 0
+        for run in re.finditer(r"k+|[^k]+", labels):
+            piece = text[run.start() : run.end()]
+            if run.group()[0] == "k" and piece in _WORDS_KEYS:
+                piece = twin
+            else:
+                moved.update((i, at + i - run.start()) for i in range(*run.span()))
+            pieces.append(piece)
+            at += len(piece)
+        covered = corpus.covered(base.find_redaction_spans("".join(pieces), old))
+        if not any(moved[i] in covered for i in values):
+            clear.append(twin)
+    return clear
 
 
 def compare_words(base, head, texts: list) -> bool:
     """Print, per set, the counts over ``words`` texts, each text that loses
-    a value character, and each accepted loss by class (``_ACCEPTED``);
-    whether any text lost a character of another label."""
+    a value character, and each accepted loss by class (``_ACCEPTED``, and
+    class 5 with its twins, ``_twin_clear``); whether any text lost a
+    character of another label."""
     failed = False
     for name in SETS:
         old, new = _sets(base)[name], _sets(head)[name]
@@ -601,14 +628,18 @@ def compare_words(base, head, texts: list) -> bool:
                 base.find_redaction_spans(text, old)
             ) - corpus.covered(head.find_redaction_spans(text, new))
             kinds = {labels[i] for i in gone}
-            if kinds - _ACCEPTED.keys():
+            values = {i for i in gone if labels[i] == "v"}
+            twins = _twin_clear(base, old, text, labels, values) if values else []
+            if kinds - _ACCEPTED.keys() - {"v"} or (values and len(twins) < 2):
                 lost.append((text, "".join(text[i] for i in sorted(gone))))
+            elif values:
+                accepted.append((text, f"class 5: {', '.join(twins)} clear on main"))
             elif gone:
                 classes = ", ".join(sorted(_ACCEPTED[k] for k in kinds))
                 accepted.append((text, classes))
         print(
             f"  {name}: {len(texts)} texts, {len(lost)} lost a value, "
-            f"{len(accepted)} lost only {', '.join(_ACCEPTED.values())}"
+            f"{len(accepted)} lost only {', '.join(_ACCEPTED.values())} or class 5"
         )
         for text, chars in lost:
             print(f"    lost: {text!r} ({chars!r})")
