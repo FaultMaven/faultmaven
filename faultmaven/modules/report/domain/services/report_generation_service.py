@@ -527,15 +527,23 @@ class ReportGenerationService:
             return lines
         p = record.problem
         status = "the record holds no re-check of this problem after it was verified"
-        if p.recheck_holds:
+        if not p.verifying_row_ids:
+            status = (
+                "nothing on record showed this problem, so no re-check could bind to it"
+            )
+        elif p.recheck_holds:
             status = (
                 f"last re-checked at turn {p.recheck_gone_turn}; the problem was "
                 f"no longer present (`{p.recheck_gone_row_id}`)"
             )
         elif p.recheck_present_turn is not None:
+            gone, turn = p.recheck_gone_turn, p.recheck_present_turn
+            # A relief before the latest present reading: a relapse.
+            again = gone is not None and gone < turn
             status = (
-                f"last re-checked at turn {p.recheck_present_turn}; the problem "
-                f"was still present (`{p.recheck_present_row_id}`)"
+                f"last re-checked at turn {turn}; the problem was "
+                f"{'present again' if again else 'still present'} "
+                f"(`{p.recheck_present_row_id}`)"
             )
         return [*lines, f"**Status at close:** {status}.\n"]
 

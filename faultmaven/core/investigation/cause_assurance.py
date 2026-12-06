@@ -2328,26 +2328,33 @@ def problem_readings(
 ) -> tuple[tuple, tuple]:
     """The latest bound reading of the problem gone, and present, each as
     ``(turn, row id)`` or ``(None, None)``: ``interception_relief``'s read
-    from ``turn`` to ``end``, or over the whole case with neither (#3299).
-    A same-turn tie in one category takes the later row."""
+    from ``turn`` to ``end``, a present row in ``turn`` skipped. With no
+    ``turn``, the latest re-check (#3299): after the verifying rows' latest
+    data, which shows the problem present, a present row skipped in every
+    attempt's own turn, as each window skips it. The gone row is
+    ``_relief_row``'s."""
+    case, rows = subjects.case, subjects.rows
+    own: set = {turn}
+    if turn is None:
+        shown = [subjects.observed(rows[i]) for i in subjects.verifying if i in rows]
+        turn = max(shown, default=-1) + 1
+        own = {*_dated_fix_turns(case), mitigation_attempt_turn(case)}
     seen: dict = {}
-    for e in subjects.rows.values():
+    for e in rows.values():
         observed = subjects.observed(e)
-        if subjects.subject(e) != SUBJECT_PROBLEM or (
-            turn is not None and observed < turn
-        ):
+        if subjects.subject(e) != SUBJECT_PROBLEM or observed < turn:
             continue
         if e.category == EvidenceCategory.SYMPTOM_EVIDENCE:
-            if observed == turn or (end is not None and observed > end):
+            if observed in own or (end is not None and observed > end):
                 continue
         elif end is not None and observed >= end:
             continue
         if observed >= seen.get(e.category, (observed,))[0]:
             seen[e.category] = (observed, e.evidence_id)
-    return (
-        seen.get(EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE, (None, None)),
-        seen.get(EvidenceCategory.SYMPTOM_EVIDENCE, (None, None)),
-    )
+    gone = seen.get(EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE, (None, None))
+    if gone[0] is not None:
+        gone = (gone[0], _relief_row(subjects, gone[0]).evidence_id)
+    return gone, seen.get(EvidenceCategory.SYMPTOM_EVIDENCE, (None, None))
 
 
 def mitigation_attempt_turn(case: "Case") -> int | None:

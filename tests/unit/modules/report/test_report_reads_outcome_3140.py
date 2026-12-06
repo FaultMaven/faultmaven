@@ -243,30 +243,31 @@ _RELABELLED = {
 
 
 #: #3299: each case whose verified problem's terminal record states where the
-#: latest re-check left it. Absent: no line.
+#: latest re-check left it. Absent: no line. A relief in the verifying row's
+#: own turn is no re-check after it (round 1, I2).
 _RECHECKED = {
     **dict.fromkeys(
         (
             "closed_mitigated_fixes",
             "closed_mitigation_sufficient",
             "closed_rca_infeasible",
-            "closed_resolution_declined",
-            "closed_resolution_declined_mitigated",
-            "resolved",
-            "resolved_applied",
-            "resolved_mitigated",
-            "resolved_stop_gap",
             "resolved_two_roots_2500",
         ),
         "gone",
     ),
-    "relapsed_closed": "present",
+    "relapsed_closed": "present again",
+    "closed_restatement_held": "unshown",
     **dict.fromkeys(
         (
-            "closed_restatement_held",
+            "closed_resolution_declined",
+            "closed_resolution_declined_mitigated",
             "closed_solution_deferred",
+            "resolved",
+            "resolved_applied",
             "resolved_cause_leg_only",
+            "resolved_mitigated",
             "resolved_pre_2a",
+            "resolved_stop_gap",
         ),
         "none",
     ),
@@ -281,21 +282,18 @@ def _rechecked(report: str, name: str, case) -> str:
     report = f"# {kind}\n\n**Case:** {title}\n{rest}"
     if name not in _RECHECKED:
         return report
-    problem, line = case.progress.outcome.problem, "**Status at close:** "
-    if _RECHECKED[name] == "gone":
-        line += (
-            f"last re-checked at turn {problem.recheck_gone_turn}; the problem "
-            f"was no longer present (`{problem.recheck_gone_row_id}`)."
-        )
-    elif _RECHECKED[name] == "present":
-        line += (
-            f"last re-checked at turn {problem.recheck_present_turn}; the "
-            f"problem was still present (`{problem.recheck_present_row_id}`)."
-        )
-    else:
-        line += "the record holds no re-check of this problem after it was verified."
+    problem, cell = case.progress.outcome.problem, _RECHECKED[name]
+    line = {
+        "none": "the record holds no re-check of this problem after it was verified",
+        "unshown": "nothing on record showed this problem, so no re-check could "
+        "bind to it",
+        "gone": f"last re-checked at turn {problem.recheck_gone_turn}; the problem "
+        f"was no longer present (`{problem.recheck_gone_row_id}`)",
+        "present again": f"last re-checked at turn {problem.recheck_present_turn}; "
+        f"the problem was present again (`{problem.recheck_present_row_id}`)",
+    }[cell]
     at = report.index("\n## ", report.index("## Problem Statement")) + 1
-    return f"{report[:at]}{line}\n\n{report[at:]}"
+    return f"{report[:at]}**Status at close:** {line}.\n\n{report[at:]}"
 
 
 def _relabelled(report: str) -> str:
