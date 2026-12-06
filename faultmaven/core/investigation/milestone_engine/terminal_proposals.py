@@ -46,41 +46,56 @@ from .stage_gates import (
 logger = logging.getLogger(__name__)
 
 
+def _failed(case: "Case", turn: int, subjects) -> bool:
+    """INV-49: a run at ``turn`` failed once the problem was seen present
+    after it (final, as a window reads it)."""
+    return (
+        interception_relief(case, turn, subjects, until_next_fix=False)[1] is not None
+    )
+
+
 def _seen_working(case: "Case", turn: int, subjects, mitigations: list) -> bool:
-    """INV-49: a run at ``turn`` is seen working when no mitigation the user
-    ran may be the relief and the problem was seen gone at or after it and
-    never seen present after it (a failure is final, as a window reads it)."""
+    """INV-49: a run at ``turn`` is seen working when it has not failed and
+    the problem was seen gone at or after it in a reading no mitigation may
+    account for: each mitigation ran after that reading's turn, or before
+    the run and shown not holding before it."""
+    if _failed(case, turn, subjects):
+        return False
+    later = [m for m in mitigations if m is not None and m >= turn]
     for ran in mitigations:
-        # A run can be the relief unless the record shows it not holding:
-        # present over (ran, turn], no relief after that over [ran, turn).
-        if ran is not None and (
-            ran >= turn
-            or mitigation_holds(*interception_relief(case, ran, subjects, until=turn))
+        # Before the run: present over (ran, turn], no relief after that.
+        if (
+            ran is not None
+            and ran < turn
+            and mitigation_holds(*interception_relief(case, ran, subjects, until=turn))
         ):
             return False
-    relief, present = interception_relief(case, turn, subjects, until_next_fix=False)
-    return relief is not None and present is None
+    relief, _ = interception_relief(
+        case, turn, subjects, until_next_fix=False, until=min(later, default=None)
+    )
+    return relief is not None
 
 
 def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
     """#3039, #3300 (INV-49): DEFERRED becomes NOW on a verified problem, with
-    one notice and no offer touched, when some fix has a run seen working and
-    every live fix has one. A fix is its wording (``fix_identity``), borne by
-    each SOLUTION and DIAGNOSTIC downgraded from one (not a workaround); each
+    one notice and no offer touched, when some run is seen working and no fix
+    blocks. A fix is its wording (``fix_identity``), borne by each SOLUTION
+    and DIAGNOSTIC downgraded from one (not a workaround); each
     ``accepted_in_turn`` and ``reported_done_in_turn`` on a bearer dates a run,
-    never re-dated, merged or inferred (``_seen_working`` reads each, against
-    the accepted MITIGATION and each reported workaround). A fix is live
-    while a bearer is not superseded; one only
-    superseded never blocks, and its runs count. The notice names the newest
-    run seen working, on the registered route when its fix has an accepted
-    bearer. Live cycle only, at its step 1, before
+    never re-dated, merged or inferred (``_failed``, ``_seen_working``, against
+    the accepted MITIGATION and each reported workaround). A fix blocks while
+    it has no run seen working and a bearer not superseded dates no run, or a
+    run not failed; a superseded bearer never blocks, and its runs count. The
+    notice names the newest run seen working, on the registered route when
+    its fix has an accepted bearer. Live cycle only, at its step 1, before
     ``_maybe_propose_deferred_close`` reads the same state."""
     if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
         return
     # VERIFIED excludes both hold statuses (``PROBLEM_ON_HOLD``).
     if case.progress.problem_status != ProblemStatus.VERIFIED:
         return
-    runs, live, registered = [], set(), {}
+    runs, open_fixes, registered = [], set(), {}
+    subjects = subject_index(case)
     for a in case.proposed_actions:
         if a.action_type != InvestigationActionType.SOLUTION and not (
             a.action_type == InvestigationActionType.DIAGNOSTIC
@@ -91,19 +106,21 @@ def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
         key = fix_identity(a.description)
         if a.state == "accepted":
             registered[key] = a
-        if a.state != "superseded":
-            live.add(key)
-        for t in (a.accepted_in_turn, a.reported_done_in_turn):
-            if t is not None:
-                runs.append((t, key, a))
-    subjects = subject_index(case)
+        dated = [
+            t for t in (a.accepted_in_turn, a.reported_done_in_turn) if t is not None
+        ]
+        runs += [(t, key, a) for t in dated]
+        if a.state != "superseded" and (
+            not dated or not all(_failed(case, t, subjects) for t in dated)
+        ):
+            open_fixes.add(key)
     mitigations = [mitigation_attempt_turn(case)] + [
         a.reported_done_in_turn
         for a in case.proposed_actions
         if is_workaround_downgrade(a)
     ]
     working = [r for r in runs if _seen_working(case, r[0], subjects, mitigations)]
-    if not working or live - {key for _, key, _ in working}:
+    if not working or open_fixes - {key for _, key, _ in working}:
         return
     turn, key, newest = max(working, key=lambda run: run[0])
     newest = registered.get(key, newest)

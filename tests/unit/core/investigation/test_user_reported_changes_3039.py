@@ -856,7 +856,7 @@ class TestTheCue:
 # ---------------------------------------------------------------------------
 
 #: The notice the refusal records, as the model reads it.
-_REFUSED = "solution_feasible 'deferred' was not recorded"
+_REFUSED = "solution_feasible is not 'deferred'"
 
 
 def _deferral_case(*, turn: int = 6):

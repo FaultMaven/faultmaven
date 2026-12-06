@@ -235,7 +235,8 @@ class TestTheGrid:
         [("rejected", False), ("pending", False), ("superseded", True)],
     )
     def test_another_fix_blocks_unless_superseded(self, state, refused):
-        """A rejected fix of another identity still blocks, as on main."""
+        """Another fix's bearer that dates no run blocks unless superseded
+        (``rejected`` is never written; its row is kept as on main)."""
         case = _registered_case(turn=9)
         _absence_row(case, turn=7)
         case.proposed_actions.append(
@@ -270,9 +271,9 @@ class TestTheGrid:
     def test_r_is_the_newest_application_of_either_kind(
         self, reported, absences, presence, refused
     ):
-        """A reported fix (the downgraded one, kept pending) and the accepted
-        one at T7: the problem must be seen gone since the later of the two,
-        and not seen present after."""
+        """A reported run (the downgraded bearer, kept pending) and an accepted
+        run at T7: the deferral is refused only when one of them is seen
+        working and neither fails (the problem seen present after it)."""
         case = _registered_case(turn=10)
         _diagnostic(case).state = "pending"
         _diagnostic(case).reported_done_in_turn = reported
@@ -300,9 +301,9 @@ class TestTheGrid:
         assert _refuse(case) is False
 
     def test_a_reproposal_of_an_accepted_fix_blocks_until_it_runs(self):
-        """#3300 I3: an interception accepted at T5, present at T6, the same
-        wording re-proposed and pending at T7, gone at T8: the pending one is
-        not applied by the acceptance's wording, so the deferral stands."""
+        """An interception accepted at T5 fails (present at T6); its wording
+        re-proposed and pending at T7 dates no run, so the fix blocks: the
+        relief at T8 is no run's, and the deferral stands."""
         case = _deferral_case(turn=9)
         _diagnostic(case).state = "superseded"
         _accepted(case, 5, _FIX).fix_kind = "interception"
@@ -320,8 +321,9 @@ class TestTheGrid:
         assert _refuse(case) is False
 
     def test_a_reproposal_of_a_reported_fix_does_not_block(self):
-        """#3302's link, kept for a report alone: the fix reported at T5 and
-        re-proposed, pending, under its wording at T6 is the fix applied."""
+        """A run reported at T5 is seen working (gone at T6); the pending
+        re-proposal under its wording is the same fix, which has a run seen
+        working, so it does not block."""
         case = _deferral_case(turn=7)
         _diagnostic(case).reported_done_in_turn = 5
         case.proposed_actions.append(
@@ -338,9 +340,9 @@ class TestTheGrid:
 
     @pytest.mark.parametrize("same_action", [False, True])
     def test_a_fix_is_applied_at_its_earliest_report(self, same_action):
-        """#3300 I4: reported at T5, gone at T6, registered at T8: applied at
-        T5, whether the stamp is the accepted action's own or a re-proposal's
-        DIAGNOSTIC's."""
+        """Reported at T5, gone at T6, registered at T8: the run at T5 is seen
+        working (the one at T8 is not read gone yet), whether the report is
+        the accepted bearer's own or the superseded DIAGNOSTIC's."""
         case = _deferral_case(turn=9)
         diagnostic = _diagnostic(case)
         diagnostic.state = "superseded"
@@ -372,10 +374,12 @@ def _reported_then_present(case, *, turn: int = 3):
 
 
 class TestTheRuledTraces:
-    """The statement ruled on #3300: each ``accepted_in_turn`` and each
-    ``reported_done_in_turn`` on a bearer is a run, never merged; a run is
-    seen working when no mitigation may be the relief and the problem was
-    seen gone at or after it and never present after it."""
+    """INV-49 as amended on #3300: each ``accepted_in_turn`` and each
+    ``reported_done_in_turn`` on a bearer is a run, never merged; a run fails
+    when the problem is seen present after it; it is seen working when not
+    failed and seen gone at or after it in a reading no mitigation may
+    account for; a fix blocks while it has no run seen working and a bearer
+    not superseded dates no run or a run not failed."""
 
     def test_a_failed_report_does_not_date_the_registered_fix(self):
         """Reported T3, present T4, MITIGATION T5, present T6, registered T8,
@@ -456,6 +460,78 @@ class TestTheRuledTraces:
 
         assert f"{fix.action_id} was carried out at turn 7" in _refusal(case)
 
+    @pytest.mark.parametrize("reported", [False, True])
+    def test_a_failed_fix_does_not_block_a_working_one(self, reported):
+        """A run at T3 (accepted, or reported on the pending DIAGNOSTIC)
+        fails (present at T4); B accepted at T6 is seen working (gone at
+        T7): A has no open bearer, so the refusal names B."""
+        case = _deferral_case(turn=9)
+        if reported:
+            _diagnostic(case).reported_done_in_turn = 3
+        else:
+            _diagnostic(case).state = "superseded"
+            _accepted(case, 3, _FIX)
+        _presence_row(case, turn=4)
+        fix = _accepted(case, 6, "Install the packaged unit drop-in")
+        _absence_row(case, turn=7)
+
+        assert f"{fix.action_id} was carried out at turn 6" in _refusal(case)
+
+    @pytest.mark.parametrize("workaround", [False, True])
+    def test_a_later_mitigation_does_not_cancel_a_working_run(self, workaround):
+        """Accepted at T3, gone at T4, a MITIGATION (or a reported
+        workaround) at T5, gone at T6: the reading at T4 came before it."""
+        case = _registered_case(fix_turn=3, turn=7)
+        fix = case.proposed_actions[-1]
+        _absence_row(case, turn=4)
+        if workaround:
+            _workaround(case, reported=5)
+        else:
+            _mitigation(case, accepted=5)
+        _absence_row(case, turn=6)
+
+        assert f"{fix.action_id} was carried out at turn 3" in _refusal(case)
+
+    @pytest.mark.parametrize(
+        ("absent", "present"),
+        [([6], None), ([5], None), ([4], 6)],
+        ids=["relief_only_after", "relief_in_its_turn", "present_after"],
+    )
+    def test_a_mitigation_may_account_for_the_relief(self, absent, present):
+        """Accepted at T3, a MITIGATION at T5: relief only after it or in its
+        own turn is its, and a present reading after it fails the run."""
+        case = _registered_case(fix_turn=3, turn=8)
+        _mitigation(case, accepted=5)
+        for turn in absent:
+            _absence_row(case, turn=turn)
+        if present is not None:
+            _presence_row(case, turn=present)
+
+        assert _refusal(case) is None
+
+    @pytest.mark.parametrize("proposed_again", [False, True])
+    def test_a_fix_superseded_by_another_proposal(self, proposed_again):
+        """B proposed at T4 and superseded by A's proposal; A accepted at T6,
+        gone at T7: refused (the record cannot tell abandoned work from
+        remaining work). B proposed again is a pending bearer: it blocks."""
+        case = _deferral_case(turn=8)
+        _diagnostic(case).state = "superseded"
+        other = "Install the packaged unit drop-in"
+        for turn, state in [(4, "superseded")] + [(8, "pending")] * proposed_again:
+            case.proposed_actions.append(
+                ProposedAction(
+                    case_id=case.case_id,
+                    action_type=InvestigationActionType.SOLUTION,
+                    description=other,
+                    proposed_in_turn=turn,
+                    state=state,
+                )
+            )
+        _accepted(case, 6, _FIX)
+        _absence_row(case, turn=7)
+
+        assert (_refusal(case) is None) is proposed_again
+
 
 def _deferred_turn():
     return InvestigationResponse_Diagnosis(
@@ -519,9 +595,9 @@ class TestTheResolutionOffer:
         assert case.offer_record.open is None
 
     async def test_a_fix_registered_after_its_report_is_refused(self):
-        """#3300 I4, live: reported at T5 and seen gone at T6 (the deferral
-        refused at T7), re-proposed and registered at T8 with deferred: the
-        fix was applied at T5, so the deferral is refused again."""
+        """Live: the run reported at T5 is seen working (gone at T6); the fix
+        registered at T8 with deferred is refused, naming that run on the
+        registered route."""
         case = _deferral_case(turn=8)
         _diagnostic(case).reported_done_in_turn = 5
         _absence_row(case, turn=6)
@@ -540,6 +616,23 @@ class TestTheResolutionOffer:
         assert (fix.accepted_in_turn, fix.reported_done_in_turn) == (8, None)
         assert case.progress.solution_feasible == SolutionFeasible.NOW
         assert f"{fix.action_id} was carried out at turn 5" in _notices(case, metadata)
+
+    async def test_a_turn_without_a_claim_reads_the_record(self):
+        """``deferred`` recorded earlier over remaining fix C; C registered and
+        seen gone at T10 on a turn that sends no ``solution_feasible``: the
+        notice states the record, not a claim this turn made."""
+        case = _registered_case(fix_turn=10, turn=10)
+        case.progress.solution_feasible = SolutionFeasible.DEFERRED
+        _absence_row(case, turn=10)
+
+        metadata = await _apply(case)
+
+        (fix,) = [a for a in case.proposed_actions if a.state == "accepted"]
+        assert case.progress.solution_feasible == SolutionFeasible.NOW
+        assert (
+            f"SYSTEM: solution_feasible is not 'deferred': {fix.action_id} was "
+            "carried out at turn 10"
+        ) in _notices(case, metadata)
 
 
 def _workaround_report(case):

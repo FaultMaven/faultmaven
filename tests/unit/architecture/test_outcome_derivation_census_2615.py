@@ -627,6 +627,7 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # declared source), the problem's readings after each run, read as a
     # fix's interception is (``fix_standing``'s reading), and whether each
     # mitigation the user ran holds before it (presence and relief).
+    (_PROPOSALS, "_failed"): {"interception_relief": 1},
     (_PROPOSALS, "_seen_working"): {"interception_relief": 2},
     # #3140 S4c-2a: not the derivation but the record's field of the same
     # name, ``record.reported_change_turns``, which a census of names cannot

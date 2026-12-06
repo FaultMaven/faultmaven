@@ -281,7 +281,7 @@ def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list
     record, the cause is not named, as ``assembly._record_names_a_cause`` reads it."""
     if params.get("accepted"):
         return [
-            "SYSTEM: solution_feasible 'deferred' was not recorded: "
+            "SYSTEM: solution_feasible is not 'deferred': "
             f"{params['action_id']} was carried out at turn {params['turn']}, and "
             "the record shows the problem gone after it, so it is not waiting on "
             "another session. If other work remains for a later session, propose "
@@ -297,7 +297,7 @@ def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list
         else "It needs no re-proposal until its root cause is established."
     )
     return [
-        "SYSTEM: solution_feasible 'deferred' was not recorded: the user "
+        "SYSTEM: solution_feasible is not 'deferred': the user "
         f"reported carrying out {params['action_id']} ({params['description']}) "
         f"at turn {params['turn']}, and the record shows the problem gone after "
         f"it, so the fix is not waiting on another session. {route}"
