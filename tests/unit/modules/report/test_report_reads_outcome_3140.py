@@ -281,7 +281,8 @@ _OBSERVED = {
 
 def _observed(report: str, name: str, case) -> str:
     """#3299: the H1 names the summary and the case follows it; then the
-    problem's last observation after the problem statement."""
+    problem's last observation directly under the statement in force, before
+    any "Originally reported as" line."""
     head, rest = report.split("\n", 1)
     kind, title = head.removeprefix("# ").split(": ", 1)
     report = f"# {kind}\n\n**Case:** {title}\n{rest}"
@@ -300,7 +301,10 @@ def _observed(report: str, name: str, case) -> str:
         "both": f"Last observed at turn {turn}: that turn's data shows the problem "
         f"both present (`{present}`) and no longer present (`{gone}`).",
     }[_OBSERVED[name]]
-    at = report.index("\n## ", report.index("## Problem Statement")) + 1
+    statement = (
+        f"## Problem Statement\n\n{case.description or 'No description provided.'}\n\n"
+    )
+    at = report.index(statement) + len(statement)
     return f"{report[:at]}{line}\n\n{report[at:]}"
 
 

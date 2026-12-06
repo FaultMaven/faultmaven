@@ -294,15 +294,15 @@ def test_no_line_without_an_accepted_mitigation():
 
 async def test_a_stored_verdict_with_no_bound_row_says_so():
     """The dev corpus's shape: ``verified`` stored, no bound row. It closes as
-    stored, says no bound re-check is on record, and keeps its "mitigation
+    stored, says the record ties no re-check to it, and keeps its "mitigation
     verified" milestone (the read-as-stored residual, C9)."""
     case, _shown = _mitigation(attempt=4)
     case.progress.mitigation.verified = True
     closed = _closed(case)
     assert closed.closure_reason is _SUFFICIENT
     assert _terminal_confirmation_response(closed) == (
-        "Case closed — a mitigation was applied (turn 4); no re-check bound to the "
-        "problem is on record after it; root-cause analysis was deferred."
+        "Case closed — a mitigation was applied (turn 4); the record ties no "
+        "re-check to it; root-cause analysis was deferred."
     )
     assert "mitigation verified" in (
         _section(await _report(closed), "## Investigation State")

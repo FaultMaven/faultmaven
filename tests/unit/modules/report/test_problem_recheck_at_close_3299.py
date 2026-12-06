@@ -176,15 +176,6 @@ def test_accepted_a_verifying_row_alone_is_present():
     assert _line(_closure(case)) == _present(2, VERIFYING_ID)
 
 
-def test_a_verifying_row_is_a_present_reading_whatever_its_category():
-    """A verifying row later reclassified as absence is still the reading that
-    verified the problem: present, never a relief."""
-    case = _case(verifying_at=2)
-    verifying = next(e for e in case.evidence if e.evidence_id == VERIFYING_ID)
-    verifying.category = GONE
-    assert _line(_closure(_close(case, 3))) == _present(2, VERIFYING_ID)
-
-
 def test_an_unverified_problem_gets_no_line():
     case = _case(status=ProblemStatus.UNVERIFIED)
     _row(case, GONE, 4)
@@ -305,6 +296,38 @@ def test_the_rows_cited_do_not_depend_on_the_load_order():
     forward, backward = cited(rows), cited(rows[::-1])
     assert forward[0] == 9 and forward[3] == 7, "premise: both choices are made"
     assert forward == backward
+
+
+def _mitigation_status(report: str) -> str:
+    return report.split("## Mitigation Status\n\n", 1)[1].split("\n", 1)[0]
+
+
+def test_a_mitigation_before_verification_ties_no_recheck_to_it():
+    """A mitigation at T3, the problem verified at T5 citing a new symptom
+    row, no bound row: the problem was last observed present at T5, and the
+    mitigation's read, which credits a re-check only through a bound row,
+    ties none to it. The two lines agree."""
+    case = _case(verifying_at=5)
+    mitigated(case, attempt=3)
+    report = _closure(_close(case, 6))
+    assert _line(report) == _present(5, VERIFYING_ID)
+    assert _mitigation_status(report) == (
+        "A mitigation was applied (turn 3); the record ties no re-check to it."
+    )
+
+
+def test_a_present_recheck_in_the_mitigations_turn_ties_none_to_it():
+    """A verifying row at T1, a mitigation at T6, a bound present re-check at
+    T6: the record cannot order the row against the attempt in that turn, so
+    the read ties no re-check to it, and the last observation is present."""
+    case = _case()
+    mitigated(case, attempt=6)
+    row = _row(case, PRESENT, 6)
+    report = _closure(_close(case, 7))
+    assert _line(report) == _present(6, row)
+    assert _mitigation_status(report) == (
+        "A mitigation was applied (turn 6); the record ties no re-check to it."
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -95,8 +95,10 @@ def mitigation_line(m: Optional[MitigationOutcome]) -> Optional[str]:
     None with no accepted mitigation. It states each fact that holds, in
     this order: the user's declaration, the bound relief (with the relief
     row's data window when one is dated), the problem seen again, the
-    stall's proceed; with none of them, that no bound re-check is on record
-    after it, or, for an attempt with no turn, that none can be tied to it. A
+    stall's proceed; with none of them, that the record ties no re-check to
+    it (its read credits one only through a row bound to the problem; what
+    the problem was last observed as is the "Last observed" line's, #3299),
+    or, for an attempt with no turn, that none can be tied to it. A
     persistence with no relief, or a relief and a persistence in one turn,
     is the problem still present, as the outcome statement reads it (#3053
     S3d-6, F2: the record cannot order the two; #3120).
@@ -131,8 +133,8 @@ def mitigation_line(m: Optional[MitigationOutcome]) -> Optional[str]:
         )
     elif not clauses:
         clauses.append(
-            f"a mitigation was applied{at_turn(m.attempt_turn)}; no re-check bound to "
-            "the problem is on record after it"
+            f"a mitigation was applied{at_turn(m.attempt_turn)}; the record ties no "
+            "re-check to it"
         )
     return "; ".join(clauses)
 
