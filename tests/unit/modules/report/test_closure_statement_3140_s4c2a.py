@@ -244,7 +244,7 @@ _BRANCHES = {
     "no_recheck": (
         _observation(),
         "a mitigation was applied (turn 6); no re-check bound to the problem "
-        "is on record",
+        "is on record after it",
     ),
     "undated": (
         _observation(attempt_turn=None),

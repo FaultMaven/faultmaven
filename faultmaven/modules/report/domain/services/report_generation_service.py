@@ -105,7 +105,7 @@ _IDENTIFIED_FOLLOW_UP = (
 _DECLINED_CONFIRMATION_SHAPE = 6
 
 #: The shape from which the record holds the problem's last observation (#3299).
-_RECHECK_SHAPE = 8
+_OBSERVATION_SHAPE = 8
 
 
 def _one_line(text: str) -> str:
@@ -510,21 +510,22 @@ class ReportGenerationService:
     def _problem_statement_section(
         case: Case, record: Optional[CaseOutcome]
     ) -> List[str]:
-        """The Problem Statement section: the statement in force, and — when
-        the evidence revised it — the one originally reported; then, for a
-        verified problem, its last observation on the record (#3299).
-        """
+        """The Problem Statement section: the statement in force, for a
+        verified problem its last observation on the record directly under it
+        (#3299), and — when the evidence revised it — the one originally
+        reported."""
         description = case.description or "No description provided."
         lines = ["## Problem Statement\n", f"{description}\n"]
         pv = getattr(case, "problem_verification", None)
         original = pv.original_statement(case.description or "") if pv else None
-        if original:
-            lines.append(f"Originally reported as: {original}\n")
+        tail = [f"Originally reported as: {original}\n"] if original else []
         if record is None or record.problem.status != ProblemStatus.VERIFIED:
-            return lines
-        if record.shape < _RECHECK_SHAPE:
-            ReportGenerationService._unread(case, "an older record's problem re-check")
-            return lines
+            return lines + tail
+        if record.shape < _OBSERVATION_SHAPE:
+            ReportGenerationService._unread(
+                case, "an older record's problem last observation"
+            )
+            return lines + tail
         p = record.problem
         turn, gone, present = (
             p.last_observed_turn,
@@ -542,7 +543,7 @@ class ReportGenerationService:
             seen = f"Last observed at turn {turn}: no longer present (`{gone}`)."
         else:
             seen = f"Last observed at turn {turn}: present (`{present}`)."
-        return [*lines, f"{seen}\n"]
+        return [*lines, f"{seen}\n", *tail]
 
     def _false_alarm_finding_block(self, case: Case) -> List[str]:
         """What showed the reported problem was never present, cited."""

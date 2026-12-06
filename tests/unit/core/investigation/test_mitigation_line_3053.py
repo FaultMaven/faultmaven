@@ -636,7 +636,7 @@ _RELIEVED = f"{MITIGATION_RELIEVED} (turn"
         (
             _accepted,
             "a mitigation was applied (turn 6); no re-check bound to the problem "
-            "is on record",
+            "is on record after it",
             set(),
         ),
         (

@@ -302,7 +302,7 @@ async def test_a_stored_verdict_with_no_bound_row_says_so():
     assert closed.closure_reason is _SUFFICIENT
     assert _terminal_confirmation_response(closed) == (
         "Case closed — a mitigation was applied (turn 4); no re-check bound to the "
-        "problem is on record; root-cause analysis was deferred."
+        "problem is on record after it; root-cause analysis was deferred."
     )
     assert "mitigation verified" in (
         _section(await _report(closed), "## Investigation State")

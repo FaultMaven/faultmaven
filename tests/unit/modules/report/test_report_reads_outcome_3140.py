@@ -245,7 +245,7 @@ _RELABELLED = {
 #: #3299: each case whose verified problem's terminal record states its last
 #: observation, by what that turn shows. Absent: no line. A relief pasted with
 #: the verifying row (turn 1) shows both; a verifying row alone, present.
-_RECHECKED = {
+_OBSERVED = {
     **dict.fromkeys(
         (
             "closed_mitigated_fixes",
@@ -279,13 +279,13 @@ _RECHECKED = {
 }
 
 
-def _rechecked(report: str, name: str, case) -> str:
+def _observed(report: str, name: str, case) -> str:
     """#3299: the H1 names the summary and the case follows it; then the
     problem's last observation after the problem statement."""
     head, rest = report.split("\n", 1)
     kind, title = head.removeprefix("# ").split(": ", 1)
     report = f"# {kind}\n\n**Case:** {title}\n{rest}"
-    if name not in _RECHECKED:
+    if name not in _OBSERVED:
         return report
     p = case.progress.outcome.problem
     turn, gone, present = (
@@ -299,7 +299,7 @@ def _rechecked(report: str, name: str, case) -> str:
         "present": f"Last observed at turn {turn}: present (`{present}`).",
         "both": f"Last observed at turn {turn}: that turn's data shows the problem "
         f"both present (`{present}`) and no longer present (`{gone}`).",
-    }[_RECHECKED[name]]
+    }[_OBSERVED[name]]
     at = report.index("\n## ", report.index("## Problem Statement")) + 1
     return f"{report[:at]}{line}\n\n{report[at:]}"
 
@@ -319,7 +319,7 @@ def test_each_case_reports_what_main_did_but_for_the_stated_differences(name):
     if name in _STATED:
         want["report"] = _STATED[name](want["report"], case)
         assert want != ORACLE[name], "premise: a stated difference"
-    want["report"] = _rechecked(_relabelled(want["report"]), name, case)
+    want["report"] = _observed(_relabelled(want["report"]), name, case)
     assert corpus.render(case) == want
 
 
@@ -503,7 +503,7 @@ def test_no_terminal_record_is_logged_counted_and_qualifies_nothing(
     warned = [
         r for r in caplog.records if r.name == logger and r.levelno == logging.WARNING
     ]
-    # #3299: a shape-5 record's problem re-check is unread too.
+    # #3299: a shape-5 record's problem last observation is unread too.
     reads = 2 if name == "declined_shape_5" else 1
     assert len(warned) == reads
     assert all(case.case_id in r.getMessage() for r in warned)
@@ -521,7 +521,7 @@ def test_a_shape_5_resolved_record_still_reads(monkeypatch):
     counter = _Counted()
     monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
     assert _CITED in _section(case)
-    assert counter.at == [WritePoint.READ], "the problem re-check's (#3299)"
+    assert counter.at == [WritePoint.READ], "the problem last observation's (#3299)"
 
 
 def test_a_metrics_error_never_fails_the_report(monkeypatch):
@@ -787,7 +787,7 @@ def test_a_shape_5_declined_close_keeps_its_milestones_and_line(monkeypatch):
     shown = ", ".join(m.replace("_", " ") for m in record.milestones_shown)
     assert record.milestones_shown, "premise"
     assert f"milestones reached: {shown}." in report
-    assert counter.at == [WritePoint.READ] * 2, "and the re-check's (#3299)"
+    assert counter.at == [WritePoint.READ] * 2, "and the last observation's (#3299)"
     assert _CITED not in report
 
 
@@ -800,7 +800,7 @@ def test_a_declined_close_rendered_as_a_resolution_summary_takes_the_gate(
     counter = _Counted()
     monkeypatch.setattr(lifecycle_metrics, "case_outcome_write_failures_total", counter)
     report = asyncio.run(_svc()._generate_resolution_summary(case, {}))
-    assert counter.at == [WritePoint.READ] * 2, "and the re-check's (#3299)"
+    assert counter.at == [WritePoint.READ] * 2, "and the last observation's (#3299)"
     assert _CITED not in report
 
 

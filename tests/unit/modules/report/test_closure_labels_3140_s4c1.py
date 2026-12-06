@@ -326,7 +326,7 @@ def test_the_older_shape_guard_reads_the_records_reason(
         render(case)
     older = [r for r in caplog.records if _OLDER in r.getMessage()]
     assert len(older) == (1 if guarded else 0)
-    # #3299: below shape 8 the problem's re-check is unread too.
+    # #3299: below shape 8 the problem's last observation is unread too.
     assert counter.at == [WritePoint.READ] * (2 if guarded else 1)
 
 

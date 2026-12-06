@@ -30,8 +30,10 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     EvidenceCategory,
     InvestigationActionType,
+    ProblemStatementRecord,
     ProblemStatus,
     ProposedAction,
+    StatementRecordKind,
     WritePoint,
 )
 from faultmaven.modules.report.domain.services.report_generation_service import (
@@ -174,6 +176,15 @@ def test_accepted_a_verifying_row_alone_is_present():
     assert _line(_closure(case)) == _present(2, VERIFYING_ID)
 
 
+def test_a_verifying_row_is_a_present_reading_whatever_its_category():
+    """A verifying row later reclassified as absence is still the reading that
+    verified the problem: present, never a relief."""
+    case = _case(verifying_at=2)
+    verifying = next(e for e in case.evidence if e.evidence_id == VERIFYING_ID)
+    verifying.category = GONE
+    assert _line(_closure(_close(case, 3))) == _present(2, VERIFYING_ID)
+
+
 def test_an_unverified_problem_gets_no_line():
     case = _case(status=ProblemStatus.UNVERIFIED)
     _row(case, GONE, 4)
@@ -265,9 +276,55 @@ def test_the_relief_row_is_the_mitigations():
     assert record.problem.last_observed_gone_row_id == latest.evidence_id
 
 
+def test_the_rows_cited_do_not_depend_on_the_load_order():
+    """Evidence loads ``created_at DESC`` while a live case appends: the same
+    case folded with its evidence in both orders cites the same rows."""
+    at = datetime(2026, 11, 7, 8, 0, tzinfo=timezone.utc)
+    case = _case()
+    mitigated(case, attempt=6)
+    for n in range(3):
+        bound_row(case, GONE, turn=7, collected_at=at + timedelta(minutes=n))
+        bound_row(case, PRESENT, turn=9, collected_at=at + timedelta(minutes=n))
+    _close(case, 10)
+
+    def cited(rows):
+        case.evidence = rows
+        record = compute_case_outcome(
+            case.progress.outcome, case, at=WritePoint.BACKFILL
+        )
+        p = record.problem
+        return (
+            p.last_observed_turn,
+            p.last_observed_gone_row_id,
+            p.last_observed_present_row_id,
+            record.mitigation.relief_turn,
+            record.mitigation.relief_row_id,
+        )
+
+    rows = list(case.evidence)
+    forward, backward = cited(rows), cited(rows[::-1])
+    assert forward[0] == 9 and forward[3] == 7, "premise: both choices are made"
+    assert forward == backward
+
+
 # ---------------------------------------------------------------------------
 # Wording, the heading, an older record and the backfill
 # ---------------------------------------------------------------------------
+
+
+def test_a_revised_statement_reads_the_observation_before_the_original():
+    """The line goes directly under the statement in force, before the one
+    originally reported."""
+    original = "The billing-exporter is down."
+    case = _case()
+    case.problem_verification.statement_history.insert(
+        0, ProblemStatementRecord(kind=StatementRecordKind.CONFIRMED, text=original)
+    )
+    row = _row(case, GONE, 4)
+    report = _closure(_close(case, 5))
+    assert (
+        f"{STALE}\n\n{_gone(4, row)}\n\nOriginally reported as: {original}\n" in report
+    )
 
 
 def test_the_line_does_not_depend_on_the_statements_wording():
@@ -324,7 +381,7 @@ def test_a_shape_7_record_is_logged_counted_and_gets_no_line(monkeypatch, caplog
         report = _closure(case)
     assert _line(report) is None
     assert counter.at == [WritePoint.READ]
-    assert any("problem re-check" in r.getMessage() for r in caplog.records)
+    assert any("problem last observation" in r.getMessage() for r in caplog.records)
 
 
 def test_the_backfill_refold_fills_the_observation_and_mints_nothing():

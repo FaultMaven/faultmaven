@@ -100,6 +100,7 @@ from faultmaven.core.investigation.cause_assurance import (
     mitigation_settled,
     off_cause_attempt,
     pending_symptom_check,
+    reading_order,
     seed_carried_windows,
     subject_index,
     symptom_elimination_rows,
@@ -574,7 +575,7 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
             if e.evidence_id in verifying
             or e.category != EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
         ]
-        present = shown[-1].evidence_id if shown else None
+        present = max(shown, key=reading_order).evidence_id if shown else None
         if len(shown) < len(at):
             gone = _relief_row(subjects, turn).evidence_id
     return ProblemOutcome(
