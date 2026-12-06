@@ -882,14 +882,12 @@ class KeyWord(NamedTuple):
     """A secret key word, stated once (#3276): ``word`` as the config
     extractor's key rule and the sanitizer's dict keys read it (``key_rule``;
     None: neither), its ``family``, the ``triggers`` its text family starts at
-    (none: not read in text), the whole ``tokens`` the dict keys read, and
-    ``text``, the spelling text reads when it is not ``word``."""
+    (none: not read in text), and the whole ``tokens`` the dict keys read."""
 
     word: Optional[str]
     family: KeyFamily
     triggers: Tuple[str, ...] = ()
     tokens: Tuple[str, ...] = ()
-    text: Optional[str] = None
 
 
 _API_KEY = KeyFamily("API_KEY", "", API_KEY_DESCRIPTIVE, "[KEY_REDACTED]")
@@ -941,21 +939,26 @@ def key_tokens(placeholder: str) -> FrozenSet[str]:
     )
 
 
-def _keyed_families(*entity_types: str) -> Iterator[RedactionPattern]:
-    """The keyed families of ``entity_types``, one per ``KeyFamily`` in table
-    order, each reading its words' text spellings (``_keyed``)."""
-    families: Dict[KeyFamily, List[KeyWord]] = {}
+def text_families() -> Dict[KeyFamily, Tuple[str, Tuple[str, ...]]]:
+    """Each family text reads, in table order: its words and their triggers."""
+    words: Dict[KeyFamily, List[KeyWord]] = {}
     for w in SECRET_KEY_WORDS:
-        if w.triggers and w.family.entity_type in entity_types:
-            families.setdefault(w.family, []).append(w)
-    for f, words in families.items():
-        yield from _keyed(
-            f.entity_type,
-            "|".join(w.word if w.text is None else w.text for w in words),
-            tuple(dict.fromkeys(t for w in words for t in w.triggers)),
-            f.guard,
-            f.descriptive,
+        if w.word and w.triggers:
+            words.setdefault(w.family, []).append(w)
+    return {
+        f: (
+            "|".join(w.word for w in ws),
+            tuple(dict.fromkeys(t for w in ws for t in w.triggers)),
         )
+        for f, ws in words.items()
+    }
+
+
+def _keyed_families(*entity_types: str) -> Iterator[RedactionPattern]:
+    """The keyed families of ``entity_types``, in table order (``_keyed``)."""
+    for f, (keywords, triggers) in text_families().items():
+        if f.entity_type in entity_types:
+            yield from _keyed(f.entity_type, keywords, triggers, f.guard, f.descriptive)
 
 
 #: The secret-detection pattern set. Order is the tie-break when two patterns
