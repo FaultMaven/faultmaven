@@ -227,11 +227,21 @@ def identified_unconfirmed(
     )
 
 
-def carried_out_fixes(attempts: Sequence[AttemptOutcome]) -> list[AttemptOutcome]:
-    """The accepted attempts (an ``action_id``) whose kind is not an
-    interception (an unkinded one reads as a remediation): the fixes carried
-    out, which the deferred close's copy and ``closed_line`` both read."""
+def _carried_out_fixes(attempts: Sequence[AttemptOutcome]) -> list[AttemptOutcome]:
+    """``closed_line``'s carried-out fixes."""
     return [a for a in attempts if a.action_id is not None and a.kind != "interception"]
+
+
+def deferred_fix_carried_out(attempts: Sequence[AttemptOutcome]) -> bool:
+    """Whether ``closed_line``'s ``solution_deferred`` line says its fix was
+    carried out, which the deferred close's copy states too (#3300): a
+    carried-out fix, none of whose windows FAILED. A report (workaround,
+    diagnostic or fix) is "a proposed action … not registered as a fix", so
+    never one."""
+    fixes = _carried_out_fixes(attempts)
+    return bool(fixes) and not any(
+        f.window is not None and f.window.state == FixWindowState.FAILED for f in fixes
+    )
 
 
 def closed_line(
@@ -241,8 +251,9 @@ def closed_line(
     reported: Sequence[int] = (),
 ) -> str:
     """The closure reason's line, composed from the record where the reason
-    alone says more than it holds (#2419, #2421); the fixes carried out are
-    ``carried_out_fixes``. A
+    alone says more than it holds (#2419, #2421). An accepted attempt has an
+    ``action_id``; a carried-out fix is one whose kind is not an
+    interception (an unkinded attempt reads as a remediation). A
     ``closed_insufficient_evidence`` close with an identification leg and no
     SUCCEEDED window says the cause was identified and what was carried out;
     ``solution_deferred`` says whether its fix was carried out, or only its
@@ -255,18 +266,14 @@ def closed_line(
     Where the line would say nothing was carried out, it says that instead
     (#3039): the record holds the report, so "not carried out" is false."""
     accepted = [a for a in attempts if a.action_id is not None]
-    fixes = carried_out_fixes(attempts)
+    fixes = _carried_out_fixes(attempts)
     if reason == ClosureReason.SOLUTION_DEFERRED:
-        if any(
-            f.window is not None and f.window.state == FixWindowState.FAILED
-            for f in fixes
-        ):
+        if deferred_fix_carried_out(attempts):
+            done = f"It was carried out{_turn_clause(fixes)}."
+        elif fixes:  # a FAILED window
             return _CLOSED_REPLIES[reason]
-        done = (
-            f"It was carried out{_turn_clause(fixes)}."
-            if fixes
-            else _reported_or(reported, "It was not carried out in the case.")
-        )
+        else:
+            done = _reported_or(reported, "It was not carried out in the case.")
         return f"{_CLOSED_REPLIES[reason]} {done}"
     if identified_unconfirmed(reason, leg, attempts):
         if not accepted:

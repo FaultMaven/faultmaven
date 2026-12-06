@@ -658,8 +658,9 @@ def record_params(
     decision's then. Every other param (the rationale, the proposal id, the
     composer, the texts a readiness ask names, the closure summary's counts
     and titles) stays the decider's. ``DEFERRED_CLOSE`` states whether a fix
-    was carried out, as ``replies.closed_line`` reads it. A readiness ask takes the record's cause too, whose
-    pool-empty line the "Root cause" ask carries; only the needs-info request
+    was carried out (``replies.deferred_fix_carried_out``). A readiness ask
+    takes the record's cause too, whose pool-empty line the "Root cause" ask
+    carries; only the needs-info request
     (and the reopen chip's refusal, which renders as it, #3053 S3d-2) reaches
     that ask, as the other two compose readiness on SUGGEST_CLOSE alone.
     Where the record's write failed, ``outcome`` is the narration's unstored
@@ -678,10 +679,9 @@ def record_params(
     if code == OfferCode.FALSE_ALARM_CLOSE:
         return {**params, "problem_status": outcome.problem.status}
     if code == OfferCode.DEFERRED_CLOSE:
-        from .replies import carried_out_fixes
+        from .replies import deferred_fix_carried_out
 
-        done = carried_out_fixes(outcome.attempts) or outcome.reported_change_turns
-        return {**params, "carried_out": bool(done)}
+        return {**params, "carried_out": deferred_fix_carried_out(outcome.attempts)}
     if code == OfferCode.REQUEST_READY or composer == "confirmation":
         return _confirmation(params, outcome, content, text)
     if composer == "closure":
@@ -727,7 +727,15 @@ def narrated_params(
     (``record_params``), per decision; the decision's own params with no
     readable record (``outcome`` None) or in a ruled case (``RULED_CASES``),
     a disagreement the caller counts. The confirmation's decision names the
-    content read at render beside its leg and record lines."""
+    content read at render beside its leg and record lines. The deferred
+    close's ``carried_out`` is a record fact, not a decided field: read from
+    any record, ruled or not; with none, False, as no closing line then says
+    a fix was carried out (the reason's line alone)."""
+    if code == OfferCode.DEFERRED_CLOSE:
+        from .replies import deferred_fix_carried_out
+
+        done = outcome is not None and deferred_fix_carried_out(outcome.attempts)
+        return {**params, "carried_out": done}
     if outcome is not None and not any(
         ruled(code, params, outcome, request_text) for ruled in RULED_CASES
     ):

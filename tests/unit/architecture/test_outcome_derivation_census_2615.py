@@ -637,9 +637,6 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # tell apart; pin 2's poisoned-case test of ``outcome.closure.statement``
     # guards that the closing line reads the record.
     (_INV + "narration/replies.py", "closure_statement"): {"reported_change_turns": 1},
-    # #3300: the record's field again, ``outcome.reported_change_turns``: the
-    # deferred close's copy says a fix was carried out as the closing line does.
-    (_INV + "narration/offers.py", "record_params"): {"reported_change_turns": 1},
     # #3140 S4b-2: the assurance grade and its overclaim, which the record
     # does not hold, where they are derived: the cause recompute and its log
     # line, the per-turn response, the runbook gates (``runbook_conversion_
