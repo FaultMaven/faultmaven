@@ -525,24 +525,19 @@ class ReportGenerationService:
         if record.shape < _RECHECK_SHAPE:
             ReportGenerationService._unread(case, "an older record's problem re-check")
             return lines
-        problem, status = record.problem, "**Status at close:**"
-        if problem.recheck_holds:
-            lines.append(
-                f"{status} last re-checked at turn {problem.recheck_gone_turn}; the "
-                f"problem was no longer present (`{problem.recheck_gone_row_id}`).\n"
+        p = record.problem
+        status = "the record holds no re-check of this problem after it was verified"
+        if p.recheck_holds:
+            status = (
+                f"last re-checked at turn {p.recheck_gone_turn}; the problem was "
+                f"no longer present (`{p.recheck_gone_row_id}`)"
             )
-        elif problem.recheck_present_turn is not None:
-            lines.append(
-                f"{status} last re-checked at turn {problem.recheck_present_turn}; "
-                f"the problem was still present "
-                f"(`{problem.recheck_present_row_id}`).\n"
+        elif p.recheck_present_turn is not None:
+            status = (
+                f"last re-checked at turn {p.recheck_present_turn}; the problem "
+                f"was still present (`{p.recheck_present_row_id}`)"
             )
-        else:
-            lines.append(
-                f"{status} the record holds no re-check of this problem after "
-                "it was verified.\n"
-            )
-        return lines
+        return [*lines, f"**Status at close:** {status}.\n"]
 
     def _false_alarm_finding_block(self, case: Case) -> List[str]:
         """What showed the reported problem was never present, cited."""
