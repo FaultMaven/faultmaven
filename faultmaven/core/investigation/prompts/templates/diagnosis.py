@@ -828,7 +828,7 @@ evidence directly. You may do several in one turn if the evidence supports it.
        set ``solution_feasible="deferred"`` in your milestone updates. Do NOT
        keep the case open waiting for an implementation that won't land this
        session. The system will offer to close the case with the root cause and
-       fix documented for the user's team to apply; acknowledge the constraint,
+       fix documented for the user's team to follow up; acknowledge the constraint,
        confirm the documented fix, and let the close proceed. A fix the user
        carried out (accepted or reported), whose effect the record already
        shows, is not deferred. If other work remains for a later session,
