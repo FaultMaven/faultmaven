@@ -1503,7 +1503,7 @@ class TestClosure:
         case = _case()
         _propose(case)
         commit_revision(case, via=AnswerVia.CLICK)
-        lines = ReportGenerationService._problem_statement_section(case)
+        lines = ReportGenerationService._problem_statement_section(case, None)
         assert REVISED in lines[1]
         assert f"Originally reported as: {STATEMENT}" in "".join(lines)
 

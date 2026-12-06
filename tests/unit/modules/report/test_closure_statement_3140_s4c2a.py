@@ -243,8 +243,7 @@ _BRANCHES = {
     ),
     "no_recheck": (
         _observation(),
-        "a mitigation was applied (turn 6); no re-check bound to the problem "
-        "is on record",
+        "a mitigation was applied (turn 6); the record ties no re-check to it",
     ),
     "undated": (
         _observation(attempt_turn=None),
@@ -327,7 +326,7 @@ def test_the_shape_7_step_is_the_identity_and_the_fold_fills_the_turns():
     assert old.reported_change_turns == [], "premise: loads with the default"
     assert outcome_module._shape_7(old, case, None, []) is old
     folded = compute_case_outcome(old, case, at=WritePoint.BACKFILL)
-    assert (folded.shape, folded.reported_change_turns) == (7, [5])
+    assert (folded.shape, folded.reported_change_turns) == (8, [5])
 
 
 # ---------------------------------------------------------------------------

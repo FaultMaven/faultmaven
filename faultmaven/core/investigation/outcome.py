@@ -86,6 +86,7 @@ from faultmaven.core.investigation.cause_assurance import (
     _mitigation_verified,
     _outcome_computation,
     _pool_legs,
+    _relief_row,
     carry_verdicts,
     cause_pool_empty_reason,
     cause_recheck_status,
@@ -99,6 +100,7 @@ from faultmaven.core.investigation.cause_assurance import (
     mitigation_settled,
     off_cause_attempt,
     pending_symptom_check,
+    reading_order,
     seed_carried_windows,
     subject_index,
     symptom_elimination_rows,
@@ -405,11 +407,7 @@ def compute_case_outcome(
             # An off-cycle fold carries it: only a minting one moves a record to
             # terminal, so a terminal write that raised is still repaired.
             folded_under=case.state if mint is not None else prior.folded_under,
-            problem=ProblemOutcome(
-                status=case.progress.problem_status,
-                verifying_row_ids=list(subjects.verifying),
-                statement=statement,
-            ),
+            problem=_problem(case, subjects, statement),
             cause=_cause(case, subjects, status, held_open),
             attempts=attempts,
             # Derived fresh, like ``mitigation`` (#3140 S4c-2a): the fold's
@@ -516,6 +514,12 @@ def _shape_7(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome
     return prior
 
 
+def _shape_8(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
+    """Shape 7 -> 8 (#3299): the identity. Shape 8 adds the problem's last
+    observation, not a carried verdict, so every fold derives it fresh."""
+    return prior
+
+
 #: Each shape's step from the shape below it, in order; a record is moved one
 #: step at a time to ``CURRENT_OUTCOME_SHAPE``, each step run only on a record
 #: of exactly the shape below its own. A shape change adds its step here.
@@ -526,6 +530,7 @@ SHAPE_STEPS = {
     5: _shape_5,
     6: _shape_6,
     7: _shape_7,
+    8: _shape_8,
 }
 
 
@@ -545,6 +550,42 @@ class _Fold:
         self.prior, self.case, self.subjects = prior, case, subjects
         self.windows, self.statement, self.seen = windows, statement, seen
         self.mint: Optional[FinalAt] = mint
+
+
+def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemOutcome:
+    """The problem's last observation (#3299), not a verdict: "over every row
+    bound to the problem and its verifying rows (a verifying row is a present
+    reading), the latest turn of the data, and what that turn's rows show —
+    gone, present, or both. It credits no action, so no window's exclusion
+    applies and no turn bounds it, the verifying turn included."
+    """
+    verifying = set(subjects.verifying)
+    rows = [
+        e
+        for e in subjects.rows.values()
+        if e.evidence_id in verifying or subjects.subject(e) == SUBJECT_PROBLEM
+    ]
+    turn = gone = present = None
+    if rows:
+        turn = max(subjects.observed(e) for e in rows)
+        at = [e for e in rows if subjects.observed(e) == turn]
+        shown = [
+            e
+            for e in at
+            if e.evidence_id in verifying
+            or e.category != EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+        ]
+        present = max(shown, key=reading_order).evidence_id if shown else None
+        if len(shown) < len(at):
+            gone = _relief_row(subjects, turn).evidence_id
+    return ProblemOutcome(
+        status=case.progress.problem_status,
+        verifying_row_ids=list(subjects.verifying),
+        statement=statement,
+        last_observed_turn=turn,
+        last_observed_gone_row_id=gone,
+        last_observed_present_row_id=present,
+    )
 
 
 def _cause(

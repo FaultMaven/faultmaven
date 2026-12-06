@@ -44,6 +44,7 @@ from faultmaven.modules.case.contracts import (
     InvestigationActionType,
     NeedObtainability,
     NeedPurpose,
+    ProblemStatus,
     ReportGenerationRequest,
     ReportGenerationResponse,
     ReportStatus,
@@ -102,6 +103,9 @@ _IDENTIFIED_FOLLOW_UP = (
 #: The shape from which a declined close holds the confirmation it declined
 #: (#3140 S4b-1): fixed, so a later shape raise does not refuse it.
 _DECLINED_CONFIRMATION_SHAPE = 6
+
+#: The shape from which the record holds the problem's last observation (#3299).
+_OBSERVATION_SHAPE = 8
 
 
 def _one_line(text: str) -> str:
@@ -503,16 +507,43 @@ class ReportGenerationService:
     # ============================================================
 
     @staticmethod
-    def _problem_statement_section(case: Case) -> List[str]:
-        """The Problem Statement section: the statement in force, and — when
-        the evidence revised it — the one originally reported."""
+    def _problem_statement_section(
+        case: Case, record: Optional[CaseOutcome]
+    ) -> List[str]:
+        """The Problem Statement section: the statement in force, for a
+        verified problem its last observation on the record directly under it
+        (#3299), and — when the evidence revised it — the one originally
+        reported."""
         description = case.description or "No description provided."
         lines = ["## Problem Statement\n", f"{description}\n"]
         pv = getattr(case, "problem_verification", None)
         original = pv.original_statement(case.description or "") if pv else None
-        if original:
-            lines.append(f"Originally reported as: {original}\n")
-        return lines
+        tail = [f"Originally reported as: {original}\n"] if original else []
+        if record is None or record.problem.status != ProblemStatus.VERIFIED:
+            return lines + tail
+        if record.shape < _OBSERVATION_SHAPE:
+            ReportGenerationService._unread(
+                case, "an older record's problem last observation"
+            )
+            return lines + tail
+        p = record.problem
+        turn, gone, present = (
+            p.last_observed_turn,
+            p.last_observed_gone_row_id,
+            p.last_observed_present_row_id,
+        )
+        if turn is None:
+            seen = "The record binds no observation to this problem."
+        elif gone and present:
+            seen = (
+                f"Last observed at turn {turn}: that turn's data shows the problem "
+                f"both present (`{present}`) and no longer present (`{gone}`)."
+            )
+        elif gone:
+            seen = f"Last observed at turn {turn}: no longer present (`{gone}`)."
+        else:
+            seen = f"Last observed at turn {turn}: present (`{present}`)."
+        return [*lines, f"{seen}\n", *tail]
 
     def _false_alarm_finding_block(self, case: Case) -> List[str]:
         """What showed the reported problem was never present, cited."""
@@ -980,7 +1011,8 @@ class ReportGenerationService:
         """Generate resolution summary for RESOLVED cases.
 
         Content structure per investigation-lifecycle-logic.md §4.5.0:
-        - Problem Statement
+        - The H1 and the case's title, then the Problem Statement, with its
+          status at close (``_problem_statement_section``)
         - Root Cause (with mechanism if available)
         - Causal Map (gated — established cause, non-trivial graph, no
           validated/refuted contradiction)
@@ -1002,9 +1034,11 @@ class ReportGenerationService:
         duration = context.get("duration", "Unknown")
         hypotheses = self._list_hypotheses(case)
 
+        record = self._terminal_record(case)
         parts = [
-            f"# Resolution Summary: {title}\n",
-            *self._problem_statement_section(case),
+            "# Resolution Summary\n",
+            f"**Case:** {title}\n",
+            *self._problem_statement_section(case, record),
         ]
 
         # Root Cause — prefer the authoritative root_cause_conclusion,
@@ -1093,7 +1127,6 @@ class ReportGenerationService:
         if root_cause_stated:
             parts.extend(self._causal_map_block(case))
 
-        record = self._terminal_record(case)
         # A closed case can be rendered as this summary too: a declined
         # close's record still takes the older-shape guard.
         declined = (
@@ -1429,7 +1462,8 @@ class ReportGenerationService:
         """Generate closure summary for CLOSED cases.
 
         Content structure per investigation-lifecycle-logic.md §4.5.0:
-        - Problem Statement
+        - The H1 and the case's title, then the Problem Statement, with its
+          status at close (``_problem_statement_section``)
         - Investigation State (milestone/evidence/hypothesis counts)
         - Closure Reason (with human label)
         - Solution Applied and Confirming Evidence (resolution_declined: the
@@ -1473,8 +1507,9 @@ class ReportGenerationService:
         milestones = list(record.milestones_shown) if record is not None else []
 
         parts = [
-            f"# Closure Summary: {title}\n",
-            *self._problem_statement_section(case),
+            "# Closure Summary\n",
+            f"**Case:** {title}\n",
+            *self._problem_statement_section(case, record),
         ]
 
         # Investigation State — how far diagnosis progressed

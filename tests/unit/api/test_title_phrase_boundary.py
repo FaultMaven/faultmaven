@@ -7,8 +7,9 @@ titles were exact 8-word prefixes of the problem statement:
     "The Checkout-api Deployment in Checkout-staging Has Been Repeatedly"
     "Checkout-staging's Checkout-api Became Unavailable And Degraded After Release"
 
-This is the report's most prominent line (the summary H1 is
-``f"Resolution Summary: {case.title}"``), and the same string is the case title
+The summary carries it twice (``CaseReport.title`` is
+``f"Resolution Summary: {case.title}"``, and the body's ``**Case:**`` line
+states it under the H1), and the same string is the case title
 everywhere else, so the two consumers the issue names share one producer.
 
 Three paths applied that cap: the two extractive ones checked only whether the

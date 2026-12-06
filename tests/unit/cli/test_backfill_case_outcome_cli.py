@@ -524,8 +524,8 @@ async def test_2811_a_shape_4_record_is_rewritten_at_the_current_shape(
 
     assert await _run(repository) == 0
     rewritten = (await repository.get(case.case_id)).progress.outcome
-    assert CURRENT_OUTCOME_SHAPE == 7
-    assert rewritten.shape == 7
+    assert CURRENT_OUTCOME_SHAPE == 8
+    assert rewritten.shape == 8
     assert rewritten.cause.contested_root_ids == contested
 
 
@@ -552,7 +552,7 @@ async def test_3140_a_shape_6_record_takes_its_reported_turns(repository, capsys
     assert (
         saved.progress.outcome.shape,
         saved.progress.outcome.reported_change_turns,
-    ) == (7, [5])
+    ) == (8, [5])
     capsys.readouterr()
     assert await _run(repository) == 0
     assert "Have one:     1 (left alone)" in capsys.readouterr().out
