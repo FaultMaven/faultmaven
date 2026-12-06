@@ -194,7 +194,7 @@ class ClosureEligibility(StrEnum):
 
 #: Raised by every change that adds or changes a ``CaseOutcome`` field: a
 #: stored record of an older shape is rewritten by the backfill (#2811).
-CURRENT_OUTCOME_SHAPE = 7
+CURRENT_OUTCOME_SHAPE = 8
 
 
 class WritePoint(StrEnum):
@@ -240,6 +240,14 @@ class ProblemOutcome(BaseModel):
     verifying_row_ids: List[str] = Field(default_factory=list)
     statement: str = Field(
         default="", description="The problem statement the rows verified"
+    )
+    # The latest re-check, derived fresh on every fold (shape 8, #3299).
+    recheck_gone_turn: Optional[int] = None
+    recheck_gone_row_id: Optional[str] = None
+    recheck_present_turn: Optional[int] = None
+    recheck_present_row_id: Optional[str] = None
+    recheck_holds: bool = Field(
+        default=False, description="The latest re-check showed it gone"
     )
 
 

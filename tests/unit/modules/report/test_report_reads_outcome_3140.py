@@ -703,7 +703,7 @@ def test_a_shape_5_declined_close_is_rewritten_with_its_own_legs():
     assert stepped.resolution.confirmed_row_ids == legs
     for at in (WritePoint.BACKFILL, WritePoint.WRITE):
         folded = compute_case_outcome(old, case, at=at)
-        assert folded.shape == CURRENT_OUTCOME_SHAPE == 7
+        assert folded.shape == CURRENT_OUTCOME_SHAPE == 8
         assert folded.resolution.confirmed_row_ids == legs
         assert not folded.disagreements
     case.progress.outcome = folded

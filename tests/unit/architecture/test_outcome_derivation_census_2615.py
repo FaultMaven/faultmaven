@@ -219,6 +219,8 @@ DERIVATIONS: dict[str, str] = {
     "off_cause_attempt": _CA,
     "symptom_elimination_rows": _CA,
     "interception_relief": _CA,
+    # #3299: its loop, which the record's problem re-check reads too.
+    "problem_readings": _CA,
     # #2811 S2b-1b-i: the held need and the resolve decline, which the block's
     # need lines read off the record (``resolution.pending_check_need_id``,
     # ``pending_check_reason``, ``declined_stands``).
@@ -344,6 +346,7 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # the record, where the deciders still derive them.
     (_CA, "_no_confirming_window"): {"off_cause_attempt": 1},
     (_CA, "mitigation_relief"): {"interception_relief": 1},
+    (_CA, "interception_relief"): {"problem_readings": 1},
     (_CA, "pending_symptom_check"): {
         "cause_elimination_rows": 1,
         "symptom_elimination_rows": 1,
@@ -570,6 +573,8 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
         "mitigation_refusal_reason": 1,
     },
     (_OUTCOME, "_attempts"): {"interception_relief": 1},
+    # #3299: the problem's latest re-check over the whole case.
+    (_OUTCOME, "_problem"): {"problem_readings": 1},
     (_OUTCOME, "_resolution"): {
         "assess_resolution_readiness": 1,
         "confirmation_stamp_rows": 1,

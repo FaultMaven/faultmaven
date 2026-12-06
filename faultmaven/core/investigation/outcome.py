@@ -94,11 +94,13 @@ from faultmaven.core.investigation.cause_assurance import (
     held_check_reason,
     interception_relief,
     latest_disconfirmation_turn,
+    mitigation_holds,
     mitigation_observation,
     mitigation_refusal_reason,
     mitigation_settled,
     off_cause_attempt,
     pending_symptom_check,
+    problem_readings,
     seed_carried_windows,
     subject_index,
     symptom_elimination_rows,
@@ -405,11 +407,7 @@ def compute_case_outcome(
             # An off-cycle fold carries it: only a minting one moves a record to
             # terminal, so a terminal write that raised is still repaired.
             folded_under=case.state if mint is not None else prior.folded_under,
-            problem=ProblemOutcome(
-                status=case.progress.problem_status,
-                verifying_row_ids=list(subjects.verifying),
-                statement=statement,
-            ),
+            problem=_problem(case, subjects, statement),
             cause=_cause(case, subjects, status, held_open),
             attempts=attempts,
             # Derived fresh, like ``mitigation`` (#3140 S4c-2a): the fold's
@@ -516,6 +514,12 @@ def _shape_7(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome
     return prior
 
 
+def _shape_8(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
+    """Shape 7 -> 8 (#3299): the identity. Shape 8 adds the problem's latest
+    re-check, not a carried verdict, so every fold derives it fresh."""
+    return prior
+
+
 #: Each shape's step from the shape below it, in order; a record is moved one
 #: step at a time to ``CURRENT_OUTCOME_SHAPE``, each step run only on a record
 #: of exactly the shape below its own. A shape change adds its step here.
@@ -526,6 +530,7 @@ SHAPE_STEPS = {
     5: _shape_5,
     6: _shape_6,
     7: _shape_7,
+    8: _shape_8,
 }
 
 
@@ -545,6 +550,20 @@ class _Fold:
         self.prior, self.case, self.subjects = prior, case, subjects
         self.windows, self.statement, self.seen = windows, statement, seen
         self.mint: Optional[FinalAt] = mint
+
+
+def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemOutcome:
+    (gone, gone_row), (present, present_row) = problem_readings(subjects)
+    return ProblemOutcome(
+        status=case.progress.problem_status,
+        verifying_row_ids=list(subjects.verifying),
+        statement=statement,
+        recheck_gone_turn=gone,
+        recheck_gone_row_id=gone_row,
+        recheck_present_turn=present,
+        recheck_present_row_id=present_row,
+        recheck_holds=gone is not None and mitigation_holds(gone, present),
+    )
 
 
 def _cause(

@@ -2319,20 +2319,34 @@ def interception_relief(
     subjects = subject_index(case) if subjects is None else subjects
     fixes = _dated_fix_turns(case) if until_next_fix and until is None else []
     end = next((t for t in fixes if t > turn), until)
+    gone, present = problem_readings(subjects, turn, end)
+    return gone[0], present[0]
+
+
+def problem_readings(
+    subjects: "SubjectIndex", turn: int | None = None, end: int | None = None
+) -> tuple[tuple, tuple]:
+    """The latest bound reading of the problem gone, and present, each as
+    ``(turn, row id)`` or ``(None, None)``: ``interception_relief``'s read
+    from ``turn`` to ``end``, or over the whole case with neither (#3299).
+    A same-turn tie in one category takes the later row."""
     seen: dict = {}
     for e in subjects.rows.values():
         observed = subjects.observed(e)
-        if subjects.subject(e) != SUBJECT_PROBLEM or observed < turn:
+        if subjects.subject(e) != SUBJECT_PROBLEM or (
+            turn is not None and observed < turn
+        ):
             continue
         if e.category == EvidenceCategory.SYMPTOM_EVIDENCE:
             if observed == turn or (end is not None and observed > end):
                 continue
         elif end is not None and observed >= end:
             continue
-        seen[e.category] = max(seen.get(e.category, observed), observed)
+        if observed >= seen.get(e.category, (observed,))[0]:
+            seen[e.category] = (observed, e.evidence_id)
     return (
-        seen.get(EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE),
-        seen.get(EvidenceCategory.SYMPTOM_EVIDENCE),
+        seen.get(EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE, (None, None)),
+        seen.get(EvidenceCategory.SYMPTOM_EVIDENCE, (None, None)),
     )
 
 
