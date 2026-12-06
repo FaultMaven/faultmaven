@@ -281,7 +281,8 @@ class ProposedAction(BaseModel):
             "no gate, fix window, liveness or outcome reader consults it; "
             "``accepted``/``accepted_in_turn`` remain the only record of a "
             "registered fix. Read by ``<pending_action>`` (which skips it), "
-            "``<user_changes>`` and the closure line."
+            "``<user_changes>``, the closure line and the deferral refusal "
+            "(INV-49)."
         ),
     )
 

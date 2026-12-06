@@ -157,6 +157,7 @@ from .statement_revision import (
 from .terminal_proposals import (
     _maybe_propose_deferred_close,
     _maybe_propose_false_alarm_close,
+    _refuse_deferral_over_reported_fix,
 )
 
 logger = logging.getLogger(__name__)
@@ -167,13 +168,13 @@ logger = logging.getLogger(__name__)
 #: would send the model round a loop. At most 500 characters
 #: (``ProposedAction.downgrade_reason``).
 WHY_OPEN_DOWNGRADE_REASON = (
-    "Downgraded from SOLUTION: when proposed, the cause had validated but its "
-    "why was open (ROOT-CAUSE TEST, clause b), so a fix on it only intercepts "
-    "a recurring state. Ask what produced the state, then re-root "
-    "onto that cause or mark the root terminal (root_is_terminal true, citing "
-    "the causal_evidence row in terminal_basis_evidence_ids) and re-propose the "
-    "fix. If the user has not run it, a WORKAROUND proposal restores service "
-    "now; if they have, report it as IF_CARRIED_OUT says."
+    "Downgraded from SOLUTION: the cause validated but its why was open "
+    "(ROOT-CAUSE TEST, clause b: no row yet showed how the state came to be, or "
+    "one showed a mechanism producing it again). Ask once for a record of how "
+    "it was issued or set, by what act or change; mark the root terminal citing "
+    "that causal_evidence row, or re-root onto the mechanism; then re-propose. "
+    "If the user has not run it, a WORKAROUND proposal restores service; if they "
+    "have, report it as IF_CARRIED_OUT says."
 )
 
 
@@ -2127,6 +2128,7 @@ class ResponseApplier:
         # the user's "yes" to the revised statement (REPLAY_METADATA_KEY). The
         # live turn that follows the replay runs these with its own metadata.
         if not metadata.get(REPLAY_METADATA_KEY):
+            _refuse_deferral_over_reported_fix(case, metadata)
             _maybe_propose_deferred_close(case, metadata)
             # False alarm: offer the close the finding calls for (once).
             _maybe_propose_false_alarm_close(case, metadata)

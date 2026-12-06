@@ -493,11 +493,12 @@ A cause is the ROOT CAUSE only when it passes BOTH clauses:
     not asked.
 Expiries, exhausted quotas and pools, full disks, crashed processes and
 drifted configs are states that MAY have a cause above them. Before treating
-one as the root, ask for what would show whether it will recur and why it
-arose: how it was issued or set, its lifetime or limit, and what renews,
-rotates, bounds or reconciles it. When that evidence shows the cause above it,
-RE-ROOT the hypothesis there; the state stays on the chain as a rung. Record
-the verdict as root_is_terminal on the hypothesis rooted there: the engine
+one as the root, ask once how it was issued or set, its lifetime or limit, and
+what renews, rotates, bounds or reconciles it. When the user cannot obtain
+that, nothing more is asked; (b) is decided, as always, on the rows on record.
+Whether a corrected state holds over time is not asked. When a row shows such
+a mechanism, RE-ROOT the hypothesis onto the cause above the state; the state
+stays on the chain as a rung. Record the verdict as root_is_terminal on the hypothesis rooted there: the engine
 identifies the cause only at a validated root marked true that cites, in
 terminal_basis_evidence_ids, the causal_evidence row showing how it came to be.
 A fix that only renews, regenerates, restarts or refills such a state

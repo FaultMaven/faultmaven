@@ -198,6 +198,8 @@ DECISIONS: dict[tuple[str, str], dict[str, int]] = {
     (_TA, "_record_hypotheses_closed_later"): {"NoticeCode.HYPOTHESIS_RETIRED": 1},
     # B1e: the cycle's lapse of the open offer (step 3b, the final recompute).
     (_TA, "_lapse_and_record"): {"NoticeCode.OFFER_LAPSED": 1},
+    # #3039: a deferred claim refused over a verified reported fix.
+    (_TP, "_refuse_deferral_over_reported_fix"): {"NoticeCode.DEFERRAL_REFUSED": 1},
 }
 
 #: The functions whose every notice became a code: none may call
