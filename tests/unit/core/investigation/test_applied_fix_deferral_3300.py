@@ -6,8 +6,9 @@ opened the close saying the fix "can't be applied or verified during this
 session". The census of the dev DB's deferral claims (11 cases) is one row per
 cell here, each built from its case's shape, plus the grid's two added
 dimensions (resolution readiness; a rejected other fix), the
-``DEFERRED_RESOLVE`` → ``BACKSTOP_RESOLVE`` interplay, and the close copy
-that says whether a fix was carried out.
+``DEFERRED_RESOLVE`` → ``BACKSTOP_RESOLVE`` interplay, the runs of the
+statement ruled on #3300 (a run is each acceptance and each report, never
+merged), and the one close copy beside the closing line.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from faultmaven.core.investigation.milestone_engine.terminal_proposals import (
 )
 from faultmaven.core.investigation.narration.codes import OfferCode
 from faultmaven.core.investigation.narration.offers import (
+    _DEFERRED_CLOSE,
     narrated_params,
     render_offer,
 )
@@ -70,9 +72,6 @@ pytestmark = pytest.mark.unit
 #: ``case_360fea23ebff``'s registered fix (T7), after the downgraded fix of
 #: another wording was superseded.
 _ROTATE = "Generate a new AppRole secretId in Vault and update the vault-approle Secret"
-
-_APPLIED_COPY = "a fix was carried out in this session"
-_UNAPPLIED_COPY = "the fix can't be applied or verified during this session"
 
 
 def _accepted(case, turn: int | None, description: str = _ROTATE):
@@ -177,8 +176,7 @@ class TestTheCensus:
 
     async def test_an_earlier_mitigation_that_holds_leaves_it_deferred(self):
         """``case_85bcb4450b32``: the mitigation holds over [8, 13) and may be
-        the relief, so the deferral stands and the close is offered, with
-        the copy that says a fix was carried out."""
+        the relief, so the deferral stands and the close is offered."""
         case = _rotation_case()
 
         metadata = await _apply(
@@ -191,11 +189,11 @@ class TestTheCensus:
             "close",
             "deferred",
         )
-        assert _APPLIED_COPY in metadata["deferred_solution_gate_message"]
+        assert metadata["deferred_solution_gate_message"].endswith(_DEFERRED_CLOSE)
 
     async def test_an_accepted_fix_never_seen_gone_after_leaves_it_deferred(self):
         """``case_076a60d585b3``: the absence after the T7 fix names no row
-        that showed the problem; the deferral stands, with the applied copy."""
+        that showed the problem; the deferral stands."""
         case = _registered_case(turn=9)
         _absence_row(case, turn=8, rechecks=None)
 
@@ -205,7 +203,7 @@ class TestTheCensus:
         narrated(case, metadata)
 
         assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
-        assert _APPLIED_COPY in metadata["deferred_solution_gate_message"]
+        assert metadata["deferred_solution_gate_message"].endswith(_DEFERRED_CLOSE)
         assert _refusals(_notices(case, metadata)) == 0
 
     async def test_no_fix_applied_leaves_it_deferred_with_the_copy_unchanged(self):
@@ -220,7 +218,7 @@ class TestTheCensus:
         narrated(case, metadata)
 
         assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
-        assert _UNAPPLIED_COPY in metadata["deferred_solution_gate_message"]
+        assert metadata["deferred_solution_gate_message"].endswith(_DEFERRED_CLOSE)
 
 
 class TestTheGrid:
@@ -353,6 +351,112 @@ class TestTheGrid:
         assert _refuse(case) is True
 
 
+def _refusal(case):
+    """The refusal notice on a DEFERRED case, or None when it stands."""
+    case.progress.solution_feasible = SolutionFeasible.DEFERRED
+    metadata = _meta()
+    _refuse_deferral_over_applied_fix(case, metadata)
+    text = _notices(case, metadata)
+    assert _refusals(text) == int(
+        case.progress.solution_feasible == SolutionFeasible.NOW
+    )
+    return text if _refusals(text) else None
+
+
+def _reported_then_present(case, *, turn: int = 3):
+    """The downgraded fix reported at ``turn`` (#3302's route), superseded by
+    its re-proposal, and the problem seen present the turn after."""
+    _diagnostic(case).reported_done_in_turn = turn
+    _diagnostic(case).state = "superseded"
+    _presence_row(case, turn=turn + 1)
+
+
+class TestTheRuledTraces:
+    """The statement ruled on #3300: each ``accepted_in_turn`` and each
+    ``reported_done_in_turn`` on a bearer is a run, never merged; a run is
+    seen working when no mitigation may be the relief and the problem was
+    seen gone at or after it and never present after it."""
+
+    def test_a_failed_report_does_not_date_the_registered_fix(self):
+        """Reported T3, present T4, MITIGATION T5, present T6, registered T8,
+        gone T8: the run at T8 works, the one at T3 failed."""
+        case = _deferral_case(turn=8)
+        _reported_then_present(case)
+        _mitigation(case, accepted=5)
+        _presence_row(case, turn=6)
+        fix = _accepted(case, 8, _FIX)
+        _absence_row(case, turn=8)
+
+        assert f"{fix.action_id} was carried out at turn 8" in _refusal(case)
+
+    @pytest.mark.parametrize("mitigated", [True, False])
+    def test_the_notice_names_the_newest_run_seen_working(self, mitigated):
+        """MITIGATION T2 (or none), reported T3, present T4, registered T7,
+        gone T8: refused at T7's run, never the failed report's."""
+        case = _deferral_case(turn=9)
+        if mitigated:
+            _mitigation(case, accepted=2)
+        _reported_then_present(case)
+        fix = _accepted(case, 7, _FIX)
+        _absence_row(case, turn=8)
+
+        assert f"{fix.action_id} was carried out at turn 7" in _refusal(case)
+
+    def test_a_pending_reproposal_after_a_failed_run_stands(self):
+        """Stamp T3 on the superseded copy, accepted T5, present T6, pending
+        re-proposal T7, gone T8: every run has a present reading after it."""
+        case = _deferral_case(turn=9)
+        _diagnostic(case).reported_done_in_turn = 3
+        _diagnostic(case).state = "superseded"
+        _accepted(case, 5, _FIX).fix_kind = "interception"
+        _presence_row(case, turn=6)
+        case.proposed_actions.append(
+            ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.SOLUTION,
+                description=_FIX,
+                proposed_in_turn=7,
+            )
+        )
+        _absence_row(case, turn=8)
+
+        assert _refusal(case) is None
+
+    def test_a_rerun_under_a_registered_wording_is_a_run(self):
+        """Accepted T3, present T4, MITIGATION T5, present T6, the downgraded
+        re-proposal of its wording reported T7, gone T8: refused at T7, on
+        the registered route."""
+        case = _deferral_case(turn=9)
+        _diagnostic(case).reported_done_in_turn = 7
+        fix = _accepted(case, 3, _FIX)
+        _presence_row(case, turn=4)
+        _mitigation(case, accepted=5)
+        _presence_row(case, turn=6)
+        _absence_row(case, turn=8)
+
+        assert f"{fix.action_id} was carried out at turn 7" in _refusal(case)
+
+    def test_the_accepted_trade_relief_after_a_failed_run_stands(self):
+        """Accepted T5, present T6, gone T7 and T8, no later run: a run
+        followed by a present reading failed, and the relief is not its."""
+        case = _registered_case(fix_turn=5, turn=9)
+        _presence_row(case, turn=6)
+        _absence_row(case, turn=7)
+        _absence_row(case, turn=8)
+
+        assert _refusal(case) is None
+
+    def test_a_fix_only_superseded_never_blocks(self):
+        """Reported T3, present T4, superseded; another fix accepted T7,
+        gone T8: refused at T7."""
+        case = _deferral_case(turn=9)
+        _reported_then_present(case)
+        fix = _accepted(case, 7, "Install the packaged unit drop-in")
+        _absence_row(case, turn=8)
+
+        assert f"{fix.action_id} was carried out at turn 7" in _refusal(case)
+
+
 def _deferred_turn():
     return InvestigationResponse_Diagnosis(
         agent_response="Noted.",
@@ -438,13 +542,64 @@ class TestTheResolutionOffer:
         assert f"{fix.action_id} was carried out at turn 5" in _notices(case, metadata)
 
 
+def _workaround_report(case):
+    _workaround(case, reported=5)
+
+
+def _diagnostic_report(case):
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.DIAGNOSTIC,
+            description="Read the unit's journal",
+            proposed_in_turn=3,
+            reported_done_in_turn=5,
+        )
+    )
+
+
+def _fix_report(case):
+    _diagnostic(case).reported_done_in_turn = 5
+
+
+def _mitigation_only(case):
+    _mitigation(case, accepted=4)
+
+
+def _mitigation_and_fix_report(case):
+    _mitigation(case, accepted=4)
+    _diagnostic(case).reported_done_in_turn = 5
+
+
+def _relapse(case):
+    _absence_row(case, turn=7)
+    _presence_row(case, turn=8)
+
+
+#: Each cell the close line tells apart, with the sentence it states there.
+_LINE_CELLS = [
+    (_deferral_case, None, "It was not carried out in the case."),
+    (_registered_case, None, "It was carried out (turn 7)."),
+    (_registered_case, _relapse, "It was carried out (turn 7)."),
+    (_deferral_case, _mitigation_only, "It was not carried out in the case."),
+    (_deferral_case, _mitigation_and_fix_report, "(turn 5); it was not registered"),
+    (_deferral_case, _workaround_report, "(turn 5); it was not registered"),
+    (_deferral_case, _diagnostic_report, "(turn 5); it was not registered"),
+    (_deferral_case, _fix_report, "(turn 5); it was not registered"),
+]
+
+
 @pytest.mark.asyncio
 class TestTheCloseCopy:
-    """The offer says a fix was carried out exactly when the close line that
-    follows it does (``replies.carried_out_fixes``, or a reported change)."""
+    """The deferred close states no record fact (#3300's statement): one copy
+    in every cell, and what was carried out, reported or failed is the
+    closing line's alone (``closed_line``), so the two never contradict."""
 
-    @staticmethod
-    async def _copy_and_line(case) -> tuple[str, str]:
+    @pytest.mark.parametrize(("build", "shape", "said"), _LINE_CELLS)
+    async def test_one_copy_beside_the_line_of_every_cell(self, build, shape, said):
+        case = build(turn=9)
+        if shape is not None:
+            shape(case)
         metadata = await _apply(
             case, milestones=MilestoneUpdates(solution_feasible="deferred")
         )
@@ -456,119 +611,29 @@ class TestTheCloseCopy:
             record.attempts,
             record.reported_change_turns,
         )
-        return metadata["deferred_solution_gate_message"], line
 
-    async def test_not_carried_out(self):
-        copy, line = await self._copy_and_line(_deferral_case())
-        assert _UNAPPLIED_COPY in copy
-        assert "It was not carried out in the case." in line
+        assert metadata["deferred_solution_gate_message"].endswith(_DEFERRED_CLOSE)
+        assert said in line
 
-    async def test_an_accepted_fix_carried_out(self):
-        copy, line = await self._copy_and_line(_registered_case(turn=9))
-        assert _APPLIED_COPY in copy
-        assert "It was carried out (turn 7)." in line
-
-    async def test_a_mix_a_mitigation_alone_is_no_fix(self):
-        case = _deferral_case(turn=9)
-        _mitigation(case, accepted=4)
-        copy, line = await self._copy_and_line(case)
-        assert _UNAPPLIED_COPY in copy
-        assert "It was not carried out in the case." in line
-
-    async def test_a_mix_a_mitigation_and_a_reported_fix(self):
-        """#3300 I1: the line calls the report "a proposed action … not
-        registered as a fix", so the copy says no fix was carried out."""
-        case = _deferral_case(turn=9)
-        _mitigation(case, accepted=4)
-        _diagnostic(case).reported_done_in_turn = 5
-        copy, line = await self._copy_and_line(case)
-        assert _UNAPPLIED_COPY in copy
-        assert "The user reported carrying out a proposed action (turn 5)" in line
-
-    @pytest.mark.parametrize("kind", ["workaround", "diagnostic", "fix"])
-    async def test_a_report_alone_is_no_fix_carried_out(self, kind):
-        """#3300 I1: a reported workaround, plain diagnostic or downgraded
-        fix: the line says "not registered as a fix", and so does the copy."""
-        case = _deferral_case(turn=9)
-        if kind == "workaround":
-            _workaround(case, reported=5)
-        elif kind == "fix":
-            _diagnostic(case).reported_done_in_turn = 5
-        else:
-            case.proposed_actions.append(
-                ProposedAction(
-                    case_id=case.case_id,
-                    action_type=InvestigationActionType.DIAGNOSTIC,
-                    description="Read the unit's journal",
-                    proposed_in_turn=3,
-                    reported_done_in_turn=5,
-                )
-            )
-        copy, line = await self._copy_and_line(case)
-        assert _UNAPPLIED_COPY in copy
-        assert "not registered as a fix of the identified cause" in line
-
-    async def test_a_relapse_is_still_carried_out(self):
-        case = _registered_case(turn=9)
-        _absence_row(case, turn=7)
-        _presence_row(case, turn=8)
-        copy, line = await self._copy_and_line(case)
-        assert case.progress.solution_feasible == SolutionFeasible.DEFERRED
-        assert _APPLIED_COPY in copy
-        assert "not carried out" not in line
-
-
-class TestTheCopyReadsTheRecord:
-    """#3300 I1, I2: the copy's ``carried_out`` is the closing line's
-    ``deferred_fix_carried_out``, read from any record, ruled or not."""
-
-    @staticmethod
-    def _record(window=None):
+    @pytest.mark.parametrize("window", [None, *FixWindowState])
+    async def test_the_copy_reads_no_record(self, window):
+        """Every window verdict, a flipped verdict and no record render the
+        one copy; it names nothing the line states."""
         record = narration_outcome(_registered_case(turn=9))
         if window is not None:
             (attempt,) = record.attempts
             attempt.window = FixWindowRecord(fix_turn=7, state=window)
-        return record
-
-    @staticmethod
-    def _copy(record, verdict=None) -> str:
-        if verdict is None and record is not None:
-            verdict = record.closure.eligibility
-        params = {"proposal_id": "p", "verdict": verdict}
-        return render_offer(
-            OfferCode.DEFERRED_CLOSE,
-            narrated_params(OfferCode.DEFERRED_CLOSE, params, record, None),
-        )
-
-    @staticmethod
-    def _line(record) -> str:
-        return closed_line(
-            ClosureReason.SOLUTION_DEFERRED,
-            record.cause.identification_leg,
-            record.attempts,
-            record.reported_change_turns,
-        )
-
-    def test_a_failed_window_claims_no_fix_carried_out(self):
-        record = self._record(FixWindowState.FAILED)
-        assert _UNAPPLIED_COPY in self._copy(record)
-        assert (
-            self._line(record)
-            == "Case closed — cause identified and a fix is on record."
-        )
-
-    def test_a_succeeded_window_is_carried_out(self):
-        record = self._record(FixWindowState.SUCCEEDED)
-        assert _APPLIED_COPY in self._copy(record)
-        assert "It was carried out (turn 7)." in self._line(record)
-
-    def test_a_flipped_verdict_still_reads_the_record(self):
-        record = self._record()
-        flipped = next(v for v in ClosureEligibility if v != record.closure.eligibility)
-        assert _APPLIED_COPY in self._copy(record, flipped)
-        assert "It was carried out (turn 7)." in self._line(record)
-
-    def test_no_record_claims_no_fix_carried_out(self):
-        """With no record, the closing line is the reason's alone, which
-        claims nothing carried out, and the copy says the same."""
-        assert _UNAPPLIED_COPY in self._copy(None, ClosureEligibility.HAS_SUBSTANCE)
+        for outcome, verdict in [
+            (record, record.closure.eligibility),
+            (record, ClosureEligibility.TRIVIAL),
+            (None, ClosureEligibility.HAS_SUBSTANCE),
+        ]:
+            params = {"proposal_id": "p", "verdict": verdict}
+            assert (
+                render_offer(
+                    OfferCode.DEFERRED_CLOSE,
+                    narrated_params(OfferCode.DEFERRED_CLOSE, params, outcome, None),
+                )
+                == _DEFERRED_CLOSE
+            )
+        assert not any(w in _DEFERRED_CLOSE for w in ("applied", "carried", "failed"))

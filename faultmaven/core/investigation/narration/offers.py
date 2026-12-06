@@ -475,20 +475,13 @@ _REQUEST_UNMET_CLOSE = (
     "deferred) solution."
 )
 
+#: One copy, true in every cell: whether a fix was carried out, reported or
+#: failed is the closing line's to state (``closed_line``, #3300).
 _DEFERRED_CLOSE = (
-    "The root cause and fix are documented, but the fix can't be applied "
-    "or verified during this session — it needs out-of-band implementation "
-    "(a change request, maintenance window, or another team). Shall I close "
-    "this case with the solution documented for your team to apply?"
-)
-
-#: ``_DEFERRED_CLOSE`` when a fix was carried out in the session (#3300).
-_DEFERRED_CLOSE_APPLIED = (
-    "The root cause and fix are documented, and a fix was carried out in this "
-    "session, but what remains can't be finished or verified during this "
-    "session — it needs out-of-band work (a change request, maintenance "
-    "window, or another team). Shall I close this case with the solution "
-    "documented for your team to follow up?"
+    "The root cause and fix are documented, but the fix can't be finished and "
+    "verified during this session — it needs out-of-band work (a change "
+    "request, maintenance window, or another team). Shall I close this case "
+    "with the solution documented for your team to follow up?"
 )
 
 _READINESS_PARAMS = (
@@ -657,10 +650,9 @@ def record_params(
     (``resolution.pending_check_need_id``), None when it holds none, the
     decision's then. Every other param (the rationale, the proposal id, the
     composer, the texts a readiness ask names, the closure summary's counts
-    and titles) stays the decider's. ``DEFERRED_CLOSE`` states whether a fix
-    was carried out (``replies.deferred_fix_carried_out``). A readiness ask
-    takes the record's cause too, whose pool-empty line the "Root cause" ask
-    carries; only the needs-info request
+    and titles) stays the decider's. ``DEFERRED_CLOSE`` states no fact the
+    record holds. A readiness ask takes the record's cause too, whose
+    pool-empty line the "Root cause" ask carries; only the needs-info request
     (and the reopen chip's refusal, which renders as it, #3053 S3d-2) reaches
     that ask, as the other two compose readiness on SUGGEST_CLOSE alone.
     Where the record's write failed, ``outcome`` is the narration's unstored
@@ -679,9 +671,7 @@ def record_params(
     if code == OfferCode.FALSE_ALARM_CLOSE:
         return {**params, "problem_status": outcome.problem.status}
     if code == OfferCode.DEFERRED_CLOSE:
-        from .replies import deferred_fix_carried_out
-
-        return {**params, "carried_out": deferred_fix_carried_out(outcome.attempts)}
+        return params
     if code == OfferCode.REQUEST_READY or composer == "confirmation":
         return _confirmation(params, outcome, content, text)
     if composer == "closure":
@@ -727,15 +717,7 @@ def narrated_params(
     (``record_params``), per decision; the decision's own params with no
     readable record (``outcome`` None) or in a ruled case (``RULED_CASES``),
     a disagreement the caller counts. The confirmation's decision names the
-    content read at render beside its leg and record lines. The deferred
-    close's ``carried_out`` is a record fact, not a decided field: read from
-    any record, ruled or not; with none, False, as no closing line then says
-    a fix was carried out (the reason's line alone)."""
-    if code == OfferCode.DEFERRED_CLOSE:
-        from .replies import deferred_fix_carried_out
-
-        done = outcome is not None and deferred_fix_carried_out(outcome.attempts)
-        return {**params, "carried_out": done}
+    content read at render beside its leg and record lines."""
     if outcome is not None and not any(
         ruled(code, params, outcome, request_text) for ruled in RULED_CASES
     ):
@@ -764,7 +746,7 @@ def render_offer(code: str, params: dict) -> str:
             "incident held open. Shall I mark this case resolved?"
         )
     if code == OfferCode.DEFERRED_CLOSE:
-        return _DEFERRED_CLOSE_APPLIED if params.get("carried_out") else _DEFERRED_CLOSE
+        return _DEFERRED_CLOSE
     if code == OfferCode.BACKSTOP_RESOLVE:
         # READY is a confirmed ELIMINATION, not a confirmed CAUSE: the
         # attribution is named only with a cause on record (#1906 D5.1).

@@ -35,7 +35,6 @@ from faultmaven.modules.case.contracts import (
     ProblemStatus,
     SolutionFeasible,
     fix_identity,
-    unregistered_reported_changes,
 )
 
 from .stage_gates import (
@@ -47,87 +46,67 @@ from .stage_gates import (
 logger = logging.getLogger(__name__)
 
 
-def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
-    """#3039, #3300 (INV-49): DEFERRED becomes NOW, with one notice and no
-    offer touched, on a verified problem, when the applied fixes are every
-    fix the close would document, every mitigation the user ran (the
-    accepted MITIGATION, each reported workaround) came before the newest
-    application and the record shows it not holding before it
-    (``mitigation_holds`` over ``interception_relief`` with ``until`` that
-    turn: presence over (run, turn], relief over [run, turn), so a relief seen
-    in that turn belongs to the fix); and the problem has been seen gone since
-    then and not seen present after. Live cycle only, at its step 1, before
-    ``_maybe_propose_deferred_close`` reads the same state.
-
-    A fix the close would document (a SOLUTION, or a DIAGNOSTIC downgraded
-    from one, not superseded) is applied by its own ``accepted_in_turn`` or
-    report stamp, or by a report stamped on an action of its wording (#3302's
-    link: a re-proposal is the fix reported under that wording); never by an
-    acceptance of its wording, so a re-proposal of an accepted fix blocks
-    until it runs. Applied at the earliest of those turns: an accepted fix
-    reported before it registered was applied at the report."""
-    if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
-        return
-    # VERIFIED excludes both hold statuses (``PROBLEM_ON_HOLD``).
-    if case.progress.problem_status != ProblemStatus.VERIFIED:
-        return
-    reports: dict[str, int] = {}
-    for a in case.proposed_actions:
-        if a.reported_done_in_turn is not None and not is_workaround_downgrade(a):
-            key = fix_identity(a.description)
-            reports[key] = min(
-                reports.get(key, a.reported_done_in_turn), a.reported_done_in_turn
-            )
-    applied = [
-        (a.reported_done_in_turn, False, a)
-        for a in unregistered_reported_changes(case)
-        if not is_workaround_downgrade(a)
-    ] + [
-        (
-            min(
-                a.accepted_in_turn,
-                reports.get(fix_identity(a.description), a.accepted_in_turn),
-            ),
-            True,
-            a,
-        )
-        for a in case.proposed_actions
-        if a.action_type == InvestigationActionType.SOLUTION
-        and a.state == "accepted"
-        and a.accepted_in_turn is not None
-    ]
-    if not applied:
-        return
-    if any(
-        a.state != "superseded"
-        and not (a.state == "accepted" and a.accepted_in_turn is not None)
-        and fix_identity(a.description) not in reports
-        and (
-            a.action_type == InvestigationActionType.SOLUTION
-            or a.action_type == InvestigationActionType.DIAGNOSTIC
-            and bool(a.downgrade_reason)
-            and not is_workaround_downgrade(a)
-        )
-        for a in case.proposed_actions
-    ):
-        return
-    turn, accepted, newest = max(applied, key=lambda t: t[0])
-    subjects = subject_index(case)
-    for ran in [mitigation_attempt_turn(case)] + [
-        a.reported_done_in_turn
-        for a in case.proposed_actions
-        if is_workaround_downgrade(a)
-    ]:
+def _seen_working(case: "Case", turn: int, subjects, mitigations: list) -> bool:
+    """INV-49: a run at ``turn`` is seen working when no mitigation the user
+    ran may be the relief and the problem was seen gone at or after it and
+    never seen present after it (a failure is final, as a window reads it)."""
+    for ran in mitigations:
         # A run can be the relief unless the record shows it not holding:
         # present over (ran, turn], no relief after that over [ran, turn).
         if ran is not None and (
             ran >= turn
             or mitigation_holds(*interception_relief(case, ran, subjects, until=turn))
         ):
-            return
+            return False
     relief, present = interception_relief(case, turn, subjects, until_next_fix=False)
-    if relief is None or not mitigation_holds(relief, present):
+    return relief is not None and present is None
+
+
+def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
+    """#3039, #3300 (INV-49): DEFERRED becomes NOW on a verified problem, with
+    one notice and no offer touched, when some fix has a run seen working and
+    every live fix has one. A fix is its wording (``fix_identity``), borne by
+    each SOLUTION and DIAGNOSTIC downgraded from one (not a workaround); each
+    ``accepted_in_turn`` and ``reported_done_in_turn`` on a bearer dates a run,
+    never re-dated, merged or inferred (``_seen_working`` reads each, against
+    the accepted MITIGATION and each reported workaround). A fix is live
+    while a bearer is not superseded; one only
+    superseded never blocks, and its runs count. The notice names the newest
+    run seen working, on the registered route when its fix has an accepted
+    bearer. Live cycle only, at its step 1, before
+    ``_maybe_propose_deferred_close`` reads the same state."""
+    if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
         return
+    # VERIFIED excludes both hold statuses (``PROBLEM_ON_HOLD``).
+    if case.progress.problem_status != ProblemStatus.VERIFIED:
+        return
+    runs, live, registered = [], set(), {}
+    for a in case.proposed_actions:
+        if a.action_type != InvestigationActionType.SOLUTION and not (
+            a.action_type == InvestigationActionType.DIAGNOSTIC
+            and a.downgrade_reason
+            and not is_workaround_downgrade(a)
+        ):
+            continue
+        key = fix_identity(a.description)
+        if a.state == "accepted":
+            registered[key] = a
+        if a.state != "superseded":
+            live.add(key)
+        for t in (a.accepted_in_turn, a.reported_done_in_turn):
+            if t is not None:
+                runs.append((t, key, a))
+    subjects = subject_index(case)
+    mitigations = [mitigation_attempt_turn(case)] + [
+        a.reported_done_in_turn
+        for a in case.proposed_actions
+        if is_workaround_downgrade(a)
+    ]
+    working = [r for r in runs if _seen_working(case, r[0], subjects, mitigations)]
+    if not working or live - {key for _, key, _ in working}:
+        return
+    turn, key, newest = max(working, key=lambda run: run[0])
+    newest = registered.get(key, newest)
     case.progress.solution_feasible = SolutionFeasible.NOW
     record_decision(
         metadata,
@@ -135,7 +114,7 @@ def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
         action_id=newest.action_id,
         description=" ".join((newest.description or "").split())[:200],
         turn=turn,
-        accepted=accepted,
+        accepted=key in registered,
     )
 
 
@@ -248,7 +227,7 @@ def _maybe_propose_deferred_close(case: "Case", metadata: dict) -> None:
         if pending_symptom_check(case) is not None:
             # A check the model asked for after the fix is still unanswered
             # (#1906 D5.2, ruling 4): no offer this turn. Not the CLOSE
-            # branch either, whose "can't be applied or verified" close is
+            # branch either, whose "can't be finished and verified" close is
             # false on a confirmed case.
             return
         kind = OfferKind.RESOLVE
