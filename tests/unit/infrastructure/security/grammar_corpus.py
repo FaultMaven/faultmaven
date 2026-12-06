@@ -4,9 +4,9 @@
 Each ``Row`` is text as a named format emits it: ``secrets`` are the
 substrings that are secrets (none for a negative), ``clear`` substrings that
 must stay in clear (a value's key: the substitution is value-only,
-``case-scoped-pii-redaction.md:129``), and ``known`` the open issue a row
-fails under, or ``"(unplaced)"``. Rows were written from the formats before
-the grammar was run on them. Secret values are fakes; a token, a URL with
+``case-scoped-pii-redaction.md`` §"Keyed Secret Values"), and ``known`` the
+open issue a row fails under, or ``"(unplaced)"``. Rows were written from
+the formats before the grammar was run on them. Secret values are fakes; a token, a URL with
 credentials or a quoted keyed value is assembled (``+``, as
 ``test_secret_patterns_1980.py`` builds ``_SLACK_USER``), so no literal is
 secret-shaped to the pre-commit scanners.
