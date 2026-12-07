@@ -500,16 +500,16 @@ class UploadedFile(BaseModel):
     coverage_start_ts: Optional[datetime] = Field(
         default=None,
         description=(
-            "Earliest timestamp parsed from the file's content, never a "
-            "keyed stated date (preprocessing spec §2.7). None when none is."
+            "Earliest timestamp parsed from the file's content. None "
+            "when the file has no parseable timestamps."
         ),
     )
 
     coverage_end_ts: Optional[datetime] = Field(
         default=None,
         description=(
-            "Latest timestamp parsed from the file's content, never a "
-            "keyed stated date (preprocessing spec §2.7). None when none is."
+            "Latest timestamp parsed from the file's content. None when "
+            "the file has no parseable timestamps."
         ),
     )
 
@@ -920,21 +920,20 @@ class Evidence(BaseModel):
     # docs/working/WIP-data-processing-improvement-plan.md §Phase 3.
     # The time span the evidence's *content* covers, distinct from:
     #   collected_at (upload receipt time), collected_at_turn (agent turn).
-    # Nullable: NULL for evidence without a timestamp read as its own
-    # (configs, source code, screenshots, short pastes, a certificate's
-    # validity dates: keyed stated dates, preprocessing spec §2.7).
+    # Nullable: NULL for evidence without parseable timestamps (configs,
+    # source code, screenshots, short pastes).
     coverage_start_ts: Optional[datetime] = Field(
         default=None,
         description=(
-            "Earliest timestamp parsed from the evidence's content, never a "
-            "keyed stated date (preprocessing spec §2.7). None when none is."
+            "Earliest timestamp parsed from the evidence's content. "
+            "None when the content has no parseable timestamps."
         ),
     )
     coverage_end_ts: Optional[datetime] = Field(
         default=None,
         description=(
-            "Latest timestamp parsed from the evidence's content, never a "
-            "keyed stated date (preprocessing spec §2.7). None when none is."
+            "Latest timestamp parsed from the evidence's content. "
+            "None when the content has no parseable timestamps."
         ),
     )
 

@@ -531,12 +531,14 @@ _SYSLOG_MONTHS = {
 #: The keys whose value is the record's own time, compared case-insensitively.
 #: A timestamp that is any other named field's value is a date the content
 #: states (a certificate's ``notAfter=``, ``Expiry Date:``), not the time it
-#: was observed, and the coverage scan does not read it (#3321). The last five
-#: are the record stamps of Kubernetes audit, GCP and log4j2 JSON.
+#: was observed, and the coverage scan does not read it (#3321). It names the
+#: record stamps of nginx, Azure, Kubernetes audit, GCP and log4j2 JSON, and
+#: timedatectl's clock readings, each matched as the whole label.
 RECORD_TIME_KEYS = frozenset(
     {"time", "timestamp", "ts", "t", "@timestamp", "@t", "datetime", "asctime"}
-    | {"eventtime", "event_time", "time_local", "requestreceivedtimestamp"}
-    | {"stagetimestamp", "receivetimestamp", "timemillis", "epochsecond"}
+    | {"eventtime", "event_time", "time_local", "time_iso8601", "timegenerated"}
+    | {"requestreceivedtimestamp", "stagetimestamp", "receivetimestamp"}
+    | {"timemillis", "epochsecond", "local time", "universal time", "rtc time"}
 )
 _KEY_WORD = r"@?[A-Za-z][\w@./-]*"
 _LABEL = rf"{_KEY_WORD}(?: {{1,2}}{_KEY_WORD}){{0,3}}"
@@ -563,8 +565,8 @@ _VALUE_OPENERS = ('"', "'", "[")
 
 
 def _stated_date_test(line: str, span: int) -> Callable[[int], bool]:
-    """Whether the timestamp at a position of ``line`` is a stated date: a
-    named field's value whose key is not a record time key. Only a separator
+    """Whether the timestamp at a position of ``line`` is a stated date: it
+    follows a recognised key that is not a record time key. Only a separator
     (``=``, ``:``) before the match costs a regex read: the line's leading key,
     read once within ``span``, or a key in the ``_COVERAGE_MATCH_MARGIN``
     characters before the match. An unquoted line-start ``key:`` holding ``.``
@@ -610,21 +612,20 @@ def _window_search(
     characters, else its first ending in the last ``window``; each part is read
     with ``_COVERAGE_MATCH_MARGIN`` more. The whole line when that is no longer
     or ``window`` is ``None``. A match at a position ``stated`` takes is passed
-    over to the next."""
-
-    def taken(m: re.Match) -> bool:
-        return stated is None or not stated(m.start())
-
+    over to the next; a line with no match costs ``pat.search`` alone."""
     span = window + _COVERAGE_MATCH_MARGIN if window is not None else len(line)
     if len(line) <= span:
-        return next(filter(taken, pat.finditer(line)), None)
+        m = pat.search(line)
+        while m and stated and stated(m.start()):
+            m = pat.search(line, m.end())
+        return m
     m = pat.search(line, 0, span)
-    while m and m.start() < window:
-        if taken(m):
-            return m
+    while m and m.start() < window and stated and stated(m.start()):
         m = pat.search(line, m.end(), span)
+    if m and m.start() < window:
+        return m
     for m in pat.finditer(line, len(line) - span):
-        if m.end() > len(line) - window and taken(m):
+        if m.end() > len(line) - window and not (stated and stated(m.start())):
             return m
     return None
 
@@ -817,8 +818,8 @@ def extract_time_range_ts(
     ``allow_stated_dates=False``, passed by the two callers that read the span
     as the time the content was observed (upload coverage and
     ``_evidence_coverage``), gives a line no time from a stated date: a
-    timestamp that is a named field's value whose key is not in
-    ``RECORD_TIME_KEYS`` (a certificate's ``notAfter=``, ``Expiry Date:``).
+    timestamp directly after a recognised key not in ``RECORD_TIME_KEYS`` (a
+    certificate's ``notAfter=``, ``Expiry Date:``; the forms in §2.7).
     Each end stops on the line it stops on otherwise; one whose timestamps are
     all stated dates gives that end no time. Where text cannot tell a record
     time from a stated date (a line-start ``INFO: <ts>``), the time is not read

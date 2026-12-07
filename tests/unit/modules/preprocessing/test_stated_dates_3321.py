@@ -3,10 +3,10 @@
 ``main`` read the first timestamp anywhere in a line as that line's time, so a
 certificate's ``notAfter=`` became the time a check ran, and a case read STALE.
 The two callers that read the coverage span as an observation time pass
-``allow_stated_dates=False``: a timestamp that is a named field's value whose
-key is not in ``RECORD_TIME_KEYS`` gives its line no time. Where text cannot
-tell a record time from a stated date, the time is not read (design spec
-§2.7).
+``allow_stated_dates=False``: a timestamp directly after a recognised key not
+in ``RECORD_TIME_KEYS`` gives its line no time. Where text cannot tell a record
+time from a stated date, the time is not read; the forms not recognised are
+residual rows (design spec §2.7).
 
 ``ORACLE`` is the shape table ruled on #3321 (R1): each row's reading under the
 rule and why, its losses named as losses.
@@ -111,8 +111,8 @@ ORACLE = [
     ('last login', 'Last login: Sun Dec  6 17:54:17 2026 from 10.0.0.1\n$ systemctl status nginx', (None, None, None), 'stated: Last login'),
     ('journal ts= in msg', 'level=info msg="cert renew" next_ts=2027-01-01T00:00:00Z', (None, None, None), 'stated: next_ts'),
     ('update-time key suffix', 'last-update-time: 2026-12-01T00:00:00Z', (None, None, None), 'stated: last-update-time'),
-    ('time: stated (systemd Local time)', '               Local time: Sun 2026-12-06 17:54:17 UTC', (None, None, None), 'loss (decided): Local time is a clock reading, but the stamp after its weekday is the key\'s value'),
-    ('timedatectl', 'Universal time: Sun 2026-12-06 17:54:17 UTC', (None, None, None), 'loss (decided): Universal time, as Local time'),
+    ('timedatectl Local time', '               Local time: Sun 2026-12-06 17:54:17 UTC', (A, None, 'iso8601'), 'record time key Local time: a clock reading, indented and padded as timedatectl prints it'),
+    ('timedatectl Universal time', 'Universal time: Sun 2026-12-06 17:54:17 UTC', (A, None, 'iso8601'), 'record time key Universal time'),
     ('elapsed time key', 'Start time: 2026-12-01 00:00:00\nEnd time: 2026-12-01 00:05:00', (None, None, None), 'stated: Start time, End time'),
     ('prom text', 'process_start_time_seconds 1796579657\ncert_expiry_timestamp 1899999999', (A, '2030-03-17 17:46:39', 'epoch_s'), 'residual: unkeyed metric values read as on main'),
     ('INFO: <ts>', 'INFO: 2026-12-06 17:54:17 started', (None, None, None), 'loss (tie-break): a line-start label cannot be told from a field'),
@@ -126,8 +126,8 @@ ORACLE = [
     ('JSON time_local', '{"time_local":"2026-12-06T17:54:17Z","status":502}', (A, None, 'iso8601_t'), 'record time key time_local'),
     ('JSON date', '{"date":"2026-12-06T17:54:17Z","level":"error"}', (None, None, None), 'loss: date is not a record time key'),
     ('eventtime=<epoch>', 'eventtime=1794390967 logid=1', ('2026-11-11 09:56:07', None, 'epoch_s'), 'record time key eventtime'),
-    ('Local time: weekday ISO', 'Local time: Sun 2026-12-06 17:54:17 UTC', (None, None, None), "loss (decided): a clock reading, but the stamp after its weekday is the key's value"),
-    ('Local time: syslog form', 'Local time: Tue Dec 01 07:48:55 2026', (None, None, None), "decided: the stamp is the key's value, not read (a clock reading lost under the tie-break)"),
+    ('Local time: weekday ISO', 'Local time: Sun 2026-12-06 17:54:17 UTC', (A, None, 'iso8601'), 'record time key Local time, after its weekday'),
+    ('Local time: syslog form', 'Local time: Tue Dec 01 07:48:55 2026', ('2026-12-01 07:48:55', None, 'syslog_bsd'), 'record time key Local time'),
     ('record stamp, then notAfter=', '2026-12-06 17:54:17 INFO cert notAfter=2027-03-06T00:00:00Z', (A, None, 'iso8601'), 'the record stamp, never the stated 2027'),
     ('record stamp, then expires:', '2026-12-06 17:54:17 INFO renewed; expires: 2027-03-06T00:00:00Z', (A, None, 'iso8601'), 'the record stamp, never the stated 2027'),
     ('record stamp, then Not After:', '2026-12-06 17:54:17,123:ERROR:certbot: Not After: 2027-03-06 17:54:17', (A, None, 'iso8601'), 'the record stamp'),
@@ -154,6 +154,22 @@ ORACLE = [
     ('vault table, stated last line', 'creation_time         2026-11-17T11:37:47.603115Z\nexpiration_time       2027-02-15T11:37:47.603115Z\nsecret_id_ttl 2160h\nfirst failure:              2026-11-01T13:16:42Z   400', ('2026-11-17 11:37:47', None, 'iso8601_t'), "the end stops on main's last line, all stated: no end, never the unkeyed 2027 above it"),
     ('vault table, future expiry', 'creation_time         2026-12-06T11:37:47Z\nexpiration_time       2027-02-15T11:37:47Z\nlast error:  2026-12-06T12:00:00Z', ('2026-12-06 11:37:47', None, 'iso8601_t'), "the end stops on main's last line, all stated: no end, never the unkeyed 2027 above it"),
     ('systemd since, then lastScrape=', 'Active: active (running) since Sun 2026-11-15 13:04:13 UTC; 27s ago\nhttp://metrics-01:9188/metrics health=up lastScrape=2026-11-15T13:04:30.204Z lastError=', ('2026-11-15 13:04:13', None, 'iso8601'), 'residual: the unkeyed since date starts it; the end stops on the lastScrape= line, stated'),
+    # Ruling R4 on #3324.
+    ('timedatectl block', '               Local time: Sun 2026-12-06 17:54:17 UTC\n           Universal time: Sun 2026-12-06 17:54:17 UTC\n                 RTC time: Sun 2026-12-06 17:54:17\n                Time zone: Etc/UTC (UTC, +0000)', (A, A, 'iso8601'), 'record time keys Local time and RTC time: the stamp at both ends'),
+    ('prefixed Universal time', 'app-02 Universal time: Sun 2026-12-06 17:54:17 UTC', (None, None, None), 'stated: a clock label is matched as the whole label'),
+    ('nginx JSON time_iso8601', '{"time_iso8601":"2026-12-06T17:54:17+00:00","status":502}', (A, None, 'iso8601_t'), 'record time key time_iso8601'),
+    ('Azure TimeGenerated', '{"TimeGenerated":"2026-12-06T17:54:17Z","Level":"Error"}', (A, None, 'iso8601_t'), 'record time key TimeGenerated'),
+    ('Validity: a - b', 'Validity: 2026-12-06T17:54:17Z - 2026-12-06T17:55:17Z', (B, None, 'iso8601_t'), 'residual: only the value after the key is stated; b reads as on a line with no stated date'),
+    ('dates: [a, b]', 'dates: [2026-12-06T17:54:17Z, 2026-12-06T17:55:17Z]', (B, None, 'iso8601_t'), 'residual: only the value after the key is stated; b reads as on a line with no stated date'),
+    ('window: a b', 'window: 2026-12-06T17:54:17Z 2026-12-06T17:55:17Z', (B, None, 'iso8601_t'), 'residual: only the value after the key is stated; b reads as on a line with no stated date'),
+    ('path-like key, dotted', 'cert.not_after: 2027-03-06T00:00:00Z', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: an unquoted line-start key: holding . or / is not recognised'),
+    ('path-like key, annotation', '    cert-manager.io/not-after: 2027-03-06T00:00:00Z', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: an unquoted line-start key: holding . or / is not recognised'),
+    ('key led by _', '{"_expires":"2027-03-06T00:00:00Z"}', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: a key starting with _ is not recognised'),
+    ('key led by a digit', '2fa_expiry: 2027-03-06T00:00:00Z', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: a key starting with a digit is not recognised'),
+    ('five-word label', 'Next scheduled certificate renewal time: 2027-03-06T00:00:00Z', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: a label of five or more words is not recognised'),
+    ('Not After (UTC):', 'Not After (UTC): 2027-03-06T00:00:00Z', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: a label holding ( is not recognised'),
+    ('XML element', '<notAfter>2027-03-06T00:00:00Z</notAfter>', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: an XML element is not recognised'),
+    ('JSON array element', '{"notAfter":["x","2027-03-06T00:00:00Z"]}', ('2027-03-06 00:00:00', None, 'iso8601_t'), "residual: a JSON array's elements are not recognised"),
 ]
 # fmt: on
 
