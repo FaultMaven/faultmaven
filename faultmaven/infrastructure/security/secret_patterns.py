@@ -190,23 +190,19 @@ _BRACKET_MARK = (
     rf"(?-i:\[(?:REDACTED(?::[a-z][a-z0-9_]*)?|[A-Z][A-Z0-9_]*_REDACTED"
     rf"|(?:{_MARK_WORDS}))\])"
 )
-#: A mark, or a placeholder (``<PASSWORD_ab12>``) and a raw `<password>`: the
-#: MySQL and list readers' (a keyed value's is ``_REFERENCE``'s, ASCII).
-_PLACEHOLDER = rf"(?:<[A-Za-z][\w-]*>|{_BRACKET_MARK})"
+#: An angle-bracketed name: a placeholder a pass writes (``<PASSWORD_ab12>``),
+#: a masked round's stand-in, or a documentation placeholder (`<password>`),
+#: ASCII. A reference (``_REFERENCE``), and what the MySQL reader does not take
+#: for a redirection after a quoted argument (``_CLOSED``).
+_ANGLE_NAME = r"<[A-Za-z][A-Za-z0-9_ -]*>"
 
 
 # --- value grammar for `key <separator> value` secrets -----------------------
 
-#: Where a quoted argument's closing quote must stand for the quotes to
-#: delimit it, in the MySQL reader (``_COMMAND_VALUE``): before closing
-#: punctuation and whitespace or the end of the text, or before closing
-#: punctuation and the next item.
-_QUOTED_END = r"""(?=[,;)\]}]*+(?:\s|\Z)|[,;)\]}]++["'{\[(])"""
 #: Closing punctuation and quotes: what ``_merge`` leaves after a provider
 #: token (``_TRAILING_PUNCTUATION``), so a block of a placeholder and it is
 #: what a pass wrote (``_keyed_block_scalar``).
 _CLOSING = r"""[,;.)\]}'"]"""
-_VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
 
 
 def _spaced(part: str) -> str:
@@ -215,16 +211,6 @@ def _spaced(part: str) -> str:
     return (
         rf"(?:\$\((?:(?!\))(?:{part}))*+\)"
         rf"|\$?\{{\{{(?:(?!\}}\}})(?:{part}))*+\}}\}})"
-    )
-
-
-def _not_the_whole_value(shape: str, end: str = _VALUE_END) -> str:
-    """The MySQL reader's exemption (``_COMMAND_VALUE``), until its quoted
-    arguments take the keyed extent (#3272's S2b): not a value that IS
-    ``shape``, quoted whole, or a run to ``end`` from an optional quote."""
-    return (
-        rf"""(?!"(?:{shape})"{_QUOTED_END}|'(?:{shape})'{_QUOTED_END}"""
-        rf"""|["']?(?:{shape}){end})"""
     )
 
 
@@ -239,7 +225,7 @@ def _not_the_whole_value(shape: str, end: str = _VALUE_END) -> str:
 #: not on the list: a real secret can start with `$`.
 _REFERENCE = (
     r"(?:\$\{\{(?:[^\s{}]*\}\})?|\{\{(?:[^\s{}]*\}\})?|\$\{[A-Za-z_][A-Za-z0-9_]*\}"
-    r"|\$\((?:(?-i:[a-z][a-z0-9_.-]*)|[^\s()]*\))|<[A-Za-z][A-Za-z0-9_ -]*>"
+    rf"|\$\((?:(?-i:[a-z][a-z0-9_.-]*)|[^\s()]*\))|{_ANGLE_NAME}"
     rf"|{_BRACKET_MARK}"
     r"|\?|\$[0-9]{1,4}|(?-i::[a-z_][a-z0-9_]*|:[A-Z_][A-Z0-9_]*)|%s"
     r"|%\([A-Za-z_][A-Za-z0-9_]*\)s)"
@@ -248,7 +234,6 @@ _REFERENCE = (
 #: when its opening word is one as main read it, then a blank (`"$(cat /x)"`,
 #: not `"$(/bin/echo x)"`). Only these ``_REFERENCE`` openings can begin one.
 _OPENS = r"(?=(?:\$?\{\{|\$\((?-i:[a-z][a-z0-9_.-]*))\s)"
-_NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE)
 _WHOLE_REFERENCE = re.compile(_REFERENCE, re.IGNORECASE)
 
 
@@ -276,21 +261,6 @@ _NON_SECRET_WORDS = (
     r"|changed|rotated|missing|not|str|optional\[str\]"
 )
 _STATUS = rf"{_NON_SECRET_WORDS}|\*{{3,}}"
-_NOT_A_STATUS = (
-    _not_the_whole_value(_STATUS, r"""["']?[.,;:!?)\]}]*(?:\s|\Z)""")
-    + rf"""(?!""{_QUOTED_END})"""
-)
-#: The MySQL reader's value (``_COMMAND_VALUE`` rewrites it), until its
-#: quoted arguments take the keyed extent (#3272's S2b): quoted, the text
-#: between the quotes when the closing quote ends the value; else the whole
-#: run up to whitespace, through a quoted part that has more after it.
-_VALUE_BODY = (
-    r"""(?P<quote>["'])?(?P<secret>(?(quote)"""
-    r"""(?:\\[^\r\n]|(?!(?P=quote))[^\\\r\n])++"""
-    r"""|(?:(?P<run_quote>["'])(?:\\[^\r\n]|(?!(?P=run_quote))[^\\\r\n])*+"""
-    r"""(?P=run_quote)\S*+|\S++)))"""
-    rf"(?(quote)(?P=quote){_QUOTED_END})"
-)
 
 #: A key on its line, then a value: the next line's first token after `=`
 #: with nothing after it on its own line, as main read it (`password=` then
@@ -352,6 +322,8 @@ _EXTENT = (
 #: what every key exempts (a mark or placeholder, a reference, a status word),
 #: and the shapes only some keys or a quoted value exempt.
 _WHOLE_EXEMPT = re.compile(rf"(?:{_REFERENCE}|{_STATUS})", re.IGNORECASE)
+#: The same, as a `-p` value is typed: case-sensitive (`-pYES` is read).
+_WHOLE_EXEMPT_AS_TYPED = re.compile(rf"(?:{_REFERENCE}|{_STATUS})")
 _WHOLE_BRACKET_MARK = re.compile(_BRACKET_MARK)
 _WHOLE_COUNT = re.compile(r"\d{1,5}")
 #: `namespace/name`, each part two or more DNS-label characters (`n/a` is a
@@ -359,11 +331,14 @@ _WHOLE_COUNT = re.compile(r"\d{1,5}")
 _WHOLE_K8S_REF = re.compile(r"[a-z0-9][-a-z0-9]+/[a-z0-9][-.a-z0-9]+")
 _ANY_CHAR = r"[^\r\n]"
 _WHOLE_SPACED = re.compile(rf"{_OPENS}{_spaced(_ANY_CHAR)}", re.IGNORECASE)
+_WHOLE_SPACED_AS_TYPED = re.compile(rf"{_OPENS}{_spaced(_ANY_CHAR)}")
 _RUN_PUNCTUATION = ",;.)]}'\"`"
 #: How many closers an exempt shape can end with (`${{ x }}`, `[REDACTED]`).
 _SHAPE_CLOSERS = 2
-#: A reader's value guard, as an empty group the judge reads.
+#: A reader's value guard, as an empty group the judge reads; ``_P_FLAG``
+#: marks a MySQL `-p` value (``_COMMAND_VALUE``, ``_LIST_NEXT_FLAG``).
 _PATH_GUARD, _K8S_GUARD = "(?P<path_guard>)", "(?P<k8s_guard>)"
+_P_FLAG = "(?P<p_flag>)"
 #: `=`, or `=>` before whitespace (`"password" => "x"`; a `>` glued to what
 #: follows is the value's: `password=>x9` is the password `>x9`). A spaced
 #: `==` is a comparison (`if password == "":`), not an assignment; a tight
@@ -501,7 +476,8 @@ def _suffixed_key(keywords: str, descriptive: str) -> str:
 #: The groups the judge reads; a pattern's indices are read once
 #: (``_judge_index``), a group it lacks as 0.
 _JUDGE_GROUPS = ("delimited", "escaped", "quoted", "listed", "secret",
-                 "counted", "numbered", "path_guard", "k8s_guard")  # fmt: skip
+                 "counted", "numbered", "path_guard", "k8s_guard",
+                 "p_flag")  # fmt: skip
 
 
 #: ``_judge_index``'s reading of each pattern, by identity: a pattern's hash
@@ -512,7 +488,8 @@ _JUDGE_INDEX: Dict[int, Tuple["re.Pattern[str]", Optional[Tuple[int, ...]]]] = {
 
 def _judge_index(pattern: "re.Pattern[str]") -> Optional[Tuple[int, ...]]:
     """``pattern``'s ``_JUDGE_GROUPS`` indices, or None when it holds no
-    ``_EXTENT``. Each match is judged by index, not by name (#3272's cost)."""
+    judged value (``_EXTENT``, a `-p` value). Each match is judged by index,
+    not by name (#3272's cost)."""
     entry = _JUDGE_INDEX.get(id(pattern))
     if entry is not None and entry[0] is pattern:
         return entry[1]
@@ -549,12 +526,19 @@ def _exempt_content(
     reference, a mark included, or a status word (``_WHOLE_EXEMPT``); empty
     (`""`, `''`, `[]`: nothing to read); quoted, one spaced expression; a
     count, for a compound key or a suffix holding a letter; a path under
-    ``path_guard``; a `namespace/name` under ``k8s_guard``."""
+    ``path_guard``; a `namespace/name` under ``k8s_guard``. A `-p` value
+    (``p_flag``) is judged as typed, case-sensitively, and a port is exempt."""
     if not value:
         return True
+    counted, numbered, path_guard, k8s_guard, p_flag = index[5:]
+    if p_flag and match.start(p_flag) != -1:
+        return bool(
+            _WHOLE_EXEMPT_AS_TYPED.fullmatch(value)
+            or (quoted and _WHOLE_SPACED_AS_TYPED.fullmatch(value))
+            or _WHOLE_PORT.fullmatch(value)
+        )
     if _WHOLE_EXEMPT.fullmatch(value) or (quoted and _WHOLE_SPACED.fullmatch(value)):
         return True
-    counted, numbered, path_guard, k8s_guard = index[5:]
     if _WHOLE_COUNT.fullmatch(value):
         return bool(counted and match.start(counted) != -1) or bool(
             numbered and match.start(numbered) == -1
@@ -844,17 +828,18 @@ _MYSQL_CLIENT = (
     rf"(?=[mM])(?:(?<![\w.@=:-])|{ESCAPE_BOUNDARY}|(?<=(?<!\S)@)|(?<==)(?:{_PLAIN_KEY}))"
     rf"(?:{_MYSQL_NAMES}(?!\.)|(?i:{_MYSQL_NAMES}\.exe))(?![\w./-])"
 )
-#: Not where the next attempt starts (a client, an optional closing quote, a
-#: blank or `\`-newline): no attempt reads past it, anywhere in a word.
-_N = rf"""(?!{_MYSQL_CLIENT}["']?+(?=[ \t]|\\\r?\n))"""
-_READ_VALUE = rf"""["']?+{_PLACEHOLDER}["']?+[,;.)\]}}]*+(?=\s|\\\r?\n|\Z)"""
+#: Not where an attempt starts (a client, then an optional closing quote and
+#: a blank or `\`-newline, or a quote and a redirection, `mysql"<x`): no
+#: attempt reads past one, anywhere in a word, so each is read once.
+_N = rf"""(?!{_MYSQL_CLIENT}(?:["']?+(?=[ \t]|\\\r?\n)|["'](?=[<>])))"""
 #: One word of the command: a quoted argument, read whole, or a run to a
-#: blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes the next character
-#: (`\"` is no quote). Never a glued `-p…` unless placeholder-shaped: that
-#: is the value, or, exempt, where the read ends. A quoted one is read past.
+#: blank or `|`, `;`, `&` (not `2>&1`); `\` escapes the next character (`\"`
+#: is no quote), and a quote that does not close before the next attempt's
+#: start is a character of the run, as the extent rule reads an unclosed
+#: quote (`password: 'a b'"} -pS3cret`). Never a glued `-p…`: that is a value.
 _COMMAND_WORD = (
-    rf"""(?!-p(?!{_READ_VALUE}|\\\r?\n)\S)(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
-    rf"""(?:{_N}[^'\r\n])*+'|{_N}(?:[^\s|;&"'\\]|\\{_N}[^\r\n]|(?<=>)&|&(?=>)))++"""
+    rf"""(?!-p(?!\\\r?\n)\S)(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
+    rf"""(?:{_N}[^'\r\n])*+'|{_N}(?:[^\s|;&"'\\]|\\{_N}[^\r\n]|(?<=>)&|&(?=>)|["']))++"""
 )
 #: A `-p` value that is, whole, a port or a port mapping (`-p3306:3306/tcp`,
 #: `-p127.0.0.1:80:80`, `-p1-1000`), as `docker run` and `nmap` write one.
@@ -862,33 +847,17 @@ _PORT = (
     r"(?:(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]{2,45}\]):)?"
     r"\d{1,5}(?:[-,]\d{1,5})*(?::\d{1,5}(?:[-,]\d{1,5})*)?(?:/(?:tcp|udp))?"
 )
-_NOT_A_PORT = _not_the_whole_value(_PORT)
-
-
-def _exempt_to(end: str, part: str) -> str:
-    """A value that is, whole up to ``end`` (a quoted argument's or a list
-    element's end, #3180), a port, a status word, a reference, or one spaced
-    expression of ``part`` characters, its opener paired with its own closer
-    (`$(cat /x)`, `{{ .Values.pw }}`, `${{ secrets.PW }}`)."""
-    return rf"(?:{_PORT}|{_STATUS}|{_REFERENCE}|{_spaced(part)}){end}"
-
-
-#: The value as ``_VALUE_BODY`` reads it, but its run is a shell word
-#: (``_WORD_PART``): bare characters and whole quoted parts (`-pab'c d'e`,
-#: `\"` ones in a JSON string, #3180), `\` read as a pair, so only an
-#: unescaped `\` before a newline ends it (the continuation: `-pS3cret\`, then
-#: `-pOther`), ending before `;`, `|` or `&` and a client. A quoted value or
-#: argument (``argq``: `"-pS3cret"`, `\"-pS3cret\"` in a JSON string; `\` is
-#: literal inside `'`) ends at its closing quote, and is exempt to there, only
-#: where that quote and punctuation glued to it (`,;)]}`) end the word
-#: (``_CLOSED``): a blank, a continuation or the end (`"-p3306"; mysql -pB`
-#: keeps `3306`), `|` or `&` glued to a client's bare name (`"-pA"|mysql`),
-#: and after a quoted argument a redirection that is not a placeholder
-#: (`"-p${PW}"<dump.sql`, but `"-p${PW}"<x>` reads `${PW}"<x>`). Otherwise its
-#: value runs on to the word's, `;` glued to anything included (`"-p3306";echo`
-#: reads `3306";echo`, `"-ptrue";mysql` reads `true"`). Inside closed quotes
-#: the blank-ended exemptions do not apply: `"-p3306 S3cret"` is read.
-_CLOSED = rf"[,;)\]}}]*+(?=(?(argq)(?!{_PLACEHOLDER})[<>]|(?!))|(?:\s|\Z))"
+_WHOLE_PORT = re.compile(_PORT)
+#: Where a word ends: a blank, a continuation, the end, or `|`, `;`, `&`
+#: before a client's bare name.
+_WORD_END = rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)"
+#: The shell-word tail (the MySQL reader's, not the keyed extent rule's
+#: ``_DELIMITING_TAIL``: a shell joins `"-pS3cret".` into one word, the
+#: password `S3cret.`): after a quoted value's closing quote, closing
+#: punctuation `,;)]}` glued to it, then the word's end, or, after a quoted
+#: argument, a redirection (`"-p${PW}"<dump.sql`) that is not an angle name
+#: (``_ANGLE_NAME``: `"-p${PW}"<x>` reads `${PW}"<x>`).
+_CLOSED = rf"[,;)\]}}]*+(?=(?(argq)(?!{_ANGLE_NAME})[<>]|(?!))|{_WORD_END})"
 _DQ, _SQ = r'\\[^\r\n]|[^"\\\r\n]', r"''|[^'\r\n]"
 _ARGQ_PART = r"(?!(?P=argq))(?(argsq)[^\r\n]|(?:\\[^\r\n]|[^\\\r\n]))"
 _Q = "(?(argq)(?P=argq)|(?P=quote))"
@@ -898,22 +867,22 @@ _WORD_PART = (
     r'|\\"(?:(?!\\")(?:\\[^\r\n]|[^\\\r\n]))*+\\"'
     rf"|(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))"
 )
+#: A `-p` value (the MySQL reader's extent), judged after the match like a
+#: keyed value (``_exempt``, ``p_flag``): its whole shell word, bare
+#: characters and whole quoted parts (`-pab'c d'e`, `\"` ones in a JSON
+#: string, #3180), `\` read as a pair, so only an unescaped `\` before a
+#: newline ends it (the continuation: `-pS3cret\`, then `-pOther`), ending
+#: before `;`, `|` or `&` and a client. A quoted value (`-p"a b"`) or argument
+#: (``argq``: `"-pS3cret"`, `\"-pS3cret\"` in a JSON string; `\` is literal
+#: inside `'`) is its content (``delimited``) where its closing quote and the
+#: shell-word tail end the word (``_CLOSED``, which the match consumes);
+#: otherwise its value runs on to the word's end, the opening quote of a
+#: quoted value included, `;` glued to anything but a client too
+#: (`"-p3306";echo` reads `3306";echo`). Inside closed quotes the run's
+#: exemptions do not apply: `"-p3306 S3cret"` is read.
 _COMMAND_VALUE = (
-    (
-        rf"(?!(?(argq){_exempt_to(f'(?P=argq){_CLOSED}', _ARGQ_PART)}"
-        rf"""|(?:"{_exempt_to(f'"{_CLOSED}', _DQ)}|'{_exempt_to(f"'{_CLOSED}", _SQ)})))"""
-        rf"""(?:(?=(?(argq)(?:{_ARGQ_PART})*+(?P=argq)|(?:"(?:{_DQ})*+"|'(?:\\[^\r\n]"""
-        rf"""|[^'\\\r\n])*+')))|{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}){_VALUE_BODY}"""
-    )
-    .replace(r"""(?P<quote>["'])?""", r"""(?P<quote>(?(argq)|["']))?""")
-    .replace("(?P=quote)", _Q)
-    .replace(r"\S", _WORD_PART)
-    .replace(
-        rf"(?:\\[^\r\n]|(?!{_Q})[^\\\r\n])++",
-        rf"(?:{_QUOTED_PART})++(?:(?={_Q}{_CLOSED})|{_Q}{_WORD_PART}*+)",
-    )
-    .replace(f"(?(quote){_Q}{_QUOTED_END})", f"(?(quote)(?:{_Q}{_CLOSED})?)")
-    .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
+    rf"""{_P_FLAG}(?P<secret>(?P<quote>(?(argq)|["']))(?P<quoted>(?:{_QUOTED_PART})++)"""
+    rf"{_Q}(?:{_CLOSED}(?P<delimited>)|{_WORD_PART}*+)|{_WORD_PART}++)"
 )
 #: The next glued `-p<password>`, after the command's other words: on its
 #: line, or after one `\`-newline (between words or after `-p`), so a match
@@ -936,24 +905,20 @@ _MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
 #: strings (`''` is a quote) or flow scalars, joined by ``_LIST_SEPARATOR``;
 #: an element holding a client before a separator is where the next attempt
 #: starts (``_LN``). The value is the element's content after `-p`, blanks
-#: included, and its exemptions end at the element's end.
+#: included, judged whole (``_exempt``, ``p_flag``) as a delimited value.
 _LIST_SEPARATOR = r"[ \t]*+,[ \t]*+"
-_BARE_END = r"[ \t]*+(?:[,\[\]{}]|(?![^\r\n]))"
-_LIST_END = rf"""["']?+{_BARE_END}"""
 _LN = rf"""(?!{_MYSQL_CLIENT}["']?+{_LIST_SEPARATOR})"""
 _BARE = r"[^\s,\[\]{}]++"
-_BARE_PART = r"[^,\[\]\r\n]"
 _LIST_ELEMENT = (
-    rf"""(?!["']?+-p(?!{_PLACEHOLDER}{_LIST_END})[^\s"',\]])"""
+    rf"""(?!["']?+-p[^\s"',\]])"""
     rf"""(?:"(?:{_LN}(?:{_DQ}))*+"|'(?:{_LN}(?:{_SQ}))*+'"""
     rf"""|{_LN}[^\s,"'\[\]{{}}](?:{_LN}[^,\[\]{{}}\r\n])*+)"""
 )
 _LIST_NEXT_FLAG = (
     rf"""(?:{_LIST_SEPARATOR}{_LIST_ELEMENT})*?{_LIST_SEPARATOR}"""
-    rf"""(?:(?P<dq>")|(?P<sq>'))?+-p(?!(?(dq){_exempt_to('"', _DQ)}"""
-    rf"""|(?(sq){_exempt_to("'(?!')", _SQ)}|{_exempt_to(_BARE_END, _BARE_PART)})))"""
-    rf"(?P<secret>(?(dq)(?:{_DQ})++|(?(sq)(?:{_SQ})++"
-    rf"""|[ \t]*+{_BARE}(?:[ \t]++{_BARE})*+)))(?(dq)"|(?(sq)'))"""
+    rf"""(?:(?P<dq>")|(?P<sq>'))?+-p{_P_FLAG}(?P<delimited>)"""
+    rf"(?P<secret>(?P<quoted>(?(dq)(?:{_DQ})++|(?(sq)(?:{_SQ})++"
+    rf"""|[ \t]*+{_BARE}(?:[ \t]++{_BARE})*+))))(?(dq)"|(?(sq)'))"""
 )
 
 
@@ -1602,34 +1567,43 @@ def _finditer(
         match = pattern.regex.search(text, pos, end)
         if match is None:
             break
-        if (flagged and _flag_in_a_word(match, text, walked)) or (
-            judged is not None and _exempt(match, judged)
-        ):
+        links: List["re.Match[str]"] = []
+        if not (flagged and _flag_in_a_word(match, text, walked)):
+            links, read = _chained(pattern, text, match)
+        if not links:
             pos = match.start() + 1
             continue
-        matches.extend(_chained(pattern, text, match))
-        pos = max(matches[-1].end(), match.start() + 1)
+        matches.extend(links)
+        pos = max(read, match.start() + 1)
     return matches
 
 
 def _chained(
     pattern: RedactionPattern, text: str, match: "re.Match[str]"
-) -> List["re.Match[str]"]:
+) -> Tuple[List["re.Match[str]"], int]:
     """``match``, then each match of ``pattern.then`` from the last one's end,
     while the run crosses at most one newline in all: the ``"keyed"`` scope's
-    two lines."""
-    links = [match]
+    two lines; and where the read ended. A match whose value the judge
+    exempts (``_exempt``) is no span, and the read goes on past it (a `-p`
+    value: `mysql -p3306 -pS3cret` reads `S3cret`)."""
+    judged, then = _judge_index(match.re), pattern.then
+    links = [] if judged is not None and _exempt(match, judged) else [match]
+    last = match
     crossed = text.find("\n", match.start(), match.end()) != -1
-    while pattern.then is not None:
-        link = pattern.then.match(text, links[-1].end())
+    if then is not None:
+        judged = _judge_index(then)
+    while then is not None:
+        link = then.match(text, last.end())
         if link is None:
             break
         newline = text.find("\n", link.start(), link.end()) != -1
         if crossed and newline:
             break
         crossed = crossed or newline
-        links.append(link)
-    return links
+        last = link
+        if judged is None or not _exempt(link, judged):
+            links.append(link)
+    return links, last.end()
 
 
 def _keyed_matches(
@@ -1644,16 +1618,15 @@ def _keyed_matches(
     matches = []
     resume = 0
     flagged = "flag" in pattern.regex.groupindex
-    judged = _judge_index(pattern.regex)
     walked = [-1, -1]
     for start in hits:
         if start >= resume:
             match = pattern.regex.match(text, start)
-            if match and judged is not None and _exempt(match, judged):
-                match = None
             if match and not (flagged and _flag_in_a_word(match, text, walked)):
-                matches.extend(_chained(pattern, text, match))
-                resume = matches[-1].end()
+                links, read = _chained(pattern, text, match)
+                if links:
+                    matches.extend(links)
+                    resume = read
     return matches
 
 

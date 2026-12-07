@@ -2333,7 +2333,8 @@ def _reference_matches(pattern, view: str) -> list:
     key, found from scratch each time, nothing cached. A keyed match whose
     value the judge exempts (``_exempt``, #3272) is dropped the same way. A
     match and its links (``_links``, #3175) are one match: the scan goes on
-    from the last."""
+    from the last read; when the judge exempts every one, one past its
+    start."""
     judged = "delimited" in pattern.regex.groupindex
     if "flag" not in pattern.regex.groupindex and pattern.then is None and not judged:
         return list(pattern.regex.finditer(view))
@@ -2346,14 +2347,24 @@ def _reference_matches(pattern, view: str) -> list:
         word = re.search(r"[A-Za-z0-9_.-]*\Z", view[: match.start()]).group()
         long_option = view[max(match.start() - 2, 0) : match.start()] == "--"
         flag = "flag" in pattern.regex.groupindex and match.start("flag") != -1
-        if (flag and not (long_option or word.startswith("-"))) or (
-            judged and secret_patterns._exempt(match)
-        ):
+        found = (
+            []
+            if flag and not (long_option or word.startswith("-"))
+            else (_links(pattern, view, match))
+        )
+        kept = [m for m in found if not _judged_exempt(m)]
+        if not kept:
             pos = match.start() + 1
             continue
-        matches.extend(_links(pattern, view, match))
-        pos = max(matches[-1].end(), match.start() + 1)
+        matches.extend(kept)
+        pos = max(found[-1].end(), match.start() + 1)
     return matches
+
+
+def _judged_exempt(match) -> bool:
+    """A match holding a judged value (``delimited``) that the judge exempts:
+    no span, and a chain reads on past it (#3272)."""
+    return "delimited" in match.re.groupindex and secret_patterns._exempt(match)
 
 
 def _links(pattern, view: str, match) -> list:
@@ -2795,6 +2806,16 @@ _HOSTILE = {
     "mysql-open-spaced-args": (lambda n: 'mysql "-p$( ' * n, 64, 1),
     "mysql-value-quoted-parts": (lambda n: "mysql -pa'b c'" * n, 64, 1),
     "mysql-list-placeholders": (lambda n: '["mysql", ' + '"-p<X>", ' * n, 64, 1),
+    # #3272's S2b: an exempt value is skipped and the read goes on, so every
+    # place an attempt starts stops a word (`mysql"<x`, quadratic on main);
+    # open quotes are run characters of the words before a `-p`.
+    "mysql-exempt-chain": (lambda n: "mysql " + "-p3306 -p[REDACTED] " * n, 64, 1),
+    "mysql-redirected-clients": (lambda n: 'mysql"<x ' * n, 64, 1),
+    "mysql-redirected-exempt": (lambda n: 'mysql"<x -p3306 ' * n, 64, 1),
+    "mysql-redirected-args": (lambda n: 'mysql"<x" -p3306 ' * n, 64, 1),
+    "mysql-open-quote-words": (lambda n: "mysql " + "\"a 'b " * n + "-pS", 64, 1),
+    "mysql-open-quote-clients": (lambda n: "mysql 'a -pb " * n, 64, 1),
+    "mysql-list-exempt-chain": (lambda n: '["mysql", ' + '"-p3306", ' * n, 64, 1),
     # The #3189 delta: words that go on after a quoted argument, redirections
     # glued to one, open `\"` parts, exempt paired expressions in a list.
     "mysql-args-glued-words": (lambda n: 'mysql "-pA","x"' * n, 64, 1),
@@ -3343,10 +3364,12 @@ _MYSQL_COSTS = [
         ["Qz7;/usr/bin/mysql", "B9q"],
     ),
     # R6: a client and a blank inside a quoted argument stop the read; an
-    # exempt `-p` word that is not placeholder-shaped is not passed; tails; a
+    # exempt `-p` value is no span and the read goes on (#3272); tails; a
     # capitalised client.
     ('mysql -e "use mysql ; select 1" -pS3cret', []),
-    ("mysql -p3306 -pS3cret", []),
+    ("mysql -p3306 -pS3cret", ["S3cret"]),
+    ("mysql -p${PW} -pS3cret", ["S3cret"]),
+    ('["mysql", "-p3306", "-pS3cret"]', ["S3cret"]),
     ("mysql -uroot -p`cat pw`", ["`cat"]),
     ("mysql -uroot -pa\\ b db", ["a\\"]),
     ("MySQL -pS3cret", []),
@@ -3365,8 +3388,9 @@ _MYSQL_COSTS = [
     # specification the doc points to.
     ('mysql "-p3306";echo hi', ['3306";echo']),
     ('mysql "-pWv5";echo hi', ['Wv5";echo']),
-    ('mysql "-ptrue";mysql -pQz7', ['true"', "Qz7"]),
-    ('mysql -p"3306";mysql -pQz7', ['3306"', "Qz7"]),
+    # #3272: a run is judged without its trailing quote (`true"` is a status).
+    ('mysql "-ptrue";mysql -pQz7', ["Qz7"]),
+    ('mysql -p"3306";mysql -pQz7', ['"3306"', "Qz7"]),
     ('mysql "-p${PW}"<x> -pQz7', ['${PW}"<x>', "Qz7"]),
     ('{ mysql "-ptrue";}', []),
     ('x=$(mysql "-p3306";)', []),
@@ -3411,7 +3435,7 @@ _MYSQL_EVERY_VALUE = [
     ("mysql -pQz7;/usr/bin/mysql \\\n-pB9q", ["Qz7;/usr/bin/mysql", "B9q"]),
     # An escaped backslash is the value's; only an unescaped one continues.
     ("mysql -pS3cret\\\\\n  -h db", ["S3cret\\\\"]),
-    ("mysql -p'S3cret'\\\\\n  -h db", ["S3cret'\\\\"]),
+    ("mysql -p'S3cret'\\\\\n  -h db", ["'S3cret'\\\\"]),
     ("mysql -pS3cret | grep -pfoo", ["S3cret"]),
     ("mysql --token=x&y -pS3cret", ["x&y", "S3cret"]),
     ("mysql --token=a|b -pS3cret", ["a|b", "S3cret"]),
@@ -3438,11 +3462,12 @@ _MYSQL_EVERY_VALUE = [
     ("mysql \"-pWv5\",'x y' -pQz7", ["Wv5\",'x y'", "Qz7"]),
     ('mysql "-p Wv5"<in.sql -pQz7', [" Wv5", "Qz7"]),
     ('mysql "-p Wv5"<host> -pQz7', [' Wv5"<host>', "Qz7"]),
-    # An exempt quoted value before a redirection is read with its word, and
-    # the read goes on (the #3189 delta at 8c6ec3a3).
-    ('mysql -p"${PW}">o -h db -pQz7', ['${PW}">o', "Qz7"]),
-    ("mysql -p'${PW}'>o -pQz7", ["${PW}'>o", "Qz7"]),
-    ('mysql -p"true"<in -pQz7', ['true"<in', "Qz7"]),
+    # An exempt quoted value before a redirection is read with its word, its
+    # opening quote included (#3272), and the read goes on (the #3189 delta at
+    # 8c6ec3a3).
+    ('mysql -p"${PW}">o -h db -pQz7', ['"${PW}">o', "Qz7"]),
+    ("mysql -p'${PW}'>o -pQz7", ["'${PW}'>o", "Qz7"]),
+    ('mysql -p"true"<in -pQz7', ['"true"<in', "Qz7"]),
     # A closing quote before `; ` or `|`/`&` and a client ends the word.
     ('mysql "-p3306"; mysql -pQz7', ["Qz7"]),
     ('mysql "-pWv5"; mysql -pQz7', ["Wv5", "Qz7"]),
