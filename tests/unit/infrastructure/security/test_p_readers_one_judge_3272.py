@@ -54,6 +54,38 @@ def test_an_exempt_value_is_skipped_and_the_read_goes_on(name, text, read):
     assert _read(text, _SETS[name]) == read
 
 
+#: An exempt value that holds a client ends the read, as on main, so that
+#: client starts its own: the shell runs a substitution in double quotes.
+_A_CLIENT_IN_AN_EXEMPT_VALUE = [
+    ('mysql -h db -pA -p"$(mysql -h vault -pS3cret -N -e q)" app', ["A", "S3cret"]),
+    ('mysql "-pA" "-p$(mysql -pS3cret)"', ["A", "S3cret"]),
+    ('mysql -p3306 -p"$(mysql -pS3cret)"', ["S3cret"]),
+]
+
+
+@pytest.mark.parametrize("text,read", _A_CLIENT_IN_AN_EXEMPT_VALUE)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_client_in_an_exempt_value_starts_its_own_read(name, text, read):
+    found = _read(text, _SETS[name])
+    assert all(any(value in span for span in found) for value in read), found
+
+
+#: A quoted part the word runs on after is the password's, judged whole: a
+#: shell reads `"-p3306".` as the password `3306.`.
+_A_WORD_AFTER_THE_QUOTE = [
+    ('mysql "-p3306". db', ['3306".']),
+    ('mysql "-ptrue". db', ['true".']),
+    ("mysql '-p${PW}'. db", ["${PW}'."]),
+    ('mysql -p"true". db', ['"true".']),
+    ('mysql "-ptrue";mysql -pQz7', ['true"', "Qz7"]),
+]
+
+
+@pytest.mark.parametrize("text,read", _A_WORD_AFTER_THE_QUOTE)
+def test_a_quoted_part_the_word_runs_on_after_is_judged_whole(text, read):
+    assert _read(text, SECRET_PATTERNS) == read
+
+
 #: A delimited value's closing quote and the shell-word tail it consumes
 #: (`,;)]}`) leave the next word to the chain (Fable's F1).
 _AFTER_A_DELIMITED_VALUE = [

@@ -3388,8 +3388,7 @@ _MYSQL_COSTS = [
     # specification the doc points to.
     ('mysql "-p3306";echo hi', ['3306";echo']),
     ('mysql "-pWv5";echo hi', ['Wv5";echo']),
-    # #3272: a run is judged without its trailing quote (`true"` is a status).
-    ('mysql "-ptrue";mysql -pQz7', ["Qz7"]),
+    ('mysql "-ptrue";mysql -pQz7', ['true"', "Qz7"]),
     ('mysql -p"3306";mysql -pQz7', ['"3306"', "Qz7"]),
     ('mysql "-p${PW}"<x> -pQz7', ['${PW}"<x>', "Qz7"]),
     ('{ mysql "-ptrue";}', []),

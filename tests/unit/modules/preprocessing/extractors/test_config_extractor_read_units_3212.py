@@ -1,8 +1,9 @@
 """#3212: every place the config extractor charges the grammar's read budget
 charges ``read_units``, what the decoded reading reads, never the length
 alone: an escaped text costs more than its length, so a budget's worst case
-stays bounded: about 2.6 us a unit on crafted keyed lines, 0.68 s for a whole
-budget, against main's 2.2 us and 0.57 s (#3272's judge)."""
+stays bounded: about 5 us a unit on a crafted MySQL command of open quoted
+`-p` arguments, 1.3 s for a whole budget, as on main; 2.6 us on crafted keyed
+lines against main's 2.2 (#3272's judge)."""
 
 from __future__ import annotations
 

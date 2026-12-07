@@ -590,6 +590,10 @@ def _exempt(match: "re.Match[str]", index: Optional[Tuple[int, ...]] = None) -> 
     start, end = _span_of(match, index)
     value = match.string[start:end]
     if match.start(index[0]) == -1:
+        if index[9] and match.start(index[9]) != -1 and match.start(index[2]) != -1:
+            # A `-p` value's quoted part the word runs on after is the
+            # password's (`"-p3306".` is `3306.`): judged whole.
+            return _exempt_content(value, match, False, index)
         bare = value.rstrip(_RUN_PUNCTUATION)
         if bare == value:
             return bool(value) and _exempt_content(value, match, False, index)
@@ -1605,9 +1609,15 @@ def _chained(
     while the run crosses at most one newline in all: the ``"keyed"`` scope's
     two lines; and where the read ended. A match whose value the judge
     exempts (``_exempt``) is no span, and the read goes on past it (a `-p`
-    value: `mysql -p3306 -pS3cret` reads `S3cret`)."""
+    value: `mysql -p3306 -pS3cret` reads `S3cret`), unless that value holds a
+    client (``_holds_a_client``): the read ends before it, so the client
+    starts its own (`-p"$(mysql -pS3cret)"`)."""
     judged, then = _judge_index(match.re), pattern.then
-    links = [] if judged is not None and _exempt(match, judged) else [match]
+    links = [match]
+    if judged is not None and _exempt(match, judged):
+        if _holds_a_client(match, judged):
+            return [], match.end()
+        links = []
     last = match
     crossed = text.find("\n", match.start(), match.end()) != -1
     if then is not None:
@@ -1619,11 +1629,24 @@ def _chained(
         newline = text.find("\n", link.start(), link.end()) != -1
         if crossed and newline:
             break
+        exempt = judged is not None and _exempt(link, judged)
+        if exempt and _holds_a_client(link, judged):
+            break
         crossed = crossed or newline
         last = link
-        if judged is None or not _exempt(link, judged):
+        if not exempt:
             links.append(link)
     return links, last.end()
+
+
+#: A MySQL-family client anywhere, where a `-p` reader's attempt starts.
+_A_CLIENT = re.compile(_MYSQL_CLIENT)
+
+
+def _holds_a_client(match: "re.Match[str]", index: Tuple[int, ...]) -> bool:
+    """Whether the value the judge read (``_span_of``) holds a client."""
+    start, end = _span_of(match, index)
+    return _A_CLIENT.search(match.string, start, end) is not None
 
 
 def _keyed_matches(
@@ -2472,10 +2495,11 @@ def read_units(text: str) -> int:
     undercounted (by up to 1.77x, #3212's delta). A text that may take
     ``_swallowed``'s view, read once more, counts twice (#3229); the view at
     each decoded level is charged nothing more. Measured, the worst case of a
-    budget charged this is a crafted text of keyed lines, each judged
-    (``_exempt``): about 2.6 us a unit, 0.68 s for the config extractor's
-    ``READ_BUDGET_UNITS``, against main's 2.2 us and 0.57 s; on stored text
-    the cost is main's (#3212, #3229, #3272)."""
+    budget charged this is a crafted MySQL command of open quoted `-p`
+    arguments (`mysql "-pa "-pa …`): about 5 us a unit, 1.3 s for the config
+    extractor's ``READ_BUDGET_UNITS``, as on main; crafted keyed lines, each
+    judged (``_exempt``), cost about 2.6 us a unit against main's 2.2. On
+    stored text the cost is main's (#3212, #3229, #3272)."""
     units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units
