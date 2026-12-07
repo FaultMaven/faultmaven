@@ -1,0 +1,726 @@
+"""The runbook gate's direction fuzz and its acceptance bar (#3296). CI runs
+``ci`` (below); the unit tests import its compare and read the baseline it
+writes. From the repository root, after ``git fetch origin``:
+
+    python -m tests.eval.runbook_gate.direction_fuzz capture [-j N] \\
+        [--accept NAME=REASON ...]
+    python -m tests.eval.runbook_gate.direction_fuzz diff [-j N]
+
+What it judges: ``find_security_hazards`` (the gate) on every text of the
+generator (``items``), on the shipped runbook bodies and on #3295's rows
+(``rows_3293``). A text's verdict is its finding set: every message the gate
+gives it, so a finding that drops, or an error that becomes a warning, is a
+move even where the text keeps another finding at the same level.
+
+``capture`` runs once ``origin/main`` is an ancestor of ``HEAD``. It judges
+every text with the working tree's gate and compares each, by its identity
+(context and token, or body path, or row), with the baseline committed on
+``origin/main``. It refuses, exits 1 and writes nothing on:
+
+- a move not named by ``--accept`` with its name (``name``) and a reason;
+- a lenient move (a finding dropped or weakened) on a text that is not wholly
+  in the placeholder classes (``placeholder_class``) or that the gate gave an
+  error, named or not: such a move needs the owner's ruling, and the tool
+  cannot take it;
+- texts added to or removed from the generator, or any change to the tool
+  itself (``TOOL``: its classes, its compare), while any file under
+  ``faultmaven/`` differs from ``origin/main``: an extension is captured on
+  its own, so it cannot hide a move. Texts new to the generator are reported
+  as new, never as moves.
+
+A name that matches no moved text, or that lacks ``=`` or a reason, is a usage
+error. The baseline then records the verdicts, ``base`` (the ``origin/main``
+commit compared with), a digest of the ordered texts, and this capture's
+``accepted`` moves with their directions and reasons: rewritten each time,
+never accumulated. Where ``origin/main`` holds no baseline, the first capture
+writes one, and only with ``faultmaven/`` unchanged from ``origin/main``.
+
+``diff`` judges the same texts and prints every move against the baseline in
+the working tree, with its direction; it writes nothing and exits 1 on any
+move. ``ci`` is CI's: it runs ``diff`` when the change touches a file the
+gate loads or this tool, or when its file list cannot be read
+(``Code Quality Checks``).
+
+The baseline also records ``gate_source``: a digest of every ``faultmaven``
+source file a fresh interpreter loads to import ``runbook_validator``. CI
+recomputes it and fails until ``capture`` runs whenever one of them changed,
+so no gate or grammar change skips the capture (a sample of texts cannot:
+a move can live in one remainder, one class of prefixes and one context). A
+capture that moves nothing changes only ``gate_source`` and ``base``. Stated
+limit: the Python version, the standard library's ``re`` and the installed
+packages the gate loads (``yaml``, ``frontmatter``, ``pydantic``) are neither
+hashed nor a ``ci`` trigger.
+
+The acceptance bar each #3296 stage meets is ruled on #3296 (body,
+"Acceptance"); this tool enforces its first two clauses: no verdict moves but
+the texts a stage's plan names with their direction, and no lenient move on a
+text holding a credential that is not a placeholder. Each stage extends the
+generator to its own seam, in a capture of its own, before its build.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import zlib
+from multiprocessing import Pool
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
+
+REPO = pathlib.Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO))
+
+from tests.eval.runbook_gate.rows_3293 import ROWS  # noqa: E402
+
+BASELINE = REPO / "tests/eval/runbook_gate/direction_baseline.json"
+#: The tool's own files: its classes and its compare change in a capture of
+#: their own, never beside a change to the gate (``capture``).
+TOOL = (
+    "tests/eval/runbook_gate/direction_fuzz.py",
+    "tests/eval/runbook_gate/rows_3293.py",
+)
+BODIES = REPO / "resources/knowledge/pack/runbooks"
+
+
+# --- the generator -------------------------------------------------------------
+
+#: Token prefixes, each read as written and upper-cased: the gate's own, a
+#: few it does not know, confusable digits, and doubled prefixes.
+PRE = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxb-", "xoxp-",
+       "xoxe-", "xapp-", "xapp-1-", "xapp-0-", "xapp-9-", "xapp-12-", "xapp-a-", "xapp-٣-",
+       "xapp-１-", "xapp--", "sk-", "sk-proj-", "sk-svcacct-", "sk-ant-", "sk-ant-api03-",
+       "sk-ant-api99-", "sk-ant-api3-", "sk-ant-api003-", "sk-ant-api٠٣-", "sk-ant-api0٣-",
+       "sk-ant-admin01-", "sk-ant-oat01-", "sk-other-", "sk-ant-api03", "sk-ant-api", "pk-",
+       "rk_live_", "rk_test_", "sk_live_", "sk_test_", "whsec_", "sq0atp-", "sq0csp-", "SG.",
+       "sg.", "Sg.", "akia", "AKIA", "asia", "ASIA", "apikey", "api_key_", "api-key-",
+       "k8s_secret_", "", "sk-proj", "sk-ant", "xapp-1", "sk-sk-", "ghp_ghp_", "sk-proj-sk-",
+       "ghp-", "sk_proj-", "pk-pk-", "xoxb-xoxb-", "sk-ant-api03-sk-"]  # fmt: skip
+R24 = "aB3dE5gH7jK9mN1pQ3rS5tU7"
+R40 = R24 + "vW9xY1zA2b3CdE4f"
+#: What follows a prefix: fillers and placeholders, real-shaped bodies, real
+#: text glued to a filler, and confusables.
+REM = ["", "xxx", "xx", "x" * 12, "x" * 20, "X" * 36, "xXxX" * 6, "x" * 20 + ".yyyyyyyy",
+       "x" * 20 + "==", "x" * 20 + "===", "x" * 20 + ".yyy==", "xxxx.yyyy.zzzz", "xxx.xxx",
+       "xxx.zzz", "<token>", "<>", "<a@b:c>", "<your token>", "<a<b>", "<token>>",
+       "<Pr0dS3cret>", "...", "....", "..", "your-token", "your_key_here", "Your-token",
+       "your-t0ken", "your-", "your_", "your-tok.en", "example", "exampleKey", "example-key",
+       "Example-key", "example1", "EXAMPLE", "examples-", "$TOKEN", "${TOKEN}", "$token",
+       "$SuperSecret", "$uperS3cret", "!Pr0dPass", "{{token}}", "[REDACTED]", "***", "*" * 20,
+       "*", "redacted", "changeme", "todo", "placeholder", R24, R40, "hunter2", "Pr0dPassw0rd",
+       "A0123-456-abcdef0123456789", "1-" + "x" * 20, "1-" + R24, "1-<token>", "٣-xxxxxxxx",
+       "api03-" + "x" * 20, "api03-" + R24, "api03-...", "admin01-" + "x" * 20,
+       "admin01-" + R24, "oat01-<token>", "oat01-" + R24, "proj-" + "x" * 20, "proj-" + R24,
+       "proj-hunter2", "ant-" + "x" * 20, "ant-api03-" + R24, "svcacct-xxxxxxxx",
+       "x" * 10 + R24, R24 + "x" * 10, "xxx$TOKEN", "xxx$uperS3cret", "<token>" + R24,
+       R24 + "<token>", "xxx...", "...xxx", "<token>hunter2", "your-tokenS3cret", "...hunter2",
+       "xxxxxxxxhunter2", "<token>Pr0dPass", "x" * 12 + "\n" + R24, "x" * 12 + "%40real",
+       "x" * 12 + ":" + R24, "x" * 12 + "@real", "x" * 12 + " real", "xxx\u0000", "xхx" * 4,
+       "ｘ" * 8, "xxxx\u200b", "<token>\u200bS3cret"]  # fmt: skip
+
+SED = "sed -E 's|https://[^:]+:[^@]+@|https://***@|' f\n"
+SED2 = "sed -E 's#(https://[^:]+:)[^@]+@#\\1***@#' f\n"
+ESED = 'sed -E "s/https:\\/\\/[^:]+:[^@]+@/https:\\/\\/***@/" f\n'
+ESED2 = "sed 's/postgres:\\/\\/\\([^:]*\\):[^@]*@/postgres:\\/\\/\\1:***@/' f\n"
+#: Where the token stands. A context's fixed part never gives a finding on the
+#: token's line (``test_no_fixed_finding_shares_the_tokens_line``): the gate
+#: names a shape finding by its lines, so one would hide the token's.
+CTX: Dict[str, Callable[[str], str]] = {
+    "bare": lambda t: t,
+    "export": lambda t: f"export KEY={t}",
+    "bearer": lambda t: f'curl -H "Authorization: Bearer {t}" https://h',
+    "bearer2": lambda t: f"Authorization: Bearer {t}",
+    "json": lambda t: '{"key": "%s"}' % t,
+    "token": lambda t: f"token: {t}",
+    "url": lambda t: f"https://u:{t}@h",
+    "pg": lambda t: f"postgres://app:{t}@db:5432/app",
+    "nouser": lambda t: f"https://:{t}@h",
+    "redis": lambda t: f"redis://default:{t}@cache:6379/0",
+    "mongo": lambda t: f"mongodb+srv://u:{t}@c.x.net/db",
+    "sed": lambda t: SED + f"git clone -https://u:{t}@h",
+    "sed2": lambda t: SED2 + f"git clone x-https://u:{t}@h",
+    "jsonurl": lambda t: '{"url": "https://u:%s@github.com"}' % t,
+    "jsonesc": lambda t: '{"url": "https://u:%s@h", "k": "a\\"b"}' % t,
+    "curlu": lambda t: f"curl -u u:{t} https://h",
+    "md": lambda t: f"```\ngit clone https://u:{t}@h/r.git\n```",
+    "twourl": lambda t: f"https://u:{t}@h\nhttps://v:hunter2@h2",
+    "twourl2": lambda t: f"https://u:{t}@h\nhttps://v:xxxxxxxx@h2",
+    "esc_url": lambda t: '{"url": "https:\\/\\/u:%s@h"}' % t,
+    "esc_pg": lambda t: '{"url": "postgres:\\/\\/app:%s@db:5432\\/app"}' % t,
+    "esc_sed": lambda t: ESED + f"git clone https://u:{t}@h",
+    "esc_sed2": lambda t: ESED2 + f"psql postgres://app:{t}@db/app",
+    "esc_sed_only": lambda t: ESED + t,
+    "glued": lambda t: f"x -https://u:{t}@h",
+    "esc_glued": lambda t: '{"a": "-https:\\/\\/u:%s@h"}' % t,
+    "gmask": lambda t: "sed -E 's#git\\+https://[^:]+:[^@]+@#git+https://#' f\n"
+    + f"git clone -https://u:{t}@h",
+    "gmask2": lambda t: 'sed -E "s|-https://[^:]+:[^@]+@|https://***@|" f\n'
+    + f"git clone -https://u:{t}@h",
+    "sedpw": lambda t: SED + f"git clone https://u:{t}:\\/\\/x@h",
+    "esc_sedpw": lambda t: ESED + f"git clone https://u:{t}:\\/\\/x@h",
+    "esc_gluedhost": lambda t: "postgres:\\/\\/app:%s@db-redis:\\/\\/cache" % t,
+    "gluedhost": lambda t: "postgres://app:%s@db-redis://cache" % t,
+    "esc_nested": lambda t: '{"a":"{\\"u\\":\\"postgres:\\/\\/u:%s@db\\"}"}' % t,
+    "esc_bshost": lambda t: '{"url":"postgresql:\\/\\/u:%s@\\/db?host=\\/run"}' % t,
+    "bshost": lambda t: '{"url":"postgresql://u:%s@\\db.x"}' % t,
+    "esc_bshost2": lambda t: '{"url":"postgresql:\\/\\/u:%s@\\db.x"}' % t,
+    "gmask_esc": lambda t: 'sed -E "s/-https:\\/\\/[^:]+:[^@]+@/https:\\/\\/***@/" f\n'
+    + f"git clone -https://u:{t}@h",
+}
+
+#: The URL cells: the gate's second URL reader (``_holds_a_real_url``) beside
+#: a masking regex, by its own grammar, for both URL shapes. Each alternative
+#: of ``_SEPARATOR``, each userinfo the census found (a user, none, a password
+#: holding ``/``), and a window tail for each branch that blocks: the window
+#: read raw or decoded, an unsafe backslash, a percent-encoded delimiter.
+#: Each cell bare and inside a JSON string, alone and beside a masking sed.
+SCHEMES = {"credential": "https", "database": "postgres"}
+SEPARATORS = ["://", ":\\/\\/", ":\\\\/\\\\/", ":/\\/", ":\\//", "\\u003a//",
+              "\\u003a\\/\\/", ":\\u002f\\u002f", "\\u003A\\u002F\\u002F"]  # fmt: skip
+USERINFO = {"user": "u:{t}@", "none": ":{t}@", "slash": "u:a/{t}@"}
+TAILS = {"host": "h", "path": "h/db", "backslash": "h\\x40h", "percent": "h/g%2Fp"}
+#: The tokens the cells read: placeholders, and real values.
+CELL_TOKENS = ["xxx", "x" * 20, "<token>", "${TOKEN}", R24, "hunter2", "Pr0dPassw0rd",
+               "$uperS3cret"]  # fmt: skip
+
+
+def _cells() -> Iterator[Tuple[str, str]]:
+    """Each URL cell's name and template (``{t}`` for the token)."""
+    for shape, scheme in SCHEMES.items():
+        for number, separator in enumerate(SEPARATORS):
+            for userinfo, info in USERINFO.items():
+                for tail, host in TAILS.items():
+                    url = scheme + separator + info + host
+                    name = f"cell:{shape}:sep{number}:{userinfo}:{tail}"
+                    for wrap, text in (("", url), (":json", '{"u": "%s"}' % url)):
+                        yield name + wrap, text
+                        yield name + wrap + ":sed", SED + text
+
+
+class Item(NamedTuple):
+    """One generated text: its context, prefix, remainder, and the text."""
+
+    context: str
+    prefix: str
+    remainder: str
+    text: str
+
+    @property
+    def identity(self) -> str:
+        return f"{self.context}\x1f{self.prefix}\x1f{self.remainder}"
+
+
+def _cased(prefix: str) -> List[str]:
+    return sorted({prefix, prefix.upper()})
+
+
+def items() -> List[Item]:
+    """Every generated text, in one order: by identity."""
+    out = {
+        Item(name, cased, rem, make(cased + rem))
+        for prefix in PRE
+        for cased in _cased(prefix)
+        for rem in REM
+        for name, make in CTX.items()
+    }
+    out |= {
+        Item(name, "", token, template.replace("{t}", token))
+        for name, template in _cells()
+        for token in CELL_TOKENS
+    }
+    return sorted(out, key=lambda item: item.identity)
+
+
+# --- the placeholder classes ---------------------------------------------------
+
+#: Remainders that are wholly a placeholder or filler. Every other remainder
+#: (a real-shaped body, real text glued to a filler, a confusable, a control
+#: character) is real.
+PLACEHOLDER_REMAINDERS = frozenset(
+    ["", "xxx", "xx", "x" * 12, "x" * 20, "X" * 36, "xXxX" * 6, "x" * 20 + ".yyyyyyyy",
+     "x" * 20 + "==", "x" * 20 + "===", "x" * 20 + ".yyy==", "xxxx.yyyy.zzzz", "xxx.xxx",
+     "xxx.zzz", "<token>", "<>", "<your token>", "<token>>", "...", "....", "..",
+     "your-token", "your_key_here", "Your-token", "your-", "your_", "your-tok.en",
+     "example", "exampleKey", "example-key", "Example-key", "EXAMPLE", "examples-", "$TOKEN",
+     "${TOKEN}", "$token", "{{token}}", "[REDACTED]", "***", "*" * 20, "*", "redacted",
+     "changeme", "todo", "placeholder", "1-" + "x" * 20, "1-<token>", "api03-" + "x" * 20,
+     "api03-...", "admin01-" + "x" * 20, "oat01-<token>", "proj-" + "x" * 20,
+     "ant-" + "x" * 20, "svcacct-xxxxxxxx", "xxx$TOKEN", "xxx...", "...xxx"]
+)  # fmt: skip
+#: Contexts whose fixed part holds no credential. ``twourl`` holds one on its
+#: second line, so a lenient move there is never a placeholder's.
+NO_CREDENTIAL_CONTEXTS = frozenset(CTX) - {"twourl"}
+
+
+def placeholder_class(context: str, prefix: str, remainder: str) -> bool:
+    """Whether a text is wholly placeholder: its remainder a placeholder and
+    its context holding no credential. A prefix is a token's public part and
+    holds none by itself, so every prefix is in the class. A URL cell's token
+    is its remainder; a cell holds no credential of its own. A body or a row
+    is in no class."""
+    if context.startswith("cell:"):
+        return remainder in PLACEHOLDER_REMAINDERS
+    return context in NO_CREDENTIAL_CONTEXTS and remainder in PLACEHOLDER_REMAINDERS
+
+
+# --- the verdict ---------------------------------------------------------------
+
+_SHAPE_ERROR = ("Security: hardcoded credential: ", ". Replace it with a ")
+_SHAPE_WARNING = (
+    "Security: ",
+    " is a placeholder or holds no credential (not blocking)",
+)
+_KEYED_ERROR = ("Security: ", " (hardcoded credential). ")
+_KEYED_WARNING = ("Security: ", " (placeholder — not blocking)")
+
+
+def finding(message: str, error: bool) -> Tuple[str, str]:
+    """A message's finding, apart from its level: ``(kind, what)``, so an
+    error and the warning for the same thing are one finding."""
+    for kind, (head, tail) in (
+        ("shape", _SHAPE_ERROR if error else _SHAPE_WARNING),
+        ("keyed", _KEYED_ERROR if error else _KEYED_WARNING),
+    ):
+        if message.startswith(head) and tail in message:
+            return kind, message[len(head) : message.index(tail)]
+    return "other", message
+
+
+def verdict(text: str) -> str:
+    """The gate's finding set for ``text``: each message, ``E`` or ``W`` and a
+    tab before it, sorted, one per line ("" for none)."""
+    from faultmaven.modules.knowledge.domain.services import runbook_validator
+
+    runbook_validator._holds_a_real_url.cache_clear()
+    errors, warnings = runbook_validator.find_security_hazards(text)
+    return "\n".join(
+        sorted([f"E\t{m}" for m in errors] + [f"W\t{m}" for m in warnings])
+    )
+
+
+def _findings(signature: str) -> Dict[str, set]:
+    """A verdict's findings at each level: ``{"E": keys, "W": keys}``. The
+    gate gives one message per type and level, so one key can be both: two
+    detections of a type on one line, one real and one a placeholder."""
+    out: Dict[str, set] = {"E": set(), "W": set()}
+    for line in filter(None, signature.split("\n")):
+        level, _, message = line.partition("\t")
+        out[level].add(finding(message, level == "E"))
+    return out
+
+
+def direction(old: str, new: str) -> str:
+    """``lenient`` if a finding of ``old`` is gone from ``new``, or weakened:
+    an error no longer an error, or an error's key gaining a warning it did
+    not have (one of two detections on its line became a placeholder's).
+    Else ``strict``."""
+    before, after = _findings(old), _findings(new)
+    gone = (before["E"] - after["E"]) | (before["W"] - after["W"] - after["E"])
+    weakened = (after["W"] - before["W"]) & before["E"]
+    return "lenient" if gone or weakened else "strict"
+
+
+def _judge(texts: List[str]) -> List[str]:
+    return [verdict(text) for text in texts]
+
+
+def judge(texts: List[str], jobs: int = 4) -> List[str]:
+    """``verdict`` of each text, in order, over ``jobs`` processes."""
+    if jobs <= 1 or len(texts) < 1000:
+        return _judge(texts)
+    with Pool(jobs) as pool:
+        parts = pool.map(_judge, [texts[i::jobs] for i in range(jobs)])
+    out: List[str] = [""] * len(texts)
+    for i, part in enumerate(parts):
+        out[i::jobs] = part
+    return out
+
+
+def bodies() -> Dict[str, str]:
+    """Each shipped runbook body, by its path under ``runbooks/``."""
+    return {
+        path.relative_to(BODIES).as_posix(): path.read_text()
+        for path in sorted(BODIES.rglob("*.md"))
+    }
+
+
+def rows() -> Dict[str, str]:
+    """#3295's rows, by list name and index."""
+    return {
+        f"{name}[{i}]": text
+        for name, texts in ROWS.items()
+        for i, text in enumerate(texts)
+    }
+
+
+# --- the baseline --------------------------------------------------------------
+
+
+def name(identity: str) -> str:
+    """The name ``--accept`` gives a move: 16 hex digits of its identity's
+    sha256, unique over every identity (``test_every_name_is_unique``)."""
+    return hashlib.sha256(identity.encode()).hexdigest()[:16]
+
+
+def digest(generated: List[Item]) -> str:
+    """The ordered texts' digest: an entry swapped or edited changes it."""
+    sha = hashlib.sha256()
+    for item in generated:
+        sha.update(f"{item.identity}\x1e{item.text}\x1d".encode())
+    return sha.hexdigest()
+
+
+def encode(verdicts: List[str], table: List[str]) -> str:
+    index = {signature: i for i, signature in enumerate(table)}
+    assert len(table) < 256, "one byte a verdict"
+    data = bytes(index[signature] for signature in verdicts)
+    return base64.b64encode(zlib.compress(data, 9)).decode()
+
+
+def decode(encoded: str, table: List[str]) -> List[str]:
+    return [table[i] for i in zlib.decompress(base64.b64decode(encoded))]
+
+
+def group(context: str) -> str:
+    """A context's group in the counts: itself, or a URL cell's shape and
+    separator (``cell:database:sep3``)."""
+    return ":".join(context.split(":")[:3]) if context.startswith("cell:") else context
+
+
+def per_context(generated: List[Item], verdicts: List[str], table: List[str]) -> dict:
+    """For each context group, how many of its texts take each verdict (by
+    index): what a review reads."""
+    index = {signature: i for i, signature in enumerate(table)}
+    counts: Dict[str, Dict[str, int]] = {}
+    for item, signature in zip(generated, verdicts):
+        slot = counts.setdefault(group(item.context), {})
+        key = str(index[signature])
+        slot[key] = slot.get(key, 0) + 1
+    return counts
+
+
+#: Prints the source file of each ``faultmaven`` module that importing the
+#: gate loads, in a fresh interpreter: never the caller's ``sys.modules``,
+#: which holds whatever else it imported.
+_LOADED = (
+    "import sys\n"
+    "import faultmaven.modules.knowledge.domain.services.runbook_validator\n"
+    "for name, module in sorted(sys.modules.items()):\n"
+    "    path = getattr(module, '__file__', None)\n"
+    "    if path and (name == 'faultmaven' or name.startswith('faultmaven.')):\n"
+    "        print(path)\n"
+)
+
+
+def gate_files() -> List[str]:
+    """Every ``faultmaven`` source file the gate loads, relative to the
+    repository, sorted."""
+    done = subprocess.run(
+        [sys.executable, "-c", _LOADED],
+        cwd=REPO,
+        env={**os.environ, "PYTHONPATH": str(REPO)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    paths = {pathlib.Path(line).resolve() for line in done.stdout.split()}
+    return sorted(path.relative_to(REPO).as_posix() for path in paths)
+
+
+def gate_source() -> str:
+    """The digest of every ``faultmaven`` source file the gate loads: their
+    sorted paths, relative to the repository, and their bytes."""
+    sha = hashlib.sha256()
+    for path in gate_files():
+        sha.update(f"{path}\x1e".encode())
+        sha.update((REPO / path).read_bytes() + b"\x1d")
+    return sha.hexdigest()
+
+
+def reading(generated: List[Item], jobs: int = 4) -> dict:
+    """The working tree's gate on every text: the baseline's reading."""
+    verdicts = judge([item.text for item in generated], jobs)
+    named = {
+        f"{kind}:{key}@{name(text)}": text
+        for kind, texts in (("body", bodies()), ("row", rows()))
+        for key, text in texts.items()
+    }
+    fixed = dict(zip(named, judge(list(named.values()), 1)))
+    table = sorted(set(verdicts) | set(fixed.values()))
+    return {
+        "texts": len(generated),
+        "digest": digest(generated),
+        "gate_source": gate_source(),
+        "signatures": table,
+        "verdicts": encode(verdicts, table),
+        "per_context": per_context(generated, verdicts, table),
+        "fixed": {k: table.index(v) for k, v in sorted(fixed.items())},
+    }
+
+
+def _by_identity(generated: List[Item], data: dict) -> Dict[str, str]:
+    """A reading's verdict of each text, by identity, bodies and rows too."""
+    table = data["signatures"]
+    out = dict(
+        zip((item.identity for item in generated), decode(data["verdicts"], table))
+    )
+    out.update({k: table[v] for k, v in data["fixed"].items()})
+    return out
+
+
+class Move(NamedTuple):
+    """A text whose verdict changed. ``placeholder``: a lenient move on it may
+    be named, because the text is wholly in the placeholder classes and the
+    gate gave it no error before (a prefix and a placeholder remainder can be
+    a literal password the gate refuses: ``postgres://app:apikey@db``)."""
+
+    identity: str
+    old: str
+    new: str
+    direction: str
+    placeholder: bool
+
+
+def moves(
+    old: Dict[str, str], new: Dict[str, str], classes: Dict[str, bool]
+) -> List[Move]:
+    """Each identity in both readings whose verdict changed."""
+    return [
+        Move(
+            key,
+            old[key],
+            new[key],
+            direction(old[key], new[key]),
+            classes.get(key, False) and not _findings(old[key])["E"],
+        )
+        for key in sorted(old.keys() & new.keys())
+        if old[key] != new[key]
+    ]
+
+
+class UsageError(Exception):
+    """A name given to ``capture`` that is malformed or matches nothing."""
+
+
+def named(values: List[str]) -> Dict[str, str]:
+    names = {}
+    for value in values:
+        key, _, reason = value.partition("=")
+        if not key.strip() or not reason.strip():
+            raise UsageError(
+                f"--accept takes NAME=REASON, a non-empty reason: {value!r}"
+            )
+        names[key.strip()] = reason
+    return names
+
+
+def gate(
+    found: List[Move],
+    names: Dict[str, str],
+    added: int,
+    removed: int,
+    product_changed: bool,
+) -> Tuple[dict, List[str]]:
+    """(the ``accepted`` record, the refusals). Refused: a move ``names`` does
+    not name (``name``); a lenient move that is not a placeholder's
+    (``Move.placeholder``), named or not; and any text added or removed while
+    ``product_changed``. A name matching no move is a ``UsageError``."""
+    by_name = {name(m.identity): m for m in found}
+    assert len(by_name) == len(found), "two moves share a name"
+    unused = set(names) - set(by_name)
+    if unused:
+        raise UsageError(f"--accept names no move: {sorted(unused)}")
+    refused, accepted = [], {}
+    for key, move in sorted(by_name.items()):
+        where = move.identity.replace("\x1f", " | ")
+        if move.direction == "lenient" and not move.placeholder:
+            refused.append(
+                f"{key} {where}: FAIL: lenient move on a real credential "
+                "(owner ruling required)"
+            )
+        elif key not in names:
+            refused.append(f"{key} {where}: {move.direction} move not named")
+        else:
+            accepted[key] = {
+                "identity": where,
+                "direction": move.direction,
+                "reason": names[key],
+            }
+    if (added or removed) and product_changed:
+        refused.append(
+            f"{added} texts added, {removed} removed while faultmaven/ differs from "
+            "origin/main: capture an extension on its own"
+        )
+    return accepted, refused
+
+
+# --- the commands --------------------------------------------------------------
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(REPO), *args], capture_output=True, text=True
+    )
+
+
+def _dump(data: dict) -> str:
+    return json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _classes(generated: List[Item]) -> Dict[str, bool]:
+    return {
+        item.identity: placeholder_class(item.context, item.prefix, item.remainder)
+        for item in generated
+    }
+
+
+def capture(names: Dict[str, str], jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
+    """Judge every text and settle it against ``origin/main``'s baseline."""
+    if _git("merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
+        print("origin/main is not an ancestor of HEAD: fetch and merge it first")
+        return 1
+    base = _git("log", "-1", "--format=%H %s", "origin/main").stdout.strip()
+    product_changed = bool(
+        _git("diff", "--quiet", "origin/main", "--", "faultmaven/").returncode
+    )
+    generated = items()
+    new = reading(generated, jobs)
+    committed = _git("show", f"origin/main:{BASELINE.relative_to(REPO).as_posix()}")
+    if committed.returncode:  # the first capture
+        if product_changed or names:
+            print(
+                "origin/main holds no baseline: capture one with faultmaven/ unchanged"
+            )
+            return 1
+        out.write_text(_dump({"base": base, "accepted": {}, **new}))
+        print(f"captured {len(generated)} texts (first baseline) against {base}")
+        return 0
+    old = json.loads(committed.stdout)
+    tool_changed = bool(_git("diff", "--quiet", "origin/main", "--", *TOOL).returncode)
+    if (old["digest"] != new["digest"] or tool_changed) and product_changed:
+        print(
+            "refused: the generator or the tool changed while faultmaven/ differs "
+            "from origin/main"
+        )
+        print("nothing written: capture an extension on its own")
+        return 1
+    old_by_identity = _old_by_identity(old, generated)
+    new_by_identity = _by_identity(generated, new)
+    added = len(new_by_identity.keys() - old_by_identity.keys())
+    removed = len(old_by_identity.keys() - new_by_identity.keys())
+    found = moves(old_by_identity, new_by_identity, _classes(generated))
+    accepted, refused = gate(found, names, added, removed, product_changed)
+    for line in refused:
+        print(f"refused: {line}")
+    if refused:
+        print("nothing written")
+        return 1
+    out.write_text(_dump({"base": base, "accepted": accepted, **new}))
+    print(
+        f"captured {len(generated)} texts against {base}: {added} new, {removed} removed"
+    )
+    return 0
+
+
+def _old_by_identity(old: dict, generated: List[Item]) -> Dict[str, str]:
+    """``old``'s verdicts by identity: its bodies and rows, and its generated
+    texts when it was read on this generator (its digest matches). Otherwise
+    its generated texts are no identity of this one: each is removed, each of
+    this generator's is new, and none is a move."""
+    table = old["signatures"]
+    out = {k: table[v] for k, v in old["fixed"].items()}
+    if old["digest"] == digest(generated):
+        out.update(zip((i.identity for i in generated), decode(old["verdicts"], table)))
+    else:
+        out.update({f"old\x1f{i}": "" for i in range(old["texts"])})
+    return out
+
+
+def diff(jobs: int = 4, path: pathlib.Path = BASELINE) -> int:
+    """Print every move of the working tree's gate against ``path``."""
+    generated = items()
+    old = json.loads(path.read_text())
+    if old["digest"] != digest(generated):
+        print("the generator changed since the baseline: capture it first")
+        return 1
+    new = reading(generated, jobs)
+    found = moves(
+        _by_identity(generated, old), _by_identity(generated, new), _classes(generated)
+    )
+    for move in found:
+        where = move.identity.replace("\x1f", " | ")
+        print(
+            f"{name(move.identity)} {move.direction}{'' if move.placeholder else ' (real)'}: {where}"
+        )
+    print(
+        f"{len(found)} moves in {len(generated)} texts and {len(old['fixed'])} bodies and rows"
+    )
+    return 1 if found else 0
+
+
+def must_judge(changed: Optional[List[str]], gate: List[str]) -> bool:
+    """Whether CI re-judges every text: the change touches a file the gate
+    loads or the tool's own directory, or its file list is unknown (None)."""
+    if changed is None:
+        return True
+    return any(
+        path in gate or path.startswith("tests/eval/runbook_gate/") for path in changed
+    )
+
+
+def _changed() -> Optional[List[str]]:
+    """The CI run's changed files against its base (a pull request's, or a
+    merge-queue group's), or None where there is none or it cannot be read."""
+    base = os.environ.get("PR_BASE") or os.environ.get("MQ_BASE")
+    if os.environ.get("EVENT_NAME") not in ("pull_request", "merge_group") or not base:
+        return None
+    if _git("cat-file", "-e", f"{base}^{{commit}}").returncode:
+        _git("fetch", "--no-tags", "--depth=1", "origin", base)
+    done = _git("diff", "--name-only", "--no-renames", base, "HEAD")
+    return done.stdout.split() if done.returncode == 0 else None
+
+
+def ci(jobs: int) -> int:
+    """CI's check (#3296 G1, Fable's ruling 3): a change that touches a file
+    the gate loads, or this tool, re-judges every text against the committed
+    baseline, so a ``gate_source`` copied in without a capture cannot pass;
+    any other change relies on ``gate_source`` (the unit test)."""
+    changed = _changed()
+    if not must_judge(changed, gate_files()):
+        print("the gate and the tool are unchanged: gate_source covers this change")
+        return 0
+    print("the gate or the tool changed, or the diff is unknown: judging every text")
+    return diff(jobs)
+
+
+def arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    capture_parser = commands.add_parser("capture", help="write the baseline")
+    capture_parser.add_argument("--accept", nargs="*", action="extend", default=[])
+    diff_parser = commands.add_parser("diff", help="compare with the baseline")
+    ci_parser = commands.add_parser("ci", help="CI: diff when the gate changed")
+    for sub in (capture_parser, diff_parser, ci_parser):
+        sub.add_argument("-j", "--jobs", type=int, default=4)
+    return parser.parse_args(argv)
+
+
+def main() -> int:
+    args = arguments()
+    if args.command == "capture":
+        try:
+            return capture(named(args.accept), args.jobs)
+        except UsageError as error:
+            print(error)
+            return 2
+    if args.command == "ci":
+        return ci(args.jobs)
+    return diff(args.jobs)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
