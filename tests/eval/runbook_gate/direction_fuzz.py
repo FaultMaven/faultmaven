@@ -37,6 +37,14 @@ writes one, and only with ``faultmaven/`` unchanged from ``origin/main``.
 the working tree, with its direction; it writes nothing and exits 1 on any
 move.
 
+The baseline also records ``gate_source``: a digest of every ``faultmaven``
+source file a fresh interpreter loads to import ``runbook_validator``. CI
+recomputes it and fails until ``capture`` runs whenever one of them changed,
+so no gate or grammar change skips the capture (a sample of texts cannot:
+a move can live in one remainder, one class of prefixes and one context). A
+capture that moves nothing changes only ``gate_source`` and ``base``. Stated
+limit: the Python version and the standard library's ``re`` are not hashed.
+
 The acceptance bar each #3296 stage meets is ruled on #3296 (body,
 "Acceptance"); this tool enforces its first two clauses: no verdict moves but
 the texts a stage's plan names with their direction, and no lenient move on a
@@ -50,6 +58,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -379,6 +388,38 @@ def per_context(generated: List[Item], verdicts: List[str], table: List[str]) ->
     return counts
 
 
+#: Prints the source file of each ``faultmaven`` module that importing the
+#: gate loads, in a fresh interpreter: never the caller's ``sys.modules``,
+#: which holds whatever else it imported.
+_LOADED = (
+    "import sys\n"
+    "import faultmaven.modules.knowledge.domain.services.runbook_validator\n"
+    "for name, module in sorted(sys.modules.items()):\n"
+    "    path = getattr(module, '__file__', None)\n"
+    "    if path and (name == 'faultmaven' or name.startswith('faultmaven.')):\n"
+    "        print(path)\n"
+)
+
+
+def gate_source() -> str:
+    """The digest of every ``faultmaven`` source file the gate loads: their
+    sorted paths, relative to the repository, and their bytes."""
+    done = subprocess.run(
+        [sys.executable, "-c", _LOADED],
+        cwd=REPO,
+        env={**os.environ, "PYTHONPATH": str(REPO)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    paths = sorted(pathlib.Path(line).resolve() for line in done.stdout.split())
+    sha = hashlib.sha256()
+    for path in paths:
+        sha.update(f"{path.relative_to(REPO).as_posix()}\x1e".encode())
+        sha.update(path.read_bytes() + b"\x1d")
+    return sha.hexdigest()
+
+
 def reading(generated: List[Item], jobs: int = 4) -> dict:
     """The working tree's gate on every text: the baseline's reading."""
     verdicts = judge([item.text for item in generated], jobs)
@@ -392,6 +433,7 @@ def reading(generated: List[Item], jobs: int = 4) -> dict:
     return {
         "texts": len(generated),
         "digest": digest(generated),
+        "gate_source": gate_source(),
         "signatures": table,
         "verdicts": encode(verdicts, table),
         "per_context": per_context(generated, verdicts, table),

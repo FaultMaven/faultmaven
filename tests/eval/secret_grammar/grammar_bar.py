@@ -511,7 +511,7 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                 print(f"    {kind}: {label!r}" if quote else f"    {kind}: {label}")
         for label, shapes in idem:
             shown = repr(label) if quote else label
-            print(f"    idempotency: {shown} ({shapes})")
+            print(f"    replace shape: {shown} ({shapes})")
         failed |= bool(lost or idem)
     return failed
 
@@ -537,7 +537,9 @@ def diff(base_ref: str, head_ref: str, stored: list, seeds: list) -> int:
             )
             _compare(base, head, [(t, t, None) for t in generated], quote=True)
     print(
-        "FAIL: a value character lost or a new idempotency failure" if failed else "ok"
+        "FAIL: a value character lost or a text newly failing a replace shape"
+        if failed
+        else "ok"
     )
     return 1 if failed else 0
 

@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "054f25cb77d7186cd35564b216fec08933bbf1da fix(prompt): relief does not wait for the cause, requests ask for what is in reach, and a refusal covers what it names (#3323)",
+ "base": "a99964849ea7c9e2ed00cd0e16e20c02c4cb508e fix(security): a masked round adds only the matches it does not hold, and a span holds no instance dict (#3325) (#3329)",
  "digest": "28faff9f6db1881cc2883778d9621607d0e667eb9137bc660a90e7431f451899",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@17a01cca": 0,
@@ -222,6 +222,7 @@
   "row:STILL_NO_FINDING[2]@6b1730d2": 0,
   "row:STILL_NO_FINDING[3]@050e6ef2": 0
  },
+ "gate_source": "dd569a8481476efe0392a5ef81247585b50312ebd4e25ca653b00ac388bfb8bd",
  "per_context": {
   "bare": {
    "0": 10385,

@@ -21,10 +21,10 @@ row a loss of edge delimiters only is accepted), a text failing in a
 replace shape it did not fail in with main's grammar, and a key of
 ``origin/main``'s committed baseline no longer in the corpus. Parallel
 grammar PRs fail in the merge queue after the first merges: rebase, then
-recapture. ``known`` is strict too: a row that no
-longer fails is pruned with its fix. CI never calls git: the gate's tests
-run its compare in process (``reading``, ``gate``, ``settle``) and give
-``capture`` a stand-in for git.
+recapture. ``known`` is strict too: a row that no longer fails is pruned
+with its fix. CI never calls git: the gate's tests run its compare in
+process (``reading``, ``gate``, ``settle``) and give ``capture`` a stand-in
+for git.
 """
 
 from __future__ import annotations
@@ -391,7 +391,7 @@ def test_diff_refuses_a_shape_newly_failing_on_a_failing_text(capsys):
     base, head = stand_in("bare"), stand_in("placeholder")
     assert failing_shapes(text, base.SECRET_PATTERNS, base.redact_spans) == ["bare"]
     assert grammar_bar._compare(base, head, [(text, text, None)], quote=True)
-    assert f"idempotency: {text!r} (placeholder)" in capsys.readouterr().out
+    assert f"replace shape: {text!r} (placeholder)" in capsys.readouterr().out
 
 
 def test_the_keyed_placeholder_has_redactions_shape():

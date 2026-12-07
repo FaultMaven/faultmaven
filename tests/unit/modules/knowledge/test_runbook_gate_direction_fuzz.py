@@ -1,8 +1,10 @@
 """#3296 G1: the runbook gate's direction fuzz (``tests/eval/runbook_gate/
 direction_fuzz.py``) and the baseline it commits. CI never runs the whole
-fuzz: it re-judges a sample that covers every (prefix, context) pair, every
-(remainder, context) pair, every URL cell with every token, every shipped
-body and every #3295 row, and checks the tool's compare in process."""
+fuzz. It checks that the baseline was captured on the gate source the tree
+has, so a change to any file the gate loads fails here until ``capture``
+runs; that a sample of texts, every shipped body and every #3295 row still
+take their recorded verdicts (a check that the verdicts recorded are this
+gate's, not coverage); and the tool's compare, in process."""
 
 from __future__ import annotations
 
@@ -50,9 +52,21 @@ def test_the_counts_a_review_reads_are_the_encoded_verdicts(baseline, generated)
     assert fuzz.per_context(generated, verdicts, table) == baseline["per_context"]
 
 
+def test_the_baseline_was_captured_on_this_gate(baseline):
+    """Every ``faultmaven`` file the gate loads, by path and bytes: a change
+    to any of them may move a verdict, which only the whole fuzz can tell."""
+    assert baseline["gate_source"] == fuzz.gate_source(), (
+        "a file the gate loads changed since the baseline: run "
+        "`python -m tests.eval.runbook_gate.direction_fuzz capture` "
+        "(after another such PR merged: rebase first, then capture)"
+    )
+
+
 def _sample(generated: list) -> list:
-    """Every (prefix, context) pair and every (remainder, context) pair at
-    least once, and every URL cell with every token."""
+    """Each (prefix, context) pair and each (remainder, context) pair once,
+    and every URL cell with every token: a check that the recorded verdicts
+    are this gate's (a baseline edited by hand), not coverage; a move can
+    live in one remainder, one class of prefixes and one context."""
     by_key = {(i.context, i.prefix, i.remainder): i for i in generated}
     prefixes = sorted({c for p in fuzz.PRE for c in fuzz._cased(p)})
     chosen = {}
@@ -69,18 +83,8 @@ def _sample(generated: list) -> list:
     return list(chosen.values())
 
 
-def test_the_sample_covers_every_pair(generated):
-    sample = _sample(generated)
-    cells = {(i.context, i.prefix) for i in sample} | {
-        (i.context, i.remainder) for i in sample
-    }
-    for item in generated:
-        assert (item.context, item.prefix) in cells
-        assert (item.context, item.remainder) in cells
-
-
 def test_the_gate_gives_the_sample_its_baseline_verdict(generated, committed):
-    """A gate change that moves a verdict and does not recapture fails here."""
+    """The recorded verdicts are what this gate gives."""
     sample = _sample(generated)
     found = fuzz.judge([i.text for i in sample], 1)
     moved = [
