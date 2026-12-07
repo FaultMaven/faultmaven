@@ -43,7 +43,9 @@ does not read ``accepted_losses``, so a loss ``capture`` accepted by name
 still makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any
 other value loss in the corpus or stored text, or on a corpus or stored
 text failing in a replace shape it did not fail in with ``--base``'s
-grammar; fuzz findings are printed for the PR to list.
+grammar; fuzz findings are printed for the PR to list, but the ``words``
+family (#3276) fails on any loss outside its accepted classes
+(``compare_words``).
 
 Stored and generated text has no ground truth: a real secret can end in
 ``)`` or ``.``. So a loss there made only of edge delimiters is counted
@@ -65,6 +67,7 @@ import re
 import subprocess
 import sys
 import types
+from typing import List, NamedTuple, Tuple
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
@@ -474,6 +477,114 @@ def _urls(seed: int, n: int) -> list:
     return out
 
 
+#: The words #3276's part A adds (``words``): upper-case `*_PASS` and
+#: `passcode`, each read where the key ends at it, in their spellings; their
+#: near misses, which stay clear (``_NEAR``: suffixed, lower-case `pass`,
+#: `pw`, `pswd`, the `*_key` words); main's keys, its suffixed keys and
+#: provider shapes beside them; and values that carry a key of their own
+#: (glued after an address, a PEM header with a value glued on, a client's
+#: `-p`), where one reading can pre-empt another.
+_ADDED = ["DB_PASS", "RABBITMQ_DEFAULT_PASS", "X_PASS", "DB_PASS_", "A1_PASS",
+          "MYSQL_ROOT_PASS", "SMTP_PASS-", "PROXY_PASS", "passcode", "PASSCODE",
+          "Passcode", "user_passcode", "userPasscode", "user-passcode",
+          "x.passcode"]  # fmt: skip
+_NEAR = ["DB_PASS_FILE", "X_PASS_RATE", "DB_PASS2", "DB_PASS_OLD", "db_pass", "db_pw",
+         "pswd", "bypass", "PASSED", "credentials", "private_key", "jwt_key",
+         "LICENSEKEY", "monkey"]  # fmt: skip
+_OLD_KEYS = ["password", "password2", "PASSWORD_OLD", "passwd", "pwd", "pwd2", "secret",
+             "secret_2", "client_secret", "secret_key", "SECRET_KEY_2", "token", "token2",
+             "auth_token", "api_key", "api_key_old", "apikey_old", "AccountKey",
+             "SharedAccessKey", "AWS_SECRET_ACCESS_KEY", "aws_secret_access_key", "key",
+             "Authorization", "PGPASSWORD", "failed_password", "user_password2",
+             "db.password"]  # fmt: skip
+#: Values, each as pieces: ``v`` a value, ``c`` a command word, ``m`` a mark
+#: a pass writes, ``k`` and ``s`` a key and separator a value carries.
+_VALUES = [[("v", "Xy7pQ2mR9vLk4W")], [("v", "10.0.0.5")], [("v", "10.0.0.5"), ("c", "mysql")],
+           [("v", "AKIAIOSFODNN7EXAMPLE")], [("v", "ghp_" + "a1" * 18)],
+           [("v", "sk-" + "Ab3" * 16)],
+           [("v", ".".join(("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxIn0", "abc")))],
+           [("v", "/etc/ssl/tls.key")], [("v", "-----BEGIN PRIVATE KEY-----")],
+           [("v", "<a>")], [("v", "${VAR}")], [("v", "none")], [("v", "12")],
+           [("v", "user@example.com")], [("v", "https://u:pw9x@host/p")], [("v", "abc")],
+           [("v", "hunter2")], [("v", "alias/my-kms")], [("m", "[REDACTED]")],
+           [("m", "<PASSWORD_1>")], [("k", "Bearer "), ("v", "abcdef123456")],
+           [("v", "S3cret!")], [("v", "ns/name")], [("v", "RS256")],
+           [("v", "q2Wn8Lr+Tz4xY7/A9b==")], [("v", "a b")],
+           [("v", "10.0.0.5"), ("k", "password2"), ("s", ": "), ("v", "12345")],
+           [("v", "10.0.0.5"), ("k", "token2"), ("s", "="), ("v", "Zx81kd92Lq")],
+           [("v", "10.0.0.5"), ("c", "mysql"), ("g", " -p"), ("v", "hunter2")],
+           [("c", "mysql"), ("g", " -u root -p"), ("v", "hunter2")],
+           [("v", "-----BEGIN PRIVATE KEY-----"), ("v", "hunter2")],
+           [("v", "AccountKey=" + "A" * 86 + "==")],
+           [("v", "192.168.1.20"), ("g", ":"), ("v", "5432")],
+           [("v", "postgres://u:pw9x@10.0.0.5/db")],
+           [("v", "xoxb-123456789012-abcdefghijkl")],
+           [("v", "AKIAIOSFODNN7EXAMPLE"), ("k", "secret2"), ("s", "="),
+            ("v", "wJalrXUtnFEMIK7MDENGbPxRfiCY")],
+           [("v", '["hunter2", "abc9x"]')],
+           [("v", "user@example.com"), ("k", "pwd2"), ("s", ": "), ("v", "Q9x8w7v6")]]  # fmt: skip
+_WORD_SEPS = ["=", ": ", "=", " = ", ":", '="', ": '", " ", "\t", ":\n  ", '": "', "=>",
+              ": |\n  ", '":"', "='", ': "', ' "']  # fmt: skip
+_WORD_GLUE = ["", " ", ",", ";", "&", "\n", "\t", '" ', "' ", "\\n", " -p", "mysql -p",
+              " --password ", "; mysql -u root -p", "|", ")", "]:", "@", "/", ". ", "<a>",
+              "-", "_", '", "', "\n  "]  # fmt: skip
+#: Before a key: ``--`` with the separator `` `` is its flag form.
+_WORD_PRE = ["", "", "", "", "", "", "--", "export ", '{"', "- ", "me@example.com--",
+             "10.0.0.5"]  # fmt: skip
+
+
+class Labelled(NamedTuple):
+    """A ``words`` text, each character's label and the index of its piece."""
+
+    text: str
+    labels: str
+    pieces: Tuple[int, ...]
+
+
+def _labelled(pieces: list) -> Labelled:
+    """Each piece's text, its label and its index repeated over it."""
+    return Labelled(
+        "".join(t for _, t in pieces),
+        "".join(k * len(t) for k, t in pieces),
+        tuple(n for n, (_, t) in enumerate(pieces) for _ in t),
+    )
+
+
+def words(seed: int, n: int = 3000) -> List[Labelled]:
+    """Chained texts, 2-4 keyed fragments and loose values each, one key at
+    least a word part A adds (``_ADDED``), every character labelled: ``k`` a
+    key or a shape's word, ``s`` a separator, ``v`` a value, ``g`` glue, ``c``
+    a command word, ``m`` a mark a pass writes. Each raw, and inside a JSON
+    string literal (``{"log": "…"}``) escaped once and twice, piece by
+    piece, so the labels follow."""
+    rng, out = random.Random(f"3276-words-{seed}"), []
+    for _ in range(n):
+        pieces: list = []
+        count = rng.randint(2, 4)
+        new = rng.randrange(count)
+        for i in range(count):
+            pool = (
+                _ADDED
+                if i == new
+                else rng.choice([_OLD_KEYS, _OLD_KEYS, _OLD_KEYS, _ADDED, _NEAR, None])
+            )
+            value = list(rng.choice(_VALUES))
+            if rng.random() < 0.25:  # glued after an address
+                value = [("v", "10.0.0.5"), *value]
+            if pool is not None:
+                pieces += [("g", rng.choice(_WORD_PRE)), ("k", rng.choice(pool)),
+                           ("s", rng.choice(_WORD_SEPS))]  # fmt: skip
+            pieces += value
+            if i < count - 1 or rng.random() < 0.2:
+                pieces.append(("g", rng.choice(_WORD_GLUE)))
+        out.append(_labelled(pieces))
+        escaped = pieces
+        for _depth in (1, 2):
+            escaped = [(k, json.dumps(t)[1:-1]) for k, t in escaped]
+            out.append(_labelled([("g", '{"log": "'), *escaped, ("g", '"}')]))
+    return out
+
+
 def fuzz(seed: int, n: int = 3000) -> dict:
     """Each family's texts, each raw and JSON-escaped once and twice:
     ``critique``, the round-134 critique's with #3212's and #3229's (#3257's
@@ -562,6 +673,116 @@ def _compare(base, head, items: list, quote: bool) -> bool:
     return failed
 
 
+#: What a reading may leave in clear on ``words`` that main covered, besides
+#: class 5: a key's own name, a separator, glue or a command word, and only
+#: where main covered it as the tail of another key's run (``_a_runs_tail``).
+#: Any other loss, a value included, fails.
+_ACCEPTED = {"k": "key", "s": "separator", "g": "glue", "c": "command word"}
+#: Class 5 (#3276 rulings 7458177871, 7499430790): a value main covered only
+#: through a reading that any key at that place pre-empts. Main re-reads the
+#: text with one added key at a time replaced by each twin, spelled in that
+#: key's form (a flag after ``--``: ``_FLAG_TWINS``); the loss is accepted
+#: where, for one added key, every lost value character stays clear under two
+#: of the three twins.
+_TWINS = ("user_token", "api_key", "user_password2")
+_FLAG_TWINS = ("token", "api-key", "password")
+
+
+def _a_runs_tail(spans: list, item: Labelled, index: int) -> bool:
+    """Whether one of main's ``spans`` covers ``index`` as the tail of
+    another key's run: it starts at a value of an earlier piece."""
+    own = item.pieces[index]
+    return any(
+        span.start <= index < span.end
+        and item.labels[span.start] == "v"
+        and item.pieces[span.start] < own
+        for span in spans
+    )
+
+
+def _twin_clear(base, old, item: Labelled, values: set) -> list:
+    """The twins under which ``base`` leaves every index of ``values`` in
+    clear, for the added key (``_ADDED``) that leaves the most clear, each
+    twin standing in for that key alone, in its form."""
+    runs = list(re.finditer(r"k+|[^k]+", item.labels))
+    best: list = []
+    for j, key in enumerate(runs):
+        if key.group()[0] != "k" or item.text[key.start() : key.end()] not in _ADDED:
+            continue
+        flag = item.text[max(0, key.start() - 2) : key.start()] == "--"
+        clear = []
+        for twin in _FLAG_TWINS if flag else _TWINS:
+            pieces, moved, at = [], {}, 0
+            for n, run in enumerate(runs):
+                piece = item.text[run.start() : run.end()]
+                if n == j:
+                    piece = twin
+                else:
+                    moved.update((i, at + i - run.start()) for i in range(*run.span()))
+                pieces.append(piece)
+                at += len(piece)
+            covered = corpus.covered(base.find_redaction_spans("".join(pieces), old))
+            if not any(moved[i] in covered for i in values):
+                clear.append(twin)
+        if len(clear) > len(best):
+            best = clear
+    return best
+
+
+def holds_an_added_word(item: Labelled) -> bool:
+    return any(
+        item.text[run.start() : run.end()] in _ADDED
+        for run in re.finditer(r"k+", item.labels)
+    )
+
+
+def compare_words(base, head, texts: List[Labelled]) -> bool:
+    """Print, per set, the counts over ``words`` texts, each text that loses
+    a character outside the accepted classes, and each accepted loss by class
+    (``_ACCEPTED``, and class 5 with its twins); whether any text lost one.
+    Every text holds a word part A adds, or the run is refused."""
+    if not all(holds_an_added_word(item) for item in texts):
+        raise UsageError("a words text holds no word part A adds")
+    failed = False
+    for name in SETS:
+        old, new = _sets(base)[name], _sets(head)[name]
+        lost, accepted = [], []
+        for item in texts:
+            spans = base.find_redaction_spans(item.text, old)
+            gone = corpus.covered(spans) - corpus.covered(
+                head.find_redaction_spans(item.text, new)
+            )
+            values = {i for i in gone if item.labels[i] == "v"}
+            others = gone - values
+            untailed = {
+                i
+                for i in others
+                if item.labels[i] not in _ACCEPTED or not _a_runs_tail(spans, item, i)
+            }
+            twins = _twin_clear(base, old, item, values) if values else []
+            if untailed or (values and len(twins) < 2):
+                chars = "".join(item.text[i] for i in sorted(gone))
+                lost.append((item.text, chars))
+                continue
+            tails = sorted({_ACCEPTED[item.labels[i]] for i in others})
+            classes = [", ".join(tails)] if tails else []
+            if values:
+                classes.append(f"class 5: {', '.join(twins)} clear on main")
+            if gone:
+                accepted.append((item.text, "; ".join(classes)))
+        print(
+            f"  {name}: {len(texts)} texts, {len(lost)} lost outside the classes, "
+            f"{len(accepted)} lost only a run's tail ({', '.join(_ACCEPTED.values())}) "
+            "or class 5"
+        )
+        for text, chars in lost:
+            print(f"    lost: {text!r} ({chars!r})")
+        for text, classes in accepted:
+            print(f"    accepted ({classes}): {text!r}")
+        failed |= bool(lost)
+    return failed
+
+
 def diff(base_ref: str, head_ref: str, stored: list, seeds: list) -> int:
     base, head = load(base_ref), load(head_ref)
     print(f"base {base.ref}, head {head.ref}")
@@ -582,6 +803,11 @@ def diff(base_ref: str, head_ref: str, stored: list, seeds: list) -> int:
                 "(printed, never failing)"
             )
             _compare(base, head, [(t, t, None) for t in generated], quote=True)
+        chained = words(seed)
+        print(
+            f"fuzz seed {seed}, words: {len(chained)} texts (a loss outside the classes fails)"
+        )
+        failed |= compare_words(base, head, chained)
     print(
         "FAIL: a value character lost or a text newly failing a replace shape"
         if failed

@@ -432,3 +432,112 @@ def test_the_baseline_is_current_for_the_corpus():
         sum(not r.secrets for r in ROWS) >= 60
         and sum(bool(r.secrets) for r in ROWS) >= 60
     )
+
+
+# --- the words fuzz (#3276 part A) -------------------------------------------
+
+
+def _reading(text: str, keep, extra=()) -> types.SimpleNamespace:
+    """Main's grammar, except on ``text``: its spans there clipped to the
+    indices ``keep`` admits, plus ``extra``. Twins are read by main's own."""
+
+    def spans(t, patterns):
+        found = find_redaction_spans(t, patterns)
+        if t != text:
+            return found
+        kept = [i for s in found for i in range(s.start, s.end) if keep(i)]
+        return [RedactionSpan(i, i + 1, "SECRET") for i in kept] + list(extra)
+
+    return types.SimpleNamespace(
+        SECRET_PATTERNS=SECRET_PATTERNS,
+        SANITIZER_PATTERNS=SANITIZER_PATTERNS,
+        find_redaction_spans=spans,
+    )
+
+
+@pytest.mark.parametrize(
+    "pieces,twins",
+    [
+        # Fable's shapes (#3276 7499430790): main covers `hunter2` only with
+        # both added keys twinned; with one twinned, never.
+        (
+            [("k", "X_PASS"), ("s", "="), ("v", "abc"), ("g", ","), ("k", "password2"),
+             ("s", ": "), ("v", "10.0.0.5"), ("k", "passcode"), ("s", "="),
+             ("v", "10.0.0.5"), ("v", "-----BEGIN PRIVATE KEY-----"), ("v", "hunter2")],
+            "user_token, api_key, user_password2",
+        ),
+        # A flag's twins are flags: `--user_token` is no flag on main.
+        (
+            [("g", "--"), ("k", "passcode"), ("s", " "), ("v", "10.0.0.5"),
+             ("k", "token2"), ("s", ": "), ("v", "12345")],
+            "token, api-key, password",
+        ),
+        # A value every twin covers.
+        ([("k", "DB_PASS"), ("s", "="), ("v", "hunter2")], None),
+    ],
+)  # fmt: skip
+def test_a_lost_value_is_class_5_only_where_two_twins_leave_it_clear(
+    pieces, twins, capsys
+):
+    item = grammar_bar._labelled(pieces)
+    value = item.text.rindex(pieces[-1][1])
+    end = len(item.text)
+    base = _reading(item.text, lambda i: True, [RedactionSpan(value, end, "SECRET")])
+    head = _reading(item.text, lambda i: not value <= i < end)
+    assert grammar_bar.compare_words(base, head, [item]) is (twins is None)
+    out = capsys.readouterr().out
+    assert (f"accepted (class 5: {twins} clear on main)" in out) is (twins is not None)
+
+
+def test_a_twin_replaces_one_added_key_at_a_time_in_its_form():
+    """A flag key's twins are flags; the other added key keeps its text."""
+    item = grammar_bar._labelled(
+        [("g", "--"), ("k", "passcode"), ("s", " "), ("v", "abc"), ("g", " "),
+         ("k", "DB_PASS"), ("s", "="), ("v", "xyz")]
+    )  # fmt: skip
+    read = []
+
+    def spans(t, patterns):
+        read.append(t)
+        return []
+
+    base = types.SimpleNamespace(find_redaction_spans=spans)
+    assert grammar_bar._twin_clear(base, SECRET_PATTERNS, item, {len(item.text) - 1})
+    assert read[:3] == [
+        f"--{twin} abc DB_PASS=xyz" for twin in ("token", "api-key", "password")
+    ]
+    assert read[3:] == [f"--passcode abc {t}=xyz" for t in grammar_bar._TWINS]
+
+
+def test_a_lost_key_or_glue_is_accepted_only_as_another_keys_runs_tail(capsys):
+    """Main's run from `password=` over the next key is a tail; a span main
+    starts at the lost glue itself is not."""
+    item = grammar_bar._labelled(
+        [("k", "password"), ("s", "="), ("v", "abc"), ("g", ";"), ("k", "DB_PASS"),
+         ("s", "="), ("v", "xyz")]
+    )  # fmt: skip
+    tail = [RedactionSpan(9, item.text.rindex("xyz"), "PASSWORD")]
+    assert grammar_bar._a_runs_tail(tail, item, item.text.index(";"))
+    assert grammar_bar._a_runs_tail(tail, item, item.text.index("DB_PASS"))
+    own = [RedactionSpan(12, 13, "PASSWORD")]
+    assert not grammar_bar._a_runs_tail(own, item, 12)
+    glue = item.text.index(";")
+    none = _reading(item.text, lambda i: False)
+    base = _reading(
+        item.text, lambda i: False, [RedactionSpan(glue, glue + 1, "SECRET")]
+    )
+    assert grammar_bar.compare_words(base, none, [item])
+    assert "lost: " in capsys.readouterr().out
+    base = _reading(item.text, lambda i: False, tail)
+    value = _reading(item.text, lambda i: False, [RedactionSpan(9, 12, "PASSWORD")])
+    assert not grammar_bar.compare_words(base, value, [item])
+    assert "accepted (glue, key, separator)" in capsys.readouterr().out
+
+
+def test_every_words_text_holds_a_word_part_a_adds():
+    texts = grammar_bar.words(12, 50)
+    assert len(texts) == 150
+    assert all(grammar_bar.holds_an_added_word(item) for item in texts)
+    bare = grammar_bar._labelled([("k", "password"), ("s", "="), ("v", "x")])
+    with pytest.raises(UsageError):
+        grammar_bar.compare_words(None, None, [bare])
