@@ -1,5 +1,5 @@
-"""The runbook gate's direction fuzz and its acceptance bar (#3296). CI never
-runs it as a command: the tests import its compare and read the baseline it
+"""The runbook gate's direction fuzz and its acceptance bar (#3296). CI runs
+``ci`` (below); the unit tests import its compare and read the baseline it
 writes. From the repository root, after ``git fetch origin``:
 
     python -m tests.eval.runbook_gate.direction_fuzz capture [-j N] \\
@@ -47,7 +47,9 @@ recomputes it and fails until ``capture`` runs whenever one of them changed,
 so no gate or grammar change skips the capture (a sample of texts cannot:
 a move can live in one remainder, one class of prefixes and one context). A
 capture that moves nothing changes only ``gate_source`` and ``base``. Stated
-limit: the Python version and the standard library's ``re`` are not hashed.
+limit: the Python version, the standard library's ``re`` and the installed
+packages the gate loads (``yaml``, ``frontmatter``, ``pydantic``) are neither
+hashed nor a ``ci`` trigger.
 
 The acceptance bar each #3296 stage meets is ruled on #3296 (body,
 "Acceptance"); this tool enforces its first two clauses: no verdict moves but
