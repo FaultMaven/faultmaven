@@ -336,6 +336,10 @@ PLACEHOLDERS = [
     "postgresql://${DB_USER}:${DB_PASS}@db:5432/app",
     "redis://:$REDIS_PASSWORD@redis:6379/0",
     "https://<user>:<token>@github.com/org/repo.git",
+    # An author's bracketed word stays a placeholder here (#3272 review): the
+    # sanitizer's mark set is what a pass writes, not what an author writes.
+    "psql postgresql://app:[db_password]@db.internal:5432/orders",
+    "https://admin:[your_password]@grafana.internal/",
     "git clone https://oauth2:<token>@gitlab.com/group/repo.git",
     "DATABASE_URL=postgres://$USER:$PASSWORD@$HOST/$DB",
     "The file starts with -----BEGIN " + "PRIVATE KEY----- and ends with -----END "

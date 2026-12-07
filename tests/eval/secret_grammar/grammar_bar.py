@@ -391,11 +391,50 @@ def _vendor(seed: int, n: int) -> list:
     return out
 
 
+#: #3272's judge, which reads a value whole after its extent: a random-token
+#: secret (no word list); an exempt value, then an unkeyed next item; quoted
+#: bracket words, marks a pass writes and not.
+_EXEMPT = ["yes", "null", "${X}", "<PASSWORD_ab12>", "[REDACTED]", "[REDACTED:password]",
+           "[password]", "520", "/home/app", "ns/name", "", "***", "$(cat /x)"]  # fmt: skip
+_BRACKET_WORDS = ["[info]", "[hunter2]", "[ERROR]", "[REDACTED]", "[api_key]", "[ip]",
+                  "[Password]", "[REDACTED:PASSWORD]", "[PASSWORD_REDACTED]"]  # fmt: skip
+_WRAPS = ["{}", '"{}"', "'{}'", '\\"{}\\"', "[{}]", '["{}"]', "['{}', x]"]
+_NEXT = [
+    ',"{}"',
+    ",{}",
+    '],"{}"',
+    ";({})",
+    " {}",
+    ',"u":"{}"',
+    "}}[info] {}",
+    '", "{}"',
+]
+_TOKEN = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#%^&*+_-/."
+
+
+def _judged(seed: int, n: int) -> list:
+    rng, out = random.Random(seed), []
+    for _ in range(n):
+        token = "".join(rng.choice(_TOKEN) for _ in range(rng.randint(4, 14)))
+        head = rng.choice(_PRE) + rng.choice(_KEYS) + rng.choice(_SEPS)
+        kind = rng.randrange(3)
+        if kind == 0:
+            value = rng.choice(_WRAPS).format(rng.choice(_EXEMPT))
+            value += rng.choice(_NEXT).format(token)
+        elif kind == 1:
+            value = rng.choice(_WRAPS).format(token) + rng.choice(_GLUE)
+        else:
+            word = rng.choice(_BRACKET_WORDS)
+            value = rng.choice(_WRAPS).format(rng.choice([word, f"{word} {token}"]))
+        out.append(head + value + rng.choice(_GLUE) + rng.choice(_GLUE))
+    return out
+
+
 def fuzz(seed: int, n: int = 3000) -> dict:
     """Each family's texts, each raw and JSON-escaped once and twice:
     ``critique``, the round-134 critique's with #3212's and #3229's (#3257's
-    16,575 at seed 12, unchanged by the families after it); ``lists`` and
-    ``vendor``, 2,250 each per seed."""
+    16,575 at seed 12, unchanged by the families after it); ``lists``,
+    ``vendor`` and ``judged`` (#3272), 2,250 each per seed."""
     families = {
         "critique": _critic(seed, n)
         + _swallowing(seed, n // 4)
@@ -403,6 +442,7 @@ def fuzz(seed: int, n: int = 3000) -> dict:
         + _corpus(seed),
         "lists": _lists(seed, n // 4),
         "vendor": _vendor(seed, n // 4),
+        "judged": _judged(seed, n // 4),
     }
     return {
         family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]

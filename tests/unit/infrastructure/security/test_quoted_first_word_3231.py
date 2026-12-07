@@ -4,11 +4,13 @@ whole: the run arm of ``_not_the_whole_value`` let an opening quote start a
 run that ended at the first blank, so ``{"password": "no way out"}`` stayed
 in clear.
 
-The run arm now refuses an opening quote that delimits a closed value, and
-keeps it only where the quote delimits nothing or before what a pass wrote;
-a quoted value that is, whole, one spaced expression stays a reference. The
-rows are #3259's (``6511ae7b``), carried over where this reading gives
-theirs; a row it reads otherwise is in its own list, as stated in the PR."""
+#3272 judges every keyed value whole, after one extent capture: a quoted
+value's content, a list's, or the run without its trailing punctuation. A
+first word exempts nothing, a quote that delimits a closed value delimits it
+before any tail (`.`, a mark a pass wrote, the next item), and a quoted value
+that is, whole, one spaced expression stays a reference. The rows are
+#3259's (``6511ae7b``), carried over where this reading gives theirs; a row
+it reads otherwise is in its own list."""
 
 from __future__ import annotations
 
@@ -182,6 +184,38 @@ READ = [
     # Read by main already: the MySQL family's quoted arguments.
     ("mysql -u root -p'no way out' db", "no way out"),
     ('mysqldump -p"yes it is" db', "yes it is"),
+    # #3231's limits, closed by #3272: the quote delimits the value before a
+    # `.`, inside a quoted log field, and before a mark or a bracketed word.
+    ('password: "no way out".', "no way out"),
+    ('{"log": "password: \'no way out\'"}', "no way out"),
+    ('{"password":"no way out"}[info]', "no way out"),
+    ('{"password":"no way out"}[REDACTED]', "no way out"),
+    ('{"password":"no way out"}[PASSWORD_REDACTED]', "no way out"),
+    ('{"password":"no way out"}[REDACTED:password]', "no way out"),
+    # What a pass wrote first in a quoted value exempts nothing (#3272): the
+    # value is judged whole (`"<a> b c"` is the stated over-read).
+    ('password: "<PASSWORD_ab12cd34> rest"', "<PASSWORD_ab12cd34> rest"),
+    ('password: "<pw> rest"', "<pw> rest"),
+    ('password: "[REDACTED:password] x"', "[REDACTED:password] x"),
+    ('token: "[REDACTED:api_key] - api_key "', "[REDACTED:api_key] - api_key "),
+    ('password: "<a> b c"', "<a> b c"),
+    # An unterminated quote is a run, judged whole (`"no` is no status word).
+    ('password: "no way out', '"no'),
+    ('secret: "? x\\"y', '"?'),
+    # Over-read, stated (#3272): a quote nested in a quoted spaced expression
+    # closes the quoted value, so the value is the run it ends in.
+    ('password: "$(echo "a b")"', '"$(echo "a'),
+    ('password: "{{ include "db.password" . }}"', '"{{ include "db.password"'),
+    (
+        'password: "{{ .Values.pw | default "x y" }}"',
+        '"{{ .Values.pw | default "x',
+    ),
+    (
+        'export PGPASSWORD="$(kubectl get secret db -o jsonpath="{.data.password}"'
+        ' | base64 -d)"',
+        '"$(kubectl get secret db -o jsonpath="{.data.password}"',
+    ),
+    ('password: "$(cat "$FILE")"', '"$(cat "$FILE")"'),
 ]
 
 
@@ -208,16 +242,18 @@ def test_a_value_in_the_swallowed_view_is_read(name, text, secret):
 
 
 #: A quoted value holding a key, or a provider token, is read whole as its
-#: own key's value (#3259 typed these by the span inside, and ended the two
-#: nested ones two characters later, at the outer `"}`).
+#: own key's value (#3259 typed these by the span inside). The two nested ones
+#: end at the outer `"}"}`: at the raw level the value is a run, whose span
+#: keeps its trailing punctuation (#3272; main ended them at `"}`, and failed
+#: the bare `[REDACTED]` shape there).
 HELD = [
     ('token: "no way password=hunter2 x"', [(8, 33, "TOKEN")]),
     (
         'token: "no way ghp_abcdefghijklmnopqrstuvwxyz0123456789 x"',
         [(8, 57, "TOKEN")],
     ),
-    (_nest('DB_PASSWORD="true way"', 2), [(33, 52, "PASSWORD")]),
-    (_nest('token="${X}, way"', 2), [(27, 47, "TOKEN")]),
+    (_nest('DB_PASSWORD="true way"', 2), [(33, 54, "PASSWORD")]),
+    (_nest('token="${X}, way"', 2), [(27, 49, "TOKEN")]),
 ]
 
 
@@ -240,9 +276,6 @@ EXEMPT = [
     'password: "$(cat /x)"',
     'password: "${{ secrets.DB_PASSWORD }}"',
     'password: "$(cat /run/secrets/pw)"',
-    'password: "$(echo "a b")"',
-    'password: "{{ include "db.password" . }}"',
-    'password: "{{ .Values.pw | default "x y" }}"',
     # Closed quoted placeholders followed by punctuation.
     'password="true".',
     'password: "<your-password>".',
@@ -258,45 +291,16 @@ EXEMPT = [
     'pwd: "/home/app"',
     "password: no",
     "failed_password: 3",
-    # What a pass wrote, alone or first: a second pass reads it as main does
-    # (`"<a> b c"` too: a named limit).
+    # What a pass wrote, the whole value: a second pass reads nothing.
     'password: "<PASSWORD_ab12cd34>"',
     'password: "<PASSWORD_0123456789abcdef>"',
     'password: "[REDACTED:password]"',
     'password: "<XXXXXXXX>"',
-    'password: "<PASSWORD_ab12cd34> rest"',
-    'password: "<pw> rest"',
-    'password: "[REDACTED:password] x"',
-    'token: "[REDACTED:api_key] - api_key "',
-    'password: "<a> b c"',
-    # No secret key, an unterminated quote, a quote an escape keeps open.
+    # No secret key.
     'msg: "no way out"',
-    'password: "no way out',
-    'secret: "? x\\"y',
     # A spaced expression paired with its closer, quotes nested inside it.
-    'export PGPASSWORD="$(kubectl get secret db -o jsonpath="{.data.password}"'
-    ' | base64 -d)"',
     'password: "{{ a | default(\\"x\\") }}"',
-    'password: "$(cat "$FILE")"',
     'mysql -p"$(vault read \\"x\\")" db',
-]
-
-#: Named limits: a quote that does not delimit the value (closing punctuation
-#: `.`, or another quote, glued after it) makes the value a run, read to its
-#: first blank as main reads it, so its first word still exempts it (#3259
-#: read both).
-LIMITS = [
-    'password: "no way out".',
-    '{"log": "password: \'no way out\'"}',
-    # A lowercase bracketed word after the closing `"}` has a marker's shape
-    # (`[info]`, as `[password]` a title writes), so the quote does not
-    # delimit: the residual of marks read by shape.
-    '{"password":"no way out"}[info]',
-    # The uppercase marks a pass writes, after the same `"}`: main exempts
-    # these too.
-    '{"password":"no way out"}[REDACTED]',
-    '{"password":"no way out"}[PASSWORD_REDACTED]',
-    '{"password":"no way out"}[REDACTED:password]',
 ]
 
 
@@ -305,12 +309,13 @@ _P_NOT_READ = [
     ('run "mysql -u root" -pS3cret db', []),
     (
         'password: "a mysql -u root password: x" -pS3cret',
-        ['a mysql -u root password: x"'],
+        ["a mysql -u root password: x"],
     ),
 ]
 #: `x"` and `S3cret` are read here, as on main.
 _P_INNER_KEY = [('run "mysql -u root password: x" -pS3cret', ['x"', "S3cret"])]
-#: Main reads `x"` and `S3cret`; here the value is read, not `S3cret` (#3268).
+#: Main reads `x"` and `S3cret`; here the value is read, quotes and all, as
+#: the inner key's `x"` joins it, not `S3cret` (#3268).
 _P_AFTER_QUOTED = 'secret: "no mysql -u root password: x" -pS3cret db'
 #: `S3cret` is read here, as on main.
 _P_READ = ['token: "no mysql" -pS3cret']
@@ -322,7 +327,7 @@ _P_AFTER_KEYED = ['PASSWORD="yes it is" mysqldump -uroot -pS3cret db']
 def test_a_p_password_after_a_quoted_command_is_the_named_limit(name):
     text, patterns = _P_AFTER_QUOTED, _SETS[name]
     spans = _spans(text, patterns)
-    assert [text[s.start : s.end] for s in spans] == ['no mysql -u root password: x"']
+    assert [text[s.start : s.end] for s in spans] == ['"no mysql -u root password: x"']
     for text, read in _P_NOT_READ + _P_INNER_KEY:
         spans = _spans(text, patterns)
         assert [text[s.start : s.end] for s in spans] == read
@@ -331,7 +336,7 @@ def test_a_p_password_after_a_quoted_command_is_the_named_limit(name):
         assert covered(_spans(text, patterns)) >= set(range(at, at + len("S3cret")))
 
 
-@pytest.mark.parametrize("text", EXEMPT + LIMITS)
+@pytest.mark.parametrize("text", EXEMPT)
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_what_is_exempt_whole_stays_exempt(name, text):
     assert _spans(text, _SETS[name]) == []
@@ -353,7 +358,7 @@ def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
     """The sanitizer's keyed ``<TYPE_digest>`` (``redaction.py``) and the
     knowledge marker ``[REDACTED:type]`` (``preparation.py``)."""
     changed = []
-    rows = [t for t, _ in READ + SWALLOWED + HELD] + EXEMPT + LIMITS + _STABLE
+    rows = [t for t, _ in READ + SWALLOWED + HELD] + EXEMPT + _STABLE
     for text in _quoted(1) + rows:
         for path in (
             lambda x: sanitizer.apply_regex_redaction(x, {}),
@@ -376,11 +381,11 @@ _I2 = 'password: "no way"}10.0.0.5'
 @pytest.mark.parametrize("depth", [0, 1, 2])
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_marker_first_in_a_quoted_value_reads_the_same_twice(name, depth):
-    """In the keyed and marker shapes. In the bare ``[REDACTED]`` shape it is
-    main's own failure (#3257): the span ``apikey:s"`` covers the quote that
-    closes the value, and the second pass pairs the quotes anew."""
+    """In every replace shape. Main failed the bare ``[REDACTED]`` one
+    (#3257): the span ``apikey:s"`` covered the quote that closes the value,
+    and a second pass paired the quotes anew; ``[REDACTED]`` is now a mark."""
     text = _escaped(_I1, depth)
-    assert failing_shapes(text, _SETS[name], redact_spans) == ["bare"]
+    assert failing_shapes(text, _SETS[name], redact_spans) == []
 
 
 def test_a_marker_after_the_closing_quote_reads_the_same_twice():
@@ -405,26 +410,30 @@ def test_an_unclosed_outer_quote_is_the_named_limit(name):
 
 
 #: The preprocessor's `[REDACTED]` (``config_extractor.py``, ``utils.py``)
-#: after a closing quote is a mark a pass wrote: a second pass reads nothing.
+#: after a closing quote is a mark a pass wrote, so the quote delimits the
+#: value before it: the value is read, and a second pass changes nothing.
 _PREPROCESSED = [
-    'password: "no way"}[REDACTED] x',
-    '{"password":"yes it is"}[REDACTED]',
+    ('password: "no way"}[REDACTED] x', "no way"),
+    ('{"password":"yes it is"}[REDACTED]', "yes it is"),
 ]
 
 
-@pytest.mark.parametrize("text", _PREPROCESSED)
+@pytest.mark.parametrize("text,value", _PREPROCESSED)
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_the_preprocessors_mark_reads_nothing_on_a_second_pass(name, text):
-    assert _spans(text, _SETS[name]) == []
+def test_the_preprocessors_mark_is_a_tail_and_a_second_pass_changes_nothing(
+    name, text, value
+):
+    assert [text[s.start : s.end] for s in _spans(text, _SETS[name])] == [value]
     assert failing_shapes(text, _SETS[name], redact_spans) == []
 
 
-#: `[REDACTED]` is read here, as on main.
+#: `[REDACTED]` is a mark (#3272): a `-p` value the preprocessor marked is
+#: read past, as every other mark (main read it).
 _P_MARKED = ["mysql -u root -p[REDACTED] db", 'mysql -u root "-p[REDACTED]" db']
 
 
 @pytest.mark.parametrize("text", _P_MARKED)
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_p_value_the_preprocessor_marked_reads_as_main(name, text):
-    spans = _spans(text, _SETS[name])
-    assert [text[s.start : s.end] for s in spans] == ["[REDACTED]"]
+def test_a_p_value_the_preprocessor_marked_is_a_mark(name, text):
+    assert _spans(text, _SETS[name]) == []
+    assert failing_shapes(text, _SETS[name], redact_spans) == []

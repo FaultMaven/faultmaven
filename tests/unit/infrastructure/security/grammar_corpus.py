@@ -202,8 +202,8 @@ POSITIVES = [
     Row("postgresql:\n  auth:\n    password: fake-pg-pass-05", ("fake-pg-pass-05",), _HELM),
     Row("redis:\n  password: " + Q + "correct horse battery staple" + Q,
         ("correct horse battery staple",), _HELM),
-    Row("password: ['correct horse battery']", ("correct horse battery",), _HELM, known="#3260"),
-    Row("auth:\n  password: [correct horse]", ("correct horse",), _HELM, known="#3260"),
+    Row("password: ['correct horse battery']", ("correct horse battery",), _HELM),
+    Row("auth:\n  password: [correct horse]", ("correct horse",), _HELM),
     Row("smtp:\n  password: |\n    fake smtp pass line\n  port: 587",
         ("fake smtp pass line",), _HELM),
     Row("redis: {password: fake-redis-pass-38,sentinelPassword: fake-sentinel-pass-39}",
@@ -239,9 +239,9 @@ POSITIVES = [
         ("fake-token-18",), _LOG, clear=('"level":"error"',)),
     Row('{"msg":"login","password":' + Q + "1234 abcd" + Q + "}", ("1234 abcd",), _LOG),
     Row('{"msg":"login","password":' + Q + "${X} rest" + Q + "}", ("${X} rest",), _LOG),
-    Row('{"log": "password: ' + "'no way out'" + Q + "}", ("no way out",), _LOG, known="#3231"),
-    Row('msg="password: ' + "'no way out'" + Q, ("no way out",), _LF, known="#3231"),
-    Row("password: " + Q + "no way out" + Q + ".", ("no way out",), _TXT, known="#3231"),
+    Row('{"log": "password: ' + "'no way out'" + Q + "}", ("no way out",), _LOG),
+    Row('msg="password: ' + "'no way out'" + Q, ("no way out",), _LF),
+    Row("password: " + Q + "no way out" + Q + ".", ("no way out",), _TXT),
     # Main's span starts at `$'` / `“`, so a head that reads the value alone
     # loses those characters and names them with `--accept-loss`.
     Row("password=$'no way out'", ("no way out",), _SH, known="#3272"),

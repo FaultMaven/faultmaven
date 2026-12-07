@@ -56,8 +56,10 @@ from faultmaven.infrastructure.security.case_redaction import (
 from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secret_patterns import (
     NETWORK_ADDRESS_PATTERNS,
+    PLACEHOLDER_TYPES,
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
+    TITLE_MARKS,
     RedactionPattern,
     find_redaction_spans,
     redact_spans,
@@ -637,7 +639,7 @@ _STATUS_WORDS = [
 _FORMER_STATUS_WORDS = [
     "on", "off", "nil", "none", "empty", "optional", "set", "unset",
     "redacted", "hidden", "masked", "na", "invalid", "invalid_request",
-    "bearer", "basic", "digest", "string", "bytes", "secretstr", "''",
+    "bearer", "basic", "digest", "string", "bytes", "secretstr",
 ]  # fmt: skip
 
 
@@ -1201,10 +1203,10 @@ _FAMILIES = {
     "API_KEY": [(r"api[_-]?key", ("api",), "")],
     "PASSWORD": [
         (r"password|passwd|passphrase", ("pass",), ""),
-        (r"pwd", ("pwd",), secret_patterns._NOT_A_PATH),
+        (r"pwd", ("pwd",), secret_patterns._PATH_GUARD),
     ],
-    "SECRET": [(r"secret(?:[_-]?key)?", ("secret",), secret_patterns._NOT_A_K8S_REF)],
-    "TOKEN": [(r"token", ("token",), secret_patterns._NOT_A_K8S_REF)],
+    "SECRET": [(r"secret(?:[_-]?key)?", ("secret",), secret_patterns._K8S_GUARD)],
+    "TOKEN": [(r"token", ("token",), secret_patterns._K8S_GUARD)],
 }
 
 
@@ -1214,12 +1216,14 @@ def _cut(listed: str, entry: str) -> str:
     return "|".join(e for e in entries if e != entry) or "(?!)"
 
 
-def _without(listed: str, entry: str) -> tuple:
+def _without(listed: str, entry: str, monkeypatch) -> tuple:
     """The sanitizer set with ``entry`` cut from the closed list ``listed``:
     a family's descriptive suffixes (#3201), on its three suffix patterns;
-    or the regex source of ``_NON_SECRET_WORDS`` or of the count guard. A
-    YAML block's body has one exemption, a whole reference (#2025), so the
-    block patterns hold no value list to cut."""
+    or ``_NON_SECRET_WORDS`` or the count, in the keyed judge's shapes
+    (``_WHOLE_EXEMPT``, ``_WHOLE_COUNT``, patched) and in the regex source of
+    the readers that still hold it (the MySQL and list readers, until #3272's
+    S2b). A YAML block's body has one exemption, a whole reference (#2025),
+    so the block patterns hold no value list to cut."""
     if listed in _FAMILIES:
         swap = {}
         for keywords, triggers, guard in _FAMILIES[listed]:
@@ -1232,11 +1236,19 @@ def _without(listed: str, entry: str) -> tuple:
         assert set(swap) <= set(SANITIZER_PATTERNS), listed
         return tuple(swap.get(p, p) for p in SANITIZER_PATTERNS)
     rest = _cut(listed, entry)
+    judged = {
+        "_WHOLE_EXEMPT": secret_patterns._WHOLE_EXEMPT,
+        "_WHOLE_COUNT": secret_patterns._WHOLE_COUNT,
+    }
+    assert any(listed in shape.pattern for shape in judged.values()), listed
+    for name, shape in judged.items():
+        if listed in shape.pattern:
+            cut = shape.pattern.replace(listed, rest)
+            monkeypatch.setattr(secret_patterns, name, re.compile(cut, shape.flags))
     variant = []
     for pattern in SANITIZER_PATTERNS:
         source = pattern.regex.pattern
         if pattern.names_a_value and pattern.scope != "block":
-            assert listed in source, pattern.entity_type
             source = source.replace(listed, rest)
         variant.append(
             dataclasses.replace(pattern, regex=re.compile(source, pattern.regex.flags))
@@ -1260,16 +1272,18 @@ _CLOSED_LISTS = (
 
 
 @pytest.mark.parametrize("listed,entry", _CLOSED_LISTS)
-def test_every_closed_list_entry_is_needed_by_a_negative_line(listed, entry):
+def test_every_closed_list_entry_is_needed_by_a_negative_line(
+    listed, entry, monkeypatch
+):
     """R3 of the #2021 review: the closed lists stay minimal, every entry
     cited by a negative line it spares. Cut the entry, and a line of the
     corpus (ours or the review's) is redacted."""
-    variant = _without(listed, entry)
+    full = [find_redaction_spans(text, SANITIZER_PATTERNS) for text in NEGATIVE]
+    variant = _without(listed, entry, monkeypatch)
     needs = [
         text
-        for text in NEGATIVE
-        if find_redaction_spans(text, variant)
-        != find_redaction_spans(text, SANITIZER_PATTERNS)
+        for text, spans in zip(NEGATIVE, full)
+        if find_redaction_spans(text, variant) != spans
     ]
     assert needs, entry
 
@@ -1281,7 +1295,8 @@ def test_a_masked_or_empty_value_is_needed_by_a_negative_line():
     assert _spans('  password: ""') == []
     assert _spans("Password: ***") == []
     assert _spans("Password: **") == [("PASSWORD", "**")]
-    assert _spans("password: ''") == [("PASSWORD", "''")]
+    # Empty, it has no character to read (#3272): no span, as `""`.
+    assert _spans("password: ''") == []
 
 
 def test_a_url_without_credentials_does_not_reach_a_later_at_sign(sanitizer):
@@ -1799,9 +1814,10 @@ def test_a_bind_flag_reference_or_marker_is_not_a_secret(text):
         ("password=truex9", "truex9"),
         ("password=n/a/x9", "n/a/x9"),
         ("password=*****x", "*****x"),
-        # R2(ii): markers and escapes are case-sensitive.
-        ("password=[REDACTED:PASSWORD]", "[REDACTED:PASSWORD]"),
-        ("password=[Password]", "[Password]"),
+        # R2(ii): markers and escapes are case-sensitive; a bracketed word
+        # that is no mark is a list, its content read (#3272).
+        ("password=[REDACTED:PASSWORD]", "REDACTED:PASSWORD"),
+        ("password=[Password]", "Password"),
         ("password=:Pwd9", ":Pwd9"),
         # R2(iii): trailing closers are the value's.
         ("password=Tr0ub4dor&3)]}", "Tr0ub4dor&3)]}"),
@@ -1947,16 +1963,18 @@ def test_an_index_word_is_a_suffix_unless_a_title_scrub_writes_it(
     """The #3219 delta: a `[…]` segment is refused only when it holds a mark
     the title's scrub writes (``TITLE_MARKS`` and the one-word types)."""
     assert _spans(scope.format(key, "abc123x")) == [(entity_type, "abc123x")]
-    for mark in secret_patterns.TITLE_MARKS + secret_patterns._ONE_WORD_TYPES:
+    one_word = tuple(t.lower() for t in PLACEHOLDER_TYPES if "_" not in t)
+    for mark in secret_patterns.TITLE_MARKS + one_word:
         assert _spans(scope.format(f"password[{mark}]", "abc123x")) == [], mark
 
 
-def test_the_refused_marks_are_the_scrubs_value_marks_and_the_known_types():
-    """The scrub writes its value marks from ``TITLE_MARKS``, all refused;
-    and of a placeholder's lower-cased type, every one-word type this grammar
-    or the default entity list writes is refused (a `[…]` segment holds no
-    `_`, so no longer type can stand there). Not every type ``_type_marker``
-    can write: another one is the named limit below."""
+def test_every_placeholder_type_is_a_mark():
+    """The one mark set (#3272): the scrub writes its value marks from
+    ``TITLE_MARKS``, and ``PLACEHOLDER_TYPES`` is every type this grammar or
+    the default entity list writes, each a title's mark lower-cased. Of them
+    a suffix's `[…]` segment refuses the one-word ones (it holds no `_`).
+    Not every type ``_type_marker`` can write: another one is the named limit
+    below."""
     cut = _sanitize_title_content(
         "me@example.com 555-123-4567 (555) 123-4567 8.8.8.8 https://x.io/a"
         " C:\\x\\y /etc/app/"
@@ -1964,8 +1982,10 @@ def test_the_refused_marks_are_the_scrubs_value_marks_and_the_known_types():
     assert set(re.findall(r"\[([a-z_]+)\]", cut)) == set(secret_patterns.TITLE_MARKS)
     types = {p.entity_type for p in SANITIZER_PATTERNS + SECRET_PATTERNS}
     types |= set(ProtectionSettings.model_fields["entities_to_protect"].default)
-    one_word = {t.lower() for t in types if "_" not in t}
-    assert one_word == set(secret_patterns._ONE_WORD_TYPES)
+    assert set(PLACEHOLDER_TYPES) == types
+    assert len(PLACEHOLDER_TYPES) == len(types)
+    for mark in TITLE_MARKS + tuple(t.lower() for t in types):
+        assert _spans(f"password: [{mark}]") == [], mark
 
 
 @pytest.mark.parametrize(
@@ -2310,9 +2330,12 @@ def _reference_matches(pattern, view: str) -> list:
     except a command-line flag match (its ``flag`` group took part) whose
     word does not start with ``-``: dropped, and the scan goes on one past
     its start (#2025). The word is the run of ``[A-Za-z0-9_.-]`` ending at the
-    key, found from scratch each time, nothing cached. A match and its links
-    (``_links``, #3175) are one match: the scan goes on from the last."""
-    if "flag" not in pattern.regex.groupindex and pattern.then is None:
+    key, found from scratch each time, nothing cached. A keyed match whose
+    value the judge exempts (``_exempt``, #3272) is dropped the same way. A
+    match and its links (``_links``, #3175) are one match: the scan goes on
+    from the last."""
+    judged = "delimited" in pattern.regex.groupindex
+    if "flag" not in pattern.regex.groupindex and pattern.then is None and not judged:
         return list(pattern.regex.finditer(view))
     matches = []
     pos = 0
@@ -2323,7 +2346,9 @@ def _reference_matches(pattern, view: str) -> list:
         word = re.search(r"[A-Za-z0-9_.-]*\Z", view[: match.start()]).group()
         long_option = view[max(match.start() - 2, 0) : match.start()] == "--"
         flag = "flag" in pattern.regex.groupindex and match.start("flag") != -1
-        if flag and not (long_option or word.startswith("-")):
+        if (flag and not (long_option or word.startswith("-"))) or (
+            judged and secret_patterns._exempt(match)
+        ):
             pos = match.start() + 1
             continue
         matches.extend(_links(pattern, view, match))
@@ -2358,6 +2383,8 @@ def _reference_spans(text: str, patterns) -> list:
                 continue
             for match in _reference_matches(pattern, view):
                 start, end = match.span(pattern.span_group)
+                if "delimited" in pattern.regex.groupindex:
+                    start, end = secret_patterns._value_span(match)
                 if start == -1:
                     start, end = match.span()
                 if end > start:
@@ -2838,6 +2865,18 @@ _HOSTILE = {
         16,
         1,
     ),
+    # #3272: the one extent capture and its judge. Keys that each open a list
+    # or a quote that never closes; a list of escaped or unclosed quotes; a
+    # long exempt list and a long read one, each judged element by element;
+    # a run of closers after a quoted value; a list whose elements are keys.
+    "extent-unclosed-lists": (lambda n: "password: [a " * n, 64, 1),
+    "extent-unclosed-quotes": (lambda n: 'password: "x ' * n, 64, 1),
+    "extent-list-escaped-quotes": (lambda n: "password: [" + '"\\' * n, 128, 1),
+    "extent-list-unclosed-quotes": (lambda n: "password: [" + '"a,' * n, 128, 1),
+    "extent-exempt-list": (lambda n: "password: [" + "<a>," * n + "]", 128, 1),
+    "extent-read-list": (lambda n: "password: [" + "a," * n + "]", 128, 1),
+    "extent-closer-run": (lambda n: 'password: "a"' + "]" * n + "x", 256, 1),
+    "extent-list-of-keys": (lambda n: "password: [" + "token: a, " * n + "]", 32, 1),
 }
 
 
@@ -3613,6 +3652,8 @@ _PACK = (
 #: A suffixed key (#3201) adds three, code and an awk program, not secrets.
 #: The view of #3229 adds one: a placeholder a `sed` expression glues `/'` to,
 #: after the key a `.*/` run swallowed, as main reads that key on its own.
+#: The judge (#3272) drops one: `false` before a code span's backtick is a
+#: status word, judged without its trailing punctuation.
 _KEYED_ON_THE_PACK = [
     ("aws-iam-role-assumption-failure.md", 417, "TOKEN", "file://token.jwt"),
     ("aws-secrets-manager-throttling.md", 146, "SECRET", "cache.get_secret_string('my-secret-name')"),
@@ -3624,13 +3665,12 @@ _KEYED_ON_THE_PACK = [
     ("datadog-agent-no-metrics.md", 145, "API_KEY", '$DD_API_KEY"'),
     ("efs-mount-failure.md", 51, "TOKEN", '$TOKEN"'),
     ("eks-cluster-authentication.md", 26, "TOKEN", "AccessDenied:"),
-    ("k8s-rbac-forbidden.md", 369, "TOKEN", "false`"),
     ("prometheus-high-cardinality.md", 141, "API_KEY", "..."),
     ("terraform-plan-failures.md", 181, "SECRET", '"$2"\\nAWS_SESSION_TOKEN="$3}\')'),
 ]  # fmt: skip
 
 
-def test_the_keyed_families_read_thirteen_spans_of_the_shipped_bodies():
+def test_the_keyed_families_read_twelve_spans_of_the_shipped_bodies():
     keyed = tuple(p for p in SECRET_PATTERNS if p.names_a_value)
     bodies = sorted(_PACK.rglob("*.md"))
     assert len(bodies) == 91

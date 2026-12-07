@@ -80,28 +80,13 @@ RECAPTURE = (
 )
 
 #: Main's own idempotency failures: each with its issue, the sets it fails
-#: in and the replace shapes it fails in there. The last three fail in the
-#: bare shape only because ``_REFERENCE``, the reference exemption, has no
-#: bare ``[REDACTED]``: ``password_old=[REDACTED]"`` is read as a secret on
-#: the second pass, while the placeholder and the marker in the same place
-#: are references (#3272).
+#: in and the replace shapes it fails in there.
 NOT_IDEMPOTENT_ON_MAIN = {
     f"git clone https://glpat-{_GL}@gitlab.com/acme/app.git": (
         "#3270",
         ("secret", "sanitizer"),
         ["marker"],
     ),
-    'password_old=password="xpassword=y z w"': (
-        "#3272",
-        ("secret", "sanitizer"),
-        ["bare"],
-    ),
-    "password_old='apassword=\"b' c d\"": (
-        "#3272",
-        ("secret", "sanitizer"),
-        ["bare"],
-    ),
-    'token_old=password2="a b c"': ("#3272", ("secret", "sanitizer"), ["bare"]),
 }
 
 
@@ -379,29 +364,33 @@ def test_a_shape_newly_failing_on_a_failing_text_is_refused(tmp_path):
 def test_diff_refuses_a_shape_newly_failing_on_a_failing_text(capsys):
     """``_compare`` compares per replace shape too: a head that newly fails
     ``placeholder`` on a text the base fails in ``bare`` only is refused, and
-    the new shape is printed. The head is a stand-in for a grammar whose
-    second pass changes the ``placeholder`` shape. Its pattern sets are its
-    own tuples, and it changes that shape only when given them, so the test
-    fails if ``_compare`` judges the head with the base's patterns."""
+    the new shape is printed. Base and head are stand-ins (#3272 left no text
+    failing ``bare`` alone): each changes its shape on a second pass only
+    when given its own pattern sets, its own tuples, so the test fails if
+    ``_compare`` judges one with the other's patterns."""
     text = 'token_old=password2="a b c"'
-    assert failing_shapes(text, SECRET_PATTERNS, redact_spans) == ["bare"]
-    # Copies, not the base's objects: ``tuple()`` of a tuple returns it.
-    head_secret = tuple(list(SECRET_PATTERNS))
-    head_sanitizer = tuple(list(SANITIZER_PATTERNS))
 
-    def head_redact(text, patterns, replace):
-        own = patterns is head_secret or patterns is head_sanitizer
-        if own and replace.__name__ == "placeholder":
-            return text + "."  # a second pass changes the placeholder shape
-        return redact_spans(text, patterns, replace)
+    def stand_in(failing: str) -> types.SimpleNamespace:
+        secret, sanitizer = tuple(list(SECRET_PATTERNS)), tuple(
+            list(SANITIZER_PATTERNS)
+        )
 
-    head = types.SimpleNamespace(
-        SECRET_PATTERNS=head_secret,
-        SANITIZER_PATTERNS=head_sanitizer,
-        find_redaction_spans=find_redaction_spans,
-        redact_spans=head_redact,
-    )
-    assert grammar_bar._compare(secret_patterns, head, [(text, text, None)], quote=True)
+        def redact(text, patterns, replace):
+            own = patterns is secret or patterns is sanitizer
+            if own and replace.__name__ == failing:
+                return text + "."  # a second pass changes this shape
+            return redact_spans(text, patterns, replace)
+
+        return types.SimpleNamespace(
+            SECRET_PATTERNS=secret,
+            SANITIZER_PATTERNS=sanitizer,
+            find_redaction_spans=find_redaction_spans,
+            redact_spans=redact,
+        )
+
+    base, head = stand_in("bare"), stand_in("placeholder")
+    assert failing_shapes(text, base.SECRET_PATTERNS, base.redact_spans) == ["bare"]
+    assert grammar_bar._compare(base, head, [(text, text, None)], quote=True)
     assert f"idempotency: {text!r} (placeholder)" in capsys.readouterr().out
 
 
