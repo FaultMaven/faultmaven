@@ -330,11 +330,14 @@ _ESCAPED_QUOTED = r"""\\"(?P<escaped>(?:\\\\\\[^\r\n]|\\[^"\r\n]|[^\\"\r\n])*+)\
 _QUOTED = r"""(?P<vq>["'])(?P<quoted>(?:\\[^\r\n]|(?!(?P=vq))[^\\\r\n])*+)(?P=vq)"""
 #: A bracketed one-line list: marks, quoted elements and other characters
 #: up to the first `]` outside them. A quote that does not close on the line,
-#: or a `[` that is not a mark, ends the list form (an unclosed list is a
-#: run; nesting is not tracked), so each character is read once.
+#: or a `[` that is not a mark, inside a quoted element too, ends the list
+#: form (an unclosed list is a run; nesting is not tracked): an attempt reads
+#: no further than the next `[`, where the next key's list would start, so
+#: keys that each open a list cost a line once, not once each.
 _LIST = (
-    rf"""\[(?P<listed>(?:{_BRACKET_MARK}|"(?:\\[^\r\n]|[^"\\\r\n])*+(?:"|(?![^\r\n]))"""
-    r"""|'[^'\r\n]*+(?:'|(?![^\r\n]))|[^\]\["'\r\n])*+)\]"""
+    rf"""\[(?P<listed>(?:{_BRACKET_MARK}"""
+    rf"""|"(?:\\[^\r\n\[]|{_BRACKET_MARK}|[^"\\\r\n\[])*+(?:"|(?![^\r\n]))"""
+    rf"""|'(?:{_BRACKET_MARK}|[^'\r\n\[])*+(?:'|(?![^\r\n]))|[^\]\["'\r\n])*+)\]"""
 )
 #: The value's extent (the extent rule): a quoted value or a list, its
 #: content the span when its tail delimits it (``delimited``), else with the

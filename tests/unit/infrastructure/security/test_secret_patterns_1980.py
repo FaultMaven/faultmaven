@@ -2877,6 +2877,19 @@ _HOSTILE = {
     "extent-read-list": (lambda n: "password: [" + "a," * n + "]", 128, 1),
     "extent-closer-run": (lambda n: 'password: "a"' + "]" * n + "x", 256, 1),
     "extent-list-of-keys": (lambda n: "password: [" + "token: a, " * n + "]", 32, 1),
+    # Keys that each open a list whose quoted element never closes on the
+    # line: an attempt stops at the next `[`, so the line is read once.
+    "extent-keys-escaped-lists": (lambda n: 'token: [\\"' * n, 64, 1),
+    "extent-keys-quoted-lists": (
+        lambda n: "password: [" + 'x, password: ["a\\"' * n,
+        64,
+        1,
+    ),
+    "extent-keys-single-quoted-lists": (
+        lambda n: "password: [" + "x, password: ['a" * n,
+        64,
+        1,
+    ),
 }
 
 
