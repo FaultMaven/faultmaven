@@ -218,7 +218,7 @@ The agent proposes a concrete action (command, config change, rollback). The use
 
 There is no separate confirmation turn. The agent proposes, the user acts (or doesn't), and the system infers.
 
-**Urgency handling**: If the agent detects active production impact during DIAGNOSIS, it should offer a mitigation action: "This is impacting production right now. I'd suggest [specific temp fix] to stabilize things while we investigate the root cause."
+**Urgency handling**: Relief does not wait for the cause (lifecycle §2.1 Axis B, §2.3). Once the problem is verified, while it is ongoing and hurting users or production (the record's `SEVERITY` and `TEMPORAL_STATE` in `<problem_context>`) and no fix in hand closes the gap this session, the agent offers a mitigation whatever the root-cause progress: "This is impacting production right now. I'd suggest [specific temp fix] to stabilize things while we investigate the root cause." The offer states its limits and risks and that root-cause work continues. It is not made while the symptom is unverified, under a revision or false-alarm hold, or while a mitigation is pending or in place; a declined offer is recorded as a `user_context` journal entry and is not repeated unless root-cause work stalls or the impact worsens.
 
 ### 3.3 MITIGATION Stage
 

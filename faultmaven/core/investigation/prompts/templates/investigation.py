@@ -272,7 +272,9 @@ Entry types:
 - decision: An investigative direction chosen and why
 - user_context: Important context the user provided (not evidence itself)
 - ruled_out: A hypothesis or direction eliminated and why
-- blocker: Something blocking progress
+- blocker: A check the case's evidence shows cannot run here, quoting the item
+  and the reason (a refusal in words is the need's obtainability=unobtainable,
+  not a blocker)
 - milestone: A milestone reached with key supporting fact
 
 Each entry is max 200 characters — distill to the essential insight.

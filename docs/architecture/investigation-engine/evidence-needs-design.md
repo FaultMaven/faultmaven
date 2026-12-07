@@ -1102,10 +1102,13 @@ rather than in a post-generation validator.
 
 A check the case's evidence shows cannot run here (`jcmd` absent from a
 minimal JRE image, an admission policy denying a debug container) is an
-environment limit. Its carrier is a journal entry of type `blocker`, naming
-the check and the reason, written on the turn the failure is seen, also when
-`missing_critical_data` (a one-turn signal) is raised. When no source still
-available can supply a `causal_verification` need's data, that need is set
+environment limit. Its carrier is a journal entry of type `blocker`, quoting
+the item and the reason, written on the turn the failure is seen, also when
+`missing_critical_data` (a one-turn signal) is raised. A refusal in words is
+not an environment limit: it is carried by the need's
+`obtainability=unobtainable`, and covers only what it names (the item and its
+rewordings, or the boundary it states; `agent-behavioral-rules.md` Rule 4).
+When no source still available can supply a `causal_verification` need's data, that need is set
 `obtainability=unobtainable` (`insufficient-evidence-handling.md` §5.3). A RUN
 card never reaches the pool, so the journal entry is the limit's one carrier;
 history never is, for the reason §9.7 gives.

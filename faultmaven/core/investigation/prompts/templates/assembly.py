@@ -242,6 +242,15 @@ def _hypothesis_cue_emphasis(cue: bool) -> str:
     )
 
 
+#: The relief pointer both cause zones end on (#3319): it reads no state of
+#: its own, only the record's lines the relief rule names.
+_RELIEF_FOCUS = """
+Relief does not wait for the cause: while <problem_context> shows SEVERITY
+critical or high with TEMPORAL_STATE ongoing and <pending_action> holds no
+MITIGATION, apply URGENCY RECOGNITION's relief rule, its exceptions included.
+"""
+
+
 def _get_diagnosis_focus_emphasis(zone: FocusZone) -> str:
     """The focus emphasis of a diagnosing case's zone (Framework §8.5).
 
@@ -327,7 +336,7 @@ It does mean two things about evidence:
 Retract symptom_verified only if the symptom CLAIM itself turns out to be
 wrong — misread data, the wrong system, an artefact — not because the problem
 is not occurring at this moment.
-"""
+""" + _RELIEF_FOCUS
     elif zone == FocusZone.CAUSE:
         return """
 **INVESTIGATION PROGRESS: Root cause analysis**
@@ -345,7 +354,7 @@ problem actually is, send the revised_problem_statement for the user to
 confirm, or problem_invalidated if it was never present. (The problem merely
 not occurring right now is NOT that: an existing problem is investigable
 whether or not it is currently firing.)
-"""
+""" + _RELIEF_FOCUS
     elif zone == FocusZone.SOLUTION:
         return """
 **INVESTIGATION PROGRESS: Solution needed**

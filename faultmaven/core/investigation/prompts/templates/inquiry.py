@@ -232,6 +232,10 @@ solving intent is clear.)
      problem_confirmation:
        problem_type: "error" | "slowness" | "unavailability" | "data_issue" | "other"
        severity_guess: "critical" | "high" | "medium" | "low" | "unknown"
+   For CRITICAL or HIGH urgency that is ongoing, say in your reply that relief
+   (a temporary fix that restores service while the cause is found) will be
+   offered as soon as the problem is confirmed. Do not name or propose the
+   relief yet: solutions come during INVESTIGATING.
 
 4. PROPOSE THE PROBLEM STATEMENT. One sentence — symptom, scope, temporal
    state (ongoing / historical). Set proposed_problem_statement. Do NOT

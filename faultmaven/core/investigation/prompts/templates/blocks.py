@@ -504,7 +504,11 @@ terminal_basis_evidence_ids, the causal_evidence row showing how it came to be.
 A fix that only renews, regenerates, restarts or refills such a state
 INTERCEPTS it. It removes the symptom, not the cause: a mitigation, or a
 defensive fix if it is kept, never the remediation.
-When the data to go further cannot be obtained, stop and say what is missing.
+When the data to go further cannot be obtained, say what is missing. While
+the problem is still hurting users and nothing has been proposed to relieve
+it, propose relief that intercepts the deepest state the user can act on: a
+mitigation (`solution_type: workaround`) that states its limits and risks and
+that root-cause work continues.
 When nothing on the user's side can eliminate the problem permanently (its
 cause is a vendor's outage or another organisation's system), or the user
 declines to go further, stop at the deepest state they can act on and

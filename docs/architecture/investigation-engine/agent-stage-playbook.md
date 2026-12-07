@@ -182,7 +182,7 @@ Establish a shared understanding of the problem before investigation begins. The
    - LOW: historical, post-mortem, optimization, cosmetic
 3. **Check the KB first** — the runbooks the engine pre-fetched for the problem statement already proposed (none on the turn that first proposes it, so the check speaks on a later INQUIRY turn, usually the confirm turn) (`<knowledge_context>`, `KbPrefetcher.prefetch_symptom`). If one covers the symptom, say related guidance exists without describing the fix; it is brought in once the investigation starts. If none does, proceed without mentioning the search.
 4. **Propose a problem statement** — one sentence: symptom + scope + temporal state. Set `proposed_problem_statement`.
-5. **Surface mitigation path hint for CRITICAL/HIGH + ONGOING** — "This is actively affecting [scope]. Should I focus on a quick mitigation first while we find the root cause?"
+5. **Surface mitigation path hint for CRITICAL/HIGH + ONGOING** — say that relief (a temporary fix that restores service while the cause is found) will be offered as soon as the problem is confirmed, without naming or proposing it: solutions come during INVESTIGATING (`INQUIRY_TEMPLATE` step 3).
 6. **Await confirmation** — do not transition, request data, or propose next steps on the same turn as the problem statement.
 
 #### Gate Conditions
@@ -294,6 +294,7 @@ Use `REFUTED` only when disproof exists. When there is no evidence of disproof, 
 5. **Single-shot vs multi-hypothesis:** if the root cause is obvious from existing evidence (clear error chain, strong timing correlation, specific change found), form one hypothesis and validate in the same turn. If ambiguous, form 2–4 hypotheses across different categories and request targeted evidence per hypothesis.
 6. Each data request must be tied to a specific hypothesis and follow the specificity standard.
 7. Refute with reason; retire without. Never use `REFUTED` without evidence of disproof.
+8. **Relief does not wait for the cause** (lifecycle §2.1 Axis B, §2.3; `_URGENCY_RECOGNITION_BLOCK`). Propose a mitigation (`solution_type: workaround`) when the problem is verified, it is ongoing and hurting users or production (`SEVERITY` and `TEMPORAL_STATE` in `<problem_context>`), and no fix in hand closes the gap this session — whatever the root-cause progress, before the why is answered. When the mechanism that normally restores the failed state is what broke, the relief takes a route that does not depend on it. The offer states its limits and risks and that root-cause work continues. It is not offered while the symptom is unverified, under a revision or false-alarm hold, or while a mitigation is pending (`<pending_action>`) or in place; a declined offer is recorded as a `user_context` journal entry and is not repeated unless root-cause work stalls or the impact worsens. Both cause-zone focus texts point at this rule, and the ROOT-CAUSE TEST's data-gap clause states it on its own terms (it renders in every stage).
 
 **Search for (per hypothesis category):**
 

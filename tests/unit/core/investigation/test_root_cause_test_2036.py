@@ -183,7 +183,7 @@ def test_the_worked_example_does_not_stop_at_the_expiry():
     )
     assert 'produces:"cn_...certexpired"' in example
     assert "hypotheses_to_update" in example
-    assert "Renewing the cert by hand is now the mitigation" in example
+    assert "Renewing the cert by hand stays the mitigation" in example
     # The new root passes the floor of clause (b) itself.
     assert "the change log shows how it came to be, one manual edit" in example
     assert "no row shows a mechanism that repeats it" in example
