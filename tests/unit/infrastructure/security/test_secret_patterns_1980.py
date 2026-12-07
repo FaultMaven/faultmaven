@@ -2029,14 +2029,16 @@ def test_a_run_of_underscores_or_dashes_before_the_separator_is_read(text):
 def test_each_family_reads_a_suffix_after_mains_patterns():
     """#3201: each keyed family is main's three patterns (its block pattern
     with #3224's exemption), then its three suffix patterns, so main's wins a
-    tie (`password_=x` is read by both, once)."""
+    tie (`password_=x` is read by both, once). The family the table adds
+    (#3276) follows, all second-phase."""
     families = [
         i for i, p in enumerate(SECRET_PATTERNS) if p.names_a_value and p.then is None
     ]
-    assert len(families) == 30
-    for start in families[::6]:
+    assert len(families) == 33
+    assert all(SECRET_PATTERNS[i].second_phase for i in families[30:])
+    for start in families[:30:6]:
         six = SECRET_PATTERNS[start : start + 6]
-        assert [p.suffix for p in six] == [False] * 3 + [True] * 3
+        assert [p.second_phase for p in six] == [False] * 3 + [True] * 3
         assert len({(p.entity_type, p.triggers) for p in six}) == 1
         assert [p.scope for p in six] == ["keyed", "line", "block"] * 2
     assert _spans("password_=Tr0ub4dor") == [("PASSWORD", "Tr0ub4dor")]
@@ -2108,7 +2110,7 @@ def _covered(text: str, patterns) -> set:
 
 def _mains(patterns) -> tuple:
     """The set without its suffix patterns: main's, in main's order."""
-    return tuple(p for p in patterns if not p.suffix)
+    return tuple(p for p in patterns if not p.second_phase)
 
 
 #: Lines a one-pass union of main's and the suffix patterns loses a span main
@@ -2153,7 +2155,7 @@ def test_the_suffix_read_never_narrows_mains(patterns):
     mains = _mains(patterns)
     lost = [t for t in _oracle_texts() if _covered(t, mains) - _covered(t, patterns)]
     assert lost == [], lost[:3]
-    union = tuple(dataclasses.replace(p, suffix=False) for p in patterns)
+    union = tuple(dataclasses.replace(p, second_phase=False) for p in patterns)
     assert [
         text for text in _UNION_LOSSES if _covered(text, mains) - _covered(text, union)
     ] == _UNION_LOSSES[: 1 if patterns is SANITIZER_PATTERNS else 0]
@@ -2168,7 +2170,7 @@ def test_each_pattern_set_gets_its_own_phases():
         spans = find_redaction_spans("password2=hunter2 token: abc", patterns)
         cached = secret_patterns._PHASES[id(patterns)]
         assert cached[0] is patterns
-        assert cached[1] == {i for i, p in enumerate(patterns) if p.suffix}
+        assert cached[1] == {i for i, p in enumerate(patterns) if p.second_phase}
         assert spans == find_redaction_spans("password2=hunter2 token: abc", patterns)
     assert secret_patterns._PHASES[id(sets[2])][2] is None
     assert len({id(secret_patterns._PHASES[id(p)][1]) for p in sets[:2]}) == 2
@@ -2376,7 +2378,7 @@ def _reference_spans(text: str, patterns) -> list:
 
     def scan(view: str) -> None:
         for priority, pattern in enumerate(patterns):
-            if pattern.suffix not in phase:
+            if pattern.second_phase not in phase:
                 continue
             for match in _reference_matches(pattern, view):
                 start, end = match.span(pattern.span_group)

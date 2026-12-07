@@ -139,7 +139,7 @@ def test_each_reading_switched_off_loses_a_named_row(
     assert row not in _differing("secret", SECRET_PATTERNS)
     patterns = SECRET_PATTERNS
     if attribute is None:
-        patterns = tuple(p for p in SECRET_PATTERNS if not p.suffix)
+        patterns = tuple(p for p in SECRET_PATTERNS if not p.second_phase)
     else:
         monkeypatch.setattr(secret_patterns, attribute, value)
     assert row in _differing("secret", patterns), layer
@@ -437,12 +437,27 @@ def test_the_baseline_is_current_for_the_corpus():
 # --- the words fuzz (#3276 part A) -------------------------------------------
 
 
+def _mains(patterns) -> tuple:
+    """Main's reading: every pattern but the family the table adds (#3276),
+    whose others are main's, byte for byte
+    (``test_every_pattern_main_reads_is_byte_identical_to_mains``)."""
+    added = {f.triggers for f, _ in secret_patterns.text_families() if f.added}
+    return tuple(
+        p
+        for p in patterns
+        if not (
+            p.second_phase and p.triggers in added and "passcode" in p.regex.pattern
+        )
+    )
+
+
 def _reading(text: str, keep, extra=()) -> types.SimpleNamespace:
-    """Main's grammar, except on ``text``: its spans there clipped to the
-    indices ``keep`` admits, plus ``extra``. Twins are read by main's own."""
+    """Main's reading (``_mains``), except on ``text``: its spans there
+    clipped to the indices ``keep`` admits, plus ``extra``. Twins are read
+    by main's own."""
 
     def spans(t, patterns):
-        found = find_redaction_spans(t, patterns)
+        found = find_redaction_spans(t, _mains(patterns))
         if t != text:
             return found
         kept = [i for s in found for i in range(s.start, s.end) if keep(i)]

@@ -4,6 +4,8 @@ with main's policy for it in each reader. Census v2 pins each key, with its
 own value, through the three readers at main's reading, and every one-cell
 change the test generates is caught by a census row or the table's rule."""
 
+import hashlib
+
 import pytest
 
 from faultmaven.infrastructure.security import secret_patterns
@@ -41,14 +43,13 @@ def _rows(value, text, extractor, placeholder, keys):
 #: (key, value, the text entity type, the extractor reads it, the dict
 #: placeholder), each at main's reading.
 CENSUS = [
-    *_rows(S, None, False, None, "RABBITMQ_DEFAULT_PASS RABBITMQ_PASS SMTP_PASS DB_PASS "
-           "MAIL_PASS EMAIL_HOST_PASS auth_pass smtp.pass mail.smtp.pass pass PASSCODE "
-           "userpass DB_PSWD bind_pw DB_PW ldap.pw pw PW bindpw TS_AUTHKEY psk _auth "
-           "credentials_file monkey"),
+    *_rows(S, None, False, None, "auth_pass smtp.pass mail.smtp.pass pass userpass DB_PSWD "
+           "bind_pw DB_PW ldap.pw pw PW bindpw TS_AUTHKEY psk _auth credentials_file monkey "
+           "DB_PASS_FILE X_PASS_RATE DB_PASS_OLD DB_PASS2 passcode_old passcode2 db_pass"),
     *_rows("done", None, False, None, "first_pass"),
-    *_rows("http://backend:8080", None, False, None, "nginx_proxy_pass PROXY_PASS"),
+    *_rows("http://backend:8080", None, False, None, "nginx_proxy_pass"),
     *_rows("0.98", None, False, None, "test_pass_rate"),
-    *_rows("12", None, False, None, "TEST_PASS max_pw"),
+    *_rows("12", None, False, None, "max_pw"),
     *_rows("enabled", None, False, None, "ssl_pass_through two-pass"),
     *_rows("all", None, False, None, "tests_pass"),
     *_rows("ok", None, False, None, "health_check.pass"),
@@ -112,6 +113,14 @@ CENSUS = [
     *_rows("monitoring/grafana-admin", "API_KEY", True, _KEY, "api_key"),
     *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "password"),
     *_rows("5123", "SECRET", False, _SEC, "secret-key secret_key secretkey"),
+    # The words the table adds (#3276 part A): upper-case `*_PASS` and
+    # `passcode` where the key ends at the word, every reader alike.
+    *_rows(S, "PASSWORD", True, _PW, "RABBITMQ_DEFAULT_PASS RABBITMQ_PASS SMTP_PASS DB_PASS "
+           "MAIL_PASS EMAIL_HOST_PASS PASSCODE DB_PASS_ user_passcode"),
+    *_rows("http://backend:8080", "PASSWORD", True, _PW, "PROXY_PASS"),
+    *_rows("12", None, False, _PW, "TEST_PASS"),
+    *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "DB_PASS"),
+    *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "DB_PASS"),
 ]  # fmt: skip
 
 
@@ -153,11 +162,11 @@ def test_each_reader_reads_a_key_word_as_main_did(
 
 def _holds_no_value_where_unread(table) -> bool:
     """A column a reader does not read holds no value: a row the key rules
-    and text do not read has no word and no descriptive list."""
+    and text do not read has no word and no descriptive list (a word with
+    none ends its key, #3276)."""
     return all(
-        (w.word is None)
-        == (w.descriptive is None)
-        == (w.text is None and w.extractor is None and w.rule is None)
+        (w.word is None) == (w.text is None and w.extractor is None and w.rule is None)
+        and (w.word is not None or w.descriptive is None)
         for w in table
     )
 
@@ -168,18 +177,27 @@ def test_a_column_a_reader_does_not_read_holds_no_value():
 
 def _parse(expr, at=0):
     """``expr`` (a key word or a descriptive list) as alternatives, each a
-    list of [atom, optional]: an atom is a literal, a `[...]` class (a set)
-    or a `(?:...)` group (its alternatives); `(?!)` is one literal."""
+    list of [atom, optional]: an atom is a literal, a `[...]` class (a set;
+    one holding a range is a literal), a `(?:...)` group (its alternatives),
+    a `(?-i:...)` group (a tuple of its opener and alternatives), or a
+    lookbehind, a literal; `(?!)` is one literal."""
     alts, seq = [], []
     while at < len(expr) and expr[at] != ")":
         if expr.startswith("(?!)", at):
             atom, at = "(?!)", at + 4
-        elif expr.startswith("(?:", at):
-            atom, at = _parse(expr, at + 3)
+        elif expr.startswith("(?<=", at):
+            end = expr.index(")", at)
+            atom, at = expr[at : end + 1], end + 1
+        elif expr.startswith("(?:", at) or expr.startswith("(?-i:", at):
+            opener = expr[at : expr.index(":", at) + 1]
+            atom, at = _parse(expr, at + len(opener))
+            atom = atom if opener == "(?:" else (opener, atom)
             at += 1
         elif expr[at] == "[":
             end = expr.index("]", at)
-            atom, at = set(expr[at + 1 : end]), end + 1
+            body = expr[at + 1 : end]
+            ranged = "-" in body.strip("-")
+            atom, at = expr[at : end + 1] if ranged else set(body), end + 1
         elif expr[at] == "|":
             alts.append(seq)
             seq, at = [], at + 1
@@ -196,6 +214,8 @@ def _show(alts) -> str:
     def atom(a):
         if isinstance(a, set):
             return "[" + "".join(sorted(a, key="_-".find)) + "]"
+        if isinstance(a, tuple):
+            return a[0] + _show(a[1]) + ")"
         return "(?:" + _show(a) + ")" if isinstance(a, list) else a
 
     return "|".join("".join(atom(a) + "?" * o for a, o in seq) for seq in alts)
@@ -219,6 +239,10 @@ def _narrowings(alts):
                 yield from (put([atom - {c}, optional]) for c in sorted(atom))
             if isinstance(atom, list):
                 yield from (put([inner, optional]) for inner in _narrowings(atom))
+            if isinstance(atom, tuple):
+                yield from (
+                    put([(atom[0], inner), optional]) for inner in _narrowings(atom[1])
+                )
 
 
 def _others(value, choices):
@@ -296,7 +320,7 @@ def _rebuilt_sets(full: dict, cut: dict) -> list:
         return secret_patterns._keyed(
             family.entity_type, "|".join(words), family.triggers,
             secret_patterns._TEXT_GUARDS[family.guard],
-            descriptive,
+            descriptive, family.added,
         )  # fmt: skip
 
     swap: dict = {}
@@ -362,3 +386,91 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
     if not _holds_no_value_where_unread(table):
         return
     assert _census_under(tuple(table), monkeypatch) != [tuple(r[2:]) for r in CENSUS]
+
+
+# --- the family the table adds (#3276 part A) -------------------------------------
+
+#: Main's patterns (every one but the added family's), in order: entity type,
+#: expression, flags, triggers and scope, hashed on origin/main 13707a494.
+#: Moves only with a change to a pattern main reads, never with an added one.
+MAINS_DIGEST = "88e68312a93429ce8754ca92d327c10d99f28b8997fcce05576931df1a5e9a2e"
+
+
+def _added(patterns) -> tuple:
+    families = [f for f, _ in secret_patterns.text_families() if f.added]
+    return tuple(
+        p
+        for p in patterns
+        if p.second_phase
+        and any(
+            p.triggers == f.triggers and p.entity_type == f.entity_type
+            for f in families
+        )
+        and "passcode" in p.regex.pattern
+    )
+
+
+def test_every_pattern_main_reads_is_byte_identical_to_mains():
+    """The added family only adds second-phase patterns; each of main's is
+    as main wrote it."""
+    added = _added(SECRET_PATTERNS)
+    assert len(added) == 3 and all(p.second_phase for p in added)
+    rows = [
+        (p.entity_type, p.regex.pattern, p.regex.flags, p.triggers, p.scope)
+        for p in SECRET_PATTERNS
+        if p not in added
+    ]
+    assert hashlib.sha256(repr(rows).encode()).hexdigest() == MAINS_DIGEST
+
+
+def test_an_added_familys_triggers_are_first_phase_keyed_triggers():
+    """So a text holding an added key holds a trigger main's own families
+    read: the swallowed view's triggers stay main's, and it reopens inside an
+    added span at main's own key (#3310's finding A)."""
+    for patterns in (SECRET_PATTERNS, SANITIZER_PATTERNS):
+        first = {
+            p.triggers for p in patterns if not p.second_phase and p.scope == "keyed"
+        }
+        assert {p.triggers for p in _added(patterns)} <= first
+    assert set(secret_patterns._KEY_TRIGGERS) >= {"pass"}
+
+
+def _covered(text, patterns) -> set:
+    return {
+        i for s in find_redaction_spans(text, patterns) for i in range(s.start, s.end)
+    }
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize(
+    "text,value",
+    [
+        ("DB_PASS: '10.0.0.5password2: 12345", "12345"),
+        ("user_passcode: '10.0.0.5password2: 12345", "12345"),
+        ("DB_PASS=10.0.0.5mysql -phunter2", "hunter2"),
+    ],
+)
+def test_a_value_main_reads_after_an_added_key_stays_covered(patterns, text, value):
+    """#3310's finding A and #3201's example, under an added key: what main's
+    patterns cover stays covered, and the sanitizer, which reads the address,
+    covers the value."""
+    mains = tuple(p for p in patterns if p not in _added(patterns))
+    assert _covered(text, patterns) >= _covered(text, mains)
+    if patterns is SANITIZER_PATTERNS:
+        start = text.rindex(value)
+        assert _covered(text, patterns) >= set(range(start, start + len(value)))
+
+
+@pytest.mark.parametrize(
+    "text,read",
+    [
+        ("DB_PASS_=abc", True),  # a trailing separator still ends the key
+        ("DB_PASS-=abc", True),
+        ("--DB_PASS value", False),  # named limit: a flag of the word
+        ("db_pass=abc", False),  # named limit: lower-case pass forms
+        ("DB_PW=abc", False),  # named limit: pw
+        ("DB_PSWD=abc", False),  # named limit: pswd
+    ],
+)
+def test_the_named_limits_are_as_stated(text, read):
+    assert bool(find_redaction_spans(text, SECRET_PATTERNS)) is read
