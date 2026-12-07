@@ -780,11 +780,11 @@ def fallback_relief_line(case: Case, fold: NarrationFold) -> str:
         return f"RELIEF: {PROGRESS_OMITTED} Do not offer relief on this reduced turn."
     kinds = {a.action_type for a in case.proposed_actions or []}
     if outcome.mitigation or InvestigationActionType.MITIGATION in kinds:
-        return "RELIEF: a mitigation was offered on this case; it may await the user's answer or have been declined, so do not offer relief again on this reduced turn."
+        return "RELIEF: a mitigation was offered on this case; it may await the user's answer, have been declined, or be accepted or in place, so do not offer relief again on this reduced turn."
     fix = {"solution_proposed", "solution_accepted"} & set(outcome.milestones_shown)
     if fix or outcome.problem.status != ProblemStatus.VERIFIED:
         return "RELIEF: none is offered on this reduced turn: the problem is not verified, is held for a revised statement or a false alarm, or a fix is in hand."
-    return "RELIEF: no mitigation or fix is in hand. If the verified problem is still hurting users now, propose relief (a mitigation, solution_type workaround) whatever the root-cause progress, stating its limits and risks and that root-cause work continues."
+    return "RELIEF: no mitigation or fix is in hand. If the verified problem is still hurting users now, propose relief (a mitigation, solution_type workaround) whatever the root-cause progress, stating its limits and risks and that root-cause work continues, unless the user has declined relief (see the journal) and that decline still stands: no stall in root-cause work and no worsening the user reported has come since."
 
 
 def _fallback_milestones(fold: NarrationFold) -> str:

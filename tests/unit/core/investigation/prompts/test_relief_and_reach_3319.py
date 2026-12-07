@@ -59,6 +59,7 @@ from faultmaven.core.investigation.prompts.templates.treatment import (
 )
 from faultmaven.modules.case.contracts import (
     InvestigationActionType,
+    JournalEntry,
     MitigationRecord,
     ProblemStatus,
     ProposedAction,
@@ -397,6 +398,78 @@ def _fold_failed(*args, **kwargs):
 def _relief_lines(case) -> list[str]:
     prompt = get_fallback_prompt_for_case(case, "what now?")
     return [ln for ln in prompt.splitlines() if ln.startswith("RELIEF:")]
+
+
+def _stage_and_relief(case) -> tuple[str, str]:
+    prompt = get_fallback_prompt_for_case(case, "what now?")
+    lines = prompt.splitlines()
+    stage = next(ln for ln in lines if ln.startswith("STAGE:"))
+    relief = next(ln for ln in lines if ln.startswith("RELIEF:"))
+    return stage, relief
+
+
+def _settled_mitigation():
+    case = _case()
+    case.progress.mitigation = MitigationRecord(
+        proposed_at_turn=2, accepted=True, verified=True
+    )
+    return case
+
+
+@pytest.mark.parametrize(
+    "build, stage",
+    [
+        (lambda: _case("mitigation"), "STAGE: MITIGATION"),
+        (_settled_mitigation, "STAGE: DIAGNOSIS"),
+    ],
+    ids=["accepted", "settled"],
+)
+def test_the_held_by_offer_line_holds_for_an_accepted_mitigation(build, stage):
+    """The held-by-offer branch also reads an accepted mitigation on the
+    record, so its line states every state that reaches it and claims none
+    the case contradicts."""
+    rendered_stage, line = _stage_and_relief(build())
+    assert rendered_stage == stage
+    assert _HELD_BY_OFFER in line
+    assert (
+        "it may await the user's answer, have been declined, or be accepted or "
+        "in place" in line
+    )
+    assert "may await the user's answer or have been declined, so" not in line
+
+
+def _declined_up_front():
+    case = _case()
+    case.investigation_journal.append(
+        JournalEntry(
+            turn=3,
+            entry_type="user_context",
+            content=(
+                "User declined any workaround or failover; wants only the "
+                "root-cause fix"
+            ),
+        )
+    )
+    return case
+
+
+def test_the_open_line_does_not_ask_for_relief_over_a_standing_decline():
+    """A decline can stand with no MITIGATION action (refused up front, or an
+    offer made in prose); the open line, like the gap clause, holds relief
+    while a decline the journal shows still stands."""
+    case = _declined_up_front()
+    assert not case.proposed_actions
+    prompt = get_fallback_prompt_for_case(case, "what now?")
+    assert "User declined any workaround or failover" in prompt
+    line = fallback_relief_line(case, NarrationFold(case))
+    assert line.startswith(_OPEN)
+    head, _, exception = line.partition(", unless ")
+    assert "propose relief" in head
+    assert exception == (
+        "the user has declined relief (see the journal) and that decline still "
+        "stands: no stall in root-cause work and no worsening the user reported "
+        "has come since."
+    )
 
 
 def test_an_unreadable_record_holds_relief():
