@@ -24,10 +24,12 @@ from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
     find_redaction_spans,
+    redact_spans,
 )
 from faultmaven.modules.knowledge.domain.services.preparation import (
     redact_sensitive_content,
 )
+from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
 from tests.unit.infrastructure.security.test_decoded_reading_3212 import _corpus
 from tests.unit.infrastructure.security.test_swallowed_keys_3229 import _swallowing
 
@@ -145,19 +147,23 @@ def _texts(seed: int) -> list:
 #: ``_decoded_candidates(text, patterns, 0)`` over ``_texts(1)``, captured by
 #: running the module, never typed: ``9b3961a0``'s reading as #3231 changed
 #: it, a quoted value no longer exempt by its first word: run both ways, 18
-#: of the 1,000 texts read differently and none loses a character. A
+#: of the 1,000 texts read differently and none loses a character. #3272's
+#: judge moves 121 more (run both ways): each character no longer covered is
+#: a delimiter, or a value now judged whole as exempt (`null` or `$1` before
+#: a backtick or closing punctuation, `[1, 2]` under a count-guarded key, a
+#: mark). A
 #: candidate's rank, after every pattern (``len(patterns)``), is left out: an
 #: added pattern moves it (#3174). #3291's glued scheme retypes one text's
 #: span (`?.https://user:pw@h…`, PASSWORD to CREDENTIAL_URL), every character
 #: still covered.
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
-        "1d1bdea20cfb50b821da51bd487b9b756df2a830e3b69a621a809d5081314b7e",
-        "70584e3ecc59828448e7760f0f53a88f5c438dc45d1db772300d226cc00e003a",
+        "e626de86fc5f12d92db6c15247458e2a82d603aa02c87f89f877e055c7cd8f8c",
+        "c2c42b43ef0e210ce5ece9d6599881cbf1e7bcf2c933a727019195c6470b9e7b",
     ),
     "sanitizer": (
-        "d2ff1d372ca2595fe730eb3fecfd2a223efc5af7eb0b9ad70e79828d12a6f14a",
-        "3b30b46c4fa3768ffe3b583669280ed6d16cba4f9f5f5c38ded5c307d552c77a",
+        "3a1d96126723e19e1c7cfeb8810b303b97ca2035a1ac446944b84817e3f265a9",
+        "d9ebdb728bce33a7d8a22d3c2eab0881f1713c6b6d781b55bcdc2b92f3e30095",
     ),
 }
 
@@ -226,6 +232,8 @@ def test_a_span_holding_a_9b3961a0_span_keeps_its_type(name):
 
 #: A text that starts inside a literal: a decoded view span starting at 0
 #: once took ``-1`` (``-0`` read as an end), and the whole text stayed in clear.
+#: The raw view now reads the blank between the escaped quotes itself
+#: (#3272), so both views end at 65.
 _AT_ZERO = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij.passwd=passwd:\\" \\"'
 
 
@@ -233,7 +241,7 @@ _AT_ZERO = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij.passwd=passwd:\\" \\
 def test_a_span_at_the_texts_start_stays_inside_it(name):
     patterns = _SETS[name]
     main, new = _main(_AT_ZERO, patterns), _spans(_AT_ZERO, patterns)
-    assert [(s.start, s.end) for s in main] == [(0, 64)]
+    assert [(s.start, s.end) for s in main] == [(0, 65)]
     assert [(s.start, s.end, s.entity_type) for s in new] == [(0, 65, "JWT_TOKEN")]
 
 
@@ -306,8 +314,10 @@ def test_the_stated_limits_read_as_9b3961a0(name, text):
 
 # --- P3: a second pass changes nothing ---------------------------------------
 
-#: A decoded view span (the blank) glued to one of 9b3961a0's spans: it joins
-#: that span, so one placeholder stands, as the raw view joins its own.
+#: A decoded view span (the blank) glued to one of 9b3961a0's spans joined
+#: it. The raw view now reads the blank itself, between escaped quotes
+#: (#3272): two touching spans, as ``_merge`` keeps them, which the decoded
+#: view leaves as they are, and a second pass changes nothing.
 _BS = "\\" * 15
 _TOUCHING = "PASSWORD" + _BS + '":?password: ' + _BS + '" ' + _BS + '"' + "\\" * 3 + '"'
 
@@ -329,13 +339,13 @@ def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_span_glued_to_a_9b3961a0_span_joins_it(name):
+def test_a_span_touching_a_9b3961a0_span_reads_as_the_raw_view(name):
     patterns = _SETS[name]
     main, new = _main(_TOUCHING, patterns), _spans(_TOUCHING, patterns)
-    assert [(s.start, s.end + (s is main[-1])) for s in main] == [
-        (s.start, s.end) for s in new
-    ]
-    assert _TOUCHING[new[-1].end - 1] == " "
+    assert new == main
+    assert _TOUCHING[new[-1].start : new[-1].end] == " " == _TOUCHING[52]
+    assert new[-2].end == new[-1].start
+    assert failing_shapes(_TOUCHING, patterns, redact_spans) == []
 
 
 # --- P4: cost ----------------------------------------------------------------

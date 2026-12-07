@@ -45,11 +45,12 @@ from typing import (
 # except where a pattern names a `secret` group, which then is the span: a
 # keyed secret's value (`password=<…>`, the key in clear), a bearer or basic
 # credential. A value that is a provider token takes the token's own type, so
-# one secret has one placeholder however it is written. A keyed value is the
-# whole run after its separator, as main read it, unless the WHOLE value is a
-# word from a closed list each of whose entries a negative line needs, or a
-# reference (`${VAR}`, a placeholder): nothing of a secret is left in clear
-# (the #2021 review, round 3).
+# one secret has one placeholder however it is written. A keyed value is read
+# by one extent rule (a quoted value or a list, its content the span when its
+# tail delimits it, else a run to the first blank) and judged whole, after the
+# match, by one exemption rule (#3272): a word from a closed list each of
+# whose entries a negative line needs, or a reference (`${VAR}`, a placeholder,
+# a mark a pass wrote). A value that only starts with one is a secret.
 #
 # Every pattern runs in time linear in the text: no quantifier can re-split
 # what it read (possessive or atomic where it could), no attempt reads past
@@ -158,49 +159,54 @@ class RedactionSpan:
     entity_type: str
 
 
+# --- one mark grammar: what a pass writes (#3272) ---------------------------
+
+#: The words a case title's scrub writes in brackets for a value it cut
+#: (``_sanitize_title_content`` writes them from here).
+TITLE_MARKS = ("email", "phone", "ip", "url", "path")
+#: The types a placeholder carries (``<TYPE_digest>``, ``redaction.py``):
+#: every type this module's patterns give a span, and the default entity
+#: list's (``Settings.entities_to_protect``). A title's scrub writes each
+#: lower-cased in brackets (``<API_KEY_…>`` → ``[api_key]``, ``_type_marker``).
+#: A type configured beyond the default list is a named limit: its title mark
+#: is text. ``test_every_placeholder_type_is_a_mark`` pins both sources.
+PLACEHOLDER_TYPES = (
+    "API_KEY", "AWS_ACCESS_KEY", "AWS_SECRET_KEY", "BASIC_AUTH", "BEARER_TOKEN",
+    "CREDENTIAL_URL", "DATABASE_URL", "GITHUB_TOKEN", "GITLAB_TOKEN",
+    "IP_ADDRESS", "JWT_TOKEN", "MAC_ADDRESS", "PASSWORD", "PRIVATE_KEY",
+    "K8S_SECRET", "SECRET", "SLACK_TOKEN", "TOKEN",
+    "CREDIT_CARD", "CRYPTO", "EMAIL_ADDRESS", "IBAN_CODE", "PHONE_NUMBER",
+    "MEDICAL_LICENSE", "US_BANK_NUMBER", "US_DRIVER_LICENSE", "US_ITIN",
+    "US_PASSPORT", "US_SSN",
+)  # fmt: skip
+_MARK_WORDS = "|".join(TITLE_MARKS + tuple(t.lower() for t in PLACEHOLDER_TYPES))
+#: What a pass writes, one grammar for every reader (the keyed judge, the
+#: reference rule, the suffix's index refusal, the MySQL and list readers,
+#: the block exemption): `[REDACTED]`, `[REDACTED:type]`, `[TYPE_REDACTED]`
+#: and a title's `[mark]` (``TITLE_MARKS`` and ``PLACEHOLDER_TYPES``
+#: lower-cased), case-sensitive, as written. Any other bracketed word is text:
+#: `password: [hunter2]` and `password: [info]` are secrets.
+_BRACKET_MARK = (
+    rf"(?-i:\[(?:REDACTED(?::[a-z][a-z0-9_]*)?|[A-Z][A-Z0-9_]*_REDACTED"
+    rf"|(?:{_MARK_WORDS}))\])"
+)
+#: A mark, or a placeholder (``<PASSWORD_ab12>``) and a raw `<password>`: the
+#: MySQL and list readers' (a keyed value's is ``_REFERENCE``'s, ASCII).
+_PLACEHOLDER = rf"(?:<[A-Za-z][\w-]*>|{_BRACKET_MARK})"
+
+
 # --- value grammar for `key <separator> value` secrets -----------------------
 
-#: Where a quoted value's closing quote must stand for the quotes to delimit
-#: it: before closing punctuation and whitespace or the end of the text, or
-#: before closing punctuation and the next item (`{"password":"x","u":1}`).
-#: Otherwise (`"ab"cd`) the value is the whole run, quotes and all.
+#: Where a quoted argument's closing quote must stand for the quotes to
+#: delimit it, in the MySQL reader (``_COMMAND_VALUE``): before closing
+#: punctuation and whitespace or the end of the text, or before closing
+#: punctuation and the next item.
 _QUOTED_END = r"""(?=[,;)\]}]*+(?:\s|\Z)|[,;)\]}]++["'{\[(])"""
-#: Where an unquoted value ends: whitespace or the end of the text, after
-#: closing punctuation and quotes — the run ``_merge`` leaves after a provider
-#: token (``_TRAILING_PUNCTUATION``), so `token=<JWT_TOKEN_…>.` written by one
-#: pass is a whole reference to the next.
+#: Closing punctuation and quotes: what ``_merge`` leaves after a provider
+#: token (``_TRAILING_PUNCTUATION``), so a block of a placeholder and it is
+#: what a pass wrote (``_keyed_block_scalar``).
 _CLOSING = r"""[,;.)\]}'"]"""
 _VALUE_END = rf"{_CLOSING}*(?:\s|\Z)"
-
-
-#: A marker a pass wrote, in the shapes and case passes write (`[REDACTED]`,
-#: `[REDACTED:type]`, a title's `[type]`, `[TYPE_REDACTED]`): `[ERROR]` is
-#: not one, a lowercase `[info]` has the shape. Each, after a closing quote
-#: and its closing punctuation, keeps a quoted value whose first word is
-#: exempt from being read (`"no way out"}[REDACTED]`). ``_PLACEHOLDER`` adds
-#: a placeholder, a raw `<password>` too; as main read them, a command line's
-#: `-p` value that is one is read past, and a quoted value whose first word is
-#: one stays exempt (`"<a> b c"`, #3231), except `[REDACTED]`: main read it
-#: in both places (`-p[REDACTED]`, `"[REDACTED] x"`).
-_PASS_MARK = (
-    r"(?-i:\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\]"
-    r"|\[REDACTED\])"
-)
-_PLACEHOLDER = rf"(?:<[A-Za-z][\w-]*>|{_PASS_MARK})"
-#: A closing quote that delimits the value: a marker a pass wrote after it is
-#: not the next item (`"*** null"}[REDACTED:ip_address]`), so the reading
-#: holds on a second pass.
-_DELIMITS = rf"{_QUOTED_END}(?![,;)\]}}]++{_PASS_MARK})"
-#: Read once where a keyed value starts, before every guard: the quote it
-#: opens with (``vq``), and whether that quote delimits a closed value
-#: (``delimits``), unless what a pass wrote follows it.
-_IN_VQ = r"(?!(?P=vq))(?:\\[^\r\n]|[^\\\r\n])"
-_QUOTE_READ = (
-    rf"""(?:(?=(?P<vq>["'])))?+(?:(?!(?P=vq){_PLACEHOLDER})"""
-    rf"(?=(?P=vq)(?:{_IN_VQ})++(?P=vq){_DELIMITS})(?P<delimits>))?+"
-)
-#: The guards' run arm takes an opening quote only where it does not delimit.
-_RUN_QUOTE = r"""(?(delimits)(?!)|["']?)"""
 
 
 def _spaced(part: str) -> str:
@@ -213,45 +219,36 @@ def _spaced(part: str) -> str:
 
 
 def _not_the_whole_value(shape: str, end: str = _VALUE_END) -> str:
-    """Not a value that IS ``shape``: quoted, the whole quoted text as
-    ``_VALUE`` delimits it; else the whole run, to ``end``, from a quote only
-    where it delimits nothing or before what a pass wrote: the first word of
-    `"no way out"` is not the value (#3231). A value that only starts with
-    ``shape`` is not exempt: `password=${{x` and `password=<a>b` are secrets
-    (#1980 review)."""
+    """The MySQL reader's exemption (``_COMMAND_VALUE``), until its quoted
+    arguments take the keyed extent (#3272's S2b): not a value that IS
+    ``shape``, quoted whole, or a run to ``end`` from an optional quote."""
     return (
         rf"""(?!"(?:{shape})"{_QUOTED_END}|'(?:{shape})'{_QUOTED_END}"""
-        rf"""|{_RUN_QUOTE}(?:{shape}){end})"""
+        rf"""|["']?(?:{shape}){end})"""
     )
 
 
 #: A value that REFERS to a secret instead of holding one: a shell or GitHub
 #: Actions variable (`${VAR}`, `${{ secrets.X }}`), a command substitution
 #: (`$(vault read …)`), a template expression (`{{ .Values.x }}`), a
-#: documentation placeholder (`<your-password>`), a placeholder or marker a
-#: redaction pass wrote (`<PASSWORD_ab12>`, `[REDACTED:password]`, a title's
-#: `[password]`, a sanitized dict's `[PASSWORD_REDACTED]` — so a second pass
-#: over redacted text changes nothing), or a
-#: SQL bind parameter (`?`, `$2`, `:pwd`, `%s`). A spaced expression's value
-#: is its opening (`${{`, `{{`, `$(vault`). Markers and bind names are
-#: matched case-sensitively, as written. A bare `$NAME` is not on the list: a
-#: real secret can start with `$`.
+#: documentation placeholder (`<your-password>`), a placeholder or mark a
+#: redaction pass wrote (``_BRACKET_MARK``, so a second pass over redacted
+#: text changes nothing), or a SQL bind parameter (`?`, `$2`, `:pwd`, `%s`).
+#: A spaced expression's value is its opening (`${{`, `{{`, `$(vault`). Marks
+#: and bind names are matched case-sensitively, as written. A bare `$NAME` is
+#: not on the list: a real secret can start with `$`.
 _REFERENCE = (
     r"(?:\$\{\{(?:[^\s{}]*\}\})?|\{\{(?:[^\s{}]*\}\})?|\$\{[A-Za-z_][A-Za-z0-9_]*\}"
     r"|\$\((?:(?-i:[a-z][a-z0-9_.-]*)|[^\s()]*\))|<[A-Za-z][A-Za-z0-9_ -]*>"
-    r"|(?-i:\[(?:REDACTED:)?[a-z][a-z0-9_]*\]|\[[A-Z][A-Z0-9_]*_REDACTED\])"
+    rf"|{_BRACKET_MARK}"
     r"|\?|\$[0-9]{1,4}|(?-i::[a-z_][a-z0-9_]*|:[A-Z_][A-Z0-9_]*)|%s"
     r"|%\([A-Za-z_][A-Za-z0-9_]*\)s)"
 )
 #: Quoted, a value that is, whole, one spaced expression is a reference too,
 #: when its opening word is one as main read it, then a blank (`"$(cat /x)"`,
-#: not `"$(/bin/echo x)"`): never exempt where main was not. Only these
-#: ``_REFERENCE`` openings can begin a whole one.
+#: not `"$(/bin/echo x)"`). Only these ``_REFERENCE`` openings can begin one.
 _OPENS = r"(?=(?:\$?\{\{|\$\((?-i:[a-z][a-z0-9_.-]*))\s)"
 _NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE)
-#: Where a keyed value starts, read once: ``_QUOTE_READ``, and not a quoted
-#: spaced expression (above).
-_VALUE_START = rf"{_QUOTE_READ}(?!(?P=vq){_OPENS}{_spaced(_IN_VQ)}(?P=vq){_QUOTED_END})"
 _WHOLE_REFERENCE = re.compile(_REFERENCE, re.IGNORECASE)
 
 
@@ -283,15 +280,10 @@ _NOT_A_STATUS = (
     _not_the_whole_value(_STATUS, r"""["']?[.,;:!?)\]}]*(?:\s|\Z)""")
     + rf"""(?!""{_QUOTED_END})"""
 )
-#: The value, and nothing else: it is the span replaced, so the key and a
-#: quoted value's quotes stay in clear (`id_token=<…>`, `"password": "<…>"`
-#: stays JSON). Quoted, the text between the quotes (a backslash escapes the
-#: next character), when the closing quote ends the value too. Else the
-#: whole run up to whitespace, as main read it — through a quoted part that
-#: has more after it (`'x y'=z`, `"ab"cd`), quote and all, and from an
-#: unterminated quote (`"ab` cd: `"ab`, as main) — an escaped `\n` inside it, a
-#: closing bracket or quote at its end, are all part of the value
-#: (`{"msg": "password: x"}` loses its `"}`; a secret never keeps a tail).
+#: The MySQL reader's value (``_COMMAND_VALUE`` rewrites it), until its
+#: quoted arguments take the keyed extent (#3272's S2b): quoted, the text
+#: between the quotes when the closing quote ends the value; else the whole
+#: run up to whitespace, through a quoted part that has more after it.
 _VALUE_BODY = (
     r"""(?P<quote>["'])?(?P<secret>(?(quote)"""
     r"""(?:\\[^\r\n]|(?!(?P=quote))[^\\\r\n])++"""
@@ -299,7 +291,7 @@ _VALUE_BODY = (
     r"""(?P=run_quote)\S*+|\S++)))"""
     rf"(?(quote)(?P=quote){_QUOTED_END})"
 )
-_VALUE = rf"{_NOT_A_STATUS}{_NOT_A_REFERENCE}{_VALUE_BODY}"
+
 #: A key on its line, then a value: the next line's first token after `=`
 #: with nothing after it on its own line, as main read it (`password=` then
 #: the value) — unless that line starts a key of its own (`USER=bob`, but not
@@ -320,12 +312,58 @@ _WORD = r"(?:[a-z]+|[A-Z][a-z]+|[A-Z]{1,8})"
 _SHORT = r"(?:[a-z]{1,3}|[A-Z][a-z]{0,2}|[A-Z]{2,3})"
 _WORD_RUN = rf"(?:{_WORD}(?:[-_'\[]{_WORD})*|{_SHORT}(?:/{_SHORT}){{1,2}})"
 _PROSE_VALUE = rf"\(?(?:{_WORD_RUN}|[0-9]{{1,3}})[.,;:!?)\]]*(?=\s|\Z)"
-#: A compound key's value that is a count, not a secret: that is how event
-#: counts print (`failed_password=520`, `failed_password: 520`,
-#: `output_token: 30`, #654) — the config extractor's `_NON_SECRET_VALUE_RE`
-#: precedent, cut to what the negative corpora need (its flags are status
-#: words already).
-_NOT_A_COUNT = _not_the_whole_value(r"\d{1,5}")
+# --- the keyed value: one extent, judged whole (#3272) ----------------------
+
+#: A delimiting tail after a closing quote or `]` (the extent rule's tail):
+#: closing quotes and punctuation (`,;.)]}'"` and a backtick) to a blank or
+#: the end; or `,;)]}` then the next item's opener `"'{[(` (`"hunter2","user":
+#: "b"`, and a mark a pass wrote: `"a b"}[REDACTED:ip_address]`). Not a tail
+#: that starts with one quote character quoted in the other, as a shell
+#: writes it inside a word (`'p@ss'"'"''`, ``shlex.quote``'s `'`).
+_DELIMITING_TAIL = (
+    r"""(?!"'"|'"')""" r"""(?:[,;.)\]}'"`]*+(?=\s|\Z)|[,;)\]}]++(?=["'{\[(]))"""
+)
+#: A JSON-escaped quote (`\"`), by escape depth: a deeper `\\\"` is content,
+#: a bare `"` leaves it unclosed; `\'` is not a quote.
+_ESCAPED_QUOTED = r"""\\"(?P<escaped>(?:\\\\\\[^\r\n]|\\[^"\r\n]|[^\\"\r\n])*+)\\\""""
+#: `"` or `'`, a backslash escaping the next character.
+_QUOTED = r"""(?P<vq>["'])(?P<quoted>(?:\\[^\r\n]|(?!(?P=vq))[^\\\r\n])*+)(?P=vq)"""
+#: A bracketed one-line list: marks, quoted elements and other characters
+#: up to the first `]` outside them. A quote that does not close on the line,
+#: or a `[` that is not a mark, inside a quoted element too, ends the list
+#: form (an unclosed list is a run; nesting is not tracked): an attempt reads
+#: no further than the next `[`, where the next key's list would start, so
+#: keys that each open a list cost a line once, not once each.
+_LIST = (
+    rf"""\[(?P<listed>(?:{_BRACKET_MARK}"""
+    rf"""|"(?:\\[^\r\n\[]|{_BRACKET_MARK}|[^"\\\r\n\[])*+(?:"|(?![^\r\n]))"""
+    rf"""|'(?:{_BRACKET_MARK}|[^'\r\n\[])*+(?:'|(?![^\r\n]))|[^\]\["'\r\n])*+)\]"""
+)
+#: The value's extent (the extent rule): a quoted value or a list, its
+#: content the span when its tail delimits it (``delimited``), else with the
+#: rest of its run; or a run to the first blank. A block is
+#: ``_keyed_block_scalar``'s. What it reads is judged after the match
+#: (``_exempt``), never by a lookahead.
+_EXTENT = (
+    rf"(?P<secret>(?:{_ESCAPED_QUOTED}|{_QUOTED}|{_LIST})"
+    rf"(?:(?={_DELIMITING_TAIL})(?P<delimited>)|\S*+)|\S++)"
+)
+#: The exempt shapes a value is judged whole against (the exemption rule):
+#: what every key exempts (a mark or placeholder, a reference, a status word),
+#: and the shapes only some keys or a quoted value exempt.
+_WHOLE_EXEMPT = re.compile(rf"(?:{_REFERENCE}|{_STATUS})", re.IGNORECASE)
+_WHOLE_BRACKET_MARK = re.compile(_BRACKET_MARK)
+_WHOLE_COUNT = re.compile(r"\d{1,5}")
+#: `namespace/name`, each part two or more DNS-label characters (`n/a` is a
+#: status, not a namespace).
+_WHOLE_K8S_REF = re.compile(r"[a-z0-9][-a-z0-9]+/[a-z0-9][-.a-z0-9]+")
+_ANY_CHAR = r"[^\r\n]"
+_WHOLE_SPACED = re.compile(rf"{_OPENS}{_spaced(_ANY_CHAR)}", re.IGNORECASE)
+_RUN_PUNCTUATION = ",;.)]}'\"`"
+#: How many closers an exempt shape can end with (`${{ x }}`, `[REDACTED]`).
+_SHAPE_CLOSERS = 2
+#: A reader's value guard, as an empty group the judge reads.
+_PATH_GUARD, _K8S_GUARD = "(?P<path_guard>)", "(?P<k8s_guard>)"
 #: `=`, or `=>` before whitespace (`"password" => "x"`; a `>` glued to what
 #: follows is the value's: `password=>x9` is the password `>x9`). A spaced
 #: `==` is a comparison (`if password == "":`), not an assignment; a tight
@@ -389,17 +427,12 @@ TOKEN_DESCRIPTIVE = "ttl|policies|type|file|id|count|limit|budget"
 #: (`test_every_extractor_list_entry_is_needed_by_a_negative_key`).
 CREDENTIALS_DESCRIPTIVE = "file|path"
 KEY_DESCRIPTIVE = "ref|name|arn|path|file"
-#: The words a case title's scrub writes in brackets: its marks for a value
-#: it cut (``_sanitize_title_content`` writes them from here), and a
-#: placeholder's type lower-cased (``<PASSWORD_…>`` → ``[password]``). A
-#: suffix's `[…]` holds no `_`, so of the types only the one-word ones can
-#: stand there; refused are this grammar's and the default entity list's
-#: (`CRYPTO`). A placeholder of another one-word type (`<Person_…>`,
-#: `<user_1>`) glued after a secret word becomes an index a second scrub
-#: reads: a named limit, which the disclosure gate covers.
-TITLE_MARKS = ("email", "phone", "ip", "url", "path")
-_ONE_WORD_TYPES = ("password", "secret", "token", "crypto")
-_MARK = rf"(?-i:(?:{'|'.join(TITLE_MARKS + _ONE_WORD_TYPES)})\])"
+#: A title's mark (``_BRACKET_MARK``'s words): a suffix's `[…]` holds no `_`,
+#: so of the types only the one-word ones can stand there. A placeholder of
+#: another one-word type (`<Person_…>`, `<user_1>`) glued after a secret word
+#: becomes an index a second scrub reads: a named limit, which the disclosure
+#: gate covers.
+_MARK = rf"(?-i:(?:{_MARK_WORDS})\])"
 
 
 def key_suffix(descriptive: str) -> str:
@@ -459,13 +492,141 @@ def _suffixed_key(keywords: str, descriptive: str) -> str:
     The empty ``numbered`` group marks a bare key whose
     suffix holds no letter (``password2``, ``password[0]``): it reads as the
     bare key does, a count included; any other takes the count guard
-    (``_SUFFIX_COUNT``), as a compound key does (``token_count: 5123``)."""
+    (``_exempt_content``), as a compound key does (``token_count: 5123``)."""
     _key, bare, compound = _keys(keywords, after="")
     numbered = r"(?:(?![_#.\[\]0-9-]*+[A-Za-z])(?P<numbered>))?+"
     return rf"(?:{bare}{numbered}|{compound}){key_suffix(descriptive)}"
 
 
-_SUFFIX_COUNT = rf"(?(numbered)|{_NOT_A_COUNT})"
+#: The groups the judge reads; a pattern's indices are read once
+#: (``_judge_index``), a group it lacks as 0.
+_JUDGE_GROUPS = ("delimited", "escaped", "quoted", "listed", "secret",
+                 "counted", "numbered", "path_guard", "k8s_guard")  # fmt: skip
+
+
+#: ``_judge_index``'s reading of each pattern, by identity: a pattern's hash
+#: reads its whole compiled program, on every call. The pattern is held, so
+#: its id is not reused.
+_JUDGE_INDEX: Dict[int, Tuple["re.Pattern[str]", Optional[Tuple[int, ...]]]] = {}
+
+
+def _judge_index(pattern: "re.Pattern[str]") -> Optional[Tuple[int, ...]]:
+    """``pattern``'s ``_JUDGE_GROUPS`` indices, or None when it holds no
+    ``_EXTENT``. Each match is judged by index, not by name (#3272's cost)."""
+    entry = _JUDGE_INDEX.get(id(pattern))
+    if entry is not None and entry[0] is pattern:
+        return entry[1]
+    index = pattern.groupindex
+    found = (
+        tuple(index.get(name, 0) for name in _JUDGE_GROUPS)
+        if "delimited" in index
+        else None
+    )
+    _JUDGE_INDEX[id(pattern)] = (pattern, found)
+    return found
+
+
+def _span_of(match: "re.Match[str]", index: Tuple[int, ...]) -> Tuple[int, int]:
+    """``_value_span`` by ``_judge_index``."""
+    if match.start(index[0]) != -1:
+        for group in index[1:4]:
+            if group and match.start(group) != -1:
+                return match.span(group)
+    return match.span(index[4])
+
+
+def _value_span(match: "re.Match[str]") -> Tuple[int, int]:
+    """A keyed match's value (``_EXTENT``): a delimited quoted value's or
+    list's content, else the whole extent, delimiters and run included."""
+    index = _judge_index(match.re)
+    return _span_of(match, index) if index else match.span("secret")
+
+
+def _exempt_content(
+    value: str, match: "re.Match[str]", quoted: bool, index: Tuple[int, ...]
+) -> bool:
+    """Whether ``value`` is, whole, an exempt shape (the exemption rule): a
+    reference, a mark included, or a status word (``_WHOLE_EXEMPT``); empty
+    (`""`, `''`, `[]`: nothing to read); quoted, one spaced expression; a
+    count, for a compound key or a suffix holding a letter; a path under
+    ``path_guard``; a `namespace/name` under ``k8s_guard``."""
+    if not value:
+        return True
+    if _WHOLE_EXEMPT.fullmatch(value) or (quoted and _WHOLE_SPACED.fullmatch(value)):
+        return True
+    counted, numbered, path_guard, k8s_guard = index[5:]
+    if _WHOLE_COUNT.fullmatch(value):
+        return bool(counted and match.start(counted) != -1) or bool(
+            numbered and match.start(numbered) == -1
+        )
+    if path_guard and match.start(path_guard) != -1:
+        return is_path(value)
+    return bool(
+        k8s_guard and match.start(k8s_guard) != -1 and _WHOLE_K8S_REF.fullmatch(value)
+    )
+
+
+def _elements(listed: str) -> List[Tuple[str, bool]]:
+    """A list's elements, split at each `,` outside a quoted element, blanks
+    stripped; a whole quoted one as its content, marked quoted. One read."""
+    elements, start, quote, index = [], 0, "", 0
+    while index < len(listed):
+        char = listed[index]
+        if quote:
+            if char == "\\" and quote == '"':
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == ",":
+            elements.append(listed[start:index])
+            start = index + 1
+        index += 1
+    elements.append(listed[start:])
+    read = []
+    for element in (e.strip() for e in elements):
+        whole = len(element) > 1 and element[0] == element[-1] and element[0] in "\"'"
+        read.append((element[1:-1], True) if whole else (element, False))
+    return read
+
+
+def _exempt(match: "re.Match[str]", index: Optional[Tuple[int, ...]] = None) -> bool:
+    """Whether a keyed match's value is exempt, judged on its whole content
+    (the exemption rule, #3272): a delimited quoted value's content; a
+    delimited list that is empty, a mark, or whose every element is exempt;
+    else the extent, or the run without its trailing punctuation
+    (``_RUN_PUNCTUATION``; `:`, `!` and `?` are not, so `no!` is read): the
+    run less any trailing punctuation, or up to ``_SHAPE_CLOSERS`` of it when
+    each is a `)`, `]` or `}` a shape ends with (`[REDACTED]"}`, `${X}],`)."""
+    index = index or _judge_index(match.re)
+    assert index is not None, "a pattern without _EXTENT is never judged"
+    start, end = _span_of(match, index)
+    value = match.string[start:end]
+    if match.start(index[0]) == -1:
+        bare = value.rstrip(_RUN_PUNCTUATION)
+        if bare == value:
+            return bool(value) and _exempt_content(value, match, False, index)
+        tail = value[len(bare) :]
+        for take in range(_SHAPE_CLOSERS + 1):
+            if take and tail[take - 1 : take] not in (")", "]", "}"):
+                break
+            if (bare or take) and _exempt_content(
+                bare + tail[:take], match, False, index
+            ):
+                return True
+        return _exempt_content(value, match, False, index)
+    if index[3] and match.start(index[3]) != -1:
+        if not value.strip() or _WHOLE_BRACKET_MARK.fullmatch(
+            match.string[start - 1 : end + 1]
+        ):
+            return True
+        return all(
+            _exempt_content(element, match, quoted, index)
+            for element, quoted in _elements(value)
+            if element or quoted
+        )
+    return _exempt_content(value, match, True, index)
 
 
 def _keyed_secret(
@@ -473,18 +634,20 @@ def _keyed_secret(
 ) -> str:
     """``key <separator> value``, for one family of secret-naming keys.
 
-    The span is the VALUE (``_VALUE``): the key stays in clear. The spellings:
+    The span is the VALUE (``_EXTENT``, ``_value_span``): the key stays in
+    clear. A match whose value is exempt, judged whole after the match
+    (``_exempt``), is no match. The spellings:
 
     1. A bare key with ``=``/``=>``, ``:`` (``key:value``, ``key : value``,
        ``key: value``), as a quoted key too (``"key": value``), optionally
        after `_`/`-` (``password_=``, main's spelling): any value but a
-       status word (``_NOT_A_STATUS``) or a reference, on the same line — or,
+       status word or a reference, on the same line — or,
        after ``=`` with nothing after it, on the next (``_NEXT_LINE``; after
        ``:`` that is ``_keyed_on_next_line``'s).
     2. A compound key — ``db_password``, ``clientSecret``, ``PGPASSWORD``,
        ``xpassword``, a keyword glued to whatever precedes it — with the same
-       separators, and a value that is not a count either (``_NOT_A_COUNT``):
-       that is how event counts print (``failed_password: 520`` survives,
+       separators (the empty ``counted`` group), and a value that is not a
+       count either: that is how event counts print (``failed_password: 520`` survives,
        #654).
     3. A command-line flag (``--password value``): a value not shaped like a
        word (``_PROSE_VALUE``), and not a separator (`` : `` is spelling 1's).
@@ -511,13 +674,11 @@ def _keyed_secret(
     )
     if descriptive is not None:
         suffixed = _suffixed_key(keywords, descriptive)
-        return (
-            rf"{suffixed}{separator}{_VALUE_START}{_SUFFIX_COUNT}{value_guard}{_VALUE}"
-        )
+        return rf"{suffixed}{separator}{value_guard}{_EXTENT}"
     return (
         rf"(?:{bare}{separator}|{compound}{separator}(?P<counted>)"
         rf"|(?<=-){key}(?P<flag>)[ \t]++(?![:=])(?-i:(?!{_PROSE_VALUE})))"
-        rf"{_VALUE_START}(?(counted){_NOT_A_COUNT}){value_guard}{_VALUE}"
+        rf"{value_guard}{_EXTENT}"
     )
 
 
@@ -537,15 +698,14 @@ def _keyed_on_next_line(
     key's given ``descriptive``.
     """
     _key, bare, compound = _keys(keywords)
-    key = rf"(?:{bare}|{compound}(?P<compound>))"
-    guard = rf"(?(compound){_NOT_A_COUNT})"
+    key = rf"(?:{bare}|{compound}(?P<counted>))"
     if descriptive is not None:
-        key, guard = _suffixed_key(keywords, descriptive), _SUFFIX_COUNT
+        key = _suffixed_key(keywords, descriptive)
     return (
         r"(?<![^\n])(?=(?P<indent>[ \t]*+)[^\r\n]*?"
         rf"{key}{_KEY_QUOTE}{_COLON}"
         rf"\r?\n(?P=indent)[ \t]++(?!#){_NOT_A_YAML_KEY_OR_ITEM}"
-        rf"{_VALUE_START}{guard}{value_guard}{_VALUE})"
+        rf"{value_guard}{_EXTENT})"
     )
 
 
@@ -558,15 +718,10 @@ _DEEPER = r"(?P=indent)(?(item)[ \t]{2})[ \t]++"
 _BODY_LINE = rf"\r?\n{_DEEPER}[^ \t\r\n][^\r\n]*+"
 
 
-#: What a pass writes in a value's place, in the case it writes it: a
-#: placeholder (``<TYPE_digest>``) or a marker (``[REDACTED:type]``, a
-#: title's ``[type]``, ``[TYPE_REDACTED]``). Read by shape, so raw text of
-#: that shape is one too (`[hunter2],`), as the same-line read keeps
-#: `password: [hunter2],`.
-_WRITTEN = (
-    r"(?-i:<[A-Z][A-Z0-9_]*_[0-9a-f]+>|\[(?:REDACTED:)?[a-z][a-z0-9_]*\]"
-    r"|\[[A-Z][A-Z0-9_]*_REDACTED\])"
-)
+#: What a pass writes in a value's place: a placeholder (``<TYPE_digest>``)
+#: or a mark (``_BRACKET_MARK``). Read by shape, so raw text of that shape is
+#: one too (`<A_0>,`).
+_WRITTEN = rf"(?:(?-i:<[A-Z][A-Z0-9_]*_[0-9a-f]+>)|{_BRACKET_MARK})"
 
 
 def _keyed_block_scalar(keywords: str, descriptive: Optional[str] = None) -> str:
@@ -638,15 +793,11 @@ _PEM_TRUNCATED_BODY = (
 # --- the set -----------------------------------------------------------------
 
 _I = re.IGNORECASE
-#: `namespace/name`, each part two or more DNS-label characters (`n/a` is a
-#: status, not a namespace).
-_NOT_A_K8S_REF = _not_the_whole_value(r"(?-i:[a-z0-9][-a-z0-9]+/[a-z0-9][-.a-z0-9]+)")
 #: A path, the whole value (`PWD=/home/app`, `pwd: ~/src`): the working
 #: directory, not a password — as a title's scrub writes it too, its parts
 #: marked (`PWD=[path][email]`, ``_sanitize_title_content``), so a scrubbed
 #: title stays as it is. `pwd=/x$Q9!` is a password.
 _PATH = r"(?:[/~]|~?(?-i:\[path\]))(?:[\w./@+-]|(?-i:\[[a-z][a-z0-9_]*\]))*+"
-_NOT_A_PATH = _not_the_whole_value(_PATH)
 _WHOLE_PATH = re.compile(_PATH)
 
 
@@ -722,7 +873,7 @@ def _exempt_to(end: str, part: str) -> str:
     return rf"(?:{_PORT}|{_STATUS}|{_REFERENCE}|{_spaced(part)}){end}"
 
 
-#: The value as ``_VALUE`` reads it, but its run is a shell word
+#: The value as ``_VALUE_BODY`` reads it, but its run is a shell word
 #: (``_WORD_PART``): bare characters and whole quoted parts (`-pab'c d'e`,
 #: `\"` ones in a JSON string, #3180), `\` read as a pair, so only an
 #: unescaped `\` before a newline ends it (the continuation: `-pS3cret\`, then
@@ -763,7 +914,6 @@ _COMMAND_VALUE = (
     )
     .replace(f"(?(quote){_Q}{_QUOTED_END})", f"(?(quote)(?:{_Q}{_CLOSED})?)")
     .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
-    .replace(_RUN_QUOTE, r"""["']?""")  # main's run arm: no ``_QUOTE_READ`` here
 )
 #: The next glued `-p<password>`, after the command's other words: on its
 #: line, or after one `\`-newline (between words or after `-p`), so a match
@@ -880,7 +1030,7 @@ class TextFamily(NamedTuple):
 #: A reader's value guard: any value, not a path (``is_path``), or (text
 #: only) not a Kubernetes `namespace/name`.
 ANY, NOT_A_PATH, NOT_A_K8S_REF = "any", "path", "k8s-ref"
-_TEXT_GUARDS = {ANY: "", NOT_A_PATH: _NOT_A_PATH, NOT_A_K8S_REF: _NOT_A_K8S_REF}
+_TEXT_GUARDS = {ANY: "", NOT_A_PATH: _PATH_GUARD, NOT_A_K8S_REF: _K8S_GUARD}
 
 
 class KeyWord(NamedTuple):
@@ -1436,13 +1586,15 @@ def _finditer(
     pattern: RedactionPattern, text: str, pos: int = 0, endpos: Optional[int] = None
 ) -> Iterable["re.Match[str]"]:
     """``pattern.regex.finditer(text, pos, endpos)``, less the matches
-    ``_flag_in_a_word`` drops. After a dropped match the scan resumes one past
+    ``_flag_in_a_word`` drops and the keyed matches whose value the judge
+    exempts (``_exempt``). After a dropped match the scan resumes one past
     its start, so a match it covered is found, as a scan from each hit finds
     it (``_keyed_matches``). A match's chain (``_chained``) is one match: the
     scan resumes at its end."""
     end = len(text) if endpos is None else endpos
     flagged = "flag" in pattern.regex.groupindex
-    if not flagged and pattern.then is None:
+    judged = _judge_index(pattern.regex)
+    if not flagged and pattern.then is None and judged is None:
         return pattern.regex.finditer(text, pos, end)
     matches = []
     walked = [-1, -1]
@@ -1450,7 +1602,9 @@ def _finditer(
         match = pattern.regex.search(text, pos, end)
         if match is None:
             break
-        if flagged and _flag_in_a_word(match, text, walked):
+        if (flagged and _flag_in_a_word(match, text, walked)) or (
+            judged is not None and _exempt(match, judged)
+        ):
             pos = match.start() + 1
             continue
         matches.extend(_chained(pattern, text, match))
@@ -1485,15 +1639,18 @@ def _keyed_matches(
     start — each hit, in order: leftmost first, and the next try from where
     the last match ended, as ``finditer`` does — a chain's last (``_chained``),
     so no hit inside a value a chain read starts another over the same text.
-    A match ``_flag_in_a_word`` drops is no match: the next hit is tried, even
-    inside it."""
+    A match ``_flag_in_a_word`` drops, or whose value the judge exempts
+    (``_exempt``), is no match: the next hit is tried, even inside it."""
     matches = []
     resume = 0
     flagged = "flag" in pattern.regex.groupindex
+    judged = _judge_index(pattern.regex)
     walked = [-1, -1]
     for start in hits:
         if start >= resume:
             match = pattern.regex.match(text, start)
+            if match and judged is not None and _exempt(match, judged):
+                match = None
             if match and not (flagged and _flag_in_a_word(match, text, walked)):
                 matches.extend(_chained(pattern, text, match))
                 resume = matches[-1].end()
@@ -1554,6 +1711,7 @@ def _line_matches(
     matches = []
     line_start = -1
     searched = 0
+    judged = _judge_index(pattern.regex)
     for hit in hits:
         newline = text.rfind("\n", searched, hit)
         start = newline + 1 if newline != -1 else max(line_start, 0)
@@ -1567,7 +1725,7 @@ def _line_matches(
         searched = end
         if text[start:end].rstrip("\r").rstrip(" \t").endswith(":"):
             match = pattern.regex.match(text, start)
-            if match:
+            if match and not (judged is not None and _exempt(match, judged)):
                 matches.append(match)
     return matches
 
@@ -1725,7 +1883,11 @@ def _detect(
         entity_type = pattern.entity_type
         names_a_value = pattern.names_a_value
         for match in matches:
-            start, end = match.span(group)
+            index = _judge_index(match.re)  # a chain's link has its own
+            if index is not None:
+                start, end = _span_of(match, index)
+            else:
+                start, end = match.span(group)
             if start == -1:  # the span group did not take part
                 start, end = match.span()
             if end > start:
@@ -2316,7 +2478,10 @@ def read_units(text: str) -> int:
     undercounted (by up to 1.77x, #3212's delta). A text that may take
     ``_swallowed``'s view, read once more, counts twice (#3229); the view at
     each decoded level is charged nothing more. Measured, the worst case of a
-    budget charged this stays at or below main's (#3212, #3229)."""
+    budget charged this is a crafted text of keyed lines, each judged
+    (``_exempt``): about 2.6 us a unit, 0.68 s for the config extractor's
+    ``READ_BUDGET_UNITS``, against main's 2.2 us and 0.57 s; on stored text
+    the cost is main's (#3212, #3229, #3272)."""
     units = len(text) * (2 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units

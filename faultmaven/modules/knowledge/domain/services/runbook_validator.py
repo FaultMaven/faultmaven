@@ -467,15 +467,25 @@ def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
     return text[prefix.end() :] if prefix else text
 
 
+#: An author's bracketed placeholder (`[db_password]`): any lower-case word,
+#: as the sanitizer's reference rule read one before it took only the marks a
+#: pass writes (#3272).
+_BRACKETED_WORD_RE = re.compile(r"\[(?:REDACTED:)?[a-z][a-z0-9_]*\]")
+
+
 def _is_placeholder(value: str) -> bool:
     """Whether a shape's secret portion is a placeholder (F3): one of the
     strict spellings, or a closed reference (``<…>``, ``${…}``, ``{{…}}``, a
-    ``[…]`` marker) that the sanitizer reads as one, never ``${X:-hunter2}``."""
+    ``[…]`` mark) that the sanitizer reads as one, or an author's bracketed
+    word (``_BRACKETED_WORD_RE``), never ``${X:-hunter2}``."""
     stripped = value.strip()
     if _braced_default_holds_literal(stripped):
         return False
     return _SHAPE_PLACEHOLDER_RE.match(value) is not None or (
-        _CLOSED_REFERENCE_RE.fullmatch(stripped) is not None and is_reference(stripped)
+        _CLOSED_REFERENCE_RE.fullmatch(stripped) is not None
+        and (
+            is_reference(stripped) or _BRACKETED_WORD_RE.fullmatch(stripped) is not None
+        )
     )
 
 
