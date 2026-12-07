@@ -2361,6 +2361,14 @@ def _reference_matches(pattern, view: str) -> list:
     return matches
 
 
+def _ends_a_list(match) -> bool:
+    """A list element the judge exempts whose value is not placeholder-shaped
+    (``<name>`` or a mark, optionally quoted)."""
+    value = match.group("secret")
+    placeholder = secret_patterns._WHOLE_PLACEHOLDER.fullmatch(value)
+    return _judged_exempt(match) and placeholder is None
+
+
 def _judged_exempt(match) -> bool:
     """A match holding a judged value (``delimited``) that the judge exempts:
     no span, and a chain reads on past it (#3272)."""
@@ -2369,12 +2377,21 @@ def _judged_exempt(match) -> bool:
 
 def _links(pattern, view: str, match) -> list:
     """``match``, then ``pattern.then`` read on from its end, match after
-    match, while the run crosses at most one newline (#3175)."""
+    match, while the run crosses at most one newline (#3175). In an argument
+    list an exempt element that is not placeholder-shaped ends the read
+    before it, as on main (#3272)."""
+    listed = pattern.then is not None and (
+        pattern.then.pattern == secret_patterns._LIST_NEXT_FLAG
+    )
     found = [match]
+    if listed and _ends_a_list(match):
+        return found
     newlines = match.group().count("\n")
     while pattern.then is not None:
         link = pattern.then.match(view, found[-1].end())
         if link is None or newlines + link.group().count("\n") > 1:
+            break
+        if listed and _ends_a_list(link):
             break
         newlines += link.group().count("\n")
         found.append(link)
@@ -3364,12 +3381,13 @@ _MYSQL_COSTS = [
         ["Qz7;/usr/bin/mysql", "B9q"],
     ),
     # R6: a client and a blank inside a quoted argument stop the read; an
-    # exempt `-p` value is no span and the read goes on (#3272); tails; a
-    # capitalised client.
+    # exempt `-p` value is no span and the read goes on (#3272), but in a
+    # list only past a placeholder; tails; a capitalised client.
     ('mysql -e "use mysql ; select 1" -pS3cret', []),
     ("mysql -p3306 -pS3cret", ["S3cret"]),
     ("mysql -p${PW} -pS3cret", ["S3cret"]),
-    ('["mysql", "-p3306", "-pS3cret"]', ["S3cret"]),
+    ('["mysql", "-p3306", "-pS3cret"]', []),
+    ("[mysql, -p<password>, -pS3cret]", ["S3cret"]),
     ("mysql -uroot -p`cat pw`", ["`cat"]),
     ("mysql -uroot -pa\\ b db", ["a\\"]),
     ("MySQL -pS3cret", []),

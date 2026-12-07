@@ -1609,13 +1609,12 @@ def _chained(
     while the run crosses at most one newline in all: the ``"keyed"`` scope's
     two lines; and where the read ended. A match whose value the judge
     exempts (``_exempt``) is no span, and the read goes on past it (a `-p`
-    value: `mysql -p3306 -pS3cret` reads `S3cret`), unless a read of
-    ``pattern`` starts inside that value (``_starts_a_read``): the read ends
-    before it, so that read is the scan's next (`-p"$(mysql -pS3cret)"`)."""
+    value: `mysql -p3306 -pS3cret` reads `S3cret`), unless it ends the read
+    (``_ends_the_read``)."""
     judged, then = _judge_index(match.re), pattern.then
     links = [match]
     if judged is not None and _exempt(match, judged):
-        if _starts_a_read(pattern.regex, match, judged):
+        if _ends_the_read(pattern, match, judged):
             return [], match.end()
         links = []
     last = match
@@ -1630,7 +1629,7 @@ def _chained(
         if crossed and newline:
             break
         exempt = judged is not None and _exempt(link, judged)
-        if exempt and _starts_a_read(pattern.regex, link, judged):
+        if exempt and _ends_the_read(pattern, link, judged):
             break
         crossed = crossed or newline
         last = link
@@ -1641,6 +1640,25 @@ def _chained(
 
 #: A MySQL-family client: where each `-p` reader's attempt can start.
 _A_CLIENT = re.compile(_MYSQL_CLIENT)
+#: A list element an exempt read goes past: placeholder-shaped, as typed.
+_WHOLE_PLACEHOLDER = re.compile(
+    rf"""["']?+(?:{_ANGLE_NAME}|{_BRACKET_MARK})["']?+[,;.)\]}}]*+"""
+)
+
+
+def _ends_the_read(
+    pattern: RedactionPattern, match: "re.Match[str]", index: Tuple[int, ...]
+) -> bool:
+    """Whether an exempt value ends ``pattern``'s read. In an argument list,
+    unless placeholder-shaped (`[mysql, -p<password>, -pS3cret]`): a shell
+    word's span there can take the next separator (`-p$(mysql -pB),`), so a
+    masked round would read on into the merged element. In a command, where
+    a read starts inside it (``_starts_a_read``): that read is the scan's
+    next (`-p"$(mysql -pS3cret)"`)."""
+    if pattern.then is not None and pattern.then.pattern == _LIST_NEXT_FLAG:
+        start, end = _span_of(match, index)
+        return _WHOLE_PLACEHOLDER.fullmatch(match.string, start, end) is None
+    return _starts_a_read(pattern.regex, match, index)
 
 
 def _starts_a_read(

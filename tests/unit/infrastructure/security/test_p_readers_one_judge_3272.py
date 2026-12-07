@@ -29,8 +29,9 @@ def _read(text: str, patterns) -> list:
     return [text[s.start : s.end] for s in find_redaction_spans(text, patterns)]
 
 
-#: An exempt value, then a secret: main ended the read at the exempt value
-#: (unless quoted or placeholder-shaped); the judge skips it and reads on.
+#: An exempt value, then a secret: main ended a command's read at the exempt
+#: value (unless quoted or placeholder-shaped); the judge skips it and reads
+#: on. A list keeps main's rule (``_A_LIST_ENDS``).
 _EXEMPT_THEN_SECRET = [
     ("mysql -p3306 -pS3cret", ["S3cret"]),
     ("mysql -p3306:3306/tcp -pS3cret", ["S3cret"]),
@@ -41,10 +42,6 @@ _EXEMPT_THEN_SECRET = [
     ("mysql -p[REDACTED:password] -u root -pS3cret", ["S3cret"]),
     ('mysql "-p3306" -pS3cret', ["S3cret"]),
     ("mysql -p'yes' \\\n  -pS3cret", ["S3cret"]),
-    ('["mysql", "-p3306", "-pS3cret"]', ["S3cret"]),
-    ('["mysql", "-p${PW}", "db", "-pS3cret"]', ["S3cret"]),
-    ("[mysql, -p3306, db, -pS3cret]", ["S3cret"]),
-    ("['mysql', '-ptrue', '-pS3cret']", ["S3cret"]),
 ]
 
 
@@ -87,8 +84,6 @@ _A_NAME_NO_READ_STARTS_AT = [
     'mysql -p3306 -p"$(get mysql)" -pS3cret',
     '["mysql", "-p<mysql>", "-pS3cret"]',
     "[mysql, -p<mysql>, -pS3cret]",
-    '["mysql", "-p$(cat mysql)", "-pS3cret"]',
-    '["mysqladmin", "-p{{mysql}}", "-pS3cret"]',
 ]
 
 
@@ -96,6 +91,58 @@ _A_NAME_NO_READ_STARTS_AT = [
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_client_name_no_read_starts_at_is_skipped(name, text):
     assert _read(text, _SETS[name]) == ["S3cret"]
+
+
+#: In an argument list an exempt element ends the read unless it is
+#: placeholder-shaped, as on main (Fable's re-cut of S2b).
+_A_LIST_ENDS = [
+    ('["mysql", "-p3306", "-pS3cret"]', []),
+    ("[mysql, -p3306, db, -pS3cret]", []),
+    ("['mysql', '-ptrue', '-pS3cret']", []),
+    ('["mysql", "-p$(cat mysql)", "-pS3cret"]', []),
+    ("[mysql, -p<password>, -pS3cret]", ["S3cret"]),
+    ('["mysql", "-p<PASSWORD_ab12>", "-pS3cret"]', ["S3cret"]),
+    ('["mysql", "-p[REDACTED:password]", "-pS3cret"]', ["S3cret"]),
+]
+
+
+@pytest.mark.parametrize("text,read", _A_LIST_ENDS)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_list_read_ends_at_an_exempt_element_not_a_placeholder(name, text, read):
+    assert _read(text, _SETS[name]) == read
+
+
+#: A shell word's span inside a list takes the next separator (`B),`): a list
+#: read going on past an exempt element read the merged element on a masked
+#: round (review 3 of S2b; Fable's list fuzz).
+_A_LIST_SETTLES = [
+    "[mysql, -p$(cat mysql), -p$(mysql -pB), -p$(cat mysql)]",
+    "[mariadb, -pyes, -p$(mysql -p'QE9')]",
+    '[mysql, -p3306, -p$(mysql -pQB9 | x), -pa b, "-p$(mysql "-pQD9")"]',
+    'args: [mysqldump, -p3306, "-p<mysql>", -p$(mysql "-pQD9"), -u]',
+]
+
+
+@pytest.mark.parametrize("text", _A_LIST_SETTLES)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_list_holding_a_command_settles(name, text):
+    assert failing_shapes(text, _SETS[name], redact_spans) == []
+
+
+#: Named limits (S2b): a `-p` main read only by a first-pass quote pairing
+#: across a command separator, a redirection or an unclosed substitution
+#: (no MySQL argument by shell truth, or no parse); an inner read cut at `|`
+#: inside a substitution, as on main.
+_NAMED_LIMITS = [
+    'mysql -p"$(a|mysqldump -pB)" && -u root "-pS3cret"',
+    'mysql -p"$(mysql"<x x)"<in -pS3cret"<x',
+    'mysql -p"$(mysql -pB | x)" -pS3cret',
+]
+
+
+@pytest.mark.parametrize("text", _NAMED_LIMITS)
+def test_the_named_limits_hold(text):
+    assert not any("S3cret" in span for span in _read(text, SECRET_PATTERNS))
 
 
 #: A quoted part the word runs on after is the password's, judged whole: a
