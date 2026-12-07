@@ -170,6 +170,8 @@ ORACLE = [
     ('Not After (UTC):', 'Not After (UTC): 2027-03-06T00:00:00Z', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: a label holding ( is not recognised'),
     ('XML element', '<notAfter>2027-03-06T00:00:00Z</notAfter>', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual: an XML element is not recognised'),
     ('JSON array element', '{"notAfter":["x","2027-03-06T00:00:00Z"]}', ('2027-03-06 00:00:00', None, 'iso8601_t'), "residual: a JSON array's elements are not recognised"),
+    ('curl -v expire date', '*  expire date: Mar  6 00:00:00 2027 GMT', ('2027-03-06 00:00:00', None, 'syslog_bsd'), 'residual (#3326): a key after a line-start * is not recognised'),
+    ('mid-line key after a space', '2026-12-06 17:54:17 INFO cert expires: 2027-03-06T00:00:00Z', ('2027-03-06 00:00:00', None, 'iso8601_t'), 'residual (#3326): a key: after a space mid-line is not recognised; iso8601_t outranks the record stamp, as on main'),
 ]
 # fmt: on
 

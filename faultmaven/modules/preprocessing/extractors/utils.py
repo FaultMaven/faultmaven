@@ -566,11 +566,11 @@ _VALUE_OPENERS = ('"', "'", "[")
 
 def _stated_date_test(line: str, span: int) -> Callable[[int], bool]:
     """Whether the timestamp at a position of ``line`` is a stated date: it
-    follows a recognised key that is not a record time key. Only a separator
-    (``=``, ``:``) before the match costs a regex read: the line's leading key,
-    read once within ``span``, or a key in the ``_COVERAGE_MATCH_MARGIN``
-    characters before the match. An unquoted line-start ``key:`` holding ``.``
-    or ``/`` is a path or a file name (grep's ``app.log:``), not a field."""
+    follows a recognised key that is not a record time key. Only a match with
+    ``=`` or ``:``, or only blanks, in the ``_COVERAGE_MATCH_MARGIN`` characters
+    before it costs a regex read: the line's leading key, read once within
+    ``span``, or a key in those characters. An unquoted line-start ``key:``
+    holding ``.`` or ``/`` is a path or a file name (grep's ``app.log:``)."""
     lead: list[re.Match | None] = []
 
     def stated(start: int) -> bool:

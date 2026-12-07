@@ -259,7 +259,8 @@ def test_stated_dates_are_read_within_the_windows(monkeypatch, shape, size):
 
 
 def test_a_timestamp_with_no_key_before_it_costs_no_key_read(monkeypatch):
-    """Only a separator before a match leads to a key regex (#3321)."""
+    """Only a match with ``=`` or ``:``, or only blanks, in the 64 characters
+    before it leads to a key regex (#3321)."""
     keys: list[int] = []
     for name in ("_EQ_KEY", "_COLON_KEY", "_LINE_KEY"):
         monkeypatch.setattr(utils, name, _Recording(getattr(utils, name), keys))

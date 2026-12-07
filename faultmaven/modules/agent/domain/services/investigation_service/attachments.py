@@ -530,10 +530,10 @@ async def _preprocess_attachment(
     # in a metadata object nobody persisted.
     uploaded_file.coverage_source = preprocessing_result.coverage_source
 
-    # Fall back to the caller's declared observation time when no timestamp
-    # is read from the content as its own: none parses, or every one is a
-    # keyed stated date such as a certificate's notAfter= (design spec
-    # §2.7, #3321). Alert notifications are
+    # Fall back to the caller's declared observation time when the coverage
+    # scan reads no time at either end of the content (design spec §2.7: a
+    # stated date such as a certificate's notAfter= is not read, #3321).
+    # Alert notifications are
     # the motivating case: an Alertmanager Slack message is one prose line
     # with no embedded timestamp, so the extractor finds nothing and the
     # file's coverage is NULL — leaving ingestion time as the only temporal

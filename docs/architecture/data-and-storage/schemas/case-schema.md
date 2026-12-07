@@ -879,8 +879,8 @@ CREATE TABLE uploaded_files (
     summary TEXT,                                    -- short file summary
     structural_index TEXT,                           -- preprocessing-pipeline JSON blob
     data_type VARCHAR(50),                           -- logs | metrics | configuration | code | text | image
-    coverage_start_ts TIMESTAMP WITH TIME ZONE,      -- earliest timestamp seen in the file (preprocessing spec §2.7)
-    coverage_end_ts   TIMESTAMP WITH TIME ZONE,      -- latest timestamp seen in the file (preprocessing spec §2.7)
+    coverage_start_ts TIMESTAMP WITH TIME ZONE,      -- time read where the head's walk stops (preprocessing spec §2.7)
+    coverage_end_ts   TIMESTAMP WITH TIME ZONE,      -- time read where the tail's walk stops; can precede start (§2.7)
 
     CONSTRAINT uploaded_files_filename_not_empty
         CHECK (LENGTH(TRIM(filename)) > 0),
