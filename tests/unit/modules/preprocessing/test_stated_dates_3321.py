@@ -27,6 +27,9 @@ from faultmaven.modules.case.contracts import (
     EvidenceCategory,
     EvidenceSourceType,
 )
+from faultmaven.modules.preprocessing.extractors.logs_extractor import (
+    LogsAndErrorsExtractor,
+)
 from faultmaven.modules.preprocessing.extractors.utils import (
     RECORD_TIME_KEYS,
     extract_time_range_ts,
@@ -36,8 +39,6 @@ from tests.case_builders import investigating_case
 pytestmark = [pytest.mark.unit]
 
 A, B = "2026-12-06 17:54:17", "2026-12-06 17:55:17"
-#: The issue's run-4 symptom extract: ``openssl x509 -noout -dates``.
-VALIDITY = "notBefore=Sep  7 11:54:18 2026 GMT\nnotAfter=Dec  6 17:54:17 2026 GMT"
 
 # fmt: off
 #: (shape, content, expected (start, end, source) under the rule, reason).
@@ -48,7 +49,7 @@ ORACLE = [
     ('nginx error', '2026/12/06 17:54:17 [error] 31#31: *1 upstream timed out\n2026/12/06 17:55:17 [error] 31#31: *2 connect() failed', (None, None, None), 'unread as on main: no pattern takes the Go yyyy/mm/dd stamp'),
     ('apache error', '[Sun Dec 06 17:54:17.123456 2026] [core:error] [pid 1] AH00124\n[Sun Dec 06 17:55:17.123456 2026] [core:error] [pid 1] AH00125', (A, B, 'syslog_bsd_noyear'), 'record stamp'),
     ('k8s events table', 'LAST SEEN   TYPE      REASON      OBJECT    MESSAGE\n3m12s       Warning   BackOff     pod/web   Back-off restarting failed container\n10s  Warning Unhealthy pod/web Readiness probe failed', (None, None, None), 'no timestamp'),
-    ('k8s events yaml', '- lastTimestamp: "2026-12-06T17:54:17Z"\n  message: Back-off\n  eventTime: null\n  firstTimestamp: "2026-12-06T17:00:00Z"', (A, None, 'iso8601_t'), 'lastTimestamp after a YAML `- ` has no field boundary and reads as on main; firstTimestamp is a field, not a record time key: stated'),
+    ('k8s events yaml', '- lastTimestamp: "2026-12-06T17:54:17Z"\n  message: Back-off\n  eventTime: null\n  firstTimestamp: "2026-12-06T17:00:00Z"', (None, None, None), 'stated: lastTimestamp after a YAML `- `, firstTimestamp; neither is a record time key'),
     ('docker --timestamps', '2026-12-06T17:54:17.123456789Z starting\n2026-12-06T17:55:17.123456789Z listening', (A, B, 'iso8601_t'), 'record stamp'),
     ('docker compose prefix', 'web-1  | 2026-12-06 17:54:17,123 INFO started\nweb-1  | 2026-12-06 17:55:17,123 ERROR boom', (A, B, 'iso8601'), 'record stamp'),
     ('journalctl short-iso', '2026-12-06T17:54:17+0000 host sshd[1]: fail\n2026-12-06T17:55:17+0000 host sshd[1]: fail', (A, B, 'iso8601_t'), 'record stamp'),
@@ -110,8 +111,8 @@ ORACLE = [
     ('last login', 'Last login: Sun Dec  6 17:54:17 2026 from 10.0.0.1\n$ systemctl status nginx', (None, None, None), 'stated: Last login'),
     ('journal ts= in msg', 'level=info msg="cert renew" next_ts=2027-01-01T00:00:00Z', (None, None, None), 'stated: next_ts'),
     ('update-time key suffix', 'last-update-time: 2026-12-01T00:00:00Z', (None, None, None), 'stated: last-update-time'),
-    ('time: stated (systemd Local time)', '               Local time: Sun 2026-12-06 17:54:17 UTC', (A, None, 'iso8601'), 'the weekday stands between key and stamp: read as on main (a clock reading)'),
-    ('timedatectl', 'Universal time: Sun 2026-12-06 17:54:17 UTC', (A, None, 'iso8601'), 'the weekday stands between key and stamp: read as on main (a clock reading)'),
+    ('time: stated (systemd Local time)', '               Local time: Sun 2026-12-06 17:54:17 UTC', (None, None, None), 'loss (decided): Local time is a clock reading, but the stamp after its weekday is the key\'s value'),
+    ('timedatectl', 'Universal time: Sun 2026-12-06 17:54:17 UTC', (None, None, None), 'loss (decided): Universal time, as Local time'),
     ('elapsed time key', 'Start time: 2026-12-01 00:00:00\nEnd time: 2026-12-01 00:05:00', (None, None, None), 'stated: Start time, End time'),
     ('prom text', 'process_start_time_seconds 1796579657\ncert_expiry_timestamp 1899999999', (A, '2030-03-17 17:46:39', 'epoch_s'), 'residual: unkeyed metric values read as on main'),
     ('INFO: <ts>', 'INFO: 2026-12-06 17:54:17 started', (None, None, None), 'loss (tie-break): a line-start label cannot be told from a field'),
@@ -125,13 +126,34 @@ ORACLE = [
     ('JSON time_local', '{"time_local":"2026-12-06T17:54:17Z","status":502}', (A, None, 'iso8601_t'), 'record time key time_local'),
     ('JSON date', '{"date":"2026-12-06T17:54:17Z","level":"error"}', (None, None, None), 'loss: date is not a record time key'),
     ('eventtime=<epoch>', 'eventtime=1794390967 logid=1', ('2026-11-11 09:56:07', None, 'epoch_s'), 'record time key eventtime'),
-    ('Local time: weekday ISO', 'Local time: Sun 2026-12-06 17:54:17 UTC', (A, None, 'iso8601'), 'decided: the weekday stands between key and stamp, read as on main (a clock reading)'),
+    ('Local time: weekday ISO', 'Local time: Sun 2026-12-06 17:54:17 UTC', (None, None, None), "loss (decided): a clock reading, but the stamp after its weekday is the key's value"),
     ('Local time: syslog form', 'Local time: Tue Dec 01 07:48:55 2026', (None, None, None), "decided: the stamp is the key's value, not read (a clock reading lost under the tie-break)"),
     ('record stamp, then notAfter=', '2026-12-06 17:54:17 INFO cert notAfter=2027-03-06T00:00:00Z', (A, None, 'iso8601'), 'the record stamp, never the stated 2027'),
     ('record stamp, then expires:', '2026-12-06 17:54:17 INFO renewed; expires: 2027-03-06T00:00:00Z', (A, None, 'iso8601'), 'the record stamp, never the stated 2027'),
     ('record stamp, then Not After:', '2026-12-06 17:54:17,123:ERROR:certbot: Not After: 2027-03-06 17:54:17', (A, None, 'iso8601'), 'the record stamp'),
-    ('syslog line, then Not After :', 'Dec  6 17:54:17 host certbot: Not After : 2027-03-06 17:54:17', ('2027-03-06 17:54:17', None, 'iso8601'), 'residual: `prog: ` is no field boundary, so the label run is no key; reads as on main'),
+    ('syslog line, then Not After :', 'Dec  6 17:54:17 host certbot: Not After : 2027-03-06 17:54:17', (A, None, 'syslog_bsd_noyear'), 'stated: Not After after a program prefix; the syslog stamp'),
     ('notAfter= on the last line', '2026-12-06 17:54:17 INFO x\n2026-12-06 17:55:17 INFO cert notAfter=2027-03-06T00:00:00Z', (A, B, 'iso8601'), 'the end is the last record stamp'),
+    # The review of #3324.
+    ('YAML list lastTransitionTime', 'status:\n  conditions:\n  - lastTransitionTime: "2026-10-01T00:00:00Z"\n    lastUpdateTime: "2026-10-02T00:00:00Z"\n    message: ok', (None, None, None), 'stated: a key after a YAML `- ` is a field'),
+    ('YAML list notAfter', '- notAfter: "2027-03-06T00:00:00Z"\n  name: web', (None, None, None), 'stated: a key after a YAML `- ` is a field'),
+    ('logfmt dotted key=', 'level=info msg=renewed cert.not_after=2027-03-06T00:00:00Z', (None, None, None), 'stated: a key= is a field, dotted or not'),
+    ('ECS JSON dotted quoted key', '{"message":"handshake","tls.server.not_after":"2027-03-06T00:00:00Z"}', (None, None, None), 'stated: a quoted key is a field, dotted or not'),
+    ('JSON dotted quoted key, spaced', '{"x509.not_after": "2027-03-06T00:00:00Z", "x509.subject": "CN=a"}', (None, None, None), 'stated: a quoted key is a field, dotted or not'),
+    ('tab, then key:', 'web01\tNot After: 2027-03-06T00:00:00Z', (None, None, None), 'stated: a tab is a field boundary'),
+    ('single-quoted key', "{'notAfter': '2027-03-06T00:00:00Z'}", (None, None, None), 'stated'),
+    ('key = with spaces', 'notAfter = 2027-03-06T00:00:00Z', (None, None, None), 'stated'),
+    ('line-start key, 70 spaces of padding', 'notAfter:                                                                      2027-03-06T00:00:00Z', (None, None, None), 'stated: a line-start key however far its value is padded'),
+    ('line-start key, 60 spaces of indent', '                                                            notAfter: "2027-03-06T00:00:00Z"', (None, None, None), 'stated: a line-start key however deep its indent'),
+    ('line-start key longer than the margin', '{"certificate_expiration_timestamp_for_primary_frontend_listener_ab": "2027-03-06T00:00:00Z"}', (None, None, None), 'stated: a line-start key however long'),
+    ('Kubernetes audit', '{"kind":"Event","level":"Metadata","verb":"get","requestReceivedTimestamp":"2026-12-06T17:54:17.123456Z","stageTimestamp":"2026-12-06T17:54:17.130000Z"}\n{"kind":"Event","level":"Metadata","verb":"get","requestReceivedTimestamp":"2026-12-06T17:55:17.123456Z","stageTimestamp":"2026-12-06T17:55:17.130000Z"}', (A, B, 'iso8601_t'), 'record time keys requestReceivedTimestamp, stageTimestamp'),
+    ('GKE JSON, receiveTimestamp first', '{"insertId":"x","jsonPayload":{"msg":"x"},"receiveTimestamp":"2026-12-06T17:54:17Z","timestamp":"2026-12-06T17:54:16Z"}', (A, None, 'iso8601_t'), 'record time key receiveTimestamp, as on main'),
+    ('GCP receiveTimestamp only', '{"insertId":"a","receiveTimestamp":"2026-12-06T17:54:17Z","severity":"ERROR"}', (A, None, 'iso8601_t'), 'record time key receiveTimestamp'),
+    ('log4j2 JsonLayout timeMillis', '{"timeMillis":1796579657123,"thread":"main","level":"ERROR","message":"boom"}\n{"timeMillis":1796579717123,"thread":"main","level":"ERROR","message":"boom"}', (A, B, 'epoch_ms'), 'record time key timeMillis'),
+    ('log4j2 instant.epochSecond', '{"instant":{"epochSecond":1796579657,"nanoOfSecond":0},"level":"ERROR"}\n{"instant":{"epochSecond":1796579717,"nanoOfSecond":0},"level":"ERROR"}', (A, B, 'epoch_s'), 'record time key epochSecond'),
+    ('Envoy access log start_time', '{"start_time":"2026-12-06T17:54:17.123Z","method":"GET","response_code":503}\n{"start_time":"2026-12-06T17:55:17.123Z","method":"GET","response_code":503}', (None, None, None), "loss: start_time is Envoy's record stamp, and a job's stated start; text cannot tell them"),
+    ('vault table, stated last line', 'creation_time         2026-11-17T11:37:47.603115Z\nexpiration_time       2027-02-15T11:37:47.603115Z\nsecret_id_ttl 2160h\nfirst failure:              2026-11-01T13:16:42Z   400', ('2026-11-17 11:37:47', None, 'iso8601_t'), "the end stops on main's last line, all stated: no end, never the unkeyed 2027 above it"),
+    ('vault table, future expiry', 'creation_time         2026-12-06T11:37:47Z\nexpiration_time       2027-02-15T11:37:47Z\nlast error:  2026-12-06T12:00:00Z', ('2026-12-06 11:37:47', None, 'iso8601_t'), "the end stops on main's last line, all stated: no end, never the unkeyed 2027 above it"),
+    ('systemd since, then lastScrape=', 'Active: active (running) since Sun 2026-11-15 13:04:13 UTC; 27s ago\nhttp://metrics-01:9188/metrics health=up lastScrape=2026-11-15T13:04:30.204Z lastError=', ('2026-11-15 13:04:13', None, 'iso8601'), 'residual: the unkeyed since date starts it; the end stops on the lastScrape= line, stated'),
 ]
 # fmt: on
 
@@ -164,11 +186,17 @@ def test_a_record_time_key_is_read_in_any_case(key, shape):
 
 
 def test_only_the_coverage_callers_pass_over_stated_dates():
-    """The logs extractor's display range keeps ``main``'s reading."""
-    assert extract_time_range_ts(VALIDITY)[1] == datetime(
-        2026, 12, 6, 17, 54, 17, tzinfo=timezone.utc
-    )
-    assert extract_time_range_ts(VALIDITY, allow_stated_dates=False) == (None,) * 3
+    """The logs extractor's displayed range keeps ``main``'s reading: its
+    duration is built from a ``notAfter=`` end the coverage scan does not read."""
+    lines = [
+        f"2026-12-06 17:{m:02d}:00 ERROR connect error from 10.0.0.{m}"
+        for m in range(12)
+    ]
+    content = "\n".join(lines + ["notAfter=Dec  6 19:30:00 2026 GMT"])
+
+    summary = LogsAndErrorsExtractor().extract(content).file_extract
+    assert "to 2026-12-06 19:30:00 (2h 30m duration)" in summary
+    assert extract_time_range_ts(content, allow_stated_dates=False)[1] is None
 
 
 def _row(category, coverage, collected_at=None) -> Evidence:

@@ -8,7 +8,7 @@
 
 ### v5.14 → v5.15 (A stated date is not an observation time, #3321)
 
-Coverage was the first timestamp anywhere in a line, so a certificate's `notAfter=` read as the time a check ran and a case read STALE. Where the span is read as an observation time, a timestamp that is a named field's value whose key is not a record time key now gives its line no time, and where text cannot tell the two the time is not read (§2.7).
+Coverage was the first timestamp anywhere in a line, so a certificate's `notAfter=` read as the time a check ran and a case read STALE. Where the span is read as an observation time, a timestamp that is a named field's value whose key is not a record time key now gives its line no time; each end stops on the line it stopped on, with no time when that line's dates are all stated; where text cannot tell the two the time is not read (§2.7).
 
 ### v5.13 → v5.14 (An uncertain upload that may be a config keeps a config's redaction, #3251)
 
@@ -623,7 +623,7 @@ Content kept this way is stored as uploaded; a config's has its secrets redacted
 
 **Output**: `PreprocessingResult` — Pydantic model defined canonically in [`faultmaven/core/preprocessing/models.py`](../../../faultmaven/core/preprocessing/models.py). The model carries (in addition to the obvious `data_type`, `summary`, `structural_index`, `content_ref`, `content_hash`, `extraction_method`, `extraction_metadata`):
 
-- `coverage_start_ts` / `coverage_end_ts` (Phase 3) — earliest/latest record stamp parsed from the content, never a date it states (§2.7); `None` for files without one. Lifted onto `Evidence.coverage_start_ts/end_ts` at row creation. See §2.7.
+- `coverage_start_ts` / `coverage_end_ts` (Phase 3) — earliest/latest timestamp parsed from the content, never a keyed stated date (§2.7); `None` for files without one. Lifted onto `Evidence.coverage_start_ts/end_ts` at row creation. See §2.7.
 
 Phase 4 entity extraction is removed from intake (#2644): the result carries no entity fields, and nothing populates the case-level entity registry, whose tools read an empty table pending its retirement (#1708). See [entity-registry.md](./entity-registry.md).
 
@@ -669,9 +669,22 @@ Each retry appended to `extractor.attempts` carries `triggered_by = "sanity_retr
 
 ### 2.7 Phase 3 — Temporal Coverage on Evidence
 
-Every `PreprocessingResult` carries `coverage_start_ts` / `coverage_end_ts` — the span of time the evidence's content was observed over, read from its record stamps, or `None` for content without one (configs, code, screenshots, short pastes that fall through the timestamp scanner).
+Every `PreprocessingResult` carries `coverage_start_ts` / `coverage_end_ts` — the earliest and latest timestamps parsed from the evidence's content, never a keyed stated date (below), or `None` for content without one (configs, code, screenshots, short pastes that fall through the timestamp scanner).
 
-**A stated date is not an observation time** (#3321). A timestamp that is the value of a named field whose key is not a record time key is a date the content states (a certificate's `notAfter=`, `Expiry Date:`, `lastTransitionTime:`), and gives its line no time. `key=` binds the single token before the `=`; `key:` binds the label run, up to four words, since the last field boundary (line start, or one of `{ , ; | tab " [ (`), so `Not After :` and `Last Transition Time:` are keys; a key holding `.` or `/` is a path or a file name, not a field. The record time keys are one constant, `RECORD_TIME_KEYS` (`extractors/utils.py`), compared case-insensitively: `time`, `timestamp`, `ts`, `t`, `@timestamp`, `@t`, `datetime`, `asctime`, `eventtime`, `event_time`, `time_local`; `date` is not one. Each pattern takes its first match that is not a stated date, parsed where it stands, within the same two windows, so `2026-12-06 17:54:17 INFO cert notAfter=2027-03-06T00:00:00Z` reads 2026-12-06. **The tie-break:** where text cannot tell a record time from a stated date, the time is not read: a line-start `label: <stamp>` (`INFO: <ts>`, `web01 app: <ts>`) has unknown coverage, the safe misread. Dates the content states without a key (a table column, `Active: … since <date>`, prose) still read. The rule applies only where the span is read as an observation time, through `allow_stated_dates=False`: upload coverage (`PreprocessingService`) and an evidence row's extract (`_evidence_coverage`); the logs extractor's displayed time range and the per-line `extract_timestamp` read every timestamp. Content whose only dates are stated takes a forwarding caller's `observed_at` (`attachments._preprocess_attachment`).
+**A stated date is not an observation time** (#3321). A timestamp that is the value of a named field whose key is not a record time key is a date the content states (a certificate's `notAfter=`, `Expiry Date:`, `lastTransitionTime:`), not the time it was observed. The key binds as follows:
+
+- `key=` binds the single token before the `=`.
+- `key:` binds the label run, up to four words, since the last field boundary: line start (after indentation, a YAML `- ` or a `{`), or one of `{ , ; | tab " [ ( :`. So `Not After :`, `Last Transition Time:` and a syslog line's `host prog[pid]: Not After :` are keys. A line-start key binds its value however far padding puts it within the head window; any other key is read in the 64 characters before its value.
+- Padding, a quote or bracket and a weekday may stand between the separator and the timestamp (`Local time: Sun 2026-…`).
+- A `key=` or a quoted key is always a field. Only an unquoted line-start `key:` holding `.` or `/` is a path or a file name (grep's `app.log:<stamp>`).
+
+The record time keys are one constant, `RECORD_TIME_KEYS` (`extractors/utils.py`), compared case-insensitively: `time`, `timestamp`, `ts`, `t`, `@timestamp`, `@t`, `datetime`, `asctime`, `eventtime`, `event_time`, `time_local`, and Kubernetes audit's, GCP's and log4j2's `requestReceivedTimestamp`, `stageTimestamp`, `receiveTimestamp`, `timeMillis`, `epochSecond`. `date` and Envoy's `start_time` (also a job's stated start) are not.
+
+Each end of the scan stops on the line it stops on otherwise: the first line from that end holding a parseable timestamp. On that line each pattern takes its first match that is not a stated date, parsed where it stands, within the same two windows; when every timestamp on the line is a stated date, that end has no time, and the walk never moves on to an earlier line. So `2026-12-06 17:54:17 INFO cert notAfter=2027-03-06T00:00:00Z` reads 2026-12-06, and a table whose last line is `first failure: <date>` has no end rather than an `expiration_time` above it. Only a match with `=` or `:` before it is read for a key (Principle 14's coverage-scan row).
+
+**The tie-break:** where text cannot tell a record time from a stated date, the time is not read. A line-start `label: <stamp>` (`INFO: <ts>`, `web01 app: <ts>`) has unknown coverage, the safe misread, as do Envoy's `start_time` and a clock reading under its label (`Local time:`). **The residual:** dates the content states without a key (prose, a table column, `Active: … since <date>`, a metric such as `cert_expiry_timestamp 1.9e9`) still read.
+
+The rule applies only where the span is read as an observation time, through `allow_stated_dates=False`: upload coverage (`PreprocessingService`) and an evidence row's extract (`_evidence_coverage`). The logs extractor's displayed time range and the per-line `extract_timestamp` read every timestamp. Content whose only dates are stated takes a forwarding caller's `observed_at` (`attachments._preprocess_attachment`).
 
 - Implementation: `extract_time_range_ts(content)` in `extractors/utils.py` returns `(start_ts, end_ts, source)`. It walks the first `_HEAD_SCAN_LINES=10` lines and back-walks the trailing `_TAIL_SCAN_LINES=100` lines (the tail window walks backwards rather than slicing the last 10 to survive trailing whitespace — ISS-036). The first matching pattern wins, past a stated date (above); no fuzzy parsing. Only those lines are split off the content, and a line longer than `COVERAGE_LINE_SCAN_MAX_CHARS` (2,048) is read at its two ends only: its limits are [Principle 14's coverage-scan row](../core-architecture/architectural-design-principles.md#14-bounded-execution).
 - Pattern vocabulary (priority order): `iso8601_t`, `iso8601`, `healthapp` (`YYYYMMDD-H:M:S:ms`, ISS-017), `syslog_bsd`, `yymmdd` (Hadoop/HDFS compact), `yy_slash_mmdd` (Spark/log4j, ISS-027), `epoch_ms`, `epoch_s`.

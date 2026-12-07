@@ -18,7 +18,7 @@ Provides:
 
 import logging
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Optional
 
@@ -531,46 +531,89 @@ _SYSLOG_MONTHS = {
 #: The keys whose value is the record's own time, compared case-insensitively.
 #: A timestamp that is any other named field's value is a date the content
 #: states (a certificate's ``notAfter=``, ``Expiry Date:``), not the time it
-#: was observed, and the coverage scan does not read it (#3321).
+#: was observed, and the coverage scan does not read it (#3321). The last five
+#: are the record stamps of Kubernetes audit, GCP and log4j2 JSON.
 RECORD_TIME_KEYS = frozenset(
     {"time", "timestamp", "ts", "t", "@timestamp", "@t", "datetime", "asctime"}
-    | {"eventtime", "event_time", "time_local"}
+    | {"eventtime", "event_time", "time_local", "requestreceivedtimestamp"}
+    | {"stagetimestamp", "receivetimestamp", "timemillis", "epochsecond"}
 )
 _KEY_WORD = r"@?[A-Za-z][\w@./-]*"
+_LABEL = rf"{_KEY_WORD}(?: {{1,2}}{_KEY_WORD}){{0,3}}"
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+#: What may stand between a key's separator and its timestamp: padding, a
+#: quote or bracket, and a weekday (``Local time: Sun 2026-…``).
+_VALUE_LEAD = rf"""[ \t]*["'\[]?(?P<wd>(?:{"|".join(_WEEKDAYS)}),?[ \t]+)?"""
 #: ``key=`` binds the single token before the ``=``.
 _EQ_KEY = re.compile(
-    rf"""(?:^|[\s{{,;(\[])["']?({_KEY_WORD})["']?[ \t]*=[ \t]*["'\[]?$"""
+    rf"""(?:^|[\s{{,;(\[])["']?({_KEY_WORD})["']?[ \t]*={_VALUE_LEAD}$"""
 )
-#: ``key:`` binds the label run since the last field boundary, up to four words.
+#: ``key:`` binds the label run, up to four words, since the last field
+#: boundary: one of ``{ , ; | tab " [ ( :``. A line-start key is
+#: ``_LINE_KEY``'s.
 _COLON_KEY = re.compile(
-    rf"""(?:^|[{{,;|\t"\[(])[ \t]*["']?({_KEY_WORD}(?: {{1,2}}{_KEY_WORD}){{0,3}})"""
-    r"""["']?[ \t]*:[ \t]*["'\[]?$"""
+    rf"""[{{,;|\t"\[(:][ \t]*["']?({_LABEL})["']?[ \t]*:{_VALUE_LEAD}$"""
 )
+#: A line's leading key, after its indentation and a YAML ``- `` or a ``{``,
+#: matched up to the value that follows it however far it is padded.
+_LINE_KEY = re.compile(
+    rf"""[ \t]*(?:-[ \t]+|\{{[ \t]*)?(["']?)({_LABEL})["']?[ \t]*([=:]){_VALUE_LEAD}"""
+)
+_VALUE_OPENERS = ('"', "'", "[")
 
 
-def _is_stated_date(line: str, start: int) -> bool:
-    """Whether the timestamp at ``start`` is a named field's value whose key is
-    not a record time key; a key with ``.`` or ``/`` is a path, not a field. The
-    key is read in the ``_COVERAGE_MATCH_MARGIN`` characters before it."""
-    pos = max(0, start - _COVERAGE_MATCH_MARGIN)
-    m = _EQ_KEY.search(line, pos, start) or _COLON_KEY.search(line, pos, start)
-    if m is None:
-        return False
-    key = m.group(1)
-    return not ("." in key or "/" in key) and key.lower() not in RECORD_TIME_KEYS
+def _stated_date_test(line: str, span: int) -> Callable[[int], bool]:
+    """Whether the timestamp at a position of ``line`` is a stated date: a
+    named field's value whose key is not a record time key. Only a separator
+    (``=``, ``:``) before the match costs a regex read: the line's leading key,
+    read once within ``span``, or a key in the ``_COVERAGE_MATCH_MARGIN``
+    characters before the match. An unquoted line-start ``key:`` holding ``.``
+    or ``/`` is a path or a file name (grep's ``app.log:``), not a field."""
+    lead: list[re.Match | None] = []
+
+    def stated(start: int) -> bool:
+        pos = max(0, start - _COVERAGE_MATCH_MARGIN)
+        before = line[pos:start].rstrip(" \t")
+        if before.rstrip(",").endswith(_WEEKDAYS):
+            before = before.rstrip(",")[:-3]
+        before = before[:-1] if before.endswith(_VALUE_OPENERS) else before
+        before = before.rstrip(" \t")
+        if not before.endswith(("=", ":")) and (before or not pos):
+            return False
+        if not lead:
+            lead.append(_LINE_KEY.match(line, 0, span))
+        key_line = lead[0]
+        if key_line and start in (key_line.end(), key_line.start("wd")):
+            quote, key, sep = key_line.group(1, 2, 3)
+            if sep == ":" and not quote and ("." in key or "/" in key):
+                return False
+            key = key.split()[-1] if sep == "=" else key
+        elif not before:
+            return False
+        else:
+            m = _EQ_KEY.search(line, pos, start) or _COLON_KEY.search(line, pos, start)
+            if m is None:
+                return False
+            key = m.group(1)
+        return key.lower() not in RECORD_TIME_KEYS
+
+    return stated
 
 
 def _window_search(
-    pat: re.Pattern[str], line: str, window: int | None, allow_stated_dates: bool = True
+    pat: re.Pattern[str],
+    line: str,
+    window: int | None,
+    stated: Callable[[int], bool] | None = None,
 ) -> re.Match | None:
     """``pat``'s first match starting in ``line``'s first ``window``
     characters, else its first ending in the last ``window``; each part is read
     with ``_COVERAGE_MATCH_MARGIN`` more. The whole line when that is no longer
-    or ``window`` is ``None``. ``allow_stated_dates=False`` passes over each match
-    that is a stated date (:func:`_is_stated_date`) to the next."""
+    or ``window`` is ``None``. A match at a position ``stated`` takes is passed
+    over to the next."""
 
     def taken(m: re.Match) -> bool:
-        return allow_stated_dates or not _is_stated_date(line, m.start())
+        return stated is None or not stated(m.start())
 
     span = window + _COVERAGE_MATCH_MARGIN if window is not None else len(line)
     if len(line) <= span:
@@ -609,12 +652,16 @@ def _extract_timestamp_with_source(
     whole.
 
     ``allow_stated_dates=False``: each pattern takes its first match that is not a
-    stated date (:func:`_is_stated_date`), parsed where it stands.
+    stated date (:func:`_stated_date_test`), parsed where it stands.
     """
+    stated = None
+    if not allow_stated_dates:
+        span = len(line) if window is None else window + _COVERAGE_MATCH_MARGIN
+        stated = _stated_date_test(line, span)
     for name, pat in _TS_PATTERNS:
         if not allow_bare_epoch and name in _BARE_INTEGER_PATTERNS:
             continue
-        m = _window_search(pat, line, window, allow_stated_dates)
+        m = _window_search(pat, line, window, stated)
         if not m:
             continue
         try:
@@ -772,8 +819,10 @@ def extract_time_range_ts(
     ``_evidence_coverage``), gives a line no time from a stated date: a
     timestamp that is a named field's value whose key is not in
     ``RECORD_TIME_KEYS`` (a certificate's ``notAfter=``, ``Expiry Date:``).
-    Where text cannot tell a record time from a stated date (a line-start
-    ``INFO: <ts>``), the time is not read (design spec §2.7, #3321).
+    Each end stops on the line it stops on otherwise; one whose timestamps are
+    all stated dates gives that end no time. Where text cannot tell a record
+    time from a stated date (a line-start ``INFO: <ts>``), the time is not read
+    (design spec §2.7, #3321).
 
     ``source`` is the name of the ``_TS_PATTERNS`` entry that matched the
     head timestamp (one of ``iso8601_t``, ``iso8601``, ``healthapp``,
@@ -784,6 +833,24 @@ def extract_time_range_ts(
     returned. See ``CoverageMetadata.source`` in
     ``core/preprocessing/evidence_metadata.py``.
     """
+
+    def read(line: str) -> tuple[bool, datetime | None, str | None]:
+        """Whether ``line`` holds a timestamp, which stops a walk there, and
+        its time: on that line, past stated dates when they are not allowed, so
+        a line of stated dates only stops the walk with no time (#3321)."""
+        ts, src = _extract_timestamp_with_source(
+            line, allow_bare_epoch=allow_bare_epoch, window=COVERAGE_LINE_SCAN_MAX_CHARS
+        )
+        if ts and not allow_stated_dates:
+            ts, src = _extract_timestamp_with_source(
+                line,
+                allow_bare_epoch=allow_bare_epoch,
+                window=COVERAGE_LINE_SCAN_MAX_CHARS,
+                allow_stated_dates=False,
+            )
+            return True, ts, src
+        return ts is not None, ts, src
+
     # Split off only the lines scanned, never the whole upload (#3116 B1).
     head = content.split("\n", _HEAD_SCAN_LINES)[:_HEAD_SCAN_LINES]
 
@@ -791,13 +858,8 @@ def extract_time_range_ts(
     source: str | None = None
     head_match_idx: int | None = None
     for i, line in enumerate(head):
-        ts, src = _extract_timestamp_with_source(
-            line,
-            allow_bare_epoch=allow_bare_epoch,
-            window=COVERAGE_LINE_SCAN_MAX_CHARS,
-            allow_stated_dates=allow_stated_dates,
-        )
-        if ts:
+        found, ts, src = read(line)
+        if found:
             first_ts = ts
             source = src
             head_match_idx = i
@@ -827,13 +889,8 @@ def extract_time_range_ts(
         # the head, or a config suppressed at one end still acquires a bound at
         # the other and reports a span built from one real parse and one
         # integer.
-        last_ts, tail_src = _extract_timestamp_with_source(
-            line,
-            allow_bare_epoch=allow_bare_epoch,
-            window=COVERAGE_LINE_SCAN_MAX_CHARS,
-            allow_stated_dates=allow_stated_dates,
-        )
-        if last_ts:
+        found, last_ts, tail_src = read(line)
+        if found:
             # If the head never matched, fall back to the tail's pattern
             # so a single-bounded file still gets a ``source`` value.
             if source is None:

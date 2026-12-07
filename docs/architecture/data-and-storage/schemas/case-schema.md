@@ -615,7 +615,7 @@ COMMENT ON TABLE evidence IS 'Investigation evidence — single table, case_id N
 
 - `summary` is `NOT NULL` and always present; `extract` is nullable so the LLM can omit a verbatim quote when the summary is self-contained.
 - `vectorized` flips to `TRUE` once the row is indexed into the case vector store.
-- `coverage_start_ts` / `coverage_end_ts` are the queryable projection of the time span the content was observed over, never a date it states ([design spec §2.7](../../data-processing/data-preprocessing-design-specification.md#27-phase-3--temporal-coverage-on-evidence)), when an Evidence row inherits time coverage from its source file; the file's own time-range columns live on `uploaded_files`.
+- `coverage_start_ts` / `coverage_end_ts` are the queryable projection of the time span parsed from the content, never a keyed stated date ([design spec §2.7](../../data-processing/data-preprocessing-design-specification.md#27-phase-3--temporal-coverage-on-evidence)), when an Evidence row inherits time coverage from its source file; the file's own time-range columns live on `uploaded_files`.
 - `metadata` is the SQL column name (Python attribute is `evidence_metadata`).
 
 #### `evidence.metadata` JSON contract
@@ -879,8 +879,8 @@ CREATE TABLE uploaded_files (
     summary TEXT,                                    -- short file summary
     structural_index TEXT,                           -- preprocessing-pipeline JSON blob
     data_type VARCHAR(50),                           -- logs | metrics | configuration | code | text | image
-    coverage_start_ts TIMESTAMP WITH TIME ZONE,      -- earliest record stamp in the file (preprocessing spec §2.7)
-    coverage_end_ts   TIMESTAMP WITH TIME ZONE,      -- latest record stamp in the file, never a stated date
+    coverage_start_ts TIMESTAMP WITH TIME ZONE,      -- earliest timestamp in the file, never a keyed stated date (preprocessing spec §2.7)
+    coverage_end_ts   TIMESTAMP WITH TIME ZONE,      -- latest timestamp in the file, never a keyed stated date
 
     CONSTRAINT uploaded_files_filename_not_empty
         CHECK (LENGTH(TRIM(filename)) > 0),
