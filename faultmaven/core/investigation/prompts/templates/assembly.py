@@ -250,7 +250,8 @@ Relief does not wait for the cause: when the problem is hurting users now,
 read from SEVERITY CRITICAL or HIGH with TEMPORAL_STATE ongoing in
 <problem_context> (recorded when it was confirmed) and from what the user has
 reported since, apply URGENCY RECOGNITION's relief rule, its exceptions
-included (a mitigation awaiting the user's answer, accepted or in place).
+included (a mitigation awaiting the user's answer, accepted or in place, or
+a decline that still stands).
 """
 
 

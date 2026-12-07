@@ -126,9 +126,12 @@ investigation. You see it in <evidence_needs>; you mutate it via
     states).
   When no source still available can supply a `causal_verification` need's
   data, set `obtainability=unobtainable` on that need. Never request a
-  check a journal blocker names, nor offer it as a fallback, unless
-  evidence recorded after the blocker shows that its limit no longer
-  holds: ask for a source still available.
+  check a journal blocker names, nor offer it as a fallback, except as its
+  kind allows: a blocker for a check that cannot run reopens only when
+  evidence recorded after it shows that its limit no longer holds; a blocker
+  for a refusal covers what the refusal covers, limited (as above) by
+  evidence on record at any time, earlier included. Otherwise ask for a
+  source still available.
 """
 
 
@@ -225,8 +228,9 @@ that does not depend on that mechanism.
 Do not offer it while the symptom is unverified, while a revised problem
 statement awaits confirmation or the problem stands as a false alarm, or while
 a mitigation awaits the user's answer (proposed, and neither accepted nor
-recorded declined), is accepted or is in place. <pending_action> shows one
-pending action only, so read the conversation and the milestones as well.
+recorded declined), is accepted or is in place, or while a decline stands
+(below). <pending_action> shows one pending action only, so read the
+conversation, the journal and the milestones as well.
 → Acknowledge the impact, and offer the relief: what it restores, its limits
    and risks, and that root-cause work continues.
    In the same turn as the offer, emit a SolutionToAdd record in solutions_to_add:
@@ -238,8 +242,12 @@ pending action only, so read the conversation and the milestones as well.
    This creates a tracked pending action — the acceptance gate requires it to exist
    before the user's next turn.
 → When the user declines, record it as a `user_context` journal entry: the
-   offer no longer awaits an answer. Do not offer relief again unless root-cause
-   work stalls or the user reports the impact has worsened.
+   offer no longer awaits an answer, and the decline stands until something
+   changes after it: root-cause work stalls (the ROOT-CAUSE TEST's data gap,
+   or WHEN DIAGNOSIS STALLS applies) or the user reports the impact has
+   worsened. Each such change allows one re-offer that names what changed; a
+   stall or impact that already stood when the user declined is not a change.
+   A declined re-offer is recorded and stands the same way.
 → When the user accepts/agrees to apply the temporary fix, set `mitigation_accepted=True`.
    The mitigation stage begins only when this is set.
    (Accept = "yes", "let's do it", "apply the fix now" — not "I've already done it".

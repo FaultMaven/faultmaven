@@ -16,10 +16,18 @@ from __future__ import annotations
 
 import hashlib
 import re
+from unittest.mock import patch
 
 import pytest
 
-from faultmaven.core.investigation.narration.prompt_state import FocusZone
+from faultmaven.core.investigation import outcome as outcome_module
+from faultmaven.core.investigation.narration.prompt_state import (
+    PROGRESS_OMITTED,
+    FocusZone,
+)
+from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
+    NarrationFold,
+)
 from faultmaven.core.investigation.prompts.templates import diagnosis
 from faultmaven.core.investigation.prompts.templates.assembly import (
     _RELIEF_FOCUS,
@@ -37,6 +45,7 @@ from faultmaven.core.investigation.prompts.templates.diagnosis import (
     rca_diagnosis_block,
 )
 from faultmaven.core.investigation.prompts.templates.fallback import (
+    fallback_relief_line,
     get_fallback_prompt_for_case,
 )
 from faultmaven.core.investigation.prompts.templates.inquiry import INQUIRY_TEMPLATE
@@ -48,7 +57,12 @@ from faultmaven.core.investigation.prompts.templates.treatment import (
     mitigation_instructions,
     treatment_instructions,
 )
-from faultmaven.modules.case.contracts import MitigationRecord, ProblemStatus
+from faultmaven.modules.case.contracts import (
+    InvestigationActionType,
+    MitigationRecord,
+    ProblemStatus,
+    ProposedAction,
+)
 from tests.case_builders import inquiry_case, investigating_case
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 
@@ -130,10 +144,6 @@ def test_current_impact_is_read_from_the_record_and_the_users_reports(given):
         "what the user has reported since shows whether it still holds, or has "
         "begun. Neither decides alone" in rule
     )
-    assert (
-        "unless root-cause work stalls or the user reports the impact has worsened"
-        in rule
-    )
     pointer = _flat(_RELIEF_FOCUS)
     assert (
         "(recorded when it was confirmed) and from what the user has reported since"
@@ -171,7 +181,8 @@ def test_the_relief_rule_states_its_exceptions_and_once(given):
     # rule; one awaiting an answer, accepted or in place does.
     assert (
         "a mitigation awaits the user's answer (proposed, and neither accepted "
-        "nor recorded declined), is accepted or is in place" in rule
+        "nor recorded declined), is accepted or is in place, or while a decline "
+        "stands (below)" in rule
     )
     assert (
         "When the user declines, record it as a `user_context` journal entry: the "
@@ -180,6 +191,26 @@ def test_the_relief_rule_states_its_exceptions_and_once(given):
     # <pending_action> carries one action, so it is not the only witness.
     assert "<pending_action> shows one pending action only" in rule
     assert "holds no MITIGATION" not in _flat(_RELIEF_FOCUS)
+    assert "or a decline that still stands" in _flat(_RELIEF_FOCUS)
+
+
+@GIVEN
+def test_a_decline_stands_until_something_changes_after_it(given):
+    """A declined offer is re-offered once per change after the decline, never
+    on a stall or impact that already stood when the user declined."""
+    rule = _rule(given)
+    assert (
+        "the decline stands until something changes after it: root-cause work "
+        "stalls (the ROOT-CAUSE TEST's data gap, or WHEN DIAGNOSIS STALLS "
+        "applies) or the user reports the impact has worsened" in rule
+    )
+    assert "Each such change allows one re-offer that names what changed" in rule
+    assert (
+        "a stall or impact that already stood when the user declined is not a "
+        "change" in rule
+    )
+    assert "A declined re-offer is recorded and stands the same way" in rule
+    assert "unless root-cause work stalls" not in rule
 
 
 @GIVEN
@@ -256,31 +287,139 @@ def test_the_gap_clause_carries_the_relief_rules_conditions():
     assert "stop and say what is missing" not in gap
     assert (
         "If the problem is verified, no revised statement awaits confirmation, it "
-        "does not stand as a false alarm, it is still hurting users now, and no "
-        "fix or mitigation is pending, accepted or in place, propose relief that "
-        "intercepts the deepest state the user can act on" in gap
+        "does not stand as a false alarm, it is still hurting users now, no fix "
+        "or mitigation is pending, accepted or in place, and the user has not "
+        "declined relief since this gap arose, propose relief that intercepts "
+        "the deepest state the user can act on" in gap
     )
+    # The clause states its own conditions: it renders in stages that carry
+    # no URGENCY RECOGNITION block.
     assert "URGENCY RECOGNITION" not in gap
 
 
+_GAP_DECLINE = "and the user has not declined relief since this gap arose"
+
+
+@GIVEN
 @pytest.mark.parametrize("stage", ["diagnosis", "mitigation", "treatment"])
-def test_every_investigating_stage_carries_the_gap_relief(stage):
-    prompt = _flat(get_prompt_for_case(_case(stage), "what now?"))
+def test_every_investigating_stage_carries_the_gap_relief(stage, given):
+    prompt = _flat(get_prompt_for_case(_case(stage), "what now?", given_tools=given))
     assert prompt.count("propose relief that intercepts the deepest state") == 1
+    assert prompt.count(_GAP_DECLINE) == 1
+    gap = _section(
+        prompt,
+        "When the data to go further cannot be obtained",
+        "When nothing on the user's side",
+    )
+    assert _GAP_DECLINE in gap
+    assert "URGENCY RECOGNITION" not in gap
 
 
-_FALLBACK_RELIEF = (
-    "RELIEF: when the problem is verified (no revised statement awaiting "
-    "confirmation, no false alarm) and still hurting users now, with no fix or "
-    "mitigation pending, accepted or in place, propose relief"
+def _offered(case, state: str = "pending", kind=InvestigationActionType.MITIGATION):
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=kind,
+            description="route traffic to the standby",
+            proposed_in_turn=3,
+            state=state,
+        )
+    )
+    return case
+
+
+def _unverified(case):
+    case.progress.problem_status = ProblemStatus.UNVERIFIED
+    return case
+
+
+def _held_for_revision(case):
+    case.progress.problem_status = ProblemStatus.REVISION_PENDING
+    return case
+
+
+def _fix_pending(case):
+    _offered(case, kind=InvestigationActionType.SOLUTION)
+    case.progress.solution_proposed = True
+    return case
+
+
+_HELD_BY_OFFER = "do not offer relief again on this reduced turn"
+_HELD = "RELIEF: none is offered on this reduced turn"
+_OPEN = "RELIEF: no mitigation or fix is in hand."
+
+
+@pytest.mark.parametrize(
+    "build, expected",
+    [
+        (lambda: _case(), _OPEN),
+        (lambda: _offered(_case()), _HELD_BY_OFFER),
+        # Nothing records a decline on the action, so an offer the user
+        # declined still reads as offered: relief is held either way.
+        (lambda: _offered(_case(), "rejected"), _HELD_BY_OFFER),
+        (lambda: _offered(_case(), "superseded"), _HELD_BY_OFFER),
+        (lambda: _case("mitigation"), _HELD_BY_OFFER),
+        (lambda: _case("treatment"), _HELD),
+        (lambda: _fix_pending(_case()), _HELD),
+        (lambda: _unverified(_case()), _HELD),
+        (lambda: _held_for_revision(_case()), _HELD),
+    ],
+    ids=[
+        "nothing_offered",
+        "offer_pending",
+        "offer_rejected",
+        "offer_superseded",
+        "mitigation_accepted",
+        "fix_accepted",
+        "fix_proposed",
+        "unverified",
+        "revision_pending",
+    ],
 )
+def test_the_fallback_relief_line_reads_only_the_cases_state(build, expected):
+    """The fallback renders no <pending_action> and no conversation, and its
+    journal digest can drop a decline, so its relief line is computed from
+    the record and the case's offers: once any mitigation was offered it
+    never invites a second."""
+    case = build()
+    line = fallback_relief_line(case, NarrationFold(case))
+    assert expected in line
+    prompt = get_fallback_prompt_for_case(case, "what now?")
+    assert [ln for ln in prompt.splitlines() if ln.startswith("RELIEF:")] == [line]
+    if expected != _OPEN:
+        assert "propose relief" not in line
 
 
-@pytest.mark.parametrize("stage", ["diagnosis", "mitigation", "treatment"])
-def test_the_fallback_prompt_states_relief(stage):
-    """The over-budget fallback is an investigating render too."""
-    prompt = get_fallback_prompt_for_case(_case(stage), "what now?")
-    assert prompt.count(_FALLBACK_RELIEF) == 1
+def _fold_failed(*args, **kwargs):
+    raise RuntimeError("fold failed")
+
+
+def _relief_lines(case) -> list[str]:
+    prompt = get_fallback_prompt_for_case(case, "what now?")
+    return [ln for ln in prompt.splitlines() if ln.startswith("RELIEF:")]
+
+
+def test_an_unreadable_record_holds_relief():
+    with patch.object(outcome_module, "compute_case_outcome", _fold_failed):
+        case = _case()
+        line = fallback_relief_line(case, NarrationFold(case))
+        rendered = _relief_lines(case)
+    assert line == (
+        f"RELIEF: {PROGRESS_OMITTED} Do not offer relief on this reduced turn."
+    )
+    assert rendered == [line]
+
+
+def _fallback_relief_lines() -> list[str]:
+    """Every relief line the fallback renders, whole, read from the rendered
+    prompt of a case built for each branch."""
+    lines = []
+    for case in (_case(), _offered(_case()), _unverified(_case())):
+        lines += _relief_lines(case)
+    with patch.object(outcome_module, "compute_case_outcome", _fold_failed):
+        lines += _relief_lines(_case())
+    assert len(set(lines)) == 4
+    return lines
 
 
 def _inquiry_hint() -> str:
@@ -397,19 +536,28 @@ def test_every_refusal_is_recorded_where_the_engine_keeps_it():
     base = _flat(INVESTIGATION_BASE)
     assert (
         "- blocker: A check the case's evidence shows cannot run here, quoting "
-        "the item and the reason; or a refusal no causal_verification need "
-        "carries, quoting the item refused and what the refusal covers (the "
-        "item, or the boundary it states)" in base
+        "the item and the reason (it reopens only on evidence recorded after "
+        "it); or a refusal no causal_verification need carries, quoting the "
+        "item refused and what the refusal covers (the item, or the boundary it "
+        "states; evidence on record at any time limits it)" in base
     )
     assert "Something blocking progress" not in base
 
 
-def test_a_blocker_reopens_only_on_later_evidence():
+def test_each_blocker_kind_reopens_by_its_own_rule():
+    """A blocker for a check that cannot run reopens only on later evidence;
+    a blocker for a refusal is bounded like the refusal, by evidence on record
+    at any time. No instruction states one rule for both."""
     text = _flat(_EVIDENCE_NEEDS_LIFECYCLE_BLOCK)
     assert (
-        "unless evidence recorded after the blocker shows that its limit no "
-        "longer holds" in text
+        "Never request a check a journal blocker names, nor offer it as a "
+        "fallback, except as its kind allows: a blocker for a check that cannot "
+        "run reopens only when evidence recorded after it shows that its limit "
+        "no longer holds; a blocker for a refusal covers what the refusal "
+        "covers, limited (as above) by evidence on record at any time, earlier "
+        "included." in text
     )
+    assert "unless evidence recorded after the blocker" not in text
     assert "earlier or later" not in text
     assert (
         '`journal_entries` with `entry_type: "blocker"`: - when output the user '
@@ -486,7 +634,7 @@ def _step_four_lead() -> str:
         _added_example_sentence,
         _inquiry_hint,
         _step_four_lead,
-        lambda: _FALLBACK_RELIEF,
+        lambda: "\n".join(_fallback_relief_lines()),
     ],
     ids=[
         "urgency",

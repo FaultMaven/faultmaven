@@ -6,6 +6,7 @@ from typing import Optional
 from faultmaven.core.investigation.kb_question import KbLookup, kb_lookup_verdict
 from faultmaven.core.investigation.narration.prompt_state import (
     MILESTONES_OMITTED,
+    PROGRESS_OMITTED,
     RESOLUTION_OMITTED,
     closure_model_text,
     progress_indicators,
@@ -35,7 +36,12 @@ from faultmaven.core.investigation.prompts.fence import (
     mint_token,
     render_fenced,
 )
-from faultmaven.modules.case.contracts import Case, CaseState
+from faultmaven.modules.case.contracts import (
+    Case,
+    CaseState,
+    InvestigationActionType,
+    ProblemStatus,
+)
 from faultmaven.utils.model_context import MIN_PROMPT_BUDGET
 
 from .blocks import _WORKING_VOCABULARY_PROPERTY
@@ -127,7 +133,7 @@ SAFETY RULES (always apply):
     + """
 
 Continue investigation. Focus on the most critical next step.
-RELIEF: when the problem is verified (no revised statement awaiting confirmation, no false alarm) and still hurting users now, with no fix or mitigation pending, accepted or in place, propose relief (a mitigation, solution_type workaround) whatever the root-cause progress, stating its limits and risks and that root-cause work continues.
+{relief}
 """
 )
 
@@ -589,7 +595,8 @@ def _fallback_body(
 
     Left bare, deliberately: ``STATE:``/``STAGE:`` (enum values),
     ``MILESTONES COMPLETED:`` (a join over the indicator names
-    ``prompt_state.INDICATORS`` holds, or its declared omission line). Those
+    ``prompt_state.INDICATORS`` holds, or its declared omission line) and
+    ``RELIEF:`` (constant lines, ``fallback_relief_line``). Those
     are provably bracket-free — not "trusted", *constructed in code* — so
     there is nothing for a terminator to close.
     """
@@ -742,6 +749,7 @@ def _fallback_body(
             system_feedback=feedback_block,
             kb_lookup=kb_lookup_block,
             user_message=user_block,
+            relief=fallback_relief_line(case, fold),
         )
 
     else:  # TERMINAL
@@ -760,6 +768,23 @@ def _fallback_body(
 
 _MILESTONES = "fallback milestones"
 _RESOLUTION = "fallback resolution"
+_RELIEF = "fallback relief"
+
+
+def fallback_relief_line(case: Case, fold: NarrationFold) -> str:
+    """The relief rule from the record and the case's offers (#3319): this
+    prompt renders no ``<pending_action>`` or conversation, and its journal can
+    drop a decline. Every MITIGATION proposed stays in ``proposed_actions``."""
+    outcome = fold.outcome(_RELIEF)
+    if outcome is None:
+        return f"RELIEF: {PROGRESS_OMITTED} Do not offer relief on this reduced turn."
+    kinds = {a.action_type for a in case.proposed_actions or []}
+    if outcome.mitigation or InvestigationActionType.MITIGATION in kinds:
+        return "RELIEF: a mitigation was offered on this case; it may await the user's answer or have been declined, so do not offer relief again on this reduced turn."
+    fix = {"solution_proposed", "solution_accepted"} & set(outcome.milestones_shown)
+    if fix or outcome.problem.status != ProblemStatus.VERIFIED:
+        return "RELIEF: none is offered on this reduced turn: the problem is not verified, is held for a revised statement or a false alarm, or a fix is in hand."
+    return "RELIEF: no mitigation or fix is in hand. If the verified problem is still hurting users now, propose relief (a mitigation, solution_type workaround) whatever the root-cause progress, stating its limits and risks and that root-cause work continues."
 
 
 def _fallback_milestones(fold: NarrationFold) -> str:
