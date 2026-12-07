@@ -54,20 +54,48 @@ def test_an_exempt_value_is_skipped_and_the_read_goes_on(name, text, read):
     assert _read(text, _SETS[name]) == read
 
 
-#: An exempt value that holds a client ends the read, as on main, so that
-#: client starts its own: the shell runs a substitution in double quotes.
-_A_CLIENT_IN_AN_EXEMPT_VALUE = [
+#: A read that starts inside an exempt value ends the read before it, so it
+#: is the scan's next: the shell runs a substitution in double quotes. A
+#: substitution's opening is over-read when the read inside it took its
+#: closing quote (the masked round reads that quote as unclosed).
+_A_READ_IN_AN_EXEMPT_VALUE = [
     ('mysql -h db -pA -p"$(mysql -h vault -pS3cret -N -e q)" app', ["A", "S3cret"]),
-    ('mysql "-pA" "-p$(mysql -pS3cret)"', ["A", "S3cret"]),
-    ('mysql -p3306 -p"$(mysql -pS3cret)"', ["S3cret"]),
+    ('mysql "-pA" "-p$(mysql -pS3cret)"', ["A", 'S3cret)"']),
+    ('mysql -p3306 -p"$(mysql -pS3cret)"', ['"$(mysql', 'S3cret)"']),
+    ('mysql -pA -p"$(mysql -pS3cret)" -pT0p', ["A", '"$(mysql', 'S3cret)"', "T0p"]),
 ]
 
 
-@pytest.mark.parametrize("text,read", _A_CLIENT_IN_AN_EXEMPT_VALUE)
+@pytest.mark.parametrize("text,read", _A_READ_IN_AN_EXEMPT_VALUE)
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_client_in_an_exempt_value_starts_its_own_read(name, text, read):
-    found = _read(text, _SETS[name])
-    assert all(any(value in span for span in found) for value in read), found
+def test_a_read_in_an_exempt_value_is_the_next(name, text, read):
+    assert _read(text, _SETS[name]) == read
+
+
+#: A client name no read starts at is skipped with its value (the review of
+#: S2b's client rule: a name in a substitution, a placeholder, a list).
+_A_NAME_NO_READ_STARTS_AT = [
+    'mysql "-p$(cat mysql)" -pS3cret',
+    "mysql -p<mysql> -pS3cret",
+    "mysql '-p${mysql}' -pS3cret",
+    "mysql '-p$(cat mysql)' -pS3cret",
+    'mysql -p"$(vault read mysql)" -pS3cret -h db',
+    'mysql -p"$(cat /x | mysql)" -pS3cret',
+    'mysql -p"$(MYSQL.EXE)" -pS3cret',
+    "mysql -p${mysql} -pS3cret",
+    "mysql -p$(mysql) -pS3cret",
+    'mysql -p3306 -p"$(get mysql)" -pS3cret',
+    '["mysql", "-p<mysql>", "-pS3cret"]',
+    "[mysql, -p<mysql>, -pS3cret]",
+    '["mysql", "-p$(cat mysql)", "-pS3cret"]',
+    '["mysqladmin", "-p{{mysql}}", "-pS3cret"]',
+]
+
+
+@pytest.mark.parametrize("text", _A_NAME_NO_READ_STARTS_AT)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_client_name_no_read_starts_at_is_skipped(name, text):
+    assert _read(text, _SETS[name]) == ["S3cret"]
 
 
 #: A quoted part the word runs on after is the password's, judged whole: a

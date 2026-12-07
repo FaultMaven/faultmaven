@@ -1609,13 +1609,13 @@ def _chained(
     while the run crosses at most one newline in all: the ``"keyed"`` scope's
     two lines; and where the read ended. A match whose value the judge
     exempts (``_exempt``) is no span, and the read goes on past it (a `-p`
-    value: `mysql -p3306 -pS3cret` reads `S3cret`), unless that value holds a
-    client (``_holds_a_client``): the read ends before it, so the client
-    starts its own (`-p"$(mysql -pS3cret)"`)."""
+    value: `mysql -p3306 -pS3cret` reads `S3cret`), unless a read of
+    ``pattern`` starts inside that value (``_starts_a_read``): the read ends
+    before it, so that read is the scan's next (`-p"$(mysql -pS3cret)"`)."""
     judged, then = _judge_index(match.re), pattern.then
     links = [match]
     if judged is not None and _exempt(match, judged):
-        if _holds_a_client(match, judged):
+        if _starts_a_read(pattern.regex, match, judged):
             return [], match.end()
         links = []
     last = match
@@ -1630,7 +1630,7 @@ def _chained(
         if crossed and newline:
             break
         exempt = judged is not None and _exempt(link, judged)
-        if exempt and _holds_a_client(link, judged):
+        if exempt and _starts_a_read(pattern.regex, link, judged):
             break
         crossed = crossed or newline
         last = link
@@ -1639,14 +1639,21 @@ def _chained(
     return links, last.end()
 
 
-#: A MySQL-family client anywhere, where a `-p` reader's attempt starts.
+#: A MySQL-family client: where each `-p` reader's attempt can start.
 _A_CLIENT = re.compile(_MYSQL_CLIENT)
 
 
-def _holds_a_client(match: "re.Match[str]", index: Tuple[int, ...]) -> bool:
-    """Whether the value the judge read (``_span_of``) holds a client."""
+def _starts_a_read(
+    regex: "re.Pattern[str]", match: "re.Match[str]", index: Tuple[int, ...]
+) -> bool:
+    """Whether a match of ``regex`` starts at a client in the value the judge
+    read (``_span_of``): a name a read cannot start at (`$(cat mysql)`,
+    `<mysql>`, a list element) is none."""
     start, end = _span_of(match, index)
-    return _A_CLIENT.search(match.string, start, end) is not None
+    return any(
+        regex.match(match.string, client.start())
+        for client in _A_CLIENT.finditer(match.string, start, end)
+    )
 
 
 def _keyed_matches(
