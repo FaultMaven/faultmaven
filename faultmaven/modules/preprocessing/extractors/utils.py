@@ -528,24 +528,70 @@ _SYSLOG_MONTHS = {
 }
 
 
-def _window_search(pat: re.Pattern[str], line: str, window: int) -> re.Match | None:
+#: The keys whose value is the record's own time, compared case-insensitively.
+#: A timestamp that is any other named field's value is a date the content
+#: states (a certificate's ``notAfter=``, ``Expiry Date:``), not the time it
+#: was observed, and the coverage scan does not read it (#3321).
+RECORD_TIME_KEYS = frozenset(
+    {"time", "timestamp", "ts", "t", "@timestamp", "@t", "datetime", "asctime"}
+    | {"eventtime", "event_time", "time_local"}
+)
+_KEY_WORD = r"@?[A-Za-z][\w@./-]*"
+#: ``key=`` binds the single token before the ``=``.
+_EQ_KEY = re.compile(
+    rf"""(?:^|[\s{{,;(\[])["']?({_KEY_WORD})["']?[ \t]*=[ \t]*["'\[]?$"""
+)
+#: ``key:`` binds the label run since the last field boundary, up to four words.
+_COLON_KEY = re.compile(
+    rf"""(?:^|[{{,;|\t"\[(])[ \t]*["']?({_KEY_WORD}(?: {{1,2}}{_KEY_WORD}){{0,3}})"""
+    r"""["']?[ \t]*:[ \t]*["'\[]?$"""
+)
+
+
+def _is_stated_date(line: str, start: int) -> bool:
+    """Whether the timestamp at ``start`` is a named field's value whose key is
+    not a record time key; a key with ``.`` or ``/`` is a path, not a field. The
+    key is read in the ``_COVERAGE_MATCH_MARGIN`` characters before it."""
+    pos = max(0, start - _COVERAGE_MATCH_MARGIN)
+    m = _EQ_KEY.search(line, pos, start) or _COLON_KEY.search(line, pos, start)
+    if m is None:
+        return False
+    key = m.group(1)
+    return not ("." in key or "/" in key) and key.lower() not in RECORD_TIME_KEYS
+
+
+def _window_search(
+    pat: re.Pattern[str], line: str, window: int | None, allow_stated_dates: bool = True
+) -> re.Match | None:
     """``pat``'s first match starting in ``line``'s first ``window``
     characters, else its first ending in the last ``window``; each part is read
-    with ``_COVERAGE_MATCH_MARGIN`` more. The whole line when that is no longer."""
-    span = window + _COVERAGE_MATCH_MARGIN
+    with ``_COVERAGE_MATCH_MARGIN`` more. The whole line when that is no longer
+    or ``window`` is ``None``. ``allow_stated_dates=False`` passes over each match
+    that is a stated date (:func:`_is_stated_date`) to the next."""
+
+    def taken(m: re.Match) -> bool:
+        return allow_stated_dates or not _is_stated_date(line, m.start())
+
+    span = window + _COVERAGE_MATCH_MARGIN if window is not None else len(line)
     if len(line) <= span:
-        return pat.search(line)
+        return next(filter(taken, pat.finditer(line)), None)
     m = pat.search(line, 0, span)
-    if m and m.start() < window:
-        return m
+    while m and m.start() < window:
+        if taken(m):
+            return m
+        m = pat.search(line, m.end(), span)
     for m in pat.finditer(line, len(line) - span):
-        if m.end() > len(line) - window:
+        if m.end() > len(line) - window and taken(m):
             return m
     return None
 
 
 def _extract_timestamp_with_source(
-    line: str, *, allow_bare_epoch: bool = True, window: int | None = None
+    line: str,
+    *,
+    allow_bare_epoch: bool = True,
+    window: int | None = None,
+    allow_stated_dates: bool = True,
 ) -> tuple[datetime | None, str | None]:
     """Extract the first recognisable timestamp and its pattern name from *line*.
 
@@ -561,11 +607,14 @@ def _extract_timestamp_with_source(
     ``window``: each pattern reads only ``line``'s two ends
     (:func:`_window_search`), in the same priority order. ``None`` reads it
     whole.
+
+    ``allow_stated_dates=False``: each pattern takes its first match that is not a
+    stated date (:func:`_is_stated_date`), parsed where it stands.
     """
     for name, pat in _TS_PATTERNS:
         if not allow_bare_epoch and name in _BARE_INTEGER_PATTERNS:
             continue
-        m = pat.search(line) if window is None else _window_search(pat, line, window)
+        m = _window_search(pat, line, window, allow_stated_dates)
         if not m:
             continue
         try:
@@ -692,7 +741,7 @@ def has_yearless_timestamps(content: str) -> tuple[bool, str | None]:
 
 
 def extract_time_range_ts(
-    content: str, *, allow_bare_epoch: bool = True
+    content: str, *, allow_bare_epoch: bool = True, allow_stated_dates: bool = True
 ) -> tuple[Optional["datetime"], Optional["datetime"], Optional[str]]:
     """Return ``(start_ts, end_ts, source)`` from *content*.
 
@@ -718,6 +767,14 @@ def extract_time_range_ts(
     a config's ``maxBytes: 2147483647`` is a size, not 2038-01-19. Defaults to
     True so log-shaped callers are unchanged.
 
+    ``allow_stated_dates=False``, passed by the two callers that read the span
+    as the time the content was observed (upload coverage and
+    ``_evidence_coverage``), gives a line no time from a stated date: a
+    timestamp that is a named field's value whose key is not in
+    ``RECORD_TIME_KEYS`` (a certificate's ``notAfter=``, ``Expiry Date:``).
+    Where text cannot tell a record time from a stated date (a line-start
+    ``INFO: <ts>``), the time is not read (design spec §2.7, #3321).
+
     ``source`` is the name of the ``_TS_PATTERNS`` entry that matched the
     head timestamp (one of ``iso8601_t``, ``iso8601``, ``healthapp``,
     ``syslog_bsd``, ``yymmdd``, ``yy_slash_mmdd``, ``epoch_ms``,
@@ -738,6 +795,7 @@ def extract_time_range_ts(
             line,
             allow_bare_epoch=allow_bare_epoch,
             window=COVERAGE_LINE_SCAN_MAX_CHARS,
+            allow_stated_dates=allow_stated_dates,
         )
         if ts:
             first_ts = ts
@@ -773,6 +831,7 @@ def extract_time_range_ts(
             line,
             allow_bare_epoch=allow_bare_epoch,
             window=COVERAGE_LINE_SCAN_MAX_CHARS,
+            allow_stated_dates=allow_stated_dates,
         )
         if last_ts:
             # If the head never matched, fall back to the tail's pattern

@@ -1527,6 +1527,66 @@ class TestObservedAtSeedsFileCoverage:
         assert uploaded.coverage_start_ts == parsed_start
         assert uploaded.coverage_end_ts == parsed_end
 
+    @staticmethod
+    async def _preprocessed(content: str):
+        """The upload's coverage as preprocessing reads it."""
+        from unittest.mock import MagicMock
+
+        from faultmaven.modules.preprocessing.preprocessing_service import (
+            PreprocessingService,
+        )
+
+        classifier = MagicMock()
+        classifier.classify.return_value = MagicMock(
+            data_type=DataType.LOGS_AND_ERRORS,
+            confidence=0.9,
+            source="rule_based",
+            source_type=None,
+            classification_failed=False,
+            suggested_types=None,
+        )
+        service = PreprocessingService(classifier=classifier, logs_extractor=None)
+        return await service.classify_and_extract(content=content, principal="u1")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "content, coverage",
+        [
+            # Only stated dates: the caller's instant (#3321).
+            (
+                "notBefore=Sep  7 11:54:18 2026 GMT\nnotAfter=Dec  6 17:54:17 2026 GMT",
+                None,
+            ),
+            # A stamped old log keeps its own time.
+            (
+                "2026-12-06 17:54:17 ERROR cert notAfter=2027-03-06T00:00:00Z",
+                datetime(2026, 12, 6, 17, 54, 17, tzinfo=timezone.utc),
+            ),
+        ],
+    )
+    async def test_the_callers_instant_dates_content_whose_dates_are_stated(
+        self,
+        service,
+        mock_case_repository,
+        sample_case,
+        sample_user_id,
+        content,
+        coverage,
+    ):
+        observed = datetime(2026, 12, 6, 20, 53, tzinfo=timezone.utc)
+        uploaded = await self._run(
+            service,
+            sample_case,
+            mock_case_repository,
+            sample_user_id,
+            await self._preprocessed(content),
+            observed,
+        )
+        assert uploaded.coverage_start_ts == (coverage or observed)
+        assert uploaded.coverage_source == (
+            "iso8601" if coverage else "caller_declared"
+        )
+
     @pytest.mark.asyncio
     async def test_coverage_stays_unknown_when_nobody_declared_anything(
         self, service, mock_case_repository, sample_case, sample_user_id

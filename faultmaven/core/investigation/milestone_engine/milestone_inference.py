@@ -105,7 +105,10 @@ def _evidence_coverage(
 
     1. **The extract's own timestamps.** An evidence row is a SLICE, so its own
        quoted lines are the authority on what it covers. ``extract_time_range_ts``
-       was promoted out of the extractors for exactly this (see its docstring).
+       was promoted out of the extractors for exactly this (see its docstring);
+       it reads them here as upload coverage does, without stated dates: a
+       certificate's ``notAfter=`` is a date the content states, not when it
+       was observed (#3321).
     2. **The file's span, but only when it is a single instant.** A point-in-time
        file — an alert notification, a paste stamped from a forwarding caller's
        ``observed_at`` — describes one moment, so the slice can only be that
@@ -128,7 +131,9 @@ def _evidence_coverage(
         )
 
         try:
-            start_ts, end_ts, source = extract_time_range_ts(extract)
+            start_ts, end_ts, source = extract_time_range_ts(
+                extract, allow_stated_dates=False
+            )
         except Exception:  # noqa: BLE001 - a parse failure must not lose the turn
             logger.warning(
                 "Could not parse timestamps from an evidence extract; falling "

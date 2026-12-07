@@ -213,3 +213,36 @@ def test_splitting_only_the_scanned_lines_reads_as_on_main(seed, allow_bare_epoc
     assert extract_time_range_ts(
         content, allow_bare_epoch=allow_bare_epoch
     ) == _main_time_range(content, allow_bare_epoch)
+
+
+#: #3321's rule tries each match in the windows: lines of stated dates only.
+STATED = {
+    "one-line JSON of stated dates": lambda n: "{"
+    + ", ".join(f'"expiry_{i}": "{START}Z"' for i in range(n // 32))
+    + "}",
+    "a long line of key: labels": lambda n: f"Renewal Time: {START}; " * (n // 36),
+}
+
+
+@pytest.mark.parametrize("shape", STATED)
+@pytest.mark.parametrize("size", [180_000, 1_800_000])
+def test_stated_dates_are_read_within_the_windows(monkeypatch, shape, size):
+    """Each pattern read stays within a window and each key read within the
+    margin before its match: two key reads a match, at most as many matches as
+    the two windows hold, a line scanned by the head and the tail walk. The
+    cost is flat in the line's length."""
+    reads: list[int] = []
+    keys: list[int] = []
+    monkeypatch.setattr(
+        utils,
+        "_TS_PATTERNS",
+        [(name, _Recording(p, reads)) for name, p in utils._TS_PATTERNS],
+    )
+    for name in ("_EQ_KEY", "_COLON_KEY"):
+        monkeypatch.setattr(utils, name, _Recording(getattr(utils, name), keys))
+
+    line = STATED[shape](size)
+
+    assert extract_time_range_ts(line, allow_stated_dates=False) == (None,) * 3
+    assert max(reads) <= WHOLE and 0 < max(keys) <= _COVERAGE_MATCH_MARGIN
+    assert len(keys) <= 2 * 2 * (2 * WHOLE // len(START))

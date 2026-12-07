@@ -496,6 +496,26 @@ class TestEvidenceCoverageResolution:
         # ...and crucially NOT the file's 19:45 end.
         assert end.hour != 19
 
+    def test_a_certificates_validity_dates_are_not_when_it_was_seen(self):
+        """#3321: run 4's symptom extract was ``openssl x509 -dates`` output.
+        ``main`` read ``notAfter`` as the time it was observed, vouched, and the
+        case read STALE three hours later. Its dates are stated, not observed."""
+        from faultmaven.core.investigation.milestone_engine.milestone_inference import (
+            _evidence_coverage,
+        )
+
+        extract = (
+            "notBefore=Sep  7 11:54:18 2026 GMT\nnotAfter=Dec  6 17:54:17 2026 GMT"
+        )
+        start, end, source = _evidence_coverage(_case(), None, extract)
+        assert (start, end, source) == (None, None, None)
+
+        row = _ev(EvidenceCategory.SYMPTOM_EVIDENCE, end, source)
+        now = datetime(2026, 12, 6, 20, 53, tzinfo=timezone.utc)
+        assert assess_symptom_currency(_case(evidence=[row]), now=now) is (
+            SymptomCurrency.UNDATED
+        )
+
 
 class TestFixDocumentedNotApplied:
     """Two findings at once: the predicate omitted the established-cause license

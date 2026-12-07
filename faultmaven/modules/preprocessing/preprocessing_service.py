@@ -1303,6 +1303,7 @@ class PreprocessingService:
             coverage_start_ts, coverage_end_ts, coverage_source = extract_time_range_ts(
                 content,
                 allow_bare_epoch=epoch_policy_type not in _NO_BARE_EPOCH_TYPES,
+                allow_stated_dates=False,
             )
         except Exception:
             # extract_time_range_ts already swallows per-line parse
