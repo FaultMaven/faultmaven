@@ -36,6 +36,9 @@ from faultmaven.core.investigation.prompts.templates.diagnosis import (
     _URGENCY_RECOGNITION_BLOCK,
     rca_diagnosis_block,
 )
+from faultmaven.core.investigation.prompts.templates.fallback import (
+    get_fallback_prompt_for_case,
+)
 from faultmaven.core.investigation.prompts.templates.inquiry import INQUIRY_TEMPLATE
 from faultmaven.core.investigation.prompts.templates.investigation import (
     INVESTIGATION_BASE,
@@ -88,16 +91,17 @@ def _case(stage: str = "diagnosis"):
 # ---------------------------------------------------------------------------
 
 
+def _rule(given) -> str:
+    """The relief rule as it renders in the DIAGNOSIS instructions."""
+    text = _diagnosis(given)
+    start = text.index("**URGENCY RECOGNITION")
+    return text[start : text.index("**EVIDENCE REQUESTS:**", start)]
+
+
 @GIVEN
 def test_the_relief_rule_states_its_trigger(given):
-    rule = _section(
-        _diagnosis(given), "**URGENCY RECOGNITION", "**EVIDENCE REQUESTS:**"
-    )
+    rule = _rule(given)
     assert "the problem is verified (symptom_verified)" in rule
-    assert (
-        "ongoing and hurting users or production now, as SEVERITY (critical or "
-        "high) and TEMPORAL_STATE (ongoing) in <problem_context> show" in rule
-    )
     assert "the gap cannot be closed this session by a fix already in hand" in rule
     assert (
         "Propose it whatever the root-cause progress, before the why is answered"
@@ -113,10 +117,44 @@ def test_the_relief_rule_states_its_trigger(given):
 
 
 @GIVEN
-def test_the_relief_offer_is_tracked_and_says_what_it_is(given):
-    rule = _section(
-        _diagnosis(given), "**URGENCY RECOGNITION", "**EVIDENCE REQUESTS:**"
+def test_current_impact_is_read_from_the_record_and_the_users_reports(given):
+    """SEVERITY and TEMPORAL_STATE are written once, at the confirmation
+    (``transitions.py``), so the rule reads them with what the user has
+    reported since, and neither decides alone."""
+    rule = _rule(given)
+    assert (
+        "<problem_context> records SEVERITY and TEMPORAL_STATE once, when the "
+        "problem was confirmed" in rule
     )
+    assert (
+        "what the user has reported since shows whether it still holds, or has "
+        "begun. Neither decides alone" in rule
+    )
+    assert (
+        "unless root-cause work stalls or the user reports the impact has worsened"
+        in rule
+    )
+    pointer = _flat(_RELIEF_FOCUS)
+    assert (
+        "(recorded when it was confirmed) and from what the user has reported since"
+        in pointer
+    )
+
+
+@GIVEN
+def test_the_rule_and_pointer_spell_the_values_as_they_render(given):
+    prompt = get_prompt_for_case(_case(), "what now?", given_tools=given)
+    # The values as <problem_context> renders them.
+    assert "SEVERITY: HIGH" in prompt and "TEMPORAL_STATE: ongoing" in prompt
+    spelled = "SEVERITY CRITICAL or HIGH with TEMPORAL_STATE ongoing"
+    assert spelled in _rule(given)
+    assert spelled in _flat(_RELIEF_FOCUS)
+    assert "critical or high" not in _rule(given) + _flat(_RELIEF_FOCUS)
+
+
+@GIVEN
+def test_the_relief_offer_is_tracked_and_says_what_it_is(given):
+    rule = _rule(given)
     assert "its limits and risks, and that root-cause work continues" in rule
     assert "solution_type: workaround" in rule
     # Acceptance is unchanged.
@@ -125,21 +163,23 @@ def test_the_relief_offer_is_tracked_and_says_what_it_is(given):
 
 @GIVEN
 def test_the_relief_rule_states_its_exceptions_and_once(given):
-    rule = _section(
-        _diagnosis(given), "**URGENCY RECOGNITION", "**EVIDENCE REQUESTS:**"
-    )
+    rule = _rule(given)
     assert "Do not offer it while the symptom is unverified" in rule
     assert "a revised problem statement awaits confirmation" in rule
     assert "the problem stands as a false alarm" in rule
+    # A declined offer no longer awaits an answer, so it does not block the
+    # rule; one awaiting an answer, accepted or in place does.
     assert (
-        "a mitigation is pending (ACTION_TYPE: MITIGATION in <pending_action>) or "
-        "already in place" in rule
+        "a mitigation awaits the user's answer (proposed, and neither accepted "
+        "nor recorded declined), is accepted or is in place" in rule
     )
     assert (
-        "When the user declines, record it as a `user_context` journal entry, and "
-        "do not offer relief again unless root-cause work stalls or the impact "
-        "worsens" in rule
+        "When the user declines, record it as a `user_context` journal entry: the "
+        "offer no longer awaits an answer" in rule
     )
+    # <pending_action> carries one action, so it is not the only witness.
+    assert "<pending_action> shows one pending action only" in rule
+    assert "holds no MITIGATION" not in _flat(_RELIEF_FOCUS)
 
 
 @GIVEN
@@ -147,7 +187,7 @@ def test_the_worked_example_offers_relief_before_the_why_is_answered(given):
     text = _diagnosis(given)
     example = _section(text, "Example (TLS handshake failures)", "Build backward")
     offer = example.index(
-        "offer renewing the cert by hand as the mitigation in the same turn"
+        "offer renewing it by hand as the mitigation in the same turn"
     )
     assert offer < example.index("The turn the renewal config shows")
     assert "ask what renews it before proposing the remediation" in example
@@ -163,8 +203,11 @@ def test_step_four_proposes_relief_outside_the_identification_condition(given):
     assert relief < step.index("When you've identified the root cause")
     head = step[:relief]
     assert "Relief does not wait for this step" in head
-    assert "once the problem is verified and still hurting users now" in head
-    assert "no fix in hand that closes the gap this session" in head
+    assert (
+        "once URGENCY RECOGNITION's conditions hold (the problem verified and "
+        "still hurting users now, no fix in hand that closes the gap this "
+        "session, none of its exceptions)" in head
+    )
     # The remediation stays gated on the ROOT-CAUSE TEST.
     gated = step[step.index("When you've identified the root cause") :]
     assert gated.index("Apply the ROOT-CAUSE TEST first") < gated.index(
@@ -179,10 +222,8 @@ def test_both_cause_zones_point_at_the_relief_rule(zone):
     line = _flat(_RELIEF_FOCUS)
     for anchor in (
         "<problem_context>",
-        "SEVERITY",
-        "TEMPORAL_STATE",
-        "<pending_action> holds no MITIGATION",
         "URGENCY RECOGNITION's relief rule, its exceptions included",
+        "a mitigation awaiting the user's answer, accepted or in place",
     ):
         assert anchor in line
 
@@ -201,9 +242,10 @@ def test_a_diagnosing_turn_renders_the_pointer_and_the_rule_it_names(given):
     assert prompt.count("URGENCY RECOGNITION (relief does not wait for the cause)") == 1
 
 
-def test_the_gap_clause_proposes_relief_on_its_own_terms():
+def test_the_gap_clause_carries_the_relief_rules_conditions():
     """The ROOT-CAUSE TEST renders in every stage, so its gap clause states
-    the relief condition itself, naming no block only DIAGNOSIS carries."""
+    the relief rule's conditions itself, naming no block only DIAGNOSIS
+    carries."""
     text = _flat(_ROOT_CAUSE_TEST_BLOCK)
     gap = _section(
         text,
@@ -213,9 +255,10 @@ def test_the_gap_clause_proposes_relief_on_its_own_terms():
     assert "say what is missing" in gap
     assert "stop and say what is missing" not in gap
     assert (
-        "While the problem is still hurting users and nothing has been proposed "
-        "to relieve it, propose relief that intercepts the deepest state the user "
-        "can act on" in gap
+        "If the problem is verified, no revised statement awaits confirmation, it "
+        "does not stand as a false alarm, it is still hurting users now, and no "
+        "fix or mitigation is pending, accepted or in place, propose relief that "
+        "intercepts the deepest state the user can act on" in gap
     )
     assert "URGENCY RECOGNITION" not in gap
 
@@ -226,23 +269,54 @@ def test_every_investigating_stage_carries_the_gap_relief(stage):
     assert prompt.count("propose relief that intercepts the deepest state") == 1
 
 
-def test_inquiry_promises_relief_for_an_active_incident():
+_FALLBACK_RELIEF = (
+    "RELIEF: when the problem is verified (no revised statement awaiting "
+    "confirmation, no false alarm) and still hurting users now, with no fix or "
+    "mitigation pending, accepted or in place, propose relief"
+)
+
+
+@pytest.mark.parametrize("stage", ["diagnosis", "mitigation", "treatment"])
+def test_the_fallback_prompt_states_relief(stage):
+    """The over-budget fallback is an investigating render too."""
+    prompt = get_fallback_prompt_for_case(_case(stage), "what now?")
+    assert prompt.count(_FALLBACK_RELIEF) == 1
+
+
+def _inquiry_hint() -> str:
     text = _flat(INQUIRY_TEMPLATE)
-    step = _section(
+    return _section(
         text, "3. URGENCY CLASSIFICATION", "4. PROPOSE THE PROBLEM STATEMENT"
     )
+
+
+def test_inquiry_promises_what_diagnosis_delivers():
+    step = _inquiry_hint()
+    # Keyed on the two fields the investigation reads as SEVERITY and
+    # TEMPORAL_STATE (``transitions.py``), and promising DIAGNOSIS's trigger.
     assert (
-        "For CRITICAL or HIGH urgency that is ongoing, say in your reply that "
-        "relief" in step
+        'When you set severity_guess "critical" or "high" with is_ongoing true '
+        "(the investigation reads them as SEVERITY and TEMPORAL_STATE)" in step
     )
-    assert "will be offered as soon as the problem is confirmed" in step
+    assert "will be offered once the problem is verified in the investigation" in step
     assert "Do not name or propose the relief yet" in step
     prompt = _flat(
         get_prompt_for_case(
             inquiry_case(statement="checkout fails"), "hi", given_tools=DEFAULT_GIVEN
         )
     )
-    assert "will be offered as soon as the problem is confirmed" in prompt
+    assert "will be offered once the problem is verified in the investigation" in prompt
+
+
+def test_inquiry_does_not_forbid_the_sentence_it_asks_for():
+    """TWO-STEP CONFIRMATION's first-proposal turn is the turn the relief
+    sentence is written on."""
+    text = _flat(INQUIRY_TEMPLATE)
+    assert "That is all you do. The ENGINE" not in text
+    assert (
+        "That is all you do with the statement (the relief sentence of URGENCY "
+        "CLASSIFICATION, when it applies, still goes in your reply)" in text
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -250,10 +324,13 @@ def test_inquiry_promises_relief_for_an_active_incident():
 # ---------------------------------------------------------------------------
 
 
-@GIVEN
-def test_an_evidence_request_asks_for_what_is_in_reach(given):
-    block = _section(_diagnosis(given), "**EVIDENCE REQUESTS:**", "**EVIDENCE NEEDS")
+def test_the_reach_rule_sits_with_the_refusal_rules():
+    block = _flat(_EVIDENCE_NEEDS_LIFECYCLE_BLOCK)
     assert "**Whose data it is.**" in block
+    assert block.index("**Whose data it is.**") < block.index(
+        "**A refused ask is a wall"
+    )
+    assert "Whose data it is" not in _EVIDENCE_REQUEST_FORMAT_BLOCK
     assert "their organisation and the teams they can ask" in block
     assert "the customer-facing surface of services they use" in block
     assert (
@@ -269,6 +346,13 @@ def test_an_evidence_request_asks_for_what_is_in_reach(given):
         "When it is unclear which side the user is on, ask once what access they "
         "have" in block
     )
+
+
+@GIVEN
+@pytest.mark.parametrize("stage", ["diagnosis", "mitigation", "treatment"])
+def test_every_stage_that_asks_for_evidence_carries_the_reach_rule(stage, given):
+    prompt = _flat(get_prompt_for_case(_case(stage), "what now?", given_tools=given))
+    assert prompt.count("**Whose data it is.**") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -287,36 +371,51 @@ def test_a_refusal_covers_what_it_names():
         'team owns it") covers that boundary' in text
     )
     assert (
-        "Evidence on record limits both: an item of the refused kind already in "
-        "the case shows that kind is in reach" in text
+        "Evidence already on record limits both: an item of the refused kind "
+        "already in the case shows that kind is in reach" in text
     )
     assert "Asking again for something the user has already declined" in text
     assert "third time" not in text
 
 
-def test_a_refusal_in_words_is_the_needs_wall_not_a_blocker():
+def test_every_refusal_is_recorded_where_the_engine_keeps_it():
+    """The engine applies ``obtainability`` to causal_verification needs only
+    (``evidence_need_updates.py``), so any other refusal is a journal
+    blocker that quotes the item and what the refusal covers."""
     text = _flat(_EVIDENCE_NEEDS_LIFECYCLE_BLOCK)
     assert (
-        "`obtainability=unobtainable` on that need (that field, not the journal, "
-        "carries a refusal in words)" in text
+        "on the `causal_verification` need it answers, set "
+        "`obtainability=unobtainable`; a refusal no such need carries (data that "
+        "would verify the symptom, or an ask with no need) is a journal blocker" in text
     )
     assert (
-        '`journal_entries` with `entry_type: "blocker"`, quoting the item and the '
-        "reason" in text
+        "for a refusal no `causal_verification` need carries: quote the item "
+        "refused and what the refusal covers (the item, or the boundary it "
+        "states)" in text
     )
-    assert "A refusal in words is not a blocker" in text
-    assert (
-        "unless evidence on record, earlier or later, shows that its limit does "
-        "not hold" in text
-    )
-    # The journal's own entry list says the same.
+    assert "A refusal in words is not a blocker" not in text
     base = _flat(INVESTIGATION_BASE)
     assert (
         "- blocker: A check the case's evidence shows cannot run here, quoting "
-        "the item and the reason (a refusal in words is the need's "
-        "obtainability=unobtainable, not a blocker)" in base
+        "the item and the reason; or a refusal no causal_verification need "
+        "carries, quoting the item refused and what the refusal covers (the "
+        "item, or the boundary it states)" in base
     )
     assert "Something blocking progress" not in base
+
+
+def test_a_blocker_reopens_only_on_later_evidence():
+    text = _flat(_EVIDENCE_NEEDS_LIFECYCLE_BLOCK)
+    assert (
+        "unless evidence recorded after the blocker shows that its limit no "
+        "longer holds" in text
+    )
+    assert "earlier or later" not in text
+    assert (
+        '`journal_entries` with `entry_type: "blocker"`: - when output the user '
+        "shared shows a check cannot run" in text
+    )
+    assert "quoting the item and the reason" in text
 
 
 # ---------------------------------------------------------------------------
@@ -360,19 +459,49 @@ def test_mitigation_and_treatment_text_is_unchanged(stage, render, given, label)
 _SCENARIO_WORDS = re.compile(r"\b(?:cert|certificates?|dns|acme)\b", re.I)
 
 
+def _added_example_sentence() -> str:
+    text = _diagnosis(DEFAULT_GIVEN)
+    return _section(
+        text,
+        "ask what renews it before proposing the remediation.",
+        "The turn the renewal config shows",
+    )
+
+
+def _step_four_lead() -> str:
+    text = _diagnosis(DEFAULT_GIVEN)
+    return _section(
+        text, "4. **Propose Solution**", "When you've identified the root cause"
+    )
+
+
 @pytest.mark.parametrize(
     "rule",
     [
-        _URGENCY_RECOGNITION_BLOCK,
-        _EVIDENCE_REQUEST_FORMAT_BLOCK,
-        _EVIDENCE_NEEDS_LIFECYCLE_BLOCK,
-        _RELIEF_FOCUS,
-        _ROOT_CAUSE_TEST_BLOCK,
+        lambda: _URGENCY_RECOGNITION_BLOCK,
+        lambda: _EVIDENCE_REQUEST_FORMAT_BLOCK,
+        lambda: _EVIDENCE_NEEDS_LIFECYCLE_BLOCK,
+        lambda: _RELIEF_FOCUS,
+        lambda: _ROOT_CAUSE_TEST_BLOCK,
+        _added_example_sentence,
+        _inquiry_hint,
+        _step_four_lead,
+        lambda: _FALLBACK_RELIEF,
     ],
-    ids=["urgency", "reach", "refusal", "focus", "root_cause_test"],
+    ids=[
+        "urgency",
+        "requests",
+        "evidence_needs",
+        "focus",
+        "root_cause_test",
+        "example_relief_sentence",
+        "inquiry_hint",
+        "step_four_lead",
+        "fallback",
+    ],
 )
-def test_the_rules_state_the_principle_not_a_scenario(rule):
-    assert not _SCENARIO_WORDS.findall(rule)
+def test_the_added_text_states_the_principle_not_a_scenario(rule):
+    assert not _SCENARIO_WORDS.findall(rule())
 
 
 def test_the_diagnosis_selector_still_carries_the_example():

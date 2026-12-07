@@ -1105,9 +1105,12 @@ minimal JRE image, an admission policy denying a debug container) is an
 environment limit. Its carrier is a journal entry of type `blocker`, quoting
 the item and the reason, written on the turn the failure is seen, also when
 `missing_critical_data` (a one-turn signal) is raised. A refusal in words is
-not an environment limit: it is carried by the need's
-`obtainability=unobtainable`, and covers only what it names (the item and its
+not an environment limit, and covers only what it names (the item and its
 rewordings, or the boundary it states; `agent-behavioral-rules.md` Rule 4).
+It is carried by `obtainability=unobtainable` on the `causal_verification`
+need it answers, the only purpose the engine applies `obtainability` to; a
+refusal no such need carries is a `blocker` quoting the item refused and what
+the refusal covers.
 When no source still available can supply a `causal_verification` need's data, that need is set
 `obtainability=unobtainable` (`insufficient-evidence-handling.md` §5.3). A RUN
 card never reaches the pool, so the journal entry is the limit's one carrier;
@@ -1126,8 +1129,9 @@ and in the fallback (at most 12 entries there). Under budget pressure:
 
 The evidence-needs lifecycle rules (DIAGNOSIS, MITIGATION, TREATMENT) state the
 rule: record the blocker on that turn; never request a check a journal blocker
-names, nor offer it as a fallback, unless later evidence shows the limit
-changed. Only a recorded run shows compliance; the engine does not enforce it.
+names, nor offer it as a fallback, unless evidence recorded after the blocker
+shows that its limit no longer holds; a refusal's scope is limited by the
+evidence already on record. Only a recorded run shows compliance; the engine does not enforce it.
 
 ---
 

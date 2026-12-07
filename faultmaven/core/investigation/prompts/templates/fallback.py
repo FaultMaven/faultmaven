@@ -127,6 +127,7 @@ SAFETY RULES (always apply):
     + """
 
 Continue investigation. Focus on the most critical next step.
+RELIEF: when the problem is verified (no revised statement awaiting confirmation, no false alarm) and still hurting users now, with no fix or mitigation pending, accepted or in place, propose relief (a mitigation, solution_type workaround) whatever the root-cause progress, stating its limits and risks and that root-cause work continues.
 """
 )
 

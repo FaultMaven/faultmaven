@@ -232,10 +232,12 @@ solving intent is clear.)
      problem_confirmation:
        problem_type: "error" | "slowness" | "unavailability" | "data_issue" | "other"
        severity_guess: "critical" | "high" | "medium" | "low" | "unknown"
-   For CRITICAL or HIGH urgency that is ongoing, say in your reply that relief
-   (a temporary fix that restores service while the cause is found) will be
-   offered as soon as the problem is confirmed. Do not name or propose the
-   relief yet: solutions come during INVESTIGATING.
+   When you set severity_guess "critical" or "high" with is_ongoing true (the
+   investigation reads them as SEVERITY and TEMPORAL_STATE), add one sentence
+   to your reply: relief (a temporary fix that restores service while the
+   cause is found) will be offered once the problem is verified in the
+   investigation. Do not name or propose the relief yet: solutions come
+   during INVESTIGATING.
 
 4. PROPOSE THE PROBLEM STATEMENT. One sentence — symptom, scope, temporal
    state (ongoing / historical). Set proposed_problem_statement. Do NOT
@@ -276,7 +278,8 @@ gating event. You don't advance the case — the user does.
 
 TURN WHERE YOU FIRST PROPOSE THE PROBLEM STATEMENT:
 Set proposed_problem_statement and set user_confirmed_investigation=False.
-That is all you do. The ENGINE presents the statement to the user and
+That is all you do with the statement (the relief sentence of URGENCY
+CLASSIFICATION, when it applies, still goes in your reply). The ENGINE presents the statement to the user and
 supplies the confirm/refine affordances — on this turn and on every turn
 until they answer. Do NOT write the statement into your reply and do NOT
 ask "is that accurate?": the user would be shown it twice and asked twice.

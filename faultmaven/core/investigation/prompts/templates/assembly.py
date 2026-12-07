@@ -243,11 +243,14 @@ def _hypothesis_cue_emphasis(cue: bool) -> str:
 
 
 #: The relief pointer both cause zones end on (#3319): it reads no state of
-#: its own, only the record's lines the relief rule names.
+#: its own; it names the record's lines and the user's reports the relief rule
+#: reads.
 _RELIEF_FOCUS = """
-Relief does not wait for the cause: while <problem_context> shows SEVERITY
-critical or high with TEMPORAL_STATE ongoing and <pending_action> holds no
-MITIGATION, apply URGENCY RECOGNITION's relief rule, its exceptions included.
+Relief does not wait for the cause: when the problem is hurting users now,
+read from SEVERITY CRITICAL or HIGH with TEMPORAL_STATE ongoing in
+<problem_context> (recorded when it was confirmed) and from what the user has
+reported since, apply URGENCY RECOGNITION's relief rule, its exceptions
+included (a mitigation awaiting the user's answer, accepted or in place).
 """
 
 
