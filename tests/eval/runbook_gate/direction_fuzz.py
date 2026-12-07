@@ -3,7 +3,7 @@ runs it as a command: the tests import its compare and read the baseline it
 writes. From the repository root, after ``git fetch origin``:
 
     python -m tests.eval.runbook_gate.direction_fuzz capture [-j N] \\
-        [--accept CRC=REASON ...]
+        [--accept NAME=REASON ...]
     python -m tests.eval.runbook_gate.direction_fuzz diff [-j N]
 
 What it judges: ``find_security_hazards`` (the gate) on every text of the
@@ -17,11 +17,13 @@ every text with the working tree's gate and compares each, by its identity
 (context and token, or body path, or row), with the baseline committed on
 ``origin/main``. It refuses, exits 1 and writes nothing on:
 
-- a move not named by ``--accept`` with its CRC and a reason;
+- a move not named by ``--accept`` with its name (``name``) and a reason;
 - a lenient move (a finding dropped or weakened) on a text that is not wholly
-  in the placeholder classes (``placeholder_class``), named or not: such a
-  move needs the owner's ruling, and the tool cannot take it;
-- texts added to or removed from the generator while any file under
+  in the placeholder classes (``placeholder_class``) or that the gate gave an
+  error, named or not: such a move needs the owner's ruling, and the tool
+  cannot take it;
+- texts added to or removed from the generator, or any change to the tool
+  itself (``TOOL``: its classes, its compare), while any file under
   ``faultmaven/`` differs from ``origin/main``: an extension is captured on
   its own, so it cannot hide a move. Texts new to the generator are reported
   as new, never as moves.
@@ -35,7 +37,9 @@ writes one, and only with ``faultmaven/`` unchanged from ``origin/main``.
 
 ``diff`` judges the same texts and prints every move against the baseline in
 the working tree, with its direction; it writes nothing and exits 1 on any
-move.
+move. ``ci`` is CI's: it runs ``diff`` when the change touches a file the
+gate loads or this tool, or when its file list cannot be read
+(``Code Quality Checks``).
 
 The baseline also records ``gate_source``: a digest of every ``faultmaven``
 source file a fresh interpreter loads to import ``runbook_validator``. CI
@@ -72,6 +76,12 @@ sys.path.insert(0, str(REPO))
 from tests.eval.runbook_gate.rows_3293 import ROWS  # noqa: E402
 
 BASELINE = REPO / "tests/eval/runbook_gate/direction_baseline.json"
+#: The tool's own files: its classes and its compare change in a capture of
+#: their own, never beside a change to the gate (``capture``).
+TOOL = (
+    "tests/eval/runbook_gate/direction_fuzz.py",
+    "tests/eval/runbook_gate/rows_3293.py",
+)
 BODIES = REPO / "resources/knowledge/pack/runbooks"
 
 
@@ -290,25 +300,26 @@ def verdict(text: str) -> str:
     )
 
 
-def _findings(signature: str) -> Dict[Tuple[str, str], bool]:
-    """Each finding of a verdict and whether it is an error."""
-    out: Dict[Tuple[str, str], bool] = {}
+def _findings(signature: str) -> Dict[str, set]:
+    """A verdict's findings at each level: ``{"E": keys, "W": keys}``. The
+    gate gives one message per type and level, so one key can be both: two
+    detections of a type on one line, one real and one a placeholder."""
+    out: Dict[str, set] = {"E": set(), "W": set()}
     for line in filter(None, signature.split("\n")):
         level, _, message = line.partition("\t")
-        key = finding(message, level == "E")
-        out[key] = out.get(key, False) or level == "E"
+        out[level].add(finding(message, level == "E"))
     return out
 
 
 def direction(old: str, new: str) -> str:
-    """``lenient`` if a finding of ``old`` is gone from ``new`` or weakened
-    from an error to a warning, else ``strict``."""
+    """``lenient`` if a finding of ``old`` is gone from ``new``, or weakened:
+    an error no longer an error, or an error's key gaining a warning it did
+    not have (one of two detections on its line became a placeholder's).
+    Else ``strict``."""
     before, after = _findings(old), _findings(new)
-    if any(
-        key not in after or (error and not after[key]) for key, error in before.items()
-    ):
-        return "lenient"
-    return "strict"
+    gone = (before["E"] - after["E"]) | (before["W"] - after["W"] - after["E"])
+    weakened = (after["W"] - before["W"]) & before["E"]
+    return "lenient" if gone or weakened else "strict"
 
 
 def _judge(texts: List[str]) -> List[str]:
@@ -347,8 +358,10 @@ def rows() -> Dict[str, str]:
 # --- the baseline --------------------------------------------------------------
 
 
-def crc(identity: str) -> str:
-    return f"{zlib.crc32(identity.encode()):08x}"
+def name(identity: str) -> str:
+    """The name ``--accept`` gives a move: 16 hex digits of its identity's
+    sha256, unique over every identity (``test_every_name_is_unique``)."""
+    return hashlib.sha256(identity.encode()).hexdigest()[:16]
 
 
 def digest(generated: List[Item]) -> str:
@@ -401,9 +414,9 @@ _LOADED = (
 )
 
 
-def gate_source() -> str:
-    """The digest of every ``faultmaven`` source file the gate loads: their
-    sorted paths, relative to the repository, and their bytes."""
+def gate_files() -> List[str]:
+    """Every ``faultmaven`` source file the gate loads, relative to the
+    repository, sorted."""
     done = subprocess.run(
         [sys.executable, "-c", _LOADED],
         cwd=REPO,
@@ -412,11 +425,17 @@ def gate_source() -> str:
         text=True,
         check=True,
     )
-    paths = sorted(pathlib.Path(line).resolve() for line in done.stdout.split())
+    paths = {pathlib.Path(line).resolve() for line in done.stdout.split()}
+    return sorted(path.relative_to(REPO).as_posix() for path in paths)
+
+
+def gate_source() -> str:
+    """The digest of every ``faultmaven`` source file the gate loads: their
+    sorted paths, relative to the repository, and their bytes."""
     sha = hashlib.sha256()
-    for path in paths:
-        sha.update(f"{path.relative_to(REPO).as_posix()}\x1e".encode())
-        sha.update(path.read_bytes() + b"\x1d")
+    for path in gate_files():
+        sha.update(f"{path}\x1e".encode())
+        sha.update((REPO / path).read_bytes() + b"\x1d")
     return sha.hexdigest()
 
 
@@ -424,7 +443,7 @@ def reading(generated: List[Item], jobs: int = 4) -> dict:
     """The working tree's gate on every text: the baseline's reading."""
     verdicts = judge([item.text for item in generated], jobs)
     named = {
-        f"{kind}:{key}@{crc(text)}": text
+        f"{kind}:{key}@{name(text)}": text
         for kind, texts in (("body", bodies()), ("row", rows()))
         for key, text in texts.items()
     }
@@ -452,6 +471,11 @@ def _by_identity(generated: List[Item], data: dict) -> Dict[str, str]:
 
 
 class Move(NamedTuple):
+    """A text whose verdict changed. ``placeholder``: a lenient move on it may
+    be named, because the text is wholly in the placeholder classes and the
+    gate gave it no error before (a prefix and a placeholder remainder can be
+    a literal password the gate refuses: ``postgres://app:apikey@db``)."""
+
     identity: str
     old: str
     new: str
@@ -469,7 +493,7 @@ def moves(
             old[key],
             new[key],
             direction(old[key], new[key]),
-            classes.get(key, False),
+            classes.get(key, False) and not _findings(old[key])["E"],
         )
         for key in sorted(old.keys() & new.keys())
         if old[key] != new[key]
@@ -486,7 +510,7 @@ def named(values: List[str]) -> Dict[str, str]:
         key, _, reason = value.partition("=")
         if not key.strip() or not reason.strip():
             raise UsageError(
-                f"--accept takes CRC=REASON, a non-empty reason: {value!r}"
+                f"--accept takes NAME=REASON, a non-empty reason: {value!r}"
             )
         names[key.strip()] = reason
     return names
@@ -500,15 +524,16 @@ def gate(
     product_changed: bool,
 ) -> Tuple[dict, List[str]]:
     """(the ``accepted`` record, the refusals). Refused: a move ``names`` does
-    not name by CRC; a lenient move outside the placeholder classes, named or
-    not; and any text added or removed while ``product_changed``. A name
-    matching no move is a ``UsageError``."""
-    by_crc = {crc(m.identity): m for m in found}
-    unused = set(names) - set(by_crc)
+    not name (``name``); a lenient move that is not a placeholder's
+    (``Move.placeholder``), named or not; and any text added or removed while
+    ``product_changed``. A name matching no move is a ``UsageError``."""
+    by_name = {name(m.identity): m for m in found}
+    assert len(by_name) == len(found), "two moves share a name"
+    unused = set(names) - set(by_name)
     if unused:
         raise UsageError(f"--accept names no move: {sorted(unused)}")
     refused, accepted = [], {}
-    for key, move in sorted(by_crc.items()):
+    for key, move in sorted(by_name.items()):
         where = move.identity.replace("\x1f", " | ")
         if move.direction == "lenient" and not move.placeholder:
             refused.append(
@@ -573,9 +598,11 @@ def capture(names: Dict[str, str], jobs: int = 4, out: pathlib.Path = BASELINE) 
         print(f"captured {len(generated)} texts (first baseline) against {base}")
         return 0
     old = json.loads(committed.stdout)
-    if old["digest"] != new["digest"] and product_changed:
+    tool_changed = bool(_git("diff", "--quiet", "origin/main", "--", *TOOL).returncode)
+    if (old["digest"] != new["digest"] or tool_changed) and product_changed:
         print(
-            "refused: the generator changed while faultmaven/ differs from origin/main"
+            "refused: the generator or the tool changed while faultmaven/ differs "
+            "from origin/main"
         )
         print("nothing written: capture an extension on its own")
         return 1
@@ -625,12 +652,47 @@ def diff(jobs: int = 4, path: pathlib.Path = BASELINE) -> int:
     for move in found:
         where = move.identity.replace("\x1f", " | ")
         print(
-            f"{crc(move.identity)} {move.direction}{'' if move.placeholder else ' (real)'}: {where}"
+            f"{name(move.identity)} {move.direction}{'' if move.placeholder else ' (real)'}: {where}"
         )
     print(
         f"{len(found)} moves in {len(generated)} texts and {len(old['fixed'])} bodies and rows"
     )
     return 1 if found else 0
+
+
+def must_judge(changed: Optional[List[str]], gate: List[str]) -> bool:
+    """Whether CI re-judges every text: the change touches a file the gate
+    loads or the tool's own directory, or its file list is unknown (None)."""
+    if changed is None:
+        return True
+    return any(
+        path in gate or path.startswith("tests/eval/runbook_gate/") for path in changed
+    )
+
+
+def _changed() -> Optional[List[str]]:
+    """The CI run's changed files against its base (a pull request's, or a
+    merge-queue group's), or None where there is none or it cannot be read."""
+    base = os.environ.get("PR_BASE") or os.environ.get("MQ_BASE")
+    if os.environ.get("EVENT_NAME") not in ("pull_request", "merge_group") or not base:
+        return None
+    if _git("cat-file", "-e", f"{base}^{{commit}}").returncode:
+        _git("fetch", "--no-tags", "--depth=1", "origin", base)
+    done = _git("diff", "--name-only", "--no-renames", base, "HEAD")
+    return done.stdout.split() if done.returncode == 0 else None
+
+
+def ci(jobs: int) -> int:
+    """CI's check (#3296 G1, Fable's ruling 3): a change that touches a file
+    the gate loads, or this tool, re-judges every text against the committed
+    baseline, so a ``gate_source`` copied in without a capture cannot pass;
+    any other change relies on ``gate_source`` (the unit test)."""
+    changed = _changed()
+    if not must_judge(changed, gate_files()):
+        print("the gate and the tool are unchanged: gate_source covers this change")
+        return 0
+    print("the gate or the tool changed, or the diff is unknown: judging every text")
+    return diff(jobs)
 
 
 def arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -639,7 +701,8 @@ def arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
     capture_parser = commands.add_parser("capture", help="write the baseline")
     capture_parser.add_argument("--accept", nargs="*", action="extend", default=[])
     diff_parser = commands.add_parser("diff", help="compare with the baseline")
-    for sub in (capture_parser, diff_parser):
+    ci_parser = commands.add_parser("ci", help="CI: diff when the gate changed")
+    for sub in (capture_parser, diff_parser, ci_parser):
         sub.add_argument("-j", "--jobs", type=int, default=4)
     return parser.parse_args(argv)
 
@@ -652,6 +715,8 @@ def main() -> int:
         except UsageError as error:
             print(error)
             return 2
+    if args.command == "ci":
+        return ci(args.jobs)
     return diff(args.jobs)
 
 

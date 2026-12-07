@@ -1,13 +1,15 @@
 """#3296 G1: the runbook gate's direction fuzz (``tests/eval/runbook_gate/
-direction_fuzz.py``) and the baseline it commits. CI never runs the whole
-fuzz. It checks that the baseline was captured on the gate source the tree
-has, so a change to any file the gate loads fails here until ``capture``
-runs; that a sample of texts, every shipped body and every #3295 row still
-take their recorded verdicts (a check that the verdicts recorded are this
-gate's, not coverage); and the tool's compare, in process."""
+direction_fuzz.py``) and the baseline it commits. The whole fuzz runs in CI
+only on a change to a file the gate loads or to the tool (``ci``, in the
+Code Quality job). Here: the baseline was captured on the gate source the
+tree has, so a change to any file the gate loads fails until ``capture``
+runs; a sample of texts, every shipped body and every #3295 row still take
+their recorded verdicts (a check that the verdicts recorded are this gate's,
+not coverage); the tool's compare, in process; and when CI judges."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -139,8 +141,18 @@ def test_no_fixed_finding_shares_the_tokens_line():
     )
 
 
+#: The placeholder remainders, pinned: widening the class is an edit here too.
+_PLACEHOLDER_REMAINDERS_SHA = (
+    "158b4ba0a64d2473108787e3d524ba822be907ff78e91d27d905f15a218235eb"
+)
+
+
 def test_the_placeholder_classes_are_the_generators_own():
+    pinned = "\x1e".join(sorted(fuzz.PLACEHOLDER_REMAINDERS)).encode()
+    assert hashlib.sha256(pinned).hexdigest() == _PLACEHOLDER_REMAINDERS_SHA
     assert fuzz.PLACEHOLDER_REMAINDERS < set(fuzz.REM)
+    real = {"hunter2", "Pr0dPassw0rd", fuzz.R24, fuzz.R40, "$uperS3cret", "!Pr0dPass"}
+    assert not real & fuzz.PLACEHOLDER_REMAINDERS
     assert fuzz.NO_CREDENTIAL_CONTEXTS == set(fuzz.CTX) - {"twourl"}
     assert set(fuzz.CELL_TOKENS) <= set(fuzz.REM)
 
@@ -160,6 +172,33 @@ def test_an_error_and_its_warning_are_one_finding():
     assert fuzz.direction(warning, error) == "strict"
     assert fuzz.direction(error, "") == "lenient"
     assert fuzz.direction("", warning) == "strict"
+
+
+def test_one_of_two_detections_on_a_line_weakened_is_lenient():
+    """The gate gives one message per type and level: two URLs on one line,
+    one of them turned placeholder, keep the error and gain a warning."""
+    old = fuzz.verdict("https://u:hunter2@h https://v:Pr0dPassw0rd@h2")
+    new = fuzz.verdict("https://u:hunter2@h https://v:<password>@h2")
+    assert old.count("\n") == 0 and new.count("\n") == 1
+    assert fuzz.direction(old, new) == "lenient"
+    assert fuzz.direction(new, old) == "strict"
+
+
+def test_every_name_is_unique(generated, baseline):
+    identities = [i.identity for i in generated] + list(baseline["fixed"])
+    assert len({fuzz.name(i) for i in identities}) == len(identities)
+
+
+def test_a_lenient_move_on_a_text_the_gate_refused_is_never_a_placeholders():
+    """A prefix and a placeholder remainder can be a literal password: the
+    class admits ``pg | apikey | ""``, but the gate refuses it."""
+    key = "pg\x1fapikey\x1f"
+    old = fuzz.verdict("postgres://app:apikey@db:5432/app")
+    assert old.startswith("E\t") and fuzz.placeholder_class("pg", "apikey", "")
+    (move,) = fuzz.moves({key: old}, {key: ""}, {key: True})
+    assert move.direction == "lenient" and not move.placeholder
+    accepted, refused = fuzz.gate([move], {fuzz.name(key): "named"}, 0, 0, True)
+    assert not accepted and "owner ruling required" in refused[0]
 
 
 def test_a_finding_dropped_beside_one_kept_is_lenient():
@@ -182,7 +221,7 @@ def test_capture_refuses_an_unnamed_move_and_accepts_a_named_one():
     strict = _move("url\x1fghp_\x1fxxx", "strict", True)
     accepted, refused = fuzz.gate([strict], {}, 0, 0, True)
     assert refused and "not named" in refused[0]
-    key = fuzz.crc(strict.identity)
+    key = fuzz.name(strict.identity)
     accepted, refused = fuzz.gate([strict], {key: "the plan names it"}, 0, 0, True)
     assert not refused
     assert accepted[key]["direction"] == "strict"
@@ -192,9 +231,9 @@ def test_capture_refuses_an_unnamed_move_and_accepts_a_named_one():
 def test_capture_takes_a_named_lenient_move_only_on_a_placeholder():
     placeholder = _move("url\x1fghp_\x1fxxx", "lenient", True)
     real = _move("url\x1fghp_\x1fhunter2", "lenient", False)
-    names = {fuzz.crc(m.identity): "named" for m in (placeholder, real)}
+    names = {fuzz.name(m.identity): "named" for m in (placeholder, real)}
     accepted, refused = fuzz.gate([placeholder, real], names, 0, 0, True)
-    assert list(accepted) == [fuzz.crc(placeholder.identity)]
+    assert list(accepted) == [fuzz.name(placeholder.identity)]
     assert len(refused) == 1 and "owner ruling required" in refused[0]
 
 
@@ -217,3 +256,29 @@ def test_the_classes_judge_a_text_wholly():
     assert not fuzz.placeholder_class("twourl", "ghp_", "xxx")
     assert fuzz.placeholder_class("cell:credential:sep0:user:host", "", "<token>")
     assert not fuzz.placeholder_class("cell:credential:sep0:user:host", "", fuzz.R24)
+
+
+# --- when CI judges every text ----------------------------------------------------
+
+
+def test_ci_judges_every_text_on_a_gate_or_tool_change_or_an_unknown_diff():
+    """The files CI filters on are the ones ``gate_source`` hashes, read the
+    same way, so the two cannot drift."""
+    gate = fuzz.gate_files()
+    assert "faultmaven/modules/knowledge/domain/services/runbook_validator.py" in gate
+    assert all(path.startswith("faultmaven/") for path in gate)
+    assert fuzz.must_judge(None, gate)
+    assert fuzz.must_judge(["docs/x.md", gate[0]], gate)
+    assert fuzz.must_judge(["tests/eval/runbook_gate/rows_3293.py"], gate)
+    assert not fuzz.must_judge([], gate)
+    assert not fuzz.must_judge(["docs/x.md", "faultmaven/main.py"], gate)
+
+
+def test_ci_reads_no_diff_outside_a_pull_request_or_a_merge_group(monkeypatch):
+    monkeypatch.setenv("EVENT_NAME", "push")
+    monkeypatch.setenv("PR_BASE", "abc")
+    assert fuzz._changed() is None
+    monkeypatch.setenv("EVENT_NAME", "pull_request")
+    monkeypatch.setenv("PR_BASE", "")
+    monkeypatch.delenv("MQ_BASE", raising=False)
+    assert fuzz._changed() is None

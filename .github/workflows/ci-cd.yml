@@ -335,6 +335,19 @@ jobs:
         # settings.py Field defaults (single source of truth); fail on drift.
         run: python scripts/check_env_example_sync.py
 
+      - name: The runbook gate's verdicts match its baseline (#3296)
+        # A change touching a file the gate loads (or the direction fuzz)
+        # re-judges every text against the committed baseline, so a
+        # gate_source copied in without a capture cannot pass; any other
+        # change relies on gate_source, which the unit test checks. Read
+        # against the pull request's or the merge-queue group's base; with
+        # neither, it judges every text.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+        run: python -m tests.eval.runbook_gate.direction_fuzz ci -j 4
+
   # ============================================================================
   # STANDALONE TESTING
   # Minimal deps (pip install faultmaven) with optional features off — the
