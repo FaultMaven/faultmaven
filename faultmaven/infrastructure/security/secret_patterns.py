@@ -150,7 +150,9 @@ class _Deferred:
         return hash((self.pattern, self.flags))
 
 
-@dataclass(frozen=True)
+#: Slots: a secret-dense upload holds hundreds of thousands of these (#2622's
+#: memory limit).
+@dataclass(frozen=True, slots=True)
 class RedactionSpan:
     """A detected span of the raw text, ``text[start:end]``."""
 
@@ -1567,15 +1569,33 @@ def _finditer(
         match = pattern.regex.search(text, pos, end)
         if match is None:
             break
-        links: List["re.Match[str]"] = []
-        if not (flagged and _flag_in_a_word(match, text, walked)):
-            links, read = _chained(pattern, text, match)
+        links, read = _links(pattern, text, match, flagged, judged, walked)
         if not links:
             pos = match.start() + 1
             continue
         matches.extend(links)
         pos = max(read, match.start() + 1)
     return matches
+
+
+def _links(
+    pattern: RedactionPattern,
+    text: str,
+    match: "re.Match[str]",
+    flagged: bool,
+    judged: Optional[Tuple[int, ...]],
+    walked: List[int],
+) -> Tuple[Sequence["re.Match[str]"], int]:
+    """What ``match`` reads: no match when ``_flag_in_a_word`` drops it; its
+    chain when the pattern has one (``_chained``); else the match, unless the
+    judge exempts its value (``_exempt``). And where the read ended."""
+    if flagged and _flag_in_a_word(match, text, walked):
+        return (), 0
+    if pattern.then is not None:
+        return _chained(pattern, text, match)
+    if judged is not None and _exempt(match, judged):
+        return (), 0
+    return (match,), match.end()
 
 
 def _chained(
@@ -1615,15 +1635,16 @@ def _keyed_matches(
     so no hit inside a value a chain read starts another over the same text.
     A match ``_flag_in_a_word`` drops, or whose value the judge exempts
     (``_exempt``), is no match: the next hit is tried, even inside it."""
-    matches = []
+    matches: List["re.Match[str]"] = []
     resume = 0
     flagged = "flag" in pattern.regex.groupindex
+    judged = _judge_index(pattern.regex)
     walked = [-1, -1]
     for start in hits:
         if start >= resume:
             match = pattern.regex.match(text, start)
-            if match and not (flagged and _flag_in_a_word(match, text, walked)):
-                links, read = _chained(pattern, text, match)
+            if match:
+                links, read = _links(pattern, text, match, flagged, judged, walked)
                 if links:
                     matches.extend(links)
                     resume = read
