@@ -2369,6 +2369,25 @@ def _ends_a_list(match) -> bool:
     return _judged_exempt(match) and placeholder is None
 
 
+def _ends_a_read(pattern, match, listed: bool) -> bool:
+    """Whether the exempt value ``match`` holds ends the read: in a list,
+    unless placeholder-shaped; in a command, where a match of ``pattern``
+    starts at a MySQL client inside the value (`-p"$(mysql -pS3cret)"`),
+    found by scanning the value for client names from scratch."""
+    if listed:
+        return _ends_a_list(match)
+    if not _judged_exempt(match):
+        return False
+    delimited = match.group("delimited") is not None
+    start, end = match.span("quoted" if delimited else "secret")
+    clients = re.finditer(secret_patterns._MYSQL_CLIENT, match.string[:end])
+    return any(
+        pattern.regex.match(match.string, client.start())
+        for client in clients
+        if client.start() >= start
+    )
+
+
 def _judged_exempt(match) -> bool:
     """A match holding a judged value (``delimited``) that the judge exempts:
     no span, and a chain reads on past it (#3272)."""
@@ -2379,19 +2398,20 @@ def _links(pattern, view: str, match) -> list:
     """``match``, then ``pattern.then`` read on from its end, match after
     match, while the run crosses at most one newline (#3175). In an argument
     list an exempt element that is not placeholder-shaped ends the read
-    before it, as on main (#3272)."""
+    before it, as on main; in a command, an exempt value in which a match of
+    the pattern starts at a client ends it (#3272)."""
     listed = pattern.then is not None and (
         pattern.then.pattern == secret_patterns._LIST_NEXT_FLAG
     )
     found = [match]
-    if listed and _ends_a_list(match):
+    if _ends_a_read(pattern, match, listed):
         return found
     newlines = match.group().count("\n")
     while pattern.then is not None:
         link = pattern.then.match(view, found[-1].end())
         if link is None or newlines + link.group().count("\n") > 1:
             break
-        if listed and _ends_a_list(link):
+        if _ends_a_read(pattern, link, listed):
             break
         newlines += link.group().count("\n")
         found.append(link)
@@ -2542,6 +2562,23 @@ def test_the_finder_agrees_with_an_independent_reference():
             if not _agrees_with_the_reference(text, patterns):
                 differ.append(text)
     assert differ == [], differ[:3]
+
+
+#: A client in an exempt `-p` value, where a read starts or none does: the
+#: reference models where the command read ends (#3272, review 4 of S2b).
+_A_READ_STARTS_INSIDE = [
+    'mysql -p"$(mysql -pQ1)" -pQ2',
+    "mysql -p3306 -p'$(mysql -pQ1)' -pQ2",
+    'mysql "-p$(cat mysql)" -pQ2',
+    "mysql -p<mysql> -pQ2",
+    'mysql -p"$(mysql -p3306)" -pQ2',
+]
+
+
+@pytest.mark.parametrize("text", _A_READ_STARTS_INSIDE)
+def test_the_reference_models_a_read_starting_inside_an_exempt_value(text):
+    for patterns in (SANITIZER_PATTERNS, SECRET_PATTERNS):
+        assert _agrees_with_the_reference(text, patterns), text
 
 
 @pytest.mark.parametrize(

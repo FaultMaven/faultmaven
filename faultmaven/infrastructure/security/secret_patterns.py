@@ -912,13 +912,16 @@ _MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
 #: an element holding a client before a separator is where the next attempt
 #: starts (``_LN``). The value is the element's content after `-p`, blanks
 #: included, judged whole (``_exempt``, ``p_flag``) as a delimited value.
+#: A bracket mark (``_BRACKET_MARK``) is read whole in a flow scalar, so a
+#: pass that writes one inside an element does not change where it ends.
 _LIST_SEPARATOR = r"[ \t]*+,[ \t]*+"
 _LN = rf"""(?!{_MYSQL_CLIENT}["']?+{_LIST_SEPARATOR})"""
-_BARE = r"[^\s,\[\]{}]++"
+_BARE = rf"(?:{_BRACKET_MARK}|[^\s,\[\]{{}}])++"
 _LIST_ELEMENT = (
     rf"""(?!["']?+-p[^\s"',\]])"""
     rf"""(?:"(?:{_LN}(?:{_DQ}))*+"|'(?:{_LN}(?:{_SQ}))*+'"""
-    rf"""|{_LN}[^\s,"'\[\]{{}}](?:{_LN}[^,\[\]{{}}\r\n])*+)"""
+    rf"""|{_LN}(?:{_BRACKET_MARK}|[^\s,"'\[\]{{}}])"""
+    rf"""(?:{_LN}(?:{_BRACKET_MARK}|[^,\[\]{{}}\r\n]))*+)"""
 )
 _LIST_NEXT_FLAG = (
     rf"""(?:{_LIST_SEPARATOR}{_LIST_ELEMENT})*?{_LIST_SEPARATOR}"""
@@ -1641,9 +1644,8 @@ def _chained(
 #: A MySQL-family client: where each `-p` reader's attempt can start.
 _A_CLIENT = re.compile(_MYSQL_CLIENT)
 #: A list element an exempt read goes past: placeholder-shaped, as typed.
-_WHOLE_PLACEHOLDER = re.compile(
-    rf"""["']?+(?:{_ANGLE_NAME}|{_BRACKET_MARK})["']?+[,;.)\]}}]*+"""
-)
+#: The value holds no quote, and punctuation glued to a name is read.
+_WHOLE_PLACEHOLDER = re.compile(rf"{_ANGLE_NAME}|{_BRACKET_MARK}")
 
 
 def _ends_the_read(

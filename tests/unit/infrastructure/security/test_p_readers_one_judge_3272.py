@@ -103,6 +103,11 @@ _A_LIST_ENDS = [
     ("[mysql, -p<password>, -pS3cret]", ["S3cret"]),
     ('["mysql", "-p<PASSWORD_ab12>", "-pS3cret"]', ["S3cret"]),
     ('["mysql", "-p[REDACTED:password]", "-pS3cret"]', ["S3cret"]),
+    ('["mysql", "-p${PW}", "db", "-pS3cret"]', []),
+    ('["mysqladmin", "-p{{mysql}}", "-pS3cret"]', []),
+    # The one angle-name spelling: a blank inside is still placeholder-shaped
+    # (main's list rule read no blank in a name, so it left `S3cret` clear).
+    ("[mysql, -p<my password>, -pS3cret]", ["S3cret"]),
 ]
 
 
@@ -120,6 +125,9 @@ _A_LIST_SETTLES = [
     "[mariadb, -pyes, -p$(mysql -p'QE9')]",
     '[mysql, -p3306, -p$(mysql -pQB9 | x), -pa b, "-p$(mysql "-pQD9")"]',
     'args: [mysqldump, -p3306, "-p<mysql>", -p$(mysql "-pQD9"), -u]',
+    # Review 4: a bare element's extent holds a mark a pass writes inside it.
+    "[mysql, '-p$(mysql -p<x>)', '-p{{ .pw }}', -p$(mysql \"-pQD4\")]",
+    "[mysql,-p$(mysql -p'QC0'),-p$(cat mysql),'-p3306',\"-p$(mysql -p<password>)\",root]",
 ]
 
 
