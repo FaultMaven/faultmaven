@@ -92,6 +92,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
         "journal_digest",
         "milestones_summary",
         "problem_summary",
+        "relief",
         "stage",
         "system_feedback",
         "tools_this_turn",
