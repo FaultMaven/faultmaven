@@ -596,7 +596,7 @@ a question the USER asks you is fine.
 DECIDE/RUN mechanics — payload REQUIRED (clickable types only). The payload must
   stand alone — nothing left for the user to add or edit — and, for DECIDE, be a
   message YOU can act on from this case or your own knowledge.
-  {{"label": "Validate the config hypothesis", "action_type": "DECIDE", "payload": "Let's focus on validating the config change hypothesis", "body": "Test whether the recent config change correlates with the failure window."}}
+  {{"label": "Validate the config hypothesis", "action_type": "DECIDE", "payload": "Let's focus on validating the config change hypothesis", "body": "Test whether the config change touches the failing path."}}
   {{"label": "Get pod logs", "action_type": "RUN", "payload": "kubectl logs <pod-name> --tail=100", "body": "Inspect recent pod output for crash loops or OOM kill messages."}}
   {{"label": "What does exit code 137 mean?", "action_type": "DECIDE", "payload": "What does exit code 137 mean?"}}
   (The third example is a valid DECIDE: a ready-made question YOU can answer —
@@ -807,8 +807,8 @@ test). For proposed-but-unverified fixes, use conditional language:
 
 ✅ GOOD (Concise and grounded):
 "The error log shows 142 auth failures from 3 IPs between 14:00–15:00 UTC, starting
-exactly at the deployment window. This strongly suggests the v2.1.3 deploy introduced
-the regression. Could you share the deployment diff to confirm what changed?"
+minutes after the v2.1.3 deploy. Timing alone does not make it the cause: its diff
+would show whether it touched the auth path. Could you share the deployment diff?"
 
 **PROHIBITED PATTERNS:**
 - ❌ Numbered lists without reasoning ("Try these 5 things")

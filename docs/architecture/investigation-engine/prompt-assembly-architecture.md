@@ -348,13 +348,15 @@ logs `prompt_budget_ok` at DEBUG.
 | INVESTIGATING | `FALLBACK_INVESTIGATION_TEMPLATE` |
 | RESOLVED / CLOSED | `FALLBACK_TERMINAL_TEMPLATE` |
 
-Fallback templates carry only the load-bearing safety constraints (no
+Fallback templates carry the load-bearing safety constraints (no
 confabulation, hypothesis-evidence ordering for INVESTIGATING, closed-case
 boundary for TERMINAL, and for INQUIRY and INVESTIGATING the compact
 working-vocabulary property, #2494). They produce shorter prompts at the cost of richer
 behavioral guidance — a degraded but safe mode, reserved for genuine last
-resort after step 3's trimming. The INQUIRY and INVESTIGATING fallbacks also
-render the previous turn's notices, read through the same
+resort after step 3's trimming. The INQUIRY fallback is not a fixed template:
+while no problem statement is proposed, `FALLBACK_CHANGE_QUESTION` is appended
+to it at runtime, the one question what changed since it last worked (#3322).
+The INQUIRY and INVESTIGATING fallbacks also render the previous turn's notices, read through the same
 `system_feedback_block()` as the main prompt, guarded above `USER:` and bounded
 to 100 tokens by the same rule (#1688, #2568): whole notices from the head of
 the record, then one line saying how many were omitted, a notice cut only when

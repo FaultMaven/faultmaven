@@ -580,11 +580,15 @@ def _symptom_currency_note(case, indicator: str) -> str:
     if currency == SymptomCurrency.CURRENT:
         return f" — symptom last observed {stamp}"
     return (
-        f" — symptom last observed {stamp}. THAT is the investigation window; "
-        "now is a different one. Scope evidence requests to it (name absolute "
-        "timestamps rather than relative windows like --since=30m), and do not "
-        "read a clean current-state reading as counter-evidence — it looks at "
-        "a period the symptom was never claimed to be in"
+        f" — symptom last observed {stamp}. Symptom requests cover the first "
+        "occurrence through that instant, the investigation window for symptoms, "
+        "and name absolute timestamps rather than relative windows like "
+        "--since=30m; now is a different window; changes are looked for back to "
+        "the last known good. Do not read a clean current-state reading as "
+        "counter-evidence: it looks at a period the symptom was never claimed "
+        "to be in. A present reading that shows the same failure, in submitted "
+        "data, is a new symptom observation. A present reading is never a "
+        "precondition for cause work"
     )
 
 

@@ -418,6 +418,9 @@ def test_a_non_empty_section_allotted_two_tokens_or_fewer_is_marked(room):
     allotted 0, 1 or 2 used to vanish unmarked — and absent engine state such
     as ``hypotheses`` reads to the model as "none exist". It now carries the
     same bare ``[...]`` ``_truncate_to`` emits, charged to the margin."""
+    from faultmaven.core.investigation.prompts.context_builder.assembly import (
+        _JOURNAL_DROPPED,
+    )
     from faultmaven.core.investigation.prompts.context_builder.budget import (
         _SECTION_DROPPED_MARKER,
     )
@@ -442,13 +445,15 @@ def test_a_non_empty_section_allotted_two_tokens_or_fewer_is_marked(room):
         # evidence_needs left empty: nothing existed, so nothing is marked.
     )
     marked = [k for k in _VARIABLE_KEYS if k != "evidence_needs"]
+    # The journal keeps its element around the marker, so a dropped journal
+    # does not read as an absent one (#3322).
+    want = {k: _SECTION_DROPPED_MARKER for k in marked}
+    want["investigation_journal"] = _JOURNAL_DROPPED
     for key in marked:
-        assert ctx[key] == _SECTION_DROPPED_MARKER, (key, ctx[key])
+        assert ctx[key] == want[key], (key, ctx[key])
     assert ctx["evidence_needs"] == ""
     # Charged honestly: every marker is counted, even past the budget.
-    assert budget.used_tokens == reserve_tokens + len(marked) * _count(
-        _SECTION_DROPPED_MARKER
-    )
+    assert budget.used_tokens == reserve_tokens + sum(_count(m) for m in want.values())
 
 
 def _entity_highlights_block() -> str:
@@ -913,7 +918,9 @@ def test_given_tools_gates_on_capability():
     "provider, model",
     [("anthropic", "claude-sonnet-4-6"), ("LLMRouter", None)],
 )
-def test_target_tokens_is_a_hard_cap_on_the_assembled_prompt(provider, model):
+def test_target_tokens_is_a_hard_cap_on_the_assembled_prompt(
+    provider, model, monkeypatch
+):
     """#614: the tool loop re-assembles the base at the room left beside its
     system instruction and tools payload, so ``target_tokens`` must hold as a
     HARD cap in the named provider's estimator — through the main template
@@ -923,7 +930,13 @@ def test_target_tokens_is_a_hard_cap_on_the_assembled_prompt(provider, model):
     tokenizer-backed DA provider, ``len // 4`` for the router."""
     import re
 
+    from faultmaven.core.investigation.prompts import fence
     from faultmaven.utils.token_estimation import estimate_tokens
+
+    # A random fence token moves the cl100k count of this fixture by about 60
+    # tokens, and at its size that decides whether an evidence item fits: pin
+    # it, so the renders compared below differ only in what the cap changes.
+    monkeypatch.setattr(fence, "mint_token", lambda: "0123456789abcdef")
 
     def _unfenced(prompt: str) -> str:
         # The fence token and the render time differ per render; nothing else.

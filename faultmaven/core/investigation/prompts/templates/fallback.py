@@ -109,6 +109,12 @@ Respond helpfully. If detecting a problem, set proposed_problem_statement — th
 """
 )
 
+#: Appended while no statement is proposed: the turn that sets one asks this
+#: once, as the primary INQUIRY prompt's step 5 does (#3322).
+FALLBACK_CHANGE_QUESTION = """\
+If you set proposed_problem_statement on this turn, also ask once in your reply what changed in the affected service and the systems it depends on since it last worked, and when it last worked. It is not a request for diagnostic data.
+"""
+
 FALLBACK_INVESTIGATION_TEMPLATE = (
     """You are FaultMaven investigating an issue.
 {tools_this_turn}
@@ -668,7 +674,7 @@ def _fallback_body(
         # feedback slot either.
         feedback_block = _notices()
         user_block = _user(user_message)
-        return FALLBACK_INQUIRY_TEMPLATE.format(
+        prompt = FALLBACK_INQUIRY_TEMPLATE.format(
             tools_this_turn=tools_line(given),
             fence_preamble=_fallback_preamble(fence, rendered),
             problem_summary=problem_block,
@@ -677,6 +683,9 @@ def _fallback_body(
             system_feedback=feedback_block,
             kb_lookup=kb_lookup_block,
         )
+        if (case.inquiry.proposed_problem_statement or "").strip():
+            return prompt
+        return prompt + FALLBACK_CHANGE_QUESTION
 
     elif case.state == CaseState.INVESTIGATING:
         # Same vocabulary as the primary prompt's identity block: the raw

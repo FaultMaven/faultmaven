@@ -287,7 +287,8 @@ Per-section policies:
   would have), or when the recount of the full render pops every entry; the
   newest end of the turn-ordered journal is then kept as a fragment
   (`keep="tail"`). An allotment too small for any fragment leaves only a
-  marker (INV-4). Blockers and the other high-signal types rank first because
+  marker (INV-4), kept inside the `<investigation_journal>` element so a
+  dropped journal never reads as an absent one (#3322). Blockers and the other high-signal types rank first because
   re-treading dead ends and known blockers is exactly what the journal exists
   to prevent. Strictly capped at ~1.5K tokens; the allotment can be lower when
   evidence and conversation take the budget first. The fallback prompt's digest
@@ -606,8 +607,8 @@ These are properties of the allocator's structure, asserted by tests (§14):
 - **INV-4 (no silent loss):** any compaction/elision/drop leaves a marker; a
   non-empty section is never quietly removed. *As built*, the rule is keyed on
   the **outcome**, not on an allotment threshold: any variable section that had
-  content and would render as `""` renders as the bare `[...]` marker instead,
-  whatever emptied it (#610). Three things can: an allotment of 0; an allotment
+  content and would render as `""` renders as the bare `[...]` marker instead
+  (the journal's inside its element, #3322), whatever emptied it (#610). Three things can: an allotment of 0; an allotment
   of 1–2 tokens, where `_truncate_to` cannot fit even its marker; and a head cut
   of a **fenced** section that lands inside its opening delimiter, which
   `reseal` must refuse — for `entity_highlights`, whose renderer preamble
@@ -615,7 +616,8 @@ These are properties of the allocator's structure, asserted by tests (§14):
   preamble plus the opening tag (69 of the 246 allotments of the block the
   tests sweep), not two. The marker is **charged to the margin**, not taken from another
   section — a section ends up empty only when its allotment could not hold its
-  content — at 1–2 tokens each (under 20 across all eight) against
+  content — at 1–2 tokens each (the journal's element about a dozen; under 30
+  across all nine) against
   `PROMPT_OVERHEAD_MARGIN_TOKENS` (256). An *empty* section (no content existed)
   still renders as nothing. What INV-4 does **not** promise is room: sections
   below the conversation carry no floor, and at a small target they may be

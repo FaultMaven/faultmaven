@@ -308,6 +308,13 @@ def _render_journal(entries: list, omitted: int = 0) -> str:
     return f"<investigation_journal>\n{elided}{lines}</investigation_journal>"
 
 
+#: A dropped journal keeps its element, so it cannot read as an absent (empty)
+#: one, which the change question's rule treats differently (#3322).
+_JOURNAL_DROPPED = (
+    f"<investigation_journal>\n{_SECTION_DROPPED_MARKER}\n</investigation_journal>"
+)
+
+
 def _cut_journal(journal: list, alloc: int, budget: "TokenBudget") -> str:
     """Entries in keep order up to the first that does not fit; "" if none."""
     room = alloc - budget.count(_render_journal(journal[:1], len(journal)))
@@ -678,13 +685,16 @@ def _allocate_sections(
             # caller bytes and no delimiter. Charged to the margin, not to
             # ``remaining``: a section ends up empty only when its allotment
             # could not hold its content, so there is nothing to take the
-            # marker's tokens from. 1-2 tokens per section (measured), under
-            # 20 across all nine, against ``overhead_margin_tokens`` (256);
+            # marker's tokens from. 1-2 tokens per section (measured; the
+            # journal's element, below, 13), under 30 across all nine, against
+            # ``overhead_margin_tokens`` (256);
             # ``used_tokens`` below counts them, so the running total stays
             # honest. The tool results' marker is then replaced by
             # ``GATHERED_RESULTS_DROPPED`` (about 25 tokens, uncounted), which
             # the margin also absorbs.
             rendered = _SECTION_DROPPED_MARKER
+        if key == "investigation_journal" and rendered == _SECTION_DROPPED_MARKER:
+            rendered = _JOURNAL_DROPPED
 
         ctx[key] = rendered
         # Reuse the known size when the section was admitted whole (no recount).

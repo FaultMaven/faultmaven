@@ -84,6 +84,14 @@ equalled the stored entry on ``main`` at 131251052, and on the branch, which
 is stored, its held-open withdrawal states clause (b) as the rows on record,
 and asks once for a record of how the state was issued or set, in place of
 "only intercept a state that comes back". No other entry's render differed.
+
+#3322 P2 (the symptom's window bounds symptom requests only; a present reading
+that shows the failure is filed) regenerated, with this generator on its branch,
+the ``steered_text`` of ``prompt:P:inquiry``, ``prompt:P:solution_verified``,
+``prompt:P:unverified_hypotheses`` and ``prompt:gate_one`` (the Zone 1 window
+sentence) and of ``prompt:P:stale`` (the CAUSE_STALE text). Only that field was
+written; ``render_all`` on a ``git archive`` extract of 912b37aa2 reproduced the
+stored oracle, and on the branch no other entry differed.
 """
 
 from __future__ import annotations

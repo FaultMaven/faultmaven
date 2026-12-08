@@ -552,8 +552,8 @@ _ZONE_2_KEYWORD_STEPS = (
 Change event search — call `search_file` (keyword mode) on deployment logs,
    change logs, audit logs, or any file covering the incident timeframe. Default
    search terms: `deploy`, `release`, `rollout`, `restart`, `upgrade`, `update`,
-   `config`, `migration`, `push`, `scale`. Filter by the timeline window established
-   in Zone 1 — narrow the search to events before the first symptom timestamp.
+   `config`, `migration`, `push`, `scale`. Cover the look-back that "Judge a change
+   by its mechanism" states below, not only the time before the first occurrence.
 """,
     """\
 Causal mechanism search — once a hypothesis names a specific mechanism (e.g.,
@@ -563,8 +563,8 @@ Causal mechanism search — once a hypothesis names a specific mechanism (e.g.,
 )
 _ZONE_2_CONCEPT_STEP = """\
 If no specific term is known, use `case_evidence_search` with a concept query:
-   "what configuration changed before [timestamp]?" or "which component was updated
-   in the [service] deployment?"
+   "what changed in [component on the failing path] since [last known good]?" or
+   "which component was updated in the [service] deployment?"
 """
 
 
@@ -602,22 +602,27 @@ Pick sources from each file's `<file_extract>` and `<search_map>`:
 """
 
 
+_LOOK_BACK = """\
+   **Judge a change by its mechanism, not its timestamp.** A change matters when it
+   touches something on the failing path, however long before the first occurrence;
+   nearness in time is a hint, never a filter. Look back from the first occurrence to
+   the last known good. When the failing step runs on a schedule or on expiry
+   (renewals, scheduled jobs, backups, cache or TTL expiry, rotations), look back to
+   that process's last success. Name every bound as an absolute time; when the last
+   known good is unknown, bound the look-back by what is on the failing path, never
+   by the symptom window.
+"""
+
+
 def _timeline_anchor(given: GivenTools) -> str:
     if has(given, "search_file"):
-        return (
-            "   **Use timeline as the search anchor.** Before generating hypotheses, "
-            "search for\n"
-            "   change events just before the timeline window using the Zone 2 change "
-            "event search\n"
-            "   strategy above. A change event near the timeline raises confidence in a "
-            "change\n"
-            "   hypothesis and narrows the search space.\n"
+        return _LOOK_BACK + (
+            "   Before generating hypotheses, run the Zone 2 change event search "
+            "above over that look-back.\n"
         )
-    return (
-        "   **Use timeline as the anchor.** Before generating hypotheses, look in\n"
-        "   <evidence_collected> for change events just before the timeline window, or "
-        "ask\n"
-        "   the user for them.\n"
+    return _LOOK_BACK + (
+        "   Before generating hypotheses, look in <evidence_collected> for changes "
+        "over that look-back.\n"
     )
 
 
@@ -777,11 +782,31 @@ evidence directly. You may do several in one turn if the evidence supports it.
      explicitly. Wide scope (multiple services, regions, many pods) shapes Zone 2 toward
      systemic hypothesis categories; narrow scope (single pod, user, endpoint) shapes
      it toward isolated categories.
-   - **Timeline** — the first occurrence timestamp. State this explicitly. It becomes
-     the anchor for all Zone 2 searches — every evidence request in Zone 2 references
-     this window. Without a timeline, change-event searches are unbounded and noisy.
+   - **Timeline** — three instants, kept apart, each an absolute time: symptom
+     requests cover the first occurrence through the last observed; the last known
+     good (when it last worked) bounds the change look-back (step 2).
    These are extracted facts, not tracked variables. Do not delay symptom_verified
    waiting for them — but actively extract and state them when found in the same evidence.
+
+   **What changed since it last worked — once per case.** While
+   <investigation_journal> is absent or whole and holds no entry about this
+   question, record the user's answer from the conversation as a user_context journal
+   entry, or, if the question was put and not answered, record that. Ask it ("What
+   changed in [service] or the systems it depends on since it last worked, and when
+   did it last work?") only when all three hold: the journal is absent or whole; it
+   holds no entry about the question, neither an ask nor an answer; and the
+   conversation is whole and shows the question never put. On that turn add a
+   user_context entry that you asked. A journal showing
+   `[... N entries omitted ...]`, a truncation marker or `[...]`, or a conversation
+   showing `EARLIER TURNS:`, `[...analysis removed for brevity...]`,
+   `[... Content truncated due to context limit ...]` or `<state_summary>`, may
+   have lost the record: it is never grounds to ask, or to record the question or
+   its answer again. An answer in the user's message,
+   "nothing" and "I don't know" included, is a user_context entry. It is answered
+   from what the user knows, not a data request: it never displaces this turn's data
+   request or a relief offer, and it is never repeated. The answer directs the
+   look-back; it is never evidence for or against a hypothesis, and "I don't know"
+   closes only this question.
 
    Do not form hypotheses until symptom_verified = True: hypotheses, causal
    chains and root-cause conclusions sent before then are not accepted. When
@@ -816,9 +841,9 @@ evidence directly. You may do several in one turn if the evidence supports it.
      eligible for hypothesis linking.
    A deployment is a trigger. The changed `max_connections` value is a candidate root cause.
 
-   **When change event search finds nothing — ask specifically:**
-   "Were there any deployments, config changes, or infrastructure updates around
-   [timeline window]? If so, what changed?"
+   **When no change on the failing path turns up — ask specifically:** not what
+   changed since it last worked again, but for the record of what changed in the
+   component on the failing path, back to the last known good.
    If causal mechanism search is also empty: "Which component or config controls
    [mechanism from hypothesis]? Can you share its current and previous values?"
 
