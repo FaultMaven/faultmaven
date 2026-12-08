@@ -3,36 +3,42 @@
 writes. From the repository root, after ``git fetch origin``:
 
     python -m tests.eval.runbook_gate.direction_fuzz capture [-j N] \\
-        [--accept NAME=REASON ...]
+        [--accept NAME=REASON | CLASS:GLOB=REASON ...] [--accept-file PATH]
     python -m tests.eval.runbook_gate.direction_fuzz diff [-j N]
 
 What it judges: ``find_security_hazards`` (the gate) on every text of the
-generator (``items``), on the shipped runbook bodies and on #3295's rows
-(``rows_3293``). A text's verdict is its finding set: every message the gate
-gives it, so a finding that drops, or an error that becomes a warning, is a
-move even where the text keeps another finding at the same level.
+generator (``items``), on the shipped runbook bodies and on the rows of
+#3295 and #3303 (``rows_3293``, ``rows_3303``). A text's verdict is its
+finding set: every message the gate gives it, read as ``(level, type, line)``
+findings (``triples``), so a finding that drops, or an error that becomes a
+warning, is a move even where the text keeps another finding at the same
+level, and a line list worded otherwise is none. A move has a class
+(``direction``): strict, retype, weakened beside its own error, or lenient.
 
 ``capture`` runs once ``origin/main`` is an ancestor of ``HEAD``. It judges
 every text with the working tree's gate and compares each, by its identity
 (context and token, or body path, or row), with the baseline committed on
 ``origin/main``. It refuses, exits 1 and writes nothing on:
 
-- a move not named by ``--accept`` with its name (``name``) and a reason;
-- a lenient move (a finding dropped or weakened) on a text that is not wholly
-  in the placeholder classes (``placeholder_class``) or that the gate gave an
-  error, named or not: such a move needs the owner's ruling, and the tool
-  cannot take it;
+- a move not accepted by ``--accept``: by its name (``name``) and a reason,
+  or by a selector ``CLASS:GLOB=REASON``, its class and a glob over its
+  context (``Selector``); ``--accept-file`` reads one value a line;
+- a lenient move on a text that is not wholly in the placeholder classes
+  (``placeholder_class``) or that the gate gave an error, unless the reason
+  accepting it cites the owner's posted ruling (``RULING``): the tool records
+  a ruling, it never makes one;
 - texts added to or removed from the generator, or any change to the tool
   itself (``TOOL``: its classes, its compare), while any file under
   ``faultmaven/`` differs from ``origin/main``: an extension is captured on
   its own, so it cannot hide a move. Texts new to the generator are reported
   as new, never as moves.
 
-A name that matches no moved text, or that lacks ``=`` or a reason, is a usage
-error. The baseline then records the verdicts, ``base`` (the ``origin/main``
-commit compared with), a digest of the ordered texts, and this capture's
-``accepted`` moves with their directions and reasons: rewritten each time,
-never accumulated. Where ``origin/main`` holds no baseline, the first capture
+A name or a selector that matches no moved text, or a value that lacks ``=``
+or a reason, is a usage error. The baseline then records the verdicts,
+``base`` (the ``origin/main`` commit compared with), a digest of the ordered
+texts, and this capture's ``accepted`` moves: each named move with its
+direction and reason, each selector with its reason, its count and a digest
+of the names it took; rewritten each time, never accumulated. Where ``origin/main`` holds no baseline, the first capture
 writes one, and only with ``faultmaven/`` unchanged from ``origin/main``.
 
 ``diff`` judges the same texts and prints every move against the baseline in
@@ -54,7 +60,8 @@ hashed nor a ``ci`` trigger.
 The acceptance bar each #3296 stage meets is ruled on #3296 (body,
 "Acceptance"); this tool enforces its first two clauses: no verdict moves but
 the texts a stage's plan names with their direction, and no lenient move on a
-text holding a credential that is not a placeholder. Each stage extends the
+text holding a credential that is not a placeholder but by the owner's posted
+ruling. Each stage extends the
 generator to its own seam, in a capture of its own, before its build.
 """
 
@@ -62,20 +69,31 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fnmatch
 import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import zlib
 from multiprocessing import Pool
-from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
+from typing import (
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterator,
+    List,
+    NamedTuple,
+    Optional,
+    Tuple,
+)
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
-from tests.eval.runbook_gate.rows_3293 import ROWS  # noqa: E402
+from tests.eval.runbook_gate import rows_3293, rows_3303  # noqa: E402
 
 BASELINE = REPO / "tests/eval/runbook_gate/direction_baseline.json"
 #: The tool's own files: its classes and its compare change in a capture of
@@ -83,6 +101,7 @@ BASELINE = REPO / "tests/eval/runbook_gate/direction_baseline.json"
 TOOL = (
     "tests/eval/runbook_gate/direction_fuzz.py",
     "tests/eval/runbook_gate/rows_3293.py",
+    "tests/eval/runbook_gate/rows_3303.py",
 )
 BODIES = REPO / "resources/knowledge/pack/runbooks"
 
@@ -170,6 +189,24 @@ CTX: Dict[str, Callable[[str], str]] = {
     "esc_bshost2": lambda t: '{"url":"postgresql:\\/\\/u:%s@\\db.x"}' % t,
     "gmask_esc": lambda t: 'sed -E "s/-https:\\/\\/[^:]+:[^@]+@/https:\\/\\/***@/" f\n'
     + f"git clone -https://u:{t}@h",
+    # #3303's census cells: a password holding '@' then '/', a user starting
+    # '[', a separator inside a password, '\x3a'/'\x40' beside a masking sed,
+    # a password holding '/', empty and quoted hosts, a query after a
+    # slashless host, and a URL second in a list.
+    "atslash": lambda t: f"https://u:a@{t}/x9@h",
+    "bracket": lambda t: f"https://[abc:{t}@h",
+    "seppw": lambda t: "postgres://u:%s:\\/\\/x@db" % t,
+    "esc_x": lambda t: SED + "curl https://u\\x3a%s\\x40h" % t,
+    "slashpw": lambda t: f"https://u:ab/{t}@h",
+    "sock": lambda t: f"postgresql://u:{t}@/db?host=/run",
+    "emptyq": lambda t: f"postgres://u:{t}@?host=/run",
+    "emptyhash": lambda t: f"postgres://u:{t}@#f",
+    "quotehost": lambda t: f"postgres://u:{t}@'db'",
+    "esc_quotehost": lambda t: '{"u": "postgres:\\/\\/u:%s@\'db\'"}' % t,
+    "query": lambda t: f"postgres://u:<pw>@db?pass={t}",
+    "list_ref2": lambda t: 'X="redis://:${P}@cache,https://u:%s@h"' % t,
+    "list_ref2b": lambda t: 'X="https://v:${P}@h2,https://u:%s@h"' % t,
+    "list_comma2": lambda t: 'X="https://v@h2,https://u:%s@h"' % t,
 }
 
 #: The URL cells: the gate's second URL reader (``_holds_a_real_url``) beside
@@ -252,8 +289,9 @@ PLACEHOLDER_REMAINDERS = frozenset(
      "ant-" + "x" * 20, "svcacct-xxxxxxxx", "xxx$TOKEN", "xxx...", "...xxx"]
 )  # fmt: skip
 #: Contexts whose fixed part holds no credential. ``twourl`` holds one on its
-#: second line, so a lenient move there is never a placeholder's.
-NO_CREDENTIAL_CONTEXTS = frozenset(CTX) - {"twourl"}
+#: second line and ``atslash`` a literal password (``u:a@``), so a lenient
+#: move there is never a placeholder's.
+NO_CREDENTIAL_CONTEXTS = frozenset(CTX) - {"twourl", "atslash"}
 
 
 def placeholder_class(context: str, prefix: str, remainder: str) -> bool:
@@ -295,33 +333,88 @@ def verdict(text: str) -> str:
     tab before it, sorted, one per line ("" for none)."""
     from faultmaven.modules.knowledge.domain.services import runbook_validator
 
-    runbook_validator._holds_a_real_url.cache_clear()
+    for value in vars(runbook_validator).values():  # a text's verdict is its own
+        if hasattr(value, "cache_clear"):
+            value.cache_clear()
     errors, warnings = runbook_validator.find_security_hazards(text)
     return "\n".join(
         sorted([f"E\t{m}" for m in errors] + [f"W\t{m}" for m in warnings])
     )
 
 
-def _findings(signature: str) -> Dict[str, set]:
-    """A verdict's findings at each level: ``{"E": keys, "W": keys}``. The
-    gate gives one message per type and level, so one key can be both: two
-    detections of a type on one line, one real and one a placeholder."""
-    out: Dict[str, set] = {"E": set(), "W": set()}
-    for line in filter(None, signature.split("\n")):
-        level, _, message = line.partition("\t")
-        out[level].add(finding(message, level == "E"))
-    return out
+#: A shape finding's lines and type, in the three forms the gate writes them
+#: (``line 4``, ``lines 4, 9 and 12``, ``lines 1, 2 and 40 more``).
+_SHAPE_LINES = re.compile(
+    r" on lines? (?P<lines>\d+(?:, \d+)*)(?: and (?P<last>\d+)(?P<more> more)?)?"
+    r" \((?P<type>[A-Z0-9_]+)\)$"
+)
+
+#: One finding: ``(level, type, line)``. A shape finding counts once for each
+#: line it names, and once at ``+N`` for the lines it counts and does not name;
+#: any other finding (keyed, destructive) names no line and counts once, at
+#: ``-``, its type the message.
+Triple = Tuple[str, str, str]
+
+
+def triples(signature: str) -> FrozenSet[Triple]:
+    """A verdict's findings, by level, type and line: a move is a change in
+    these (#3296 G1, ruling change 1), so a line list the gate words otherwise
+    is no move."""
+    out = set()
+    for entry in filter(None, signature.split("\n")):
+        level, _, message = entry.partition("\t")
+        kind, what = finding(message, level == "E")
+        shape = _SHAPE_LINES.search(what) if kind == "shape" else None
+        if shape is None:
+            out.add((level, f"{kind}:{what}", "-"))
+            continue
+        lines = shape["lines"].split(", ")
+        if shape["last"]:
+            lines.append(("+" if shape["more"] else "") + shape["last"])
+        out.update((level, shape["type"], line) for line in lines)
+    return frozenset(out)
+
+
+def _errors(signature: str) -> FrozenSet[Triple]:
+    return frozenset(f for f in triples(signature) if f[0] == "E")
+
+
+#: The classes of a move (``direction``). A stage's plan names its moves by
+#: class; only ``lenient`` can take a credential out of the gate's errors.
+DIRECTIONS = ("strict", "retype", "weakened-beside-own-error", "lenient")
 
 
 def direction(old: str, new: str) -> str:
-    """``lenient`` if a finding of ``old`` is gone from ``new``, or weakened:
-    an error no longer an error, or an error's key gaining a warning it did
-    not have (one of two detections on its line became a placeholder's).
-    Else ``strict``."""
-    before, after = _findings(old), _findings(new)
-    gone = (before["E"] - after["E"]) | (before["W"] - after["W"] - after["E"])
-    weakened = (after["W"] - before["W"]) & before["E"]
-    return "lenient" if gone or weakened else "strict"
+    """The class of the move from ``old`` to ``new``, by finding:
+
+    - ``strict``: no finding of ``old`` is gone, and none weakened (a warning
+      that became an error is raised, not gone);
+    - ``retype``: each gone finding's level and line hold, in ``new``, a type
+      ``old`` did not have there: the same finding named otherwise;
+    - ``weakened-beside-own-error`` (#3296 G2c): each gone finding is an error
+      that is a warning of the same type and line in ``new``, and an error of
+      ``old`` stays, unchanged;
+    - ``lenient``: anything else gone, or an error's line gaining a warning
+      of its type (one of two detections there became a placeholder's).
+    """
+    before, after = triples(old), triples(new)
+    gone = {f for f in before - after if not (f[0] == "W" and ("E",) + f[1:] in after)}
+    weakened = any(
+        f[0] == "W" and ("E",) + f[1:] in before and ("E",) + f[1:] in after
+        for f in after - before
+    )
+    if weakened:
+        return "lenient"
+    if not gone:
+        return "strict"
+    added = after - before
+    if all(any(a[0] == f[0] and a[2] == f[2] for a in added) for f in gone):
+        return "retype"
+    if all(f[0] == "E" and ("W",) + f[1:] in after for f in gone) and (
+        _errors(old) & _errors(new)
+    ):
+        return "weakened-beside-own-error"
+    return "lenient"
 
 
 def _judge(texts: List[str]) -> List[str]:
@@ -349,10 +442,12 @@ def bodies() -> Dict[str, str]:
 
 
 def rows() -> Dict[str, str]:
-    """#3295's rows, by list name and index."""
+    """#3295's rows and #3303's, by list name and index."""
+    lists = {**rows_3293.ROWS, **rows_3303.ROWS}
+    assert len(lists) == len(rows_3293.ROWS) + len(rows_3303.ROWS), "a name twice"
     return {
         f"{name}[{i}]": text
-        for name, texts in ROWS.items()
+        for name, texts in lists.items()
         for i, text in enumerate(texts)
     }
 
@@ -495,10 +590,10 @@ def moves(
             old[key],
             new[key],
             direction(old[key], new[key]),
-            classes.get(key, False) and not _findings(old[key])["E"],
+            classes.get(key, False) and not _errors(old[key]),
         )
         for key in sorted(old.keys() & new.keys())
-        if old[key] != new[key]
+        if triples(old[key]) != triples(new[key])
     ]
 
 
@@ -506,50 +601,127 @@ class UsageError(Exception):
     """A name given to ``capture`` that is malformed or matches nothing."""
 
 
-def named(values: List[str]) -> Dict[str, str]:
-    names = {}
+#: A reason that cites a posted ruling: a comment's URL anchor or its id.
+RULING = re.compile(r"issuecomment-\d+|comment \d{9,}")
+
+
+class Selector(NamedTuple):
+    """``CLASS:GLOB=REASON``: every move of direction ``CLASS`` whose context
+    (its identity's first field: a body's or a row's whole identity) matches
+    ``GLOB`` (``fnmatch``). A stage's plan names its moves by class."""
+
+    direction: str
+    glob: str
+    reason: str
+
+    def matches(self, move: Move) -> bool:
+        context = move.identity.split("\x1f")[0]
+        return move.direction == self.direction and fnmatch.fnmatchcase(
+            context, self.glob
+        )
+
+
+class Names(NamedTuple):
+    """What ``--accept`` gives ``capture``: moves by name, and by selector."""
+
+    names: Dict[str, str]
+    selectors: List[Selector]
+
+
+def named(values: List[str]) -> Names:
+    """Each ``--accept`` value: ``NAME=REASON`` or ``CLASS:GLOB=REASON``. A
+    value without ``=``, a reason, or a known class is a usage error."""
+    names, selectors = {}, []
     for value in values:
         key, _, reason = value.partition("=")
-        if not key.strip() or not reason.strip():
+        key, reason = key.strip(), reason.strip()
+        if not key or not reason:
             raise UsageError(
-                f"--accept takes NAME=REASON, a non-empty reason: {value!r}"
+                f"--accept takes NAME=REASON or CLASS:GLOB=REASON, a non-empty "
+                f"reason: {value!r}"
             )
-        names[key.strip()] = reason
-    return names
+        if ":" not in key:
+            names[key] = reason
+            continue
+        cls, _, glob = key.partition(":")
+        if cls not in DIRECTIONS or not glob:
+            raise UsageError(f"--accept: no class {cls!r} or no glob: {value!r}")
+        selectors.append(Selector(cls, glob, reason))
+    return Names(names, selectors)
+
+
+def accept_file(path: str) -> List[str]:
+    """``--accept-file``: one ``--accept`` value a line; blank lines and lines
+    starting ``#`` are skipped."""
+    lines = pathlib.Path(path).read_text().splitlines()
+    return [line for line in lines if line.strip() and not line.startswith("#")]
+
+
+def _names_digest(names: List[str]) -> str:
+    return hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest()
 
 
 def gate(
     found: List[Move],
-    names: Dict[str, str],
+    names: Names,
     added: int,
     removed: int,
     product_changed: bool,
 ) -> Tuple[dict, List[str]]:
-    """(the ``accepted`` record, the refusals). Refused: a move ``names`` does
-    not name (``name``); a lenient move that is not a placeholder's
-    (``Move.placeholder``), named or not; and any text added or removed while
-    ``product_changed``. A name matching no move is a ``UsageError``."""
+    """(the ``accepted`` record, the refusals). A move is accepted by its name
+    (``name``) or, failing that, by the first selector that matches it; any
+    other move is refused. A lenient move that is not a placeholder's
+    (``Move.placeholder``) is refused unless the reason that accepts it cites
+    a posted ruling (``RULING``): the tool records the owner's ruling, it
+    never makes one. Any text added or removed while ``product_changed`` is
+    refused. A name or a selector matching no move is a ``UsageError``."""
     by_name = {name(m.identity): m for m in found}
     assert len(by_name) == len(found), "two moves share a name"
-    unused = set(names) - set(by_name)
+    unused = set(names.names) - set(by_name)
     if unused:
         raise UsageError(f"--accept names no move: {sorted(unused)}")
     refused, accepted = [], {}
+    taken: Dict[int, List[str]] = {i: [] for i in range(len(names.selectors))}
+    hit = set()
     for key, move in sorted(by_name.items()):
         where = move.identity.replace("\x1f", " | ")
-        if move.direction == "lenient" and not move.placeholder:
-            refused.append(
-                f"{key} {where}: FAIL: lenient move on a real credential "
-                "(owner ruling required)"
+        reason, slot = names.names.get(key), None
+        if reason is None:
+            slot = next(
+                (i for i, s in enumerate(names.selectors) if s.matches(move)), None
             )
-        elif key not in names:
+            reason = None if slot is None else names.selectors[slot].reason
+            hit.add(slot)
+        if reason is None:
             refused.append(f"{key} {where}: {move.direction} move not named")
+        elif (
+            move.direction == "lenient"
+            and not move.placeholder
+            and not (RULING.search(reason))
+        ):
+            refused.append(
+                f"{key} {where}: FAIL: lenient move on a real credential: "
+                "its reason cites no posted ruling (owner ruling required)"
+            )
+        elif slot is not None:
+            taken[slot].append(key)
         else:
             accepted[key] = {
                 "identity": where,
                 "direction": move.direction,
-                "reason": names[key],
+                "reason": reason,
             }
+    for i, selector in enumerate(names.selectors):
+        if i not in hit:
+            raise UsageError(f"--accept selector matches no move: {selector}")
+        if not taken[i]:
+            continue
+        accepted[f"{selector.direction}:{selector.glob}"] = {
+            "direction": selector.direction,
+            "reason": selector.reason,
+            "moves": len(taken[i]),
+            "names": _names_digest(taken[i]),
+        }
     if (added or removed) and product_changed:
         refused.append(
             f"{added} texts added, {removed} removed while faultmaven/ differs from "
@@ -578,7 +750,7 @@ def _classes(generated: List[Item]) -> Dict[str, bool]:
     }
 
 
-def capture(names: Dict[str, str], jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
+def capture(names: Names, jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
     """Judge every text and settle it against ``origin/main``'s baseline."""
     if _git("merge-base", "--is-ancestor", "origin/main", "HEAD").returncode:
         print("origin/main is not an ancestor of HEAD: fetch and merge it first")
@@ -591,7 +763,7 @@ def capture(names: Dict[str, str], jobs: int = 4, out: pathlib.Path = BASELINE) 
     new = reading(generated, jobs)
     committed = _git("show", f"origin/main:{BASELINE.relative_to(REPO).as_posix()}")
     if committed.returncode:  # the first capture
-        if product_changed or names:
+        if product_changed or names.names or names.selectors:
             print(
                 "origin/main holds no baseline: capture one with faultmaven/ unchanged"
             )
@@ -702,6 +874,7 @@ def arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     capture_parser = commands.add_parser("capture", help="write the baseline")
     capture_parser.add_argument("--accept", nargs="*", action="extend", default=[])
+    capture_parser.add_argument("--accept-file", action="append", default=[])
     diff_parser = commands.add_parser("diff", help="compare with the baseline")
     ci_parser = commands.add_parser("ci", help="CI: diff when the gate changed")
     for sub in (capture_parser, diff_parser, ci_parser):
@@ -713,7 +886,10 @@ def main() -> int:
     args = arguments()
     if args.command == "capture":
         try:
-            return capture(named(args.accept), args.jobs)
+            values = list(args.accept)
+            for path in args.accept_file:
+                values += accept_file(path)
+            return capture(named(values), args.jobs)
         except UsageError as error:
             print(error)
             return 2

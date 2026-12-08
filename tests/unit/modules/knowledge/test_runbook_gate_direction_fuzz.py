@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import pathlib
+import re
 
 import pytest
 
@@ -153,7 +155,7 @@ def test_the_placeholder_classes_are_the_generators_own():
     assert fuzz.PLACEHOLDER_REMAINDERS < set(fuzz.REM)
     real = {"hunter2", "Pr0dPassw0rd", fuzz.R24, fuzz.R40, "$uperS3cret", "!Pr0dPass"}
     assert not real & fuzz.PLACEHOLDER_REMAINDERS
-    assert fuzz.NO_CREDENTIAL_CONTEXTS == set(fuzz.CTX) - {"twourl"}
+    assert fuzz.NO_CREDENTIAL_CONTEXTS == set(fuzz.CTX) - {"twourl", "atslash"}
     assert set(fuzz.CELL_TOKENS) <= set(fuzz.REM)
 
 
@@ -167,7 +169,9 @@ def test_an_error_and_its_warning_are_one_finding():
     error = fuzz.verdict(_REAL_URL)
     warning = fuzz.verdict(_PLACEHOLDER_URL)
     assert error.startswith("E\t") and warning.startswith("W\t")
-    assert fuzz._findings(error).keys() == fuzz._findings(warning).keys()
+    assert {f[1:] for f in fuzz.triples(error)} == {
+        f[1:] for f in fuzz.triples(warning)
+    }
     assert fuzz.direction(error, warning) == "lenient"
     assert fuzz.direction(warning, error) == "strict"
     assert fuzz.direction(error, "") == "lenient"
@@ -197,7 +201,7 @@ def test_a_lenient_move_on_a_text_the_gate_refused_is_never_a_placeholders():
     assert old.startswith("E\t") and fuzz.placeholder_class("pg", "apikey", "")
     (move,) = fuzz.moves({key: old}, {key: ""}, {key: True})
     assert move.direction == "lenient" and not move.placeholder
-    accepted, refused = fuzz.gate([move], {fuzz.name(key): "named"}, 0, 0, True)
+    accepted, refused = fuzz.gate([move], _names(fuzz.name(key)), 0, 0, True)
     assert not accepted and "owner ruling required" in refused[0]
 
 
@@ -210,6 +214,87 @@ def test_a_finding_dropped_beside_one_kept_is_lenient():
     assert fuzz.direction(both, one) == "lenient"
 
 
+def _shape(level: str, lines: str, kind: str = "CREDENTIAL_URL") -> str:
+    """A shape message as the gate words it, on ``lines`` (``line 4``, ...)."""
+    if level == "E":
+        return (
+            f"E\tSecurity: hardcoded credential: a URL with a password on {lines} "
+            f"({kind}). Replace it with a placeholder such as <PASSWORD>, and "
+            "rotate the credential."
+        )
+    return (
+        f"W\tSecurity: a URL with a password on {lines} ({kind}) is a placeholder "
+        "or holds no credential (not blocking)"
+    )
+
+
+def _sig(*messages: str) -> str:
+    return "\n".join(sorted(messages))
+
+
+def test_a_finding_is_a_level_type_and_line_in_each_form_the_gate_writes():
+    assert fuzz.triples(_shape("E", "line 4")) == {("E", "CREDENTIAL_URL", "4")}
+    assert fuzz.triples(_shape("W", "lines 4, 9 and 12", "DATABASE_URL")) == {
+        ("W", "DATABASE_URL", line) for line in ("4", "9", "12")
+    }
+    assert fuzz.triples(_shape("E", "lines 1, 2 and 40 more")) == {
+        ("E", "CREDENTIAL_URL", line) for line in ("1", "2", "+40")
+    }
+    keyed = fuzz.verdict('password = "Pr0dPassw0rd"')
+    assert keyed and all(t[2] == "-" for t in fuzz.triples(keyed))
+    # the gate's own words, on every form it writes
+    many = "\n".join(f"https://u{i}:Pr0dPassw0rd@h" for i in range(14))
+    assert ("E", "CREDENTIAL_URL", "+4") in fuzz.triples(fuzz.verdict(many))
+
+
+def test_a_line_list_worded_otherwise_is_no_move():
+    one = _sig(_shape("E", "lines 1 and 2"))
+    two = _sig(_shape("E", "line 1"), _shape("E", "line 2"))
+    assert one != two and not fuzz.moves({"k": one}, {"k": two}, {"k": True})
+
+
+def test_each_class_of_move():
+    error, warning = _shape("E", "line 1"), _shape("W", "line 1")
+    kept = _shape("E", "line 2")
+    assert fuzz.direction(_sig(warning), _sig(error)) == "strict"
+    assert fuzz.direction("", _sig(warning)) == "strict"
+    retyped = _shape("E", "line 1", "DATABASE_URL")
+    assert fuzz.direction(_sig(error), _sig(retyped)) == "retype"
+    # an error that is a warning of its type and line, beside an error kept
+    assert (
+        fuzz.direction(_sig(error, kept), _sig(warning, kept))
+        == "weakened-beside-own-error"
+    )
+    # no error kept, another line, another type, or a dropped warning: lenient
+    assert fuzz.direction(_sig(error), _sig(warning)) == "lenient"
+    assert fuzz.direction(_sig(error, kept), _sig(_shape("W", "line 3"), kept)) == (
+        "lenient"
+    )
+    assert (
+        fuzz.direction(
+            _sig(error, kept), _sig(_shape("W", "line 1", "DATABASE_URL"), kept)
+        )
+        == "lenient"
+    )
+    assert fuzz.direction(_sig(warning, kept), _sig(kept)) == "lenient"
+    assert fuzz.direction(_sig(error, kept), _sig(kept)) == "lenient"
+    assert set(fuzz.DIRECTIONS) == {
+        "strict",
+        "retype",
+        "weakened-beside-own-error",
+        "lenient",
+    }
+
+
+def test_the_tool_reads_no_gate_internal():
+    """The verdict clears every cache the gate holds without naming one, so
+    retiring a reader is no tool change (#3303 ruling, Q2)."""
+    source = pathlib.Path(fuzz.__file__).read_text()
+    assert set(re.findall(r"runbook_validator\.(\w+)", source)) == {
+        "find_security_hazards"
+    }
+
+
 # --- the capture's gate -----------------------------------------------------------
 
 
@@ -217,12 +302,20 @@ def _move(identity: str, direction: str, placeholder: bool) -> fuzz.Move:
     return fuzz.Move(identity, "old", "new", direction, placeholder)
 
 
+def _names(*keys: str, reason: str = "named") -> fuzz.Names:
+    return fuzz.named([f"{key}={reason}" for key in keys])
+
+
+_NONE = fuzz.Names({}, [])
+
+
 def test_capture_refuses_an_unnamed_move_and_accepts_a_named_one():
     strict = _move("url\x1fghp_\x1fxxx", "strict", True)
-    accepted, refused = fuzz.gate([strict], {}, 0, 0, True)
+    accepted, refused = fuzz.gate([strict], _NONE, 0, 0, True)
     assert refused and "not named" in refused[0]
     key = fuzz.name(strict.identity)
-    accepted, refused = fuzz.gate([strict], {key: "the plan names it"}, 0, 0, True)
+    names = _names(key, reason="the plan names it")
+    accepted, refused = fuzz.gate([strict], names, 0, 0, True)
     assert not refused
     assert accepted[key]["direction"] == "strict"
     assert accepted[key]["reason"] == "the plan names it"
@@ -231,23 +324,87 @@ def test_capture_refuses_an_unnamed_move_and_accepts_a_named_one():
 def test_capture_takes_a_named_lenient_move_only_on_a_placeholder():
     placeholder = _move("url\x1fghp_\x1fxxx", "lenient", True)
     real = _move("url\x1fghp_\x1fhunter2", "lenient", False)
-    names = {fuzz.name(m.identity): "named" for m in (placeholder, real)}
+    names = _names(*(fuzz.name(m.identity) for m in (placeholder, real)))
     accepted, refused = fuzz.gate([placeholder, real], names, 0, 0, True)
     assert list(accepted) == [fuzz.name(placeholder.identity)]
     assert len(refused) == 1 and "owner ruling required" in refused[0]
 
 
 def test_capture_refuses_an_extension_beside_a_product_change():
-    assert fuzz.gate([], {}, 5, 0, True)[1]
-    assert fuzz.gate([], {}, 0, 5, True)[1]
-    assert not fuzz.gate([], {}, 5, 5, False)[1]
+    assert fuzz.gate([], _NONE, 5, 0, True)[1]
+    assert fuzz.gate([], _NONE, 0, 5, True)[1]
+    assert not fuzz.gate([], _NONE, 5, 5, False)[1]
 
 
 def test_a_name_matching_no_move_is_a_usage_error():
     with pytest.raises(fuzz.UsageError):
-        fuzz.gate([], {"deadbeef": "why"}, 0, 0, False)
+        fuzz.gate([], _names("deadbeef", reason="why"), 0, 0, False)
     with pytest.raises(fuzz.UsageError):
         fuzz.named(["deadbeef"])
+
+
+def test_a_selector_accepts_its_class_in_the_contexts_it_globs():
+    moves = [
+        _move("cell:database:sep1:user:host\x1f\x1fxxx", "strict", True),
+        _move("cell:database:sep2:user:host\x1f\x1fxxx", "strict", True),
+        _move("cell:database:sep2:none:host\x1f\x1fxxx", "retype", True),
+    ]
+    names = fuzz.named(["strict:cell:database:*=#3303 plan, empty users"])
+    accepted, refused = fuzz.gate(moves, names, 0, 0, True)
+    assert len(refused) == 1 and "retype move not named" in refused[0]
+    (record,) = accepted.values()
+    assert record["moves"] == 2 and record["reason"] == "#3303 plan, empty users"
+    assert record["names"] == fuzz._names_digest(
+        [fuzz.name(m.identity) for m in moves[:2]]
+    )
+    # a name is read before a selector
+    names = fuzz.named(
+        [f"{fuzz.name(moves[0].identity)}=by name", "strict:cell:*=by class"]
+    )
+    accepted, refused = fuzz.gate(moves[:2], names, 0, 0, True)
+    assert accepted[fuzz.name(moves[0].identity)]["reason"] == "by name"
+    assert accepted["strict:cell:*"]["moves"] == 1
+
+
+def test_a_selector_matching_nothing_or_malformed_is_a_usage_error():
+    move = _move("url\x1fghp_\x1fxxx", "strict", True)
+    with pytest.raises(fuzz.UsageError):
+        fuzz.gate([move], fuzz.named(["lenient:url=why"]), 0, 0, False)
+    with pytest.raises(fuzz.UsageError):
+        fuzz.gate([move], fuzz.named(["strict:pg=why"]), 0, 0, False)
+    for value in ("loose:url=why", "strict:=why", "strict:url="):
+        with pytest.raises(fuzz.UsageError):
+            fuzz.named([value])
+
+
+def test_a_lenient_move_on_a_real_credential_needs_a_posted_ruling():
+    """The tool records the owner's ruling and never makes one: a lenient move
+    on a text that is not a placeholder's is taken only by a reason citing a
+    posted ruling, by name or by selector."""
+    real = _move("esc_x\x1fghp_\x1fhunter2", "lenient", False)
+    for reason in ("the plan names it", "#3303 Q1"):
+        for names in (
+            _names(fuzz.name(real.identity), reason=reason),
+            fuzz.named([f"lenient:esc_x={reason}"]),
+        ):
+            accepted, refused = fuzz.gate([real], names, 0, 0, True)
+            assert not accepted and "owner ruling required" in refused[0]
+    for reason in (
+        "#3303 Q1, issuecomment-7512708994",
+        "ruled in #3303 comment 7512708994",
+    ):
+        for names in (
+            _names(fuzz.name(real.identity), reason=reason),
+            fuzz.named([f"lenient:esc_x={reason}"]),
+        ):
+            accepted, refused = fuzz.gate([real], names, 0, 0, True)
+            assert accepted and not refused
+
+
+def test_an_accept_file_holds_one_value_a_line(tmp_path):
+    path = tmp_path / "accept.txt"
+    path.write_text("# #3303\n\nstrict:cell:*=plan\nabc=why\n")
+    assert fuzz.accept_file(str(path)) == ["strict:cell:*=plan", "abc=why"]
 
 
 def test_the_classes_judge_a_text_wholly():
