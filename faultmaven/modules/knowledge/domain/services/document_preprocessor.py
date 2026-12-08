@@ -74,9 +74,12 @@ PREPARATION_SLOTS = 2
 #: Stages 0-5 under the limit, so a memory failure can come only from parsing
 #: a PDF, DOCX or HTML file. Stage 3 can grow the text: the costliest shape
 #: found through the worker, ``pwd=x`` lines just under the bound, reaches
-#: Stage 4 at 15.4 million characters and peaked at 560 MiB, 73% of the limit
-#: at the default 10 MB. The limit was derived before the bound (#2622), over
-#: ten text shapes read whole at the upload limit; the costliest,
+#: Stage 4 at 15.4 million characters and peaks at 512 MiB, 67% of the limit
+#: at the default 10 MB (#3325). The bound test fails any of its four shapes
+#: past 85% of the limit, so a cost on them that creeps toward the limit fails
+#: a test before it fails a worker; other shapes are not measured. The limit
+#: was derived before the bound (#2622), over ten text shapes read whole at
+#: the upload limit; the costliest,
 #: ``password=hunter22`` lines, took 204, 348 and 632 MiB at 5, 10 and 20 MB,
 #: 64 MiB plus 28.4 MiB a MB. The limit is 128 MiB plus 64 MiB a MB, twice the
 #: base and 2.25 times the slope: 768 MiB at the default 10 MB. The

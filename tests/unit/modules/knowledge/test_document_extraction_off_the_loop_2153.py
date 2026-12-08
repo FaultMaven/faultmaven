@@ -717,6 +717,11 @@ async def test_a_worker_past_its_output_limit_is_killed_and_a_server_error(
 #: code spans.
 _RUNBOOK_FRONTMATTER = b"---\nid: a\ndomain: b\nservice: c\nsymptom_class: d\n---\n"
 
+#: The share of the memory limit a shape may peak at. ``peak < limit`` cannot
+#: fail before the worker dies, so a cost that creeps toward the limit goes
+#: unseen until it fails at random (73% grew to 99% across four PRs, #3325).
+_PEAK_MARGIN = 0.85
+
 
 @pytest.mark.parametrize(
     "prefix, line",
@@ -752,7 +757,10 @@ async def test_text_up_to_the_bound_fits_under_the_memory_limit(
     refused, peak, stage = result.rejection_reason.split()
     limit = dp.preparation_memory_limit(get_settings().upload.max_upload_size_mb)
     assert (refused, stage) == (ConversionErrorCode.DOCUMENT_TOO_LONG, "4")
-    assert int(peak) < limit, f"peak {int(peak):,} of a {limit:,}-byte limit"
+    assert int(peak) <= _PEAK_MARGIN * limit, (
+        f"peak {int(peak):,} is {int(peak) / limit:.1%} of a {limit:,}-byte limit,"
+        f" past the {_PEAK_MARGIN:.0%} margin"
+    )
 
 
 def test_the_memory_limit_follows_the_upload_limit():
