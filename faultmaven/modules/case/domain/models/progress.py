@@ -176,7 +176,8 @@ class MitigationRecord(BaseModel):
     Replaces the legacy path-coupled mitigation gates
     (redesign R2). The engine materializes this record from the LLM's gate
     signals plus the workaround ProposedAction:
-    - ``proposed_at_turn`` is set when a ``solution_type=workaround`` action is created.
+    - ``proposed_at_turn`` is set when the mitigation is accepted, to the
+      newest MITIGATION action's ``proposed_in_turn`` (the accepted one).
     - ``accepted`` mirrors the accept signal (compliance detection); the
       accepted MITIGATION's ``accepted_in_turn`` dates the attempt.
     - ``verified`` is DERIVED (#2100, D3.1): set only when a problem-bound

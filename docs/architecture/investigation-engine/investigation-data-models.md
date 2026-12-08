@@ -157,6 +157,9 @@ class InvestigationProgress(BaseModel):
             "an accepted mitigation, not a relieved symptom."
         ),
     )
+    relief_declined_in_turn: Optional[int] = None  # turn the user last declined relief, offered or
+                                                   # not (#3332); written only by the stage gate
+                                                   # (_record_relief_decline), rendered as RELIEF DECLINED
 
     solution_accepted: bool = Field(
         default=False,
@@ -328,6 +331,7 @@ The milestone engine validates evidence claims for **progress indicators** (non-
 | `mitigation_accepted` | `mitigation.accepted` | User acknowledges executing proposed mitigation (workaround) |
 | `mitigation_verified` | `mitigation.verified` (+ `completed_at_turn`) | Derived (#2100): a problem-bound re-check shows the problem relieved at or after the mitigation's attempt |
 | `mitigation_disposition` | `mitigation.disposition` (+ `disposition_at_turn`; `declared_stable` also stamps `completed_at_turn`) | The user declares it stable (`declared_stable`) or chooses to go on without one (`proceed_unmitigated`); written once, never read as verified |
+| `relief` (`declined`) | `relief_declined_in_turn`, and `rejected` + `declined_in_turn` on each relief offer pending before the response (#3332) | Not a gate: the user declines relief, offered or not. Written by `_record_relief_decline` alone, never staged or replayed; changes nothing beside an acceptance or on an accepted mitigation |
 | `solution_accepted` (+ `accepted_action_ref`) | the named SOLUTION's `accepted_in_turn` + `ActionAttempt`, then, once chain emission has run, its `target_ids` and `fix_kind` (remediation or interception), read from two records: the cause pool at the start of the turn it ran in (`TurnProgress.cause_at_start`) and the licence M5 recorded on the fix when it was proposed (`licence_ids`), #2036 D2.3; `solution_accepted` stays True from the first | User acknowledges executing the proposed solution the ref names (an ACTION_ID, or `new_index_N`); each fix registers once, and after the first only when named (#2105) |
 | `solution_verified` | `solution_verified` | User confirmed fix worked (User-Agent Handshake) |
 
@@ -1110,7 +1114,7 @@ class ProposedAction(BaseModel):
     proposed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     proposed_in_turn: int = Field(description="Turn number when this action was proposed")
     state: str = Field(default="pending", description="pending | accepted | rejected | superseded")
-                                       # rejected: a MITIGATION the user declined, written only by the
+                                       # rejected: a relief offer the user declined, written only by the
                                        # stage gate's relief decline (#3332)
     declined_in_turn: Optional[int]    # the turn of that decline
     superseded_in_turn: Optional[int]  # turn the engine superseded this action (INV-32)

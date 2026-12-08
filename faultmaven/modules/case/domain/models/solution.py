@@ -251,7 +251,7 @@ class ProposedAction(BaseModel):
         default="pending",
         description=(
             "pending | accepted | rejected | superseded; rejected only by the "
-            "stage gate's relief decline, MITIGATION only (#3332)"
+            "stage gate's relief decline, of a relief offer (#3332)"
         ),
     )
 
@@ -358,7 +358,7 @@ class ProposedAction(BaseModel):
 
     declined_in_turn: Optional[int] = Field(
         default=None,
-        description="Turn the user declined this MITIGATION (state='rejected').",
+        description="Turn the user declined this relief offer (state='rejected').",
     )
 
     superseded_reason: Optional[

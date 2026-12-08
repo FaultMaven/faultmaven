@@ -15,6 +15,7 @@ from faultmaven.core.investigation.kb_question import (
     take_over_pushed,
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    is_relief_offer,
     is_workaround_downgrade,
 )
 from faultmaven.core.investigation.narration.prompt_state import (
@@ -136,29 +137,31 @@ def _if_carried_out(action: Any, fold: NarrationFold) -> str:
     )
 
 
+def renders_as_pending(action: Any) -> bool:
+    """Whether ``<pending_action>`` may render the action: pending, and not
+    a change the user already reported carrying out (INV-49)."""
+    return action.state == "pending" and action.reported_done_in_turn is None
+
+
 def relief_declined_line(case: Case) -> str:
     """RELIEF DECLINED, from the record (#3332), while a decline is on it, no
-    MITIGATION is pending and the mitigation is not accepted; else "". Names
-    the offer declined at that turn, when one was, by its turn and bounded
-    description."""
+    relief offer renders as pending and the mitigation is not accepted; else
+    "". Names the offer declined at that turn, when one was, by its turn and
+    bounded description."""
     turn = case.progress.relief_declined_in_turn
     record = case.progress.mitigation
-    offers = [
-        a
-        for a in case.proposed_actions or []
-        if a.action_type == InvestigationActionType.MITIGATION
-    ]
+    offers = [a for a in case.proposed_actions or [] if is_relief_offer(a)]
     if (
         turn is None
         or (record is not None and record.accepted)
-        or any(a.state == "pending" for a in offers)
+        or any(renders_as_pending(a) for a in offers)
     ):
         return ""
     line = f"RELIEF DECLINED: the user declined relief at turn {turn}"
     offer = next((a for a in reversed(offers) if a.declined_in_turn == turn), None)
     if offer is not None:
         text = " ".join(offer.description.split())[:200]
-        line += f", the mitigation offered at turn {offer.proposed_in_turn}: {text}"
+        line += f", the relief offered at turn {offer.proposed_in_turn}: {text}"
     return line
 
 
@@ -1299,11 +1302,7 @@ def build_investigation_context(
     # its state (INV-49): it renders in <user_changes> instead.
     pending_action_str = ""
     if case.proposed_actions:
-        pending = [
-            a
-            for a in case.proposed_actions
-            if a.state == "pending" and a.reported_done_in_turn is None
-        ]
+        pending = [a for a in case.proposed_actions if renders_as_pending(a)]
         compliance_bearing = [
             a
             for a in pending

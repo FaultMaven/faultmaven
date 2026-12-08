@@ -1284,6 +1284,14 @@ def is_workaround_downgrade(action: Any) -> bool:
     return action.downgrade_reason == NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON
 
 
+def is_relief_offer(action: Any) -> bool:
+    """A MITIGATION, or a workaround 3D downgraded: what a relief decline
+    rejects (#3332)."""
+    return action.action_type == InvestigationActionType.MITIGATION or (
+        is_workaround_downgrade(action)
+    )
+
+
 def _stamp_report(
     case: Case, action: Any, metadata: dict[str, Any], turn: int, carried: bool
 ) -> Optional[int]:
@@ -1360,6 +1368,11 @@ def _what_is_named(action: Any) -> str:
     """How a refusal describes the action a ref names."""
     what = f"{action.action_id}, a {action.action_type.value.upper()}"
     if action.action_type == InvestigationActionType.MITIGATION:
+        if action.state == "rejected":
+            return what + (
+                " (declined: to take it up, re-propose it and set "
+                "mitigation_accepted in the same response)"
+            )
         return what + " (set mitigation_accepted for it)"
     if action.downgrade_reason:
         return what + " (downgraded; see its ENGINE_NOTE)"
@@ -2428,25 +2441,32 @@ def _record_relief_decline(
     case: Case, metadata: dict[str, Any], *, minted: Sequence[Any]
 ) -> None:
     """The user's decline of relief, on the case's record (#3332), offered or
-    not: its one writer. Every MITIGATION pending before this response is
-    ``rejected``, never one the response minted. Not a milestone: never held
-    or replayed, applied on a hold turn and a false-alarm turn. Changes
-    nothing, with one line, beside a registering acceptance or an accepted
-    mitigation."""
+    not: its one writer. Every relief offer (``is_relief_offer``) pending
+    before this response is ``rejected``, never one the response minted. Not
+    a milestone: never held or replayed, applied on a hold turn and a
+    false-alarm turn. Changes nothing, with one line, beside an acceptance in
+    the same response, registering or held with a hold turn's solutions, or
+    on an accepted mitigation."""
     p = case.progress
-    if "mitigation_accepted" in metadata["milestones_completed"]:
-        why = "mitigation_accepted registered in the same response"
+    accepting = {"mitigation_accepted"} & {
+        *metadata["milestones_completed"],
+        *(metadata.get("staged_gate_signals") or ()),
+    }
+    if accepting:
+        why = "the same response accepts the mitigation (mitigation_accepted)"
     elif p.mitigation is not None and p.mitigation.accepted:
-        why = (
-            "the mitigation is accepted; to go on without it, set "
-            "mitigation_disposition proceed_unmitigated"
+        why = "the mitigation is accepted" + (
+            " and settled"
+            if p.mitigation.settled
+            else "; to go on without it, set mitigation_disposition "
+            "proceed_unmitigated"
         )
     else:
         p.relief_declined_in_turn = case.current_turn
         for action in case.proposed_actions:
             if (
                 action.state == "pending"
-                and action.action_type == InvestigationActionType.MITIGATION
+                and is_relief_offer(action)
                 and not any(action is new for new in minted)
             ):
                 action.state = "rejected"
