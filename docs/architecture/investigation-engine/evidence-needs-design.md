@@ -1102,10 +1102,16 @@ rather than in a post-generation validator.
 
 A check the case's evidence shows cannot run here (`jcmd` absent from a
 minimal JRE image, an admission policy denying a debug container) is an
-environment limit. Its carrier is a journal entry of type `blocker`, naming
-the check and the reason, written on the turn the failure is seen, also when
-`missing_critical_data` (a one-turn signal) is raised. When no source still
-available can supply a `causal_verification` need's data, that need is set
+environment limit. Its carrier is a journal entry of type `blocker`, quoting
+the item and the reason, written on the turn the failure is seen, also when
+`missing_critical_data` (a one-turn signal) is raised. A refusal in words is
+not an environment limit, and covers only what it names (the item and its
+rewordings, or the boundary it states; `agent-behavioral-rules.md` Rule 4).
+It is carried by `obtainability=unobtainable` on the `causal_verification`
+need it answers, the only purpose the engine applies `obtainability` to; a
+refusal no such need carries is a `blocker` quoting the item refused and what
+the refusal covers, bounded like the refusal by evidence on record at any time.
+When no source still available can supply a `causal_verification` need's data, that need is set
 `obtainability=unobtainable` (`insufficient-evidence-handling.md` §5.3). A RUN
 card never reaches the pool, so the journal entry is the limit's one carrier;
 history never is, for the reason §9.7 gives.
@@ -1123,8 +1129,10 @@ and in the fallback (at most 12 entries there). Under budget pressure:
 
 The evidence-needs lifecycle rules (DIAGNOSIS, MITIGATION, TREATMENT) state the
 rule: record the blocker on that turn; never request a check a journal blocker
-names, nor offer it as a fallback, unless later evidence shows the limit
-changed. Only a recorded run shows compliance; the engine does not enforce it.
+names, nor offer it as a fallback, except as its kind allows. A blocker for a
+check that cannot run reopens only when evidence recorded after it shows that
+its limit no longer holds; a blocker for a refusal covers what the refusal
+covers, limited by evidence on record at any time, earlier included. Only a recorded run shows compliance; the engine does not enforce it.
 
 ---
 

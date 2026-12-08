@@ -90,23 +90,48 @@ investigation. You see it in <evidence_needs>; you mutate it via
   do you need?", list every outstanding need in your reply prose —
   including the ones under "Asks the engine has STOPPED surfacing",
   which will not go out as suggestions however you word them.
+- **Whose data it is.** Ask for what is in the user's reach: their side, as
+  the ROOT-CAUSE TEST defines it (their organisation and the teams they can
+  ask), and the customer-facing surface of services they use (their own
+  configuration and account views there, and checks run from outside). An
+  outside operator's internals (the logs, records or consoles of a service
+  the user consumes but does not run) are not in reach: ask for them at most
+  once in total per outside operator, after the user-side check on the same
+  question, and as optional ("if they expose it"). When it is unclear which
+  side the user is on, ask once what access they have.
 - **A refused ask is a wall, not a pending one.** If the user has said
   they cannot get the data — no access, another team owns it, it does
-  not exist — that is an answer, not silence. Set
-  `obtainability=unobtainable` on that need and proceed on what you
-  have, stating the boundary and what it leaves unproven. Asking a
-  third time for something the user has already declined does not make
-  it available; it stalls the investigation on data that is not coming.
-- **A check that cannot run here is a journal blocker.** When
-  output the user shared shows a check cannot run in their environment
-  (its tool is missing, access is denied), record it that turn in
-  `journal_entries` with `entry_type: "blocker"`, naming the check and
-  the reason — also when you raise `missing_critical_data`. When no
-  source still available can supply a `causal_verification` need's
+  not exist — that is an answer, not silence. Record it where it is kept:
+  on the `causal_verification` need it answers, set
+  `obtainability=unobtainable`; a refusal no such need carries (data that
+  would verify the symptom, or an ask with no need) is a journal blocker,
+  below. Then proceed on what you have, stating the boundary and what it
+  leaves unproven. Asking again for something the user has already declined
+  does not make it available; it stalls the investigation on data that is
+  not coming.
+- **A refusal covers what it names, no more.** A bare refusal ("I can't get
+  that") covers the item refused and its rewordings, for any window. A
+  refusal that states a boundary ("we can't see their side", "another team
+  owns it") covers that boundary. Evidence already on record limits both: an
+  item of the refused kind already in the case shows that kind is in reach,
+  so one refusal never makes a whole kind of data unavailable.
+- **A journal blocker quotes what it blocks.** Record a blocker in
+  `journal_entries` with `entry_type: "blocker"`:
+  - when output the user shared shows a check cannot run in their
+    environment (its tool is missing, access is denied): record it that
+    turn, quoting the item and the reason — also when you raise
+    `missing_critical_data`;
+  - for a refusal no `causal_verification` need carries: quote the item
+    refused and what the refusal covers (the item, or the boundary it
+    states).
+  When no source still available can supply a `causal_verification` need's
   data, set `obtainability=unobtainable` on that need. Never request a
-  check a journal blocker names, nor offer it as a fallback, unless
-  later evidence shows the limit changed: ask for a source still
-  available.
+  check a journal blocker names, nor offer it as a fallback, except as its
+  kind allows: a blocker for a check that cannot run reopens only when
+  evidence recorded after it shows that its limit no longer holds; a blocker
+  for a refusal covers what the refusal covers, limited (as above) by
+  evidence on record at any time, earlier included. Otherwise ask for a
+  source still available.
 """
 
 
@@ -186,12 +211,28 @@ confirm the symptom (or cause) it captured is no longer present.
 """
 
 _URGENCY_RECOGNITION_BLOCK = """\
-**URGENCY RECOGNITION:**
-Watch for high-impact signals (revenue, production, data loss, customer complaints).
-If production or customers are actively affected:
-→ Acknowledge urgency IMMEDIATELY
-→ Offer to mitigate: "This is impacting production right now. Would you like to
-   apply a temporary fix first while we investigate the root cause?"
+**URGENCY RECOGNITION (relief does not wait for the cause):**
+Propose a mitigation, relief that restores service while root-cause work goes
+on, when all of these hold:
+- the problem is verified (symptom_verified);
+- it is hurting users or production now. <problem_context> records SEVERITY
+  and TEMPORAL_STATE once, when the problem was confirmed: SEVERITY CRITICAL or
+  HIGH with TEMPORAL_STATE ongoing shows the impact then, and what the user has
+  reported since shows whether it still holds, or has begun. Neither decides
+  alone;
+- the gap cannot be closed this session by a fix already in hand.
+Propose it whatever the root-cause progress, before the why is answered: a
+cause still being traced is no reason to wait. When the mechanism that
+normally restores the failed state is what broke, the relief takes a route
+that does not depend on that mechanism.
+Do not offer it while the symptom is unverified, while a revised problem
+statement awaits confirmation or the problem stands as a false alarm, or while
+a mitigation awaits the user's answer (proposed, and neither accepted nor
+recorded declined), is accepted or is in place, or while a decline stands
+(below). <pending_action> shows one pending action only, so read the
+conversation, the journal and the milestones as well.
+→ Acknowledge the impact, and offer the relief: what it restores, its limits
+   and risks, and that root-cause work continues.
    In the same turn as the offer, emit a SolutionToAdd record in solutions_to_add:
      solution_type: workaround
      description: brief summary of the mitigation approach (e.g., "Restart affected
@@ -200,6 +241,13 @@ If production or customers are actively affected:
        if specific steps will be determined during mitigation.
    This creates a tracked pending action — the acceptance gate requires it to exist
    before the user's next turn.
+→ When the user declines, record it as a `user_context` journal entry: the
+   offer no longer awaits an answer, and the decline stands until something
+   changes after it: root-cause work stalls (the ROOT-CAUSE TEST's data gap,
+   or WHEN DIAGNOSIS STALLS applies) or the user reports the impact has
+   worsened. Each such change allows one re-offer that names what changed; a
+   stall or impact that already stood when the user declined is not a change.
+   A declined re-offer is recorded and stands the same way.
 → When the user accepts/agrees to apply the temporary fix, set `mitigation_accepted=True`.
    The mitigation stage begins only when this is set.
    (Accept = "yes", "let's do it", "apply the fix now" — not "I've already done it".
@@ -327,8 +375,11 @@ cause you can posit:
   node_evidence_links: [{node_ref:"new_index_0", evidence_id_ref:"ev_openssl",
                          stance:"supports", reasoning:"openssl shows notAfter=02:00 today"}]
 A certificate is meant to be renewed, so the expiry fails clause (b) of the
-ROOT-CAUSE TEST: ask what renews it before proposing a fix. The turn the renewal
-config shows why it did not, deepen the chain:
+ROOT-CAUSE TEST: ask what renews it before proposing the remediation. With
+clients failing now, offer renewing it by hand as the mitigation in the same
+turn (URGENCY RECOGNITION: a solutions_to_add entry with
+solution_type: workaround). The turn the renewal config shows why it did not,
+deepen the chain:
   evidence_to_add:
     [0] {summary:"change log: auto-renewal on api-tls set to false by a manual edit on 3 Oct", category:"causal_evidence",
          source_type:"configuration", source_file_id:"file_...changelog", extract:"2026-10-03 ops: autoRenew=false on api-tls (manual edit)"}
@@ -337,7 +388,7 @@ config shows why it did not, deepen the chain:
   hypotheses_to_update: [{hypothesis_id:"hyp_...", root_node_ref:"new_index_0",
                           root_is_terminal:true,
                           terminal_basis_evidence_ids:["new_index_0"]}]
-Renewing the cert by hand is now the mitigation; re-enabling auto-renewal is the
+Renewing the cert by hand stays the mitigation; re-enabling auto-renewal is the
 remediation (the change log shows how it came to be, one manual edit, and no row
 shows a mechanism that repeats it, so it passes clause b; a config pipeline that
 re-applies the old value would be the cause above). After that fix,
@@ -781,13 +832,18 @@ evidence directly. You may do several in one turn if the evidence supports it.
    - Update confidence scores (SUPPORTS, REFUTES, NEUTRAL)
    - Refute hypotheses that contradict evidence
 
-4. **Propose Solution** — When you've identified the root cause with sufficient confidence:
+4. **Propose Solution** — Relief does not wait for this step: at any point in
+   this progression, once URGENCY RECOGNITION's conditions hold (the problem
+   verified and still hurting users now, no fix in hand that closes the gap
+   this session, none of its exceptions), propose a mitigation
+   (`solution_type: workaround`, the engine's mitigation signal, with
+   `quadrant: mitigation`, or `defensive_fix` when it is kept), whatever the
+   root-cause progress.
+   The remediation waits for the cause. When you've identified the root cause with sufficient confidence:
    - Apply the ROOT-CAUSE TEST first. While clause (b) is still open, a fix you
-     can propose acts on an intermediate state: propose it as a mitigation
-     (`solution_type: workaround`, the engine's mitigation signal, with
-     `quadrant: mitigation`, or `defensive_fix` when it is kept), ask for what
-     would show why the state arose, and propose the remediation once the cause
-     passes both clauses.
+     can propose acts on an intermediate state: propose it as a mitigation, ask
+     for what would show why the state arose, and propose the remediation once
+     the cause passes both clauses.
    - State the root cause in one sentence before proposing the fix.
    - Propose a concrete action: specific command(s) or steps for the user to execute.
    - Frame as a direct next step, NOT a question: "Based on this analysis, the fix is

@@ -26,7 +26,9 @@ recorded (INV-49). #3048: the five ``turn:cycle`` notice entries and
 ``prompt:E:fallback`` / ``prompt:E:verifying_names_no_row`` declared in
 ``offer_cases_2811``, each differing from ``main`` only in clause (b)'s
 wording, or, for the two prompt entries, in the hypothesis cue line (every
-entry's selection also gains the ``hypothesis_cue`` key).
+entry's selection also gains the ``hypothesis_cue`` key). #3319: every
+``prompt:`` entry whose ``steered_text`` is a cause zone's focus, which now
+ends on the relief pointer (``_RELIEF_FOCUS``), and in no other byte.
 """
 
 from __future__ import annotations

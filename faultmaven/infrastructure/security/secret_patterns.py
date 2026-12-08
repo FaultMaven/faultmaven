@@ -150,7 +150,9 @@ class _Deferred:
         return hash((self.pattern, self.flags))
 
 
-@dataclass(frozen=True)
+#: Slots: a secret-dense upload holds hundreds of thousands of these, under
+#: the preparation worker's memory limit (#3325).
+@dataclass(frozen=True, slots=True)
 class RedactionSpan:
     """A detected span of the raw text, ``text[start:end]``."""
 
@@ -1777,6 +1779,7 @@ def _detect(
     candidates: Optional[List[_Candidate]] = None,
     only: Optional[Set[int]] = None,
     spans: Optional[List[RedactionSpan]] = None,
+    held: Optional[List[_Candidate]] = None,
 ) -> Set[int]:
     """Add every match of every pattern on ``text`` to ``candidates``, as
     sortable ``(start, -end, priority, entity_type, names_a_value)`` — or,
@@ -1788,8 +1791,9 @@ def _detect(
     token pattern reads nothing past its run but up to three characters, so
     it is scanned only in the runs holding one. (A keyed or line pattern's
     guards read its whole value and the next line, so it is tried on every
-    touched line and the line before.) Returns the priorities that were
-    scanned: the patterns that can match ``text`` at all.
+    touched line and the line before.) A candidate ``held`` (sorted) already
+    holds is not added again. Returns the priorities that were scanned: the
+    patterns that can match ``text`` at all.
 
     Each pattern is scanned only where its ``triggers``/``hint`` and
     ``scope`` say a match can be (see ``RedactionPattern``), always with
@@ -1890,8 +1894,9 @@ def _detect(
                 start, end = match.span(group)
             if start == -1:  # the span group did not take part
                 start, end = match.span()
-            if end > start:
-                candidates.append((start, -end, priority, entity_type, names_a_value))
+            candidate = (start, -end, priority, entity_type, names_a_value)
+            if end > start and not (held is not None and _held(held, candidate)):
+                candidates.append(candidate)
     return scanned
 
 
@@ -1909,12 +1914,13 @@ def _merge(candidates: List[_Candidate], text: str) -> List[RedactionSpan]:
     after it, is that token: the token's span and type stand, so a JWT is
     ``<JWT_TOKEN_…>`` under any key, as bare (#1980 review, co-reference).
     """
+    candidates.sort()  # in place: ``_settle`` finds a round's repeats in it
     tokens: Dict[int, List[Tuple[int, int]]] = {}
     for start, negative_end, priority, _entity_type, names_a_value in candidates:
         if not names_a_value:
             tokens.setdefault(start, []).append((-negative_end, priority))
     spans: List[RedactionSpan] = []
-    for start, negative_end, priority, entity_type, names_a_value in sorted(candidates):
+    for start, negative_end, priority, entity_type, names_a_value in candidates:
         end = -negative_end
         if names_a_value and any(
             token_priority < priority
@@ -2293,18 +2299,22 @@ def _settle(
         # A stand-in only removes text, so no pattern absent from the text
         # can match the masked text; and it changes what a scan reads only on
         # the lines it sits on. Every span is masked, so a round that adds no
-        # candidate found nothing new.
-        found = len(candidates)
+        # candidate found nothing new. A round adds only what ``candidates``
+        # does not hold (#3325): each match is held once, however many
+        # rounds and phases read it.
+        added: List[_Candidate] = []
         _detect(
             _masked(text, spans),
             patterns,
             _lines_of(text, spans),
-            candidates=candidates,
+            candidates=added,
             only=scanned,
             spans=spans,
+            held=candidates,
         )
-        if len(candidates) == found:
+        if not added:
             return spans
+        candidates += added
         grown = _merge(candidates, text)
         if [(s.start, s.end) for s in grown] == [(s.start, s.end) for s in spans]:
             return grown
@@ -2312,6 +2322,12 @@ def _settle(
         grew = [s for s in grown if (s.start, s.end) not in before]
         spans = grown
     return _whole_lines(text, spans, grew, candidates)
+
+
+def _held(candidates: List[_Candidate], candidate: _Candidate) -> bool:
+    """Whether ``candidates``, sorted, hold ``candidate``."""
+    index = bisect.bisect_left(candidates, candidate)
+    return index < len(candidates) and candidates[index] == candidate
 
 
 def _whole_lines(

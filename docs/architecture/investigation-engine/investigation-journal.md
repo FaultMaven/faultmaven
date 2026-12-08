@@ -48,7 +48,7 @@ An append-only list of short, structured entries that capture the key decisions,
 | `decision` | An investigative direction chosen and why | "Focusing on ChromaDB connection pooling — memory growth matches upgrade timeline" |
 | `user_context` | Important context the user provided that isn't evidence | "User deployed ChromaDB 0.4.22 on Feb 9; only EU region affected" |
 | `ruled_out` | A hypothesis or direction that was eliminated and why | "Network hypothesis refuted: packet captures show no loss or latency anomalies" |
-| `blocker` | Something that's blocking progress | "Cannot verify connection pool settings — user doesn't have access to ChromaDB config" |
+| `blocker` | A check the case's evidence shows cannot run here, quoting the item and the reason (it reopens only on evidence recorded after it); or a refusal no `causal_verification` need carries, quoting the item refused and what the refusal covers (the item, or the boundary it states; evidence on record at any time limits it) | "Connection pool settings in the ChromaDB config: user has no access to that config" |
 | `milestone` | A milestone was reached with key supporting fact | "Root cause identified: ChromaDB 0.4.22 connection pooling disabled by default" |
 
 ### Data Model

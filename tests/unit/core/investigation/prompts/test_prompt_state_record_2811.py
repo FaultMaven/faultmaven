@@ -13,7 +13,8 @@ corpus (``prompt_state_cases_2811``) these places render byte for byte what
 ``main`` rendered (``prompt_state_oracle_2811.json``, captured through
 ``get_prompt_for_case`` and ``get_fallback_prompt_for_case`` at 19ab0e8b8),
 but on the fixtures of the declared differences, where they differ exactly
-as declared.
+as declared. #3319 moved the oracle's ``focus`` of every fixture in a cause
+zone, which now ends on the relief pointer (``_RELIEF_FOCUS``).
 """
 
 from __future__ import annotations
