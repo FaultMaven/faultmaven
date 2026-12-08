@@ -354,6 +354,9 @@ LIMITS = [
     _json_sed("postgres:" + B + "u002f" + B + "u002f[^:]+:[^@]+@|x"),
     "grep -E 'postgres://u:[^пароль]+@' f",
     "sed -E 's|postgres://[^:]+:[^@]{1,}@|postgres://***@|g' f",
+    # The replacement's `@` is read into the userinfo, which the regex then
+    # does not reach (case-scoped-pii-redaction.md: the masking-regex rule).
+    "sed -E 's|https://[^:]+:[^@]+@|***@|g' f",
 ]
 
 

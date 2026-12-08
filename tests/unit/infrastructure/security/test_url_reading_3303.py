@@ -68,6 +68,30 @@ def test_a_named_limit_is_not_read_by_a_url_shape(name, text):
     assert not _covered(text, rows._PASS, _SETS[name])
 
 
+#: A port written as a reference the census rows do not spell, and a host
+#: list's port: no credential (#3303 review).
+PORT_REFERENCES = [
+    "curl http://localhost:${PORT:-3000}/@vite/client",
+    "open http://localhost:{{port}}/@vite/client",
+    "http://localhost:%PORT%/@vite/client",
+    "http://localhost:$port/@vite/client",
+    "see https://registry.npmjs.org:${NPM_PORT:-443}/@types%2fnode",
+    "https://h1:443,h2:443/v1/users/@me",
+]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("text", PORT_REFERENCES)
+def test_a_port_reference_is_no_password(name, text):
+    assert _url_spans(text, _SETS[name]) == []
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_mixed_case_dollar_word_is_a_password(name):
+    """``$uperS3cret`` is a secret, not a ``$PORT`` reference."""
+    assert _covered("https://u:$uperS3cret/x9@h", "$uperS3cret", _SETS[name])
+
+
 def test_the_separator_is_stated_once():
     assert URL_SEPARATORS == ("://", ":\\/\\/", ":\\//")
 

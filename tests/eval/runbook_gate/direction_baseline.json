@@ -18,12 +18,12 @@
   "732864233fa6f475": {
    "direction": "strict",
    "identity": "row:URL_NAMED_OVER_READ[0]@5c75d22c6945895a",
-   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+   "reason": "named over-read (#3303 ruling change 3, comment 7512708994): a port neither digits nor a reference, whose blank-free run later holds @, is read and refused; no credential"
   },
   "a401d546e4f0560f": {
    "direction": "strict",
    "identity": "row:URL_NAMED_OVER_READ[3]@ac91a45897d756fb",
-   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+   "reason": "named over-read (#3303 ruling change 3, comment 7512708994): a port neither digits nor a reference, whose blank-free run later holds @, is read and refused; no credential"
   },
   "ac312dfd980df718": {
    "direction": "strict",
@@ -43,7 +43,7 @@
   "c139871627b4209d": {
    "direction": "strict",
    "identity": "row:URL_NAMED_OVER_READ[1]@bf76f1c895169287",
-   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+   "reason": "named over-read (#3303 ruling change 3, comment 7512708994): a port neither digits nor a reference, whose blank-free run later holds @, is read and refused; no credential"
   },
   "c89be3373272efb6": {
    "direction": "lenient",
@@ -68,7 +68,7 @@
   "f7388f1d841f2460": {
    "direction": "strict",
    "identity": "row:URL_NAMED_OVER_READ[2]@c9533d9088adf886",
-   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+   "reason": "named over-read (#3303 ruling change 3, comment 7512708994): a port neither digits nor a reference, whose blank-free run later holds @, is read and refused; no credential"
   },
   "f75b1a0a19a58c5b": {
    "direction": "strict",
@@ -741,7 +741,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 21,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 42
  },
- "gate_source": "c0b6e988e2b2a9f3a6295d1e6c662721bd70f68c3115c615ce6c981ee95cff17",
+ "gate_source": "b9188682744d7c0635b7491237fd67b9e537faa1568aac75bebc5b869eb775b3",
  "per_context": {
   "atslash": {
    "10": 246,

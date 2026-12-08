@@ -831,8 +831,13 @@ URL_USERINFO = rf"(?:{_USERINFO_CHAR}*+@)++"
 #: A `/` of a URL, as its separator spells one.
 _URL_SLASH = r"\\?/"
 #: What a runbook writes as a port: digits, or a reference (`${PORT}`,
-#: `$PORT`, `{port}`, `<port>`). A password never starts with one and a `/`.
-_URL_PORT = r"(?:[0-9]*+|\$\{\w+\}|\$\w+|\{\w+\}|<\w+>)"
+#: `${PORT:-3000}`, `$PORT`, `$port`, `{port}`, `{{port}}`, `<port>`,
+#: `%PORT%`), then a `/` or the `,` of a host list. A password never starts
+#: with one; `$uperS3cret`, mixed case, is no reference.
+_URL_PORT = (
+    r"(?:[0-9]*+|\$\{[^\s{}]++\}|\$(?-i:[A-Z_][A-Z0-9_]*+|[a-z_][a-z0-9_]*+)"
+    r"|\{\{[^\s{}]++\}\}|\{\w+\}|<\w+>|%\w+%)"
+)
 #: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
 #: `\nmysql` in a JSON string, a recipe's `@mysql`, `CMD=mysql`; not
 #: `root@mysql`, `--name=mysql`, `mysql-client` or `/var/lib/mysql/x`).
@@ -1185,7 +1190,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[+.-]*+"
         rf"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*+{_URL_SEPARATOR}"
         r"(?:[^\s:/?#@]*+:[^\s/?#@]++@(?:[^\s/?#@]*+@)*+"
-        rf"|(?!\[)[^\s:/?#@]*+:(?!{_URL_PORT}{_URL_SLASH})"
+        rf"|(?!\[)[^\s:/?#@]*+:(?!{_URL_PORT}(?:{_URL_SLASH}|,))"
         rf"(?:(?!{_URL_SEPARATOR})[^\s?#@])+@))",
         _I,
         URL_SEPARATORS,
