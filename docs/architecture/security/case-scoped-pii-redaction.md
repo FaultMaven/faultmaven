@@ -154,7 +154,7 @@ A URL shape reads a URL's scheme, separator and userinfo, and stops at the useri
   - `@` in a user outside them (`me@x.io:pw@h`): RFC 3986 writes it `%40`;
   - a password holding `@` before its first `/` (`u:ab@pw/x9@h`). It is read only to that `@`, because the alternative reads `https://u:tok@github.com/org/repo@v1` through its path; main read it to the `/`;
   - a password holding a separator (`postgres://u:a:\/\/b@db`): the userinfo ends at the separator, where main ended only at `://`;
-  - a slash password whose first segment is empty, digits only or one of those references (`u:123/pw@h`, `u:/pw@h`, `u:<x>/pw@h`); a mixed-case `$word` is no reference, so `u:$uperS3cret/x9@h` is read;
+  - a slash password whose first segment is empty, digits only or one of those references, or ends at a `,` (`u:123/pw@h`, `u:/pw@h`, `u:<x>/pw@h`, `u:8080,pw/x@h`); a mixed-case `$word` is no reference, so `u:$uperS3cret/x9@h` is read;
   - on the raw text, `\u003a`, `\u002f`, `:/\/` and a nested `:\\/\\/`. The decoded reading below reads them inside a literal it decodes;
   - a `:` or `@` written as an escape (`\x3a`, `\u{40}`, `\072`, `\N{COMMERCIAL AT}`, a percent or entity escape), and a password split by an escaped blank: the grammar decodes no escape into a delimiter;
   - a query parameter's secret after a slashless host (`db?pass=…`): it belongs to the keyed readers (#3268).

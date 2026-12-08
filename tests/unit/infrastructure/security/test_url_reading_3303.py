@@ -86,6 +86,23 @@ def test_a_port_reference_is_no_password(name, text):
     assert _url_spans(text, _SETS[name]) == []
 
 
+#: A slash password whose first segment ends at a host list's ``,``: unread,
+#: as on main (named in the doc's §URLs). Kept here, not in ``rows_3303``: a
+#: row added while the grammar changes is refused (``direction_fuzz.gate``).
+COMMA_LIMITS = [
+    "https://u:8080," + rows._PASS[:4] + "/" + rows._PASS[4:] + "@h",
+    "https://u:," + rows._PASS[:4] + "/" + rows._PASS[4:] + "@h",
+]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("text", COMMA_LIMITS)
+def test_a_slash_password_after_a_list_comma_is_a_named_limit(name, text):
+    assert not any(
+        s <= text.index(rows._PASS[:4]) < e for s, e in _url_spans(text, _SETS[name])
+    )
+
+
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_mixed_case_dollar_word_is_a_password(name):
     """``$uperS3cret`` is a secret, not a ``$PORT`` reference."""
