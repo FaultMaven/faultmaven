@@ -228,18 +228,39 @@ def test_the_answer_is_a_lead_not_evidence_and_not_the_primary_ask(given):
     )
 
 
+#: The one sentence about the question a render outside the asking stages may
+#: carry (ONE PRIMARY ASK): it grants nothing.
+_NOT_A_DATA_REQUEST = (
+    "The question what changed since it last worked, where it is put, is not a "
+    "data request: it never displaces the turn's data request or a relief offer."
+)
+
+
 @pytest.mark.parametrize("row", sorted(ROWS))
 def test_only_diagnosis_permits_the_ask(row):
     """Review point 3: ONE PRIMARY ASK renders in every investigating stage and
-    grants nothing; the once-per-case rule renders in DIAGNOSIS only."""
+    grants nothing; the once-per-case rule renders in DIAGNOSIS only. Outside
+    the asking renders, every sentence naming the question is the one that
+    grants nothing, and no wording asks it ("Asking once what changed ..."
+    included)."""
     texts = renders(ROWS[row])
     for column, text in texts.items():
         flat = _flat(text)
         has_rule = "once per case.** While <investigation_journal>" in flat
         assert has_rule is (column in _CARRIERS), column
         if column in ("mitigation", "treatment"):
-            assert "where it is put, is not a data request" in flat, "premise"
-            assert "Ask it (" not in flat
+            assert _NOT_A_DATA_REQUEST in flat, "premise"
+        if column in _CARRIERS or column in ("inquiry", "fallback_inquiry"):
+            continue  # the renders that put the question
+        naming = [
+            s
+            for s in re.split(r"(?<=[.!?])\s+", flat)
+            if re.search(r"what changed (?:since|in) ", s, re.I)
+        ]
+        assert all(s == _NOT_A_DATA_REQUEST for s in naming), (column, naming)
+        assert not re.search(
+            r"\bask(?:s|ed|ing)?\b\W+(?:\w+\W+){0,6}?what changed", flat, re.I
+        ), column
 
 
 def _journal(prompt: str) -> str:
@@ -346,9 +367,50 @@ def test_a_condensed_conversation_is_never_grounds_to_ask(given):
         "Do not form hypotheses",
     )
     assert (
-        f"or a conversation showing `EARLIER TURNS:`, `{_TRUNCATION_MARKER}` or "
-        "`<state_summary>`, may have lost the record" in rule
+        f"or a conversation showing `EARLIER TURNS:`, `{_TRUNCATION_MARKER}`, "
+        f"`{_CONTEXT_LIMIT_MARKER}` or `<state_summary>`, may have lost the record"
+        in rule
     )
+
+
+#: ``_truncate_to``'s marker for a cut of 30 tokens or more, without its
+#: leading newline: a compact history cut from the head shows it first.
+_CONTEXT_LIMIT_MARKER = "[... Content truncated due to context limit ...]"
+
+
+def _conversation(prompt: str) -> str:
+    m = re.search(
+        r"<conversation_history[^>]*>\n(.*?)</conversation_history", prompt, re.S
+    )
+    assert m, "premise: the conversation renders"
+    return m.group(1)
+
+
+def test_a_tail_cut_conversation_is_never_grounds_to_ask():
+    """Delta review F3: at compact fidelity a long user message pushes the
+    history past its allotment and the allocator keeps its tail, so the
+    conversation shows the context-limit marker and none of the other three.
+    The rule in the same prompt names that marker."""
+    case = investigating_case(
+        statement="checkout 500s",
+        problem_status=ProblemStatus.VERIFIED,
+        current_turn=20,
+    )
+    message = " ".join(
+        f"line {i}: upstream connect error reset before headers pod checkout-{i % 7}"
+        for i in range(500)
+    )
+    prompt = get_prompt_for_case(case, message, given_tools=DEFAULT_GIVEN)
+    body = _conversation(prompt)
+    assert body.lstrip().startswith(_CONTEXT_LIMIT_MARKER), "premise: it is cut"
+    for other in ("EARLIER TURNS:", _TRUNCATION_MARKER, "<state_summary>"):
+        assert other not in body, ("premise", other)
+    rule = _section(
+        _flat(prompt),
+        "**What changed since it last worked — once per case.**",
+        "Do not form hypotheses",
+    )
+    assert f"`{_CONTEXT_LIMIT_MARKER}`" in rule
 
 
 def test_the_named_conversation_markers_are_what_the_renderer_writes():

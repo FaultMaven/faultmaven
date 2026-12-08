@@ -617,7 +617,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
   tests sweep), not two. The marker is **charged to the margin**, not taken from another
   section — a section ends up empty only when its allotment could not hold its
   content — at 1–2 tokens each (the journal's element about a dozen; under 30
-  across all eight) against
+  across all nine) against
   `PROMPT_OVERHEAD_MARGIN_TOKENS` (256). An *empty* section (no content existed)
   still renders as nothing. What INV-4 does **not** promise is room: sections
   below the conversation carry no floor, and at a small target they may be

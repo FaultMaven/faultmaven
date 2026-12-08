@@ -61,6 +61,8 @@ Only those fields were written, each the branch's render; ``render_all`` on a
 oracle in the same declared fixtures and in no other. Its review fixes
 regenerated ``P:stale``'s ``milestones`` again the same way: the note names the
 span symptom requests cover, the first occurrence through the last observed.
+The delta review's fixes regenerated it once more the same way: "name absolute
+timestamps" qualifies the symptom requests, not "now".
 """
 
 from __future__ import annotations

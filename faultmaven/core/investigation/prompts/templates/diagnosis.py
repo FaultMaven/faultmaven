@@ -798,9 +798,10 @@ evidence directly. You may do several in one turn if the evidence supports it.
    conversation is whole and shows the question never put. On that turn add a
    user_context entry that you asked. A journal showing
    `[... N entries omitted ...]`, a truncation marker or `[...]`, or a conversation
-   showing `EARLIER TURNS:`, `[...analysis removed for brevity...]` or
-   `<state_summary>`, may have lost the record: it is never grounds to ask, or to
-   record the question or its answer again. An answer in the user's message,
+   showing `EARLIER TURNS:`, `[...analysis removed for brevity...]`,
+   `[... Content truncated due to context limit ...]` or `<state_summary>`, may
+   have lost the record: it is never grounds to ask, or to record the question or
+   its answer again. An answer in the user's message,
    "nothing" and "I don't know" included, is a user_context entry. It is answered
    from what the user knows, not a data request: it never displaces this turn's data
    request or a relief offer, and it is never repeated. The answer directs the
