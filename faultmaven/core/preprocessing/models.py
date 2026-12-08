@@ -232,15 +232,15 @@ class PreprocessingResult(BaseModel):
     coverage_start_ts: Optional["datetime"] = Field(
         default=None,
         description=(
-            "Earliest timestamp parsed from the evidence's content. "
-            "None when the content has no parseable timestamps."
+            "Start of the evidence's coverage span, as design spec §2.7 "
+            "sets it. None when it sets none."
         ),
     )
     coverage_end_ts: Optional["datetime"] = Field(
         default=None,
         description=(
-            "Latest timestamp parsed from the evidence's content. "
-            "None when the content has no parseable timestamps."
+            "End of the evidence's coverage span, as design spec §2.7 "
+            "sets it. None when it sets none."
         ),
     )
     coverage_source: Optional[str] = Field(

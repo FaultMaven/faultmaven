@@ -178,7 +178,9 @@ class TestTheEpochPolicyFollowsTheGuess:
     """Retyping must not re-open the bug ``_NO_BARE_EPOCH_TYPES`` closes: a
     config the rules could not confirm reading a large integer as a date."""
 
-    CONFIG = "logging:\n  file:\n    maxBytes: 2147483647\n    backupCount: 5\n"
+    #: The integer is a list item, not a keyed value: a keyed one is a stated
+    #: date to the coverage scan whatever the type (#3321).
+    CONFIG = "logging:\n  file:\n    sizes:\n      - 2147483647\n      - 5\n"
 
     @pytest.mark.asyncio
     async def test_an_uncertain_config_guess_keeps_bare_epochs_off(self):

@@ -81,8 +81,14 @@ class _Recording:
         self._reads.append(len(line) - pos)
         return self._pattern.finditer(line, pos)
 
+    def match(self, line, pos=0, endpos=None):
+        end = len(line) if endpos is None else min(endpos, len(line))
+        self._reads.append(end - pos)
+        return self._pattern.match(line, pos, end)
 
-def test_no_pattern_reads_past_a_window(monkeypatch):
+
+@pytest.mark.parametrize("stated", [True, False])
+def test_no_pattern_reads_past_a_window(monkeypatch, stated):
     """However long the lines, each read covers at most one window."""
     reads: list[int] = []
     monkeypatch.setattr(
@@ -92,15 +98,16 @@ def test_no_pattern_reads_past_a_window(monkeypatch):
     )
     content = "\n".join(["x" * LONG] * 3 + ["y" * 10_000] * 200)
 
-    assert extract_time_range_ts(content) == (None, None, None)
+    assert extract_time_range_ts(content, allow_stated_dates=stated) == (None,) * 3
     assert reads and max(reads) == WHOLE
 
 
+@pytest.mark.parametrize("stated", [True, False])
 @pytest.mark.parametrize("unit", ["a", "1", "Abc ", "12 "])
-def test_the_scan_is_linear_in_line_length_up_to_the_whole_line_read(unit):
+def test_the_scan_is_linear_in_line_length_up_to_the_whole_line_read(unit, stated):
     small = WHOLE // 64
     assert_linear_growth(
-        extract_time_range_ts,
+        lambda content: extract_time_range_ts(content, allow_stated_dates=stated),
         lambda n: "\n".join([(unit * n)[:n]] * (_HEAD_SCAN_LINES + _TAIL_SCAN_LINES)),
         small=small,
         max_escalations=0,
@@ -213,3 +220,52 @@ def test_splitting_only_the_scanned_lines_reads_as_on_main(seed, allow_bare_epoc
     assert extract_time_range_ts(
         content, allow_bare_epoch=allow_bare_epoch
     ) == _main_time_range(content, allow_bare_epoch)
+
+
+#: #3321's rule tries each match in the windows: lines of stated dates only.
+STATED = {
+    "one-line JSON of stated dates": lambda n: "{"
+    + ", ".join(f'"expiry_{i}": "{START}Z"' for i in range(n // 32))
+    + "}",
+    "a long line of key: labels": lambda n: f"Renewal Time: {START}; " * (n // 36),
+}
+
+
+@pytest.mark.parametrize("shape", STATED)
+@pytest.mark.parametrize("size", [180_000, 1_800_000])
+def test_stated_dates_are_read_within_the_windows(monkeypatch, shape, size):
+    """Each pattern read stays within a window, the line's leading key is
+    read once within the head window, and each other key read within the
+    margin before its match: two a match, at most as many matches as the two
+    windows hold. The cost is flat in the line's length."""
+    reads: list[int] = []
+    keys: list[int] = []
+    lead: list[int] = []
+    monkeypatch.setattr(
+        utils,
+        "_TS_PATTERNS",
+        [(name, _Recording(p, reads)) for name, p in utils._TS_PATTERNS],
+    )
+    for name in ("_EQ_KEY", "_COLON_KEY"):
+        monkeypatch.setattr(utils, name, _Recording(getattr(utils, name), keys))
+    monkeypatch.setattr(utils, "_LINE_KEY", _Recording(utils._LINE_KEY, lead))
+
+    line = STATED[shape](size)
+
+    assert extract_time_range_ts(line, allow_stated_dates=False) == (None,) * 3
+    assert max(reads) <= WHOLE and 0 < max(keys) <= _COVERAGE_MATCH_MARGIN
+    assert len(lead) == 1 and lead[0] <= WHOLE
+    assert len(keys) <= 2 * (2 * WHOLE // len(START))
+
+
+def test_a_timestamp_with_no_key_before_it_costs_no_key_read(monkeypatch):
+    """Only a match with ``=`` or ``:``, or only blanks, in the 64 characters
+    before it, once blanks and a value lead (an opener or a weekday) are
+    stripped from their end, leads to a key regex (#3321)."""
+    keys: list[int] = []
+    for name in ("_EQ_KEY", "_COLON_KEY", "_LINE_KEY"):
+        monkeypatch.setattr(utils, name, _Recording(getattr(utils, name), keys))
+    line = f"{START} ERROR boom " + f"retry at {START} " * 50_000
+
+    assert extract_time_range_ts(line, allow_stated_dates=False)[0] is not None
+    assert keys == []
