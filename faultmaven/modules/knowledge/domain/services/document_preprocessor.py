@@ -75,8 +75,9 @@ PREPARATION_SLOTS = 2
 #: a PDF, DOCX or HTML file. Stage 3 can grow the text: the costliest shape
 #: found through the worker, ``pwd=x`` lines just under the bound, reaches
 #: Stage 4 at 15.4 million characters and peaks at 512 MiB, 67% of the limit
-#: at the default 10 MB (#3325); the bound test fails any shape past 85%, so
-#: a cost that creeps toward the limit fails a test, not a worker. The limit
+#: at the default 10 MB (#3325). The bound test fails any of its four shapes
+#: past 85% of the limit, so a cost on them that creeps toward the limit fails
+#: a test before it fails a worker; other shapes are not measured. The limit
 #: was derived before the bound (#2622), over ten text shapes read whole at
 #: the upload limit; the costliest,
 #: ``password=hunter22`` lines, took 204, 348 and 632 MiB at 5, 10 and 20 MB,
