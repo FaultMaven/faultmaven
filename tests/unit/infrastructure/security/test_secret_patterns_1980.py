@@ -619,9 +619,10 @@ def test_no_path_lets_a_spelling_through(sanitizer, text, entity_type, secret):
 def test_a_url_password_is_cut_at_the_last_at_sign():
     """A raw `@` and `/` in the password: the user part runs to the LAST `@`
     in the URL, so no tail of the password survives (the former `[^@]+`
-    stopped at the first and left `/w0rd@db:5432` in clear)."""
+    stopped at the first and left `/w0rd@db:5432` in clear). The host after
+    it stays in clear (#3303)."""
     assert _spans("postgresql://app:p@ss/w0rd@db:5432 fails") == [
-        ("DATABASE_URL", "postgresql://app:p@ss/w0rd@db:5432")
+        ("DATABASE_URL", "postgresql://app:p@ss/w0rd@")
     ]
 
 
@@ -1687,10 +1688,11 @@ def test_a_next_line_that_starts_a_key_is_not_the_value(text):
 
 
 def test_a_url_on_the_next_line_is_the_value():
-    """`scheme://` is not a key: the next line is the value, typed by the URL
-    pattern that also reads it."""
+    """`scheme://` is not a key: the next line is the value, read whole. The
+    URL pattern's span inside it ends at the `@` (#3303), so the keyed span
+    is the wider one and types it."""
     assert _spans("password:\n  redis://u:p4ss@cache:6379") == [
-        ("DATABASE_URL", "redis://u:p4ss@cache:6379")
+        ("PASSWORD", "redis://u:p4ss@cache:6379")
     ]
     assert _spans("password:\n  postgresql://db:5432/app") == [
         ("PASSWORD", "postgresql://db:5432/app")

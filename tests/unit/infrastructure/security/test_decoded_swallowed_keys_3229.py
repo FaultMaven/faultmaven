@@ -155,15 +155,22 @@ def _texts(seed: int) -> list:
 #: candidate's rank, after every pattern (``len(patterns)``), is left out: an
 #: added pattern moves it (#3174). #3291's glued scheme retypes one text's
 #: span (`?.https://user:pw@h…`, PASSWORD to CREDENTIAL_URL), every character
-#: still covered.
+#: still covered. #3303 ends a URL span at the userinfo's last ``@``, the host
+#: in clear (run both ways): 171 texts read differently, 11 gaining
+#: characters. Each character no longer covered is a host (110 texts), what
+#: main's host run read past the host (50), a query after a slashless host
+#: (L2, 2), or a delimiter or key that run had swept into a keyed run (8). In
+#: one of those 8, a ``failed_password`` value main read only in a masked
+#: round after that run is no longer read; neither grammar reads it without
+#: the URL before it.
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
-        "e626de86fc5f12d92db6c15247458e2a82d603aa02c87f89f877e055c7cd8f8c",
-        "c2c42b43ef0e210ce5ece9d6599881cbf1e7bcf2c933a727019195c6470b9e7b",
+        "491bd4ac720f68c1508d8ab11cd4c16214380a147a115c46fcfe278065aaccc6",
+        "47327808a11ba7ec9958ea63f4c4d9974ba5882b658945ad5a3069e4f4932485",
     ),
     "sanitizer": (
-        "3a1d96126723e19e1c7cfeb8810b303b97ca2035a1ac446944b84817e3f265a9",
-        "d9ebdb728bce33a7d8a22d3c2eab0881f1713c6b6d781b55bcdc2b92f3e30095",
+        "9a0b2c0cf79a7029ec5d637c2862b7918c9d546389cb8c6f4e89d5dc0df7ffbd",
+        "bfff42b7c38a9f359f22f68f67429b84e76ef3f6163556d2d9ff16aa060fa74d",
     ),
 }
 
@@ -260,9 +267,6 @@ READ = [
     # Two literals: the view reads the second, after a span that runs to the
     # first's end, and maps nothing across ``_BETWEEN``.
     json.dumps({"a": 'password=x"y', "b": _SWALLOWED}),
-    # ``:\\/\\/`` is a key trigger only two levels down, where it is ``://``.
-    '{"log":"{\\"cmd\\":\\"postgres:\\\\/\\\\/x@abc:mysql -p=hunter2 '
-    '\\\\\\"q\\\\\\"\\"}"}',
 ]
 
 

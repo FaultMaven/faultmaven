@@ -370,7 +370,7 @@ NEWLY_IN_EVERY_FORM = {
     "gh": "[REDACTED]",
     "gl": "[REDACTED]",
     "llm": "[REDACTED]",  # an sk-proj- key
-    "dsn": "[REDACTED]/app",  # a credential URL: the path is kept
+    "dsn": "[REDACTED]db.example.com:5432/app",  # a URL: its host and path are kept
     "auth_header": "Bearer [REDACTED]",
 }
 NEWLY_IN_EXPORT_FORM = dict.fromkeys(
@@ -379,7 +379,10 @@ NEWLY_IN_EXPORT_FORM = dict.fromkeys(
 )
 NEWLY_ELSEWHERE = {
     "nested": [
-        ("postgres://app:Sup3rS3cret@db.example.com:5432/app", "[REDACTED]/app")
+        (
+            "postgres://app:Sup3rS3cret@db.example.com:5432/app",
+            "[REDACTED]db.example.com:5432/app",
+        )
     ],
     "list": [
         ("- ghp_0000EXAMPLE0000EXAMPLE0000EXAMPLE000", "- [REDACTED]"),
@@ -394,6 +397,12 @@ NEWLY_ELSEWHERE = {
             "token: bearer",
             "[WARNING: Fully Redacted Config - No structural metadata available]\n\n",
         )
+    ],
+}
+# What main redacted and now prints: a URL's host, after its mark (#3303).
+HOST_NOW_KEPT = {
+    "test_kv_dropped_lines_3031::test_dropped_lines_are_masked_by_the_shared_secret_grammar[url_password]": [
+        ("conn: [REDACTED]/app", "conn: [REDACTED]db:5432/app")
     ],
 }
 
@@ -431,6 +440,9 @@ def test_main_redactions_hold_and_only_the_listed_values_change(name):
     for old, new in NEWLY_ELSEWHERE.get(name, []):
         assert old in expected
         expected, gone = expected.replace(old, new), gone + [old]
+    for old, new in HOST_NOW_KEPT.get(name, []):
+        assert old in expected
+        expected = expected.replace(old, new)
 
     result = _extract(case["content"])
 
@@ -451,12 +463,12 @@ def test_main_redactions_hold_and_only_the_listed_values_change(name):
         (
             {"dsn": "postgres://app:Sup3rS3cret@db.example.com:5432/app"},
             "Sup3rS3cret",
-            "dsn: [REDACTED]/app",
+            "dsn: [REDACTED]db.example.com:5432/app",
         ),
         (
             {"mirror": "https://deploy:hunter2pass@registry.example.com/v2"},
             "hunter2pass",
-            "mirror: [REDACTED]/v2",
+            "mirror: [REDACTED]registry.example.com/v2",
         ),
         (
             {"ci": "ghp_0000EXAMPLE0000EXAMPLE0000EXAMPLE000"},
@@ -798,7 +810,7 @@ def test_every_extractor_list_entry_is_needed_by_a_negative_key(
 def test_a_partial_span_keeps_the_rest_and_is_not_fully_redacted():
     result = _extract(json.dumps({"dsn": "postgres://app:pw@db/app"}))
 
-    assert result.file_extract == "dsn: [REDACTED]/app"
+    assert result.file_extract == "dsn: [REDACTED]db/app"
     assert result.file_meta["fully_redacted"] is None
     assert result.file_meta["top_level_keys"] == "dsn"
     assert result.file_meta["secrets_redacted"] == 1
@@ -815,7 +827,7 @@ def test_a_partial_span_keeps_the_rest_and_is_not_fully_redacted():
         (
             "redis://app:hunter2pass@cache:6379/0?timeout=5",
             "hunter2pass",
-            "[REDACTED]/0?timeout",
+            "[REDACTED]cache:6379/0?timeout",
         ),
         (
             "password: hunter2xyz # retries=3",
@@ -913,12 +925,12 @@ def test_fully_redacted_where_main_was_or_nothing_else_prints(config, fully, hid
                 }
             ),
             "hunter2pass",
-            "[REDACTED]/a, [REDACTED]/b, [REDACTED]/c, [REDACTED]/d",
+            "[REDACTED]h/a, [REDACTED]h/b, [REDACTED]h/c, [REDACTED]h/d",
         ),
         (
             f'[url "https://user:{GH}@github.com/"]\n\tinsteadOf = https://x/\n',
             "0000EXAMPLE",
-            'url "[REDACTED]/"',
+            'url "[REDACTED]github.com/"',
         ),
     ],
     ids=["toml_table_header", "every_value_type", "section_header"],
@@ -935,7 +947,7 @@ def test_every_key_is_read_whatever_its_value(content, secret, keys):
     [
         (
             "HOST=db\nredis://a:p1secret@h/0?x=1\nredis://a:p2secret@h/0?x=2\n",
-            "HOST: db\n[REDACTED]/0?x: 1\n[REDACTED]/0?x#2: 2",
+            "HOST: db\n[REDACTED]h/0?x: 1\n[REDACTED]h/0?x#2: 2",
         ),
         (
             # Tokens used as keys: the key rule reads every spelling of

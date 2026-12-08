@@ -4,7 +4,8 @@ and a sed or regex's), and a scheme glued after `-`, `+` or `.`.
 Both shapes read the escaped spelling on every grammar path, so a credential
 URL in PHP's ``json_encode`` output is redacted, and the runbook gate judges
 it as its literal twin: a real password is refused, a placeholder warns, and
-a credential-masking regex is a warning, as its unescaped twin is. The named
+a credential-masking regex is a warning, as its unescaped twin is. A span
+ends at the userinfo's last ``@``: the host stays in clear (#3303). The named
 limits stay unread, and each shape costs linear time.
 """
 
@@ -55,35 +56,53 @@ READ = [
     # The issue's rows.
     (
         '{"url": "postgres:\\/\\/app:Pr0dPassw0rd@db:5432\\/app"}',
-        "postgres:\\/\\/app:Pr0dPassw0rd@db:5432",
+        "postgres:\\/\\/app:Pr0dPassw0rd@",
         "DATABASE_URL",
     ),
-    ("https:\\/\\/u:hunter2@h", "https:\\/\\/u:hunter2@h", "CREDENTIAL_URL"),
+    ("https:\\/\\/u:hunter2@h", "https:\\/\\/u:hunter2@", "CREDENTIAL_URL"),
     # A password holding an escaped `/`.
     (
         '{"a":"mongodb+srv:\\/\\/u:p\\/w@c.x.net\\/db"}',
-        "mongodb+srv:\\/\\/u:p\\/w@c.x.net",
+        "mongodb+srv:\\/\\/u:p\\/w@",
         "DATABASE_URL",
     ),
     # A glued scheme: the glue stays in clear.
-    ("x -https://u:Pr0dPassw0rd@h y", "https://u:Pr0dPassw0rd@h", "CREDENTIAL_URL"),
-    ("x +https://u:Pr0dPassw0rd@h", "https://u:Pr0dPassw0rd@h", "CREDENTIAL_URL"),
-    ("x .-https://u:Pr0dPassw0rd@h", "https://u:Pr0dPassw0rd@h", "CREDENTIAL_URL"),
+    ("x -https://u:Pr0dPassw0rd@h y", "https://u:Pr0dPassw0rd@", "CREDENTIAL_URL"),
+    ("x +https://u:Pr0dPassw0rd@h", "https://u:Pr0dPassw0rd@", "CREDENTIAL_URL"),
+    ("x .-https://u:Pr0dPassw0rd@h", "https://u:Pr0dPassw0rd@", "CREDENTIAL_URL"),
     (
         '{"a": "-https:\\/\\/u:Pr0dPassw0rd@h"}',
-        # The escaped spelling's host is never a quote.
-        "https:\\/\\/u:Pr0dPassw0rd@h",
+        "https:\\/\\/u:Pr0dPassw0rd@",
         "CREDENTIAL_URL",
     ),
     # A boundary reads as on main: a percent-encoded byte is not cut.
-    ("x%0Ahttps://user:pw@h/x", "https://user:pw@h", "CREDENTIAL_URL"),
-    (
-        "a%0A-phttps://user:pw@h.example/x",
-        "phttps://user:pw@h.example",
-        "CREDENTIAL_URL",
-    ),
+    ("x%0Ahttps://user:pw@h/x", "https://user:pw@", "CREDENTIAL_URL"),
+    ("a%0A-phttps://user:pw@h.example/x", "phttps://user:pw@", "CREDENTIAL_URL"),
     # A glued letter is a scheme character: over-redaction, not a limit.
-    ("-Lhttps://u:pw@h", "Lhttps://u:pw@h", "CREDENTIAL_URL"),
+    ("-Lhttps://u:pw@h", "Lhttps://u:pw@", "CREDENTIAL_URL"),
+    # The mixed spelling `:\\//` (#3303's triggers), and a connection URL's
+    # host that is empty, a quote, `?`, `#` or an escaped quote (#3301).
+    ("https:\\//u:Pr0dPassw0rd@h", "https:\\//u:Pr0dPassw0rd@", "CREDENTIAL_URL"),
+    (
+        "x postgres:\\/\\/u:Pr0dPassw0rd@'db' y",
+        "postgres:\\/\\/u:Pr0dPassw0rd@",
+        "DATABASE_URL",
+    ),
+    (
+        "postgresql:\\/\\/u:Pr0dPassw0rd@?host=\\/var\\/run",
+        "postgresql:\\/\\/u:Pr0dPassw0rd@",
+        "DATABASE_URL",
+    ),
+    (
+        "x postgres:\\/\\/u:Pr0dPassw0rd@#db y",
+        "postgres:\\/\\/u:Pr0dPassw0rd@",
+        "DATABASE_URL",
+    ),
+    (
+        "x postgres:\\/\\/u:Pr0dPassw0rd@\\' y",
+        "postgres:\\/\\/u:Pr0dPassw0rd@",
+        "DATABASE_URL",
+    ),
 ]
 
 
@@ -93,16 +112,9 @@ def test_an_escaped_or_glued_url_is_read(name, text, span, entity_type):
     assert (span, entity_type) in _read(text, _SETS[name])
 
 
-def test_the_literal_twin_reads_as_on_main():
+def test_the_literal_twin_reads_alike():
     text = '{"url": "postgres://app:Pr0dPassw0rd@db:5432/app"}'
-    assert _read(text) == [("postgres://app:Pr0dPassw0rd@db:5432", "DATABASE_URL")]
-
-
-def test_a_userinfo_holding_the_escaped_separator_is_read_whole():
-    """The userinfo run's guard stays main's literal `://`: a guard on the
-    escaped spelling too would leave this password's tail in clear."""
-    text = "sed 's|postgres://[^:]+:[^@]+@|postgres://admin:pa:\\/\\/ss@db|g' f"
-    assert _covered(text, "admin:pa:\\/\\/ss")
+    assert _read(text) == [("postgres://app:Pr0dPassw0rd@", "DATABASE_URL")]
 
 
 #: After `:\/\/` the userinfo stops at the next connection URL, and the host
@@ -172,17 +184,13 @@ def test_a_url_in_a_swallowed_value_keeps_mains_reading():
 #: The named limits: none of these is read.
 LIMITS = [
     "https:\\u002f\\u002fu:Pr0dPassw0rd@h",  # `\u002f`
-    "https:/\\/u:Pr0dPassw0rd@h",  # mixed spellings
-    "https:\\//u:Pr0dPassw0rd@h",
+    "https:/\\/u:Pr0dPassw0rd@h",  # a mixed spelling the triggers do not read
     'url: "postgres:\\\\/\\\\/u:Pr0dPassw0rd@db"',  # nested, no `\"` to decode
     "1https://u:Pr0dPassw0rd@h",  # glued after a digit
     "1-https://u:Pr0dPassw0rd@h",
     "10.0.0.1-https://u:Pr0dPassw0rd@h",
-    # An escaped host starting with a quote, `?`, `#`, or the `\` of `\'`.
-    "x postgres:\\/\\/u:Pr0dPassw0rd@'db' y",
-    "postgresql:\\/\\/u:Pr0dPassw0rd@?host=\\/var\\/run",
-    "x postgres:\\/\\/u:Pr0dPassw0rd@#db y",
-    "x postgres:\\/\\/u:Pr0dPassw0rd@\\' y",
+    # A separator inside the password (L4): the userinfo ends at it.
+    "postgres://u:pa:\\/\\/Pr0dPassw0rd@db",
 ]
 
 
@@ -191,11 +199,10 @@ def test_a_named_limit_is_not_read(text):
     assert not _covered(text, _PASSWORD)
 
 
-def test_a_host_that_is_only_an_escaped_quote_is_read_as_on_main():
-    """The raw reading takes no host from `\\"`; the decoded reading reads
-    the URL, as on main, so the escaped quote's backslash is never split."""
+def test_a_host_that_is_only_an_escaped_quote_stays_in_clear():
+    """The span ends at the `@`, so the escaped quote is never split."""
     text = "x postgres:\\/\\/u:" + _PASSWORD + '@\\" y'
-    assert _read(text) == [(text[2:-2], "DATABASE_URL")]
+    assert _read(text) == [(text[2:-4], "DATABASE_URL")]
 
 
 def test_a_nested_spelling_with_an_escaped_quote_is_decoded_and_read():
@@ -203,13 +210,11 @@ def test_a_nested_spelling_with_an_escaped_quote_is_decoded_and_read():
     assert _covered(text, _PASSWORD)
 
 
-def test_an_escaped_url_in_an_escaped_literal_is_read_as_on_main():
-    """After its first character the escaped host holds no backslash, so it
-    never takes the `\\` of the `\\"` that closes it: the span is the
-    decoded reading's, as on main."""
+def test_an_escaped_url_in_an_escaped_literal_is_read_to_its_at():
+    """The span ends at the `@`: it never takes the `\\` of the `\\"` that
+    closes the literal."""
     text = '{"a":"{\\"u\\":\\"postgres:\\/\\/u:' + _PASSWORD + '@db\\"}"}'
-    span = "postgres:\\/\\/u:" + _PASSWORD + '@db\\"}'
-    assert _read(text) == [(span, "DATABASE_URL")]
+    assert _read(text) == [("postgres:\\/\\/u:" + _PASSWORD + "@", "DATABASE_URL")]
 
 
 # --- the runbook gate judges each as its literal twin ------------------------

@@ -113,12 +113,27 @@ def _contexts() -> list:
     return list(fuzz.CTX.items()) + cells
 
 
-def _no_fixed_finding_shares_the_tokens_line(make) -> bool:
+#: Contexts whose token's line holds a fixed placeholder URL the gate reads on
+#: its own since #3303 (a list's first URL; Fable's ruling B/C): it may give
+#: warnings there, never an error, and the token adds one message at most. A
+#: placeholder token's warning of the fixed URL's type is the same message
+#: there, so it moves unseen; the ruling reads the class whole.
+_FIXED_URL_ON_THE_TOKENS_LINE = {"list_ref2", "list_ref2b"}
+
+
+def _messages(text: str) -> set:
+    return set(fuzz.verdict(text).split("\n")) - {""}
+
+
+def _no_fixed_finding_shares_the_tokens_line(make, fixed_url=False) -> bool:
     lines = make("\0").split("\n")
     at = next(i for i, line in enumerate(lines) if "\0" in line)
+    fixed = _messages(make("").split("\n")[at]) if fixed_url else set()
+    if any(m.startswith("E") for m in fixed):
+        return False  # a fixed error on the token's line
     for token in ("xxx", fuzz.R24, ""):
-        if fuzz.verdict(make(token).split("\n")[at]).count("\n"):
-            return False  # two messages on the token's line
+        if len(_messages(make(token).split("\n")[at]) - fixed) > 1:
+            return False  # two messages of the token's on its line
     rest = "\n".join(l for i, l in enumerate(make("xxx").split("\n")) if i != at)
     return all(
         fuzz.finding(line.split("\t", 1)[1], line[0] == "E")[0] == "shape"
@@ -134,13 +149,17 @@ def test_no_fixed_finding_shares_the_tokens_line():
     bad = [
         n
         for n, make in _contexts()
-        if not _no_fixed_finding_shares_the_tokens_line(make)
+        if not _no_fixed_finding_shares_the_tokens_line(
+            make, n in _FIXED_URL_ON_THE_TOKENS_LINE
+        )
     ]
     assert not bad
+    assert _FIXED_URL_ON_THE_TOKENS_LINE <= {n for n, _ in _contexts()}
     # Positive control: a fixed credential on the token's line is caught.
-    assert not _no_fixed_finding_shares_the_tokens_line(
-        lambda t: f"https://u:{t}@h https://v:hunter2@h2"
-    )
+    for fixed_url in (False, True):
+        assert not _no_fixed_finding_shares_the_tokens_line(
+            lambda t: f"https://u:{t}@h https://v:hunter2@h2", fixed_url
+        )
 
 
 #: The placeholder remainders, pinned: widening the class is an edit here too.

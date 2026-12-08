@@ -123,13 +123,6 @@ _GLUES = [",", ";", "&", "|", "=", "?", "+", "/", ":", ")", "}", "]", "(", '"', 
 SWALLOWED = [
     *[(f"db_password=abc{glue}password: hunter2 ok", "hunter2") for glue in _GLUES],
     ('"failed_password" => "false"10.0.0.5failed_password: x y', "x"),
-    # A shape's tail swallows the next URL's scheme: glued by `\n`, and by `"`.
-    (
-        '{"log":"redis://:hunter2pw@cache:6379\\nAuthorization='
-        'redis://:hunter2pw@cache:6379"}',
-        "hunter2pw",
-    ),
-    ('redis://:pw1@cache:6379"redis://:hunter2@cache:6379', "hunter2"),
     # The view is the whole text: a value on the next line is still read.
     ("db_password=abc,password=\nhunter2", "hunter2"),
     ("token=abc;token: bcd;token: cde;token: hunter2 ok", "hunter2"),
@@ -166,6 +159,28 @@ def test_a_swallowed_secret_is_read(name, text, secret, monkeypatch):
     [main] = _main([text], patterns, monkeypatch)
     assert not _holds(text, secret, main)  # main left it in clear
     assert _holds(text, secret, find_redaction_spans(text, patterns))
+
+
+#: A URL glued after another's host, by an escaped newline or a quote: since
+#: #3303 a URL span ends at its last ``@``, so no host swallows the next
+#: scheme, and each password is read without the view.
+GLUED_AFTER_A_HOST = [
+    (
+        '{"log":"redis://:hunter2pw@cache:6379\\nAuthorization='
+        'redis://:hunter2pw@cache:6379"}',
+        "hunter2pw",
+    ),
+    ('redis://:pw1@cache:6379"redis://:hunter2@cache:6379', "hunter2"),
+]
+
+
+@pytest.mark.parametrize("text,secret", GLUED_AFTER_A_HOST)
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_url_glued_after_a_host_is_read_without_the_view(
+    name, text, secret, monkeypatch
+):
+    [main] = _main([text], _SETS[name], monkeypatch)
+    assert _holds(text, secret, main)
 
 
 def test_a_secret_after_an_exempt_quoted_value_stays_read():
