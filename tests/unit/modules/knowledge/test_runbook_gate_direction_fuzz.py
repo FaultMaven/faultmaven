@@ -278,6 +278,46 @@ def test_each_class_of_move():
     )
     assert fuzz.direction(_sig(warning, kept), _sig(kept)) == "lenient"
     assert fuzz.direction(_sig(error, kept), _sig(kept)) == "lenient"
+    # an error dropped beside a warning it already had is not weakened
+    assert fuzz.direction(_sig(error, kept, warning), _sig(kept, warning)) == (
+        "lenient"
+    )
+
+
+def test_a_credential_leaving_the_errors_is_never_retype_or_weakened():
+    """A move is ``retype`` only on a numbered line, one gone finding to one
+    added, of a type the line lacked; it is weakened only beside a credential
+    error the text keeps (#3303 Q2, #3296: its own detection)."""
+    keyed = fuzz.verdict('password = "Pr0dPassw0rd"')
+    destructive = fuzz.verdict("rm -rf /")
+    assert keyed.startswith("E\t") and destructive.startswith("E\t")
+    assert fuzz.direction(keyed, destructive) == "lenient"
+    credential, database = _shape("E", "line 1"), _shape("E", "line 1", "DATABASE_URL")
+    assert (
+        fuzz.direction(
+            _sig(credential, _shape("W", "line 1", "DATABASE_URL")), _sig(database)
+        )
+        == "lenient"
+    )
+    third = _shape("E", "line 1", "AWS_ACCESS_KEY")
+    assert fuzz.direction(_sig(credential, database), _sig(third)) == "lenient"
+    url = "https://u:Pr0dPassw0rd@h"
+    old = fuzz.verdict(f"rm -rf /\n{url}")
+    new = fuzz.verdict("rm -rf /\nhttps://u:<password>@h")
+    assert fuzz.direction(old, new) == "lenient"
+
+
+def test_a_line_listed_in_one_and_counted_in_the_other_is_compared_fairly():
+    """The gate lists ten lines, then counts: a line added above shifts the
+    listed ones, which is strict, and a count that falls is lenient."""
+    urls = [f"https://u{i}:Pr0dPassw0rd@h" for i in range(14)]
+    old = fuzz.verdict("\n".join(["x"] + urls))
+    new = fuzz.verdict("\n".join(["https://v:Pr0dPassw0rd@h"] + urls))
+    assert "more" in old and "more" in new
+    assert fuzz.direction(old, new) == "strict"
+    assert fuzz.direction(new, old) == "lenient"
+    fewer = fuzz.verdict("\n".join(["x"] + urls[:-1]))
+    assert fuzz.direction(old, fewer) == "lenient"
     assert set(fuzz.DIRECTIONS) == {
         "strict",
         "retype",
@@ -286,13 +326,26 @@ def test_each_class_of_move():
     }
 
 
-def test_the_tool_reads_no_gate_internal():
-    """The verdict clears every cache the gate holds without naming one, so
-    retiring a reader is no tool change (#3303 ruling, Q2)."""
-    source = pathlib.Path(fuzz.__file__).read_text()
-    assert set(re.findall(r"runbook_validator\.(\w+)", source)) == {
-        "find_security_hazards"
-    }
+def _gate_internals_named(source: str) -> set:
+    from faultmaven.modules.knowledge.domain.services import runbook_validator
+
+    private = {n for n in vars(runbook_validator) if n.startswith("_")}
+    private -= {n for n in private if n.startswith("__")}
+    return {n for n in private if re.search(rf"(?<![\w.]){re.escape(n)}\b", source)}
+
+
+def test_the_tool_names_no_gate_internal():
+    """The verdict clears every cache the gate holds without naming one, and
+    no tool file names a private name of the gate, so retiring one is no tool
+    change (#3303 ruling, Q2)."""
+    for path in fuzz.TOOL:
+        source = (fuzz.REPO / path).read_text()
+        assert not _gate_internals_named(source), path
+        assert set(re.findall(r"runbook_validator\.(\w+)", source)) <= {
+            "find_security_hazards"
+        }
+    # Positive control: a name the gate holds today is caught.
+    assert _gate_internals_named("reads _masks beside it") == {"_masks"}
 
 
 # --- the capture's gate -----------------------------------------------------------
@@ -354,6 +407,7 @@ def test_a_selector_accepts_its_class_in_the_contexts_it_globs():
     assert len(refused) == 1 and "retype move not named" in refused[0]
     (record,) = accepted.values()
     assert record["moves"] == 2 and record["reason"] == "#3303 plan, empty users"
+    assert record["real"] == 0
     assert record["names"] == fuzz._names_digest(
         [fuzz.name(m.identity) for m in moves[:2]]
     )
@@ -364,6 +418,32 @@ def test_a_selector_accepts_its_class_in_the_contexts_it_globs():
     accepted, refused = fuzz.gate(moves[:2], names, 0, 0, True)
     assert accepted[fuzz.name(moves[0].identity)]["reason"] == "by name"
     assert accepted["strict:cell:*"]["moves"] == 1
+    # a selector whose every move a name took is a usage error
+    names = fuzz.named(
+        [f"{fuzz.name(moves[0].identity)}=by name", "strict:cell:database:sep1*=x"]
+    )
+    with pytest.raises(fuzz.UsageError, match="takes no move"):
+        fuzz.gate(moves[:2], names, 0, 0, True)
+
+
+def test_a_body_or_a_row_is_taken_by_its_name_only():
+    """So the record holds its identity (#3303 ruling, Q3: by name)."""
+    row = _move("row:URL_MUST_NOT_MATCH[3]@abc", "strict", False)
+    with pytest.raises(fuzz.UsageError, match="matches no move"):
+        fuzz.gate([row], fuzz.named(["strict:*=plan"]), 0, 0, True)
+    accepted, refused = fuzz.gate([row], _names(fuzz.name(row.identity)), 0, 0, True)
+    assert not refused
+    assert accepted[fuzz.name(row.identity)]["identity"] == row.identity
+
+
+def test_a_selector_records_how_many_of_its_moves_are_real():
+    real = _move("esc_x\x1fghp_\x1fhunter2", "lenient", False)
+    placeholder = _move("esc_x\x1fghp_\x1fxxx", "lenient", True)
+    names = fuzz.named(["lenient:esc_x=#3303 Q1, issuecomment-7512708994"])
+    accepted, refused = fuzz.gate([real, placeholder], names, 0, 0, True)
+    assert not refused
+    record = accepted["lenient:esc_x"]
+    assert (record["moves"], record["real"]) == (2, 1)
 
 
 def test_a_selector_matching_nothing_or_malformed_is_a_usage_error():
@@ -382,7 +462,7 @@ def test_a_lenient_move_on_a_real_credential_needs_a_posted_ruling():
     on a text that is not a placeholder's is taken only by a reason citing a
     posted ruling, by name or by selector."""
     real = _move("esc_x\x1fghp_\x1fhunter2", "lenient", False)
-    for reason in ("the plan names it", "#3303 Q1"):
+    for reason in ("the plan names it", "#3303 Q1", "issuecomment-1", "comment 12"):
         for names in (
             _names(fuzz.name(real.identity), reason=reason),
             fuzz.named([f"lenient:esc_x={reason}"]),
@@ -403,8 +483,14 @@ def test_a_lenient_move_on_a_real_credential_needs_a_posted_ruling():
 
 def test_an_accept_file_holds_one_value_a_line(tmp_path):
     path = tmp_path / "accept.txt"
-    path.write_text("# #3303\n\nstrict:cell:*=plan\nabc=why\n")
+    path.write_text("# #3303\n\n  # cells\nstrict:cell:*=plan\n abc=why \n")
     assert fuzz.accept_file(str(path)) == ["strict:cell:*=plan", "abc=why"]
+
+
+def test_a_name_given_twice_with_two_reasons_is_a_usage_error():
+    assert fuzz.named(["abc=why", "abc=why"]).names == {"abc": "why"}
+    with pytest.raises(fuzz.UsageError):
+        fuzz.named(["abc=ruled issuecomment-123456789", "abc=plan"])
 
 
 def test_the_classes_judge_a_text_wholly():

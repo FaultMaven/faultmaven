@@ -209,12 +209,11 @@ CTX: Dict[str, Callable[[str], str]] = {
     "list_comma2": lambda t: 'X="https://v@h2,https://u:%s@h"' % t,
 }
 
-#: The URL cells: the gate's second URL reader (``_holds_a_real_url``) beside
-#: a masking regex, by its own grammar, for both URL shapes. Each alternative
-#: of ``_SEPARATOR``, each userinfo the census found (a user, none, a password
-#: holding ``/``), and a window tail for each branch that blocks: the window
-#: read raw or decoded, an unsafe backslash, a percent-encoded delimiter.
-#: Each cell bare and inside a JSON string, alone and beside a masking sed.
+#: The URL cells: the gate's reading of a URL beside a masking regex, for both
+#: URL shapes (#3279). Each separator spelling, each userinfo the census found
+#: (a user, none, a password holding ``/``), and a tail with a host, a path, a
+#: backslash escape and a percent-encoded delimiter. Each cell bare and inside
+#: a JSON string, alone and beside a masking sed.
 SCHEMES = {"credential": "https", "database": "postgres"}
 SEPARATORS = ["://", ":\\/\\/", ":\\\\/\\\\/", ":/\\/", ":\\//", "\\u003a//",
               "\\u003a\\/\\/", ":\\u002f\\u002f", "\\u003A\\u002F\\u002F"]  # fmt: skip
@@ -379,8 +378,52 @@ def _errors(signature: str) -> FrozenSet[Triple]:
     return frozenset(f for f in triples(signature) if f[0] == "E")
 
 
+def _truncated(signature: str) -> Dict[Tuple[str, str], Tuple[int, int]]:
+    """Each shape finding the gate words with ``and N more``, by level and
+    type: its last line listed and how many lines it holds."""
+    out = {}
+    for entry in filter(None, signature.split("\n")):
+        level, _, message = entry.partition("\t")
+        kind, what = finding(message, level == "E")
+        shape = _SHAPE_LINES.search(what) if kind == "shape" else None
+        if shape is not None and shape["more"]:
+            listed = shape["lines"].split(", ")
+            out[(level, shape["type"])] = (
+                int(listed[-1]),
+                len(listed) + int(shape["last"]),
+            )
+    return out
+
+
+def _comparable(old: str, new: str) -> Tuple[set, set]:
+    """``old``'s and ``new``'s findings, where a finding is listed in one and
+    counted in the other: past the lower of their last listed lines a line is
+    not compared, and a count that fell is one finding gone (``+``). The gate
+    lists the first lines only, so a line added above shifts the others."""
+    before, after = set(triples(old)), set(triples(new))
+    cut_old, cut_new = _truncated(old), _truncated(new)
+    for group in cut_old.keys() | cut_new.keys():
+
+        def lines(side: set) -> set:
+            return {f for f in side if f[:2] == group}
+
+        def total(side: set, cut: dict) -> int:
+            numbered = [f for f in lines(side) if f[2].isdigit()]
+            return cut[group][1] if group in cut else len(numbered)
+
+        counts = total(before, cut_old), total(after, cut_new)
+        cutoff = min(c[group][0] for c in (cut_old, cut_new) if group in c)
+        for side in (before, after):
+            side -= {f for f in lines(side) if not f[2].isdigit() or int(f[2]) > cutoff}
+        if counts[1] < counts[0]:
+            before.add(group + ("+",))
+    return before, after
+
+
 #: The classes of a move (``direction``). A stage's plan names its moves by
-#: class; only ``lenient`` can take a credential out of the gate's errors.
+#: class. Only ``strict`` and ``retype`` keep every credential an error;
+#: ``weakened-beside-own-error`` turns one into a warning while the text keeps
+#: a credential error, and ``lenient`` covers the rest.
 DIRECTIONS = ("strict", "retype", "weakened-beside-own-error", "lenient")
 
 
@@ -389,32 +432,54 @@ def direction(old: str, new: str) -> str:
 
     - ``strict``: no finding of ``old`` is gone, and none weakened (a warning
       that became an error is raised, not gone);
-    - ``retype``: each gone finding's level and line hold, in ``new``, a type
-      ``old`` did not have there: the same finding named otherwise;
+    - ``retype``: each gone finding pairs, one to one, with an added finding
+      of its level on its line (a numbered line: a keyed finding has none),
+      of a type ``old`` had on that line at no level;
     - ``weakened-beside-own-error`` (#3296 G2c): each gone finding is an error
-      that is a warning of the same type and line in ``new``, and an error of
-      ``old`` stays, unchanged;
+      that reappears as a warning of its type and line, and a credential
+      error of ``old`` (a shape finding on a numbered line) stays unchanged;
     - ``lenient``: anything else gone, or an error's line gaining a warning
       of its type (one of two detections there became a placeholder's).
     """
-    before, after = triples(old), triples(new)
+    before, after = _comparable(old, new)
+    added = after - before
     gone = {f for f in before - after if not (f[0] == "W" and ("E",) + f[1:] in after)}
     weakened = any(
         f[0] == "W" and ("E",) + f[1:] in before and ("E",) + f[1:] in after
-        for f in after - before
+        for f in added
     )
     if weakened:
         return "lenient"
     if not gone:
         return "strict"
-    added = after - before
-    if all(any(a[0] == f[0] and a[2] == f[2] for a in added) for f in gone):
+    if _retyped(gone, added, before):
         return "retype"
-    if all(f[0] == "E" and ("W",) + f[1:] in after for f in gone) and (
-        _errors(old) & _errors(new)
-    ):
+    kept = {f for f in before & after if f[0] == "E" and f[2].isdigit()}
+    if kept and all(f[0] == "E" and ("W",) + f[1:] in added for f in gone):
         return "weakened-beside-own-error"
     return "lenient"
+
+
+def _retyped(gone: set, added: set, before: set) -> bool:
+    """Whether ``gone`` pairs one to one with findings of ``added`` of the
+    same level and numbered line, each of a type ``before`` lacks there."""
+    free = set(added)
+    for level, _, line in sorted(gone):
+        if not line.isdigit():
+            return False
+        types_there = {f[1] for f in before if f[2] == line}
+        match = next(
+            (
+                a
+                for a in sorted(free)
+                if a[0] == level and a[2] == line and a[1] not in types_there
+            ),
+            None,
+        )
+        if match is None:
+            return False
+        free.discard(match)
+    return True
 
 
 def _judge(texts: List[str]) -> List[str]:
@@ -602,19 +667,22 @@ class UsageError(Exception):
 
 
 #: A reason that cites a posted ruling: a comment's URL anchor or its id.
-RULING = re.compile(r"issuecomment-\d+|comment \d{9,}")
+RULING = re.compile(r"\bissuecomment-\d{9,}|\bcomment \d{9,}")
 
 
 class Selector(NamedTuple):
-    """``CLASS:GLOB=REASON``: every move of direction ``CLASS`` whose context
-    (its identity's first field: a body's or a row's whole identity) matches
-    ``GLOB`` (``fnmatch``). A stage's plan names its moves by class."""
+    """``CLASS:GLOB=REASON``: every move of direction ``CLASS`` on a generated
+    text whose context (its identity's first field) matches ``GLOB``
+    (``fnmatch``). A stage's plan names its moves by class; a body's or a row's
+    move is taken by its name only, so the record holds its identity."""
 
     direction: str
     glob: str
     reason: str
 
     def matches(self, move: Move) -> bool:
+        if "\x1f" not in move.identity:
+            return False  # a body or a row
         context = move.identity.split("\x1f")[0]
         return move.direction == self.direction and fnmatch.fnmatchcase(
             context, self.glob
@@ -641,6 +709,8 @@ def named(values: List[str]) -> Names:
                 f"reason: {value!r}"
             )
         if ":" not in key:
+            if names.get(key, reason) != reason:
+                raise UsageError(f"--accept names {key} twice, with two reasons")
             names[key] = reason
             continue
         cls, _, glob = key.partition(":")
@@ -654,7 +724,8 @@ def accept_file(path: str) -> List[str]:
     """``--accept-file``: one ``--accept`` value a line; blank lines and lines
     starting ``#`` are skipped."""
     lines = pathlib.Path(path).read_text().splitlines()
-    return [line for line in lines if line.strip() and not line.startswith("#")]
+    stripped = (line.strip() for line in lines)
+    return [line for line in stripped if line and not line.startswith("#")]
 
 
 def _names_digest(names: List[str]) -> str:
@@ -681,8 +752,13 @@ def gate(
     if unused:
         raise UsageError(f"--accept names no move: {sorted(unused)}")
     refused, accepted = [], {}
-    taken: Dict[int, List[str]] = {i: [] for i in range(len(names.selectors))}
-    hit = set()
+    taken: Dict[int, List[Move]] = {i: [] for i in range(len(names.selectors))}
+    tried = set()  # the selectors that took or were refused a move
+    hit = {
+        i
+        for i, selector in enumerate(names.selectors)
+        if any(selector.matches(m) for m in found)
+    }
     for key, move in sorted(by_name.items()):
         where = move.identity.replace("\x1f", " | ")
         reason, slot = names.names.get(key), None
@@ -691,20 +767,20 @@ def gate(
                 (i for i, s in enumerate(names.selectors) if s.matches(move)), None
             )
             reason = None if slot is None else names.selectors[slot].reason
-            hit.add(slot)
+            tried.add(slot)
         if reason is None:
             refused.append(f"{key} {where}: {move.direction} move not named")
         elif (
             move.direction == "lenient"
             and not move.placeholder
-            and not (RULING.search(reason))
+            and not RULING.search(reason)
         ):
             refused.append(
                 f"{key} {where}: FAIL: lenient move on a real credential: "
                 "its reason cites no posted ruling (owner ruling required)"
             )
         elif slot is not None:
-            taken[slot].append(key)
+            taken[slot].append(move)
         else:
             accepted[key] = {
                 "identity": where,
@@ -714,13 +790,19 @@ def gate(
     for i, selector in enumerate(names.selectors):
         if i not in hit:
             raise UsageError(f"--accept selector matches no move: {selector}")
+        if i not in tried:
+            raise UsageError(
+                f"--accept selector takes no move: each it matches is taken by a "
+                f"name or an earlier selector: {selector}"
+            )
         if not taken[i]:
-            continue
+            continue  # its moves are refused above
         accepted[f"{selector.direction}:{selector.glob}"] = {
             "direction": selector.direction,
             "reason": selector.reason,
             "moves": len(taken[i]),
-            "names": _names_digest(taken[i]),
+            "real": sum(not m.placeholder for m in taken[i]),
+            "names": _names_digest([name(m.identity) for m in taken[i]]),
         }
     if (added or removed) and product_changed:
         refused.append(

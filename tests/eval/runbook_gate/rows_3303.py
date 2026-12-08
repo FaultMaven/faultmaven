@@ -15,7 +15,8 @@ _SED = "sed -E 's|https://[^:]+:[^@]+@|https://***@|' f\n"
 
 
 #: No credential: no URL finding on main, and none after #3303's build. A port
-#: is digits or a reference (change 3); an '@' after the host is a path's.
+#: is digits, which may be none (RFC 3986: ``file://C:/``), or a reference
+#: (change 3); an '@' after the host is a path's.
 URL_MUST_NOT_MATCH = [
     "https://registry.npmjs.org:443/@babel/core",
     "http://localhost:3000/@vite/client",
@@ -67,7 +68,7 @@ URL_READ_BY_THE_BUILD = [
 ]
 
 #: A real credential the build leaves unread: #3303's named limits (L1, L4, a
-#: slash password whose first segment is digits, key-only userinfo, '?' or
+#: slash password whose first segment is digits or empty, key-only userinfo, '?' or
 #: '#' in a non-database password, '@' in a non-database user, '\x3a'/'\x40'
 #: beside a masking sed, a separator spelling the triggers do not read, alone
 #: and beside a URL they do read: no reading depends on it, change 6), and a
@@ -78,6 +79,7 @@ URL_NAMED_LIMIT = [
     f"https://u:{_PW[0]}@ss/{_PASS}@h",
     f"postgres://u:Pr0d:\\/\\/{_PASS}@db",
     f"https://u:123/{_PASS}@h",
+    f"https://u:/{_PASS}@h",
     f"https://{_PASS}@o0.ingest.example.io/1",
     f"https://u:{_AB}?{_PASS}@h",
     f"https://u:{_AB}#{_PASS}@h",
