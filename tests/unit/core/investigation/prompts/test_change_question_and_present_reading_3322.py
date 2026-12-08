@@ -31,6 +31,14 @@ from faultmaven.core.investigation.prompts.context_builder.budget import (
 from faultmaven.core.investigation.prompts.context_builder.evidence import (
     _symptom_currency_note,
 )
+from faultmaven.core.investigation.prompts.context_builder.history import (
+    _build_compact_history,
+    _build_graduated_history,
+)
+from faultmaven.core.investigation.prompts.context_builder.text_shaping import (
+    _TRUNCATION_MARKER,
+)
+from faultmaven.core.investigation.prompts.fence import PromptFence
 from faultmaven.core.investigation.prompts.templates.assembly import (
     _get_diagnosis_focus_emphasis,
     get_prompt_for_case,
@@ -38,6 +46,10 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
 from faultmaven.core.investigation.prompts.templates.diagnosis import (
     _LOOK_BACK,
     rca_diagnosis_block,
+)
+from faultmaven.core.investigation.prompts.templates.fallback import (
+    FALLBACK_CHANGE_QUESTION,
+    get_fallback_prompt_for_case,
 )
 from faultmaven.core.investigation.prompts.templates.inquiry import INQUIRY_TEMPLATE
 from faultmaven.core.investigation.prompts.templates.investigation import (
@@ -178,17 +190,21 @@ def test_inquiry_asks_the_question_in_one_place():
 def test_diagnosis_records_the_answer_and_asks_at_most_once(given):
     rule = _zone_1_question(given)
     assert (
-        "While <investigation_journal> holds no entry about this question, record "
-        "the user's answer from the conversation as a user_context journal entry, "
-        "or, if the question was put and not answered, record that." in rule
+        "While <investigation_journal> is absent or whole and holds no entry about "
+        "this question, record the user's answer from the conversation as a "
+        "user_context journal entry, or, if the question was put and not answered, "
+        "record that." in rule
+    )
+    # The ask: all three conditions, the journal's record among them.
+    assert (
+        "only when all three hold: the journal is absent or whole; it holds no "
+        "entry about the question, neither an ask nor an answer; and the "
+        "conversation is whole and shows the question never put. On that turn add "
+        "a user_context entry that you asked." in rule
     )
     assert (
-        "only when the conversation shows it never put and the journal is absent "
-        "or whole; on that turn add a user_context entry that you asked." in rule
-    )
-    assert (
-        'A later answer, "nothing" and "I don\'t know" included, is a '
-        "user_context entry." in rule
+        'An answer in the user\'s message, "nothing" and "I don\'t know" included, '
+        "is a user_context entry." in rule
     )
     assert "it is never repeated" in rule
 
@@ -204,11 +220,26 @@ def test_the_answer_is_a_lead_not_evidence_and_not_the_primary_ask(given):
         "The answer directs the look-back; it is never evidence for or against a "
         'hypothesis, and "I don\'t know" closes only this question.' in rule
     )
+    primary = _section(_flat(INVESTIGATION_BASE), "ONE PRIMARY ASK", "GRACEFUL PIVOT")
     assert (
-        "Asking once what changed since it last worked is not a data request: it "
-        "never takes this slot or displaces a relief offer."
-        in _section(_flat(INVESTIGATION_BASE), "ONE PRIMARY ASK", "GRACEFUL PIVOT")
+        "The question what changed since it last worked, where it is put, is not a "
+        "data request: it never displaces the turn's data request or a relief "
+        "offer." in primary
     )
+
+
+@pytest.mark.parametrize("row", sorted(ROWS))
+def test_only_diagnosis_permits_the_ask(row):
+    """Review point 3: ONE PRIMARY ASK renders in every investigating stage and
+    grants nothing; the once-per-case rule renders in DIAGNOSIS only."""
+    texts = renders(ROWS[row])
+    for column, text in texts.items():
+        flat = _flat(text)
+        has_rule = "once per case.** While <investigation_journal>" in flat
+        assert has_rule is (column in _CARRIERS), column
+        if column in ("mitigation", "treatment"):
+            assert "where it is put, is not a data request" in flat, "premise"
+            assert "Ask it (" not in flat
 
 
 def _journal(prompt: str) -> str:
@@ -265,9 +296,104 @@ def test_a_journal_past_its_cap_is_never_grounds_to_ask(given):
     marker = omitted.group(0).strip().replace(omitted.group(1), "N")
     assert (
         f"A journal showing `{marker}`, a truncation marker or "
-        f"`{_SECTION_DROPPED_MARKER}` may have lost that entry: never grounds to "
-        "ask." in rule
+        f"`{_SECTION_DROPPED_MARKER}`, or a conversation showing" in rule
     )
+    assert (
+        "may have lost the record: it is never grounds to ask, or to record the "
+        "question or its answer again." in rule
+    )
+
+
+def _condensed_case():
+    """The INQUIRY ask sits in the middle of a long reply four turns back: the
+    renderer keeps that reply's first and last paragraphs only."""
+    case = investigating_case(
+        statement="checkout 500s",
+        problem_status=ProblemStatus.VERIFIED,
+        current_turn=6,
+    )
+    ask = (
+        "What changed in the checkout service or the systems it depends on since "
+        "it last worked, and when did it last work?"
+    )
+    reply = "\n\n".join(
+        ["I see checkout returning 500s.", "detail " * 120, ask, "detail " * 120, "Ok."]
+    )
+    for turn in range(1, 6):
+        case.messages.append({"turn_number": turn, "role": "user", "content": "hi"})
+        case.messages.append(
+            {
+                "turn_number": turn,
+                "role": "assistant",
+                "content": reply if turn == 3 else "noted",
+            }
+        )
+    return case, ask
+
+
+@GIVEN
+def test_a_condensed_conversation_is_never_grounds_to_ask(given):
+    """Review point 2: an ask inside a condensed reply is not in the rendered
+    conversation, and the rule names the marker that reply shows, and the
+    renderer's other shortening markers, by their rendered text."""
+    case, ask = _condensed_case()
+    prompt = get_prompt_for_case(case, "status", given_tools=given)
+    assert _TRUNCATION_MARKER in prompt, "premise: the reply renders condensed"
+    assert ask not in prompt, "premise: the ask was condensed away"
+    rule = _section(
+        _flat(prompt),
+        "**What changed since it last worked — once per case.**",
+        "Do not form hypotheses",
+    )
+    assert (
+        f"or a conversation showing `EARLIER TURNS:`, `{_TRUNCATION_MARKER}` or "
+        "`<state_summary>`, may have lost the record" in rule
+    )
+
+
+def test_the_named_conversation_markers_are_what_the_renderer_writes():
+    """The names the rule quotes are the renderer's own text."""
+    case, _ = _condensed_case()
+    fence = PromptFence("deadbeef")
+    graduated = _build_graduated_history(case, fence)
+    assert "EARLIER TURNS:\n" in graduated
+    assert "<state_summary>\n" in _build_compact_history(case, "status", fence)
+
+
+def test_a_dropped_journal_keeps_its_element():
+    """Review point 9: a journal cut to nothing renders the drop marker inside
+    its element, so it cannot read as an absent journal."""
+    from tests.unit.core.investigation.test_prompt_budget_allocator import (
+        MODEL,
+        PROVIDER,
+        TokenBudget,
+        _allocate,
+    )
+
+    probe = TokenBudget(10**9, provider_name=PROVIDER, model_name=MODEL)
+    _allocate(probe)
+    budget = TokenBudget(probe.used_tokens, provider_name=PROVIDER, model_name=MODEL)
+    ctx, _ = _allocate(budget, journal_str="JOURNAL " * 50, kb_str="KB " * 50)
+    assert ctx["kb_results"] == _SECTION_DROPPED_MARKER, "premise: sections dropped"
+    assert ctx["investigation_journal"] == (
+        f"<investigation_journal>\n{_SECTION_DROPPED_MARKER}\n</investigation_journal>"
+    )
+    assert f"`{_SECTION_DROPPED_MARKER}`" in _zone_1_question(DEFAULT_GIVEN)
+
+
+def test_the_over_budget_inquiry_fallback_asks_while_no_statement_stands():
+    """Review point 7: the fallback asks on the turn that sets the statement,
+    and not once one is proposed."""
+    first = get_fallback_prompt_for_case(inquiry_case(), "checkout fails")
+    later = get_fallback_prompt_for_case(inquiry_case(statement="checkout fails"), "hi")
+    for prompt in (first, later):
+        assert "STATE: INQUIRY" in prompt, "premise"
+    assert first.endswith(FALLBACK_CHANGE_QUESTION)
+    assert (
+        "what changed in the affected service and the systems it depends on since "
+        "it last worked, and when it last worked" in FALLBACK_CHANGE_QUESTION
+    )
+    assert "since it last worked" not in later
 
 
 # ---------------------------------------------------------------------------
@@ -381,8 +507,10 @@ def test_the_stale_note_scopes_symptoms_and_files_the_present_reading():
     case = _stale_case()
     assert assess_symptom_currency(case) == SymptomCurrency.STALE, "premise"
     note = _symptom_currency_note(case, "symptom_verified")
-    assert "THAT is the investigation window for symptoms" in note
-    assert "Scope symptom requests to it" in note
+    assert (
+        "Symptom requests cover the first occurrence through that instant, the "
+        "investigation window for symptoms" in note
+    )
     assert "changes are looked for back to the last known good" in note
     assert (
         "A present reading that shows the same failure, in submitted data, is a "
@@ -424,6 +552,11 @@ _REPLACED = (
         "what configuration changed before [timestamp]",
         "case_evidence_search",
         "since [last known good]",
+    ),
+    (
+        "correlates with the failure window",
+        None,
+        "Test whether the config change touches the failing path.",
     ),
 )
 #: The columns whose render carries each statement: the DIAGNOSIS prompt.
@@ -576,6 +709,7 @@ _SCENARIO_WORDS = re.compile(
         lambda: _section(
             _flat(INVESTIGATION_BASE), "ONE PRIMARY ASK", "GRACEFUL PIVOT"
         ),
+        lambda: FALLBACK_CHANGE_QUESTION,
     ],
     ids=[
         "look_back",
@@ -585,6 +719,7 @@ _SCENARIO_WORDS = re.compile(
         "verify",
         "stale_note",
         "primary_ask",
+        "fallback_inquiry",
     ],
 )
 def test_the_added_text_states_the_principle_not_a_scenario(text):

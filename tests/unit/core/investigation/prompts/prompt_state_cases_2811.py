@@ -58,7 +58,9 @@ the entries of ``P:solution_verified``, ``P:unverified_hypotheses`` and
 (``focus``: the CAUSE_STALE text; ``milestones``: the stale currency note).
 Only those fields were written, each the branch's render; ``render_all`` on a
 ``git archive`` extract of 912b37aa2 and on the branch differ from the stored
-oracle in the same declared fixtures and in no other.
+oracle in the same declared fixtures and in no other. Its review fixes
+regenerated ``P:stale``'s ``milestones`` again the same way: the note names the
+span symptom requests cover, the first occurrence through the last observed.
 """
 
 from __future__ import annotations
