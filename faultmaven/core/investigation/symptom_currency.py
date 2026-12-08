@@ -8,14 +8,16 @@ identically to a live measurement, and the investigation proceeds as though the
 problem is happening now.
 
 This module answers the question the flag omits: **when was the symptom last
-actually observed?** That instant is the investigation's window anchor. The
-prompt has always said so — "the first occurrence timestamp ... becomes the
-anchor for all Zone 2 searches; every evidence request in Zone 2 references
-this window" — but immediately added that it is "an extracted fact, not a
-tracked variable", so it lived in prose for one turn and then vanished. Nothing
-downstream could reference a window it no longer had.
+actually observed?** That instant ends the symptom's window, the one symptom
+evidence requests target. It is one of three instants kept apart: the first
+occurrence starts that window, and the last known good (when it last worked)
+bounds the look-back for changes, which this module does not read. A change on
+the failing path can sit long before the window, so the window never bounds
+that look-back (#3322). The prompt called the timeline "an extracted fact, not
+a tracked variable", so it lived in prose for one turn and then vanished.
+Nothing downstream could reference a window it no longer had.
 
-The cost is concrete: with the anchor lost, evidence requests default to the
+The cost is concrete: with the anchor lost, symptom requests default to the
 present. An investigation of a symptom observed two hours ago asks for
 ``--since=30m``, looks at a window the problem was never in, finds nothing, and
 reads that emptiness as though it meant something.
@@ -63,12 +65,12 @@ __all__ = [
 ]
 
 # How far back the newest symptom observation may sit before "now" stops being
-# a usable proxy for the investigation window.
+# a usable proxy for the symptom's window.
 #
 # A policy constant, not a measurement. Inside it, current-state diagnostics
 # still land on the period the problem was seen in, so defaulting to the
 # present is harmless. Beyond it, "now" and "when the symptom happened" are
-# different windows, and an evidence request aimed at the wrong one comes back
+# different windows, and a symptom request aimed at the wrong one comes back
 # empty for reasons that have nothing to do with the problem.
 #
 # Set generously: too tight and it fires constantly mid-incident and gets
@@ -91,11 +93,11 @@ class SymptomCurrency(str, Enum):
     the window the symptom was seen in."""
 
     STALE = "stale"
-    """Observed longer ago than ``STALE_AFTER``. The investigation window is
-    back THERE, not now — evidence requests must target it, and a clean
-    current-state reading is not counter-evidence, it is a look at a different
-    window. Says nothing about whether the problem is still worth
-    investigating; it usually is."""
+    """Observed longer ago than ``STALE_AFTER``. The symptom's window is back
+    THERE, not now — symptom requests must target it (changes are looked for
+    back to the last known good), and a clean present reading is not
+    counter-evidence, it is a look at a different window. Says nothing about
+    whether the problem is still worth investigating; it usually is."""
 
     UNDATED = "undated"
     """Symptom evidence carries no observation time, so the window is unknown

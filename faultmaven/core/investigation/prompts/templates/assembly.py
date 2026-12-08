@@ -312,30 +312,37 @@ unidentified, solution unknown), whether or not it is firing right now. Do not
 withhold symptom_verified because the evidence is not from this minute.
 
 What the observation time governs is WHERE the investigation looks. State it
-explicitly when you verify: it becomes the window every later evidence request
-targets, and requests must name absolute timestamps rather than relative ones,
-which silently drift to the present.
+explicitly when you verify: the first occurrence through the last observed is
+the window later symptom requests target, and requests must name
+absolute timestamps rather than relative ones, which silently drift to
+the present. Changes are looked for further back, to the last known good.
 """
     elif zone == FocusZone.CAUSE_STALE:
         return """
 **INVESTIGATION PROGRESS: Root cause analysis — anchor to the symptom's window**
 The symptom was observed some time ago (see the observation time on
-symptom_verified below). That period, not the present, is where this
-investigation looks.
+symptom_verified below). That period, not the present, is where symptom
+evidence is sought; changes are looked for further back, to the last known good.
 
 This does NOT mean the problem is stale or not worth pursuing — a problem is
 worth investigating while it EXISTS: evidence still collectible, root cause
 unidentified, solution unknown. Whether it happens to be firing right now
 changes how you work it, not whether you do.
 
-It does mean two things about evidence:
-  1. Scope every request to the symptom's window using ABSOLUTE timestamps.
+It does mean three things about evidence:
+  1. Scope every symptom request to the symptom's window using ABSOLUTE timestamps.
      Relative windows silently drift to the present — asking for `--since=30m`
      about a symptom seen two hours ago inspects a period the problem was never
      claimed to be in.
-  2. A clean current-state reading is not counter-evidence. It looks at a
+  2. A clean present reading is still not counter-evidence. It looks at a
      different window and says nothing about what happened in the symptom's.
      Do not treat it as refuting the symptom, and do not retract on it.
+  3. A present reading that shows the same failure, in data the user submitted,
+     is a new symptom observation: file it as symptom_evidence, quoting in its
+     extract the lines that carry their own timestamps (with none, file it all
+     the same and say it is undated). The earlier span and the look-back for
+     changes stand.
+A present reading is never a precondition for cause work.
 
 Retract symptom_verified only if the symptom CLAIM itself turns out to be
 wrong — misread data, the wrong system, an artefact — not because the problem

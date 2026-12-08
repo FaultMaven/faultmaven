@@ -384,7 +384,7 @@ Only variables that pass both design tests are progress indicators: (a) they mus
 | `cause_state` | Root-cause knowledge state — `UNKNOWN`/`CANDIDATES`/`IDENTIFIED`, engine-derived from the LLM's grounded cause signal (kept as an emission) plus the active-hypothesis count | CAUSAL_EVIDENCE |
 | `solution_proposed` | A live permanent-fix offer stands — derived each turn from SOLUTION ProposedActions in liveness (`pending`/`accepted`) or an advanced gate ladder; withdrawn offers (superseded by reproposal, or license lost when the established cause falls) drop it back to False (INV-32) | (engine-derived, not evidence-driven) |
 
-**What about scope, timeline, and changes?** Scope and timeline are facts *extracted* from symptom evidence — they are attributes of the investigation context, not independent evidence searches. Change events (deployments, config updates) are *contextual triggers* that inform hypothesis prioritization, not mandatory gate conditions. All three are valuable context that the agent captures opportunistically when present in evidence; none of them gate progress when absent.
+**What about scope, timeline, and changes?** Scope and timeline are facts *extracted* from symptom evidence — they are attributes of the investigation context, not independent evidence searches. Change events (deployments, config updates), from uploaded files or the user's answer to the standing change question, are *contextual triggers*, judged by mechanism rather than by nearness to the symptom, that inform hypothesis prioritization, not mandatory gate conditions. All three are valuable context that the agent captures opportunistically when present in evidence; none of them gate progress when absent.
 
 ### 4.3 Stage Computation
 

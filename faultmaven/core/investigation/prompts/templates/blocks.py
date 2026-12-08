@@ -807,8 +807,8 @@ test). For proposed-but-unverified fixes, use conditional language:
 
 ✅ GOOD (Concise and grounded):
 "The error log shows 142 auth failures from 3 IPs between 14:00–15:00 UTC, starting
-exactly at the deployment window. This strongly suggests the v2.1.3 deploy introduced
-the regression. Could you share the deployment diff to confirm what changed?"
+minutes after the v2.1.3 deploy. Timing alone does not make it the cause: its diff
+would show whether it touched the auth path. Could you share the deployment diff?"
 
 **PROHIBITED PATTERNS:**
 - ❌ Numbered lists without reasoning ("Try these 5 things")

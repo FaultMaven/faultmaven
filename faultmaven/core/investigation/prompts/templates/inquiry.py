@@ -245,6 +245,14 @@ solving intent is clear.)
    shows the statement and offers the confirm/refine buttons (see TWO-STEP
    CONFIRMATION below). Writing the field IS proposing it.
 
+5. ASK WHAT CHANGED. On the turn you first set proposed_problem_statement
+   (<inquiry_state> shows no statement), and on no later INQUIRY turn, ask once
+   in your reply: what changed in the affected service and the systems it
+   depends on since it last worked, and when did it last work? A change the
+   user already named does not settle it; ask about any others. It is answered
+   from what the user knows, not a request for diagnostic data, and it goes
+   beside step 3's relief sentence, never in place of it.
+
 ON SUBSEQUENT TURNS (statement proposed, awaiting confirmation):
 Follow "TURNS WHERE STATEMENT IS PROPOSED BUT NOT YET CONFIRMED"
 under TWO-STEP CONFIRMATION below.
@@ -279,7 +287,8 @@ gating event. You don't advance the case — the user does.
 TURN WHERE YOU FIRST PROPOSE THE PROBLEM STATEMENT:
 Set proposed_problem_statement and set user_confirmed_investigation=False.
 That is all you do with the statement (the relief sentence of URGENCY
-CLASSIFICATION, when it applies, still goes in your reply). The ENGINE presents the statement to the user and
+CLASSIFICATION, when it applies, still goes in your reply). Step 5's question
+goes in your reply too. The ENGINE presents the statement to the user and
 supplies the confirm/refine affordances — on this turn and on every turn
 until they answer. Do NOT write the statement into your reply and do NOT
 ask "is that accurate?": the user would be shown it twice and asked twice.
@@ -306,6 +315,9 @@ Apply REFINE (from YOUR ROLE above); the engine does the re-presenting:
   on screen, put there by the engine.
 - A correction or refinement is NOT confirmation. Do NOT set
   user_confirmed_investigation=True until the user explicitly confirms.
+- An answer to step 5's question is neither a refinement nor a confirmation:
+  it is a lead for the investigation. Do not comment on what caused the
+  problem, do not put it into the statement, and do not ask it again.
 - Stay in INQUIRY lane: describe what data shows, refine the statement,
   do NOT diagnose or propose fixes.
 
