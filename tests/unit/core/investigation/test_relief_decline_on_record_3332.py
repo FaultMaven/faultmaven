@@ -26,6 +26,7 @@ from faultmaven.core.investigation.milestone_engine.milestone_inference import (
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
+    is_relief_offer,
     is_workaround_downgrade,
 )
 from faultmaven.core.investigation.milestone_engine.statement_revision import (
@@ -527,6 +528,34 @@ async def test_a_later_decline_beside_a_held_acceptance_of_a_mitigation():
     await _confirm(engine, case, hold_turn + 2)
     assert offer.state == "accepted"
     assert case.progress.mitigation.accepted
+
+
+async def test_a_decline_beside_a_held_workaround_and_its_acceptance_is_refused():
+    """Statement commit R4: with no relief offer on the record, one hold-turn
+    response carries a WORKAROUND, mitigation_accepted and the decline. The
+    held acceptance will register, so the decline is refused with the
+    held-acceptance line, and the confirmation accepts the minted
+    MITIGATION."""
+    engine, case = revision._engine(), revision._case()
+    assert not any(map(is_relief_offer, case.proposed_actions)), "premise"
+    dsu = revision._revision_turn_with_cause_work()
+    dsu.solutions_to_add = [_workaround()]
+    dsu.milestones = MilestoneUpdates(relief="declined", mitigation_accepted=True)
+    meta = await revision._apply(engine, case, dsu)
+    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
+
+    assert case.progress.relief_declined_in_turn is None
+    assert [
+        ln for ln in _feedback(meta).splitlines() if ln.startswith(_NOT_RECORDED)
+    ] == [
+        "SYSTEM: relief declined was not recorded: a held mitigation_accepted "
+        "registers when the revision is confirmed."
+    ]
+    await _confirm(engine, case, case.current_turn + 1)
+    (minted,) = _mitigations(case)
+    assert minted.state == "accepted"
+    assert case.progress.mitigation.accepted
+    assert case.progress.mitigation.proposed_at_turn == minted.proposed_in_turn
 
 
 async def test_a_held_acceptance_with_nothing_to_register_leaves_the_decline():
