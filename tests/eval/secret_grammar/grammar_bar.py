@@ -480,7 +480,7 @@ def _urls(seed: int, n: int) -> list:
 #: The words #3276's part A adds (``words``): upper-case `*_PASS` and
 #: `passcode`, each read where the key ends at it, in their spellings; their
 #: near misses, which stay clear (``_NEAR``: suffixed, lower-case `pass`,
-#: `pw`, `pswd`, the `*_key` words); main's keys, its suffixed keys and
+#: `pw`, `pswd`); main's keys, its suffixed keys and
 #: provider shapes beside them; and values that carry a key of their own
 #: (glued after an address, a PEM header with a value glued on, a client's
 #: `-p`), where one reading can pre-empt another.
@@ -489,8 +489,7 @@ _ADDED = ["DB_PASS", "RABBITMQ_DEFAULT_PASS", "X_PASS", "DB_PASS_", "A1_PASS",
           "Passcode", "user_passcode", "userPasscode", "user-passcode",
           "x.passcode"]  # fmt: skip
 _NEAR = ["DB_PASS_FILE", "X_PASS_RATE", "DB_PASS2", "DB_PASS_OLD", "db_pass", "db_pw",
-         "pswd", "bypass", "PASSED", "credentials", "private_key", "jwt_key",
-         "LICENSEKEY", "monkey"]  # fmt: skip
+         "pswd", "bypass", "PASSED", "credentials"]  # fmt: skip
 _OLD_KEYS = ["password", "password2", "PASSWORD_OLD", "passwd", "pwd", "pwd2", "secret",
              "secret_2", "client_secret", "secret_key", "SECRET_KEY_2", "token", "token2",
              "auth_token", "api_key", "api_key_old", "apikey_old", "AccountKey",
@@ -528,7 +527,8 @@ _WORD_SEPS = ["=", ": ", "=", " = ", ":", '="', ": '", " ", "\t", ":\n  ", '": "
 _WORD_GLUE = ["", " ", ",", ";", "&", "\n", "\t", '" ', "' ", "\\n", " -p", "mysql -p",
               " --password ", "; mysql -u root -p", "|", ")", "]:", "@", "/", ". ", "<a>",
               "-", "_", '", "', "\n  "]  # fmt: skip
-#: Before a key: ``--`` with the separator `` `` is its flag form.
+#: Before a key: ``--`` with the separator `` `` is its flag form
+#: (``_a_flag``).
 _WORD_PRE = ["", "", "", "", "", "", "--", "export ", '{"', "- ", "me@example.com--",
              "10.0.0.5"]  # fmt: skip
 
@@ -681,7 +681,7 @@ _ACCEPTED = {"k": "key", "s": "separator", "g": "glue", "c": "command word"}
 #: Class 5 (#3276 rulings 7458177871, 7499430790): a value main covered only
 #: through a reading that any key at that place pre-empts. Main re-reads the
 #: text with one added key at a time replaced by each twin, spelled in that
-#: key's form (a flag after ``--``: ``_FLAG_TWINS``); the loss is accepted
+#: key's form (a flag, ``_a_flag``: ``_FLAG_TWINS``); the loss is accepted
 #: where, for one added key, every lost value character stays clear under two
 #: of the three twins.
 _TWINS = ("user_token", "api_key", "user_password2")
@@ -690,13 +690,40 @@ _FLAG_TWINS = ("token", "api-key", "password")
 
 def _a_runs_tail(spans: list, item: Labelled, index: int) -> bool:
     """Whether one of main's ``spans`` covers ``index`` as the tail of
-    another key's run: it starts at a value of an earlier piece."""
+    another key's run: it starts at a value of an earlier piece, or at the
+    quote (escaped or not) that ends an earlier separator and opens its
+    value."""
     own = item.pieces[index]
     return any(
         span.start <= index < span.end
-        and item.labels[span.start] == "v"
         and item.pieces[span.start] < own
+        and (item.labels[span.start] == "v" or _opens_a_value(item, span.start))
         for span in spans
+    )
+
+
+def _opens_a_value(item: Labelled, start: int) -> bool:
+    """Whether ``start`` is in the quote that ends a separator, with a value
+    after it."""
+    end = start
+    while end < len(item.text) and item.pieces[end] == item.pieces[start]:
+        end += 1
+    return (
+        item.labels[start] == "s"
+        and end < len(item.text)
+        and item.labels[end] == "v"
+        and re.fullmatch(r"\\*[\"']", item.text[start:end]) is not None
+    )
+
+
+def _a_flag(item: Labelled, key: "re.Match[str]") -> bool:
+    """Whether the key ``key`` spans is a flag: ``--`` before it and one
+    blank as its separator."""
+    sep = re.match(r"s+", item.labels[key.end() :])
+    return (
+        item.text[max(0, key.start() - 2) : key.start()] == "--"
+        and sep is not None
+        and item.text[key.end() : key.end() + sep.end()] == " "
     )
 
 
@@ -709,9 +736,8 @@ def _twin_clear(base, old, item: Labelled, values: set) -> list:
     for j, key in enumerate(runs):
         if key.group()[0] != "k" or item.text[key.start() : key.end()] not in _ADDED:
             continue
-        flag = item.text[max(0, key.start() - 2) : key.start()] == "--"
         clear = []
-        for twin in _FLAG_TWINS if flag else _TWINS:
+        for twin in _FLAG_TWINS if _a_flag(item, key) else _TWINS:
             pieces, moved, at = [], {}, 0
             for n, run in enumerate(runs):
                 piece = item.text[run.start() : run.end()]

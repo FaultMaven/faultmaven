@@ -556,3 +556,33 @@ def test_every_words_text_holds_a_word_part_a_adds():
     bare = grammar_bar._labelled([("k", "password"), ("s", "="), ("v", "x")])
     with pytest.raises(UsageError):
         grammar_bar.compare_words(None, None, [bare])
+
+
+@pytest.mark.parametrize("sep", ['": "', '\\": \\"', ": '"])
+def test_a_run_from_the_quote_that_opens_a_value_is_a_tail(sep):
+    """Main's quoted run starts at its opening quote, escaped or not: a tail;
+    one from another separator character is not."""
+    item = grammar_bar._labelled(
+        [("k", "password"), ("s", sep), ("v", "abc"), ("g", " "), ("k", "DB_PASS"),
+         ("s", "="), ("v", "xyz")]
+    )  # fmt: skip
+    key, end = item.text.index("DB_PASS"), item.text.rindex("xyz")
+    quote = len("password") + len(sep) - (2 if sep.startswith("\\") else 1)
+    assert grammar_bar._a_runs_tail([RedactionSpan(quote, end, "PASSWORD")], item, key)
+    colon = item.text.index(":")
+    assert not grammar_bar._a_runs_tail(
+        [RedactionSpan(colon, end, "PASSWORD")], item, key
+    )
+
+
+@pytest.mark.parametrize(
+    "pre,sep,flag",
+    [("--", " ", True), ("me@example.com--", ": ", False), ("--", "=", False),
+     ("", " ", False)],
+)  # fmt: skip
+def test_a_key_is_a_flag_only_after_dashes_with_a_blank_separator(pre, sep, flag):
+    item = grammar_bar._labelled(
+        [("g", pre), ("k", "PASSCODE"), ("s", sep), ("v", "abc")]
+    )
+    key = next(re.finditer(r"k+", item.labels))
+    assert grammar_bar._a_flag(item, key) is flag
