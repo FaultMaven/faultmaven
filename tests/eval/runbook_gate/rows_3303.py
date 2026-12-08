@@ -33,6 +33,9 @@ URL_MUST_NOT_MATCH = [
     "https://api.example.com:$PORT/v1/users/@me",
     "API=http://api:${API_PORT}/v1,OWNER=ops@example.com",
     '{"url":"http://localhost:{port}/","email":"me@example.com"}',
+    # a user opening a bracket starts no slash password (an IPv6 literal, or a
+    # mark a pass writes, whose ':' is no password's)
+    "https://[v1.fe80::a+en1]:443/@x",
 ]
 
 #: No credential, read by #3303's build as a blocking error: a port that is
@@ -42,7 +45,6 @@ URL_NAMED_OVER_READ = [
     "git clone ssh://github.com:org/repo.git@v1",
     "s3://bucket:name/key@v",
     "http://localhost:3000:3001/@x",
-    "https://[v1.fe80::a+en1]:443/@x",
     "smb://server:share/dir/file@2x.png",
 ]
 
