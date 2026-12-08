@@ -1374,9 +1374,16 @@ def _what_is_named(action: Any) -> str:
     """How a refusal describes the action a ref names."""
     what = f"{action.action_id}, a {action.action_type.value.upper()}"
     if action.state == "rejected":
+        again = (
+            "; first file SYMPTOM_EVIDENCE for what you find, or the "
+            "re-proposal is downgraded again"
+            if is_workaround_downgrade(action)
+            else ""
+        )
         return what + (
             " (declined: to take it up, re-propose it and set "
             "mitigation_accepted in the same response)"
+            f"{again}"
         )
     if action.action_type == InvestigationActionType.MITIGATION:
         return what + " (set mitigation_accepted for it)"
@@ -2455,10 +2462,10 @@ def _record_relief_decline(
     an answer (``awaits_answer``) before this response is ``rejected``, never
     one the response minted. Not a milestone: never held or replayed, applied
     on a hold turn and a false-alarm turn. Changes nothing, with one line,
-    beside an acceptance in the same response that registers, or is held with
-    a hold turn's solutions and can register (a MITIGATION pending, or a
-    workaround among ``held``, on a record not accepted), or on an accepted
-    mitigation."""
+    beside an acceptance in the same response that registers, or is held on
+    a hold turn, on a record not accepted, beside a MITIGATION pending, a
+    workaround among ``held`` or a pending downgraded workaround (whose report
+    the replay stamps), or on an accepted mitigation."""
     p = case.progress
     accepted = p.mitigation is not None and p.mitigation.accepted
     held_accept = (
@@ -2471,6 +2478,7 @@ def _record_relief_decline(
                 for a in case.proposed_actions
             )
             or any(s.solution_type == SolutionType.WORKAROUND for s in held)
+            or _downgraded_workaround(case) is not None
         )
     )
     if held_accept or "mitigation_accepted" in metadata["milestones_completed"]:

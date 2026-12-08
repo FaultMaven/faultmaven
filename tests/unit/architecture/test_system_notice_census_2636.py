@@ -113,8 +113,9 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
     (_SG, "_record_relief_decline"): (
         1,
         "a relief decline refused beside a mitigation_accepted in the same "
-        "response that registers, or is held with a hold turn's solutions and "
-        "can register ("
+        "response that registers, or is held on a hold turn, on a record not "
+        "accepted, beside a MITIGATION pending, a held workaround or a pending "
+        "downgraded workaround ("
         + _ORDER
         + "), or on an accepted mitigation record, as INV-24's refusal below ("
         + _EMISSION

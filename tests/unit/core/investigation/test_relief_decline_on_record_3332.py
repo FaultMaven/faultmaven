@@ -9,7 +9,8 @@ case and rejects every relief offer (a MITIGATION, or a workaround downgraded
 to DIAGNOSTIC) that awaited an answer before that response, never one it
 minted, and RELIEF DECLINED renders it beside ``<pending_action>`` on every
 turn. Beside an acceptance in the same response that registers, or is held
-with a hold turn's solutions and can register, or on an accepted mitigation,
+on a hold turn, on a record not accepted, beside a MITIGATION pending, a held
+workaround or a pending downgraded workaround, or on an accepted mitigation,
 the decline changes nothing. Driven through the real
 ``_apply_investigation_updates``; no live LLM.
 """
@@ -23,6 +24,7 @@ from faultmaven.core.investigation.milestone_engine.milestone_inference import (
     validate_reasoning_first,
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     is_workaround_downgrade,
 )
 from faultmaven.core.investigation.milestone_engine.statement_revision import (
@@ -344,7 +346,7 @@ async def test_a_decline_leaves_an_offer_already_reported_carried_out():
 
 
 @pytest.mark.parametrize("settled", [False, True])
-async def test_a_held_acceptance_that_cannot_register_does_not_block_the_line(
+async def test_a_decline_beside_a_held_acceptance_on_an_accepted_record_is_refused(
     settled,
 ):
     """Delta item 3: on an accepted record a held acceptance cannot register
@@ -370,6 +372,78 @@ async def test_a_held_acceptance_that_cannot_register_does_not_block_the_line(
     assert "the same response accepts the mitigation" not in text
     assert ("the mitigation is accepted and settled" in text) is settled
     assert ("set mitigation_disposition proceed_unmitigated" in text) is not settled
+
+
+def _config_change() -> SolutionToAdd:
+    return SolutionToAdd(
+        solution_type="config_change",
+        description="raise pool size",
+        estimated_impact="x",
+        risks="y",
+    )
+
+
+async def test_a_held_acceptance_beside_a_downgraded_workaround_keeps_its_report():
+    """Exception finding 1: on a hold turn the replay stamps the downgraded
+    workaround the held acceptance reports carrying out (INV-49), so the
+    decline beside it rejects nothing and the report survives."""
+    engine, case = revision._engine(), revision._case()
+    offer = _pending()[0].proposed_actions[0]
+    offer.action_type = InvestigationActionType.DIAGNOSTIC
+    offer.downgrade_reason = NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON
+    case.proposed_actions.append(offer)
+    dsu = revision._revision_turn_with_cause_work()
+    dsu.solutions_to_add = [_config_change()]
+    dsu.milestones = MilestoneUpdates(relief="declined", mitigation_accepted=True)
+    hold_turn = case.current_turn
+    meta = await revision._apply(engine, case, dsu)
+    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
+
+    assert case.progress.relief_declined_in_turn is None
+    assert (offer.state, offer.declined_in_turn) == ("pending", None)
+    assert (
+        _feedback(meta).count(
+            f"{_NOT_RECORDED}: the same response accepts the mitigation"
+        )
+        == 1
+    )
+
+    case.current_turn = 5
+    await confirm_revision(engine.responses, case, {}, via=AnswerVia.CLICK)
+    assert (offer.state, offer.reported_done_in_turn) == ("pending", hold_turn)
+
+
+async def test_a_held_acceptance_with_nothing_to_register_leaves_the_decline():
+    """Exception finding 4: a held non-workaround solution, no MITIGATION
+    pending and no downgraded workaround: the held acceptance registers
+    nothing, so the decline records."""
+    engine, case = revision._engine(), revision._case()
+    dsu = revision._revision_turn_with_cause_work()
+    dsu.solutions_to_add = [_config_change()]
+    dsu.milestones = MilestoneUpdates(relief="declined", mitigation_accepted=True)
+    meta = await revision._apply(engine, case, dsu)
+    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
+    assert not case.progress.mitigation, "premise: no accepted record"
+
+    assert case.progress.relief_declined_in_turn == case.current_turn
+    assert _NOT_RECORDED not in _feedback(meta)
+
+
+async def test_a_ref_to_a_declined_downgraded_workaround_says_to_file_evidence():
+    """Exception finding 2: a re-proposal with no symptom row is downgraded
+    again, so the refusal names filing the evidence first."""
+    eng, (case, _shown) = _engine(), _pending()
+    offer = await _downgraded(eng, case)
+    await _turn(eng, case, 7, relief="declined")
+    meta = await _turn(
+        eng, case, 8, solution_accepted=True, accepted_action_ref=offer.action_id
+    )
+    assert (
+        f"{offer.action_id}, a DIAGNOSTIC (declined: to take it up, re-propose it "
+        "and set mitigation_accepted in the same response); first file "
+        "SYMPTOM_EVIDENCE for what you find, or the re-proposal is downgraded "
+        "again." in _feedback(meta)
+    )
 
 
 async def test_a_ref_to_a_declined_downgraded_workaround_says_it_was_declined():
