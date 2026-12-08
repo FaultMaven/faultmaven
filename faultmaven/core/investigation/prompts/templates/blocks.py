@@ -507,8 +507,8 @@ defensive fix if it is kept, never the remediation.
 When the data to go further cannot be obtained, say what is missing. If the
 problem is verified, no revised statement awaits confirmation, it does not
 stand as a false alarm, it is still hurting users now, no fix or mitigation
-is pending, accepted or in place, and the user has not declined relief since
-this gap arose, propose relief that intercepts the deepest state the user
+is pending, accepted or in place, and no RELIEF DECLINED line shows a decline
+of relief since this gap arose, propose relief that intercepts the deepest state the user
 can act on: a mitigation (`solution_type: workaround`) that states its limits
 and risks and that root-cause work continues.
 When nothing on the user's side can eliminate the problem permanently (its

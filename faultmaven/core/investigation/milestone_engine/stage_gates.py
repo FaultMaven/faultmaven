@@ -1284,6 +1284,20 @@ def is_workaround_downgrade(action: Any) -> bool:
     return action.downgrade_reason == NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON
 
 
+def is_relief_offer(action: Any) -> bool:
+    """A MITIGATION, or a workaround 3D downgraded: what a relief decline
+    rejects and the fallback holds relief on (#3332)."""
+    return action.action_type == InvestigationActionType.MITIGATION or (
+        is_workaround_downgrade(action)
+    )
+
+
+def awaits_answer(action: Any) -> bool:
+    """Pending, and not a change the user already reported carrying out
+    (INV-49): what ``<pending_action>`` renders and a relief decline rejects."""
+    return action.state == "pending" and action.reported_done_in_turn is None
+
+
 def _stamp_report(
     case: Case, action: Any, metadata: dict[str, Any], turn: int, carried: bool
 ) -> Optional[int]:
@@ -1359,6 +1373,18 @@ def _refuse_fix_ref(
 def _what_is_named(action: Any) -> str:
     """How a refusal describes the action a ref names."""
     what = f"{action.action_id}, a {action.action_type.value.upper()}"
+    if action.state == "rejected":
+        again = (
+            "; a re-proposal is downgraded again while the case has no "
+            "SYMPTOM_EVIDENCE"
+            if is_workaround_downgrade(action)
+            else ""
+        )
+        return what + (
+            " (declined: to take it up, re-propose it and set "
+            "mitigation_accepted in the same response)"
+            f"{again}"
+        )
     if action.action_type == InvestigationActionType.MITIGATION:
         return what + " (set mitigation_accepted for it)"
     if action.downgrade_reason:
@@ -2419,6 +2445,78 @@ def _apply_stage_gate_signals(
             and "mitigation_disposed" in settled
             and p.mitigation.disposition == DECLARED_STABLE,
         )
+
+    if getattr(m, "relief", None) == "declined":
+        _record_relief_decline(case, metadata, minted=proposals)
+
+
+def _record_relief_decline(
+    case: Case,
+    metadata: dict[str, Any],
+    *,
+    minted: Sequence[Any],
+) -> None:
+    """The user's decline of relief, on the case's record (#3332), offered or
+    not: its one writer. Every relief offer (``is_relief_offer``) that awaited
+    an answer (``awaits_answer``) before this response is ``rejected``, never
+    one the response minted. Not a milestone: never held or replayed, applied
+    on a hold turn and a false-alarm turn. A held acceptance is a
+    ``mitigation_accepted`` any bundle staged on the open revision carries,
+    this response's or an earlier one's. Changes nothing, with one line,
+    beside an acceptance in the same response that registers; beside a held
+    acceptance on a record not accepted, with a MITIGATION pending or a
+    WORKAROUND staged; or on an accepted mitigation. Beside any other held
+    acceptance it records, and leaves pending the one action
+    ``_downgraded_workaround`` returns, which the replay stamps (INV-49)."""
+    p = case.progress
+    accepted = p.mitigation is not None and p.mitigation.accepted
+    revision = pending_revision(case)
+    staged = [
+        b.updates
+        for b in (revision.staged if revision is not None else ())
+        if (b.updates.get("milestones") or {}).get("mitigation_accepted")
+    ]
+    held_accept = (
+        bool(staged)
+        and not accepted
+        and (
+            any(
+                a.state == "pending"
+                and a.action_type == InvestigationActionType.MITIGATION
+                for a in case.proposed_actions
+            )
+            or any(
+                s.get("solution_type") == SolutionType.WORKAROUND
+                for b in revision.staged
+                for s in b.updates.get("solutions_to_add") or ()
+            )
+        )
+    )
+    if "mitigation_accepted" in metadata["milestones_completed"]:
+        why = "the same response accepts the mitigation (mitigation_accepted)"
+    elif held_accept:
+        why = "a held mitigation_accepted registers when the revision is confirmed"
+    elif accepted:
+        why = "the mitigation is accepted" + (
+            " and settled"
+            if p.mitigation.settled
+            else "; to go on without it, set mitigation_disposition "
+            "proceed_unmitigated"
+        )
+    else:
+        p.relief_declined_in_turn = case.current_turn
+        kept = _downgraded_workaround(case) if staged else None
+        for action in case.proposed_actions:
+            if (
+                awaits_answer(action)
+                and is_relief_offer(action)
+                and action is not kept
+                and not any(action is new for new in minted)
+            ):
+                action.state = "rejected"
+                action.declined_in_turn = case.current_turn
+        return
+    _add_system_feedback(metadata, f"SYSTEM: relief declined was not recorded: {why}.")
 
 
 def _mitigation_verify_refusal(case: Case) -> Optional[dict[str, Any]]:

@@ -218,7 +218,7 @@ The agent proposes a concrete action (command, config change, rollback). The use
 
 There is no separate confirmation turn. The agent proposes, the user acts (or doesn't), and the system infers.
 
-**Urgency handling**: Relief does not wait for the cause (lifecycle §2.1 Axis B, §2.3). Once the problem is verified, while it is hurting users or production now (`SEVERITY` `CRITICAL` or `HIGH` with `TEMPORAL_STATE` `ongoing` in `<problem_context>`, recorded once when the problem is confirmed, read with what the user has reported since) and no fix in hand closes the gap this session, the agent offers a mitigation whatever the root-cause progress: "This is impacting production right now. I'd suggest [specific temp fix] to stabilize things while we investigate the root cause." The offer states its limits and risks and that root-cause work continues. It is not made while the symptom is unverified, under a revision or false-alarm hold, or while a mitigation awaits the user's answer, is accepted or is in place; a declined offer is recorded as a `user_context` journal entry and stands until a change after it (root-cause work stalls, or the user reports the impact has worsened), each change allowing one re-offer that names it.
+**Urgency handling**: Relief does not wait for the cause (lifecycle §2.1 Axis B, §2.3). Once the problem is verified, while it is hurting users or production now (`SEVERITY` `CRITICAL` or `HIGH` with `TEMPORAL_STATE` `ongoing` in `<problem_context>`, recorded once when the problem is confirmed, read with what the user has reported since) and no fix in hand closes the gap this session, the agent offers a mitigation whatever the root-cause progress: "This is impacting production right now. I'd suggest [specific temp fix] to stabilize things while we investigate the root cause." The offer states its limits and risks and that root-cause work continues. It is not made while the symptom is unverified, under a revision or false-alarm hold, or while a mitigation awaits the user's answer, is accepted or is in place; a decline of relief, offered or not, is recorded on the case by the stage gate (`progress.relief_declined_in_turn`; each relief offer that awaited an answer before it `rejected`: a MITIGATION, or a workaround downgraded to DIAGNOSTIC, pending and not reported carried out), rendered as `RELIEF DECLINED` on every turn, and stands until a change after it (root-cause work stalls, or the user reports the impact has worsened), each change allowing one re-offer that names it.
 
 ### 3.3 MITIGATION Stage
 
@@ -1135,6 +1135,9 @@ class ProposedAction(BaseModel):
     proposed_at: datetime                 # When the action was proposed (auto-set)
     proposed_in_turn: int                 # Turn number when proposed
     state: str                            # "pending" | "accepted" | "rejected" | "superseded"
+                                          # "rejected": a relief offer the user declined, written only
+                                          # by the stage gate's relief decline (#3332)
+    declined_in_turn: Optional[int]       # the turn of that decline
 ```
 
 The `action_type` is determined by the system when creating the ProposedAction from a SolutionToAdd:
