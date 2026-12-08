@@ -4,6 +4,7 @@ import logging
 from typing import Optional
 
 from faultmaven.core.investigation.kb_question import KbLookup, kb_lookup_verdict
+from faultmaven.core.investigation.milestone_engine.stage_gates import is_relief_offer
 from faultmaven.core.investigation.narration.prompt_state import (
     MILESTONES_OMITTED,
     PROGRESS_OMITTED,
@@ -39,7 +40,6 @@ from faultmaven.core.investigation.prompts.fence import (
 from faultmaven.modules.case.contracts import (
     Case,
     CaseState,
-    InvestigationActionType,
     ProblemStatus,
 )
 from faultmaven.utils.model_context import MIN_PROMPT_BUDGET
@@ -782,14 +782,14 @@ _RELIEF = "fallback relief"
 
 def fallback_relief_line(case: Case, fold: NarrationFold) -> str:
     """The relief rule from the record and the case's offers (#3319): this
-    prompt renders no ``<pending_action>`` or conversation. Every MITIGATION
-    proposed stays in ``proposed_actions``, and a decline of relief is on the
+    prompt renders no ``<pending_action>`` or conversation. Every relief offer
+    (``is_relief_offer``: a MITIGATION, or a workaround downgraded to
+    DIAGNOSTIC) stays in ``proposed_actions``, and a decline of relief is on the
     record (``relief_declined_in_turn``, #3332), never read from the journal."""
     outcome = fold.outcome(_RELIEF)
     if outcome is None:
         return f"RELIEF: {PROGRESS_OMITTED} Do not offer relief on this reduced turn."
-    kinds = {a.action_type for a in case.proposed_actions or []}
-    if outcome.mitigation or InvestigationActionType.MITIGATION in kinds:
+    if outcome.mitigation or any(map(is_relief_offer, case.proposed_actions or [])):
         return "RELIEF: a mitigation was offered on this case; it may await the user's answer, have been declined, or be accepted or in place, so do not offer relief again on this reduced turn."
     declined = case.progress.relief_declined_in_turn
     if declined is not None:

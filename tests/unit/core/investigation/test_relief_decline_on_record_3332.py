@@ -5,9 +5,13 @@ The relief rule recorded a decline as a ``user_context`` journal entry, the
 first channel the prompt cuts, while the declined MITIGATION stayed
 ``pending`` and kept rendering as awaiting an answer. Now the model sets
 ``milestones.relief: declined``; the stage gate alone records the turn on the
-case and rejects every MITIGATION pending before that response, and RELIEF
-DECLINED renders it beside ``<pending_action>`` on every turn. Driven through
-the real ``_apply_investigation_updates``; no live LLM.
+case and rejects every relief offer (a MITIGATION, or a workaround downgraded
+to DIAGNOSTIC) that awaited an answer before that response, never one it
+minted, and RELIEF DECLINED renders it beside ``<pending_action>`` on every
+turn. Beside an acceptance in the same response that registers, or is held
+with a hold turn's solutions and can register, or on an accepted mitigation,
+the decline changes nothing. Driven through the real
+``_apply_investigation_updates``; no live LLM.
 """
 
 import re
@@ -17,6 +21,9 @@ import pytest
 from faultmaven.core.investigation.cause_assurance import has_actionable_solution
 from faultmaven.core.investigation.milestone_engine.milestone_inference import (
     validate_reasoning_first,
+)
+from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    is_workaround_downgrade,
 )
 from faultmaven.core.investigation.milestone_engine.statement_revision import (
     confirm_revision,
@@ -32,6 +39,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
 )
 from faultmaven.core.investigation.prompts.templates.fallback import (
     fallback_relief_line,
+    get_fallback_prompt_for_case,
 )
 from faultmaven.core.investigation.schemas import (
     InvestigationResponse_Diagnosis,
@@ -307,6 +315,89 @@ async def test_a_decline_rejects_a_downgraded_workaround():
         "RELIEF DECLINED: the user declined relief at turn 7, the relief offered "
         "at turn 6: drain the primary and serve reads from cache"
     ]
+
+
+async def _downgraded(eng, case) -> object:
+    """A workaround offered at 6 with no symptom row: downgraded (3D)."""
+    case.proposed_actions.clear()
+    case.evidence.clear()
+    await _turn(eng, case, 6, solutions=[_workaround()])
+    (offer,) = case.proposed_actions
+    assert is_workaround_downgrade(offer), "premise"
+    return offer
+
+
+async def test_a_decline_leaves_an_offer_already_reported_carried_out():
+    """Delta item 1: an offer the user reported carrying out awaits no
+    answer, so the decline records itself and rejects nothing."""
+    eng, (case, _shown) = _engine(), _pending()
+    offer = await _downgraded(eng, case)
+    await _turn(eng, case, 7, mitigation_accepted=True)
+    assert offer.reported_done_in_turn == 7, "premise: recorded as carried out"
+
+    await _turn(eng, case, 8, relief="declined")
+    assert case.progress.relief_declined_in_turn == 8
+    assert (offer.state, offer.declined_in_turn) == ("pending", None)
+    assert _declined_line(_prompt(case)) == [
+        "RELIEF DECLINED: the user declined relief at turn 8"
+    ]
+
+
+@pytest.mark.parametrize("settled", [False, True])
+async def test_a_held_acceptance_that_cannot_register_does_not_block_the_line(
+    settled,
+):
+    """Delta item 3: on an accepted record a held acceptance cannot register
+    (INV-24), so the decline gets the accepted record's line. The revision is
+    staged on an unsettled record (a settled one refuses it), and the record
+    settles while the revision waits."""
+    engine, case = revision._engine(), revision._case()
+    case.progress.mitigation = MitigationRecord(proposed_at_turn=2, accepted=True)
+    await revision._apply(engine, case, revision._revision_turn_with_cause_work())
+    if settled:
+        case.progress.mitigation.disposition = "declared_stable"
+    case.current_turn = 5
+    dsu = _DSU(
+        solutions_to_add=[_workaround()],
+        milestones=MilestoneUpdates(relief="declined", mitigation_accepted=True),
+    )
+    meta = await revision._apply(engine, case, dsu)
+    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
+
+    assert case.progress.relief_declined_in_turn is None
+    text = _feedback(meta)
+    assert text.count(_NOT_RECORDED) == 1
+    assert "the same response accepts the mitigation" not in text
+    assert ("the mitigation is accepted and settled" in text) is settled
+    assert ("set mitigation_disposition proceed_unmitigated" in text) is not settled
+
+
+async def test_a_ref_to_a_declined_downgraded_workaround_says_it_was_declined():
+    """Delta item 4: its ENGINE_NOTE no longer renders, so the refusal says
+    it was declined."""
+    eng, (case, _shown) = _engine(), _pending()
+    offer = await _downgraded(eng, case)
+    await _turn(eng, case, 7, relief="declined")
+    meta = await _turn(
+        eng, case, 8, solution_accepted=True, accepted_action_ref=offer.action_id
+    )
+    text = _feedback(meta)
+    assert (
+        f"{offer.action_id}, a DIAGNOSTIC (declined: to take it up, re-propose it "
+        "and set mitigation_accepted in the same response)" in text
+    )
+    assert "see its ENGINE_NOTE" not in text
+
+
+async def test_the_fallback_holds_relief_on_a_downgraded_workaround():
+    """Delta item 5: a downgraded workaround is a relief offer, so the
+    reduced turn holds relief on it with the held-by-offer line."""
+    eng, (case, _shown) = _engine(), _pending()
+    await _downgraded(eng, case)
+    line = fallback_relief_line(case, NarrationFold(case))
+    assert line.startswith("RELIEF: a mitigation was offered on this case")
+    prompt = get_fallback_prompt_for_case(case, "what now?")
+    assert [ln for ln in prompt.splitlines() if ln.startswith("RELIEF:")] == [line]
 
 
 async def test_a_decline_is_no_milestone():

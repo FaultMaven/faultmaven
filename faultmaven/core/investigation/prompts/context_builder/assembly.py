@@ -15,6 +15,7 @@ from faultmaven.core.investigation.kb_question import (
     take_over_pushed,
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    awaits_answer,
     is_relief_offer,
     is_workaround_downgrade,
 )
@@ -137,15 +138,9 @@ def _if_carried_out(action: Any, fold: NarrationFold) -> str:
     )
 
 
-def renders_as_pending(action: Any) -> bool:
-    """Whether ``<pending_action>`` may render the action: pending, and not
-    a change the user already reported carrying out (INV-49)."""
-    return action.state == "pending" and action.reported_done_in_turn is None
-
-
 def relief_declined_line(case: Case) -> str:
     """RELIEF DECLINED, from the record (#3332), while a decline is on it, no
-    relief offer renders as pending and the mitigation is not accepted; else
+    relief offer awaits an answer and the mitigation is not accepted; else
     "". Names the offer declined at that turn, when one was, by its turn and
     bounded description."""
     turn = case.progress.relief_declined_in_turn
@@ -154,7 +149,7 @@ def relief_declined_line(case: Case) -> str:
     if (
         turn is None
         or (record is not None and record.accepted)
-        or any(renders_as_pending(a) for a in offers)
+        or any(awaits_answer(a) for a in offers)
     ):
         return ""
     line = f"RELIEF DECLINED: the user declined relief at turn {turn}"
@@ -1302,7 +1297,7 @@ def build_investigation_context(
     # its state (INV-49): it renders in <user_changes> instead.
     pending_action_str = ""
     if case.proposed_actions:
-        pending = [a for a in case.proposed_actions if renders_as_pending(a)]
+        pending = [a for a in case.proposed_actions if awaits_answer(a)]
         compliance_bearing = [
             a
             for a in pending
