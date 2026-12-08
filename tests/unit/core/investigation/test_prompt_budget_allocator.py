@@ -913,7 +913,9 @@ def test_given_tools_gates_on_capability():
     "provider, model",
     [("anthropic", "claude-sonnet-4-6"), ("LLMRouter", None)],
 )
-def test_target_tokens_is_a_hard_cap_on_the_assembled_prompt(provider, model):
+def test_target_tokens_is_a_hard_cap_on_the_assembled_prompt(
+    provider, model, monkeypatch
+):
     """#614: the tool loop re-assembles the base at the room left beside its
     system instruction and tools payload, so ``target_tokens`` must hold as a
     HARD cap in the named provider's estimator — through the main template
@@ -923,7 +925,15 @@ def test_target_tokens_is_a_hard_cap_on_the_assembled_prompt(provider, model):
     tokenizer-backed DA provider, ``len // 4`` for the router."""
     import re
 
+    from faultmaven.core.investigation.prompts import fence
     from faultmaven.utils.token_estimation import estimate_tokens
+
+    # A random fence token moves the cl100k count of this fixture by about 60
+    # tokens, and at its size that decides whether an evidence item fits: pin
+    # it, so the renders compared below differ only in what the cap changes.
+    monkeypatch.setattr(
+        fence.secrets, "token_hex", lambda n: ("0123456789abcdef" * 4)[: 2 * n]
+    )
 
     def _unfenced(prompt: str) -> str:
         # The fence token and the render time differ per render; nothing else.
