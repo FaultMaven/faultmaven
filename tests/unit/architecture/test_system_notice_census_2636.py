@@ -112,14 +112,12 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
     (_SG, "decide_fix_acceptance"): (1, "a ref without solution_accepted: " + _ORDER),
     (_SG, "_record_relief_decline"): (
         1,
-        "a relief decline refused beside a mitigation_accepted in the same "
-        "response that registers, or is held on a hold turn, on a record not "
-        "accepted, beside a MITIGATION pending, a held workaround or a pending "
-        "downgraded workaround ("
+        "a relief decline refused beside a mitigation_accepted that registers "
+        "in the same response ("
         + _ORDER
-        + "), or on an accepted mitigation record, as INV-24's refusal below ("
-        + _EMISSION
-        + ", #3332)",
+        + "), or beside one held on the open revision, on a record not accepted, "
+        "with a MITIGATION pending or a WORKAROUND staged, or on an accepted "
+        "mitigation record, as INV-24's refusal below (" + _EMISSION + ", #3332)",
     ),
     (_SG, "_apply_stage_gate_signals"): (
         3,

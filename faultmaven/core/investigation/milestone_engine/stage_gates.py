@@ -1375,8 +1375,8 @@ def _what_is_named(action: Any) -> str:
     what = f"{action.action_id}, a {action.action_type.value.upper()}"
     if action.state == "rejected":
         again = (
-            "; first file SYMPTOM_EVIDENCE for what you find, or the "
-            "re-proposal is downgraded again"
+            "; a re-proposal is downgraded again while the case has no "
+            "SYMPTOM_EVIDENCE"
             if is_workaround_downgrade(action)
             else ""
         )
@@ -2447,7 +2447,7 @@ def _apply_stage_gate_signals(
         )
 
     if getattr(m, "relief", None) == "declined":
-        _record_relief_decline(case, metadata, minted=proposals, held=held or ())
+        _record_relief_decline(case, metadata, minted=proposals)
 
 
 def _record_relief_decline(
@@ -2455,21 +2455,29 @@ def _record_relief_decline(
     metadata: dict[str, Any],
     *,
     minted: Sequence[Any],
-    held: Sequence[Any],
 ) -> None:
     """The user's decline of relief, on the case's record (#3332), offered or
     not: its one writer. Every relief offer (``is_relief_offer``) that awaited
     an answer (``awaits_answer``) before this response is ``rejected``, never
     one the response minted. Not a milestone: never held or replayed, applied
-    on a hold turn and a false-alarm turn. Changes nothing, with one line,
-    beside an acceptance in the same response that registers, or is held on
-    a hold turn, on a record not accepted, beside a MITIGATION pending, a
-    workaround among ``held`` or a pending downgraded workaround (whose report
-    the replay stamps), or on an accepted mitigation."""
+    on a hold turn and a false-alarm turn. A held acceptance is a
+    ``mitigation_accepted`` any bundle staged on the open revision carries,
+    this response's or an earlier one's. Changes nothing, with one line,
+    beside an acceptance in the same response that registers; beside a held
+    acceptance on a record not accepted, with a MITIGATION pending or a
+    WORKAROUND staged; or on an accepted mitigation. Beside any other held
+    acceptance it records, and leaves pending the one action
+    ``_downgraded_workaround`` returns, which the replay stamps (INV-49)."""
     p = case.progress
     accepted = p.mitigation is not None and p.mitigation.accepted
+    revision = pending_revision(case)
+    staged = [
+        b.updates
+        for b in (revision.staged if revision is not None else ())
+        if (b.updates.get("milestones") or {}).get("mitigation_accepted")
+    ]
     held_accept = (
-        "mitigation_accepted" in (metadata.get("staged_gate_signals") or ())
+        bool(staged)
         and not accepted
         and (
             any(
@@ -2477,12 +2485,17 @@ def _record_relief_decline(
                 and a.action_type == InvestigationActionType.MITIGATION
                 for a in case.proposed_actions
             )
-            or any(s.solution_type == SolutionType.WORKAROUND for s in held)
-            or _downgraded_workaround(case) is not None
+            or any(
+                s.get("solution_type") == SolutionType.WORKAROUND
+                for b in revision.staged
+                for s in b.updates.get("solutions_to_add") or ()
+            )
         )
     )
-    if held_accept or "mitigation_accepted" in metadata["milestones_completed"]:
+    if "mitigation_accepted" in metadata["milestones_completed"]:
         why = "the same response accepts the mitigation (mitigation_accepted)"
+    elif held_accept:
+        why = "a held mitigation_accepted registers when the revision is confirmed"
     elif accepted:
         why = "the mitigation is accepted" + (
             " and settled"
@@ -2492,10 +2505,12 @@ def _record_relief_decline(
         )
     else:
         p.relief_declined_in_turn = case.current_turn
+        kept = _downgraded_workaround(case) if staged else None
         for action in case.proposed_actions:
             if (
                 awaits_answer(action)
                 and is_relief_offer(action)
+                and action is not kept
                 and not any(action is new for new in minted)
             ):
                 action.state = "rejected"
