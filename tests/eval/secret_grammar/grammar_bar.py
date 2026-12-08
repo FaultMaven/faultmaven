@@ -430,11 +430,56 @@ def _judged(seed: int, n: int) -> list:
     return out
 
 
+#: #3303's URL census, drawn at random: a scheme, a separator spelling (every
+#: other '/' spelt alike), a userinfo, a host and an enclosing context; and,
+#: as often, an authority with no userinfo whose port or path holds what a
+#: userinfo reading could take for a password (the over-read class).
+_URL_SCHEMES = ["postgres", "postgresql+psycopg2", "redis", "mongodb+srv", "https",
+                "s3a", "ftp", "HTTPS", "git+https", "x-https", "smb", "ssh"]  # fmt: skip
+_URL_SPELLINGS = [("://", "/"), (":\\/\\/", "\\/"), (":\\\\/\\\\/", "\\\\/"),
+                  ("\\u003a\\/\\/", "\\/"), (":/\\/", "/"), (":\\//", "/")]  # fmt: skip
+_URL_PASS = ["Pr0dPassw0rd", "S3cond-Pw9z", "x", "<pw>", "${DB_PASS}", "p%40ss", "a/b",
+             "ab@cd", "ab:cd", "ab?cd", "ab#cd", "ab,cd", "ab;cd", "pw$x", "123/Pr0d"]  # fmt: skip
+_URL_USERS = ["u", "", "me@x.io", "AKIAIOSFODNN7EXAMPLE", "[abc", "app_user", "${USER}"]
+_URL_HOSTS = ["db", "db:5432/app", "[::1]:5432", "10.0.0.5", "/db?host=/run/pg", "",
+              "?host=/run", "#f", "'db'", "%2Ftmp%2Fs.sock/db", "h1:27017,h2:27017/db",
+              "\\db.x", "h/x9@h2", "cache?auth=Pr0d"]  # fmt: skip
+_URL_PORTS = ["443", "${PORT}", "$PORT", "{port}", "<port>", "org", "share", "3000:3001",
+              "name"]  # fmt: skip
+_URL_PATHS = ["/@vite/client", "/users/@me", "/repo.git@v1", "/key@v", "/dir/f@2x.png",
+              "/maps/@37.7,-122.4,15z", "/v1,OWNER=ops@example.com", "/"]  # fmt: skip
+_URL_WRAPS = ["{}", "x {} y", 'X="{}"', "X='{}'", '{{"u": "{}"}}', "`{}`", "({})", "<{}>",
+              "[db]({})", "see {}.", "{}, then", "url: {}", 'X="{},{}"', "{} {}", "{};{}",
+              '["{}", "{}"]', 'X="redis://:${{P}}@cache,{}"', "{}\n{}"]  # fmt: skip
+
+
+def _urls(seed: int, n: int) -> list:
+    rng, out = random.Random(seed), []
+
+    def url() -> str:
+        sep, slash = rng.choice(_URL_SPELLINGS)
+        if rng.random() < 0.5:
+            port, path = rng.choice(_URL_PORTS), rng.choice(_URL_PATHS)
+            authority = rng.choice(["localhost", "h.example.com", "github.com"])
+            rest = f"{authority}:{port}{path}"
+        else:
+            user, password = rng.choice(_URL_USERS), rng.choice(_URL_PASS)
+            info = password if rng.random() < 0.1 else f"{user}:{password}"
+            rest = f"{info}@{rng.choice(_URL_HOSTS)}"
+        return rng.choice(_URL_SCHEMES) + sep + rest.replace("/", slash)
+
+    for _ in range(n):
+        wrap = rng.choice(_URL_WRAPS)
+        out.append(wrap.format(*(url() for _ in range(wrap.count("{}")))))
+    return out
+
+
 def fuzz(seed: int, n: int = 3000) -> dict:
     """Each family's texts, each raw and JSON-escaped once and twice:
     ``critique``, the round-134 critique's with #3212's and #3229's (#3257's
     16,575 at seed 12, unchanged by the families after it); ``lists``,
-    ``vendor`` and ``judged`` (#3272), 2,250 each per seed."""
+    ``vendor`` and ``judged`` (#3272), 2,250 each per seed; ``urls`` (#3303),
+    3,000 per seed."""
     families = {
         "critique": _critic(seed, n)
         + _swallowing(seed, n // 4)
@@ -443,6 +488,7 @@ def fuzz(seed: int, n: int = 3000) -> dict:
         "lists": _lists(seed, n // 4),
         "vendor": _vendor(seed, n // 4),
         "judged": _judged(seed, n // 4),
+        "urls": _urls(seed, n // 3),
     }
     return {
         family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]

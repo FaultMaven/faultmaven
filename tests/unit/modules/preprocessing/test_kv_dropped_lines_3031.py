@@ -150,7 +150,11 @@ KEPT = [
         (["sk-proj4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1"], ["[REDACTED]"], 1),
         (PEM, ["[REDACTED]"] * 4, 1),
         ([f"Authorization: Bearer {JWT}"], ["Authorization: Bearer [REDACTED]"], 1),
-        (["conn: postgres://app:hunter2pass@db:5432/app"], ["conn: [REDACTED]/app"], 1),
+        (
+            ["conn: postgres://app:hunter2pass@db:5432/app"],
+            ["conn: [REDACTED]db:5432/app"],
+            1,
+        ),
         (
             ['"password": "hunter2"', "- password: hunter2"],
             ['"password": "[REDACTED]"', "- password: [REDACTED]"],

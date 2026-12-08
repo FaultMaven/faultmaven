@@ -1,6 +1,474 @@
 {
- "accepted": {},
- "base": "912b37aa29107755fceb7f73287cbe1ad0f8a591 fix(preprocessing): a date the content states is not when it was observed (part of #3321) (#3324)",
+ "accepted": {
+  "19f7ed46f1663551": {
+   "direction": "strict",
+   "identity": "row:URL_READ_BY_THE_BUILD[0]@6e833b7faa5edbac",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "24f2bbb74231e83e": {
+   "direction": "strict",
+   "identity": "row:URL_READ_BY_THE_BUILD[1]@dc3480dfe097710f",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "37545ff5a34a3252": {
+   "direction": "lenient",
+   "identity": "row:URL_NAMED_LIMIT[2]@6eb40915cc7c669c",
+   "reason": "named limit (#3303 ruling, comment 7512708994): L4 / Q3 row, unread by a URL shape"
+  },
+  "732864233fa6f475": {
+   "direction": "strict",
+   "identity": "row:URL_NAMED_OVER_READ[0]@5c75d22c6945895a",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "a401d546e4f0560f": {
+   "direction": "strict",
+   "identity": "row:URL_NAMED_OVER_READ[3]@ac91a45897d756fb",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "ac312dfd980df718": {
+   "direction": "strict",
+   "identity": "row:URL_READ_BY_THE_BUILD[2]@8ff92c5dc06b2f49",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "b7807a8754297e3e": {
+   "direction": "strict",
+   "identity": "row:URL_READ_BY_THE_BUILD[13]@07d48b7ae7ff5294",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "b82c71617afb618e": {
+   "direction": "strict",
+   "identity": "row:URL_READ_BY_THE_BUILD[7]@58d7fe6a51b47ace",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "c139871627b4209d": {
+   "direction": "strict",
+   "identity": "row:URL_NAMED_OVER_READ[1]@bf76f1c895169287",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "c89be3373272efb6": {
+   "direction": "lenient",
+   "identity": "row:URL_NAMED_LIMIT[9]@4c446c95ad80ff4b",
+   "reason": "named limit (#3303 ruling, comment 7512708994): L4 / Q3 row, unread by a URL shape"
+  },
+  "d56a83690d8ce3ec": {
+   "direction": "strict",
+   "identity": "row:URL_READ_BY_THE_BUILD[4]@925371619ee0690b",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "d859f6339f91215d": {
+   "direction": "retype",
+   "identity": "row:URL_READ_BY_THE_BUILD[3]@f14cf48a3ec9805d",
+   "reason": "retype (#3303 plan, comment 7512708994): the row's finding re-typed under the URL shape"
+  },
+  "e4c771d0e024c93e": {
+   "direction": "strict",
+   "identity": "row:URL_READ_BY_THE_BUILD[10]@253f9b32ea73fcd9",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "f7388f1d841f2460": {
+   "direction": "strict",
+   "identity": "row:URL_NAMED_OVER_READ[2]@c9533d9088adf886",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "f75b1a0a19a58c5b": {
+   "direction": "strict",
+   "identity": "row:URL_READ_BY_THE_BUILD[12]@f3a698ab914bc2f1",
+   "reason": "strict (#3303 plan, comment 7512708994): the build reads this row's credential"
+  },
+  "lenient:cell:credential:sep0:*sed": {
+   "direction": "lenient",
+   "moves": 112,
+   "names": "9ae9697e597af47562bc19bd1a1c6bfb6323431c215b7b2bf1abf3e6e90ecd86",
+   "real": 112,
+   "reason": "C/D (#3303 ruling, comment 7514970419): beside the sed, the retired reader's error moves to the credential's own line or goes with a placeholder token"
+  },
+  "lenient:cell:credential:sep1:*sed": {
+   "direction": "lenient",
+   "moves": 128,
+   "names": "d51e4553da01d3e1c0e80c0895b5e6a8655932fab5d9813933e61794a7128006",
+   "real": 128,
+   "reason": "C/D (#3303 ruling, comment 7514970419): beside the sed, the retired reader's error moves to the credential's own line or goes with a placeholder token"
+  },
+  "lenient:cell:credential:sep2:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "f918b77f75874288f45a75ad1a98df9d8922e3315eed6682c0e1aee1eb6a5e35",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:credential:sep3:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "00fbc1f25f8c0444e38068d636b3d1611eabbbe5fd1e2a192b8b22fa402a4a8d",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:credential:sep4:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "fe73a1eb43025e31faa461124f015b98931e1228eb4c3ce96e0f1cab6e3bf271",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:credential:sep5:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "28eb20e6065a02492b1cce89fc26f67ddba9beafafda29f97865eb63655b29a3",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:credential:sep6:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "4d1ff19aa216e72bbfd86de9f446d95f3ea9a8b6cb8508869a16e5331c2a3e37",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:credential:sep7:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "6227284ecafe767ffc35ec87278fee9a6396f5bef7c76ae17cf5b4a185ac71b0",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:credential:sep8:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "b43fc4b6f3c2b1a32eb06bf9b75704345c9e85e119e820a0af68edeaa9b49a73",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:database:sep0:*sed": {
+   "direction": "lenient",
+   "moves": 16,
+   "names": "d845ae3287f572f0664d677d1207a20ca3b9c95d184e1c239278a5f072371b88",
+   "real": 16,
+   "reason": "C/D (#3303 ruling, comment 7514970419): beside the sed, the retired reader's error moves to the credential's own line or goes with a placeholder token"
+  },
+  "lenient:cell:database:sep1:*sed": {
+   "direction": "lenient",
+   "moves": 32,
+   "names": "3207ce498be979c1b29a979fc26fc2b25efffa8562473a42e14c396eec7d4ac5",
+   "real": 32,
+   "reason": "C/D (#3303 ruling, comment 7514970419): beside the sed, the retired reader's error moves to the credential's own line or goes with a placeholder token"
+  },
+  "lenient:cell:database:sep2:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "f42ccb22d486ad7f8f44a129408045c1b8c559d17eb001834630f73b82416fb9",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:database:sep3:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "25015476635dfa855c1880bbea527ec24dc98ff0a7f1971e18d8f7016c14ea6b",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:database:sep4:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "3e191b5710591150d8cce7d37746b0de6cbb475cc7c89a9799f8ff9389eb7358",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:database:sep5:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "9dc30b6b4f29a4d9a0a086d352a1aa27b8f301f4addb72ba8808175277027e4d",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:database:sep6:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "6592fa223d0a12314cb490a448b98de890676a6ebb4a0c5fc1b9f58d34d8836d",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:database:sep7:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "6d0bae46594bfc517fd53a81ea7291fc970296924982cc3c6361bbd57ab554bb",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:cell:database:sep8:*": {
+   "direction": "lenient",
+   "moves": 160,
+   "names": "b848f94f89997595036814935139df73d8959359ced8c9d4f4a19937916c1c04",
+   "real": 160,
+   "reason": "Q1 (#3303 ruling, comment 7512708994): a separator spelling the triggers do not read is not read, alone or beside a URL they read"
+  },
+  "lenient:esc_quotehost": {
+   "direction": "lenient",
+   "moves": 42,
+   "names": "f028bf8bdc1f3dfb7bd889c9fb27a123e035528f09e86061a7772139a0ec875f",
+   "real": 6,
+   "reason": "E (#3303 ruling, comment 7514970419): a placeholder-token warning becomes a URL error"
+  },
+  "lenient:esc_x": {
+   "direction": "lenient",
+   "moves": 11860,
+   "names": "66d7032b6e89f6c6e37300eeb4cf5697c2a8da254ae64bace711974a1c07e392",
+   "real": 11860,
+   "reason": "Q3 (#3303 ruling, comment 7512708994): \\x3a/\\x40 beside a masking sed is a named limit, unread alone"
+  },
+  "lenient:list_ref2": {
+   "direction": "lenient",
+   "moves": 1310,
+   "names": "dbee497c14f5e02884e007d80659c1e9385be94f50e2d53a8ff42ae48be95e2b",
+   "real": 1310,
+   "reason": "A (#3303 ruling, comment 7514970419): a token inside a real URL password is reported once, under the URL's type; the line keeps E CREDENTIAL_URL"
+  },
+  "lenient:list_ref2b": {
+   "direction": "lenient",
+   "moves": 11535,
+   "names": "3d703f504ca95b372d280e0b6ae0861948362c17c76532246589e1881b825919",
+   "real": 11535,
+   "reason": "B/C (#3303 ruling, comment 7514970419): a URL second in a list gets its verdict alone"
+  },
+  "lenient:nouser": {
+   "direction": "lenient",
+   "moves": 45,
+   "names": "a6f0c7f7324b7c3dbdb03da5f460661deffae3034ac284da5b9ea3bac21a2146",
+   "real": 9,
+   "reason": "E (#3303 ruling, comment 7514970419): a placeholder-token warning becomes a URL error"
+  },
+  "lenient:seppw": {
+   "direction": "lenient",
+   "moves": 10027,
+   "names": "147a02d337a860f276bfc98d2834b6a2fe0af80418b5dae4b91cefb94e13d6da",
+   "real": 10027,
+   "reason": "L4 (#3303 ruling, comment 7512708994): a URL separator inside the password is a named limit"
+  },
+  "lenient:slashpw": {
+   "direction": "lenient",
+   "moves": 161,
+   "names": "e5e719728019732cad194fda126a1716c445bbb1b5ee603953b1925bc784e468",
+   "real": 9,
+   "reason": "E (#3303 ruling, comment 7514970419): a placeholder-token warning becomes a URL error"
+  },
+  "lenient:sock": {
+   "direction": "lenient",
+   "moves": 42,
+   "names": "ed1b45686084be628766d1431e11627c968c6bb15c24565a125a7cfe6cadc450",
+   "real": 6,
+   "reason": "E (#3303 ruling, comment 7514970419): a placeholder-token warning becomes a URL error"
+  },
+  "retype:esc_quotehost": {
+   "direction": "retype",
+   "moves": 1650,
+   "names": "80536b0b8a21a9127d93e95bb5fc3840f919af02b6a65260ac493fd20d7c9593",
+   "real": 1534,
+   "reason": "retype (#3303 plan, comment 7512708994): one finding re-typed under the URL shape that now reads it"
+  },
+  "retype:esc_sed2": {
+   "direction": "retype",
+   "moves": 11956,
+   "names": "9c9987594800759fc4aa9625d0215289d44d127db4ddf719cd86b73d2dd68209",
+   "real": 11956,
+   "reason": "retype (#3303 plan, comment 7512708994): one finding re-typed under the URL shape that now reads it"
+  },
+  "retype:list_ref2b": {
+   "direction": "retype",
+   "moves": 54,
+   "names": "3731c7e8cb0b8a403adf02239d69c76df1b498162eb1176d9fa5191834060d63",
+   "real": 54,
+   "reason": "retype (#3303 plan, comment 7512708994): one finding re-typed under the URL shape that now reads it"
+  },
+  "retype:nouser": {
+   "direction": "retype",
+   "moves": 1426,
+   "names": "025d03b5350cd2c62dc66a2ec93bed3b03a47c27d446a15eb58b7f3169859d51",
+   "real": 1310,
+   "reason": "retype (#3303 plan, comment 7512708994): one finding re-typed under the URL shape that now reads it"
+  },
+  "retype:seppw": {
+   "direction": "retype",
+   "moves": 1349,
+   "names": "a4b03c966c64eff0bbc22ee6df9ad11c6a19576a5f273b3fd004f824baebb5e6",
+   "real": 1349,
+   "reason": "retype (#3303 plan, comment 7512708994): one finding re-typed under the URL shape that now reads it"
+  },
+  "retype:slashpw": {
+   "direction": "retype",
+   "moves": 1364,
+   "names": "61d617d872010fe8f8a78d30029ed764020c1b0b2de6016588c18bc10c7f2b16",
+   "real": 1364,
+   "reason": "retype (#3303 plan, comment 7512708994): one finding re-typed under the URL shape that now reads it"
+  },
+  "retype:sock": {
+   "direction": "retype",
+   "moves": 1650,
+   "names": "336af41b78828e20b165275c47a66df4f6377408ca2e73a8fa71dc35ca3b0163",
+   "real": 1534,
+   "reason": "retype (#3303 plan, comment 7512708994): one finding re-typed under the URL shape that now reads it"
+  },
+  "strict:atslash": {
+   "direction": "strict",
+   "moves": 1549,
+   "names": "b34186330e930694dca6ee68f5f3c1d6b95aa734abecd948f2d68e1443dc485c",
+   "real": 1549,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:cell:credential:sep0:*": {
+   "direction": "strict",
+   "moves": 152,
+   "names": "062381c8e70451ea8855d19ee6b253a92e45830c2835f984ca65cc4d3adc3ad3",
+   "real": 64,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:cell:credential:sep1:*": {
+   "direction": "strict",
+   "moves": 144,
+   "names": "c4136d67cca19c60e79d5484061d1c77413695a4919e14db37ec65b22a603ec6",
+   "real": 64,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:cell:credential:sep4:*": {
+   "direction": "strict",
+   "moves": 224,
+   "names": "3c2fcad7fd27ffe244b611956729b3d6357dcbd3bf5847b3c3156911c2d08393",
+   "real": 96,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:cell:database:sep4:*": {
+   "direction": "strict",
+   "moves": 224,
+   "names": "a2f433123d7edbb29d4b8fdcb28c696ae5705239fb9ae922005e5862e762be33",
+   "real": 96,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:esc_quotehost": {
+   "direction": "strict",
+   "moves": 9844,
+   "names": "99e3b403f4418363e5187bd71d103c8881405d10517bc1092369a6235d782ac7",
+   "real": 3697,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:list_ref2": {
+   "direction": "strict",
+   "moves": 10279,
+   "names": "42e8d846b1d27da3d672ac6ff91b0e7a5da7e95626f8417db9de296fbb3fbd48",
+   "real": 9711,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:nouser": {
+   "direction": "strict",
+   "moves": 10064,
+   "names": "2becd1a9315ea7987e0c1f12a8925bf1889c9ca79b3562bf85f0f92574793193",
+   "real": 3918,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:query": {
+   "direction": "strict",
+   "moves": 1548,
+   "names": "0a5b3e8a39ffc5b8d0a0ec15e46d2e64fa5ff027bebfed21235edc1447060d0b",
+   "real": 1396,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:slashpw": {
+   "direction": "strict",
+   "moves": 10065,
+   "names": "bb9958db09f641cf444221be86e4a09a51beafe75872a6962b2d5c5aa41a8d6b",
+   "real": 3918,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "strict:sock": {
+   "direction": "strict",
+   "moves": 9844,
+   "names": "aa5fd2cd782587291800f32f024222eb936eea83118bed8a2ce7f825d021c1d5",
+   "real": 3697,
+   "reason": "strict (#3303 plan, comment 7512708994): the H0 grammar and G2c give a stricter verdict"
+  },
+  "weakened-beside-own-error:cell:credential:sep0:*": {
+   "direction": "weakened-beside-own-error",
+   "moves": 32,
+   "names": "9e97b390df550cc8d3512c8d3eb2a7293cafc9519552231443fd41ab3af54d55",
+   "real": 32,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:cell:credential:sep1:*": {
+   "direction": "weakened-beside-own-error",
+   "moves": 32,
+   "names": "5149cd774b101231bdc610424acedbdffe4d508bedec25fa6029b04427341132",
+   "real": 32,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:cell:database:sep0:*": {
+   "direction": "weakened-beside-own-error",
+   "moves": 128,
+   "names": "1b5f7027fc6cb5de3c592958146fb29609752c07c735dba31d00f66172c43b49",
+   "real": 128,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:cell:database:sep1:*": {
+   "direction": "weakened-beside-own-error",
+   "moves": 128,
+   "names": "2f36d50eb1dcb9c1bb2fb3a814b0488c4f847c185368a206dcca951aa583f0c5",
+   "real": 128,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:esc_sed": {
+   "direction": "weakened-beside-own-error",
+   "moves": 10906,
+   "names": "0f52a50a5a82dd505db55fe860312cae23db2da7cf6b6c5b54872e903786a56e",
+   "real": 10906,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:esc_sedpw": {
+   "direction": "weakened-beside-own-error",
+   "moves": 214,
+   "names": "432d6af3d365909000dd8ff1fffc868f7b40dbd9a8a11698cd6c8b578616b2c7",
+   "real": 214,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:esc_x": {
+   "direction": "weakened-beside-own-error",
+   "moves": 96,
+   "names": "c46522b86db29e4e262cba596ac6779b9df71dc72073240080ae6588f457e636",
+   "real": 96,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:gmask": {
+   "direction": "weakened-beside-own-error",
+   "moves": 10906,
+   "names": "b588c297349a3dec053cf1954d6d0a4de8af686346a84494d636bcba8f9a5779",
+   "real": 10906,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:gmask2": {
+   "direction": "weakened-beside-own-error",
+   "moves": 10906,
+   "names": "85d9671f62caf95149de91bc7d18dfc1b4d2e70d566053a9686e56cd54d7e511",
+   "real": 10906,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:gmask_esc": {
+   "direction": "weakened-beside-own-error",
+   "moves": 10906,
+   "names": "1f9678375e1ad0dd45c7ef1c884b1aaeaac1bdd46d51a4fe70ea2cd3249e8c19",
+   "real": 10906,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:sed": {
+   "direction": "weakened-beside-own-error",
+   "moves": 10906,
+   "names": "43b5f6ab58784b69b3d94d47467b3ac4ae355da5cf8af668893229e75e437da4",
+   "real": 10906,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  },
+  "weakened-beside-own-error:sedpw": {
+   "direction": "weakened-beside-own-error",
+   "moves": 214,
+   "names": "2b92419d71bdec7e1c90117e2ba8093ef14f3b96bc32ad6424eee8dcb018da9d",
+   "real": 214,
+   "reason": "weakened beside its own error (#3303 plan, comment 7512708994): G2c retires the gate's second URL reader; the line keeps an error"
+  }
+ },
+ "base": "a12cfc6f20ad1a3bc13d2024b7d0c4a5bf4049c0 test(knowledge): the direction fuzz reads findings by level, type and line, names its move classes, and holds #3303's URL cells (#3303 Q2) (#3334)",
  "digest": "38dd5608c1e367d57b2bc0b23674532ff40912d1c193bf3f449ff111d28c519c",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -18,7 +486,7 @@
   "body:global/application/prometheus-alertmanager-not-firing.md@04e3a3820235a29f": 0,
   "body:global/application/prometheus-high-cardinality.md@4720e6f855b62fdc": 0,
   "body:global/application/python-memory-growth.md@6d511224acabaac9": 0,
-  "body:global/application/terraform-plan-failures.md@7bf97126cab280ed": 46,
+  "body:global/application/terraform-plan-failures.md@7bf97126cab280ed": 57,
   "body:global/application/terraform-state-lock.md@df519c2ee2a8df8f": 0,
   "body:global/compute/aks-upgrade-failure.md@397ec5ddff55019b": 0,
   "body:global/compute/azure-vm-boot-failure.md@76319b40746fab14": 0,
@@ -51,7 +519,7 @@
   "body:global/database/mongo-lock-contention.md@8812b8a9d4cd774d": 0,
   "body:global/database/mongo-replicaset-election.md@2186be6b5d47350d": 0,
   "body:global/database/mysql-innodb-deadlocks.md@edd42616379fc724": 0,
-  "body:global/database/mysql-replication-broken.md@b196bc378a27fee3": 45,
+  "body:global/database/mysql-replication-broken.md@b196bc378a27fee3": 56,
   "body:global/database/pg-connection-pool-exhaustion.md@bad10f386a7eef67": 0,
   "body:global/database/pg-lock-contention.md@c1c376c4d7960f57": 0,
   "body:global/database/pg-replication-lag.md@3f2ef0d84626c20c": 0,
@@ -94,56 +562,56 @@
   "body:global/storage/efs-mount-failure.md@de604b1f16e5c5e4": 0,
   "body:global/storage/gcs-access-denied.md@038b31f4410ef822": 0,
   "body:global/storage/k8s-pvc-pending.md@8b4482bdcdb37c72": 0,
-  "row:AWS_GLUED_NOW_AN_ERROR[0]@eace87161ea347ad": 69,
-  "row:AWS_GLUED_NOW_AN_ERROR[1]@b89448575b355c2c": 69,
-  "row:AWS_GLUED_NOW_AN_ERROR[2]@3153a58f762ff9c5": 69,
-  "row:AWS_GLUED_NOW_AN_ERROR[3]@5ff86b59ba0ac218": 69,
-  "row:BARE_PREFIX_NOW_AN_ERROR[0]@b6d8bf065e159020": 65,
-  "row:BARE_PREFIX_NOW_AN_ERROR[1]@16aa7e46a5561279": 65,
-  "row:BARE_PREFIX_NOW_AN_ERROR[2]@ee9ace598094f1c1": 65,
-  "row:BARE_PREFIX_NOW_AN_ERROR[3]@47c8013bba6904b2": 65,
-  "row:BARE_PREFIX_NOW_AN_ERROR[4]@b9e585364681b708": 65,
-  "row:BARE_PREFIX_NOW_AN_ERROR[5]@0c57e7853e3b7a81": 65,
-  "row:BARE_PREFIX_NOW_AN_ERROR[6]@4f8d5edc3a0c96b8": 65,
-  "row:BARE_PREFIX_NOW_AN_ERROR[7]@c6ab4c1c80160749": 65,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[0]@c0af3b55d6cc59db": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[10]@d25ec843701ec863": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[11]@00e3426e7adc7b81": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[12]@1769b546951faaee": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[13]@6676f594bdc107ac": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[14]@6e82291e6516479f": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[15]@2b7c96eae00e823c": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[16]@6aac8e653f9bf9c2": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[17]@cbc4460094ab895a": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[18]@3ef8fd49b3cd048b": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[19]@94931bb14bc43c75": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[1]@d6590757dfdd04ba": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[20]@d89952db04847482": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[21]@c20ab3ea04f37ad8": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[22]@f18c2240ad8f0312": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[23]@22588c6f7f3b528c": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[24]@c28f72c80ec25c18": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[25]@96a959d56519cccd": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[26]@a6c869777570a11b": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[2]@c999293cbfbbf176": 65,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[3]@2c5e6991e1aabe70": 65,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[4]@660eb300e9981004": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[5]@954e17528b907344": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[6]@299eae947acbaf50": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[7]@c1ca57ff1e6ad19b": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[8]@0071c70e8a86d1dc": 47,
-  "row:GLUED_LITERAL_NOW_AN_ERROR[9]@abecf3b8fe61e402": 47,
-  "row:LONG_RUN_NOW_AN_ERROR[0]@73149ab5547cfcc6": 47,
-  "row:LONG_RUN_NOW_AN_ERROR[1]@ef728cf89f60569c": 47,
-  "row:LONG_RUN_NOW_AN_ERROR[2]@b2febe97b058240c": 47,
-  "row:NOW_A_WARNING[0]@5e8b94cb69c83e43": 35,
-  "row:NOW_A_WARNING[1]@1a8f91c70391de21": 35,
-  "row:NOW_A_WARNING[2]@0b8547b42ba501c9": 35,
-  "row:NOW_A_WARNING[3]@b659e2f112416eb5": 35,
-  "row:PLACEHOLDER_COST_NOW_AN_ERROR[0]@6d7c6ae57cff443c": 65,
-  "row:PLACEHOLDER_COST_NOW_AN_ERROR[1]@867b12ffdb74ebff": 65,
-  "row:PLACEHOLDER_COST_NOW_AN_ERROR[2]@cd23b4393bbfe25e": 65,
-  "row:PLACEHOLDER_COST_NOW_AN_ERROR[3]@741a78e07e28b89e": 68,
+  "row:AWS_GLUED_NOW_AN_ERROR[0]@eace87161ea347ad": 85,
+  "row:AWS_GLUED_NOW_AN_ERROR[1]@b89448575b355c2c": 85,
+  "row:AWS_GLUED_NOW_AN_ERROR[2]@3153a58f762ff9c5": 85,
+  "row:AWS_GLUED_NOW_AN_ERROR[3]@5ff86b59ba0ac218": 85,
+  "row:BARE_PREFIX_NOW_AN_ERROR[0]@b6d8bf065e159020": 79,
+  "row:BARE_PREFIX_NOW_AN_ERROR[1]@16aa7e46a5561279": 79,
+  "row:BARE_PREFIX_NOW_AN_ERROR[2]@ee9ace598094f1c1": 79,
+  "row:BARE_PREFIX_NOW_AN_ERROR[3]@47c8013bba6904b2": 79,
+  "row:BARE_PREFIX_NOW_AN_ERROR[4]@b9e585364681b708": 79,
+  "row:BARE_PREFIX_NOW_AN_ERROR[5]@0c57e7853e3b7a81": 79,
+  "row:BARE_PREFIX_NOW_AN_ERROR[6]@4f8d5edc3a0c96b8": 79,
+  "row:BARE_PREFIX_NOW_AN_ERROR[7]@c6ab4c1c80160749": 79,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[0]@c0af3b55d6cc59db": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[10]@d25ec843701ec863": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[11]@00e3426e7adc7b81": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[12]@1769b546951faaee": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[13]@6676f594bdc107ac": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[14]@6e82291e6516479f": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[15]@2b7c96eae00e823c": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[16]@6aac8e653f9bf9c2": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[17]@cbc4460094ab895a": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[18]@3ef8fd49b3cd048b": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[19]@94931bb14bc43c75": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[1]@d6590757dfdd04ba": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[20]@d89952db04847482": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[21]@c20ab3ea04f37ad8": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[22]@f18c2240ad8f0312": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[23]@22588c6f7f3b528c": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[24]@c28f72c80ec25c18": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[25]@96a959d56519cccd": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[26]@a6c869777570a11b": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[2]@c999293cbfbbf176": 79,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[3]@2c5e6991e1aabe70": 79,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[4]@660eb300e9981004": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[5]@954e17528b907344": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[6]@299eae947acbaf50": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[7]@c1ca57ff1e6ad19b": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[8]@0071c70e8a86d1dc": 58,
+  "row:GLUED_LITERAL_NOW_AN_ERROR[9]@abecf3b8fe61e402": 58,
+  "row:LONG_RUN_NOW_AN_ERROR[0]@73149ab5547cfcc6": 58,
+  "row:LONG_RUN_NOW_AN_ERROR[1]@ef728cf89f60569c": 58,
+  "row:LONG_RUN_NOW_AN_ERROR[2]@b2febe97b058240c": 58,
+  "row:NOW_A_WARNING[0]@5e8b94cb69c83e43": 41,
+  "row:NOW_A_WARNING[1]@1a8f91c70391de21": 41,
+  "row:NOW_A_WARNING[2]@0b8547b42ba501c9": 41,
+  "row:NOW_A_WARNING[3]@b659e2f112416eb5": 41,
+  "row:PLACEHOLDER_COST_NOW_AN_ERROR[0]@6d7c6ae57cff443c": 79,
+  "row:PLACEHOLDER_COST_NOW_AN_ERROR[1]@867b12ffdb74ebff": 79,
+  "row:PLACEHOLDER_COST_NOW_AN_ERROR[2]@cd23b4393bbfe25e": 79,
+  "row:PLACEHOLDER_COST_NOW_AN_ERROR[3]@741a78e07e28b89e": 84,
   "row:STILL_AN_ERROR[0]@93f19f363545e4a2": 1,
   "row:STILL_AN_ERROR[1]@46ca602b86752d61": 1,
   "row:STILL_AN_ERROR[2]@8e50dcf0d9ed677f": 1,
@@ -152,71 +620,71 @@
   "row:STILL_AN_ERROR[5]@1054e8ff40be04f7": 1,
   "row:STILL_AN_ERROR[6]@904b0295ed5cd8e2": 1,
   "row:STILL_AN_ERROR[7]@0c35d2b61c056d34": 1,
-  "row:STILL_AN_ERROR[8]@021ae5e43cf7b7ea": 18,
-  "row:STILL_A_WARNING[0]@46eb12352e801d0b": 47,
-  "row:STILL_A_WARNING[10]@3040474aaa40a627": 47,
-  "row:STILL_A_WARNING[11]@d26b1dc1aaae62b8": 47,
-  "row:STILL_A_WARNING[12]@c8d46e2e0b783f61": 47,
-  "row:STILL_A_WARNING[13]@45aaf116c2434f09": 47,
-  "row:STILL_A_WARNING[14]@f4eb975335c5fa5a": 47,
-  "row:STILL_A_WARNING[15]@5c6d6bb8c7ed197b": 47,
-  "row:STILL_A_WARNING[16]@ecec874df07afac6": 47,
-  "row:STILL_A_WARNING[17]@9763fa4add19e79d": 47,
-  "row:STILL_A_WARNING[18]@6264d2b9e9d0c801": 47,
-  "row:STILL_A_WARNING[19]@012478752c488903": 47,
-  "row:STILL_A_WARNING[1]@c04025875b216295": 47,
-  "row:STILL_A_WARNING[20]@83acec3ae8a4887b": 47,
-  "row:STILL_A_WARNING[21]@2950c4a34f1f2c12": 65,
-  "row:STILL_A_WARNING[22]@449d2177b9c391a7": 65,
-  "row:STILL_A_WARNING[23]@df1df1c7e6055c42": 47,
-  "row:STILL_A_WARNING[24]@d714aef18cceef8b": 47,
-  "row:STILL_A_WARNING[25]@fa1eed11f32f3af8": 47,
-  "row:STILL_A_WARNING[26]@c48e6fdef186de80": 47,
-  "row:STILL_A_WARNING[27]@4e7a35dab1b56344": 47,
-  "row:STILL_A_WARNING[28]@bd2d96a9bec0e550": 47,
-  "row:STILL_A_WARNING[29]@395eb8071d499ebc": 47,
-  "row:STILL_A_WARNING[2]@2d2555c9046e7108": 47,
-  "row:STILL_A_WARNING[30]@86036d8ecfc98e46": 47,
-  "row:STILL_A_WARNING[31]@a14747b5a22ddb30": 47,
-  "row:STILL_A_WARNING[32]@77c95b35c7562790": 65,
-  "row:STILL_A_WARNING[33]@a0ef5487b670578e": 47,
-  "row:STILL_A_WARNING[34]@069c84154068baac": 47,
-  "row:STILL_A_WARNING[35]@b090093dc3025338": 47,
-  "row:STILL_A_WARNING[36]@a224495741c7a3de": 47,
-  "row:STILL_A_WARNING[37]@f7cac898f8383336": 47,
-  "row:STILL_A_WARNING[38]@ae56506fbe0e5585": 47,
-  "row:STILL_A_WARNING[39]@be541cf6cfb5de96": 47,
-  "row:STILL_A_WARNING[3]@74a35e14029f13d9": 47,
-  "row:STILL_A_WARNING[40]@a333b849592fe440": 67,
-  "row:STILL_A_WARNING[41]@f97ef868ebc18a30": 47,
-  "row:STILL_A_WARNING[42]@8431c63f467eabd3": 47,
-  "row:STILL_A_WARNING[43]@deff2cf034d393b5": 47,
-  "row:STILL_A_WARNING[44]@2e918b3756f3efcd": 47,
-  "row:STILL_A_WARNING[45]@59f1aef299c07102": 47,
-  "row:STILL_A_WARNING[46]@86fe9584ef9a4a47": 47,
-  "row:STILL_A_WARNING[47]@854d2416e7403264": 69,
-  "row:STILL_A_WARNING[48]@b6d8da8e1e6d3a34": 69,
-  "row:STILL_A_WARNING[49]@821b42b4edcde73f": 69,
-  "row:STILL_A_WARNING[4]@d74cebd38b22bb46": 47,
-  "row:STILL_A_WARNING[50]@755069d8484435e9": 69,
-  "row:STILL_A_WARNING[51]@836b76104c530cbd": 69,
-  "row:STILL_A_WARNING[52]@2f0ee2a13ea34d60": 69,
-  "row:STILL_A_WARNING[53]@52f3772ce3153408": 47,
-  "row:STILL_A_WARNING[54]@5be3bed6bc714860": 47,
-  "row:STILL_A_WARNING[55]@7451801141a994cf": 47,
-  "row:STILL_A_WARNING[56]@349476768612a7ee": 47,
-  "row:STILL_A_WARNING[57]@b7a0344d9e572785": 47,
-  "row:STILL_A_WARNING[58]@bfa004424267351d": 69,
-  "row:STILL_A_WARNING[59]@388f27dd91226ed7": 47,
-  "row:STILL_A_WARNING[5]@14539eebd4b242a2": 47,
-  "row:STILL_A_WARNING[60]@442af02ed1e09135": 47,
-  "row:STILL_A_WARNING[61]@6db86d07a8b62403": 47,
-  "row:STILL_A_WARNING[62]@b20ea5f41e2d6b37": 47,
-  "row:STILL_A_WARNING[63]@10f0cef42b8b3a8a": 47,
-  "row:STILL_A_WARNING[6]@cd8bb9af846d37e7": 47,
-  "row:STILL_A_WARNING[7]@62832645191b7c01": 47,
-  "row:STILL_A_WARNING[8]@9ae131c29f6eec8d": 47,
-  "row:STILL_A_WARNING[9]@253c2ac687ed9fd3": 47,
+  "row:STILL_AN_ERROR[8]@021ae5e43cf7b7ea": 21,
+  "row:STILL_A_WARNING[0]@46eb12352e801d0b": 58,
+  "row:STILL_A_WARNING[10]@3040474aaa40a627": 58,
+  "row:STILL_A_WARNING[11]@d26b1dc1aaae62b8": 58,
+  "row:STILL_A_WARNING[12]@c8d46e2e0b783f61": 58,
+  "row:STILL_A_WARNING[13]@45aaf116c2434f09": 58,
+  "row:STILL_A_WARNING[14]@f4eb975335c5fa5a": 58,
+  "row:STILL_A_WARNING[15]@5c6d6bb8c7ed197b": 58,
+  "row:STILL_A_WARNING[16]@ecec874df07afac6": 58,
+  "row:STILL_A_WARNING[17]@9763fa4add19e79d": 58,
+  "row:STILL_A_WARNING[18]@6264d2b9e9d0c801": 58,
+  "row:STILL_A_WARNING[19]@012478752c488903": 58,
+  "row:STILL_A_WARNING[1]@c04025875b216295": 58,
+  "row:STILL_A_WARNING[20]@83acec3ae8a4887b": 58,
+  "row:STILL_A_WARNING[21]@2950c4a34f1f2c12": 79,
+  "row:STILL_A_WARNING[22]@449d2177b9c391a7": 79,
+  "row:STILL_A_WARNING[23]@df1df1c7e6055c42": 58,
+  "row:STILL_A_WARNING[24]@d714aef18cceef8b": 58,
+  "row:STILL_A_WARNING[25]@fa1eed11f32f3af8": 58,
+  "row:STILL_A_WARNING[26]@c48e6fdef186de80": 58,
+  "row:STILL_A_WARNING[27]@4e7a35dab1b56344": 58,
+  "row:STILL_A_WARNING[28]@bd2d96a9bec0e550": 58,
+  "row:STILL_A_WARNING[29]@395eb8071d499ebc": 58,
+  "row:STILL_A_WARNING[2]@2d2555c9046e7108": 58,
+  "row:STILL_A_WARNING[30]@86036d8ecfc98e46": 58,
+  "row:STILL_A_WARNING[31]@a14747b5a22ddb30": 58,
+  "row:STILL_A_WARNING[32]@77c95b35c7562790": 79,
+  "row:STILL_A_WARNING[33]@a0ef5487b670578e": 58,
+  "row:STILL_A_WARNING[34]@069c84154068baac": 58,
+  "row:STILL_A_WARNING[35]@b090093dc3025338": 58,
+  "row:STILL_A_WARNING[36]@a224495741c7a3de": 58,
+  "row:STILL_A_WARNING[37]@f7cac898f8383336": 58,
+  "row:STILL_A_WARNING[38]@ae56506fbe0e5585": 58,
+  "row:STILL_A_WARNING[39]@be541cf6cfb5de96": 58,
+  "row:STILL_A_WARNING[3]@74a35e14029f13d9": 58,
+  "row:STILL_A_WARNING[40]@a333b849592fe440": 83,
+  "row:STILL_A_WARNING[41]@f97ef868ebc18a30": 58,
+  "row:STILL_A_WARNING[42]@8431c63f467eabd3": 58,
+  "row:STILL_A_WARNING[43]@deff2cf034d393b5": 58,
+  "row:STILL_A_WARNING[44]@2e918b3756f3efcd": 58,
+  "row:STILL_A_WARNING[45]@59f1aef299c07102": 58,
+  "row:STILL_A_WARNING[46]@86fe9584ef9a4a47": 58,
+  "row:STILL_A_WARNING[47]@854d2416e7403264": 85,
+  "row:STILL_A_WARNING[48]@b6d8da8e1e6d3a34": 85,
+  "row:STILL_A_WARNING[49]@821b42b4edcde73f": 85,
+  "row:STILL_A_WARNING[4]@d74cebd38b22bb46": 58,
+  "row:STILL_A_WARNING[50]@755069d8484435e9": 85,
+  "row:STILL_A_WARNING[51]@836b76104c530cbd": 85,
+  "row:STILL_A_WARNING[52]@2f0ee2a13ea34d60": 85,
+  "row:STILL_A_WARNING[53]@52f3772ce3153408": 58,
+  "row:STILL_A_WARNING[54]@5be3bed6bc714860": 58,
+  "row:STILL_A_WARNING[55]@7451801141a994cf": 58,
+  "row:STILL_A_WARNING[56]@349476768612a7ee": 58,
+  "row:STILL_A_WARNING[57]@b7a0344d9e572785": 58,
+  "row:STILL_A_WARNING[58]@bfa004424267351d": 85,
+  "row:STILL_A_WARNING[59]@388f27dd91226ed7": 58,
+  "row:STILL_A_WARNING[5]@14539eebd4b242a2": 58,
+  "row:STILL_A_WARNING[60]@442af02ed1e09135": 58,
+  "row:STILL_A_WARNING[61]@6db86d07a8b62403": 58,
+  "row:STILL_A_WARNING[62]@b20ea5f41e2d6b37": 58,
+  "row:STILL_A_WARNING[63]@10f0cef42b8b3a8a": 58,
+  "row:STILL_A_WARNING[6]@cd8bb9af846d37e7": 58,
+  "row:STILL_A_WARNING[7]@62832645191b7c01": 58,
+  "row:STILL_A_WARNING[8]@9ae131c29f6eec8d": 58,
+  "row:STILL_A_WARNING[9]@253c2ac687ed9fd3": 58,
   "row:STILL_NO_FINDING[0]@316180d77157a5d7": 0,
   "row:STILL_NO_FINDING[1]@7c6cd853dbc51ceb": 0,
   "row:STILL_NO_FINDING[2]@1e7fe2eda7593c85": 0,
@@ -237,633 +705,613 @@
   "row:URL_MUST_NOT_MATCH[7]@4a9c0bc96b0f38f0": 0,
   "row:URL_MUST_NOT_MATCH[8]@c8337fb7799fe48c": 0,
   "row:URL_MUST_NOT_MATCH[9]@d03643c4fc570fb9": 0,
-  "row:URL_NAMED_LIMIT[0]@bd0f6a676d7b2dbb": 18,
+  "row:URL_NAMED_LIMIT[0]@bd0f6a676d7b2dbb": 21,
   "row:URL_NAMED_LIMIT[10]@6e84a9cccede55a9": 0,
   "row:URL_NAMED_LIMIT[11]@d6d2d74aa3579655": 0,
   "row:URL_NAMED_LIMIT[12]@9e2c068b77df15d4": 0,
-  "row:URL_NAMED_LIMIT[13]@bd607e63c34039ce": 66,
-  "row:URL_NAMED_LIMIT[14]@9f9754a9cd921d14": 36,
-  "row:URL_NAMED_LIMIT[15]@766b25b8be97da3e": 36,
-  "row:URL_NAMED_LIMIT[16]@c2d5afbad2a0dbcd": 36,
-  "row:URL_NAMED_LIMIT[1]@98be9d371257cb2d": 18,
-  "row:URL_NAMED_LIMIT[2]@6eb40915cc7c669c": 36,
+  "row:URL_NAMED_LIMIT[13]@bd607e63c34039ce": 80,
+  "row:URL_NAMED_LIMIT[14]@9f9754a9cd921d14": 42,
+  "row:URL_NAMED_LIMIT[15]@766b25b8be97da3e": 42,
+  "row:URL_NAMED_LIMIT[16]@c2d5afbad2a0dbcd": 42,
+  "row:URL_NAMED_LIMIT[1]@98be9d371257cb2d": 21,
+  "row:URL_NAMED_LIMIT[2]@6eb40915cc7c669c": 0,
   "row:URL_NAMED_LIMIT[3]@d77e36e45f94f9f4": 0,
   "row:URL_NAMED_LIMIT[4]@14be1a815adb9e9e": 0,
   "row:URL_NAMED_LIMIT[5]@8c5feef1f374456b": 0,
   "row:URL_NAMED_LIMIT[6]@10d86b6f425e97e9": 0,
   "row:URL_NAMED_LIMIT[7]@9c8bcb101ec35df6": 0,
   "row:URL_NAMED_LIMIT[8]@d476be5d039917ad": 0,
-  "row:URL_NAMED_LIMIT[9]@4c446c95ad80ff4b": 18,
-  "row:URL_NAMED_OVER_READ[0]@5c75d22c6945895a": 0,
-  "row:URL_NAMED_OVER_READ[1]@bf76f1c895169287": 0,
-  "row:URL_NAMED_OVER_READ[2]@c9533d9088adf886": 0,
-  "row:URL_NAMED_OVER_READ[3]@ac91a45897d756fb": 0,
-  "row:URL_READ_BY_THE_BUILD[0]@6e833b7faa5edbac": 0,
-  "row:URL_READ_BY_THE_BUILD[10]@253f9b32ea73fcd9": 18,
-  "row:URL_READ_BY_THE_BUILD[11]@9b322b0881f4fd76": 18,
-  "row:URL_READ_BY_THE_BUILD[12]@f3a698ab914bc2f1": 0,
-  "row:URL_READ_BY_THE_BUILD[13]@07d48b7ae7ff5294": 0,
-  "row:URL_READ_BY_THE_BUILD[1]@dc3480dfe097710f": 0,
-  "row:URL_READ_BY_THE_BUILD[2]@8ff92c5dc06b2f49": 0,
-  "row:URL_READ_BY_THE_BUILD[3]@f14cf48a3ec9805d": 44,
-  "row:URL_READ_BY_THE_BUILD[4]@925371619ee0690b": 0,
-  "row:URL_READ_BY_THE_BUILD[5]@2888b53be4789267": 36,
-  "row:URL_READ_BY_THE_BUILD[6]@fd6f72477d11bcfa": 36,
-  "row:URL_READ_BY_THE_BUILD[7]@58d7fe6a51b47ace": 0,
-  "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 18,
-  "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 36
+  "row:URL_NAMED_LIMIT[9]@4c446c95ad80ff4b": 71,
+  "row:URL_NAMED_OVER_READ[0]@5c75d22c6945895a": 21,
+  "row:URL_NAMED_OVER_READ[1]@bf76f1c895169287": 21,
+  "row:URL_NAMED_OVER_READ[2]@c9533d9088adf886": 21,
+  "row:URL_NAMED_OVER_READ[3]@ac91a45897d756fb": 21,
+  "row:URL_READ_BY_THE_BUILD[0]@6e833b7faa5edbac": 21,
+  "row:URL_READ_BY_THE_BUILD[10]@253f9b32ea73fcd9": 30,
+  "row:URL_READ_BY_THE_BUILD[11]@9b322b0881f4fd76": 21,
+  "row:URL_READ_BY_THE_BUILD[12]@f3a698ab914bc2f1": 42,
+  "row:URL_READ_BY_THE_BUILD[13]@07d48b7ae7ff5294": 21,
+  "row:URL_READ_BY_THE_BUILD[1]@dc3480dfe097710f": 21,
+  "row:URL_READ_BY_THE_BUILD[2]@8ff92c5dc06b2f49": 21,
+  "row:URL_READ_BY_THE_BUILD[3]@f14cf48a3ec9805d": 21,
+  "row:URL_READ_BY_THE_BUILD[4]@925371619ee0690b": 42,
+  "row:URL_READ_BY_THE_BUILD[5]@2888b53be4789267": 42,
+  "row:URL_READ_BY_THE_BUILD[6]@fd6f72477d11bcfa": 42,
+  "row:URL_READ_BY_THE_BUILD[7]@58d7fe6a51b47ace": 42,
+  "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 21,
+  "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 42
  },
- "gate_source": "dd569a8481476efe0392a5ef81247585b50312ebd4e25ca653b00ac388bfb8bd",
+ "gate_source": "c0b6e988e2b2a9f3a6295d1e6c662721bd70f68c3115c615ce6c981ee95cff17",
  "per_context": {
   "atslash": {
-   "0": 1,
-   "18": 11955
+   "10": 246,
+   "2": 30,
+   "21": 10408,
+   "22": 1094,
+   "24": 42,
+   "25": 7,
+   "26": 54,
+   "31": 56,
+   "32": 2,
+   "6": 17
   },
   "bare": {
    "0": 10385,
    "1": 30,
-   "37": 1107,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 57,
-   "67": 59,
-   "68": 2,
-   "7": 250
+   "49": 1107,
+   "5": 17,
+   "58": 42,
+   "61": 7,
+   "64": 57,
+   "83": 59,
+   "84": 2,
+   "9": 250
   },
   "bearer": {
    "0": 4473,
    "1": 30,
-   "35": 4560,
-   "37": 1033,
-   "4": 17,
-   "47": 18,
-   "49": 5,
-   "51": 51,
-   "65": 1501,
-   "67": 32,
-   "68": 2,
-   "7": 234
+   "41": 4560,
+   "49": 1033,
+   "5": 17,
+   "58": 18,
+   "61": 5,
+   "64": 51,
+   "79": 1501,
+   "83": 32,
+   "84": 2,
+   "9": 234
   },
   "bearer2": {
    "0": 4473,
    "1": 30,
-   "35": 4560,
-   "37": 1033,
-   "4": 17,
-   "47": 18,
-   "49": 5,
-   "51": 51,
-   "65": 1501,
-   "67": 32,
-   "68": 2,
-   "7": 234
+   "41": 4560,
+   "49": 1033,
+   "5": 17,
+   "58": 18,
+   "61": 5,
+   "64": 51,
+   "79": 1501,
+   "83": 32,
+   "84": 2,
+   "9": 234
   },
   "bracket": {
    "0": 321,
-   "18": 10906,
-   "37": 55,
-   "51": 6,
-   "58": 629,
-   "7": 39
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   },
   "bshost": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "cell:credential:sep0": {
-   "0": 128,
-   "18": 136,
-   "23": 8,
-   "34": 32,
-   "58": 56,
-   "64": 24
+   "21": 128,
+   "36": 128,
+   "71": 64,
+   "78": 64
   },
   "cell:credential:sep1": {
-   "0": 128,
-   "18": 144,
-   "23": 16,
-   "34": 32,
-   "58": 48,
-   "64": 16
+   "21": 128,
+   "36": 128,
+   "71": 64,
+   "78": 64
   },
   "cell:credential:sep2": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:credential:sep3": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:credential:sep4": {
-   "0": 192,
-   "18": 160,
-   "58": 32
+   "21": 128,
+   "36": 128,
+   "71": 64,
+   "78": 64
   },
   "cell:credential:sep5": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:credential:sep6": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:credential:sep7": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:credential:sep8": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:database:sep0": {
-   "19": 128,
-   "24": 16,
-   "36": 128,
-   "59": 48,
-   "66": 64
+   "42": 128,
+   "47": 128,
+   "73": 64,
+   "80": 64
   },
   "cell:database:sep1": {
-   "19": 128,
-   "24": 32,
-   "36": 128,
-   "59": 32,
-   "66": 64
+   "42": 128,
+   "47": 128,
+   "73": 64,
+   "80": 64
   },
   "cell:database:sep2": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:database:sep3": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:database:sep4": {
-   "0": 192,
-   "18": 160,
-   "58": 32
+   "42": 128,
+   "47": 128,
+   "73": 64,
+   "80": 64
   },
   "cell:database:sep5": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:database:sep6": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:database:sep7": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "cell:database:sep8": {
    "0": 192,
-   "18": 160,
-   "58": 32
+   "71": 192
   },
   "curlu": {
    "0": 10385,
    "1": 30,
-   "37": 1107,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 57,
-   "67": 59,
-   "68": 2,
-   "7": 250
+   "49": 1107,
+   "5": 17,
+   "58": 42,
+   "61": 7,
+   "64": 57,
+   "83": 59,
+   "84": 2,
+   "9": 250
   },
   "emptyhash": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "emptyq": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "esc_bshost": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "esc_bshost2": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "esc_glued": {
    "0": 321,
-   "18": 10906,
-   "37": 55,
-   "51": 6,
-   "58": 629,
-   "7": 39
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   },
   "esc_gluedhost": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "esc_nested": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "esc_pg": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "esc_quotehost": {
-   "0": 10164,
-   "1": 30,
-   "18": 214,
-   "37": 1091,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 54,
-   "58": 30,
-   "67": 59,
-   "68": 2,
-   "7": 246
+   "0": 320,
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "esc_sed": {
-   "17": 39,
-   "34": 10906,
-   "43": 55,
-   "57": 6,
-   "58": 321,
-   "64": 629
+   "20": 39,
+   "36": 10906,
+   "55": 55,
+   "70": 6,
+   "71": 321,
+   "78": 629
   },
   "esc_sed2": {
-   "16": 39,
-   "18": 320,
-   "19": 10906,
-   "21": 55,
-   "22": 6,
-   "24": 630
+   "19": 39,
+   "43": 55,
+   "44": 6,
+   "45": 320,
+   "46": 630,
+   "48": 10906
   },
   "esc_sed_only": {
-   "17": 250,
-   "3": 30,
-   "43": 1107,
-   "48": 42,
-   "50": 7,
-   "57": 57,
-   "58": 10385,
-   "6": 17,
-   "60": 59,
-   "61": 2
+   "20": 250,
+   "4": 30,
+   "55": 1107,
+   "60": 42,
+   "63": 7,
+   "70": 57,
+   "71": 10385,
+   "74": 59,
+   "75": 2,
+   "8": 17
   },
   "esc_sedpw": {
-   "17": 249,
-   "3": 30,
-   "34": 214,
-   "43": 1093,
-   "48": 42,
-   "50": 7,
-   "57": 54,
-   "58": 10164,
-   "6": 17,
-   "60": 59,
-   "61": 2,
-   "64": 25
+   "20": 249,
+   "36": 214,
+   "4": 30,
+   "55": 1093,
+   "60": 42,
+   "63": 7,
+   "70": 54,
+   "71": 10164,
+   "74": 59,
+   "75": 2,
+   "78": 25,
+   "8": 17
   },
   "esc_url": {
    "0": 321,
-   "18": 10906,
-   "37": 55,
-   "51": 6,
-   "58": 629,
-   "7": 39
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   },
   "esc_x": {
-   "18": 11850,
-   "21": 96,
-   "25": 8,
-   "26": 2
+   "55": 96,
+   "71": 11850,
+   "74": 8,
+   "75": 2
   },
   "export": {
    "0": 10385,
    "1": 30,
-   "37": 1107,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 57,
-   "67": 59,
-   "68": 2,
-   "7": 250
+   "49": 1107,
+   "5": 17,
+   "58": 42,
+   "61": 7,
+   "64": 57,
+   "83": 59,
+   "84": 2,
+   "9": 250
   },
   "glued": {
    "0": 321,
-   "18": 10906,
-   "37": 55,
-   "51": 6,
-   "58": 629,
-   "7": 39
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   },
   "gluedhost": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "gmask": {
-   "17": 39,
-   "34": 10906,
-   "43": 55,
-   "57": 6,
-   "58": 321,
-   "64": 629
+   "20": 39,
+   "36": 10906,
+   "55": 55,
+   "70": 6,
+   "71": 321,
+   "78": 629
   },
   "gmask2": {
-   "17": 39,
-   "34": 10906,
-   "43": 55,
-   "57": 6,
-   "58": 321,
-   "64": 629
+   "20": 39,
+   "36": 10906,
+   "55": 55,
+   "70": 6,
+   "71": 321,
+   "78": 629
   },
   "gmask_esc": {
-   "17": 39,
-   "34": 10906,
-   "43": 55,
-   "57": 6,
-   "58": 321,
-   "64": 629
+   "20": 39,
+   "36": 10906,
+   "55": 55,
+   "70": 6,
+   "71": 321,
+   "78": 629
   },
   "json": {
    "0": 10385,
    "1": 30,
-   "37": 1107,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 57,
-   "67": 59,
-   "68": 2,
-   "7": 250
+   "49": 1107,
+   "5": 17,
+   "58": 42,
+   "61": 7,
+   "64": 57,
+   "83": 59,
+   "84": 2,
+   "9": 250
   },
   "jsonesc": {
    "0": 321,
-   "18": 10906,
-   "37": 55,
-   "51": 6,
-   "58": 629,
-   "7": 39
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   },
   "jsonurl": {
    "0": 321,
-   "18": 10906,
-   "37": 55,
-   "51": 6,
-   "58": 629,
-   "7": 39
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   },
   "list_comma2": {
    "0": 321,
-   "18": 10906,
-   "37": 55,
-   "51": 6,
-   "58": 629,
-   "7": 39
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   },
   "list_ref2": {
-   "14": 8,
-   "18": 9596,
-   "2": 30,
-   "20": 1052,
-   "37": 23,
-   "41": 32,
-   "5": 17,
-   "55": 6,
-   "66": 950,
-   "7": 31,
-   "8": 211
+   "16": 39,
+   "30": 10906,
+   "53": 55,
+   "68": 6,
+   "72": 629,
+   "80": 321
   },
   "list_ref2b": {
-   "11": 8,
-   "18": 11589,
-   "38": 32,
-   "52": 6,
-   "58": 321
+   "13": 39,
+   "28": 10906,
+   "50": 55,
+   "65": 6,
+   "71": 950
   },
   "md": {
    "0": 321,
-   "15": 39,
-   "27": 10906,
-   "42": 55,
-   "56": 6,
-   "62": 629
+   "17": 39,
+   "33": 10906,
+   "54": 55,
+   "69": 6,
+   "76": 629
   },
   "mongo": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "nouser": {
-   "0": 10385,
-   "1": 30,
-   "37": 1107,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 57,
-   "67": 59,
-   "68": 2,
-   "7": 250
+   "0": 321,
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   },
   "pg": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "query": {
-   "1": 30,
-   "36": 244,
-   "37": 1091,
-   "4": 17,
-   "66": 10328,
-   "7": 246
+   "16": 246,
+   "3": 30,
+   "42": 244,
+   "53": 1091,
+   "59": 42,
+   "62": 7,
+   "68": 54,
+   "7": 17,
+   "80": 10164,
+   "81": 59,
+   "82": 2
   },
   "quotehost": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "redis": {
    "0": 320,
-   "36": 10906,
-   "37": 55,
-   "51": 6,
-   "66": 630,
-   "7": 39
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "sed": {
-   "17": 39,
-   "34": 10906,
-   "43": 55,
-   "57": 6,
-   "58": 321,
-   "64": 629
+   "20": 39,
+   "36": 10906,
+   "55": 55,
+   "70": 6,
+   "71": 321,
+   "78": 629
   },
   "sed2": {
-   "16": 39,
-   "18": 321,
-   "21": 55,
-   "22": 6,
-   "23": 629,
-   "34": 10906
+   "18": 39,
+   "21": 321,
+   "23": 55,
+   "27": 6,
+   "29": 629,
+   "40": 10906
   },
   "sedpw": {
-   "17": 249,
-   "3": 30,
-   "34": 214,
-   "43": 1093,
-   "48": 42,
-   "50": 7,
-   "57": 54,
-   "58": 10164,
-   "6": 17,
-   "60": 59,
-   "61": 2,
-   "64": 25
+   "20": 249,
+   "36": 214,
+   "4": 30,
+   "55": 1093,
+   "60": 42,
+   "63": 7,
+   "70": 54,
+   "71": 10164,
+   "74": 59,
+   "75": 2,
+   "78": 25,
+   "8": 17
   },
   "seppw": {
-   "0": 320,
-   "36": 11590,
-   "37": 32,
-   "51": 6,
-   "7": 8
-  },
-  "slashpw": {
-   "0": 10385,
-   "1": 30,
-   "37": 1107,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 57,
-   "67": 59,
-   "68": 2,
-   "7": 250
-  },
-  "sock": {
    "0": 10164,
    "1": 30,
-   "18": 214,
-   "37": 1091,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 54,
-   "58": 30,
-   "67": 59,
-   "68": 2,
-   "7": 246
+   "42": 214,
+   "49": 1093,
+   "5": 17,
+   "58": 42,
+   "61": 7,
+   "64": 54,
+   "80": 25,
+   "83": 59,
+   "84": 2,
+   "9": 249
+  },
+  "slashpw": {
+   "0": 320,
+   "21": 11590,
+   "49": 32,
+   "64": 6,
+   "9": 8
+  },
+  "sock": {
+   "0": 320,
+   "42": 10906,
+   "49": 55,
+   "64": 6,
+   "80": 630,
+   "9": 39
   },
   "token": {
    "0": 10385,
    "1": 30,
-   "37": 1107,
-   "4": 17,
-   "47": 42,
-   "49": 7,
-   "51": 57,
-   "67": 59,
-   "68": 2,
-   "7": 250
+   "49": 1107,
+   "5": 17,
+   "58": 42,
+   "61": 7,
+   "64": 57,
+   "83": 59,
+   "84": 2,
+   "9": 250
   },
   "twourl": {
-   "10": 4,
-   "27": 222,
-   "28": 39,
-   "29": 3,
-   "30": 629,
-   "31": 99,
-   "32": 16,
-   "33": 3,
-   "34": 10906,
-   "9": 35
+   "11": 35,
+   "12": 4,
+   "33": 222,
+   "34": 39,
+   "35": 3,
+   "36": 629,
+   "37": 99,
+   "38": 16,
+   "39": 3,
+   "40": 10906
   },
   "twourl2": {
-   "12": 35,
-   "13": 4,
-   "23": 10906,
-   "39": 39,
-   "40": 16,
-   "53": 3,
-   "54": 3,
-   "62": 222,
-   "63": 99,
-   "64": 629
+   "14": 35,
+   "15": 4,
+   "29": 10906,
+   "51": 39,
+   "52": 16,
+   "66": 3,
+   "67": 3,
+   "76": 222,
+   "77": 99,
+   "78": 629
   },
   "url": {
    "0": 321,
-   "18": 10906,
-   "37": 55,
-   "51": 6,
-   "58": 629,
-   "7": 39
+   "21": 10906,
+   "49": 55,
+   "64": 6,
+   "71": 629,
+   "9": 39
   }
  },
  "signatures": [
   "",
   "E\tSecurity: hardcoded credential: a GitHub token on line 1 (GITHUB_TOKEN). Replace it with a placeholder such as <GITHUB_TOKEN>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a GitHub token on line 1 (GITHUB_TOKEN). Replace it with a placeholder such as <GITHUB_TOKEN>, and rotate the credential.\nE\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.",
+  "E\tSecurity: hardcoded credential: a GitHub token on line 1 (GITHUB_TOKEN). Replace it with a placeholder such as <GITHUB_TOKEN>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a GitHub token on line 2 (GITHUB_TOKEN). Replace it with a placeholder such as <GITHUB_TOKEN>, and rotate the credential.\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a GitLab token on line 1 (GITLAB_TOKEN). Replace it with a placeholder such as <GITLAB_TOKEN>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a GitLab token on line 1 (GITLAB_TOKEN). Replace it with a placeholder such as <GITLAB_TOKEN>, and rotate the credential.\nE\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.",
+  "E\tSecurity: hardcoded credential: a GitLab token on line 1 (GITLAB_TOKEN). Replace it with a placeholder such as <GITLAB_TOKEN>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a GitLab token on line 2 (GITLAB_TOKEN). Replace it with a placeholder such as <GITLAB_TOKEN>, and rotate the credential.\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a Slack token on line 1 (SLACK_TOKEN). Replace it with a placeholder such as <SLACK_TOKEN>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a Slack token on line 1 (SLACK_TOKEN). Replace it with a placeholder such as <SLACK_TOKEN>, and rotate the credential.\nE\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.",
@@ -875,16 +1323,20 @@
   "E\tSecurity: hardcoded credential: a Slack token on line 1 (SLACK_TOKEN). Replace it with a placeholder such as <SLACK_TOKEN>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a Slack token on line 2 (SLACK_TOKEN). Replace it with a placeholder such as <SLACK_TOKEN>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a Slack token on line 2 (SLACK_TOKEN). Replace it with a placeholder such as <SLACK_TOKEN>, and rotate the credential.\nE\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.",
+  "E\tSecurity: hardcoded credential: a Slack token on line 2 (SLACK_TOKEN). Replace it with a placeholder such as <SLACK_TOKEN>, and rotate the credential.\nE\tSecurity: hardcoded credential: a database URL with credentials on line 1 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a Slack token on line 2 (SLACK_TOKEN). Replace it with a placeholder such as <SLACK_TOKEN>, and rotate the credential.\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.",
-  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nE\tSecurity: hardcoded credential: a database URL with credentials on line 2 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nE\tSecurity: hardcoded credential: an API key on line 1 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nE\tSecurity: hardcoded credential: an API key on line 2 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.",
+  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a GitHub token on line 1 (GITHUB_TOKEN) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a GitLab token on line 1 (GITLAB_TOKEN) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a Slack token on line 1 (SLACK_TOKEN) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a Slack token on line 2 (SLACK_TOKEN) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a URL with a password on line 2 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
-  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 2 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
-  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: an API key on line 2 (API_KEY) is a placeholder or holds no credential (not blocking)",
-  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: an AWS access key ID on line 2 (AWS_ACCESS_KEY) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: an API key on line 1 (API_KEY) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a URL with a password on line 1 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: an AWS access key ID on line 1 (AWS_ACCESS_KEY) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: a URL with a password on line 2 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a URL with a password on line 2 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nE\tSecurity: hardcoded credential: an API key on line 1 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a URL with a password on line 2 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.\nW\tSecurity: a Slack token on line 1 (SLACK_TOKEN) is a placeholder or holds no credential (not blocking)",
@@ -895,6 +1347,12 @@
   "E\tSecurity: hardcoded credential: a URL with a password on lines 1 and 2 (CREDENTIAL_URL). Replace it with a placeholder such as <PASSWORD>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a bearer token on line 1 (BEARER_TOKEN). Replace it with a placeholder such as <TOKEN>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: a database URL with credentials on line 1 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.",
+  "E\tSecurity: hardcoded credential: a database URL with credentials on line 1 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.\nE\tSecurity: hardcoded credential: an API key on line 2 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a database URL with credentials on line 1 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.\nW\tSecurity: a Slack token on line 2 (SLACK_TOKEN) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a database URL with credentials on line 1 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a database URL with credentials on line 1 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.\nW\tSecurity: a database URL with credentials on lines 1 and 2 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a database URL with credentials on line 2 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
+  "E\tSecurity: hardcoded credential: a database URL with credentials on lines 1 and 2 (DATABASE_URL). Replace it with a placeholder such as <DB_PASSWORD>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: an API key on line 1 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: an API key on line 1 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: an API key on line 1 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.\nW\tSecurity: a URL with a password on line 2 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
@@ -902,12 +1360,13 @@
   "E\tSecurity: hardcoded credential: an API key on line 1 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "E\tSecurity: hardcoded credential: an API key on line 2 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.",
   "E\tSecurity: hardcoded credential: an API key on line 2 (API_KEY). Replace it with a placeholder such as <API_KEY>, and rotate the credential.\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
-  "E\tSecurity: hardcoded credential: an AWS access key ID on line 1 (AWS_ACCESS_KEY). Replace it with a placeholder such as <AWS_ACCESS_KEY_ID>, and rotate the credential.",
   "W\tSecurity: Potential hardcoded password (placeholder — not blocking)",
   "W\tSecurity: Potential hardcoded token (placeholder — not blocking)",
   "W\tSecurity: a GitHub token on line 1 (GITHUB_TOKEN) is a placeholder or holds no credential (not blocking)",
+  "W\tSecurity: a GitHub token on line 1 (GITHUB_TOKEN) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a GitHub token on line 2 (GITHUB_TOKEN) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a GitLab token on line 1 (GITLAB_TOKEN) is a placeholder or holds no credential (not blocking)",
+  "W\tSecurity: a GitLab token on line 1 (GITLAB_TOKEN) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a GitLab token on line 2 (GITLAB_TOKEN) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a Slack token on line 1 (SLACK_TOKEN) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a Slack token on line 1 (SLACK_TOKEN) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
@@ -917,6 +1376,7 @@
   "W\tSecurity: a Slack token on line 2 (SLACK_TOKEN) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a Slack token on line 2 (SLACK_TOKEN) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
+  "W\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)\nW\tSecurity: a database URL with credentials on line 2 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)\nW\tSecurity: an API key on line 2 (API_KEY) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a URL with a password on line 1 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)\nW\tSecurity: an AWS access key ID on line 2 (AWS_ACCESS_KEY) is a placeholder or holds no credential (not blocking)",
@@ -925,10 +1385,12 @@
   "W\tSecurity: a URL with a password on lines 1 and 2 (CREDENTIAL_URL) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a bearer token on line 1 (BEARER_TOKEN) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)",
+  "W\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)\nW\tSecurity: an API key on line 1 (API_KEY) is a placeholder or holds no credential (not blocking)",
+  "W\tSecurity: a database URL with credentials on line 1 (DATABASE_URL) is a placeholder or holds no credential (not blocking)\nW\tSecurity: an AWS access key ID on line 1 (AWS_ACCESS_KEY) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: an API key on line 1 (API_KEY) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: an AWS access key ID on line 1 (AWS_ACCESS_KEY) is a placeholder or holds no credential (not blocking)",
   "W\tSecurity: an AWS secret access key on line 1 (AWS_SECRET_KEY) is a placeholder or holds no credential (not blocking)"
  ],
  "texts": 616668,
- "verdicts": "eNrtnW174zZ7pjGtE0zatGNx7MezO9l0lxKa7ejDJA+725pNp7I8//83lXihCFGURNKA+HZesmkRIHTmwk0Q1H0gHJEghBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQnEkhtd3gQRxQAhNTq96o9T1A9V4CaipN1Wta191mZFfqU67XfUlqOgE0Z+g2hDMJ6sSUe5UUOU19OT2Gxm9PahAHmyZg4qLHkQ7D36XlITD510kNAerpQcR0IM6ifTxuz6RvvmYnmQchuiluOfSDcb0m66tKuy1tbcHdXYGUqF6Kfocp0RoDwghhBBCaIH6KsS7QudrS7lDvmrhYYIeIDTo7s7fKX7/0GVWXuWdeZla/2BdojWyc2kOmXX3ffoS/4jwqjUyQnCRWW/DJLNOZp3M+i3jMEQvkVkfgwcy63O914jv4UKkVS3SaqyE+L0k5fSTDEceZLEr7ca9MWXmMLMvpNfQk2uLh0V7mINqcchklh3HISteRU1m45B5DbNKrm0LgjyK9KnOR7oM+PAeghPWxc+6tq//WOm/eu/F1NgDXw6HHhq+vLiC4qCXE8L6lPC9gbBe1wgv69aEdSsPIyO8HLR+sR/04hfpH1deVq5Ngf219a7p0Ue92OqXl5ebx6FGMP+N4pIHd1zdg3jxqq94OI3D2vOwPg2ge2M8rG/iYR1dQ8dhGoSbj7h5XjVedbFS1z2ovtfW17eO6fi9NHQcro0HcWY8iAsjrv5Nce1lHdam0kS6+J7YN9InBHVCWHsEL9Kq3dX7lCD6E5Q/Xg8yZ/5hZ60/eV1+n16XO+v1ocRrWJZVbU11MA8qkAf337YuHbTwcJ2wrhMOn3eRYJu3Ipx6WAf0oE4iffyuDyG+phiH+N89b+whypiOeW1VYa+tvT2o13MEFaqXXmPPQEq81UP8e43416Fb3i+VhG7fH64QjsMcnXCje75QHt72jT1+bqZ3TqDhG3b1yYG+rgckiOgE78NumdeIH4f459JMNPkxfSMPNyccXb3Je7eZ46YSh1PC1xezCvhML32t7gTe2R76OsLM+ps9jCCzHjkO0yBcHdNFi0uEakwfES6M6fqa9bW3Zt1WmhF3J4o9cVizrgnlmvWXF7Nmncx62Mz668uLlw+p99Jr1UvKtnntnFl/M2H+mXWTiSKzvr7aS+s1mXUy62TWyay3zhm/7dpKZn1SmfU332uMILMe8H7JEo7jYAjCG9MlQb0Uey0IDZn1mIQzOQFH6NJLrxe/ZR2t3Jxo3vt49en6aAVtsVccULzWa7dv3pcNy6Pcvjl6kLx3eA+3z3vHjAN57/Z570ursU2QsnVWHFdbjf2i4+BWYr+82NXY60w2julLa9bXZ9esH0farlnXf9ZDeIhOYM06a9ZZs86addass2adNeusWWfNOmvWyayTWSezzpp1MuusWWfNOmvWWbPOmnXWrJO7Z806a9ZZs86addass2adNetk1lmzzpp11qyTWSezTmadNetk1lmzzpp11qyzZp0166xZZ806a9YDEpIkz4sfvUmMcrOjJVxVUskcpwvsb9nKbvSHJa51bqv9tg0SSTeJrg0gQIAAAQKEuRAO83RymKer0mqiTvzJ99o8TRwGICiFBwhEml7i2goBAgQIECBAgAABAoQGzSH7g4c2HiCMg8B4WMp4GL6X8pqH3L0mFek8UQPHgUxiEEJzpGutcpUoL37Ki7QyBGX/5KZOEelZxoHMOncC3GtwRwahkZAncobnkqwdJAuX1a70PEgp7VbaEomHxXpgBio2WRZ7TEs5uIdIhP1ms98XP3qzMdqbHS3hqjaVzHG6wP6WrexGCNfcltTbNkhsukl0bQABAgQIECDMhXCYpzeHeboqrSbqjT/5XpunicMABKXwAIFI00tcWyFAgAABAgQIECBAgNCgOWR/8NDGA4RxEBgPSxkPw/fSvuZh716TivR+owaOA5nEIITmSNda7dVGefFTXqSVISj7Z2/qFJGeZRzIrHMnwL0Gd2QQGgn7jZzhuSRrB8nCZbUrPQ9SSruVtkTiYbEemIGKTZbFHtNSDu4hEqH+MPfT/+OgVm/XvJdPW8+D11/jB66v//ekT09pqjfu70n9bleUFxv39631N+//G/fv6Pq/9vlL7//J+af/6X/6n/6n/+l/+p/+n3j/u/8DuPw/gfcfP336+FFv3N+T+v/4j6K82Li/b66v6WNN0euH9n9rfv3zl9b/tc/n+sP1n/6n/+l/+p/+p//pf/p/SP8D6LtAgjgghCanV71R6vqBarwE1NSbqta1r7rMyK9Up92u+hJUdILoT1BtCOaTVYkodyqo8hp6cvuNjN4eVCAPtsxBxUUPop0Hv0tKwuHzLhKag9XSgwjoQZ1E+vhdn0jffExPMg5D9FLcc+kGY/pN11YV9tra24M6OwOpUL0UfY5TIrQHhBBCCCG0QH0V4l2h87Wl3CFftfAwQQ8QGnR35+8Uv3/oMiuv8s68TK1/sC7RGtm5NIfMuvs+fYl/RHjVGhkhuMist2GSWSezTmb9lnEYopfIrI/BA5n1ud5rxPdwIdKqFmk1VkL8XpJy+kmGIw9S6Cf/mI17Y8rMYWZfSK+hJ9cWD4v2MAfV4pDJLDuOQ1a8iprMxiHzGmaVXNsWBHkU6VOdj3QZ8OE9hCDw7wxDgAABAgQIPGWZOPDk9HF5gECk6SWurRAgQIAAAQIECBAgLJDAv4DFv+IFgXOJ8cC/M8y/M3xGZBKDEPh3hjf8O8PLGQ/c3dNL3JHx/WHDvzPc7lzi3+jFA1m4XmOaf2e4P4E16xAgQIAAAQLf2IkDWbhxeYBApOklrq0QIECAAAECBAgQICyQwGoKVoRA4FxiPLBmnTXrZ0QmMQiBNesb1qwvZzxwd08vcUfG94cNa9bbnUus98YDWbheY5o16/0JrFmHAAECBAgQ+MZOHMjCjcsDBCJNL3FthQABAgQIECBAgABhgQRWU7AiBALnEuOBNeusWT8jMolBCKxZ37BmfTnjgbt7eok7Mr4/bFiz3u5cYr03HsjC9RrTrFnvT2DNOgQIECBAgMA3duJAFm5cHiAQaXqJaysECBAgQIAAAQIECAsksJqCFSEQOJcYD6xZZ836GZFJDEJgzfqGNevLGQ/c3dNL3JHx/WHDmvV25xLrvfFAFq7XmGbNen+CSJI8L370JjHKzY6WcFVJJXOcLrC/ZSu7EcI1tyX1tg0SSTeJrg0gQIAAAQKEuRAO83RymKer0mqiTvzJ99o8TRwGICiFBwhEml7i2goBAgQIECBAgAABAoQGzSH7g4c2HiCMg8B4WMp4GL6X8pqH3L0mFek8UQPHgUxiEEJzpGutcpUoL37Ki7QyBGX/5KZOEelZxoHMOncC3GtwRwahkZAncobnkqwdJAuX1a70PEgp7VbaEomHxXpgBio2WRZ7TEs5uIdIBJ6zDgECBAgQIPB/mRMHnhwxLg8QiDS9xLUVAgQIECBAgAABAoQFEngCIE8xhMC5xHjgOes8Z/2MyCQGIfCc9Q3PWV/OeODunl7ijozvDxues97uXOIZ5XggC9drTPOc9f4E1qxDgAABAgQIfGMnDmThxuUBApGml7i2QoAAAQIECBAgQICwQAKrKVgRAoFzifHAmnXWrJ8RmcQgBNasb1izvpzxwN09vcQdGd8fNqxZb3cusd4bD2Theo1p1qz3J7BmHQIECBAgQOAbO3EgCzcuDxCINL3EtRUCBAgQIECAAAEChAUSWE3BihAInEuMB9ass2b9jMgkBiGwZn3DmvXljAfu7ukl7sj4/rBhzXq7c4n13nggC9drTLNmvT9BNCkXvZV0P+x7dIKAQBwgQIAQnPCqN0pdb6TGS5hqHKLO06bHE69rX3WZkR8OJVTfOJwQVHSC6E9QbQjmk1WJKHcqqPIaGiXuP0bUqgN4UIE82DIHFRc9iHYe/C4pCYfPu0hoDlZLDyKgB3US6eN3fSId/6oxhzgM0Utxz6UbjOk3XVtV2Gtrbw/q7AykQvVS9DlOidAeuG+FAAECBAgQIEBYYPbnqxDvCp058mv11h6SfNXCw0Q8QLhCuLvzCPr9H7rMyla6mruyVngHF4Q/tEZ2Lk01s17zUGWMTvR6QnjVGgEhfn4pv2XWIVJmPe+R/SGzPsXMen7ZgyCzPoM4DNFLZNYDXluXl1n3eilSZn3i9xrxPVy4m1G1SKuxEuL3kpTi1usqgxOOPEihVz6bjXtjysxhZt+8LxsaJbbGtsXDoj3MgVCLQyaz7DgOWfEqajIbh8xrmGklZuvanickR9E7EE51PtJlwAfzEJSQp+luV/zoTWq0MztauatKK5njdIH9LVvZTZ675rak3rZBedpNedcGECBAgAABwlwIh3k6PczTVWk1Uaf+5HttniYOAxC2WzxAINL0EtdWCBAgQIAAAQIECBAgNGgO2R88tPEAYRwExsNSxsPwvbSredi516QivUu3A8eBTGIQQnOka61223TrxW/rRXprCFv7Z2fqtkR6lnEgs86dAPca3JFBaCTs0tUMz6VV7aBV4bLaXXkeVquV3a5syQoPi/XADFRsnp9jj+nVanAPkQifPn789Kn40ZuPRp/Mjlbiqj5WMsfpAvtbtrKbJHHNbUm9bYOSj92UdG0AAQIECBAgzIVwmKc/HubpqrSaqD/6k++1eZo4DEB4fMQDBCJNL3FthQABAgQIECBAgAABQoPmkP3BQxsPEMZBYDwsZTwM30ufah4+udekIv3p4+PAcSCTGITQHOlaq0+PHx+9+D16kX40hEf755OpeyTSs4wDmXXuBLjX4I4MQiPh08f7GZ5L97WD7guX1e695+H+/t5u723JPR4W64EZqNj85S+xx/T9/eAeIhHy4fWfOcqJA0JocvpTb7bb6wdux0tATb25rXXtn7rMyK/cnnb7ti9hG52Q9yds2xDMJ29LRLlTQbdeQ09uv5HR28M2kAdb5qD5RQ95Ow9+l5SEw+ddJDQHq6WHPKCH7Umkj9/1ifTNx/Qk4zBEL8U9l24wpt90bd2Gvbb29rA9OwNtQ/VS9Dlum4f2gBBCCCGEFqjf8/xvC52vLeUO+V0LDxP0AKFBP/7o7xS/f9VlVl7lj+Zlav2DdYnWyM6lOWTW3ffpS/wjwp9aIyMEF5n1Nkwy62TWyazfMg5D9BKZ9TF4ILM+13uN+B4uRHpbi/R2rIT4vbRaTT/JcORhleundZuNe2PKzGFmP195DT25tnhYtIc5qBaH59Xz83EcnotXUfNs4/DsNXyu5Nq2IKyOIn2q85EuAz68hxgEo7R/HHftDvMJHddKp0EPg0AcIECA0JPQMe89SsICI319njY9nvbPOqTdCdvohLw/YduG0DmznrbLrPfxsA3k4WpmPW2XSTwidMvopu0yumn/bGhXD90z62m7zHrUq8Yc4jBEL8U9l24wpt90bd2Gvbb29tA1s97DQ/Q5rmtm/boH7mYgQIAAAQIECBAWSOi4CnjXbp0xHsbnAUKDzLL0ktBjzfqu3Zr1UWfWd9EJ/Tx0Wfuza7e66LaE2PmlzlmHHrn70WXWd11zM2TWJ5pZ35JZn0gchuglMuvhPXS+ti4ys369l+ZwrxHfw4VIt1pRPgZC/F4yKzdvu64y+Ll05CHeWmk8LMDDHAi1OHRejb1rt947PYpepzXrabs16zf0EIIgkiTPE/0uyRMjU2zeCVeVVDLH6QL7W7ayGyFcc1tSb9sgkXST6NoAAgQIECBAmAvhME8nh3m6Kq0m6sSffK/N08RhAIJSeIBApOklrq0QIECAAAECBAgQIEBo0ByyP3ho4wHCOAiMh6WMh+F7Ka95yN1rUpHOEzVwHMgkBiE0R7rWKleJ8uKnvEgrQ1D2T27qFJGeZRzIrHMnwL0Gd2QQGgl5Imd4LsnaQbJwWe1Kz4OU0m6lLZF4WKwHZqBik2Wxx7SUg3sYoJdupP+ZIOKAEEKn+h968/h4/cBH+gohFEVHV6BHe116tPIrH08vQ1yXEBrjiGNMI4QQQgghhBBagMisI4QGFlk4hOY14hjTCCGEEAopMby+CySIA0JocnrVG6WuH6jGS0BNvalqXfuqy4z8SnXa7aovQUUniP4E1YZgPlmViHKngiqvoSe338jo7UEF8mDLHFRc9CDaefC7pCQcPu8ioTlYLT2IgB7USaSP3/WJ9M3H9CTjMEQvxT2XbjCm33RtVWGvrb09qLMzkArVS9HnOCVCe0AIIYQQQgvUVyHeFTpfW8od8lULDxP0AKFBd3f+TvH7hy6z8irvzMvU+gfrEq2RnUtzyKy779OX+EeEV62REYKLzHobJpl1Mutk1m8ZhyF6icz6GDyQWZ/rvUZ8DxcirWqRVmMlxO8lKaefZDjyIIV+WrfZuDemzBxm9oX0GnpybfGwaA9zUC0Omcyy4zhkxauoyWwcMq9hVsm1bUGQR5E+1flIlwEf3kMQgns4e55XT3LPD09yt1XeEve8fJK7/c2v/RsWVx7lzr87AAECBAgQILQk8O/HzYTAv2AKgUjTS1xbIUCAAAECBAgQIECA0Cj+1fqleIAwDgLjYSnjYfheymsecveaVKTzRA0cBzKJQQjNka61ylWivPgpL9LKEJT9k5s6RaRnGQcy69wJcK/BHRmERkKeyBmeS7J2kCxcVrvS8yCltFtpSyQeFuuBGajYZFnsMS3l4B4iEfabzX5f/OjNxmhvdrSEq9pUMsfpAvtbtrIbIVxzW1Jv2yCx6SbRtQEECBAgQIAwF8Jhnt4c5umqtJqoN/7ke22eJg4DEJTCAwQiTS9xbYUAAQIECBAgQIAAAUKD5pD9wUMbDxDGQWA8LGU8DN9L+5qHvXtNKtL7jRo4DmQSgxCaI11rtVcb5cVPeZFWhqDsn72pU0R6lnEgs86dAPca3JFBaCTsN3KG55KsHSQLl9Wu9DxIKe1W2hKJh8V6YAYqNlkWe0xLObiHSIQ8TXe74kdvUqOd2dHKXVVayRynC+xv2cpu8tw1tyX1tg3K027KuzaAAAECBAgQ5kI4zNPpYZ6uSquJOvUn32vzNHEYgLDd4gECkaaXuLZCgAABAgQIECBAgAChQXPI/uChjQcI4yAwHpYyHobvpV3Nw869JhXpXbodOA5kEoMQmiNda7Xbplsvflsv0ltD2No/O1O3JdKzjAOZde4EuNfgjgxCI2GXrmZ4Lq1qB60Kl9XuyvOwWq3sdmVLVnhYrAdmoGLz/Bx7TK9Wg3uIRGDNOgQIECBAgMA3duJAFm5cHiAQaXqJaysECBAgQIAAAQIECAsksJqCFSEQOJcYD6xZZ836GZFJDEJgzXrKmvXljAfu7ukl7sj4/pCyZr3ducR6bzyQhes1plmz3p/AmnUIECBAgACBb+zEgSzcuDxAINL0EtdWCBAgQIAAAQIECBAWSGA1BStCIHAuMR5Ys86a9TMikxiEwJr1lDXryxkP3N3TS9yR8f0hZc16u3OJ9d54IAvXa0yzZr0/QQyv7wIJ4oAQmpxe9Uap6weq8RJQU2+qWte+6jIjv1KddrvqS1DRCaI/QbUhmE9WJaLcqaDKa+jJ7TcyentQgTzYMgcVFz2Idh78LikJh8+7SGgOVksPIqAHdRLp43d9In3zMT3JOAzRS3HPpRuM6TddW1XYa2tvD+rsDKRC9VL0OU6J0B4QQgghhNAC9VWId4XO15Zyh3zVwsMEPUBo0N2dv1P8/qHLrLzKO/Mytf7BukRrZOfSHDLr7vv0Jf4R4VVrZITgIrPehklmncw6mfVbxmGIXiKzPgYPZNbneq8R38OFSKtapNVYCfF7ScrpJxmOPMhiV9qNe2PKzGFmX0ivoSfXFg+L9jAH1eKQySw7jkNWvIqazMYh8xpmlVzbFgR5FOlTnY90GfDhPQQhJEmeFz96kxjlZkdLuKqkkjlOF9jfspXd6A9LXOvcVvttGySSbhJdG0CAAAECBAhzIRzm6eQwT1el1USd+JPvtXmaOAxAUAoPEIg0vcS1FQIECBAgQIAAAQIECA2aQ/YHD208QBgHgfGwlPEwfC/lNQ+5e00q0nmiBo4DmcQghOZI11rlKlFe/JQXaWUIyv7JTZ0i0rOMA5l17gS41+CODEIjIU/kDM8lWTtIFi6rXel5kFLarbQlEg+L9cAMVGyyLPaYlnJwD5EIrFmHAAECBAgQ+MZOHMjCjcsDBCJNL3FthQABAgQIECBAgABhgQRWU7AiBALnEuOBNeusWT8jMolBCKxZT1izvpzxwN09vcQdGd8fEtastzuXWO+NB7JwvcY0a9b7E1izDgECBAgQIPCNnTiQhRuXBwhEml7i2goBAgQIECBAgAABwgIJrKZgRQgEziXGA2vWWbN+RmQSgxBYs56wZn0544G7e3qJOzK+PySsWW93LrHeGw9k4XqNadas9yfsi5998aM3ttHe7Jh3rsoDmOP2tp2rT9yeO9K13tvq/eVu23eMw75rAwgQIECAEJXw8HD96IeREyYTh8M8nRzm6VNMVVtO5Rfn6abe9Hp8/1CWGfmVD8lD3zicEB6iE97g4aENwXzyQ4kodyrog9fw4V/+5XBkktSqA3h4COTBfHbpIbnoIWnnwe+SknCwdZHQHKyWHpKAHh5OIn38rk+k41+X5hCHIXop7rl0gzH9pmvrQ9hra28PD2cJD6F6KfocF94D960QIECAAAECBAjLzP78TaHr2Z+/aZn9wcPgHiC0Jvzwg0f4wZb+4FS8KQk/mNcR4YdRn0v+V8TzvfTwJg+BMutnPVQZozd6iE+4UaQfHjwPD5WHQnv3vV/X6qzD3r06eoiaWb/modhXvoercXho44HM+u0z602RfnhQxx72KlH7iqC8YakMQa+VfjBt1cNeXfVAZn2oOAzRS2TWu11ba/PD8bX1oee1dWqZ9cZeejjbSw/de2k29xrx78gunK0PtbP1YayE6L20fy9jr9eIfy69f+95eF/sSr2xKt4ke5nIfZK4/UQePBRH/uM/FoV6rfR701a+x8NSPcwmC1eLQ/K+7PQyDrbWBKfY7r047P/t37wxXdQ1x6FoVyEPH3xOyXuv4XsTaVvuToWbe4hEuLS6P+8Y6bxrAwgQIECAAAEChIUR/vmf8QCBSNNLXFshQIAAAQIECBAgQIAAAQIECBAgQGgvMokQiDS9xLUVAgQIEIYm/P3f4wEPEEr9679OP9LxPTQTxOfP374VP3rz2eib2dESrupzJXOcLrC/ZSu7EcI1tyX1tg0Sn7tJdG0AAQIECBAgzIVwmKc/H+bpqrSaqD/7k++1eZo4DED48gUPEIg0vcS1FQIECBAgQIAAAQIECA2aQ/YHD208QBgHgfGwlPEwfC99q3n45l6TivS3z18GjgOZxCCE5kjXWn378vmLF78vXqS/GMIX++ebqftCpGcZBzLr3Alwr8EdGYRGwrfPH2Z4Ln2oHfShcFntfvA8fPjwwW4/2JIPeFisB2agYvPv/x57TH/4MLiHSIT9ZrPfb/Tj1zfFW6292dESrmpTyRynC+xv2cpuhHDNbUm9bYPEpptE1wYQIECAAAHCXAiHeXpzmKer0mqi3viT77V5mjgMQFAKDxCINL3EtRUCBAgQIECAAAECBAgNmkP2Bw9tPEAYB4HxsJTxMHwv7Wse9u41qUjvN2rgOJBJDEJojnSt1V5tlBc/5UVaGYKyf/amThHpWcaBzDp3AtxrcEcGoZGw38gZnkuydpAsXFa70vMgpbRbaUskHhbrgRmo2GRZ7DEt5eAeIhHE8PoukCAOCKHJ6VVvlLp+oBovATX1pqp17asuM/Ir1Wm3q74EFZ0g+hNUG4L5ZFUiyp0KqryGntx+I6O3BxXIgy1zUHHRg2jnwe+SknD4vIuE5mC19CACelAnkT5+1yfSNx/Tk4zDEL0U91y6wZh+07VVhb229vagzs5AKlQvRZ/jlAjtASGEEEIILVBfhXhX6HxtKXfIVy08TNADhAbd3fk7xe8fuszKq7wzL1PrH6xLtEZ2Ls0hs+6+T1/iHxFetUZGCC4y622YZNbJrJNZv2UchuglMutj8EBmfa73GvE9XIi0qkVajZUQv5eknH6S4ciDFHrls9m4N6bMHGb2hfQaenJt8bBoD3NQLQ6ZzLLjOGTFq6jJbBwyr2FWybVtQZBHkT7V+UiXAR/eQwgCz1mHAAECBAgQ+L/MiQNPjhiXBwhEml7i2goBAgQIECBAgAABwgIJPAGQpxhC4FxiPPCcdZ6zfkZkEoMQeM76huesL2c8cHdPL3FHxveHDc9Zb3cu8YxyPJCF6zWmec56f8K+Sc2lrbQJehgECBAgQBg3QanrjdTICUS6occ3R127d/9zsx8OtVd943BCUNEJb/Cg2hDMJ5f/D/i+3KmgymtotHH/MftadQAPKpAHW+ag+4se9u08+F1SEg6fd5HQHKyWHvYBPaiTSB+/6xPpm4/pScZhiF6Key7dYEy/6dqqwl5be3tQZwkqVC9Fn+PCe+BuBgIECBAgQIAAYZkE/eTq643e4WHyHiDUdXfnHXZXllnZSldzt7+rtRz5VWP6mfUqYzRdQtT80g2yDmTWyayTWb/hmCaz3ns87Mmsk1kfbWZ9avca8T1ciLSqRVqNlRC/l6ScftbhyIPc65XP+/KJyaay2JrDzL55XzY02tga2xYPi/YwB0ItDlWnl3HwIrSX9YYewbW9RpBHkT7V+UiXAR/eQxACz1mHAAECBAgQ+L/MiQNPjhiVBwhEml7i2goBAgQIECBAgAABwgIJPAGQpxhC4FxiPPCcdZ6zfkZkEoMQeM76huesL2c8cHdPL3FHxveHDc9Zb3cu8YxyPJCF6zWmec56fwJr1iFAgAABAgS+sRMHsnDj8gCBSNNLXFshQIAAAQIECBAgQFgggdUUrAiBwLnEeGDNOmvWz4hMYhACa9Y3rFlfznjg7p5e4o6M7w8b1qy3O5dY740HsnC9xjRr1vsT8jTd7YofvUmNdmZHK3dVaSVznC6wv2Uru8lz19yW1Ns2KE+7Ke/aAAIECBAgQJgL4TBPp4d5uiqtJurUn3yvzdPEYQDCdosHCESaXuLaCgECBAgQIECAAAEChAbNIfuDhzYeIIyDwHhYyngYvpd2NQ8795pUpHfpduA4kEkMQmiOdK3VbptuvfhtvUhvDWFr/+xM3ZZIzzIOZNa5E+BegzsyCI2EXbqa4bm0qh20KlxWuyvPw2q1stuVLVnhYbEemIGKzfNz7DG9Wg3uIRIhSdOnp+JHb2yjJ7OTmjpb5QHMcbrA/pat7CZJXHNbUm/boKRjHJKuDSBAgAABAoS5EA7zdHqYp6vSaqJO/cn32jxNHAYgPD7iAQKRppe4tkKAAAECBAgQIECAAKFBc8j+4KGNBwjjIDAeljIehu+lp5qHJ/eaVKSf0seB40AmMQihOdK1Vk+P6aMXv0cv0o+G8Gj/PJm6RyI9yziQWedOgHsN7sggNBKe0vsZnkv3tYPuC5fV7r3n4f7+3m7vbck9HhbrgRmo2PzlL7HH9P394B4iEfImNZe20q7dYT7hP7sR0qCHQSAOECBA6En4U2+22+uNtuMlLDDS1+dp0+Op17V/6jIjPxzbfNs3DieEbXRC3p+wbUMwn7wtEeVOBd16DY1S9x+T16oDeNgG8mDLHDS/6CFv58HvkpJw+LyLhOZgtfSQB/SwPYn08bs+kY5/1ZhDHIbopbjn0g3G9Juurduw19beHrZnZ6BtqF6KPsdt89AeuJuBAAECBAgQIEBYIOH3PP/bQmeO/L16aw/Z/a6Fhwl6gNCgH3/0CPr9X3WZla10NT+Wtbl3cEH4q9bIzqWOee9ddEI/D1XG6ER/nnj4U2tkhNj5pc5Zhx65+9Fl1nddczNk1ieaWd+SWZ9IHIboJTLr4T10vrYuMrN+vZfmcK8R38OFSG9rkd6OlRC/l1ar/NbrKoOfS0ceVrl+WrfZuDemzBxm9s37sqEn1xYPi/YwB0ItDs+r5+fjODwXr6Lm2cbh2Wv4rLUzW9e2BWF1FOlTnUY6dZEuAz68hxCEzQWJTTeJrg0gQIAAAQIECBAWRlAKDxCINL3EtRUCBAgQIECAAAECBAgQIECAAAEChPYikwiBSNNLXFshQIAAYWiClHjAA4RSWTb9SMf30EwQw+u7QII4IIQmp1e9Uer6gWq8BNTUm6rWta+6zMivVKfdrvoSVHSC6E9QbQjmk1WJKHcqqPIaenL7jYzeHlQgD7bMQcVFD6KdB79LSsLh8y4SmoPV0oMI6EGdRPr4XZ9I33xMTzIOQ/RS3HPpBmP6TddWFfba2tuDOjsDqVC9FH2OUyK0B4QQQgghtEB9FeJdofO1pdwhX7XwMEEPEBp0d+fvFL9/6DIrr/LOvEytf7Au0RrZuTSHzLr7Pn2Jf0R41RoZIbjIrLdhklkns05m/ZZxGKKXyKyPwQOZ9bnea8T3cCHSqhZpNVZC/F6ScvpJhiMPstiVduPemDJzmNkX0mvoybXFw6I9zEG1OGQyy47jkBWvoiazcci8hlkl17YFQR5F+lTnI10GfHgPMQhGef84Jt0P+x6dICAQBwgQIAQndMx7j5Iw1ThEnadNjyf9sw49CCo6QfQnqDaEzpn1pF1mvY8HFcjD1cx60i6TeEToltFN2mV0k/7Z0K4eumfWk3aZ9eSGY3qScRiil+KeSzcY02+6tqqw19beHrpm1nt4iD7Hdc2sX/fAfSsECBAgQIAAAcICsz8dVwEn7dYZ42EcHiC0WbNeEnqsWU/arVm/7bk01cx6zUOXtT9Ju9VF8Qnx80v5LbMOkTLreY/sD5n1KWbW88seBJn1GcRhiF4isx7w2rq8zLrXS5Ey6xO/14jv4cLdTKsV5WMgxO8ls3LztusqgxOOPPRYK520WyuNhwV4mAOhFofOq7GTduu9k6PodVqznrRbsx7fQ1TCAOL53sQBITRF8Zz1mYqnwbRh8jQYngbD02BuGYcheomnwYzBA0+DQQghhBBCyIhnlC/FA4QG8Zz18RJ4zvrwWQcy62TWyazfcEyTWe89HgSZdTLrPWYgnrM+jAeesy54zjrPKMfD4sRz1od5zvrnNP311+JHb1KjX82O1mdXlVYyx+kC+1u2spt/+uya25J62wZ9Trvpn7o2gAABAgQIEOZCOMzT6WGerkqriTr1J99r8zRxGIDwv3/BAwQiTS9xbYUAAQIECBAgQIAAAUKD5pD9wUMbDxDGQWA8LGU8DN9Lv9Y8/Opek4r0r+kvA8eBTGIQQnOka61+/SX9xYvfL16kfzGEXwrZkl/0wUR6jnEgs86dAPca3JFBaCT8mv40w3Ppp9pBPxUuq92fPA8//Z0+9qdCtuQnPCzWAzNQsfk//yv2mP67nwb3EInw7elptyt+9ObJaGd2tL65qqdK5jhdYH/LVnbzX99cc1tSb9ugb0/d9F9dG0CAAAECBAhzIRzm6afDPF2VVhP1kz/5XpunicMAhP/7Gx4gEGl6iWsrBAgQIECAAAECBAgQGjSH7A8e2niAMA4C42Ep42H4XtrVPOzca1KR3j39NnAcyCQGITRHutZq99vTb178fvMi/Zsh/FbIlvymDybSc4wDmXXuBLjX4I4MQiNh9/TzDM+ln2sH/Vy4rHZ/9jz8/A/62J8L2ZKf8bBYD8xAxeb//7/YY/offh7cQySCSJI8L370JjHKzY6WcFVJJXOcLrC/ZSu7EcI1tyX1tg0SSTeJrg0gQIAAAQKEuRAO83RymKer0mqiTvzJ99o8TRwGICiFBwhEml7i2goBAgQIECBAgAABAoQGzSH7g4c2HiCMg8B4WMp4GL6X8pqH3L0mFek8UQPHgUxiEEJzpGutcpUoL37Ki7QyBGX/5KZOEelZxoHMOncC3GtwRwahkZAncobnkqwdJAuX1a70PEgp7VbaEomHxXpgBio2WRZ7TEs5uIdIhP8GaEkigg=="
+ "verdicts": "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"
 }

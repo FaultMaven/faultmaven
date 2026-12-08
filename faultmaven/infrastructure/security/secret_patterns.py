@@ -809,28 +809,30 @@ def is_path(value: str) -> bool:
     return _WHOLE_PATH.fullmatch(value) is not None
 
 
-#: The spellings of a URL's `://` the URL shapes read (#3291): literal, and
-#: with each `/` escaped as JSON and a sed or regex write it (`:\/\/`). They
-#: are the shapes' triggers too; the escaped one starts no key
-#: (``_KEY_TRIGGERS``). Not read on raw text: `\u002f`, a mixed `:/\/` or
-#: `:\//`, and a nested `:\\/\\/` (the decoded reading reads them in a literal
-#: it decodes).
-URL_SEPARATORS = ("://", ":\\/\\/")
+#: The spellings of a URL's `://` the URL shapes read (#3291, #3303): literal,
+#: with both `/` escaped as JSON and a sed or regex write them (`:\/\/`), and
+#: with the first escaped (`:\//`). They are the shapes' triggers too, so a
+#: shape reads only a URL that triggered it, never one by another URL in the
+#: text; the escaped ones start no key (``_KEY_TRIGGERS``). Not read on raw
+#: text: `\u003a`, `\u002f`, `:/\/` and a nested `:\\/\\/` (the decoded
+#: reading reads them in a literal it decodes). The URL rule:
+#: ``docs/architecture/security/case-scoped-pii-redaction.md``, "URLs".
+URL_SEPARATORS = ("://", ":\\/\\/", ":\\//")
 _URL_SEPARATOR = "(?:" + "|".join(map(re.escape, URL_SEPARATORS)) + ")"
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
-#: After an escaped `:\/\/`, which main's reading of `://` never meets, a URL
-#: is read more narrowly (#3291 review): its userinfo stops at the next
-#: connection URL's start, so each start reads to the next (linear), and its
-#: host is one first character, not a quote, `?` or `#`, and a backslash only
-#: when no quote follows it, then runs to a backslash, a quote or the next
-#: URL's scheme and separator (a scheme up to 32 characters, so each test is
-#: bounded), so each URL of a list is covered.
-_DB_URL_START = rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}"
-_HOST_CHAR = r"[^\s/?#\"'\\]"
-_ESCAPED_HOST = (
-    rf"(?:\\(?![\"'])|{_HOST_CHAR})"
-    rf"(?:(?![A-Za-z][A-Za-z0-9+.-]{{0,31}}{_URL_SEPARATOR}){_HOST_CHAR})*+"
-)
+#: A userinfo character: not `@` or a blank, and not where a separator starts,
+#: so a userinfo ends where the next URL begins and each start reads only to
+#: the next (linear).
+_USERINFO_CHAR = rf"(?:(?!{_URL_SEPARATOR})[^@\s])"
+#: A URL's whole userinfo after its separator, to its last `@`: how
+#: `DATABASE_URL` reads one, and how the runbook gate reads a masking regex's,
+#: whose class can hold an `@` (`[^@/]`) another shape stops at (#3303).
+URL_USERINFO = rf"(?:{_USERINFO_CHAR}*+@)++"
+#: A `/` of a URL, as its separator spells one.
+_URL_SLASH = r"\\?/"
+#: What a runbook writes as a port: digits, or a reference (`${PORT}`,
+#: `$PORT`, `{port}`, `<port>`). A password never starts with one and a `/`.
+_URL_PORT = r"(?:[0-9]*+|\$\{\w+\}|\$\w+|\{\w+\}|<\w+>)"
 #: A MySQL-family client (#3175), as a command word's basename (`/usr/bin/mysql`,
 #: `\nmysql` in a JSON string, a recipe's `@mysql`, `CMD=mysql`; not
 #: `root@mysql`, `--name=mysql`, `mysql-client` or `/var/lib/mysql/x`).
@@ -1153,17 +1155,13 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         ("private key",),
         scope="text",
     ),
-    # Connection URLs with a user (and password) before the host. The user
-    # part never crosses whitespace — the former `[^@]+` ran on to the next
-    # `@` anywhere later in the text (an email, an @mention, `user@service`)
-    # and redacted everything between. Within the URL it runs to the LAST
-    # `@`, so a password holding a raw `@` and `/` (`p@ss/w0rd`) is not cut
-    # short with its tail in clear.
+    # A connection URL's scheme, separator and userinfo, to its LAST `@`
+    # before a blank or the next URL: a password holding a raw `@` and `/`
+    # (`p@ss/w0rd`) is read whole, and the host after it stays in clear
+    # (#3303), so an empty host (a socket) is read too.
     _pattern(
         "DATABASE_URL",
-        rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?"
-        r"(?:://(?:(?:(?!://)[^@\s])*+@)++[^/\s]+"
-        rf"|:\\/\\/(?:(?:(?!://|{_DB_URL_START})[^@\s])*+@)++{_ESCAPED_HOST})",
+        rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}" + URL_USERINFO,
         _I,
         URL_SEPARATORS,
     ),
@@ -1175,12 +1173,20 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     # `+`, `.` and `-` (`-https://`, #3291) that stays in clear (the `secret`
     # group): one start per run, so linear. Not after a digit (`1https://`,
     # `1-https://`): skipping digits would cut a `%0A` before the scheme.
+    # Its userinfo (#3303): a user, which may be empty, and `:` and a password
+    # to the last `@` of a run with no `/`, `?` or `#`; or a password holding
+    # `/`, read to the first `@`, which neither starts with a port and a `/`
+    # (`localhost:3000/@vite`) nor follows a user opening a bracket: an IPv6
+    # literal (`[::1]:3000/@vite`) or a mark a pass writes, whose `:` is no
+    # password's (`[REDACTED:AWS_ACCESS_KEY]:123/x@h`), so a second pass
+    # reads nothing new. The host after it stays in clear.
     _pattern(
         "CREDENTIAL_URL",
         rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[+.-]*+"
-        r"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*"
-        r"(?:://[^\s:/?#@]+:[^\s/?#@]+@[^\s/?#]+"
-        rf"|:\\/\\/[^\s:/?#@]+:[^\s/?#@]+@{_ESCAPED_HOST}))",
+        rf"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*+{_URL_SEPARATOR}"
+        r"(?:[^\s:/?#@]*+:[^\s/?#@]++@(?:[^\s/?#@]*+@)*+"
+        rf"|(?!\[)[^\s:/?#@]*+:(?!{_URL_PORT}{_URL_SLASH})"
+        rf"(?:(?!{_URL_SEPARATOR})[^\s?#@])+@))",
         _I,
         URL_SEPARATORS,
     ),

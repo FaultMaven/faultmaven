@@ -20,7 +20,6 @@ repo's suite (the repos cannot import one another).
 """
 
 import bisect
-import functools
 import re
 from datetime import date
 from pathlib import Path
@@ -29,6 +28,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set,
 from faultmaven.infrastructure.security.secret_patterns import (
     SECRET_PATTERNS,
     URL_SEPARATORS,
+    URL_USERINFO,
     RedactionSpan,
     decoding_kept,
     find_redaction_spans,
@@ -418,20 +418,7 @@ _URL_SHAPES = {
 _RX_TOKEN = r"(?:\[\^[@:/]{1,4}\][*+]\??|\.[*+]\??|\\[1-9])"
 _RX_TOKENS = rf"(?:{_RX_TOKEN}|\({_RX_TOKEN}\))++"
 _MASKING_USERINFO_RE = re.compile(rf"(?:{_RX_TOKENS}|[A-Za-z0-9._-]++)?:{_RX_TOKENS}")
-_NOT_BACKREFERENCE_RE = re.compile(r"\\(?![1-9])")
-#: A URL's ``://`` in any JSON spelling; one URL's window ends at the next.
-_SEPARATOR = r"(?::|(?<!\\)\\+u003[aA])(?:\\*/|\\+u002[fF]){2}"
-_SEPARATOR_RE = re.compile(_SEPARATOR)
-_WINDOW_END_RE = re.compile(rf"\s|{_SEPARATOR}")
-#: A backslash another URL's window may keep past JSON decoding (which takes
-#: the JSON escapes) beside a masking regex (#3279): a grep's ``\s \S \d \w
-#: \.`` or a backreference. Any other may hide a ``:`` or ``@``, so it blocks.
-#: Stated limits: the set stays closed to what a grep beside a masking regex
-#: needs, so another BRE or PCRE escape (``\+``, ``\(``, ``\W``) blocks; and a
-#: JSON-escaped URL whose path or query percent-encodes a ``:``, ``@`` or ``/``
-#: (``group%2Fproj``) blocks; other percent escapes warn.
-_UNSAFE_BACKSLASH_RE = re.compile(r"\\(?![sSdw.1-9])")
-_PERCENT_DELIMITER_RE = re.compile(r"%(?:3a|40|2f)", re.IGNORECASE)
+_URL_USERINFO_RE = re.compile(URL_USERINFO, re.IGNORECASE)
 
 
 def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
@@ -551,71 +538,23 @@ def _shape_match(entity_type: str, content: str, start: int) -> Optional[re.Matc
 
 def _masks(entity_type: str, content: str, start: int) -> bool:
     """Whether the URL the shape reads raw at ``start`` has a masking regex for
-    its userinfo (#3240): main's own reading, not what the view glued on, JSON
-    escapes decoded; one only decoding into a masking regex escapes (#3291)."""
+    its userinfo (#3240), JSON escapes decoded (#3291). The regex is read over
+    the URL's whole userinfo (``URL_USERINFO``), and must reach at least as
+    far as the shape's own reading: a class holding an ``@`` (``[^@/]+``) is
+    one token, never a userinfo cut short at its ``@`` (#3303)."""
     first = _shape_match(entity_type, content, start)
-    userinfo = json_unescaped(first.group() if first else "").split("//", 1)[-1]
-    return _MASKING_USERINFO_RE.fullmatch(userinfo[: userinfo.rfind("@")]) is not None
-
-
-def _window_is_real(window: str) -> bool:
-    """Whether a URL read raw past its ``//`` under a stand-in scheme holds one."""
-    if ":" not in window[: max(window.rfind("@"), 0)]:
-        return False  # no password before its last ``@``: none to hold
-    window = "postgres://" + window
-    for p in _URL_SHAPES.values():
-        for m in p.regex.finditer(window):
-            if _masks(p.entity_type, window, m.start(p.span_group)):
-                continue
-            span = RedactionSpan(*m.span(p.span_group), p.entity_type)
-            portion = _secret_portion(p.entity_type, window, span)
-            if portion and not _is_placeholder(portion):
-                return True
-    return False
-
-
-def _url_windows(content: str, start: int, end: int) -> Iterator[Tuple[str, str]]:
-    """Each ``://`` in ``content[start:end]`` and the URL window after it."""
-    for here in _SEPARATOR_RE.finditer(content, start, end):
-        stop = _WINDOW_END_RE.search(content, here.end())
-        # Up to the next ``://``'s colon: an empty host (``@://``) ends a URL.
-        cut = stop.start() + (stop.group()[0] == ":") if stop else None
-        yield here.group(), content[here.end() : cut]
-
-
-@functools.lru_cache(maxsize=1)
-def _holds_a_real_url(content: str) -> bool:
-    """Whether a URL window of ``content`` may hold a credential: a masking
-    regex may be all ``main`` blocked it by, as a glued scheme (``-https:``)
-    hides it (#3240). A window written with a backslash is read JSON-decoded,
-    and blocks if that keeps a backslash outside the benign set or a
-    percent-encoded ``:``, ``@`` or ``/`` (#3279)."""
-    for separator, window in _url_windows(content, 0, len(content)):
-        if _window_is_real(window):
-            return True
-        if "\\" in separator or "\\" in window:
-            decoded = json_unescaped(window)
-            if (
-                _window_is_real(decoded)
-                or _UNSAFE_BACKSLASH_RE.search(decoded)
-                or _PERCENT_DELIMITER_RE.search(decoded)
-            ):
-                return True
-    return False
-
-
-def _escapes_its_url(content: str, span: RedactionSpan) -> bool:
-    """Whether a URL window of this detection, not of another line (#3279),
-    holds a backslash but a backreference, or a separator spelled with one,
-    unless it is the detection's own, which its shape read (``URL_SEPARATORS``,
-    #3291): a ``:\\/\\/`` inside its userinfo still escapes it."""
-    windows = list(_url_windows(content, span.start, span.end))
-    # Written with its own `:\/\/`, the detection's `\/` is a slash.
-    slash = bool(windows) and windows[0][0] == URL_SEPARATORS[1]
-    return any(
-        ("\\" in separator and (index or separator not in URL_SEPARATORS))
-        or _NOT_BACKREFERENCE_RE.search(window.replace("\\/", "/") if slash else window)
-        for index, (separator, window) in enumerate(windows)
+    if first is None:
+        return False
+    own = json_unescaped(first.group()).split("//", 1)[-1]
+    colon = first.start() + first.group().index(":")
+    separator = next(s for s in URL_SEPARATORS if content.startswith(s, colon))
+    whole = _URL_USERINFO_RE.match(content, colon + len(separator))
+    userinfo = json_unescaped(whole.group()) if whole else ""
+    reading = _MASKING_USERINFO_RE.match(userinfo)
+    return (
+        reading is not None
+        and userinfo[reading.end() : reading.end() + 1] == "@"
+        and reading.end() >= own.rfind("@")
     )
 
 
@@ -625,11 +564,7 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
         portion = _secret_portion(entity_type, content, span)
         if not portion or _is_placeholder(portion):
             return False
-        return (
-            not _masks(entity_type, content, span.start)
-            or _escapes_its_url(content, span)
-            or _holds_a_real_url(content)
-        )
+        return not _masks(entity_type, content, span.start)
     if entity_type == "PRIVATE_KEY":
         # Key material between the BEGIN line and the END line (or the end of
         # the span), and on the lines a truncated key runs on through (F9): a
