@@ -586,3 +586,84 @@ def test_a_key_is_a_flag_only_after_dashes_with_a_blank_separator(pre, sep, flag
     )
     key = next(re.finditer(r"k+", item.labels))
     assert grammar_bar._a_flag(item, key) is flag
+
+
+def _main_grammar() -> types.SimpleNamespace:
+    """Main's grammar for the bar: this one's sets without the families the
+    table adds (``_mains``), read by this module's functions."""
+    return types.SimpleNamespace(
+        SECRET_PATTERNS=_mains(SECRET_PATTERNS),
+        SANITIZER_PATTERNS=_mains(SANITIZER_PATTERNS),
+        find_redaction_spans=find_redaction_spans,
+        redact_spans=secret_patterns.redact_spans,
+    )
+
+
+def test_a_run_from_a_piece_in_value_position_is_a_tail():
+    """Seed 101's texts (the #3276 part A review): `auth_token` is mysql's
+    `-p` value, so its run's tail over the escaped `\\n` is a tail."""
+    item = grammar_bar.words(101, 854)[2560]
+    assert "mysql -pauth_token=" in item.text
+    assert not grammar_bar.compare_words(_main_grammar(), secret_patterns, [item])
+
+
+def test_a_run_from_a_key_out_of_value_position_is_no_tail():
+    item = grammar_bar._labelled(
+        [("k", "password"), ("s", "="), ("v", "abc"), ("g", ";"), ("k", "DB_PASS"),
+         ("s", "="), ("v", "xyz")]
+    )  # fmt: skip
+    glue = item.text.index(";")
+    assert not grammar_bar._a_runs_tail(
+        [RedactionSpan(0, glue + 1, "PASSWORD")], item, glue
+    )
+    client = grammar_bar._labelled(
+        [("c", "mysql"), ("g", " -p"), ("k", "auth_token"), ("s", "="), ("v", "x"),
+         ("g", ";"), ("k", "DB_PASS"), ("s", "="), ("v", "xyz")]
+    )  # fmt: skip
+    glue, key = client.text.index(";"), client.text.index("auth_token")
+    assert grammar_bar._a_runs_tail(
+        [RedactionSpan(key, glue + 1, "TOKEN")], client, glue
+    )
+
+
+#: The part A review's finding 1: the added key's run swallows `token`, and
+#: the swallowed view reads its value from after the escaped opening quote,
+#: as main does with any key in the added key's place.
+_DELIMITED = [
+    ("k", "DB_PASS"), ("s", ': \\"'), ("v", "a@b.com"), ("k", "pwd2"), ("s", ": "),
+    ("v", "Q9"), ("g", '\\", \\"'), ("k", "token"), ("s", '\\": \\"'), ("v", "10.0.0.5"),
+    ("k", "password2"), ("s", ": "), ("v", "12345"), ("g", '\\"'),
+]  # fmt: skip
+
+
+def test_a_lost_delimiter_is_class_5_where_twins_leave_it_clear(capsys):
+    item = grammar_bar._labelled(_DELIMITED)
+    assert not grammar_bar.compare_words(_main_grammar(), secret_patterns, [item])
+    assert "accepted (class 5, delimiter: user_token, api_key, user_password2" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_lost_delimiter_is_refused_where_its_value_is_lost_too():
+    item = grammar_bar._labelled(_DELIMITED)
+    quote = item.text.index('\\"10.0.0.5')
+    lost = range(quote, quote + 3)  # the escaped quote and the value's `1`
+    head = types.SimpleNamespace(
+        SECRET_PATTERNS=SECRET_PATTERNS,
+        SANITIZER_PATTERNS=SANITIZER_PATTERNS,
+        redact_spans=secret_patterns.redact_spans,
+        find_redaction_spans=lambda t, p: [
+            RedactionSpan(i, i + 1, "SECRET")
+            for s in find_redaction_spans(t, p)
+            for i in range(s.start, s.end)
+            if i not in lost
+        ],
+    )
+    main, edges = _main_grammar(), set(range(quote, quote + 2))
+    for patterns in (SECRET_PATTERNS, SANITIZER_PATTERNS):
+        old = _mains(patterns)
+        assert grammar_bar._edges_hold(
+            main, secret_patterns, old, patterns, item, edges
+        )
+        assert not grammar_bar._edges_hold(main, head, old, patterns, item, edges)
+    assert grammar_bar.compare_words(main, head, [item])

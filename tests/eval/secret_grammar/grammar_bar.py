@@ -683,37 +683,91 @@ _ACCEPTED = {"k": "key", "s": "separator", "g": "glue", "c": "command word"}
 #: text with one added key at a time replaced by each twin, spelled in that
 #: key's form (a flag, ``_a_flag``: ``_FLAG_TWINS``); the loss is accepted
 #: where, for one added key, every lost value character stays clear under two
-#: of the three twins.
+#: of the three twins. It extends to a value's own delimiters (7508280284): a
+#: lost opening or closing quote (``_a_delimiter``) clear on main under two
+#: twins, whose value stays covered and whose text fails in no new replace
+#: shape (``_edges_hold``), main's own "Not yet (#3257)".
 _TWINS = ("user_token", "api_key", "user_password2")
 _FLAG_TWINS = ("token", "api-key", "password")
 
 
 def _a_runs_tail(spans: list, item: Labelled, index: int) -> bool:
     """Whether one of main's ``spans`` covers ``index`` as the tail of
-    another key's run: it starts at a value of an earlier piece, or at the
-    quote (escaped or not) that ends an earlier separator and opens its
-    value."""
+    another key's run: it starts in an earlier piece, at a value character,
+    at a piece in value position (``_in_value_position``), or at the quote
+    that opens a value (``_opens_a_value``)."""
     own = item.pieces[index]
     return any(
         span.start <= index < span.end
         and item.pieces[span.start] < own
-        and (item.labels[span.start] == "v" or _opens_a_value(item, span.start))
+        and (
+            item.labels[span.start] == "v"
+            or _in_value_position(item, span.start)
+            or _opens_a_value(item, span.start)
+        )
         for span in spans
     )
 
 
-def _opens_a_value(item: Labelled, start: int) -> bool:
-    """Whether ``start`` is in the quote that ends a separator, with a value
-    after it."""
-    end = start
-    while end < len(item.text) and item.pieces[end] == item.pieces[start]:
+def _piece_start(item: Labelled, index: int) -> int:
+    start = index
+    while start > 0 and item.pieces[start - 1] == item.pieces[index]:
+        start -= 1
+    return start
+
+
+def _in_value_position(item: Labelled, index: int) -> bool:
+    """Whether ``index`` starts a piece in value position: the first piece
+    after a separator, or after glue ending in ``-p`` (a client's value),
+    whatever its label (``Bearer``, ``mysql``, a mark, a key)."""
+    if index == 0 or _piece_start(item, index) != index:
+        return False
+    before = _piece_start(item, index - 1)
+    return item.labels[before] == "s" or (
+        item.labels[before] == "g" and item.text[before:index].endswith("-p")
+    )
+
+
+def _opens_a_value(item: Labelled, index: int) -> bool:
+    """Whether ``index`` is in the quote, escaped or not, that ends a
+    separator, with a piece in value position after it."""
+    end = index
+    while end < len(item.text) and item.pieces[end] == item.pieces[index]:
         end += 1
     return (
-        item.labels[start] == "s"
+        item.labels[index] == "s"
         and end < len(item.text)
-        and item.labels[end] == "v"
-        and re.fullmatch(r"\\*[\"']", item.text[start:end]) is not None
+        and _in_value_position(item, end)
+        and re.fullmatch(r"\\*[\"']", item.text[index:end]) is not None
     )
+
+
+def _closes_a_value(item: Labelled, index: int) -> bool:
+    """Whether ``index`` is in the quote, escaped or not, that starts the
+    glue after a value."""
+    start = _piece_start(item, index)
+    quote = re.match(r"\\*[\"']", item.text[start:])
+    return (
+        item.labels[index] == "g"
+        and start > 0
+        and item.labels[start - 1] in "vm"
+        and quote is not None
+        and index < start + quote.end()
+    )
+
+
+def _its_value(item: Labelled, index: int) -> range:
+    """The value a delimiter at ``index`` opens or closes: up to the next
+    glue, or back to the glue before."""
+    if _opens_a_value(item, index):
+        end = index
+        while end < len(item.text) and item.labels[end] != "g":
+            end += 1
+        return range(index, end)
+    start = _piece_start(item, index)
+    while start > 0 and item.labels[start - 1] != "g":
+        start -= 1
+    return range(start, index)
 
 
 def _a_flag(item: Labelled, key: "re.Match[str]") -> bool:
@@ -755,6 +809,22 @@ def _twin_clear(base, old, item: Labelled, values: set) -> list:
     return best
 
 
+def _a_delimiter(item: Labelled, index: int) -> bool:
+    return _opens_a_value(item, index) or _closes_a_value(item, index)
+
+
+def _edges_hold(base, head, old, new, item: Labelled, edges: set) -> bool:
+    """Class 5, delimiter (#3276 7508280284): every value character of each value
+    a lost delimiter opens or closes stays covered on ``head``, and the text
+    fails in no replace shape it does not fail in on ``base``."""
+    covered = corpus.covered(head.find_redaction_spans(item.text, new))
+    values = {i for e in edges for i in _its_value(item, e) if item.labels[i] == "v"}
+    if not values <= covered:
+        return False
+    was = corpus.failing_shapes(item.text, old, base.redact_spans)
+    return set(corpus.failing_shapes(item.text, new, head.redact_spans)) <= set(was)
+
+
 def holds_an_added_word(item: Labelled) -> bool:
     return any(
         item.text[run.start() : run.end()] in _ADDED
@@ -772,7 +842,7 @@ def compare_words(base, head, texts: List[Labelled]) -> bool:
     failed = False
     for name in SETS:
         old, new = _sets(base)[name], _sets(head)[name]
-        lost, accepted = [], []
+        lost, accepted, delimited = [], [], 0
         for item in texts:
             spans = base.find_redaction_spans(item.text, old)
             gone = corpus.covered(spans) - corpus.covered(
@@ -785,21 +855,33 @@ def compare_words(base, head, texts: List[Labelled]) -> bool:
                 for i in others
                 if item.labels[i] not in _ACCEPTED or not _a_runs_tail(spans, item, i)
             }
+            edges = {i for i in untailed if _a_delimiter(item, i)}
             twins = _twin_clear(base, old, item, values) if values else []
-            if untailed or (values and len(twins) < 2):
+            edge_twins = _twin_clear(base, old, item, edges) if edges else []
+            if (
+                untailed - edges
+                or (values and len(twins) < 2)
+                or (edges and not _edges_hold(base, head, old, new, item, edges))
+                or (edges and len(edge_twins) < 2)
+            ):
                 chars = "".join(item.text[i] for i in sorted(gone))
                 lost.append((item.text, chars))
                 continue
-            tails = sorted({_ACCEPTED[item.labels[i]] for i in others})
+            tails = sorted({_ACCEPTED[item.labels[i]] for i in others - edges})
             classes = [", ".join(tails)] if tails else []
             if values:
                 classes.append(f"class 5: {', '.join(twins)} clear on main")
+            if edges:
+                delimited += 1
+                classes.append(
+                    f"class 5, delimiter: {', '.join(edge_twins)} clear on main"
+                )
             if gone:
                 accepted.append((item.text, "; ".join(classes)))
         print(
             f"  {name}: {len(texts)} texts, {len(lost)} lost outside the classes, "
             f"{len(accepted)} lost only a run's tail ({', '.join(_ACCEPTED.values())}) "
-            "or class 5"
+            f"or class 5, of which {delimited} a delimiter"
         )
         for text, chars in lost:
             print(f"    lost: {text!r} ({chars!r})")
