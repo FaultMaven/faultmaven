@@ -653,6 +653,15 @@ class MilestoneUpdates(NullTolerantModel):
             "cause without one. Never mitigation_verified."
         ),
     )
+    # The user's decline of relief (#3332): an enum, not a milestone, never
+    # justified; the stage gate records it on the case.
+    relief: Optional[Literal["declined"]] = Field(
+        None,
+        description=(
+            "declined when the user declines relief: a mitigation offered, or "
+            "relief refused before any offer. Never with mitigation_accepted."
+        ),
+    )
     solution_accepted: Optional[bool] = None
     # Which fix the user carried out: each execution registers once, for the
     # fix it names (#2105). IdRef: the stage gate resolves ``new_index_N``.
@@ -722,6 +731,24 @@ class MilestoneUpdates(NullTolerantModel):
                 detail=(
                     f"is not {DECLARED_STABLE} or {PROCEED_UNMITIGATED}; field dropped"
                 ),
+            ),
+        )
+        return None
+
+    # An off-enum value costs this field alone (#3332), reported as above.
+    @field_validator("relief", mode="before")
+    @classmethod
+    def _drop_unknown_relief(cls, v: Any, info: ValidationInfo) -> Any:
+        if v is None or v == "declined":
+            return v
+        report(
+            info.context,
+            ConfidenceRepair(
+                schema=cls.__name__,
+                field=info.field_name or "?",
+                action=ConfidenceAction.DROPPED,
+                raw=v,
+                detail="is not declined; field dropped",
             ),
         )
         return None

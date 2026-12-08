@@ -1,0 +1,318 @@
+"""#3332: a declined relief offer is the case's record, not only a journal
+entry.
+
+The relief rule recorded a decline as a ``user_context`` journal entry, the
+first channel the prompt cuts, while the declined MITIGATION stayed
+``pending`` and kept rendering as awaiting an answer. Now the model sets
+``milestones.relief: declined``; the stage gate alone records the turn on the
+case and rejects every MITIGATION pending before that response, and RELIEF
+DECLINED renders it beside ``<pending_action>`` on every turn. Driven through
+the real ``_apply_investigation_updates``; no live LLM.
+"""
+
+import re
+
+import pytest
+
+from faultmaven.core.investigation.cause_assurance import has_actionable_solution
+from faultmaven.core.investigation.milestone_engine.milestone_inference import (
+    validate_reasoning_first,
+)
+from faultmaven.core.investigation.milestone_engine.statement_revision import (
+    confirm_revision,
+)
+from faultmaven.core.investigation.milestone_engine.structured_output import (
+    _validate_with_degradation,
+)
+from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
+    NarrationFold,
+)
+from faultmaven.core.investigation.prompts.templates.assembly import (
+    get_prompt_for_case,
+)
+from faultmaven.core.investigation.prompts.templates.fallback import (
+    fallback_relief_line,
+)
+from faultmaven.core.investigation.schemas import (
+    InvestigationResponse_Diagnosis,
+    MilestoneUpdates,
+    SolutionToAdd,
+)
+from faultmaven.modules.case.contracts import (
+    AnswerVia,
+    ClosureReason,
+    InvestigationActionType,
+    JournalEntry,
+    MitigationRecord,
+    Solution,
+    SolutionType,
+)
+from tests.unit.core.investigation import (
+    test_problem_statement_revision_and_false_alarm as revision,
+)
+from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
+from tests.unit.core.investigation.test_mitigation_record_2100 import (
+    _feedback,
+    _pending,
+)
+from tests.unit.core.investigation.test_refutation_needs_data_1911 import (
+    _DSU,
+    _apply,
+    _engine,
+)
+from tests.unit.modules.report.test_report_solution_section import _closed
+
+pytestmark = pytest.mark.unit
+
+_MITIGATION = InvestigationActionType.MITIGATION
+_OFFER = "route orders to the replica"
+_NOT_RECORDED = "SYSTEM: relief declined was not recorded"
+
+
+def _workaround(text: str = "drain the primary and serve reads from cache"):
+    return SolutionToAdd(
+        solution_type="workaround",
+        description=text,
+        estimated_impact="orders answer again",
+        risks="stale reads",
+    )
+
+
+async def _turn(eng, case, turn: int, *, solutions=(), **milestones) -> dict:
+    case.current_turn = turn
+    dsu = _DSU(
+        solutions_to_add=list(solutions),
+        milestones=MilestoneUpdates(**milestones) if milestones else None,
+    )
+    return await _apply(eng, case, dsu)
+
+
+def _mitigations(case) -> list:
+    return [a for a in case.proposed_actions if a.action_type == _MITIGATION]
+
+
+def _prompt(case) -> str:
+    return get_prompt_for_case(case, "what now?", given_tools=DEFAULT_GIVEN)
+
+
+def _declined_line(prompt: str) -> list[str]:
+    return [ln for ln in prompt.splitlines() if ln.startswith("RELIEF DECLINED:")]
+
+
+async def test_a_decline_rejects_the_pending_offer_and_renders_from_the_record():
+    eng, (case, _shown) = _engine(), _pending()
+    meta = await _turn(eng, case, 6, relief="declined")
+
+    (offer,) = _mitigations(case)
+    assert (offer.state, offer.declined_in_turn) == ("rejected", 6)
+    assert case.progress.relief_declined_in_turn == 6
+    assert _NOT_RECORDED not in _feedback(meta)
+    prompt = _prompt(case)
+    assert f"ACTION_ID: {offer.action_id}" not in prompt
+    assert _declined_line(prompt) == [
+        "RELIEF DECLINED: the user declined relief at turn 6, the mitigation "
+        f"offered at turn 5: {_OFFER}"
+    ]
+
+
+async def test_a_decline_and_a_new_offer_in_one_response():
+    """The decline rejects what was pending before this response, never the
+    offer it minted; with that one pending, no RELIEF DECLINED renders."""
+    eng, (case, _shown) = _engine(), _pending()
+    await _turn(eng, case, 6, solutions=[_workaround()], relief="declined")
+
+    old, new = _mitigations(case)
+    assert (old.state, old.declined_in_turn) == ("rejected", 6)
+    assert (new.state, new.declined_in_turn) == ("pending", None)
+    prompt = _prompt(case)
+    assert f"ACTION_ID: {new.action_id}" in prompt
+    assert _declined_line(prompt) == []
+
+
+async def test_a_re_offer_replaces_the_line_and_a_declined_re_offer_moves_it():
+    eng, (case, _shown) = _engine(), _pending()
+    await _turn(eng, case, 6, relief="declined")
+    await _turn(eng, case, 8, solutions=[_workaround()])
+    assert _declined_line(_prompt(case)) == []
+
+    await _turn(eng, case, 9, relief="declined")
+    assert case.progress.relief_declined_in_turn == 9
+    (line,) = _declined_line(_prompt(case))
+    assert line.startswith(
+        "RELIEF DECLINED: the user declined relief at turn 9, the mitigation "
+        "offered at turn 8: drain the primary"
+    )
+
+
+def _long_journal(case) -> None:
+    case.investigation_journal.append(
+        JournalEntry(
+            turn=2,
+            entry_type="user_context",
+            content="User declined any workaround; wants only the root-cause fix",
+        )
+    )
+    for t in range(3, 63):
+        case.investigation_journal.append(
+            JournalEntry(
+                turn=t,
+                entry_type="finding",
+                content=f"finding {t}: pool saturation on host-{t} at the gateway "
+                "tier, retries climbing steadily across the window",
+            )
+        )
+
+
+async def test_a_decline_with_no_offer_survives_the_journal_cut():
+    """Refused before any offer: recorded, rendered on a prompt whose journal
+    is cut, and held by the fallback."""
+    eng, (case, _shown) = _engine(), _pending()
+    case.proposed_actions.clear()
+    _long_journal(case)
+    meta = await _turn(eng, case, 70, relief="declined")
+
+    assert case.progress.relief_declined_in_turn == 70
+    assert _NOT_RECORDED not in _feedback(meta)
+    prompt = _prompt(case)
+    journal = re.search(
+        r"<investigation_journal>\n(.*?)</investigation_journal>", prompt, re.S
+    ).group(1)
+    assert "entries omitted" in journal, "premise: the journal renders cut"
+    assert "User declined any workaround" not in journal, "premise: cut"
+    assert _declined_line(prompt) == [
+        "RELIEF DECLINED: the user declined relief at turn 70"
+    ]
+    assert fallback_relief_line(case, NarrationFold(case)) == (
+        "RELIEF: the user declined relief at turn 70; do not offer it again on "
+        "this reduced turn."
+    )
+
+
+async def test_a_decline_on_a_hold_turn_applies_then_and_is_not_replayed():
+    engine, case = revision._engine(), revision._case()
+    case.proposed_actions.append(_pending()[0].proposed_actions[0])
+    dsu = revision._revision_turn_with_cause_work()
+    dsu.milestones = MilestoneUpdates(relief="declined")
+    await revision._apply(engine, case, dsu)
+    assert case.hypotheses == {}, "premise: the cause work is staged"
+    assert case.progress.relief_declined_in_turn == 4
+    assert _mitigations(case)[0].state == "rejected"
+
+    case.current_turn = 5
+    await confirm_revision(engine.responses, case, {}, via=AnswerVia.CLICK)
+    assert case.hypotheses, "premise: the staged work replayed"
+    assert case.progress.relief_declined_in_turn == 4
+
+
+async def test_a_decline_beside_a_registering_acceptance_changes_nothing():
+    eng, (case, _shown) = _engine(), _pending()
+    meta = await _turn(eng, case, 6, mitigation_accepted=True, relief="declined")
+
+    assert case.progress.relief_declined_in_turn is None
+    assert [a.state for a in _mitigations(case)] == ["accepted"]
+    assert _feedback(meta).count(_NOT_RECORDED) == 1
+    assert "mitigation_accepted registered in the same response" in _feedback(meta)
+
+
+async def test_a_decline_on_an_accepted_mitigation_names_the_disposition():
+    eng, (case, _shown) = _engine(), _pending()
+    await _turn(eng, case, 6, mitigation_accepted=True)
+    meta = await _turn(eng, case, 7, relief="declined")
+
+    assert case.progress.relief_declined_in_turn is None
+    assert _feedback(meta).count(_NOT_RECORDED) == 1
+    assert "set mitigation_disposition proceed_unmitigated" in _feedback(meta)
+
+
+async def test_a_decline_is_no_milestone():
+    eng, (case, _shown) = _engine(), _pending()
+    meta = await _turn(eng, case, 6, relief="declined")
+    assert meta["milestones_completed"] == []
+
+    response = InvestigationResponse_Diagnosis(
+        agent_response="Understood.",
+        state_updates=_DSU(milestones=MilestoneUpdates(relief="declined")),
+    )
+    ok, errors, _offending = validate_reasoning_first(response, case)
+    assert (ok, errors) == (True, [])
+
+
+async def test_an_off_enum_value_costs_the_field_and_is_reported():
+    eng, (case, _shown) = _engine(), _pending()
+    body = {
+        "agent_response": "Noted.",
+        "state_updates": {"milestones": {"relief": "refused"}},
+    }
+    parsed = _validate_with_degradation(body, InvestigationResponse_Diagnosis)
+    assert parsed.state_updates.milestones.relief is None
+    _case, meta = await eng.responses.process_response_structured(
+        case, "no thanks", parsed
+    )
+
+    assert _mitigations(case)[0].state == "pending"
+    assert (
+        "SYSTEM: relief 'refused' was ignored: it is declined; the decline was "
+        "not recorded." in "\n".join(meta["system_notices"])
+    )
+
+
+async def test_a_reversal_re_proposes_and_accepts_in_one_response():
+    """Ruling Q1: a rejected action stays rejected. The re-proposal is
+    accepted in the response that minted it, and the record dates the
+    mitigation to it."""
+    eng, (case, _shown) = _engine(), _pending()
+    await _turn(eng, case, 6, relief="declined")
+    meta = await _turn(
+        eng, case, 8, solutions=[_workaround(_OFFER)], mitigation_accepted=True
+    )
+
+    old, new = _mitigations(case)
+    assert (old.state, new.state) == ("rejected", "accepted")
+    assert "mitigation_accepted" in meta["milestones_completed"]
+    assert case.progress.mitigation.proposed_at_turn == new.proposed_in_turn == 8
+    assert _declined_line(_prompt(case)) == []
+
+
+# ---------------------------------------------------------------------------
+# What a rejected MITIGATION changes downstream (critique S3)
+# ---------------------------------------------------------------------------
+
+
+def _declined_workaround(case) -> None:
+    commands = ["kubectl patch svc orders --replica"]
+    case.solutions = [
+        Solution(
+            solution_type=SolutionType.WORKAROUND,
+            title="Fix: route orders",
+            immediate_action=_OFFER,
+            commands=commands,
+        )
+    ]
+    (offer,) = _mitigations(case)
+    offer.state, offer.declined_in_turn, offer.commands = "rejected", 6, commands
+
+
+def test_a_declined_workaround_is_not_an_actionable_solution():
+    case, _shown = _pending()
+    _declined_workaround(case)
+    assert not has_actionable_solution(case)
+    _mitigations(case)[0].state = "pending"
+    assert has_actionable_solution(case), "control: the pending one counts"
+
+
+@pytest.mark.parametrize("state", ["pending", "rejected"])
+async def test_the_report_lists_no_declined_workaround(state):
+    case, _shown = _pending()
+    _declined_workaround(case)
+    _mitigations(case)[0].state = state
+    case.progress.mitigation = None
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+    assert (_OFFER in report) is (state == "pending")
+
+
+def test_an_accepted_record_renders_no_decline():
+    case, _shown = _pending()
+    case.progress.relief_declined_in_turn = 3
+    case.proposed_actions.clear()
+    case.progress.mitigation = MitigationRecord(proposed_at_turn=4, accepted=True)
+    assert _declined_line(_prompt(case)) == []

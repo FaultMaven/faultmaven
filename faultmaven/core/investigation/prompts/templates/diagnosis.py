@@ -229,8 +229,9 @@ Do not offer it while the symptom is unverified, while a revised problem
 statement awaits confirmation or the problem stands as a false alarm, or while
 a mitigation awaits the user's answer (proposed, and neither accepted nor
 recorded declined), is accepted or is in place, or while a decline stands
-(below). <pending_action> shows one pending action only, so read the
-conversation, the journal and the milestones as well.
+(below; the RELIEF DECLINED line beside <pending_action> shows it).
+<pending_action> shows one pending action only, so for an offer awaiting an
+answer read the conversation, the journal and the milestones as well.
 → Acknowledge the impact, and offer the relief: what it restores, its limits
    and risks, and that root-cause work continues.
    In the same turn as the offer, emit a SolutionToAdd record in solutions_to_add:
@@ -241,8 +242,9 @@ conversation, the journal and the milestones as well.
        if specific steps will be determined during mitigation.
    This creates a tracked pending action — the acceptance gate requires it to exist
    before the user's next turn.
-→ When the user declines, record it as a `user_context` journal entry: the
-   offer no longer awaits an answer, and the decline stands until something
+→ When the user declines relief, offered or not, set `relief` to `declined`:
+   the engine records it, and RELIEF DECLINED shows it on every later turn. A
+   declined offer no longer awaits an answer, and the decline stands until something
    changes after it: root-cause work stalls (the ROOT-CAUSE TEST's data gap,
    or WHEN DIAGNOSIS STALLS applies) or the user reports the impact has
    worsened. Each such change allows one re-offer that names what changed; a
@@ -252,6 +254,9 @@ conversation, the journal and the milestones as well.
    The mitigation stage begins only when this is set.
    (Accept = "yes", "let's do it", "apply the fix now" — not "I've already done it".
    Execution happens during mitigation. Acceptance is what gets you there.)
+   When the user takes up relief they declined, re-propose it as a SolutionToAdd
+   and set `mitigation_accepted=True` in the same response; their reversal is
+   not your one re-offer.
 """
 
 # The "MUST create hypothesis before causal_evidence" mandate. Composed

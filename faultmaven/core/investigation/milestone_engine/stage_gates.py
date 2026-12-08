@@ -2420,6 +2420,40 @@ def _apply_stage_gate_signals(
             and p.mitigation.disposition == DECLARED_STABLE,
         )
 
+    if getattr(m, "relief", None) == "declined":
+        _record_relief_decline(case, metadata, minted=proposals)
+
+
+def _record_relief_decline(
+    case: Case, metadata: dict[str, Any], *, minted: Sequence[Any]
+) -> None:
+    """The user's decline of relief, on the case's record (#3332), offered or
+    not: its one writer. Every MITIGATION pending before this response is
+    ``rejected``, never one the response minted. Not a milestone: never held
+    or replayed, applied on a hold turn and a false-alarm turn. Changes
+    nothing, with one line, beside a registering acceptance or an accepted
+    mitigation."""
+    p = case.progress
+    if "mitigation_accepted" in metadata["milestones_completed"]:
+        why = "mitigation_accepted registered in the same response"
+    elif p.mitigation is not None and p.mitigation.accepted:
+        why = (
+            "the mitigation is accepted; to go on without it, set "
+            "mitigation_disposition proceed_unmitigated"
+        )
+    else:
+        p.relief_declined_in_turn = case.current_turn
+        for action in case.proposed_actions:
+            if (
+                action.state == "pending"
+                and action.action_type == InvestigationActionType.MITIGATION
+                and not any(action is new for new in minted)
+            ):
+                action.state = "rejected"
+                action.declined_in_turn = case.current_turn
+        return
+    _add_system_feedback(metadata, f"SYSTEM: relief declined was not recorded: {why}.")
+
 
 def _mitigation_verify_refusal(case: Case) -> Optional[dict[str, Any]]:
     """Why ``mitigation_verified`` does not register, as the params of its code,

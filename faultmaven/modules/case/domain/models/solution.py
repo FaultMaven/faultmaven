@@ -249,7 +249,10 @@ class ProposedAction(BaseModel):
 
     state: str = Field(
         default="pending",
-        description="pending | accepted | rejected | superseded",
+        description=(
+            "pending | accepted | rejected | superseded; rejected only by the "
+            "stage gate's relief decline, MITIGATION only (#3332)"
+        ),
     )
 
     accepted_in_turn: Optional[int] = Field(
@@ -353,6 +356,11 @@ class ProposedAction(BaseModel):
         ),
     )
 
+    declined_in_turn: Optional[int] = Field(
+        default=None,
+        description="Turn the user declined this MITIGATION (state='rejected').",
+    )
+
     superseded_reason: Optional[
         Literal["reproposal", "license_lost", "stale_pending"]
     ] = Field(
@@ -369,7 +377,7 @@ class ProposedAction(BaseModel):
             "pending_action_superseded_stale_total instead; MITIGATION is "
             "cause-independent and never retired this way). Closed "
             "vocabulary keeps metric-label cardinality bounded. Forensic "
-            "field; the context builder renders only pending actions."
+            "field; <pending_action> renders only pending actions."
         ),
     )
 

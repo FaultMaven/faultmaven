@@ -1110,6 +1110,9 @@ class ProposedAction(BaseModel):
     proposed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     proposed_in_turn: int = Field(description="Turn number when this action was proposed")
     state: str = Field(default="pending", description="pending | accepted | rejected | superseded")
+                                       # rejected: a MITIGATION the user declined, written only by the
+                                       # stage gate's relief decline (#3332)
+    declined_in_turn: Optional[int]    # the turn of that decline
     superseded_in_turn: Optional[int]  # turn the engine superseded this action (INV-32)
     superseded_reason: Optional[str]   # 'reproposal' | 'license_lost' (forensic; only pending actions render)
     reported_done_in_turn: Optional[int]  # INV-49 (#3039): the turn the user reported carrying it out when the

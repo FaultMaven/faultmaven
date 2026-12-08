@@ -183,14 +183,22 @@ def test_the_relief_rule_states_its_exceptions_and_once(given):
     assert (
         "a mitigation awaits the user's answer (proposed, and neither accepted "
         "nor recorded declined), is accepted or is in place, or while a decline "
-        "stands (below)" in rule
+        "stands (below; the RELIEF DECLINED line beside <pending_action> shows "
+        "it)" in rule
     )
+    # The decline is the case's record (#3332), never a journal entry.
     assert (
-        "When the user declines, record it as a `user_context` journal entry: the "
-        "offer no longer awaits an answer" in rule
+        "When the user declines relief, offered or not, set `relief` to "
+        "`declined`: the engine records it, and RELIEF DECLINED shows it on every "
+        "later turn. A declined offer no longer awaits an answer" in rule
     )
-    # <pending_action> carries one action, so it is not the only witness.
-    assert "<pending_action> shows one pending action only" in rule
+    assert "user_context" not in rule
+    # <pending_action> carries one action, so it is not the only witness of an
+    # offer awaiting an answer.
+    assert (
+        "<pending_action> shows one pending action only, so for an offer "
+        "awaiting an answer read the conversation" in rule
+    )
     assert "holds no MITIGATION" not in _flat(_RELIEF_FOCUS)
     assert "or a decline that still stands" in _flat(_RELIEF_FOCUS)
 
@@ -289,16 +297,18 @@ def test_the_gap_clause_carries_the_relief_rules_conditions():
     assert (
         "If the problem is verified, no revised statement awaits confirmation, it "
         "does not stand as a false alarm, it is still hurting users now, no fix "
-        "or mitigation is pending, accepted or in place, and the user has not "
-        "declined relief since this gap arose, propose relief that intercepts "
-        "the deepest state the user can act on" in gap
+        "or mitigation is pending, accepted or in place, and no RELIEF DECLINED "
+        "line shows a decline of relief since this gap arose, propose relief that "
+        "intercepts the deepest state the user can act on" in gap
     )
     # The clause states its own conditions: it renders in stages that carry
     # no URGENCY RECOGNITION block.
     assert "URGENCY RECOGNITION" not in gap
 
 
-_GAP_DECLINE = "and the user has not declined relief since this gap arose"
+_GAP_DECLINE = (
+    "and no RELIEF DECLINED line shows a decline of relief since this gap arose"
+)
 
 
 @GIVEN
@@ -355,8 +365,7 @@ _OPEN = "RELIEF: no mitigation or fix is in hand."
     [
         (lambda: _case(), _OPEN),
         (lambda: _offered(_case()), _HELD_BY_OFFER),
-        # Nothing records a decline on the action, so an offer the user
-        # declined still reads as offered: relief is held either way.
+        # A declined offer is held as offered, its decline on the record too.
         (lambda: _offered(_case(), "rejected"), _HELD_BY_OFFER),
         (lambda: _offered(_case(), "superseded"), _HELD_BY_OFFER),
         (lambda: _case("mitigation"), _HELD_BY_OFFER),
@@ -378,10 +387,9 @@ _OPEN = "RELIEF: no mitigation or fix is in hand."
     ],
 )
 def test_the_fallback_relief_line_reads_only_the_cases_state(build, expected):
-    """The fallback renders no <pending_action> and no conversation, and its
-    journal digest can drop a decline, so its relief line is computed from
-    the record and the case's offers: once any mitigation was offered it
-    never invites a second."""
+    """The fallback renders no <pending_action> and no conversation, so its
+    relief line is computed from the record and the case's offers: once any
+    mitigation was offered it never invites a second."""
     case = build()
     line = fallback_relief_line(case, NarrationFold(case))
     assert expected in line
@@ -453,23 +461,28 @@ def _declined_up_front():
     return case
 
 
-def test_the_open_line_does_not_ask_for_relief_over_a_standing_decline():
+def test_a_decline_on_the_record_holds_relief_and_the_open_line_reads_no_journal():
     """A decline can stand with no MITIGATION action (refused up front, or an
-    offer made in prose); the open line, like the gap clause, holds relief
-    while a decline the journal shows still stands."""
+    offer made in prose). On the record (#3332) it holds relief by its own
+    line; the open line, reached with none on the record, names no journal."""
     case = _declined_up_front()
     assert not case.proposed_actions
-    prompt = get_fallback_prompt_for_case(case, "what now?")
-    assert "User declined any workaround or failover" in prompt
     line = fallback_relief_line(case, NarrationFold(case))
     assert line.startswith(_OPEN)
     head, _, exception = line.partition(", unless ")
     assert "propose relief" in head
+    assert "journal" not in line
     assert exception == (
-        "the user has declined relief (see the journal) and that decline still "
-        "stands: no stall in root-cause work and no worsening the user reported "
-        "has come since."
+        "the user has declined relief and that decline still stands: no stall "
+        "in root-cause work and no worsening the user reported has come since."
     )
+    case.progress.relief_declined_in_turn = 3
+    held = fallback_relief_line(case, NarrationFold(case))
+    assert held == (
+        "RELIEF: the user declined relief at turn 3; do not offer it again on "
+        "this reduced turn."
+    )
+    assert _relief_lines(case) == [held]
 
 
 def test_an_unreadable_record_holds_relief():
@@ -487,11 +500,13 @@ def _fallback_relief_lines() -> list[str]:
     """Every relief line the fallback renders, whole, read from the rendered
     prompt of a case built for each branch."""
     lines = []
-    for case in (_case(), _offered(_case()), _unverified(_case())):
+    declined = _case()
+    declined.progress.relief_declined_in_turn = 3
+    for case in (_case(), _offered(_case()), _unverified(_case()), declined):
         lines += _relief_lines(case)
     with patch.object(outcome_module, "compute_case_outcome", _fold_failed):
         lines += _relief_lines(_case())
-    assert len(set(lines)) == 4
+    assert len(set(lines)) == 5
     return lines
 
 

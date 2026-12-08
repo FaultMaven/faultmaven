@@ -342,6 +342,15 @@ class InvestigationProgress(BaseModel):
             "path-coupled mitigation gates."
         ),
     )
+    relief_declined_in_turn: Optional[int] = Field(
+        default=None,
+        description=(
+            "Turn the user last declined relief, offered or not (#3332): "
+            "written by the stage gate alone, rendered as RELIEF DECLINED. "
+            "Not a gate: the decline comes before any acceptance, unlike "
+            "mitigation.disposition proceed_unmitigated."
+        ),
+    )
 
     solution_accepted: bool = Field(
         default=False,

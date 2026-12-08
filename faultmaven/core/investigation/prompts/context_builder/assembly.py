@@ -136,6 +136,32 @@ def _if_carried_out(action: Any, fold: NarrationFold) -> str:
     )
 
 
+def relief_declined_line(case: Case) -> str:
+    """RELIEF DECLINED, from the record (#3332), while a decline is on it, no
+    MITIGATION is pending and the mitigation is not accepted; else "". Names
+    the offer declined at that turn, when one was, by its turn and bounded
+    description."""
+    turn = case.progress.relief_declined_in_turn
+    record = case.progress.mitigation
+    offers = [
+        a
+        for a in case.proposed_actions or []
+        if a.action_type == InvestigationActionType.MITIGATION
+    ]
+    if (
+        turn is None
+        or (record is not None and record.accepted)
+        or any(a.state == "pending" for a in offers)
+    ):
+        return ""
+    line = f"RELIEF DECLINED: the user declined relief at turn {turn}"
+    offer = next((a for a in reversed(offers) if a.declined_in_turn == turn), None)
+    if offer is not None:
+        text = " ".join(offer.description.split())[:200]
+        line += f", the mitigation offered at turn {offer.proposed_in_turn}: {text}"
+    return line
+
+
 def user_changes_block(case: Case, fold: NarrationFold) -> str:
     """``<user_changes>``: every change the user reported carrying out, by
     the turn they reported it (INV-49, #3039).
@@ -1321,6 +1347,9 @@ def build_investigation_context(
             if getattr(action, "downgrade_reason", None):
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"
+    declined = relief_declined_line(case)
+    if declined:
+        pending_action_str = "\n".join(filter(None, [pending_action_str, declined]))
     changes = user_changes_block(case, narration_fold)
     if changes:
         pending_action_str = (

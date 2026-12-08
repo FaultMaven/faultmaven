@@ -84,8 +84,8 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
     (_RA, "_reclassify_premature_causal_absence"): (1, _STATUS),
     (_RA, "_settle_fix_attempts"): (1, "a node_ref naming no node: " + _ORDER),
     (_RA, "ResponseApplier.process_response_structured"): (
-        3,
-        "two ignored declarations (" + _ORDER + "), and the state_updates the "
+        4,
+        "three ignored declarations (" + _ORDER + "), and the state_updates the "
         "parse lost (#2811): a schema repair, which #2636 keeps as text",
     ),
     (_RA, "ResponseApplier._apply_verification_updates"): (
@@ -110,6 +110,14 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
     ),
     (_SG, "_carry_fix"): (1, "a fix acceptance held for a revision"),
     (_SG, "decide_fix_acceptance"): (1, "a ref without solution_accepted: " + _ORDER),
+    (_SG, "_record_relief_decline"): (
+        1,
+        "a relief decline refused beside a registering mitigation_accepted ("
+        + _ORDER
+        + ") or on an accepted mitigation record, as INV-24's refusal below ("
+        + _EMISSION
+        + ", #3332)",
+    ),
     (_SG, "_apply_stage_gate_signals"): (
         3,
         "mitigation_accepted refused because the mitigation record already "
