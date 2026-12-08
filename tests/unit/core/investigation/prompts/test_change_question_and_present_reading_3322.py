@@ -240,9 +240,10 @@ _NOT_A_DATA_REQUEST = (
 def test_only_diagnosis_permits_the_ask(row):
     """Review point 3: ONE PRIMARY ASK renders in every investigating stage and
     grants nothing; the once-per-case rule renders in DIAGNOSIS only. Outside
-    the asking renders, every sentence naming the question is the one that
-    grants nothing, and no wording asks it ("Asking once what changed ..."
-    included)."""
+    the asking renders, every sentence naming "what changed since/in" is the
+    one that grants nothing, and no sentence asks with the words "what
+    changed" ("Asking once what changed ..." included). A permission worded
+    without "what changed" is not caught."""
     texts = renders(ROWS[row])
     for column, text in texts.items():
         flat = _flat(text)
