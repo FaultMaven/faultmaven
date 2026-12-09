@@ -3,9 +3,11 @@
 An Apache or nginx access log stamps each line ``[06/Dec/2026:17:54:17 +0000]``,
 and HAProxy's raw output ``[06/Dec/2026:17:54:17.123]``. No ``_TS_PATTERNS``
 entry read it, so such an upload read UNDATED. The ``clf`` pattern stands after
-``syslog_bsd`` and before ``yymmdd``: a byte count or a URL parameter on the same
-line does not outrank it. Its offset is applied on the observation path
-(``clf_zoned``); without one it is a local time (``clf``).
+``syslog_bsd`` and before ``yymmdd``, so a byte count or a bare-integer URL
+parameter on its line does not outrank it, and it yields to an ISO, ``healthapp``
+or syslog stamp only when that stamp starts before it (design spec §2.7). Its
+offset is applied on the observation path (``clf_zoned``); without one it is a
+local time (``clf``).
 """
 
 from __future__ import annotations
@@ -39,6 +41,14 @@ def _access(stamp_a: str, stamp_b: str, tail: str = GET) -> str:
 HAPROXY = "10.0.1.2:33317 [06/Dec/2026:{}.123] fe be/s1 0/0/0/1/1 200 512"
 S3_OWNER = "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be"
 S3 = f"{S3_OWNER} bucket1 [06/Dec/2026:{{}} +0000] 192.0.2.3 - 3E57 REST.GET.OBJECT -"
+UTC = ("06/Dec/2026:17:54:17 +0000", "06/Dec/2026:17:55:17 +0000")
+KUBECTL = (
+    "[pod/web-7d9f/nginx] 2026-12-06T17:5{}:17.123456789Z 10.0.0.1 - - [06/Dec/2026:17:00:00 +0000] "
+    + GET
+)
+LONG = (
+    "a" * 2200 + "[06/Dec/2026:17:54:17 +0000]" + "b" * 2200 + " 2026-12-06T17:55:17Z"
+)
 
 # fmt: off
 #: (label, content, observation reading, default reading).
@@ -59,7 +69,13 @@ ROWS = [
     # Position: a number later on the line does not outrank the stamp.
     ('a 1 GiB body', _access('06/Dec/2026:17:54:17 +0000', '06/Dec/2026:17:55:17 +0000', '"GET /big.iso HTTP/1.1" 200 1073741824'), (A, B, 'clf_zoned'), (A, B, 'clf')),
     ('a cache-buster', _access('06/Dec/2026:17:54:17 +0000', '06/Dec/2026:17:55:17 +0000', '"GET /a.js?_=1765040000123 HTTP/1.1" 200 9'), (A, B, 'clf_zoned'), (A, B, 'clf')),
-    # The limit: a syslog prefix is read first, as on main.
+    # A higher-ranked stamp after the access-log stamp is not read.
+    ('ISO stamp in the request', _access(*UTC, '"GET /x?since=2026-12-01T00:00:00Z HTTP/1.1" 200 9'), (A, B, 'clf_zoned'), (A, B, 'clf')),
+    ('ISO space stamp in the referrer', _access(*UTC, '"GET / HTTP/1.1" 200 9 "https://status.example/?at=2026-12-01 00:00:00" "curl/8"'), (A, B, 'clf_zoned'), (A, B, 'clf')),
+    ('syslog-shaped stamp in the agent', _access(*UTC, '"GET / HTTP/1.1" 200 9 "-" "probe/1 Dec  1 00:00:00"'), (A, B, 'clf_zoned'), (A, B, 'clf')),
+    # The limit: a prefix stamp that starts before the access-log stamp is read, as on main.
+    ('kubectl logs --prefix --timestamps', KUBECTL.format(4) + '\n' + KUBECTL.format(5), (A, B, 'iso8601_t_zoned'), (A, B, 'iso8601_t')),
+    ('RFC 5424', '<134>1 2026-12-06T17:54:17Z lb1 haproxy 123 - - 10.0.1.2:33317 [06/Dec/2026:17:00:00.655] fe be/s1 0/0/0/1/1 200 512', (A, None, 'iso8601_t_zoned'), (A, None, 'iso8601_t')),
     ('haproxy through syslog', 'Dec  6 17:54:17 lb1 haproxy[123]: ' + HAPROXY.format('17:54:17'), ('12-06 17:54:17', None, 'syslog_bsd_noyear'), ('12-06 17:54:17', None, 'syslog_bsd_noyear')),
     ('nginx through syslog', f'Dec  6 17:54:17 web1 nginx: 10.0.0.1 - - [06/Dec/2026:17:54:17 +0000] {GET}', ('12-06 17:54:17', None, 'syslog_bsd_noyear'), ('12-06 17:54:17', None, 'syslog_bsd_noyear')),
     # Not a stamp.
@@ -69,8 +85,11 @@ ROWS = [
     ('30 February', '[30/Feb/2026:17:54:17 +0000]', NONE, NONE),
     ('year 1969', '[06/Dec/1969:17:54:17 +0000]', NONE, NONE),
     ('one-digit day', '[6/Dec/2026:17:54:17 +0000]', NONE, NONE),
+    ('day 32, then an ISO stamp', '[32/Dec/2026:17:54:17 +0000] job ran at 2026-12-06T17:55:17Z', (B, None, 'iso8601_t_zoned'), (B, None, 'iso8601_t')),
+    ('in the unread middle of a long line', LONG, (B, None, 'iso8601_t_zoned'), (B, None, 'iso8601_t')),
     # A stated date: refused where the span is an observation time.
     ('JSON when', '{"when":"06/Dec/2026:17:54:17 +0000"}', NONE, (A, None, 'clf')),
+    ('JSON when, then time', '{"when":"06/Dec/2026:17:54:17 +0000","time":"2026-12-06T17:55:17Z"}', (B, None, 'iso8601_t_zoned'), (A, None, 'clf')),
     # Classes across a file: the end is named; a start of another class is dropped.
     ('clf +0100 head, ISO Z tail', '[06/Dec/2026:18:54:17 +0100] GET /\n2026-12-06T17:55:17Z done', (A, B, 'iso8601_t_zoned'), ('2026-12-06 18:54:17', B, 'clf')),
     ('clf zoned head, raw haproxy tail', f'[06/Dec/2026:17:54:17 +0000] GET /\n{HAPROXY.format("17:55:17")}', (None, B, 'clf'), (A, B, 'clf')),
