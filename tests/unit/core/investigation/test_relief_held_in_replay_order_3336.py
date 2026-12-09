@@ -375,13 +375,19 @@ async def test_held_answers_end_as_live_without_a_replay(name, how):
     assert _rec(case) == _rec(live)
 
 
+@pytest.mark.parametrize("how", ["decline", "menu"])
 @pytest.mark.parametrize("pre", [_m0, _dg])
-async def test_an_answer_held_after_a_discarded_workaround_is_not_recorded(pre):
+async def test_an_answer_held_after_a_discarded_workaround_is_not_recorded(pre, how):
+    """The menu close's line is read after its card is declined (#3343)."""
     engine, case, _metas = await _hold(
         _offers(pre), [((), N), ((_workaround,), N), ((), A)]
     )
     before = _rec(case)
-    case, notices = await _end(engine, case, "decline")
+    case, notices = await _end(engine, case, how)
+    if how == "menu":
+        case.current_turn += 1
+        await engine.process_turn(case=case, user_message="no", redaction_ctx=None)
+        notices = "\n".join(case.turn_history[-1].system_notices)
 
     assert _rec(case) == before
     assert (

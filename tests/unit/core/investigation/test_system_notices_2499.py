@@ -275,9 +275,7 @@ def test_8_the_record_keeps_nineteen_and_says_how_many_it_dropped():
     record = _record_of(*notices)
     assert len(record.system_notices) == MAX_SYSTEM_NOTICES
     assert record.system_notices[:-1] == notices[: MAX_SYSTEM_NOTICES - 1]
-    assert record.system_notices[-1] == (
-        "[2 more notices from this turn dropped at the record]"
-    )
+    assert record.system_notices[-1] == ("[2 more notices dropped at the record]")
     assert _record_of(*notices[:MAX_SYSTEM_NOTICES]).system_notices == (
         notices[:MAX_SYSTEM_NOTICES]
     )

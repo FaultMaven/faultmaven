@@ -327,8 +327,11 @@ class TurnProgress(BaseModel):
     system_notices: List[str] = Field(
         default_factory=list,
         description=(
-            "The engine's notices to the model from this turn, each whole, "
-            "prepended ones first (e.g., 'Invalid evidence ID'); the next "
+            "The engine's notices to the model, each whole, prepended ones "
+            "first (e.g., 'Invalid evidence ID'); a record that built no "
+            "prompt may also carry the previous record's notices, forwarded "
+            "(system_feedback_forwarded), except on a closed or resolved "
+            "case; they can span several earlier turns. The next "
             "prompt renders whole notices from the head, and cuts one only "
             "when none fits whole: the first, head-cut with a marker (#2499)"
         ),
@@ -338,8 +341,9 @@ class TurnProgress(BaseModel):
         default=False,
         description=(
             "True when this turn built no prompt and carried the previous "
-            "record's system_notices forward unread, so the notices belong to "
-            "an earlier turn (#1688)"
+            "record's system_notices forward unread, so at least the forwarded "
+            "notices belong to an earlier turn (#1688); the turn's own, if any, "
+            "follow the channel's order (#3343)"
         ),
     )
 

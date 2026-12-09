@@ -15,7 +15,7 @@ from faultmaven.modules.case.contracts import (
     TurnProgress,
 )
 
-from .stage_gates import fix_cause
+from .stage_gates import fix_cause, merge_system_notices
 
 
 def check_if_progress_made(metadata: dict[str, Any]) -> bool:
@@ -228,6 +228,7 @@ def record_promptless_turn(
     outcome: TurnOutcome = TurnOutcome.CONVERSATION,
     agent_response_synthesized: bool = False,
     terminal_confirmed_via: Optional[TerminalConfirmedVia] = None,
+    own: Optional[dict[str, Any]] = None,
 ) -> None:
     """Record the ``TurnProgress`` of a turn that built no prompt (#1688).
 
@@ -238,15 +239,12 @@ def record_promptless_turn(
     rule below, so a pending-gate click buried the notice a greeting would have
     carried.
 
-    **``system_notices`` are FORWARDED from the previous turn.** They are addressed
-    to the next prompt, and the prompt reads it positionally, from
-    ``turn_history[-1]`` (``context_builder.system_feedback_block``). A turn
-    that built no prompt has not consumed it, so a record written here with no
-    notices would hide them from the next prompt that is built.
-    Forwarding cannot deliver twice: the generation path records only the
-    feedback its own turn produced. A forwarded copy is marked
-    ``system_feedback_forwarded``, so the prompt can say which turn the notice
-    came from instead of calling it the previous turn's.
+    **``system_notices`` are the previous record's, FORWARDED, and the turn's
+    own** (``own``: its notice channel and ``validation_repairs``; only the
+    menu close has any, #3343). The rule and the heading are stated once, in
+    ``error-handling-and-recovery.md`` §"Delivery across turns that build no
+    prompt": the prompt reads ``turn_history[-1]`` alone, so a record written
+    here without them would hide them from the next prompt that is built.
 
     **Except on a terminal case.** No prompt renders feedback once a case is
     closed or resolved (``TERMINAL_TEMPLATE`` has no slot, and terminal states
@@ -264,6 +262,12 @@ def record_promptless_turn(
         if previous is not None and not case.is_terminal
         else []
     )
+    channel: dict[str, Any] = {"system_notices": forwarded}
+    if own and not case.is_terminal:
+        # The turn is the later writer (``merge_system_notices``' rule).
+        merge_system_notices(channel, own)
+    from .turn_records import recorded_notices  # turn_records imports this module
+
     case.turn_history.append(
         TurnProgress(
             turn_number=case.current_turn,
@@ -282,8 +286,9 @@ def record_promptless_turn(
             agent_response_summary=summarize_for_turn_record(agent_response, 500),
             agent_response_synthesized=agent_response_synthesized,
             terminal_confirmed_via=terminal_confirmed_via,
-            system_notices=forwarded,
+            system_notices=recorded_notices(channel["system_notices"]),
             system_feedback_forwarded=bool(forwarded),
+            validation_repairs=list((own or {}).get("validation_repairs") or []),
         )
     )
     if progress_made:

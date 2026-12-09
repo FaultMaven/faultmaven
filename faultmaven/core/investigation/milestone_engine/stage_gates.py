@@ -2583,8 +2583,7 @@ def apply_held_relief(
     to and including this one (``discards_mitigation``). ``closing``: the hold
     ends for a close (``HELD_RELIEF_AT_CLOSE_KEY``). An answer the schema
     refuses is lost alone, in a repair line. The notices and decision codes
-    join ``metadata``'s; at the menu close no prompt is built and the turn
-    records none of them (#3343)."""
+    join ``metadata``'s."""
     # Local imports: statement_revision imports this module; schemas is heavy.
     from faultmaven.core.investigation.schemas import MilestoneUpdates
 

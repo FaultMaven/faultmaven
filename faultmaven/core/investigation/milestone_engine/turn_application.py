@@ -45,6 +45,7 @@ from .response_synthesis import is_agent_response_synthesized
 from .stage_gates import (
     SYSTEM_NOTICE_KEYS,
     _add_system_feedback,
+    _drop_system_notice,
     _refresh_working_conclusion,
     fix_cause,
     merge_decisions,
@@ -73,10 +74,10 @@ class TurnRecordInputs(NamedTuple):
     validation_repairs: list
 
 
-def record_turn(case, metadata: dict, inputs: TurnRecordInputs) -> None:
-    """Step 6: the turn record, after the narration step rendered the
-    notices it copies (#2636). A decision's token left unrendered is a defect:
-    it is logged and stripped, never recorded or shown to the model."""
+def drop_unrendered_tokens(case, metadata: dict) -> None:
+    """After the narration step (#2636), at both of its sites (``record_turn``,
+    the menu close): a decision's token left unrendered is a defect. It is
+    logged and stripped, never recorded or shown to the model."""
     notices = metadata.get("system_notices") or []
     leftover = [n for n in notices if is_token(n)]
     if leftover and narration_codes.TOKENS_FAIL:
@@ -91,7 +92,14 @@ def record_turn(case, metadata: dict, inputs: TurnRecordInputs) -> None:
             case.current_turn,
             len(leftover),
         )
-        metadata["system_notices"] = [n for n in notices if not is_token(n)]
+        for token in leftover:  # the channel's remover keeps the head count
+            _drop_system_notice(metadata, token)
+
+
+def record_turn(case, metadata: dict, inputs: TurnRecordInputs) -> None:
+    """Step 6: the turn record, after the narration step rendered the
+    notices it copies (#2636), its leftover tokens dropped."""
+    drop_unrendered_tokens(case, metadata)
     case.turn_history.append(
         _create_turn_record(
             **inputs.fields, system_notices=metadata.get("system_notices")
