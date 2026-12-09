@@ -5,10 +5,10 @@ a stamp directly after a recognised key that is not a record time key (#3321),
 or after a ``STATED_DATE_LEADS`` entry (#3326). Each row is one line of a real
 tool's output: ``R`` a record stamp, ``D`` a date the line states. ``reads`` is
 whether the observation path reads a time from it, ``date`` the calendar date
-the default path reads (month and day where that stamp states no year); where
-the observation path reads, it reads the same date, by month and day only on an
-``OBS_YEARLESS`` row. ``note`` says why for a
-row that is not an ``R`` that reads or a ``D`` refused: a tie-break, the
+the default path reads (month and day where the pattern that reads it takes no
+year); where the observation path reads, it reads the same date, and the year is
+dropped from a yeared ``date`` only on an ``OBS_YEARLESS`` row. ``note`` says
+why for a row that is not an ``R`` that reads or a ``D`` refused: a tie-break, the
 residual (with an ``R`` row whose text before the stamp has the same shape,
 where the table holds one), the #3339 class.
 
@@ -277,9 +277,16 @@ def test_the_observation_reading_of_each_line(label, line, reads, date):
 )
 def test_the_default_path_reading_of_each_line(label, line, date):
     """The displayed range reads every timestamp: the same date the observation
-    path reads where it reads one, and the refused stamp's where it does not."""
+    path reads where it reads one, and the refused stamp's where it does not,
+    except the ``UNREAD_ON_BOTH`` rows, which read none."""
     assert _date(extract_time_range_ts(line)) == date
     assert (date is None) is (label in UNREAD_ON_BOTH)
+
+
+def test_every_obs_yearless_label_is_a_row_that_reads_a_yeared_date():
+    rows = {r[0]: r for r in ROWS}
+    for label in OBS_YEARLESS:
+        assert label in rows and rows[label][3] and len(rows[label][4]) == 10, label
 
 
 def test_every_row_but_a_plain_reading_says_why():

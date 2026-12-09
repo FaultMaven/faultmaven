@@ -335,7 +335,7 @@ def test_the_passed_time_read_stays_in_the_scanned_windows(monkeypatch):
     "at, found", [(9, True), (10, False), (199, False), (200, True)]
 )
 def test_the_passed_time_read_covers_only_the_scanned_lines(at, found):
-    """Head lines 0-9 and the last 100 of 300: line 10 is not scanned."""
+    """Head lines 0-9 and the last 100 of 300: lines 10-199 are not scanned."""
     lines = ["notAfter=Dec  6 17:54:17 2026 GMT"] * 300
     lines[at] = f"{START} ERROR boom"
     assert utils.a_scanned_line_reads_a_time("\n".join(lines)) is found
