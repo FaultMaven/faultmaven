@@ -226,9 +226,10 @@ def _spaced(part: str) -> str:
 
 
 def _not_the_whole_value(shape: str, end: str = _VALUE_END) -> str:
-    """The MySQL reader's exemption (``_COMMAND_VALUE``), until its quoted
-    arguments take the keyed extent (#3272's S2b): not a value that IS
-    ``shape``, quoted whole, or a run to ``end`` from an optional quote."""
+    """The MySQL reader's exemption (``_COMMAND_VALUE``), its own and not
+    the keyed judge's: a lookahead, which reading past a placeholder needs
+    to fail inside the regex (#3355): not a value that IS ``shape``, quoted
+    whole, or a run to ``end`` from an optional quote."""
     return (
         rf"""(?!"(?:{shape})"{_QUOTED_END}|'(?:{shape})'{_QUOTED_END}"""
         rf"""|["']?(?:{shape}){end})"""
@@ -287,8 +288,8 @@ _NOT_A_STATUS = (
     _not_the_whole_value(_STATUS, r"""["']?[.,;:!?)\]}]*(?:\s|\Z)""")
     + rf"""(?!""{_QUOTED_END})"""
 )
-#: The MySQL reader's value (``_COMMAND_VALUE`` rewrites it), until its
-#: quoted arguments take the keyed extent (#3272's S2b): quoted, the text
+#: The MySQL reader's value (``_COMMAND_VALUE`` rewrites it), its own
+#: extent and not the keyed one (#3355): quoted, the text
 #: between the quotes when the closing quote ends the value; else the whole
 #: run up to whitespace, through a quoted part that has more after it.
 _VALUE_BODY = (

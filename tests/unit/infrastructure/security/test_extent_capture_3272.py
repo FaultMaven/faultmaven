@@ -42,7 +42,7 @@ READ = [
     ("password=$(cat x))", []),
     ("password: ${X}))", []),
     # `!`, `?` and `:` are not trailing punctuation: a status word before
-    # them, which main exempted, is read (a named over-read, S2b's).
+    # them, which main exempted, is read (a named over-read).
     ("password: no!", ["no!"]),
     ("login failed: token: expired: retry in 5s", ["expired:"]),
     # A shell concatenation is not a next item: the tail is one run.

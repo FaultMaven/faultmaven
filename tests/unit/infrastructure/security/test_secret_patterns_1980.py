@@ -1222,8 +1222,8 @@ def _without(listed: str, entry: str, monkeypatch) -> tuple:
     a family's descriptive suffixes (#3201), on its three suffix patterns;
     or ``_NON_SECRET_WORDS`` or the count, in the keyed judge's shapes
     (``_WHOLE_EXEMPT``, ``_WHOLE_COUNT``, patched) and in the regex source of
-    the readers that still hold it (the MySQL and list readers, until #3272's
-    S2b). A YAML block's body has one exemption, a whole reference (#2025),
+    the readers that hold their own (the MySQL and list readers, #3355). A
+    YAML block's body has one exemption, a whole reference (#2025),
     so the block patterns hold no value list to cut."""
     if listed in _FAMILIES:
         swap = {}
