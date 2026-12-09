@@ -1,7 +1,7 @@
 {
  "accepted_losses": {},
  "accepted_not_idempotent": {},
- "base": "5d39b8555d8fff4b798dae0ba232d17225561440 fix(security): a URL span ends at the userinfo's last @, and the runbook gate reads no URL of its own (#3303, #3296 G2c) (#3338)",
+ "base": "6478615b96e9317c46a4ba97f28419f2e6e3d66e fix(preprocessing): the Common Log Format stamp is a coverage time (#3350)",
  "not_idempotent": {"sanitizer": {"0a145b87": ["marker"]}, "secret": {"0a145b87": ["marker"]}},
  "removed_rows": {},
  "spans": {

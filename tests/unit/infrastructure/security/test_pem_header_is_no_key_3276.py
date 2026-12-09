@@ -7,6 +7,8 @@ character main covers stays covered."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from faultmaven.infrastructure.security import secret_patterns
@@ -21,6 +23,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.security]
 
 _SETS = [SECRET_PATTERNS, SANITIZER_PATTERNS]
 _PEM = "-----BEGIN PRIVATE KEY-----"
+#: Matches no trigger, so every trigger is a key: the header reading is off.
+_NO_WORD = re.compile("(?!)")
 
 #: Main left ``hunter2`` in clear in each. A key swallowed into a span that
 #: ends in a header (#3276's instances), then a header that is a span of its
@@ -56,7 +60,7 @@ MAIN_READS = [
     # A header find that joins two spans, one a key the second view reopens:
     # merged before that view, it hid the key (``abc``, the review of the
     # first build).
-    'user_token": "\'token2 =  -----BEGIN Private Key-----\n'
+    'user_token": "\'token2 =  -----BEGIN Private Key-----\\n'
     "a_secret=AKIAIOSFODNN7EXAMPLEclient_secret: abc",
 ]
 
@@ -89,7 +93,7 @@ def test_the_key_before_a_header_is_read(text, patterns):
 @pytest.mark.parametrize("text", MAIN_READS)
 def test_what_main_reads_after_a_header_stays_covered(text, patterns, monkeypatch):
     now = _covered(find_redaction_spans(text, patterns))
-    monkeypatch.setattr(secret_patterns, "_UNKEYED", "no trigger")
+    monkeypatch.setattr(secret_patterns, "_UNKEYED_WORD", _NO_WORD)
     assert _covered(find_redaction_spans(text, patterns)) <= now
 
 
@@ -100,7 +104,7 @@ def test_the_reading_never_costs_a_character(patterns, monkeypatch):
     texts = corpus_texts() + HEADER_NO_KEY + MAIN_READS
     texts += [t for t, _ in JOINS_THE_KEYS_VALUE]
     now = {t: _covered(find_redaction_spans(t, patterns)) for t in texts}
-    monkeypatch.setattr(secret_patterns, "_UNKEYED", "no trigger")
+    monkeypatch.setattr(secret_patterns, "_UNKEYED_WORD", _NO_WORD)
     lost = [t for t in texts if _covered(find_redaction_spans(t, patterns)) - now[t]]
     assert lost == []
 
