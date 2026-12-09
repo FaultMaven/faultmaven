@@ -473,13 +473,14 @@ def _reading(text: str, keep, extra=()) -> types.SimpleNamespace:
 @pytest.mark.parametrize(
     "pieces,twins",
     [
-        # Fable's shapes (#3276 7499430790): main covers `hunter2` only with
-        # both added keys twinned; with one twinned, never.
+        # Fable's shape (#3276 7499430790): once class 5, until main read the
+        # key before a private key's header (#3352); now main covers
+        # `hunter2` with every twin, so a loss there is no class.
         (
             [("k", "X_PASS"), ("s", "="), ("v", "abc"), ("g", ","), ("k", "password2"),
              ("s", ": "), ("v", "10.0.0.5"), ("k", "passcode"), ("s", "="),
              ("v", "10.0.0.5"), ("v", "-----BEGIN PRIVATE KEY-----"), ("v", "hunter2")],
-            "user_token, api_key, user_password2",
+            None,
         ),
         # A flag's twins are flags: `--user_token` is no flag on main.
         (
