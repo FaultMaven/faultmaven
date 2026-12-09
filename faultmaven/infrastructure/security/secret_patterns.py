@@ -2125,7 +2125,9 @@ def find_redaction_spans(
     without them. Those are read last, only where a line holds one of their
     words (``_ADDED_WORDS``): on the raw text and on the text masked by every
     span, raw and at each decoded level (``_added``), and joined after the
-    header reading, so they only add. An added key that only a view would
+    header reading, so they only add coverage: a span the rest reads keeps
+    its type unless the join merges it with one on its left, whose type the
+    merged span takes (``_joined``). An added key that only a view would
     reopen is not read.
     """
     every, rest, added = _without_added(patterns)
@@ -2150,8 +2152,9 @@ _WITHOUT_ADDED: Dict[int, Tuple[Sequence[RedactionPattern], Any, FrozenSet[int]]
 
 #: The words of the families the table adds, as their patterns read them,
 #: each where a key can end at it (not `PASS` in `DB_PASSWORD`): a line
-#: holding none of them holds none of their keys. Each starts with its
-#: literal, so a scan finds it at memory speed.
+#: holding none of them, as written, holds none of their keys (one spelled
+#: with a ``\\u`` escape is not read). Each starts with its literal, so a
+#: scan finds it at memory speed.
 _ADDED_WORDS = (
     re.compile(r"PASS(?<=[A-Z0-9]_PASS)(?![A-Za-z0-9])"),
     re.compile(r"passcode(?![A-Za-z0-9])", re.IGNORECASE),

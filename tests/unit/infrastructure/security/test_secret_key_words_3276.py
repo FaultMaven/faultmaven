@@ -499,6 +499,62 @@ def test_the_added_reading_is_joined_last_so_it_only_adds(
         for value in values:
             start = text.rindex(value)
             assert _covered(text, patterns) >= set(range(start, start + len(value)))
+    if patterns is SECRET_PATTERNS and values[-1] == "abc,":
+        start = text.rindex("abc,")  # escaped at depth 1 and 2, the same four
+        assert _covered(text, patterns) >= set(range(start, start + 4))
+
+
+def _read(text, patterns) -> list:
+    return [
+        (text[s.start : s.end], s.entity_type)
+        for s in find_redaction_spans(text, patterns)
+    ]
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize(
+    "text,read",
+    [
+        # Decoded, mapped back to raw: one and two escapes deep.
+        ('{"log": "\\"DB_PASS\\": \\"hunter2\\""}', [("hunter2", "PASSWORD")]),
+        (
+            '{"log": "\\\\\\"DB_PASS\\\\\\": \\\\\\"hunter2\\\\\\""}',
+            [("hunter2", "PASSWORD")],
+        ),
+        # Every line holding a word is read, not only the first.
+        (
+            "DB_PASS=abc1234\nSMTP_PASS=def5678",
+            [("abc1234", "PASSWORD"), ("def5678", "PASSWORD")],
+        ),
+        # A word written with a `\u` escape is a named limit.
+        ('{"log": "\\"DB\\u005fPASS\\": \\"hunter2\\""}', []),
+    ],
+)
+def test_the_added_reading_reads_each_line_and_level(patterns, text, read):
+    assert _read(text, patterns) == read
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_the_added_reading_reads_the_masked_text(patterns):
+    """`hunter2` after the private key's header is a value only once the
+    header's span is masked."""
+    text = "MYSQL_ROOT_PASS=-----BEGIN PRIVATE KEY-----hunter2,X_PASS_RATE: ${VAR}"
+    start = text.index("hunter2")
+    assert _covered(text, patterns) >= set(range(start, start + 7))
+
+
+def test_a_joined_span_takes_the_leftmost_spans_type():
+    """The join merges the added value with the spans the rest reads in it,
+    typed as the leftmost: nothing is lost, the IP's type is."""
+    text = "2-Passcode=postgres://u:pw9x@10.0.0.5/db"
+    assert _read(text, SANITIZER_PATTERNS) == [
+        ("postgres://u:pw9x@10.0.0.5/db", "DATABASE_URL")
+    ]
+    mains = tuple(p for p in SANITIZER_PATTERNS if not p.added)
+    assert _read(text, mains) == [
+        ("postgres://u:pw9x@", "DATABASE_URL"),
+        ("10.0.0.5", "IP_ADDRESS"),
+    ]
 
 
 @pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
