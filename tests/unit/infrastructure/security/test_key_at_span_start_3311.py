@@ -101,11 +101,6 @@ STAYS_IN_CLEAR = [
     ('x.password:"password" = hunter2', "hunter2"),
     # A value on the line after the reopened key's ``=``.
     ("user_token=token=\n  hunter2\n", "hunter2"),
-    # A key behind a non-word character or an escape is the first view's,
-    # which stands in the private key's header.
-    (f"a_secret=>AWS_SECRET_ACCESS_KEY: {_PEM}hunter2", "hunter2"),
-    (f'user_token="password": {_PEM}hunter2', "hunter2"),
-    (f"a_secret:\\tAWS_SECRET_ACCESS_KEY: {_PEM}hunter2", "hunter2"),  # ``\\t``
     # A read that would join two spans.
     ('user_token=token:"hunter2 password=abc hunter3"', "hunter3"),
 ]

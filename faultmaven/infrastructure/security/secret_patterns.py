@@ -2078,7 +2078,10 @@ def find_redaction_spans(
     reads is merged into the result, never fed back into its rounds, so every
     character it covers stays covered, a span typed as its first. Each
     decoded level is read by that view too, apart from main's reading
-    (``_swallowed_decoded``), and what it adds is merged the same way. A key
+    (``_swallowed_decoded``), and what it adds is merged the same way. A
+    private key's header word is a trigger but no key: a reading in which it
+    is none (``_unkeyed``, #3276), raw and at each decoded level, is merged
+    after that view's, so it only adds. A key
     at a span's first character, one glued to it by a word character
     included (``abc.password:``), is read in a second view (``_opened``,
     #3311), raw and at each decoded level, merged last: everything before it
@@ -2086,10 +2089,14 @@ def find_redaction_spans(
     given whole, so the second view never costs a character; a decoded
     level's is merged as the first view's is, a span typed as its first.
     """
-    spans = _swallowed(text, patterns, _find(text, patterns, 0))
+    found = _find(text, patterns, 0)
+    spans, unkeyed = _swallowed(text, patterns, found), _unkeyed(text, patterns, found)
     with decoding_kept():
-        first, second = _swallowed_decoded(text, patterns, 0)
-        spans = _opened(text, patterns, _joined(text, patterns, spans, first))
+        first, header, second = _swallowed_decoded(text, patterns, 0)
+        spans = _joined(text, patterns, spans, first)
+        if unkeyed or header:
+            spans = _joined(text, patterns, spans, unkeyed + header)
+        spans = _opened(text, patterns, spans)
         return _joined(text, patterns, spans, second) if second else spans
 
 
@@ -2207,18 +2214,40 @@ def _separator_before(text: str, keys: Any, view: str, span: RedactionSpan) -> i
 def _key_in(text: str, keys: Any, view: str, span: RedactionSpan) -> Tuple[int, int]:
     """The last trigger that starts in ``span`` (-1 if none) and where the
     word it is in starts, back to the span's start or an escape."""
-    last = -1
+    last = _last_triggers(keys, view, span)[0]
+    return last, _word_start(text, span, last)
+
+
+def _last_triggers(keys: Any, view: str, span: RedactionSpan) -> Tuple[int, int]:
+    """The last trigger that starts in ``span``, and the last but a private
+    key's (``_UNKEYED``), each -1 if none: one scan."""
+    last = keyed = -1
     end = span.end + _LONGEST_TRIGGER - 1
     for hit in keys.finditer(view, span.start, end):
         if hit.start() >= span.end:
             break
         last = hit.start()
+        if hit.group() != _UNKEYED:
+            keyed = last
+    return last, keyed
+
+
+def _word_start(text: str, span: RedactionSpan, last: int) -> int:
+    """Where the word holding the trigger at ``last`` starts, back to the
+    span's start or an escape."""
     key = last
     while key > span.start and text[key - 1] in _WORD_CHARS:
         if _ESCAPED.match(text, key):  # ``\n``, ``%0A``: a boundary
             break
         key -= 1
-    return last, key
+    return key
+
+
+#: The trigger no key is: the private key patterns' header word (#3276). The
+#: first view takes it as a key, so a key before it in the span, or the value
+#: of a key reopened before a header span, is stood in; ``_unkeyed`` reads
+#: the view in which it is none.
+_UNKEYED = "private key"
 
 
 def _swallowed(
@@ -2252,6 +2281,39 @@ def _swallowed(
         found = _read("".join(pieces) + text[position:], patterns, [], set())
         spans = _joined(text, patterns, spans, [f for f in found if f.start >= first])
     return spans
+
+
+def _unkeyed(
+    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
+) -> List[RedactionSpan]:
+    """What ``_swallowed``'s view reads, from ``spans``, when a private key's
+    header word is no key (``_UNKEYED``, #3276): each span is cut at its last
+    other trigger, so the key the header's word stood in is one again. Read
+    only when that moves a cut at or after the first stand-in, and merged
+    after the view's finds (``find_redaction_spans``):
+    main's view stands, so this only adds."""
+    if not spans or not _may_swallow(text):
+        return []
+    keys, view = _keys_in(text)
+    pieces: List[str] = []
+    position = first = 0
+    changed = False
+    for span in spans:
+        last, keyed = _last_triggers(keys, view, span)
+        key = _word_start(text, span, keyed)
+        start = min(span.start, key - 4)
+        cut = keyed >= 0 and key > span.start and start >= position
+        # A cut the header moved counts only at or after a stand-in: before
+        # the first, nothing the reading keeps (``first`` on) can differ.
+        changed = changed or (keyed != last and (cut or bool(pieces)))
+        if cut:
+            stand_in = "<" + "X" * (key - start - 3) + ">"
+            pieces += [text[position:start], stand_in, " "]
+            position, first = key, first or key
+    if not changed:
+        return []
+    found = _read("".join(pieces) + text[position:], patterns, [], set())
+    return [f for f in found if f.start >= first]
 
 
 def _opened(
@@ -2370,25 +2432,28 @@ def _joined(
 
 def _swallowed_decoded(
     text: str, patterns: Sequence[RedactionPattern], level: int
-) -> Tuple[List[RedactionSpan], List[RedactionSpan]]:
+) -> Tuple[List[RedactionSpan], List[RedactionSpan], List[RedactionSpan]]:
     """What ``_swallowed`` adds to ``_find`` at each decoded level of ``text``,
-    then what ``_opened`` adds to that, each mapped to raw (``_mapped``). A
-    level holding under two triggers adds nothing, so it is not read; the
-    levels below it still are."""
+    what ``_unkeyed`` reads there, and what ``_opened`` adds to the first,
+    each mapped to raw (``_mapped``). A level holding under two triggers adds
+    nothing, so it is not read; the levels below it still are."""
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
-        return [], []
+        return [], [], []
     decoded, starts, pieces = _decoded(text)
     view: List[RedactionSpan] = []
+    header: List[RedactionSpan] = []
     second: List[RedactionSpan] = []
     if _may_swallow(decoded):
         spans = _find(decoded, patterns, level + 1)
         found = _swallowed(decoded, patterns, spans)
+        header = _unkeyed(decoded, patterns, spans)
         opened = _opened(decoded, patterns, found)
         view = [] if found is spans else found
         second = [] if opened is found else opened
-    below, below_second = _swallowed_decoded(decoded, patterns, level + 1)
+    below, below_header, below_second = _swallowed_decoded(decoded, patterns, level + 1)
     return (
         _mapped(view + below, starts, pieces),
+        _mapped(header + below_header, starts, pieces),
         _mapped(second + below_second, starts, pieces),
     )
 
