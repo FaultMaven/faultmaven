@@ -122,13 +122,14 @@ def _extract_time_window_from_query(
     return None
 
 
-def _coverage_overlaps_window(ev, window: tuple[datetime, datetime]) -> bool:
+def _coverage_overlaps_window(ev, window: tuple[datetime, datetime], case) -> bool:
     """Return True when the evidence's coverage span intersects the
     window. NULL coverage → False: timeless evidence isn't
-    time-windowable."""
+    time-windowable; nor is a span the prompt would not state
+    (``dated_by_its_coverage`` with ``may_be_stated``, as ``_observed_attr``)."""
     start_ts = getattr(ev, "coverage_start_ts", None)
     end_ts = getattr(ev, "coverage_end_ts", None)
-    if start_ts is None or end_ts is None:
+    if start_ts is None or not dated_by_its_coverage(ev, case, trusted=may_be_stated):
         return False
     window_start, window_end = window
     # Naive / aware mismatch: drop tzinfo on the stored side for the
@@ -210,7 +211,7 @@ def _score_evidence_for_tier_a(
     # caller supplied a parsed window (flag must be on for that to
     # happen). Weight exceeds data-type bonus so the rerank
     # meaningfully surfaces the matching evidence.
-    if time_window is not None and _coverage_overlaps_window(ev, time_window):
+    if time_window is not None and _coverage_overlaps_window(ev, time_window, case):
         score += 4
 
     # Pre-mitigation evidence up-weight. After a mitigation verifies or is
@@ -596,7 +597,7 @@ def _symptom_currency_note(case, indicator: str) -> str:
     )
 
 
-def _observed_attr(item) -> str:
+def _observed_attr(item, case=None) -> str:
     """XML attributes for WHEN the item's content was observed.
 
     ``item`` is an Evidence row, or an ``UploadedFile`` via
@@ -620,12 +621,12 @@ def _observed_attr(item) -> str:
     correctly under load. Emitted only when the coverage span is known —
     absence means unknown, never fresh, and the model must not read a missing
     attribute as an assurance. Nor for unrecorded provenance, or an end past
-    the item's record time by more than ``dated_by_its_coverage`` allows.
+    the instant its data was recorded (``case`` resolves a row's file) by more
+    than ``dated_by_its_coverage`` allows.
     """
     end_ts = getattr(item, "coverage_end_ts", None)
     source = getattr(item, "coverage_source", None)
-    recorded = getattr(item, "collected_at", None) or getattr(item, "uploaded_at", None)
-    if not dated_by_its_coverage(end_ts, source, recorded, trusted=may_be_stated):
+    if not dated_by_its_coverage(item, case, trusted=may_be_stated):
         return ""
     basis_attr = ' observed_basis="inferred_year"' if is_inferred(source) else ""
     if end_ts.tzinfo is None:
@@ -633,8 +634,8 @@ def _observed_attr(item) -> str:
     delta = datetime.now(timezone.utc) - end_ts
     total_minutes = int(delta.total_seconds() // 60)
     if total_minutes < 0:
-        # Ahead of the clock, within the allowance: a host clock running fast.
-        # Show the instant and withhold the age rather than a negative one.
+        # Future coverage: a clock skew or a mis-parsed year. Show the instant
+        # and withhold the age rather than printing a negative one.
         return f' observed_through="{end_ts.isoformat()}"{basis_attr}'
     if total_minutes < 60:
         age = f"{total_minutes}m"
@@ -1586,7 +1587,7 @@ def _render_evidence_block(
         fresh_attr = _fresh_this_turn_attr(
             _evidence_data_turn(ev, ev_file_meta), case.current_turn
         )
-        observed_attr = _observed_attr(ev)
+        observed_attr = _observed_attr(ev, case)
         duplicate_attr = _identical_to_prior_attr(ev_file_meta, hash_first_seen)
         result += (
             "  "
@@ -1697,7 +1698,7 @@ def _render_evidence_block(
         fresh_attr = _fresh_this_turn_attr(
             _evidence_data_turn(ev, ev_file_meta), case.current_turn
         )
-        observed_attr = _observed_attr(ev)
+        observed_attr = _observed_attr(ev, case)
         duplicate_attr = _identical_to_prior_attr(ev_file_meta, hash_first_seen)
         entry = "  " + fence.open(
             "evidence",
@@ -1750,7 +1751,7 @@ def _render_evidence_block(
         fresh_attr = _fresh_this_turn_attr(
             _evidence_data_turn(ev, None), case.current_turn
         )
-        observed_attr = _observed_attr(ev)
+        observed_attr = _observed_attr(ev, case)
         quote_block = ""
         if ev.extract and ev.extract.strip():
             quote_block = fence.element(

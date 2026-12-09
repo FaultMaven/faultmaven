@@ -73,6 +73,8 @@ def _ev(
         collected_at_turn=1,
         coverage_start_ts=start,
         coverage_end_ts=end,
+        # A span the prompt may state: the rerank reads only those (#3326).
+        coverage_source="iso8601",
     )
     ev.__test_structural_index__ = content  # type: ignore[attr-defined]
     return ev
@@ -203,7 +205,7 @@ class TestCoverageOverlap:
             datetime(2026, 4, 23, 14, 0),
             datetime(2026, 4, 23, 14, 30),
         )
-        assert _coverage_overlaps_window(ev, win) is True
+        assert _coverage_overlaps_window(ev, win, None) is True
 
     def test_partial_overlap_matches(self):
         ev = _ev(
@@ -214,7 +216,7 @@ class TestCoverageOverlap:
             datetime(2026, 4, 23, 14, 15),
             datetime(2026, 4, 23, 14, 30),
         )
-        assert _coverage_overlaps_window(ev, win) is True
+        assert _coverage_overlaps_window(ev, win, None) is True
 
     def test_fully_before_window_does_not_match(self):
         ev = _ev(
@@ -225,7 +227,7 @@ class TestCoverageOverlap:
             datetime(2026, 4, 23, 14, 0),
             datetime(2026, 4, 23, 14, 30),
         )
-        assert _coverage_overlaps_window(ev, win) is False
+        assert _coverage_overlaps_window(ev, win, None) is False
 
     def test_null_coverage_never_overlaps(self):
         ev = _ev(start=None, end=None)
@@ -233,7 +235,7 @@ class TestCoverageOverlap:
             datetime(2026, 4, 23, 14, 0),
             datetime(2026, 4, 23, 14, 30),
         )
-        assert _coverage_overlaps_window(ev, win) is False
+        assert _coverage_overlaps_window(ev, win, None) is False
 
     def test_tz_aware_and_naive_compared_ok(self):
         """Repository loads evidence with timezone-aware timestamps
@@ -249,7 +251,7 @@ class TestCoverageOverlap:
             datetime(2026, 4, 23, 14, 15),  # naive
             datetime(2026, 4, 23, 14, 45),  # naive
         )
-        assert _coverage_overlaps_window(ev, win) is True
+        assert _coverage_overlaps_window(ev, win, None) is True
 
 
 # ---------------------------------------------------------------------------
@@ -423,6 +425,10 @@ class TestContextBuilderFlagIntegration:
             data_type="configuration",
         )
         case = _case([matching_config] + fillers)
+        # Uploaded after the data it covers, whatever the time of day the test
+        # runs: a span ending after its upload dates nothing (#3326).
+        for uploaded in case.uploaded_files:
+            uploaded.uploaded_at = datetime.combine(today, time(23, 59))
 
         with _patch_flag(True):
             out = _build_evidence_context(

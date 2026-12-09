@@ -1,14 +1,15 @@
-"""No reader takes a coverage end more than five minutes after its row was
-recorded (#3326, ruling R1.3).
+"""No reader takes a coverage end more than five minutes after its data was
+recorded (#3326, ruling R1.3 and Amendment 2).
 
-A coverage end later than the instant its row or file was recorded is not an
-observation: data cannot be observed after it was recorded. On the stored
+A coverage end later than the instant its data was recorded (a file's
+``uploaded_at``; a row's source file's, else the row's own ``collected_at``) is
+not an observation: data cannot be observed after it was recorded. On the stored
 uploads, every end ahead of its upload is either a host clock running a few
 minutes fast (the largest lead 247 seconds) or a date the content states (a
 certificate expiry, eight hours to ninety days ahead). ``dated_by_its_coverage``
 and ``RECORDED_CLOCK_ALLOWANCE`` (``coverage_trust``) decide it for every
-reader: symptom currency, the prompt's ``observed_through``, and the relief
-row's choice and span.
+reader: symptom currency, the prompt's ``observed_through``, the Tier A time
+window rerank, and the relief row's choice and span.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,7 @@ from faultmaven.core.investigation.coverage_trust import (
     dated_by_its_coverage,
 )
 from faultmaven.core.investigation.prompts.context_builder.evidence import (
+    _coverage_overlaps_window,
     _file_observed_attr,
     _observed_attr,
 )
@@ -66,7 +68,7 @@ def _row(end, *, source="iso8601", recorded=RECORDED, category=None) -> Evidence
     )
 
 
-def _case(*rows):
+def _case(*rows, files=()):
     return investigating_case(
         case_id="case_000000000001",
         current_turn=5,
@@ -76,7 +78,21 @@ def _case(*rows):
         ),
         problem_status=ProblemStatus.VERIFIED,
         evidence=list(rows),
+        uploaded_files=list(files),
     )
+
+
+def _file(end, *, uploaded=RECORDED, source="iso8601") -> UploadedFile:
+    f = UploadedFile(
+        file_id="file_0123456789ab",
+        filename="cert-check.txt",
+        size_bytes=10,
+        uploaded_at_turn=3,
+        uploaded_at=uploaded,
+    )
+    f.coverage_start_ts = f.coverage_end_ts = end
+    f.coverage_source = source
+    return f
 
 
 # -- symptom currency -----------------------------------------------------------
@@ -116,20 +132,34 @@ def test_a_caller_declared_end_past_the_allowance_is_not_counted():
     assert newest_symptom_observation(case) is None
 
 
+def test_a_zone_less_local_end_ahead_of_its_record_is_undated_3341():
+    """Decided row, #3341: a live log from a host east of UTC writing local time
+    with no zone, read as UTC, ends two hours ahead of its record. It reads
+    UNDATED (``main`` read CURRENT). #3341's fix, applying the host's offset,
+    moves this row."""
+    naive = (RECORDED + timedelta(hours=2)).replace(tzinfo=None)
+    case = _case(_row(naive))
+    assert assess_symptom_currency(case, now=RECORDED) is SymptomCurrency.UNDATED
+
+
+def test_a_row_is_bounded_by_its_source_file_upload_not_its_own_record():
+    """F1: the file was uploaded at ``RECORDED`` with a stated end eight hours
+    later; a row minted from it after that instant still cannot date the
+    symptom, because its data was recorded at the upload. A row whose file
+    does not resolve on the case falls back to its own ``collected_at``."""
+    stated = RECORDED + timedelta(hours=8)
+    row = _row(stated, recorded=RECORDED + timedelta(hours=9))
+    now = stated
+    case = _case(row, files=[_file(stated)])
+    assert assess_symptom_currency(case, now=now) is SymptomCurrency.UNDATED
+    assert _observed_attr(row, case) == ""
+
+    unresolved = _case(row)
+    assert newest_symptom_observation(unresolved) == stated
+    assert assess_symptom_currency(unresolved, now=now) is SymptomCurrency.CURRENT
+
+
 # -- the prompt's observed_through ----------------------------------------------
-def _file(end, *, uploaded=RECORDED, source="iso8601") -> UploadedFile:
-    f = UploadedFile(
-        file_id="file_0123456789ab",
-        filename="cert-check.txt",
-        size_bytes=10,
-        uploaded_at_turn=3,
-        uploaded_at=uploaded,
-    )
-    f.coverage_start_ts = f.coverage_end_ts = end
-    f.coverage_source = source
-    return f
-
-
 def test_an_end_past_the_allowance_is_not_rendered():
     """For a row (``collected_at``) and for a file (``uploaded_at``)."""
     past = RECORDED + RECORDED_CLOCK_ALLOWANCE + _SECOND
@@ -176,8 +206,18 @@ def test_a_relief_row_is_dated_by_its_coverage_only_inside_the_allowance(lead, d
         coverage_source="iso8601",
         collected_at=RECORDED,
     )
-    assert reading_order(row)[0] is dated
-    assert (
-        dated_by_its_coverage(row.coverage_end_ts, row.coverage_source, RECORDED)
-        is dated
-    )
+    assert reading_order(row, None)[0] is dated
+    assert dated_by_its_coverage(row) is dated
+
+
+# -- the Tier A time-window rerank (F3) -------------------------------------------
+@pytest.mark.parametrize(
+    "lead, promoted", [(FAST_HOST, True), (RECORDED_CLOCK_ALLOWANCE + _SECOND, False)]
+)
+def test_the_window_rerank_reads_only_an_end_inside_the_allowance(lead, promoted):
+    """A row whose span covers the user's window takes the promotion only when
+    its end dates its data; ``trusted=may_be_stated``, as the prompt."""
+    row = _row(RECORDED + lead)
+    naive = RECORDED.replace(tzinfo=None)  # a window parsed from the user's text
+    window = (naive - timedelta(hours=1), naive + timedelta(days=1))
+    assert _coverage_overlaps_window(row, window, _case(row)) is promoted

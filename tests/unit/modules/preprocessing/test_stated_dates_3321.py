@@ -247,4 +247,4 @@ def test_a_relief_row_with_a_leading_stamped_extract_keeps_its_span():
         collected_at=datetime(2026, 12, 6, 18, 0, tzinfo=timezone.utc),
     )
 
-    assert _relief_span(row) == timedelta(minutes=30)
+    assert _relief_span(row, case) == timedelta(minutes=30)
