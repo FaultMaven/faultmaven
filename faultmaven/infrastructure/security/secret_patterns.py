@@ -333,8 +333,16 @@ _DELIMITING_TAIL = (
 #: A JSON-escaped quote (`\"`), by escape depth: a deeper `\\\"` is content,
 #: a bare `"` leaves it unclosed; `\'` is not a quote.
 _ESCAPED_QUOTED = r"""\\"(?P<escaped>(?:\\\\\\[^\r\n]|\\[^"\r\n]|[^\\"\r\n])*+)\\\""""
-#: `"` or `'`, a backslash escaping the next character.
-_QUOTED = r"""(?P<vq>["'])(?P<quoted>(?:\\[^\r\n]|(?!(?P=vq))[^\\\r\n])*+)(?P=vq)"""
+#: `"` or `'`, a backslash escaping the next character. Or, after a key
+#: whose word opens a string (``_opens_a_string``: `"PASSWORD=no way out"`),
+#: the rest of that string: no quote or backslash, closed by the opening
+#: quote. A quoted key (`"password": x`) opens none.
+_QUOTED = (
+    r"""(?:(?P<vq>["'])|(?(dq)|(?(dqc)|(?(sq)|(?(sqc)|(?!)))))(?=[^"'\\\r\n]))"""
+    r"""(?P<quoted>(?(vq)(?:\\[^\r\n]|(?!(?P=vq))[^\\\r\n])*+"""
+    r"""|(?(dq)[^"\\\r\n]++|(?(dqc)[^"\\\r\n]++|[^'\\\r\n]++))))"""
+    r"""(?(vq)(?P=vq)|(?(dq)"|(?(dqc)"|')))"""
+)
 #: A bracketed one-line list: marks, quoted elements and other characters
 #: up to the first `]` outside them. A quote that does not close on the line,
 #: or a `[` that is not a mark, inside a quoted element too, ends the list
@@ -351,9 +359,18 @@ _LIST = (
 #: rest of its run; or a run to the first blank. A block is
 #: ``_keyed_block_scalar``'s. What it reads is judged after the match
 #: (``_exempt``), never by a lookahead.
+#: A JSON member's literal (`true`, `false`, `null`, a number), a
+#: placeholder, or ``_masked``'s stand-in, after a quoted key's `":` and
+#: ending at the member (`,"` or a closing `}`/`]` then a blank, `,` or the
+#: end): `{"password_set":true,"token":null}` is two literals, not a run.
+_MEMBER_LITERAL = (
+    r"""(?:(?<=":)|(?<=": ))(?-i:true|false|null|-?+\d++(?:\.\d++)?+(?:[eE][-+]?+\d++)?+"""
+    rf"""|{_PLACEHOLDER}|<>|X)"""
+    r"""(?=[ \t]*+(?:,[ \t]*+"|[}\]]++(?:[\s,]|\Z)))"""
+)
 _EXTENT = (
     rf"(?P<secret>(?:{_ESCAPED_QUOTED}|{_QUOTED}|{_LIST})"
-    rf"(?:(?={_DELIMITING_TAIL})(?P<delimited>)|\S*+)|\S++)"
+    rf"(?:(?={_DELIMITING_TAIL})(?P<delimited>)|\S*+)|{_MEMBER_LITERAL}|\S++)"
 )
 #: The exempt shapes a value is judged whole against (the exemption rule):
 #: what every key exempts (a mark or placeholder, a reference, a status word),
@@ -488,12 +505,34 @@ def _keys(keywords: str, after: str = r"[_-]?") -> Tuple[str, str, str]:
     ``_keyed_secret``), then ``after``: main's optional `_`/`-`, or nothing
     for a suffix pattern's (``_suffixed_key``)."""
     key = rf"(?:{keywords})"
-    bare = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY}){key}{after}"
+    bare = (
+        rf"(?:{_opens_a_string('dq', 'sq', range(1))}|(?<![A-Za-z0-9_])"
+        rf"|{ESCAPE_BOUNDARY}){key}{after}"
+    )
     compound = (
         rf"(?<=[A-Za-z0-9_])(?<!{ESCAPED_CONTROL})(?<!%[0-9A-Fa-f]{{2}})"
+        rf"(?:(?={key}){_opens_a_string('dqc', 'sqc', range(1, _OPENED_WORD + 1))}|)"
         rf"{key}{after}"
     )
     return key, bare, compound
+
+
+#: The longest word before a compound key that ``_opens_a_string`` reads
+#: back to its quote (`"MYSQL_ROOT_PASSWORD=`), as ``_PLAIN_KEY`` bounds a key.
+_OPENED_WORD = 32
+
+
+def _opens_a_string(double: str, single: str, widths: range) -> str:
+    """Empty group ``double`` (or ``single``) where the key's word starts
+    right after `"` (or `'`), ``widths`` characters back, and is not closed
+    by a quote: the key opens a string, whose rest is its value (``_QUOTED``).
+    Else nothing matches."""
+
+    def behind(quote: str) -> str:
+        return "|".join(rf"(?<={quote}[A-Za-z0-9_]{{{n}}})" for n in widths)
+
+    word = r"""(?=[A-Za-z0-9_-]*+(?!["']))"""
+    return rf"""(?:(?:{behind('"')}){word}(?P<{double}>)|(?:{behind("'")}){word}(?P<{single}>))"""
 
 
 def _suffixed_key(keywords: str, descriptive: str) -> str:
