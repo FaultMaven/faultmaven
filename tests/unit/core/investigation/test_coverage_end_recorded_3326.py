@@ -54,6 +54,7 @@ from tests.unit.core.investigation.bound_rows import (
     ensure_subjects,
     mitigated,
 )
+from tests.unit.core.investigation.test_timeline_rerank import _patch_flag
 
 pytestmark = pytest.mark.unit
 
@@ -314,3 +315,46 @@ def test_the_present_row_is_not_chosen_by_an_end_past_its_files_upload():
         9,
         control.evidence_id,
     )
+
+
+def test_the_window_rerank_promotes_no_row_by_an_end_past_its_files_upload(
+    monkeypatch,
+):
+    """F3 through ``_build_evidence_context`` with the rerank on and a fixed
+    ISO window: the F1 row and the control both cover it, but only the control
+    takes the Tier A promotion; two log rows outside the window hold the rest
+    of Tier A. Fixed instants throughout, so it holds at any time of day."""
+    monkeypatch.setattr(evidence, "EVIDENCE_CONTEXT_RECENT_COUNT", 2)
+    query = "errors from 2026-12-06T17:00 to 2026-12-07T04:00"
+    window = (datetime(2026, 12, 6, 17, 0), datetime(2026, 12, 7, 4, 0))
+    assert evidence._extract_time_window_from_query(query) == window, "premise"
+    case = investigating_case(current_turn=10)
+
+    def row(end, uploaded, source_type):
+        made = bound_row(
+            case,
+            _PRESENT,
+            turn=9,
+            source_type=source_type,
+            collected_at=MINTED,
+            coverage_start_ts=end - timedelta(minutes=10),
+            coverage_end_ts=end,
+            coverage_source="iso8601",
+        )
+        file = case.find_uploaded_file(made.source_file_id)
+        file.uploaded_at, file.structural_index = uploaded, "index " * 20
+        return made
+
+    config = EvidenceSourceType.CONFIGURATION
+    f1 = row(STATED, RECORDED, config)
+    control = row(RECORDED, MINTED, config)
+    for _ in range(2):
+        row(RECORDED - timedelta(days=1), MINTED, EvidenceSourceType.LOGS)
+    with _patch_flag(True):
+        rendered = _build_evidence_context(case, user_query=query)
+
+    def promoted(made) -> bool:
+        start = rendered.index(f'id="{made.evidence_id}"')
+        return "<file_extract" in rendered[start : rendered.index("</evidence", start)]
+
+    assert (promoted(f1), promoted(control)) == (False, True)
