@@ -571,7 +571,8 @@ def _symptom_currency_note(case, indicator: str) -> str:
     undated = currency == SymptomCurrency.UNDATED
     current = currency == SymptomCurrency.CURRENT
     # CURRENT cites the row surely seen latest, a zoned one; STALE and UNDATED
-    # the row that may have been seen latest, whose bound ends the window (#3341).
+    # the row that may have been seen latest; under STALE its bound ends the
+    # window (#3341).
     observed = newest_symptom_observation(case, latest=not current)
     if undated:
         # "the SYMPTOM evidence", not "the evidence". This reads only

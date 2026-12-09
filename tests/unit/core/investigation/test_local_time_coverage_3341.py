@@ -2,9 +2,10 @@
 
 A plain stamp name is the host's wall clock in a zone nothing on the row
 states: its instant lies anywhere from ``end - 14 h`` to ``end + 12 h``, and
-never after its data was recorded. No reader states an offset, an age or a
-CURRENT reading from it, and none classifies on it except where the conclusion
-holds under every offset. A ``_zoned`` name is an instant, read as before.
+never after its data was recorded. No reader states its own offset, an age
+or a CURRENT reading from it; the STALE note states only an upper-bound
+instant, in UTC. None classifies on it except where the conclusion holds
+under every offset. A ``_zoned`` name is an instant, read as before.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -211,6 +212,36 @@ def test_a_zoned_row_later_than_every_local_bound_reads_as_main():
         f" — symptom last observed {(now - _H).isoformat()}{_THROUGH}"
     )
     assert "zone unknown" not in note and "no later than" not in note
+
+
+def _main_stale_note(instant):
+    """``main``'s STALE note for a zoned instant, word for word."""
+    return (
+        f" — symptom last observed {instant.isoformat()}. Symptom requests cover "
+        "the first occurrence through that instant, the investigation window for "
+        "symptoms, and name absolute timestamps rather than relative windows like "
+        "--since=30m; now is a different window; changes are looked for back to "
+        "the last known good. Do not read a clean current-state reading as "
+        "counter-evidence: it looks at a period the symptom was never claimed "
+        "to be in. A present reading that shows the same failure, in submitted "
+        "data, is a new symptom observation. A present reading is never a "
+        "precondition for cause work"
+    )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [(3 * _H, "iso8601_zoned", 0 * _M)],
+        [(_H, "iso8601_zoned", 0 * _M), (20 * _H, "iso8601", 19 * _H)],
+    ],
+    ids=["zoned only", "zoned bounds a local row"],
+)
+def test_a_zoned_stale_note_is_mains_text_for_its_instant(rows):
+    """The re-entry ruling, R1.2: the whole note, not a prefix."""
+    currency, note, now = _mixed_note(*rows)
+    assert currency is SymptomCurrency.STALE
+    assert note == _main_stale_note(now - rows[0][0])
 
 
 @pytest.mark.parametrize("reverse", [False, True])
