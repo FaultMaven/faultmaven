@@ -991,9 +991,9 @@ _BRACKETED = re.compile(r"\s*(?:\([^()\[\]]*\)|\[[^()\[\]]*\])?")
 
 def _a_label_stamp_goes_on(line: str) -> bool:
     """A ``_LINE_KEY`` with ``:``, then the first ``_TS_PATTERNS`` match but a
-    bare integer's where its value starts, then two words (two letters each)
-    past one ``(…)`` or ``[…]`` note, with no bracket inside, directly after it:
-    a log line goes on, a certificate field or a YAML time ends (#3349)."""
+    bare integer's where its value starts, then two words (two letters each),
+    past a ``(…)`` or ``[…]`` note holding no bracket when one directly follows
+    it: a log line goes on, a certificate field or a YAML time ends (#3349)."""
     key = _LINE_KEY.match(line)
     if not key or key.group(3) != ":":
         return False

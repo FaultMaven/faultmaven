@@ -1614,8 +1614,8 @@ class TestObservedAtSeedsFileCoverage:
     @pytest.mark.parametrize("observed", [_LATE, None])
     @pytest.mark.parametrize(
         "content, seeded",
-        # Each row seeded True passes on main and holds the rule; one seeded
-        # False fails there, the cert table and systemd rows (#3326) aside.
+        # With a caller instant, each row seeded True passes on main and holds
+        # the rule; one seeded False fails there, cert table and systemd aside.
         [
             (
                 "notBefore=Sep  7 11:54:18 2026 GMT\nnotAfter=Dec  6 17:54:17 2026 GMT",
@@ -1666,8 +1666,8 @@ class TestObservedAtSeedsFileCoverage:
             ("WARNING: 2026-11-24 02:00:48 slow", True),
             ("size: 2147483647 bytes total", True),
             ("\n".join(f"key{i}: value{i}" for i in range(200)), True),
-            # One note directly after the stamp is not log text; a level, a
-            # thread or a message is, and so is a run anywhere else.
+            # A run directly after the stamp, a note or a level, is passed over
+            # and the words after it block; a run anywhere else is text.
             ("    Expiry Date: 2027-02-04 00:00:00+00:00 (VALID: 57 days)", True),
             ("Expiration: 2026-11-24T03:00:48+00:00 (in 59 minutes)", True),
             ("Not After : Mar  6 00:00:00 2027 GMT (expires in 87 days)", True),
