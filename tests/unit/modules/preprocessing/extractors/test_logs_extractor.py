@@ -781,6 +781,18 @@ class TestFileSummary:
         assert "FILE SUMMARY:" in _fe(result)
         assert "ENTITY PROFILE" in _sm(result)
 
+    def test_access_log_time_range_is_the_wall_clock_written(self, extractor):
+        """The displayed range reads a CLF stamp as written, its offset not
+        applied (#3345, #3341's default path)."""
+        lines = "\n".join(
+            f"10.0.0.{i % 9} - - [06/Dec/2026:17:{i // 60:02d}:{i % 60:02d} -0800] "
+            f'"GET /api/{i} HTTP/1.1" {500 if i % 7 == 0 else 200} 12 "-" "curl/8"'
+            for i in range(300)
+        )
+        assert "Log time range: 2026-12-06 17:00:00 to 2026-12-06 17:04:59" in _fe(
+            extractor.extract(lines)
+        )
+
 
 class TestSearchHints:
     """Step 4 — entity profile sections include [search: …] hints so the

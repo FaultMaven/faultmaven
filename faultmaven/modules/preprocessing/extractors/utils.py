@@ -72,7 +72,7 @@ _TAIL_SCAN_LINES = 100
 COVERAGE_LINE_SCAN_MAX_CHARS = 2048
 #: Read past each window so a match crossing its edge is whole and no ``\b``
 #: matches at the cut: longer than any ``_TS_PATTERNS`` match with single
-#: spaces (36 characters, an ISO stamp with a nine-digit fraction and an offset).
+#: spaces (37 characters, a ``clf`` stamp with a nine-digit fraction, ``+hh:mm``).
 _COVERAGE_MATCH_MARGIN = 64
 
 
@@ -438,7 +438,8 @@ def _body_end(text: str, start: int, depth: int) -> int:
 # Timestamp extraction (for coverage time-range detection)
 # ---------------------------------------------------------------------------
 
-# Compiled once at import time — order matters (most specific first).
+# Compiled once at import time — order matters (most specific first; ``clf``'s
+# exception: design spec §2.7).
 #
 # The BSD-syslog family covers a spectrum of formats that share the same
 # "Mon DD HH:MM:SS" core but differ in whether a day-of-week prefix and/or
@@ -488,6 +489,17 @@ _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             rf"(?:\s+(?P<year>\d{{4}})(?:\s+(?P<zy>{_ZONE_WORD}))?)?"  # openssl: after
         ),
     ),
+    # Common Log Format, ``dd/Mon/yyyy:hh:mm:ss`` (Apache, nginx; HAProxy's has no
+    # zone, #3345): before the patterns a byte count matches; its exception: §2.7.
+    (
+        "clf",
+        re.compile(
+            r"(?<![\w/])(\d{2})/"
+            r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/(\d{4})"
+            r":(\d{2}):(\d{2}):(\d{2})(?:[.,]\d{1,9})?"
+            rf"(?:(?P<zone> {_OFFSET})(?![\d:.]))?"
+        ),
+    ),
     # Compact numeric timestamp used by HDFS and some Hadoop ecosystem logs:
     # YYMMDD HHMMSS — e.g. "081109 203615" = 2008-11-09 20:36:15.
     # Pattern must be strict enough to avoid matching random 6-digit pairs;
@@ -532,6 +544,12 @@ _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # would also discard the real timestamps in epoch-formatted logs, which are
 # common and correct.
 _BARE_INTEGER_PATTERNS = frozenset({"epoch_ms", "epoch_s"})
+
+#: The patterns ranked above ``clf`` that it yields to only when their stamp
+#: starts before it on the line (design spec §2.7, #3345). ``healthapp`` is
+#: listed for completeness: it matches only at column 0, so it always starts first.
+_CLF_YIELDS_TO = frozenset({"iso8601_t", "iso8601", "healthapp", "syslog_bsd"})
+_CLF = dict(_TS_PATTERNS)["clf"]
 
 _SYSLOG_MONTHS = {
     "Jan": 1,
@@ -686,7 +704,8 @@ def _extract_timestamp_with_source(
     window: int | None = None,
     allow_stated_dates: bool = True,
 ) -> tuple[datetime | None, str | None]:
-    """Extract the first recognisable timestamp and its pattern name from *line*.
+    """Extract the first recognisable timestamp and its pattern name from *line*,
+    in ``_TS_PATTERNS`` order but for ``clf``'s exception (design spec §2.7).
 
     Returns ``(dt, pattern_name)`` on success, ``(None, None)`` on no match.
     Pattern names match the keys in ``_TS_PATTERNS`` and the documented
@@ -716,6 +735,14 @@ def _extract_timestamp_with_source(
         m = _window_search(pat, line, window, stated)
         if not m:
             continue
+        # A ``clf`` match, 20 characters or more, cannot overlap ``m``: one that
+        # starts first leaves ``m`` at column 20 or later.
+        if name in _CLF_YIELDS_TO and m.start() >= 20:
+            c = _window_search(_CLF, line, window, stated)
+            first = c if c and c.start() < m.start() else None
+            if first and _clf(first, not allow_stated_dates):
+                # Past ``name``: a later stamp that starts first, else ``clf``, is read.
+                continue
         try:
             if name in ("iso8601_t", "iso8601"):
                 dt = datetime.fromisoformat(m.group("core"))
@@ -763,6 +790,10 @@ def _extract_timestamp_with_source(
                 if dt > now:
                     dt = dt.replace(year=now.year - 1)
                 return _zoned(dt, zone, "syslog_bsd_noyear", not allow_stated_dates)
+            if name == "clf":
+                if read := _clf(m, not allow_stated_dates):
+                    return read
+                continue
             if name == "yymmdd":
                 yy, mo, dd, hh, mm, ss = (int(x) for x in m.groups())
                 year = 2000 + yy
@@ -802,6 +833,21 @@ def _extract_timestamp_with_source(
     return None, None
 
 
+def _clf(m: re.Match, applied: bool) -> tuple[datetime, str] | None:
+    """A ``clf`` match's time and source name (``_zoned``), or ``None`` for a
+    year outside 1970 to 2100 or a day or clock ``datetime`` refuses."""
+    dd, mon, yyyy, hh, mi, ss = m.groups()[:6]
+    try:
+        dt = datetime(
+            int(yyyy), _SYSLOG_MONTHS[mon], int(dd), int(hh), int(mi), int(ss)
+        )
+    except ValueError:
+        return None
+    if not 1970 <= dt.year <= 2100:
+        return None
+    return _zoned(dt, m.group("zone"), "clf", applied)
+
+
 def _zoned(dt: datetime, zone: str | None, name: str, applied: bool):
     """``dt`` and its source name: when ``applied``, a stated zone (``zone``)
     converts it to UTC under the name plus ``_zoned``; otherwise the stamp's own
@@ -820,10 +866,10 @@ def _zoned(dt: datetime, zone: str | None, name: str, applied: bool):
 def extract_timestamp(line: str) -> datetime | None:
     """Extract the first recognisable timestamp from *line*.
 
-    Supports ISO-8601 (with/without ``T``), syslog BSD, epoch seconds,
-    epoch milliseconds, and the compact log4j/Hadoop variants. Returns
-    ``None`` when no pattern matches. Callers that also need the
-    matched pattern name should call ``_extract_timestamp_with_source``.
+    Reads the patterns of design spec §2.7's vocabulary, in its priority order
+    and with ``clf``'s exception stated there. Returns ``None`` when no
+    pattern matches. Callers that also need the matched pattern name should
+    call ``_extract_timestamp_with_source``.
     """
     dt, _ = _extract_timestamp_with_source(line)
     return dt
@@ -883,8 +929,9 @@ def extract_time_range_ts(
     time from a stated date (a line-start ``INFO: <ts>``), the time is not read
     (design spec §2.7, #3321).
 
-    ``source`` is the name of the ``_TS_PATTERNS`` entry that matched (one
-    of ``iso8601_t``, ``iso8601``, ``healthapp``, ``syslog_bsd``, ``yymmdd``,
+    ``source`` is the name of the ``_TS_PATTERNS`` entry read, in its order but
+    for ``clf``'s exception (design spec §2.7) (one of ``iso8601_t``,
+    ``iso8601``, ``healthapp``, ``syslog_bsd``, ``clf``, ``yymmdd``,
     ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, ``yyyy_slash_mmdd``, or
     ``syslog_bsd_noyear`` for a year the parser supplied), with ``_zoned`` when
     the observation path applies its stated zone, or ``None`` when none matched. It names the
