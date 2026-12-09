@@ -115,9 +115,14 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
         "a relief decline refused beside a mitigation_accepted that registers "
         "in the same response ("
         + _ORDER
-        + "), or beside one held on the open revision, on a record not accepted, "
-        "with a MITIGATION pending or a WORKAROUND staged, or on an accepted "
-        "mitigation record, as INV-24's refusal below (" + _EMISSION + ", #3332)",
+        + "), or on an accepted mitigation record, as INV-24's refusal below ("
+        + _EMISSION
+        + ", #3332)",
+    ),
+    (_SG, "apply_held_relief"): (
+        1,
+        "a held mitigation answer discarded beside a WORKAROUND the revision's "
+        "end discarded (#3336): " + _EMISSION,
     ),
     (_SG, "_apply_stage_gate_signals"): (
         3,

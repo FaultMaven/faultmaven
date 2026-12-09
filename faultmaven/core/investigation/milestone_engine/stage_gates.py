@@ -2139,6 +2139,7 @@ def _apply_stage_gate_side_effects(
         # elimination would be offered on a premise the case contradicts.
         if (
             rca_infeasible
+            and not metadata.get(HELD_RELIEF_AT_CLOSE_KEY)
             and case.offer_record.open is None
             and not awaiting_request_recheck(case)
             and not case.is_terminal
@@ -2459,43 +2460,20 @@ def _record_relief_decline(
     """The user's decline of relief, on the case's record (#3332), offered or
     not: its one writer. Every relief offer (``is_relief_offer``) that awaited
     an answer (``awaits_answer``) before this response is ``rejected``, never
-    one the response minted. Not a milestone: never held or replayed, applied
-    on a hold turn and a false-alarm turn. A held acceptance is a
-    ``mitigation_accepted`` any bundle staged on the open revision carries,
-    this response's or an earlier one's. Changes nothing, with one line,
-    beside an acceptance in the same response that registers; beside a held
-    acceptance on a record not accepted, with a MITIGATION pending or a
-    WORKAROUND staged; or on an accepted mitigation. Beside any other held
-    acceptance it records, and leaves pending the one action
-    ``_downgraded_workaround`` returns, which the replay stamps (INV-49)."""
+    one the response minted. Not a milestone. On a revision hold it is held
+    with its turn's bundle like every relief answer and applied here at the
+    replay, or by ``apply_held_relief``, in bundle order (#3336); stamped
+    with ``emission_turn``. Changes nothing, with one line, beside an
+    acceptance in the same response that registers, or on an accepted
+    mitigation."""
+    # Local import: statement_revision imports this module.
+    from .statement_revision import emission_turn
+
     p = case.progress
     accepted = p.mitigation is not None and p.mitigation.accepted
-    revision = pending_revision(case)
-    staged = [
-        b.updates
-        for b in (revision.staged if revision is not None else ())
-        if (b.updates.get("milestones") or {}).get("mitigation_accepted")
-    ]
-    held_accept = (
-        bool(staged)
-        and not accepted
-        and (
-            any(
-                a.state == "pending"
-                and a.action_type == InvestigationActionType.MITIGATION
-                for a in case.proposed_actions
-            )
-            or any(
-                s.get("solution_type") == SolutionType.WORKAROUND
-                for b in revision.staged
-                for s in b.updates.get("solutions_to_add") or ()
-            )
-        )
-    )
+    turn = emission_turn(case, metadata)
     if "mitigation_accepted" in metadata["milestones_completed"]:
         why = "the same response accepts the mitigation (mitigation_accepted)"
-    elif held_accept:
-        why = "a held mitigation_accepted registers when the revision is confirmed"
     elif accepted:
         why = "the mitigation is accepted" + (
             " and settled"
@@ -2504,19 +2482,119 @@ def _record_relief_decline(
             "proceed_unmitigated"
         )
     else:
-        p.relief_declined_in_turn = case.current_turn
-        kept = _downgraded_workaround(case) if staged else None
+        p.relief_declined_in_turn = turn
         for action in case.proposed_actions:
             if (
                 awaits_answer(action)
                 and is_relief_offer(action)
-                and action is not kept
                 and not any(action is new for new in minted)
             ):
                 action.state = "rejected"
-                action.declined_in_turn = case.current_turn
+                action.declined_in_turn = turn
         return
     _add_system_feedback(metadata, f"SYSTEM: relief declined was not recorded: {why}.")
+
+
+#: The relief answers, in the order the gate decides them. While a revision is
+#: open each is held in its turn's bundle, never applied on the hold turn
+#: (#3336).
+RELIEF_ANSWERS = (
+    "mitigation_accepted",
+    "mitigation_verified",
+    "mitigation_disposition",
+    "relief",
+)
+
+#: Set on ``apply_held_relief``'s metadata at a close: the 3B close offer
+#: stands down, so no offer it would open survives the close.
+HELD_RELIEF_AT_CLOSE_KEY = "held_relief_at_close"
+
+
+def held_relief_names(milestones: Any) -> list[str]:
+    """The relief answers a staged ``milestones`` dict holds, as the hold's
+    notice and line name them, in ``RELIEF_ANSWERS`` order."""
+    names = []
+    for name in RELIEF_ANSWERS:
+        value = (milestones or {}).get(name)
+        if value not in (None, False):
+            names.append(
+                "relief declined"
+                if name == "relief"
+                else f"{name} {value}" if name == "mitigation_disposition" else name
+            )
+    return names
+
+
+def _may_be_workaround(entry: Any) -> bool:
+    """A staged solutions entry that is a WORKAROUND, or whose type cannot be
+    read."""
+    try:
+        return SolutionType(entry.get("solution_type")) == SolutionType.WORKAROUND
+    except (AttributeError, ValueError):
+        return True
+
+
+def apply_held_relief(
+    case: Case,
+    bundle: Any,
+    metadata: dict[str, Any],
+    *,
+    discarded: Sequence[Any],
+    closing: bool = False,
+) -> None:
+    """A held bundle no replay applies (#3336): its relief answers alone run
+    through the gate, read from the raw bundle, at the bundle's turn, against
+    the live record, with no proposals. ``discarded``: the discarded bundles up
+    to and including this one. A mitigation answer is discarded, with one line
+    saying so, when one of them holds a WORKAROUND, or an entry whose type
+    cannot be read: it may name an offer that no longer exists. A decline is
+    never discarded. ``closing`` stands the 3B close offer down. The notices
+    and decision codes join ``metadata``'s."""
+    # Local imports: statement_revision imports this module; schemas is heavy.
+    from faultmaven.core.investigation.schemas import MilestoneUpdates
+
+    from .statement_revision import REPLAY_TURN_KEY
+
+    raw = bundle.updates.get("milestones") or {}
+    answers = {n: raw[n] for n in RELIEF_ANSWERS if raw.get(n) not in (None, False)}
+    if any(
+        _may_be_workaround(entry)
+        for held in discarded
+        for entry in held.updates.get("solutions_to_add") or ()
+    ):
+        dropped = held_relief_names({**answers, "relief": None})
+        answers = {"relief": answers["relief"]} if "relief" in answers else {}
+        if dropped:
+            _add_system_feedback(
+                metadata,
+                f"SYSTEM: {', '.join(dropped)} from turn {bundle.turn} not "
+                "recorded: held with a workaround that was discarded with the "
+                "revision. Send it again if it still holds.",
+            )
+    if not answers:
+        return
+    own: dict[str, Any] = {
+        "milestones_completed": [],
+        REPLAY_TURN_KEY: bundle.turn,
+        HELD_RELIEF_AT_CLOSE_KEY: closing,
+    }
+    _apply_stage_gate_signals(case, MilestoneUpdates.model_validate(answers), "", own)
+    merge_system_notices(metadata, own)
+    for entry in own.get(DECISIONS_KEY) or []:
+        entry[REPLAYED_DECISION] = True
+    merge_decisions(metadata, own)
+
+
+def apply_held_relief_all(
+    case: Case, pending: Any, metadata: dict[str, Any], *, closing: bool = False
+) -> None:
+    """``apply_held_relief`` over every bundle of a revision that ends without
+    a replay, in order: each one is discarded."""
+    staged = pending.staged if pending is not None else []
+    for i, bundle in enumerate(staged):
+        apply_held_relief(
+            case, bundle, metadata, discarded=staged[: i + 1], closing=closing
+        )
 
 
 def _mitigation_verify_refusal(case: Case) -> Optional[dict[str, Any]]:

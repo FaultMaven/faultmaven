@@ -124,9 +124,10 @@ from faultmaven.modules.knowledge.contracts import IKnowledgeService
 from faultmaven.utils.exception_name import exception_log_name
 
 from .affordances import _gate1_is_pending, gate1_statement_is_confirmable
-from .stage_gates import _add_system_feedback
+from .stage_gates import _add_system_feedback, apply_held_relief_all
 from .statement_revision import (
     confirm_revision,
+    declined_workarounds,
     revision_offer,
     revision_pending,
     staged_work_summary,
@@ -1096,7 +1097,9 @@ class MilestoneEngine:
                     )
                 elif revision_verdict == "decline":
                     declined = decline_revision(case, via=revision_via)
-                    discarded = staged_work_summary(declined)
+                    apply_held_relief_all(case, declined, metadata)
+                    turn = case.progress.relief_declined_in_turn
+                    discarded = staged_work_summary(declined, turn)
                     metadata["problem_status_changed"] = True
                     _add_system_feedback(
                         metadata,
@@ -1109,6 +1112,12 @@ class MilestoneEngine:
                             "was discarded, not recorded: re-send what still holds "
                             "once the problem is verified."
                             if discarded
+                            else ""
+                        )
+                        + (
+                            f" The user declined relief at turn {turn}: do not "
+                            "re-send the workaround(s) held before it."
+                            if declined_workarounds(declined, turn)
                             else ""
                         ),
                     )
@@ -1164,7 +1173,8 @@ class MilestoneEngine:
                     # The user's own close moves past a revision awaiting
                     # re-confirmation: it is withdrawn, not declined (INV-45).
                     if revision_pending(case):
-                        cancel_revision(case, via=AnswerVia.MENU)
+                        withdrawn = cancel_revision(case, via=AnswerVia.MENU)
+                        apply_held_relief_all(case, withdrawn, metadata, closing=True)
                     return _close_on_explicit_intent(
                         assess_closure_readiness=assess_closure_readiness,
                         case=case,

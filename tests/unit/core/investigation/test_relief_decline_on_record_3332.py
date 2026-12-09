@@ -8,11 +8,10 @@ first channel the prompt cuts, while the declined MITIGATION stayed
 case and rejects every relief offer (a MITIGATION, or a workaround downgraded
 to DIAGNOSTIC) that awaited an answer before that response, never one it
 minted, and RELIEF DECLINED renders it beside ``<pending_action>`` on every
-turn. Beside an acceptance in the same response that registers, or one held
-on the open revision, on a record not accepted, with a MITIGATION pending or
-a WORKAROUND staged, or on an accepted mitigation, the decline changes
-nothing; beside any other held acceptance it records, and leaves pending the
-downgraded workaround the replay stamps. Driven through the real
+turn. Beside an acceptance in the same response that registers, or on an
+accepted mitigation, the decline changes nothing. On a revision hold it is
+held with its turn's bundle and decided in the replay's order
+(``test_relief_held_in_replay_order_3336``, #3336). Driven through the real
 ``_apply_investigation_updates``; no live LLM.
 """
 
@@ -26,7 +25,6 @@ from faultmaven.core.investigation.milestone_engine.milestone_inference import (
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
-    is_relief_offer,
     is_workaround_downgrade,
 )
 from faultmaven.core.investigation.milestone_engine.statement_revision import (
@@ -35,7 +33,6 @@ from faultmaven.core.investigation.milestone_engine.statement_revision import (
 from faultmaven.core.investigation.milestone_engine.structured_output import (
     _validate_with_degradation,
 )
-from faultmaven.core.investigation.problem_status import pending_revision
 from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
     NarrationFold,
 )
@@ -59,9 +56,6 @@ from faultmaven.modules.case.contracts import (
     MitigationRecord,
     Solution,
     SolutionType,
-)
-from tests.unit.core.investigation import (
-    test_problem_statement_revision_and_false_alarm as revision,
 )
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.test_mitigation_record_2100 import (
@@ -201,22 +195,6 @@ async def test_a_decline_with_no_offer_survives_the_journal_cut():
     )
 
 
-async def test_a_decline_on_a_hold_turn_applies_then_and_is_not_replayed():
-    engine, case = revision._engine(), revision._case()
-    case.proposed_actions.append(_pending()[0].proposed_actions[0])
-    dsu = revision._revision_turn_with_cause_work()
-    dsu.milestones = MilestoneUpdates(relief="declined")
-    await revision._apply(engine, case, dsu)
-    assert case.hypotheses == {}, "premise: the cause work is staged"
-    assert case.progress.relief_declined_in_turn == 4
-    assert _mitigations(case)[0].state == "rejected"
-
-    case.current_turn = 5
-    await confirm_revision(engine.responses, case, {}, via=AnswerVia.CLICK)
-    assert case.hypotheses, "premise: the staged work replayed"
-    assert case.progress.relief_declined_in_turn == 4
-
-
 async def test_a_decline_beside_a_registering_acceptance_changes_nothing():
     eng, (case, _shown) = _engine(), _pending()
     meta = await _turn(eng, case, 6, mitigation_accepted=True, relief="declined")
@@ -246,29 +224,6 @@ async def test_a_decline_on_an_accepted_mitigation_names_what_can_follow(settled
     assert ("the mitigation is accepted and settled" in _feedback(meta)) is bool(
         settled
     )
-
-
-async def test_a_decline_beside_an_acceptance_held_on_a_hold_turn_changes_nothing():
-    """Review item 1: on a revision-hold turn the acceptance is held with the
-    workaround it accepts, and registers at the confirmation; the decline
-    beside it records nothing and rejects nothing."""
-    engine, case = revision._engine(), revision._case()
-    case.proposed_actions.append(_pending()[0].proposed_actions[0])
-    dsu = revision._revision_turn_with_cause_work()
-    dsu.solutions_to_add = [_workaround()]
-    dsu.milestones = MilestoneUpdates(relief="declined", mitigation_accepted=True)
-    meta = await revision._apply(engine, case, dsu)
-    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
-
-    assert case.progress.relief_declined_in_turn is None
-    assert [a.state for a in case.proposed_actions] == ["pending"]
-    assert _feedback(meta).count(_NOT_RECORDED) == 1
-
-    case.current_turn = 5
-    await confirm_revision(engine.responses, case, {}, via=AnswerVia.CLICK)
-    accepted = [a for a in _mitigations(case) if a.state == "accepted"]
-    assert [a.description for a in accepted] == [_workaround().description]
-    assert case.progress.mitigation.proposed_at_turn == accepted[0].proposed_in_turn
 
 
 async def test_a_reported_but_unregistered_offer_does_not_hide_the_decline():
@@ -348,35 +303,6 @@ async def test_a_decline_leaves_an_offer_already_reported_carried_out():
     ]
 
 
-@pytest.mark.parametrize("settled", [False, True])
-async def test_a_decline_beside_a_held_acceptance_on_an_accepted_record_is_refused(
-    settled,
-):
-    """Delta item 3: on an accepted record a held acceptance cannot register
-    (INV-24), so the decline gets the accepted record's line. The revision is
-    staged on an unsettled record (a settled one refuses it), and the record
-    settles while the revision waits."""
-    engine, case = revision._engine(), revision._case()
-    case.progress.mitigation = MitigationRecord(proposed_at_turn=2, accepted=True)
-    await revision._apply(engine, case, revision._revision_turn_with_cause_work())
-    if settled:
-        case.progress.mitigation.disposition = "declared_stable"
-    case.current_turn = 5
-    dsu = _DSU(
-        solutions_to_add=[_workaround()],
-        milestones=MilestoneUpdates(relief="declined", mitigation_accepted=True),
-    )
-    meta = await revision._apply(engine, case, dsu)
-    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
-
-    assert case.progress.relief_declined_in_turn is None
-    text = _feedback(meta)
-    assert text.count(_NOT_RECORDED) == 1
-    assert "the same response accepts the mitigation" not in text
-    assert ("the mitigation is accepted and settled" in text) is settled
-    assert ("set mitigation_disposition proceed_unmitigated" in text) is not settled
-
-
 def _config_change() -> SolutionToAdd:
     return SolutionToAdd(
         solution_type="config_change",
@@ -396,182 +322,9 @@ def _dg(stamped=None):
     return offer
 
 
-async def _hold(engine, case, **milestones) -> dict:
-    """A revision-hold turn whose held solution holds ``mitigation_accepted``."""
-    dsu = revision._revision_turn_with_cause_work()
-    dsu.solutions_to_add = [_config_change()]
-    dsu.milestones = MilestoneUpdates(**milestones)
-    meta = await revision._apply(engine, case, dsu)
-    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
-    return meta
-
-
 async def _confirm(engine, case, turn: int) -> None:
     case.current_turn = turn
     await confirm_revision(engine.responses, case, {}, via=AnswerVia.CLICK)
-
-
-async def test_a_held_acceptance_beside_a_downgraded_workaround_keeps_its_report():
-    """Re-entry property 3: a held acceptance that only stamps the downgraded
-    workaround (INV-49, at the replay) leaves the decline: it records, and
-    the workaround stays pending for the replay to stamp."""
-    engine, case = revision._engine(), revision._case()
-    offer = _dg()
-    case.proposed_actions.append(offer)
-    hold_turn = case.current_turn
-    meta = await _hold(engine, case, relief="declined", mitigation_accepted=True)
-
-    assert case.progress.relief_declined_in_turn == hold_turn
-    assert (offer.state, offer.declined_in_turn) == ("pending", None)
-    assert _NOT_RECORDED not in _feedback(meta)
-
-    await _confirm(engine, case, hold_turn + 1)
-    assert (offer.state, offer.reported_done_in_turn) == ("pending", hold_turn)
-
-
-@pytest.mark.parametrize("on_hold", [False, True])
-async def test_a_decline_beside_an_acceptance_that_stamps_ends_alike_live_and_held(
-    on_hold,
-):
-    """Re-entry E2: one case state and one response, live or on a hold turn
-    and its confirmation, end equal."""
-    if on_hold:
-        engine, case = revision._engine(), revision._case()
-    else:
-        engine, (case, _shown) = _engine(), _pending()
-        case.proposed_actions.clear()
-    older, newer = _dg(), _dg()
-    case.proposed_actions += [older, newer]
-    turn = 4
-    if on_hold:
-        assert case.current_turn == turn, "premise"
-        meta = await _hold(engine, case, relief="declined", mitigation_accepted=True)
-        await _confirm(engine, case, turn + 1)
-    else:
-        meta = await _turn(
-            engine,
-            case,
-            turn,
-            solutions=[_config_change()],
-            relief="declined",
-            mitigation_accepted=True,
-        )
-
-    assert _NOT_RECORDED not in _feedback(meta)
-    assert case.progress.relief_declined_in_turn == turn
-    assert (older.state, older.declined_in_turn) == ("rejected", turn)
-    assert (newer.state, newer.reported_done_in_turn) == ("pending", turn)
-
-
-async def test_a_held_acceptance_beside_a_stamped_workaround_leaves_the_decline():
-    """Re-entry E1: the newest downgraded workaround is already on record as
-    carried out, so it awaits no answer: the decline records, the older offer
-    is rejected, and the stamp keeps its turn."""
-    engine, case = revision._engine(), revision._case()
-    older, newer = _dg(), _dg(stamped=3)
-    case.proposed_actions += [older, newer]
-    turn = case.current_turn
-    meta = await _hold(engine, case, relief="declined", mitigation_accepted=True)
-
-    assert _NOT_RECORDED not in _feedback(meta)
-    assert case.progress.relief_declined_in_turn == turn
-    assert (older.state, older.declined_in_turn) == ("rejected", turn)
-    await _confirm(engine, case, turn + 1)
-    assert (older.state, newer.state, newer.reported_done_in_turn) == (
-        "rejected",
-        "pending",
-        3,
-    )
-
-
-async def test_a_later_decline_on_the_hold_keeps_the_held_report():
-    """Re-entry E3: a bare decline one response after the held acceptance
-    leaves the workaround the replay stamps, and rejects the other offers."""
-    engine, case = revision._engine(), revision._case()
-    older, newer = _dg(), _dg()
-    case.proposed_actions += [older, newer]
-    hold_turn = case.current_turn
-    await _hold(engine, case, mitigation_accepted=True)
-    case.current_turn = hold_turn + 1
-    meta = await revision._apply(
-        engine, case, _DSU(milestones=MilestoneUpdates(relief="declined"))
-    )
-    assert pending_revision(case) is not None, "premise: still on hold"
-
-    assert _NOT_RECORDED not in _feedback(meta)
-    assert case.progress.relief_declined_in_turn == hold_turn + 1
-    assert (older.state, older.declined_in_turn) == ("rejected", hold_turn + 1)
-    assert (newer.state, newer.declined_in_turn) == ("pending", None)
-    await _confirm(engine, case, hold_turn + 2)
-    assert (newer.state, newer.reported_done_in_turn) == ("pending", hold_turn)
-
-
-async def test_a_later_decline_beside_a_held_acceptance_of_a_mitigation():
-    """Re-entry E3b: a bare decline one response after a held acceptance
-    beside a pending MITIGATION changes nothing, with one line that does not
-    say the same response, and the replay registers the acceptance."""
-    engine, case = revision._engine(), revision._case()
-    (offer,) = _mitigations(_pending()[0])
-    case.proposed_actions.append(offer)
-    hold_turn = case.current_turn
-    await _hold(engine, case, mitigation_accepted=True)
-    case.current_turn = hold_turn + 1
-    meta = await revision._apply(
-        engine, case, _DSU(milestones=MilestoneUpdates(relief="declined"))
-    )
-
-    text = _feedback(meta)
-    assert text.count(_NOT_RECORDED) == 1
-    assert "the same response" not in text
-    assert case.progress.relief_declined_in_turn is None
-    assert (offer.state, offer.declined_in_turn) == ("pending", None)
-    await _confirm(engine, case, hold_turn + 2)
-    assert offer.state == "accepted"
-    assert case.progress.mitigation.accepted
-
-
-async def test_a_decline_beside_a_held_workaround_and_its_acceptance_is_refused():
-    """Statement commit R4: with no relief offer on the record, one hold-turn
-    response carries a WORKAROUND, mitigation_accepted and the decline. The
-    held acceptance will register, so the decline is refused with the
-    held-acceptance line, and the confirmation accepts the minted
-    MITIGATION."""
-    engine, case = revision._engine(), revision._case()
-    assert not any(map(is_relief_offer, case.proposed_actions)), "premise"
-    dsu = revision._revision_turn_with_cause_work()
-    dsu.solutions_to_add = [_workaround()]
-    dsu.milestones = MilestoneUpdates(relief="declined", mitigation_accepted=True)
-    meta = await revision._apply(engine, case, dsu)
-    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
-
-    assert case.progress.relief_declined_in_turn is None
-    assert [
-        ln for ln in _feedback(meta).splitlines() if ln.startswith(_NOT_RECORDED)
-    ] == [
-        "SYSTEM: relief declined was not recorded: a held mitigation_accepted "
-        "registers when the revision is confirmed."
-    ]
-    await _confirm(engine, case, case.current_turn + 1)
-    (minted,) = _mitigations(case)
-    assert minted.state == "accepted"
-    assert case.progress.mitigation.accepted
-    assert case.progress.mitigation.proposed_at_turn == minted.proposed_in_turn
-
-
-async def test_a_held_acceptance_with_nothing_to_register_leaves_the_decline():
-    """Exception finding 4: a held non-workaround solution, no MITIGATION
-    pending and no downgraded workaround: the held acceptance registers
-    nothing, so the decline records."""
-    engine, case = revision._engine(), revision._case()
-    dsu = revision._revision_turn_with_cause_work()
-    dsu.solutions_to_add = [_config_change()]
-    dsu.milestones = MilestoneUpdates(relief="declined", mitigation_accepted=True)
-    meta = await revision._apply(engine, case, dsu)
-    assert meta.get("staged_gate_signals") == ["mitigation_accepted"], "premise"
-    assert not case.progress.mitigation, "premise: no accepted record"
-
-    assert case.progress.relief_declined_in_turn == case.current_turn
-    assert _NOT_RECORDED not in _feedback(meta)
 
 
 async def test_a_ref_to_a_declined_downgraded_workaround_says_when_it_downgrades():

@@ -131,6 +131,7 @@ from .stage_gates import (
     FIX_JUSTIFICATION_KEY,
     FIXES_ACCEPTED_KEY,
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
+    RELIEF_ANSWERS,
     _add_system_feedback,
     _apply_stage_gate_signals,
     _case_has_symptom_evidence,
@@ -142,6 +143,7 @@ from .stage_gates import (
     _supersede_pending_solution_offers,
     add_evidence_validation_feedback,
     fix_cause,
+    held_relief_names,
     licence_leg_ids,
     licence_subject,
     llm_claimable_milestones,
@@ -578,20 +580,19 @@ _STAGED_FIELDS = (
     "solutions_to_add",
 )
 _STAGED_MILESTONE_FIELDS = ("root_cause_likelihood", "root_cause_method")
-#: Compliance signals that name the turn's own proposals. When a staging turn
-#: holds its solutions, these are held with them — replayed after them, so they
-#: register against the actions the replay creates — rather than rejected now
-#: as "not registered" against a proposal that is merely waiting.
-#: ``solution_accepted`` is not among them: the stage gate decides it on the
-#: hold turn and carries its decision by fix identity (#2105). The disposition
-#: is held by its value (#2100).
-_STAGED_GATE_SIGNALS = (
+#: The relief answers (``RELIEF_ANSWERS``: the three mitigation signals and a
+#: relief decline) are held on every staging turn, bare or beside solutions,
+#: and replayed in bundle order, so the relief record is written on one side
+#: of the boundary only (#3336). ``solution_accepted`` is not among them: the
+#: stage gate decides it on the hold turn and carries its decision by fix
+#: identity (#2105). The disposition is held by its value (#2100).
+#: Every compliance signal, refused together on a problem found never present.
+_GATE_SIGNALS = (
+    "solution_accepted",
     "mitigation_accepted",
     "mitigation_verified",
     "mitigation_disposition",
 )
-#: Every compliance signal, refused together on a problem found never present.
-_GATE_SIGNALS = ("solution_accepted", *_STAGED_GATE_SIGNALS)
 
 #: What a refused hypothesis's ``new_index_N`` slot resolves to: no hypothesis,
 #: so a link or update naming it is skipped by its consumer's existence check.
@@ -1269,15 +1270,14 @@ class ResponseApplier:
                 for name in _STAGED_MILESTONE_FIELDS
                 if getattr(milestones, name, None) is not None
             }
-            if getattr(updates, "solutions_to_add", None):
-                held = [
-                    name
-                    for name in _STAGED_GATE_SIGNALS
-                    if getattr(milestones, name, None) not in (None, False)
-                ]
-                claims.update({name: getattr(milestones, name) for name in held})
-                if held:
-                    metadata["staged_gate_signals"] = held
+            held = [
+                name
+                for name in RELIEF_ANSWERS
+                if getattr(milestones, name, None) not in (None, False)
+            ]
+            claims.update({name: getattr(milestones, name) for name in held})
+            if held:
+                metadata["staged_gate_signals"] = held
             if claims:
                 subset["milestones"] = claims
         if not subset:
@@ -2018,17 +2018,26 @@ class ResponseApplier:
             gate_signals = updates.milestones or MilestoneUpdates()
             held = metadata.get("staged_gate_signals")
             if held:
-                # Held with the solutions they accept (step 2d).
+                # Held on the revision (step 2d), decided at its answer.
                 gate_signals = gate_signals.model_copy(
                     update={name: None for name in held}
                 )
+                names = ", ".join(held_relief_names(updates.milestones.model_dump()))
                 _add_system_feedback(
                     metadata,
-                    f"{', '.join(held)} and the solutions this response proposed "
-                    "are held until the user confirms the revised problem "
-                    "statement, then applied under the same gates as any "
-                    "proposal (a permanent fix still needs an established "
-                    "cause). Do not re-propose them.",
+                    f"SYSTEM: {names} held with the revised problem statement, "
+                    "not recorded: decided in turn order, under the same gates "
+                    "as on any turn, when the user answers the revision. Do not "
+                    "send them again."
+                    + (
+                        " The solutions this response proposed are held until "
+                        "the user confirms the revised problem statement, then "
+                        "applied under the same gates as any proposal (a "
+                        "permanent fix still needs an established cause). Do "
+                        "not re-propose them."
+                        if getattr(updates, "solutions_to_add", None)
+                        else ""
+                    ),
                 )
             refused_signals = [
                 name for name in _GATE_SIGNALS if getattr(gate_signals, name, None)

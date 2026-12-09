@@ -137,10 +137,6 @@ def _unverified(case):
     case.progress.problem_status = ProblemStatus.UNVERIFIED
 
 
-def _revision_pending(case):
-    case.progress.problem_status = ProblemStatus.REVISION_PENDING
-
-
 _DECLARE = "; or, if the user says it holds, set mitigation_disposition declared_stable"
 _SETTLE = (
     "; settle it with mitigation_disposition: declared_stable if the user says it "
@@ -155,7 +151,6 @@ _SETTLE = (
         ("before_the_attempt", "after the mitigation (turn 6)"),
         ("relapse", "(it was seen present at turn 8)"),
         ("unverified", "verify the problem first, citing symptom_verification"),
-        ("revision_pending", "the revised problem statement awaits the user's"),
         ("legacy", "execution is not dated, so no re-check can verify it" + _SETTLE),
     ],
 )
@@ -163,8 +158,9 @@ async def test_mitigation_verified_without_a_bound_relief_is_refused(shape, said
     """The label alone is refused with one line, ``verified`` unchanged: no
     re-check bound to the problem (a row naming nothing, one observed before
     the attempt, a relief the problem was seen after again), no verified
-    problem to bind to (ruling (iii), with its own words while a revision
-    waits), or an attempt with no turn (a legacy record)."""
+    problem to bind to (ruling (iii)), or an attempt with no turn (a legacy
+    record). While a revision waits the label is held, not refused (#3336,
+    ``test_relief_held_in_replay_order_3336``)."""
     eng, case, shown = await _accepted()
     (attempt,) = [a for a in case.proposed_actions if a.state == "accepted"]
     rows = [_relief(case, 8, shown)]
@@ -178,8 +174,6 @@ async def test_mitigation_verified_without_a_bound_relief_is_refused(shape, said
         rows = [_relief(case, 8, shown, category=_PRESENT)]
     elif shape == "unverified":
         _unverified(case)
-    elif shape == "revision_pending":
-        _revision_pending(case)
     else:
         attempt.accepted_in_turn = None
 

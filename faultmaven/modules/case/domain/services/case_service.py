@@ -55,6 +55,8 @@ from faultmaven.models.interfaces_case import ICaseService
 from faultmaven.modules.auth.contracts import is_team_member
 from faultmaven.modules.case.contracts import (
     MESSAGE_METADATA_KB_SOURCES,
+    AnswerKind,
+    AnswerVia,
     CaseDeletion,
     ICaseAccountReader,
     ICaseStoreEraser,
@@ -1221,6 +1223,10 @@ class CaseService(CaseDriverMixin, ICaseService):
                 closed; ``CASE_VERSION_CONFLICT``, the close lost its version
                 race on every attempt (#2825).
         """
+        from faultmaven.core.investigation.milestone_engine.stage_gates import (
+            apply_held_relief_all,
+        )
+        from faultmaven.core.investigation.problem_status import cancel_revision
         from faultmaven.core.investigation.terminal_transitions import (
             execute_user_closure,
         )
@@ -1242,6 +1248,12 @@ class CaseService(CaseDriverMixin, ICaseService):
                 raise CaseNotDriverError()
             if fresh.state.is_terminal:
                 raise _terminal_refusal(case_id, fresh.state)
+            # A revision lapses before the close, its held relief answers
+            # applied first (#3336): the executor's own lapse then finds none.
+            lapsed = cancel_revision(
+                fresh, via=AnswerVia.MENU, answer=AnswerKind.LAPSED
+            )
+            apply_held_relief_all(fresh, lapsed, {}, closing=True)
             execute_user_closure(fresh, user_id)
 
         # The retry helper's own exceptions subclass CaseException, which no

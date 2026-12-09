@@ -16,6 +16,7 @@ from faultmaven.core.investigation.kb_question import (
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     awaits_answer,
+    held_relief_names,
     is_relief_offer,
     is_workaround_downgrade,
 )
@@ -24,6 +25,7 @@ from faultmaven.core.investigation.narration.prompt_state import (
     MilestoneStatus,
     milestone_status,
 )
+from faultmaven.core.investigation.problem_status import pending_revision
 from faultmaven.core.investigation.prompts.fence import (
     PromptFence,
     render_fenced,
@@ -141,8 +143,9 @@ def _if_carried_out(action: Any, fold: NarrationFold) -> str:
 def relief_declined_line(case: Case) -> str:
     """RELIEF DECLINED, from the record (#3332), while a decline is on it, no
     relief offer awaits an answer and the mitigation is not accepted; else
-    "". Names the offer declined at that turn, when one was, by its turn and
-    bounded description."""
+    "". Names the offer declined at that turn, when one was, by its bounded
+    description, and by its turn when that is not after the decline's: a
+    replay mints at the confirmation turn (#3336)."""
     turn = case.progress.relief_declined_in_turn
     record = case.progress.mitigation
     offers = [a for a in case.proposed_actions or [] if is_relief_offer(a)]
@@ -156,8 +159,31 @@ def relief_declined_line(case: Case) -> str:
     offer = next((a for a in reversed(offers) if a.declined_in_turn == turn), None)
     if offer is not None:
         text = " ".join(offer.description.split())[:200]
-        line += f", the relief offered at turn {offer.proposed_in_turn}: {text}"
+        at = (
+            f" at turn {offer.proposed_in_turn}"
+            if offer.proposed_in_turn <= turn
+            else ""
+        )
+        line += f", the relief offered{at}: {text}"
     return line
+
+
+def held_relief_line(case: Case) -> str:
+    """The relief answers the open revision's bundles hold, in bundle order,
+    as held and not on the record (#3336); else ""."""
+    revision = pending_revision(case)
+    held = [
+        f"turn {bundle.turn}: {', '.join(names)}"
+        for bundle in (revision.staged if revision is not None else ())
+        if (names := held_relief_names(bundle.updates.get("milestones")))
+    ]
+    if not held:
+        return ""
+    return (
+        f"HELD WITH THE REVISION: {'; '.join(held)}. Not on the record. They are "
+        "decided in this order when the user answers the revised statement. Do "
+        "not send them again."
+    )
 
 
 def user_changes_block(case: Case, fold: NarrationFold) -> str:
@@ -1341,9 +1367,8 @@ def build_investigation_context(
             if getattr(action, "downgrade_reason", None):
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"
-    declined = relief_declined_line(case)
-    if declined:
-        pending_action_str = "\n".join(filter(None, [pending_action_str, declined]))
+    declined, held = relief_declined_line(case), held_relief_line(case)
+    pending_action_str = "\n".join(filter(None, [pending_action_str, declined, held]))
     changes = user_changes_block(case, narration_fold)
     if changes:
         pending_action_str = (

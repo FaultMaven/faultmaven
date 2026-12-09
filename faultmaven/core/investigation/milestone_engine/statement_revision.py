@@ -45,6 +45,8 @@ from .stage_gates import (
     REPLAY_HELD_SINCE_KEY,
     REPLAYED_DECISION,
     _add_system_feedback,
+    _may_be_workaround,
+    apply_held_relief,
     merge_decisions,
     merge_system_notices,
 )
@@ -147,13 +149,15 @@ async def confirm_revision(
     evidence ids that turn's refs resolve against. A bundle that carried a fix
     acceptance (``held_fix``) is handed to the stage gate, which registers it
     stamped at that turn and decides nothing again (#2105); a bundle that no
-    longer validates is dropped with it.
+    longer validates is dropped with it, its relief answers applied from the
+    raw bundle in its place in the order (``apply_held_relief``, #3336).
     """
     pending = commit_revision(case, via=via)
     await responses.kb_prefetcher.prefetch_symptom(case, pending.text)
 
     replayed: dict[str, list] = {key: [] for key in REPLAYED_KEYS}
     fix_slots: list = []
+    dropped: list = []
     for bundle in pending.staged:
         try:
             updates = (
@@ -172,6 +176,8 @@ async def confirm_revision(
             metadata.setdefault("validation_repairs", []).append(
                 f"Staged cause work from turn {bundle.turn} could not be replayed"
             )
+            dropped.append(bundle)
+            apply_held_relief(case, bundle, metadata, discarded=dropped)
             continue
         bundle_metadata: dict[str, Any] = {
             "milestones_completed": [],
@@ -258,18 +264,36 @@ _STAGED_WORK_NOUNS = (
 )
 
 
-def staged_work_summary(pending: PendingRevision | None) -> str | None:
+def declined_workarounds(pending: PendingRevision | None, turn: int | None) -> list:
+    """The WORKAROUND entries staged on ``pending`` before ``turn``, the
+    relief decline on the record: the user declined them (#3336)."""
+    return [
+        entry
+        for bundle in (pending.staged if pending is not None and turn else ())
+        if bundle.turn < turn
+        for entry in bundle.updates.get("solutions_to_add") or ()
+        if _may_be_workaround(entry)
+    ]
+
+
+def staged_work_summary(
+    pending: PendingRevision | None, declined_in_turn: int | None = None
+) -> str | None:
     """What a decline discards: the cause work staged on the revision, by kind
     — so the model knows to re-send what still holds once the problem is
     verified, rather than assume it was recorded. A fix execution the user
     reported, carried for the replay (``held_fix``), is named too: it is
-    discarded with its bundle and must be registered again (#2105)."""
+    discarded with its bundle and must be registered again (#2105). A
+    workaround the user declined (``declined_workarounds``) is not counted."""
     if pending is None:
         return None
+    declined = declined_workarounds(pending, declined_in_turn)
     counts: dict[str, int] = {}
     for bundle in pending.staged:
         for field, noun in _STAGED_WORK_NOUNS:
             value = bundle.updates.get(field)
+            if field == "solutions_to_add" and value:
+                value = [e for e in value if not any(e is d for d in declined)]
             if value:
                 counts[noun] = counts.get(noun, 0) + (
                     len(value) if isinstance(value, list) else 1
