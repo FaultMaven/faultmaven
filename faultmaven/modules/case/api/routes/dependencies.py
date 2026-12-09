@@ -11,7 +11,7 @@ needs from here; this module imports nothing from its siblings.
 """
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import Depends, HTTPException, Request, status
@@ -21,6 +21,7 @@ from faultmaven.api.v1.auth_dependencies import (
     account_service_channel,
     require_authentication,
 )
+from faultmaven.core.investigation.coverage_trust import RECORDED_CLOCK_ALLOWANCE
 from faultmaven.exceptions import (
     CASE_NOT_DRIVER,
     CASE_NOT_FOUND,
@@ -113,7 +114,7 @@ def _parse_observed_at(raw: Optional[str]) -> Optional[datetime]:
         parsed = parsed.astimezone(timezone.utc)
     # Small tolerance so ordinary clock skew between the caller and this host
     # doesn't discard a legitimate just-now observation.
-    if parsed > datetime.now(timezone.utc) + timedelta(minutes=5):
+    if parsed > datetime.now(timezone.utc) + RECORDED_CLOCK_ALLOWANCE:
         logger.warning("Ignoring future observed_at %s", parsed.isoformat())
         return None
     return parsed

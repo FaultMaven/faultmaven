@@ -26,15 +26,18 @@ epoch-formatted logs, which are common and correct.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 __all__ = [
     "CALLER_DECLARED_COVERAGE_SOURCE",
+    "RECORDED_CLOCK_ALLOWANCE",
     "VOUCHED_COVERAGE_SOURCES",
     "INFERRED_COVERAGE_SOURCES",
     "is_vouched",
     "is_inferred",
     "may_be_stated",
+    "dated_by_its_coverage",
 ]
 
 #: The one provenance that is NOT extractor output.
@@ -80,3 +83,37 @@ def is_inferred(source: Optional[str]) -> bool:
 def may_be_stated(source: Optional[str]) -> bool:
     """The instant may reach the model at all, plainly or with a marker."""
     return is_vouched(source) or is_inferred(source)
+
+
+#: How far a coverage end may run past the instant its data was recorded and
+#: still read as itself: a host clock running fast (247 s seen on zoned and UTC
+#: stamps; zone-less local time is #3341). Intake's ``observed_at`` allows it too.
+RECORDED_CLOCK_ALLOWANCE = timedelta(minutes=5)
+
+
+def dated_by_its_coverage(item, case=None, *, trusted=is_vouched) -> bool:
+    """Whether ``item``'s coverage end dates its data: set, ``trusted``, and at
+    most ``RECORDED_CLOCK_ALLOWANCE`` past the instant its data was recorded
+    (#3326). The one rule every reader of a coverage end applies."""
+    end = getattr(item, "coverage_end_ts", None)
+    if end is None or not trusted(getattr(item, "coverage_source", None)):
+        return False
+    recorded = _recorded_instant(item, case)
+    return recorded is None or _as_utc(end) <= (
+        _as_utc(recorded) + RECORDED_CLOCK_ALLOWANCE
+    )
+
+
+def _recorded_instant(item, case) -> Optional[datetime]:
+    """A file's own ``uploaded_at``; for a row, its source file's when that
+    resolves on ``case``, else its own ``collected_at``."""
+    recorded = getattr(item, "uploaded_at", None)
+    if recorded is None and case is not None:
+        source = case.find_uploaded_file(getattr(item, "source_file_id", None))
+        recorded = getattr(source, "uploaded_at", None)
+    return recorded or getattr(item, "collected_at", None)
+
+
+def _as_utc(ts: datetime) -> datetime:
+    """A naive instant read as UTC, the clock the extractors write."""
+    return ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)

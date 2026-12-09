@@ -37,7 +37,7 @@ from faultmaven.core.investigation.cause_identification import (
     HELD_OPEN_SEED,
     seeded_identification_held_open,
 )
-from faultmaven.core.investigation.coverage_trust import is_vouched
+from faultmaven.core.investigation.coverage_trust import dated_by_its_coverage
 from faultmaven.core.investigation.lifecycle_metrics import (
     absence_confirmation_bearing_rejected_total,
     absence_row_link_refused_total,
@@ -2437,23 +2437,12 @@ def _as_utc(ts: datetime) -> datetime:
     return ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
 
 
-def _dated_by_its_coverage(row) -> bool:
-    """Whether the row's coverage end dates its data: set, vouched, and no
-    later than the time the row was recorded (observed data cannot end
-    later). The one rule the relief row's choice and its span read."""
-    end = getattr(row, "coverage_end_ts", None)
-    if end is None or not is_vouched(getattr(row, "coverage_source", None)):
-        return False
-    recorded = getattr(row, "collected_at", None)
-    return recorded is None or _as_utc(end) <= _as_utc(recorded)
-
-
-def _relief_span(row) -> timedelta | None:
+def _relief_span(row, case: "Case") -> timedelta | None:
     """The row's own data window when its coverage end dates it
-    (``_dated_by_its_coverage``), it runs forward and it is at least
+    (``dated_by_its_coverage``), it runs forward and it is at least
     ``MITIGATION_SPAN_FLOOR`` long, else None."""
     start = getattr(row, "coverage_start_ts", None)
-    if start is None or not _dated_by_its_coverage(row):
+    if start is None or not dated_by_its_coverage(row, case):
         return None
     span = _as_utc(row.coverage_end_ts) - _as_utc(start)
     return span if span >= MITIGATION_SPAN_FLOOR else None
@@ -2462,12 +2451,12 @@ def _relief_span(row) -> timedelta | None:
 _NO_TIME = datetime.min.replace(tzinfo=timezone.utc)
 
 
-def reading_order(row) -> tuple:
+def reading_order(row, case: "Case") -> tuple:
     """One total order over a turn's readings, independent of the order the
     case's evidence was loaded in (#3299): dated by its coverage
-    (``_dated_by_its_coverage``), then that coverage's end, then the time the
+    (``dated_by_its_coverage``), then that coverage's end, then the time the
     row was recorded, then its id. The latest is the one a reader cites."""
-    dated = _dated_by_its_coverage(row)
+    dated = dated_by_its_coverage(row, case)
     recorded = getattr(row, "collected_at", None)
     return (
         dated,
@@ -2487,7 +2476,7 @@ def _relief_row(subjects: "SubjectIndex", turn: int):
         and subjects.subject(e) == SUBJECT_PROBLEM
         and subjects.observed(e) == turn
     ]
-    return max(rows, key=reading_order, default=None)
+    return max(rows, key=lambda e: reading_order(e, subjects.case), default=None)
 
 
 def mitigation_observation(
@@ -2510,7 +2499,7 @@ def mitigation_observation(
         present_turn=present,
         holding=mitigation_holds(relief, present),
         relief_row_id=getattr(row, "evidence_id", None),
-        span=_relief_span(row) if row is not None else None,
+        span=_relief_span(row, case) if row is not None else None,
         fix_before_relief=relief is not None
         and attempt is not None
         and any(attempt < t <= relief for t in _dated_fix_turns(case)),

@@ -575,7 +575,8 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
             if e.evidence_id in verifying
             or e.category != EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
         ]
-        present = max(shown, key=reading_order).evidence_id if shown else None
+        latest = max(shown, key=lambda e: reading_order(e, case), default=None)
+        present = getattr(latest, "evidence_id", None)
         if len(shown) < len(at):
             gone = _relief_row(subjects, turn).evidence_id
     return ProblemOutcome(
