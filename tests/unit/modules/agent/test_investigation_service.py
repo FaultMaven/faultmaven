@@ -1562,6 +1562,13 @@ class TestObservedAtSeedsFileCoverage:
                 "2026-12-06 17:54:17 ERROR cert notAfter=2027-03-06T00:00:00Z",
                 datetime(2026, 12, 6, 17, 54, 17, tzinfo=timezone.utc),
             ),
+            # A status line read when it was shown: the date after since is
+            # when the state began (#3326).
+            (
+                "Active: failed (Result: exit-code) since Sun 2026-12-06 12:00:00"
+                " UTC; 12min ago",
+                None,
+            ),
         ],
     )
     async def test_the_callers_instant_dates_content_whose_dates_are_stated(
@@ -1586,6 +1593,52 @@ class TestObservedAtSeedsFileCoverage:
         assert uploaded.coverage_source == (
             "iso8601" if coverage else "caller_declared"
         )
+
+    @pytest.mark.asyncio
+    async def test_a_record_table_forwarded_late_keeps_its_span(
+        self, service, mock_case_repository, sample_case, sample_user_id
+    ):
+        """Event reasons that are also stated-date words (``Scheduled``,
+        ``Created``) are a row's own field: the table is not dated by the
+        caller's instant, and its last row, seven hours old, reads STALE (#3326)."""
+        from faultmaven.core.investigation.milestone_engine.milestone_inference import (
+            _evidence_coverage,
+        )
+        from faultmaven.core.investigation.symptom_currency import (
+            SymptomCurrency,
+            assess_symptom_currency,
+        )
+        from tests.unit.core.investigation.test_coverage_end_recorded_3326 import (
+            _case,
+            _row,
+        )
+
+        rows = [
+            "TYPE      REASON      TIME                   MESSAGE",
+            "Normal    Scheduled   2026-12-06T12:00:01Z   Successfully assigned web",
+            "Warning   BackOff     2026-12-06T12:20:11Z   Back-off restarting app",
+            "Normal    Created     2026-12-06T12:45:09Z   Created container app",
+        ]
+        observed = datetime(2026, 12, 6, 19, 45, 9, tzinfo=timezone.utc)
+        uploaded = await self._run(
+            service,
+            sample_case,
+            mock_case_repository,
+            sample_user_id,
+            await self._preprocessed("\n".join(rows)),
+            observed,
+        )
+        assert uploaded.coverage_start_ts == datetime(
+            2026, 12, 6, 12, 0, 1, tzinfo=timezone.utc
+        )
+        assert uploaded.coverage_end_ts == datetime(
+            2026, 12, 6, 12, 45, 9, tzinfo=timezone.utc
+        )
+
+        _, end, source = _evidence_coverage(sample_case, None, rows[-1])
+        row = _row(end, source=source, recorded=observed)
+        currency = assess_symptom_currency(_case(row), now=observed)
+        assert currency is SymptomCurrency.STALE
 
     @pytest.mark.asyncio
     async def test_coverage_stays_unknown_when_nobody_declared_anything(

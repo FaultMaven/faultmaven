@@ -269,3 +269,32 @@ def test_a_timestamp_with_no_key_before_it_costs_no_key_read(monkeypatch):
 
     assert extract_time_range_ts(line, allow_stated_dates=False)[0] is not None
     assert keys == []
+
+
+#: #3326's leads, each tested on the characters the key test already holds.
+LEADS = {
+    "since repeats around one stamp": lambda n: "since " * (n // 12)
+    + f"since {START} "
+    + "since " * (n // 12),
+    "since <ts> repeats": lambda n: f"since {START} " * (n // 26),
+}
+
+
+@pytest.mark.parametrize("shape", LEADS)
+def test_a_stated_date_lead_costs_no_read_past_a_window(monkeypatch, shape):
+    """No pattern read past a window, and no key read: the lead is tested on
+    the margin's characters, with no ``=`` or ``:`` before a match."""
+    reads: list[int] = []
+    keys: list[int] = []
+    monkeypatch.setattr(
+        utils,
+        "_TS_PATTERNS",
+        [(name, _Recording(p, reads)) for name, p in utils._TS_PATTERNS],
+    )
+    for name in ("_EQ_KEY", "_COLON_KEY", "_LINE_KEY"):
+        monkeypatch.setattr(utils, name, _Recording(getattr(utils, name), keys))
+
+    line = LEADS[shape](180_000)
+
+    assert extract_time_range_ts(line, allow_stated_dates=False) == (None,) * 3
+    assert 0 < max(reads) <= WHOLE and keys == []

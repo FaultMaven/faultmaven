@@ -4,12 +4,14 @@
 certificate's ``notAfter=`` became the time a check ran, and a case read STALE.
 The two callers that read the coverage span as an observation time pass
 ``allow_stated_dates=False``: a timestamp directly after a recognised key not
-in ``RECORD_TIME_KEYS`` gives its line no time. Where text cannot tell a record
-time from a stated date, the time is not read; the forms not recognised are
-residual rows (design spec §2.7).
+in ``RECORD_TIME_KEYS``, or after a ``STATED_DATE_LEADS`` entry (#3326), gives
+its line no time. Where text cannot tell a record time from a stated date, the
+time is not read; the forms not recognised are residual rows (design spec §2.7).
 
 ``ORACLE`` is the shape table ruled on #3321 (R1): each row's reading under the
-rule and why, its losses named as losses.
+rule and why, its losses named as losses. It owns shapes: multi-line content,
+both ends, the source. One real format per line is
+``test_stated_date_oracle_3326.py``'s.
 """
 
 from __future__ import annotations
@@ -21,6 +23,10 @@ import pytest
 from faultmaven.core.investigation.cause_assurance import _relief_span
 from faultmaven.core.investigation.milestone_engine.milestone_inference import (
     _evidence_coverage,
+)
+from faultmaven.core.investigation.symptom_currency import (
+    SymptomCurrency,
+    assess_symptom_currency,
 )
 from faultmaven.modules.case.contracts import (
     Evidence,
@@ -35,6 +41,7 @@ from faultmaven.modules.preprocessing.extractors.utils import (
     extract_time_range_ts,
 )
 from tests.case_builders import investigating_case
+from tests.unit.core.investigation.test_coverage_end_recorded_3326 import _case
 
 pytestmark = [pytest.mark.unit]
 
@@ -44,7 +51,7 @@ A, B = "2026-12-06 17:54:17", "2026-12-06 17:55:17"
 #: (shape, content, expected (start, end, source) under the rule, reason).
 ORACLE = [
     ('glog/klog', 'I1206 17:54:17.123456       1 controller.go:123] syncing\nE1206 17:55:01.000001       1 reflector.go:138] failed', (None, None, None), 'unread as on main: no pattern takes a klog stamp'),
-    ('klog w/ ISO in msg', 'I1206 17:54:17.123456 1 cert.go:1] cert notAfter 2027-03-01T00:00:00Z\nI1206 17:55:17.1 1 x.go:1] ok', ('2027-03-01 00:00:00', None, 'iso8601_t_zoned'), 'residual: an unkeyed date in a message reads as on main'),
+    ('klog w/ ISO in msg', 'I1206 17:54:17.123456 1 cert.go:1] cert notAfter 2027-03-01T00:00:00Z\nI1206 17:55:17.1 1 x.go:1] ok', (None, None, None), 'stated: notAfter followed by blanks (#3326); the klog stamps are unread'),
     ('nginx access', '127.0.0.1 - - [06/Dec/2026:17:54:17 +0000] "GET / HTTP/1.1" 200 612\n10.0.0.2 - - [06/Dec/2026:17:55:17 +0000] "GET /a HTTP/1.1" 502 0', (None, None, None), 'unread as on main: no pattern takes the access-log stamp'),
     ('nginx error', '2026/12/06 17:54:17 [error] 31#31: *1 upstream timed out\n2026/12/06 17:55:17 [error] 31#31: *2 connect() failed', (A, B, 'yyyy_slash_mmdd'), 'record stamp (#3328)'),
     ('apache error', '[Sun Dec 06 17:54:17.123456 2026] [core:error] [pid 1] AH00124\n[Sun Dec 06 17:55:17.123456 2026] [core:error] [pid 1] AH00125', (A, B, 'syslog_bsd_noyear'), 'record stamp'),
@@ -151,9 +158,10 @@ ORACLE = [
     ('log4j2 JsonLayout timeMillis', '{"timeMillis":1796579657123,"thread":"main","level":"ERROR","message":"boom"}\n{"timeMillis":1796579717123,"thread":"main","level":"ERROR","message":"boom"}', (A, B, 'epoch_ms'), 'record time key timeMillis'),
     ('log4j2 instant.epochSecond', '{"instant":{"epochSecond":1796579657,"nanoOfSecond":0},"level":"ERROR"}\n{"instant":{"epochSecond":1796579717,"nanoOfSecond":0},"level":"ERROR"}', (A, B, 'epoch_s'), 'record time key epochSecond'),
     ('Envoy access log start_time', '{"start_time":"2026-12-06T17:54:17.123Z","method":"GET","response_code":503}\n{"start_time":"2026-12-06T17:55:17.123Z","method":"GET","response_code":503}', (None, None, None), "loss: start_time is Envoy's record stamp, and a job's stated start; text cannot tell them"),
-    ('vault table, stated last line', 'creation_time         2026-11-17T11:37:47.603115Z\nexpiration_time       2027-02-15T11:37:47.603115Z\nsecret_id_ttl 2160h\nfirst failure:              2026-11-01T13:16:42Z   400', ('2026-11-17 11:37:47', None, 'iso8601_t_zoned'), "the end stops on main's last line, all stated: no end, never the unkeyed 2027 above it"),
-    ('vault table, future expiry', 'creation_time         2026-12-06T11:37:47Z\nexpiration_time       2027-02-15T11:37:47Z\nlast error:  2026-12-06T12:00:00Z', ('2026-12-06 11:37:47', None, 'iso8601_t_zoned'), "the end stops on main's last line, all stated: no end, never the unkeyed 2027 above it"),
-    ('systemd since, then lastScrape=', 'Active: active (running) since Sun 2026-11-15 13:04:13 UTC; 27s ago\nhttp://metrics-01:9188/metrics health=up lastScrape=2026-11-15T13:04:30.204Z lastError=', ('2026-11-15 13:04:13', None, 'iso8601_zoned'), 'residual: the unkeyed since date starts it; the end stops on the lastScrape= line, stated'),
+    ('vault table, stated last line', 'creation_time         2026-11-17T11:37:47.603115Z\nexpiration_time       2027-02-15T11:37:47.603115Z\nsecret_id_ttl 2160h\nfirst failure:              2026-11-01T13:16:42Z   400', (None, None, None), "stated: creation_time and expiration_time followed by blanks (#3326); the end stops on the last line, all stated: no end, never the 2027 above it"),
+    ('vault table, future expiry', 'creation_time         2026-12-06T11:37:47Z\nexpiration_time       2027-02-15T11:37:47Z\nlast error:  2026-12-06T12:00:00Z', (None, None, None), "stated: creation_time and expiration_time followed by blanks (#3326); the end stops on the last line, all stated: no end, never the 2027 above it"),
+    ('systemd since, then lastScrape=', 'Active: active (running) since Sun 2026-11-15 13:04:13 UTC; 27s ago\nhttp://metrics-01:9188/metrics health=up lastScrape=2026-11-15T13:04:30.204Z lastError=', (None, None, None), 'stated: the date after since (#3326); the end stops on the lastScrape= line, stated'),
+    ('systemd since, journal, then lastScrape=', "Active: active (running) since Tue 2026-11-24 02:39:59 UTC; 1min 21s ago\nNov 24 02:25:48 metrics-01 systemd[1]: app.service: Failed with result 'exit-code'.\nNov 24 02:39:59 metrics-01 systemd[1]: Started app.service.\nhttp://metrics-01:9188/metrics health=up lastScrape=2026-11-24T02:41:00.204Z lastError=", (None, None, None), 'decided (#3326): each end stops on a line of stated dates, so the journal stamps between them are not read'),
     # Ruling R4 on #3324.
     ('timedatectl block', '               Local time: Sun 2026-12-06 17:54:17 UTC\n           Universal time: Sun 2026-12-06 17:54:17 UTC\n                 RTC time: Sun 2026-12-06 17:54:17\n                Time zone: Etc/UTC (UTC, +0000)', (None, A, 'iso8601'), 'record time keys Local time and RTC time: the RTC end is local, so the zoned start does not pair with it, and a zoned line above never outranks a zone-less end (#3341)'),
     ('prefixed Universal time', 'app-02 Universal time: Sun 2026-12-06 17:54:17 UTC', (None, None, None), 'stated: a clock label is matched as the whole label'),
@@ -248,3 +256,18 @@ def test_a_relief_row_with_a_leading_stamped_extract_keeps_its_span():
     )
 
     assert _relief_span(row, case) == timedelta(minutes=30)
+
+
+def test_a_symptom_row_of_a_since_line_alone_is_undated():
+    """The base read the instant the unit entered its state as when the symptom
+    was last seen, so the row read STALE (#3326)."""
+    recorded = datetime(2026, 12, 1, 4, 13, 50, tzinfo=timezone.utc)
+    extract = (
+        "Active: failed (Result: exit-code) since Tue 2026-12-01 03:08:50 UTC;"
+        " 1h 5min ago"
+    )
+    case = investigating_case(case_id="case_000000003326")
+    coverage = _evidence_coverage(case, None, extract)
+    row = _row(EvidenceCategory.SYMPTOM_EVIDENCE, coverage, collected_at=recorded)
+
+    assert assess_symptom_currency(_case(row), now=recorded) is SymptomCurrency.UNDATED
