@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "6478615b96e9317c46a4ba97f28419f2e6e3d66e fix(preprocessing): the Common Log Format stamp is a coverage time (#3350)",
+ "base": "2953ff5d86b2c29c570099708c4169ca06961b69 fix(security): a private key's header word is no key in a reading beside the swallowed-key view (part of #3276) (#3352)",
  "digest": "38dd5608c1e367d57b2bc0b23674532ff40912d1c193bf3f449ff111d28c519c",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 21,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 42
  },
- "gate_source": "ea4f38da2d024e5b6ce8be8f3a2b02385619a3433fac97473f0f5811ebb1f389",
+ "gate_source": "cd44710dba0a1e9f94a1e464a53679aefb514ef2f1fe518e0b9f36ded2b7de35",
  "per_context": {
   "atslash": {
    "10": 246,

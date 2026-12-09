@@ -2033,8 +2033,9 @@ def test_each_family_reads_a_suffix_after_mains_patterns():
     families = [
         i for i, p in enumerate(SECRET_PATTERNS) if p.names_a_value and p.then is None
     ]
-    assert len(families) == 30
-    for start in families[::6]:
+    assert len(families) == 33
+    assert all(SECRET_PATTERNS[i].added for i in families[30:])  # #3276, read last
+    for start in families[:30:6]:
         six = SECRET_PATTERNS[start : start + 6]
         assert [p.suffix for p in six] == [False] * 3 + [True] * 3
         assert len({(p.entity_type, p.triggers) for p in six}) == 1
@@ -2107,7 +2108,8 @@ def _covered(text: str, patterns) -> set:
 
 
 def _mains(patterns) -> tuple:
-    """The set without its suffix patterns: main's, in main's order."""
+    """The set without its suffix patterns: main's, in main's order, and the
+    family #3276 adds, which is read last."""
     return tuple(p for p in patterns if not p.suffix)
 
 
@@ -2166,12 +2168,14 @@ def test_each_pattern_set_gets_its_own_phases():
     sets = [SANITIZER_PATTERNS, list(SANITIZER_PATTERNS), _mains(SECRET_PATTERNS)]
     for patterns in sets:
         spans = find_redaction_spans("password2=hunter2 token: abc", patterns)
+        patterns = secret_patterns._without_added(patterns)[1]  # what is read
         cached = secret_patterns._PHASES[id(patterns)]
         assert cached[0] is patterns
         assert cached[1] == {i for i, p in enumerate(patterns) if p.suffix}
         assert spans == find_redaction_spans("password2=hunter2 token: abc", patterns)
-    assert secret_patterns._PHASES[id(sets[2])][2] is None
-    assert len({id(secret_patterns._PHASES[id(p)][1]) for p in sets[:2]}) == 2
+    read = [secret_patterns._without_added(p)[1] for p in sets]
+    assert secret_patterns._PHASES[id(read[2])][2] is None
+    assert len({id(secret_patterns._PHASES[id(p)][1]) for p in read[:2]}) == 2
 
 
 _JWT = (

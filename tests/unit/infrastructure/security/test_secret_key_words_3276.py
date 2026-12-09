@@ -4,6 +4,10 @@ with main's policy for it in each reader. Census v2 pins each key, with its
 own value, through the three readers at main's reading, and every one-cell
 change the test generates is caught by a census row or the table's rule."""
 
+import hashlib
+import json
+import re
+
 import pytest
 
 from faultmaven.infrastructure.security import secret_patterns
@@ -41,14 +45,13 @@ def _rows(value, text, extractor, placeholder, keys):
 #: (key, value, the text entity type, the extractor reads it, the dict
 #: placeholder), each at main's reading.
 CENSUS = [
-    *_rows(S, None, False, None, "RABBITMQ_DEFAULT_PASS RABBITMQ_PASS SMTP_PASS DB_PASS "
-           "MAIL_PASS EMAIL_HOST_PASS auth_pass smtp.pass mail.smtp.pass pass PASSCODE "
-           "userpass DB_PSWD bind_pw DB_PW ldap.pw pw PW bindpw TS_AUTHKEY psk _auth "
-           "credentials_file monkey"),
+    *_rows(S, None, False, None, "auth_pass smtp.pass mail.smtp.pass pass userpass DB_PSWD "
+           "bind_pw DB_PW ldap.pw pw PW bindpw TS_AUTHKEY psk _auth credentials_file monkey "
+           "DB_PASS_FILE X_PASS_RATE DB_PASS_OLD DB_PASS2 passcode_old passcode2 db_pass"),
     *_rows("done", None, False, None, "first_pass"),
-    *_rows("http://backend:8080", None, False, None, "nginx_proxy_pass PROXY_PASS"),
+    *_rows("http://backend:8080", None, False, None, "nginx_proxy_pass"),
     *_rows("0.98", None, False, None, "test_pass_rate"),
-    *_rows("12", None, False, None, "TEST_PASS max_pw"),
+    *_rows("12", None, False, None, "max_pw"),
     *_rows("enabled", None, False, None, "ssl_pass_through two-pass"),
     *_rows("all", None, False, None, "tests_pass"),
     *_rows("ok", None, False, None, "health_check.pass"),
@@ -112,6 +115,22 @@ CENSUS = [
     *_rows("monitoring/grafana-admin", "API_KEY", True, _KEY, "api_key"),
     *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "password"),
     *_rows("5123", "SECRET", False, _SEC, "secret-key secret_key secretkey"),
+    # The words the table adds (#3276 part A): upper-case `*_PASS` and
+    # `passcode` where the key ends at the word, every reader alike.
+    *_rows(S, "PASSWORD", True, _PW, "RABBITMQ_DEFAULT_PASS RABBITMQ_PASS SMTP_PASS DB_PASS "
+           "MAIL_PASS EMAIL_HOST_PASS PASSCODE DB_PASS_ user_passcode"),
+    *_rows("http://backend:8080", "PASSWORD", True, _PW, "PROXY_PASS"),
+    *_rows("12", None, False, _PW, "TEST_PASS"),
+    *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "DB_PASS"),
+    *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "DB_PASS"),
+    # They only add: a key another word reads keeps that reading and its type
+    # in every reader (a first build retyped these PASSWORD in the dict keys).
+    *_rows(S, "SECRET", True, _SEC, "SECRET_PASS AWS_SECRET_PASS secret_passcode"),
+    *_rows(S, "TOKEN", True, _TOK, "TOKEN_PASS token_passcode"),
+    *_rows(S, "API_KEY", True, _KEY, "API_KEY_PASS"),
+    *_rows(S, "PASSWORD", True, _KEY, "KEY_PASS ACCESS_KEY_PASS PRIVATE_KEY_PASS "
+           "CREDENTIALS_PASS"),
+    *_rows("/home/app", "PASSWORD", True, _PW, "OLDPWD_PASS"),
 ]  # fmt: skip
 
 
@@ -153,11 +172,11 @@ def test_each_reader_reads_a_key_word_as_main_did(
 
 def _holds_no_value_where_unread(table) -> bool:
     """A column a reader does not read holds no value: a row the key rules
-    and text do not read has no word and no descriptive list."""
+    and text do not read has no word and no descriptive list (a word with
+    none ends its key, #3276)."""
     return all(
-        (w.word is None)
-        == (w.descriptive is None)
-        == (w.text is None and w.extractor is None and w.rule is None)
+        (w.word is None) == (w.text is None and w.extractor is None and w.rule is None)
+        and (w.word is not None or w.descriptive is None)
         for w in table
     )
 
@@ -168,18 +187,27 @@ def test_a_column_a_reader_does_not_read_holds_no_value():
 
 def _parse(expr, at=0):
     """``expr`` (a key word or a descriptive list) as alternatives, each a
-    list of [atom, optional]: an atom is a literal, a `[...]` class (a set)
-    or a `(?:...)` group (its alternatives); `(?!)` is one literal."""
+    list of [atom, optional]: an atom is a literal, a `[...]` class (a set;
+    one holding a range is a literal), a `(?:...)` group (its alternatives),
+    a `(?-i:...)` group (a tuple of its opener and alternatives), or a
+    lookbehind, a literal; `(?!)` is one literal."""
     alts, seq = [], []
     while at < len(expr) and expr[at] != ")":
         if expr.startswith("(?!)", at):
             atom, at = "(?!)", at + 4
-        elif expr.startswith("(?:", at):
-            atom, at = _parse(expr, at + 3)
+        elif expr.startswith("(?<=", at):
+            end = expr.index(")", at)
+            atom, at = expr[at : end + 1], end + 1
+        elif expr.startswith("(?:", at) or expr.startswith("(?-i:", at):
+            opener = expr[at : expr.index(":", at) + 1]
+            atom, at = _parse(expr, at + len(opener))
+            atom = atom if opener == "(?:" else (opener, atom)
             at += 1
         elif expr[at] == "[":
             end = expr.index("]", at)
-            atom, at = set(expr[at + 1 : end]), end + 1
+            body = expr[at + 1 : end]
+            ranged = "-" in body.strip("-")
+            atom, at = expr[at : end + 1] if ranged else set(body), end + 1
         elif expr[at] == "|":
             alts.append(seq)
             seq, at = [], at + 1
@@ -196,6 +224,8 @@ def _show(alts) -> str:
     def atom(a):
         if isinstance(a, set):
             return "[" + "".join(sorted(a, key="_-".find)) + "]"
+        if isinstance(a, tuple):
+            return a[0] + _show(a[1]) + ")"
         return "(?:" + _show(a) + ")" if isinstance(a, list) else a
 
     return "|".join("".join(atom(a) + "?" * o for a, o in seq) for seq in alts)
@@ -219,6 +249,10 @@ def _narrowings(alts):
                 yield from (put([atom - {c}, optional]) for c in sorted(atom))
             if isinstance(atom, list):
                 yield from (put([inner, optional]) for inner in _narrowings(atom))
+            if isinstance(atom, tuple):
+                yield from (
+                    put([(atom[0], inner), optional]) for inner in _narrowings(atom[1])
+                )
 
 
 def _others(value, choices):
@@ -296,7 +330,7 @@ def _rebuilt_sets(full: dict, cut: dict) -> list:
         return secret_patterns._keyed(
             family.entity_type, "|".join(words), family.triggers,
             secret_patterns._TEXT_GUARDS[family.guard],
-            descriptive,
+            descriptive, family.added,
         )  # fmt: skip
 
     swap: dict = {}
@@ -331,7 +365,12 @@ def _census_under(table, monkeypatch) -> list:
     monkeypatch.setattr(
         sanitizer,
         "_SUFFIXED_KEY_RULES",
-        tuple(key_rule(key_words(ANY, p)) for p in PLACEHOLDERS),
+        tuple(key_rule(key_words(ANY, p, added=False)) for p in PLACEHOLDERS),
+    )
+    monkeypatch.setattr(
+        sanitizer,
+        "_ADDED_KEY_RULES",
+        tuple((p, key_rule(key_words(ANY, p, added=True))) for p in PLACEHOLDERS),
     )
     monkeypatch.setattr(
         sanitizer,
@@ -362,3 +401,246 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
     if not _holds_no_value_where_unread(table):
         return
     assert _census_under(tuple(table), monkeypatch) != [tuple(r[2:]) for r in CENSUS]
+
+
+# --- the family the table adds (#3276 part A) -------------------------------------
+
+#: Main's patterns (every one but the added family's), in order: entity type,
+#: expression, flags, triggers and scope, hashed on origin/main 2953ff5d8.
+#: Moves only with a change to a pattern main reads, never with an added one.
+MAINS_DIGEST = "c254360c6ccf4caeb908e93327818ffd04e42ce9e561eafad882a321baef6c21"
+
+
+def _added(patterns) -> tuple:
+    return tuple(p for p in patterns if p.added)
+
+
+def test_every_pattern_main_reads_is_byte_identical_to_mains():
+    """The added family only adds patterns, marked ``added`` and read last;
+    each of main's is as main wrote it."""
+    added = _added(SECRET_PATTERNS)
+    assert len(added) == 3 and not any(p.suffix for p in added)
+    assert len(_added(SANITIZER_PATTERNS)) == 3
+    rows = [
+        (p.entity_type, p.regex.pattern, p.regex.flags, p.triggers, p.scope)
+        for p in SECRET_PATTERNS
+        if p not in added
+    ]
+    assert hashlib.sha256(repr(rows).encode()).hexdigest() == MAINS_DIGEST
+
+
+def test_the_key_triggers_are_mains():
+    """The swallowed views cut where main's do: the added family brings no
+    trigger of its own."""
+    assert secret_patterns._KEY_TRIGGERS == [
+        "://", "akia", "api", "asia", "authorization", "bearer", "eyj", "gho_",
+        "ghp_", "ghr_", "ghs_", "ghu_", "github_pat_", "glpat-", "k8s", "mariadb",
+        "mysql", "pass", "pk-", "private key", "proxy-authorization", "pwd",
+        "secret", "sk-", "token", "xapp-", "xox",
+    ]  # fmt: skip
+
+
+def _covered(text, patterns) -> set:
+    return {
+        i for s in find_redaction_spans(text, patterns) for i in range(s.start, s.end)
+    }
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize(
+    "text,value",
+    [
+        ("DB_PASS: '10.0.0.5password2: 12345", "12345"),
+        ("user_passcode: '10.0.0.5password2: 12345", "12345"),
+        ("DB_PASS=10.0.0.5mysql -phunter2", "hunter2"),
+    ],
+)
+def test_a_value_main_reads_after_an_added_key_stays_covered(patterns, text, value):
+    """#3310's finding A and #3201's example, under an added key: what main's
+    patterns cover stays covered, and the sanitizer, which reads the address,
+    covers the value."""
+    mains = tuple(p for p in patterns if p not in _added(patterns))
+    assert _covered(text, patterns) >= _covered(text, mains)
+    if patterns is SANITIZER_PATTERNS:
+        start = text.rindex(value)
+        assert _covered(text, patterns) >= set(range(start, start + len(value)))
+
+
+#: The stop event of #3276's second build: an added key's span, read before
+#: the second view, made the view's read from `-p` bridge two spans, so it
+#: was dropped and `hunter2<a>S3cret!` left in clear.
+_EVENT = 'pwd:10.0.0.5mysql -phunter2<a>S3cret!@10.0.0.5RABBITMQ_DEFAULT_PASS": "abc,'
+
+
+def _escaped(text: str, depth: int) -> str:
+    for _ in range(depth):
+        text = json.dumps(text)[1:-1]
+    return '{"log": "' + text + '"}' if depth else text
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize(
+    "text,values",
+    [
+        (_EVENT, ("hunter2<a>S3cret!", "abc,")),
+        ("--passcode 10.0.0.5token2: 12345", ("12345",)),
+    ],
+)
+def test_the_added_reading_is_joined_last_so_it_only_adds(
+    patterns, text, values, depth
+):
+    """Every character main's patterns cover stays covered, raw and escaped;
+    the sanitizer, which reads the address, covers each value."""
+    text = _escaped(text, depth)
+    mains = tuple(p for p in patterns if p not in _added(patterns))
+    assert _covered(text, patterns) >= _covered(text, mains)
+    if patterns is SANITIZER_PATTERNS and depth == 0:
+        for value in values:
+            start = text.rindex(value)
+            assert _covered(text, patterns) >= set(range(start, start + len(value)))
+    if patterns is SECRET_PATTERNS and values[-1] == "abc,":
+        start = text.rindex("abc,")  # escaped at depth 1 and 2, the same four
+        assert _covered(text, patterns) >= set(range(start, start + 4))
+
+
+def _read(text, patterns) -> list:
+    return [
+        (text[s.start : s.end], s.entity_type)
+        for s in find_redaction_spans(text, patterns)
+    ]
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize(
+    "text,read",
+    [
+        # Decoded, mapped back to raw: one and two escapes deep.
+        ('{"log": "\\"DB_PASS\\": \\"hunter2\\""}', [("hunter2", "PASSWORD")]),
+        (
+            '{"log": "\\\\\\"DB_PASS\\\\\\": \\\\\\"hunter2\\\\\\""}',
+            [("hunter2", "PASSWORD")],
+        ),
+        # Every line holding a word is read, not only the first.
+        (
+            "DB_PASS=abc1234\nSMTP_PASS=def5678",
+            [("abc1234", "PASSWORD"), ("def5678", "PASSWORD")],
+        ),
+        # A word written with a `\u` escape is a named limit.
+        ('{"log": "\\"DB\\u005fPASS\\": \\"hunter2\\""}', []),
+    ],
+)
+def test_the_added_reading_reads_each_line_and_level(patterns, text, read):
+    assert _read(text, patterns) == read
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_the_added_reading_reads_the_masked_text(patterns):
+    """`hunter2` after the private key's header is a value only once the
+    header's span is masked."""
+    text = "MYSQL_ROOT_PASS=-----BEGIN PRIVATE KEY-----hunter2,X_PASS_RATE: ${VAR}"
+    start = text.index("hunter2")
+    assert _covered(text, patterns) >= set(range(start, start + 7))
+
+
+def test_a_joined_span_takes_the_leftmost_spans_type():
+    """The join merges the added value with the spans the rest reads in it,
+    typed as the leftmost: nothing is lost, the IP's type is."""
+    text = "2-Passcode=postgres://u:pw9x@10.0.0.5/db"
+    assert _read(text, SANITIZER_PATTERNS) == [
+        ("postgres://u:pw9x@10.0.0.5/db", "DATABASE_URL")
+    ]
+    mains = tuple(p for p in SANITIZER_PATTERNS if not p.added)
+    assert _read(text, mains) == [
+        ("postgres://u:pw9x@", "DATABASE_URL"),
+        ("10.0.0.5", "IP_ADDRESS"),
+    ]
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("SECRET_PASS", "monitoring/grafana-admin"),
+        ("TOKEN_PASS", "monitoring/grafana"),
+        ("PWD_PASS", "/home/app"),
+        ("OLDPWD_PASS", "/home/app"),
+    ],
+)
+def test_another_words_value_guard_does_not_stop_an_added_word(patterns, key, value):
+    """As it does not stop `password`: each is read as its `PASSWORD` twin
+    is, a Kubernetes ref or a path included."""
+
+    def read(k):
+        text = f"{k}: {value} not found"
+        return [
+            (text[s.start : s.end], s.entity_type)
+            for s in find_redaction_spans(text, patterns)
+        ]
+
+    assert read(key) == read(key + "WORD") == [(value, "PASSWORD")]
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_without_the_added_reading_every_span_is_mains(patterns, monkeypatch):
+    """Every reading before the last join scans main's patterns only: with
+    the added words found nowhere, each text reads as main's patterns read
+    it, span for span and type for type."""
+    mains = tuple(p for p in patterns if p not in _added(patterns))
+    texts = [
+        _escaped(t, d) for t in (_EVENT, "DB_PASS=hunter2 password: x") for d in (0, 1)
+    ]
+    texts += [  # each reaches a swallowed view: raw, and at a decoded level
+        "pwd2:\n  10.0.0.5none/--SMTP_PASS-: '<a>",
+        '{"log": "a b_10.0.0.5PASSCODE:mysql -u root -phunter2\\", \\""}',
+    ]
+    full = [find_redaction_spans(t, patterns) for t in texts]
+    monkeypatch.setattr(secret_patterns, "_ADDED_WORDS", (re.compile("(?!)"),))
+    assert [find_redaction_spans(t, patterns) for t in texts] == [
+        find_redaction_spans(t, mains) for t in texts
+    ]
+    assert [find_redaction_spans(t, patterns) for t in texts] != full
+
+
+@pytest.mark.parametrize(
+    "text,read",
+    [
+        ("DB_PASS_=abc", True),  # a trailing separator still ends the key
+        ("DB_PASS-=abc", True),
+        ("--DB_PASS value", False),  # named limit: a flag of the word
+        ("db_pass=abc", False),  # named limit: lower-case pass forms
+        ("DB_PW=abc", False),  # named limit: pw
+        ("DB_PSWD=abc", False),  # named limit: pswd
+    ],
+)
+def test_the_named_limits_are_as_stated(text, read):
+    assert bool(find_redaction_spans(text, SECRET_PATTERNS)) is read
+
+
+def test_a_word_the_table_adds_decides_only_a_key_no_other_word_reads(monkeypatch):
+    """Over main's words, each with an added word after it, the dict keys
+    give the placeholder they give without the added rules, wherever that is
+    one: the family only adds, type included."""
+    words = sorted({key for key, _, _, _, placeholder in CENSUS if placeholder})
+    keys = [w + end for w in words for end in ("_PASS", "_PASS_", "_passcode")]
+    values = [S, "/home/app"]
+    now = {
+        (k, v): DataSanitizer._sensitive_key_redaction(k, v)
+        for k in keys
+        for v in values
+    }
+    monkeypatch.setattr(DataSanitizer, "_ADDED_KEY_RULES", ())
+    without = {
+        (k, v): DataSanitizer._sensitive_key_redaction(k, v)
+        for k in keys
+        for v in values
+    }
+    assert {kv: p for kv, p in now.items() if without[kv]} == {
+        kv: p for kv, p in without.items() if p
+    }
+    assert any(p and not without[kv] for kv, p in now.items())
+
+
+@pytest.mark.parametrize("key", ["DB_PASS ", "DB_PASS:"])
+def test_a_dict_key_with_a_blank_or_colon_after_the_word_is_the_named_limit(key):
+    assert DataSanitizer._sensitive_key_redaction(key, S) is None

@@ -1,7 +1,7 @@
 {
  "accepted_losses": {},
  "accepted_not_idempotent": {},
- "base": "6478615b96e9317c46a4ba97f28419f2e6e3d66e fix(preprocessing): the Common Log Format stamp is a coverage time (#3350)",
+ "base": "2953ff5d86b2c29c570099708c4169ca06961b69 fix(security): a private key's header word is no key in a reading beside the swallowed-key view (part of #3276) (#3352)",
  "not_idempotent": {"sanitizer": {"0a145b87": ["marker"]}, "secret": {"0a145b87": ["marker"]}},
  "removed_rows": {},
  "spans": {
@@ -322,7 +322,7 @@
    "617dba9c": [[24, 39]],
    "61db8295": [[42, 57]],
    "62bd4912": [],
-   "62f41efb": [],
+   "62f41efb": [[29, 48]],
    "63198e59": [],
    "632c68fc": [],
    "635ff82f": [[22, 25]],
@@ -1115,7 +1115,7 @@
    "617dba9c": [[24, 39]],
    "61db8295": [[42, 57]],
    "62bd4912": [],
-   "62f41efb": [],
+   "62f41efb": [[29, 48]],
    "63198e59": [],
    "632c68fc": [],
    "635ff82f": [[22, 25]],
