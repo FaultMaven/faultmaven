@@ -969,23 +969,38 @@ def extract_time_range_ts(
     return first_ts, last_ts, source
 
 
-def a_scanned_line_reads_a_time(content: str, *, allow_bare_epoch: bool = True) -> bool:
-    """Whether a line ``extract_time_range_ts`` splits off (the first
-    ``_HEAD_SCAN_LINES``, the last ``_TAIL_SCAN_LINES``) reads a time on the
-    observation path, each read as the scan reads it: content whose ends stop
-    on stated dates may still have stamped itself (#3326)."""
-    head = content.split("\n", _HEAD_SCAN_LINES)[:_HEAD_SCAN_LINES]
-    rest = min(content.count("\n") + 1 - len(head), _TAIL_SCAN_LINES)
-    tail = content.rsplit("\n", _TAIL_SCAN_LINES)[-rest:] if rest > 0 else []
-    return any(
-        _extract_timestamp_with_source(
-            line,
-            allow_bare_epoch=allow_bare_epoch,
-            window=COVERAGE_LINE_SCAN_MAX_CHARS,
-            allow_stated_dates=False,
-        )[0]
-        for line in head + tail
-    )
+def a_line_dates_the_content(content: str, *, allow_bare_epoch: bool = True) -> bool:
+    """Whether a line of ``content`` with a digit, read whole, reads a time on
+    the observation path or is a labelled stamp two words follow: content whose
+    scan read no time at either end may have dated itself (#3326, #3349). The
+    caller bounds the length; the read is linear in the lines."""
+    for line in content.split("\n"):
+        if _DIGIT.search(line) and (
+            _extract_timestamp_with_source(
+                line, allow_bare_epoch=allow_bare_epoch, allow_stated_dates=False
+            )[0]
+            or _a_label_stamp_goes_on(line)
+        ):
+            return True
+    return False
+
+
+_DIGIT = re.compile(r"\d")
+
+
+def _a_label_stamp_goes_on(line: str) -> bool:
+    """A ``_LINE_KEY`` with ``:``, then the first ``_TS_PATTERNS`` match but a
+    bare integer's where its value starts, then two words (two letters each): a
+    log line goes on, a certificate field or a YAML time ends (#3349)."""
+    key = _LINE_KEY.match(line)
+    if not key or key.group(3) != ":":
+        return False
+    for name, pat in _TS_PATTERNS:
+        stamp = name not in _BARE_INTEGER_PATTERNS and pat.match(line, key.end())
+        if stamp:
+            rest = line[stamp.end() :].split()
+            return sum(sum(map(str.isalpha, w)) > 1 for w in rest) > 1
+    return False
 
 
 def _classes(source: str | None) -> tuple[bool, bool]:

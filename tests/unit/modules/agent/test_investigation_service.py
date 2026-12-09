@@ -1461,9 +1461,24 @@ class TestObservedAtSeedsFileCoverage:
             coverage_end_ts=end,
         )
 
-    async def _run(self, service, case, repo, user_id, result, observed_at):
-        preprocessing = AsyncMock()
-        preprocessing.classify_and_extract = AsyncMock(return_value=result)
+    async def _run(
+        self,
+        service,
+        case,
+        repo,
+        user_id,
+        result,
+        observed_at,
+        data_type=DataType.LOGS_AND_ERRORS,
+    ):
+        """``result`` is the preprocessing result, or the content a real
+        preprocessing service reads."""
+        content = b"[FIRING:1] etcdInsufficientMembers kube-system"
+        preprocessing = self._preprocessing(data_type)
+        if isinstance(result, str):
+            content = result.encode()
+        else:
+            preprocessing.classify_and_extract = AsyncMock(return_value=result)
         service.preprocessing_service = preprocessing
 
         case.user_id = user_id
@@ -1475,7 +1490,7 @@ class TestObservedAtSeedsFileCoverage:
                 query="investigate",
                 attachments=[
                     Attachment(
-                        content=b"[FIRING:1] etcdInsufficientMembers kube-system",
+                        content=content,
                         filename="pasted-content-20260804T193617.txt",
                         content_type="text/plain",
                         observed_at=observed_at,
@@ -1528,8 +1543,8 @@ class TestObservedAtSeedsFileCoverage:
         assert uploaded.coverage_end_ts == parsed_end
 
     @staticmethod
-    async def _preprocessed(content: str):
-        """The upload's coverage as preprocessing reads it."""
+    def _preprocessing(data_type=DataType.LOGS_AND_ERRORS):
+        """A preprocessing service whose classifier names ``data_type``."""
         from unittest.mock import MagicMock
 
         from faultmaven.modules.preprocessing.preprocessing_service import (
@@ -1538,15 +1553,14 @@ class TestObservedAtSeedsFileCoverage:
 
         classifier = MagicMock()
         classifier.classify.return_value = MagicMock(
-            data_type=DataType.LOGS_AND_ERRORS,
+            data_type=data_type,
             confidence=0.9,
             source="rule_based",
             source_type=None,
             classification_failed=False,
             suggested_types=None,
         )
-        service = PreprocessingService(classifier=classifier, logs_extractor=None)
-        return await service.classify_and_extract(content=content, principal="u1")
+        return PreprocessingService(classifier=classifier, logs_extractor=None)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1579,7 +1593,7 @@ class TestObservedAtSeedsFileCoverage:
             sample_case,
             mock_case_repository,
             sample_user_id,
-            await self._preprocessed(content),
+            content,
             observed,
         )
         assert uploaded.coverage_start_ts == (coverage or observed)
@@ -1617,10 +1631,45 @@ class TestObservedAtSeedsFileCoverage:
                 False,
             ),
             (_SYSTEMD, False),
+            # #3349: a line-start ``label: <stamp>`` two words follow is a log.
+            ("messages:Nov 24 02:01:48 db01 kernel: Out of memory", False),
+            ("INFO: 2026-11-24 02:00:48 started worker", False),
+            ('{\n  "message": "2026-11-24 02:00:48 ERROR upstream refused",\n}', False),
+            # A field or a time value ends at its stamp, a zone word at most.
+            (
+                "Validity\n    Not Before: Dec  6 00:00:00 2026 GMT\n"
+                "    Not After : Mar  6 00:00:00 2027 GMT\nSubject: CN=web",
+                True,
+            ),
+            (
+                " 0 s:CN=web\n   i:CN=ca\n"
+                "   v:NotBefore: Sep  4 00:00:00 2026 GMT; NotAfter: Dec  3 23:59:59 2026 GMT",
+                True,
+            ),
+            ('  - lastTransitionTime: "2026-11-24T02:00:48Z"\n    type: Ready', True),
+            ('{\n  "lastTransitionTime": "2026-11-24T02:00:48Z",\n}', True),
+            ("Status:\n  Renewal Time:  2027-02-04T00:00:00Z", True),
+            (
+                'metadata:\n  creationTimestamp: "2026-11-24T02:00:48Z"\n  name: web',
+                True,
+            ),
+            (
+                "[FIRING:1] HighErrorRate\nstartsAt: 2026-11-24T02:00:48Z\nsummary: 5%",
+                True,
+            ),
+            ("Date: Tue Nov 24 02:00:48 PST 2026", True),
+            ("expires: 2026-11-24 02:00:48 +0000 UTC", True),
+            # A named limit (§2.7): one word after the stamp.
+            ("WARNING: 2026-11-24 02:00:48 slow", True),
+            ("size: 2147483647 bytes total", True),
+            ("\n".join(f"key{i}: value{i}" for i in range(200)), True),
         ],
-        ids=["keyed dump", "since only", "stampless alert", "cert table", "systemd"],
+        ids=["keyed dump", "since only", "stampless alert", "cert table", "systemd"]
+        + ["grep -H", "INFO", "JSON message", "x509", "s_client", "YAML condition"]
+        + ["JSON condition", "Renewal Time", "creationTimestamp", "startsAt"]
+        + ["date PST", "Go zone", "one word", "size", "200 key-values"],
     )
-    async def test_the_callers_instant_seeds_only_content_no_scanned_line_dates(
+    async def test_the_callers_instant_seeds_only_content_no_line_dates(
         self,
         service,
         mock_case_repository,
@@ -1635,16 +1684,40 @@ class TestObservedAtSeedsFileCoverage:
             sample_case,
             mock_case_repository,
             sample_user_id,
-            await self._preprocessed(content),
+            content,
             observed,
         )
         seed = observed if seeded else None
         assert (uploaded.coverage_start_ts, uploaded.coverage_end_ts) == (seed, seed)
         assert uploaded.coverage_source == (seed and "caller_declared")
 
+    #: #3349's probes: journal stamps only between the scanned lines; a stamp
+    #: past both windows of a line; labelled log lines.
+    _MIDDLE = "\n".join(
+        [_SYSTEMD.split("\n")[0]]
+        + [""] * 9
+        + [
+            f"Nov 24 02:{m:02}:48 metrics-01 systemd[1]: app: Failed."
+            for m in range(40)
+        ]
+        + [f"  key{i}: value{i}" for i in range(100)]
+    )
+    _WIDE = (
+        f"notBefore=Sep  7 11:54:18 2026 GMT\n{'x' * 3000} 2026-11-24 02:00:48 ERROR"
+        f" {'y' * 3000}\nnotAfter=Dec  6 17:54:17 2026 GMT"
+    )
+    _LABELLED = "\n".join(
+        f"web0{i}: 2026-11-24 02:0{i}:48 ERROR upstream refused" for i in range(1, 5)
+    )
+
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "content",
+        [_SYSTEMD, _MIDDLE, _WIDE, _LABELLED],
+        ids=["systemd", "unscanned middle", "past both windows", "labelled"],
+    )
     async def test_a_stamped_paste_forwarded_late_leaves_its_row_undated(
-        self, service, mock_case_repository, sample_case, sample_user_id
+        self, service, mock_case_repository, sample_case, sample_user_id, content
     ):
         """d7428512f seeded the caller's instant, and the row read CURRENT."""
         from faultmaven.core.investigation.milestone_engine.milestone_inference import (
@@ -1664,10 +1737,10 @@ class TestObservedAtSeedsFileCoverage:
             sample_case,
             mock_case_repository,
             sample_user_id,
-            await self._preprocessed(self._SYSTEMD),
+            content,
             self._LATE,
         )
-        first = self._SYSTEMD.split("\n")[0]
+        first = content.split("\n")[0]
         _, end, source = _evidence_coverage(
             _case(files=[uploaded]), uploaded.file_id, first
         )
@@ -1675,22 +1748,101 @@ class TestObservedAtSeedsFileCoverage:
         currency = assess_symptom_currency(_case(row), now=self._LATE)
         assert currency is SymptomCurrency.UNDATED
 
-    @pytest.mark.asyncio
-    async def test_the_scanned_lines_are_read_again_only_with_no_time_at_either_end(
-        self, monkeypatch
-    ):
+    @staticmethod
+    def _spy(monkeypatch) -> list[str]:
+        """The contents the forwarded read is asked of."""
         from faultmaven.modules.preprocessing import preprocessing_service
 
         calls: list[str] = []
+        read = preprocessing_service.a_line_dates_the_content
         monkeypatch.setattr(
             preprocessing_service,
-            "a_scanned_line_reads_a_time",
-            lambda content, **_: calls.append(content) or True,
+            "a_line_dates_the_content",
+            lambda content, **kw: calls.append(content) or read(content, **kw),
         )
-        await self._preprocessed("2026-12-06 17:54:17 ERROR x")
-        result = await self._preprocessed("notAfter=Dec  6 17:54:17 2026 GMT")
+        return calls
 
-        assert len(calls) == 1 and result.coverage_passed_a_time
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "content, observed, read",
+        [
+            ("notAfter=Dec  6 17:54:17 2026 GMT", _LATE, True),
+            ("notAfter=Dec  6 17:54:17 2026 GMT", None, False),
+            ("2026-12-06 17:54:17 ERROR x", _LATE, False),
+        ],
+        ids=["forwarded", "no observed_at", "an end read"],
+    )
+    async def test_the_content_is_read_whole_only_for_a_forwarded_undated_paste(
+        self,
+        service,
+        mock_case_repository,
+        sample_case,
+        sample_user_id,
+        monkeypatch,
+        content,
+        observed,
+        read,
+    ):
+        calls = self._spy(monkeypatch)
+        await self._run(
+            service,
+            sample_case,
+            mock_case_repository,
+            sample_user_id,
+            content,
+            observed,
+        )
+        assert calls == ([content] if read else [])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("extra, seeded", [(0, True), (1, False)])
+    async def test_content_longer_than_the_cap_takes_no_caller_instant(
+        self,
+        service,
+        mock_case_repository,
+        sample_case,
+        sample_user_id,
+        monkeypatch,
+        extra,
+        seeded,
+    ):
+        from faultmaven.modules.preprocessing.preprocessing_service import (
+            FORWARDED_READ_MAX_CHARS as cap,
+        )
+
+        calls = self._spy(monkeypatch)
+        content = ("[FIRING:1] HighErrorRate\n" * cap)[: cap + extra]
+        uploaded = await self._run(
+            service,
+            sample_case,
+            mock_case_repository,
+            sample_user_id,
+            content,
+            self._LATE,
+        )
+        assert uploaded.coverage_start_ts == (self._LATE if seeded else None)
+        assert len(calls) == seeded
+
+    @pytest.mark.asyncio
+    async def test_a_config_is_read_whole_under_its_scans_epoch_policy(
+        self, service, mock_case_repository, sample_case, sample_user_id
+    ):
+        """A config's mid-file integer is a size to the scan, and to the read."""
+        config = "\n".join(
+            ["worker_processes 4;"] * 130
+            + ["client_max_body_size 2147483647;"]
+            + ["keepalive_timeout 60;"] * 130
+        )
+        uploaded = await self._run(
+            service,
+            sample_case,
+            mock_case_repository,
+            sample_user_id,
+            config,
+            self._LATE,
+            data_type=DataType.STRUCTURED_CONFIG,
+        )
+        assert uploaded.coverage_start_ts == self._LATE
 
     @pytest.mark.asyncio
     async def test_a_record_table_forwarded_late_keeps_its_span(
@@ -1723,7 +1875,7 @@ class TestObservedAtSeedsFileCoverage:
             sample_case,
             mock_case_repository,
             sample_user_id,
-            await self._preprocessed("\n".join(rows)),
+            "\n".join(rows),
             observed,
         )
         assert uploaded.coverage_start_ts == datetime(

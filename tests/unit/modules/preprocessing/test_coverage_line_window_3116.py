@@ -7,7 +7,8 @@ lets it stay there under a declared input limit. A line longer than
 ``COVERAGE_LINE_SCAN_MAX_CHARS`` plus a margin is read in two windows, its first
 and its last ``COVERAGE_LINE_SCAN_MAX_CHARS`` characters, each pattern over both
 before the next, so a match is whole and patterns keep their priority. Only the
-scanned lines are split off the content.
+scanned lines are split off the content. The forwarded path's read of every line
+whole is bounded by a character cap instead (#3349).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from faultmaven.core.preprocessing.models import PreprocessingResult
 from faultmaven.modules.preprocessing.extractors import utils
 from faultmaven.modules.preprocessing.extractors.utils import (
     _COVERAGE_MATCH_MARGIN,
@@ -25,6 +27,10 @@ from faultmaven.modules.preprocessing.extractors.utils import (
     COVERAGE_LINE_SCAN_MAX_CHARS,
     extract_time_range_ts,
 )
+from faultmaven.modules.preprocessing.preprocessing_service import (
+    FORWARDED_READ_MAX_CHARS as CAP,
+)
+from faultmaven.modules.preprocessing.preprocessing_service import PreprocessingService
 from tests.wallclock import assert_linear_growth
 
 pytestmark = [pytest.mark.unit]
@@ -309,33 +315,50 @@ def test_a_stated_date_lead_reads_at_most_the_margin(monkeypatch, shape):
     assert leads and max(leads) <= _COVERAGE_MATCH_MARGIN
 
 
-def test_the_passed_time_read_stays_in_the_scanned_windows(monkeypatch):
-    """#3326: 110 long lines of stated dates only, all read, each within a
-    window."""
+@pytest.mark.parametrize("unit", ["", "x", "1", "a: 1"])
+def test_the_forwarded_read_grows_with_the_line_count(monkeypatch, unit):
+    """#3349: every line is read, so the cap bounds the count. At N/4, N/2 and
+    N characters the pattern reads are a fixed number a line, none past its
+    line, and none on a line with no digit."""
     reads: list[int] = []
-    lines: list[str] = []
     monkeypatch.setattr(
         utils,
         "_TS_PATTERNS",
         [(name, _Recording(p, reads)) for name, p in utils._TS_PATTERNS],
     )
-    read_line = utils._extract_timestamp_with_source
+    lines = [size // (len(unit) + 1) for size in (CAP // 4, CAP // 2, CAP)]
+    counts = []
+    for n in lines:
+        reads.clear()
+        assert not utils.a_line_dates_the_content("\n".join([unit] * n))
+        counts.append(len(reads))
+        assert max(reads, default=0) <= len(unit)
+    assert [c * lines[0] for c in counts] == [counts[0] * n for n in lines]
+    assert (counts[0] > 0) is any(c.isdigit() for c in unit)
+
+
+def test_a_line_past_the_cap_is_not_read(monkeypatch):
+    reads: list[int] = []
     monkeypatch.setattr(
         utils,
-        "_extract_timestamp_with_source",
-        lambda line, **kw: lines.append(line) or read_line(line, **kw),
+        "_TS_PATTERNS",
+        [(name, _Recording(p, reads)) for name, p in utils._TS_PATTERNS],
     )
-    content = "\n".join([STATED["a long line of key: labels"](180_000)] * 110)
+    service = PreprocessingService(classifier=None, logs_extractor=None)
+    line = STATED["a long line of key: labels"](180_000)
 
-    assert not utils.a_scanned_line_reads_a_time(content)
-    assert 0 < max(reads) <= WHOLE and len(lines) == 110
+    assert not service.takes_a_caller_instant(
+        line, PreprocessingResult.model_construct()
+    )
+    assert reads == []
 
 
-@pytest.mark.parametrize(
-    "at, found", [(9, True), (10, False), (199, False), (200, True)]
-)
-def test_the_passed_time_read_covers_only_the_scanned_lines(at, found):
-    """Head lines 0-9 and the last 100 of 300: lines 10-199 are not scanned."""
+@pytest.mark.parametrize("at", [0, 9, 10, 150, 199, 299])
+def test_the_forwarded_read_reads_every_line_whole(at):
+    """Head lines 0-9 and the last 100 of 300 are the scan's; any line, and a
+    stamp past both windows of a line, dates the content (#3349)."""
     lines = ["notAfter=Dec  6 17:54:17 2026 GMT"] * 300
     lines[at] = f"{START} ERROR boom"
-    assert utils.a_scanned_line_reads_a_time("\n".join(lines)) is found
+    assert utils.a_line_dates_the_content("\n".join(lines))
+    lines[at] = f"{'x' * 3000} {START} ERROR {'y' * 3000}"
+    assert utils.a_line_dates_the_content("\n".join(lines))
