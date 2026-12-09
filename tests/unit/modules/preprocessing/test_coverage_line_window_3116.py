@@ -271,21 +271,23 @@ def test_a_timestamp_with_no_key_before_it_costs_no_key_read(monkeypatch):
     assert keys == []
 
 
-#: #3326's leads, each tested on the characters the key test already holds.
+#: #3326's leads, each tested on the characters the key test already holds:
+#: the stamp inside the head window after ``since `` repeats, and at the end.
 LEADS = {
-    "since repeats around one stamp": lambda n: "since " * (n // 12)
-    + f"since {START} "
-    + "since " * (n // 12),
-    "since <ts> repeats": lambda n: f"since {START} " * (n // 26),
+    "stamp in the head window": lambda n: "since " * 300
+    + f"{START} "
+    + "since " * (n // 6),
+    "stamp at the line's end": lambda n: "since " * (n // 6) + START,
 }
 
 
 @pytest.mark.parametrize("shape", LEADS)
-def test_a_stated_date_lead_costs_no_read_past_a_window(monkeypatch, shape):
-    """No pattern read past a window, and no key read: the lead is tested on
-    the margin's characters, with no ``=`` or ``:`` before a match."""
+def test_a_stated_date_lead_reads_at_most_the_margin(monkeypatch, shape):
+    """No pattern read past a window and no key read; the lead test runs, on
+    at most the margin's characters."""
     reads: list[int] = []
     keys: list[int] = []
+    leads: list[int] = []
     monkeypatch.setattr(
         utils,
         "_TS_PATTERNS",
@@ -293,8 +295,37 @@ def test_a_stated_date_lead_costs_no_read_past_a_window(monkeypatch, shape):
     )
     for name in ("_EQ_KEY", "_COLON_KEY", "_LINE_KEY"):
         monkeypatch.setattr(utils, name, _Recording(getattr(utils, name), keys))
+    lead_test = utils._ends_in_stated_lead
+    monkeypatch.setattr(
+        utils,
+        "_ends_in_stated_lead",
+        lambda before, at: leads.append(len(before)) or lead_test(before, at),
+    )
 
     line = LEADS[shape](180_000)
 
     assert extract_time_range_ts(line, allow_stated_dates=False) == (None,) * 3
     assert 0 < max(reads) <= WHOLE and keys == []
+    assert leads and max(leads) <= _COVERAGE_MATCH_MARGIN
+
+
+def test_the_passed_time_read_stays_in_the_scanned_windows(monkeypatch):
+    """#3326: 110 long lines of stated dates only, each read within a window."""
+    reads: list[int] = []
+    monkeypatch.setattr(
+        utils,
+        "_TS_PATTERNS",
+        [(name, _Recording(p, reads)) for name, p in utils._TS_PATTERNS],
+    )
+    content = "\n".join([STATED["a long line of key: labels"](180_000)] * 110)
+
+    assert not utils.a_scanned_line_reads_a_time(content)
+    assert 0 < max(reads) <= WHOLE
+
+
+@pytest.mark.parametrize("at, found", [(9, True), (10, False), (200, True)])
+def test_the_passed_time_read_covers_only_the_scanned_lines(at, found):
+    """Head lines 0-9 and the last 100 of 300: line 10 is not scanned."""
+    lines = ["notAfter=Dec  6 17:54:17 2026 GMT"] * 300
+    lines[at] = f"{START} ERROR boom"
+    assert utils.a_scanned_line_reads_a_time("\n".join(lines)) is found

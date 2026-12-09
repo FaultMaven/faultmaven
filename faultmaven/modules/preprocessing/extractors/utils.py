@@ -969,6 +969,25 @@ def extract_time_range_ts(
     return first_ts, last_ts, source
 
 
+def a_scanned_line_reads_a_time(content: str, *, allow_bare_epoch: bool = True) -> bool:
+    """Whether a line ``extract_time_range_ts`` splits off (the first
+    ``_HEAD_SCAN_LINES``, the last ``_TAIL_SCAN_LINES``) reads a time on the
+    observation path, each read as the scan reads it: content whose ends stop
+    on stated dates may still have stamped itself (#3326)."""
+    head = content.split("\n", _HEAD_SCAN_LINES)[:_HEAD_SCAN_LINES]
+    rest = min(content.count("\n") + 1 - len(head), _TAIL_SCAN_LINES)
+    tail = content.rsplit("\n", _TAIL_SCAN_LINES)[-rest:] if rest > 0 else []
+    return any(
+        _extract_timestamp_with_source(
+            line,
+            allow_bare_epoch=allow_bare_epoch,
+            window=COVERAGE_LINE_SCAN_MAX_CHARS,
+            allow_stated_dates=False,
+        )[0]
+        for line in head + tail
+    )
+
+
 def _classes(source: str | None) -> tuple[bool, bool]:
     """``source``'s zone and year class, as ``coverage_trust`` reads them."""
     return is_local(source), is_inferred(source)

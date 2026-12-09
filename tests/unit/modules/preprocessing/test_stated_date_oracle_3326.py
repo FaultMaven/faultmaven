@@ -5,7 +5,8 @@ a stamp directly after a recognised key that is not a record time key (#3321),
 or after a ``STATED_DATE_LEADS`` entry (#3326). Each row is one line of a real
 tool's output: ``R`` a record stamp, ``D`` a date the line states. ``reads`` is
 whether the observation path reads a time from it, ``date`` the calendar date
-it reads (month and day for a stamp with no year), and ``note`` says why for a
+of the stamp it reads, or of the one it refuses, as the default path reads it
+(month and day for a stamp with no year), and ``note`` says why for a
 row that is not an ``R`` that reads or a ``D`` refused: a tie-break, the
 residual (with an ``R`` row whose text before the stamp has the same shape,
 where the table holds one), the #3339 class.
@@ -76,13 +77,13 @@ ROWS = [
     ('logback thread first', 'R', f"[http-nio-8080-exec-1] {S} ERROR x", True, '2026-12-06', ''),
     ('JVM unified GC', 'R', f"[2026-12-06T17:54:17.123+0000][info][gc] GC(1) Pause", True, '2026-12-06', ''),
     ('.NET console w/ ts', 'R', f"{T} fail: Microsoft.AspNetCore[13] x", True, '2026-12-06', ''),
-    ('.NET level-first lowercase', 'R', f"fail: {T} Microsoft.AspNetCore[13] x", False, None, 'tie-break: a line-start label: cannot be told from a field'),
+    ('.NET level-first lowercase', 'R', f"fail: {T} Microsoft.AspNetCore[13] x", False, '2026-12-06', 'tie-break: a line-start label: cannot be told from a field'),
     ('Serilog', 'R', f"{S}.123 +00:00 [ERR] x", True, '2026-12-06', ''),
     ('NLog pipe', 'R', f"{S}.1234|ERROR|App|x", True, '2026-12-06', ''),
     ('Django verbose (level first)', 'R', f"ERROR {S},123 views 1 2 x", True, '2026-12-06', ''),
     ('level lowercase first', 'R', f"error {S} x", True, '2026-12-06', ''),
     ("level 'Error' capitalised first", 'R', f"Error {S} x", True, '2026-12-06', ''),
-    ("level 'WARNING:' colon", 'R', f"WARNING: {S} x", False, None, 'tie-break: a line-start label: cannot be told from a field'),
+    ("level 'WARNING:' colon", 'R', f"WARNING: {S} x", False, '2026-12-06', 'tie-break: a line-start label: cannot be told from a field'),
     ('level bracketed w/ pad', 'R', f"[ERROR] {S} x", True, '2026-12-06', ''),
     ('level bracketed inner pad', 'R', f"[INFO ] {S} x", True, '2026-12-06', ''),
     ('fluent-bit bracket yyyy/mm/dd', 'R', f"[2026/12/06 17:54:17] [error] [output:es] x", True, '2026-12-06', ''),
@@ -98,7 +99,7 @@ ROWS = [
     ('haproxy via syslog', 'R', f"Dec  6 17:54:17 lb1 haproxy[123]: 10.0.0.1:1 [06/Dec/2026:17:54:17.123] fe be/s 0/0/0/0/0 503", True, '12-06', ''),
     ('nginx error', 'R', f"2026/12/06 17:54:17 [error] 123#0: *1 connect() failed", True, '2026-12-06', ''),
     ('Go log', 'R', f"2026/12/06 17:54:17 http: TLS handshake error", True, '2026-12-06', ''),
-    ('Go log w/ prefix', 'R', f"myapp: 2026/12/06 17:54:17 server.go:12: x", False, None, 'tie-break: a line-start label: cannot be told from a field'),
+    ('Go log w/ prefix', 'R', f"myapp: 2026/12/06 17:54:17 server.go:12: x", False, '2026-12-06', 'tie-break: a line-start label: cannot be told from a field'),
     ('Go log Lmsgprefix-less [app] prefix', 'R', f"[app] 2026/12/06 17:54:17 x", True, '2026-12-06', ''),
     ('host-prefixed', 'R', f"web01 {S} ERROR x", True, '2026-12-06', ''),
     ('auditd', 'R', f"type=SYSCALL msg=audit({E}.123:456): arch=c000003e syscall=2 success=no", True, '2026-12-06', ''),
@@ -129,12 +130,12 @@ ROWS = [
     ('quoted paste', 'R', f"> {S} ERROR x", True, '2026-12-06', ''),
     ('nl -ba / cat -n', 'R', f"    12\t{S} ERROR x", True, '2026-12-06', ''),
     ('vim/less line no pad', 'R', f"  12 {S} ERROR x", True, '2026-12-06', ''),
-    ("email-ish 'log:' intro", 'R', f"Here is the log: {S} ERROR x", False, None, 'tie-break: a line-start label: cannot be told from a field'),
+    ("email-ish 'log:' intro", 'R', f"Here is the log: {S} ERROR x", False, '2026-12-06', 'tie-break: a line-start label: cannot be told from a field'),
     ('timestamp in parens', 'R', f"({S}) ERROR x", True, '2026-12-06', ''),
     ('angle-bracket ts', 'R', f"<{S}> ERROR x", True, '2026-12-06', ''),
-    ('tail -f via ssh host: prefix', 'R', f"web01: {S} ERROR x", False, None, 'tie-break: a line-start label: cannot be told from a field'),
+    ('tail -f via ssh host: prefix', 'R', f"web01: {S} ERROR x", False, '2026-12-06', 'tie-break: a line-start label: cannot be told from a field'),
     ("ansible ad-hoc 'host | CHANGED'", 'R', f"web01 | {S} ERROR x", True, '2026-12-06', ''),
-    ('pdsh/dsh host:', 'R', f"web01: Dec  6 17:54:17 web01 app[1]: x", False, None, 'tie-break: a line-start label: cannot be told from a field'),
+    ('pdsh/dsh host:', 'R', f"web01: Dec  6 17:54:17 web01 app[1]: x", False, '12-06', 'tie-break: a line-start label: cannot be told from a field'),
     ("multitail/k9s 'pod:container'", 'R', f"web-7d9f:app {S} ERROR x", True, '2026-12-06', ''),
     ('kubectl logs -f with ts & level key', 'R', f"ts={T} level=error msg=x", True, '2026-12-06', ''),
     ('json date key', 'R', f'{{"level":"error","time":"{T}","msg":"x"}}', True, '2026-12-06', ''),
@@ -196,17 +197,17 @@ ROWS = [
     ('dd/mm/yyyy slash (not matched)', 'R', "06/12/2026 17:54:17 x", False, None, 'no pattern takes it'),
     ('go log invalid month', 'R', "2026/13/45 17:54:17 x", False, None, 'no pattern takes it'),
     # The ruled vocabulary (#3326 R1.2): stated dates now refused.
-    ('systemctl status Active: failed since', 'D', "     Active: failed (Result: exit-code) since Tue 2026-12-01 03:08:50 UTC; 12min ago", False, None, ''),
-    ('kubectl describe certificate, scheduled at', 'D', "    Message:               Renewing certificate as renewal was scheduled at 2026-10-06 07:13:05 +0000 UTC", False, None, ''),
-    ('scheduled, blanks, at', 'D', f"renewal was scheduled \t  at {S}", False, None, ''),
-    ('client cert serial, notAfter', 'D', "06:04:21  client certificate api-gateway presents: serial 3F9A21C4..., notAfter 2027-01-15T06:04:20Z", False, None, ''),
-    ('vault expiration_time', 'D', "expiration_time      2027-01-15T06:03:27.603115Z", False, None, ''),
-    ('vault creation_time', 'D', "creation_time        2026-10-17T06:03:27.603115Z", False, None, ''),
-    ('vault last_updated_time', 'D', "last_updated_time    2026-10-17T06:03:27.603115Z", False, None, ''),
-    ('SINCE, tab', 'D', f"SINCE\t{S}", False, None, ''),
-    ('since, weekday and comma', 'D', f"since Tue, {S}", False, None, ''),
-    ('since, quoted', 'D', f'since "{S}"', False, None, ''),
-    ('since at line start', 'D', f"since {S}", False, None, ''),
+    ('systemctl status Active: failed since', 'D', "     Active: failed (Result: exit-code) since Tue 2026-12-01 03:08:50 UTC; 12min ago", False, '2026-12-01', ''),
+    ('kubectl describe certificate, scheduled at', 'D', "    Message:               Renewing certificate as renewal was scheduled at 2026-10-06 07:13:05 +0000 UTC", False, '2026-10-06', ''),
+    ('scheduled, blanks, at', 'D', f"renewal was scheduled \t  at {S}", False, '2026-12-06', ''),
+    ('client cert serial, notAfter', 'D', "06:04:21  client certificate api-gateway presents: serial 3F9A21C4..., notAfter 2027-01-15T06:04:20Z", False, '2027-01-15', ''),
+    ('vault expiration_time', 'D', "expiration_time      2027-01-15T06:03:27.603115Z", False, '2027-01-15', ''),
+    ('vault creation_time', 'D', "creation_time        2026-10-17T06:03:27.603115Z", False, '2026-10-17', ''),
+    ('vault last_updated_time', 'D', "last_updated_time    2026-10-17T06:03:27.603115Z", False, '2026-10-17', ''),
+    ('SINCE, tab', 'D', f"SINCE\t{S}", False, '2026-12-06', ''),
+    ('since, weekday and comma', 'D', f"since Tue, {S}", False, '2026-12-06', ''),
+    ('since, quoted', 'D', f'since "{S}"', False, '2026-12-06', ''),
+    ('since at line start', 'D', f"since {S}", False, '2026-12-06', ''),
     # Words that are also a record's own field: their stamps read.
     ('kubectl events REASON Scheduled', 'R', f"Normal    Scheduled   {Z}   Successfully assigned default/web-7d9 to node-1", True, '2026-12-06', ''),
     ('kubectl events REASON Created', 'R', f"Normal    Created     {Z}   Created container app", True, '2026-12-06', ''),
@@ -226,6 +227,8 @@ ROWS = [
     ('scheduled for', 'D', f"renewal scheduled for {Z}", True, '2026-12-06', 'residual: scheduled alone is not in the vocabulary'),
     ('since past the margin', 'D', "since" + " " * 70 + S, True, '2026-12-06', 'residual: the entry is not among the 64 characters before the stamp'),
     ('since at the margin edge', 'D', "x" + "since" + " " * 59 + S, True, '2026-12-06', 'residual: the entry starts at the edge of the 64 characters, with more line before it'),
+    # Decided (#3326, PR #3348 review F2): the line's own record stamp, same instant.
+    ('systemctl status and journal on one line', 'R', "Active: active (running) since Mon 2026-11-30 12:54:58 UTC; Nov 30 12:54:58 metrics-01 systemd[1]: Started app.service.", True, '11-30', 'the journal stamp after a refused since'),
     # The #3339 review's class: a line-start record stamp that loses to a later number.
     ('yyyy/mm/dd, then a byte count', 'R', "2026/12/06 17:54:17 processed 1500000000 bytes", True, '2017-07-14', 'pattern priority: epoch_s outranks yyyy_slash_mmdd (#3339)'),
     ('yyyy/mm/dd, then an id', 'R', "2026/12/06 17:54:17 GET /api?id=1733500000 502", True, '2024-12-06', 'pattern priority: epoch_s outranks yyyy_slash_mmdd (#3339)'),
@@ -258,16 +261,17 @@ def _date(reading) -> str | None:
 )
 def test_the_observation_reading_of_each_line(line, reads, date):
     reading = extract_time_range_ts(line, allow_stated_dates=False)
-    assert (_date(reading) is not None, _date(reading)) == (reads, date)
+    assert _date(reading) == (date if reads else None)
 
 
 def test_the_default_path_reads_every_line():
     """The displayed range reads every timestamp: the observation path's date
-    where it reads one, and a time for every line it refuses."""
-    for label, _, line, reads, date, _ in ROWS:
+    where it reads one, and the refused stamp's own date where it does not. A
+    date with no year matches any year."""
+    for label, _, line, _, date, _ in ROWS:
         got = _date(extract_time_range_ts(line))
-        assert (got is not None) is (label not in UNREAD_ON_BOTH), label
-        assert not reads or got == date, label
+        assert got == date or len(date) == 5 and got[5:] == date, label
+        assert (date is None) is (label in UNREAD_ON_BOTH), label
 
 
 def test_every_row_but_a_plain_reading_says_why():
