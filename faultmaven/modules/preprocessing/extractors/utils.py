@@ -986,19 +986,21 @@ def a_line_dates_the_content(content: str, *, allow_bare_epoch: bool = True) -> 
 
 
 _DIGIT = re.compile(r"\d")
+_BRACKETED = re.compile(r"\([^()\[\]]*\)|\[[^()\[\]]*\]")
 
 
 def _a_label_stamp_goes_on(line: str) -> bool:
     """A ``_LINE_KEY`` with ``:``, then the first ``_TS_PATTERNS`` match but a
-    bare integer's where its value starts, then two words (two letters each): a
-    log line goes on, a certificate field or a YAML time ends (#3349)."""
+    bare integer's where its value starts, then two words (two letters each)
+    outside the bracketed runs, which a certificate's note fills: a log line
+    goes on, a certificate field or a YAML time ends (#3349)."""
     key = _LINE_KEY.match(line)
     if not key or key.group(3) != ":":
         return False
     for name, pat in _TS_PATTERNS:
         stamp = name not in _BARE_INTEGER_PATTERNS and pat.match(line, key.end())
         if stamp:
-            rest = line[stamp.end() :].split()
+            rest = _BRACKETED.sub(" ", line[stamp.end() :]).split()
             return sum(sum(map(str.isalpha, w)) > 1 for w in rest) > 1
     return False
 

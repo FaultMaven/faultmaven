@@ -1663,11 +1663,33 @@ class TestObservedAtSeedsFileCoverage:
             ("WARNING: 2026-11-24 02:00:48 slow", True),
             ("size: 2147483647 bytes total", True),
             ("\n".join(f"key{i}: value{i}" for i in range(200)), True),
+            # A note in brackets is not log text; a level or thread is.
+            ("    Expiry Date: 2027-02-04 00:00:00+00:00 (VALID: 57 days)", True),
+            ("Expiration: 2026-11-24T03:00:48+00:00 (in 59 minutes)", True),
+            ("Not After : Mar  6 00:00:00 2027 GMT (expires in 87 days)", True),
+            ("Not After : Mar  6 00:00:00 2027 GMT [expires in 87 days]", True),
+            ("Expires: 2027-02-04 00:00:00 (in 57 days), auto-renew", True),
+            ("web01: 2026-11-24 02:00:48 [ERROR] upstream refused", False),
+            ("app: 2026-11-24 02:00:48,123 [main] ERROR c.a.Service - refused", False),
+            (
+                "nginx: 2026/11/24 02:00:48 [error] 1234#0: *5 connect() failed "
+                "(111: Connection refused) while connecting to upstream",
+                False,
+            ),
+            ("web01: 2026-11-24 02:00:48 (worker-1) upstream refused", False),
+            # A named limit (§2.7): one word outside brackets.
+            ("web01: 2026-11-24 02:00:48 [ERROR] (pool-1) refused", True),
+            # A ``key=`` is not a label; a word holds two letters.
+            ("msg=2026-11-24 02:00:48 ERROR upstream refused", True),
+            ("lastSeen: 2026-11-24 02:00:48 +0000 UTC m=+0.001234", True),
         ],
         ids=["keyed dump", "since only", "stampless alert", "cert table", "systemd"]
         + ["grep -H", "INFO", "JSON message", "x509", "s_client", "YAML condition"]
         + ["JSON condition", "Renewal Time", "creationTimestamp", "startsAt"]
-        + ["date PST", "Go zone", "one word", "size", "200 key-values"],
+        + ["date PST", "Go zone", "one word", "size", "200 key-values"]
+        + ["certbot note", "STS note", "x509 note", "x509 square note", "auto-renew"]
+        + ["[ERROR]", "log4j", "nginx error", "(worker-1)", "bracketed limit"]
+        + ["key=", "Go monotonic"],
     )
     async def test_the_callers_instant_seeds_only_content_no_line_dates(
         self,
