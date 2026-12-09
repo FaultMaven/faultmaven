@@ -5,8 +5,10 @@ Each ``Row`` is text as a named format emits it: ``secrets`` are the
 substrings that are secrets (none for a negative), ``clear`` substrings that
 must stay in clear (a value's key: the substitution is value-only,
 ``case-scoped-pii-redaction.md`` §"Keyed Secret Values"), and ``known`` the
-open issue a row fails under, or ``"(unplaced)"``. Rows were written from
-the formats before the grammar was run on them. Secret values are fakes; a token, a URL with
+open issue a row fails under, ``"(unplaced)"``, or ``"(named limit: …)"``
+for a ruled limit, naming the limit ``case-scoped-pii-redaction.md``
+states. Rows were written from the formats before the grammar was run on
+them. Secret values are fakes; a token, a URL with
 credentials or a quoted keyed value is assembled (``+``, as
 ``test_secret_patterns_1980.py`` builds ``_SLACK_USER``), so no literal is
 secret-shaped to the pre-commit scanners.
@@ -294,7 +296,7 @@ POSITIVES = [
         "fake-pass-36", ("fake-pass-36",), _JV),
     Row("javax.naming.AuthenticationException: [LDAP: error code 49]; "
         "java.naming.security.credentials=fake-ldap-pass-37",
-        ("fake-ldap-pass-37",), _JV, known="#3276"),
+        ("fake-ldap-pass-37",), _JV, known="(named limit: credentials)"),
     # #3174: a vendor token under no secret-named key.
     Row("Ready! Your webhook signing secret is " + WHSEC + " (^C to quit)", (WHSEC,), _SH),
     Row("    environment:\n      SENDGRID_KEY: " + SENDGRID, (SENDGRID,), _DC),
