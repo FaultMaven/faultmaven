@@ -106,8 +106,8 @@ class CoverageMetadata(BaseModel):
     source: Optional[str] = None
     """Which timestamp-format pattern matched the head timestamp. One of
     ``iso8601_t``, ``iso8601``, ``healthapp``, ``syslog_bsd``, ``yymmdd``,
-    ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, or ``None`` when no
-    pattern matched. The producer is
+    ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, ``yyyy_slash_mmdd``, or
+    ``None`` when no pattern matched. The producer is
     ``extractors/utils.py:extract_time_range_ts``."""
 
 
