@@ -329,8 +329,9 @@ class TurnProgress(BaseModel):
         description=(
             "The engine's notices to the model, each whole, prepended ones "
             "first (e.g., 'Invalid evidence ID'); a record that built no "
-            "prompt also carries those forwarded from an earlier turn "
-            "(system_feedback_forwarded). The next "
+            "prompt may also carry the previous record's notices, forwarded "
+            "(system_feedback_forwarded), except on a closed or resolved "
+            "case; they can span several earlier turns. The next "
             "prompt renders whole notices from the head, and cuts one only "
             "when none fits whole: the first, head-cut with a marker (#2499)"
         ),
