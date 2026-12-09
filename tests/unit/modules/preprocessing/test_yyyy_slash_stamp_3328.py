@@ -34,6 +34,9 @@ ROWS = [
     ('nginx error', NGINX_ERROR, (A, B, 'yyyy_slash_mmdd'), (A, B, 'yyyy_slash_mmdd')),
     ('Go log', '2026/12/06 17:54:17 listening on :8080\n2026/12/06 17:55:17 http: TLS handshake error', (A, B, 'yyyy_slash_mmdd'), (A, B, 'yyyy_slash_mmdd')),
     ('mid-line ISO stamp', '2026/12/06 17:54:17 [error] 31#31: *1 at 2026-12-06T17:55:17Z', (B, None, 'iso8601_t'), (B, None, 'iso8601_t')),
+    # A line-start `label: <stamp>` has unknown coverage on the observation path
+    # (§2.7's tie-break), as for every other pattern: Go's log prefix included.
+    ('Go log with a prefix', 'app: 2026/12/06 17:54:17 listening\napp: 2026/12/06 17:55:17 http: TLS handshake error', (A, B, 'yyyy_slash_mmdd'), NONE),
     ('Go zero time', '0001/01/01 00:00:00 boot', NONE, NONE),
     ('a path', '/archive/2026/12/06 17:54:17', NONE, NONE),
     ('a Windows path', 'C:\\x\\2026/12/06 17:54:17', NONE, NONE),
