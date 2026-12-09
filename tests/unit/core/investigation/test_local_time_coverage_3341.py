@@ -384,8 +384,9 @@ def test_every_name_the_scan_can_report_has_a_zone_and_a_year_class():
         _extract_timestamp_with_source(line, allow_stated_dates=False)[1]
         for line in ("2026-12-06T17:54:17Z", "2026-12-06 17:54:17 UTC")
         + ("Dec  6 17:54:17 2026 GMT", "Dec  6 17:54:17 UTC x", "Dec  6 17:54:17 x")
+        + ("[06/Dec/2026:17:54:17 -0800] GET", "[06/Dec/2026:17:54:17.123] fe")
     }
-    assert read <= names and len(names) == 14
+    assert read <= names and len(names) == 16
     for name in names:
         zoned = name.endswith("_zoned") or name.startswith("epoch_")
         inferred = "_noyear" in name

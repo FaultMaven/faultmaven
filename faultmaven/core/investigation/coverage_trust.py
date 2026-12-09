@@ -63,11 +63,11 @@ CALLER_DECLARED_COVERAGE_SOURCE = "caller_declared"
 ZONED_COVERAGE_SOURCES = frozenset(
     {CALLER_DECLARED_COVERAGE_SOURCE, "epoch_s", "epoch_ms"}
     | {"iso8601_t_zoned", "iso8601_zoned", "syslog_bsd_zoned"}
-    | {"syslog_bsd_noyear_zoned"}
+    | {"syslog_bsd_noyear_zoned", "clf_zoned"}
 )
 LOCAL_COVERAGE_SOURCES = frozenset(
     {"iso8601_t", "iso8601", "healthapp", "syslog_bsd", "syslog_bsd_noyear"}
-    | {"yymmdd", "yy_slash_mmdd", "yyyy_slash_mmdd"}
+    | {"yymmdd", "yy_slash_mmdd", "yyyy_slash_mmdd", "clf"}
 )
 INFERRED_COVERAGE_SOURCES = frozenset({"syslog_bsd_noyear", "syslog_bsd_noyear_zoned"})
 VOUCHED_COVERAGE_SOURCES = ZONED_COVERAGE_SOURCES - INFERRED_COVERAGE_SOURCES

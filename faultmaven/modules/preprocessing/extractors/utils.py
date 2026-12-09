@@ -488,6 +488,17 @@ _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             rf"(?:\s+(?P<year>\d{{4}})(?:\s+(?P<zy>{_ZONE_WORD}))?)?"  # openssl: after
         ),
     ),
+    # Common Log Format, ``dd/Mon/yyyy:hh:mm:ss`` (Apache, nginx; HAProxy's has no
+    # zone, #3345): before the compact and epoch patterns, which a byte count matches.
+    (
+        "clf",
+        re.compile(
+            r"(?<![\w/])(\d{2})/"
+            r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/(\d{4})"
+            r":(\d{2}):(\d{2}):(\d{2})(?:[.,]\d{1,9})?"
+            rf"(?:(?P<zone> {_OFFSET})(?![\d:.]))?"
+        ),
+    ),
     # Compact numeric timestamp used by HDFS and some Hadoop ecosystem logs:
     # YYMMDD HHMMSS — e.g. "081109 203615" = 2008-11-09 20:36:15.
     # Pattern must be strict enough to avoid matching random 6-digit pairs;
@@ -763,6 +774,14 @@ def _extract_timestamp_with_source(
                 if dt > now:
                     dt = dt.replace(year=now.year - 1)
                 return _zoned(dt, zone, "syslog_bsd_noyear", not allow_stated_dates)
+            if name == "clf":
+                dd, mon, yyyy, hh, mi, ss = m.groups()[:6]
+                dt = datetime(
+                    int(yyyy), _SYSLOG_MONTHS[mon], int(dd), int(hh), int(mi), int(ss)
+                )
+                if not 1970 <= dt.year <= 2100:  # d/h/m/s: ``datetime`` checks
+                    continue
+                return _zoned(dt, m.group("zone"), name, not allow_stated_dates)
             if name == "yymmdd":
                 yy, mo, dd, hh, mm, ss = (int(x) for x in m.groups())
                 year = 2000 + yy
@@ -884,8 +903,8 @@ def extract_time_range_ts(
     (design spec §2.7, #3321).
 
     ``source`` is the name of the ``_TS_PATTERNS`` entry that matched (one
-    of ``iso8601_t``, ``iso8601``, ``healthapp``, ``syslog_bsd``, ``yymmdd``,
-    ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, ``yyyy_slash_mmdd``, or
+    of ``iso8601_t``, ``iso8601``, ``healthapp``, ``syslog_bsd``, ``clf``,
+    ``yymmdd``, ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, ``yyyy_slash_mmdd``, or
     ``syslog_bsd_noyear`` for a year the parser supplied), with ``_zoned`` when
     the observation path applies its stated zone, or ``None`` when none matched. It names the
     head's stamp, the tail's when the head has none. On the observation path it
