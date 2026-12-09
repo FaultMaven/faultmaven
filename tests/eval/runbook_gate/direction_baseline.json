@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "01fcc2b0e064594aa155602ee9ca2fa34a56a302 fix(preprocessing): read the yyyy/mm/dd hh:mm:ss line stamp as a coverage time (#3328) (#3339)",
+ "base": "3398ca241407e06aac431cd6945b2a995e8f7efa fix(investigation): a relief answer on a revision hold is held and decided in the replay's own order (#3336, #3337) (#3342)",
  "digest": "38dd5608c1e367d57b2bc0b23674532ff40912d1c193bf3f449ff111d28c519c",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 21,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 42
  },
- "gate_source": "55c6561d5c6f7f970ab7111baa9dc10a534b45e3880fbde1cb0e5ac6eeae9e9b",
+ "gate_source": "be546b6dd8b3b3712b91e020e2cb98f745f11cae4d933efab7fa2cc763a48008",
  "per_context": {
   "atslash": {
    "10": 246,
