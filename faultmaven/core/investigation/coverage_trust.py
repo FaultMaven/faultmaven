@@ -26,15 +26,18 @@ epoch-formatted logs, which are common and correct.
 
 from __future__ import annotations
 
-from typing import Optional
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
 
 __all__ = [
     "CALLER_DECLARED_COVERAGE_SOURCE",
+    "RECORDED_CLOCK_ALLOWANCE",
     "VOUCHED_COVERAGE_SOURCES",
     "INFERRED_COVERAGE_SOURCES",
     "is_vouched",
     "is_inferred",
     "may_be_stated",
+    "dated_by_its_coverage",
 ]
 
 #: The one provenance that is NOT extractor output.
@@ -79,3 +82,32 @@ def is_inferred(source: Optional[str]) -> bool:
 def may_be_stated(source: Optional[str]) -> bool:
     """The instant may reach the model at all, plainly or with a marker."""
     return is_vouched(source) or is_inferred(source)
+
+
+#: How far a coverage end may run past the instant its row or file was
+#: recorded and still read as itself: a host clock running ahead (247 s seen).
+#: Intake's ``observed_at`` check allows the same. Past it, the end is a stated
+#: date or a broken clock, and reads as no observation time (#3326).
+RECORDED_CLOCK_ALLOWANCE = timedelta(minutes=5)
+
+
+def dated_by_its_coverage(
+    end: Optional[datetime],
+    source: Optional[str],
+    recorded: Optional[datetime],
+    *,
+    trusted: Callable[[Optional[str]], bool] = is_vouched,
+) -> bool:
+    """Whether a coverage end dates its data: set, its provenance ``trusted``,
+    and no later than ``RECORDED_CLOCK_ALLOWANCE`` past ``recorded`` (observed
+    data cannot end later). The one rule every reader of an end applies."""
+    if end is None or not trusted(source):
+        return False
+    return recorded is None or _as_utc(end) <= (
+        _as_utc(recorded) + RECORDED_CLOCK_ALLOWANCE
+    )
+
+
+def _as_utc(ts: datetime) -> datetime:
+    """A naive instant read as UTC, the clock the extractors write."""
+    return ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)

@@ -51,7 +51,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import TYPE_CHECKING, Optional
 
-from faultmaven.core.investigation.coverage_trust import is_vouched
+from faultmaven.core.investigation.coverage_trust import dated_by_its_coverage
 from faultmaven.modules.case.contracts import CaseState, EvidenceCategory
 
 if TYPE_CHECKING:
@@ -134,13 +134,20 @@ def newest_symptom_observation(case: "Case") -> Optional[datetime]:
     that flips that classification. Unrecorded provenance is likewise not
     counted: a span nobody vouched for cannot establish the symptom was seen
     recently.
+
+    Nor is an end more than ``RECORDED_CLOCK_ALLOWANCE`` past the row's
+    ``collected_at`` (``dated_by_its_coverage``): data cannot be observed after
+    it was recorded, and a stated date months ahead would read CURRENT (#3326).
     """
     observations = [
         ev.coverage_end_ts
         for ev in case.evidence
         if ev.category == EvidenceCategory.SYMPTOM_EVIDENCE
-        and getattr(ev, "coverage_end_ts", None) is not None
-        and is_vouched(getattr(ev, "coverage_source", None))
+        and dated_by_its_coverage(
+            getattr(ev, "coverage_end_ts", None),
+            getattr(ev, "coverage_source", None),
+            getattr(ev, "collected_at", None),
+        )
     ]
     if not observations:
         return None

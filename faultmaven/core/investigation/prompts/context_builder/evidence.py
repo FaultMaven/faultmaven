@@ -2,7 +2,11 @@ import re
 from datetime import datetime, time, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
-from faultmaven.core.investigation.coverage_trust import is_inferred, is_vouched
+from faultmaven.core.investigation.coverage_trust import (
+    dated_by_its_coverage,
+    is_inferred,
+    may_be_stated,
+)
 from faultmaven.core.investigation.prompts.fence import (
     PromptFence,
     render_fenced,
@@ -615,27 +619,22 @@ def _observed_attr(item) -> str:
     model: the staleness judgement should not depend on it doing date math
     correctly under load. Emitted only when the coverage span is known —
     absence means unknown, never fresh, and the model must not read a missing
-    attribute as an assurance.
+    attribute as an assurance. Nor for unrecorded provenance, or an end past
+    the item's record time by more than ``dated_by_its_coverage`` allows.
     """
     end_ts = getattr(item, "coverage_end_ts", None)
-    if end_ts is None:
-        return ""
     source = getattr(item, "coverage_source", None)
-    if is_inferred(source):
-        basis_attr = ' observed_basis="inferred_year"'
-    elif is_vouched(source):
-        basis_attr = ""
-    else:
-        # Provenance never recorded (rows predating the column). Unknown is not
-        # the same as fine, and absence already reads as UNKNOWN to the model.
+    recorded = getattr(item, "collected_at", None) or getattr(item, "uploaded_at", None)
+    if not dated_by_its_coverage(end_ts, source, recorded, trusted=may_be_stated):
         return ""
+    basis_attr = ' observed_basis="inferred_year"' if is_inferred(source) else ""
     if end_ts.tzinfo is None:
         end_ts = end_ts.replace(tzinfo=timezone.utc)
     delta = datetime.now(timezone.utc) - end_ts
     total_minutes = int(delta.total_seconds() // 60)
     if total_minutes < 0:
-        # Future coverage: a clock skew or a mis-parsed year. Show the instant
-        # and withhold the age rather than printing a negative one.
+        # Ahead of the clock, within the allowance: a host clock running fast.
+        # Show the instant and withhold the age rather than a negative one.
         return f' observed_through="{end_ts.isoformat()}"{basis_attr}'
     if total_minutes < 60:
         age = f"{total_minutes}m"
