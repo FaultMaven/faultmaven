@@ -2080,7 +2080,7 @@ def find_redaction_spans(
     decoded level is read by that view too, apart from main's reading
     (``_swallowed_decoded``), and what it adds is merged the same way. A
     private key's header word is a trigger but no key: a reading in which it
-    is none (``_unkeyed``, #3276), raw and at each decoded level, is merged
+    is none (``_swallowed``, #3276), raw and at each decoded level, is merged
     after that view's, so it only adds. A key
     at a span's first character, one glued to it by a word character
     included (``abc.password:``), is read in a second view (``_opened``,
@@ -2089,8 +2089,7 @@ def find_redaction_spans(
     given whole, so the second view never costs a character; a decoded
     level's is merged as the first view's is, a span typed as its first.
     """
-    found = _find(text, patterns, 0)
-    spans, unkeyed = _swallowed(text, patterns, found), _unkeyed(text, patterns, found)
+    spans, unkeyed = _swallowed(text, patterns, _find(text, patterns, 0))
     with decoding_kept():
         first, header, second = _swallowed_decoded(text, patterns, 0)
         spans = _joined(text, patterns, spans, first)
@@ -2220,16 +2219,28 @@ def _key_in(text: str, keys: Any, view: str, span: RedactionSpan) -> Tuple[int, 
 
 def _last_triggers(keys: Any, view: str, span: RedactionSpan) -> Tuple[int, int]:
     """The last trigger that starts in ``span``, and the last but a private
-    key's (``_UNKEYED``), each -1 if none: one scan."""
-    last = keyed = -1
+    key's (``_UNKEYED``), each -1 if none. A span is scanned again only when
+    its last trigger is that word."""
+    last = _last_trigger(keys, view, span, False)
+    if last is None:
+        return -1, -1
+    if last.group().lower() != _UNKEYED:
+        return last.start(), last.start()
+    keyed = _last_trigger(keys, view, span, True)
+    return last.start(), -1 if keyed is None else keyed.start()
+
+
+def _last_trigger(keys: Any, view: str, span: RedactionSpan, keyed: bool) -> Any:
+    """The last trigger match that starts in ``span`` (with ``keyed``, the
+    last but ``_UNKEYED``), or None."""
+    last = None
     end = span.end + _LONGEST_TRIGGER - 1
     for hit in keys.finditer(view, span.start, end):
         if hit.start() >= span.end:
             break
-        last = hit.start()
-        if hit.group() != _UNKEYED:
-            keyed = last
-    return last, keyed
+        if not keyed or hit.group().lower() != _UNKEYED:
+            last = hit
+    return last
 
 
 def _word_start(text: str, span: RedactionSpan, last: int) -> int:
@@ -2245,31 +2256,61 @@ def _word_start(text: str, span: RedactionSpan, last: int) -> int:
 
 #: The trigger no key is: the private key patterns' header word (#3276). The
 #: first view takes it as a key, so a key before it in the span, or the value
-#: of a key reopened before a header span, is stood in; ``_unkeyed`` reads
-#: the view in which it is none.
+#: of a key reopened before a header span, is stood in; ``_swallowed`` also
+#: reads the view in which it is none.
 _UNKEYED = "private key"
 
 
 def _swallowed(
     text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
-) -> List[RedactionSpan]:
+) -> Tuple[List[RedactionSpan], List[RedactionSpan]]:
     """``spans`` settled with what ``_read`` finds in one view of ``text``
     (#3229): in each span, the part before the last trigger that starts in it
     (with the word it is in), and up to four characters before the span, is
     written as ``_masked`` writes a stand-in, then a blank (``<XX…X> ``), so a
-    key a value run swallowed is a key again and nothing reads the stand-in. What the view finds from the first such key
-    on adds, naming a value. A text holding fewer than two triggers, or no
-    such key, is not read again. The triggers are the shipped grammar's,
-    whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
-    an ungated set finds what its gated one does. A key that starts a span is
-    the second view's (``_opened``)."""
+    key a value run swallowed is a key again and nothing reads the stand-in.
+    What the view finds from the first such key on adds, naming a value. A
+    text holding fewer than two triggers, or no such key, is not read again.
+    The triggers are the shipped grammar's, whatever ``patterns`` declares,
+    so a set's own stay a cost (``_detect``): an ungated set finds what its
+    gated one does. A key that starts a span is the second view's
+    (``_opened``).
+
+    Second, what the same view reads when a private key's header word is no
+    key (``_UNKEYED``, #3276): each span cut at its last other trigger, so a
+    key the header's word stood in is one again. It is read only when the
+    header moves a cut at or after that reading's first stand-in (before it,
+    nothing the reading keeps can differ), and the caller merges it after the
+    view's finds, so the view stands and this only adds."""
     if not spans or not _may_swallow(text):
-        return spans
+        return spans, []
     keys, view = _keys_in(text)
+    cuts = [_last_triggers(keys, view, span) for span in spans]
+    settled = spans
+    stood, first, _ = _stood_in(text, spans, [last for last, _ in cuts])
+    if stood is not None:
+        found = _read(stood, patterns, [], set())
+        settled = _joined(text, patterns, spans, [f for f in found if f.start >= first])
+    if all(last == keyed for last, keyed in cuts):
+        return settled, []
+    stood, first, cut_from = _stood_in(text, spans, [keyed for _, keyed in cuts])
+    if stood is None or all(last == keyed for last, keyed in cuts[cut_from:]):
+        return settled, []
+    found = _read(stood, patterns, [], set())
+    return settled, [f for f in found if f.start >= first]
+
+
+def _stood_in(
+    text: str, spans: List[RedactionSpan], triggers: List[int]
+) -> Tuple[Optional[str], int, int]:
+    """``text`` with each span's part before its trigger in ``triggers``
+    stood in (``_swallowed``), index for index, where its first stand-in
+    starts, and the index of the first span stood in; None if none is."""
     pieces: List[str] = []
     position = first = 0
-    for span in spans:
-        last, key = _key_in(text, keys, view, span)
+    cut_from = len(spans)
+    for index, (span, last) in enumerate(zip(spans, triggers)):
+        key = _word_start(text, span, last)
         # Up to four characters before the span (the outer key's separator)
         # join the stand-in, so the shortest is still ``<X> ``.
         start = min(span.start, key - 4)
@@ -2277,43 +2318,10 @@ def _swallowed(
             stand_in = "<" + "X" * (key - start - 3) + ">"
             pieces += [text[position:start], stand_in, " "]
             position, first = key, first or key
-    if pieces:
-        found = _read("".join(pieces) + text[position:], patterns, [], set())
-        spans = _joined(text, patterns, spans, [f for f in found if f.start >= first])
-    return spans
-
-
-def _unkeyed(
-    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
-) -> List[RedactionSpan]:
-    """What ``_swallowed``'s view reads, from ``spans``, when a private key's
-    header word is no key (``_UNKEYED``, #3276): each span is cut at its last
-    other trigger, so the key the header's word stood in is one again. Read
-    only when that moves a cut at or after the first stand-in, and merged
-    after the view's finds (``find_redaction_spans``):
-    main's view stands, so this only adds."""
-    if not spans or not _may_swallow(text):
-        return []
-    keys, view = _keys_in(text)
-    pieces: List[str] = []
-    position = first = 0
-    changed = False
-    for span in spans:
-        last, keyed = _last_triggers(keys, view, span)
-        key = _word_start(text, span, keyed)
-        start = min(span.start, key - 4)
-        cut = keyed >= 0 and key > span.start and start >= position
-        # A cut the header moved counts only at or after a stand-in: before
-        # the first, nothing the reading keeps (``first`` on) can differ.
-        changed = changed or (keyed != last and (cut or bool(pieces)))
-        if cut:
-            stand_in = "<" + "X" * (key - start - 3) + ">"
-            pieces += [text[position:start], stand_in, " "]
-            position, first = key, first or key
-    if not changed:
-        return []
-    found = _read("".join(pieces) + text[position:], patterns, [], set())
-    return [f for f in found if f.start >= first]
+            cut_from = min(cut_from, index)
+    if not pieces:
+        return None, 0, cut_from
+    return "".join(pieces) + text[position:], first, cut_from
 
 
 def _opened(
@@ -2434,7 +2442,7 @@ def _swallowed_decoded(
     text: str, patterns: Sequence[RedactionPattern], level: int
 ) -> Tuple[List[RedactionSpan], List[RedactionSpan], List[RedactionSpan]]:
     """What ``_swallowed`` adds to ``_find`` at each decoded level of ``text``,
-    what ``_unkeyed`` reads there, and what ``_opened`` adds to the first,
+    what it reads with a private key's header word no key, and what ``_opened`` adds to the first,
     each mapped to raw (``_mapped``). A level holding under two triggers adds
     nothing, so it is not read; the levels below it still are."""
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
@@ -2445,8 +2453,7 @@ def _swallowed_decoded(
     second: List[RedactionSpan] = []
     if _may_swallow(decoded):
         spans = _find(decoded, patterns, level + 1)
-        found = _swallowed(decoded, patterns, spans)
-        header = _unkeyed(decoded, patterns, spans)
+        found, header = _swallowed(decoded, patterns, spans)
         opened = _opened(decoded, patterns, found)
         view = [] if found is spans else found
         second = [] if opened is found else opened
@@ -2704,11 +2711,13 @@ def read_units(text: str) -> int:
     ``_swallowed``'s views counts three times: read once more for its first
     view (#3229) and once more for the second, of a key starting a span
     (``_opened``, #3311); the views at each decoded level are charged nothing
-    more. Measured, the worst cost per unit charged this is no higher than
+    more, nor is the reading with a private key's header word no key
+    (#3276), which a text takes only where that word moves a cut, as a
+    fourth. Measured, the worst cost per unit charged this is no higher than
     the worst before the second view, over the shapes the linear-time test
     holds (``_HOSTILE`` in ``test_secret_patterns_1980.py``), each also read
-    under a private key's header and with a reopened key on every line
-    (#3212, #3229, #3272, #3311)."""
+    under a private key's header and with a reopened key on every line, and
+    over one span of many headers (#3212, #3229, #3272, #3311, #3276)."""
     units = len(text) * (3 if _may_swallow(text) else 1)
     if '\\"' not in text:
         return units

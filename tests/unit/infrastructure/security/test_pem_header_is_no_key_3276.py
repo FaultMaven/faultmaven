@@ -1,9 +1,9 @@
 """#3276 (part A's blocker): ``private key`` is a key trigger only because
 the private key patterns declare their header's words, so the swallowed-key
 view (``secret_patterns._swallowed``) took a header as a key and stood in the
-key before it. A reading in which that trigger is no key
-(``secret_patterns._unkeyed``) is made beside the first view, never instead
-of it, and merged after it: every character main covers stays covered."""
+key before it. A reading in which that trigger is no key (``_UNKEYED``) is
+made beside the first view, never instead of it, and merged after it: every
+character main covers stays covered."""
 
 from __future__ import annotations
 
@@ -35,6 +35,12 @@ HEADER_NO_KEY = [
     "password=abc\\nuser_token: token2=Zx81kd92Lq-----begin private key-----hunter2",
     "password=abc\\nuser_token: token2=Zx81kd92Lq-----Begin Rsa Private Key-----hunter2",
     "a_secret=>AWS_SECRET_ACCESS_KEY: -----begin private key-----hunter2",
+    # Spans the view joins before the header: the reading is cut from the
+    # spans it was given (a first build cut it from the joined ones).
+    "db_password=abc,password: hunter1 db_password=abc,password: hunter1 "
+    f"a_secret=>AWS_SECRET_ACCESS_KEY: {_PEM}hunter2",
+    "db_password=abc,password: hunter1 db_password=abc,password: hunter1 "
+    f'user_token="password": {_PEM}hunter2',
 ]
 
 #: Main's view re-reads what follows a header's ``PRIVATE``; a reading that
@@ -75,7 +81,7 @@ def test_the_key_before_a_header_is_read(text, patterns):
 @pytest.mark.parametrize("text", MAIN_READS)
 def test_what_main_reads_after_a_header_stays_covered(text, patterns, monkeypatch):
     now = _covered(find_redaction_spans(text, patterns))
-    monkeypatch.setattr(secret_patterns, "_unkeyed", lambda *a: [])
+    monkeypatch.setattr(secret_patterns, "_UNKEYED", "no trigger")
     assert _covered(find_redaction_spans(text, patterns)) <= now
 
 
@@ -86,7 +92,7 @@ def test_the_reading_never_costs_a_character(patterns, monkeypatch):
     texts = corpus_texts() + HEADER_NO_KEY + MAIN_READS
     texts += [t for t, _ in JOINS_THE_KEYS_VALUE]
     now = {t: _covered(find_redaction_spans(t, patterns)) for t in texts}
-    monkeypatch.setattr(secret_patterns, "_unkeyed", lambda *a: [])
+    monkeypatch.setattr(secret_patterns, "_UNKEYED", "no trigger")
     lost = [t for t in texts if _covered(find_redaction_spans(t, patterns)) - now[t]]
     assert lost == []
 
@@ -98,18 +104,23 @@ def test_a_typed_span_after_a_header_joins_the_keys_value(text, spans, patterns)
     assert [(s.entity_type, s.start, s.end) for s in found] == spans
 
 
+#: The header precedes every stand-in of the reading and is cut by none:
+#: nothing that reading keeps can differ from the view's (the cost bar's
+#: hostile shapes under one header line).
+HEADER_FIRST = f"{_PEM}\npwd=pwd: token: - password: |{{ password: | #\n" * 3
+
+
 @pytest.mark.parametrize("patterns", _SETS)
-def test_a_text_whose_cuts_it_cannot_change_is_not_read_again(patterns, monkeypatch):
+@pytest.mark.parametrize("text", [HEADER_FIRST, "password=abc token2=x hunter2"])
+def test_a_text_whose_cuts_it_cannot_change_is_read_once(text, patterns, monkeypatch):
+    spans = secret_patterns._find(text, patterns, 0)
     reads = []
     real = secret_patterns._read
     monkeypatch.setattr(
         secret_patterns, "_read", lambda *a: reads.append(a[0]) or real(*a)
     )
-    text = "password=abc\\nuser_token: token2=Zx81kd92Lq hunter2"
-    spans = secret_patterns._find(text, patterns, 0)
-    reads.clear()
-    assert secret_patterns._unkeyed(text, patterns, spans) == []
-    assert reads == []
+    assert secret_patterns._swallowed(text, patterns, spans)[1] == []
+    assert len(reads) <= 1
 
 
 def _replaced(text, patterns, shape):

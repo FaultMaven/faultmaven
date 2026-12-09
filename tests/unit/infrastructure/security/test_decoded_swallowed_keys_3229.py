@@ -64,7 +64,7 @@ def _main(text: str, patterns) -> list:
     """The reading of ``9b3961a0``: this tree without the decoded view."""
     return secret_patterns._swallowed(
         text, patterns, secret_patterns._find(text, patterns, 0)
-    )
+    )[0]
 
 
 def _wrap(inner: str, depth: int) -> str:
