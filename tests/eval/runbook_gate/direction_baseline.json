@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "5d39b8555d8fff4b798dae0ba232d17225561440 fix(security): a URL span ends at the userinfo's last @, and the runbook gate reads no URL of its own (#3303, #3296 G2c) (#3338)",
+ "base": "01fcc2b0e064594aa155602ee9ca2fa34a56a302 fix(preprocessing): read the yyyy/mm/dd hh:mm:ss line stamp as a coverage time (#3328) (#3339)",
  "digest": "38dd5608c1e367d57b2bc0b23674532ff40912d1c193bf3f449ff111d28c519c",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 21,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 42
  },
- "gate_source": "4675440b63aea4daefa83e639003c055e62313f270d28a102583bb1282c6f3c6",
+ "gate_source": "55c6561d5c6f7f970ab7111baa9dc10a534b45e3880fbde1cb0e5ac6eeae9e9b",
  "per_context": {
   "atslash": {
    "10": 246,
