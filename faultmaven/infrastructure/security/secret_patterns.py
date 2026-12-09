@@ -2083,7 +2083,8 @@ def find_redaction_spans(
     included (``abc.password:``), is read in a second view (``_opened``,
     #3311), raw and at each decoded level, merged last: everything before it
     settles as it would without it, and each merge after keeps what it is
-    given whole, so the second view never costs a character.
+    given whole, so the second view never costs a character; a decoded
+    level's is merged as the first view's is, a span typed as its first.
     """
     spans = _swallowed(text, patterns, _find(text, patterns, 0))
     with decoding_kept():
