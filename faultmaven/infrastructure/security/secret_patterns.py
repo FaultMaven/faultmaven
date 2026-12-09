@@ -2269,6 +2269,7 @@ def _opened(
     span, so every span the first view made stands, typed as it was. The
     spans read are those the first view settled."""
     regions: List[List[Any]] = []  # [start, end, blanks]
+    newline = -1  # the line end at or after the last span's end: one search a line
     for span in spans:
         last, key = _key_in(text, keys, view, span)
         if last < 0 or key != span.start:
@@ -2276,7 +2277,9 @@ def _opened(
         start = _separator_before(text, keys, view, span)
         if start < 0:
             continue
-        end = text.find("\n", span.end) % (len(text) + 1)
+        if newline < span.end:
+            newline = text.find("\n", span.end) % (len(text) + 1)
+        end = newline
         if end > span.end and text[end - 1] == "\r":
             end -= 1
         if regions and start <= regions[-1][1]:

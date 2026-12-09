@@ -2999,6 +2999,19 @@ def test_the_line_bounds_read_the_text_once():
     assert _CountingText.covered <= 2 * len(text), _CountingText.covered
 
 
+def test_the_second_view_finds_each_line_end_once():
+    """#3311: ``_opened`` over many reopened keys on one line searches for
+    the line's end about once; a search per key reads the rest of the line
+    each time, quadratic, and too cheap in C to show as growth at the linear
+    test's sizes."""
+    text = "pwd=pwd= x " * 4000
+    spans = find_redaction_spans(text, SANITIZER_PATTERNS)
+    keys, view = secret_patterns._keys_in(text)
+    _CountingText.covered = 0
+    secret_patterns._opened(_CountingText(text), SANITIZER_PATTERNS, spans, keys, view)
+    assert 0 < _CountingText.covered <= 2 * len(text), _CountingText.covered
+
+
 def _assert_reads_once(scope: str, helper, key_line: str) -> None:
     """``helper``, with the hits ``find_redaction_spans`` would give it, over
     many hits on one line before a key line searches the text about once
