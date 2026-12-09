@@ -2078,25 +2078,27 @@ def find_redaction_spans(
     reads is merged into the result, never fed back into its rounds, so every
     character it covers stays covered, a span typed as its first. Each
     decoded level is read by that view too, apart from main's reading
-    (``_swallowed_decoded``), and what it adds is merged the same way. A
-    private key's header word is a trigger but no key: a reading in which it
-    is none (``_swallowed``, #3276), raw and at each decoded level, is merged
-    after that view's, so it only adds. A key
+    (``_swallowed_decoded``), and what it adds is merged the same way. A key
     at a span's first character, one glued to it by a word character
     included (``abc.password:``), is read in a second view (``_opened``,
     #3311), raw and at each decoded level, merged last: everything before it
     settles as it would without it, and each merge after keeps what it is
     given whole, so the second view never costs a character; a decoded
-    level's is merged as the first view's is, a span typed as its first.
+    level's is merged as the first view's is, a span typed as its first. A
+    private key's header word is a trigger but no key: a reading in which it
+    is none (``_swallowed``, #3276), raw and at each decoded level, is merged
+    after the second view, so every reading above settles as it does without
+    it and it only adds.
     """
     spans, unkeyed = _swallowed(text, patterns, _find(text, patterns, 0))
     with decoding_kept():
         first, header, second = _swallowed_decoded(text, patterns, 0)
-        spans = _joined(text, patterns, spans, first)
+        spans = _opened(text, patterns, _joined(text, patterns, spans, first))
+        if second:
+            spans = _joined(text, patterns, spans, second)
         if unkeyed or header:
             spans = _joined(text, patterns, spans, unkeyed + header)
-        spans = _opened(text, patterns, spans)
-        return _joined(text, patterns, spans, second) if second else spans
+        return spans
 
 
 def _find(
@@ -2224,7 +2226,7 @@ def _last_triggers(keys: Any, view: str, span: RedactionSpan) -> Tuple[int, int]
     last = _last_trigger(keys, view, span, False)
     if last is None:
         return -1, -1
-    if last.group().lower() != _UNKEYED:
+    if not _UNKEYED_WORD.fullmatch(last.group()):
         return last.start(), last.start()
     keyed = _last_trigger(keys, view, span, True)
     return last.start(), -1 if keyed is None else keyed.start()
@@ -2238,7 +2240,7 @@ def _last_trigger(keys: Any, view: str, span: RedactionSpan, keyed: bool) -> Any
     for hit in keys.finditer(view, span.start, end):
         if hit.start() >= span.end:
             break
-        if not keyed or hit.group().lower() != _UNKEYED:
+        if not keyed or not _UNKEYED_WORD.fullmatch(hit.group()):
             last = hit
     return last
 
@@ -2259,6 +2261,9 @@ def _word_start(text: str, span: RedactionSpan, last: int) -> int:
 #: of a key reopened before a header span, is stood in; ``_swallowed`` also
 #: reads the view in which it is none.
 _UNKEYED = "private key"
+#: ``_UNKEYED`` as the patterns read it: any letter case, ``ı`` and ``İ``
+#: included, which ``str.lower`` does not fold.
+_UNKEYED_WORD = re.compile(re.escape(_UNKEYED), _I)
 
 
 def _swallowed(
@@ -2280,8 +2285,8 @@ def _swallowed(
     key (``_UNKEYED``, #3276): each span cut at its last other trigger, so a
     key the header's word stood in is one again. It is read only when the
     header moves a cut at or after that reading's first stand-in (before it,
-    nothing the reading keeps can differ), and the caller merges it after the
-    view's finds, so the view stands and this only adds."""
+    nothing the reading keeps can differ), and the caller merges it last,
+    after the second view, so every view stands and this only adds."""
     if not spans or not _may_swallow(text):
         return spans, []
     keys, view = _keys_in(text)

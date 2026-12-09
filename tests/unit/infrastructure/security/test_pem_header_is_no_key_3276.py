@@ -35,6 +35,9 @@ HEADER_NO_KEY = [
     "password=abc\\nuser_token: token2=Zx81kd92Lq-----begin private key-----hunter2",
     "password=abc\\nuser_token: token2=Zx81kd92Lq-----Begin Rsa Private Key-----hunter2",
     "a_secret=>AWS_SECRET_ACCESS_KEY: -----begin private key-----hunter2",
+    # The letters ``str.lower`` does not fold, which the patterns read.
+    "password=abc\\nuser_token: token2=Zx81kd92Lq-----BEGIN PRİVATE KEY-----hunter2",
+    "İ password=abc\\nuser_token: token2=Zx81kd92Lq-----BEGIN PRıVATE KEY-----hunter2",
     # Spans the view joins before the header: the reading is cut from the
     # spans it was given (a first build cut it from the joined ones).
     "db_password=abc,password: hunter1 db_password=abc,password: hunter1 "
@@ -50,6 +53,11 @@ MAIN_READS = [
     f"{_PEM}BEGINPRIVATE KEY-----mysql -pS3cret",
     f"x {_PEM}\nuser_token: >-\n   - AKIAIOSFODNN7EXAMPLE\n",
     f"token=abc -----BEGIN RSA PRIVATE KEY-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\n",
+    # A header find that joins two spans, one a key the second view reopens:
+    # merged before that view, it hid the key (``abc``, the review of the
+    # first build).
+    'user_token": "\'token2 =  -----BEGIN Private Key-----\n'
+    "a_secret=AKIAIOSFODNN7EXAMPLEclient_secret: abc",
 ]
 
 #: (text, spans): a typed span that abuts the value a header's key now reads
