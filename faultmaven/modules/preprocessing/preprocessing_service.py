@@ -60,6 +60,7 @@ from faultmaven.modules.preprocessing.extractors.utils import (
     MAX_STORED_EXTRACT_CHARS,
     MAX_STRUCTURAL_INDEX_CHARS,
     UNPARSED_META_KEY,
+    a_scanned_line_reads_a_time,
     cut_to_budget,
     extract_time_range_ts,
     kept_upload,
@@ -1299,12 +1300,16 @@ class PreprocessingService:
         # uncertain verdict (``_settle_uncertain``, #2355); everywhere else
         # the recorded type decides.
         epoch_policy_type = epoch_policy_type or detailed_data_type
+        bare_epoch = epoch_policy_type not in _NO_BARE_EPOCH_TYPES
+        passed_a_time = False
         try:
             coverage_start_ts, coverage_end_ts, coverage_source = extract_time_range_ts(
-                content,
-                allow_bare_epoch=epoch_policy_type not in _NO_BARE_EPOCH_TYPES,
-                allow_stated_dates=False,
+                content, allow_bare_epoch=bare_epoch, allow_stated_dates=False
             )
+            if coverage_start_ts is None and coverage_end_ts is None:
+                passed_a_time = a_scanned_line_reads_a_time(
+                    content, allow_bare_epoch=bare_epoch
+                )
         except Exception:
             # extract_time_range_ts already swallows per-line parse
             # errors; a top-level exception here would be unusual.
@@ -1363,6 +1368,7 @@ class PreprocessingService:
             coverage_source=coverage_source,
             coverage_start_ts=coverage_start_ts,
             coverage_end_ts=coverage_end_ts,
+            coverage_passed_a_time=passed_a_time,
         )
 
     def _build_placeholder_result(

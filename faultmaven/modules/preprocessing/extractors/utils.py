@@ -583,15 +583,43 @@ _LINE_KEY = re.compile(
     rf"""[ \t]*(?:-[ \t]+|\{{[ \t]*)?(["']?)({_LABEL})["']?[ \t]*([=:]){_VALUE_LEAD}"""
 )
 _VALUE_OPENERS = ('"', "'", "[")
+#: The words and keys, compared case-insensitively, after which a timestamp with
+#: no ``=`` or ``:`` between is a date the content states (#3326): systemd's
+#: ``Active: … since``, cert-manager's ``scheduled at``, a certificate's
+#: ``notAfter`` and Vault's columns. An entry joins with a real format's row in
+#: ``test_stated_date_oracle_3326.py`` and a record row that still reads.
+STATED_DATE_LEADS = ("since", "scheduled at", "notafter", "expiration_time")
+STATED_DATE_LEADS += ("creation_time", "last_updated_time")
+
+
+def _ends_in_stated_lead(before: str, at_line_start: bool) -> bool:
+    """Whether ``before``, lowered, ends in a ``STATED_DATE_LEADS`` entry that
+    starts at the line's start or after a character not a letter, a digit,
+    ``_``, ``-`` or ``.``; a blank run inside the entry counts as one blank."""
+    low = before.lower()
+    for lead in STATED_DATE_LEADS:
+        rest = low
+        for i, word in enumerate(reversed(lead.split())):
+            trimmed = rest.rstrip(" \t") if i else rest
+            if (i and trimmed == rest) or not trimmed.endswith(word):
+                break
+            rest = trimmed[: -len(word)]
+        else:
+            joined = rest[-1:].isalnum() or rest[-1:] in ("_", "-", ".")
+            if not joined and (rest or at_line_start):
+                return True
+    return False
 
 
 def _stated_date_test(line: str, span: int) -> Callable[[int], bool]:
     """Whether the timestamp at a position of ``line`` is a stated date: it
-    follows a recognised key that is not a record time key. Only a match whose
-    ``_COVERAGE_MATCH_MARGIN`` characters before it, less blanks and a value
-    lead (an opener, a weekday), end in ``=`` or ``:`` or are empty costs a
-    regex read: the line's leading key, once within ``span``, or a key in those
-    characters. An unquoted line-start ``key:`` holding ``.`` or ``/`` is a path."""
+    follows a recognised key that is not a record time key, or a
+    ``STATED_DATE_LEADS`` entry. ``_COVERAGE_MATCH_MARGIN`` characters before
+    the match are read, less blanks and a value lead (an opener, a weekday),
+    which a key and an entry share. Only those that end in ``=`` or ``:`` or
+    are empty cost a regex read: the line's leading key, once within ``span``,
+    or a key in those characters. An unquoted line-start ``key:`` holding ``.``
+    or ``/`` is a path."""
     lead: list[re.Match | None] = []
 
     def stated(start: int) -> bool:
@@ -602,7 +630,7 @@ def _stated_date_test(line: str, span: int) -> Callable[[int], bool]:
         before = before[:-1] if before.endswith(_VALUE_OPENERS) else before
         before = before.rstrip(" \t")
         if not before.endswith(("=", ":")) and (before or not pos):
-            return False
+            return _ends_in_stated_lead(before, not pos)
         if not lead:
             lead.append(_LINE_KEY.match(line, 0, span))
         key_line = lead[0]
@@ -848,7 +876,8 @@ def extract_time_range_ts(
     as the time the content was observed (upload coverage and
     ``_evidence_coverage``), gives a line no time from a stated date: a
     timestamp directly after a recognised key not in ``RECORD_TIME_KEYS`` (a
-    certificate's ``notAfter=``, ``Expiry Date:``; the forms in §2.7).
+    certificate's ``notAfter=``, ``Expiry Date:``; the forms in §2.7), or after
+    a ``STATED_DATE_LEADS`` entry (``Active: … since <ts>``, #3326).
     Each end stops on the line it stops on otherwise; one whose timestamps are
     all stated dates gives that end no time. Where text cannot tell a record
     time from a stated date (a line-start ``INFO: <ts>``), the time is not read
@@ -938,6 +967,25 @@ def extract_time_range_ts(
     # timestamp without a tail bound collapses to (ts, None, source);
     # callers who need a strict range check the end_ts for None.
     return first_ts, last_ts, source
+
+
+def a_scanned_line_reads_a_time(content: str, *, allow_bare_epoch: bool = True) -> bool:
+    """Whether a line ``extract_time_range_ts`` splits off (the first
+    ``_HEAD_SCAN_LINES``, the last ``_TAIL_SCAN_LINES``) reads a time on the
+    observation path, each read as the scan reads it: content whose ends stop
+    on stated dates may still have stamped itself (#3326)."""
+    head = content.split("\n", _HEAD_SCAN_LINES)[:_HEAD_SCAN_LINES]
+    rest = min(content.count("\n") + 1 - len(head), _TAIL_SCAN_LINES)
+    tail = content.rsplit("\n", _TAIL_SCAN_LINES)[-rest:] if rest > 0 else []
+    return any(
+        _extract_timestamp_with_source(
+            line,
+            allow_bare_epoch=allow_bare_epoch,
+            window=COVERAGE_LINE_SCAN_MAX_CHARS,
+            allow_stated_dates=False,
+        )[0]
+        for line in head + tail
+    )
 
 
 def _classes(source: str | None) -> tuple[bool, bool]:

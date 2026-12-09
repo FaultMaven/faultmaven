@@ -256,6 +256,11 @@ class PreprocessingResult(BaseModel):
             "matched."
         ),
     )
+    coverage_passed_a_time: bool = Field(
+        default=False,
+        description="No time at either end while a scanned line reads one: "
+        "the content dated itself, so no caller instant seeds it (#3326).",
+    )
 
 
 # =============================================================================

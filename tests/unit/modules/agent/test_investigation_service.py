@@ -1587,6 +1587,157 @@ class TestObservedAtSeedsFileCoverage:
             "iso8601" if coverage else "caller_declared"
         )
 
+    #: Both ends stated, journal stamps between (#3326, the review of #3348).
+    _SYSTEMD = (
+        "Active: failed (Result: exit-code) since Tue 2026-11-24 02:39:59 UTC; 1min ago\n"
+        "Nov 24 02:25:48 metrics-01 systemd[1]: app.service: Failed.\n"
+        "Nov 24 02:39:59 metrics-01 systemd[1]: app.service: Failed.\n"
+        "http://metrics-01:9188/metrics health=down lastScrape=2026-11-24T02:41:00Z"
+    )
+    _LATE = datetime(2026, 11, 24, 9, 41, 20, tzinfo=timezone.utc)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("observed", [_LATE, None])
+    @pytest.mark.parametrize(
+        "content, seeded",
+        [
+            (
+                "notBefore=Sep  7 11:54:18 2026 GMT\nnotAfter=Dec  6 17:54:17 2026 GMT",
+                True,
+            ),
+            (
+                "Active: failed (Result: exit-code) since Tue 2026-11-24 02:39:59 UTC",
+                True,
+            ),
+            ("[FIRING:1] etcdInsufficientMembers kube-system", True),
+            # Decided: an unrecognised stated date between keyed lines blocks too.
+            (
+                "Not Before: Sep  7 11:54:18 2026 GMT\nNAME      READY   EXPIRES\n"
+                "web-tls   True    2027-03-06T17:54:17Z\nNot After : Dec  6 17:54:17 2026 GMT",
+                False,
+            ),
+            (_SYSTEMD, False),
+        ],
+        ids=["keyed dump", "since only", "stampless alert", "cert table", "systemd"],
+    )
+    async def test_the_callers_instant_seeds_only_content_no_scanned_line_dates(
+        self,
+        service,
+        mock_case_repository,
+        sample_case,
+        sample_user_id,
+        content,
+        seeded,
+        observed,
+    ):
+        uploaded = await self._run(
+            service,
+            sample_case,
+            mock_case_repository,
+            sample_user_id,
+            await self._preprocessed(content),
+            observed,
+        )
+        seed = observed if seeded else None
+        assert (uploaded.coverage_start_ts, uploaded.coverage_end_ts) == (seed, seed)
+        assert uploaded.coverage_source == (seed and "caller_declared")
+
+    @pytest.mark.asyncio
+    async def test_a_stamped_paste_forwarded_late_leaves_its_row_undated(
+        self, service, mock_case_repository, sample_case, sample_user_id
+    ):
+        """d7428512f seeded the caller's instant, and the row read CURRENT."""
+        from faultmaven.core.investigation.milestone_engine.milestone_inference import (
+            _evidence_coverage,
+        )
+        from faultmaven.core.investigation.symptom_currency import (
+            SymptomCurrency,
+            assess_symptom_currency,
+        )
+        from tests.unit.core.investigation.test_coverage_end_recorded_3326 import (
+            _case,
+            _row,
+        )
+
+        uploaded = await self._run(
+            service,
+            sample_case,
+            mock_case_repository,
+            sample_user_id,
+            await self._preprocessed(self._SYSTEMD),
+            self._LATE,
+        )
+        first = self._SYSTEMD.split("\n")[0]
+        _, end, source = _evidence_coverage(
+            _case(files=[uploaded]), uploaded.file_id, first
+        )
+        row = _row(end, source=source, recorded=self._LATE)
+        currency = assess_symptom_currency(_case(row), now=self._LATE)
+        assert currency is SymptomCurrency.UNDATED
+
+    @pytest.mark.asyncio
+    async def test_the_scanned_lines_are_read_again_only_with_no_time_at_either_end(
+        self, monkeypatch
+    ):
+        from faultmaven.modules.preprocessing import preprocessing_service
+
+        calls: list[str] = []
+        monkeypatch.setattr(
+            preprocessing_service,
+            "a_scanned_line_reads_a_time",
+            lambda content, **_: calls.append(content) or True,
+        )
+        await self._preprocessed("2026-12-06 17:54:17 ERROR x")
+        result = await self._preprocessed("notAfter=Dec  6 17:54:17 2026 GMT")
+
+        assert len(calls) == 1 and result.coverage_passed_a_time
+
+    @pytest.mark.asyncio
+    async def test_a_record_table_forwarded_late_keeps_its_span(
+        self, service, mock_case_repository, sample_case, sample_user_id
+    ):
+        """Event reasons that are also stated-date words (``Scheduled``,
+        ``Created``) are a row's own field: the table is not dated by the
+        caller's instant, and its last row, seven hours old, reads STALE (#3326)."""
+        from faultmaven.core.investigation.milestone_engine.milestone_inference import (
+            _evidence_coverage,
+        )
+        from faultmaven.core.investigation.symptom_currency import (
+            SymptomCurrency,
+            assess_symptom_currency,
+        )
+        from tests.unit.core.investigation.test_coverage_end_recorded_3326 import (
+            _case,
+            _row,
+        )
+
+        rows = [
+            "TYPE      REASON      TIME                   MESSAGE",
+            "Normal    Scheduled   2026-12-06T12:00:01Z   Successfully assigned web",
+            "Warning   BackOff     2026-12-06T12:20:11Z   Back-off restarting app",
+            "Normal    Created     2026-12-06T12:45:09Z   Created container app",
+        ]
+        observed = datetime(2026, 12, 6, 19, 45, 9, tzinfo=timezone.utc)
+        uploaded = await self._run(
+            service,
+            sample_case,
+            mock_case_repository,
+            sample_user_id,
+            await self._preprocessed("\n".join(rows)),
+            observed,
+        )
+        assert uploaded.coverage_start_ts == datetime(
+            2026, 12, 6, 12, 0, 1, tzinfo=timezone.utc
+        )
+        assert uploaded.coverage_end_ts == datetime(
+            2026, 12, 6, 12, 45, 9, tzinfo=timezone.utc
+        )
+
+        _, end, source = _evidence_coverage(sample_case, None, rows[-1])
+        row = _row(end, source=source, recorded=observed)
+        currency = assess_symptom_currency(_case(row), now=observed)
+        assert currency is SymptomCurrency.STALE
+
     @pytest.mark.asyncio
     async def test_coverage_stays_unknown_when_nobody_declared_anything(
         self, service, mock_case_repository, sample_case, sample_user_id
