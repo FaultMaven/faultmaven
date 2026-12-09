@@ -17,12 +17,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from faultmaven.core.investigation.cause_assurance import reading_order
+from faultmaven.core.investigation.cause_assurance import (
+    mitigation_observation,
+    reading_order,
+)
 from faultmaven.core.investigation.coverage_trust import (
     RECORDED_CLOCK_ALLOWANCE,
     dated_by_its_coverage,
 )
+from faultmaven.core.investigation.outcome import compute_case_outcome
+from faultmaven.core.investigation.prompts.context_builder import evidence
 from faultmaven.core.investigation.prompts.context_builder.evidence import (
+    _build_evidence_context,
     _coverage_overlaps_window,
     _file_observed_attr,
     _observed_attr,
@@ -40,10 +46,19 @@ from faultmaven.modules.case.contracts import (
     ProblemStatus,
     ProblemVerification,
     UploadedFile,
+    WritePoint,
 )
 from tests.case_builders import investigating_case
+from tests.unit.core.investigation.bound_rows import (
+    bound_row,
+    ensure_subjects,
+    mitigated,
+)
 
 pytestmark = pytest.mark.unit
+
+_PRESENT = EvidenceCategory.SYMPTOM_EVIDENCE
+_GONE = EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
 
 #: When every row below was recorded, and the instant currency is read at.
 RECORDED = datetime(2026, 12, 6, 17, 54, 17, tzinfo=timezone.utc)
@@ -221,3 +236,81 @@ def test_the_window_rerank_reads_only_an_end_inside_the_allowance(lead, promoted
     naive = RECORDED.replace(tzinfo=None)  # a window parsed from the user's text
     window = (naive - timedelta(hours=1), naive + timedelta(days=1))
     assert _coverage_overlaps_window(row, window, _case(row)) is promoted
+
+
+# -- F1 through the real readers ----------------------------------------------------
+#: When the rows below were minted: after the stated end the F1 file carries.
+MINTED = RECORDED + timedelta(hours=9)
+STATED = RECORDED + timedelta(hours=8)
+
+
+def _minted(case, category, turn, *, uploaded, end):
+    """A row minted at ``MINTED`` from its own file, uploaded at ``uploaded``,
+    covering the ten minutes to ``end``. The F1 row is ``uploaded=RECORDED,
+    end=STATED``: dated by its own ``collected_at`` it would read, dated by
+    its data's upload it does not. The control is uploaded at ``MINTED``."""
+    row = bound_row(
+        case,
+        category,
+        turn=turn,
+        collected_at=MINTED,
+        coverage_start_ts=end - timedelta(minutes=10),
+        coverage_end_ts=end,
+        coverage_source="iso8601",
+    )
+    case.find_uploaded_file(row.source_file_id).uploaded_at = uploaded
+    return row
+
+
+def _open_tag(rendered: str, row) -> str:
+    start = rendered.index(f'id="{row.evidence_id}"')
+    return rendered[start : rendered.index(">", start)]
+
+
+@pytest.mark.parametrize("recent", [None, 0], ids=["tier-a", "tier-b"])
+def test_the_evidence_render_bounds_a_row_by_its_files_upload(recent, monkeypatch):
+    """The prompt's evidence block, in Tier A and in Tier B: the F1 row carries
+    no ``observed_through``; the control row, uploaded after its data, does."""
+    if recent is not None:
+        monkeypatch.setattr(evidence, "EVIDENCE_CONTEXT_RECENT_COUNT", recent)
+    case = investigating_case(current_turn=10)
+    f1 = _minted(case, _PRESENT, 9, uploaded=RECORDED, end=STATED)
+    control = _minted(case, _PRESENT, 9, uploaded=MINTED, end=RECORDED)
+    rendered = _build_evidence_context(case)
+    assert "observed_through=" not in _open_tag(rendered, f1)
+    assert "observed_through=" in _open_tag(rendered, control)
+
+
+def test_the_relief_row_and_its_span_are_bounded_by_the_files_upload():
+    """``mitigation_observation``: of two relief rows at turn 7 the F1 row's
+    later end does not make it the relief row; alone, it is the relief row and
+    its span is not stated."""
+    case = investigating_case()
+    mitigated(case, attempt=6)
+    _minted(case, _GONE, 7, uploaded=RECORDED, end=STATED)
+    control = _minted(case, _GONE, 7, uploaded=MINTED, end=RECORDED)
+    seen = mitigation_observation(case)
+    assert (seen.relief_row_id, seen.span) == (
+        control.evidence_id,
+        timedelta(minutes=10),
+    )
+
+    case = investigating_case()
+    mitigated(case, attempt=6)
+    f1 = _minted(case, _GONE, 7, uploaded=RECORDED, end=STATED)
+    seen = mitigation_observation(case)
+    assert (seen.relief_row_id, seen.span) == (f1.evidence_id, None)
+
+
+def test_the_present_row_is_not_chosen_by_an_end_past_its_files_upload():
+    """outcome's last observation: of two present rows in one turn, the F1
+    row's later end does not win."""
+    case = investigating_case()
+    ensure_subjects(case, turn=1)
+    _minted(case, _PRESENT, 9, uploaded=RECORDED, end=STATED)
+    control = _minted(case, _PRESENT, 9, uploaded=MINTED, end=RECORDED)
+    problem = compute_case_outcome(None, case, at=WritePoint.BACKFILL).problem
+    assert (problem.last_observed_turn, problem.last_observed_present_row_id) == (
+        9,
+        control.evidence_id,
+    )
