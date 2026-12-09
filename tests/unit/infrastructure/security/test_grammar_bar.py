@@ -120,7 +120,12 @@ def _settle_unmasked(text, patterns, candidates, scanned):
 #: row, named by a fragment of it.
 LAYERS = [
     ("suffix phase", None, None, "fake-redis-pass-09"),
-    ("swallowed-key view", "_swallowed", lambda t, p, spans: spans, "sentinelPassword"),
+    (
+        "swallowed-key view",
+        "_swallowed",
+        lambda t, p, spans: (spans, []),
+        "sentinelPassword",
+    ),
     ("decoded reading", "_DECODED_LEVELS", 0, '\\"password\\":\\"correct horse'),
     ("masked rounds", "_settle", _settle_unmasked, "login user=bob password="),
 ]

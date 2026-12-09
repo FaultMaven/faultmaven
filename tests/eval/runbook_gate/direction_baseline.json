@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "3398ca241407e06aac431cd6945b2a995e8f7efa fix(investigation): a relief answer on a revision hold is held and decided in the replay's own order (#3336, #3337) (#3342)",
+ "base": "6478615b96e9317c46a4ba97f28419f2e6e3d66e fix(preprocessing): the Common Log Format stamp is a coverage time (#3350)",
  "digest": "38dd5608c1e367d57b2bc0b23674532ff40912d1c193bf3f449ff111d28c519c",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 21,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 42
  },
- "gate_source": "be546b6dd8b3b3712b91e020e2cb98f745f11cae4d933efab7fa2cc763a48008",
+ "gate_source": "ea4f38da2d024e5b6ce8be8f3a2b02385619a3433fac97473f0f5811ebb1f389",
  "per_context": {
   "atslash": {
    "10": 246,
