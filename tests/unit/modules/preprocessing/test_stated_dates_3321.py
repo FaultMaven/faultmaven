@@ -52,7 +52,7 @@ A, B = "2026-12-06 17:54:17", "2026-12-06 17:55:17"
 ORACLE = [
     ('glog/klog', 'I1206 17:54:17.123456       1 controller.go:123] syncing\nE1206 17:55:01.000001       1 reflector.go:138] failed', (None, None, None), 'unread as on main: no pattern takes a klog stamp'),
     ('klog w/ ISO in msg', 'I1206 17:54:17.123456 1 cert.go:1] cert notAfter 2027-03-01T00:00:00Z\nI1206 17:55:17.1 1 x.go:1] ok', (None, None, None), 'stated: notAfter followed by blanks (#3326); the klog stamps are unread'),
-    ('nginx access', '127.0.0.1 - - [06/Dec/2026:17:54:17 +0000] "GET / HTTP/1.1" 200 612\n10.0.0.2 - - [06/Dec/2026:17:55:17 +0000] "GET /a HTTP/1.1" 502 0', (None, None, None), 'unread as on main: no pattern takes the access-log stamp'),
+    ('nginx access', '127.0.0.1 - - [06/Dec/2026:17:54:17 +0000] "GET / HTTP/1.1" 200 612\n10.0.0.2 - - [06/Dec/2026:17:55:17 +0000] "GET /a HTTP/1.1" 502 0', (A, B, 'clf_zoned'), 'record stamp (#3345)'),
     ('nginx error', '2026/12/06 17:54:17 [error] 31#31: *1 upstream timed out\n2026/12/06 17:55:17 [error] 31#31: *2 connect() failed', (A, B, 'yyyy_slash_mmdd'), 'record stamp (#3328)'),
     ('apache error', '[Sun Dec 06 17:54:17.123456 2026] [core:error] [pid 1] AH00124\n[Sun Dec 06 17:55:17.123456 2026] [core:error] [pid 1] AH00125', (A, B, 'syslog_bsd_noyear'), 'record stamp'),
     ('k8s events table', 'LAST SEEN   TYPE      REASON      OBJECT    MESSAGE\n3m12s       Warning   BackOff     pod/web   Back-off restarting failed container\n10s  Warning Unhealthy pod/web Readiness probe failed', (None, None, None), 'no timestamp'),
