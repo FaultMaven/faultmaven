@@ -496,9 +496,15 @@ _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ),
     ("epoch_ms", re.compile(r"\b([12]\d{12})\b")),
     ("epoch_s", re.compile(r"\b([12]\d{9})\b")),
+    # Go ``log`` and nginx's error log: YYYY/MM/DD HH:MM:SS (#3328). Last, so it
+    # reads only a line no other pattern reads; never inside a path or a word.
+    (
+        "yyyy_slash_mmdd",
+        re.compile(r"(?<![\w/.\\-])(\d{4})/(\d{2})/(\d{2}) (\d{2}):(\d{2}):(\d{2})\b"),
+    ),
 ]
 
-# The two patterns above match a bare integer and nothing else — no date
+# The two epoch patterns above match a bare integer and nothing else — no date
 # punctuation, no field separator, no anchor. In a log line that is almost
 # always a timestamp; in a config it is almost always a size, an id, a port
 # range or a counter. ``maxBytes: 2147483647`` parses as 2038-01-19, and
@@ -678,12 +684,13 @@ def _extract_timestamp_with_source(
                     ),
                     name,
                 )
-            if name == "healthapp":
-                # YYYYMMDD-H:M:S:ms (HealthApp). All seven groups are
-                # range-validated; ms is dropped (datetime requires
+            if name in ("healthapp", "yyyy_slash_mmdd"):
+                # YYYYMMDD-H:M:S:ms (HealthApp) and YYYY/MM/DD HH:MM:SS. Every
+                # group is range-validated (Go's zero time 0001/01/01 is not a
+                # time); ms is dropped (datetime requires
                 # microseconds, not milliseconds, and the precision is
                 # not load-bearing for time-range computation).
-                yyyy, mo, dd, hh, mi, ss, _ms = (int(x) for x in m.groups())
+                yyyy, mo, dd, hh, mi, ss = (int(x) for x in m.groups()[:6])
                 if not (
                     1970 <= yyyy <= 2100
                     and 1 <= mo <= 12
@@ -828,10 +835,10 @@ def extract_time_range_ts(
     ``source`` is the name of the ``_TS_PATTERNS`` entry that matched the
     head timestamp (one of ``iso8601_t``, ``iso8601``, ``healthapp``,
     ``syslog_bsd``, ``yymmdd``, ``yy_slash_mmdd``, ``epoch_ms``,
-    ``epoch_s``), or ``None`` when no pattern matched. The head wins the
-    label because a file usually emits a single timestamp format; the
-    tail pattern is captured for diagnostics but only the head value is
-    returned. See ``CoverageMetadata.source`` in
+    ``epoch_s``, ``yyyy_slash_mmdd``), or ``None`` when no pattern matched.
+    The head wins the label because a file usually emits a single timestamp
+    format; the tail pattern is captured for diagnostics but only the head
+    value is returned. See ``CoverageMetadata.source`` in
     ``core/preprocessing/evidence_metadata.py``.
     """
 

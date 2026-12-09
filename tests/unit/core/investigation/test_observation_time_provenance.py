@@ -407,6 +407,18 @@ def test_an_unclassified_pattern_defaults_to_withholding():
     assert _observed_attr(_Ev(datetime.now(timezone.utc), "some_new_pattern")) == ""
 
 
+def test_every_pattern_the_scan_can_name_is_classified():
+    """The change that adds a pattern classifies it (#3328)."""
+    from faultmaven.core.investigation.coverage_trust import (
+        INFERRED_COVERAGE_SOURCES,
+        VOUCHED_COVERAGE_SOURCES,
+    )
+    from faultmaven.modules.preprocessing.extractors.utils import _TS_PATTERNS
+
+    names = {name for name, _ in _TS_PATTERNS} | {"syslog_bsd_noyear"}
+    assert names <= VOUCHED_COVERAGE_SOURCES | INFERRED_COVERAGE_SOURCES
+
+
 def test_a_known_observation_time_is_never_reported_as_missing():
     """The point of capturing `observed_at` is that the engine stops asking for
     the time. Verified on the onprem cluster (case_7bad3d1ac083): intake logged

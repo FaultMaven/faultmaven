@@ -6,6 +6,10 @@
 
 ## Change Summary
 
+### v5.15 → v5.16 (The `yyyy/mm/dd hh:mm:ss` line stamp is a coverage time, #3328)
+
+Go's `log` and nginx's error log stamp a line `2026/10/16 23:07:20`, which no pattern read, so such an upload read UNDATED. The new pattern `yyyy_slash_mmdd`, ranked last, reads it on a line no other pattern reads, never inside a path or a word (§2.7).
+
 ### v5.14 → v5.15 (A stated date is not an observation time, #3321)
 
 Coverage was the first timestamp anywhere in a line, so a certificate's `notAfter=` read as the time a check ran and a case read STALE. Where the span is read as an observation time, a timestamp directly after a recognised key that is not a record time key is now passed over; each end stops on the line it stopped on, with no time when that line's timestamps are all passed over; where text cannot tell the two the time is not read. This closes the keyed part of the misread, not the class: §2.7 states the residual still read.
@@ -689,7 +693,7 @@ Each end of the scan stops on the line it stops on otherwise: the first line fro
 The rule applies only where the span is read as an observation time, through `allow_stated_dates=False`: upload coverage (`PreprocessingService`) and an evidence row's extract (`_evidence_coverage`). The logs extractor's displayed time range and the per-line `extract_timestamp` read every timestamp. Content with no timestamp read takes a forwarding caller's `observed_at` (`attachments._preprocess_attachment`).
 
 - Implementation: `extract_time_range_ts(content)` in `extractors/utils.py` returns `(start_ts, end_ts, source)`. It walks the first `_HEAD_SCAN_LINES=10` lines and back-walks the trailing `_TAIL_SCAN_LINES=100` lines (the tail window walks backwards rather than slicing the last 10 to survive trailing whitespace — ISS-036). The first matching pattern wins, past a recognised stated date (above); no fuzzy parsing. Only those lines are split off the content, and a line longer than `COVERAGE_LINE_SCAN_MAX_CHARS` (2,048) is read at its two ends only: its limits are [Principle 14's coverage-scan row](../core-architecture/architectural-design-principles.md#14-bounded-execution).
-- Pattern vocabulary (priority order): `iso8601_t`, `iso8601`, `healthapp` (`YYYYMMDD-H:M:S:ms`, ISS-017), `syslog_bsd`, `yymmdd` (Hadoop/HDFS compact), `yy_slash_mmdd` (Spark/log4j, ISS-027), `epoch_ms`, `epoch_s`.
+- Pattern vocabulary (priority order): `iso8601_t`, `iso8601`, `healthapp` (`YYYYMMDD-H:M:S:ms`, ISS-017), `syslog_bsd`, `yymmdd` (Hadoop/HDFS compact), `yy_slash_mmdd` (Spark/log4j, ISS-027), `epoch_ms`, `epoch_s`, `yyyy_slash_mmdd` (Go `log`, nginx error log; not after a word character, `/`, `.`, `\` or `-`, #3328).
 - Persistence: `attachments._preprocess_attachment` lifts both timestamps onto the `UploadedFile` row (`uploaded_files.coverage_start_ts` / `coverage_end_ts`) at intake. The matched pattern name is persisted as `uploaded_files.coverage_source`; the context builder reads it there and on the evidence rows' `coverage_source`, as `symptom_currency` does. It is also recorded in `PreprocessingResult.extraction_metadata["evidence_metadata"].coverage.source`, which nothing reads back; persistence of the preprocessor's JSON diagnostics block onto `uploaded_files.metadata` is a tracked follow-up. The head pattern wins because a single file emits a single timestamp format in practice; when the head window is empty, the tail's pattern is used as fallback.
 - Use sites:
   - Orchestration's coverage-gap detection (R3, §6.1) uses the time range to flag user queries that target timestamps outside what any data in the case actually covers.

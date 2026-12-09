@@ -60,6 +60,7 @@ VOUCHED_COVERAGE_SOURCES = frozenset(
         "yy_slash_mmdd",
         "epoch_s",
         "epoch_ms",
+        "yyyy_slash_mmdd",
     }
 )
 
