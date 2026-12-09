@@ -60,7 +60,7 @@ from faultmaven.modules.preprocessing.extractors.utils import (
     MAX_STORED_EXTRACT_CHARS,
     MAX_STRUCTURAL_INDEX_CHARS,
     UNPARSED_META_KEY,
-    a_scanned_line_reads_a_time,
+    a_line_dates_the_content,
     cut_to_budget,
     extract_time_range_ts,
     kept_upload,
@@ -349,6 +349,9 @@ _NO_BARE_EPOCH_TYPES = frozenset(
         DataType.UNANALYZABLE,
     }
 )
+#: The longest content ``takes_a_caller_instant`` reads, inline: one-digit
+#: lines, its worst shape, take about 0.15 s (Principle 14, #3349).
+FORWARDED_READ_MAX_CHARS = 65_536
 
 
 def _redacts(extractor: object) -> bool:
@@ -1301,15 +1304,10 @@ class PreprocessingService:
         # the recorded type decides.
         epoch_policy_type = epoch_policy_type or detailed_data_type
         bare_epoch = epoch_policy_type not in _NO_BARE_EPOCH_TYPES
-        passed_a_time = False
         try:
             coverage_start_ts, coverage_end_ts, coverage_source = extract_time_range_ts(
                 content, allow_bare_epoch=bare_epoch, allow_stated_dates=False
             )
-            if coverage_start_ts is None and coverage_end_ts is None:
-                passed_a_time = a_scanned_line_reads_a_time(
-                    content, allow_bare_epoch=bare_epoch
-                )
         except Exception:
             # extract_time_range_ts already swallows per-line parse
             # errors; a top-level exception here would be unusual.
@@ -1368,7 +1366,16 @@ class PreprocessingService:
             coverage_source=coverage_source,
             coverage_start_ts=coverage_start_ts,
             coverage_end_ts=coverage_end_ts,
-            coverage_passed_a_time=passed_a_time,
+            coverage_bare_epoch=bare_epoch,
+        )
+
+    def takes_a_caller_instant(self, content: str, result: PreprocessingResult) -> bool:
+        """Whether ``content``, read under its scan's epoch policy, may take a
+        forwarding caller's instant (#3349)."""
+        return len(content) <= FORWARDED_READ_MAX_CHARS and not (
+            a_line_dates_the_content(
+                content, allow_bare_epoch=result.coverage_bare_epoch
+            )
         )
 
     def _build_placeholder_result(

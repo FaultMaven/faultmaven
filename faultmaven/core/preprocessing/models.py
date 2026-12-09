@@ -256,10 +256,11 @@ class PreprocessingResult(BaseModel):
             "matched."
         ),
     )
-    coverage_passed_a_time: bool = Field(
-        default=False,
-        description="No time at either end while a scanned line reads one: "
-        "the content dated itself, so no caller instant seeds it (#3326).",
+    coverage_bare_epoch: bool = Field(
+        default=True,
+        description="The epoch policy the coverage scan read under: whether a "
+        "bare integer may be a time, False for a type whose numbers are not "
+        "(a config). The forwarded path's whole-content read uses it (#3349).",
     )
 
 
