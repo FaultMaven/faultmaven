@@ -1,8 +1,8 @@
 """#3212: every place the config extractor charges the grammar's read budget
 charges ``read_units``, what the decoded reading reads, never the length
 alone: an escaped text costs more than its length, so a budget's worst case
-stays bounded: about 2.6 us a unit on crafted keyed lines, 0.68 s for a whole
-budget, against main's 2.2 us and 0.57 s (#3272's judge)."""
+stays bounded: no higher per unit than before the swallowed-key views
+(``read_units``, #3272, #3311)."""
 
 from __future__ import annotations
 

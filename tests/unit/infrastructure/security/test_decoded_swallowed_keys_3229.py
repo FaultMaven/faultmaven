@@ -267,6 +267,10 @@ READ = [
     # Two literals: the view reads the second, after a span that runs to the
     # first's end, and maps nothing across ``_BETWEEN``.
     json.dumps({"a": 'password=x"y', "b": _SWALLOWED}),
+    # A glued key starting a value whose own value is quoted: the second view
+    # reads it (#3311).
+    _wrap('db_password=abc.password": "hunter2" ok', 1),
+    _wrap('db_password=abc_password": "hunter2" ok', 2),
 ]
 
 
@@ -305,9 +309,6 @@ def test_a_text_the_decoded_view_adds_nothing_to_reads_as_9b3961a0(name, text):
         # A literal holding no ``\\"`` is never decoded, as on 9b3961a0: a key
         # quoted only by ``\\u0022`` stays in clear.
         '{"log":"db_password=abc,\\u0022password\\u0022: \\u0022hunter2\\u0022 ok"}',
-        # A key glued by a word character, as the raw view states.
-        _wrap('db_password=abc.password": "hunter2" ok', 1),
-        _wrap('db_password=abc_password": "hunter2" ok', 2),
     ],
 )
 @pytest.mark.parametrize("name", sorted(_SETS))

@@ -130,6 +130,12 @@ SWALLOWED = [
     # key's separator too (#3229's own row 3).
     ("token=x1;token: hunter2 ok", "hunter2"),
     ("db_password=ab,password: hunter2 ok", "hunter2"),
+    # A key glued by a word character back to its span's start, the span the
+    # outer key's whole value run: its separator is blanked (#3311).
+    ("db_password=abc.password: hunter2 ok", "hunter2"),
+    ("db_password=abc_password: hunter2 ok", "hunter2"),
+    ("db_password=abc-password: hunter2 ok", "hunter2"),
+    ("db_password=abc1password: hunter2 ok", "hunter2"),
     ("pwd=a;pwd: zz ok", "zz"),
     ("token=;token: zz ok", "zz"),
     # An escape or a percent-encoded byte before the key is a boundary, as
@@ -188,21 +194,6 @@ def test_a_secret_after_an_exempt_quoted_value_stays_read():
     next key's secret stays read."""
     text = 'password="no way",db_password= hunter2'
     assert _holds(text, "hunter2", find_redaction_spans(text, SECRET_PATTERNS))
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        # A key glued by a word character: ``.``, ``-``, ``_`` and alphanumerics
-        # join a word, so the view backs up to the span's start.
-        "db_password=abc.password: hunter2 ok",
-    ],
-)
-def test_the_stated_limit_reads_as_main(text, monkeypatch):
-    for patterns in _SETS.values():
-        spans = find_redaction_spans(text, patterns)
-        assert spans == _main([text], patterns, monkeypatch)[0]
-        assert not _holds(text, "hunter2", spans)
 
 
 #: The review of #3246: texts on which a bare ``XX…X`` blank was read as a
@@ -323,10 +314,11 @@ def test_a_raw_span_keeps_its_type(name, monkeypatch):
     [
         ("password=hunter2 a,b,c;d|e", 1),  # no trigger inside a span
         ("2024-01-01 INFO served in 12ms status=200", 1),  # no span
-        ("db_password=abc.password: hunter2 ok", 1),  # a word-joined key
+        ("db_password=abc.password: hunter2 ok", 2),  # a word-joined key (#3311)
         ("db_password=abc,password: hunter2 ok", 2),
         ("password=abc" + ",token: abc" * 500, 2),  # a glued chain
         ("password=" + "token:x," * 500 + " ok", 2),  # keyed cells in one value
+        ("pwd=pwd:x\n" * 500, 2),  # a key starting each line's value: one read (#3311)
     ],
 )
 def test_a_text_is_read_again_once_at_most(text, reads, monkeypatch):
@@ -340,17 +332,20 @@ def test_a_text_is_read_again_once_at_most(text, reads, monkeypatch):
     monkeypatch.setattr(secret_patterns, "_read", counted)
     find_redaction_spans(text, SANITIZER_PATTERNS)
     assert len(calls) == reads
-    assert all(len(view) == len(text) for view in calls)
+    # The second view (#3311) reads lines of the text, ``_BETWEEN`` between.
+    joins = len(secret_patterns._BETWEEN) * text.count("\n")
+    assert all(len(view) <= len(text) + joins for view in calls)
 
 
 # --- the read budget charges the view -----------------------------------------
 
 
-def test_a_text_that_takes_the_view_is_charged_twice(monkeypatch):
-    """``read_units`` counts a text twice when it can take the view, at each
-    level; every text that takes one in the corpora is charged so."""
+def test_a_text_that_takes_the_view_is_charged_three_times(monkeypatch):
+    """``read_units`` counts a text three times when it can take the view, at
+    each level: the view and the second view (#3311) read it again. Every
+    text that takes one in the corpora is charged so."""
     text = "db_password=abc,password: hunter2 ok"
-    assert secret_patterns.read_units(text) == 2 * len(text)
+    assert secret_patterns.read_units(text) == 3 * len(text)
     # One key trigger, or overlapping ones, or addresses: as on main.
     for one in ("password=hunter2 a", "Proxy-Authorization: Basic dXNlcjpwYXNz",
                 "host 10.0.0.5 and 10.0.0.6"):  # fmt: skip
@@ -369,7 +364,7 @@ def test_a_text_that_takes_the_view_is_charged_twice(monkeypatch):
         find_redaction_spans(text, SANITIZER_PATTERNS)
         if any(len(v) == len(text) and v != text for v in viewed):
             taken += 1
-            if secret_patterns.read_units(text) < 2 * len(text):
+            if secret_patterns.read_units(text) < 3 * len(text):
                 undercharged.append(text)
     assert taken > 50
     assert undercharged == []
