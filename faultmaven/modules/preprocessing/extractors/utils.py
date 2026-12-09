@@ -971,9 +971,9 @@ def extract_time_range_ts(
 
 def a_line_dates_the_content(content: str, *, allow_bare_epoch: bool = True) -> bool:
     """Whether a line of ``content`` with a digit, read whole, reads a time on
-    the observation path or is a labelled stamp two words follow: content whose
-    scan read no time at either end may have dated itself (#3326, #3349). The
-    caller bounds the length; the read is linear in the lines."""
+    the observation path or is a labelled stamp two words follow, a bracketed
+    note directly after it aside: content whose scan read no time at either end
+    may have dated itself (#3326, #3349). The caller bounds the length."""
     for line in content.split("\n"):
         if _DIGIT.search(line) and (
             _extract_timestamp_with_source(
@@ -986,21 +986,21 @@ def a_line_dates_the_content(content: str, *, allow_bare_epoch: bool = True) -> 
 
 
 _DIGIT = re.compile(r"\d")
-_BRACKETED = re.compile(r"\([^()\[\]]*\)|\[[^()\[\]]*\]")
+_BRACKETED = re.compile(r"\s*(?:\([^()\[\]]*\)|\[[^()\[\]]*\])?")
 
 
 def _a_label_stamp_goes_on(line: str) -> bool:
     """A ``_LINE_KEY`` with ``:``, then the first ``_TS_PATTERNS`` match but a
     bare integer's where its value starts, then two words (two letters each)
-    outside the bracketed runs, which a certificate's note fills: a log line
-    goes on, a certificate field or a YAML time ends (#3349)."""
+    past one ``(…)`` or ``[…]`` note, with no bracket inside, directly after it:
+    a log line goes on, a certificate field or a YAML time ends (#3349)."""
     key = _LINE_KEY.match(line)
     if not key or key.group(3) != ":":
         return False
     for name, pat in _TS_PATTERNS:
         stamp = name not in _BARE_INTEGER_PATTERNS and pat.match(line, key.end())
         if stamp:
-            rest = _BRACKETED.sub(" ", line[stamp.end() :]).split()
+            rest = line[_BRACKETED.match(line, stamp.end()).end() :].split()
             return sum(sum(map(str.isalpha, w)) > 1 for w in rest) > 1
     return False
 

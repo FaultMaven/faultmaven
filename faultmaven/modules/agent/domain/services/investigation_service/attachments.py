@@ -535,7 +535,8 @@ async def _preprocess_attachment(
     # stated date such as a certificate's notAfter= is not read, #3321), when
     # it is at most ``FORWARDED_READ_MAX_CHARS`` long and no line reads a time
     # on the observation path or is a line-start ``label: <stamp>`` two words
-    # follow: content stamped anywhere has dated itself (#3326, #3349).
+    # follow, a bracketed note directly after it aside: content stamped anywhere
+    # has dated itself (#3326, #3349).
     # Alert notifications are
     # the motivating case: an Alertmanager Slack message is one prose line
     # with no embedded timestamp, so the extractor finds nothing and the

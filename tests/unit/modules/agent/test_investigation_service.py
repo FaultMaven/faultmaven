@@ -1614,6 +1614,8 @@ class TestObservedAtSeedsFileCoverage:
     @pytest.mark.parametrize("observed", [_LATE, None])
     @pytest.mark.parametrize(
         "content, seeded",
+        # Each row seeded True passes on main and holds the rule; one seeded
+        # False fails there, the cert table and systemd rows (#3326) aside.
         [
             (
                 "notBefore=Sep  7 11:54:18 2026 GMT\nnotAfter=Dec  6 17:54:17 2026 GMT",
@@ -1631,7 +1633,8 @@ class TestObservedAtSeedsFileCoverage:
                 False,
             ),
             (_SYSTEMD, False),
-            # #3349: a line-start ``label: <stamp>`` two words follow is a log.
+            # #3349: a line-start ``label: <stamp>`` two words follow, a note
+            # directly after the stamp aside, is a log.
             ("messages:Nov 24 02:01:48 db01 kernel: Out of memory", False),
             ("INFO: 2026-11-24 02:00:48 started worker", False),
             ('{\n  "message": "2026-11-24 02:00:48 ERROR upstream refused",\n}', False),
@@ -1663,12 +1666,14 @@ class TestObservedAtSeedsFileCoverage:
             ("WARNING: 2026-11-24 02:00:48 slow", True),
             ("size: 2147483647 bytes total", True),
             ("\n".join(f"key{i}: value{i}" for i in range(200)), True),
-            # A note in brackets is not log text; a level or thread is.
+            # One note directly after the stamp is not log text; a level, a
+            # thread or a message is, and so is a run anywhere else.
             ("    Expiry Date: 2027-02-04 00:00:00+00:00 (VALID: 57 days)", True),
             ("Expiration: 2026-11-24T03:00:48+00:00 (in 59 minutes)", True),
             ("Not After : Mar  6 00:00:00 2027 GMT (expires in 87 days)", True),
             ("Not After : Mar  6 00:00:00 2027 GMT [expires in 87 days]", True),
             ("Expires: 2027-02-04 00:00:00 (in 57 days), auto-renew", True),
+            ("Valid until: 2027-02-04 00:00:00 UTC (in 57 days) [OK]", True),
             ("web01: 2026-11-24 02:00:48 [ERROR] upstream refused", False),
             ("app: 2026-11-24 02:00:48,123 [main] ERROR c.a.Service - refused", False),
             (
@@ -1677,8 +1682,17 @@ class TestObservedAtSeedsFileCoverage:
                 False,
             ),
             ("web01: 2026-11-24 02:00:48 (worker-1) upstream refused", False),
-            # A named limit (§2.7): one word outside brackets.
-            ("web01: 2026-11-24 02:00:48 [ERROR] (pool-1) refused", True),
+            # Seeded at 8ca0b847f, which passed over every run.
+            ("web01: 2026-11-24 02:00:48 ERROR (connection refused)", False),
+            ("web01: 2026-11-24 02:00:48 [WARN] retry (attempt 3 of 5)", False),
+            ("app: 2026-11-24 02:00:48 [main] [ERROR] [c.a.Service] (refused)", False),
+            ("kube: 2026-11-24 02:00:48 [ERROR] [pod/web-1] (crashloop)", False),
+            ("web01: 2026-11-24 02:00:48 [ERROR] (pool-1) refused", False),
+            # A note holding a bracket, or unclosed, is text (pass at 8ca0b847f).
+            ("Expiry Date: 2027-02-04 00:00:00 (VALID: 57 days (renews soon))", False),
+            ("Expiry Date: 2027-02-04 00:00:00 (VALID: 57 days", False),
+            # A named limit (§2.7): the whole message one note after the stamp.
+            ("web01: 2026-11-24 02:00:48 [upstream connection refused by peer]", True),
             # A ``key=`` is not a label; a word holds two letters.
             ("msg=2026-11-24 02:00:48 ERROR upstream refused", True),
             ("lastSeen: 2026-11-24 02:00:48 +0000 UTC m=+0.001234", True),
@@ -1688,8 +1702,9 @@ class TestObservedAtSeedsFileCoverage:
         + ["JSON condition", "Renewal Time", "creationTimestamp", "startsAt"]
         + ["date PST", "Go zone", "one word", "size", "200 key-values"]
         + ["certbot note", "STS note", "x509 note", "x509 square note", "auto-renew"]
-        + ["[ERROR]", "log4j", "nginx error", "(worker-1)", "bracketed limit"]
-        + ["key=", "Go monotonic"],
+        + ["OK note", "[ERROR]", "log4j", "nginx error", "(worker-1)"]
+        + ["ERROR paren", "WARN paren", "log4j runs", "pod runs", "(pool-1)"]
+        + ["nested note", "unclosed note", "bracketed limit", "key=", "Go monotonic"],
     )
     async def test_the_callers_instant_seeds_only_content_no_line_dates(
         self,
