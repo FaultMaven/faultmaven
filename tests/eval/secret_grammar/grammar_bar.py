@@ -6,7 +6,8 @@ writes. From the repository root, after ``git fetch origin``:
         [--accept-loss CRC=REASON ...] [--accept-not-idempotent CRC=REASON ...] \\
         [--remove-row CRC=REASON ...]
     python -m tests.eval.secret_grammar.grammar_bar diff --base origin/main \\
-        [--head worktree] [--stored DIR ...] [--fuzz SEED ...]
+        [--head worktree] [--stored DIR ...] [--fuzz SEED ...] \\
+        [--words SEED ...] [--strict]
 
 ``capture`` runs once ``origin/main`` is an ancestor of ``HEAD``; else it
 says to fetch and merge, and exits 1. It reads the corpus
@@ -43,9 +44,11 @@ does not read ``accepted_losses``, so a loss ``capture`` accepted by name
 still makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any
 other value loss in the corpus or stored text, or on a corpus or stored
 text failing in a replace shape it did not fail in with ``--base``'s
-grammar; fuzz findings are printed for the PR to list, but the ``words``
-family (#3276) fails on any loss outside its accepted classes
-(``compare_words``).
+grammar; fuzz findings are printed for the PR to list. The ``words``
+family (#3276) runs on its own seeds (``--words`` replaces them,
+``WORD_SEEDS`` when it is not given), in up to four processes, and fails on
+any loss outside its accepted classes (``compare_words``), or with
+``--strict`` on any character ``--base`` covers that ``--head`` does not.
 
 Stored and generated text has no ground truth: a real secret can end in
 ``)`` or ``.``. So a loss there made only of edge delimiters is counted
@@ -60,7 +63,10 @@ standard library), so two refs compare in one process.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
+import multiprocessing
 import pathlib
 import random
 import re
@@ -527,10 +533,11 @@ _WORD_SEPS = ["=", ": ", "=", " = ", ":", '="', ": '", " ", "\t", ":\n  ", '": "
 _WORD_GLUE = ["", " ", ",", ";", "&", "\n", "\t", '" ', "' ", "\\n", " -p", "mysql -p",
               " --password ", "; mysql -u root -p", "|", ")", "]:", "@", "/", ". ", "<a>",
               "-", "_", '", "', "\n  "]  # fmt: skip
-#: Before a key: ``--`` with the separator `` `` is its flag form
-#: (``_a_flag``).
-_WORD_PRE = ["", "", "", "", "", "", "--", "export ", '{"', "- ", "me@example.com--",
-             "10.0.0.5"]  # fmt: skip
+#: Before a key, as pieces: ``--`` with the separator `` `` is its flag form
+#: (``_a_flag``); an address the sanitizer reads is a value.
+_WORD_PRE = [[], [], [], [], [], [], [("g", "--")], [("g", "export ")], [("g", '{"')],
+             [("g", "- ")], [("v", "me@example.com"), ("g", "--")],
+             [("v", "10.0.0.5")]]  # fmt: skip
 
 
 class Labelled(NamedTuple):
@@ -572,7 +579,7 @@ def words(seed: int, n: int = 3000) -> List[Labelled]:
             if rng.random() < 0.25:  # glued after an address
                 value = [("v", "10.0.0.5"), *value]
             if pool is not None:
-                pieces += [("g", rng.choice(_WORD_PRE)), ("k", rng.choice(pool)),
+                pieces += [*rng.choice(_WORD_PRE), ("k", rng.choice(pool)),
                            ("s", rng.choice(_WORD_SEPS))]  # fmt: skip
             pieces += value
             if i < count - 1 or rng.random() < 0.2:
@@ -832,11 +839,12 @@ def holds_an_added_word(item: Labelled) -> bool:
     )
 
 
-def compare_words(base, head, texts: List[Labelled]) -> bool:
+def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bool:
     """Print, per set, the counts over ``words`` texts, each text that loses
     a character outside the accepted classes, and each accepted loss by class
     (``_ACCEPTED``, and class 5 with its twins); whether any text lost one.
-    Every text holds a word part A adds, or the run is refused."""
+    ``strict`` accepts no class: every lost character fails. Every text holds
+    a word part A adds, or the run is refused."""
     if not all(holds_an_added_word(item) for item in texts):
         raise UsageError("a words text holds no word part A adds")
     failed = False
@@ -848,6 +856,9 @@ def compare_words(base, head, texts: List[Labelled]) -> bool:
             gone = corpus.covered(spans) - corpus.covered(
                 head.find_redaction_spans(item.text, new)
             )
+            if strict and gone:
+                lost.append((item.text, "".join(item.text[i] for i in sorted(gone))))
+                continue
             values = {i for i in gone if item.labels[i] == "v"}
             others = gone - values
             untailed = {
@@ -891,7 +902,36 @@ def compare_words(base, head, texts: List[Labelled]) -> bool:
     return failed
 
 
-def diff(base_ref: str, head_ref: str, stored: list, seeds: list) -> int:
+#: The ``words`` gate's seeds when ``--words`` is not given (#3276).
+WORD_SEEDS = (12, 13, 21, 22, 1, 2, 3, 4, 5, 6)
+
+#: The grammars a ``words`` worker compares, set before the pool forks.
+_PAIR: list = []
+
+
+def _words_seed(job: Tuple[int, bool]) -> Tuple[str, bool]:
+    """One ``words`` seed compared (``compare_words``): its printout and
+    whether it failed."""
+    seed, strict = job
+    chained = words(seed)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        print(
+            f"words seed {seed}: {len(chained)} texts "
+            f"({'any loss' if strict else 'a loss outside the classes'} fails)"
+        )
+        failed = compare_words(*_PAIR, chained, strict)
+    return out.getvalue(), failed
+
+
+def diff(
+    base_ref: str,
+    head_ref: str,
+    stored: list,
+    seeds: list,
+    word_seeds: Tuple[int, ...] = WORD_SEEDS,
+    strict: bool = False,
+) -> int:
     base, head = load(base_ref), load(head_ref)
     print(f"base {base.ref}, head {head.ref}")
     marks = {r.text: r.secrets for r in corpus.ROWS}
@@ -911,11 +951,12 @@ def diff(base_ref: str, head_ref: str, stored: list, seeds: list) -> int:
                 "(printed, never failing)"
             )
             _compare(base, head, [(t, t, None) for t in generated], quote=True)
-        chained = words(seed)
-        print(
-            f"fuzz seed {seed}, words: {len(chained)} texts (a loss outside the classes fails)"
-        )
-        failed |= compare_words(base, head, chained)
+    _PAIR[:] = [base, head]
+    jobs = [(seed, strict) for seed in word_seeds]
+    with multiprocessing.get_context("fork").Pool(min(4, len(jobs) or 1)) as pool:
+        for out, seed_failed in pool.imap(_words_seed, jobs):
+            print(out, end="")
+            failed |= seed_failed
     print(
         "FAIL: a value character lost or a text newly failing a replace shape"
         if failed
@@ -926,7 +967,8 @@ def diff(base_ref: str, head_ref: str, stored: list, seeds: list) -> int:
 
 def arguments(argv=None) -> argparse.Namespace:
     """The command line. ``--fuzz`` extends: ``--fuzz 12 --fuzz 13`` runs
-    both seeds; not given, seed 12; given bare, no fuzz."""
+    both seeds; not given, seed 12; given bare, no fuzz. ``--words`` the same,
+    ``WORD_SEEDS`` when not given."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     capture_parser = commands.add_parser("capture", help="write the baseline")
@@ -941,9 +983,13 @@ def arguments(argv=None) -> argparse.Namespace:
     diff_parser.add_argument("--head", default="worktree")
     diff_parser.add_argument("--stored", action="append", default=[])
     diff_parser.add_argument("--fuzz", type=int, nargs="*", action="extend")
+    diff_parser.add_argument("--words", type=int, nargs="*", action="extend")
+    diff_parser.add_argument("--strict", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "diff" and args.fuzz is None:
         args.fuzz = [12]
+    if args.command == "diff" and args.words is None:
+        args.words = list(WORD_SEEDS)
     return args
 
 
@@ -958,7 +1004,7 @@ def main() -> int:
             return capture(args.ref, names)
         except UsageError as error:
             args.usage_error(str(error))
-    return diff(args.base, args.head, args.stored, args.fuzz)
+    return diff(args.base, args.head, args.stored, args.fuzz, args.words, args.strict)
 
 
 if __name__ == "__main__":
