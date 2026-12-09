@@ -6,8 +6,8 @@ or after a ``STATED_DATE_LEADS`` entry (#3326). Each row is one line of a real
 tool's output: ``R`` a record stamp, ``D`` a date the line states. ``reads`` is
 whether the observation path reads a time from it, ``date`` the calendar date
 the default path reads (month and day where that stamp states no year); where
-the observation path reads, it reads the same date, compared by month and day
-only where its own stamp states no year. ``note`` says why for a
+the observation path reads, it reads the same date, by month and day only on an
+``OBS_YEARLESS`` row. ``note`` says why for a
 row that is not an ``R`` that reads or a ``D`` refused: a tie-break, the
 residual (with an ``R`` row whose text before the stamp has the same shape,
 where the table holds one), the #3339 class.
@@ -257,21 +257,27 @@ def _date(reading) -> str | None:
     return f"{ts:%m-%d}" if "noyear" in source else f"{ts:%F}"
 
 
+#: Rows whose observation stamp states no year where the default path's does.
+OBS_YEARLESS = {"systemctl status and journal on one line"}
+
+
 @pytest.mark.parametrize(
-    "line, reads, date", [row[2:5] for row in ROWS], ids=[row[0] for row in ROWS]
+    "label, line, reads, date",
+    [(r[0], *r[2:5]) for r in ROWS],
+    ids=[r[0] for r in ROWS],
 )
-def test_the_observation_reading_of_each_line(line, reads, date):
+def test_the_observation_reading_of_each_line(label, line, reads, date):
     reading = extract_time_range_ts(line, allow_stated_dates=False)
-    yearless = "noyear" in (reading[2] or "")
-    assert _date(reading) == ((date[-5:] if yearless else date) if reads else None)
+    want = date[-5:] if label in OBS_YEARLESS else date
+    assert _date(reading) == (want if reads else None)
 
 
 @pytest.mark.parametrize(
     "label, line, date", [(r[0], r[2], r[4]) for r in ROWS], ids=[r[0] for r in ROWS]
 )
 def test_the_default_path_reading_of_each_line(label, line, date):
-    """The displayed range reads every timestamp: the stamp the observation
-    path reads where it reads one, and the refused stamp where it does not."""
+    """The displayed range reads every timestamp: the same date the observation
+    path reads where it reads one, and the refused stamp's where it does not."""
     assert _date(extract_time_range_ts(line)) == date
     assert (date is None) is (label in UNREAD_ON_BOTH)
 
