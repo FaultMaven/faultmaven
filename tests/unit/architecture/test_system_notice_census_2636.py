@@ -119,10 +119,10 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
         + _EMISSION
         + ", #3332)",
     ),
-    (_SG, "apply_held_relief"): (
+    (_SG, "discards_mitigation"): (
         1,
-        "a held mitigation answer discarded beside a WORKAROUND the revision's "
-        "end discarded (#3336): " + _EMISSION,
+        "a held mitigation answer discarded after a WORKAROUND the revision's "
+        "end or its replay discarded (#3336): " + _EMISSION,
     ),
     (_SG, "_apply_stage_gate_signals"): (
         3,
@@ -171,6 +171,7 @@ DECISIONS: dict[tuple[str, str], dict[str, int]] = {
         "NoticeCode.MITIGATION_DISPOSITION_REFUSED": 1,
         "NoticeCode.MITIGATION_DISPOSED": 1,
     },
+    (_SG, "refuse_on_invalidated"): {"NoticeCode.SIGNALS_ON_INVALIDATED_PROBLEM": 1},
     (_CE, "_record_verdict_on_root"): {
         "NoticeCode.ROOT_TERMINAL_NOT_QUALIFYING": 1,
         "NoticeCode.ROOT_TERMINAL_REFUSED": 1,
@@ -180,9 +181,6 @@ DECISIONS: dict[tuple[str, str], dict[str, int]] = {
     (_RA, "ResponseApplier._apply_verification_updates"): {
         "NoticeCode.FALSE_ALARM_REFUSED": 1,
         "NoticeCode.REVISION_REFUSED": 1,
-    },
-    (_RA, "ResponseApplier._apply_investigation_updates"): {
-        "NoticeCode.SIGNALS_ON_INVALIDATED_PROBLEM": 1
     },
     (_TP, "_maybe_propose_confirmed_resolution"): {
         "NoticeCode.PENDING_CHECK": 1,

@@ -2505,9 +2505,21 @@ RELIEF_ANSWERS = (
     "relief",
 )
 
-#: Set on ``apply_held_relief``'s metadata at a close: the 3B close offer
-#: stands down, so no offer it would open survives the close.
+#: Set when the hold ends for a close: the REST close, or the menu close's
+#: intent, whose offer opens on that turn after ``apply_held_relief``: 3B stands down.
 HELD_RELIEF_AT_CLOSE_KEY = "held_relief_at_close"
+
+
+def refuse_on_invalidated(case: Case, signals: Any, metadata: dict[str, Any]) -> Any:
+    """``signals`` without a compliance signal on a problem found never present,
+    whose verified mitigation would bar the very finding. The ref and the
+    report turn go with the acceptance they qualify. A decline stands."""
+    off = [n for n in ("solution_accepted", *RELIEF_ANSWERS[:3]) if getattr(signals, n)]
+    if not off or case.progress.problem_status != ProblemStatus.INVALIDATED:
+        return signals
+    record_decision(metadata, NoticeCode.SIGNALS_ON_INVALIDATED_PROBLEM, signals=off)
+    off = [*off, "accepted_action_ref", "accepted_fix_reported_in"]
+    return signals.model_copy(update=dict.fromkeys(off))
 
 
 def held_relief_names(milestones: Any) -> list[str]:
@@ -2534,6 +2546,29 @@ def _may_be_workaround(entry: Any) -> bool:
         return True
 
 
+def discards_mitigation(
+    milestones: Any, discarded: Sequence[Any], turn: int, metadata: dict[str, Any]
+) -> bool:
+    """Whether a bundle's mitigation answers are discarded, one line naming
+    those ``milestones`` holds: a ``discarded`` bundle at or before it holds a
+    WORKAROUND, or an entry of unreadable type, they may name. Never a decline."""
+    if not any(
+        _may_be_workaround(entry)
+        for held in discarded
+        for entry in held.updates.get("solutions_to_add") or ()
+    ):
+        return False
+    dropped = held_relief_names({**(milestones or {}), "relief": None})
+    if dropped:
+        _add_system_feedback(
+            metadata,
+            f"SYSTEM: {', '.join(dropped)} from turn {turn} not recorded: held "
+            "with a workaround that was discarded with the revision. Send it "
+            "again if it still holds.",
+        )
+    return True
+
+
 def apply_held_relief(
     case: Case,
     bundle: Any,
@@ -2545,32 +2580,32 @@ def apply_held_relief(
     """A held bundle no replay applies (#3336): its relief answers alone run
     through the gate, read from the raw bundle, at the bundle's turn, against
     the live record, with no proposals. ``discarded``: the discarded bundles up
-    to and including this one. A mitigation answer is discarded, with one line
-    saying so, when one of them holds a WORKAROUND, or an entry whose type
-    cannot be read: it may name an offer that no longer exists. A decline is
-    never discarded. ``closing`` stands the 3B close offer down. The notices
-    and decision codes join ``metadata``'s."""
+    to and including this one (``discards_mitigation``). ``closing``: the hold
+    ends for a close (``HELD_RELIEF_AT_CLOSE_KEY``). An answer the schema
+    refuses is lost alone, in a repair line. The notices and decision codes
+    join ``metadata``'s; at the menu close no prompt is built and the turn
+    records none of them (#3343)."""
     # Local imports: statement_revision imports this module; schemas is heavy.
     from faultmaven.core.investigation.schemas import MilestoneUpdates
 
     from .statement_revision import REPLAY_TURN_KEY
 
     raw = bundle.updates.get("milestones") or {}
-    answers = {n: raw[n] for n in RELIEF_ANSWERS if raw.get(n) not in (None, False)}
-    if any(
-        _may_be_workaround(entry)
-        for held in discarded
-        for entry in held.updates.get("solutions_to_add") or ()
-    ):
-        dropped = held_relief_names({**answers, "relief": None})
+    answers, lost = {}, []
+    for name in RELIEF_ANSWERS:
+        try:
+            one = MilestoneUpdates.model_validate({name: raw.get(name)})
+        except ValueError:  # pydantic's ValidationError
+            lost.append(name)
+            continue
+        if getattr(one, name) not in (None, False):
+            answers[name] = raw[name]
+    if lost:
+        metadata.setdefault("validation_repairs", []).append(
+            f"Held {', '.join(lost)} from turn {bundle.turn} could not be read"
+        )
+    if discards_mitigation(answers, discarded, bundle.turn, metadata):
         answers = {"relief": answers["relief"]} if "relief" in answers else {}
-        if dropped:
-            _add_system_feedback(
-                metadata,
-                f"SYSTEM: {', '.join(dropped)} from turn {bundle.turn} not "
-                "recorded: held with a workaround that was discarded with the "
-                "revision. Send it again if it still holds.",
-            )
     if not answers:
         return
     own: dict[str, Any] = {
@@ -2578,7 +2613,8 @@ def apply_held_relief(
         REPLAY_TURN_KEY: bundle.turn,
         HELD_RELIEF_AT_CLOSE_KEY: closing,
     }
-    _apply_stage_gate_signals(case, MilestoneUpdates.model_validate(answers), "", own)
+    signals = refuse_on_invalidated(case, MilestoneUpdates.model_validate(answers), own)
+    _apply_stage_gate_signals(case, signals, "", own)
     merge_system_notices(metadata, own)
     for entry in own.get(DECISIONS_KEY) or []:
         entry[REPLAYED_DECISION] = True

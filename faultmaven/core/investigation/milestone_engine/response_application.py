@@ -148,6 +148,7 @@ from .stage_gates import (
     licence_subject,
     llm_claimable_milestones,
     record_decision,
+    refuse_on_invalidated,
     solution_licence_leg,
     standing_fix_action,
 )
@@ -586,13 +587,6 @@ _STAGED_MILESTONE_FIELDS = ("root_cause_likelihood", "root_cause_method")
 #: of the boundary only (#3336). ``solution_accepted`` is not among them: the
 #: stage gate decides it on the hold turn and carries its decision by fix
 #: identity (#2105). The disposition is held by its value (#2100).
-#: Every compliance signal, refused together on a problem found never present.
-_GATE_SIGNALS = (
-    "solution_accepted",
-    "mitigation_accepted",
-    "mitigation_verified",
-    "mitigation_disposition",
-)
 
 #: What a refused hypothesis's ``new_index_N`` slot resolves to: no hypothesis,
 #: so a link or update naming it is skipped by its consumer's existence check.
@@ -2039,26 +2033,7 @@ class ResponseApplier:
                         else ""
                     ),
                 )
-            refused_signals = [
-                name for name in _GATE_SIGNALS if getattr(gate_signals, name, None)
-            ]
-            if (
-                refused_signals
-                and case.progress.problem_status == ProblemStatus.INVALIDATED
-            ):
-                # Nothing is accepted or verified against a symptom the
-                # evidence showed was never present — and a verified mitigation
-                # would bar the very finding it was recorded under. The ref
-                # and the report turn go with the acceptance they qualify.
-                gate_signals = gate_signals.model_copy(
-                    update={name: None for name in refused_signals}
-                    | {"accepted_action_ref": None, "accepted_fix_reported_in": None}
-                )
-                record_decision(
-                    metadata,
-                    NoticeCode.SIGNALS_ON_INVALIDATED_PROBLEM,
-                    signals=refused_signals,
-                )
+            gate_signals = refuse_on_invalidated(case, gate_signals, metadata)
             _apply_stage_gate_signals(
                 case,
                 gate_signals,

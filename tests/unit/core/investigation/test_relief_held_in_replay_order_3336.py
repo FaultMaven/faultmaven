@@ -5,10 +5,14 @@ While a revision is open no response writes the relief record: a decline and
 the three mitigation signals, bare or beside solutions, are held in their
 turn's bundle and applied by the unchanged gate writers at the replay, each
 stamped with its own turn. A hold that ends without a replay (the revision
-declined, the menu close, the REST close), or a bundle the replay drops,
-applies them through ``apply_held_relief``. Each end state below is computed
-from the same responses on live turns, never typed. Driven through the real
-apply path, ``confirm_revision`` and the end paths; no live LLM.
+declined, the menu close's intent, the REST close), or a bundle the replay
+drops, applies them through ``apply_held_relief``. Each end state below is
+computed from the same responses on live turns, never typed. Driven through
+the real apply path, ``confirm_revision`` and the end paths; no live LLM.
+
+Invariant 2, as amended: a held ``mitigation_verified`` is derived from the
+bound rows on record when it is decided, dated at its own turn, so it matches
+the live turns when no bound row is recorded between the two.
 """
 
 import pytest
@@ -17,12 +21,17 @@ from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.tenant_context import set_current_enterprise_id
 from faultmaven.core.investigation.cause_assurance import has_actionable_solution
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    apply_held_relief_all,
     is_relief_offer,
 )
 from faultmaven.core.investigation.milestone_engine.statement_revision import (
     confirm_revision,
 )
-from faultmaven.core.investigation.problem_status import pending_revision
+from faultmaven.core.investigation.narration.codes import DECISIONS_KEY, NoticeCode
+from faultmaven.core.investigation.problem_status import (
+    decline_revision,
+    pending_revision,
+)
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     relief_declined_line,
 )
@@ -32,10 +41,12 @@ from faultmaven.core.investigation.schemas import (
 )
 from faultmaven.modules.case.contracts import (
     AnswerVia,
+    CaseState,
     EvidenceCategory,
     MitigationRecord,
     MitigationRefusalReason,
     OfferBasis,
+    ProblemStatus,
     Solution,
     SolutionType,
 )
@@ -52,6 +63,7 @@ from tests.unit.core.investigation import (
 from tests.unit.core.investigation.test_mitigation_record_2100 import (
     _feedback,
     _pending,
+    _relief,
 )
 from tests.unit.core.investigation.test_refutation_needs_data_1911 import (
     _DSU,
@@ -394,38 +406,41 @@ async def test_the_discard_note_does_not_ask_to_re_send_a_declined_workaround():
 
 
 @pytest.mark.parametrize("how", ["decline", "menu", "rest"])
-async def test_a_close_offer_the_held_answers_would_open_does_not_survive_a_close(
+async def test_the_3b_close_offer_stands_down_when_the_hold_ends_for_a_close(
     how,
 ):
     """A held declaration settles the mitigation; on an RCA-infeasible case
-    that opens a close offer (3B). At a close it stands down: the menu close
-    opens its own offer and the REST close runs as it would; the revision
-    decline opens it (the control)."""
+    that opens a close offer (3B). It stands down for a close: the menu
+    close's intent opens the user's own offer, which stands when the user
+    declines it, and the REST close runs as it would; the revision decline
+    opens it (the control)."""
     engine, case, _metas = await _hold(
         _accepted_record, [((), N), ((), {"mitigation_disposition": "declared_stable"})]
     )
     case.problem_verification.rca_infeasible = True
     case.problem_verification.rca_infeasible_rationale = "black-box vendor API"
     case, _notices = await _end(engine, case, how)
+    if how == "menu":
+        assert case.offer_record.open.basis == OfferBasis.MENU
+        case.current_turn += 1
+        await engine.process_turn(case=case, user_message="no", redaction_ctx=None)
+        assert (case.state, case.offer_record.open) == (CaseState.INVESTIGATING, None)
 
     assert case.progress.mitigation.disposition == "declared_stable"
     bases = [e.basis for e in case.offer_record.answers] + [
         o.basis for o in [case.offer_record.open] if o is not None
     ]
     assert (OfferBasis.RCA_INFEASIBLE in bases) is (how == "decline")
-    if how == "menu":
-        assert case.offer_record.open.basis == OfferBasis.MENU
 
 
 async def test_a_dropped_bundle_keeps_its_decline_in_order():
     """S2 with a stale shape in the decline's bundle: the replay drops the
-    bundle and applies its decline at its place in the order."""
+    bundle and applies its decline at its place in the order. The dropped
+    entry's type is still read: no workaround was discarded."""
     steps = [((), N), ((_config_change,), D), ((_workaround,), A)]
     live = await _live(_offers(_m0), steps)
     engine, case, _metas = await _hold(_offers(_m0), steps)
-    pending_revision(case).staged[1].updates["solutions_to_add"][0][
-        "solution_type"
-    ] = "x"
+    pending_revision(case).staged[1].updates["solutions_to_add"][0]["risks"] = []
     meta: dict = {}
     case.current_turn = 7
     await confirm_revision(engine.responses, case, meta, via=AnswerVia.CLICK)
@@ -443,3 +458,111 @@ async def test_a_bare_verification_on_a_hold_is_held_and_the_outcome_still_waits
     assert f"SYSTEM: mitigation_verified {_HELD}" in _feedback(metas[1])
     refusal = case.progress.outcome.mitigation.refusal_reason
     assert refusal == MitigationRefusalReason.REVISION_PENDING
+
+
+# ---------------------------------------------------------------------------
+# The PR #3342 review
+# ---------------------------------------------------------------------------
+
+
+def _unreadable(case):
+    """The decline's bundle (turn 5) also holds a value the schema refuses."""
+    pending_revision(case).staged[1].updates["milestones"]["mitigation_accepted"] = "x"
+
+
+async def test_an_unreadable_answer_at_the_decline_costs_that_answer_alone():
+    engine, case, _metas = await _hold(_offers(_m0), [((), N), ((), D | A)])
+    _unreadable(case)
+    case, _notices = await _end(engine, case, "decline")
+    assert _rec(case)["offers"][0][2:4] == ("rejected", 5)
+    assert case.progress.relief_declined_in_turn == 5
+    assert case.turn_history[-1].validation_repairs == [
+        "Held mitigation_accepted from turn 5 could not be read"
+    ]
+
+
+async def test_an_unreadable_answer_in_a_dropped_bundle_costs_that_answer_alone():
+    engine, case, _metas = await _hold(_offers(_m0), [((), N), ((), D | A)])
+    _unreadable(case)
+    meta: dict = {}
+    case.current_turn = 6
+    await confirm_revision(engine.responses, case, meta, via=AnswerVia.CLICK)
+    assert case.progress.relief_declined_in_turn == 5
+    assert meta["validation_repairs"] == [
+        "Staged cause work from turn 5 could not be replayed",
+        "Held mitigation_accepted from turn 5 could not be read",
+    ]
+
+
+async def test_a_held_acceptance_on_a_problem_found_never_present_is_refused():
+    """The same answer on a live turn on a false-alarm finding registers
+    nothing; held over a revision the user declines, it registers nothing
+    either. The decline beside it records on both."""
+
+    def _found_never_present():
+        engine, case = revision._engine(), revision._case(ProblemStatus.VERIFIED)
+        case.proposed_actions.append(_m0())
+        case.progress.problem_status = ProblemStatus.INVALIDATED
+        return engine, case
+
+    engine, live = _found_never_present()
+    live.current_turn = 5
+    await revision._apply(engine, live, _DSU(milestones=MilestoneUpdates(**D, **A)))
+
+    engine, case = _found_never_present()
+    await revision._apply(engine, case, revision._revision_turn_with_cause_work())
+    assert pending_revision(case).prior_status == ProblemStatus.INVALIDATED
+    case.current_turn = 5
+    await revision._apply(engine, case, _DSU(milestones=MilestoneUpdates(**D, **A)))
+    meta: dict = {}
+    case.current_turn = 6
+    apply_held_relief_all(case, decline_revision(case, via=AnswerVia.CLICK), meta)
+
+    assert case.progress.problem_status == ProblemStatus.INVALIDATED
+    assert _rec(case) == _rec(live)
+    assert case.progress.relief_declined_in_turn == 5
+    assert [(e["code"], e["params"]) for e in meta[DECISIONS_KEY]] == [
+        (
+            NoticeCode.SIGNALS_ON_INVALIDATED_PROBLEM,
+            {"signals": ["mitigation_accepted"]},
+        )
+    ]
+
+
+@pytest.mark.parametrize("answer", [A, D | A], ids=["accepted", "declined"])
+async def test_the_replay_discards_an_answer_held_after_a_dropped_workaround(answer):
+    """A dropped bundle held a workaround: the acceptance a later bundle holds
+    may name it, so it is not recorded and the pre-hold offer stays pending.
+    A decline beside it is."""
+    steps = [((), N), ((_workaround,), N), ((), answer)]
+    engine, case, _metas = await _hold(_offers(_m0), steps)
+    pending_revision(case).staged[1].updates["solutions_to_add"][0][
+        "solution_type"
+    ] = "x"
+    meta: dict = {}
+    case.current_turn = 7
+    await confirm_revision(engine.responses, case, meta, via=AnswerVia.CLICK)
+
+    (offer,) = _mitigations(case)
+    assert offer.state == ("rejected" if answer is not A else "pending")
+    assert case.progress.relief_declined_in_turn == (6 if answer is not A else None)
+    assert case.progress.mitigation is None or not case.progress.mitigation.accepted
+    assert (
+        "SYSTEM: mitigation_accepted from turn 6 not recorded: held with a "
+        "workaround that was discarded with the revision. Send it again if it "
+        "still holds."
+    ) in _feedback(meta)
+
+
+async def test_a_held_verification_reads_a_bound_row_recorded_after_it():
+    """Invariant 2, as amended: the verification held at 5 is decided at the
+    replay on the rows then on record, a bound relief recorded at 6 among
+    them, and dated at 5."""
+    engine, case, _metas = await _hold(_attempted, [((), N), ((), V)])
+    case.current_turn = 6
+    shown = pending_revision(case).evidence_ids[0]
+    await revision._apply(engine, case, _DSU(evidence_to_add=[_relief(case, 6, shown)]))
+    assert not case.progress.mitigation.verified, "premise: the hold wrote nothing"
+    await _confirm(engine, case, 7)
+    record = case.progress.mitigation
+    assert (record.verified, record.completed_at_turn) == (True, 5)

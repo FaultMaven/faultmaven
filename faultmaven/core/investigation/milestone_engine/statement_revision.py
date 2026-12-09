@@ -42,11 +42,13 @@ from faultmaven.utils.exception_name import exception_log_name
 
 from .stage_gates import (
     CARRIED_FIX_KEY,
+    RELIEF_ANSWERS,
     REPLAY_HELD_SINCE_KEY,
     REPLAYED_DECISION,
     _add_system_feedback,
     _may_be_workaround,
     apply_held_relief,
+    discards_mitigation,
     merge_decisions,
     merge_system_notices,
 )
@@ -150,7 +152,8 @@ async def confirm_revision(
     acceptance (``held_fix``) is handed to the stage gate, which registers it
     stamped at that turn and decides nothing again (#2105); a bundle that no
     longer validates is dropped with it, its relief answers applied from the
-    raw bundle in its place in the order (``apply_held_relief``, #3336).
+    raw bundle in its place in the order (``apply_held_relief``, #3336), and
+    a later bundle's mitigation answers are discarded as its are.
     """
     pending = commit_revision(case, via=via)
     await responses.kb_prefetcher.prefetch_symptom(case, pending.text)
@@ -179,6 +182,11 @@ async def confirm_revision(
             dropped.append(bundle)
             apply_held_relief(case, bundle, metadata, discarded=dropped)
             continue
+        milestones = bundle.updates.get("milestones")
+        if discards_mitigation(milestones, dropped, bundle.turn, metadata):
+            updates.milestones = updates.milestones and updates.milestones.model_copy(
+                update=dict.fromkeys(RELIEF_ANSWERS[:3])
+            )
         bundle_metadata: dict[str, Any] = {
             "milestones_completed": [],
             # The staged list is positional (``evidence_slots``); the rows that
