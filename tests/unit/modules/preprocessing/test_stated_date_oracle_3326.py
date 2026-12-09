@@ -5,8 +5,9 @@ a stamp directly after a recognised key that is not a record time key (#3321),
 or after a ``STATED_DATE_LEADS`` entry (#3326). Each row is one line of a real
 tool's output: ``R`` a record stamp, ``D`` a date the line states. ``reads`` is
 whether the observation path reads a time from it, ``date`` the calendar date
-of the stamp it reads, or of the one it refuses, as the default path reads it
-(month and day for a stamp with no year), and ``note`` says why for a
+the default path reads (month and day where that stamp states no year); where
+the observation path reads, it reads the same date, compared by month and day
+only where its own stamp states no year. ``note`` says why for a
 row that is not an ``R`` that reads or a ``D`` refused: a tie-break, the
 residual (with an ``R`` row whose text before the stamp has the same shape,
 where the table holds one), the #3339 class.
@@ -228,7 +229,7 @@ ROWS = [
     ('since past the margin', 'D', "since" + " " * 70 + S, True, '2026-12-06', 'residual: the entry is not among the 64 characters before the stamp'),
     ('since at the margin edge', 'D', "x" + "since" + " " * 59 + S, True, '2026-12-06', 'residual: the entry starts at the edge of the 64 characters, with more line before it'),
     # Decided (#3326, PR #3348 review F2): the line's own record stamp, same instant.
-    ('systemctl status and journal on one line', 'R', "Active: active (running) since Mon 2026-11-30 12:54:58 UTC; Nov 30 12:54:58 metrics-01 systemd[1]: Started app.service.", True, '11-30', 'the journal stamp after a refused since'),
+    ('systemctl status and journal on one line', 'R', "Active: active (running) since Mon 2026-11-30 12:54:58 UTC; Nov 30 12:54:58 metrics-01 systemd[1]: Started app.service.", True, '2026-11-30', 'the journal stamp after a refused since'),
     # The #3339 review's class: a line-start record stamp that loses to a later number.
     ('yyyy/mm/dd, then a byte count', 'R', "2026/12/06 17:54:17 processed 1500000000 bytes", True, '2017-07-14', 'pattern priority: epoch_s outranks yyyy_slash_mmdd (#3339)'),
     ('yyyy/mm/dd, then an id', 'R', "2026/12/06 17:54:17 GET /api?id=1733500000 502", True, '2024-12-06', 'pattern priority: epoch_s outranks yyyy_slash_mmdd (#3339)'),
@@ -261,17 +262,18 @@ def _date(reading) -> str | None:
 )
 def test_the_observation_reading_of_each_line(line, reads, date):
     reading = extract_time_range_ts(line, allow_stated_dates=False)
-    assert _date(reading) == (date if reads else None)
+    yearless = "noyear" in (reading[2] or "")
+    assert _date(reading) == ((date[-5:] if yearless else date) if reads else None)
 
 
-def test_the_default_path_reads_every_line():
-    """The displayed range reads every timestamp: the observation path's date
-    where it reads one, and the refused stamp's own date where it does not. A
-    date with no year matches any year."""
-    for label, _, line, _, date, _ in ROWS:
-        got = _date(extract_time_range_ts(line))
-        assert got == date or len(date) == 5 and got[5:] == date, label
-        assert (date is None) is (label in UNREAD_ON_BOTH), label
+@pytest.mark.parametrize(
+    "label, line, date", [(r[0], r[2], r[4]) for r in ROWS], ids=[r[0] for r in ROWS]
+)
+def test_the_default_path_reading_of_each_line(label, line, date):
+    """The displayed range reads every timestamp: the stamp the observation
+    path reads where it reads one, and the refused stamp where it does not."""
+    assert _date(extract_time_range_ts(line)) == date
+    assert (date is None) is (label in UNREAD_ON_BOTH)
 
 
 def test_every_row_but_a_plain_reading_says_why():

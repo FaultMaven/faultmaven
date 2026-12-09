@@ -310,17 +310,25 @@ def test_a_stated_date_lead_reads_at_most_the_margin(monkeypatch, shape):
 
 
 def test_the_passed_time_read_stays_in_the_scanned_windows(monkeypatch):
-    """#3326: 110 long lines of stated dates only, each read within a window."""
+    """#3326: 110 long lines of stated dates only, all read, each within a
+    window."""
     reads: list[int] = []
+    lines: list[str] = []
     monkeypatch.setattr(
         utils,
         "_TS_PATTERNS",
         [(name, _Recording(p, reads)) for name, p in utils._TS_PATTERNS],
     )
+    read_line = utils._extract_timestamp_with_source
+    monkeypatch.setattr(
+        utils,
+        "_extract_timestamp_with_source",
+        lambda line, **kw: lines.append(line) or read_line(line, **kw),
+    )
     content = "\n".join([STATED["a long line of key: labels"](180_000)] * 110)
 
     assert not utils.a_scanned_line_reads_a_time(content)
-    assert 0 < max(reads) <= WHOLE
+    assert 0 < max(reads) <= WHOLE and len(lines) == 110
 
 
 @pytest.mark.parametrize("at, found", [(9, True), (10, False), (200, True)])
