@@ -75,6 +75,8 @@ ROWS = [
     ('syslog-shaped stamp in the agent', _access(*UTC, '"GET / HTTP/1.1" 200 9 "-" "probe/1 Dec  1 00:00:00"'), (A, B, 'clf_zoned'), (A, B, 'clf')),
     # The limit: a prefix stamp that starts before the access-log stamp is read, as on main.
     ('kubectl logs --prefix --timestamps', KUBECTL.format(4) + '\n' + KUBECTL.format(5), (A, B, 'iso8601_t_zoned'), (A, B, 'iso8601_t')),
+    ('BSD syslog prefix, ISO stamp in the request', 'Dec  6 17:54:17 web1 nginx: 10.0.0.1 - - [06/Dec/2026:17:00:00 +0000] "GET /x?since=2026-12-01T00:00:00Z HTTP/1.1" 200 9', ('12-06 17:54:17', None, 'syslog_bsd_noyear'), ('12-06 17:54:17', None, 'syslog_bsd_noyear')),
+    ('ISO space prefix, ISO T stamp in the request', '2026-12-06 17:54:17 web1 10.0.0.1 - - [06/Dec/2026:17:00:00 +0000] "GET /x?since=2026-12-01T00:00:00Z HTTP/1.1" 200 9', (A, None, 'iso8601'), (A, None, 'iso8601')),
     ('RFC 5424', '<134>1 2026-12-06T17:54:17Z lb1 haproxy 123 - - 10.0.1.2:33317 [06/Dec/2026:17:00:00.655] fe be/s1 0/0/0/1/1 200 512', (A, None, 'iso8601_t_zoned'), (A, None, 'iso8601_t')),
     ('haproxy through syslog', 'Dec  6 17:54:17 lb1 haproxy[123]: ' + HAPROXY.format('17:54:17'), ('12-06 17:54:17', None, 'syslog_bsd_noyear'), ('12-06 17:54:17', None, 'syslog_bsd_noyear')),
     ('nginx through syslog', f'Dec  6 17:54:17 web1 nginx: 10.0.0.1 - - [06/Dec/2026:17:54:17 +0000] {GET}', ('12-06 17:54:17', None, 'syslog_bsd_noyear'), ('12-06 17:54:17', None, 'syslog_bsd_noyear')),

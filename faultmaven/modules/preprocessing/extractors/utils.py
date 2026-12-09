@@ -546,7 +546,8 @@ _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 _BARE_INTEGER_PATTERNS = frozenset({"epoch_ms", "epoch_s"})
 
 #: The patterns ranked above ``clf`` that it yields to only when their stamp
-#: starts before it on the line (design spec §2.7, #3345).
+#: starts before it on the line (design spec §2.7, #3345). ``healthapp`` is
+#: listed for completeness: it matches only at column 0, so it always starts first.
 _CLF_YIELDS_TO = frozenset({"iso8601_t", "iso8601", "healthapp", "syslog_bsd"})
 _CLF = dict(_TS_PATTERNS)["clf"]
 
@@ -739,8 +740,8 @@ def _extract_timestamp_with_source(
         if name in _CLF_YIELDS_TO and m.start() >= 20:
             c = _window_search(_CLF, line, window, stated)
             first = c if c and c.start() < m.start() else None
-            if first and (read := _clf(first, not allow_stated_dates)):
-                return read
+            if first and _clf(first, not allow_stated_dates):
+                continue  # past ``name``: ``clf`` reads at its own rank
         try:
             if name in ("iso8601_t", "iso8601"):
                 dt = datetime.fromisoformat(m.group("core"))
@@ -862,10 +863,11 @@ def _zoned(dt: datetime, zone: str | None, name: str, applied: bool):
 
 
 def extract_timestamp(line: str) -> datetime | None:
-    """Extract the first recognisable timestamp from *line*.
+    """Extract the first recognisable timestamp from *line*, in
+    ``_TS_PATTERNS`` order but for ``clf``'s exception (design spec §2.7).
 
-    Supports ISO-8601 (with/without ``T``), syslog BSD, epoch seconds,
-    epoch milliseconds, and the compact log4j/Hadoop variants. Returns
+    Supports ISO-8601 (with/without ``T``), syslog BSD, the Common Log Format,
+    epoch seconds, epoch milliseconds, and the compact log4j/Hadoop variants. Returns
     ``None`` when no pattern matches. Callers that also need the
     matched pattern name should call ``_extract_timestamp_with_source``.
     """
