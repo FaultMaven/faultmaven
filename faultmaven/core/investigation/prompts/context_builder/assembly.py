@@ -837,8 +837,8 @@ def system_feedback_block(
     and over any record not carrying it, such as a SKIPPED placeholder that
     ``Case.reconcile_turn_sequence`` backfilled for an interrupted turn. A
     forwarded record with no single origin (one that also holds its own turn's
-    notices, #3343) is headed "FROM EARLIER TURNS"; its own notices name their
-    turn in their text (``error-handling-and-recovery.md``, #1688).
+    notices, #3343) is headed "FROM EARLIER TURNS"
+    (``error-handling-and-recovery.md``, #1688).
 
     The notices render whole, in record order (prepended first, then
     chronological), until the next would take the block over ``max_tokens``

@@ -45,6 +45,7 @@ from .response_synthesis import is_agent_response_synthesized
 from .stage_gates import (
     SYSTEM_NOTICE_KEYS,
     _add_system_feedback,
+    _drop_system_notice,
     _refresh_working_conclusion,
     fix_cause,
     merge_decisions,
@@ -91,7 +92,8 @@ def drop_unrendered_tokens(case, metadata: dict) -> None:
             case.current_turn,
             len(leftover),
         )
-        metadata["system_notices"] = [n for n in notices if not is_token(n)]
+        for token in leftover:  # the channel's remover keeps the head count
+            _drop_system_notice(metadata, token)
 
 
 def record_turn(case, metadata: dict, inputs: TurnRecordInputs) -> None:

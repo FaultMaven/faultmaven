@@ -91,7 +91,7 @@ def recorded_notices(notices: list[str]) -> list[str]:
         return kept
     dropped = len(kept) - (MAX_SYSTEM_NOTICES - 1)
     return kept[: MAX_SYSTEM_NOTICES - 1] + [
-        f"[{dropped} more notices from this turn dropped at the record]"
+        f"[{dropped} more notices dropped at the record]"
     ]
 
 
