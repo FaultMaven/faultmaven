@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from faultmaven.infrastructure.security import secret_patterns
 from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
@@ -16,7 +17,12 @@ from faultmaven.infrastructure.security.secret_patterns import (
     is_reference,
     redact_spans,
 )
-from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
+from tests.unit.infrastructure.security.grammar_corpus import (
+    ROWS,
+    covered,
+    failing_shapes,
+    occurrences,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -76,6 +82,23 @@ READ = [
     ('password: \\"hunter2\\"}[REDACTED]S3cret', ["hunter2"]),
     ('password: \\"hunter2\\",{S3cret!', ["hunter2"]),
     ('password: \\"yes\\","token":"abc123xyz"', ["abc123xyz"]),
+    # A key whose word opens a string takes the string's rest, judged as a
+    # quoted value's content; a tail that does not delimit makes one run.
+    ('"Env": ["MYSQL_ROOT_PASSWORD=no way out", "X=1"]', ["no way out"]),
+    ("env=['PASSWORD=a b', 'X=1']", ["a b"]),
+    ('{"msg": "password: x"}', ["x"]),
+    ('echo "TOKEN=${{ secrets.T }}" >> f', []),
+    ('"password=a b"cd', ['a b"cd']),
+    # A quoted key opens no string, and a key inside one does not start it.
+    ('{"password" : abc, "user": "bob"}', ["abc,"]),
+    ('msg="user=bob password=hunter2 battery" x', ["hunter2"]),
+    # A JSON member's literal ends at its member; anything else is a run.
+    ('{"password_set":true,"token":null}', []),
+    ('{"password":12,"b":"c"}', ["12"]),
+    ('{"token":<TOKEN_ab12>,"a":1}', []),
+    ('{"token":nullx,"a":1}', ['nullx,"a":1}']),
+    ('"token":true,S3cret"', ['true,S3cret"']),
+    ('{"pwd":x]y}', ["x]y}"]),
 ]
 
 
@@ -98,3 +121,29 @@ def test_a_mark_is_a_reference_and_an_authors_bracketed_word_is_not():
     assert is_reference("[k8s_secret]")
     assert is_reference("[REDACTED:password]")
     assert not is_reference("[db_password]")
+
+
+def test_feeding_the_old_lookahead_back_fails_the_corpus(monkeypatch):
+    """#3272's pin: before S2a a value was exempt when an exempt shape began
+    it, a lookahead at the value's start (`password: "no way out"` was the
+    status word `no`). Fed back as a judge of the value's first word, it
+    leaves corpus secrets in clear; the judge of the whole value leaves
+    none."""
+    judge = secret_patterns._exempt_content
+
+    def first_word(value, match, quoted, index):
+        return judge((value.split() or [value])[0], match, quoted, index)
+
+    def leaking():
+        return [
+            row.text
+            for row in ROWS
+            if row.secrets
+            and not row.known
+            and occurrences(row.text, row.secrets)
+            - covered(find_redaction_spans(row.text, SECRET_PATTERNS))
+        ]
+
+    assert leaking() == []
+    monkeypatch.setattr(secret_patterns, "_exempt_content", first_word)
+    assert 'password: "no way out".' in leaking()

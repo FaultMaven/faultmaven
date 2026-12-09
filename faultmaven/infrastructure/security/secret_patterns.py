@@ -333,15 +333,20 @@ _DELIMITING_TAIL = (
 #: A JSON-escaped quote (`\"`), by escape depth: a deeper `\\\"` is content,
 #: a bare `"` leaves it unclosed; `\'` is not a quote.
 _ESCAPED_QUOTED = r"""\\"(?P<escaped>(?:\\\\\\[^\r\n]|\\[^"\r\n]|[^\\"\r\n])*+)\\\""""
-#: `"` or `'`, a backslash escaping the next character. Or, after a key
-#: whose word opens a string (``_opens_a_string``: `"PASSWORD=no way out"`),
-#: the rest of that string: no quote or backslash, closed by the opening
-#: quote. A quoted key (`"password": x`) opens none.
+#: A quoted value: `"` or `'`, a backslash escaping the next character;
+#: shell ANSI-C `$'…'`, the same; typographic `“…”` or `‘…’`, no escapes.
+#: Or, after a key whose word opens a string (``_opens_a_string``:
+#: `"PASSWORD=no way out"`), the rest of that string: no quote or
+#: backslash, closed by the opening quote. A quoted key (`"password": x`)
+#: opens none. Each form is an empty group the body and the close test.
 _QUOTED = (
-    r"""(?:(?P<vq>["'])|(?(dq)|(?(dqc)|(?(sq)|(?(sqc)|(?!)))))(?=[^"'\\\r\n]))"""
+    r"""(?:(?P<vq>["'])|\$'(?P<ansi>)|\u201c(?P<curly>)|\u2018(?P<curly1>)"""
+    r"""|(?(dq)|(?(dqc)|(?(sq)|(?(sqc)|(?!)))))(?=[^"'\\\r\n])(?P<opened>))"""
     r"""(?P<quoted>(?(vq)(?:\\[^\r\n]|(?!(?P=vq))[^\\\r\n])*+"""
-    r"""|(?(dq)[^"\\\r\n]++|(?(dqc)[^"\\\r\n]++|[^'\\\r\n]++))))"""
-    r"""(?(vq)(?P=vq)|(?(dq)"|(?(dqc)"|')))"""
+    r"""|(?(ansi)(?:\\[^\r\n]|[^\\'\r\n])*+|(?(curly)[^\u201d\r\n]*+"""
+    r"""|(?(curly1)[^\u2019\r\n]*+|(?(dq)[^"\\\r\n]++|(?(dqc)[^"\\\r\n]++"""
+    r"""|[^'\\\r\n]++)))))))"""
+    r"""(?(vq)(?P=vq)|(?(ansi)'|(?(curly)\u201d|(?(curly1)\u2019|(?(dq)"|(?(dqc)"|'))))))"""
 )
 #: A bracketed one-line list: marks, quoted elements and other characters
 #: up to the first `]` outside them. A quote that does not close on the line,
@@ -506,7 +511,7 @@ def _keys(keywords: str, after: str = r"[_-]?") -> Tuple[str, str, str]:
     for a suffix pattern's (``_suffixed_key``)."""
     key = rf"(?:{keywords})"
     bare = (
-        rf"(?:{_opens_a_string('dq', 'sq', range(1))}|(?<![A-Za-z0-9_])"
+        rf"(?:(?={key}){_opens_a_string('dq', 'sq', range(_OPENED_WORD + 1))}|(?<![A-Za-z0-9_])"
         rf"|{ESCAPE_BOUNDARY}){key}{after}"
     )
     compound = (
@@ -529,9 +534,9 @@ def _opens_a_string(double: str, single: str, widths: range) -> str:
     Else nothing matches."""
 
     def behind(quote: str) -> str:
-        return "|".join(rf"(?<={quote}[A-Za-z0-9_]{{{n}}})" for n in widths)
+        return "|".join(rf"(?<={quote}[\w.-]{{{n}}})" for n in widths)
 
-    word = r"""(?=[A-Za-z0-9_-]*+(?!["']))"""
+    word = r"""(?=[^\s"'=:]*+(?!["']))"""
     return rf"""(?:(?:{behind('"')}){word}(?P<{double}>)|(?:{behind("'")}){word}(?P<{single}>))"""
 
 
@@ -550,7 +555,8 @@ def _suffixed_key(keywords: str, descriptive: str) -> str:
 #: The groups the judge reads; a pattern's indices are read once
 #: (``_judge_index``), a group it lacks as 0.
 _JUDGE_GROUPS = ("delimited", "escaped", "quoted", "listed", "secret",
-                 "counted", "numbered", "path_guard", "k8s_guard")  # fmt: skip
+                 "counted", "numbered", "path_guard", "k8s_guard",
+                 "opened")  # fmt: skip
 
 
 #: ``_judge_index``'s reading of each pattern, by identity: a pattern's hash
@@ -603,7 +609,7 @@ def _exempt_content(
         return True
     if _WHOLE_EXEMPT.fullmatch(value) or (quoted and _WHOLE_SPACED.fullmatch(value)):
         return True
-    counted, numbered, path_guard, k8s_guard = index[5:]
+    counted, numbered, path_guard, k8s_guard = index[5:9]
     if _WHOLE_COUNT.fullmatch(value):
         return bool(counted and match.start(counted) != -1) or bool(
             numbered and match.start(numbered) == -1
@@ -653,18 +659,7 @@ def _exempt(match: "re.Match[str]", index: Optional[Tuple[int, ...]] = None) -> 
     start, end = _span_of(match, index)
     value = match.string[start:end]
     if match.start(index[0]) == -1:
-        bare = value.rstrip(_RUN_PUNCTUATION)
-        if bare == value:
-            return bool(value) and _exempt_content(value, match, False, index)
-        tail = value[len(bare) :]
-        for take in range(_SHAPE_CLOSERS + 1):
-            if take and tail[take - 1 : take] not in (")", "]", "}"):
-                break
-            if (bare or take) and _exempt_content(
-                bare + tail[:take], match, False, index
-            ):
-                return True
-        return _exempt_content(value, match, False, index)
+        return _exempt_run(value, match, False, index)
     if index[3] and match.start(index[3]) != -1:
         if not value.strip() or _WHOLE_BRACKET_MARK.fullmatch(
             match.string[start - 1 : end + 1]
@@ -675,7 +670,30 @@ def _exempt(match: "re.Match[str]", index: Optional[Tuple[int, ...]] = None) -> 
             for element, quoted in _elements(value)
             if element or quoted
         )
+    if index[9] and match.start(index[9]) != -1:
+        return _exempt_run(value, match, True, index)
     return _exempt_content(value, match, True, index)
+
+
+def _exempt_run(
+    value: str, match: "re.Match[str]", quoted: bool, index: Tuple[int, ...]
+) -> bool:
+    """Whether a run is exempt: whole, or less its trailing punctuation
+    (``_RUN_PUNCTUATION``), or with up to ``_SHAPE_CLOSERS`` of it when each
+    is a `)`, `]` or `}` a shape ends with. An opened string's rest is judged
+    so too, ``quoted``: it ends a sentence (`"api_key: missing."`)."""
+    bare = value.rstrip(_RUN_PUNCTUATION)
+    if bare == value:
+        return bool(value) and _exempt_content(value, match, quoted, index)
+    tail = value[len(bare) :]
+    for take in range(_SHAPE_CLOSERS + 1):
+        if take and tail[take - 1 : take] not in (")", "]", "}"):
+            break
+        if (bare or take) and _exempt_content(
+            bare + tail[:take], match, quoted, index
+        ):
+            return True
+    return _exempt_content(value, match, quoted, index)
 
 
 def _keyed_secret(
