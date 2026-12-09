@@ -590,6 +590,10 @@ def test_without_the_added_reading_every_span_is_mains(patterns, monkeypatch):
     texts = [
         _escaped(t, d) for t in (_EVENT, "DB_PASS=hunter2 password: x") for d in (0, 1)
     ]
+    texts += [  # each reaches a swallowed view: raw, and at a decoded level
+        "pwd2:\n  10.0.0.5none/--SMTP_PASS-: '<a>",
+        '{"log": "a b_10.0.0.5PASSCODE:mysql -u root -phunter2\\", \\""}',
+    ]
     full = [find_redaction_spans(t, patterns) for t in texts]
     monkeypatch.setattr(secret_patterns, "_ADDED_WORDS", (re.compile("(?!)"),))
     assert [find_redaction_spans(t, patterns) for t in texts] == [
