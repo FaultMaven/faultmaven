@@ -3006,9 +3006,8 @@ def test_the_second_view_finds_each_line_end_once():
     test's sizes."""
     text = "pwd=pwd= x " * 4000
     spans = find_redaction_spans(text, SANITIZER_PATTERNS)
-    keys, view = secret_patterns._keys_in(text)
     _CountingText.covered = 0
-    secret_patterns._opened(_CountingText(text), SANITIZER_PATTERNS, spans, keys, view)
+    secret_patterns._opened(_CountingText(text), SANITIZER_PATTERNS, spans)
     assert 0 < _CountingText.covered <= 2 * len(text), _CountingText.covered
 
 

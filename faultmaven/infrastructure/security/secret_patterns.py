@@ -2076,15 +2076,20 @@ def find_redaction_spans(
     is done, one view of the text is read too: each span's part before the
     last trigger in it is a stand-in (``_swallowed``), and what that view
     reads is merged into the result, never fed back into its rounds, so every
-    character it covers stays covered, a span typed as its first. A key at a
-    span's first character, one glued to it by a word character included
-    (``abc.password:``), is read in a second view (``_opened``, #3311).
-    Each decoded level is read by that view too, apart from main's reading
-    (``_swallowed_decoded``), and what it adds is merged the same way.
+    character it covers stays covered, a span typed as its first. Each
+    decoded level is read by that view too, apart from main's reading
+    (``_swallowed_decoded``), and what it adds is merged the same way. A key
+    at a span's first character, one glued to it by a word character
+    included (``abc.password:``), is read in a second view (``_opened``,
+    #3311), raw and at each decoded level, merged last: everything before it
+    settles as it would without it, and each merge after keeps what it is
+    given whole, so the second view never costs a character.
     """
     spans = _swallowed(text, patterns, _find(text, patterns, 0))
     with decoding_kept():
-        return _joined(text, patterns, spans, _swallowed_decoded(text, patterns, 0))
+        first, second = _swallowed_decoded(text, patterns, 0)
+        spans = _opened(text, patterns, _joined(text, patterns, spans, first))
+        return _joined(text, patterns, spans, second) if second else spans
 
 
 def _find(
@@ -2224,11 +2229,10 @@ def _swallowed(
     written as ``_masked`` writes a stand-in, then a blank (``<XX…X> ``), so a
     key a value run swallowed is a key again and nothing reads the stand-in. What the view finds from the first such key
     on adds, naming a value. A text holding fewer than two triggers, or no
-    such key and no key starting a span, is not read again. The triggers are
-    the shipped grammar's, whatever ``patterns`` declares, so a set's own stay
-    a cost (``_detect``): an ungated set finds what its gated one does. A key
-    that starts a span is read in a second view, after the first has settled
-    (``_opened``)."""
+    such key, is not read again. The triggers are the shipped grammar's,
+    whatever ``patterns`` declares, so a set's own stay a cost (``_detect``):
+    an ungated set finds what its gated one does. A key that starts a span is
+    the second view's (``_opened``)."""
     if not spans or not _may_swallow(text):
         return spans
     keys, view = _keys_in(text)
@@ -2246,15 +2250,11 @@ def _swallowed(
     if pieces:
         found = _read("".join(pieces) + text[position:], patterns, [], set())
         spans = _joined(text, patterns, spans, [f for f in found if f.start >= first])
-    return _opened(text, patterns, spans, keys, view)
+    return spans
 
 
 def _opened(
-    text: str,
-    patterns: Sequence[RedactionPattern],
-    spans: List[RedactionSpan],
-    keys: Any,
-    view: str,
+    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
 ) -> List[RedactionSpan]:
     """``spans`` settled with what a second view adds (#3311): a key that
     starts a span is a key again when the span is the whole value run of a key
@@ -2266,8 +2266,13 @@ def _opened(
     read: their value is on a line the view does not hold. A read stands only
     from the first such key of its line on, short of the line's end (a
     ``\r`` before its newline included), and where it touches at most one
-    span, so every span the first view made stands, typed as it was. The
-    spans read are those the first view settled."""
+    span, a read ending in a blanked separator touching the span after it;
+    so every span it is given stands. ``spans`` are settled: the second view
+    is merged last (``find_redaction_spans``). A text holding fewer than two
+    triggers is not read again."""
+    if not spans or not _may_swallow(text):
+        return spans
+    keys, view = _keys_in(text)
     regions: List[List[Any]] = []  # [start, end, blanks]
     newline = -1  # the line end at or after the last span's end: one search a line
     for span in spans:
@@ -2301,16 +2306,18 @@ def _opened(
         begins.append(at)
         at += len(lines[-1]) + len(_BETWEEN)
     found: List[RedactionSpan] = []
+    ends = [span.end for span in spans]
     for f in _read(_BETWEEN.join(lines), _on_a_line(patterns), [], set()):
         index = bisect.bisect_right(begins, f.start) - 1
         start, end, blanks = regions[index]
         a, b = f.start - begins[index] + start, f.end - begins[index] + start
-        if a >= end or b > end + 1:  # in or past the line's end
+        if a >= end or b > end + 1 or a < blanks[0][1]:  # past the line's end
             continue
-        if a >= blanks[0][1]:
+        # A read ending in a blank the view wrote is glued to the key after it.
+        blank = bisect.bisect_right(blanks, (b, len(text))) - 1
+        reach = blanks[blank][1] if blank >= 0 and b <= blanks[blank][1] else b
+        if not _bridges(spans, ends, a, reach):
             found.append(RedactionSpan(a, min(b, end), f.entity_type))
-    ends = [span.end for span in spans]
-    found = [f for f in found if not _bridges(spans, ends, f.start, f.end)]
     return _joined(text, patterns, spans, found) if found else spans
 
 
@@ -2362,20 +2369,27 @@ def _joined(
 
 def _swallowed_decoded(
     text: str, patterns: Sequence[RedactionPattern], level: int
-) -> List[RedactionSpan]:
+) -> Tuple[List[RedactionSpan], List[RedactionSpan]]:
     """What ``_swallowed`` adds to ``_find`` at each decoded level of ``text``,
-    mapped to raw (``_mapped``). A level holding under two triggers adds
-    nothing, so it is not read; the levels below it still are."""
+    then what ``_opened`` adds to that, each mapped to raw (``_mapped``). A
+    level holding under two triggers adds nothing, so it is not read; the
+    levels below it still are."""
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
-        return []
+        return [], []
     decoded, starts, pieces = _decoded(text)
     view: List[RedactionSpan] = []
+    second: List[RedactionSpan] = []
     if _may_swallow(decoded):
         spans = _find(decoded, patterns, level + 1)
         found = _swallowed(decoded, patterns, spans)
+        opened = _opened(decoded, patterns, found)
         view = [] if found is spans else found
-    below = _swallowed_decoded(decoded, patterns, level + 1)
-    return _mapped(view + below, starts, pieces)
+        second = [] if opened is found else opened
+    below, below_second = _swallowed_decoded(decoded, patterns, level + 1)
+    return (
+        _mapped(view + below, starts, pieces),
+        _mapped(second + below_second, starts, pieces),
+    )
 
 
 def _read(

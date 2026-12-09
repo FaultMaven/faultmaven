@@ -17,6 +17,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     SECRET_PATTERNS,
     find_redaction_spans,
 )
+from tests.unit.infrastructure.security.grammar_corpus import corpus_texts
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -93,18 +94,46 @@ LINES = [
     ("pwd=pwd= >12", ">12"),
 ]
 
-#: Main left ``hunter2`` in clear, and so does the second view: its named
-#: limits (the design doc's "swallowed-key view").
+#: (text, value): main left the value in clear, and so does the second view:
+#: its named limits (the design doc's "swallowed-key view").
 STAYS_IN_CLEAR = [
     # The span holds a quote, so it does not run to the next blank.
-    'x.password:"password" = hunter2',
+    ('x.password:"password" = hunter2', "hunter2"),
     # A value on the line after the reopened key's ``=``.
-    "user_token=token=\n  hunter2\n",
+    ("user_token=token=\n  hunter2\n", "hunter2"),
     # A key behind a non-word character or an escape is the first view's,
     # which stands in the private key's header.
-    f"a_secret=>AWS_SECRET_ACCESS_KEY: {_PEM}hunter2",
-    f'user_token="password": {_PEM}hunter2',
-    f"a_secret:\\tAWS_SECRET_ACCESS_KEY: {_PEM}hunter2",  # a literal ``\\t``
+    (f"a_secret=>AWS_SECRET_ACCESS_KEY: {_PEM}hunter2", "hunter2"),
+    (f'user_token="password": {_PEM}hunter2', "hunter2"),
+    (f"a_secret:\\tAWS_SECRET_ACCESS_KEY: {_PEM}hunter2", "hunter2"),  # ``\\t``
+    # A read that would join two spans.
+    ('user_token=token:"hunter2 password=abc hunter3"', "hunter3"),
+]
+
+#: (text, value): main covers the value, and so does the second view, which
+#: is merged last, so no reading after it loses what it would have read (a
+#: second-view span over ``secret:password\":`` kept the decoded join from
+#: reading that key under a first build of this fix).
+MERGED_LAST = [
+    (
+        'user_token=token: token=\\pass\\nsecret:password\\": !pass"S3cretValue9',
+        "S3cretValue9",
+    ),
+    (
+        'passwd=passwd =secret=\\pass\\nsecret:password\\": !pass";S3cretValue9',
+        "S3cretValue9",
+    ),
+]
+
+#: (text, spans main gives): a read the second view ends in a separator it
+#: blanked touches the span after it, so it joins no two spans, and each
+#: stands as typed.
+TYPED_AS_MAIN = [
+    ('passwd=passwd:" "token:secret', [("PASSWORD", 7, 15), ("TOKEN", 23, 29)]),
+    (
+        "pwd=pwd:' 'api_key:AKIAABCDEFGHIJKLMNOP",
+        [("PASSWORD", 4, 9), ("AWS_ACCESS_KEY", 19, 39)],
+    ),
 ]
 
 
@@ -130,11 +159,38 @@ def test_a_value_under_a_reopened_key_is_read(text, value, patterns):
 
 
 @pytest.mark.parametrize("patterns", _SETS)
-@pytest.mark.parametrize("text", STAYS_IN_CLEAR)
-def test_the_named_limits_leave_the_value_in_clear(text, patterns):
-    assert not _covered(text, find_redaction_spans(text, patterns)) & set(
-        range(text.index("hunter2"), text.index("hunter2") + 7)
-    )
+@pytest.mark.parametrize("text,value", STAYS_IN_CLEAR)
+def test_the_named_limits_leave_the_value_in_clear(text, value, patterns):
+    start = text.index(value)
+    spans = find_redaction_spans(text, patterns)
+    assert not _covered(text, spans) & set(range(start, start + len(value)))
+
+
+@pytest.mark.parametrize("patterns", _SETS)
+@pytest.mark.parametrize("text,value", MERGED_LAST)
+def test_a_reading_after_the_second_view_keeps_what_it_reads(text, value, patterns):
+    assert _holds(text, value, find_redaction_spans(text, patterns))
+
+
+@pytest.mark.parametrize("patterns", _SETS)
+@pytest.mark.parametrize("text,spans", TYPED_AS_MAIN)
+def test_a_read_ending_in_a_blanked_separator_joins_no_spans(text, spans, patterns):
+    found = find_redaction_spans(text, patterns)
+    assert [(s.entity_type, s.start, s.end) for s in found] == spans
+
+
+@pytest.mark.parametrize("patterns", _SETS)
+def test_the_second_view_never_costs_a_character(patterns, monkeypatch):
+    """Every text of the grammar corpus and of this file is covered at least
+    where it is covered with the second view reading nothing."""
+    texts = corpus_texts() + [
+        t for t, _ in QUOTED + LINES + MERGED_LAST + TYPED_AS_MAIN
+    ]
+    texts += KEY_STARTS_A_VALUE + [t for t, _ in MAIN_KEEPS + STAYS_IN_CLEAR]
+    now = {t: _covered(t, find_redaction_spans(t, patterns)) for t in texts}
+    monkeypatch.setattr(secret_patterns, "_opened", lambda text, p, spans: spans)
+    lost = [t for t in texts if _covered(t, find_redaction_spans(t, patterns)) - now[t]]
+    assert lost == []
 
 
 @pytest.mark.parametrize("patterns", _SETS)
