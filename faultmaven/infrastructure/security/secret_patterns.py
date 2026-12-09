@@ -1113,16 +1113,19 @@ if any(
 
 
 def key_words(
-    guard: str, placeholder: Optional[str] = None
+    guard: str, placeholder: Optional[str] = None, added: Optional[bool] = None
 ) -> Dict[str, Optional[str]]:
     """The words a key rule reads under the value ``guard``, each with its
     descriptive list: the config extractor's rule, or the dict keys' rule
-    under ``placeholder``."""
+    under ``placeholder``; with ``added``, only the words the table adds
+    (True) or only the others (False). A word the table adds decides only a
+    key no other word reads (#3276)."""
     return {
         w.word: w.descriptive
         for w in SECRET_KEY_WORDS
         if (w.extractor if placeholder is None else w.rule) == guard
         and placeholder in (None, w.placeholder)
+        and added in (None, bool(w.text and w.text.added))
     }
 
 

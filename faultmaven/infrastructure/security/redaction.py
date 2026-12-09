@@ -393,7 +393,12 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
     # a path-guarded word's rule reads (`OLDPWD=/home/app`) is kept; a key a
     # category reads is redacted whatever its value.
     _SENSITIVE_KEY_CATEGORIES = tuple((p, key_tokens(p)) for p in PLACEHOLDERS)
-    _SUFFIXED_KEY_RULES = tuple(key_rule(key_words(ANY, p)) for p in PLACEHOLDERS)
+    _SUFFIXED_KEY_RULES = tuple(
+        key_rule(key_words(ANY, p, added=False)) for p in PLACEHOLDERS
+    )
+    _ADDED_KEY_RULES = tuple(
+        (p, key_rule(key_words(ANY, p, added=True))) for p in PLACEHOLDERS
+    )
     _PATH_GUARDED_RULES = tuple(
         (p, key_rule(key_words(NOT_A_PATH, p))) for p in PLACEHOLDERS
     )
@@ -421,6 +426,12 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
             if rule.search(str(key)) and not (
                 isinstance(value, str) and is_path(value)
             ):
+                return placeholder
+        # A word the table adds decides only a key no other word reads: its
+        # rules come after every category's and the path-guarded ones, so a
+        # key read without them keeps that placeholder (#3276).
+        for placeholder, rule in cls._ADDED_KEY_RULES:
+            if rule.search(str(key)):
                 return placeholder
         return None
 

@@ -121,6 +121,14 @@ CENSUS = [
     *_rows("12", None, False, _PW, "TEST_PASS"),
     *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "DB_PASS"),
     *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "DB_PASS"),
+    # They only add: a key another word reads keeps that reading and its type
+    # in every reader (a first build retyped these PASSWORD in the dict keys).
+    *_rows(S, "SECRET", True, _SEC, "SECRET_PASS AWS_SECRET_PASS secret_passcode"),
+    *_rows(S, "TOKEN", True, _TOK, "TOKEN_PASS token_passcode"),
+    *_rows(S, "API_KEY", True, _KEY, "API_KEY_PASS"),
+    *_rows(S, "PASSWORD", True, _KEY, "KEY_PASS ACCESS_KEY_PASS PRIVATE_KEY_PASS "
+           "CREDENTIALS_PASS"),
+    *_rows("/home/app", "PASSWORD", True, _PW, "OLDPWD_PASS"),
 ]  # fmt: skip
 
 
@@ -355,7 +363,12 @@ def _census_under(table, monkeypatch) -> list:
     monkeypatch.setattr(
         sanitizer,
         "_SUFFIXED_KEY_RULES",
-        tuple(key_rule(key_words(ANY, p)) for p in PLACEHOLDERS),
+        tuple(key_rule(key_words(ANY, p, added=False)) for p in PLACEHOLDERS),
+    )
+    monkeypatch.setattr(
+        sanitizer,
+        "_ADDED_KEY_RULES",
+        tuple((p, key_rule(key_words(ANY, p, added=True))) for p in PLACEHOLDERS),
     )
     monkeypatch.setattr(
         sanitizer,
@@ -474,3 +487,32 @@ def test_a_value_main_reads_after_an_added_key_stays_covered(patterns, text, val
 )
 def test_the_named_limits_are_as_stated(text, read):
     assert bool(find_redaction_spans(text, SECRET_PATTERNS)) is read
+
+
+def test_a_word_the_table_adds_decides_only_a_key_no_other_word_reads(monkeypatch):
+    """Over main's words, each with an added word after it, the dict keys
+    give the placeholder they give without the added rules, wherever that is
+    one: the family only adds, type included."""
+    words = sorted({key for key, _, _, _, placeholder in CENSUS if placeholder})
+    keys = [w + end for w in words for end in ("_PASS", "_PASS_", "_passcode")]
+    values = [S, "/home/app"]
+    now = {
+        (k, v): DataSanitizer._sensitive_key_redaction(k, v)
+        for k in keys
+        for v in values
+    }
+    monkeypatch.setattr(DataSanitizer, "_ADDED_KEY_RULES", ())
+    without = {
+        (k, v): DataSanitizer._sensitive_key_redaction(k, v)
+        for k in keys
+        for v in values
+    }
+    assert {kv: p for kv, p in now.items() if without[kv]} == {
+        kv: p for kv, p in without.items() if p
+    }
+    assert any(p and not without[kv] for kv, p in now.items())
+
+
+@pytest.mark.parametrize("key", ["DB_PASS ", "DB_PASS:"])
+def test_a_dict_key_with_a_blank_or_colon_after_the_word_is_the_named_limit(key):
+    assert DataSanitizer._sensitive_key_redaction(key, S) is None
