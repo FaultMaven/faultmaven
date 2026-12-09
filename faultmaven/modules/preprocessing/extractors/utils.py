@@ -741,7 +741,8 @@ def _extract_timestamp_with_source(
             c = _window_search(_CLF, line, window, stated)
             first = c if c and c.start() < m.start() else None
             if first and _clf(first, not allow_stated_dates):
-                continue  # past ``name``: ``clf`` reads at its own rank
+                # Past ``name``: a later stamp that starts first, else ``clf``, is read.
+                continue
         try:
             if name in ("iso8601_t", "iso8601"):
                 dt = datetime.fromisoformat(m.group("core"))
@@ -863,13 +864,12 @@ def _zoned(dt: datetime, zone: str | None, name: str, applied: bool):
 
 
 def extract_timestamp(line: str) -> datetime | None:
-    """Extract the first recognisable timestamp from *line*, in
-    ``_TS_PATTERNS`` order but for ``clf``'s exception (design spec §2.7).
+    """Extract the first recognisable timestamp from *line*.
 
-    Supports ISO-8601 (with/without ``T``), syslog BSD, the Common Log Format,
-    epoch seconds, epoch milliseconds, and the compact log4j/Hadoop variants. Returns
-    ``None`` when no pattern matches. Callers that also need the
-    matched pattern name should call ``_extract_timestamp_with_source``.
+    Reads the patterns of design spec §2.7's vocabulary, in its priority order
+    and with ``clf``'s exception stated there. Returns ``None`` when no
+    pattern matches. Callers that also need the matched pattern name should
+    call ``_extract_timestamp_with_source``.
     """
     dt, _ = _extract_timestamp_with_source(line)
     return dt
