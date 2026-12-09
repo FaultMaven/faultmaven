@@ -569,7 +569,10 @@ def _symptom_currency_note(case, indicator: str) -> str:
     if currency == SymptomCurrency.NOT_APPLICABLE:
         return ""
     undated = currency == SymptomCurrency.UNDATED
-    observed = newest_symptom_observation(case, latest=undated)
+    current = currency == SymptomCurrency.CURRENT
+    # CURRENT cites the row surely seen latest, a zoned one; STALE and UNDATED
+    # the row that may have been seen latest, whose bound ends the window (#3341).
+    observed = newest_symptom_observation(case, latest=not current)
     if undated:
         # "the SYMPTOM evidence", not "the evidence". This reads only
         # ``newest_symptom_observation``, which is scoped to SYMPTOM_EVIDENCE
@@ -582,19 +585,16 @@ def _symptom_currency_note(case, indicator: str) -> str:
             "on, so how recently the problem was seen is UNKNOWN (not "
             "confirmed recent). Other items may carry their own observation "
             "times; those date the item, not the symptom"
-        ) + (f". Its latest stamp reads {_stamp(*observed)}" if observed else "")
+        ) + (f". Its latest stamp reads {_stamp(*observed[:2])}" if observed else "")
 
-    stamp = _stamp(*observed) if observed else "unknown"
-    if currency == SymptomCurrency.CURRENT:
+    stamp = _stamp(*observed[:2]) if observed else "unknown"
+    if current:
         return f" — symptom last observed {stamp}"
-    # Another row may have been seen later than the one surely seen (#3341).
-    bound, through = newest_symptom_observation(case, latest=True), "that instant"
-    if bound and bound != observed:
-        stamp += f"; another reading, possibly later, is {_stamp(*bound)}"
-        through = "the later of the two"
+    if observed and observed[1]:
+        stamp = f"no later than {observed[2].isoformat()} (its stamp reads {stamp})"
     return (
         f" — symptom last observed {stamp}. Symptom requests cover the first "
-        f"occurrence through {through}, the investigation window for symptoms, "
+        "occurrence through that instant, the investigation window for symptoms, "
         "and name absolute timestamps rather than relative windows like "
         "--since=30m; now is a different window; changes are looked for back to "
         "the last known good. Do not read a clean current-state reading as "

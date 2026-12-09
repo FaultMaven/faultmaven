@@ -155,19 +155,21 @@ def _symptom_windows(case: "Case") -> list[tuple[datetime, datetime, object]]:
 
 def newest_symptom_observation(
     case: "Case", *, latest: bool = False
-) -> Optional[tuple[datetime, bool]]:
-    """The end of a counted row (``_symptom_windows``) and whether it is local,
-    or None. By default the row whose earliest possible instant is latest: the
-    symptom was surely seen by then. With ``latest``, the row whose latest
-    possible instant is latest: it may have been seen up to then. A tie goes
-    to the later end, whatever order the rows load in (#3341)."""
+) -> Optional[tuple[datetime, bool, datetime]]:
+    """A counted row's (``_symptom_windows``) end, whether it is local, and the
+    bound that selected it; None when no row is counted. By default the row
+    whose earliest possible instant is latest: the symptom was surely seen by
+    then. With ``latest``, the row whose latest possible instant is latest: the
+    symptom may have been seen up to then, and no later. A tie goes to the
+    later end, whatever order the rows load in (#3341)."""
     windows = _symptom_windows(case)
     if not windows:
         return None
-    _, _, row = max(  # ``_as_utc``: SQLite round-trips these columns naive
+    lo, hi, row = max(  # ``_as_utc``: SQLite round-trips these columns naive
         windows, key=lambda w: (w[1] if latest else w[0], _as_utc(w[2].coverage_end_ts))
     )
-    return _as_utc(row.coverage_end_ts), is_local(row.coverage_source)
+    end = _as_utc(row.coverage_end_ts)
+    return end, is_local(row.coverage_source), hi if latest else lo
 
 
 def assess_symptom_currency(

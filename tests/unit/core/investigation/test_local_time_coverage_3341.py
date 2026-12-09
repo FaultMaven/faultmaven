@@ -16,6 +16,7 @@ from faultmaven.core.investigation.cause_assurance import _relief_span, reading_
 from faultmaven.core.investigation.coverage_trust import (
     INFERRED_COVERAGE_SOURCES,
     LOCAL_COVERAGE_SOURCES,
+    RECORDED_CLOCK_ALLOWANCE,
     VOUCHED_COVERAGE_SOURCES,
     ZONED_COVERAGE_SOURCES,
 )
@@ -125,17 +126,36 @@ def test_an_undated_note_keeps_the_local_wall_clock():
     assert "+00:00" not in note
 
 
-def test_a_stale_note_states_the_local_wall_clock_with_no_offset():
-    note = _note(13 * _H)
-    assert note.startswith(" — symptom last observed ")
-    assert "by the host's own clock, zone unknown. Symptom requests" in note
-    assert "through that instant" in note and "+00:00" not in note
+_THROUGH = (
+    ". Symptom requests cover the first occurrence through that instant, the "
+    "investigation window for symptoms, "
+)
+
+
+def _stale_local(note, bound, end):
+    """The STALE note for a local row: the window-end instant, then its stamp."""
+    wall = end.replace(tzinfo=None).isoformat()
+    assert note.startswith(
+        f" — symptom last observed no later than {bound.isoformat()} (its stamp "
+        f"reads {wall} by the host's own clock, zone unknown){_THROUGH}"
+    )
+    assert "later of" not in note and note.count("observed") == 1
+
+
+def test_a_stale_local_note_ends_the_window_at_end_plus_twelve_hours():
+    """Recorded now, the row's ``end + 12 h`` is the smaller term."""
+    currency, note, now = _mixed_note((13 * _H, "iso8601", 0 * _M))
+    assert currency is SymptomCurrency.STALE
+    _stale_local(note, now - 13 * _H + 12 * _H, now - 13 * _H)
 
 
 def test_a_zoned_note_states_the_instant():
-    note = _note(3 * _H, source="iso8601_zoned")
-    assert "+00:00. Symptom requests" in note and "zone unknown" not in note
-    assert "through that instant" in note and "later of" not in note
+    currency, note, now = _mixed_note((3 * _H, "iso8601_zoned", 0 * _M))
+    assert currency is SymptomCurrency.STALE
+    assert note.startswith(
+        f" — symptom last observed {(now - 3 * _H).isoformat()}{_THROUGH}"
+    )
+    assert "zone unknown" not in note and "no later than" not in note
 
 
 def _mixed_note(*rows):
@@ -156,30 +176,41 @@ def test_a_current_note_cites_the_zoned_row_that_decided_it():
     assert note == f" — symptom last observed {(now - 10 * _M).isoformat()}"
 
 
-def test_a_stale_note_states_both_ends_of_what_is_known():
-    """The zoned row was surely seen latest; the local row, its zone unknown,
-    may have been seen up to its record. Either alone cuts the window."""
+def test_a_stale_note_ends_the_window_at_the_latest_possible_instant():
+    """Review case 2: the local row may have been seen up to its record plus
+    the allowance, after the zoned row's end, so the zoned stamp is not cited."""
     currency, note, now = _mixed_note(
         (2 * _H, "iso8601_zoned", _H), (10 * _H, "iso8601", _H)
     )
-    wall = (now - 10 * _H).replace(tzinfo=None).isoformat()
+    assert currency is SymptomCurrency.STALE
+    _stale_local(note, now - _H + RECORDED_CLOCK_ALLOWANCE, now - 10 * _H)
+    assert (now - 2 * _H).isoformat() not in note
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_stale_note_cites_the_local_row_with_the_latest_bound(reverse):
+    """The first row's wall clock is later, but its record bounds it at now -
+    11 h 55 min; the second may have been seen up to now - 2 h."""
+    now = datetime.now(timezone.utc)
+    rows = [
+        _row(now - 13 * _H, recorded=now - 12 * _H),
+        _row(now - 14 * _H, recorded=now - _H),
+    ]
+    case = _case(*rows[:: -1 if reverse else 1])
+    assert assess_symptom_currency(case, now=now) is SymptomCurrency.STALE
+    note = _symptom_currency_note(case, "symptom_verified")
+    _stale_local(note, now - 2 * _H, now - 14 * _H)
+
+
+def test_a_zoned_row_later_than_every_local_bound_reads_as_main():
+    currency, note, now = _mixed_note(
+        (_H, "iso8601_zoned", 0 * _M), (20 * _H, "iso8601", 19 * _H)
+    )
     assert currency is SymptomCurrency.STALE
     assert note.startswith(
-        f" — symptom last observed {(now - 2 * _H).isoformat()}; another reading,"
-        f" possibly later, is {wall} by the host's own clock, zone unknown."
-        " Symptom requests cover the first occurrence through the later of the two,"
+        f" — symptom last observed {(now - _H).isoformat()}{_THROUGH}"
     )
-
-
-def test_a_stale_note_cites_the_latest_lower_bound_local():
-    """The local row's lower bound, now - 17 h, is later than the zoned -20 h."""
-    currency, note, now = _mixed_note(
-        (20 * _H, "iso8601_zoned", _H), (3 * _H, "iso8601", _H)
-    )
-    assert currency is SymptomCurrency.STALE
-    wall = (now - 3 * _H).replace(tzinfo=None).isoformat()
-    assert f"last observed {wall} by the host's own clock, zone unknown." in note
-    assert "through that instant" in note and "later of" not in note
+    assert "zone unknown" not in note and "no later than" not in note
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -297,7 +328,8 @@ def test_the_prompt_describes_every_basis_it_renders():
     for statement in (
         "observed_through PRESENT, whatever its age or basis. Do NOT list a timestamp",
         "observed_through with an age — the item's time is KNOWN",
-        "observed_through with no age and no observed_basis — the time is KNOWN",
+        "observed_through with no age, and no observed_basis or only inferred_year"
+        " — the time is KNOWN",
         'observed_basis="local_time" — observed_through is the host\'s own clock',
         'observed_basis="local_time inferred_year" — local_time governs recency',
     ):
@@ -330,4 +362,6 @@ def test_every_name_the_scan_can_report_has_a_zone_and_a_year_class():
         assert (name in LOCAL_COVERAGE_SOURCES) is (not zoned), name
         assert (name in INFERRED_COVERAGE_SOURCES) is inferred, name
         assert (name in VOUCHED_COVERAGE_SOURCES) is (zoned and not inferred), name
+    assert not ZONED_COVERAGE_SOURCES & LOCAL_COVERAGE_SOURCES
     assert "caller_declared" in ZONED_COVERAGE_SOURCES & VOUCHED_COVERAGE_SOURCES
+    assert "caller_declared" not in LOCAL_COVERAGE_SOURCES

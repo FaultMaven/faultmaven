@@ -850,9 +850,9 @@ ANSWERED. The content was observed no later than that instant, so whatever it
 reports happened at or before it. Say when it was observed and what that makes
 it: a small age is current, a large one may be stale.
 
-observed_through with no age and no observed_basis — the time is KNOWN: the
-stamp is at or just ahead of this clock (a host clock running slightly fast).
-Read it as observed just now.
+observed_through with no age, and no observed_basis or only inferred_year —
+the time is KNOWN: the stamp is at or just ahead of this clock (a host clock
+running slightly fast). Read it as observed just now.
 
 observed_through ABSENT — the window is UNKNOWN. Never assume recent. Say it is
 unestablished and name what would date it.

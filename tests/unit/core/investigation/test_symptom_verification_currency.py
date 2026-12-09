@@ -174,7 +174,8 @@ def test_absence_evidence_is_not_read_as_a_symptom_observation():
             _ev(EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE, NOW),
         ]
     )
-    assert newest_symptom_observation(case) == (NOW - timedelta(hours=4), False)
+    end = NOW - timedelta(hours=4)
+    assert newest_symptom_observation(case) == (end, False, end)
     assert assess_symptom_currency(case, now=NOW) is SymptomCurrency.STALE
 
 

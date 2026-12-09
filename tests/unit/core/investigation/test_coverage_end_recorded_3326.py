@@ -128,7 +128,8 @@ def test_a_symptom_end_past_the_allowance_dates_nothing(lead, currency):
     no observation time, so a stated date ahead cannot read CURRENT."""
     case = _case(_row(RECORDED + lead))
     assert assess_symptom_currency(case, now=RECORDED) is currency
-    expected = (RECORDED + lead, False) if currency is SymptomCurrency.CURRENT else None
+    end = RECORDED + lead
+    expected = (end, False, end) if currency is SymptomCurrency.CURRENT else None
     assert newest_symptom_observation(case) == expected
 
 
@@ -138,7 +139,8 @@ def test_a_stated_date_ahead_does_not_outrank_a_past_observation():
     case = _case(
         _row(RECORDED + timedelta(hours=8)), _row(RECORDED - timedelta(hours=1))
     )
-    assert newest_symptom_observation(case) == (RECORDED - timedelta(hours=1), False)
+    end = RECORDED - timedelta(hours=1)
+    assert newest_symptom_observation(case) == (end, False, end)
     assert assess_symptom_currency(case, now=RECORDED) is SymptomCurrency.STALE
 
 
@@ -171,7 +173,7 @@ def test_a_row_is_bounded_by_its_source_file_upload_not_its_own_record():
     assert _observed_attr(row, case) == ""
 
     unresolved = _case(row)
-    assert newest_symptom_observation(unresolved) == (stated, False)
+    assert newest_symptom_observation(unresolved) == (stated, False, stated)
     assert assess_symptom_currency(unresolved, now=now) is SymptomCurrency.CURRENT
 
 
