@@ -129,12 +129,13 @@ def test_a_stale_note_states_the_local_wall_clock_with_no_offset():
     note = _note(13 * _H)
     assert note.startswith(" — symptom last observed ")
     assert "by the host's own clock, zone unknown. Symptom requests" in note
-    assert "+00:00" not in note
+    assert "through that instant" in note and "+00:00" not in note
 
 
 def test_a_zoned_note_states_the_instant():
     note = _note(3 * _H, source="iso8601_zoned")
     assert "+00:00. Symptom requests" in note and "zone unknown" not in note
+    assert "through that instant" in note and "later of" not in note
 
 
 def _mixed_note(*rows):
@@ -155,13 +156,19 @@ def test_a_current_note_cites_the_zoned_row_that_decided_it():
     assert note == f" — symptom last observed {(now - 10 * _M).isoformat()}"
 
 
-def test_a_stale_note_cites_the_latest_lower_bound_zoned():
-    """Citing the local row's -10 h wall clock would cut the window 8 h short."""
+def test_a_stale_note_states_both_ends_of_what_is_known():
+    """The zoned row was surely seen latest; the local row, its zone unknown,
+    may have been seen up to its record. Either alone cuts the window."""
     currency, note, now = _mixed_note(
         (2 * _H, "iso8601_zoned", _H), (10 * _H, "iso8601", _H)
     )
+    wall = (now - 10 * _H).replace(tzinfo=None).isoformat()
     assert currency is SymptomCurrency.STALE
-    assert f"last observed {(now - 2 * _H).isoformat()}. Symptom" in note
+    assert note.startswith(
+        f" — symptom last observed {(now - 2 * _H).isoformat()}; another reading,"
+        f" possibly later, is {wall} by the host's own clock, zone unknown."
+        " Symptom requests cover the first occurrence through the later of the two,"
+    )
 
 
 def test_a_stale_note_cites_the_latest_lower_bound_local():
@@ -172,6 +179,19 @@ def test_a_stale_note_cites_the_latest_lower_bound_local():
     assert currency is SymptomCurrency.STALE
     wall = (now - 3 * _H).replace(tzinfo=None).isoformat()
     assert f"last observed {wall} by the host's own clock, zone unknown." in note
+    assert "through that instant" in note and "later of" not in note
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_tie_on_the_bound_goes_to_the_later_end(reverse):
+    """Two local rows recorded together share an upper bound, their record."""
+    now = datetime.now(timezone.utc)
+    rows = [_row(now - age, recorded=now) for age in (_H, 2 * _H)]
+    note = _symptom_currency_note(
+        _case(*rows[:: -1 if reverse else 1]), "symptom_verified"
+    )
+    wall = (now - _H).replace(tzinfo=None).isoformat()
+    assert "is UNKNOWN" in note and f"Its latest stamp reads {wall} by" in note
 
 
 # -- observed_through ---------------------------------------------------------------
@@ -271,18 +291,26 @@ def test_a_mixed_class_file_lends_no_span_to_its_rows():
 
 # -- the prompt contract -------------------------------------------------------------
 def test_the_prompt_describes_every_basis_it_renders():
-    assert "observed_through PRESENT, with an age — the item's time is KNOWN" in (
-        _OBSERVATION_TIME_BLOCK
-    )
-    assert 'observed_basis="local_time inferred_year" — both' in _OBSERVATION_TIME_BLOCK
+    """Each combination ``_observed_attr`` renders, and the do-not-ask rule
+    for every ``observed_through`` (``agent-behavioral-rules.md``)."""
+    block = " ".join(_OBSERVATION_TIME_BLOCK.split())
+    for statement in (
+        "observed_through PRESENT, whatever its age or basis. Do NOT list a timestamp",
+        "observed_through with an age — the item's time is KNOWN",
+        "observed_through with no age and no observed_basis — the time is KNOWN",
+        'observed_basis="local_time" — observed_through is the host\'s own clock',
+        'observed_basis="local_time inferred_year" — local_time governs recency',
+    ):
+        assert statement in block
 
 
 # -- the trust pin ---------------------------------------------------------------------
 def test_every_name_the_scan_can_report_has_a_zone_and_a_year_class():
     """Derived from ``_TS_PATTERNS``: each pattern's name, its year-less form
     where its year is optional, and each with ``_zoned`` where it has a zone
-    group. The change that adds a pattern or a zone group classifies the names
-    on both axes, and only a zoned name with a stated year is vouched."""
+    group. Each name is checked against its own grammar, not the sets against
+    each other: zoned when it says ``_zoned`` or is an epoch, local otherwise,
+    inferred when year-less, vouched when zoned and not year-less."""
     names = set()
     for name, pattern in _TS_PATTERNS:
         bases = {name} | ({f"{name}_noyear"} if "year" in pattern.groupindex else set())
@@ -295,8 +323,11 @@ def test_every_name_the_scan_can_report_has_a_zone_and_a_year_class():
         + ("Dec  6 17:54:17 2026 GMT", "Dec  6 17:54:17 UTC x", "Dec  6 17:54:17 x")
     }
     assert read <= names and len(names) == 14
-    assert not ZONED_COVERAGE_SOURCES & LOCAL_COVERAGE_SOURCES
-    assert names <= ZONED_COVERAGE_SOURCES | LOCAL_COVERAGE_SOURCES
-    assert {n for n in names if "noyear" in n} == INFERRED_COVERAGE_SOURCES
-    zoned = ZONED_COVERAGE_SOURCES - INFERRED_COVERAGE_SOURCES
-    assert VOUCHED_COVERAGE_SOURCES == zoned
+    for name in names:
+        zoned = name.endswith("_zoned") or name.startswith("epoch_")
+        inferred = "_noyear" in name
+        assert (name in ZONED_COVERAGE_SOURCES) is zoned, name
+        assert (name in LOCAL_COVERAGE_SOURCES) is (not zoned), name
+        assert (name in INFERRED_COVERAGE_SOURCES) is inferred, name
+        assert (name in VOUCHED_COVERAGE_SOURCES) is (zoned and not inferred), name
+    assert "caller_declared" in ZONED_COVERAGE_SOURCES & VOUCHED_COVERAGE_SOURCES

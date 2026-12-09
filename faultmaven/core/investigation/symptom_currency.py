@@ -52,6 +52,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Optional
 
 from faultmaven.core.investigation.coverage_trust import (
+    _as_utc,
     dated_by_its_coverage,
     instant_bounds,
     is_local,
@@ -153,22 +154,20 @@ def _symptom_windows(case: "Case") -> list[tuple[datetime, datetime, object]]:
 
 
 def newest_symptom_observation(
-    case: "Case", *, undated: bool = False
+    case: "Case", *, latest: bool = False
 ) -> Optional[tuple[datetime, bool]]:
-    """The end the currency note cites, and whether it is local; None when no
-    row is counted (``_symptom_windows``). For CURRENT and STALE, the row whose
-    earliest possible instant is latest: the symptom was surely seen by then.
-    For UNDATED, the row whose latest possible instant is latest, a local one,
-    the row that leaves the reading undated (#3341)."""
+    """The end of a counted row (``_symptom_windows``) and whether it is local,
+    or None. By default the row whose earliest possible instant is latest: the
+    symptom was surely seen by then. With ``latest``, the row whose latest
+    possible instant is latest: it may have been seen up to then. A tie goes
+    to the later end, whatever order the rows load in (#3341)."""
     windows = _symptom_windows(case)
     if not windows:
         return None
-    row = max(windows, key=lambda w: w[1] if undated else w[0])[2]
-    end = row.coverage_end_ts
-    # SQLite round-trips these columns without tzinfo; normalise so the
-    # instant prints with its offset.
-    end = end if end.tzinfo is not None else end.replace(tzinfo=timezone.utc)
-    return end, is_local(row.coverage_source)
+    _, _, row = max(  # ``_as_utc``: SQLite round-trips these columns naive
+        windows, key=lambda w: (w[1] if latest else w[0], _as_utc(w[2].coverage_end_ts))
+    )
+    return _as_utc(row.coverage_end_ts), is_local(row.coverage_source)
 
 
 def assess_symptom_currency(

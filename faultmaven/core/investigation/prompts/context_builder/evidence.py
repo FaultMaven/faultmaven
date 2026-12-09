@@ -569,7 +569,7 @@ def _symptom_currency_note(case, indicator: str) -> str:
     if currency == SymptomCurrency.NOT_APPLICABLE:
         return ""
     undated = currency == SymptomCurrency.UNDATED
-    observed = newest_symptom_observation(case, undated=undated)
+    observed = newest_symptom_observation(case, latest=undated)
     if undated:
         # "the SYMPTOM evidence", not "the evidence". This reads only
         # ``newest_symptom_observation``, which is scoped to SYMPTOM_EVIDENCE
@@ -587,9 +587,14 @@ def _symptom_currency_note(case, indicator: str) -> str:
     stamp = _stamp(*observed) if observed else "unknown"
     if currency == SymptomCurrency.CURRENT:
         return f" — symptom last observed {stamp}"
+    # Another row may have been seen later than the one surely seen (#3341).
+    bound, through = newest_symptom_observation(case, latest=True), "that instant"
+    if bound and bound != observed:
+        stamp += f"; another reading, possibly later, is {_stamp(*bound)}"
+        through = "the later of the two"
     return (
         f" — symptom last observed {stamp}. Symptom requests cover the first "
-        "occurrence through that instant, the investigation window for symptoms, "
+        f"occurrence through {through}, the investigation window for symptoms, "
         "and name absolute timestamps rather than relative windows like "
         "--since=30m; now is a different window; changes are looked for back to "
         "the last known good. Do not read a clean current-state reading as "
