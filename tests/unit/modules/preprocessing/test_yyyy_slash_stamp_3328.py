@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from faultmaven.core.investigation.coverage_trust import is_vouched
+from faultmaven.core.investigation.coverage_trust import is_local, is_vouched
 from faultmaven.modules.preprocessing.extractors.logs_extractor import (
     LogsAndErrorsExtractor,
 )
@@ -33,7 +33,7 @@ NGINX_ERROR = (
 ROWS = [
     ('nginx error', NGINX_ERROR, (A, B, 'yyyy_slash_mmdd'), (A, B, 'yyyy_slash_mmdd')),
     ('Go log', '2026/12/06 17:54:17 listening on :8080\n2026/12/06 17:55:17 http: TLS handshake error', (A, B, 'yyyy_slash_mmdd'), (A, B, 'yyyy_slash_mmdd')),
-    ('mid-line ISO stamp', '2026/12/06 17:54:17 [error] 31#31: *1 at 2026-12-06T17:55:17Z', (B, None, 'iso8601_t'), (B, None, 'iso8601_t')),
+    ('mid-line ISO stamp', '2026/12/06 17:54:17 [error] 31#31: *1 at 2026-12-06T17:55:17Z', (B, None, 'iso8601_t'), (B, None, 'iso8601_t_zoned')),
     # A line-start `label: <stamp>` has unknown coverage on the observation path
     # (§2.7's tie-break), as for every other pattern: Go's log prefix included.
     ('Go log with a prefix', 'app: 2026/12/06 17:54:17 listening\napp: 2026/12/06 17:55:17 http: TLS handshake error', (A, B, 'yyyy_slash_mmdd'), NONE),
@@ -58,8 +58,10 @@ def test_each_shape_reads_on_both_paths(content, default, observed):
     assert _read(extract_time_range_ts(content, allow_stated_dates=False)) == observed
 
 
-def test_the_stamp_is_vouched():
-    assert is_vouched(extract_time_range_ts(NGINX_ERROR)[2])
+def test_the_stamp_is_a_local_time():
+    """It states no zone: a wall clock, never vouched as an instant (#3341)."""
+    source = extract_time_range_ts(NGINX_ERROR)[2]
+    assert is_local(source) and not is_vouched(source)
 
 
 def test_the_logs_extractor_displays_the_range():

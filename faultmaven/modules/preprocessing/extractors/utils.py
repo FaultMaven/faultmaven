@@ -19,9 +19,10 @@ Provides:
 import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 
+from faultmaven.core.investigation.coverage_trust import is_inferred, is_local
 from faultmaven.infrastructure.security.secret_patterns import (
     _PEM_BEGIN,
     SECRET_PATTERNS,
@@ -70,8 +71,8 @@ _TAIL_SCAN_LINES = 100
 #: sim-rendered uploads every match ended within 202 characters.
 COVERAGE_LINE_SCAN_MAX_CHARS = 2048
 #: Read past each window so a match crossing its edge is whole and no ``\b``
-#: matches at the cut: over twice a syslog stamp with its weekday and year (24
-#: characters), the longest ``_TS_PATTERNS`` match with single spaces.
+#: matches at the cut: longer than any ``_TS_PATTERNS`` match with single
+#: spaces (36 characters, an ISO stamp with a nine-digit fraction and an offset).
 _COVERAGE_MATCH_MARGIN = 64
 
 
@@ -445,9 +446,22 @@ def _body_end(text: str, start: int, depth: int) -> int:
 # separate pattern (which silently discards information), one pattern
 # captures the optional prefix and suffix as named groups and the parser
 # uses whichever parts were present.
+#
+# A zone the stamp states (#3341): an offset ``±hh:mm`` or ``±hhmm`` joined or
+# after one space, from -12:00 to +14:00 with mm 00, 15, 30 or 45, not followed
+# by a digit, ``:`` or ``.``; ``±hh`` alone and ``Z`` joined only; ``UTC`` or
+# ``GMT`` as a whole word. A candidate that fails leaves the stamp read as local.
+_ZONE_WORD = r"(?:UTC|GMT)(?![\w+-])"
+_MM = r":?(?:00|15|30|45)"
+_OFFSET = rf"(?:\+(?:(?:0\d|1[0-3]){_MM}|14:?00)|-(?:(?:0\d|1[01]){_MM}|12:?00))"
+_ISO_ZONE = (
+    rf"(?:[.,]\d{{1,9}})?(?P<zone> ?{_OFFSET}(?![\d:.])"
+    rf"|(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?![\d:.])|Z(?!\w)| ?{_ZONE_WORD})?"
+)
+_ISO = r"(?P<core>\d{4}-\d{2}-\d{2}%s\d{2}:\d{2}:\d{2})" + _ISO_ZONE
 _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("iso8601_t", re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")),
-    ("iso8601", re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")),
+    ("iso8601_t", re.compile(_ISO % "T")),
+    ("iso8601", re.compile(_ISO % " ")),
     # Android HealthApp / similar mobile-app logs (ISS-017):
     #   YYYYMMDD-HH:MM:SS:mmm  e.g. "20171223-22:15:29:606" or
     #   "20171224-1:2:35:789" (non-zero-padded hour after midnight).
@@ -470,7 +484,8 @@ _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             r"(?P<month>[A-Z][a-z]{2})\s+"  # month abbreviation
             r"(?P<day>\d{1,2})\s+"  # day-of-month
             r"(?P<time>\d{2}:\d{2}:\d{2})"  # HH:MM:SS
-            r"(?:\s+(?P<year>\d{4}))?"  # optional explicit year
+            rf"(?:\s+(?P<zone>{_ZONE_WORD}))?"  # ``date``: the zone before the year
+            rf"(?:\s+(?P<year>\d{{4}})(?:\s+(?P<zy>{_ZONE_WORD}))?)?"  # openssl: after
         ),
     ),
     # Compact numeric timestamp used by HDFS and some Hadoop ecosystem logs:
@@ -568,15 +583,43 @@ _LINE_KEY = re.compile(
     rf"""[ \t]*(?:-[ \t]+|\{{[ \t]*)?(["']?)({_LABEL})["']?[ \t]*([=:]){_VALUE_LEAD}"""
 )
 _VALUE_OPENERS = ('"', "'", "[")
+#: The words and keys, compared case-insensitively, after which a timestamp with
+#: no ``=`` or ``:`` between is a date the content states (#3326): systemd's
+#: ``Active: … since``, cert-manager's ``scheduled at``, a certificate's
+#: ``notAfter`` and Vault's columns. An entry joins with a real format's row in
+#: ``test_stated_date_oracle_3326.py`` and a record row that still reads.
+STATED_DATE_LEADS = ("since", "scheduled at", "notafter", "expiration_time")
+STATED_DATE_LEADS += ("creation_time", "last_updated_time")
+
+
+def _ends_in_stated_lead(before: str, at_line_start: bool) -> bool:
+    """Whether ``before``, lowered, ends in a ``STATED_DATE_LEADS`` entry that
+    starts at the line's start or after a character not a letter, a digit,
+    ``_``, ``-`` or ``.``; a blank run inside the entry counts as one blank."""
+    low = before.lower()
+    for lead in STATED_DATE_LEADS:
+        rest = low
+        for i, word in enumerate(reversed(lead.split())):
+            trimmed = rest.rstrip(" \t") if i else rest
+            if (i and trimmed == rest) or not trimmed.endswith(word):
+                break
+            rest = trimmed[: -len(word)]
+        else:
+            joined = rest[-1:].isalnum() or rest[-1:] in ("_", "-", ".")
+            if not joined and (rest or at_line_start):
+                return True
+    return False
 
 
 def _stated_date_test(line: str, span: int) -> Callable[[int], bool]:
     """Whether the timestamp at a position of ``line`` is a stated date: it
-    follows a recognised key that is not a record time key. Only a match whose
-    ``_COVERAGE_MATCH_MARGIN`` characters before it, less blanks and a value
-    lead (an opener, a weekday), end in ``=`` or ``:`` or are empty costs a
-    regex read: the line's leading key, once within ``span``, or a key in those
-    characters. An unquoted line-start ``key:`` holding ``.`` or ``/`` is a path."""
+    follows a recognised key that is not a record time key, or a
+    ``STATED_DATE_LEADS`` entry. ``_COVERAGE_MATCH_MARGIN`` characters before
+    the match are read, less blanks and a value lead (an opener, a weekday),
+    which a key and an entry share. Only those that end in ``=`` or ``:`` or
+    are empty cost a regex read: the line's leading key, once within ``span``,
+    or a key in those characters. An unquoted line-start ``key:`` holding ``.``
+    or ``/`` is a path."""
     lead: list[re.Match | None] = []
 
     def stated(start: int) -> bool:
@@ -587,7 +630,7 @@ def _stated_date_test(line: str, span: int) -> Callable[[int], bool]:
         before = before[:-1] if before.endswith(_VALUE_OPENERS) else before
         before = before.rstrip(" \t")
         if not before.endswith(("=", ":")) and (before or not pos):
-            return False
+            return _ends_in_stated_lead(before, not pos)
         if not lead:
             lead.append(_LINE_KEY.match(line, 0, span))
         key_line = lead[0]
@@ -659,7 +702,9 @@ def _extract_timestamp_with_source(
     whole.
 
     ``allow_stated_dates=False``: each pattern takes its first match that is not a
-    stated date (:func:`_stated_date_test`), parsed where it stands.
+    stated date (:func:`_stated_date_test`), parsed where it stands. It is the
+    observation path, so a zone the stamp states is applied as well; elsewhere
+    every stamp stays as written (#3341).
     """
     stated = None
     if not allow_stated_dates:
@@ -672,18 +717,9 @@ def _extract_timestamp_with_source(
         if not m:
             continue
         try:
-            if name == "iso8601_t":
-                dt = datetime.fromisoformat(m.group(0))
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=UTC)
-                return dt, name
-            if name == "iso8601":
-                return (
-                    datetime.strptime(m.group(0), "%Y-%m-%d %H:%M:%S").replace(
-                        tzinfo=UTC
-                    ),
-                    name,
-                )
+            if name in ("iso8601_t", "iso8601"):
+                dt = datetime.fromisoformat(m.group("core"))
+                return _zoned(dt, m.group("zone"), name, not allow_stated_dates)
             if name in ("healthapp", "yyyy_slash_mmdd"):
                 # YYYYMMDD-H:M:S:ms (HealthApp) and YYYY/MM/DD HH:MM:SS. Every
                 # group is range-validated (Go's zero time 0001/01/01 is not a
@@ -710,11 +746,10 @@ def _extract_timestamp_with_source(
                 day = int(m.group("day"))
                 hh, mm, ss = (int(x) for x in m.group("time").split(":"))
                 year_str = m.group("year")
+                zone = m.group("zone") or m.group("zy")
                 if year_str is not None:
-                    return (
-                        datetime(int(year_str), month, day, hh, mm, ss, tzinfo=UTC),
-                        name,
-                    )
+                    dt = datetime(int(year_str), month, day, hh, mm, ss)
+                    return _zoned(dt, zone, name, not allow_stated_dates)
 
                 # No year in the line, so one is invented. Report that under a
                 # DIFFERENT source name: the instant is a guess about which year
@@ -727,7 +762,7 @@ def _extract_timestamp_with_source(
                 dt = datetime(now.year, month, day, hh, mm, ss, tzinfo=UTC)
                 if dt > now:
                     dt = dt.replace(year=now.year - 1)
-                return dt, "syslog_bsd_noyear"
+                return _zoned(dt, zone, "syslog_bsd_noyear", not allow_stated_dates)
             if name == "yymmdd":
                 yy, mo, dd, hh, mm, ss = (int(x) for x in m.groups())
                 year = 2000 + yy
@@ -765,6 +800,21 @@ def _extract_timestamp_with_source(
         except (ValueError, OSError, OverflowError):
             continue
     return None, None
+
+
+def _zoned(dt: datetime, zone: str | None, name: str, applied: bool):
+    """``dt`` and its source name: when ``applied``, a stated zone (``zone``)
+    converts it to UTC under the name plus ``_zoned``; otherwise the stamp's own
+    wall clock, tagged UTC, under the plain name."""
+    zone = (zone or "").strip()
+    if not zone or not applied:
+        return dt.replace(tzinfo=UTC), name
+    if zone[0] in "+-":
+        digits = zone[1:].replace(":", "")
+        offset = timedelta(hours=int(digits[:2]), minutes=int(digits[2:] or 0))
+        tz = timezone(-offset if zone[0] == "-" else offset)
+        dt = dt.replace(tzinfo=tz).astimezone(UTC)
+    return dt.replace(tzinfo=UTC), f"{name}_zoned"
 
 
 def extract_timestamp(line: str) -> datetime | None:
@@ -826,20 +876,22 @@ def extract_time_range_ts(
     as the time the content was observed (upload coverage and
     ``_evidence_coverage``), gives a line no time from a stated date: a
     timestamp directly after a recognised key not in ``RECORD_TIME_KEYS`` (a
-    certificate's ``notAfter=``, ``Expiry Date:``; the forms in §2.7).
+    certificate's ``notAfter=``, ``Expiry Date:``; the forms in §2.7), or after
+    a ``STATED_DATE_LEADS`` entry (``Active: … since <ts>``, #3326).
     Each end stops on the line it stops on otherwise; one whose timestamps are
     all stated dates gives that end no time. Where text cannot tell a record
     time from a stated date (a line-start ``INFO: <ts>``), the time is not read
     (design spec §2.7, #3321).
 
-    ``source`` is the name of the ``_TS_PATTERNS`` entry that matched the
-    head timestamp (one of ``iso8601_t``, ``iso8601``, ``healthapp``,
-    ``syslog_bsd``, ``yymmdd``, ``yy_slash_mmdd``, ``epoch_ms``,
-    ``epoch_s``, ``yyyy_slash_mmdd``), or ``None`` when no pattern matched.
-    The head wins the label because a file usually emits a single timestamp
-    format; the tail pattern is captured for diagnostics but only the head
-    value is returned. See ``CoverageMetadata.source`` in
-    ``core/preprocessing/evidence_metadata.py``.
+    ``source`` is the name of the ``_TS_PATTERNS`` entry that matched (one
+    of ``iso8601_t``, ``iso8601``, ``healthapp``, ``syslog_bsd``, ``yymmdd``,
+    ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, ``yyyy_slash_mmdd``, or
+    ``syslog_bsd_noyear`` for a year the parser supplied), with ``_zoned`` when
+    the observation path applies its stated zone, or ``None`` when none matched. It names the
+    head's stamp, the tail's when the head has none. On the observation path it
+    names the end's, the head's only when there is no end, and a start of
+    another zone or year class (``coverage_trust``) is not returned (#3341).
+    See ``CoverageMetadata.source`` in ``core/preprocessing/evidence_metadata.py``.
     """
 
     def read(line: str) -> tuple[bool, datetime | None, str | None]:
@@ -904,11 +956,41 @@ def extract_time_range_ts(
             if source is None:
                 source = tail_src
             break
+    if last_ts is not None and not allow_stated_dates:
+        # The observation path names the end, and pairs it with no start of
+        # another zone or year class: no span joins them (#3341).
+        if _classes(source) != _classes(tail_src):
+            first_ts = None
+        source = tail_src
 
     # Meaningful coverage span requires both bounds. A single head
     # timestamp without a tail bound collapses to (ts, None, source);
     # callers who need a strict range check the end_ts for None.
     return first_ts, last_ts, source
+
+
+def a_scanned_line_reads_a_time(content: str, *, allow_bare_epoch: bool = True) -> bool:
+    """Whether a line ``extract_time_range_ts`` splits off (the first
+    ``_HEAD_SCAN_LINES``, the last ``_TAIL_SCAN_LINES``) reads a time on the
+    observation path, each read as the scan reads it: content whose ends stop
+    on stated dates may still have stamped itself (#3326)."""
+    head = content.split("\n", _HEAD_SCAN_LINES)[:_HEAD_SCAN_LINES]
+    rest = min(content.count("\n") + 1 - len(head), _TAIL_SCAN_LINES)
+    tail = content.rsplit("\n", _TAIL_SCAN_LINES)[-rest:] if rest > 0 else []
+    return any(
+        _extract_timestamp_with_source(
+            line,
+            allow_bare_epoch=allow_bare_epoch,
+            window=COVERAGE_LINE_SCAN_MAX_CHARS,
+            allow_stated_dates=False,
+        )[0]
+        for line in head + tail
+    )
+
+
+def _classes(source: str | None) -> tuple[bool, bool]:
+    """``source``'s zone and year class, as ``coverage_trust`` reads them."""
+    return is_local(source), is_inferred(source)
 
 
 def extract_time_range(content: str) -> dict[str, str]:

@@ -254,7 +254,7 @@ def test_the_relief_row_is_the_mitigations():
         return dict(
             coverage_start_ts=end - timedelta(minutes=30),
             coverage_end_ts=end,
-            coverage_source="iso8601",
+            coverage_source="iso8601_zoned",
             collected_at=at,
         )
 

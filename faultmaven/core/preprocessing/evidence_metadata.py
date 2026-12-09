@@ -104,10 +104,9 @@ class CoverageMetadata(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     source: Optional[str] = None
-    """Which timestamp-format pattern matched the head timestamp. One of
-    ``iso8601_t``, ``iso8601``, ``healthapp``, ``syslog_bsd``, ``yymmdd``,
-    ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, ``yyyy_slash_mmdd``, or
-    ``None`` when no pattern matched. The producer is
+    """Which timestamp-format pattern read the end's stamp, the head's when
+    there is no end, with ``_zoned`` when the stamp states its zone, or
+    ``None`` when no pattern matched. The producer, and the vocabulary, is
     ``extractors/utils.py:extract_time_range_ts``."""
 
 

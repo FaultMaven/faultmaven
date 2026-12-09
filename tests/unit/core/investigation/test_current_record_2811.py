@@ -675,7 +675,7 @@ async def test_a_reclassified_relief_row_saves_a_matching_record(tenant):
     dated = {
         "coverage_start_ts": instant,
         "coverage_end_ts": instant,
-        "coverage_source": "iso8601",
+        "coverage_source": "iso8601_zoned",
     }
     first = bound_row(
         case, EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE, turn=7, rechecks=shown

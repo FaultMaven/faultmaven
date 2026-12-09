@@ -532,7 +532,9 @@ async def _preprocess_attachment(
 
     # Fall back to the caller's declared observation time when the coverage
     # scan reads no time at either end of the content (design spec §2.7: a
-    # stated date such as a certificate's notAfter= is not read, #3321).
+    # stated date such as a certificate's notAfter= is not read, #3321) and no
+    # line it scans reads one: a paste whose ends are stated dates but whose
+    # middle is stamped has dated itself, so it keeps no coverage (#3326).
     # Alert notifications are
     # the motivating case: an Alertmanager Slack message is one prose line
     # with no embedded timestamp, so the extractor finds nothing and the
@@ -548,6 +550,7 @@ async def _preprocess_attachment(
         attachment.observed_at is not None
         and uploaded_file.coverage_start_ts is None
         and uploaded_file.coverage_end_ts is None
+        and not preprocessing_result.coverage_passed_a_time
     ):
         uploaded_file.coverage_start_ts = attachment.observed_at
         uploaded_file.coverage_end_ts = attachment.observed_at

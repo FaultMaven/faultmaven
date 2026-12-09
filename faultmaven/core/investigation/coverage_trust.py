@@ -7,14 +7,17 @@ is the single place that decides what each provenance licenses, so the prompt
 and the symptom-currency machinery cannot drift into disagreeing about the same
 row — the failure mode that motivated recording provenance at all.
 
-Three states, not two:
+Two axes, each name classified on both (#3341):
 
-``VOUCHED``   the instant may be stated as an observation time.
-``INFERRED``  the instant is real to the minute but its YEAR was supplied by
-              the parser (classic BSD syslog carries no year). Usable, with the
-              uncertainty made explicit.
-``unknown``   provenance was never recorded (rows predating the column), or a
-              pattern nobody has classified. Not trusted.
+zone   **zoned**: the stamp states ``Z``, a numeric offset, ``UTC`` or ``GMT``
+       (the pattern name plus ``_zoned``), or it is an epoch, or
+       ``caller_declared``: an instant. **local**: anything else, a plain
+       pattern name: the host's wall clock in a zone nothing on the row states.
+year   **stated**, or **inferred**: the parser supplied it (classic BSD syslog).
+
+``VOUCHED`` (zoned, year stated) is the only instant that may be stated or
+classified on as one. A name on neither axis (a row predating the column, a
+pattern nobody has classified) is not trusted at all.
 
 Note ``epoch_s`` / ``epoch_ms`` are VOUCHED. The false positives they used to
 produce — ``maxBytes: 2147483647`` read as 2038-01-19 — are prevented at the
@@ -34,10 +37,15 @@ __all__ = [
     "RECORDED_CLOCK_ALLOWANCE",
     "VOUCHED_COVERAGE_SOURCES",
     "INFERRED_COVERAGE_SOURCES",
+    "LOCAL_COVERAGE_SOURCES",
+    "ZONED_COVERAGE_SOURCES",
     "is_vouched",
     "is_inferred",
+    "is_local",
+    "year_stated",
     "may_be_stated",
     "dated_by_its_coverage",
+    "instant_bounds",
 ]
 
 #: The one provenance that is NOT extractor output.
@@ -52,42 +60,48 @@ __all__ = [
 #: nothing about what the caller observed.
 CALLER_DECLARED_COVERAGE_SOURCE = "caller_declared"
 
-VOUCHED_COVERAGE_SOURCES = frozenset(
-    {
-        CALLER_DECLARED_COVERAGE_SOURCE,
-        "iso8601",
-        "iso8601_t",
-        "healthapp",
-        "syslog_bsd",
-        "yymmdd",
-        "yy_slash_mmdd",
-        "epoch_s",
-        "epoch_ms",
-        "yyyy_slash_mmdd",
-    }
+ZONED_COVERAGE_SOURCES = frozenset(
+    {CALLER_DECLARED_COVERAGE_SOURCE, "epoch_s", "epoch_ms"}
+    | {"iso8601_t_zoned", "iso8601_zoned", "syslog_bsd_zoned"}
+    | {"syslog_bsd_noyear_zoned"}
 )
-
-INFERRED_COVERAGE_SOURCES = frozenset({"syslog_bsd_noyear"})
+LOCAL_COVERAGE_SOURCES = frozenset(
+    {"iso8601_t", "iso8601", "healthapp", "syslog_bsd", "syslog_bsd_noyear"}
+    | {"yymmdd", "yy_slash_mmdd", "yyyy_slash_mmdd"}
+)
+INFERRED_COVERAGE_SOURCES = frozenset({"syslog_bsd_noyear", "syslog_bsd_noyear_zoned"})
+VOUCHED_COVERAGE_SOURCES = ZONED_COVERAGE_SOURCES - INFERRED_COVERAGE_SOURCES
 
 
 def is_vouched(source: Optional[str]) -> bool:
-    """The instant may be stated plainly."""
+    """The instant may be stated plainly: zoned, its year stated."""
     return source in VOUCHED_COVERAGE_SOURCES
 
 
 def is_inferred(source: Optional[str]) -> bool:
-    """The instant is usable but its year was invented by the parser."""
+    """The year was invented by the parser."""
     return source in INFERRED_COVERAGE_SOURCES
 
 
+def is_local(source: Optional[str]) -> bool:
+    """A wall-clock time in a zone the stamp does not state."""
+    return source in LOCAL_COVERAGE_SOURCES
+
+
+def year_stated(source: Optional[str]) -> bool:
+    """Classified on the zone axis, its year read from the stamp."""
+    return may_be_stated(source) and not is_inferred(source)
+
+
 def may_be_stated(source: Optional[str]) -> bool:
-    """The instant may reach the model at all, plainly or with a marker."""
-    return is_vouched(source) or is_inferred(source)
+    """The stamp may reach the model at all, plainly or with a marker."""
+    return source in ZONED_COVERAGE_SOURCES | LOCAL_COVERAGE_SOURCES
 
 
 #: How far a coverage end may run past the instant its data was recorded and
 #: still read as itself: a host clock running fast (247 s seen on zoned and UTC
-#: stamps; zone-less local time is #3341). Intake's ``observed_at`` allows it too.
+#: stamps). One bound for every class: a local end from a host east of UTC reads
+#: as no time (#3341). Intake's ``observed_at`` allows it too.
 RECORDED_CLOCK_ALLOWANCE = timedelta(minutes=5)
 
 
@@ -104,6 +118,24 @@ def dated_by_its_coverage(item, case=None, *, trusted=is_vouched) -> bool:
     )
 
 
+#: How far a local stamp's wall clock can sit from its instant: UTC-12 to UTC+14.
+_WEST, _EAST = timedelta(hours=12), timedelta(hours=14)
+
+
+def instant_bounds(item, case=None) -> tuple[datetime, datetime]:
+    """The earliest and latest instant ``item``'s coverage end can name: the
+    end itself when zoned; for a local end, ``end - 14 h`` to ``end + 12 h``,
+    and never past the instant its data was recorded, by the allowance (#3341)."""
+    end = _as_utc(item.coverage_end_ts)
+    if not is_local(getattr(item, "coverage_source", None)):
+        return end, end
+    latest = end + _WEST
+    recorded = _recorded_instant(item, case)
+    if recorded is not None:
+        latest = min(latest, _as_utc(recorded) + RECORDED_CLOCK_ALLOWANCE)
+    return end - _EAST, latest
+
+
 def _recorded_instant(item, case) -> Optional[datetime]:
     """A file's own ``uploaded_at``; for a row, its source file's when that
     resolves on ``case``, else its own ``collected_at``."""
@@ -115,5 +147,6 @@ def _recorded_instant(item, case) -> Optional[datetime]:
 
 
 def _as_utc(ts: datetime) -> datetime:
-    """A naive instant read as UTC, the clock the extractors write."""
+    """A naive value tagged UTC, as the scan writes every stamp (a local one's
+    wall clock included)."""
     return ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)

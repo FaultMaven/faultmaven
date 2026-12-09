@@ -246,14 +246,20 @@ class PreprocessingResult(BaseModel):
     coverage_source: Optional[str] = Field(
         default=None,
         description=(
-            "Which timestamp-format pattern produced the coverage span — "
+            "Which timestamp-format pattern read the coverage end — "
             "how much the parse can be trusted, not just what it produced. "
             "``epoch_s``/``epoch_ms`` are bare-integer regexes that match "
             "ordinary config values; ``syslog_bsd_noyear`` carries an invented "
-            "year. Consumers that state the span as an absolute observation "
+            "year; a stamp name without ``_zoned`` is a wall clock in an unknown "
+            "zone. Consumers that state the span as an absolute observation "
             "time need this to know whether they may. None when no pattern "
             "matched."
         ),
+    )
+    coverage_passed_a_time: bool = Field(
+        default=False,
+        description="No time at either end while a scanned line reads one: "
+        "the content dated itself, so no caller instant seeds it (#3326).",
     )
 
 

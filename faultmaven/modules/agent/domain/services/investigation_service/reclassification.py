@@ -122,8 +122,8 @@ def _refreshed_coverage(
     if file_meta.coverage_source == CALLER_DECLARED_COVERAGE_SOURCE:
         # Not extractor output, so a re-extraction cannot refute it: the
         # instant is a forwarding client's statement about when it SAW the
-        # content. Kept. Intake's own precedence is the same one — parsed
-        # content wins, ``observed_at`` is the fallback — and clearing here
+        # content. Kept unless the re-read reports a time at an end; intake's
+        # scanned-line check (#3326) is not re-applied. Clearing here
         # would delete the only temporal signal an alert notification has.
         return {}
     # The new extractor found nothing and what is on the row came from the
@@ -164,9 +164,9 @@ def _file_row_with_reclassification(
     forwarding client's statement about when it SAW the content, seeded at
     intake precisely because the content parsed to nothing. Re-parsing the
     same bytes under a different data type cannot refute it, so it is kept
-    when the new extraction yields no window of its own. This mirrors
-    intake's own precedence, where parsed content always wins and
-    ``observed_at`` is the fallback — applied here in the same order.
+    when the new extraction yields no window of its own, even where intake's
+    scanned-line check (#3326), which is not re-applied here, would no longer
+    seed it.
     """
     return file_meta.model_copy(
         update={
@@ -290,7 +290,7 @@ def _reclassified_collections(
         # when the file span is a single instant, so a row born that way
         # asserts an instant the reclassified file no longer supports —
         # ``symptom_currency`` reads ``ev.coverage_end_ts`` with
-        # ``is_vouched(ev.coverage_source)`` for staleness, and the context
+        # its ``coverage_source`` for staleness, and the context
         # builder's ``_observed_attr`` renders it to the model as
         # ``observed_through``. The same argument that clears the file window
         # applies verbatim: a window nothing supports any more is worse than

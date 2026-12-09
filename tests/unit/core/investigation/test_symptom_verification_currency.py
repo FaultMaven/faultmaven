@@ -61,7 +61,7 @@ def _case(*, verified=True, temporal=TemporalState.ONGOING, evidence=()) -> Case
     )
 
 
-def _ev(category, observed, source="iso8601") -> Evidence:
+def _ev(category, observed, source="iso8601_zoned") -> Evidence:
     return Evidence(
         summary="s",
         category=category,
@@ -174,7 +174,8 @@ def test_absence_evidence_is_not_read_as_a_symptom_observation():
             _ev(EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE, NOW),
         ]
     )
-    assert newest_symptom_observation(case) == NOW - timedelta(hours=4)
+    end = NOW - timedelta(hours=4)
+    assert newest_symptom_observation(case) == (end, False, end)
     assert assess_symptom_currency(case, now=NOW) is SymptomCurrency.STALE
 
 
