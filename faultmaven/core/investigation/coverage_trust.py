@@ -37,6 +37,8 @@ __all__ = [
     "RECORDED_CLOCK_ALLOWANCE",
     "VOUCHED_COVERAGE_SOURCES",
     "INFERRED_COVERAGE_SOURCES",
+    "LOCAL_COVERAGE_SOURCES",
+    "ZONED_COVERAGE_SOURCES",
     "is_vouched",
     "is_inferred",
     "is_local",

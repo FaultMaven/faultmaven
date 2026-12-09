@@ -152,13 +152,18 @@ def _symptom_windows(case: "Case") -> list[tuple[datetime, datetime, object]]:
     ]
 
 
-def newest_symptom_observation(case: "Case") -> Optional[tuple[datetime, bool]]:
-    """The end of the counted symptom row that may lie latest, and whether it
-    is local; None when no row is counted (``_symptom_windows``)."""
+def newest_symptom_observation(
+    case: "Case", *, undated: bool = False
+) -> Optional[tuple[datetime, bool]]:
+    """The end the currency note cites, and whether it is local; None when no
+    row is counted (``_symptom_windows``). For CURRENT and STALE, the row whose
+    earliest possible instant is latest: the symptom was surely seen by then.
+    For UNDATED, the row whose latest possible instant is latest, a local one,
+    the row that leaves the reading undated (#3341)."""
     windows = _symptom_windows(case)
     if not windows:
         return None
-    row = max(windows, key=lambda w: w[1])[2]
+    row = max(windows, key=lambda w: w[1] if undated else w[0])[2]
     end = row.coverage_end_ts
     # SQLite round-trips these columns without tzinfo; normalise so the
     # instant prints with its offset.

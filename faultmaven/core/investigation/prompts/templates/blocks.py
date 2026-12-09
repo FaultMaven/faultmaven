@@ -838,9 +838,9 @@ Both can hold at once: an item received this turn can carry age="7h". That is
 not a contradiction, and age is what governs — never read "it arrived this
 turn" as "it is happening now".
 
-observed_through PRESENT — the item's time is KNOWN. Treat the question as
-ANSWERED. The content was observed no later than that instant, so whatever it
-reports happened at or before it. Say when it was observed and what that makes
+observed_through PRESENT, with an age — the item's time is KNOWN. Treat the
+question as ANSWERED. The content was observed no later than that instant, so
+whatever it reports happened at or before it. Say when it was observed and what that makes
 it: a small age is current, a large one may be stale. Do NOT list a timestamp,
 firing time, occurrence time, start time or duration among the missing data,
 and do NOT ask for one — the case already holds it, and asking sends the reader
@@ -856,8 +856,10 @@ with it, but treat the window as approximate: do not state an exact duration
 without confirming the year.
 
 observed_basis="local_time" — observed_through is the host's own clock and its
-zone is unknown, so there is no age. Quote it as written; do not compute an age
-from it or call it recent. A request aimed at that host can use it as written.
+zone is unknown, so there is no age: the time is known only by that clock.
+Quote it as written; do not compute an age from it or call it recent. A request
+aimed at that host can use it as written.
+observed_basis="local_time inferred_year" — both this and inferred_year apply.
 
 Both attributes appear on <evidence> and <uploaded_file> items and mean the
 same on each.

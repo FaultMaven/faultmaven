@@ -19,13 +19,25 @@ from faultmaven.core.investigation.coverage_trust import (
     VOUCHED_COVERAGE_SOURCES,
     ZONED_COVERAGE_SOURCES,
 )
+from faultmaven.core.investigation.milestone_engine.milestone_inference import (
+    _evidence_coverage,
+)
 from faultmaven.core.investigation.prompts.context_builder.evidence import (
     _observed_attr,
     _symptom_currency_note,
 )
+from faultmaven.core.investigation.prompts.templates.blocks import (
+    _OBSERVATION_TIME_BLOCK,
+)
 from faultmaven.core.investigation.symptom_currency import (
     SymptomCurrency,
     assess_symptom_currency,
+)
+from faultmaven.modules.case.contracts import UploadedFile
+from faultmaven.modules.preprocessing.extractors.utils import (
+    _TS_PATTERNS,
+    _extract_timestamp_with_source,
+    extract_time_range_ts,
 )
 from tests.unit.core.investigation.test_coverage_end_recorded_3326 import (
     RECORDED,
@@ -125,6 +137,43 @@ def test_a_zoned_note_states_the_instant():
     assert "+00:00. Symptom requests" in note and "zone unknown" not in note
 
 
+def _mixed_note(*rows):
+    """``(age, source, recorded_ago)`` rows, read now: the reading and its note."""
+    now = datetime.now(timezone.utc)
+    case = _case(
+        *(_row(now - age, source=s, recorded=now - ago) for age, s, ago in rows)
+    )
+    note = _symptom_currency_note(case, "symptom_verified")
+    return assess_symptom_currency(case, now=now), note, now
+
+
+def test_a_current_note_cites_the_zoned_row_that_decided_it():
+    currency, note, now = _mixed_note(
+        (10 * _M, "iso8601_zoned", 0 * _M), (3 * _H, "iso8601", 0 * _M)
+    )
+    assert currency is SymptomCurrency.CURRENT
+    assert note == f" — symptom last observed {(now - 10 * _M).isoformat()}"
+
+
+def test_a_stale_note_cites_the_latest_lower_bound_zoned():
+    """Citing the local row's -10 h wall clock would cut the window 8 h short."""
+    currency, note, now = _mixed_note(
+        (2 * _H, "iso8601_zoned", _H), (10 * _H, "iso8601", _H)
+    )
+    assert currency is SymptomCurrency.STALE
+    assert f"last observed {(now - 2 * _H).isoformat()}. Symptom" in note
+
+
+def test_a_stale_note_cites_the_latest_lower_bound_local():
+    """The local row's lower bound, now - 17 h, is later than the zoned -20 h."""
+    currency, note, now = _mixed_note(
+        (20 * _H, "iso8601_zoned", _H), (3 * _H, "iso8601", _H)
+    )
+    assert currency is SymptomCurrency.STALE
+    wall = (now - 3 * _H).replace(tzinfo=None).isoformat()
+    assert f"last observed {wall} by the host's own clock, zone unknown." in note
+
+
 # -- observed_through ---------------------------------------------------------------
 @pytest.mark.parametrize(
     "source, basis",
@@ -189,28 +238,65 @@ def test_a_local_end_does_not_outrank_a_later_recorded_row():
     assert max([zoned, later], key=lambda r: reading_order(r, None)) is zoned
 
 
+# -- a mixed-class extract (the fix ruling on #3347, declined 2) ------------------
+_MIXED = "2026-12-06T15:00:00Z collector start\n2026-12-06 17:39:00,123 - app - ERROR x"
+_END = datetime(2026, 12, 6, 17, 39, tzinfo=timezone.utc)
+
+
+def test_a_mixed_class_extract_is_a_row_at_its_end_with_no_span():
+    """The row folds ``(None, end)`` to its end: no relief span, and the end
+    any reader classifies on is unmoved."""
+    assert _evidence_coverage(_case(), None, _MIXED) == (_END, _END, "iso8601")
+    row = _relief("iso8601", start=_END, end=_END)
+    row.collected_at = _END + _H
+    assert _relief_span(row, None) is None
+
+
+def test_a_mixed_class_file_lends_no_span_to_its_rows():
+    """The file stores ``(None, end)``, which no row inherits."""
+    start, end, source = extract_time_range_ts(_MIXED, allow_stated_dates=False)
+    assert (start, end, source) == (None, _END, "iso8601")
+    file = UploadedFile(
+        file_id="file_0123456789ab",
+        filename="collector.log",
+        size_bytes=10,
+        uploaded_at_turn=3,
+        uploaded_at=_END + _H,
+    )
+    file.coverage_start_ts, file.coverage_end_ts = start, end
+    file.coverage_source = source
+    case = _case(files=[file])
+    assert _evidence_coverage(case, file.file_id, None) == (None, None, None)
+
+
+# -- the prompt contract -------------------------------------------------------------
+def test_the_prompt_describes_every_basis_it_renders():
+    assert "observed_through PRESENT, with an age — the item's time is KNOWN" in (
+        _OBSERVATION_TIME_BLOCK
+    )
+    assert 'observed_basis="local_time inferred_year" — both' in _OBSERVATION_TIME_BLOCK
+
+
 # -- the trust pin ---------------------------------------------------------------------
 def test_every_name_the_scan_can_report_has_a_zone_and_a_year_class():
-    """The change that adds a pattern classifies it on both axes, and only a
-    zoned name with a stated year is vouched (#3328, #3341)."""
-    from faultmaven.modules.preprocessing.extractors.utils import (
-        _TS_PATTERNS,
-        _extract_timestamp_with_source,
-    )
-
-    plain = {name for name, _ in _TS_PATTERNS} | {"syslog_bsd_noyear"}
-    zoned = {"iso8601_t", "iso8601", "syslog_bsd", "syslog_bsd_noyear"}
-    names = plain | {f"{name}_zoned" for name in zoned}
-    read = {  # the scan reports these names: a positive control on the set
+    """Derived from ``_TS_PATTERNS``: each pattern's name, its year-less form
+    where its year is optional, and each with ``_zoned`` where it has a zone
+    group. The change that adds a pattern or a zone group classifies the names
+    on both axes, and only a zoned name with a stated year is vouched."""
+    names = set()
+    for name, pattern in _TS_PATTERNS:
+        bases = {name} | ({f"{name}_noyear"} if "year" in pattern.groupindex else set())
+        names |= bases
+        if "zone" in pattern.groupindex:
+            names |= {f"{base}_zoned" for base in bases}
+    read = {  # the scan reports these names: a positive control on the derivation
         _extract_timestamp_with_source(line, allow_stated_dates=False)[1]
         for line in ("2026-12-06T17:54:17Z", "2026-12-06 17:54:17 UTC")
         + ("Dec  6 17:54:17 2026 GMT", "Dec  6 17:54:17 UTC x", "Dec  6 17:54:17 x")
     }
-    assert read <= names
+    assert read <= names and len(names) == 14
     assert not ZONED_COVERAGE_SOURCES & LOCAL_COVERAGE_SOURCES
     assert names <= ZONED_COVERAGE_SOURCES | LOCAL_COVERAGE_SOURCES
     assert {n for n in names if "noyear" in n} == INFERRED_COVERAGE_SOURCES
-    assert (
-        VOUCHED_COVERAGE_SOURCES == ZONED_COVERAGE_SOURCES - INFERRED_COVERAGE_SOURCES
-    )
-    assert not plain & VOUCHED_COVERAGE_SOURCES - {"epoch_s", "epoch_ms"}
+    zoned = ZONED_COVERAGE_SOURCES - INFERRED_COVERAGE_SOURCES
+    assert VOUCHED_COVERAGE_SOURCES == zoned

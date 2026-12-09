@@ -448,13 +448,15 @@ def _body_end(text: str, start: int, depth: int) -> int:
 # uses whichever parts were present.
 #
 # A zone the stamp states (#3341): an offset ``±hh:mm`` or ``±hhmm`` joined or
-# after one space, hh at most 14 and mm 00, 15, 30 or 45, not followed by a
-# digit, ``:`` or ``.``; ``±hh`` alone and ``Z`` joined only; ``UTC`` or ``GMT``
-# as a whole word. A candidate that fails leaves the same stamp read as local.
+# after one space, from -12:00 to +14:00 with mm 00, 15, 30 or 45, not followed
+# by a digit, ``:`` or ``.``; ``±hh`` alone and ``Z`` joined only; ``UTC`` or
+# ``GMT`` as a whole word. A candidate that fails leaves the stamp read as local.
 _ZONE_WORD = r"(?:UTC|GMT)(?![\w+-])"
+_MM = r":?(?:00|15|30|45)"
+_OFFSET = rf"(?:\+(?:(?:0\d|1[0-3]){_MM}|14:?00)|-(?:(?:0\d|1[01]){_MM}|12:?00))"
 _ISO_ZONE = (
-    r"(?:[.,]\d{1,9})?(?P<zone> ?[+-](?:0\d|1[0-4]):?(?:00|15|30|45)(?![\d:.])"
-    rf"|[+-](?:0\d|1[0-4])(?![\d:.])|Z(?!\w)| ?{_ZONE_WORD})?"
+    rf"(?:[.,]\d{{1,9}})?(?P<zone> ?{_OFFSET}(?![\d:.])"
+    rf"|(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?![\d:.])|Z(?!\w)| ?{_ZONE_WORD})?"
 )
 _ISO = r"(?P<core>\d{4}-\d{2}-\d{2}%s\d{2}:\d{2}:\d{2})" + _ISO_ZONE
 _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -773,13 +775,13 @@ def _extract_timestamp_with_source(
 
 
 def _zoned(dt: datetime, zone: str | None, name: str, applied: bool):
-    """``dt`` and its source name: a stated zone (``zone``) marks the name
-    ``_zoned`` and, when ``applied``, converts it to UTC; otherwise the stamp's
-    own wall clock, tagged UTC."""
+    """``dt`` and its source name: when ``applied``, a stated zone (``zone``)
+    converts it to UTC under the name plus ``_zoned``; otherwise the stamp's own
+    wall clock, tagged UTC, under the plain name."""
     zone = (zone or "").strip()
-    if not zone:
+    if not zone or not applied:
         return dt.replace(tzinfo=UTC), name
-    if applied and zone[0] in "+-":
+    if zone[0] in "+-":
         digits = zone[1:].replace(":", "")
         offset = timedelta(hours=int(digits[:2]), minutes=int(digits[2:] or 0))
         tz = timezone(-offset if zone[0] == "-" else offset)
@@ -856,7 +858,7 @@ def extract_time_range_ts(
     of ``iso8601_t``, ``iso8601``, ``healthapp``, ``syslog_bsd``, ``yymmdd``,
     ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, ``yyyy_slash_mmdd``, or
     ``syslog_bsd_noyear`` for a year the parser supplied), with ``_zoned`` when
-    the stamp states its zone, or ``None`` when none matched. It names the
+    the observation path applies its stated zone, or ``None`` when none matched. It names the
     head's stamp, the tail's when the head has none. On the observation path it
     names the end's, the head's only when there is no end, and a start of
     another zone or year class (``coverage_trust``) is not returned (#3341).

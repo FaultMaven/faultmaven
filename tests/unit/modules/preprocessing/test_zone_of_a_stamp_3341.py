@@ -40,6 +40,9 @@ ZONED = [
     ("2026-12-06 17:54:17.123456+00 [12] LOG: x", datetime(2026, 12, 6, 17, 54, 17), "iso8601_zoned"),
     ("2026-12-06 17:54:17 +0000 UTC", datetime(2026, 12, 6, 17, 54, 17), "iso8601_zoned"),
     ("Jan 15 05:26:19 2027 GMT", datetime(2027, 1, 15, 5, 26, 19), "syslog_bsd_zoned"),
+    # The offset range's two ends, -12:00 and +14:00 (the fix ruling on #3347).
+    ("2026-12-06T17:54:17+14:00 x", datetime(2026, 12, 6, 3, 54, 17), "iso8601_t_zoned"),
+    ("2026-12-06T17:54:17-12:00 x", datetime(2026, 12, 7, 5, 54, 17), "iso8601_t_zoned"),
 ]
 
 #: The design critique's misread table, and the forms that already held: each
@@ -50,6 +53,9 @@ LOCAL = [
     ("2026-12-06 17:54:17 +99:99 x", datetime(2026, 12, 6, 17, 54, 17), "iso8601"),
     ("2026-12-06 17:54:17 +15:00 x", datetime(2026, 12, 6, 17, 54, 17), "iso8601"),
     ("2026-12-06 17:54:17 +05:07 x", datetime(2026, 12, 6, 17, 54, 17), "iso8601"),
+    ("2026-12-06T17:54:17+14:30 x", datetime(2026, 12, 6, 17, 54, 17), "iso8601_t"),
+    ("2026-12-06T17:54:17-12:30 x", datetime(2026, 12, 6, 17, 54, 17), "iso8601_t"),
+    ("2026-12-06T17:54:17-13:00 x", datetime(2026, 12, 6, 17, 54, 17), "iso8601_t"),
     ("2026-12-06 17:54:17 -10 C outside", datetime(2026, 12, 6, 17, 54, 17), "iso8601"),
     ("2026-11-13T22:00:00 -12 3.4", datetime(2026, 11, 13, 22), "iso8601_t"),
     ("2026-12-06 17:54:17 +10.2.3.4 connected", datetime(2026, 12, 6, 17, 54, 17), "iso8601"),
@@ -122,6 +128,19 @@ def test_the_observation_path_applies_the_offset():
     assert (start, end, source) == (
         datetime(2026, 12, 6, 15, 10, 17, tzinfo=UTC),
         datetime(2026, 12, 6, 15, 39, 17, tzinfo=UTC),
+        "iso8601_t_zoned",
+    )
+
+
+def test_a_zoned_name_always_carries_the_instant():
+    """The default path applies no offset, so it names the stamp plainly."""
+    line = "2026-12-06T17:54:17+02:00 x"
+    assert _extract_timestamp_with_source(line) == (
+        datetime(2026, 12, 6, 17, 54, 17, tzinfo=UTC),
+        "iso8601_t",
+    )
+    assert _observed(line) == (
+        datetime(2026, 12, 6, 15, 54, 17, tzinfo=UTC),
         "iso8601_t_zoned",
     )
 

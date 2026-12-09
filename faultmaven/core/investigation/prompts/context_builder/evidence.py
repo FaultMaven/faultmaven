@@ -568,8 +568,9 @@ def _symptom_currency_note(case, indicator: str) -> str:
     currency = assess_symptom_currency(case)
     if currency == SymptomCurrency.NOT_APPLICABLE:
         return ""
-    observed = newest_symptom_observation(case)
-    if currency == SymptomCurrency.UNDATED:
+    undated = currency == SymptomCurrency.UNDATED
+    observed = newest_symptom_observation(case, undated=undated)
+    if undated:
         # "the SYMPTOM evidence", not "the evidence". This reads only
         # ``newest_symptom_observation``, which is scoped to SYMPTOM_EVIDENCE
         # rows AND to a stated year. Other items — an un-promoted alert,
