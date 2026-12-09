@@ -64,9 +64,10 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
         "the orphan pass gave no root (#3029): " + _ORDER,
     ),
     (_ME + "engine.py", "MilestoneEngine._process_turn_impl"): (
-        2,
-        "the user's decline of a revision (step 0b'): it reports the user's own "
-        "answer, which no later step of the turn reverses; and the user's "
+        3,
+        "the user's decline of a revision (step 0b') and its withdrawal by the "
+        "menu close (#3343): each reports the user's own answer, which no later "
+        "step of the turn reverses; and the user's "
         "hypothesis action refused under a false alarm, outcome-bearing (it runs "
         "before the model call, so this response can withdraw the false-alarm "
         "finding in step 2c or propose a revision): converts in a later B1 "

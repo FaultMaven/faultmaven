@@ -67,6 +67,7 @@ from faultmaven.core.investigation.milestone_engine.transition_turns import (
 from faultmaven.core.investigation.milestone_engine.transitions import TransitionManager
 from faultmaven.core.investigation.milestone_engine.turn_application import (
     _apply_turn_response,
+    drop_unrendered_tokens,
 )
 from faultmaven.core.investigation.milestone_engine.turn_commit import TurnCommitPlan
 from faultmaven.core.investigation.milestone_engine.turn_completion import (
@@ -132,7 +133,7 @@ from .statement_revision import (
     revision_pending,
     staged_work_summary,
 )
-from .turn_narration import outcome_baseline
+from .turn_narration import narrate_turn, outcome_baseline
 
 # =============================================================================
 # Evidence Category - Milestone Mapping (Option 2.5: System-Inferred Attribution)
@@ -1171,15 +1172,44 @@ class MilestoneEngine:
                 # Handle each status transition
                 if to_status_str == "closed":
                     # The user's own close moves past a revision awaiting
-                    # re-confirmation: it is withdrawn, not declined (INV-45).
+                    # re-confirmation: it is withdrawn, not declined (INV-45),
+                    # and the turn's record carries what that took (#3343).
                     if revision_pending(case):
                         withdrawn = cancel_revision(case, via=AnswerVia.MENU)
                         apply_held_relief_all(case, withdrawn, metadata, closing=True)
+                        turn = case.progress.relief_declined_in_turn
+                        discarded = staged_work_summary(withdrawn, turn)
+                        _add_system_feedback(
+                            metadata,
+                            f"At turn {case.current_turn} the user asked to close "
+                            "the case; that withdrew the revised problem statement"
+                            + (f" ('{withdrawn.text[:160]}')" if withdrawn else "")
+                            + ", which was not confirmed. The wording is not "
+                            "declined: propose the revision again if the evidence "
+                            "still shows it."
+                            + (
+                                f" The cause work held for it ({discarded}) was "
+                                "discarded, not recorded: re-send what still holds "
+                                "once the problem is verified."
+                                if discarded
+                                else ""
+                            )
+                            + (
+                                f" The user declined relief at turn {turn}: do not "
+                                "re-send the workaround(s) held before it."
+                                if declined_workarounds(withdrawn, turn)
+                                else ""
+                            ),
+                            prepend=True,
+                        )
+                        narrate_turn(case, metadata)
+                        drop_unrendered_tokens(case, metadata)
                     return _close_on_explicit_intent(
                         assess_closure_readiness=assess_closure_readiness,
                         case=case,
                         upload_report=upload_report,
                         user_message=user_message,
+                        metadata=metadata,
                     )
 
                 # ``resolved`` reaches here only as the reopen chip (#1895):

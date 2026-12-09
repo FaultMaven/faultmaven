@@ -17,9 +17,10 @@ holds the resolution for is read once, through the narrators' text accessor
 proposal name once (``resolution_content``); both are handed to the renderers
 that state them. The record it rendered from goes to the reply
 (``NARRATED_RECORD_KEY``). It runs once per
-turn, in ``_finalize_turn``, before the turn record copies the notices. A
-statement-revision replay's offers are narrated there too: a turn that
-replays never leaves at a step-0 exit, so it always reaches it.
+turn, before the turn record copies the notices: in ``_finalize_turn``, and
+at the menu close, a step-0 exit whose held relief answers record codes
+(#3343). A statement-revision replay's offers are narrated in
+``_finalize_turn``: a turn that replays never leaves at a step-0 exit.
 
 The unbound re-checks are told from the stored record (#2555): once per
 narration, at the first entry's place with the last entry's params; once the

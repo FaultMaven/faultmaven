@@ -187,9 +187,11 @@ def _finish_deterministic_turn(
     progress_made: bool = False,
     status_transitioned: bool = False,
     terminal_confirmed_via: TerminalConfirmedVia | None = None,
+    own: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Close out a deterministic early-return turn: ONE progress decision,
-    applied to all three surfaces that report it (#1229).
+    applied to all three surfaces that report it (#1229). ``own``: the
+    engine turn's metadata, whose notices and repairs the record takes.
 
     The deterministic branches (the pending resolve/close gate, and the
     CLOSE status-transition handler — the resolve one went with the menu
@@ -257,9 +259,9 @@ def _finish_deterministic_turn(
     # this work exists to close.
     score_progress(metadata)
 
-    # The shared prompt-less record, which also forwards the previous
-    # turn's ``system_feedback``: none of these branches builds a prompt
-    # (#1688).
+    # The shared prompt-less record, which forwards the previous turn's
+    # notices beside the turn's own: none of these branches builds a prompt
+    # (#1688, #3343).
     record_promptless_turn(
         case,
         user_message=user_message,
@@ -267,6 +269,7 @@ def _finish_deterministic_turn(
         progress_made=metadata["progress_made"],
         milestones_completed=metadata["milestones_completed"],
         terminal_confirmed_via=terminal_confirmed_via,
+        own=own,
     )
     # #1142: the same handoff the generation path builds, so a deterministic
     # turn is a ROW in the stream rather than a gap. A gap is worse than an

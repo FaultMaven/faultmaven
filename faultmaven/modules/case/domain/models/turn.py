@@ -338,8 +338,9 @@ class TurnProgress(BaseModel):
         default=False,
         description=(
             "True when this turn built no prompt and carried the previous "
-            "record's system_notices forward unread, so the notices belong to "
-            "an earlier turn (#1688)"
+            "record's system_notices forward unread, so at least the forwarded "
+            "notices belong to an earlier turn (#1688); the turn's own, if any, "
+            "follow the channel's order (#3343)"
         ),
     )
 

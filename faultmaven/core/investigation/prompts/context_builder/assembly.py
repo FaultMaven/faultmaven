@@ -835,7 +835,10 @@ def system_feedback_block(
     "previous turn" would point the model at the wrong exchange. The walk
     back finds the nearest record that wrote it, stepping over forwarded copies
     and over any record not carrying it, such as a SKIPPED placeholder that
-    ``Case.reconcile_turn_sequence`` backfilled for an interrupted turn.
+    ``Case.reconcile_turn_sequence`` backfilled for an interrupted turn. A
+    forwarded record with no single origin (one that also holds its own turn's
+    notices, #3343) is headed "FROM EARLIER TURNS"; its own notices name their
+    turn in their text (``error-handling-and-recovery.md``, #1688).
 
     The notices render whole, in record order (prepended first, then
     chronological), until the next would take the block over ``max_tokens``
@@ -865,11 +868,11 @@ def system_feedback_block(
             ),
             None,
         )
-        source = f"TURN {origin.turn_number}" if origin else "AN EARLIER TURN"
+        source = f"TURN {origin.turn_number}" if origin else "EARLIER TURNS"
         heading = (
             f"IMPORTANT - SYSTEM FEEDBACK FROM {source} (not shown to you until now):"
         )
-    from_turn = f"turn {origin.turn_number}" if origin else "an earlier turn"
+    from_turn = f"turn {origin.turn_number}" if origin else "earlier turns"
     body = _whole_notices(notices, heading, from_turn, max_tokens, count)
     body = guard(body) if guard else body
     return f"{heading}\n{body}\n\n"

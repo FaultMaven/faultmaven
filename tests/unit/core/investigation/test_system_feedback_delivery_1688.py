@@ -370,7 +370,7 @@ class TestTheHeadingNamesTheTurnThatWroteTheNotice:
         )
         heading = self._heading([_record(2), forwarded])
         assert heading == (
-            "IMPORTANT - SYSTEM FEEDBACK FROM AN EARLIER TURN "
+            "IMPORTANT - SYSTEM FEEDBACK FROM EARLIER TURNS "
             "(not shown to you until now):"
         )
 
