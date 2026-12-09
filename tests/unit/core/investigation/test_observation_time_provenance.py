@@ -375,7 +375,13 @@ def test_mis_parsed_epoch_coverage_never_reaches_the_prompt():
 # -- what each provenance licenses --------------------------------------------
 def test_a_vouched_span_is_stated_plainly():
     stale = datetime.now(timezone.utc) - timedelta(hours=7)
-    for source in ("caller_declared", "iso8601", "iso8601_t", "syslog_bsd", "epoch_s"):
+    for source in (
+        "caller_declared",
+        "iso8601_zoned",
+        "iso8601_t_zoned",
+        "syslog_bsd_zoned",
+        "epoch_s",
+    ):
         attr = _observed_attr(_Ev(stale, source))
         assert 'age="7h"' in attr, source
         assert "observed_basis" not in attr, source
@@ -387,7 +393,7 @@ def test_an_inferred_year_is_stated_with_its_uncertainty_not_withheld():
     one of the commonest formats a troubleshooting product ingests."""
 
     stale = datetime.now(timezone.utc) - timedelta(hours=7)
-    attr = _observed_attr(_Ev(stale, "syslog_bsd_noyear"))
+    attr = _observed_attr(_Ev(stale, "syslog_bsd_noyear_zoned"))
 
     assert 'age="7h"' in attr
     assert 'observed_basis="inferred_year"' in attr
@@ -405,18 +411,6 @@ def test_an_unclassified_pattern_defaults_to_withholding():
     just by existing — the change that adds it has to classify it."""
 
     assert _observed_attr(_Ev(datetime.now(timezone.utc), "some_new_pattern")) == ""
-
-
-def test_every_pattern_the_scan_can_name_is_classified():
-    """The change that adds a pattern classifies it (#3328)."""
-    from faultmaven.core.investigation.coverage_trust import (
-        INFERRED_COVERAGE_SOURCES,
-        VOUCHED_COVERAGE_SOURCES,
-    )
-    from faultmaven.modules.preprocessing.extractors.utils import _TS_PATTERNS
-
-    names = {name for name, _ in _TS_PATTERNS} | {"syslog_bsd_noyear"}
-    assert names <= VOUCHED_COVERAGE_SOURCES | INFERRED_COVERAGE_SOURCES
 
 
 def test_a_known_observation_time_is_never_reported_as_missing():

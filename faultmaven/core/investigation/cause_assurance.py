@@ -37,7 +37,10 @@ from faultmaven.core.investigation.cause_identification import (
     HELD_OPEN_SEED,
     seeded_identification_held_open,
 )
-from faultmaven.core.investigation.coverage_trust import dated_by_its_coverage
+from faultmaven.core.investigation.coverage_trust import (
+    dated_by_its_coverage,
+    year_stated,
+)
 from faultmaven.core.investigation.lifecycle_metrics import (
     absence_confirmation_bearing_rejected_total,
     absence_row_link_refused_total,
@@ -2432,17 +2435,19 @@ class MitigationObservation:
 
 
 def _as_utc(ts: datetime) -> datetime:
-    """``ts`` with a timezone: a naive one is read as UTC, the clock the
-    extractors write."""
+    """``ts`` with a timezone: a naive one tagged UTC, as the scan writes every
+    stamp (a local one's wall clock included)."""
     return ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
 
 
 def _relief_span(row, case: "Case") -> timedelta | None:
     """The row's own data window when its coverage end dates it
-    (``dated_by_its_coverage``), it runs forward and it is at least
-    ``MITIGATION_SPAN_FLOOR`` long, else None."""
+    (``dated_by_its_coverage``) with a stated year, zoned or local: the scan
+    pairs no start of another class, so a local span is a difference on one
+    clock (#3341). It runs forward and it is at least ``MITIGATION_SPAN_FLOOR``
+    long, else None."""
     start = getattr(row, "coverage_start_ts", None)
-    if start is None or not dated_by_its_coverage(row, case):
+    if start is None or not dated_by_its_coverage(row, case, trusted=year_stated):
         return None
     span = _as_utc(row.coverage_end_ts) - _as_utc(start)
     return span if span >= MITIGATION_SPAN_FLOOR else None
@@ -2453,9 +2458,10 @@ _NO_TIME = datetime.min.replace(tzinfo=timezone.utc)
 
 def reading_order(row, case: "Case") -> tuple:
     """One total order over a turn's readings, independent of the order the
-    case's evidence was loaded in (#3299): dated by its coverage
-    (``dated_by_its_coverage``), then that coverage's end, then the time the
-    row was recorded, then its id. The latest is the one a reader cites."""
+    case's evidence was loaded in (#3299): dated by its vouched coverage
+    (``dated_by_its_coverage``; a local end is not, #3341), then that
+    coverage's end, then the time the row was recorded, then its id. The
+    latest is the one a reader cites."""
     dated = dated_by_its_coverage(row, case)
     recorded = getattr(row, "collected_at", None)
     return (

@@ -562,7 +562,7 @@ def _symptom_row(observed: datetime) -> Evidence:
         collected_at_turn=1,
         coverage_start_ts=observed,
         coverage_end_ts=observed,
-        coverage_source="iso8601",
+        coverage_source="iso8601_zoned",
     )
 
 
@@ -690,7 +690,7 @@ def _ranged_case():
     upload = case.find_uploaded_file(_FILE_ID)
     upload.coverage_start_ts = datetime.now(UTC) - timedelta(hours=6)
     upload.coverage_end_ts = datetime.now(UTC)
-    upload.coverage_source = "iso8601"
+    upload.coverage_source = "iso8601_zoned"
     case.evidence.append(_symptom_row(datetime.now(UTC) - timedelta(hours=2)))
     return case
 

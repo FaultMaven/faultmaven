@@ -65,7 +65,7 @@ _RELIEVED_7 = "the problem was observed relieved after the mitigation (turn 7)"
 _HOUR = timedelta(hours=1)
 
 
-def _covered(seconds: float, source: str | None = "iso8601", *, end=_T0) -> dict:
+def _covered(seconds: float, source: str | None = "iso8601_zoned", *, end=_T0) -> dict:
     """A relief row's coverage: ``seconds`` of data ending at ``end``, the row
     recorded at ``_T0`` (fixed, never the wall clock)."""
     return dict(
@@ -119,8 +119,8 @@ def _section(report: str, heading: str) -> str:
     "coverage, said",
     [
         (None, ""),
-        (("iso8601", 5), ", and the data it cites covers about 5 minutes"),
-        (("syslog_bsd_noyear", 5), ""),
+        (("iso8601_zoned", 5), ", and the data it cites covers about 5 minutes"),
+        (("syslog_bsd_noyear_zoned", 5), ""),
     ],
     ids=["undated", "vouched", "unvouched"],
 )
@@ -178,20 +178,20 @@ async def test_the_rca_infeasible_close_leads_with_the_relief():
 @pytest.mark.parametrize(
     "seconds, source, end, said",
     [
-        (59, "iso8601", _T0, None),
-        (60, "iso8601", _T0, "about 1 minute"),
-        (90, "iso8601", _T0, "about 2 minutes"),
-        (150, "iso8601", _T0, "about 3 minutes"),
+        (59, "iso8601_zoned", _T0, None),
+        (60, "iso8601_zoned", _T0, "about 1 minute"),
+        (90, "iso8601_zoned", _T0, "about 2 minutes"),
+        (150, "iso8601_zoned", _T0, "about 3 minutes"),
         (0, "caller_declared", _T0, None),
-        (-300, "iso8601", _T0, None),
+        (-300, "iso8601_zoned", _T0, None),
         (119 * 60, "epoch_s", _T0, "about 119 minutes"),
-        (7170, "iso8601", _T0, "about 2 hours"),
-        (47 * 3600, "iso8601", _T0, "about 47 hours"),
-        (47.6 * 3600, "iso8601", _T0, "about 2 days"),
-        (90 * 86400, "iso8601", _T0, "about 90 days"),
+        (7170, "iso8601_zoned", _T0, "about 2 hours"),
+        (47 * 3600, "iso8601_zoned", _T0, "about 47 hours"),
+        (47.6 * 3600, "iso8601_zoned", _T0, "about 2 days"),
+        (90 * 86400, "iso8601_zoned", _T0, "about 90 days"),
         (3600, None, _T0, None),
-        (3600, "iso8601", _T0 + timedelta(days=1095), None),
-        (300, "iso8601", _T0.replace(tzinfo=None), "about 5 minutes"),
+        (3600, "iso8601_zoned", _T0 + timedelta(days=1095), None),
+        (300, "iso8601_zoned", _T0.replace(tzinfo=None), "about 5 minutes"),
     ],
     ids=[
         "under-the-floor",

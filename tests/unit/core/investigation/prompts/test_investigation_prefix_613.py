@@ -309,7 +309,7 @@ def _dated_symptom(observed: datetime) -> Evidence:
         collected_at_turn=1,
         coverage_start_ts=observed,
         coverage_end_ts=observed,
-        coverage_source="iso8601",
+        coverage_source="iso8601_zoned",
     )
 
 

@@ -516,13 +516,14 @@ class UploadedFile(BaseModel):
     coverage_source: Optional[str] = Field(
         default=None,
         description=(
-            "Which timestamp-format pattern produced the coverage span, or "
+            "Which timestamp-format pattern read the coverage end, or "
             "``caller_declared`` when a forwarding client supplied it via "
             "``observed_at``. Promoted alongside the span it qualifies "
             "because it decides what may be ASSERTED from it: ``epoch_s`` / "
             "``epoch_ms`` are bare-integer regexes that match ordinary config "
-            "values, and ``syslog_bsd_noyear`` carries a year the parser "
-            "invented. NULL means the provenance was never recorded (rows "
+            "values, ``syslog_bsd_noyear`` carries a year the parser invented, "
+            "and a stamp name without ``_zoned`` is a wall clock in an "
+            "unknown zone. NULL means the provenance was never recorded (rows "
             "written before this column existed) — unknown, not trusted."
         ),
         max_length=50,
@@ -940,13 +941,14 @@ class Evidence(BaseModel):
     coverage_source: Optional[str] = Field(
         default=None,
         description=(
-            "Which timestamp-format pattern produced the coverage span, or "
+            "Which timestamp-format pattern read the coverage end, or "
             "``caller_declared`` when a forwarding client supplied it via "
             "``observed_at``. Promoted alongside the span it qualifies "
             "because it decides what may be ASSERTED from it: ``epoch_s`` / "
             "``epoch_ms`` are bare-integer regexes that match ordinary config "
-            "values, and ``syslog_bsd_noyear`` carries a year the parser "
-            "invented. NULL means the provenance was never recorded (rows "
+            "values, ``syslog_bsd_noyear`` carries a year the parser invented, "
+            "and a stamp name without ``_zoned`` is a wall clock in an "
+            "unknown zone. NULL means the provenance was never recorded (rows "
             "written before this column existed) — unknown, not trusted."
         ),
         max_length=50,
