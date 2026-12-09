@@ -22,9 +22,9 @@ replace shape it did not fail in with main's grammar, and a key of
 ``origin/main``'s committed baseline no longer in the corpus. Parallel
 grammar PRs fail in the merge queue after the first merges: rebase, then
 recapture. ``known`` is strict too: a row that no longer fails is pruned
-with its fix. CI never calls git: the gate's tests run its compare in
-process (``reading``, ``gate``, ``settle``) and give ``capture`` a stand-in
-for git.
+with its fix, a ``(named limit: …)`` row only with the doc's limit. CI
+never calls git: the gate's tests run its compare in process (``reading``,
+``gate``, ``settle``) and give ``capture`` a stand-in for git.
 """
 
 from __future__ import annotations

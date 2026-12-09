@@ -6,8 +6,8 @@ substrings that are secrets (none for a negative), ``clear`` substrings that
 must stay in clear (a value's key: the substitution is value-only,
 ``case-scoped-pii-redaction.md`` §"Keyed Secret Values"), and ``known`` the
 open issue a row fails under, ``"(unplaced)"``, or ``"(named limit: …)"``
-for a ruled limit, naming the limit ``case-scoped-pii-redaction.md``
-states. Rows were written from the formats before the grammar was run on
+for a ruled limit, in the words ``case-scoped-pii-redaction.md`` states it
+in. Rows were written from the formats before the grammar was run on
 them. Secret values are fakes; a token, a URL with
 credentials or a quoted keyed value is assembled (``+``, as
 ``test_secret_patterns_1980.py`` builds ``_SLACK_USER``), so no literal is
@@ -259,7 +259,8 @@ POSITIVES = [
     Row("spring.datasource.password=fake-db-pass-21", ("fake-db-pass-21",), _SP, clear=("spring.datasource.password=",)),
     # #3271's named limit: a bare value ends at the first blank (the owner's
     # ruling on #3271); S2 does not read the tail.
-    Row("spring.mail.password=fake mail pass", ("fake mail pass",), _SP, known="#3271"),
+    Row("spring.mail.password=fake mail pass", ("fake mail pass",), _SP,
+        known="(named limit: a bare multi-word value's tail)"),
     Row("jwt.secret=fake-jwt-signing-secret-22", ("fake-jwt-signing-secret-22",), _SP),
     Row("spring.datasource.url=jdbc:postgresql://db:5432/orders?user=app&password="
         "fake-pass-23", ("fake-pass-23",), _SP),
@@ -296,7 +297,7 @@ POSITIVES = [
         "fake-pass-36", ("fake-pass-36",), _JV),
     Row("javax.naming.AuthenticationException: [LDAP: error code 49]; "
         "java.naming.security.credentials=fake-ldap-pass-37",
-        ("fake-ldap-pass-37",), _JV, known="(named limit: credentials)"),
+        ("fake-ldap-pass-37",), _JV, known="(named limit: credentials is no text key)"),
     # #3174: a vendor token under no secret-named key.
     Row("Ready! Your webhook signing secret is " + WHSEC + " (^C to quit)", (WHSEC,), _SH),
     Row("    environment:\n      SENDGRID_KEY: " + SENDGRID, (SENDGRID,), _DC),
