@@ -5,6 +5,8 @@ own value, through the three readers at main's reading, and every one-cell
 change the test generates is caught by a census row or the table's rule."""
 
 import hashlib
+import json
+import re
 
 import pytest
 
@@ -410,24 +412,15 @@ MAINS_DIGEST = "c254360c6ccf4caeb908e93327818ffd04e42ce9e561eafad882a321baef6c21
 
 
 def _added(patterns) -> tuple:
-    families = [f for f, _ in secret_patterns.text_families() if f.added]
-    return tuple(
-        p
-        for p in patterns
-        if p.second_phase
-        and any(
-            p.triggers == f.triggers and p.entity_type == f.entity_type
-            for f in families
-        )
-        and "passcode" in p.regex.pattern
-    )
+    return tuple(p for p in patterns if p.added)
 
 
 def test_every_pattern_main_reads_is_byte_identical_to_mains():
-    """The added family only adds second-phase patterns; each of main's is
-    as main wrote it."""
+    """The added family only adds patterns, marked ``added`` and read last;
+    each of main's is as main wrote it."""
     added = _added(SECRET_PATTERNS)
-    assert len(added) == 3 and all(p.second_phase for p in added)
+    assert len(added) == 3 and not any(p.suffix for p in added)
+    assert len(_added(SANITIZER_PATTERNS)) == 3
     rows = [
         (p.entity_type, p.regex.pattern, p.regex.flags, p.triggers, p.scope)
         for p in SECRET_PATTERNS
@@ -436,16 +429,15 @@ def test_every_pattern_main_reads_is_byte_identical_to_mains():
     assert hashlib.sha256(repr(rows).encode()).hexdigest() == MAINS_DIGEST
 
 
-def test_an_added_familys_triggers_are_first_phase_keyed_triggers():
-    """So a text holding an added key holds a trigger main's own families
-    read: the swallowed view's triggers stay main's, and it reopens inside an
-    added span at main's own key (#3310's finding A)."""
-    for patterns in (SECRET_PATTERNS, SANITIZER_PATTERNS):
-        first = {
-            p.triggers for p in patterns if not p.second_phase and p.scope == "keyed"
-        }
-        assert {p.triggers for p in _added(patterns)} <= first
-    assert set(secret_patterns._KEY_TRIGGERS) >= {"pass"}
+def test_the_key_triggers_are_mains():
+    """The swallowed views cut where main's do: the added family brings no
+    trigger of its own."""
+    assert secret_patterns._KEY_TRIGGERS == [
+        "://", "akia", "api", "asia", "authorization", "bearer", "eyj", "gho_",
+        "ghp_", "ghr_", "ghs_", "ghu_", "github_pat_", "glpat-", "k8s", "mariadb",
+        "mysql", "pass", "pk-", "private key", "proxy-authorization", "pwd",
+        "secret", "sk-", "token", "xapp-", "xox",
+    ]  # fmt: skip
 
 
 def _covered(text, patterns) -> set:
@@ -472,6 +464,82 @@ def test_a_value_main_reads_after_an_added_key_stays_covered(patterns, text, val
     if patterns is SANITIZER_PATTERNS:
         start = text.rindex(value)
         assert _covered(text, patterns) >= set(range(start, start + len(value)))
+
+
+#: The stop event of #3276's second build: an added key's span, read before
+#: the second view, made the view's read from `-p` bridge two spans, so it
+#: was dropped and `hunter2<a>S3cret!` left in clear.
+_EVENT = 'pwd:10.0.0.5mysql -phunter2<a>S3cret!@10.0.0.5RABBITMQ_DEFAULT_PASS": "abc,'
+
+
+def _escaped(text: str, depth: int) -> str:
+    for _ in range(depth):
+        text = json.dumps(text)[1:-1]
+    return '{"log": "' + text + '"}' if depth else text
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize(
+    "text,values",
+    [
+        (_EVENT, ("hunter2<a>S3cret!", "abc,")),
+        ("--passcode 10.0.0.5token2: 12345", ("12345",)),
+    ],
+)
+def test_the_added_reading_is_joined_last_so_it_only_adds(
+    patterns, text, values, depth
+):
+    """Every character main's patterns cover stays covered, raw and escaped;
+    the sanitizer, which reads the address, covers each value."""
+    text = _escaped(text, depth)
+    mains = tuple(p for p in patterns if p not in _added(patterns))
+    assert _covered(text, patterns) >= _covered(text, mains)
+    if patterns is SANITIZER_PATTERNS and depth == 0:
+        for value in values:
+            start = text.rindex(value)
+            assert _covered(text, patterns) >= set(range(start, start + len(value)))
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("SECRET_PASS", "monitoring/grafana-admin"),
+        ("TOKEN_PASS", "monitoring/grafana"),
+        ("PWD_PASS", "/home/app"),
+        ("OLDPWD_PASS", "/home/app"),
+    ],
+)
+def test_another_words_value_guard_does_not_stop_an_added_word(patterns, key, value):
+    """As it does not stop `password`: each is read as its `PASSWORD` twin
+    is, a Kubernetes ref or a path included."""
+
+    def read(k):
+        text = f"{k}: {value} not found"
+        return [
+            (text[s.start : s.end], s.entity_type)
+            for s in find_redaction_spans(text, patterns)
+        ]
+
+    assert read(key) == read(key + "WORD") == [(value, "PASSWORD")]
+
+
+@pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
+def test_without_the_added_reading_every_span_is_mains(patterns, monkeypatch):
+    """Every reading before the last join scans main's patterns only: with
+    the added words found nowhere, each text reads as main's patterns read
+    it, span for span and type for type."""
+    mains = tuple(p for p in patterns if p not in _added(patterns))
+    texts = [
+        _escaped(t, d) for t in (_EVENT, "DB_PASS=hunter2 password: x") for d in (0, 1)
+    ]
+    full = [find_redaction_spans(t, patterns) for t in texts]
+    monkeypatch.setattr(secret_patterns, "_ADDED_WORDS", (re.compile("(?!)"),))
+    assert [find_redaction_spans(t, patterns) for t in texts] == [
+        find_redaction_spans(t, mains) for t in texts
+    ]
+    assert [find_redaction_spans(t, patterns) for t in texts] != full
 
 
 @pytest.mark.parametrize(

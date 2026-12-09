@@ -93,11 +93,13 @@ class RedactionPattern:
     (``_chained``), each a span too, while the run stays on the match's two
     lines: a client's later ``-p`` values (#3175).
 
-    ``second_phase`` marks a reading added to the rest (``_keyed``): a keyed
-    family's suffix read (#3201), or a family the word table adds
-    (``TextFamily.added``, #3276). ``find_redaction_spans`` adds its matches
-    once the rest have settled. Its expression is compiled at its first use
-    (``_Deferred``).
+    ``suffix`` marks a keyed family's suffix read (#3201, ``_keyed``):
+    ``find_redaction_spans`` adds it once the rest have settled. Its
+    expression is compiled at its first use (``_Deferred``).
+
+    ``added`` marks a family the word table adds (``TextFamily.added``,
+    #3276): no reading of the rest scans it, and ``find_redaction_spans``
+    joins what it reads last (``_added``). Compiled at its first use too.
 
     ``keyless`` marks a token-scope pattern, read on raw text without a key,
     so its triggers start no key and the swallowed view does not cut a value
@@ -112,8 +114,9 @@ class RedactionPattern:
     hint: Optional["re.Pattern[str]"] = None
     names_a_value: bool = False
     then: Optional["re.Pattern[str]"] = None
-    second_phase: bool = False
+    suffix: bool = False
     keyless: bool = False
+    added: bool = False
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``'s source, once, so a deferred
@@ -980,19 +983,21 @@ def _pattern(
     hint: Optional[str] = None,
     names_a_value: bool = False,
     then: Optional[str] = None,
-    second_phase: bool = False,
+    suffix: bool = False,
     keyless: bool = False,
+    added: bool = False,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
-        (_Deferred if second_phase else re.compile)(expression, flags),
+        (_Deferred if suffix or added else re.compile)(expression, flags),
         triggers,
         scope,
         re.compile(hint) if hint else None,
         names_a_value,
         re.compile(then, flags) if then else None,
-        second_phase,
+        suffix,
         keyless,
+        added,
     )
 
 
@@ -1013,10 +1018,10 @@ def _keyed(
 
     Then the same three for a key with a suffix (#3201), unless its last
     segment is one of ``descriptive``: separate patterns, after main's (which
-    win a tie), so what main's read is never narrowed (``second_phase``,
+    win a tie), so what main's read is never narrowed (``suffix``,
     ``find_redaction_spans``). With ``descriptive`` None the key ends at its
-    word: no suffix is read. An ``added`` family's patterns are all
-    second-phase."""
+    word: no suffix is read. An ``added`` family's patterns are marked so
+    (``RedactionPattern.added``)."""
     return tuple(
         _pattern(
             entity_type,
@@ -1025,7 +1030,8 @@ def _keyed(
             triggers,
             scope=scope,
             names_a_value=True,
-            second_phase=added or suffixed is not None,
+            suffix=suffixed is not None,
+            added=added,
         )
         for suffixed in ((None,) if descriptive is None else (None, descriptive))
         for expression, scope in (
@@ -1038,11 +1044,8 @@ def _keyed(
 
 class TextFamily(NamedTuple):
     """A text family (``_keyed``): its entity type, triggers and value guard,
-    and whether the word table ``added`` it to main's reading (#3276). An
-    added family's patterns are second-phase
-    (``RedactionPattern.second_phase``), and each of its triggers is a
-    first-phase keyed family's, so a text holding its key holds a trigger
-    main's own families read."""
+    and whether the word table ``added`` it to main's reading (#3276): its
+    patterns are read last (``RedactionPattern.added``)."""
 
     entity_type: str
     triggers: Tuple[str, ...]
@@ -2042,8 +2045,8 @@ def _with_line_before_and_after(
 #: redacted whole: it fails closed, and stays linear.
 _MAX_MASKED_ROUNDS = 8
 
-#: Each pattern set's two phases, by the set's identity: its second-phase
-#: patterns, the rest (None without them), and the second-phase triggers
+#: Each pattern set's two phases, by the set's identity: its suffix patterns,
+#: the rest (None without suffix patterns), and the suffix patterns' triggers
 #: when a keyed pattern of the rest shares each, as phase 1 scans one exactly
 #: where its triggers occur (else None: phase 2 always scans).
 _PHASES: Dict[int, Tuple[Sequence[RedactionPattern], Any, Any, Any]] = {}
@@ -2075,20 +2078,16 @@ def find_redaction_spans(
     whole — closed, and in linear time. Spans that only touch stay two (a
     password glued to an address is not hidden under the address's type).
 
-    In two phases (#3201): every pattern but the second-phase ones
-    (``RedactionPattern.second_phase``: the suffix patterns, and the families
-    the word table adds, #3276) settles first, so every span that first
-    phase finds stands; then the second-phase patterns add their matches on
-    the raw text and all of them settle again, the second-phase patterns in
-    the masked rounds too, even when they matched nothing raw (in
+    In two phases (#3201): every pattern but the suffix patterns
+    (``RedactionPattern.suffix``) settles first, as main's set would, so
+    every span the rest finds stands; then the suffix patterns add their
+    matches on the raw text and all of them settle again, the suffix
+    patterns in the masked rounds too, even when they matched nothing raw (in
     ``10.0.0.5password2: 12345`` the key is one only once the address is
     masked). Only a text holding none of their triggers skips the second
-    phase. One union would lose a span the first phase found: in
+    phase. One union would lose a span main found: in
     ``password2=10.0.0.5mysql -phunter2`` the suffixed key's value masks
-    ``mysql``, which the first phase's masked round read. What the suffix
-    patterns, the masked rounds, the decoded reading and the swallowed view
-    cover beside an added family's span is held by census, not by this
-    construction: its spans are masked in those readings too.
+    ``mysql``, which main's masked round read.
 
     Then, where the text holds a JSON-escaped quote, the decoded reading
     (#3212): each JSON string literal holding an escaped quote is decoded and
@@ -2120,16 +2119,106 @@ def find_redaction_spans(
     is none (``_swallowed``, #3276), raw and at each decoded level, is merged
     after the second view, so every reading above settles as it does without
     it and it only adds.
+
+    Every reading above scans the set without the families the word table
+    adds (``RedactionPattern.added``, #3276), so each settles as it would
+    without them. Those are read last, only where a line holds one of their
+    words (``_ADDED_WORDS``): on the raw text and on the text masked by every
+    span, raw and at each decoded level (``_added``), and joined after the
+    header reading, so they only add. An added key that only a view would
+    reopen is not read.
     """
-    spans, unkeyed = _swallowed(text, patterns, _find(text, patterns, 0))
+    every, rest, added = _without_added(patterns)
+    spans, unkeyed = _swallowed(text, rest, _find(text, rest, 0))
     with decoding_kept():
-        first, header, second = _swallowed_decoded(text, patterns, 0)
-        spans = _opened(text, patterns, _joined(text, patterns, spans, first))
+        first, header, second = _swallowed_decoded(text, rest, 0)
+        spans = _opened(text, rest, _joined(text, rest, spans, first))
         if second:
-            spans = _joined(text, patterns, spans, second)
+            spans = _joined(text, rest, spans, second)
         if unkeyed or header:
-            spans = _joined(text, patterns, spans, unkeyed + header)
+            spans = _joined(text, rest, spans, unkeyed + header)
+        if added:
+            found = _added(text, every, rest, added, spans, 0)
+            if found:
+                spans = _joined(text, every, spans, found)
         return spans
+
+
+#: Each pattern set's added families (``RedactionPattern.added``), by the
+#: set's identity: the set, the set without them, and their priorities in it.
+_WITHOUT_ADDED: Dict[int, Tuple[Sequence[RedactionPattern], Any, FrozenSet[int]]] = {}
+
+#: The words of the families the table adds, as their patterns read them,
+#: each where a key can end at it (not `PASS` in `DB_PASSWORD`): a line
+#: holding none of them holds none of their keys. Each starts with its
+#: literal, so a scan finds it at memory speed.
+_ADDED_WORDS = (
+    re.compile(r"PASS(?<=[A-Z0-9]_PASS)(?![A-Za-z0-9])"),
+    re.compile(r"passcode(?![A-Za-z0-9])", re.IGNORECASE),
+)
+
+
+def _without_added(
+    patterns: Sequence[RedactionPattern],
+) -> Tuple[Sequence[RedactionPattern], Sequence[RedactionPattern], FrozenSet[int]]:
+    """``patterns``, ``patterns`` without the added families (the same tuple
+    per set, so the caches by identity hold) and their priorities."""
+    cached = _WITHOUT_ADDED.get(id(patterns))
+    if cached is None or cached[0] is not patterns:
+        added = frozenset(i for i, p in enumerate(patterns) if p.added)
+        rest = tuple(p for p in patterns if not p.added) if added else patterns
+        cached = _WITHOUT_ADDED[id(patterns)] = (patterns, rest, added)
+    return cached
+
+
+def _added(
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    rest: Sequence[RedactionPattern],
+    added: FrozenSet[int],
+    spans: List[RedactionSpan],
+    level: int,
+) -> List[RedactionSpan]:
+    """What the added families read in ``text`` beside ``spans`` (``rest``'s
+    reading of it), on the lines holding one of their words: raw and masked
+    by ``spans``, and at each decoded level beside that level's reading,
+    mapped to raw (``_mapped``)."""
+    lines = _lines_holding(text)
+    if not lines:
+        return []
+    candidates: List[_Candidate] = []
+    _detect(text, patterns, lines, candidates=candidates, only=added)
+    if spans:
+        _detect(
+            _masked(text, spans),
+            patterns,
+            lines,
+            candidates=candidates,
+            only=added,
+            spans=spans,
+        )
+    found = [RedactionSpan(c[0], -c[1], c[3]) for c in sorted(set(candidates))]
+    if level < _DECODED_LEVELS and _may_decode(text, patterns):
+        decoded, starts, pieces = _decoded(text)
+        if any(word.search(decoded) for word in _ADDED_WORDS):
+            spans = _find(decoded, rest, level + 1)
+            below = _added(decoded, patterns, rest, added, spans, level + 1)
+            found += _mapped(below, starts, pieces)
+    return found
+
+
+def _lines_holding(text: str) -> List[Tuple[int, int]]:
+    """The whole lines of ``text`` holding an added word (``_ADDED_WORDS``),
+    newline included, in order."""
+    lines: List[Tuple[int, int]] = []
+    at = sorted(m.start() for word in _ADDED_WORDS for m in word.finditer(text))
+    for position in at:
+        if lines and position < lines[-1][1]:
+            continue
+        start = text.rfind("\n", 0, position) + 1
+        newline = text.find("\n", position)
+        lines.append((start, len(text) if newline == -1 else newline + 1))
+    return lines
 
 
 def _find(
@@ -2510,7 +2599,7 @@ def _read(
     """The raw reading, both phases; ``seen`` gets the patterns scanned."""
     cached = _PHASES.get(id(patterns))
     if cached is None or cached[0] is not patterns:
-        suffixed = frozenset(i for i, p in enumerate(patterns) if p.second_phase)
+        suffixed = frozenset(i for i, p in enumerate(patterns) if p.suffix)
         rest = frozenset(range(len(patterns))) - suffixed if suffixed else None
         keyed = {
             patterns[i].triggers for i in rest or () if patterns[i].scope == "keyed"
