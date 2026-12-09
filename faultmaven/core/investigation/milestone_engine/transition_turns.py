@@ -329,9 +329,11 @@ def _close_on_explicit_intent(
     case,
     upload_report,
     user_message,
+    metadata=None,
 ):
     """Handle an explicit status_transition intent to 'closed': open the menu
-    close, or its INV-37 resolve pivot, per closure readiness."""
+    close, or its INV-37 resolve pivot, per closure readiness. ``metadata``:
+    the engine turn's, whose notices and repairs the turn records (#3343)."""
     if case.state not in (
         CaseState.INQUIRY,
         CaseState.INVESTIGATING,
@@ -386,6 +388,7 @@ def _close_on_explicit_intent(
         closure.message,
         upload_report,
         progress_made=False,
+        own=metadata,
     )
     return {
         "agent_response": closure.message,
