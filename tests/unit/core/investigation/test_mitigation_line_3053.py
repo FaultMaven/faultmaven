@@ -479,7 +479,7 @@ def _relief_covering(case, turn: int) -> None:
         rechecks=_shown(case),
         coverage_start_ts=_T0 - timedelta(minutes=30),
         coverage_end_ts=_T0,
-        coverage_source="iso8601",
+        coverage_source="iso8601_zoned",
         collected_at=_T0,
     )
 

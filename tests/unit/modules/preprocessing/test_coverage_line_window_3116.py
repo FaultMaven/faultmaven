@@ -176,13 +176,13 @@ AS_ON_MAIN = {
             + f'", "ts": "{ts}Z"}}'
             for ts in (START, END)
         ),
-        (_utc(2024, 1, 15, 10, 30), _utc(2024, 1, 15, 11, 45), "iso8601_t"),
+        (_utc(2024, 1, 15, 10, 30), _utc(2024, 1, 15, 11, 45), "iso8601_t_zoned"),
     ),
     "a JSON time after a long message": (
         "\n".join(
             '{"msg": "' + "a " * 1400 + f'", "ts": "{ts}Z"}}' for ts in (START, END)
         ),
-        (_utc(2024, 1, 15, 10, 30), _utc(2024, 1, 15, 11, 45), "iso8601_t"),
+        (_utc(2024, 1, 15, 10, 30), _utc(2024, 1, 15, 11, 45), "iso8601_t_zoned"),
     ),
 }
 

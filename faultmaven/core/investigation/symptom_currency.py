@@ -51,7 +51,12 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import TYPE_CHECKING, Optional
 
-from faultmaven.core.investigation.coverage_trust import dated_by_its_coverage
+from faultmaven.core.investigation.coverage_trust import (
+    dated_by_its_coverage,
+    instant_bounds,
+    is_local,
+    year_stated,
+)
 from faultmaven.modules.case.contracts import CaseState, EvidenceCategory
 
 if TYPE_CHECKING:
@@ -112,8 +117,9 @@ class SymptomCurrency(str, Enum):
     under investigation."""
 
 
-def newest_symptom_observation(case: "Case") -> Optional[datetime]:
-    """The most recent instant at which the symptom was observed present.
+def _symptom_windows(case: "Case") -> list[tuple[datetime, datetime, object]]:
+    """Each counted symptom row as ``(earliest, latest, row)``: when it was
+    observed, as an interval (``instant_bounds``).
 
     Reads ``coverage_end_ts`` (the end of the span the evidence's CONTENT
     covers) across ``symptom_evidence`` rows — never ``collected_at`` /
@@ -124,36 +130,40 @@ def newest_symptom_observation(case: "Case") -> Optional[datetime]:
     is GONE, so counting one would invert the reading — the strongest possible
     proof the problem stopped would register as proof it is present.
 
-    Returns None when no symptom evidence carries a coverage timestamp.
-
-    VOUCHED provenance only — stricter than the prompt, deliberately. The
-    prompt can render an INFERRED instant with ``observed_basis`` and let the
-    model weigh it; this function feeds a binary CURRENT/STALE classification
+    A stated year only, zoned or local — stricter than the prompt, deliberately.
+    The prompt can render an INFERRED instant with ``observed_basis`` and let the
+    model weigh it; this function feeds a CURRENT/STALE classification
     with nowhere to put a caveat. ``syslog_bsd_noyear``'s year comes from the
     wall clock, so its age can be wrong by a whole year — the one error size
     that flips that classification. Unrecorded provenance is likewise not
     counted: a span nobody vouched for cannot establish the symptom was seen
-    recently.
+    recently. A local end is counted as the interval its unknown zone allows,
+    which proves STALE or nothing (#3341).
 
     Nor is an end later than its data was recorded, past the allowance
     (``dated_by_its_coverage``): a stated date months ahead would read CURRENT
     (#3326).
     """
-    observations = [
-        ev.coverage_end_ts
+    return [
+        (*instant_bounds(ev, case), ev)
         for ev in case.evidence
         if ev.category == EvidenceCategory.SYMPTOM_EVIDENCE
-        and dated_by_its_coverage(ev, case)
+        and dated_by_its_coverage(ev, case, trusted=year_stated)
     ]
-    if not observations:
+
+
+def newest_symptom_observation(case: "Case") -> Optional[tuple[datetime, bool]]:
+    """The end of the counted symptom row that may lie latest, and whether it
+    is local; None when no row is counted (``_symptom_windows``)."""
+    windows = _symptom_windows(case)
+    if not windows:
         return None
-    # SQLite round-trips these columns without tzinfo; normalise so a mixed
-    # set cannot raise on comparison during prompt assembly.
-    normalised = [
-        ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
-        for ts in observations
-    ]
-    return max(normalised)
+    row = max(windows, key=lambda w: w[1])[2]
+    end = row.coverage_end_ts
+    # SQLite round-trips these columns without tzinfo; normalise so the
+    # instant prints with its offset.
+    end = end if end.tzinfo is not None else end.replace(tzinfo=timezone.utc)
+    return end, is_local(row.coverage_source)
 
 
 def assess_symptom_currency(
@@ -176,11 +186,12 @@ def assess_symptom_currency(
     if getattr(case, "state", None) != CaseState.INVESTIGATING:
         return SymptomCurrency.NOT_APPLICABLE
 
-    observed = newest_symptom_observation(case)
-    if observed is None:
-        return SymptomCurrency.UNDATED
-
+    windows = _symptom_windows(case)
     now = now or datetime.now(timezone.utc)
-    if now - observed > STALE_AFTER:
+    # CURRENT when some row was seen within STALE_AFTER under every offset,
+    # STALE when every row is older than it under every offset (#3341).
+    if any(now - earliest <= STALE_AFTER for earliest, _, _ in windows):
+        return SymptomCurrency.CURRENT
+    if windows and all(now - latest > STALE_AFTER for _, latest, _ in windows):
         return SymptomCurrency.STALE
-    return SymptomCurrency.CURRENT
+    return SymptomCurrency.UNDATED

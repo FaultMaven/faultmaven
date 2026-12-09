@@ -290,7 +290,7 @@ def _reclassified_collections(
         # when the file span is a single instant, so a row born that way
         # asserts an instant the reclassified file no longer supports —
         # ``symptom_currency`` reads ``ev.coverage_end_ts`` with
-        # ``is_vouched(ev.coverage_source)`` for staleness, and the context
+        # its ``coverage_source`` for staleness, and the context
         # builder's ``_observed_attr`` renders it to the model as
         # ``observed_through``. The same argument that clears the file window
         # applies verbatim: a window nothing supports any more is worse than

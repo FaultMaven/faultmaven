@@ -1,0 +1,216 @@
+"""A zone-less coverage end is a local time no reader dates (#3341).
+
+A plain stamp name is the host's wall clock in a zone nothing on the row
+states: its instant lies anywhere from ``end - 14 h`` to ``end + 12 h``, and
+never after its data was recorded. No reader states an offset, an age or a
+CURRENT reading from it, and none classifies on it except where the conclusion
+holds under every offset. A ``_zoned`` name is an instant, read as before.
+"""
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from faultmaven.core.investigation.cause_assurance import _relief_span, reading_order
+from faultmaven.core.investigation.coverage_trust import (
+    INFERRED_COVERAGE_SOURCES,
+    LOCAL_COVERAGE_SOURCES,
+    VOUCHED_COVERAGE_SOURCES,
+    ZONED_COVERAGE_SOURCES,
+)
+from faultmaven.core.investigation.prompts.context_builder.evidence import (
+    _observed_attr,
+    _symptom_currency_note,
+)
+from faultmaven.core.investigation.symptom_currency import (
+    SymptomCurrency,
+    assess_symptom_currency,
+)
+from tests.unit.core.investigation.test_coverage_end_recorded_3326 import (
+    RECORDED,
+    _case,
+)
+from tests.unit.core.investigation.test_coverage_end_recorded_3326 import _row as _a_row
+
+pytestmark = pytest.mark.unit
+
+_H = timedelta(hours=1)
+
+
+def _row(end, *, source="iso8601", **kwargs):
+    """A symptom row, local unless ``source`` says otherwise."""
+    return _a_row(end, source=source, **kwargs)
+
+
+_M = timedelta(minutes=1)
+
+
+def _currency(*rows, now=RECORDED):
+    return assess_symptom_currency(_case(*rows), now=now)
+
+
+# -- symptom currency ---------------------------------------------------------------
+def test_a_local_end_three_hours_old_is_undated_not_stale():
+    """7b0a08862 read it STALE: a host west of UTC by three hours or more was
+    observing now."""
+    assert _currency(_row(RECORDED - 3 * _H)) is SymptomCurrency.UNDATED
+
+
+@pytest.mark.parametrize(
+    "after, currency",
+    [(36 * _M, SymptomCurrency.STALE), (34 * _M, SymptomCurrency.UNDATED)],
+)
+def test_a_local_end_is_stale_once_its_record_is(after, currency):
+    """Its true instant is never after its data was recorded (plus the
+    allowance), so it is stale once the record is, whatever the zone."""
+    assert _currency(_row(RECORDED - 3 * _H), now=RECORDED + after) is currency
+
+
+def test_a_local_end_thirteen_hours_old_is_stale():
+    assert _currency(_row(RECORDED - 13 * _H)) is SymptomCurrency.STALE
+
+
+def test_a_zoned_current_row_beside_a_local_row_is_current():
+    rows = _row(RECORDED - 10 * _M, source="iso8601_zoned"), _row(RECORDED - 3 * _H)
+    assert _currency(*rows) is SymptomCurrency.CURRENT
+
+
+def test_a_zoned_stale_row_beside_a_local_row_recorded_now_is_undated():
+    rows = _row(RECORDED - 3 * _H, source="iso8601_zoned"), _row(RECORDED - 3 * _H)
+    assert _currency(*rows) is SymptomCurrency.UNDATED
+
+
+@pytest.mark.parametrize(
+    "age, currency",
+    [(10 * _M, SymptomCurrency.CURRENT), (3 * _H, SymptomCurrency.STALE)],
+)
+@pytest.mark.parametrize("source", ["iso8601_t_zoned", "syslog_bsd_zoned", "epoch_s"])
+def test_a_zoned_end_reads_as_before(source, age, currency):
+    assert _currency(_row(RECORDED - age, source=source)) is currency
+
+
+def test_a_local_end_ahead_of_its_record_is_undated():
+    """East of UTC: two hours ahead, it is no observation time (the bound is not
+    widened for a local end)."""
+    row = _row(RECORDED + 2 * _H)
+    assert _currency(row) is SymptomCurrency.UNDATED
+    assert _observed_attr(row) == ""
+
+
+# -- the currency note ---------------------------------------------------------------
+def _note(end, *, source="iso8601"):
+    """The note on a case whose one symptom row ends at ``end``, recorded now."""
+    now = datetime.now(timezone.utc)
+    return _symptom_currency_note(
+        _case(_row(now - end, source=source, recorded=now)), "symptom_verified"
+    )
+
+
+def test_an_undated_note_keeps_the_local_wall_clock():
+    note, wall = _note(3 * _H), "by the host's own clock, zone unknown"
+    assert "is UNKNOWN" in note and wall in note
+    assert "+00:00" not in note
+
+
+def test_a_stale_note_states_the_local_wall_clock_with_no_offset():
+    note = _note(13 * _H)
+    assert note.startswith(" — symptom last observed ")
+    assert "by the host's own clock, zone unknown. Symptom requests" in note
+    assert "+00:00" not in note
+
+
+def test_a_zoned_note_states_the_instant():
+    note = _note(3 * _H, source="iso8601_zoned")
+    assert "+00:00. Symptom requests" in note and "zone unknown" not in note
+
+
+# -- observed_through ---------------------------------------------------------------
+@pytest.mark.parametrize(
+    "source, basis",
+    [("iso8601", "local_time"), ("syslog_bsd_noyear", "local_time inferred_year")],
+)
+def test_a_local_end_renders_its_wall_clock_with_no_age(source, basis):
+    end = RECORDED - 2 * _H
+    attr = _observed_attr(_row(end, source=source))
+    assert attr == (
+        f' observed_through="{end.replace(tzinfo=None).isoformat()}"'
+        f' observed_basis="{basis}"'
+    )
+
+
+def test_a_zoned_end_renders_its_instant_and_age():
+    recorded = datetime.now(timezone.utc)
+    end = recorded - 2 * _H
+    row = _row(end, source="iso8601_zoned", recorded=recorded)
+    assert _observed_attr(row) == f' observed_through="{end.isoformat()}" age="2h"'
+
+
+# -- relief span and reading order ----------------------------------------------------
+def _relief(source, *, start=RECORDED - 20 * _M, end=RECORDED - 5 * _M):
+    return SimpleNamespace(
+        evidence_id="ev_000000000001",
+        coverage_start_ts=start,
+        coverage_end_ts=end,
+        coverage_source=source,
+        collected_at=RECORDED,
+    )
+
+
+@pytest.mark.parametrize(
+    "source, span",
+    [
+        ("iso8601", 15 * _M),
+        ("iso8601_zoned", 15 * _M),
+        ("syslog_bsd_noyear", None),
+        ("syslog_bsd_noyear_zoned", None),
+    ],
+)
+def test_a_relief_span_needs_a_stated_year_in_either_zone_class(source, span):
+    assert _relief_span(_relief(source), None) == span
+
+
+def test_a_local_relief_span_ahead_of_its_record_is_none():
+    row = _relief("iso8601", start=RECORDED + _H, end=RECORDED + 2 * _H)
+    assert _relief_span(row, None) is None
+
+
+def test_a_local_end_does_not_outrank_a_later_recorded_row():
+    """Only a vouched end orders by coverage; a local row orders by its record."""
+    local = _relief("iso8601")
+    later = SimpleNamespace(
+        evidence_id="ev_000000000002",
+        coverage_end_ts=None,
+        coverage_source=None,
+        collected_at=RECORDED + _H,
+    )
+    assert max([local, later], key=lambda r: reading_order(r, None)) is later
+    zoned = _relief("iso8601_zoned")
+    assert max([zoned, later], key=lambda r: reading_order(r, None)) is zoned
+
+
+# -- the trust pin ---------------------------------------------------------------------
+def test_every_name_the_scan_can_report_has_a_zone_and_a_year_class():
+    """The change that adds a pattern classifies it on both axes, and only a
+    zoned name with a stated year is vouched (#3328, #3341)."""
+    from faultmaven.modules.preprocessing.extractors.utils import (
+        _TS_PATTERNS,
+        _extract_timestamp_with_source,
+    )
+
+    plain = {name for name, _ in _TS_PATTERNS} | {"syslog_bsd_noyear"}
+    zoned = {"iso8601_t", "iso8601", "syslog_bsd", "syslog_bsd_noyear"}
+    names = plain | {f"{name}_zoned" for name in zoned}
+    read = {  # the scan reports these names: a positive control on the set
+        _extract_timestamp_with_source(line, allow_stated_dates=False)[1]
+        for line in ("2026-12-06T17:54:17Z", "2026-12-06 17:54:17 UTC")
+        + ("Dec  6 17:54:17 2026 GMT", "Dec  6 17:54:17 UTC x", "Dec  6 17:54:17 x")
+    }
+    assert read <= names
+    assert not ZONED_COVERAGE_SOURCES & LOCAL_COVERAGE_SOURCES
+    assert names <= ZONED_COVERAGE_SOURCES | LOCAL_COVERAGE_SOURCES
+    assert {n for n in names if "noyear" in n} == INFERRED_COVERAGE_SOURCES
+    assert (
+        VOUCHED_COVERAGE_SOURCES == ZONED_COVERAGE_SOURCES - INFERRED_COVERAGE_SOURCES
+    )
+    assert not plain & VOUCHED_COVERAGE_SOURCES - {"epoch_s", "epoch_ms"}

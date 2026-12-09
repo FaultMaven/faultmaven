@@ -855,6 +855,10 @@ was supplied by the parser, from a log format that carries none. Judge recency
 with it, but treat the window as approximate: do not state an exact duration
 without confirming the year.
 
+observed_basis="local_time" — observed_through is the host's own clock and its
+zone is unknown, so there is no age. Quote it as written; do not compute an age
+from it or call it recent. A request aimed at that host can use it as written.
+
 Both attributes appear on <evidence> and <uploaded_file> items and mean the
 same on each.
 """

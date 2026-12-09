@@ -68,7 +68,7 @@ FAST_HOST = timedelta(seconds=247)
 _SECOND = timedelta(seconds=1)
 
 
-def _row(end, *, source="iso8601", recorded=RECORDED, category=None) -> Evidence:
+def _row(end, *, source="iso8601_zoned", recorded=RECORDED, category=None) -> Evidence:
     return Evidence(
         summary="s",
         category=category or EvidenceCategory.SYMPTOM_EVIDENCE,
@@ -98,7 +98,7 @@ def _case(*rows, files=()):
     )
 
 
-def _file(end, *, uploaded=RECORDED, source="iso8601") -> UploadedFile:
+def _file(end, *, uploaded=RECORDED, source="iso8601_zoned") -> UploadedFile:
     f = UploadedFile(
         file_id="file_0123456789ab",
         filename="cert-check.txt",
@@ -128,7 +128,7 @@ def test_a_symptom_end_past_the_allowance_dates_nothing(lead, currency):
     no observation time, so a stated date ahead cannot read CURRENT."""
     case = _case(_row(RECORDED + lead))
     assert assess_symptom_currency(case, now=RECORDED) is currency
-    expected = RECORDED + lead if currency is SymptomCurrency.CURRENT else None
+    expected = (RECORDED + lead, False) if currency is SymptomCurrency.CURRENT else None
     assert newest_symptom_observation(case) == expected
 
 
@@ -138,7 +138,7 @@ def test_a_stated_date_ahead_does_not_outrank_a_past_observation():
     case = _case(
         _row(RECORDED + timedelta(hours=8)), _row(RECORDED - timedelta(hours=1))
     )
-    assert newest_symptom_observation(case) == RECORDED - timedelta(hours=1)
+    assert newest_symptom_observation(case) == (RECORDED - timedelta(hours=1), False)
     assert assess_symptom_currency(case, now=RECORDED) is SymptomCurrency.STALE
 
 
@@ -150,11 +150,11 @@ def test_a_caller_declared_end_past_the_allowance_is_not_counted():
 
 def test_a_zone_less_local_end_ahead_of_its_record_is_undated_3341():
     """Decided row, #3341: a live log from a host east of UTC writing local time
-    with no zone, read as UTC, ends two hours ahead of its record. It reads
-    UNDATED (``main`` read CURRENT). #3341's fix, applying the host's offset,
-    moves this row."""
+    with no zone ends, by its wall clock, two hours ahead of its record. It
+    reads UNDATED (``main`` read CURRENT): no offset is inferred, and the bound
+    is the same for a local end, so it stays no observation time."""
     naive = (RECORDED + timedelta(hours=2)).replace(tzinfo=None)
-    case = _case(_row(naive))
+    case = _case(_row(naive, source="iso8601"))
     assert assess_symptom_currency(case, now=RECORDED) is SymptomCurrency.UNDATED
 
 
@@ -171,7 +171,7 @@ def test_a_row_is_bounded_by_its_source_file_upload_not_its_own_record():
     assert _observed_attr(row, case) == ""
 
     unresolved = _case(row)
-    assert newest_symptom_observation(unresolved) == stated
+    assert newest_symptom_observation(unresolved) == (stated, False)
     assert assess_symptom_currency(unresolved, now=now) is SymptomCurrency.CURRENT
 
 
@@ -194,7 +194,10 @@ def test_an_end_inside_the_allowance_ahead_of_the_clock_renders_with_no_age():
 
 @pytest.mark.parametrize(
     "source, basis",
-    [("iso8601", ""), ("syslog_bsd_noyear", ' observed_basis="inferred_year"')],
+    [
+        ("iso8601_zoned", ""),
+        ("syslog_bsd_noyear_zoned", ' observed_basis="inferred_year"'),
+    ],
 )
 def test_an_end_at_or_before_its_record_renders_as_before(source, basis):
     recorded = datetime.now(timezone.utc)
@@ -219,7 +222,7 @@ def test_a_relief_row_is_dated_by_its_coverage_only_inside_the_allowance(lead, d
     row = SimpleNamespace(
         evidence_id="ev_000000000001",
         coverage_end_ts=RECORDED + lead,
-        coverage_source="iso8601",
+        coverage_source="iso8601_zoned",
         collected_at=RECORDED,
     )
     assert reading_order(row, None)[0] is dated
@@ -257,7 +260,7 @@ def _minted(case, category, turn, *, uploaded, end):
         collected_at=MINTED,
         coverage_start_ts=end - timedelta(minutes=10),
         coverage_end_ts=end,
-        coverage_source="iso8601",
+        coverage_source="iso8601_zoned",
     )
     case.find_uploaded_file(row.source_file_id).uploaded_at = uploaded
     return row
@@ -339,7 +342,7 @@ def test_the_window_rerank_promotes_no_row_by_an_end_past_its_files_upload(
             collected_at=MINTED,
             coverage_start_ts=end - timedelta(minutes=10),
             coverage_end_ts=end,
-            coverage_source="iso8601",
+            coverage_source="iso8601_zoned",
         )
         file = case.find_uploaded_file(made.source_file_id)
         file.uploaded_at, file.structural_index = uploaded, "index " * 20

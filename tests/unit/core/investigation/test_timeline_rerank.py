@@ -74,7 +74,7 @@ def _ev(
         coverage_start_ts=start,
         coverage_end_ts=end,
         # A span the prompt may state: the rerank reads only those (#3326).
-        coverage_source="iso8601",
+        coverage_source="iso8601_zoned",
     )
     ev.__test_structural_index__ = content  # type: ignore[attr-defined]
     return ev

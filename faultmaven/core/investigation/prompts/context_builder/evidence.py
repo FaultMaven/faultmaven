@@ -5,6 +5,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from faultmaven.core.investigation.coverage_trust import (
     dated_by_its_coverage,
     is_inferred,
+    is_local,
     may_be_stated,
 )
 from faultmaven.core.investigation.prompts.fence import (
@@ -133,8 +134,9 @@ def _coverage_overlaps_window(ev, window: tuple[datetime, datetime], case) -> bo
         return False
     window_start, window_end = window
     # Naive / aware mismatch: drop tzinfo on the stored side for the
-    # comparison. This sacrifices cross-timezone correctness but the
-    # rerank is a ranking nudge, not a correctness-critical filter.
+    # comparison. A local end compares as the wall clock the user reads; a
+    # zoned one in UTC, so a user quoting a non-UTC log's own times can miss
+    # the promotion (#3341). A ranking nudge, not a correctness-critical filter.
     if start_ts.tzinfo is not None:
         start_ts = start_ts.replace(tzinfo=None)
     if end_ts.tzinfo is not None:
@@ -566,10 +568,11 @@ def _symptom_currency_note(case, indicator: str) -> str:
     currency = assess_symptom_currency(case)
     if currency == SymptomCurrency.NOT_APPLICABLE:
         return ""
+    observed = newest_symptom_observation(case)
     if currency == SymptomCurrency.UNDATED:
         # "the SYMPTOM evidence", not "the evidence". This reads only
         # ``newest_symptom_observation``, which is scoped to SYMPTOM_EVIDENCE
-        # rows AND to vouched provenance. Other items — an un-promoted alert,
+        # rows AND to a stated year. Other items — an un-promoted alert,
         # a syslog dump with an inferred year — can carry their own
         # ``observed_through`` in the same prompt, and the looser wording made
         # two true statements read as a contradiction.
@@ -578,10 +581,9 @@ def _symptom_currency_note(case, indicator: str) -> str:
             "on, so how recently the problem was seen is UNKNOWN (not "
             "confirmed recent). Other items may carry their own observation "
             "times; those date the item, not the symptom"
-        )
+        ) + (f". Its latest stamp reads {_stamp(*observed)}" if observed else "")
 
-    observed = newest_symptom_observation(case)
-    stamp = observed.isoformat() if observed else "unknown"
+    stamp = _stamp(*observed) if observed else "unknown"
     if currency == SymptomCurrency.CURRENT:
         return f" — symptom last observed {stamp}"
     return (
@@ -595,6 +597,14 @@ def _symptom_currency_note(case, indicator: str) -> str:
         "data, is a new symptom observation. A present reading is never a "
         "precondition for cause work"
     )
+
+
+def _stamp(end: datetime, local: bool) -> str:
+    """An end as the prompt states it: a local one as its wall clock (#3341)."""
+    if not local:
+        return end.isoformat()
+    wall = end.replace(tzinfo=None).isoformat()
+    return f"{wall} by the host's own clock, zone unknown"
 
 
 def _observed_attr(item, case=None) -> str:
@@ -629,6 +639,11 @@ def _observed_attr(item, case=None) -> str:
     if not dated_by_its_coverage(item, case, trusted=may_be_stated):
         return ""
     basis_attr = ' observed_basis="inferred_year"' if is_inferred(source) else ""
+    if is_local(source):
+        # A wall clock in an unknown zone: no offset, no age (#3341).
+        basis = "local_time inferred_year" if is_inferred(source) else "local_time"
+        wall = end_ts.replace(tzinfo=None).isoformat()
+        return f' observed_through="{wall}" observed_basis="{basis}"'
     if end_ts.tzinfo is None:
         end_ts = end_ts.replace(tzinfo=timezone.utc)
     delta = datetime.now(timezone.utc) - end_ts
