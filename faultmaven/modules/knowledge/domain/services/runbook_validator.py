@@ -418,6 +418,13 @@ _MASKING_USERINFO_RE = re.compile(rf"(?:{_RX_TOKENS}|[A-Za-z0-9._-]++)?:{_RX_TOK
 _URL_USERINFO_RE = re.compile(URL_USERINFO, re.IGNORECASE)
 
 
+#: GitHub's fixed password in a token-as-user clone URL
+#: (``https://<token>:x-oauth-basic@github.com``): public wherever it is
+#: written, so the user is the credential judged (#3292). A database URL's
+#: password is its credential whatever it reads.
+_GITHUB_TOKEN_PASSWORD = "x-oauth-basic"
+
+
 def _secret_portion(
     entity_type: str,
     parts: "Optional[re.Pattern[str]]",
@@ -429,7 +436,9 @@ def _secret_portion(
     decoded: the grammar reads a JSON string's content too (#3212).
 
     Where the pattern states ``parts`` (``RedactionPattern.parts``): a URL's
-    password (empty when there is none), or only its filler when it is a
+    password (empty when there is none), or a credential URL's user where its
+    password is GitHub's literal ``x-oauth-basic`` (#3292: the token is the
+    user), either one read the same way: only its filler when it is a
     provider token's placeholder (``_URL_TOKEN_PLACEHOLDER_RE``; a bare
     prefix, or a prefix before anything but filler, is judged whole), or the
     ``portion`` (the value after an AWS secret key's separator); a span it
@@ -451,9 +460,11 @@ def _secret_portion(
         if read is None or read[group] is None:
             return text
         if "password" in parts.groupindex:
-            password = read["password"] or ""
-            token = _URL_TOKEN_PLACEHOLDER_RE.fullmatch(password)
-            return token.group("filler") if token else password
+            userinfo = read["password"] or ""
+            if entity_type == "CREDENTIAL_URL" and userinfo == _GITHUB_TOKEN_PASSWORD:
+                userinfo = read["user"]
+            token = _URL_TOKEN_PLACEHOLDER_RE.fullmatch(userinfo)
+            return token.group("filler") if token else userinfo
         return read["portion"]
     prefix = TOKEN_PREFIX_RE.match(text)
     return text[prefix.end() :] if prefix else text
