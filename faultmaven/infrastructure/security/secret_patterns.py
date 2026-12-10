@@ -101,6 +101,15 @@ class RedactionPattern:
     #3276): no reading of the rest scans it, and ``find_redaction_spans``
     joins what it reads last (``_added``). Compiled at its first use too.
 
+    ``prefix`` and ``parts`` state where a shape's credential lies in its
+    span, for the runbook gate (#3296 G2a), which judges only that part:
+    ``prefix`` is a fixed-prefix token's prefix (regex source, read
+    case-blind with every other one: ``TOKEN_PREFIX_RE``), its credential the
+    text after it; ``parts`` is a regex whose named groups, over the span with
+    its JSON escapes decoded, are the credential: ``user`` and ``password``
+    for a URL, ``portion`` otherwise. A span it does not read is judged
+    whole. Neither changes what is found or redacted.
+
     ``keyless`` marks a token-scope pattern, read on raw text without a key,
     so its triggers start no key and the swallowed view does not cut a value
     at them (``_KEY_TRIGGERS``, #3174): `sg.` sits in `dmesg.` inside a
@@ -117,6 +126,8 @@ class RedactionPattern:
     suffix: bool = False
     keyless: bool = False
     added: bool = False
+    prefix: Optional[str] = None
+    parts: Optional["re.Pattern[str]"] = None
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``'s source, once, so a deferred
@@ -913,6 +924,14 @@ def is_path(value: str) -> bool:
 #: reading reads them in a literal it decodes). The URL rule:
 #: ``docs/architecture/security/case-scoped-pii-redaction.md``, "URLs".
 URL_SEPARATORS = ("://", ":\\/\\/", ":\\//")
+#: What may be glued before a URL's scheme and stay in clear (`-https://`,
+#: #3291): `CREDENTIAL_URL` reads past it, and the runbook gate's masking rule
+#: finds the raw match from it.
+URL_GLUE = "+.-"
+#: A URL span's credential (``RedactionPattern.parts``), its escapes decoded:
+#: after its first `//`, the userinfo to the last `@`, the user to its first
+#: `:` and the password after it (none without a `:`).
+_URL_PARTS = r"(?:.*?//)?(?P<user>[^:]*)(?::(?P<password>.*))?@(?!.*@)"
 _URL_SEPARATOR = "(?:" + "|".join(map(re.escape, URL_SEPARATORS)) + ")"
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
 #: A userinfo character: not `@` or a blank, and not where a separator starts,
@@ -1073,6 +1092,8 @@ def _pattern(
     suffix: bool = False,
     keyless: bool = False,
     added: bool = False,
+    prefix: Optional[str] = None,
+    parts: Optional[str] = None,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
@@ -1085,6 +1106,8 @@ def _pattern(
         suffix,
         keyless,
         added,
+        prefix,
+        re.compile(parts, re.DOTALL) if parts else None,
     )
 
 
@@ -1285,6 +1308,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}" + URL_USERINFO,
         _I,
         URL_SEPARATORS,
+        parts=_URL_PARTS,
     ),
     # Any other URL that carries `user:password@`. (A former "docker registry
     # credentials" pattern `email@host.tld:token` was removed in #654 — it
@@ -1303,13 +1327,14 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
     # reads nothing new. The host after it stays in clear.
     _pattern(
         "CREDENTIAL_URL",
-        rf"(?:(?<![A-Za-z0-9+.-])|{ESCAPE_BOUNDARY})[+.-]*+"
+        rf"(?:(?<![A-Za-z0-9{URL_GLUE}])|{ESCAPE_BOUNDARY})[{URL_GLUE}]*+"
         rf"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*+{_URL_SEPARATOR}"
         r"(?:[^\s:/?#@]*+:[^\s/?#@]++@(?:[^\s/?#@]*+@)*+"
         rf"|(?!\[)[^\s:/?#@]*+:(?!{_URL_PORT}(?:{_URL_SLASH}|,))"
         rf"(?:(?!{_URL_SEPARATOR})[^\s?#@])+@))",
         _I,
         URL_SEPARATORS,
+        parts=_URL_PARTS,
     ),
     # Provider tokens with a fixed prefix.
     _pattern(
@@ -1318,6 +1343,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})",
         0,
         ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
+        prefix=r"gh[pousr]_|github_pat_",
     ),
     _pattern(
         "SLACK_TOKEN",
@@ -1325,6 +1351,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         r"(?:xox[a-z]-[A-Za-z0-9-]{10,}|xapp-[0-9]-[A-Za-z0-9-]{10,})",
         0,
         ("xox", "xapp-"),
+        prefix=r"xox[a-z]-|xapp-",
     ),
     # GitLab personal, impersonation, project and group access tokens: the
     # `glpat-` prefix (docs.gitlab.com/security/tokens/#token-prefixes), and
@@ -1335,6 +1362,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})glpat-[0-9A-Za-z_-]{{20,}}+",
         0,
         ("glpat-",),
+        prefix="glpat-",
     ),
     # Vendor tokens (#3174), typed as API keys, ``keyless``. Where a vendor
     # documents no length, 20 or more characters keep a stub (`sk_test_123`) out.
@@ -1348,6 +1376,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         0,
         ("rk_live_", "rk_test_", "sk_live_", "sk_test_", "whsec_"),
         keyless=True,
+        prefix=r"[rs]k_(?:live|test)_|whsec_",
     ),
     # SendGrid: `SG.`, 22 and 43 characters, 69 in all
     # (twilio.com/docs/sendgrid/ui/account-and-settings/api-keys).
@@ -1358,6 +1387,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         re.ASCII,
         ("sg.",),
         keyless=True,
+        prefix=r"SG\.",
     ),
     # Square `sq0atp-` access tokens (developer.squareup.com/blog/oauth-with-
     # php-part-two-refreshing-revoking-tokens) and `sq0csp-` application
@@ -1368,6 +1398,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         re.ASCII,
         ("sq0atp-", "sq0csp-"),
         keyless=True,
+        prefix="sq0(?:atp|csp)-",
     ),
     # Azure keys in a connection string, base64 to the `;`: a storage
     # `AccountKey=`, 512 bits (learn.microsoft.com/azure/storage/common/
@@ -1402,12 +1433,14 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         r"|(?=[A-Za-z_-]{0,64}+[0-9])[A-Za-z0-9_-]{20,})",
         _I,
         ("sk-",),
+        prefix="sk-",
     ),
     _pattern(
         "API_KEY",
         rf"(?:(?<![A-Za-z])|{ESCAPE_BOUNDARY})pk-[A-Za-z0-9]{{32,}}",
         _I,
         ("pk-",),
+        prefix="pk-",
     ),
     # AWS access key ids (long-term AKIA, temporary ASIA). Case-sensitive: a
     # real id is upper case, and "asia" + 16 letters is prose (a listed
@@ -1418,6 +1451,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         r"(?:AKIA|ASIA)[0-9A-Z]{16}",
         0,
         ("akia", "asia"),
+        prefix="AKIA|ASIA",
     ),
     # AWS secret access keys — CONTEXT-ANCHORED. An AWS secret is 40 base64
     # chars, indistinguishable from any hash/SHA/base64 blob, so it MUST be
@@ -1430,6 +1464,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         _I,
         ("secret",),
         scope="text",
+        parts=r"[^=:]*[=:]\s*['\"]*(?P<portion>.*?)['\"]*\s*",
     ),
     # JWTs. (The former `[A-Za-z0-9-_=]` was a `9-_` RANGE, which also took
     # `:;<=>?@[\]^`.) A JWT glued to what precedes it is one, as on main
@@ -1472,9 +1507,21 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         ("authorization", "proxy-authorization"),
         scope="keyed",
     ),
-    _pattern("K8S_SECRET", r"k8s[_-]?secret[_-]?[0-9a-fA-F]{32,}", _I, ("k8s",)),
+    _pattern(
+        "K8S_SECRET",
+        r"k8s[_-]?secret[_-]?[0-9a-fA-F]{32,}",
+        _I,
+        ("k8s",),
+        prefix="k8s[_-]?secret[_-]?",
+    ),
     # `apikey<hex>` with no separator, then the keyed spellings.
-    _pattern("API_KEY", r"api[_-]?key[_-]?[0-9a-fA-F]{32,}", _I, ("api",)),
+    _pattern(
+        "API_KEY",
+        r"api[_-]?key[_-]?[0-9a-fA-F]{32,}",
+        _I,
+        ("api",),
+        prefix="api[_-]?key[_-]?",
+    ),
     *_keyed_families("API_KEY", "PASSWORD"),
     # A MySQL-family client's `-p<password>`, glued as its docs write it: on
     # other tools `-p` is a port, a path or a flag (`ssh -p 22`, `mkdir -p`).
@@ -1558,6 +1605,32 @@ ARGUMENT_LIST_PATTERNS: Tuple[RedactionPattern, ...] = tuple(
 )
 
 #: The sanitizer's regex half: every secret, then the network identifiers.
+#: Every fixed-prefix token's prefix (``RedactionPattern.prefix``), read
+#: case-blind: the runbook gate judges what follows the one a span starts with.
+TOKEN_PREFIX_RE = re.compile(
+    "|".join(dict.fromkeys(p.prefix for p in SECRET_PATTERNS if p.prefix)),
+    re.IGNORECASE,
+)
+
+
+def _parts_by_type(
+    patterns: Sequence[RedactionPattern],
+) -> Dict[str, "re.Pattern[str]"]:
+    """Each type's one ``parts`` reading, for a span known only by its type (a
+    merged span's head). Refused where a type's patterns state two, or state
+    one on some patterns only: a span of one would be read by the other's."""
+    readings: Dict[str, Set[Any]] = {}
+    for pattern in patterns:
+        readings.setdefault(pattern.entity_type, set()).add(pattern.parts)
+    for entity_type, stated in readings.items():
+        if len(stated) > 1:
+            raise ValueError(f"{entity_type}: its patterns state {len(stated)} parts")
+    return {t: next(iter(s)) for t, s in readings.items() if next(iter(s))}
+
+
+#: ``_parts_by_type`` of the secret set.
+SHAPE_PARTS = _parts_by_type(SECRET_PATTERNS)
+
 SANITIZER_PATTERNS: Tuple[RedactionPattern, ...] = (
     SECRET_PATTERNS + NETWORK_ADDRESS_PATTERNS
 )

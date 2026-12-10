@@ -184,7 +184,7 @@ def test_a_near_miss_is_not_a_kind(text):
     ],
 )
 def test_a_runbook_placeholder_of_a_kind_is_a_warning(placeholder):
-    """The runbook scan judges what follows a fixed prefix (``_TOKEN_PREFIX_RE``):
+    """The runbook scan judges what follows a fixed prefix (``TOKEN_PREFIX_RE``):
     an X-filled key, SendGrid's two parts and base64 padding included, is a
     placeholder, not a credential."""
     errors, warnings = find_security_hazards(f"Set it to {placeholder}")
