@@ -90,6 +90,12 @@ READ = [
     ('{"msg": "password: x"}', ["x"]),
     ('echo "TOKEN=${{ secrets.T }}" >> f', []),
     ('"password=a b"cd', ["a"]),
+    # A key glued to a word opens its string as a compound key, so it keeps
+    # the count guard (#654); a dotted or dashed one opens it as a bare key.
+    ('{"msg":"failed_password: 520"}', []),
+    ('["DB_PASSWORD=12345"]', []),
+    ('["DB_PASSWORD=1234567"]', ["1234567"]),
+    ("'spring.datasource.password=no way out' ", ["no way out"]),
     # `[` after its close opens no next item: a pass writes a mark there over
     # text that was no tail (`"}10.0.0.5`), so the string stays a run.
     ('"pwd:no "}[REDACTED:ip_address]', []),

@@ -542,7 +542,8 @@ def _keys(keywords: str, after: str = r"[_-]?") -> Tuple[str, str, str]:
     for a suffix pattern's (``_suffixed_key``)."""
     key = rf"(?:{keywords})"
     bare = (
-        rf"(?:(?={key}){_opens_a_string('dq', 'sq', range(_OPENED_WORD + 1))}|(?<![A-Za-z0-9_])"
+        rf"(?:(?={key})(?<![A-Za-z0-9_])"
+        rf"{_opens_a_string('dq', 'sq', range(_OPENED_WORD + 1))}|(?<![A-Za-z0-9_])"
         rf"|{ESCAPE_BOUNDARY}){key}{after}"
     )
     compound = (
