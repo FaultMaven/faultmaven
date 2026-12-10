@@ -43,11 +43,12 @@ writes one, and only with ``faultmaven/`` unchanged from ``origin/main``.
 
 ``diff`` judges the same texts and prints every move against the baseline in
 the working tree, with its direction; it writes nothing and exits 1 on any
-move. ``ci`` is CI's: it runs ``diff`` when the change touches a file the
-gate loads or this tool, or when its file list cannot be read
-(``Code Quality Checks``); and where the change moves the baseline, it first
-checks that every move between the base's baseline and this one is in this
-one's ``accepted`` as ``capture`` records it (``settled``).
+move. ``ci`` is CI's (``Code Quality Checks``): it runs ``diff`` when the
+change touches a file the gate loads or this tool, or when there is no base
+to diff against (a push); a base whose diff cannot be read refuses, to be
+re-run. On a pull request that moves the baseline, it first checks that every
+move between the base's baseline and this one is in this one's ``accepted``
+as ``capture`` records it (``settled``).
 
 The baseline also records ``gate_source``: a digest of every ``faultmaven``
 source file a fresh interpreter loads to import ``runbook_validator``. CI
@@ -546,7 +547,7 @@ def _comparable(old: str, new: str) -> Tuple[set, set]:
 DIRECTIONS = ("strict", "retype", "weakened-beside-own-error", "lenient")
 
 
-def direction(old: str, new: str) -> str:
+def direction(old: str, new: str, token_lines: FrozenSet[str] = frozenset()) -> str:
     """The class of the move from ``old`` to ``new``, by finding:
 
     - ``strict``: no finding of ``old`` is gone, and none weakened (a warning
@@ -555,9 +556,11 @@ def direction(old: str, new: str) -> str:
       of its level on its line (a numbered line: a keyed finding has none),
       of a type ``old`` had on that line at no level;
     - ``weakened-beside-own-error`` (#3296 G2c): each gone finding is an error
-      that reappears as a warning of its type and line, and a credential
-      error of ``old`` of that type (a shape finding on a numbered line)
-      stays unchanged: an error of another type is another credential's;
+      that reappears as a warning of its type and line, none on a line the
+      text's token is written on (``token_lines``), and an error on one of
+      those lines stays unchanged: the token's own credential is still
+      refused (Fable's ruling on PR #3357's delta, change 1). A body or a row
+      has no token, so no move of one is in this class;
     - ``lenient``: anything else gone, or an error's line gaining a warning
       of its type (one of two detections there became a placeholder's).
     """
@@ -574,8 +577,11 @@ def direction(old: str, new: str) -> str:
         return "strict"
     if _retyped(gone, added, before):
         return "retype"
-    kept = {f[1] for f in before & after if f[0] == "E" and f[2].isdigit()}
-    if all(f[0] == "E" and f[1] in kept and ("W",) + f[1:] in added for f in gone):
+    kept = any(f[0] == "E" and f[2] in token_lines for f in before & after)
+    if kept and all(
+        f[0] == "E" and f[2] not in token_lines and ("W",) + f[1:] in added
+        for f in gone
+    ):
         return "weakened-beside-own-error"
     return "lenient"
 
@@ -766,15 +772,20 @@ class Move(NamedTuple):
 
 
 def moves(
-    old: Dict[str, str], new: Dict[str, str], classes: Dict[str, bool]
+    old: Dict[str, str],
+    new: Dict[str, str],
+    classes: Dict[str, bool],
+    lines: Optional[Dict[str, FrozenSet[str]]] = None,
 ) -> List[Move]:
-    """Each identity in both readings whose verdict changed."""
+    """Each identity in both readings whose verdict changed; ``lines``: each
+    generated text's token lines (``token_lines``)."""
+    lines = lines or {}
     return [
         Move(
             key,
             old[key],
             new[key],
-            direction(old[key], new[key]),
+            direction(old[key], new[key], lines.get(key, frozenset())),
             classes.get(key, False) and not _errors(old[key]),
         )
         for key in sorted(old.keys() & new.keys())
@@ -946,6 +957,27 @@ def _dump(data: dict) -> str:
     return json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
 
 
+def token_lines(generated: List[Item]) -> Dict[str, FrozenSet[str]]:
+    """Each generated text's token lines: every line the token (its prefix and
+    remainder) is written on, numbered as the gate numbers them, read from
+    its context's own template."""
+    templates = dict(_cells())
+    out = {}
+    for item in generated:
+        token = item.prefix + item.remainder
+        marked = "\x01" + token + "\x01"
+        if item.context.startswith("shape:"):
+            text = shape_template(item.context).replace("{t}", marked)
+        elif item.context.startswith("cell:"):
+            text = templates[item.context].replace("{t}", marked)
+        else:
+            text = CTX[item.context](marked)
+        first = text.count("\n", 0, text.index("\x01")) + 1
+        lines = range(first, first + token.count("\n") + 1)
+        out[item.identity] = frozenset(str(n) for n in lines)
+    return out
+
+
 def _classes(generated: List[Item]) -> Dict[str, bool]:
     return {
         item.identity: placeholder_class(item.context, item.prefix, item.remainder)
@@ -987,7 +1019,9 @@ def capture(names: Names, jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
     new_by_identity = _by_identity(generated, new)
     added = len(new_by_identity.keys() - old_by_identity.keys())
     removed = len(old_by_identity.keys() - new_by_identity.keys())
-    found = moves(old_by_identity, new_by_identity, _classes(generated))
+    found = moves(
+        old_by_identity, new_by_identity, _classes(generated), token_lines(generated)
+    )
     accepted, refused = gate(found, names, added, removed, product_changed)
     for line in refused:
         print(f"refused: {line}")
@@ -1024,7 +1058,10 @@ def diff(jobs: int = 4, path: pathlib.Path = BASELINE) -> int:
         return 1
     new = reading(generated, jobs)
     found = moves(
-        _by_identity(generated, old), _by_identity(generated, new), _classes(generated)
+        _by_identity(generated, old),
+        _by_identity(generated, new),
+        _classes(generated),
+        token_lines(generated),
     )
     for move in found:
         where = move.identity.replace("\x1f", " | ")
@@ -1062,8 +1099,17 @@ def settled(
     new_by_identity = _by_identity(generated, head)
     added = len(new_by_identity.keys() - old_by_identity.keys())
     removed = len(old_by_identity.keys() - new_by_identity.keys())
-    found = moves(old_by_identity, new_by_identity, _classes(generated))
+    found = moves(
+        old_by_identity, new_by_identity, _classes(generated), token_lines(generated)
+    )
     names, selectors = {}, []
+    unordered = [
+        key
+        for key, record in head["accepted"].items()
+        if "identity" not in record and type(record.get("order")) is not int
+    ]
+    if unordered:
+        return [f"a selector record holds no order: {unordered}: capture it"]
     ordered = sorted(
         (record["order"], key, record)
         for key, record in head["accepted"].items()
@@ -1090,7 +1136,8 @@ def settled(
 
 def must_judge(changed: Optional[List[str]], gate: List[str]) -> bool:
     """Whether CI re-judges every text: the change touches a file the gate
-    loads or the tool's own directory, or its file list is unknown (None)."""
+    loads or the tool's own directory, or there is no base to diff against
+    (None: ``ci`` refuses a known base whose diff cannot be read)."""
     if changed is None:
         return True
     return any(
@@ -1122,22 +1169,37 @@ def ci(jobs: int) -> int:
     """CI's check (#3296 G1, Fable's ruling 3): a change that touches a file
     the gate loads, or this tool, re-judges every text against the committed
     baseline, so a ``gate_source`` copied in without a capture cannot pass;
-    any other change relies on ``gate_source`` (the unit test). A change to
-    the baseline is first checked against the base's (``settled``, #3296 G2a):
-    every move between the two is accepted as ``capture`` records it."""
+    any other change relies on ``gate_source`` (the unit test). A known base
+    whose diff cannot be read refuses: re-run it.
+
+    On a pull request, a change to the baseline is first checked against the
+    base's (``settled``, #3296 G2a): every move between the two is accepted
+    as ``capture`` records it. Not in a merge group, whose base can hold
+    other changes ahead of this one: there a second capture conflicts in the
+    baseline's one-line ``verdicts``, and a gate change under a stale
+    baseline still fails ``gate_source`` and the full ``diff``. Stated limit:
+    a pull request's base that moved since its event can only add files to
+    the diff, which refuses, never passes."""
     base = _base()
     changed = _changed(base)
     path = BASELINE.relative_to(REPO).as_posix()
     if base is not None and changed is None:
-        print(f"refused: the change's diff against its base {base} cannot be read")
+        print(
+            f"refused: the change's diff against its base {base} cannot be read: "
+            "re-run"
+        )
         return 1
-    if changed is not None and path in changed:
+    pull_request = os.environ.get("EVENT_NAME") == "pull_request"
+    if pull_request and changed is not None and path in changed:
         committed = _git("show", f"{base}:{path}")
         if (
             committed.returncode
             and not _git("cat-file", "-e", f"{base}:{path}").returncode
         ):
-            print(f"refused: the base's baseline cannot be read: {committed.stderr}")
+            print(
+                f"refused: the base's baseline cannot be read, re-run: "
+                f"{committed.stderr}"
+            )
             return 1
         if committed.returncode == 0:
             refused = settled(
