@@ -1,12 +1,13 @@
 """#3288: the URL rule reads a credential URL's password as a placeholder when
-it is one of ``_URL_TOKEN_PLACEHOLDER_RE``'s case-sensitive provider prefixes
-followed by filler only (a ``fullmatch``): only the filler is judged, and it
-warns. Otherwise the whole password is judged: a bare prefix (``sk-``), a
-doubled one, a prefix before anything but filler, or a prefix before a
-``$name`` read or a star run is a password and errors. A token shape that
-fires inside the same URL is judged by the token branch (#3293).
+it is one of ``_URL_TOKEN_PREFIX_RE``'s case-sensitive provider prefixes
+followed by text that is wholly one placeholder (``_is_placeholder``, the
+shapes' one vocabulary, #3296 G2b): only that text is judged, and it warns.
+Otherwise the whole password is judged: a bare prefix (``sk-``), a doubled
+one, or a prefix before anything glued is a password and errors. A token
+shape that fires inside the same URL is judged by the token branch (#3293).
 
-Each row records the verdict ``origin/main`` gave it."""
+Each row records the verdict ``origin/main`` gave it, and G2b's rows the
+ruling that moved them."""
 
 from __future__ import annotations
 
@@ -64,6 +65,16 @@ NOW_A_WARNING = [
     '{"url": "https://u:ghp_' + "X" * 36 + '@github.com"}',
 ]
 
+#: An error before #3296 G2b; a warning since: a listed provider prefix before
+#: a whole vocabulary form, the all-letter ``$name`` included (Fable, under
+#: the owner's delegation, #3296 comment 7579530409, decision 3 and change 8).
+NOW_A_WARNING_G2B = [
+    "https://u:pk-$PASS99@h",
+    "https://u:sk-*@h",
+    "https://u:ghp_$TOKEN@h",
+    "https://u:sk-${X}@h",
+]
+
 #: main: error; still an error.
 STILL_AN_ERROR = [
     f"https://u:{_REAL_GHP}@github.com",
@@ -86,18 +97,21 @@ STILL_AN_ERROR = [
     # a token prefix before a $name read or a star run is a password
     "postgres://app:Asia$unrise@db:5432/app",
     "amqp://guest:apikey$ECRET@mq",
-    "https://u:pk-$PASS99@h",
-    "https://u:sk-*@h",
-    "https://u:ghp_$TOKEN@h",
-    "https://u:sk-${X}@h",
     "https://u:AKIA$SECRET@h",
+    # a listed prefix before a vocabulary form glued to anything else
+    "https://u:sk-***real@h",
+    "https://u:ghp_$TOKEN-real@h",
+    "https://u:pk-${TOKEN}real@h",
+    "https://u:sk-${X:-hunter2}@h",
+    "https://u:ghp_changeme1@h",
+    "https://u:sk-$(hunter2)@h",
     # a prefix this rule does not read (keyed word, other case) is a password
     "https://u:apikeyxxxx@h",
     "https://u:GHP_XXXXXXXX@h",
     "https://u:sg.xxxx@h",
     "https://u:xapp-\u0663-xxxxxxxx@h",  # a Unicode digit is no provider's prefix
     "https://u:sk-ant-api\u0660\u0663-xxxxxxxx@h",
-    # a tail the filler cannot absorb (a digit, a `$`, a `:`) is a password
+    # a remainder that is not wholly one vocabulary form is a password
     "https://u:ghp_xxxxxxxxhunter2@h",
     "https://u:sk-<token>Pr0dPass@h",
     "https://u:ghp_your-tokenS3cret@h",
@@ -116,7 +130,7 @@ UNCHANGED_WARNING = [
 ]
 
 
-@pytest.mark.parametrize("content", NOW_A_WARNING)
+@pytest.mark.parametrize("content", NOW_A_WARNING + NOW_A_WARNING_G2B)
 def test_a_placeholder_token_is_a_warning(content):
     assert _verdict(content) == "warning"
 
