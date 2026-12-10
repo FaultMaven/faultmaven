@@ -234,9 +234,10 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
             now = [_Span(a, b) for a, b in new["spans"][name][key]]
             gone = corpus.covered(old) - corpus.covered(now)
             edges = corpus.excusable(text, old, marks.get(key, ()))
-            closed = corpus.closed_value_loss(text, old, now) - corpus.occurrences(
-                text, marks.get(key, ())
-            )
+            closed = (
+                corpus.closed_value_loss(text, old, now)
+                | corpus.unclosed_quote_loss(text, old, now)
+            ) - corpus.occurrences(text, marks.get(key, ()))
             if gone - edges - closed:
                 found["accepted_losses"][key] = None
             elif gone:
@@ -658,7 +659,10 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                     corpus.edge_delimiters(text, a)
                     if secrets is None
                     else corpus.excusable(text, a, secrets)
-                    | corpus.closed_value_loss(text, a, b)
+                    | (
+                        corpus.closed_value_loss(text, a, b)
+                        | corpus.unclosed_quote_loss(text, a, b)
+                    )
                     - corpus.occurrences(text, secrets)
                 )
                 (delimiters if gone <= edges else lost).append(label)
@@ -851,7 +855,9 @@ def _its_place_is_read(base, old, head, new, item: Labelled, values: set) -> boo
     ``_PLANTED`` in the value's place, ``head`` covers it in the text (so the
     value itself is what the judge exempts), or ``base`` does not in the
     fragment from the value's own key (or the value, unkeyed) to its end
-    (main covered it only as the tail of the run before)."""
+    (main covered it only as the tail of the run before). A value in a
+    client's place (``-p`` glue before it, ``_in_value_position``) is never
+    unkeyed."""
     for piece in sorted({item.pieces[i] for i in values}):
         start = item.pieces.index(piece)
         end = start
@@ -861,6 +867,8 @@ def _its_place_is_read(base, old, head, new, item: Labelled, values: set) -> boo
         planted = set(range(start, start + len(_PLANTED)))
         if planted & corpus.covered(head.find_redaction_spans(text, new)):
             continue
+        if _in_value_position(item, start) and item.labels[start - 1] == "g":
+            return False
         key = start
         while key > 0 and item.labels[key - 1] in "vs":
             key -= 1
@@ -904,6 +912,8 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
                 lost.append((item.text, "".join(item.text[i] for i in sorted(gone))))
                 continue
             closed = corpus.closed_value_loss(item.text, spans, read)
+            unclosed = corpus.unclosed_quote_loss(item.text, spans, read)
+            gone -= unclosed
             values = {i for i in gone if item.labels[i] == "v"}
             if values & closed and _its_place_is_read(
                 base, old, head, new, item, values & closed
@@ -931,6 +941,8 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
             classes = [", ".join(tails)] if tails else []
             if gone & closed:
                 classes.append("a closed value (#3272)")
+            if unclosed:
+                classes.append("-p after an unclosed quote (#3355)")
             if values:
                 classes.append(f"class 5: {', '.join(twins)} clear on main")
             if edges:
@@ -938,7 +950,7 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
                 classes.append(
                     f"class 5, delimiter: {', '.join(edge_twins)} clear on main"
                 )
-            if gone:
+            if gone or unclosed:
                 accepted.append((item.text, "; ".join(classes)))
         print(
             f"  {name}: {len(texts)} texts, {len(lost)} lost outside the classes, "
