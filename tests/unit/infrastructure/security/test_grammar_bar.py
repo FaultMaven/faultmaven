@@ -766,6 +766,9 @@ def test_a_member_literal_is_its_value_alone():
     )
     other = '{"password":truex,"t":1}'
     assert closed_value_loss(other, [_at(other, 'truex,"t":1}')], []) == set()
+    # A literal its member does not end, as the grammar reads it, is a run.
+    run = '{"password":true,S3cret}'
+    assert closed_value_loss(run, [_at(run, "true,S3cret}")], []) == set()
 
 
 def test_a_p_value_after_an_unclosed_quote_is_the_readers_limit():

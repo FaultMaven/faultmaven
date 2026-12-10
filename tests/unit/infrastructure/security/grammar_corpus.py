@@ -441,10 +441,12 @@ _CLOSE = re.compile(r"""\\*["'\u201d\u2019]""")
 _ENDS_CLOSED = re.compile(r"""["'\u201d\u2019][,;.)\]}]*\Z""")
 #: A quote that opens one, with its `$` (ANSI-C) or escapes.
 _OPEN = re.compile(r"""(?:\$|\\*)["'\u201c\u2018]\Z""")
-#: A JSON member literal after a quoted key's `":`, ending its member.
+#: A JSON member literal after a quoted key's `":`, ending its member as the
+#: grammar's ``_MEMBER_LITERAL`` ends it (`,"`, or a closing `}`/`]` then a
+#: blank, `,` or the end).
 _MEMBER_LITERAL = re.compile(
     r"""(?<=":) ?(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)"""
-    r"""(?=[ \t]*(?:,|[}\]]))"""
+    r"""(?=[ \t]*(?:,[ \t]*"|[}\]]+(?:[\s,]|\Z)))"""
 )
 
 

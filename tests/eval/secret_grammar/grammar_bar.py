@@ -867,7 +867,7 @@ def _its_place_is_read(base, old, head, new, item: Labelled, values: set) -> boo
         planted = set(range(start, start + len(_PLANTED)))
         if planted & corpus.covered(head.find_redaction_spans(text, new)):
             continue
-        if _in_value_position(item, start) and item.labels[start - 1] == "g":
+        if start and _in_value_position(item, start) and item.labels[start - 1] == "g":
             return False
         key = start
         while key > 0 and item.labels[key - 1] in "vs":
