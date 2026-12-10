@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from faultmaven.infrastructure.security.secret_patterns import (
+    ESCAPED_CONTROL,
     SECRET_PATTERNS,
     SHAPE_PARTS,
     TOKEN_PREFIX_RE,
@@ -421,11 +422,16 @@ _URL_USERINFO_RE = re.compile(URL_USERINFO, re.IGNORECASE)
 #: GitHub's fixed password in a token-as-user clone URL
 #: (``https://<token>:x-oauth-basic@github.com``): public wherever it is
 #: written, so the user is the credential judged (#3292). The form is an HTTP
-#: URL's (``git+https`` a package installer's), ``_GITHUB_CLONE_SCHEME_RE``;
-#: any other scheme's password (a database's, ``sqlserver://``, ``redis://``)
-#: is its credential whatever it reads.
+#: URL's (``git+http``/``git+https`` a package installer's),
+#: ``_GITHUB_CLONE_SCHEME_RE``, read on the raw text at the span's start; any
+#: other scheme's password (a database's, ``sqlserver://``, ``redis://``) is
+#: its credential whatever it reads. After a JSON or shell escape (``\n``,
+#: ``\t``, ``\r``: ``ESCAPED_CONTROL``) the grammar's span starts at the
+#: escape's letter (``nhttps://``), which the scheme reading skips.
 _GITHUB_TOKEN_PASSWORD = "x-oauth-basic"
-_GITHUB_CLONE_SCHEME_RE = re.compile(r"(?:git\+)?https?:", re.IGNORECASE)
+_GITHUB_CLONE_SCHEME_RE = re.compile(
+    rf"(?:[ntr](?<={ESCAPED_CONTROL}))?(?:git\+)?https?:", re.IGNORECASE
+)
 
 
 def _secret_portion(
@@ -465,7 +471,7 @@ def _secret_portion(
         if "password" in parts.groupindex:
             userinfo = read["password"] or ""
             if userinfo == _GITHUB_TOKEN_PASSWORD and _GITHUB_CLONE_SCHEME_RE.match(
-                text
+                content, span.start
             ):
                 userinfo = read["user"]
             token = _URL_TOKEN_PLACEHOLDER_RE.fullmatch(userinfo)

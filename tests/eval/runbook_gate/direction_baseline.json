@@ -6,7 +6,7 @@
    "names": "4f41db5745d4dd4aac85e3d891ee096808569fd8fc67e656e6aa3f2cdb9fd701",
    "order": 0,
    "real": 12,
-   "reason": "#3292: an HTTP URL whose password is GitHub's literal x-oauth-basic is judged by its user, a placeholder user warns (Fable, under the owner's delegation, #3296 comment 7579530409, changes 6 and 7)"
+   "reason": "#3292: an HTTP URL whose password is GitHub's literal x-oauth-basic is judged by its user, a placeholder user warns (Fable, under the owner's delegation, #3296 comment 7579530409, changes 6 and 7; change 6 amended, comment 7585182380)"
   }
  },
  "base": "c89aa7ff6b72480e34ba45936aa1a2870092fdbc refactor(security): each shape pattern states its prefix and its parts, and the runbook gate reads only those (#3296 G2a) (#3358)",
@@ -282,7 +282,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "bd8e20f087a4bced24c8f5ba7a49d3f30fe9bb80b6ba4a084a69ba48da93b441",
+ "gate_source": "d44d545b098325faa50ea6028bd7ee497a77260e95159d7ddb607fe7f67bd937",
  "per_context": {
   "atslash": {
    "16": 255,
