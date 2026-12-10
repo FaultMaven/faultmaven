@@ -433,7 +433,8 @@ def _secret_portion(
     provider token's placeholder (``_URL_TOKEN_PLACEHOLDER_RE``; a bare
     prefix, or a prefix before anything but filler, is judged whole), or the
     ``portion`` (the value after an AWS secret key's separator); a span it
-    does not read is judged whole. A JWT's first three dot-separated parts,
+    does not read, or reads with no ``user`` or no ``portion``, is judged
+    whole. A JWT's first three dot-separated parts,
     its last part read on past the span through ``_JWT_TAIL_RE``, so a
     ``<signature>`` glued to it is its own (and a query string's ``&``, a
     JSON ``"`` or a trailing ``.xxx`` is not). Otherwise the span, after the
@@ -446,7 +447,8 @@ def _secret_portion(
         return ".".join(content[span.start : end].split(".")[:3])
     if parts is not None:
         read = parts.fullmatch(text)
-        if read is None:
+        group = "user" if "user" in parts.groupindex else "portion"
+        if read is None or read[group] is None:
             return text
         if "password" in parts.groupindex:
             password = read["password"] or ""

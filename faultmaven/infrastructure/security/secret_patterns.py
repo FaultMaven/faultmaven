@@ -1619,9 +1619,13 @@ def _parts_by_type(
     merged span's head). Refused where a type's patterns state two, or state
     one on some patterns only: a span of one would be read by the other's.
     Refused too where a reading's groups are not the ones the runbook gate
-    reads: a ``*_URL`` type's ``user`` and ``password``, another's ``portion``."""
+    reads: a ``*_URL`` type's ``user`` and ``password``, another's ``portion``;
+    and where a ``*_URL`` type states none, since the gate reads every URL's
+    user and password."""
     readings: Dict[str, Set[Any]] = {}
     for pattern in patterns:
+        if pattern.parts is None and pattern.entity_type.endswith("_URL"):
+            raise ValueError(f"{pattern.entity_type}: a URL type states no parts")
         if pattern.parts is not None:
             groups = set(pattern.parts.groupindex)
             url = pattern.entity_type.endswith("_URL")

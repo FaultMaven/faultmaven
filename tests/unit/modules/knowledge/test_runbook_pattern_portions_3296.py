@@ -106,6 +106,7 @@ def test_a_type_states_one_parts_reading_or_the_set_refuses():
         ("FOO", "(?P<user>.*):(?P<password>.*)"),
         ("FOO_URL", "(?P<portion>.*)"),
         ("FOO_URL", "(?P<user>.*)"),
+        ("FOO_URL", None),
     ],
 )
 def test_a_parts_reading_the_gate_does_not_read_is_refused(entity_type, parts):
@@ -113,6 +114,20 @@ def test_a_parts_reading_the_gate_does_not_read_is_refused(entity_type, parts):
     ``portion``; any other group would be a crash at judging, not at load."""
     with pytest.raises(ValueError):
         _parts_by_type([_pattern(entity_type, parts)])
+
+
+def test_a_reading_that_leaves_its_group_unset_is_judged_whole():
+    """An optional ``portion`` (or ``user``) that took no part in the match
+    is a span not read, never "no credential"."""
+    parts = re.compile(r"key=(?P<portion>\d+)?.*", re.DOTALL)
+    content = "key=hunter2secret"
+    span = RedactionSpan(0, len(content), "FOO")
+    assert _secret_portion("FOO", parts, content, span) == content
+    assert _shape_is_real("FOO", parts, content, span)
+    url = re.compile(r"(?:.*?//)?(?:(?P<user>\w+))?(?::(?P<password>.*))?@", re.DOTALL)
+    content = "https://:hunter2@"
+    span = RedactionSpan(0, len(content), "CREDENTIAL_URL")
+    assert _secret_portion("CREDENTIAL_URL", url, content, span) == content
 
 
 def test_a_span_its_parts_do_not_read_is_judged_whole():
