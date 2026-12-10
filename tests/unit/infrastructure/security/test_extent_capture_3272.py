@@ -19,6 +19,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
 )
 from tests.unit.infrastructure.security.grammar_corpus import (
     ROWS,
+    bare,
     covered,
     failing_shapes,
     occurrences,
@@ -139,6 +140,37 @@ def test_a_mark_written_after_an_opened_strings_close_opens_nothing(name):
     close, and the second pass must not open the string the first read as a
     run."""
     assert failing_shapes('"pwd:no "}10.0.0.5', _SETS[name], redact_spans) == []
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize(
+    "text, values, once",
+    [
+        ('"pwd:a pwd=")}"', ["a pwd=", ")}"], '"pwd:[REDACTED]"[REDACTED]"'),
+        ('"pwd:`\'pwd=")}";', ["`'pwd=", ")}"], '"pwd:[REDACTED]"[REDACTED]";'),
+        ('"pwd:a\'pwd=",;";', ["a'pwd=", ",;"], '"pwd:[REDACTED]"[REDACTED]";'),
+    ],
+)
+def test_a_key_ending_an_opened_string_is_redacted_further_by_a_second_pass(
+    name, text, values, once
+):
+    """Named limit (ruling 9): the quote closing an opened string also opens
+    the value of a key that ends the string, so a pass reads the string and
+    its tail as two values, and a second pass, meeting a mark after the
+    close, reads one run. It only redacts more, and a third pass changes
+    nothing. Main read these as it reads the second pass's text. A fix
+    turns ``failing_shapes`` to ``[]`` here and moves this pin."""
+    patterns = _SETS[name]
+    assert _read(text, patterns) == values
+    assert failing_shapes(text, patterns, redact_spans) == [
+        "bare",
+        "marker",
+        "placeholder",
+    ]
+    assert redact_spans(text, patterns, bare) == once
+    twice = redact_spans(once, patterns, bare)
+    assert twice == '"pwd:[REDACTED]'
+    assert redact_spans(twice, patterns, bare) == twice
 
 
 def test_a_mark_is_a_reference_and_an_authors_bracketed_word_is_not():
