@@ -99,6 +99,22 @@ def test_a_type_states_one_parts_reading_or_the_set_refuses():
     assert set(SHAPE_PARTS) == {"DATABASE_URL", "CREDENTIAL_URL", "AWS_SECRET_KEY"}
 
 
+@pytest.mark.parametrize(
+    "entity_type, parts",
+    [
+        ("FOO", "(?P<key>[^=]*)=(?P<secret>.*)"),
+        ("FOO", "(?P<user>.*):(?P<password>.*)"),
+        ("FOO_URL", "(?P<portion>.*)"),
+        ("FOO_URL", "(?P<user>.*)"),
+    ],
+)
+def test_a_parts_reading_the_gate_does_not_read_is_refused(entity_type, parts):
+    """The gate reads a URL's ``user`` and ``password`` and another type's
+    ``portion``; any other group would be a crash at judging, not at load."""
+    with pytest.raises(ValueError):
+        _parts_by_type([_pattern(entity_type, parts)])
+
+
 def test_a_span_its_parts_do_not_read_is_judged_whole():
     """Refusal, never "no credential" (change 2): a URL span holding no `@`."""
     content = "https://u:hunter2"
@@ -110,24 +126,26 @@ def test_a_span_its_parts_do_not_read_is_judged_whole():
 
 
 @pytest.mark.parametrize(
-    "text, portion",
+    "text, entity_type, portion",
     [
-        ("postgres://app:Pr0dPass@db:5432/app", "Pr0dPass"),
-        ("postgres://a@b:p@h:5432/db", "p"),
-        ("postgres://app@db", ""),
-        ('{"u": "https:\\/\\/u:hunter2@h"}', "hunter2"),
-        ("aws_secret_access_key = '" + R40 + "'", R40),
-        ('AWS_SECRET_ACCESS_KEY: "' + R40 + '"', R40),
+        ("postgres://app:Pr0dPass@db:5432/app", "DATABASE_URL", "Pr0dPass"),
+        ("postgres://a@b:p@h:5432/db", "DATABASE_URL", "p"),
+        ("postgres://app@db", "DATABASE_URL", ""),
+        ("https://u:p@ss@h/x", "CREDENTIAL_URL", "p@ss"),
+        ('{"u": "https:\\/\\/u:hunter2@h"}', "CREDENTIAL_URL", "hunter2"),
+        ("aws_secret_access_key = '" + R40 + "'", "AWS_SECRET_KEY", R40),
+        ('AWS_SECRET_ACCESS_KEY: "' + R40 + '"', "AWS_SECRET_KEY", R40),
     ],
 )
-def test_a_url_or_aws_portion_is_what_its_pattern_states(text, portion):
-    """Each detection of a shape stating ``parts``, judged by its pattern."""
+def test_a_url_or_aws_portion_is_what_its_pattern_states(text, entity_type, portion):
+    """Each detection of ``entity_type``'s patterns stating ``parts``, judged
+    by its own pattern: every one reads ``portion``, and one is there."""
     seen = []
     for pattern in SECRET_PATTERNS:
-        if pattern.parts is None or pattern.names_a_value:
+        if pattern.entity_type != entity_type or pattern.parts is None:
             continue
         for match in pattern.regex.finditer(text):
             start, end = match.span(pattern.span_group)
             span = RedactionSpan(start, end, pattern.entity_type)
-            seen.append(_secret_portion(pattern.entity_type, pattern.parts, text, span))
-    assert portion in seen
+            seen.append(_secret_portion(entity_type, pattern.parts, text, span))
+    assert seen and set(seen) == {portion}

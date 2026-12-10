@@ -1604,7 +1604,6 @@ ARGUMENT_LIST_PATTERNS: Tuple[RedactionPattern, ...] = tuple(
     if p.then is not None and p.then.pattern == _LIST_NEXT_FLAG
 )
 
-#: The sanitizer's regex half: every secret, then the network identifiers.
 #: Every fixed-prefix token's prefix (``RedactionPattern.prefix``), read
 #: case-blind: the runbook gate judges what follows the one a span starts with.
 TOKEN_PREFIX_RE = re.compile(
@@ -1618,9 +1617,16 @@ def _parts_by_type(
 ) -> Dict[str, "re.Pattern[str]"]:
     """Each type's one ``parts`` reading, for a span known only by its type (a
     merged span's head). Refused where a type's patterns state two, or state
-    one on some patterns only: a span of one would be read by the other's."""
+    one on some patterns only: a span of one would be read by the other's.
+    Refused too where a reading's groups are not the ones the runbook gate
+    reads: a ``*_URL`` type's ``user`` and ``password``, another's ``portion``."""
     readings: Dict[str, Set[Any]] = {}
     for pattern in patterns:
+        if pattern.parts is not None:
+            groups = set(pattern.parts.groupindex)
+            url = pattern.entity_type.endswith("_URL")
+            if groups != ({"user", "password"} if url else {"portion"}):
+                raise ValueError(f"{pattern.entity_type}: parts groups {groups}")
         readings.setdefault(pattern.entity_type, set()).add(pattern.parts)
     for entity_type, stated in readings.items():
         if len(stated) > 1:
@@ -1628,9 +1634,11 @@ def _parts_by_type(
     return {t: next(iter(s)) for t, s in readings.items() if next(iter(s))}
 
 
-#: ``_parts_by_type`` of the secret set.
-SHAPE_PARTS = _parts_by_type(SECRET_PATTERNS)
+#: ``_parts_by_type`` of the secret set's shapes: a ``key <separator> value``
+#: family's span is never read by its type.
+SHAPE_PARTS = _parts_by_type(tuple(p for p in SECRET_PATTERNS if not p.names_a_value))
 
+#: The sanitizer's regex half: every secret, then the network identifiers.
 SANITIZER_PATTERNS: Tuple[RedactionPattern, ...] = (
     SECRET_PATTERNS + NETWORK_ADDRESS_PATTERNS
 )
