@@ -83,14 +83,15 @@ READ = [
     ('password: \\"hunter2\\",{S3cret!', ["hunter2"]),
     ('password: \\"yes\\","token":"abc123xyz"', ["abc123xyz"]),
     # A key whose word opens a string takes the string's rest, judged as a
-    # quoted value's content, or ends at an escaped line break; where its
-    # close does not delimit, the value is a run.
+    # quoted value's content; where its close does not delimit, the value
+    # is a run.
     ('"Env": ["MYSQL_ROOT_PASSWORD=no way out", "X=1"]', ["no way out"]),
     ("env=['PASSWORD=a b', 'X=1']", ["a b"]),
     ('{"msg": "password: x"}', ["x"]),
     ('echo "TOKEN=${{ secrets.T }}" >> f', []),
     ('"password=a b"cd', ["a"]),
-    ('{"cfg": "password: Tr0ub4dor\\nport: 5432"}', ["Tr0ub4dor"]),
+    # An escaped line break is content (a named over-read).
+    ('{"cfg": "password: Tr0ub4dor\\nport: 5432"}', ["Tr0ub4dor\\nport: 5432"]),
     ('{"msg": "password: Tr0ub4dor&3"}', ["Tr0ub4dor&3"]),
     # A quoted key opens no string, and a key inside one does not start it.
     ('{"password" : abc, "user": "bob"}', ["abc,"]),

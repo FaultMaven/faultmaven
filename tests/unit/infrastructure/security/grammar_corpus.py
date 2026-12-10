@@ -227,6 +227,13 @@ POSITIVES = [
         ("fake-pg-pass-11",), _DI),
     Row('"Env": ["MYSQL_ROOT_PASSWORD=no way out", "MYSQL_DATABASE=orders"]',
         ("no way out",), _DI),
+    # #3272's named limits on an opened string, read as main reads them.
+    Row('"Env": ["MYSQL_ROOT_PASSWORD=no \\"way\\" out", "MYSQL_DATABASE=orders"]',
+        ('no \\"way\\" out',), _DI,
+        known="(named limit: an escaped quote in an opened string)"),
+    Row('"Env": ["SPRING_DATASOURCE_HIKARI_CONNECTION_TEST_PASSWORD=no way out"]',
+        ("no way out",), _DI,
+        known="(named limit: a key word more than 32 characters into a string)"),
     Row("env=['MYSQL_ROOT_PASSWORD=no way out', 'MYSQL_DATABASE=orders']",
         ("no way out",), _PY, clear=("MYSQL_DATABASE=orders",)),
     Row("    environment:\n      POSTGRES_PASSWORD: fake-pg-pass-12",
