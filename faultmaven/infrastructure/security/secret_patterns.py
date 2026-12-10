@@ -335,19 +335,24 @@ _DELIMITING_TAIL = (
 #: a bare `"` leaves it unclosed; `\'` is not a quote.
 _ESCAPED_QUOTED = r"""\\"(?P<escaped>(?:\\\\\\[^\r\n]|\\[^"\r\n]|[^\\"\r\n])*+)\\\""""
 #: A quoted value: `"` or `'`, a backslash escaping the next character;
-#: shell ANSI-C `$'…'`, the same; typographic `“…”` or `‘…’`, no escapes.
+#: shell ANSI-C `$'…'`, the same; typographic `“…”` or `‘…’`, no escapes,
+#: an opener ending the attempt, as an escaped quote ends an opened string's.
 #: Or, after a key whose word opens a string (``_opens_a_string``:
-#: `"PASSWORD=no way out"`), the rest of that string: no quote or
-#: backslash, closed by the opening quote. A quoted key (`"password": x`)
+#: `"PASSWORD=no way out"`), the rest of that string, a backslash escaping
+#: the next character but the quote, closed by the opening quote where a
+#: delimiting tail follows it; else the value is a run. An escaped quote
+#: ends the attempt, so each opener reads only to the next one. A quoted key (`"password": x`)
 #: opens none. Each form is an empty group the body and the close test.
 _QUOTED = (
     r"""(?:(?P<vq>["'])|\$'(?P<ansi>)|\u201c(?P<curly>)|\u2018(?P<curly1>)"""
     r"""|(?(dq)|(?(dqc)|(?(sq)|(?(sqc)|(?!)))))(?=[^"'\\\r\n])(?P<opened>))"""
     r"""(?P<quoted>(?(vq)(?:\\[^\r\n]|(?!(?P=vq))[^\\\r\n])*+"""
-    r"""|(?(ansi)(?:\\[^\r\n]|[^\\'\r\n])*+|(?(curly)[^\u201d\r\n]*+"""
-    r"""|(?(curly1)[^\u2019\r\n]*+|(?(dq)[^"\\\r\n]++|(?(dqc)[^"\\\r\n]++"""
-    r"""|[^'\\\r\n]++)))))))"""
-    r"""(?(vq)(?P=vq)|(?(ansi)'|(?(curly)\u201d|(?(curly1)\u2019|(?(dq)"|(?(dqc)"|'))))))"""
+    r"""|(?(ansi)(?:\\[^\r\n]|[^\\'\r\n])*+|(?(curly)[^\u201c\u201d\r\n]*+"""
+    r"""|(?(curly1)[^\u2018\u2019\r\n]*+|(?(dq)(?:\\[^"\r\n]|[^"\\\r\n])++"""
+    r"""|(?(dqc)(?:\\[^"\r\n]|[^"\\\r\n])++|(?:\\[^'\r\n]|[^'\\\r\n])++)))))))"""
+    r"""(?(vq)(?P=vq)|(?(ansi)'|(?(curly)\u201d|(?(curly1)\u2019"""
+    r"""|(?(dq)"|(?(dqc)"|'))))))"""
+    rf"""(?(opened)(?={_DELIMITING_TAIL}))"""
 )
 #: A bracketed one-line list: marks, quoted elements and other characters
 #: up to the first `]` outside them. A quote that does not close on the line,
