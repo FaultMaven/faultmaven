@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import zlib
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Set, Tuple
 
+from faultmaven.infrastructure.security.secret_patterns import _PLACEHOLDER
 from tests.unit.infrastructure.security.test_secret_patterns_1980 import (
     _KEYS_IN_A_SUFFIXED_VALUE,
     _UNION_LOSSES,
@@ -149,7 +151,11 @@ NEGATIVES = [
     Row('{"level":"info","msg":"token refreshed","token_ttl":3600}', (), _LOG),
     Row('{"level":"info","msg":"user created","password":"[REDACTED:password]"}', (), _LOG),
     Row('{"msg":"auth","password":"<PASSWORD_1a2b3c4d>","user":"bob"}', (), _LOG),
-    Row('{"event":"config_loaded","password_set":true,"token":null}', (), _LOG, known="#3272"),
+    Row('{"event":"config_loaded","password_set":true,"token":null}', (), _LOG),
+    Row('{"msg":"login","password":12345678,"user":"bob"}', ("12345678",), _LOG,
+        clear=('"user":"bob"',)),
+    Row('{"db_password" : fake-db-pass-41, "user": "bob"}', ("fake-db-pass-41",), _LOG,
+        clear=('"user": "bob"',)),
     Row('{"ts":"2026-11-02T10:14:03Z","msg":"rotating secret","secret_name":'
         '"db-credentials","secret_version":7}', (), _LOG),
     Row(_runtime(_compact({"level": "info", "msg": "password changed"})), (), _RT),
@@ -222,7 +228,16 @@ POSITIVES = [
     Row('"Env": ["POSTGRES_PASSWORD=fake-pg-pass-11", "PATH=/usr/local/bin"],',
         ("fake-pg-pass-11",), _DI),
     Row('"Env": ["MYSQL_ROOT_PASSWORD=no way out", "MYSQL_DATABASE=orders"]',
-        ("no way out",), _DI, known="#3272"),
+        ("no way out",), _DI),
+    # #3272's named limits on an opened string, read as main reads them.
+    Row('"Env": ["MYSQL_ROOT_PASSWORD=no \\"way\\" out", "MYSQL_DATABASE=orders"]',
+        ('no \\"way\\" out',), _DI,
+        known="(named limit: an escaped quote in an opened string)"),
+    Row('"Env": ["SPRING_DATASOURCE_HIKARI_CONNECTION_TEST_PASSWORD=no way out"]',
+        ("no way out",), _DI,
+        known="(named limit: a key word more than 32 characters into a string)"),
+    Row("env=['MYSQL_ROOT_PASSWORD=no way out', 'MYSQL_DATABASE=orders']",
+        ("no way out",), _PY, clear=("MYSQL_DATABASE=orders",)),
     Row("    environment:\n      POSTGRES_PASSWORD: fake-pg-pass-12",
         ("fake-pg-pass-12",), _DC),
     Row("    environment:\n      - MYSQL_ROOT_PASSWORD=fake-root-pass-13",
@@ -245,9 +260,12 @@ POSITIVES = [
     Row("password: " + Q + "no way out" + Q + ".", ("no way out",), _TXT),
     # Main's span starts at `$'` / `“`, so a head that reads the value alone
     # loses those characters and names them with `--accept-loss`.
-    Row("password=$'no way out'", ("no way out",), _SH, known="#3272"),
-    Row("PASSWORD=$'yes it is' ./run", ("yes it is",), _SH, known="#3272"),
-    Row("password: \u201cno way out\u201d", ("no way out",), _TXT, known="#3272"),
+    Row("password=$'no way out'", ("no way out",), _SH),
+    Row("PASSWORD=$'yes it is' ./run", ("yes it is",), _SH),
+    Row("password: \u201cno way out\u201d", ("no way out",), _TXT),
+    Row("password: \u2018no way out\u2019.", ("no way out",), _TXT),
+    Row('echo "TOKEN=${{ secrets.DEPLOY_TOKEN }}" >> "$GITHUB_ENV"', (), _GHA),
+    Row('echo "DB_PASSWORD=$(cat /run/secrets/db)" > .env', (), _SH),
     Row('{"config":{"db_password":' + Q + "fake-db-pass-19" + Q + ',"pool":5}}',
         ("fake-db-pass-19",), _LOG, clear=('"pool":5',)),
     Row(_runtime("{" + Q + "password" + Q + ":" + Q + "correct horse" + Q + "}"),
@@ -416,6 +434,87 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
             edges.add(start)
             start += 1
     return edges
+
+
+#: A quote that closes a value, escaped or not (#3272's quote forms included).
+_CLOSE = re.compile(r"""\\*["'\u201d\u2019]""")
+#: A span that ends at a closing quote, closing punctuation after it.
+_ENDS_CLOSED = re.compile(r"""["'\u201d\u2019][,;.)\]}]*\Z""")
+#: A quote that opens one, with its `$` (ANSI-C) or escapes.
+_OPEN = re.compile(r"""(?:\$|\\*)["'\u201c\u2018]\Z""")
+#: A JSON member literal after a quoted key's `":` or `": `, as the grammar's
+#: ``_MEMBER_LITERAL`` reads it (its literals, a placeholder, `<>`, `X`) and
+#: ends its member (`,"`, or a closing `}`/`]` then a blank, `,` or the end),
+#: at any escape depth: in an escaped literal (`\"password\":true,\"x\"`)
+#: the grammar reads it decoded, where `,\"` is `,"` and `}\"` is the end.
+_MEMBER_LITERAL = re.compile(
+    r"""(?:(?<=":)|(?<=": ))(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"""
+    rf"""|{_PLACEHOLDER}|<>|X)"""
+    r"""(?=[ \t]*(?:,[ \t]*\\*"|[}\]]+(?:[\s,]|\\+"|\Z)))"""
+)
+
+
+def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
+    """Characters ``old`` (main's spans) covers that a reading (``new``)
+    leaves in clear because it reads a value as closed (#3272): a closed
+    span's delimiters, the quote that opens it and the run of quotes and
+    closing punctuation after its closing quote (or after the span, where it
+    ends at one and closing punctuation); what a span of main's that covers
+    that close read past it (``"a b", "next=`` ...), where it starts at or
+    before the reading or at or after its close (one that starts inside the
+    reading is another key's value in the string, and is not excused); and
+    a span of main's that starts at a
+    JSON member literal (``true,"token":null}``), which is the value alone.
+    A closed value the reading exempts has no span, so its close is not
+    located and main's run past it is not excused: such a row fails the bar."""
+    lost = covered(old) - covered(new)
+    found: Set[int] = set()
+    for span in new:
+        before = _OPEN.search(text, max(0, span.start - 8), span.start)
+        if before:
+            found.update(range(before.start(), span.start))
+        if not (_CLOSE.match(text, span.end) or _ENDS_CLOSED.search(text, 0, span.end)):
+            continue
+        end = span.end
+        while end < len(text) and text[end] in _CLOSERS + "\\`\u201d\u2019":
+            end += 1
+        found.update(range(span.end, end))
+        for wide in old:
+            inside = span.start < wide.start < span.end
+            if wide.start <= span.end < wide.end and not inside:
+                found.update(range(span.end, wide.end))
+    for wide in old:
+        if _MEMBER_LITERAL.match(text, wide.start):
+            found.update(range(wide.start, wide.end))
+    return found & lost
+
+
+def unclosed_quote_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
+    """Characters of a span of ``old`` (main's) glued after ``-p`` whose line
+    holds a quote left unclosed before it, that ``new`` leaves in clear,
+    where earlier on that line a span of main's holds a quote ``new`` leaves
+    in clear, of the kind the line leaves unpaired: the ``-p`` reader reads
+    nothing after an unclosed quote (its named limit, #3355), and main read it
+    only because its run had swallowed a closed value's quote (ruling 7). A quote no span of main's held (an
+    apostrophe, `don't run mysql -pS3cret`) excuses nothing."""
+    lost = covered(old) - covered(new)
+    found: Set[int] = set()
+    for wide in old:
+        if not text.endswith("-p", 0, wide.start):
+            continue
+        start = text.rfind("\n", 0, wide.start) + 1
+        line = text[start : wide.start]
+        unpaired = [quote for quote in "\"'" if line.count(quote) % 2]
+        if not unpaired:
+            continue
+        if any(
+            text[i] in unpaired and i in lost
+            for span in old
+            if start <= span.start and span.end <= wide.start
+            for i in range(span.start, span.end)
+        ):
+            found.update(range(wide.start, wide.end))
+    return found & lost
 
 
 def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:

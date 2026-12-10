@@ -162,15 +162,18 @@ def _texts(seed: int) -> list:
 #: (L2, 2), or a delimiter or key that run had swept into a keyed run (8). In
 #: one of those 8, a ``failed_password`` value main read only in a masked
 #: round after that run is no longer read; neither grammar reads it without
-#: the URL before it.
+#: the URL before it. #3272's opened string and JSON member literal read 57
+#: texts differently (run both ways), 46 gaining characters. In 11 a
+#: character is no longer covered: a delimiter (6 texts), or what main's run
+#: read past a string's close, the next member's key or a word before it (5).
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
-        "491bd4ac720f68c1508d8ab11cd4c16214380a147a115c46fcfe278065aaccc6",
-        "47327808a11ba7ec9958ea63f4c4d9974ba5882b658945ad5a3069e4f4932485",
+        "8b05662db266479c788e2694c554381311f483fda41624d8e120775db10320f4",
+        "cd4954b75fc2ec7c7518d499d96efba0f41fa519c7aed67549dfa55dd07a10ef",
     ),
     "sanitizer": (
-        "9a0b2c0cf79a7029ec5d637c2862b7918c9d546389cb8c6f4e89d5dc0df7ffbd",
-        "bfff42b7c38a9f359f22f68f67429b84e76ef3f6163556d2d9ff16aa060fa74d",
+        "19e0b4e1a5b71ae27a9e6a381e76148056464163304ebc889d12a5960a81d528",
+        "cd95648c30d43c8b1fb2b39d9fda09ba2f079044d898fb97e6a53262b4268e9d",
     ),
 }
 
@@ -182,9 +185,10 @@ def _digest(rows) -> str:
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_the_reading_without_the_decoded_view_is_pinned(name):
     """``_swallowed`` and ``_decoded_candidates`` share their union and their
-    mapping with the decoded view; this pins their reading as #3231 changed
-    it. The texts that read differently from ``9b3961a0``'s all gain
-    characters (both readings run, in #3280's review)."""
+    mapping with the decoded view; this pins their reading as #3231 and
+    #3272 changed it. #3231's texts read differently from ``9b3961a0``'s all
+    gain characters (both readings run, in #3280's review); #3272's are
+    counted above."""
     patterns, texts = _SETS[name], _texts(1)
     spans = [
         [(s.start, s.end, s.entity_type) for s in _main(t, patterns)] for t in texts

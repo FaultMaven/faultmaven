@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from faultmaven.infrastructure.security import secret_patterns
 from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
@@ -16,7 +17,13 @@ from faultmaven.infrastructure.security.secret_patterns import (
     is_reference,
     redact_spans,
 )
-from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
+from tests.unit.infrastructure.security.grammar_corpus import (
+    ROWS,
+    bare,
+    covered,
+    failing_shapes,
+    occurrences,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -36,7 +43,7 @@ READ = [
     ("password=$(cat x))", []),
     ("password: ${X}))", []),
     # `!`, `?` and `:` are not trailing punctuation: a status word before
-    # them, which main exempted, is read (a named over-read, S2b's).
+    # them, which main exempted, is read (a named over-read).
     ("password: no!", ["no!"]),
     ("login failed: token: expired: retry in 5s", ["expired:"]),
     # A shell concatenation is not a next item: the tail is one run.
@@ -76,6 +83,42 @@ READ = [
     ('password: \\"hunter2\\"}[REDACTED]S3cret', ["hunter2"]),
     ('password: \\"hunter2\\",{S3cret!', ["hunter2"]),
     ('password: \\"yes\\","token":"abc123xyz"', ["abc123xyz"]),
+    # A key whose word opens a string takes the string's rest, judged as a
+    # quoted value's content; where its close does not delimit, the value
+    # is a run.
+    ('"Env": ["MYSQL_ROOT_PASSWORD=no way out", "X=1"]', ["no way out"]),
+    ("env=['PASSWORD=a b', 'X=1']", ["a b"]),
+    ('{"msg": "password: x"}', ["x"]),
+    ('echo "TOKEN=${{ secrets.T }}" >> f', []),
+    ('"password=a b"cd', ["a"]),
+    # A key glued to a word opens its string as a compound key, so it keeps
+    # the count guard (#654); a dotted or dashed one opens it as a bare key.
+    ('{"msg":"failed_password: 520"}', []),
+    ('["DB_PASSWORD=12345"]', []),
+    ('["DB_PASSWORD=1234567"]', ["1234567"]),
+    ("'spring.datasource.password=no way out' ", ["no way out"]),
+    # `[` after its close opens no next item: a pass writes a mark there over
+    # text that was no tail (`"}10.0.0.5`), so the string stays a run.
+    ('"pwd:no "}[REDACTED:ip_address]', []),
+    ('"pwd:a b"},{"x":1}', ["a b"]),
+    # A closed value that is exempt reads nothing, and what is glued after
+    # its close is no value of its key (main read it by its run, ruling 8);
+    # a keyed next item is read.
+    ('"secret=null"}{Qab,cd9', []),
+    ('{"msg":"secret=null"}{"password":"hunter2"}', ["hunter2"]),
+    # An escaped line break is content (a named over-read).
+    ('{"cfg": "password: Tr0ub4dor\\nport: 5432"}', ["Tr0ub4dor\\nport: 5432"]),
+    ('{"msg": "password: Tr0ub4dor&3"}', ["Tr0ub4dor&3"]),
+    # A quoted key opens no string, and a key inside one does not start it.
+    ('{"password" : abc, "user": "bob"}', ["abc,"]),
+    ('msg="user=bob password=hunter2 battery" x', ["hunter2"]),
+    # A JSON member's literal ends at its member; anything else is a run.
+    ('{"password_set":true,"token":null}', []),
+    ('{"password":12,"b":"c"}', ["12"]),
+    ('{"token":<TOKEN_ab12>,"a":1}', []),
+    ('{"token":nullx,"a":1}', ['nullx,"a":1}']),
+    ('"token":true,S3cret"', ['true,S3cret"']),
+    ('{"pwd":x]y}', ["x]y}"]),
 ]
 
 
@@ -91,6 +134,45 @@ def test_every_row_is_idempotent(name, text):
     assert failing_shapes(text, _SETS[name], redact_spans) == []
 
 
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_mark_written_after_an_opened_strings_close_opens_nothing(name):
+    """The critique fuzz (seed 12): a pass masks the address glued after the
+    close, and the second pass must not open the string the first read as a
+    run."""
+    assert failing_shapes('"pwd:no "}10.0.0.5', _SETS[name], redact_spans) == []
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize(
+    "text, values, once",
+    [
+        ('"pwd:a pwd=")}"', ["a pwd=", ")}"], '"pwd:[REDACTED]"[REDACTED]"'),
+        ('"pwd:`\'pwd=")}";', ["`'pwd=", ")}"], '"pwd:[REDACTED]"[REDACTED]";'),
+        ('"pwd:a\'pwd=",;";', ["a'pwd=", ",;"], '"pwd:[REDACTED]"[REDACTED]";'),
+    ],
+)
+def test_a_key_ending_an_opened_string_is_redacted_further_by_a_second_pass(
+    name, text, values, once
+):
+    """Named limit (ruling 9): the quote closing an opened string also opens
+    the value of a key that ends the string, so a pass reads the string and
+    its tail as two values, and a second pass, meeting a mark after the
+    close, reads one run. It only redacts more, and a third pass changes
+    nothing. Main read these as it reads the second pass's text. A fix
+    turns ``failing_shapes`` to ``[]`` here and moves this pin."""
+    patterns = _SETS[name]
+    assert _read(text, patterns) == values
+    assert failing_shapes(text, patterns, redact_spans) == [
+        "bare",
+        "marker",
+        "placeholder",
+    ]
+    assert redact_spans(text, patterns, bare) == once
+    twice = redact_spans(once, patterns, bare)
+    assert twice == '"pwd:[REDACTED]'
+    assert redact_spans(twice, patterns, bare) == twice
+
+
 def test_a_mark_is_a_reference_and_an_authors_bracketed_word_is_not():
     """``is_reference`` takes the closed mark set: what a pass wrote is a
     reference, an author's `[db_password]` in a runbook is not (the runbook
@@ -98,3 +180,29 @@ def test_a_mark_is_a_reference_and_an_authors_bracketed_word_is_not():
     assert is_reference("[k8s_secret]")
     assert is_reference("[REDACTED:password]")
     assert not is_reference("[db_password]")
+
+
+def test_feeding_the_old_lookahead_back_fails_the_corpus(monkeypatch):
+    """#3272's pin: before S2a a value was exempt when an exempt shape began
+    it, a lookahead at the value's start (`password: "no way out"` was the
+    status word `no`). Fed back as a judge of the value's first word, it
+    leaves corpus secrets in clear; the judge of the whole value leaves
+    none."""
+    judge = secret_patterns._exempt_content
+
+    def first_word(value, match, quoted, index):
+        return judge((value.split() or [value])[0], match, quoted, index)
+
+    def leaking():
+        return [
+            row.text
+            for row in ROWS
+            if row.secrets
+            and not row.known
+            and occurrences(row.text, row.secrets)
+            - covered(find_redaction_spans(row.text, SECRET_PATTERNS))
+        ]
+
+    assert leaking() == []
+    monkeypatch.setattr(secret_patterns, "_exempt_content", first_word)
+    assert 'password: "no way out".' in leaking()

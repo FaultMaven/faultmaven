@@ -399,6 +399,28 @@ _P_AS_MAIN = [
     ("mysql -u root -pS3cret db", ["S3cret"]),
     ("mysql -p'S3cret x' db", ["S3cret x"]),
 ]
+#: A closed value's quote, which main's run swallowed, leaves a later quote
+#: unclosed: the reader reads nothing after it, where main read the `-p`
+#: (ruling 7, a regression named in #3355's acceptance). Without the key it
+#: leaks on main too; balanced, the lane reads what main lost.
+_P_AFTER_A_CLOSED_VALUE = [
+    ('mysql -e "token: x" " -pS3cret', ["x"]),
+    ('mysql "PASSWORD=x" " -phunter2', ["x"]),
+    ("mysql -e 'token: x' ' -pS3cret", ["x"]),
+    ('mysql -e "x" " -pS3cret', []),
+]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("text, read", _P_AFTER_A_CLOSED_VALUE)
+def test_a_p_after_a_closed_values_stray_quote_is_the_readers_limit(name, text, read):
+    assert [text[s.start : s.end] for s in _spans(text, _SETS[name])] == read
+
+
+def test_a_balanced_line_reads_the_p_main_lost():
+    text = '10.0.0.5mysql -e "token: x" -pS3cret'
+    spans = _spans(text, _SETS["sanitizer"])
+    assert [text[s.start : s.end] for s in spans] == ["10.0.0.5", "x", "S3cret"]
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))

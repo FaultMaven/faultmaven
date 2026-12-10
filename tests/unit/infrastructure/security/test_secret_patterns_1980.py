@@ -1222,8 +1222,8 @@ def _without(listed: str, entry: str, monkeypatch) -> tuple:
     a family's descriptive suffixes (#3201), on its three suffix patterns;
     or ``_NON_SECRET_WORDS`` or the count, in the keyed judge's shapes
     (``_WHOLE_EXEMPT``, ``_WHOLE_COUNT``, patched) and in the regex source of
-    the readers that still hold it (the MySQL and list readers, until #3272's
-    S2b). A YAML block's body has one exemption, a whole reference (#2025),
+    the readers that hold their own (the MySQL and list readers, #3355). A
+    YAML block's body has one exemption, a whole reference (#2025),
     so the block patterns hold no value list to cut."""
     if listed in _FAMILIES:
         swap = {}
@@ -1824,12 +1824,12 @@ def test_a_bind_flag_reference_or_marker_is_not_a_secret(text):
         # R2(iii): trailing closers are the value's.
         ("password=Tr0ub4dor&3)]}", "Tr0ub4dor&3)]}"),
         ('password=Tr0ub4dor&3"}', 'Tr0ub4dor&3"}'),
-        ('{"msg": "password: Tr0ub4dor&3"}', 'Tr0ub4dor&3"}'),
+        ('{"msg": "user=bob password: Tr0ub4dor&3"}', 'Tr0ub4dor&3"}'),
         ("password=Tr0ub4dor&3,,,,,,,,,,", "Tr0ub4dor&3,,,,,,,,,,"),
         # R2(iv): an escape inside a value does not end it.
         ("password=Tr0ub\\n4dor", "Tr0ub\\n4dor"),
         ("password=Tr0ub\\N4dor", "Tr0ub\\N4dor"),
-        ('{"cfg": "password: Tr0ub4dor\\nport: 5432"}', "Tr0ub4dor\\nport:"),
+        ('{"cfg": "x password: Tr0ub4dor\\nport: 5432"}', "Tr0ub4dor\\nport:"),
         # A quote that does not end the value is the value's too.
         ('password="ab"cd9', '"ab"cd9'),
         ("password='x y'=z9 next", "'x y'=z9"),
@@ -3466,7 +3466,7 @@ _MYSQL_EVERY_VALUE = [
     ("mariadb-dump --token=a|b \\\n -p'q r' -pOther", ["a|b", "q r", "Other"]),
     # #3180: a list's every `-p` element, and a quoted argument's.
     ('["/usr/bin/mysql", "-pWv5", "db", "-pQz7"]', ["Wv5", "Qz7"]),
-    ('["mysql", "--password=Wv5", "-pQz7"]', ['Wv5",', "Qz7"]),
+    ('["mysql", "--password=Wv5", "-pQz7"]', ["Wv5", "Qz7"]),
     ("[mysql,-p<X>,-pWv5 , '-pq r']", ["Wv5", "q r"]),
     ("mysql \"-pWv5\" -h db '-pQz7'", ["Wv5", "Qz7"]),
     # A quoted exempt argument is read past; `"-p"` glued to its value; a
@@ -3721,8 +3721,8 @@ _KEYED_ON_THE_PACK = [
     ("azure-vm-boot-failure.md", 58, "PASSWORD", "P@ssw0rd1234!"),
     ("datadog-agent-no-metrics.md", 102, "API_KEY", ".*/api_key:"),
     ("datadog-agent-no-metrics.md", 102, "API_KEY", "<VALID_API_KEY>/'"),
-    ("datadog-agent-no-metrics.md", 145, "API_KEY", '$DD_API_KEY"'),
-    ("efs-mount-failure.md", 51, "TOKEN", '$TOKEN"'),
+    ("datadog-agent-no-metrics.md", 145, "API_KEY", "$DD_API_KEY"),
+    ("efs-mount-failure.md", 51, "TOKEN", "$TOKEN"),
     ("eks-cluster-authentication.md", 26, "TOKEN", "AccessDenied:"),
     ("prometheus-high-cardinality.md", 141, "API_KEY", "..."),
     ("terraform-plan-failures.md", 181, "SECRET", '"$2"\\nAWS_SESSION_TOKEN="$3}\')'),

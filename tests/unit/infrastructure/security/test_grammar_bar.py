@@ -57,6 +57,7 @@ from tests.eval.secret_grammar.grammar_bar import (
 )
 from tests.unit.infrastructure.security.grammar_corpus import (
     ROWS,
+    closed_value_loss,
     corpus_texts,
     covered,
     crc,
@@ -64,6 +65,7 @@ from tests.unit.infrastructure.security.grammar_corpus import (
     failing_shapes,
     occurrences,
     placeholder,
+    unclosed_quote_loss,
 )
 from tests.unit.infrastructure.security.test_secret_patterns_1980 import _GL
 from tests.utils import regex_only_sanitizer
@@ -696,19 +698,18 @@ def _losing(lost) -> types.SimpleNamespace:
     )
 
 
-def test_a_lost_delimiter_is_class_5_where_twins_leave_it_clear(capsys):
+def test_a_lost_delimiter_of_a_closed_value_is_accepted(capsys):
     """The second build lost the escaped quote before `10.0.0.5` here; the
-    added reading joined last loses nothing, and the class still holds for a
-    reading that loses only that delimiter."""
+    added reading joined last loses nothing, and a reading that loses only
+    that delimiter is accepted. The quote opens a value closed at the text's
+    end, so it is a closed value's delimiter (#3272), the class read first."""
     item = grammar_bar._labelled(_DELIMITED)
     main = _main_grammar()
     assert not grammar_bar.compare_words(main, secret_patterns, [item], strict=True)
     quote = item.text.index('\\"10.0.0.5')
     capsys.readouterr()
     assert not grammar_bar.compare_words(main, _losing(range(quote, quote + 2)), [item])
-    assert "accepted (class 5, delimiter: user_token, api_key, user_password2" in (
-        capsys.readouterr().out
-    )
+    assert "accepted (a closed value (#3272)): " in capsys.readouterr().out
 
 
 def test_a_lost_delimiter_is_refused_where_its_value_is_lost_too():
@@ -723,3 +724,142 @@ def test_a_lost_delimiter_is_refused_where_its_value_is_lost_too():
         )
         assert not grammar_bar._edges_hold(main, head, old, patterns, item, edges)
     assert grammar_bar.compare_words(main, head, [item])
+
+
+# --- #3272's classes: a closed value, and -p after an unclosed quote ----------
+
+
+def _at(text: str, part: str, kind: str = "PASSWORD") -> RedactionSpan:
+    at = text.index(part)
+    return RedactionSpan(at, at + len(part), kind)
+
+
+def test_a_closed_value_loses_its_delimiters_and_mains_run_past_its_close():
+    text = '"PASSWORD=no way out", "user=bob"'
+    main = [_at(text, 'no way out", "user=bob"')]
+    close = text.index('", ')
+    assert closed_value_loss(text, main, [_at(text, "no way out")]) == set(
+        range(close, len(text))
+    )
+    # A reading that ends at no close is no closed value.
+    assert closed_value_loss(text, main, [_at(text, "no")]) == set()
+    # Main's span need not hold the reading: one that starts at the close
+    # still read past it (the lists fuzz, seed 12); one after it did not.
+    listed = '{"cmd": "PGPASSWORD: [" " ,-phunter2 ,x"]}'
+    head, close = [_at(listed, "[")], listed.index('" "')
+    past = [_at(listed, '" " ,-phunter2 ,x"')]
+    assert closed_value_loss(listed, past, head) == set(
+        range(close, close + len('" " ,-phunter2 ,x"'))
+    )
+    after = [_at(listed, "-phunter2")]
+    assert closed_value_loss(listed, after, head) == set()
+    curly = "password: \u201cno way out\u201d"
+    assert closed_value_loss(
+        curly, [_at(curly, "\u201cno")], [_at(curly, "no way out")]
+    ) == {curly.index("\u201c")}
+    # A closed value the reading exempts leaves no span, so no close is
+    # located and nothing is excused: such a row fails the bar (ruling 8).
+    exempt = '"secret=null"}{Qab,cd9'
+    assert closed_value_loss(exempt, [_at(exempt, 'null"}{Qab,cd9')], []) == set()
+    # A span of main's that starts inside the reading is another key's value
+    # in the string: what it read past the close is not excused.
+    inner = '"PASSWORD=PGPASSWORD: ["]""S3cretQ9 x'
+    main = [_at(inner, "PGPASSWORD:"), _at(inner, '["]""S3cretQ9')]
+    close = inner.index('"]""')
+    assert closed_value_loss(inner, main, [_at(inner, "PGPASSWORD: [")]) == set(
+        range(close, close + 4)
+    )
+
+
+def test_a_member_literal_is_its_value_alone():
+    text = '{"password":true,"token":null}'
+    assert closed_value_loss(text, [_at(text, 'true,"token":null}')], []) == set(
+        range(text.index("true"), len(text))
+    )
+    other = '{"password":truex,"t":1}'
+    assert closed_value_loss(other, [_at(other, 'truex,"t":1}')], []) == set()
+    # A literal its member does not end, as the grammar reads it, is a run.
+    run = '{"password":true,S3cret}'
+    assert closed_value_loss(run, [_at(run, "true,S3cret}")], []) == set()
+    # After `": `, and escaped, where the grammar reads the literal decoded.
+    spaced = '{"password": 12345,"x":1}'
+    assert closed_value_loss(
+        spaced, [_at(spaced, '12345,"x":1}')], [_at(spaced, "12345")]
+    ) == set(range(spaced.index(',"x"'), len(spaced)))
+    escaped = '{\\"password\\":true,\\"client_secret\\":\\"a b\\"}'
+    lost = 'true,\\"client_secret\\":\\"'
+    assert closed_value_loss(
+        escaped, [_at(escaped, lost + "a b")], [_at(escaped, "a b")]
+    ) == set(range(escaped.index(lost), escaped.index(lost) + len(lost)))
+    escaped_run = '{\\"password\\":true,S3cret}'
+    assert (
+        closed_value_loss(escaped_run, [_at(escaped_run, "true,S3cret}")], []) == set()
+    )
+
+
+def test_a_p_value_after_an_unclosed_quote_is_the_readers_limit():
+    text = 'mysql "passwd:5" " -phunter2.'
+    main = [_at(text, '5"'), _at(text, "hunter2.")]
+    assert unclosed_quote_loss(text, main, [_at(text, "5")]) == set(
+        range(text.index("hunter2."), len(text))
+    )
+    balanced = 'mysql "passwd:5" -phunter2.'
+    main = [_at(balanced, '5"'), _at(balanced, "hunter2.")]
+    assert unclosed_quote_loss(balanced, main, [_at(balanced, "5")]) == set()
+    # A quote no span of main's held excuses nothing (ruling 7).
+    apostrophe = "don't run mysql -pS3cret"
+    main = [_at(apostrophe, "S3cret")]
+    assert unclosed_quote_loss(apostrophe, main, []) == set()
+    # Nor does a swallowed quote the reading still covers.
+    kept = 'mysql "passwd:5" " -phunter2.'
+    main = [_at(kept, '5"'), _at(kept, "hunter2.")]
+    assert unclosed_quote_loss(kept, main, [_at(kept, '5"')]) == set()
+    # Nor a lost quote of the kind the line pairs: its `'` is the unpaired one.
+    other = 'mysql -e "token: x" it\'s -pS3cret'
+    main = [_at(other, 'x" it'), _at(other, "S3cret")]
+    assert unclosed_quote_loss(other, main, [_at(other, "x")]) == set()
+
+
+def _reads_only_abc() -> types.SimpleNamespace:
+    """A head that reads `abc` and nothing else, in any text."""
+
+    def spans(t, patterns):
+        return [_at(t, "abc")] if "abc" in t else []
+
+    return types.SimpleNamespace(
+        SECRET_PATTERNS=SECRET_PATTERNS,
+        SANITIZER_PATTERNS=SANITIZER_PATTERNS,
+        find_redaction_spans=spans,
+    )
+
+
+_OPENED = [("g", '"'), ("k", "DB_PASS"), ("s", "="), ("v", "abc")]
+
+
+@pytest.mark.parametrize(
+    "after,fails",
+    [
+        # Unkeyed, glue before it: the next item, a named limit.
+        ([("g", '", "'), ("v", "me@example.com")], False),
+        # Keyed where main reads no value on its own (no blank after `:`).
+        ([("g", '", '), ("k", "db_pass"), ("s", ":"), ("v", "none")], False),
+        # Keyed where main reads one: a lost secret.
+        ([("g", '", '), ("k", "token"), ("s", "="), ("v", "S3cretQ9")], True),
+        # A client's -p place is never unkeyed.
+        ([("g", '" mysql -p'), ("v", "S3cretQ9")], True),
+    ],
+)
+def test_a_value_past_a_close_is_accepted_only_where_its_place_is_not_read(
+    after, fails, capsys
+):
+    """``_its_place_is_read`` (#3272): the head here reads nothing but
+    `abc`, so main's reading of the value's own place decides."""
+    item = grammar_bar._labelled(_OPENED + after)
+    start = item.text.index("abc")
+    base = _reading(
+        item.text, lambda i: False, [RedactionSpan(start, len(item.text), "PASSWORD")]
+    )
+    assert grammar_bar.compare_words(base, _reads_only_abc(), [item]) is fails
+    out = capsys.readouterr().out
+    assert ("lost: " in out) is fails
+    assert ("a closed value (#3272)" in out) is not fails
