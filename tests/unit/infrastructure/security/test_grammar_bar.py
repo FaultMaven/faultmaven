@@ -761,6 +761,14 @@ def test_a_closed_value_loses_its_delimiters_and_mains_run_past_its_close():
     # located and nothing is excused: such a row fails the bar (ruling 8).
     exempt = '"secret=null"}{Qab,cd9'
     assert closed_value_loss(exempt, [_at(exempt, 'null"}{Qab,cd9')], []) == set()
+    # A span of main's that starts inside the reading is another key's value
+    # in the string: what it read past the close is not excused.
+    inner = '"PASSWORD=PGPASSWORD: ["]""S3cretQ9 x'
+    main = [_at(inner, "PGPASSWORD:"), _at(inner, '["]""S3cretQ9')]
+    close = inner.index('"]""')
+    assert closed_value_loss(inner, main, [_at(inner, "PGPASSWORD: [")]) == set(
+        range(close, close + 4)
+    )
 
 
 def test_a_member_literal_is_its_value_alone():
@@ -773,6 +781,20 @@ def test_a_member_literal_is_its_value_alone():
     # A literal its member does not end, as the grammar reads it, is a run.
     run = '{"password":true,S3cret}'
     assert closed_value_loss(run, [_at(run, "true,S3cret}")], []) == set()
+    # After `": `, and escaped, where the grammar reads the literal decoded.
+    spaced = '{"password": 12345,"x":1}'
+    assert closed_value_loss(
+        spaced, [_at(spaced, '12345,"x":1}')], [_at(spaced, "12345")]
+    ) == set(range(spaced.index(',"x"'), len(spaced)))
+    escaped = '{\\"password\\":true,\\"client_secret\\":\\"a b\\"}'
+    lost = 'true,\\"client_secret\\":\\"'
+    assert closed_value_loss(
+        escaped, [_at(escaped, lost + "a b")], [_at(escaped, "a b")]
+    ) == set(range(escaped.index(lost), escaped.index(lost) + len(lost)))
+    escaped_run = '{\\"password\\":true,S3cret}'
+    assert (
+        closed_value_loss(escaped_run, [_at(escaped_run, "true,S3cret}")], []) == set()
+    )
 
 
 def test_a_p_value_after_an_unclosed_quote_is_the_readers_limit():
@@ -792,6 +814,10 @@ def test_a_p_value_after_an_unclosed_quote_is_the_readers_limit():
     kept = 'mysql "passwd:5" " -phunter2.'
     main = [_at(kept, '5"'), _at(kept, "hunter2.")]
     assert unclosed_quote_loss(kept, main, [_at(kept, '5"')]) == set()
+    # Nor a lost quote of the kind the line pairs: its `'` is the unpaired one.
+    other = 'mysql -e "token: x" it\'s -pS3cret'
+    main = [_at(other, 'x" it'), _at(other, "S3cret")]
+    assert unclosed_quote_loss(other, main, [_at(other, "x")]) == set()
 
 
 def _reads_only_abc() -> types.SimpleNamespace:

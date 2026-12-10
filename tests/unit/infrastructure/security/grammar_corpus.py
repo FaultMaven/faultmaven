@@ -29,6 +29,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Set, Tuple
 
+from faultmaven.infrastructure.security.secret_patterns import _PLACEHOLDER
 from tests.unit.infrastructure.security.test_secret_patterns_1980 import (
     _KEYS_IN_A_SUFFIXED_VALUE,
     _UNION_LOSSES,
@@ -441,12 +442,15 @@ _CLOSE = re.compile(r"""\\*["'\u201d\u2019]""")
 _ENDS_CLOSED = re.compile(r"""["'\u201d\u2019][,;.)\]}]*\Z""")
 #: A quote that opens one, with its `$` (ANSI-C) or escapes.
 _OPEN = re.compile(r"""(?:\$|\\*)["'\u201c\u2018]\Z""")
-#: A JSON member literal after a quoted key's `":`, ending its member as the
-#: grammar's ``_MEMBER_LITERAL`` ends it (`,"`, or a closing `}`/`]` then a
-#: blank, `,` or the end).
+#: A JSON member literal after a quoted key's `":` or `": `, as the grammar's
+#: ``_MEMBER_LITERAL`` reads it (its literals, a placeholder, `<>`, `X`) and
+#: ends its member (`,"`, or a closing `}`/`]` then a blank, `,` or the end),
+#: at any escape depth: in an escaped literal (`\"password\":true,\"x\"`)
+#: the grammar reads it decoded, where `,\"` is `,"` and `}\"` is the end.
 _MEMBER_LITERAL = re.compile(
-    r"""(?<=":) ?(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)"""
-    r"""(?=[ \t]*(?:,[ \t]*"|[}\]]+(?:[\s,]|\Z)))"""
+    r"""(?:(?<=":)|(?<=": ))(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"""
+    rf"""|{_PLACEHOLDER}|<>|X)"""
+    r"""(?=[ \t]*(?:,[ \t]*\\*"|[}\]]+(?:[\s,]|\\+"|\Z)))"""
 )
 
 
@@ -456,7 +460,9 @@ def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
     span's delimiters, the quote that opens it and the run of quotes and
     closing punctuation after its closing quote (or after the span, where it
     ends at one and closing punctuation); what a span of main's that covers
-    that close read past it (``"a b", "next=`` ...), wherever it starts; and
+    that close read past it (``"a b", "next=`` ...), where it starts at or
+    before the reading or at or after its close (one that starts inside the
+    reading is another key's value in the string, and is not excused); and
     a span of main's that starts at a
     JSON member literal (``true,"token":null}``), which is the value alone.
     A closed value the reading exempts has no span, so its close is not
@@ -474,7 +480,8 @@ def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
             end += 1
         found.update(range(span.end, end))
         for wide in old:
-            if wide.start <= span.end < wide.end:
+            inside = span.start < wide.start < span.end
+            if wide.start <= span.end < wide.end and not inside:
                 found.update(range(span.end, wide.end))
     for wide in old:
         if _MEMBER_LITERAL.match(text, wide.start):
@@ -486,9 +493,9 @@ def unclosed_quote_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
     """Characters of a span of ``old`` (main's) glued after ``-p`` whose line
     holds a quote left unclosed before it, that ``new`` leaves in clear,
     where earlier on that line a span of main's holds a quote ``new`` leaves
-    in clear: the ``-p`` reader reads nothing after an unclosed quote (its
-    named limit, #3355), and main read it only because its run had swallowed
-    a closed value's quote (ruling 7). A quote no span of main's held (an
+    in clear, of the kind the line leaves unpaired: the ``-p`` reader reads
+    nothing after an unclosed quote (its named limit, #3355), and main read it
+    only because its run had swallowed a closed value's quote (ruling 7). A quote no span of main's held (an
     apostrophe, `don't run mysql -pS3cret`) excuses nothing."""
     lost = covered(old) - covered(new)
     found: Set[int] = set()
@@ -497,10 +504,11 @@ def unclosed_quote_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
             continue
         start = text.rfind("\n", 0, wide.start) + 1
         line = text[start : wide.start]
-        if not (line.count('"') % 2 or line.count("'") % 2):
+        unpaired = [quote for quote in "\"'" if line.count(quote) % 2]
+        if not unpaired:
             continue
         if any(
-            text[i] in "\"'" and i in lost
+            text[i] in unpaired and i in lost
             for span in old
             if start <= span.start and span.end <= wide.start
             for i in range(span.start, span.end)
