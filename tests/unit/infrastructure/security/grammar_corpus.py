@@ -453,8 +453,9 @@ def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
     leaves in clear because it reads a value as closed (#3272): a closed
     span's delimiters, the quote that opens it and the run of quotes and
     closing punctuation after its closing quote (or after the span, where it
-    ends at one and closing punctuation); what main's span read past
-    that close (``"a b", "next=`` ...); and a span of main's that starts at a
+    ends at one and closing punctuation); what a span of main's that covers
+    that close read past it (``"a b", "next=`` ...), wherever it starts; and
+    a span of main's that starts at a
     JSON member literal (``true,"token":null}``), which is the value alone."""
     lost = covered(old) - covered(new)
     found: Set[int] = set()
@@ -469,7 +470,7 @@ def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
             end += 1
         found.update(range(span.end, end))
         for wide in old:
-            if wide.start <= span.start and span.end <= wide.end:
+            if wide.start <= span.end < wide.end:
                 found.update(range(span.end, wide.end))
     for wide in old:
         if _MEMBER_LITERAL.match(text, wide.start):

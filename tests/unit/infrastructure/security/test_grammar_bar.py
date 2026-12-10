@@ -743,6 +743,16 @@ def test_a_closed_value_loses_its_delimiters_and_mains_run_past_its_close():
     )
     # A reading that ends at no close is no closed value.
     assert closed_value_loss(text, main, [_at(text, "no")]) == set()
+    # Main's span need not hold the reading: one that starts at the close
+    # still read past it (the lists fuzz, seed 12); one after it did not.
+    listed = '{"cmd": "PGPASSWORD: [" " ,-phunter2 ,x"]}'
+    head, close = [_at(listed, "[")], listed.index('" "')
+    past = [_at(listed, '" " ,-phunter2 ,x"')]
+    assert closed_value_loss(listed, past, head) == set(
+        range(close, close + len('" " ,-phunter2 ,x"'))
+    )
+    after = [_at(listed, "-phunter2")]
+    assert closed_value_loss(listed, after, head) == set()
     curly = "password: \u201cno way out\u201d"
     assert closed_value_loss(
         curly, [_at(curly, "\u201cno")], [_at(curly, "no way out")]
