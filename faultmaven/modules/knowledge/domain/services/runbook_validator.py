@@ -420,9 +420,12 @@ _URL_USERINFO_RE = re.compile(URL_USERINFO, re.IGNORECASE)
 
 #: GitHub's fixed password in a token-as-user clone URL
 #: (``https://<token>:x-oauth-basic@github.com``): public wherever it is
-#: written, so the user is the credential judged (#3292). A database URL's
-#: password is its credential whatever it reads.
+#: written, so the user is the credential judged (#3292). The form is an HTTP
+#: URL's (``git+https`` a package installer's), ``_GITHUB_CLONE_SCHEME_RE``;
+#: any other scheme's password (a database's, ``sqlserver://``, ``redis://``)
+#: is its credential whatever it reads.
 _GITHUB_TOKEN_PASSWORD = "x-oauth-basic"
+_GITHUB_CLONE_SCHEME_RE = re.compile(r"(?:git\+)?https?:", re.IGNORECASE)
 
 
 def _secret_portion(
@@ -436,7 +439,7 @@ def _secret_portion(
     decoded: the grammar reads a JSON string's content too (#3212).
 
     Where the pattern states ``parts`` (``RedactionPattern.parts``): a URL's
-    password (empty when there is none), or a credential URL's user where its
+    password (empty when there is none), or an HTTP URL's user where its
     password is GitHub's literal ``x-oauth-basic`` (#3292: the token is the
     user), either one read the same way: only its filler when it is a
     provider token's placeholder (``_URL_TOKEN_PLACEHOLDER_RE``; a bare
@@ -461,7 +464,9 @@ def _secret_portion(
             return text
         if "password" in parts.groupindex:
             userinfo = read["password"] or ""
-            if entity_type == "CREDENTIAL_URL" and userinfo == _GITHUB_TOKEN_PASSWORD:
+            if userinfo == _GITHUB_TOKEN_PASSWORD and _GITHUB_CLONE_SCHEME_RE.match(
+                text
+            ):
                 userinfo = read["user"]
             token = _URL_TOKEN_PLACEHOLDER_RE.fullmatch(userinfo)
             return token.group("filler") if token else userinfo

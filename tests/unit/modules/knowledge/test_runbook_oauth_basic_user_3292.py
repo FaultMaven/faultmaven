@@ -1,12 +1,14 @@
 """#3292: in GitHub's token-as-user clone URL
 (``https://<token>:x-oauth-basic@github.com``) the password is a public
-literal and the user is the token, so a credential URL whose password is
-exactly ``x-oauth-basic`` is judged by its user, read as a URL password is
-read (Fable's ruling on #3296, comment 7579530409, changes 6 and 7). A
-database URL's password is its credential whatever it reads.
+literal and the user is the token, so an HTTP URL (``git+https`` too) whose
+password is exactly ``x-oauth-basic`` is judged by its user, read as a URL
+password is read (Fable's ruling on #3296, comment 7579530409, changes 6 and
+7). Any other scheme's password, a database's above all, is its credential
+whatever it reads, whether the grammar types the URL ``DATABASE_URL``
+(``redis``) or ``CREDENTIAL_URL`` (``sqlserver``).
 
 Mutation: judge the password again and the placeholder rows error; drop the
-``CREDENTIAL_URL`` condition and the database rows warn."""
+scheme condition and the other-scheme rows warn."""
 
 from __future__ import annotations
 
@@ -32,6 +34,9 @@ def _level(text: str) -> str:
 )
 def test_a_placeholder_token_as_the_user_warns(user):
     assert _level(GITHUB.format(user)) == "W"
+    assert _level(GITHUB.format(user).replace("https", "HTTPS")) == "W"
+    assert _level(f"pip install git+https://{user}:x-oauth-basic@github.com/o/r") == "W"
+    assert _level(f"curl http://{user}:x-oauth-basic@ghe.local/api") == "W"
     escaped = '{"url": "https:\\/\\/' + user + ':x-oauth-basic@github.com"}'
     assert _level(escaped) == "W"
 
@@ -57,9 +62,17 @@ def test_a_real_token_as_the_user_errors(user):
         "redis://:x-oauth-basic@cache",
         "postgres://xxx:x-oauth-basic@db",
         "redis://$USER:x-oauth-basic@cache",
+        # typed CREDENTIAL_URL by the grammar, not DATABASE_URL
+        "sqlserver://<user>:x-oauth-basic@db",
+        "mssql://<u>:x-oauth-basic@db",
+        "clickhouse://<u>:x-oauth-basic@ch",
+        "smtp://<u>:x-oauth-basic@mail",
+        "ldap://<u>:x-oauth-basic@dir",
+        "ftp://<u>:x-oauth-basic@files",
+        '{"dsn": "sqlserver:\\/\\/<user>:x-oauth-basic@db"}',
     ],
 )
-def test_a_database_urls_password_is_its_credential(url):
+def test_another_schemes_password_is_its_credential(url):
     assert _level(url) == "E"
 
 
