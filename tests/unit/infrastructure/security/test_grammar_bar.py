@@ -698,19 +698,18 @@ def _losing(lost) -> types.SimpleNamespace:
     )
 
 
-def test_a_lost_delimiter_is_class_5_where_twins_leave_it_clear(capsys):
+def test_a_lost_delimiter_of_a_closed_value_is_accepted(capsys):
     """The second build lost the escaped quote before `10.0.0.5` here; the
-    added reading joined last loses nothing, and the class still holds for a
-    reading that loses only that delimiter."""
+    added reading joined last loses nothing, and a reading that loses only
+    that delimiter is accepted. The quote opens a value closed at the text's
+    end, so it is a closed value's delimiter (#3272), the class read first."""
     item = grammar_bar._labelled(_DELIMITED)
     main = _main_grammar()
     assert not grammar_bar.compare_words(main, secret_patterns, [item], strict=True)
     quote = item.text.index('\\"10.0.0.5')
     capsys.readouterr()
     assert not grammar_bar.compare_words(main, _losing(range(quote, quote + 2)), [item])
-    assert "accepted (class 5, delimiter: user_token, api_key, user_password2" in (
-        capsys.readouterr().out
-    )
+    assert "accepted (a closed value (#3272)): " in capsys.readouterr().out
 
 
 def test_a_lost_delimiter_is_refused_where_its_value_is_lost_too():
