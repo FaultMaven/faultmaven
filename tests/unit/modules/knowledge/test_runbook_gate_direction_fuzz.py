@@ -82,7 +82,7 @@ def _sample(generated: list) -> list:
             item = by_key[(context, prefixes[n % len(prefixes)], remainder)]
             chosen[item.identity] = item
     for item in generated:
-        if item.context.startswith("cell:"):
+        if item.context.startswith(("cell:", "shape:")):
             chosen[item.identity] = item
     return list(chosen.values())
 
@@ -110,7 +110,45 @@ def test_the_gate_gives_every_body_and_row_its_baseline_verdict(baseline):
 
 def _contexts() -> list:
     cells = [(n, lambda t, tp=tp: tp.replace("{t}", t)) for n, tp in fuzz._cells()]
-    return list(fuzz.CTX.items()) + cells
+    shapes = [
+        (n, lambda t, tp=fuzz.shape_template(n): tp.replace("{t}", t))
+        for n in sorted({n for n, _, _ in fuzz._shape_cells()})
+    ]
+    return [
+        (n, make)
+        for n, make in list(fuzz.CTX.items()) + cells + shapes
+        if n not in _FIXED_ERROR_OF_ANOTHER_TYPE
+    ]
+
+
+#: Contexts whose token's line holds a fixed real detection of another type,
+#: glued to the URL so that only the set's masked round finds it (#3296 G2a,
+#: Fable's ruling change 4: a merged span's head that no shape on its own
+#: finds). Its error is its own type's; the token's finding is the URL's.
+_FIXED_ERROR_OF_ANOTHER_TYPE = {"shape:masked:0", "shape:masked:1"}
+_URL_TYPES = {"CREDENTIAL_URL", "DATABASE_URL"}
+
+
+def _types(messages: set) -> set:
+    return {kind for m in messages for _, kind, _ in fuzz.triples(m)}
+
+
+def test_a_fixed_error_of_another_type_leaves_the_tokens_finding_its_own():
+    """The fixed part's messages are one error, not a URL's, the same for
+    every token; the token adds one URL message: a warning for a placeholder,
+    an error for a real one."""
+    for context in _FIXED_ERROR_OF_ANOTHER_TYPE:
+        make = fuzz.shape_template(context).replace
+        readings = {t: _messages(make("{t}", t)) for t in ("xxx", fuzz.R24, "hunter2")}
+        fixed = set.intersection(*readings.values())
+        assert len(fixed) == 1 and next(iter(fixed)).startswith("E")
+        assert not _types(fixed) & _URL_TYPES
+        placeholder = readings["xxx"] - fixed
+        real = readings[fuzz.R24] - fixed
+        assert len(placeholder) == len(real) == 1
+        assert next(iter(placeholder)).startswith("W")
+        assert next(iter(real)).startswith("E")
+        assert _types(placeholder) == _types(real) <= _URL_TYPES
 
 
 #: Contexts whose token's line holds a fixed placeholder URL the gate reads on
@@ -164,7 +202,7 @@ def test_no_fixed_finding_shares_the_tokens_line():
 
 #: The placeholder remainders, pinned: widening the class is an edit here too.
 _PLACEHOLDER_REMAINDERS_SHA = (
-    "158b4ba0a64d2473108787e3d524ba822be907ff78e91d27d905f15a218235eb"
+    "6c427687495476dedbaf00a33dae88b3deac23d36b74f1b3553129c6e2f8cff9"
 )
 
 
@@ -176,6 +214,9 @@ def test_the_placeholder_classes_are_the_generators_own():
     assert not real & fuzz.PLACEHOLDER_REMAINDERS
     assert fuzz.NO_CREDENTIAL_CONTEXTS == set(fuzz.CTX) - {"twourl", "atslash"}
     assert set(fuzz.CELL_TOKENS) <= set(fuzz.REM)
+    for shape, (templates, placeholders, reals) in fuzz.SHAPES.items():
+        assert templates and reals and not set(placeholders) & set(reals), shape
+        assert all("{t}" in template for template in templates), shape
 
 
 # --- the verdict and its direction -----------------------------------------------
@@ -539,8 +580,97 @@ def test_ci_judges_every_text_on_a_gate_or_tool_change_or_an_unknown_diff():
 def test_ci_reads_no_diff_outside_a_pull_request_or_a_merge_group(monkeypatch):
     monkeypatch.setenv("EVENT_NAME", "push")
     monkeypatch.setenv("PR_BASE", "abc")
-    assert fuzz._changed() is None
+    assert fuzz._base() is None and fuzz._changed(None) is None
     monkeypatch.setenv("EVENT_NAME", "pull_request")
     monkeypatch.setenv("PR_BASE", "")
     monkeypatch.delenv("MQ_BASE", raising=False)
-    assert fuzz._changed() is None
+    assert fuzz._base() is None
+
+
+# --- a change's baseline against its base's (``settled``, #3296 G2a) ------------
+
+_SETTLED = [
+    fuzz.Item("url", "ghp_", "xxx", "https://u:ghp_xxx@h"),
+    fuzz.Item("url", "ghp_", "hunter2", "https://u:ghp_hunter2@h"),
+]
+
+
+def _baseline(verdicts: list, accepted: dict) -> dict:
+    table = sorted(set(verdicts))
+    return {
+        "texts": len(_SETTLED),
+        "digest": fuzz.digest(_SETTLED),
+        "signatures": table,
+        "verdicts": fuzz.encode(verdicts, table),
+        "fixed": {},
+        "accepted": accepted,
+    }
+
+
+def _record(item: fuzz.Item, direction: str, reason: str) -> dict:
+    where = item.identity.replace("\x1f", " | ")
+    return {
+        fuzz.name(item.identity): {
+            "identity": where,
+            "direction": direction,
+            "reason": reason,
+        }
+    }
+
+
+_E, _W = fuzz.verdict(_REAL_URL), fuzz.verdict(_PLACEHOLDER_URL)
+_RULED = "Fable's ruling, issuecomment-7579530409"
+
+
+def test_a_baseline_whose_moves_are_accepted_as_capture_records_them_is_settled():
+    base = _baseline([_W, _E], {})
+    assert fuzz.settled(base, _baseline([_W, _E], {}), _SETTLED) == []
+    strict = _record(_SETTLED[0], "strict", "the plan names it")
+    assert fuzz.settled(base, _baseline([_E, _E], strict), _SETTLED) == []
+    lenient = _record(_SETTLED[1], "lenient", _RULED)
+    assert fuzz.settled(base, _baseline([_W, _W], lenient), _SETTLED) == []
+
+
+def test_a_move_the_baseline_does_not_accept_is_refused():
+    base = _baseline([_W, _E], {})
+    refused = fuzz.settled(base, _baseline([_E, _E], {}), _SETTLED)
+    assert len(refused) == 1 and "not named" in refused[0]
+
+
+def test_a_move_recorded_with_another_direction_is_refused():
+    base = _baseline([_W, _E], {})
+    wrong = _record(_SETTLED[0], "lenient", "the plan names it")
+    assert fuzz.settled(base, _baseline([_E, _E], wrong), _SETTLED)
+
+
+def test_a_lenient_move_on_a_real_credential_needs_its_ruling_in_the_baseline_too():
+    base = _baseline([_W, _E], {})
+    unruled = _record(_SETTLED[1], "lenient", "the plan names it")
+    refused = fuzz.settled(base, _baseline([_W, _W], unruled), _SETTLED)
+    assert len(refused) == 1 and "owner ruling required" in refused[0]
+
+
+def test_a_selector_record_must_hold_the_moves_it_took():
+    base = _baseline([_W, _E], {})
+    taken = fuzz.gate(
+        fuzz.moves(
+            fuzz._by_identity(_SETTLED, base),
+            fuzz._by_identity(_SETTLED, _baseline([_E, _E], {})),
+            fuzz._classes(_SETTLED),
+        ),
+        fuzz.named(["strict:url=the plan names it"]),
+        0,
+        0,
+        False,
+    )[0]
+    assert fuzz.settled(base, _baseline([_E, _E], taken), _SETTLED) == []
+    taken["strict:url"]["moves"] = 2
+    assert fuzz.settled(base, _baseline([_E, _E], taken), _SETTLED)
+    stale = _record(_SETTLED[0], "strict", "a move no longer made")
+    assert fuzz.settled(base, _baseline([_W, _E], stale), _SETTLED)
+
+
+def test_a_baseline_read_on_another_generator_is_not_settled():
+    base = _baseline([_W, _E], {})
+    other = dict(_baseline([_W, _E], {}), digest="0" * 64)
+    assert fuzz.settled(base, other, _SETTLED)
