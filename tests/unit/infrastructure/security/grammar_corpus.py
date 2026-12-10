@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import zlib
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Set, Tuple
@@ -432,6 +433,48 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
             edges.add(start)
             start += 1
     return edges
+
+
+#: A quote that closes a value, escaped or not (#3272's quote forms included).
+_CLOSE = re.compile(r"""\\*["'\u201d\u2019]""")
+#: A span that ends at a closing quote, closing punctuation after it.
+_ENDS_CLOSED = re.compile(r"""["'\u201d\u2019][,;.)\]}]*\Z""")
+#: A quote that opens one, with its `$` (ANSI-C) or escapes.
+_OPEN = re.compile(r"""(?:\$|\\*)["'\u201c\u2018]\Z""")
+#: A JSON member literal after a quoted key's `":`, ending its member.
+_MEMBER_LITERAL = re.compile(
+    r"""(?<=":) ?(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)"""
+    r"""(?=[ \t]*(?:,|[}\]]))"""
+)
+
+
+def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
+    """Characters ``old`` (main's spans) covers that a reading (``new``)
+    leaves in clear because it reads a value as closed (#3272): a closed
+    span's delimiters, the quote that opens it and the run of quotes and
+    closing punctuation after its closing quote (or after the span, where it
+    ends at one and closing punctuation); what main's span read past
+    that close (``"a b", "next=`` ...); and a span of main's that starts at a
+    JSON member literal (``true,"token":null}``), which is the value alone."""
+    lost = covered(old) - covered(new)
+    found: Set[int] = set()
+    for span in new:
+        before = _OPEN.search(text, max(0, span.start - 8), span.start)
+        if before:
+            found.update(range(before.start(), span.start))
+        if not (_CLOSE.match(text, span.end) or _ENDS_CLOSED.search(text, 0, span.end)):
+            continue
+        end = span.end
+        while end < len(text) and text[end] in _CLOSERS + "\\`\u201d\u2019":
+            end += 1
+        found.update(range(span.end, end))
+        for wide in old:
+            if wide.start <= span.start and span.end <= wide.end:
+                found.update(range(span.end, wide.end))
+    for wide in old:
+        if _MEMBER_LITERAL.match(text, wide.start):
+            found.update(range(wide.start, wide.end))
+    return found & lost
 
 
 def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:

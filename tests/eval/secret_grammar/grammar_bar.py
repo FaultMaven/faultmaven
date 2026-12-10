@@ -233,10 +233,15 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
             old = [_Span(a, b) for a, b in base["spans"][name][key]]
             now = [_Span(a, b) for a, b in new["spans"][name][key]]
             gone = corpus.covered(old) - corpus.covered(now)
-            if gone - corpus.excusable(text, old, marks.get(key, ())):
+            edges = corpus.excusable(text, old, marks.get(key, ()))
+            closed = corpus.closed_value_loss(text, old, now) - corpus.occurrences(
+                text, marks.get(key, ())
+            )
+            if gone - edges - closed:
                 found["accepted_losses"][key] = None
             elif gone:
-                found["accepted_losses"].setdefault(key, "edge delimiters")
+                why = "edge delimiters" if gone <= edges else "a closed value (#3272)"
+                found["accepted_losses"].setdefault(key, why)
             if newly_failing(
                 base["not_idempotent"][name], new["not_idempotent"][name], key
             ):
@@ -653,6 +658,8 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                     corpus.edge_delimiters(text, a)
                     if secrets is None
                     else corpus.excusable(text, a, secrets)
+                    | corpus.closed_value_loss(text, a, b)
+                    - corpus.occurrences(text, secrets)
                 )
                 (delimiters if gone <= edges else lost).append(label)
             elif corpus.covered(b) - corpus.covered(a):
@@ -832,6 +839,42 @@ def _edges_hold(base, head, old, new, item: Labelled, edges: set) -> bool:
     return set(corpus.failing_shapes(item.text, new, head.redact_spans)) <= set(was)
 
 
+#: What a value a closed reading leaves in clear is replaced by, to ask
+#: whether its place is read (``_its_place_is_read``).
+_PLANTED = "S3cretQ9zzX"
+
+
+def _its_place_is_read(base, old, head, new, item: Labelled, values: set) -> bool:
+    """Whether each value holding an index of ``values`` that a closed
+    reading left in clear (``corpus.closed_value_loss``) is in a place
+    ``head`` reads, or in one ``base`` does not read on its own. With
+    ``_PLANTED`` in the value's place, ``head`` covers it in the text (so the
+    value itself is what the judge exempts), or ``base`` does not in the
+    fragment from the value's own key (or the value, unkeyed) to its end
+    (main covered it only as the tail of the run before)."""
+    for piece in sorted({item.pieces[i] for i in values}):
+        start = item.pieces.index(piece)
+        end = start
+        while end < len(item.text) and item.pieces[end] == piece:
+            end += 1
+        text = item.text[:start] + _PLANTED + item.text[end:]
+        planted = set(range(start, start + len(_PLANTED)))
+        if planted & corpus.covered(head.find_redaction_spans(text, new)):
+            continue
+        key = start
+        while key > 0 and item.labels[key - 1] in "vs":
+            key -= 1
+        while key > 0 and item.labels[key - 1] == "k":
+            key -= 1
+        if item.labels[key] != "k":
+            key = start
+        alone = text[key : start + len(_PLANTED)]
+        planted = set(range(start - key, len(alone)))
+        if planted & corpus.covered(base.find_redaction_spans(alone, old)):
+            return False
+    return True
+
+
 def holds_an_added_word(item: Labelled) -> bool:
     return any(
         item.text[run.start() : run.end()] in _ADDED
@@ -842,7 +885,9 @@ def holds_an_added_word(item: Labelled) -> bool:
 def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bool:
     """Print, per set, the counts over ``words`` texts, each text that loses
     a character outside the accepted classes, and each accepted loss by class
-    (``_ACCEPTED``, and class 5 with its twins); whether any text lost one.
+    (``_ACCEPTED``, a closed value (``corpus.closed_value_loss``, its values
+    by ``_its_place_is_read``), and class 5 with its twins); whether any text
+    lost one.
     ``strict`` accepts no class: every lost character fails. Every text holds
     a word part A adds, or the run is refused."""
     if not all(holds_an_added_word(item) for item in texts):
@@ -853,14 +898,18 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
         lost, accepted, delimited = [], [], 0
         for item in texts:
             spans = base.find_redaction_spans(item.text, old)
-            gone = corpus.covered(spans) - corpus.covered(
-                head.find_redaction_spans(item.text, new)
-            )
+            read = head.find_redaction_spans(item.text, new)
+            gone = corpus.covered(spans) - corpus.covered(read)
             if strict and gone:
                 lost.append((item.text, "".join(item.text[i] for i in sorted(gone))))
                 continue
+            closed = corpus.closed_value_loss(item.text, spans, read)
             values = {i for i in gone if item.labels[i] == "v"}
-            others = gone - values
+            if values & closed and _its_place_is_read(
+                base, old, head, new, item, values & closed
+            ):
+                values -= closed
+            others = gone - values - closed
             untailed = {
                 i
                 for i in others
@@ -880,6 +929,8 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
                 continue
             tails = sorted({_ACCEPTED[item.labels[i]] for i in others - edges})
             classes = [", ".join(tails)] if tails else []
+            if gone & closed:
+                classes.append("a closed value (#3272)")
             if values:
                 classes.append(f"class 5: {', '.join(twins)} clear on main")
             if edges:
@@ -891,8 +942,8 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
                 accepted.append((item.text, "; ".join(classes)))
         print(
             f"  {name}: {len(texts)} texts, {len(lost)} lost outside the classes, "
-            f"{len(accepted)} lost only a run's tail ({', '.join(_ACCEPTED.values())}) "
-            f"or class 5, of which {delimited} a delimiter"
+            f"{len(accepted)} lost only a run's tail ({', '.join(_ACCEPTED.values())}), "
+            f"a closed value or class 5, of which {delimited} a delimiter"
         )
         for text, chars in lost:
             print(f"    lost: {text!r} ({chars!r})")
