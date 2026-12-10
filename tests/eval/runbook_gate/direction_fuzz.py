@@ -326,6 +326,11 @@ SHAPES: Dict[str, Tuple[List[str], List[str], List[str]]] = {
 }  # fmt: skip
 
 
+#: Shapes whose fixed part holds a credential: no text of theirs is wholly
+#: placeholder, whatever its token.
+SHAPES_HOLDING_A_CREDENTIAL = frozenset({"masked"})
+
+
 def _shape_cells() -> Iterator[Tuple[str, str, bool]]:
     """Each shape cell's context, token and class (placeholder or not)."""
     for shape, (templates, placeholders, reals) in SHAPES.items():
@@ -411,7 +416,10 @@ def placeholder_class(context: str, prefix: str, remainder: str) -> bool:
     if context.startswith("cell:"):
         return remainder in PLACEHOLDER_REMAINDERS
     if context.startswith("shape:"):
-        return remainder in SHAPES[context.split(":")[1]][1]
+        shape = context.split(":")[1]
+        return (
+            shape not in SHAPES_HOLDING_A_CREDENTIAL and remainder in SHAPES[shape][1]
+        )
     return context in NO_CREDENTIAL_CONTEXTS and remainder in PLACEHOLDER_REMAINDERS
 
 
@@ -548,7 +556,8 @@ def direction(old: str, new: str) -> str:
       of a type ``old`` had on that line at no level;
     - ``weakened-beside-own-error`` (#3296 G2c): each gone finding is an error
       that reappears as a warning of its type and line, and a credential
-      error of ``old`` (a shape finding on a numbered line) stays unchanged;
+      error of ``old`` of that type (a shape finding on a numbered line)
+      stays unchanged: an error of another type is another credential's;
     - ``lenient``: anything else gone, or an error's line gaining a warning
       of its type (one of two detections there became a placeholder's).
     """
@@ -565,8 +574,8 @@ def direction(old: str, new: str) -> str:
         return "strict"
     if _retyped(gone, added, before):
         return "retype"
-    kept = {f for f in before & after if f[0] == "E" and f[2].isdigit()}
-    if kept and all(f[0] == "E" and ("W",) + f[1:] in added for f in gone):
+    kept = {f[1] for f in before & after if f[0] == "E" and f[2].isdigit()}
+    if all(f[0] == "E" and f[1] in kept and ("W",) + f[1:] in added for f in gone):
         return "weakened-beside-own-error"
     return "lenient"
 
@@ -909,6 +918,7 @@ def gate(
         if not taken[i]:
             continue  # its moves are refused above
         accepted[f"{selector.direction}:{selector.glob}"] = {
+            "order": i,
             "direction": selector.direction,
             "reason": selector.reason,
             "moves": len(taken[i]),
@@ -1027,28 +1037,48 @@ def diff(jobs: int = 4, path: pathlib.Path = BASELINE) -> int:
     return 1 if found else 0
 
 
-def settled(base: dict, head: dict, generated: List[Item]) -> List[str]:
+def settled(
+    base: dict,
+    head: dict,
+    generated: List[Item],
+    product_changed: bool,
+    tool_changed: bool,
+) -> List[str]:
     """Why ``head`` (a baseline) is not what ``capture`` writes over ``base``
-    (the baseline on the change's base): each move between the two readings
-    must be in ``head``'s ``accepted`` as ``capture`` records it (direction,
-    reason, a selector's count and names), and a lenient move that is not a
-    placeholder's must cite a posted ruling. Empty when it is."""
+    (the baseline on the change's base), the change touching ``faultmaven/``
+    (``product_changed``) and the tool (``tool_changed``) or not: each move
+    between the two readings must be in ``head``'s ``accepted`` as
+    ``capture`` records it (direction, reason, a selector's order, count and
+    names), a lenient move that is not a placeholder's must cite a posted
+    ruling, and the generator or the tool changes only in a change that
+    leaves ``faultmaven/`` alone. Empty when it is. Stated limit, as for
+    ``capture``: a reason is taken as citing a ruling by its form
+    (``RULING``), not by looking the comment up."""
     if head["digest"] != digest(generated):
         return ["the baseline was not read on this generator: capture it"]
-    found = moves(
-        _old_by_identity(base, generated),
-        _by_identity(generated, head),
-        _classes(generated),
-    )
+    if (base["digest"] != head["digest"] or tool_changed) and product_changed:
+        return ["the generator or the tool changed beside faultmaven/: capture apart"]
+    old_by_identity = _old_by_identity(base, generated)
+    new_by_identity = _by_identity(generated, head)
+    added = len(new_by_identity.keys() - old_by_identity.keys())
+    removed = len(old_by_identity.keys() - new_by_identity.keys())
+    found = moves(old_by_identity, new_by_identity, _classes(generated))
     names, selectors = {}, []
+    ordered = sorted(
+        (record["order"], key, record)
+        for key, record in head["accepted"].items()
+        if "identity" not in record
+    )
     for key, record in head["accepted"].items():
         if "identity" in record:
             names[key] = record["reason"]
-        else:
-            glob = key.partition(":")[2]
-            selectors.append(Selector(record["direction"], glob, record["reason"]))
+    for _, key, record in ordered:
+        glob = key.partition(":")[2]
+        selectors.append(Selector(record["direction"], glob, record["reason"]))
     try:
-        accepted, refused = gate(found, Names(names, selectors), 0, 0, False)
+        accepted, refused = gate(
+            found, Names(names, selectors), added, removed, product_changed
+        )
     except UsageError as error:
         return [str(error)]
     if not refused and accepted != head["accepted"]:
@@ -1098,11 +1128,24 @@ def ci(jobs: int) -> int:
     base = _base()
     changed = _changed(base)
     path = BASELINE.relative_to(REPO).as_posix()
+    if base is not None and changed is None:
+        print(f"refused: the change's diff against its base {base} cannot be read")
+        return 1
     if changed is not None and path in changed:
         committed = _git("show", f"{base}:{path}")
+        if (
+            committed.returncode
+            and not _git("cat-file", "-e", f"{base}:{path}").returncode
+        ):
+            print(f"refused: the base's baseline cannot be read: {committed.stderr}")
+            return 1
         if committed.returncode == 0:
             refused = settled(
-                json.loads(committed.stdout), json.loads(BASELINE.read_text()), items()
+                json.loads(committed.stdout),
+                json.loads(BASELINE.read_text()),
+                items(),
+                any(p.startswith("faultmaven/") for p in changed),
+                any(p in TOOL for p in changed),
             )
             for line in refused:
                 print(f"refused: the baseline against the base's: {line}")
