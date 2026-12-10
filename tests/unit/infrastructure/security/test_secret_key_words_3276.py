@@ -406,9 +406,10 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
 # --- the family the table adds (#3276 part A) -------------------------------------
 
 #: Main's patterns (every one but the added family's), in order: entity type,
-#: expression, flags, triggers and scope, hashed on origin/main 2953ff5d8.
+#: expression, flags, triggers and scope, hashed after #3272's opened string
+#: and JSON member literal, which change the extent every keyed pattern reads.
 #: Moves only with a change to a pattern main reads, never with an added one.
-MAINS_DIGEST = "c254360c6ccf4caeb908e93327818ffd04e42ce9e561eafad882a321baef6c21"
+MAINS_DIGEST = "d0f1879d85639716248efb466abea394fc8615c92034fa1c6adfe0870279a3c6"
 
 
 def _added(patterns) -> tuple:

@@ -695,9 +695,7 @@ def _exempt_run(
     for take in range(_SHAPE_CLOSERS + 1):
         if take and tail[take - 1 : take] not in (")", "]", "}"):
             break
-        if (bare or take) and _exempt_content(
-            bare + tail[:take], match, quoted, index
-        ):
+        if (bare or take) and _exempt_content(bare + tail[:take], match, quoted, index):
             return True
     return _exempt_content(value, match, quoted, index)
 
