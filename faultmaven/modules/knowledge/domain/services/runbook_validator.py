@@ -27,8 +27,12 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set,
 
 from faultmaven.infrastructure.security.secret_patterns import (
     SECRET_PATTERNS,
+    SHAPE_PARTS,
+    TOKEN_PREFIX_RE,
+    URL_GLUE,
     URL_SEPARATORS,
     URL_USERINFO,
+    RedactionPattern,
     RedactionSpan,
     decoding_kept,
     find_redaction_spans,
@@ -330,22 +334,15 @@ _SHAPE_NAMES: Dict[str, Tuple[str, str]] = {
     "BASIC_AUTH": ("basic-auth credentials", "<BASE64_CREDENTIALS>"),
     "K8S_SECRET": ("a Kubernetes secret", "<K8S_SECRET>"),
 }
-#: A fixed-prefix token's prefix: its secret is what follows.
-_TOKEN_PREFIX_RE = re.compile(
-    r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-|sk-|pk-|akia|asia"
-    r"|k8s[_-]?secret[_-]?|api[_-]?key[_-]?"
-    r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-|sg\.",
-    re.IGNORECASE,
-)
 #: A provider token written as a placeholder in a URL's password (#3288): the
 #: prefix as its provider spells it, then filler and nothing else. Its own
-#: set, not ``_TOKEN_PREFIX_RE``: case-sensitive, and without the AWS key id
+#: set, not ``TOKEN_PREFIX_RE``: case-sensitive, and without the AWS key id
 #: and keyed-word prefixes, which no URL password carries as a token prefix
 #: (``Asia$unrise`` is a password), and with the multi-part prefixes
 #: (``xapp-N-``, ``sk-proj-``, ``sk-svcacct-``, ``sk-ant-apiNN-``). The filler
 #: is never a ``$name`` read or a star run: a literal glued before one is a
 #: password. A token shape that fires inside the same URL is judged by
-#: ``_TOKEN_PREFIX_RE`` (#3293), so a long-filler ``xapp-1-…`` URL errors.
+#: ``TOKEN_PREFIX_RE`` (#3293), so a long-filler ``xapp-1-…`` URL errors.
 _URL_TOKEN_PLACEHOLDER_RE = re.compile(
     r"(?:gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:[0-9]-)?"
     r"|sk-(?:proj-|svcacct-|ant-(?:api[0-9][0-9]-)?)?|pk-"
@@ -421,36 +418,44 @@ _MASKING_USERINFO_RE = re.compile(rf"(?:{_RX_TOKENS}|[A-Za-z0-9._-]++)?:{_RX_TOK
 _URL_USERINFO_RE = re.compile(URL_USERINFO, re.IGNORECASE)
 
 
-def _secret_portion(entity_type: str, content: str, span: RedactionSpan) -> str:
-    """The part of a detection that is the credential itself.
+def _secret_portion(
+    entity_type: str,
+    parts: "Optional[re.Pattern[str]]",
+    content: str,
+    span: RedactionSpan,
+) -> str:
+    """The part of a detection that is the credential itself, as the pattern
+    that found it states it (#3296 G2a), judged as written, its JSON escapes
+    decoded: the grammar reads a JSON string's content too (#3212).
 
-    A credential URL's userinfo password (between the first ``:`` after
-    ``//`` and the last ``@``; empty when there is none), or only its filler
-    when it is a provider token's placeholder
-    (``_URL_TOKEN_PLACEHOLDER_RE``; a bare prefix, or a prefix before
-    anything but filler, is judged whole); the value after an AWS secret
-    key's separator; a fixed-prefix token's text after its prefix; a JWT's
-    first three dot-separated parts, its last part read on through
-    ``_JWT_TAIL_RE`` so a ``<signature>`` glued to it is its own (and a
-    query string's ``&``, a JSON ``"`` or a trailing ``.xxx`` is not). A
-    bearer or basic credential's span is the credential already, as is any
-    type this does not know (a pattern added later). Judged as written, its
-    JSON escapes decoded: the grammar reads a JSON string's content too
-    (#3212).
+    Where the pattern states ``parts`` (``RedactionPattern.parts``): a URL's
+    password (empty when there is none), or only its filler when it is a
+    provider token's placeholder (``_URL_TOKEN_PLACEHOLDER_RE``; a bare
+    prefix, or a prefix before anything but filler, is judged whole), or the
+    ``portion`` (the value after an AWS secret key's separator); a span it
+    does not read, or reads with no ``user`` or no ``portion``, is judged
+    whole. A JWT's first three dot-separated parts,
+    its last part read on past the span through ``_JWT_TAIL_RE``, so a
+    ``<signature>`` glued to it is its own (and a query string's ``&``, a
+    JSON ``"`` or a trailing ``.xxx`` is not). Otherwise the span, after the
+    token prefix it starts with (``TOKEN_PREFIX_RE``): a fixed-prefix token,
+    and a bearer or basic credential or a type stating nothing.
     """
     text = json_unescaped(content[span.start : span.end])
-    if entity_type in ("DATABASE_URL", "CREDENTIAL_URL"):
-        userinfo = text.split("//", 1)[-1]
-        userinfo = userinfo[: userinfo.rfind("@")]
-        password = userinfo.split(":", 1)[1] if ":" in userinfo else ""
-        token = _URL_TOKEN_PLACEHOLDER_RE.fullmatch(password)
-        return token.group("filler") if token else password
-    if entity_type == "AWS_SECRET_KEY":
-        return re.split(r"[=:]", text, maxsplit=1)[-1].strip().strip("'\"")
     if entity_type == "JWT_TOKEN":
         end = _JWT_TAIL_RE.match(content, span.end).end()
         return ".".join(content[span.start : end].split(".")[:3])
-    prefix = _TOKEN_PREFIX_RE.match(text)
+    if parts is not None:
+        read = parts.fullmatch(text)
+        group = "user" if "user" in parts.groupindex else "portion"
+        if read is None or read[group] is None:
+            return text
+        if "password" in parts.groupindex:
+            password = read["password"] or ""
+            token = _URL_TOKEN_PLACEHOLDER_RE.fullmatch(password)
+            return token.group("filler") if token else password
+        return read["portion"]
+    prefix = TOKEN_PREFIX_RE.match(text)
     return text[prefix.end() :] if prefix else text
 
 
@@ -523,11 +528,11 @@ def _key_material_after_begin(content: str, position: int) -> int:
 
 
 def _shape_match(entity_type: str, content: str, start: int) -> Optional[re.Match]:
-    """The URL shape's raw match whose span starts at ``start``: a glued
-    ``+``/``.``/``-`` before a scheme is matched but not spanned (#3291)."""
+    """The URL shape's raw match whose span starts at ``start``: what is glued
+    before a scheme (``URL_GLUE``) is matched but not spanned (#3291)."""
     pattern = _URL_SHAPES[entity_type]
     glued = start
-    while glued and content[glued - 1] in "+.-":
+    while glued and content[glued - 1] in URL_GLUE:
         glued -= 1
     for begin in dict.fromkeys((glued, start)):
         match = pattern.regex.match(content, begin)
@@ -541,11 +546,13 @@ def _masks(entity_type: str, content: str, start: int) -> bool:
     its userinfo (#3240), JSON escapes decoded (#3291). The regex is read over
     the URL's whole userinfo (``URL_USERINFO``), and must reach at least as
     far as the shape's own reading: a class holding an ``@`` (``[^@/]+``) is
-    one token, never a userinfo cut short at its ``@`` (#3303)."""
+    one token, never a userinfo cut short at its ``@`` (#3303). The shape's
+    reading is its ``parts`` (``SHAPE_PARTS``): one it does not read masks
+    nothing."""
     first = _shape_match(entity_type, content, start)
-    if first is None:
+    own = first and SHAPE_PARTS[entity_type].fullmatch(json_unescaped(first.group()))
+    if not own:
         return False
-    own = json_unescaped(first.group()).split("//", 1)[-1]
     colon = first.start() + first.group().index(":")
     separator = next(s for s in URL_SEPARATORS if content.startswith(s, colon))
     whole = _URL_USERINFO_RE.match(content, colon + len(separator))
@@ -554,14 +561,21 @@ def _masks(entity_type: str, content: str, start: int) -> bool:
     return (
         reading is not None
         and userinfo[reading.end() : reading.end() + 1] == "@"
-        and reading.end() >= own.rfind("@")
+        and reading.end() >= own.end() - 1 - own.start("user")
     )
 
 
-def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
-    """Whether a shape detection holds a credential, not a placeholder."""
+def _shape_is_real(
+    entity_type: str,
+    parts: "Optional[re.Pattern[str]]",
+    content: str,
+    span: RedactionSpan,
+) -> bool:
+    """Whether a shape detection holds a credential, not a placeholder:
+    ``parts`` is that of the pattern that found it, or its type's
+    (``SHAPE_PARTS``) where only its type is known."""
     if entity_type in _URL_SHAPES:
-        portion = _secret_portion(entity_type, content, span)
+        portion = _secret_portion(entity_type, parts, content, span)
         if not portion or _is_placeholder(portion):
             return False
         return not _masks(entity_type, content, span.start)
@@ -582,9 +596,9 @@ def _shape_is_real(entity_type: str, content: str, span: RedactionSpan) -> bool:
             and _key_material_after_begin(content, span.start + begin.end())
             >= _KEY_MATERIAL_MIN
         )
-    portion = _secret_portion(entity_type, content, span)
+    portion = _secret_portion(entity_type, parts, content, span)
     if not portion:
-        return False  # a URL with a user and no password holds no credential
+        return False
     if entity_type == "JWT_TOKEN":
         # A ``<payload>``/``<signature>`` part is an illustration.
         return not any(_is_placeholder(part) for part in portion.split(".") if part)
@@ -614,15 +628,15 @@ def _shape_findings_read(content: str) -> Dict[Tuple[str, bool], Set[int]]:
         # So a clean body costs one pass, not one per shape.
         return {}
     ends = [span.end for span in merged]
-    members: List[List[Tuple[str, RedactionSpan]]] = [[] for _ in merged]
-    loose: List[Tuple[str, RedactionSpan]] = []
+    members: List[List[Tuple[RedactionPattern, RedactionSpan]]] = [[] for _ in merged]
+    loose: List[Tuple[RedactionPattern, RedactionSpan]] = []
     for single in _EACH_SHAPE:
         for span in find_redaction_spans(content, single):
             index = bisect.bisect_right(ends, span.start)
             if index < len(merged) and merged[index].start < span.end:
-                members[index].append((single[0].entity_type, span))
+                members[index].append((single[0], span))
             else:  # a shape's own masked rounds found one the set's did not
-                loose.append((single[0].entity_type, span))
+                loose.append((single[0], span))
     newlines = [m.start() for m in re.finditer("\n", content)]
     findings: Dict[Tuple[str, bool], Set[int]] = {}
 
@@ -633,14 +647,15 @@ def _shape_findings_read(content: str) -> Dict[Tuple[str, bool], Set[int]]:
     for head, inside in zip(merged, members):
         real_at: Dict[str, int] = {}
         judged = set()
-        for entity_type, span in inside:
+        for pattern, span in inside:
+            entity_type = pattern.entity_type
             judged.add(entity_type)
-            if _shape_is_real(entity_type, content, span):
+            if _shape_is_real(entity_type, pattern.parts, content, span):
                 real_at[entity_type] = min(
                     real_at.get(entity_type, span.start), span.start
                 )
         if head.entity_type not in judged and _shape_is_real(
-            head.entity_type, content, head
+            head.entity_type, SHAPE_PARTS.get(head.entity_type), content, head
         ):
             real_at[head.entity_type] = head.start
         if head.entity_type in real_at:
@@ -650,8 +665,9 @@ def _shape_findings_read(content: str) -> Dict[Tuple[str, bool], Set[int]]:
                 record(entity_type, True, start)
         else:
             record(head.entity_type, False, head.start)
-    for entity_type, span in loose:
-        record(entity_type, _shape_is_real(entity_type, content, span), span.start)
+    for pattern, span in loose:
+        real = _shape_is_real(pattern.entity_type, pattern.parts, content, span)
+        record(pattern.entity_type, real, span.start)
     return findings
 
 

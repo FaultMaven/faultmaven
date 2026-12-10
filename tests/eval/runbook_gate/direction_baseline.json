@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "727c07d84cfbbf91c955362bdd991040348d89c0 fix(security): a keyed value ends where an opened string or a JSON member ends it (part of #3272) (#3356)",
+ "base": "983c7bf7093d8af8a91304ea9cb57cc5f535206f test(knowledge): the direction fuzz reads every shape's portion and the x-oauth-basic user, and ci checks a moved baseline against its base's (#3296 G2a, G3, G2b cells) (#3357)",
  "digest": "4e8cf0a918de910ac5a6c6a34050532f9f681a0190169caa0dacfa68675473c4",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "7f4fe59f7d27c8be0458308e081ecbaeb9aff60e85d6d0a3553f3112eb123baf",
+ "gate_source": "6dc268c1797bb4a7daa2b489ce723ce23d65b00c32f264e61bd5782102fd731a",
  "per_context": {
   "atslash": {
    "16": 255,
