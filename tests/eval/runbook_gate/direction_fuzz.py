@@ -252,7 +252,10 @@ def _cells() -> Iterator[Tuple[str, str]]:
 #: placeholder form a pattern detects: those have real tokens only. ``masked``
 #: is a URL found only in the set's masked round, beside a glued real
 #: detection of another type (a merged span's head that no shape on its own
-#: finds); ``oauth`` is #3292's ``x-oauth-basic`` user, under both URL shapes.
+#: finds); ``oauth`` is #3292's ``x-oauth-basic`` user, under both URL shapes,
+#: a scheme typed ``CREDENTIAL_URL`` that is not HTTP (``sqlserver``), and an
+#: HTTP URL after a JSON escape, where the grammar's span starts at the
+#: escape's letter (``nhttps``; review of #3359).
 H32 = "0123456789abcdef" * 2
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0."
 PEM = "-----BEGIN RSA PRIVATE KEY-----\n{t}\n-----END RSA PRIVATE KEY-----"
@@ -319,7 +322,9 @@ SHAPES: Dict[str, Tuple[List[str], List[str], List[str]]] = {
     "oauth": (
         ["git clone https://{t}:x-oauth-basic@github.com/o/r.git",
          '{"url": "https:\\/\\/{t}:x-oauth-basic@github.com"}',
-         "redis://{t}:x-oauth-basic@cache", "postgres://{t}:x-oauth-basic@db"],
+         "redis://{t}:x-oauth-basic@cache", "postgres://{t}:x-oauth-basic@db",
+         "sqlserver://{t}:x-oauth-basic@db",
+         '{"s": "clone:\\nhttps://{t}:x-oauth-basic@github.com"}'],
         ["ghp_" + "X" * 36, "<token>", "$GITHUB_TOKEN", "${TOKEN}", "", "sk-ant-api03-xxxx"],
         [H32 + "01234567", "ghp_" + R40[:36], "hunter2", "Asia$unrise", "akiaxxx",
          "GHP_xxxx", "apikey", "ghp_"],
