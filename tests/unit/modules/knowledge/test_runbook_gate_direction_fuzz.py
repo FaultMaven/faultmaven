@@ -82,7 +82,7 @@ def _sample(generated: list) -> list:
             item = by_key[(context, prefixes[n % len(prefixes)], remainder)]
             chosen[item.identity] = item
     for item in generated:
-        if item.context.startswith("cell:"):
+        if item.context.startswith(("cell:", "shape:")):
             chosen[item.identity] = item
     return list(chosen.values())
 
@@ -110,7 +110,45 @@ def test_the_gate_gives_every_body_and_row_its_baseline_verdict(baseline):
 
 def _contexts() -> list:
     cells = [(n, lambda t, tp=tp: tp.replace("{t}", t)) for n, tp in fuzz._cells()]
-    return list(fuzz.CTX.items()) + cells
+    shapes = [
+        (n, lambda t, tp=fuzz.shape_template(n): tp.replace("{t}", t))
+        for n in sorted({n for n, _, _ in fuzz._shape_cells()})
+    ]
+    return [
+        (n, make)
+        for n, make in list(fuzz.CTX.items()) + cells + shapes
+        if n not in _FIXED_ERROR_OF_ANOTHER_TYPE
+    ]
+
+
+#: Contexts whose token's line holds a fixed real detection of another type,
+#: glued to the URL so that only the set's masked round finds it (#3296 G2a,
+#: Fable's ruling change 4: a merged span's head that no shape on its own
+#: finds). Its error is its own type's; the token's finding is the URL's.
+_FIXED_ERROR_OF_ANOTHER_TYPE = {"shape:masked:0", "shape:masked:1"}
+_URL_TYPES = {"CREDENTIAL_URL", "DATABASE_URL"}
+
+
+def _types(messages: set) -> set:
+    return {kind for m in messages for _, kind, _ in fuzz.triples(m)}
+
+
+def test_a_fixed_error_of_another_type_leaves_the_tokens_finding_its_own():
+    """The fixed part's messages are one error, not a URL's, the same for
+    every token; the token adds one URL message: a warning for a placeholder,
+    an error for a real one."""
+    for context in _FIXED_ERROR_OF_ANOTHER_TYPE:
+        make = fuzz.shape_template(context).replace
+        readings = {t: _messages(make("{t}", t)) for t in ("xxx", fuzz.R24, "hunter2")}
+        fixed = set.intersection(*readings.values())
+        assert len(fixed) == 1 and next(iter(fixed)).startswith("E")
+        assert not _types(fixed) & _URL_TYPES
+        placeholder = readings["xxx"] - fixed
+        real = readings[fuzz.R24] - fixed
+        assert len(placeholder) == len(real) == 1
+        assert next(iter(placeholder)).startswith("W")
+        assert next(iter(real)).startswith("E")
+        assert _types(placeholder) == _types(real) <= _URL_TYPES
 
 
 #: Contexts whose token's line holds a fixed placeholder URL the gate reads on
@@ -164,7 +202,7 @@ def test_no_fixed_finding_shares_the_tokens_line():
 
 #: The placeholder remainders, pinned: widening the class is an edit here too.
 _PLACEHOLDER_REMAINDERS_SHA = (
-    "158b4ba0a64d2473108787e3d524ba822be907ff78e91d27d905f15a218235eb"
+    "6c427687495476dedbaf00a33dae88b3deac23d36b74f1b3553129c6e2f8cff9"
 )
 
 
@@ -176,6 +214,9 @@ def test_the_placeholder_classes_are_the_generators_own():
     assert not real & fuzz.PLACEHOLDER_REMAINDERS
     assert fuzz.NO_CREDENTIAL_CONTEXTS == set(fuzz.CTX) - {"twourl", "atslash"}
     assert set(fuzz.CELL_TOKENS) <= set(fuzz.REM)
+    for shape, (templates, placeholders, reals) in fuzz.SHAPES.items():
+        assert templates and reals and not set(placeholders) & set(reals), shape
+        assert all("{t}" in template for template in templates), shape
 
 
 # --- the verdict and its direction -----------------------------------------------
@@ -280,10 +321,17 @@ def test_each_class_of_move():
     retyped = _shape("E", "line 1", "DATABASE_URL")
     assert fuzz.direction(_sig(error), _sig(retyped)) == "retype"
     # an error that is a warning of its type and line, beside an error kept
+    # on the token's line (line 2): its own credential is still refused
+    token = frozenset({"2"})
     assert (
-        fuzz.direction(_sig(error, kept), _sig(warning, kept))
+        fuzz.direction(_sig(error, kept), _sig(warning, kept), token)
         == "weakened-beside-own-error"
     )
+    # the weakened line the token's, or no token (a body, a row): lenient
+    assert fuzz.direction(_sig(error, kept), _sig(warning, kept)) == "lenient"
+    assert fuzz.direction(
+        _sig(error, kept), _sig(warning, kept), frozenset({"1", "2"})
+    ) == ("lenient")
     # no error kept, another line, another type, or a dropped warning: lenient
     assert fuzz.direction(_sig(error), _sig(warning)) == "lenient"
     assert fuzz.direction(_sig(error, kept), _sig(_shape("W", "line 3"), kept)) == (
@@ -539,8 +587,252 @@ def test_ci_judges_every_text_on_a_gate_or_tool_change_or_an_unknown_diff():
 def test_ci_reads_no_diff_outside_a_pull_request_or_a_merge_group(monkeypatch):
     monkeypatch.setenv("EVENT_NAME", "push")
     monkeypatch.setenv("PR_BASE", "abc")
-    assert fuzz._changed() is None
+    assert fuzz._base() is None and fuzz._changed(None) is None
     monkeypatch.setenv("EVENT_NAME", "pull_request")
     monkeypatch.setenv("PR_BASE", "")
     monkeypatch.delenv("MQ_BASE", raising=False)
-    assert fuzz._changed() is None
+    assert fuzz._base() is None
+
+
+# --- a change's baseline against its base's (``settled``, #3296 G2a) ------------
+
+_SETTLED = [
+    fuzz.Item("url", "ghp_", "xxx", "https://u:ghp_xxx@h"),
+    fuzz.Item("url", "ghp_", "hunter2", "https://u:ghp_hunter2@h"),
+]
+
+
+def _baseline(verdicts: list, accepted: dict) -> dict:
+    table = sorted(set(verdicts))
+    return {
+        "texts": len(_SETTLED),
+        "digest": fuzz.digest(_SETTLED),
+        "signatures": table,
+        "verdicts": fuzz.encode(verdicts, table),
+        "fixed": {},
+        "accepted": accepted,
+    }
+
+
+def _record(item: fuzz.Item, direction: str, reason: str) -> dict:
+    where = item.identity.replace("\x1f", " | ")
+    return {
+        fuzz.name(item.identity): {
+            "identity": where,
+            "direction": direction,
+            "reason": reason,
+        }
+    }
+
+
+_E, _W = fuzz.verdict(_REAL_URL), fuzz.verdict(_PLACEHOLDER_URL)
+_RULED = "Fable's ruling, issuecomment-7579530409"
+
+
+def test_a_baseline_whose_moves_are_accepted_as_capture_records_them_is_settled():
+    base = _baseline([_W, _E], {})
+    assert fuzz.settled(base, _baseline([_W, _E], {}), _SETTLED, False, False) == []
+    strict = _record(_SETTLED[0], "strict", "the plan names it")
+    assert fuzz.settled(base, _baseline([_E, _E], strict), _SETTLED, False, False) == []
+    lenient = _record(_SETTLED[1], "lenient", _RULED)
+    assert (
+        fuzz.settled(base, _baseline([_W, _W], lenient), _SETTLED, False, False) == []
+    )
+
+
+def test_a_move_the_baseline_does_not_accept_is_refused():
+    base = _baseline([_W, _E], {})
+    refused = fuzz.settled(base, _baseline([_E, _E], {}), _SETTLED, False, False)
+    assert len(refused) == 1 and "not named" in refused[0]
+
+
+def test_a_move_recorded_with_another_direction_is_refused():
+    base = _baseline([_W, _E], {})
+    wrong = _record(_SETTLED[0], "lenient", "the plan names it")
+    assert fuzz.settled(base, _baseline([_E, _E], wrong), _SETTLED, False, False)
+
+
+def test_a_lenient_move_on_a_real_credential_needs_its_ruling_in_the_baseline_too():
+    base = _baseline([_W, _E], {})
+    unruled = _record(_SETTLED[1], "lenient", "the plan names it")
+    refused = fuzz.settled(base, _baseline([_W, _W], unruled), _SETTLED, False, False)
+    assert len(refused) == 1 and "owner ruling required" in refused[0]
+
+
+def test_a_selector_record_must_hold_the_moves_it_took():
+    base = _baseline([_W, _E], {})
+    taken = fuzz.gate(
+        fuzz.moves(
+            fuzz._by_identity(_SETTLED, base),
+            fuzz._by_identity(_SETTLED, _baseline([_E, _E], {})),
+            fuzz._classes(_SETTLED),
+        ),
+        fuzz.named(["strict:url=the plan names it"]),
+        0,
+        0,
+        False,
+    )[0]
+    assert fuzz.settled(base, _baseline([_E, _E], taken), _SETTLED, False, False) == []
+    taken["strict:url"]["moves"] = 2
+    assert fuzz.settled(base, _baseline([_E, _E], taken), _SETTLED, False, False)
+    stale = _record(_SETTLED[0], "strict", "a move no longer made")
+    assert fuzz.settled(base, _baseline([_W, _E], stale), _SETTLED, False, False)
+
+
+def test_a_generator_or_tool_change_beside_a_product_change_is_not_settled():
+    """As ``capture`` refuses it: a base read on another generator hides every
+    generated move, so it is settled only with ``faultmaven/`` unchanged."""
+    other = dict(_baseline([_W, _E], {}), digest="0" * 64)
+    real_weakened = _baseline([_W, _W], {})
+    assert fuzz.settled(other, real_weakened, _SETTLED, True, False)
+    assert fuzz.settled(_baseline([_W, _E], {}), real_weakened, _SETTLED, False, True)
+    # Positive control: the same base, nothing changed beside it, is refused
+    # for the move itself; with the generator alone changed it is no move.
+    assert fuzz.settled(_baseline([_W, _E], {}), real_weakened, _SETTLED, True, False)
+    assert fuzz.settled(other, real_weakened, _SETTLED, False, False) == []
+
+
+def test_overlapping_selectors_are_settled_in_the_order_capture_took_them():
+    """The baseline is written with sorted keys; a narrower selector before a
+    broader one is read back in capture's order (``order``), not by name."""
+    two = [
+        fuzz.Item("url", "a", "xxx", "https://u:axxx@h"),
+        fuzz.Item("bare", "a", "xxx", "x"),
+    ]
+    base2 = dict(_baseline([_W, _W], {}), digest=fuzz.digest(two))
+    head2 = dict(_baseline([_E, _E], {}), digest=fuzz.digest(two))
+    found2 = fuzz.moves(
+        fuzz._by_identity(two, base2), fuzz._by_identity(two, head2), fuzz._classes(two)
+    )
+    names = fuzz.named(["strict:u*=url ones", "strict:*=the rest"])
+    head2["accepted"], refused = fuzz.gate(found2, names, 0, 0, False)
+    assert not refused and sorted(head2["accepted"]) == ["strict:*", "strict:u*"]
+    assert fuzz.settled(base2, head2, two, False, False) == []
+    head2["accepted"]["strict:*"]["order"], head2["accepted"]["strict:u*"]["order"] = (
+        0,
+        1,
+    )
+    assert fuzz.settled(base2, head2, two, False, False)
+
+
+def _token_lines_of(context: str, token: str) -> frozenset:
+    item = fuzz.Item(context, "", token, "")
+    return fuzz.token_lines([item])[item.identity]
+
+
+def test_a_real_credential_weakened_beside_another_credentials_error_is_lenient():
+    """The class is decided by the token's lines (Fable's ruling on PR
+    #3357's delta, change 1): in a ``masked`` cell the fixed error is a K8S
+    secret's on the token's own line, and in ``twourl`` it is another URL's
+    on line 2; either way the token's credential went from error to warning."""
+    make = fuzz.shape_template("shape:masked:0").replace
+    old, new = fuzz.verdict(make("{t}", "hunter2")), fuzz.verdict(make("{t}", "xxx"))
+    lines = _token_lines_of("shape:masked:0", "xxx")
+    assert lines == {"1"} and fuzz.direction(old, new, lines) == "lenient"
+    assert not fuzz.placeholder_class("shape:masked:0", "", "xxx")
+    assert fuzz.placeholder_class("shape:jwt:0", "", "<signature>")
+    twourl = fuzz.CTX["twourl"]
+    old, new = fuzz.verdict(twourl("Pr0dPassw0rd")), fuzz.verdict(twourl("xxx"))
+    lines = _token_lines_of("twourl", "xxx")
+    assert lines == {"1"} and fuzz.direction(old, new, lines) == "lenient"
+
+
+def test_a_masking_line_weakened_beside_the_tokens_own_error_is_weakened():
+    """G2c's class: a sed's line (1) weakens while the credential on the
+    token's line (2) keeps its error, whatever its type; the same shape on a
+    body or a row, which has no token, is lenient."""
+    masking = _shape("E", "line 1"), _shape("W", "line 1")
+    own = (
+        "E\tSecurity: hardcoded credential: an API key on line 2 (API_KEY). "
+        "Replace it with a placeholder such as <API_KEY>, and rotate the credential."
+    )
+    old, new = _sig(masking[0], own), _sig(masking[1], own)
+    lines = _token_lines_of("sed2", "xxx")
+    assert lines == {"2"}
+    assert fuzz.direction(old, new, lines) == "weakened-beside-own-error"
+    assert fuzz.direction(old, new) == "lenient"
+    (move,) = fuzz.moves({"body:x": old}, {"body:x": new}, {})
+    assert move.direction == "lenient"
+
+
+def test_a_token_written_across_lines_holds_each_of_them():
+    token = "x" * 12 + "\n" + fuzz.R24
+    assert _token_lines_of("md", token) == {"2", "3"}
+    assert _token_lines_of("cell:credential:sep0:user:host:sed", "xxx") == {"2"}
+
+
+def test_ci_refuses_when_the_base_is_known_and_its_diff_is_not(monkeypatch):
+    monkeypatch.setattr(fuzz, "_base", lambda: "0" * 40)
+    monkeypatch.setattr(fuzz, "_changed", lambda base: None)
+    monkeypatch.setattr(fuzz, "diff", lambda jobs: 0)
+    assert fuzz.ci(1) == 1
+
+
+def test_a_tool_change_beside_a_product_change_is_not_settled_with_no_move():
+    base = _baseline([_W, _E], {})
+    assert fuzz.settled(base, _baseline([_W, _E], {}), _SETTLED, True, False) == []
+    assert fuzz.settled(base, _baseline([_W, _E], {}), _SETTLED, True, True)
+
+
+def test_a_selector_record_with_no_order_is_refused_not_a_traceback():
+    base = _baseline([_W, _W], {})
+    head = _baseline([_E, _E], {})
+    head["accepted"] = {
+        "strict:url": {"direction": "strict", "reason": "r", "moves": 2, "real": 0}
+    }
+    (refused,) = fuzz.settled(base, head, _SETTLED, False, False)
+    assert "no order" in refused
+
+
+class _Done:
+    def __init__(self, returncode: int, stdout: str = "", stderr: str = ""):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+def _ci(monkeypatch, event: str, changed: list, git) -> tuple:
+    calls = []
+    monkeypatch.setenv("EVENT_NAME", event)
+    monkeypatch.setattr(fuzz, "_base", lambda: "b" * 40)
+    monkeypatch.setattr(fuzz, "_changed", lambda base: changed)
+    monkeypatch.setattr(fuzz, "_git", git)
+    monkeypatch.setattr(fuzz, "items", lambda: [])
+    monkeypatch.setattr(fuzz.BASELINE.__class__, "read_text", lambda self: "{}")
+    monkeypatch.setattr(fuzz, "settled", lambda *a: calls.append(a) or [])
+    monkeypatch.setattr(fuzz, "diff", lambda jobs: 0)
+    return fuzz.ci(1), calls
+
+
+_PATH = "tests/eval/runbook_gate/direction_baseline.json"
+
+
+def test_ci_settles_a_moved_baseline_with_the_changes_own_flags(monkeypatch):
+    def git(*args):
+        return _Done(0, "{}")
+
+    changed = [_PATH, "faultmaven/x.py", "tests/eval/runbook_gate/direction_fuzz.py"]
+    code, calls = _ci(monkeypatch, "pull_request", changed, git)
+    assert code == 0 and len(calls) == 1 and calls[0][3:] == (True, True)
+    code, calls = _ci(monkeypatch, "pull_request", [_PATH], git)
+    assert calls[0][3:] == (False, False)
+    code, calls = _ci(monkeypatch, "merge_group", changed, git)
+    assert code == 0 and not calls  # not in a merge group
+
+
+def test_ci_refuses_a_base_baseline_that_exists_and_cannot_be_read(monkeypatch):
+    def git(*args):
+        return _Done(1, stderr="boom") if args[0] == "show" else _Done(0)
+
+    code, calls = _ci(monkeypatch, "pull_request", [_PATH], git)
+    assert code == 1 and not calls
+
+    def absent(*args):
+        return _Done(1)
+
+    code, calls = _ci(monkeypatch, "pull_request", [_PATH], absent)
+    assert code == 0 and not calls  # no baseline at the base: nothing to settle
+
+
+def test_a_baseline_read_on_another_generator_is_not_settled():
+    base = _baseline([_W, _E], {})
+    other = dict(_baseline([_W, _E], {}), digest="0" * 64)
+    assert fuzz.settled(base, other, _SETTLED, False, False)

@@ -43,9 +43,12 @@ writes one, and only with ``faultmaven/`` unchanged from ``origin/main``.
 
 ``diff`` judges the same texts and prints every move against the baseline in
 the working tree, with its direction; it writes nothing and exits 1 on any
-move. ``ci`` is CI's: it runs ``diff`` when the change touches a file the
-gate loads or this tool, or when its file list cannot be read
-(``Code Quality Checks``).
+move. ``ci`` is CI's (``Code Quality Checks``): it runs ``diff`` when the
+change touches a file the gate loads or this tool, or when there is no base
+to diff against (a push); a base whose diff cannot be read refuses, to be
+re-run. On a pull request that moves the baseline, it first checks that every
+move between the base's baseline and this one is in this one's ``accepted``
+as ``capture`` records it (``settled``).
 
 The baseline also records ``gate_source``: a digest of every ``faultmaven``
 source file a fresh interpreter loads to import ``runbook_validator``. CI
@@ -139,7 +142,12 @@ REM = ["", "xxx", "xx", "x" * 12, "x" * 20, "X" * 36, "xXxX" * 6, "x" * 20 + ".y
        R24 + "<token>", "xxx...", "...xxx", "<token>hunter2", "your-tokenS3cret", "...hunter2",
        "xxxxxxxxhunter2", "<token>Pr0dPass", "x" * 12 + "\n" + R24, "x" * 12 + "%40real",
        "x" * 12 + ":" + R24, "x" * 12 + "@real", "x" * 12 + " real", "xxx\u0000", "xхx" * 4,
-       "ｘ" * 8, "xxxx\u200b", "<token>\u200bS3cret"]  # fmt: skip
+       "ｘ" * 8, "xxxx\u200b", "<token>\u200bS3cret",
+       # #3296 G2b (Fable's ruling 7579530409, change 9): glued forms that stay
+       # errors, and the forms its decision 3 makes a placeholder's.
+       "***real", "real***", "$TOKEN-real", "$TOKEN$TOKEN", "${TOKEN}real", "${X:-hunter2}",
+       "changeme1", "placeholderS3cret", "$S3cret", "$(hunter2)", "$TOKEN}", "$ecret",
+       "$PASS99", "[hunter2]", "[db_password]", "${hunter2}", "ChangeMe"]  # fmt: skip
 
 SED = "sed -E 's|https://[^:]+:[^@]+@|https://***@|' f\n"
 SED2 = "sed -E 's#(https://[^:]+:)[^@]+@#\\1***@#' f\n"
@@ -237,6 +245,102 @@ def _cells() -> Iterator[Tuple[str, str]]:
                         yield name + wrap + ":sed", SED + text
 
 
+#: Each shape's own cells (#3296 G2a and G3, Fable's ruling 7579530409,
+#: changes 4 and 6): spellings a pattern reads, ``{t}`` for its credential,
+#: and the tokens read there, placeholder then real, so each shape pattern has
+#: a detection of each class. Hex or base64 that must hold a digit has no
+#: placeholder form a pattern detects: those have real tokens only. ``masked``
+#: is a URL found only in the set's masked round, beside a glued real
+#: detection of another type (a merged span's head that no shape on its own
+#: finds); ``oauth`` is #3292's ``x-oauth-basic`` user, under both URL shapes.
+H32 = "0123456789abcdef" * 2
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0."
+PEM = "-----BEGIN RSA PRIVATE KEY-----\n{t}\n-----END RSA PRIVATE KEY-----"
+KEY = "MIIEpAIBAAKCAQEA" + R40 + R24
+SHAPES: Dict[str, Tuple[List[str], List[str], List[str]]] = {
+    "aws_secret": (
+        ["aws_secret_access_key = {t}", 'AWS_SECRET_ACCESS_KEY: "{t}"',
+         "aws_secret_access_key='{t}'", '{"aws_secret_access_key": "{t}"}',
+         "aws-secret-access-key:{t}", "export AWS_SECRET_ACCESS_KEY={t}"],
+        ["x" * 40, "X" * 40],
+        [R40, "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "AKIA" + "X" * 36,
+         "apikey" + "x" * 34, "x" * 20 + R40[:20]],
+    ),
+    "aws_id": (
+        ["{t}", "aws_access_key_id = {t}", '{"AccessKeyId": "{t}"}'],
+        ["AKIA" + "X" * 16, "ASIA" + "X" * 16],
+        ["AKIAQ3R7T2W9Y4U6P1M5", "ASIAQ3R7T2W9Y4U6P1M5", "AKIAIOSFODNN7EXAMPLE"],
+    ),
+    "sendgrid": (
+        ["{t}", "SENDGRID_API_KEY={t}"],
+        ["SG." + "x" * 22 + "." + "x" * 43, "SG." + "x" * 22 + "." + "y" * 43],
+        ["SG." + R24[:22] + "." + (R40 + R24)[:43]],
+    ),
+    "azure_account": (
+        ["DefaultEndpointsProtocol=https;AccountName=a;AccountKey={t};"
+         "EndpointSuffix=core.windows.net"],
+        ["x" * 86 + "=="],
+        [(R40 * 3)[:86] + "=="],
+    ),
+    "azure_sas": (
+        ["Endpoint=sb://n.servicebus.windows.net/;SharedAccessKeyName=r;"
+         "SharedAccessKey={t}"],
+        ["x" * 43 + "="],
+        [(R40 * 2)[:43] + "="],
+    ),
+    "discord": (
+        ["https://discord.com/api/webhooks/123456/{t}"],
+        ["x" * 30],
+        [R40],
+    ),
+    "jwt": (
+        [JWT + "{t}", '{"id_token": "%s{t}"}' % JWT, "https://h/cb?jwt=%s{t}&x=1" % JWT],
+        ["<signature>", "xxx"],
+        ["SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", "<sig<x>"],
+    ),
+    "basic": (
+        ["Authorization: Basic {t}", 'curl -H "Authorization: Basic {t}" https://h'],
+        ["xXxXxXxX"],
+        ["dXNlcjpQcjBkUGFzc3cwcmQ=", "QWxhZGRpbjpvcGVuIHNlc2FtZQ=="],
+    ),
+    "k8s": (["k8s_secret_{t}", "K8S-SECRET-{t}"], [], [H32]),
+    "apihex": (["apikey{t}", "api_key_{t}"], [], [H32]),
+    "pem": (
+        [PEM, "-----BEGIN PRIVATE KEY-----\n{t}",
+         '{"k": "-----BEGIN PRIVATE KEY-----\\n{t}\\n-----END PRIVATE KEY-----"}'],
+        ["...", "<base64 key material>", "MIIEpAIBAAKCAQEA..."],
+        [KEY],
+    ),
+    "masked": (
+        ["k8s_secret_%s+https://u:{t}@h" % H32, "k8s_secret_%s+postgres://u:{t}@db" % H32],
+        ["xxx", "<token>", "${TOKEN}"],
+        ["hunter2", R24, "Pr0dPassw0rd"],
+    ),
+    "oauth": (
+        ["git clone https://{t}:x-oauth-basic@github.com/o/r.git",
+         '{"url": "https:\\/\\/{t}:x-oauth-basic@github.com"}',
+         "redis://{t}:x-oauth-basic@cache", "postgres://{t}:x-oauth-basic@db"],
+        ["ghp_" + "X" * 36, "<token>", "$GITHUB_TOKEN", "${TOKEN}", "", "sk-ant-api03-xxxx"],
+        [H32 + "01234567", "ghp_" + R40[:36], "hunter2", "Asia$unrise", "akiaxxx",
+         "GHP_xxxx", "apikey", "ghp_"],
+    ),
+}  # fmt: skip
+
+
+#: Shapes whose fixed part holds a credential: no text of theirs is wholly
+#: placeholder, whatever its token.
+SHAPES_HOLDING_A_CREDENTIAL = frozenset({"masked"})
+
+
+def _shape_cells() -> Iterator[Tuple[str, str, bool]]:
+    """Each shape cell's context, token and class (placeholder or not)."""
+    for shape, (templates, placeholders, reals) in SHAPES.items():
+        for number, template in enumerate(templates):
+            for tokens, placeholder in ((placeholders, True), (reals, False)):
+                for token in tokens:
+                    yield f"shape:{shape}:{number}", token, placeholder
+
+
 class Item(NamedTuple):
     """One generated text: its context, prefix, remainder, and the text."""
 
@@ -268,7 +372,17 @@ def items() -> List[Item]:
         for name, template in _cells()
         for token in CELL_TOKENS
     }
+    out |= {
+        Item(name, "", token, shape_template(name).replace("{t}", token))
+        for name, token, _ in _shape_cells()
+    }
     return sorted(out, key=lambda item: item.identity)
+
+
+def shape_template(context: str) -> str:
+    """A shape cell's template, by its context ``shape:NAME:N``."""
+    _, shape, number = context.split(":")
+    return SHAPES[shape][0][int(number)]
 
 
 # --- the placeholder classes ---------------------------------------------------
@@ -285,7 +399,8 @@ PLACEHOLDER_REMAINDERS = frozenset(
      "${TOKEN}", "$token", "{{token}}", "[REDACTED]", "***", "*" * 20, "*", "redacted",
      "changeme", "todo", "placeholder", "1-" + "x" * 20, "1-<token>", "api03-" + "x" * 20,
      "api03-...", "admin01-" + "x" * 20, "oat01-<token>", "proj-" + "x" * 20,
-     "ant-" + "x" * 20, "svcacct-xxxxxxxx", "xxx$TOKEN", "xxx...", "...xxx"]
+     "ant-" + "x" * 20, "svcacct-xxxxxxxx", "xxx$TOKEN", "xxx...", "...xxx", "$ecret",
+     "$PASS99", "[db_password]", "${hunter2}", "ChangeMe"]
 )  # fmt: skip
 #: Contexts whose fixed part holds no credential. ``twourl`` holds one on its
 #: second line and ``atslash`` a literal password (``u:a@``), so a lenient
@@ -301,6 +416,11 @@ def placeholder_class(context: str, prefix: str, remainder: str) -> bool:
     is in no class."""
     if context.startswith("cell:"):
         return remainder in PLACEHOLDER_REMAINDERS
+    if context.startswith("shape:"):
+        shape = context.split(":")[1]
+        return (
+            shape not in SHAPES_HOLDING_A_CREDENTIAL and remainder in SHAPES[shape][1]
+        )
     return context in NO_CREDENTIAL_CONTEXTS and remainder in PLACEHOLDER_REMAINDERS
 
 
@@ -427,7 +547,7 @@ def _comparable(old: str, new: str) -> Tuple[set, set]:
 DIRECTIONS = ("strict", "retype", "weakened-beside-own-error", "lenient")
 
 
-def direction(old: str, new: str) -> str:
+def direction(old: str, new: str, token_lines: FrozenSet[str] = frozenset()) -> str:
     """The class of the move from ``old`` to ``new``, by finding:
 
     - ``strict``: no finding of ``old`` is gone, and none weakened (a warning
@@ -436,8 +556,11 @@ def direction(old: str, new: str) -> str:
       of its level on its line (a numbered line: a keyed finding has none),
       of a type ``old`` had on that line at no level;
     - ``weakened-beside-own-error`` (#3296 G2c): each gone finding is an error
-      that reappears as a warning of its type and line, and a credential
-      error of ``old`` (a shape finding on a numbered line) stays unchanged;
+      that reappears as a warning of its type and line, none on a line the
+      text's token is written on (``token_lines``), and an error on one of
+      those lines stays unchanged: the token's own credential is still
+      refused (Fable's ruling on PR #3357's delta, change 1). A body or a row
+      has no token, so no move of one is in this class;
     - ``lenient``: anything else gone, or an error's line gaining a warning
       of its type (one of two detections there became a placeholder's).
     """
@@ -454,8 +577,11 @@ def direction(old: str, new: str) -> str:
         return "strict"
     if _retyped(gone, added, before):
         return "retype"
-    kept = {f for f in before & after if f[0] == "E" and f[2].isdigit()}
-    if kept and all(f[0] == "E" and ("W",) + f[1:] in added for f in gone):
+    kept = any(f[0] == "E" and f[2] in token_lines for f in before & after)
+    if kept and all(
+        f[0] == "E" and f[2] not in token_lines and ("W",) + f[1:] in added
+        for f in gone
+    ):
         return "weakened-beside-own-error"
     return "lenient"
 
@@ -646,15 +772,20 @@ class Move(NamedTuple):
 
 
 def moves(
-    old: Dict[str, str], new: Dict[str, str], classes: Dict[str, bool]
+    old: Dict[str, str],
+    new: Dict[str, str],
+    classes: Dict[str, bool],
+    lines: Optional[Dict[str, FrozenSet[str]]] = None,
 ) -> List[Move]:
-    """Each identity in both readings whose verdict changed."""
+    """Each identity in both readings whose verdict changed; ``lines``: each
+    generated text's token lines (``token_lines``)."""
+    lines = lines or {}
     return [
         Move(
             key,
             old[key],
             new[key],
-            direction(old[key], new[key]),
+            direction(old[key], new[key], lines.get(key, frozenset())),
             classes.get(key, False) and not _errors(old[key]),
         )
         for key in sorted(old.keys() & new.keys())
@@ -798,6 +929,7 @@ def gate(
         if not taken[i]:
             continue  # its moves are refused above
         accepted[f"{selector.direction}:{selector.glob}"] = {
+            "order": i,
             "direction": selector.direction,
             "reason": selector.reason,
             "moves": len(taken[i]),
@@ -823,6 +955,27 @@ def _git(*args: str) -> subprocess.CompletedProcess:
 
 def _dump(data: dict) -> str:
     return json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def token_lines(generated: List[Item]) -> Dict[str, FrozenSet[str]]:
+    """Each generated text's token lines: every line the token (its prefix and
+    remainder) is written on, numbered as the gate numbers them, read from
+    its context's own template."""
+    templates = dict(_cells())
+    out = {}
+    for item in generated:
+        token = item.prefix + item.remainder
+        marked = "\x01" + token + "\x01"
+        if item.context.startswith("shape:"):
+            text = shape_template(item.context).replace("{t}", marked)
+        elif item.context.startswith("cell:"):
+            text = templates[item.context].replace("{t}", marked)
+        else:
+            text = CTX[item.context](marked)
+        first = text.count("\n", 0, text.index("\x01")) + 1
+        lines = range(first, first + token.count("\n") + 1)
+        out[item.identity] = frozenset(str(n) for n in lines)
+    return out
 
 
 def _classes(generated: List[Item]) -> Dict[str, bool]:
@@ -866,7 +1019,9 @@ def capture(names: Names, jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
     new_by_identity = _by_identity(generated, new)
     added = len(new_by_identity.keys() - old_by_identity.keys())
     removed = len(old_by_identity.keys() - new_by_identity.keys())
-    found = moves(old_by_identity, new_by_identity, _classes(generated))
+    found = moves(
+        old_by_identity, new_by_identity, _classes(generated), token_lines(generated)
+    )
     accepted, refused = gate(found, names, added, removed, product_changed)
     for line in refused:
         print(f"refused: {line}")
@@ -903,7 +1058,10 @@ def diff(jobs: int = 4, path: pathlib.Path = BASELINE) -> int:
         return 1
     new = reading(generated, jobs)
     found = moves(
-        _by_identity(generated, old), _by_identity(generated, new), _classes(generated)
+        _by_identity(generated, old),
+        _by_identity(generated, new),
+        _classes(generated),
+        token_lines(generated),
     )
     for move in found:
         where = move.identity.replace("\x1f", " | ")
@@ -916,9 +1074,70 @@ def diff(jobs: int = 4, path: pathlib.Path = BASELINE) -> int:
     return 1 if found else 0
 
 
+def settled(
+    base: dict,
+    head: dict,
+    generated: List[Item],
+    product_changed: bool,
+    tool_changed: bool,
+) -> List[str]:
+    """Why ``head`` (a baseline) is not what ``capture`` writes over ``base``
+    (the baseline on the change's base), the change touching ``faultmaven/``
+    (``product_changed``) and the tool (``tool_changed``) or not: each move
+    between the two readings must be in ``head``'s ``accepted`` as
+    ``capture`` records it (direction, reason, a selector's order, count and
+    names), a lenient move that is not a placeholder's must cite a posted
+    ruling, and the generator or the tool changes only in a change that
+    leaves ``faultmaven/`` alone. Empty when it is. Stated limit, as for
+    ``capture``: a reason is taken as citing a ruling by its form
+    (``RULING``), not by looking the comment up."""
+    if head["digest"] != digest(generated):
+        return ["the baseline was not read on this generator: capture it"]
+    if (base["digest"] != head["digest"] or tool_changed) and product_changed:
+        return ["the generator or the tool changed beside faultmaven/: capture apart"]
+    old_by_identity = _old_by_identity(base, generated)
+    new_by_identity = _by_identity(generated, head)
+    added = len(new_by_identity.keys() - old_by_identity.keys())
+    removed = len(old_by_identity.keys() - new_by_identity.keys())
+    found = moves(
+        old_by_identity, new_by_identity, _classes(generated), token_lines(generated)
+    )
+    names, selectors = {}, []
+    unordered = [
+        key
+        for key, record in head["accepted"].items()
+        if "identity" not in record and type(record.get("order")) is not int
+    ]
+    if unordered:
+        return [f"a selector record holds no order: {unordered}: capture it"]
+    ordered = sorted(
+        (record["order"], key, record)
+        for key, record in head["accepted"].items()
+        if "identity" not in record
+    )
+    for key, record in head["accepted"].items():
+        if "identity" in record:
+            names[key] = record["reason"]
+    for _, key, record in ordered:
+        glob = key.partition(":")[2]
+        selectors.append(Selector(record["direction"], glob, record["reason"]))
+    try:
+        accepted, refused = gate(
+            found, Names(names, selectors), added, removed, product_changed
+        )
+    except UsageError as error:
+        return [str(error)]
+    if not refused and accepted != head["accepted"]:
+        refused.append(
+            "its accepted record is not what capture writes for its moves: capture it"
+        )
+    return refused
+
+
 def must_judge(changed: Optional[List[str]], gate: List[str]) -> bool:
     """Whether CI re-judges every text: the change touches a file the gate
-    loads or the tool's own directory, or its file list is unknown (None)."""
+    loads or the tool's own directory, or there is no base to diff against
+    (None: ``ci`` refuses a known base whose diff cannot be read)."""
     if changed is None:
         return True
     return any(
@@ -926,14 +1145,22 @@ def must_judge(changed: Optional[List[str]], gate: List[str]) -> bool:
     )
 
 
-def _changed() -> Optional[List[str]]:
-    """The CI run's changed files against its base (a pull request's, or a
-    merge-queue group's), or None where there is none or it cannot be read."""
+def _base() -> Optional[str]:
+    """The CI run's base (a pull request's, or a merge-queue group's), fetched,
+    or None where there is none."""
     base = os.environ.get("PR_BASE") or os.environ.get("MQ_BASE")
     if os.environ.get("EVENT_NAME") not in ("pull_request", "merge_group") or not base:
         return None
     if _git("cat-file", "-e", f"{base}^{{commit}}").returncode:
         _git("fetch", "--no-tags", "--depth=1", "origin", base)
+    return base
+
+
+def _changed(base: Optional[str]) -> Optional[List[str]]:
+    """The CI run's changed files against ``base``, or None where there is
+    none or it cannot be read."""
+    if base is None:
+        return None
     done = _git("diff", "--name-only", "--no-renames", base, "HEAD")
     return done.stdout.split() if done.returncode == 0 else None
 
@@ -942,8 +1169,50 @@ def ci(jobs: int) -> int:
     """CI's check (#3296 G1, Fable's ruling 3): a change that touches a file
     the gate loads, or this tool, re-judges every text against the committed
     baseline, so a ``gate_source`` copied in without a capture cannot pass;
-    any other change relies on ``gate_source`` (the unit test)."""
-    changed = _changed()
+    any other change relies on ``gate_source`` (the unit test). A known base
+    whose diff cannot be read refuses: re-run it.
+
+    On a pull request, a change to the baseline is first checked against the
+    base's (``settled``, #3296 G2a): every move between the two is accepted
+    as ``capture`` records it. Not in a merge group, whose base can hold
+    other changes ahead of this one: there a second capture conflicts in the
+    baseline's one-line ``verdicts``, and a gate change under a stale
+    baseline still fails ``gate_source`` and the full ``diff``. Stated limit:
+    a pull request's base that moved since its event can only add files to
+    the diff, which refuses, never passes."""
+    base = _base()
+    changed = _changed(base)
+    path = BASELINE.relative_to(REPO).as_posix()
+    if base is not None and changed is None:
+        print(
+            f"refused: the change's diff against its base {base} cannot be read: "
+            "re-run"
+        )
+        return 1
+    pull_request = os.environ.get("EVENT_NAME") == "pull_request"
+    if pull_request and changed is not None and path in changed:
+        committed = _git("show", f"{base}:{path}")
+        if (
+            committed.returncode
+            and not _git("cat-file", "-e", f"{base}:{path}").returncode
+        ):
+            print(
+                f"refused: the base's baseline cannot be read, re-run: "
+                f"{committed.stderr}"
+            )
+            return 1
+        if committed.returncode == 0:
+            refused = settled(
+                json.loads(committed.stdout),
+                json.loads(BASELINE.read_text()),
+                items(),
+                any(p.startswith("faultmaven/") for p in changed),
+                any(p in TOOL for p in changed),
+            )
+            for line in refused:
+                print(f"refused: the baseline against the base's: {line}")
+            if refused:
+                return 1
     if not must_judge(changed, gate_files()):
         print("the gate and the tool are unchanged: gate_source covers this change")
         return 0
