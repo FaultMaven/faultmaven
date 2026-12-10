@@ -1,10 +1,10 @@
-"""#3288: the URL rule reads a credential URL's password as a placeholder when
-it is one of ``_URL_TOKEN_PREFIX_RE``'s case-sensitive provider prefixes
-followed by text that is wholly one placeholder (``_is_placeholder``, the
-shapes' one vocabulary, #3296 G2b): only that text is judged, and it warns.
-Otherwise the whole password is judged: a bare prefix (``sk-``), a doubled
-one, or a prefix before anything glued is a password and errors. A token
-shape that fires inside the same URL is judged by the token branch (#3293).
+"""#3288: the URL rule strips one of ``_URL_TOKEN_PREFIX_RE``'s case-sensitive
+provider prefixes from a credential URL's password and judges what follows
+against the shapes' one vocabulary (``_is_placeholder``, #3296 G2b): a
+placeholder warns, and anything glued to one errors. A bare prefix (``sk-``)
+is judged whole. A token shape that fires inside the same URL is judged by
+the token branch (#3293). The one ``<...>`` form is ``<[^<>]*>``: a ``<``
+inside one is a secret's (#3296 G2b, decision 3).
 
 Each row records the verdict ``origin/main`` gave it, and G2b's rows the
 ruling that moved them."""
@@ -75,6 +75,14 @@ NOW_A_WARNING_G2B = [
     "https://u:sk-${X}@h",
 ]
 
+#: A warning before #3296 G2b; an error since: ``<[^<>]*>`` is the shapes' one
+#: ``<...>`` form (decision 3 of the ruling above).
+NOW_AN_ERROR_G2B = [
+    "https://u:<a<b>@h",
+    "postgres://app:<a<b>@db",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.<sig<x>",
+]
+
 #: main: error; still an error.
 STILL_AN_ERROR = [
     f"https://u:{_REAL_GHP}@github.com",
@@ -137,6 +145,11 @@ def test_a_placeholder_token_is_a_warning(content):
 
 @pytest.mark.parametrize("content", STILL_AN_ERROR)
 def test_a_real_or_prefix_only_password_stays_an_error(content):
+    assert _verdict(content) == "error"
+
+
+@pytest.mark.parametrize("content", NOW_AN_ERROR_G2B)
+def test_a_lt_inside_the_lt_form_is_a_secret(content):
     assert _verdict(content) == "error"
 
 

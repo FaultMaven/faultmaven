@@ -336,11 +336,12 @@ _SHAPE_NAMES: Dict[str, Tuple[str, str]] = {
     "K8S_SECRET": ("a Kubernetes secret", "<K8S_SECRET>"),
 }
 #: The provider token prefixes a URL's userinfo is read with (#3288): a
-#: prefix as its provider spells it, then a remainder that is wholly one
-#: placeholder (``_is_placeholder``) is a placeholder (#3296 G2b, Fable's
-#: ruling, comment 7579530409, decision 3); a bare prefix, or one before
-#: anything else, is judged whole. The gate's one remaining list of its own,
-#: not ``TOKEN_PREFIX_RE``: case-sensitive, without the AWS key id and
+#: prefix as its provider spells it is stripped, as a token's is
+#: (``TOKEN_PREFIX_RE``), and what follows it is judged against the one
+#: placeholder vocabulary (``_is_placeholder``; #3296 G2b, Fable's ruling,
+#: comment 7579530409, decision 3), so text glued to a placeholder is a
+#: secret; a bare prefix is judged whole. The gate's one remaining list of
+#: its own, not ``TOKEN_PREFIX_RE``: case-sensitive, without the AWS key id and
 #: keyed-word prefixes, which no URL userinfo carries as a token prefix
 #: (``Asia$unrise`` is a password), and with the multi-part prefixes
 #: (``xapp-N-``, ``sk-proj-``, ``sk-svcacct-``, ``sk-ant-``, ``sk-ant-apiNN-``).
@@ -448,9 +449,8 @@ def _secret_portion(
     Where the pattern states ``parts`` (``RedactionPattern.parts``): a URL's
     password (empty when there is none), or an HTTP URL's user where its
     password is GitHub's literal ``x-oauth-basic`` (#3292: the token is the
-    user), either one read the same way: only what follows a provider token's
-    prefix (``_URL_TOKEN_PREFIX_RE``) when that is wholly a placeholder (a
-    bare prefix, or a prefix before anything else, is judged whole), or the
+    user), either one read the same way: what follows a provider token's
+    prefix (``_URL_TOKEN_PREFIX_RE``; a bare prefix is judged whole), or the
     ``portion`` (the value after an AWS secret key's separator); a span it
     does not read, or reads with no ``user`` or no ``portion``, is judged
     whole. A JWT's first three dot-separated parts,
@@ -476,8 +476,7 @@ def _secret_portion(
             ):
                 userinfo = read["user"]
             token = _URL_TOKEN_PREFIX_RE.match(userinfo)
-            rest = userinfo[token.end() :] if token else ""
-            return rest if rest and _is_placeholder(rest) else userinfo
+            return (userinfo[token.end() :] if token else "") or userinfo
         return read["portion"]
     prefix = TOKEN_PREFIX_RE.match(text)
     return text[prefix.end() :] if prefix else text
