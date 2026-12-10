@@ -52,8 +52,8 @@ NOW_A_WARNING = [
     "https://u:sk_test_" + "x" * 20 + "@h",
     "https://u:ghp_example@h",
     "https://u:ghp_xxxxxxxx==@h",
-    # a letters-only tail is part of a word filler, as main reads
-    # ``https://u:your-tokenSecret@h`` (a warning)
+    # ``your-tokenSecret`` is one ``your-`` form of the vocabulary, as
+    # ``https://u:your-tokenSecret@h`` reads (a warning)
     "https://u:ghp_your-tokenSecret@h",
     "https://u:xapp-1-<token>@h",
     "https://u:sk-ant-api03-...@h",
@@ -73,6 +73,12 @@ NOW_A_WARNING_G2B = [
     "https://u:sk-*@h",
     "https://u:ghp_$TOKEN@h",
     "https://u:sk-${X}@h",
+    "https://u:ghp_$hunter@h",  # the all-letter $name
+    "https://u:sk-[hunter2]@h",
+    "https://u:sk-ChangeMe@h",
+    "https://u:sk-{{token}}@h",
+    # the x-oauth-basic user slot reads the same way (#3292)
+    "https://ghp_$hunter:x-oauth-basic@github.com",
 ]
 
 #: A warning before #3296 G2b; an error since: ``<[^<>]*>`` is the shapes' one
