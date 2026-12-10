@@ -482,17 +482,29 @@ def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
 
 def unclosed_quote_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
     """Characters of a span of ``old`` (main's) glued after ``-p`` whose line
-    holds a quote left unclosed before it, that ``new`` leaves in clear: the
-    ``-p`` reader reads nothing there (its named limit, #3355); main read it
-    only where its own run had swallowed a closing quote."""
+    holds a quote left unclosed before it, that ``new`` leaves in clear,
+    where earlier on that line a span of main's holds a quote ``new`` leaves
+    in clear: the ``-p`` reader reads nothing after an unclosed quote (its
+    named limit, #3355), and main read it only because its run had swallowed
+    a closed value's quote (ruling 7). A quote no span of main's held (an
+    apostrophe, `don't run mysql -pS3cret`) excuses nothing."""
+    lost = covered(old) - covered(new)
     found: Set[int] = set()
     for wide in old:
         if not text.endswith("-p", 0, wide.start):
             continue
-        line = text[text.rfind("\n", 0, wide.start) + 1 : wide.start]
-        if line.count('"') % 2 or line.count("'") % 2:
+        start = text.rfind("\n", 0, wide.start) + 1
+        line = text[start : wide.start]
+        if not (line.count('"') % 2 or line.count("'") % 2):
+            continue
+        if any(
+            text[i] in "\"'" and i in lost
+            for span in old
+            if start <= span.start and span.end <= wide.start
+            for i in range(span.start, span.end)
+        ):
             found.update(range(wide.start, wide.end))
-    return found & (covered(old) - covered(new))
+    return found & lost
 
 
 def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:

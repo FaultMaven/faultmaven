@@ -780,6 +780,14 @@ def test_a_p_value_after_an_unclosed_quote_is_the_readers_limit():
     balanced = 'mysql "passwd:5" -phunter2.'
     main = [_at(balanced, '5"'), _at(balanced, "hunter2.")]
     assert unclosed_quote_loss(balanced, main, [_at(balanced, "5")]) == set()
+    # A quote no span of main's held excuses nothing (ruling 7).
+    apostrophe = "don't run mysql -pS3cret"
+    main = [_at(apostrophe, "S3cret")]
+    assert unclosed_quote_loss(apostrophe, main, []) == set()
+    # Nor does a swallowed quote the reading still covers.
+    kept = 'mysql "passwd:5" " -phunter2.'
+    main = [_at(kept, '5"'), _at(kept, "hunter2.")]
+    assert unclosed_quote_loss(kept, main, [_at(kept, '5"')]) == set()
 
 
 def _reads_only_abc() -> types.SimpleNamespace:
