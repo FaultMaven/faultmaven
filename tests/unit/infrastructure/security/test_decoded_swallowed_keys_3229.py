@@ -162,18 +162,18 @@ def _texts(seed: int) -> list:
 #: (L2, 2), or a delimiter or key that run had swept into a keyed run (8). In
 #: one of those 8, a ``failed_password`` value main read only in a masked
 #: round after that run is no longer read; neither grammar reads it without
-#: the URL before it. #3272's opened string and JSON member literal read 145
-#: texts differently (run both ways), 134 gaining characters. In 17 a
-#: character is no longer covered: a delimiter (9 texts), or what main's run
-#: read past a string's close, the next member's key or a word before it (8).
+#: the URL before it. #3272's opened string and JSON member literal read 57
+#: texts differently (run both ways), 46 gaining characters. In 11 a
+#: character is no longer covered: a delimiter (6 texts), or what main's run
+#: read past a string's close, the next member's key or a word before it (5).
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
-        "f5a1c52965c98c47d1c75ae057697e0120713da4e366b492092893c440744cdc",
-        "d44bee0a0d5864fcaa66e6128a173355d51e741543c919cad0fef0f24a6aa577",
+        "8b05662db266479c788e2694c554381311f483fda41624d8e120775db10320f4",
+        "cd4954b75fc2ec7c7518d499d96efba0f41fa519c7aed67549dfa55dd07a10ef",
     ),
     "sanitizer": (
-        "9279af9fa67f39ac6e6283957d4b7e9d9ee9c1a27a333a046df94ffc8cda0963",
-        "2952e9df2dd6e76569f89bf833ff780a25468681b5279323f2d5bd476660fa0f",
+        "19e0b4e1a5b71ae27a9e6a381e76148056464163304ebc889d12a5960a81d528",
+        "cd95648c30d43c8b1fb2b39d9fda09ba2f079044d898fb97e6a53262b4268e9d",
     ),
 }
 
