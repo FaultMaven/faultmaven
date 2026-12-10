@@ -100,6 +100,11 @@ READ = [
     # text that was no tail (`"}10.0.0.5`), so the string stays a run.
     ('"pwd:no "}[REDACTED:ip_address]', []),
     ('"pwd:a b"},{"x":1}', ["a b"]),
+    # A closed value that is exempt reads nothing, and what is glued after
+    # its close is no value of its key (main read it by its run, ruling 8);
+    # a keyed next item is read.
+    ('"secret=null"}{Qab,cd9', []),
+    ('{"msg":"secret=null"}{"password":"hunter2"}', ["hunter2"]),
     # An escaped line break is content (a named over-read).
     ('{"cfg": "password: Tr0ub4dor\\nport: 5432"}', ["Tr0ub4dor\\nport: 5432"]),
     ('{"msg": "password: Tr0ub4dor&3"}', ["Tr0ub4dor&3"]),

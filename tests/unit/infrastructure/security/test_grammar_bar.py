@@ -757,6 +757,10 @@ def test_a_closed_value_loses_its_delimiters_and_mains_run_past_its_close():
     assert closed_value_loss(
         curly, [_at(curly, "\u201cno")], [_at(curly, "no way out")]
     ) == {curly.index("\u201c")}
+    # A closed value the reading exempts leaves no span, so no close is
+    # located and nothing is excused: such a row fails the bar (ruling 8).
+    exempt = '"secret=null"}{Qab,cd9'
+    assert closed_value_loss(exempt, [_at(exempt, 'null"}{Qab,cd9')], []) == set()
 
 
 def test_a_member_literal_is_its_value_alone():

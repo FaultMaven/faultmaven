@@ -458,7 +458,9 @@ def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
     ends at one and closing punctuation); what a span of main's that covers
     that close read past it (``"a b", "next=`` ...), wherever it starts; and
     a span of main's that starts at a
-    JSON member literal (``true,"token":null}``), which is the value alone."""
+    JSON member literal (``true,"token":null}``), which is the value alone.
+    A closed value the reading exempts has no span, so its close is not
+    located and main's run past it is not excused: such a row fails the bar."""
     lost = covered(old) - covered(new)
     found: Set[int] = set()
     for span in new:
