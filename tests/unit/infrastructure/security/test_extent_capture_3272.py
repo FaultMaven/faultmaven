@@ -90,6 +90,10 @@ READ = [
     ('{"msg": "password: x"}', ["x"]),
     ('echo "TOKEN=${{ secrets.T }}" >> f', []),
     ('"password=a b"cd', ["a"]),
+    # `[` after its close opens no next item: a pass writes a mark there over
+    # text that was no tail (`"}10.0.0.5`), so the string stays a run.
+    ('"pwd:no "}[REDACTED:ip_address]', []),
+    ('"pwd:a b"},{"x":1}', ["a b"]),
     # An escaped line break is content (a named over-read).
     ('{"cfg": "password: Tr0ub4dor\\nport: 5432"}', ["Tr0ub4dor\\nport: 5432"]),
     ('{"msg": "password: Tr0ub4dor&3"}', ["Tr0ub4dor&3"]),
@@ -116,6 +120,14 @@ def test_a_keyed_value_reads_as_the_spec_states(name, text, values):
 @pytest.mark.parametrize("text", [t for t, _ in READ])
 def test_every_row_is_idempotent(name, text):
     assert failing_shapes(text, _SETS[name], redact_spans) == []
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_mark_written_after_an_opened_strings_close_opens_nothing(name):
+    """The critique fuzz (seed 12): a pass masks the address glued after the
+    close, and the second pass must not open the string the first read as a
+    run."""
+    assert failing_shapes('"pwd:no "}10.0.0.5', _SETS[name], redact_spans) == []
 
 
 def test_a_mark_is_a_reference_and_an_authors_bracketed_word_is_not():

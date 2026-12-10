@@ -331,6 +331,13 @@ _PROSE_VALUE = rf"\(?(?:{_WORD_RUN}|[0-9]{{1,3}})[.,;:!?)\]]*(?=\s|\Z)"
 _DELIMITING_TAIL = (
     r"""(?!"'"|'"')""" r"""(?:[,;.)\]}'"`]*+(?=\s|\Z)|[,;)\]}]++(?=["'{\[(]))"""
 )
+#: An opened string's delimiting tail: the same, but `[` opens no next item.
+#: A pass writes a mark there (`"pwd:no "}[REDACTED:ip_address]`) over text
+#: that was no tail (`"}10.0.0.5`), so a second pass would open a string the
+#: first read as a run.
+_OPENED_TAIL = (
+    r"""(?!"'"|'"')""" r"""(?:[,;.)\]}'"`]*+(?=\s|\Z)|[,;)\]}]++(?=["'{(]))"""
+)
 #: A JSON-escaped quote (`\"`), by escape depth: a deeper `\\\"` is content,
 #: a bare `"` leaves it unclosed; `\'` is not a quote.
 _ESCAPED_QUOTED = r"""\\"(?P<escaped>(?:\\\\\\[^\r\n]|\\[^"\r\n]|[^\\"\r\n])*+)\\\""""
@@ -354,7 +361,7 @@ def _no_mark_before(quote: str) -> str:
 #: Or, after a key whose word opens a string (``_opens_a_string``:
 #: `"PASSWORD=no way out"`), the rest of that string, a backslash escaping
 #: the next character but the quote, closed by the opening quote where a
-#: delimiting tail follows it; else the value is a run. An escaped quote
+#: delimiting tail follows it (``_OPENED_TAIL``); else the value is a run. An escaped quote
 #: ends the attempt, so each opener reads only to the next one, and a string
 #: holding a mark opens none (``_no_mark_before``). A quoted key
 #: (`"password": x`) opens none. Each form is an empty group the body and the
@@ -370,7 +377,7 @@ _QUOTED = (
     r"""|(?(dqc)(?:\\[^"\r\n]|[^"\\\r\n])++|(?:\\[^'\r\n]|[^'\\\r\n])++)))))))"""
     r"""(?(vq)(?P=vq)|(?(ansi)'|(?(curly)\u201d|(?(curly1)\u2019"""
     r"""|(?(dq)"|(?(dqc)"|'))))))"""
-    rf"""(?(opened)(?={_DELIMITING_TAIL}))"""
+    rf"""(?(opened)(?={_OPENED_TAIL}))"""
 )
 #: A bracketed one-line list: marks, quoted elements and other characters
 #: up to the first `]` outside them. A quote that does not close on the line,
