@@ -243,12 +243,17 @@ The measurement, each choice against a measured failure
   every Python line a call runs, so it adds to the fixed per-call cost and
   not to a C regex's scan: 0.75 ms a call on ``_cost`` of #1980, which took
   the middle size's cost from 6.0 to 4.0 times the smallest's and left a
-  linear shape's noise ceiling past the bound on a runner (#3327). The pause
-  is the window's, not each sample's: on CPython 3.12+ a tracer switched off
-  or on re-instruments every code object at its next run, so one more
-  warm-up per size, untraced, takes that cost, once. A measured function
-  must not depend on a trace function of its own (a debugger's breakpoint
-  inside it does not stop during a window).
+  linear shape's noise ceiling past the bound on a runner (#3327). The
+  traced warm-up costs one call per size per window. The pause is the
+  window's, not each sample's: on CPython 3.12+ a tracer switched off or on
+  re-instruments every code object at its next run, so with a tracer in
+  place one more warm-up, untraced, at the smallest size takes that cost
+  once (the sizes share their code objects; one reached only at a larger
+  size pays in that size's first sample, which the figure sheds as any one
+  sample). A ``sys.monitoring`` tracer (coverage's sysmon core, opt-in on
+  3.12 and 3.13) is not a ``sys.settrace`` function and is not paused. A
+  measured function must not depend on a trace function of its own (a
+  debugger's breakpoint inside it does not stop during a window).
 * **Interleaved rounds, the second-smallest per size.** A size's figure is
   the second-smallest of its per-call samples (the one that settled its
   call count, then one per round), for the reasons above. Taking the three
@@ -501,11 +506,10 @@ def _measure_window(
     tracer = sys.gettrace()
     sys.settrace(None)  # the function, not a tracer on it (module docstring)
     try:
-        if sys.version_info >= (3, 12):
+        if tracer is not None and sys.version_info >= (3, 12):
             # Toggling a tracer re-instruments each code object at its next
             # run: here, not in a sample.
-            for payload in payloads:
-                fn(payload)
+            fn(payloads[0])
         calls: List[int] = []
         samples: List[List[float]] = []
         for payload in payloads:
