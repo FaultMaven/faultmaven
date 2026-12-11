@@ -418,7 +418,15 @@ def occurrences(text: str, parts: Sequence[str]) -> Set[int]:
 def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
     """Characters at the edges of ``spans``: the run of quotes and closing
     punctuation that ends a span, and the run of quotes, ``[``, ``{``, ``(``
-    and a ``\\`` directly before a quote that starts one."""
+    and a ``\\`` directly before a quote that starts one.
+
+    Named limit (#3289): an escaped closing quote (``\\"``, and a JSON
+    ``\\n`` after it) is not an edge, so a reading that leaves one in clear
+    is charged with a lost character. Name such a loss with
+    ``grammar_bar capture --accept-loss CRC=REASON``. Three rules that
+    mirrored the opener's escape onto a closer were measured (#3294, #3375,
+    #3376), and each read a value's own quote as its closer in some grammar
+    (an escaped, doubled or backtick-escaped quote, or a quoted key's)."""
     edges: Set[int] = set()
     for span in spans:
         end = span.end
