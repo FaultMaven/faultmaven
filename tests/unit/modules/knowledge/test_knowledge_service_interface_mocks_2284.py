@@ -184,3 +184,43 @@ async def test_a_narrowed_search_documents_runs_on_interface_mocks(
 
     assert [r["document_id"] for r in answer["results"]] == ["kb_pool"]
     assert vector_store.search.await_args.kwargs["query_embedding"] is None
+
+
+async def test_a_batched_narrowing_passes_its_embedding_through_the_port(
+    monkeypatch,
+) -> None:
+    """Past one batch of ids, every ``search`` carries the one embedding."""
+    from types import SimpleNamespace
+
+    import faultmaven.infrastructure.embedding_guard as guard
+    import faultmaven.modules.knowledge.domain.services.knowledge_service as ks
+    from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (  # noqa: E501
+        SearchAttributes,
+    )
+
+    vector_store = create_autospec(IKnowledgeVectorStore, instance=True)
+    vector_store.search.return_value = [_HIT]
+    service = _service(
+        _sanitizer(), create_autospec(ITracer, instance=True), vector_store
+    )
+
+    async def rows(*args, **kwargs):
+        return {
+            i: SearchAttributes(i, "database", [], "high")
+            for i in ("kb_pool", "kb_other")
+        }
+
+    monkeypatch.setattr(service, "_search_attributes", rows)
+    monkeypatch.setattr(ks, "_NARROW_BATCH_IDS", 1)
+    monkeypatch.setattr(
+        guard, "embed_query_or_raise", AsyncMock(return_value=[0.5, 0.5])
+    )
+    user = SimpleNamespace(user_id="u1", enterprise_id=STANDALONE_ENTERPRISE_ID)
+
+    await service.search_documents("database timeout", category="database", user=user)
+
+    assert vector_store.search.await_count == 2
+    assert all(
+        c.kwargs["query_embedding"] == [0.5, 0.5]
+        for c in vector_store.search.await_args_list
+    )

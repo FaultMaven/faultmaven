@@ -264,7 +264,8 @@ async def test_an_unfiltered_search_reads_only_its_hits_rows(factory, kb, monkey
     answer = await kb.search_documents(QUERY, limit=1, user=USER)
 
     assert _names(answer) == ["a"]
-    assert len(asked) == 1 and set(asked[0]) == {_id(n) for n in ROWS}
+    assert len(asked) == 1 and _id("a") in asked[0]
+    assert not set(asked[0]) & {_id(n) for n in ("d", "e", "f")}
 
 
 async def test_the_fallback_narrows_before_its_scoring_cap(factory, kb, monkeypatch):

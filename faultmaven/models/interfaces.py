@@ -521,8 +521,9 @@ class IKnowledgeVectorStore(ABC):
     passes belongs to the implementation and is not part of this port: the
     per-call ``collection_name`` of the write, delete and listing methods
     (each defaults to the KB collection) and ``hybrid_search``'s
-    ``context_metadata`` / ``filter_mode``. With those two left out, ``hybrid_search`` takes ``min_score`` by keyword only, as every
-    consumer passes it. Both reads take ``admit`` (:data:`AdmitParents`) by
+    ``context_metadata`` / ``filter_mode``. With those two left out,
+    ``hybrid_search`` takes ``min_score`` by keyword only, as every consumer
+    passes it. Both reads take ``admit`` (:data:`AdmitParents`) by
     keyword only and with no default: the store keeps a hit only when its
     parent is admitted, and refuses a call without a callable check
     (:func:`require_admit`). The signature-conformance test holds the

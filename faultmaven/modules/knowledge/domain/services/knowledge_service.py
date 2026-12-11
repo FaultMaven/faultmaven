@@ -3075,7 +3075,7 @@ class KnowledgeService:
     ) -> List[Dict[str, Any]]:
         """The ``k`` best hits among the chunks of ``ids`` under
         ``scope_filter``: one query per ``_NARROW_BATCH_IDS`` ids (sorted, so
-        the batches are the same on every call), best first, ties by id. The
+        the batches are the same on every call), best first, ties by chunk id. The
         merge is exact against each batch's admitted top ``k``; each batch
         deepens on its own, so admission can leave a batched answer holding a
         hit one query would have cut at its deepening bound. Batching bounds a
