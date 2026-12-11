@@ -207,15 +207,15 @@ _UNESCAPED = {"\n": ""}
 _SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
 _SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
 _WORD_RE = re.compile(r"\w")
-#: A ``{{…}}`` template's parts (#3362): a quote, a quoted string (Go's
-#: ``"…"`` with escapes, ``'…'``; one never closed runs to the end, and the
-#: closer is optional so each quote is read once), which only hides a ``|``
-#: from the stage split, a printf verb, and a pipeline stage that renders what
+#: A ``{{…}}`` template's parts (#3362): a quote, a quoted string (``"…"``,
+#: ``'…'``, read after ``_prints_a_literal``'s unescape, so a backslash left
+#: is literal; one never closed runs to the end, and the closer is optional
+#: so each quote is read once), which only hides a ``|`` from the stage split, a printf verb, and a pipeline stage that renders what
 #: it is given (it starts with a quote, or with ``print``, ``printf``,
 #: ``println`` or ``default`` as a whole, case-sensitive word, after blanks,
 #: ``(`` and the trim marker ``-``).
 _QUOTE_RE = re.compile(r"[\"']")
-_QUOTED_RE = re.compile(r"\"(?:[^\"\\]|\\[\s\S])*+\"?|'[^']*+'?")
+_QUOTED_RE = re.compile(r"\"[^\"]*+\"?|'[^']*+'?")
 _FORMAT_VERB_RE = re.compile(r"%[-+# 0-9.*]*+[a-zA-Z%]")
 _RENDERING_STAGE_RE = re.compile(
     r"[\s(-]*+(?:[\"']|(?:printf|println|print|default)(?!\w))"
@@ -242,9 +242,10 @@ def _template_renders_a_literal(body: str) -> bool:
     """Whether a ``{{…}}`` template's ``body`` has a rendering stage
     (``_RENDERING_STAGE_RE``) that holds a word character, outside printf
     verbs, between its first and last quote. Stages are what lies between
-    ``|`` outside quoted strings. The portion arrives with its escapes
-    decoded (``_secret_portion``), so a string's escaped quote is a bare quote
-    here and the pairing is unknowable: the stretch between a stage's
+    ``|`` outside quoted strings. The text arrives with its escapes decoded
+    (``_prints_a_literal``'s unescape, after ``_secret_portion``'s JSON one for
+    a shape's portion), so a string's escaped quote is a bare quote here and
+    the pairing is unknowable: the stretch between a stage's
     outermost quotes is judged whole, and one quote alone is no stretch."""
     masked = list(body)
     for found in _QUOTED_RE.finditer(body):
@@ -283,7 +284,8 @@ def _prints_a_literal(text: str) -> bool:
     ``{{pw|d('x')}}``), a filter argument other than ``default``'s
     (``{{.Values.pw|trimPrefix "v"}}``), an unclosed quote, and a literal
     made only of printf verbs, which a percent-encoded byte with a letter for
-    its second digit also is (``{{"%x%y"}}``, ``{{"%6a%6b"}}``); refused
+    its second digit also is (``{{"%x%y"}}``, ``{{"%6a%6b"}}``,
+    ``{{"%123456789x"}}``); refused
     though a reference, a key or a reference between the quotes of a
     rendering stage (``{{default (index .Values "a") .Values.b}}``,
     ``{{printf "%s" (default "" .Values.b)}}``) and a Go raw-string key (a

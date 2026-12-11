@@ -1,9 +1,10 @@
 """#3362: a shape's portion that can print a literal is not a placeholder,
 whatever reference it sits in (``_prints_a_literal``). Beside #3015's
-backtick and ``$(`` rule, a ``{{…}}`` template whose stage renders a quoted
-string holding a word: a stage that starts with the string, or with
-``print``, ``printf``, ``println`` or ``default``. A quoted string in any
-other stage names a key, a template or a message, and stays a reference.
+backtick and ``$(`` rule, a ``{{…}}`` template with a rendering stage (one
+that starts with a quote, or with ``print``, ``printf``, ``println`` or
+``default``) holding a word character, outside printf verbs, between its
+first and last quote. A quoted string in any other stage names a key, a
+template or a message, and stays a reference.
 
 Every refused form was a warning on ``origin/main``; every warning here was
 one too. The rule and its named limits are Fable's step 3 ruling under the
@@ -17,6 +18,7 @@ import pytest
 
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
     _is_placeholder,
+    _prints_a_literal,
     find_security_hazards,
 )
 from tests.wallclock import assert_linear_growth
@@ -135,6 +137,7 @@ NAMED_LIMITS = [
     ('{{"%x%y"}}', "warning"),
     ('{{default"%1a%2B".Values.pw}}', "warning"),
     ('{{"%6a%6b%6c"}}', "warning"),
+    ('{{"%123456789x"}}', "warning"),
     # refused though a reference: a key quoted inside a rendering stage, and a
     # Go raw-string key (a backtick)
     ('{{default(index.Values"a").Values.b}}', "error"),
@@ -184,6 +187,14 @@ def test_a_template_is_read_as_the_placeholder_vocabulary_reads_it(form, verdict
 )
 def test_an_escaped_quote_is_read_as_the_quote_it_stands_for(content, verdict):
     assert _verdict(content) == verdict
+
+
+def test_a_backslash_left_after_the_unescape_is_literal():
+    """The text is read after ``_prints_a_literal``'s unescape, so ``\\\\``
+    is one literal backslash: it escapes no quote, and the ``|`` after the
+    string still starts a stage."""
+    assert _prints_a_literal('{{.Values.pw|trimSuffix"\\\\"|default"s3cret"}}')
+    assert not _prints_a_literal('{{.Values.pw|trimSuffix"\\\\"|quote}}')
 
 
 @pytest.mark.parametrize(
