@@ -70,10 +70,10 @@ IGNORES=(
   # fixed release — key substitution by hash collision (GHSA-8w9h,
   # PYSEC-2026-4403) and a released memoryview (GHSA-xx49,
   # PYSEC-2026-4405) — and the dumps() recursion advisory fixed in
-  # 3.11.5 (GHSA-hx9q, PYSEC-2026-107), which returns because the
+  # 3.11.6 (GHSA-hx9q, PYSEC-2026-107), which returns because the
   # lock is capped at 3.10.5 to stay below PYSEC-2026-4406. 4406 has
-  # no flag: the cap keeps it out. Remove each flag when its entry's
-  # trigger fires.
+  # no flag: the cap keeps it out of these Python 3.11 locks. Remove
+  # each flag when its entry's trigger fires.
   # → vulnerability-exceptions.md "orjson"
   --ignore-vuln GHSA-8w9h-qcf8-jg86
   --ignore-vuln GHSA-xx49-6mph-j9xm
