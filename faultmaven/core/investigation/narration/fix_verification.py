@@ -212,9 +212,14 @@ def _attempt_lines(attempts, content, fresh) -> list[str]:
         else:
             state = _window_state(fresh.fixes.get(a.action_id))
             label = f", a fix of {acted}" if a.kind else ""
+        reported = (
+            f" (reported carried out turn {a.reported_in_turn})"
+            if a.reported_in_turn
+            else ""
+        )
         lines.append(
             f"  - [{a.action_id}] {description} — executed turn "
-            f"{a.accepted_in_turn}{label}: {state}"
+            f"{a.accepted_in_turn}{reported}{label}: {state}"
         )
     return lines
 

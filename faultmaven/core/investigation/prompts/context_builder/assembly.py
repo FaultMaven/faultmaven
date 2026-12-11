@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from faultmaven.core.investigation.cause_assurance import reported_turn
 from faultmaven.core.investigation.kb_push import (
     KB_PROMPT_MAX_ENTRIES,
     kb_entries_rendered,
@@ -18,7 +19,7 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
     awaits_answer,
     held_relief_names,
     is_relief_offer,
-    is_workaround_downgrade,
+    registers_by_name,
 )
 from faultmaven.core.investigation.narration.prompt_state import (
     MILESTONES_OMITTED,
@@ -43,6 +44,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     InvestigationActionType,
     InvestigationStage,
+    is_workaround_downgrade,
     unregistered_reported_changes,
 )
 
@@ -96,10 +98,18 @@ USER_CHANGES_RULE = (
     "describes the system before it."
 )
 
-#: The standing line that names the existing registration path once the cause
-#: is established (INV-49: the engine never promotes a recorded change).
+#: The standing line that names the registration path once the cause is
+#: established (INV-49: the engine never promotes a recorded change): by its
+#: ACTION_ID (``registers_by_name``, #3039 R2), else, for a recorded SOLUTION a
+#: ref cannot register (withdrawn, ruled 2026-10-21), the re-proposal.
 USER_CHANGES_REGISTER_LINE = (
     "The root cause is established now. If a change recorded above as not a "
+    "fix is the fix of that cause, register it: set solution_accepted with "
+    "accepted_action_ref naming its ACTION_ID, and leave accepted_fix_reported_in "
+    "unset: its report is on record at its turn."
+)
+USER_CHANGES_REPROPOSE_LINE = (
+    "The root cause is established now. If a SOLUTION recorded above as not a "
     "fix is the fix of that cause, register it: re-propose it, with its "
     "description unchanged, as a SolutionToAdd and set solution_accepted with "
     "accepted_action_ref new_index_N naming it."
@@ -112,24 +122,23 @@ def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
     return outcome is not None and outcome.cause.identification_leg is not None
 
 
-def _if_carried_out(action: Any, fold: NarrationFold) -> str:
+def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
     """The ``<pending_action>`` cue for a downgraded action (INV-49): how a
     report of carrying it out is put on record. A downgraded workaround is
-    reported through ``mitigation_accepted``; a downgraded fix, once the
-    record holds an identified cause, through the re-proposal that registers
-    it, else by naming it, which records it and registers nothing."""
+    reported through ``mitigation_accepted``; a downgraded fix by naming it,
+    which registers it once the record holds an identified cause (#3039 R2)
+    and records it, registering nothing, until then."""
     if is_workaround_downgrade(action):
         return (
             "IF_CARRIED_OUT: set mitigation_accepted when the user reports "
             "carrying this out: the report is recorded as carried out "
             "(<user_changes>); it registers no mitigation\n"
         )
-    if _record_names_a_cause(fold, _PENDING_ACTION):
+    if registers_by_name(case, action) and _record_names_a_cause(fold, _PENDING_ACTION):
         return (
             "IF_CARRIED_OUT: the root cause is established now: when the user "
-            "reports carrying this out, re-propose it, with its description "
-            "unchanged, as a SolutionToAdd and set solution_accepted with "
-            "accepted_action_ref new_index_N naming it, which registers it as "
+            "reports carrying this out, set solution_accepted, with "
+            f"accepted_action_ref: {action.action_id}, which registers it as "
             "the fix\n"
         )
     return (
@@ -190,11 +199,13 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     """``<user_changes>``: every change the user reported carrying out, by
     the turn they reported it (INV-49, #3039).
 
-    A registered fix or mitigation (``accepted``, at ``accepted_in_turn``)
-    and a change recorded but not registered (``reported_done_in_turn``)
-    alike. A recorded change whose fix registered later is listed once, as
-    registered. Read from the field, never the state: a recorded DIAGNOSTIC
-    may since have been superseded (``_retire_shadowed_diagnostic_asks``).
+    A registered fix or mitigation (``accepted``, at the user's earlier
+    report of it, ``reported_turn``, else ``accepted_in_turn``) and a change
+    recorded but not registered (``reported_done_in_turn``) alike. A
+    recorded change whose fix registered later is listed once, as
+    registered, at its report turn (#3039 R2). Read from the field, never
+    the state: a recorded DIAGNOSTIC may since have been superseded
+    (``_retire_shadowed_diagnostic_asks``).
     Informational: no gate reads it. Empty when the user reported none.
     Whether the cause is identified is the outcome record's
     (``fold.outcome``); with no record, the register line is left out."""
@@ -205,7 +216,7 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     ]
     recorded = unregistered_reported_changes(case)
     rows = sorted(
-        [(a.accepted_in_turn, a, True) for a in registered]
+        [(reported_turn(case, a) or a.accepted_in_turn, a, True) for a in registered]
         + [(a.reported_done_in_turn, a, False) for a in recorded],
         key=lambda row: row[0],
     )
@@ -228,6 +239,8 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
                 if action.action_type == InvestigationActionType.MITIGATION
                 else "registered as the fix"
             )
+            if turn != action.accepted_in_turn:
+                status += f" at turn {action.accepted_in_turn}"
         elif is_workaround_downgrade(action):
             status = (
                 "recorded as carried out; not registered as the mitigation (no "
@@ -240,11 +253,16 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
             )
         lines.append(f"- [T{turn}] {action.action_id}: {text} — {status}")
     lines.append(USER_CHANGES_RULE)
-    if any(
-        not is_registered and not is_workaround_downgrade(action)
+    by_name = [
+        registers_by_name(case, action)
         for _turn, action, is_registered in rows[omitted:]
-    ) and _record_names_a_cause(fold, _USER_CHANGES):
-        lines.append(USER_CHANGES_REGISTER_LINE)
+        if not is_registered and not is_workaround_downgrade(action)
+    ]
+    if by_name and _record_names_a_cause(fold, _USER_CHANGES):
+        if any(by_name):
+            lines.append(USER_CHANGES_REGISTER_LINE)
+        if not all(by_name):
+            lines.append(USER_CHANGES_REPROPOSE_LINE)
     lines.append("</user_changes>")
     return "\n".join(lines)
 
@@ -1366,7 +1384,7 @@ def build_investigation_context(
             elif action_type_upper == "DIAGNOSTIC":
                 # INV-49: a report of carrying it out is recorded, not lost;
                 # the cue names the path that also registers what can.
-                pending_action_str += _if_carried_out(action, narration_fold)
+                pending_action_str += _if_carried_out(case, action, narration_fold)
             if getattr(action, "downgrade_reason", None):
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"

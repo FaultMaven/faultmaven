@@ -752,7 +752,9 @@ def test_each_clause_is_the_ruled_copy(kind, clause):
 
 
 def _attempt(action_id, turn, kind=None):
-    return SimpleNamespace(action_id=action_id, accepted_in_turn=turn, kind=kind)
+    return SimpleNamespace(
+        action_id=action_id, accepted_in_turn=turn, reported_in_turn=None, kind=kind
+    )
 
 
 def test_the_clauses_join_in_order_and_stated_drops_by_kind_and_action():

@@ -454,6 +454,9 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # #3046 S3a-2: the pair before and after the re-dating, off the fresh
     # read, or the guard could never fire; the verdict is the carried view's.
     (_SG, "_date_to_the_report"): {"fix_windows": 2},
+    # #3039 R2: the licence a fix registered by name records, read on the
+    # state the deferred decision reads.
+    (_SG, "decide_fix_acceptance"): {"solution_licence_leg": 1},
     (_SG, "_flag_unbound_post_fix_rows"): {
         "bindable_rows": 1,
         "fix_application_turn": 1,
