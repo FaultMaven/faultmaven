@@ -51,6 +51,7 @@ from faultmaven.core.investigation.narration.notices import render_notice
 from faultmaven.core.investigation.narration.replies import closed_line
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     USER_CHANGES_REGISTER_LINE,
+    USER_CHANGES_REPROPOSE_LINE,
     USER_CHANGES_RULE,
     build_investigation_context,
     user_changes_block,
@@ -429,11 +430,24 @@ class TestTheRecordRenders:
             case, _Fold(record=False)
         )
 
-    def test_the_register_line_asks_for_the_description_unchanged(self):
-        """#3047: the register path matches by description (``fix_identity``),
-        so the line the model reads says so."""
+    def test_the_register_line_names_the_action_id(self):
+        """#3039 R2: a recorded downgraded fix registers by its ACTION_ID,
+        its report kept on record at its turn."""
         block = user_changes_block(_reported_case(), _Fold(leg="chain"))
-        assert "re-propose it, with its description unchanged" in block
+        assert "accepted_action_ref naming its ACTION_ID" in block
+        assert "leave accepted_fix_reported_in unset" in block
+        assert USER_CHANGES_REPROPOSE_LINE not in block
+
+    def test_a_recorded_withdrawn_solution_keeps_the_re_proposal(self):
+        """A withdrawn fix does not register by its ACTION_ID (ruled
+        2026-10-21), so its row keeps the re-proposal (#3047)."""
+        case = _reported_case()
+        action = _diagnostic(case)
+        action.action_type = InvestigationActionType.SOLUTION
+        action.state, action.superseded_reason = "superseded", "license_lost"
+        block = user_changes_block(case, _Fold(leg="chain"))
+        assert USER_CHANGES_REPROPOSE_LINE in block
+        assert USER_CHANGES_REGISTER_LINE not in block
 
     def test_a_superseded_reported_change_still_renders(self):
         """``_retire_shadowed_diagnostic_asks`` may supersede it: the block
@@ -460,9 +474,10 @@ class TestTheRecordRenders:
 
         block = user_changes_block(case, _Fold())
 
+        # Listed once, at the report turn (#3039 R2).
         assert block.count(_FIX) == 1
-        assert "[T8]" in block and "registered as the fix" in block
-        assert "[T5]" not in block
+        assert "[T5]" in block and "registered as the fix at turn 8" in block
+        assert "[T8]" not in block
 
     def test_no_change_no_block(self):
         assert user_changes_block(_downgraded_case(), _Fold()) == ""
@@ -750,15 +765,11 @@ class TestReviewCases:
             in _notices(case, metadata)
         )
 
-    async def test_with_the_licence_the_notice_names_the_registering_route(
-        self, monkeypatch
-    ):
-        """Once the M5 licence holds, the notice gives the cue's route: the
-        re-proposal that registers the fix, not the ref that only records."""
-        from faultmaven.core.investigation.milestone_engine import stage_gates
-
-        monkeypatch.setattr(stage_gates, "_license_holds", lambda *a, **k: True)
-        case = _downgraded_case()
+    @pytest.mark.parametrize("licensed", [False, True])
+    async def test_the_notice_names_one_route_whatever_the_licence(self, licensed):
+        """#3039 R2: the ref registers the fix once its cause is established
+        and records it until then, so the clause reads no licence."""
+        case = _deferral_case() if licensed else _downgraded_case()
         fix = _diagnostic(case)
 
         metadata = await _apply(
@@ -767,9 +778,14 @@ class TestReviewCases:
 
         text = _notices(case, metadata)
         assert f"DIAGNOSTIC {fix.action_id} is a downgraded fix" in text
-        assert "re-propose it, with its description unchanged" in text
-        assert "registers it as the fix" in text
-        assert f"accepted_action_ref {fix.action_id}" not in text
+        assert (
+            f"set solution_accepted with accepted_action_ref {fix.action_id} "
+            "(accepted_fix_reported_in previous_message when they reported it "
+            "in the previous message): that registers it as the fix once its "
+            "root cause is established, and puts the report on record until "
+            "then."
+        ) in text
+        assert "re-propose it, with its description unchanged" not in text
         assert fix.reported_done_in_turn is None
 
     async def test_a_mitigation_report_with_nothing_downgraded_names_nothing(self):
@@ -828,11 +844,14 @@ class TestTheCue:
         assert "set solution_accepted, with accepted_action_ref: act_" in cue
 
     def test_once_the_cause_is_identified_the_cue_registers(self):
-        cue = self._pending(_downgraded_case(), _Fold(leg="rcc"))
-        assert (
-            "re-propose it, with its description unchanged, as a SolutionToAdd" in cue
-        )
+        """By its ACTION_ID (#3039 R2); an unstamped fix's cue never says to
+        leave the declaration unset."""
+        case = _downgraded_case()
+        cue = self._pending(case, _Fold(leg="rcc"))
+        aid = _diagnostic(case).action_id
+        assert f"set solution_accepted, with accepted_action_ref: {aid}, " in cue
         assert "registers it as the fix" in cue
+        assert "re-propose" not in cue and "accepted_fix_reported_in" not in cue
 
     def test_a_downgraded_workaround_is_reported_by_mitigation_accepted(self):
         case = _downgraded_case()
@@ -995,8 +1014,9 @@ def _refusals(text: str) -> int:
 @pytest.mark.asyncio
 class TestADeferralOverAVerifiedReport:
     async def test_a_report_and_a_deferral_in_one_turn_end_now(self):
-        """(a) The turn stamps the report, records the re-check and claims
-        deferred: the claim is refused, once, and no close is offered."""
+        """(a) The turn registers the reported fix by name (the cause is
+        established, #3039 R2), records the re-check and claims deferred: the
+        claim is refused, once, and no close is offered."""
         case = _deferral_case()
         action = _diagnostic(case)
 
@@ -1006,28 +1026,58 @@ class TestADeferralOverAVerifiedReport:
             milestones=_report_and_defer(action),
         )
 
-        assert action.reported_done_in_turn == 6
+        assert (action.action_type, action.state) == (
+            InvestigationActionType.SOLUTION,
+            "accepted",
+        )
+        assert (action.accepted_in_turn, action.reported_done_in_turn) == (6, None)
         assert case.progress.solution_feasible == SolutionFeasible.NOW
         assert case.offer_record.open is None
         text = _notices(case, metadata)
         assert _refusals(text) == 1
-        assert f"carrying out {action.action_id} ({_FIX}) at turn 6" in text
+        assert (
+            f"the fix registered as {action.action_id} was carried out at turn 6"
+            in (text)
+        )
+
+    async def test_a_recorded_report_and_a_later_deferral_end_now(self):
+        """(a') The stamped, unregistered route: the report is on record from
+        an earlier turn, and the re-check and the deferred claim arrive with
+        no ref."""
+        case = _deferral_case()
+        action = _diagnostic(case)
+        action.reported_done_in_turn = 5
+
+        metadata = await _apply(
+            case,
+            evidence_to_add=[_absence_to_add(case)],
+            milestones=MilestoneUpdates(solution_feasible="deferred"),
+        )
+
+        assert (action.action_type, action.state) == (
+            InvestigationActionType.DIAGNOSTIC,
+            "pending",
+        )
+        assert case.progress.solution_feasible == SolutionFeasible.NOW
+        assert case.offer_record.open is None
+        text = _notices(case, metadata)
+        assert _refusals(text) == 1
+        assert f"carrying out {action.action_id} ({_FIX}) at turn 5" in text
+        assert f"accepted_action_ref {action.action_id}, which registers it" in text
 
     async def test_a_deferral_from_an_earlier_turn_is_refused_by_the_report(self):
-        """(b) DEFERRED stands from an earlier turn; the verified report
-        arrives now."""
+        """(b) DEFERRED stands from an earlier turn; the report is on record
+        and the re-check verifying it arrives now. With the cause established
+        the report would register by name (#3039 R2), so the report is the
+        earlier turn's."""
         case = _deferral_case()
         case.progress.solution_feasible = SolutionFeasible.DEFERRED
         action = _diagnostic(case)
+        action.reported_done_in_turn = 5
 
-        await _apply(
-            case,
-            evidence_to_add=[_absence_to_add(case)],
-            milestones=MilestoneUpdates(
-                solution_accepted=True, accepted_action_ref=action.action_id
-            ),
-        )
+        await _apply(case, evidence_to_add=[_absence_to_add(case)])
 
+        assert action.state == "pending", "the stamped route"
         assert case.progress.solution_feasible == SolutionFeasible.NOW
         assert case.offer_record.open is None
 
@@ -1178,15 +1228,13 @@ class TestADeferralOverAVerifiedReport:
         offer = case.offer_record.open
         assert (offer.kind, offer.basis) == ("close", "deferred"), "premise"
         action = _diagnostic(case)
+        # On record from an earlier turn: a ref now would register it by
+        # name (#3039 R2).
+        action.reported_done_in_turn = 5
 
-        await _apply(
-            case,
-            evidence_to_add=[_absence_to_add(case)],
-            milestones=MilestoneUpdates(
-                solution_accepted=True, accepted_action_ref=action.action_id
-            ),
-        )
+        await _apply(case, evidence_to_add=[_absence_to_add(case)])
 
+        assert action.state == "pending", "the stamped route"
         assert case.progress.solution_feasible == SolutionFeasible.NOW
         assert case.offer_record.open is offer
 
@@ -1489,6 +1537,16 @@ class TestTheRefusalNotice:
         if named:
             assert "re-propose it, with its description unchanged" in text
             assert "needs no re-proposal" not in text
+            (by_name,) = render_notice(
+                NoticeCode.DEFERRAL_REFUSED,
+                {**self._PARAMS, "by_name": True},
+                outcome,
+                [],
+            )
+            assert by_name.endswith(
+                "The root cause is established: set solution_accepted with "
+                "accepted_action_ref act_000000000001, which registers it as the fix."
+            )
         else:
             assert "needs no re-proposal until its root cause is established" in text
             assert "re-propose" not in text

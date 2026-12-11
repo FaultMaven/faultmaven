@@ -101,6 +101,7 @@ from faultmaven.core.investigation.cause_assurance import (
     off_cause_attempt,
     pending_symptom_check,
     reading_order,
+    reported_turn,
     seed_carried_windows,
     subject_index,
     symptom_elimination_rows,
@@ -520,6 +521,12 @@ def _shape_8(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome
     return prior
 
 
+def _shape_9(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
+    """Shape 8 -> 9 (#3039 R2): the identity. Shape 9 adds an attempt's
+    earlier report turn, not a carried verdict, so every fold derives it."""
+    return prior
+
+
 #: Each shape's step from the shape below it, in order; a record is moved one
 #: step at a time to ``CURRENT_OUTCOME_SHAPE``, each step run only on a record
 #: of exactly the shape below its own. A shape change adds its step here.
@@ -531,6 +538,7 @@ SHAPE_STEPS = {
     6: _shape_6,
     7: _shape_7,
     8: _shape_8,
+    9: _shape_9,
 }
 
 
@@ -726,6 +734,7 @@ def _attempts(fold: _Fold) -> list[AttemptOutcome]:
                 target_ids=list(action.target_ids),
                 accepted_in_turn=turn,
                 registered_in_turn=action.registered_in_turn,
+                reported_in_turn=reported_turn(case, action),
                 window=(
                     _window_record(window, fold, action.action_id)
                     if window is not None and _is_remediation(action)

@@ -194,7 +194,7 @@ class ClosureEligibility(StrEnum):
 
 #: Raised by every change that adds or changes a ``CaseOutcome`` field: a
 #: stored record of an older shape is rewritten by the backfill (#2811).
-CURRENT_OUTCOME_SHAPE = 8
+CURRENT_OUTCOME_SHAPE = 9
 
 
 class WritePoint(StrEnum):
@@ -391,6 +391,11 @@ class AttemptOutcome(BaseModel):
         default=None, description="Final once ``final_at`` is set"
     )
     registered_in_turn: Optional[int] = None
+    reported_in_turn: Optional[int] = Field(
+        default=None,
+        description="The user's earlier report of carrying it out, when before "
+        "``accepted_in_turn``: when it was done (#3039 R2). Derived every fold",
+    )
     window: Optional[FixWindowRecord] = Field(
         default=None, description="None for an interception, which opens none"
     )

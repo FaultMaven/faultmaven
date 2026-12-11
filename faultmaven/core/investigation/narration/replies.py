@@ -100,8 +100,9 @@ def confirming_solution(
 ) -> Optional[str]:
     """The confirming attempt (``confirming_attempt``) as the confirmation
     names it: its description, read by its id and clipped at 200 characters,
-    and the turn it was carried out when the record holds it. None with no
-    confirming attempt or no description."""
+    and the turn it was carried out when the record holds it (the user's
+    earlier report, else its acceptance, #3039 R2). None with no confirming
+    attempt or no description."""
     attempt = confirming_attempt(attempts)
     content = text(attempt.action_id) if attempt is not None else None
     if content is None or not content.text:
@@ -111,7 +112,13 @@ def confirming_solution(
         description = description[:200] + "..."
     if attempt.accepted_in_turn is None:
         return description
-    return f"{description} (carried out turn {attempt.accepted_in_turn})"
+    return f"{description} (carried out turn {carried_out_turn(attempt)})"
+
+
+def carried_out_turn(attempt: AttemptOutcome) -> Optional[int]:
+    """When the attempt's fix was carried out: the user's earlier report of it
+    (``reported_in_turn``), else its acceptance (#3039 R2)."""
+    return attempt.reported_in_turn or attempt.accepted_in_turn
 
 
 def confirmation_params_of(
@@ -191,9 +198,9 @@ _MITIGATION_LINE_FOLLOWS = frozenset(
 
 
 def _turn_clause(attempts: Sequence[AttemptOutcome]) -> str:
-    """ " (turn {t})" for the greatest turn the attempts were accepted in, or
-    nothing when the record holds none."""
-    turns = [a.accepted_in_turn for a in attempts if a.accepted_in_turn is not None]
+    """ " (turn {t})" for the greatest turn the attempts were carried out in
+    (``carried_out_turn``), or nothing when the record holds none."""
+    turns = [carried_out_turn(a) for a in attempts if a.accepted_in_turn is not None]
     return f" (turn {max(turns)})" if turns else ""
 
 

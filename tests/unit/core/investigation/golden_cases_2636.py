@@ -105,6 +105,12 @@ the sentence that the user's report is recorded ("The user's report is
 recorded: <act:0> is on record as carried out at turn 5 …"), which is
 stored. No other entry's render differed.
 
+#3039 R2 re-rendered ``cycle:licence_downgraded_once_it_holds`` by hand: it
+equalled its stored entry on ``main`` at ``26fb9487f``, and on the R2 branch
+its route names the action ("set solution_accepted with accepted_action_ref
+<act:0>, which registers it as the fix.") in place of the re-proposal. No
+other entry's render differed.
+
 #3048 re-rendered five B1c entries by hand, the same way:
 ``turn_chain_emission_root_terminal_refused``,
 ``root_terminal_refused_with_none_cited``,

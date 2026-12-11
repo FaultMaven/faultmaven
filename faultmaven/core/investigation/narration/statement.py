@@ -43,7 +43,7 @@ from .offers import (
     at_turn,
     pool_empty_user_line,
 )
-from .replies import NO_ROOT_ON_RECORD, confirming_attempt
+from .replies import NO_ROOT_ON_RECORD, carried_out_turn, confirming_attempt
 
 
 class OutcomeChange(StrEnum):
@@ -330,7 +330,7 @@ def _clause(change: Change) -> str:
         return _CLAUSES[change.kind]
     # An unkinded attempt reads as a fix, as ``replies.closed_line`` reads it.
     what = "a workaround" if change.attempt.kind == "interception" else "a fix"
-    return f"{what} was carried out (turn {change.attempt.accepted_in_turn})"
+    return f"{what} was carried out (turn {carried_out_turn(change.attempt)})"
 
 
 def outcome_statement(changes: Sequence[Change], stated: frozenset) -> Optional[str]:
@@ -462,7 +462,7 @@ def _confirmation(params: dict, attempts: Sequence[AttemptOutcome]) -> set:
         attempt is not None
         and attempt.accepted_in_turn is not None
         and params["solution"].endswith(
-            f" (carried out turn {attempt.accepted_in_turn})"
+            f" (carried out turn {carried_out_turn(attempt)})"
         )
     ):
         stated.add((OutcomeChange.FIX_CARRIED_OUT, attempt.action_id))

@@ -61,7 +61,10 @@ turns of the changes the user reported carrying out that registered as no fix
 (`reported_change_turns`): until the backfill runs, `GET /cases/{case_id}`
 publishes a closed case's `outcome.closure.statement` as null. Shape 8
 (#3299) adds the problem's last observation: until the backfill runs, a
-summary states no status at close, logged and counted the same way.
+summary states no status at close, logged and counted the same way. Shape 9
+(#3039) adds the turn the user reported carrying out a fix registered later
+(`attempts[].reported_in_turn`): until the backfill runs, the closing line
+dates such a fix at its registration.
 
 - It computes each record from the case as stored, a fold over no prior
   (ruled on #2636). A verdict the case overwrote in place before the record

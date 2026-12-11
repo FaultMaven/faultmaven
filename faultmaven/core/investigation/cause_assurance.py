@@ -71,6 +71,7 @@ from faultmaven.modules.case.contracts import (
     SolutionOutcome,
     UncitedKind,
     UncitedRecheck,
+    fix_identity,
     solution_outcome,
 )
 
@@ -2299,6 +2300,37 @@ def attempt_window(case: "Case", action) -> FixWindow | None:
     if turn is None or not _is_remediation(action):
         return None
     return next((w for w in carried_fix_windows(case) if w.fix_turn == turn), None)
+
+
+def reported_turn(case: "Case", action) -> int | None:
+    """The turn the user first reported carrying out the fix ``action``
+    registers, when before ``accepted_in_turn``: the earliest stamp
+    (``reported_done_in_turn``) on it or on an unaccepted action bearing its
+    fix identity, after every earlier attempt of that fix (its acceptance, and
+    its window's failure, which judged a run reported inside it); else None
+    (#3039 R2). One fix whichever route registered it: by name or verbatim."""
+    identity, turn = fix_identity(action.description), action.accepted_in_turn
+    bearers = [
+        a
+        for a in case.proposed_actions
+        if fix_identity(a.description) == identity and a.action_id != action.action_id
+    ]
+    stamps = [
+        a.reported_done_in_turn
+        for a in [action, *bearers]
+        if a.reported_done_in_turn is not None
+        and (a is action or a.state != "accepted")
+    ]
+    if turn is None or not stamps:
+        return None
+    after = 0
+    for earlier in bearers:
+        if earlier.state == "accepted" and (earlier.accepted_in_turn or 0) < turn:
+            window = attempt_window(case, earlier)
+            failed = window.failure_turn if window is not None else None
+            after = max(after, earlier.accepted_in_turn, failed or 0)
+    first = min((t for t in stamps if t > after), default=None)
+    return first if first is not None and first < turn else None
 
 
 def interception_relief(

@@ -42,7 +42,9 @@ of each entry is unchanged. No other entry's render differed.
 ``turn:cycle:licence_withdrawn_while_it_is_down`` by hand: each equalled the
 stored entry on ``main`` at 68ec0ac01, and on the #3039 branch, which is
 stored, its notice ends with the sentence that the user's report is recorded
-(INV-49).
+(INV-49). #3039 R2 re-rendered ``turn:cycle:licence_downgraded_once_it_holds``
+by hand: it equalled the stored entry at 26fb9487f, and on the R2 branch its
+route names the action by its ACTION_ID in place of the re-proposal.
 
 #3048 (the why-stopping bar stated as what the record shows) re-rendered, by
 hand, the entries below: each equalled its stored entry on ``main``, and on the

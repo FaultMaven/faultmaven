@@ -836,7 +836,7 @@ def test_rowc_the_clause_names_an_older_downgraded_fix_once_this_one_is_upgraded
     case, d0, metadata = _older_copy_and_mitigation(_held, identify=True)
     notices = "\n".join(narrated(case, metadata))
     assert f"DIAGNOSTIC {d0.action_id} is a downgraded fix" in notices
-    assert "re-propose it, with its description unchanged" in notices
+    assert f"accepted_action_ref {d0.action_id} (accepted_fix" in notices
     control, _d0, control_md = _older_copy_and_mitigation(_identified, identify=False)
     assert _record(case, metadata) == _record(control, control_md)
 

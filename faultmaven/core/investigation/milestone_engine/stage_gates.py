@@ -70,7 +70,9 @@ from faultmaven.modules.case.contracts import (
     ProblemStatus,
     SolutionType,
     WorkingConclusion,
+    action_content_key,
     fix_identity,
+    solution_content_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -1216,7 +1218,8 @@ DEFERRED_FIX_ACCEPTANCE_KEY = "deferred_fix_acceptance"
 #: M5 licensed each on (``cause_identification_leg``) and what it read there
 #: (``licence_subject``), taken at the mint.
 FIXES_MINTED_KEY = "fixes_minted_this_apply"
-#: SPIKE: the M5-downgraded fixes a ref registered by name this apply.
+#: The M5-downgraded fixes a ref registered by name this apply
+#: (``registers_by_name``, #3039 R2).
 FIXES_UPGRADED_BY_NAME_KEY = "fixes_upgraded_by_name"
 #: The mitigation notice whose downgraded-fix clause would name one of those
 #: fixes, as ``(head, tail, written)``: the clause is written after the
@@ -1363,11 +1366,12 @@ def upgrade_downgraded_fix(
     metadata.setdefault(FIXES_MINTED_KEY, []).append((action.action_id, leg, subject))
 
 
-def _registers_by_name(case: Case, action: Any) -> bool:
-    """SPIKE (#3039 R2): an M5-downgraded fix DIAGNOSTIC (not the 3D
-    workaround marker), pending or retired ``stale_pending``, that no newer
-    SOLUTION bears: a ref naming it registers it under its own description
-    while the licence holds."""
+def registers_by_name(case: Case, action: Any) -> bool:
+    """An M5-downgraded fix DIAGNOSTIC (not the 3D workaround marker),
+    pending or retired ``stale_pending``, that no newer SOLUTION bears: a ref
+    naming its ACTION_ID registers it, under its own description, on a live
+    turn while the licence holds (#3039 R2). The name is the model's; the
+    engine never infers it from wording (INV-49)."""
     if (
         action.action_type != InvestigationActionType.DIAGNOSTIC
         or not action.downgrade_reason
@@ -1387,14 +1391,9 @@ def _registers_by_name(case: Case, action: Any) -> bool:
 
 
 def _named_fix_target(case: Case, action: Any) -> None:
-    """SPIKE (#3039 R2, change 5): a fix registered by name takes the
-    ``node_id`` of the ``Solution`` row sharing its content key, when that
-    node is on the case; else it stays unnamed."""
-    from faultmaven.modules.case.contracts import (
-        action_content_key,
-        solution_content_key,
-    )
-
+    """A fix registered by name takes the ``node_id`` of the ``Solution`` row
+    its mint wrote (the same content key) when that node is on the case, else
+    no named target, kinded as an unnamed fix is (#3039 R2)."""
     if action.target_named or action.fix_kind is not None:
         return
     key = action_content_key(action)
@@ -1445,39 +1444,30 @@ def _downgraded_fix(case: Case) -> Any:
     return fix if fix is not None and fix.reported_done_in_turn is None else None
 
 
-def _downgraded_fix_clause(fix: Any, licensed: bool) -> str:
+def _downgraded_fix_clause(fix: Any) -> str:
     """The rejected ``mitigation_accepted``'s clause naming a downgraded fix.
     A fix is reported through the fix channel, by name: stamp nothing, and
     say how (#3039 re-run). Self-contained: <pending_action> may render
-    another action. The route is the IF_CARRIED_OUT cue's: the re-proposal
-    that registers it while the M5 licence holds, else the ref that records
-    it."""
+    another action. One route whatever the licence: the ref registers it
+    once its cause is established and records it until then (#3039 R2), so
+    it reads no licence. Never written on a hold turn, which holds
+    ``mitigation_accepted`` with the revision."""
     aid = fix.action_id
-    dated = (
-        " (accepted_fix_reported_in previous_message when they "
-        "reported it in the previous message)"
-    )
-    route = (
-        "re-propose it, with its description unchanged, as a "
-        "SolutionToAdd and set solution_accepted with "
-        f"accepted_action_ref new_index_N naming it{dated}: that "
-        "registers it as the fix"
-        if licensed
-        else f"set solution_accepted with accepted_action_ref {aid}"
-        f"{dated} to put it on record"
-    )
     return (
-        f" DIAGNOSTIC {aid} is a downgraded fix. Only if the user "
-        f"reported carrying out {aid}, {route}."
+        f" DIAGNOSTIC {aid} is a downgraded fix. Only if the user reported "
+        f"carrying out {aid}, set solution_accepted with accepted_action_ref "
+        f"{aid} (accepted_fix_reported_in previous_message when they reported "
+        "it in the previous message): that registers it as the fix once its "
+        "root cause is established, and puts the report on record until then."
     )
 
 
 def write_deferred_fix_clause(case: Case, metadata: dict[str, Any]) -> None:
     """Write the downgraded-fix clause the stage gates held back
     (``DEFERRED_FIX_CLAUSE_KEY``) on the case as it stands: for the fix
-    ``_downgraded_fix`` gives now, its route from the licence now; none when
-    it gives none (#3039 R1). Rewrites its own last text, so a later judgment
-    restates it; none follows a decided deferred acceptance
+    ``_downgraded_fix`` gives now; none when it gives none (#3039 R1).
+    Rewrites its own last text, so a later judgment restates it; none
+    follows a decided deferred acceptance
     (``_rejudge_m5_downgrades`` drops the key)."""
     held = metadata.get(DEFERRED_FIX_CLAUSE_KEY)
     notices = metadata.get("system_notices") or []
@@ -1485,11 +1475,7 @@ def write_deferred_fix_clause(case: Case, metadata: dict[str, Any]) -> None:
         return
     head, tail, written = held
     fix = _downgraded_fix(case)
-    clause = (
-        _downgraded_fix_clause(fix, _solution_cause_validated(case))
-        if fix is not None
-        else ""
-    )
+    clause = _downgraded_fix_clause(fix) if fix is not None else ""
     text = head + clause + tail
     notices[notices.index(written)] = text
     metadata[DEFERRED_FIX_CLAUSE_KEY] = (head, tail, text)
@@ -1778,8 +1764,8 @@ def _bearer_registers(
     - an M5-downgraded DIAGNOSTIC (this apply's, or an earlier bundle's at a
       replay) is the bearer only while the license is down at the decision,
       or when no SOLUTION bears the identity: the license line while it is
-      down, the downgraded line once it holds (a copy cannot register; a
-      re-proposal can).
+      down, the downgraded line once it holds (a copy cannot register at a
+      replay; its ACTION_ID registers it on a live turn, #3039 R2).
 
     ``licensed`` is the M5 license at this decision, computed once by a
     carried decision, or by a live decision made on the state the apply's
@@ -1928,11 +1914,15 @@ def decide_fix_acceptance(
     ``fixes``: the actions minted from fix entries (not WORKAROUNDs) by this
     apply and, at a replay, by its earlier bundles (``REPLAY_FIX_SLOTS_KEY``).
 
-    Step 1 resolves a fix identity; on a live turn step 2 applies the state rule
-    to its newest bearer, and a registration is justified like the first
-    (``FIX_JUSTIFICATION_KEY``). A hold turn registers nothing: it settles what
-    a hold cannot change and carries the rest, justified, on its bundle; the
-    replay applies the same state rule (``_register_carried_fix``)."""
+    A live ref naming an M5-downgraded fix on record (``registers_by_name``)
+    while ``licensed`` registers it by name (#3039 R2): the fix a restatement
+    keeps when one stands (#2105), else, once justified, that DIAGNOSTIC
+    upgraded in place (``upgrade_downgraded_fix``, INV-32), its stamp kept.
+    Otherwise step 1 resolves a fix identity; on a live turn step 2 applies
+    the state rule to its newest bearer, and a registration is justified like
+    the first (``FIX_JUSTIFICATION_KEY``). A hold turn registers nothing: it
+    settles what a hold cannot change and carries the rest, justified, on its
+    bundle; the replay applies the same state rule (``_register_carried_fix``)."""
     ref = _normalise_id_ref(getattr(m, "accepted_action_ref", None)) or None
     declared = getattr(m, "accepted_fix_reported_in", None) == "previous_message"
     if not getattr(m, "solution_accepted", False):
@@ -1960,7 +1950,7 @@ def decide_fix_acceptance(
         if held is None and licensed and ref and not ref.startswith("new_index_")
         else None
     )
-    if named is not None and _registers_by_name(case, named):
+    if named is not None and registers_by_name(case, named):
         kept = standing_fix_action(case, named.description)
         if kept is not None:
             if not _bearer_registers(
@@ -2026,7 +2016,9 @@ def _decision_reads_final_state(
 ) -> bool:
     """Whether a live ``solution_accepted`` reads the type, the downgrade or
     the licence of a fix this apply's M5 downgraded (``copies``, their ids),
-    or the licence for a superseded bearer (#3039 R1), read without a write.
+    or the licence for a superseded bearer (#3039 R1), or names an
+    M5-downgraded fix on record (``registers_by_name``, R2), read without a
+    write.
     Such a decision is made after M5's judgment, on the state the apply's
     recompute leaves (``decide_deferred_fix_acceptance``); any other is made
     at the stage gates. The bearer choice is where a copy's
@@ -2058,9 +2050,9 @@ def _decision_reads_final_state(
     if (
         ref is not None
         and not ref.startswith("new_index_")
-        and _registers_by_name(case, named)
+        and registers_by_name(case, named)
     ):
-        return True  # SPIKE (#3039 R2): a ref the named route takes
+        return True  # it may register by name, on the licence (#3039 R2)
     bearer = _newest_fix_bearer(case, fix_identity(named.description), fixes)
     return bearer is not None and (
         bearer.action_id in copies or bearer.state == "superseded"
@@ -2078,8 +2070,9 @@ def decide_deferred_fix_acceptance(
     withdrawal reads, and registered with the same side effects. Returns the
     action registered, or None.
 
-    A ``solution_accepted`` that reads a fix the same response proposes is
-    decided once (INV-32), on the state the apply's recompute leaves: the
+    A ``solution_accepted`` that reads a fix the same response proposes, or
+    that names an M5-downgraded fix on record, is decided once (INV-32), on
+    the state the apply's recompute leaves: the
     last state the response's own work produces. What that decision read is
     the turn's record: the final recompute re-types no fix of a turn that
     decided one, a fix the acceptance did not name included, and the
@@ -2180,7 +2173,9 @@ def _date_to_the_report(case: Case, target: Any, metadata: dict[str, Any]) -> No
     """Date ``target``, a live SOLUTION registration stamped this turn, to the
     previous turn: the model declared that the user reported carrying it out
     in their previous message (``accepted_fix_reported_in``, #2427). Nothing is
-    inferred from the evidence; ``registered_in_turn`` keeps this turn.
+    inferred from the evidence; ``registered_in_turn`` keeps this turn. Not
+    when the record holds the user's report of carrying it out before the
+    previous message (``reported_turn``, #3039 R2).
 
     Bounded so that no observation leaves the window that judged it. With no
     fix dated before, window 0 takes no bound (#2501): a relapse of it before
@@ -2202,11 +2197,20 @@ def _date_to_the_report(case: Case, target: Any, metadata: dict[str, Any]) -> No
         FIX_FAILED,
         carried_fix_windows,
         fix_windows,
+        reported_turn,
     )
 
     turn, previous = case.current_turn, case.current_turn - 1
     if previous < 1:
         _ignore_fix_report(case, metadata, "no_previous", turn=turn)
+        return
+    # The report on record before the previous message stays the record of
+    # when it was done (#3039 R2): the stamp's one reader in a decision.
+    reported = reported_turn(case, target)
+    if reported is not None and reported < previous:
+        _ignore_fix_report(
+            case, metadata, "reported_earlier", reported=reported, turn=turn
+        )
         return
     # The window before this fix, ending at this turn.
     judged = carried_fix_windows(case)[-2]
@@ -2368,6 +2372,8 @@ def _apply_stage_gate_side_effects(
         # "DIAGNOSTIC asks carry no lifecycle" boundary INV-33 leaves standing.
         if is_solution:
             metadata.setdefault(FIXES_ACCEPTED_KEY, []).append(target.action_id)
+            # A fix registered by name is proposed at this turn, as its
+            # verbatim re-proposal would be (#3039 R2).
             by_name = metadata.get(FIXES_UPGRADED_BY_NAME_KEY) or ()
             _retire_shadowed_diagnostic_asks(
                 case,
@@ -2614,9 +2620,13 @@ def _apply_stage_gate_signals(
                 record_reported_change(workaround, emission_turn(case, metadata)),
             )
         fix = None if stamped_now else _downgraded_fix(case)
-        deferred_clause = fix is not None and fix.action_id in copies
+        # Which fix it names is decided after M5's judgment when a copy or a
+        # deferred acceptance (a ref may register that very fix) can change it.
+        deferred_clause = fix is not None and (
+            fix.action_id in copies or DEFERRED_FIX_ACCEPTANCE_KEY in metadata
+        )
         if fix is not None and not deferred_clause:
-            notice += _downgraded_fix_clause(fix, _license_holds(case, metadata))
+            notice += _downgraded_fix_clause(fix)
         head = notice
         stab_accepted_signal = False
         if (stab_verified_signal or disposition) and (

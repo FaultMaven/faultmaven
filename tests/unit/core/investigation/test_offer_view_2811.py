@@ -28,7 +28,9 @@ recorded (INV-49). #3048: the five ``turn:cycle`` notice entries and
 wording, or, for the two prompt entries, in the hypothesis cue line (every
 entry's selection also gains the ``hypothesis_cue`` key). #3319: every
 ``prompt:`` entry whose ``steered_text`` is a cause zone's focus, which now
-ends on the relief pointer (``_RELIEF_FOCUS``), and in no other byte.
+ends on the relief pointer (``_RELIEF_FOCUS``), and in no other byte. #3039
+R2: ``turn:cycle:licence_downgraded_once_it_holds``, differing from
+``26fb9487f`` only in the refusal's route, which names the action.
 """
 
 from __future__ import annotations

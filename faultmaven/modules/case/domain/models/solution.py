@@ -280,12 +280,15 @@ class ProposedAction(BaseModel):
             "Turn the user reported carrying this action out, when that report "
             "did NOT register it as a fix: an M5/3D-downgraded DIAGNOSTIC the "
             "gate refused (INV-49, #3039). A fact of the case, written once "
-            "(the first report wins) and never cleared. It registers nothing: "
-            "no gate, fix window, liveness or outcome reader consults it; "
-            "``accepted``/``accepted_in_turn`` remain the only record of a "
-            "registered fix. Read by ``<pending_action>`` (which skips it), "
-            "``<user_changes>``, the closure line and the deferral refusal "
-            "(INV-49)."
+            "(the first report wins) and never cleared, kept when the action "
+            "later registers by name (#3039 R2). It registers nothing: no "
+            "gate, fix window or liveness consults it; ``accepted``/"
+            "``accepted_in_turn`` remain the only record of a registered fix. "
+            "Read by ``<pending_action>`` (which skips it), ``<user_changes>``, "
+            "the closure line, the deferral refusal, an attempt's "
+            "``reported_in_turn`` and one decision: an "
+            "``accepted_fix_reported_in`` previous_message is not applied "
+            "over a report older than the previous turn (INV-49)."
         ),
     )
 

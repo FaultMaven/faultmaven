@@ -41,6 +41,7 @@ from .stage_gates import (
     _solution_cause_validated,
     is_workaround_downgrade,
     record_decision,
+    registers_by_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,8 @@ def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
     run not failed; a bearer superseded by a later turn's proposal never
     blocks, and its runs count (one superseded in its own turn blocks). The
     notice names the newest run seen working, on the registered route when
-    its fix has an accepted bearer. Live cycle only, at its step 1, before
+    its fix has an accepted bearer, and by its ACTION_ID when that registers
+    it (``registers_by_name``, #3039 R2). Live cycle only, at its step 1, before
     ``_maybe_propose_deferred_close`` reads the same state."""
     if case.progress.solution_feasible != SolutionFeasible.DEFERRED:
         return
@@ -138,6 +140,7 @@ def _refuse_deferral_over_applied_fix(case: "Case", metadata: dict) -> None:
         description=" ".join((newest.description or "").split())[:200],
         turn=turn,
         accepted=key in registered,
+        by_name=registers_by_name(case, newest),
     )
 
 

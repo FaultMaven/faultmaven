@@ -224,7 +224,9 @@ def _mint_before_the_chain(case: Case) -> None:
     read through, so the cycle's record carries it. Nothing between the
     evidence (step 2) and here re-roots. Its own write point
     (``WritePoint.PRE_CHAIN``) labels a failure apart from the cycle's; the
-    failure is logged with the FAILED windows it did not mint."""
+    failure is logged with the FAILED windows it did not mint. A deferred
+    acceptance registers after this fold, so the cycle's fold mints its
+    attempt (#3039 R2)."""
     if record_case_outcome(case, at=WritePoint.PRE_CHAIN):
         return
     try:

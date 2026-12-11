@@ -524,8 +524,8 @@ async def test_2811_a_shape_4_record_is_rewritten_at_the_current_shape(
 
     assert await _run(repository) == 0
     rewritten = (await repository.get(case.case_id)).progress.outcome
-    assert CURRENT_OUTCOME_SHAPE == 8
-    assert rewritten.shape == 8
+    assert CURRENT_OUTCOME_SHAPE == 9
+    assert rewritten.shape == 9
     assert rewritten.cause.contested_root_ids == contested
 
 
@@ -552,8 +552,44 @@ async def test_3140_a_shape_6_record_takes_its_reported_turns(repository, capsys
     assert (
         saved.progress.outcome.shape,
         saved.progress.outcome.reported_change_turns,
-    ) == (8, [5])
+    ) == (9, [5])
     capsys.readouterr()
     assert await _run(repository) == 0
     assert "Have one:     1 (left alone)" in capsys.readouterr().out
     assert (await repository.get(case.case_id)).version == saved.version
+
+
+@pytest.fixture
+def named_case():
+    """#3039 R2's row-1 case, built through the engine's apply (which runs
+    its own loop), so outside the test's."""
+    from tests.unit.core.investigation.test_named_registration_3039_r2 import (
+        _named,
+        _reported,
+    )
+
+    case, x = _reported()
+    _named(case, x)
+    return case
+
+
+async def test_3039_a_shape_8_record_takes_its_attempts_reported_turn(
+    repository, named_case
+):
+    """#3039 R2: a stored shape-8 record has no ``reported_in_turn`` on its
+    attempts (it reads None); the backfill's fold sets it at shape 9."""
+    from faultmaven.modules.case.contracts import CaseOutcome
+
+    case = named_case
+    raw = compute_case_outcome(None, case, at=WritePoint.CYCLE).model_dump(mode="json")
+    raw["shape"] = 8
+    for attempt in raw["attempts"]:
+        attempt.pop("reported_in_turn")
+    case.progress.outcome = CaseOutcome.model_validate(raw)
+    await repository.save(case)
+    stored = (await repository.get(case.case_id)).progress.outcome
+    assert (stored.shape, stored.attempts[-1].reported_in_turn) == (8, None), "premise"
+
+    assert await _run(repository) == 0
+    saved = (await repository.get(case.case_id)).progress.outcome
+    assert (saved.shape, saved.attempts[-1].reported_in_turn) == (9, 4)
