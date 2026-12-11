@@ -248,9 +248,10 @@ The measurement, each choice against a measured failure
   window's, not each sample's: on CPython 3.12+ a tracer switched off or on
   re-instruments every code object at its next run, so with a tracer in
   place one more warm-up, untraced, at the smallest size takes that cost
-  once (the sizes share their code objects; one reached only at a larger
-  size pays in that size's first sample, which the figure sheds as any one
-  sample). A ``sys.monitoring`` tracer (coverage's sysmon core, opt-in on
+  once. The sizes share their code objects; one reached only at a larger
+  size pays in that size's calibration probe, which is discarded unless
+  one call alone reaches ``MIN_SAMPLE_SECONDS``, and then it is that size's
+  first sample, which the figure sheds as any one sample. A ``sys.monitoring`` tracer (coverage's sysmon core, opt-in on
   3.12 and 3.13) is not a ``sys.settrace`` function and is not paused. A
   measured function must not depend on a trace function of its own (a
   debugger's breakpoint inside it does not stop during a window).
@@ -313,6 +314,10 @@ MIN_SAMPLE_SECONDS = 0.002
 #: Upper limit on that repetition, so a function that does nothing at all
 #: cannot spin the check forever.
 MAX_CALLS_PER_SAMPLE = 1 << 16
+
+#: Whether switching a ``sys.settrace`` function off or on re-instruments
+#: each code object at its next run (CPython 3.12+; module docstring).
+_RETRACE_REINSTRUMENTS = sys.version_info >= (3, 12)
 
 #: How far each per-size figure may be off, as a fraction of itself, before a
 #: reading can FAIL a call. On the CI probe the figure's error was 9.4% at
@@ -506,7 +511,7 @@ def _measure_window(
     tracer = sys.gettrace()
     sys.settrace(None)  # the function, not a tracer on it (module docstring)
     try:
-        if tracer is not None and sys.version_info >= (3, 12):
+        if tracer is not None and _RETRACE_REINSTRUMENTS:
             # Toggling a tracer re-instruments each code object at its next
             # run: here, not in a sample.
             fn(payloads[0])

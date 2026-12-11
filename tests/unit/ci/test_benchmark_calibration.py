@@ -3079,7 +3079,8 @@ def _procedure(fixed: float, linear: float, quadratic: float) -> str:
 def test_a_sample_measures_the_function_not_a_tracer_on_it():
     """#3327: a trace function (coverage's, on CI) charges every Python line.
     It sees each size once, from the window's warm-up, so coverage records
-    every size's lines; no sample runs under it; it is given back after."""
+    every size's lines; no sample runs under it; it is given back after.
+    The counting tracer stands in for coverage's for this test only."""
     from tests.wallclock import growth
 
     called = []
@@ -3100,7 +3101,6 @@ def test_a_sample_measures_the_function_not_a_tracer_on_it():
             lambda size: size,
             small=1000,
             max_escalations=0,
-            undecided_repeats=0,
         )
         restored = sys.gettrace() is tracer
     finally:
@@ -3111,22 +3111,19 @@ def test_a_sample_measures_the_function_not_a_tracer_on_it():
 
 
 @pytest.mark.parametrize(
-    "version, traced, warm_ups",
-    [
-        ((3, 11, 0), True, 3),
-        ((3, 12, 0), True, 4),
-        ((3, 12, 0), False, 3),
-    ],
+    "reinstruments, traced, extra",
+    [(False, True, 0), (True, True, 1), (True, False, 0)],
 )
 def test_a_toggled_tracer_is_re_instrumented_before_the_samples(
-    monkeypatch, version, traced, warm_ups
+    monkeypatch, reinstruments, traced, extra
 ):
     """#3327: on CPython 3.12+ a tracer switched off re-instruments each code
-    object at its next run, so with a tracer in place one untraced warm-up at
-    the smallest size runs before the first calibration; with none, or before
-    3.12, the traced warm-up at each size is all."""
-    import types
+    object at its next run, so with a tracer in place one warm-up at the
+    smallest size, untraced, runs before the first calibration; with none, or
+    before 3.12, the traced warm-up at each size is all.
 
+    A tracer already in place (coverage's, under ``--cov``) is the one the
+    window pauses, so coverage keeps recording this test."""
     from tests.wallclock import growth
 
     calls = []
@@ -3135,35 +3132,30 @@ def test_a_toggled_tracer_is_re_instrumented_before_the_samples(
 
     def calibrate(fn, payload):
         if not before_calibration:
-            before_calibration.append(len(calls))
+            before_calibration.extend(calls)
         return real_calibrate(fn, payload)
 
     def measured(n):
-        calls.append(n)
+        calls.append((n, sys.gettrace() is not None))
         return sum(range(n))
 
-    monkeypatch.setattr(
-        growth,
-        "sys",
-        types.SimpleNamespace(
-            version_info=version, gettrace=sys.gettrace, settrace=sys.settrace
-        ),
-    )
+    monkeypatch.setattr(growth, "_RETRACE_REINSTRUMENTS", reinstruments)
     monkeypatch.setattr(growth, "_calibrate", calibrate)
     original = sys.gettrace()
-    sys.settrace((lambda frame, event, arg: None) if traced else None)
+    if traced and original is None:
+        sys.settrace(lambda frame, event, arg: None)
+    elif not traced:
+        sys.settrace(None)
     try:
-        growth.measure_growth(
-            measured,
-            lambda size: size,
-            small=1000,
-            max_escalations=0,
-            undecided_repeats=0,
+        reading = growth.measure_growth(
+            measured, lambda size: size, small=1000, max_escalations=0
         )
     finally:
         sys.settrace(original)
 
-    assert before_calibration == [warm_ups]
+    sizes = list(reading.sizes)
+    expected = [(size, traced) for size in sizes] + [(sizes[0], False)] * extra
+    assert before_calibration == expected
 
 
 def _noisy(seconds, errors):
