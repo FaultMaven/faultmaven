@@ -178,10 +178,10 @@ _JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF123ghiJKL456mno"
 
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_token_glued_to_a_key_is_redacted_further_by_a_second_pass(name):
-    """Named limit, ruling 9's second shape (#3273), older than S2: a
-    provider token glued to the next key reads as two values, and a second
-    pass reads the two placeholders as one. It only redacts more; a fix that
-    keeps a token's one placeholder (#1980) cannot cure it."""
+    """Named limit beside ruling 9 (#3273), older than S2: a provider token
+    glued to the next key reads as two values, the token keeping its own
+    span (#1980), and a second pass reads the two placeholders as one. It
+    only redacts more, and a third pass changes nothing."""
     patterns = _SETS[name]
     text = f'pwd:{_JWT}token="}}'
     assert _read(text, patterns) == [f"{_JWT}token=", '"}']
