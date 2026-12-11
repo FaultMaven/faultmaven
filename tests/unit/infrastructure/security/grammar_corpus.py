@@ -421,17 +421,17 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
     and a ``\\`` directly before a quote that starts one.
 
     Named limit (#3289): an escaped closing quote (``\\"``, and a JSON
-    ``\\n`` after it) is not an edge. On stored and generated text
-    (``grammar_bar diff --stored``, the fuzz), where this set is the whole
-    excuse, a reading that leaves one in clear is charged with a lost
-    character: ``diff`` fails, and the loss is stated for a person to read.
-    On a corpus row ``closed_value_loss`` excuses a reading that ends at an
-    escaped closing quote; a loss it does not excuse is named with
-    ``grammar_bar capture --accept-loss CRC=REASON``. Three rules that
-    mirrored the opener's escape onto a closer were measured (#3294's delta,
-    #3375, #3376), and each read a value's own quote as its closer in some
-    grammar (an escaped, doubled or backtick-escaped quote, or a quoted
-    key's)."""
+    ``\\n`` after it) is not an edge. Where this set is the whole excuse, a
+    reading that leaves one in clear is charged with a lost character: on
+    ``grammar_bar diff --stored`` text that fails ``diff``; on the fuzz it
+    is printed and fails nothing. On a corpus row ``closed_value_loss``
+    excuses a reading that ends at an escaped closing quote; a loss it does
+    not excuse can be named with ``grammar_bar capture --accept-loss`` so
+    ``capture`` writes the baseline, but ``diff`` still fails on it and the
+    PR states it. Three rules that mirrored the opener's escape onto a
+    closer were measured (#3294's delta, #3375, #3376), and each read a
+    value's own quote as its closer in some grammar (an escaped, doubled or
+    backtick-escaped quote, or a quoted key's)."""
     edges: Set[int] = set()
     for span in spans:
         end = span.end
