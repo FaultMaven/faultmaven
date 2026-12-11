@@ -261,7 +261,10 @@ def _cells() -> Iterator[Tuple[str, str]]:
 #: template or command that renders a literal, in a URL's password and an
 #: ``x-oauth-basic`` user, bare and after a listed provider prefix, beside
 #: placeholders of the same shapes that render a reference (Helm values, a
-#: ``printf`` of one, a file read).
+#: ``printf`` of one, a file read), and placeholders whose quoted string names
+#: a key, file, template or message rather than the value (``index``,
+#: ``include``, ``required``, ``lookup``, ``env``, a subscript,
+#: ``.Files.Get``), is empty or only a printf verb, or sits in an angle form.
 H32 = "0123456789abcdef" * 2
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0."
 PEM = "-----BEGIN RSA PRIVATE KEY-----\n{t}\n-----END RSA PRIVATE KEY-----"
@@ -339,10 +342,20 @@ SHAPES: Dict[str, Tuple[List[str], List[str], List[str]]] = {
         ["https://u:{t}@h", "https://{t}:x-oauth-basic@github.com",
          "https://u:sk-{t}@h", "https://sk-{t}:x-oauth-basic@github.com"],
         ["{{token}}", "<password>", "{{.Values.pw}}", "{{.Values.pw|quote}}",
-         '{{printf"%s".Values.pw}}', "<$(cat${IFS}s)>"],
+         '{{printf"%s".Values.pw}}', "<$(cat${IFS}s)>",
+         '{{index.Values"pw"}}', '{{include"x.tpl".}}', '{{required"msg".Values.pw}}',
+         "{{lookup('env','DB_PASSWORD')}}", '{{env"DB_PASSWORD"}}', '{{secrets["pw"]}}',
+         '{{.Files.Get"secret.txt"}}', '{{index.Values(printf"%s""key")}}',
+         '{{.Values.pw|default""}}', '{{""|default.Values.pw}}', '{{"%s"}}', '{{""}}',
+         '<"hunter2">'],
         ['{{"hunter2"}}', '{{.Values.pw|default"s3cret"}}', '{{printf"hunter2"}}',
          "{{'hunter2'}}", "<$(echo${IFS}hunter2)>", "<`printf${IFS}hunter2`>",
-         "<`cat${IFS}s`>"],
+         "<`cat${IFS}s`>",
+         '{{default"s3cret".Values.pw}}', "{{pw|default('s3cret')}}", '{{print"hunter2"}}',
+         '{{println"hunter2"}}', '{{printf"%s""hunter2"}}', '{{"hunter2"|b64enc}}',
+         '{{("hunter2")}}', '{{\\"hunter2\\"}}',
+         '{{required"msg".Values.pw|default"s3cret"}}', "{{`hunter2`}}",
+         '<{{"hunter2"}}>'],
     ),
 }  # fmt: skip
 
