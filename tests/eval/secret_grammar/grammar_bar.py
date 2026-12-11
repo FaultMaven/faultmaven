@@ -704,7 +704,9 @@ _ACCEPTED = {"k": "key", "s": "separator", "g": "glue", "c": "command word"}
 #: of the three twins. It extends to a value's own delimiters (7508280284): a
 #: lost opening or closing quote (``_a_delimiter``) clear on main under two
 #: twins, whose value stays covered and whose text fails in no new replace
-#: shape (``_edges_hold``), main's own "Not yet (#3257)".
+#: shape (``_edges_hold``). A closing quote is main's own named limit on a
+#: swallowed key (``case-scoped-pii-redaction.md``, #3257); an opening quote's
+#: excuse rests on ruling 7508280284 alone.
 _TWINS = ("user_token", "api_key", "user_password2")
 _FLAG_TWINS = ("token", "api-key", "password")
 
