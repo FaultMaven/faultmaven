@@ -151,6 +151,22 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.14.0",
+        level="MINOR",
+        title=(
+            "`POST /knowledge/search` with a vector store applies `category`, "
+            "`tags` and `rank_by=priority` from each document's record, and "
+            "each result reports that record's `category`, `tags` and "
+            "`priority`; without a vector store `category` now narrows too."
+        ),
+        body=r"""The vector route ignored `category` and `rank_by`, read `tags` from the
+indexed chunk, and reported `document_type` as the `category` and `normal` as
+every `priority`. It now narrows the vector query itself to the documents whose
+record matches, so a small category ranked below the store's other hits is
+still found, and it answers the same as the vectorless route. A filter no
+document matches answers zero results. The response's shape is unchanged.""",
+    ),
+    ContractChange(
         version="16.13.0",
         level="MINOR",
         title=(
