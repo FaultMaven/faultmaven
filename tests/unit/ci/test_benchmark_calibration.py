@@ -3100,13 +3100,14 @@ def test_a_sample_measures_the_function_not_a_tracer_on_it():
             measured,
             lambda size: size,
             small=1000,
+            step=8,
             max_escalations=0,
         )
         restored = sys.gettrace() is tracer
     finally:
         sys.settrace(original)
 
-    assert called == list(reading.sizes), called
+    assert called == [1000, 8000, 64000] == list(reading.sizes), called
     assert restored
 
 
@@ -3127,12 +3128,11 @@ def test_a_toggled_tracer_is_re_instrumented_before_the_samples(
     from tests.wallclock import growth
 
     calls = []
-    before_calibration = []
+    at_calibration = []  # the calls made so far, at each calibration's start
     real_calibrate = growth._calibrate
 
     def calibrate(fn, payload):
-        if not before_calibration:
-            before_calibration.extend(calls)
+        at_calibration.append(list(calls))
         return real_calibrate(fn, payload)
 
     def measured(n):
@@ -3147,15 +3147,20 @@ def test_a_toggled_tracer_is_re_instrumented_before_the_samples(
     elif not traced:
         sys.settrace(None)
     try:
-        reading = growth.measure_growth(
-            measured, lambda size: size, small=1000, max_escalations=0
+        growth.measure_growth(
+            measured, lambda size: size, small=1000, step=8, max_escalations=0
         )
     finally:
         sys.settrace(original)
 
-    sizes = list(reading.sizes)
-    expected = [(size, traced) for size in sizes] + [(sizes[0], False)] * extra
-    assert before_calibration == expected
+    sizes = [1000, 8000, 64000]
+    warm_ups = [(size, traced) for size in sizes] + [(sizes[0], False)] * extra
+    assert len(at_calibration) == 3 and at_calibration[0] == warm_ups
+    for size, before, after in zip(sizes, at_calibration, at_calibration[1:]):
+        # between two calibrations, only the earlier size's untraced calls
+        between = after[len(before) :]
+        assert after[: len(before)] == before and between, between
+        assert set(between) == {(size, False)}, between
 
 
 def _noisy(seconds, errors):
