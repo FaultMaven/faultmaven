@@ -538,6 +538,9 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_ME + "response_application.py", "_mint_before_the_chain"): {
         "record_case_outcome": 1
     },
+    # #3039 R1: M5 judged again on the turn's final state, beside the
+    # withdrawal, on the predicate the withdrawal reads.
+    (_ME + "response_application.py", "_rejudge_m5_types"): {"solution_licence_leg": 1},
     (_ME + "response_application.py", "_reclassify_premature_causal_absence"): {
         "cause_work_accepted": 1,
         "cause_work_staged": 1,
@@ -765,7 +768,7 @@ FIELD_READS: dict[tuple[str, str], dict[str, int]] = {
     (_INV + "cause_identification.py", "cause_identification_leg"): {
         "cause_identification_held_open": 1
     },
-    (_ME + "response_application.py", "ResponseApplier._apply_investigation_updates"): {
+    (_ME + "response_application.py", "m5_downgrade_reason"): {
         "cause_identification_held_open": 1
     },
     (_SG, "_withdraw_unlicensed_solution_offers"): {
@@ -859,9 +862,10 @@ HELD_OPEN_FLAG_INPUTS: dict[tuple[str, str], str] = {
     "fold: the in-cycle deciders (M5, readiness, the offer lapse) read the last "
     "recompute's flag. Inside a fold it reads the fold's seeded value "
     "(seeded_identification_held_open)",
-    (_ME + "response_application.py", "ResponseApplier._apply_investigation_updates"): (
-        "an in-cycle reader of the last recompute's flag, before the turn's "
-        "recompute; switching it changes in-cycle text"
+    (_ME + "response_application.py", "m5_downgrade_reason"): (
+        "an in-cycle reader of the last recompute's flag: at the mint, then "
+        "after the apply's recompute and the final one (#3039 R1); switching "
+        "it changes in-cycle text"
     ),
     (_SG, "_withdraw_unlicensed_solution_offers"): "the withdrawal notice's "
     "held_open, rendered only when no outcome can be read",
