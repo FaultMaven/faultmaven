@@ -515,14 +515,15 @@ def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:
 
 def tokenizes(line: str) -> bool:
     """Whether ``line`` tokenizes under one quote form at one escape level
-    (#3272 ruling 4, change 4(b); #3355): read once at the escape depth of its
-    first quote, every quote of that depth pairs (``'…'`` literal, ``"…"``
-    with backslash pairs) and no quote of another depth lies outside a pair.
-    At depth ``d`` (JSON-escaped ``d`` times) a quote after a run of ``r``
-    backslashes stands for one after ``n`` at depth 0: ``r = 2**d * (n + 1) -
-    1`` for ``"``, ``r = 2**d * n`` for ``'`` (JSON leaves it unescaped); it is
-    of that depth when ``n`` is whole, and opens or closes when ``n`` is even.
-    A line with no quote tokenizes."""
+    (#3355): at some escape depth, from 0 to the deepest any of its quotes
+    implies, read once at that depth, every quote of that depth pairs
+    (``'…'`` literal, ``"…"`` with backslash pairs) and no quote of another
+    depth lies outside a pair. At depth ``d`` (JSON-escaped ``d`` times) a
+    quote after a run of ``r`` backslashes stands for one after ``n`` at
+    depth 0: ``r = 2**d * (n + 1) - 1`` for ``"``, ``r = 2**d * n`` for ``'``
+    (JSON leaves it unescaped); it is of that depth when ``n`` is whole, and
+    opens or closes when ``n`` is even. A ``'`` with no backslash is of every
+    depth, so it never fixes the depth. A line with no quote tokenizes."""
 
     def run(at: int) -> int:
         start = at
@@ -530,35 +531,38 @@ def tokenizes(line: str) -> bool:
             start -= 1
         return at - start
 
-    quotes = [(i, c, run(i)) for i, c in enumerate(line) if c in "\"'"]
-    if not quotes:
-        return True
-    _, first, r = quotes[0]
-    depth = 0
-    if first == '"':
-        while (r + 1) % 2 ** (depth + 1) == 0:
+    quotes = [(c, run(i)) for i, c in enumerate(line) if c in "\"'"]
+
+    def at_depth(depth: int) -> bool:
+        scale = 2**depth
+
+        def literal(char: str, r: int) -> "int | None":
+            """``n``, the backslashes before the quote at depth 0; None when
+            the quote is of another depth."""
+            whole = r + 1 if char == '"' else r
+            if whole % scale:
+                return None
+            return whole // scale - (char == '"')
+
+        open_quote = ""
+        for char, r in quotes:
+            n = literal(char, r)
+            if open_quote == "'":
+                if char == "'" and n is not None:
+                    open_quote = ""
+            elif open_quote == '"':
+                if char == '"' and n is not None and n % 2 == 0:
+                    open_quote = ""
+            elif n is None or n % 2:
+                return False
+            else:
+                open_quote = char
+        return not open_quote
+
+    deepest = 0
+    for char, r in quotes:
+        whole, depth = (r + 1 if char == '"' else r), 0
+        while whole and whole % 2 ** (depth + 1) == 0:
             depth += 1
-    scale = 2**depth
-
-    def literal(char: str, r: int) -> "int | None":
-        """``n``, the backslashes before the quote at depth 0; None when the
-        quote is of another depth."""
-        whole = r + 1 if char == '"' else r
-        if whole % scale:
-            return None
-        return whole // scale - (char == '"')
-
-    open_quote = ""
-    for _, char, r in quotes:
-        n = literal(char, r)
-        if open_quote == "'":
-            if char == "'" and n is not None:
-                open_quote = ""
-        elif open_quote == '"':
-            if char == '"' and n is not None and n % 2 == 0:
-                open_quote = ""
-        elif n is None or n % 2:
-            return False
-        else:
-            open_quote = char
-    return not open_quote
+        deepest = max(deepest, depth)
+    return any(at_depth(depth) for depth in range(deepest + 1))

@@ -26,7 +26,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     find_redaction_spans,
     redact_spans,
 )
-from tests.eval.secret_grammar.grammar_bar import _commands
+from tests.eval.secret_grammar.grammar_bar import _commands, loss_classes
 from tests.unit.infrastructure.security.grammar_corpus import (
     covered,
     failing_shapes,
@@ -40,6 +40,10 @@ _SETS = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}
 
 def _read(text: str, patterns) -> list:
     return [text[s.start : s.end] for s in find_redaction_spans(text, patterns)]
+
+
+def _spans(pairs: list) -> list:
+    return [type("S", (), {"start": a, "end": b}) for a, b in pairs]
 
 
 #: A later attempt inside an earlier read (R3): each reads what main read, or
@@ -166,60 +170,108 @@ _LC_LOST = '\\\\\\"}]'
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_closed_values_delimiters_through_a_merged_read_are_l_c(name):
     patterns = _SETS[name]
-    main = [type("S", (), {"start": a, "end": b}) for a, b in _LC_MAIN[name]]
+    main = _spans(_LC_MAIN[name])
     lost = covered(main) - covered(find_redaction_spans(_LC, patterns))
     assert "".join(_LC[i] for i in sorted(lost)) == _LC_LOST
     assert not tokenizes(_LC)
     assert failing_shapes(_LC, patterns, redact_spans) == []
 
 
-#: A run through an unclosed escaped quote, on a line at two escape depths:
-#: main read ``\\\"no 1234[<JWT>\\\n<pw>)]sh -c \"password2:]-p\"[`` as one
-#: run; it is now read as its parts (``\\\"no``, the JWT, ``]-p\"[``) and
-#: what lies between them stays clear. A password in that slot is read whole,
-#: as on main (``_SPLIT_CONTROL``).
+#: The word-end rows (``_LIMITS``' last two) are the word-end limit: main
+#: reads `Q r` from the first client, and neither grammar reads it from the
+#: redirect-form start. Main's readings (b0708134f), by the suffix read, the
+#: same in both sets; a suffix not pinned here fails the test.
+_WORD_END_MAIN = {
+    _LIMITS[4]: [(51, 54)],
+    _LIMITS[4][_LIMITS[4].index('mysql"<x') :]: [],
+    _LIMITS[5]: [(56, 59)],
+    _LIMITS[5][_LIMITS[5].index('mysql\\"<x') :]: [],
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("text", _LIMITS[4:])
+def test_a_word_end_row_is_the_word_end_limit(name, text):
+    patterns = _SETS[name]
+
+    def main(t):
+        return _spans(_WORD_END_MAIN[t])
+
+    def head(t):
+        return find_redaction_spans(t, patterns)
+
+    old, new = main(text), head(text)
+    gone = covered(old) - covered(new)
+    assert gone
+    assert loss_classes(secret_patterns, text, old, new, gone, main, head) == [
+        "word-end limit"
+    ]
+
+
+#: Seed 12's L-C row, and main's span of it (b0708134f), in both sets.
+_LC_SEED_12 = 'mysql -p3306 \\\\\\"-p PASSWORD=\\\\\\"q r\\\\\\" root'
+_LC_SEED_12_MAIN = [(29, 40)]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize(
+    "text, pinned",
+    [(_LC, _LC_MAIN), (_LC_SEED_12, {n: _LC_SEED_12_MAIN for n in _SETS})],
+)
+def test_an_l_c_row_is_a_closed_value_past_an_unpaired_quote(name, text, pinned):
+    old = _spans(pinned[name])
+    new = find_redaction_spans(text, _SETS[name])
+    gone = covered(old) - covered(new)
+    assert gone
+
+    def unread(t):  # L-C reads no suffix
+        raise AssertionError(t)
+
+    classes = loss_classes(secret_patterns, text, old, new, gone, unread, unread)
+    assert classes == ["closed value past an unpaired quote"]
+
+
+#: A run through an unclosed escaped quote, on a line at two escape depths
+#: (the critique family, seed 6), and its reductions with a password in the
+#: slot, each with main's spans (b0708134f), the same in both sets. At the
+#: decoded level a JSON `\\n` is a `\`-newline, past which the quote after
+#: `secret` closes: it is neither closed on its line nor unpaired, so the
+#: read stops there, as main's does, and the raw read takes the run whole.
 _SPLIT = (
     "mysql -u root password2 = ]yes\\\\n[REDACTED:password]'$(cat&?[-p!]export"
     ' secret\\": ;/home/app -p\\\\\\"no 1234[eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.'
     'abcdefghij\\\\\\n<pw>)]sh -c \\"password2:]-p\\"[ '
 )
-_SPLIT_CONTROL = _SPLIT.replace(
-    "no 1234[eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij\\\\\\n<pw>)]",
-    "correct horse ",
-)
-#: Main's spans of ``_SPLIT`` (b0708134f), the same in both sets.
 _SPLIT_MAIN = [(26, 71), (82, 92), (95, 188)]
-
-
-def _runs(text: str, at: set) -> list:
-    runs: list = []
-    for i in sorted(at):
-        if runs and runs[-1][1] == i:
-            runs[-1] = (runs[-1][0] + text[i], i + 1)
-        else:
-            runs.append((text[i], i + 1))
-    return [run for run, _ in runs]
+_SPLIT_ROWS = [
+    (_SPLIT, _SPLIT_MAIN),
+    ('mysql secret\\": ;x -p\\\\\\"correct horse\\\\\\ndb\\"', [(16, 18), (21, 46)]),
+    (
+        'mysql secret\\": ;x -p\\\\\\"correct horse\\\\\\nx \\"y\\"',
+        [(16, 18), (21, 49)],
+    ),
+    (
+        'mysql secret\\": ;/home/app -p\\\\\\"no S3cretQ9 x\\\\\\n<pw>)]sh -c '
+        '\\"password2:]-p\\"[ ',
+        [(16, 26), (29, 80)],
+    ),
+]
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_run_through_an_unclosed_escaped_quote_is_read_as_its_parts(name):
+@pytest.mark.parametrize("text, main", _SPLIT_ROWS)
+def test_a_run_through_an_unclosed_escaped_quote_is_read_whole(name, text, main):
     patterns = _SETS[name]
-    main = [type("S", (), {"start": a, "end": b}) for a, b in _SPLIT_MAIN]
-    spans = find_redaction_spans(_SPLIT, patterns)
-    lost = covered(main) - covered(spans)
-    assert _runs(_SPLIT, lost) == [" 1234[", '\\\\\\n<pw>)]sh -c \\"password2:']
-    read = _read(_SPLIT, patterns)
-    assert '\\\\\\"no' in read and ']-p\\"[' in read
-    assert "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij" in read
-    assert not tokenizes(_SPLIT)
-    assert failing_shapes(_SPLIT, patterns, redact_spans) == []
-    control = _read(_SPLIT_CONTROL, patterns)
-    assert control[-1] == '\\\\\\"correct horse sh -c \\"password2:]-p\\"['
+    assert (
+        covered(_spans(main)) - covered(find_redaction_spans(text, patterns)) == set()
+    )
+    assert failing_shapes(text, patterns, redact_spans) == []
 
 
 def test_a_quote_is_closed_or_unpaired_never_both():
-    """At every quote of a line holding no attempt start, exactly one of the
-    closed quoted word and the unpaired quote matches: one quote grammar."""
+    """At every quote of a line holding no attempt start (nor a `\\`-newline),
+    exactly one of the closed quoted word and the unpaired quote matches: one
+    quote grammar."""
     start = re.compile(
         secret_patterns._MYSQL_CLIENT + r"""(?:["']?+(?=[ \t]|\\\r?\n)|["'](?=[<>]))"""
     )

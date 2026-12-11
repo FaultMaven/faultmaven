@@ -410,7 +410,7 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
 #: and JSON member literal (the opened string's tail and its bare key's word
 #: start included), which change the extent every keyed pattern reads.
 #: Moves only with a change to a pattern main reads, never with an added one.
-MAINS_DIGEST = "7ba7fb120e0387b8a6e4de224490dc930e818aff4b1838c0c796ad89cc40a781"
+MAINS_DIGEST = "588c9a05f3889eee9ef118c30eef061d973017d118238533539a20d7fc3b4b55"
 
 
 def _added(patterns) -> tuple:

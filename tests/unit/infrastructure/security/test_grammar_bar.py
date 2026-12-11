@@ -862,17 +862,23 @@ def _escaped(text: str, depth: int) -> str:
         ('mysql -e "token: x" " -pS3cret', False),
         ("mysql \"-p'no way out' -pOther db", False),
         ('"a" \\"b', False),  # an escaped quote outside a pair
+        # A `'` with no backslash is of every depth: it never fixes the depth.
+        ("mysql -e 'x' -p\"a b\"", True),
+        ("'a' \"b\"", True),
+        ('\'x \\" y\' "b"', True),
+        ('it\'s "b"', False),
+        ("'a' \"b", False),
     ],
 )
 def test_a_line_tokenizes_under_one_quote_form_at_one_escape_level(line, whole, depth):
-    """``tokenizes`` (#3355): read once at its first quote's escape depth,
-    a line tokenizes as its unescaped form does, at every depth."""
+    """``tokenizes`` (#3355): read once at some escape depth, a line
+    tokenizes as its unescaped form does, at every depth."""
     assert tokenizes(_escaped(line, depth)) is whole
 
 
 def test_a_line_mixing_escape_depths_does_not_tokenize():
-    """A quote of the first quote's depth pairs; one of another depth
-    outside a pair does not, nor does a deeper one that cannot open."""
+    """At no depth do all the quotes pair: one of another depth outside a
+    pair does not tokenize, nor does a deeper one that cannot open."""
     inner = _escaped('"a b"', 1)  # `\"a b\"`
     assert tokenizes('{"log": "' + inner + '"}')  # the inner pair is content
     assert not tokenizes(inner + ' "x')  # a depth-0 quote outside a pair
@@ -880,42 +886,75 @@ def test_a_line_mixing_escape_depths_does_not_tokenize():
     assert tokenizes("")
 
 
-def _class_of(text: str, read: str, kept: str = "") -> list:
-    """``loss_classes`` of main reading ``read`` in ``text``, the reading
-    keeping only ``kept`` of it."""
-    span = _at(text, read)
-    gone = set(range(span.start, span.end))
-    if kept:
-        gone -= set(range(text.index(kept), text.index(kept) + len(kept)))
-    return grammar_bar.loss_classes(secret_patterns, text, [span], gone)
+def _reader(part: str, only_from: str = ""):
+    """A stub grammar: it covers ``part``, where it first occurs, in a text
+    that starts with ``only_from``, else nothing."""
+
+    def read(text: str) -> list:
+        if not part or part not in text or not text.startswith(only_from):
+            return []
+        return [_at(text, part)]
+
+    return read
 
 
-def test_a_fuzz_loss_is_classed_or_unclassed():
-    """``loss_classes`` (#3355): edge delimiters alone; a line that does not
-    tokenize; a value after a client's quote glued to `<` or `>`, escaped or
-    not, the word-end limit; anything else unclassed."""
-    assert _class_of('mysql -pS3cret"', 'S3cret"', "S3cret") == ["edge delimiters"]
-    assert _class_of("mysql -u x -pS3cret", "S3cret") == []
-    assert _class_of('mysql "x -pS3cret', "S3cret") == ["does not tokenize"]
-    assert _class_of('mysql"<x y" -pS3cret', "S3cret") == ["word-end limit"]
-    escaped = _escaped('mysql"<x y" -pS3cret', 1)
-    assert _class_of(escaped, "S3cret") == ["word-end limit"]
-    # The start must come before the loss on its line.
-    assert _class_of('mysql -pS3cret y" mysql"<x', "S3cret") == []
-    assert _class_of('mysql"<x\nmysql -pS3cret', "S3cret") == []
-    assert _class_of('mysql"<x -pS3cret', "S3cret") == [
-        "does not tokenize",
-        "word-end limit",
-    ]
+#: ``loss_classes`` rows (#3355, the review ruling's section 1): a text, what
+#: main covers (only in a text starting with the last element, if given),
+#: what head covers, and the classes.
+_LOSS_CLASS_ROWS = [
+    ('mysql -pS3cret"', 'S3cret"', "S3cret", "", ["edge delimiters"]),
+    ("mysql -u x -pS3cret", "S3cret", "", "", []),
+    # Main read `S3cret` from an earlier client, stepping over the start.
+    ('mysql -u x mysql"<x y" -pS3cret', "S3cret", "", "mysql -u", ["word-end limit"]),
+    (
+        _escaped('mysql -u x mysql"<x y" -pS3cret', 1),
+        "S3cret",
+        "",
+        "mysql -u",
+        ["word-end limit"],
+    ),
+    # Main reads it from the start itself, so the start reads it: no class.
+    ("echo 'mysql'>log; mysql -u root -pS3cret", "S3cret", "", "", []),
+    ('mysql"<x y" -pS3cret', "S3cret", "", "", []),  # no earlier client
+    ('mysql -pS3cret y" mysql"<x', "S3cret", "", "", []),  # the start is after
+    ('mysql"<x\nmysql -pS3cret', "S3cret", "", "", []),  # on another line
+    # Only the closing quote after a value read as closed, past an unpaired
+    # quote, is lost: L-C.
+    (
+        'mysql "x -p\\"S3cret\\"',
+        'S3cret\\"',
+        "S3cret",
+        "",
+        ["closed value past an unpaired quote"],
+    ),
+    ("mysql -u root -pS3cret # it's", "S3cret", "", "", []),
+    ('mysql "x -pS3cret', "S3cret", "", "", []),  # a value character
+    ('mysql -p\\"S3cret\\"', 'S3cret\\"', "S3cret", "", []),  # it tokenizes
+    ('mysql "x -p"S3 cret"', 'S3 cret"', "S3", "", []),  # a value character
+]
+
+
+@pytest.mark.parametrize("text, main, head, only_from, classes", _LOSS_CLASS_ROWS)
+def test_a_fuzz_loss_is_classed_or_unclassed(text, main, head, only_from, classes):
+    """``loss_classes`` (#3355): edge delimiters alone; the word-end limit;
+    a closed value past an unpaired quote (L-C); anything else unclassed."""
+    read_base, read_head = _reader(main, only_from), _reader(head)
+    old, new = read_base(text), read_head(text)
+    gone = covered(old) - covered(new)
+    assert gone
+    found = grammar_bar.loss_classes(
+        secret_patterns, text, old, new, gone, read_base, read_head
+    )
+    assert found == classes
 
 
 def test_an_unclassed_fuzz_loss_fails_the_diff(capsys):
     """In a fuzz family (``classed``) an unclassed loss fails the run and is
     printed UNCLASSED; a classed one is printed with its class and does not."""
-    lost, kept = "mysql -u x -pS3cret", 'mysql "x -pS3cret'
+    lost, kept = "mysql -u x -pS3cret", 'mysql -u x mysql"<x y" -pS3cret'
 
     def base_spans(t, patterns):
-        return [_at(t, "S3cret")]
+        return [_at(t, "S3cret")] if t.startswith("mysql -u") else []
 
     base = types.SimpleNamespace(
         SECRET_PATTERNS=SECRET_PATTERNS,
@@ -931,6 +970,6 @@ def test_an_unclassed_fuzz_loss_fails_the_diff(capsys):
         redact_spans=redact_spans,
     )
     assert not grammar_bar._compare(base, head, [(kept, kept, None)], True, True)
-    assert "(does not tokenize)" in capsys.readouterr().out
+    assert "(word-end limit)" in capsys.readouterr().out
     assert grammar_bar._compare(base, head, [(lost, lost, None)], True, True)
     assert f"lost: {lost!r} (UNCLASSED)" in capsys.readouterr().out

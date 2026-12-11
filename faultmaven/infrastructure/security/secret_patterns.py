@@ -1060,8 +1060,9 @@ _QUOTED_WORD = rf"""(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'(?:{_N}[^'\r\n])*+'
 #: A quote that does not close on its line: the complement of
 #: ``_QUOTED_WORD``'s own bodies (``_DQ``; `'` has no escape), so one quote
 #: grammar decides (#3355). It is a run character of the word: `mysql "x
-#: -pS3cret` reads `S3cret`, and so does `mysql -e "x" " -pS3cret`.
-_UNPAIRED_QUOTE = rf"""(?:"(?!(?:{_DQ})*+")|'(?![^'\r\n]*+'))"""
+#: -pS3cret` reads `S3cret`, and so does `mysql -e "x" " -pS3cret`. A `"`
+#: closing past a `\`-newline is neither, so the read stops there, as main's.
+_UNPAIRED_QUOTE = rf"""(?:"(?!(?:{_DQ}|\\\r?\n)*+")|'(?![^'\r\n]*+'))"""
 #: One word of the command: a quoted argument, read whole, an unpaired quote,
 #: or a run to a blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes
 #: the next character (`\"` is no quote). Never a glued `-p…` unless

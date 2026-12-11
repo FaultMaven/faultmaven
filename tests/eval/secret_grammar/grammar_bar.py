@@ -45,7 +45,8 @@ still makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any
 other value loss in the corpus or stored text, or on a corpus or stored
 text failing in a replace shape it did not fail in with ``--base``'s
 grammar. Fuzz findings are printed for the PR to list, each loss with its
-classes (``loss_classes``), counted apart by whether the text tokenizes
+classes (``loss_classes``: edge delimiters, the word-end limit, a closed
+value past an unpaired quote), counted apart by whether the text tokenizes
 (``grammar_corpus.tokenizes``); a fuzz loss with no class fails. The ``words``
 family (#3276) runs on its own seeds (``--words`` replaces them,
 ``WORD_SEEDS`` when it is not given), in up to four processes, and fails on
@@ -665,31 +666,87 @@ def _stored(directories: list) -> list:
 #: `>` (`mysql"<dump.sql`), which ends a command word (#3355); escaped as a
 #: JSON string escapes it (`mysql\"<x`), where the decoded levels read it.
 _REDIRECT_START = r"""\\*["'][<>]"""
+#: What may follow a closed value's closing quote: quotes, backslashes and
+#: closing punctuation.
+_CLOSE_RUN = corpus._CLOSERS + "\\`\u201d\u2019"
 
 
-def loss_classes(base, text: str, old: list, gone: set) -> list:
+def _cover(read, text: str, at: int) -> set:
+    """The characters of ``text`` that ``read`` covers reading ``text[at:]``
+    alone."""
+    return {i + at for i in corpus.covered(read(text[at:]))}
+
+
+def _word_end(base, text: str, a: int, lost: list, read_base, read_head) -> bool:
+    """The word-end limit on the line at ``a``: a redirect-form start ``k``
+    before the first lost character, where neither grammar reading
+    ``text[k:]`` alone covers a lost character, and main reading from some
+    client before ``k`` on the line covers them all: main's read began at an
+    earlier client and stepped over ``k``."""
+    chars = set(lost)
+    starts = re.compile(base._MYSQL_CLIENT + _REDIRECT_START)
+    clients = re.compile(base._MYSQL_CLIENT)
+    for k in starts.finditer(text, a, lost[0]):
+        at = k.start()
+        if chars & (_cover(read_base, text, at) | _cover(read_head, text, at)):
+            continue
+        if any(
+            chars <= _cover(read_base, text, c.start())
+            for c in clients.finditer(text, a, at)
+        ):
+            return True
+    return False
+
+
+def _closed_past_unpaired(text: str, a: int, lost: list, new: list) -> bool:
+    """L-C on the line at ``a``: a span of head's ending at or before the
+    first lost character, read as closed (``_CLOSE`` at its end), where only
+    the run after its end of closing quotes, backslashes and closing
+    punctuation is lost, and the line before the value's opener (or the span,
+    with none) does not tokenize: the unpaired quote lies before the read."""
+    for span in new:
+        if not a <= span.start <= span.end <= lost[0]:
+            continue
+        if not corpus._CLOSE.match(text, span.end):
+            continue
+        end = span.end
+        while end < len(text) and text[end] in _CLOSE_RUN:
+            end += 1
+        opener = corpus._OPEN.search(text, max(a, span.start - 8), span.start)
+        before = text[a : opener.start() if opener else span.start]
+        if set(lost) <= set(range(span.end, end)) and not corpus.tokenizes(before):
+            return True
+    return False
+
+
+def loss_classes(
+    base, text: str, old: list, new: list, gone: set, read_base, read_head
+) -> list:
     """The declared classes of a generated text's loss ``gone``, the
-    characters ``old`` (main's spans) covers that a reading leaves in clear:
-    ``edge delimiters`` (``grammar_corpus.edge_delimiters``) when that is all
-    it is; else ``does not tokenize`` when no line holding a lost character
-    other than an edge delimiter tokenizes (``grammar_corpus.tokenizes``,
-    #3272 ruling 4, change 4(b)), and ``word-end limit`` (#3355) when each
-    such line holds, before its first lost character, a client with a quote
-    glued to `<` or `>`, escaped or not: an attempt start main's read stepped
-    over, where a word now ends. Empty: the loss is unclassed."""
+    characters ``old`` (main's spans) covers that ``new`` (head's) leaves in
+    clear; ``read_base`` and ``read_head`` read a text with each grammar on
+    the set (#3355). ``edge delimiters`` (``grammar_corpus.edge_delimiters``)
+    when that is all it is. Else, on every line holding a lost character
+    other than an edge delimiter: ``word-end limit`` (``_word_end``) when a
+    redirect-form start before it reads none of them from itself, in either
+    grammar, and main reads them all from an earlier client on the line;
+    ``closed value past an unpaired quote`` (L-C, ``_closed_past_unpaired``)
+    when only the closing quote, backslashes and closers after a value head
+    reads as closed are lost, and the line before that value does not
+    tokenize (``grammar_corpus.tokenizes``). Empty: the loss is unclassed."""
     edges = corpus.edge_delimiters(text, old)
     if gone <= edges:
         return ["edge delimiters"]
-    lines = {}
+    lines: dict = {}
     for i in sorted(gone - edges):
-        start = text.rfind("\n", 0, i) + 1
-        end = text.find("\n", i)
-        lines.setdefault(start, (len(text) if end == -1 else end, i))
-    start_form = re.compile(base._MYSQL_CLIENT + _REDIRECT_START)
+        lines.setdefault(text.rfind("\n", 0, i) + 1, []).append(i)
     classes = []
-    if not any(corpus.tokenizes(text[a:end]) for a, (end, _) in lines.items()):
-        classes.append("does not tokenize")
-    if all(start_form.search(text, a, first) for a, (_, first) in lines.items()):
+    if all(_closed_past_unpaired(text, a, lost, new) for a, lost in lines.items()):
+        classes.append("closed value past an unpaired quote")
+    if all(
+        _word_end(base, text, a, lost, read_base, read_head)
+        for a, lost in lines.items()
+    ):
         classes.append("word-end limit")
     return classes
 
@@ -712,12 +769,16 @@ def _compare(base, head, items: list, quote: bool, classed: bool = False) -> boo
         old, new = _sets(base)[name], _sets(head)[name]
         same = added = 0
         lost, delimiters, idem, unclassed = [], [], [], 0
+        readers = (
+            lambda t, p=old: base.find_redaction_spans(t, p),
+            lambda t, p=new: head.find_redaction_spans(t, p),
+        )
         for label, text, secrets in items:
             a = base.find_redaction_spans(text, old)
             b = head.find_redaction_spans(text, new)
             gone = corpus.covered(a) - corpus.covered(b)
             if gone and classed:
-                classes = loss_classes(base, text, a, gone)
+                classes = loss_classes(base, text, a, b, gone, *readers)
                 unclassed += not classes
                 kind = "delimiters" if classes == ["edge delimiters"] else "lost"
                 why = ", ".join(classes) or "UNCLASSED"
