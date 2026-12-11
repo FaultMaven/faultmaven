@@ -90,7 +90,10 @@ TIER1_SLOT_WAIT_SECONDS = 2.0
 #: from other work, over 100 starts, one, four and eight at once: median
 #: 0.71-0.90 s, at most 1.21 s. On a two-CPU quota with seven busy loops
 #: standing in for the other slots, over 10 starts: median 2.80 s, at most
-#: 3.29 s, past this bound (before the image held bytecode: 5.60 s, 5.88 s).
+#: 3.29 s (before the image held bytecode: 5.60 s, 5.88 s). The start's
+#: allowance inside the call's bound, not a bound of its own (#3236): its CPU
+#: is fixed and its wall time is the host's load, so a slow start borrows from
+#: the transfers' allowances (9 s in all at the 10 MB limit).
 TIER1_START_SECONDS = 2.0
 
 #: Each transfer, the request in and the result out. At the 10 MB upload
@@ -158,7 +161,7 @@ class Tier1WorkerFailed(RuntimeError):
 
 
 def tier1_limits(upload_mb: int) -> tuple[worker_process.Phases, int, int]:
-    """Each step's bound, the address-space limit and the output limit in
+    """Each step's allowance, the address-space limit and the output limit in
     bytes, for an upload limit in MB."""
     transfer = TIER1_TRANSFER_BASE_SECONDS + TIER1_TRANSFER_SECONDS_PER_MB * upload_mb
     phases = worker_process.Phases(
@@ -1476,7 +1479,7 @@ class PreprocessingService:
                 phases=phases,
                 parts=(content,),
             )
-            if end.timed_out and end.phase == "work":
+            if end.bound == "work":
                 logger.warning(
                     f"Tier 1 extraction timed out after {TIER1_TIMEOUT_SECONDS}s "
                     f"for {filename}. Falling back to TEXT preview."
@@ -1484,7 +1487,7 @@ class PreprocessingService:
                 return await preview(timeout_fallback=True)
             if end.timed_out:
                 raise Tier1WorkerFailed(
-                    f"the extraction worker ran past its {end.phase} bound",
+                    f"the extraction worker ran past its call bound in {end.phase}",
                     Tier1WorkerFailed.PHASE_BOUND,
                 )
             if end.result is None:

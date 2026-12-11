@@ -41,6 +41,11 @@ from tests.unit.modules.preprocessing.extraction_stubs import (
 # ---------------------------------------------------------------------------
 
 
+def _previews(caplog) -> list:
+    """The records of extractions that fell back to the TEXT preview."""
+    return [m for m in caplog.messages if "Falling back to TEXT preview" in m]
+
+
 def _make_classifier(
     confidence: float = 0.9,
     data_type: DataType = DataType.METRICS_AND_PERFORMANCE,
@@ -204,7 +209,7 @@ class TestFlagOnRetryPath:
         assert len(spawned) == 1
 
     @pytest.mark.asyncio
-    async def test_degenerate_output_triggers_retry_with_fallback(self):
+    async def test_degenerate_output_triggers_retry_with_fallback(self, caplog):
         """Classifier is confident but wrong — metrics extractor
         produces degenerate single-data-point output. suggested_types
         is empty (confident classification). Retry falls through to
@@ -237,9 +242,13 @@ class TestFlagOnRetryPath:
         assert attempts[1]["triggered_by"] == "sanity_retry"
         # UNSTRUCTURED_TEXT is in the fallback chain.
         assert attempts[-1]["data_type"] == DataType.UNSTRUCTURED_TEXT.value
+        # The stubs ran: the answer is the retry's, and no attempt fell back
+        # to the preview, which would also fail the sanity check (#2653).
+        assert marked(TextFindings) in result.structural_index
+        assert not _previews(caplog)
 
     @pytest.mark.asyncio
-    async def test_retry_budget_enforced(self):
+    async def test_retry_budget_enforced(self, caplog):
         """Total attempts must not exceed initial + _MAX_ALT_RETRIES."""
         # All extractors return degenerate output so every sanity check fails.
         # UNSTRUCTURED_TEXT with empty output so its sanity-check fails too.
@@ -271,6 +280,10 @@ class TestFlagOnRetryPath:
         ]
         # Initial + at most _MAX_ALT_RETRIES alternatives.
         assert len(attempts) <= 1 + _MAX_ALT_RETRIES
+        # Each attempt's stub ran: none fell back to the preview, whose output
+        # fails the sanity check too (#2653).
+        assert len(attempts) > 1
+        assert not _previews(caplog)
 
     @pytest.mark.asyncio
     async def test_all_retries_fail_falls_back_to_direct(self):

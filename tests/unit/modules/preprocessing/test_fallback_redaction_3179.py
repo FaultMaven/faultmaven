@@ -79,7 +79,9 @@ async def _route(route: str, extractor, content: str, monkeypatch):
         await ps._tier1_slots().acquire("someone-else")
     elif route != "unparsed":
         end = {
-            "timeout": worker_process.WorkerEnd(timed_out=True, phase="work"),
+            "timeout": worker_process.WorkerEnd(
+                timed_out=True, phase="work", bound="work"
+            ),
             "error": worker_process.WorkerEnd(failure=FAILURE),
         }[route]
 
@@ -560,7 +562,7 @@ async def test_a_cut_fallback_measures_the_upload_it_stands_for(monkeypatch):
     """The yield and compression read the upload, not its stored cut."""
 
     async def run(*args, **kwargs):
-        return worker_process.WorkerEnd(timed_out=True, phase="work")
+        return worker_process.WorkerEnd(timed_out=True, phase="work", bound="work")
 
     monkeypatch.setattr(worker_process, "run", run)
     content = _lines(1_000_000)

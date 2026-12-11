@@ -144,6 +144,10 @@ def _refuse_bound(*_args) -> None:
 if __name__ == "__main__":
     if os.environ.get("FM_GATE_STUB") == "never_starts":
         time.sleep(3600)
+    if os.environ.get("FM_GATE_STUB") == "passes":
+        # A start slower than its allowance, as a starved host makes it
+        # (#3236): a sleep, since its CPU is not what is slow.
+        time.sleep(float(os.environ.get("FM_GATE_STUB_START_SECONDS", "0")))
     if os.environ.get("FM_GATE_STUB") == "bound_refuses":
         # As ``setrlimit`` refusing a limit past the host's hard one: the
         # worker fails before its work, in the request phase.

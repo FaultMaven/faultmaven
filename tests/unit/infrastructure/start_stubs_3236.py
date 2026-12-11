@@ -1,0 +1,43 @@
+"""A phased worker for the call-bound tests (#3236).
+
+``FM_START_STUB`` (inherited from the test's environment) names how its start
+and its work behave: ``slow`` sleeps ``FM_START_STUB_SECONDS`` before it
+reports ready, as a start on a starved host is slow; ``hang`` never reports
+ready and uses no CPU; ``spin`` never reports ready and uses all it gets;
+``slow_work`` starts at once and sleeps ``FM_START_STUB_SECONDS`` in its work;
+``slow_both`` sleeps that before ready and never ends its work.
+The start's behaviour runs before any import but ``os`` and ``time``, so a hung
+start's CPU is the interpreter's alone.
+"""
+
+import os
+import time
+
+_MODE = os.environ.get("FM_START_STUB", "")
+_SECONDS = float(os.environ.get("FM_START_STUB_SECONDS", "0"))
+
+if __name__ == "__main__":
+    if _MODE == "hang":
+        while True:
+            time.sleep(3600)
+    if _MODE == "spin":
+        while True:
+            pass
+    if _MODE in ("slow", "slow_both"):
+        time.sleep(_SECONDS)
+
+    import sys
+
+    from faultmaven.infrastructure import worker_process
+
+    def _job(request, send):
+        def work():
+            if _MODE == "slow_work":
+                time.sleep(_SECONDS)
+            while _MODE == "slow_both":
+                time.sleep(3600)
+            return "answered"
+
+        return work
+
+    sys.exit(worker_process.serve(_job, "start stub", result_parts=lambda a: [a]))

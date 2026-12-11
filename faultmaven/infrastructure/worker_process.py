@@ -5,8 +5,9 @@ The mechanism of document preparation (#2622) and Evidence Tier 1 (#2637).
 its stdin and reads JSON frames from its stdout: ``stage``s, ``log`` records
 (emitted here, under the caller's context) and the ``result``. On any end,
 the deadline and a cancellation included, the worker is killed and reaped
-before ``run`` returns. With ``phases`` each step has its own bound, so the
-work's deadline counts the work alone: the worker reports ``ready`` after its
+before ``run`` returns. With ``phases`` the call has one bound, the sum of
+the steps' allowances, and the work its own, which counts the work alone (a
+start's wall time is load's, #3236): the worker reports ``ready`` after its
 imports, ``working`` once it has the request and is bounded, ``done`` when the
 work returns, and a ``failure``; text parts travel raw, never as JSON.
 
@@ -79,8 +80,11 @@ class WorkerNotStarted(WorkerFailed):
 
 @dataclass(frozen=True)
 class Phases:
-    """A phased job's bound on each step, in seconds: spawn to ``ready``, to
-    ``working``, to ``done``, and the result read."""
+    """A phased job's allowance for each step, in seconds: spawn to ``ready``,
+    to ``working``, to ``done``, and the result read. The call's one wall bound
+    is their sum, so a slow step borrows from the rest: a start's cost is fixed
+    CPU, and its wall time measures the host's load, not the worker. Only the
+    work has a bound of its own besides (#3236)."""
 
     start: float
     request: float
@@ -91,7 +95,9 @@ class Phases:
 @dataclass(frozen=True)
 class WorkerEnd:
     """How a worker ended: its ``result``, ``timed_out``, or its exit ``code``;
-    its last ``stage`` or ``phase``, and the ``failure`` a phased job raised."""
+    its last ``stage`` or ``phase``, and the ``failure`` a phased job raised. A
+    phased job that timed out names the ``bound`` that expired: ``"work"``, the
+    work's own (a verdict on the work), or ``"call"``, the call's (load)."""
 
     result: Any = None
     timed_out: bool = False
@@ -99,6 +105,7 @@ class WorkerEnd:
     stage: Any = None
     phase: Optional[str] = None
     failure: Optional[str] = None
+    bound: Optional[str] = None
 
 
 class FairSlots:
@@ -314,43 +321,86 @@ async def _phased(
     output_limit_bytes: int,
     phases: Phases,
 ) -> WorkerEnd:
-    """A phased worker's steps, each under its bound: how it ended."""
+    """A phased worker's steps under the call's bound, the sum of their
+    allowances, and the work under its own too: how it ended."""
     import asyncio
 
-    steps = (
-        ("start", phases.start, "ready"),
-        ("request", phases.request, "working"),
-        ("work", phases.work, "done"),
-        ("result", phases.result, None),
-    )
-    bound, got = None, None
+    steps = (("start", "ready"), ("request", "working"), ("work", "done"))
+    steps += (("result", None),)
+    call_seconds = phases.start + phases.request + phases.work + phases.result
+    call, own, got = None, None, None
     try:
-        for seen["phase"], seconds, report in steps:
-            async with asyncio.timeout(seconds) as bound:
-                if report == "working":
-                    try:
-                        proc.stdin.write(request_bytes)
-                        await proc.stdin.drain()
-                        proc.stdin.close()
-                    except (BrokenPipeError, ConnectionResetError):
-                        pass  # it died before reading; its exit answers below
-                if report is None:
-                    got = await _parts(proc, seen, output_limit_bytes)
-                else:
-                    frame = await _control(proc, seen, output_limit_bytes)
-                    if frame is not None and frame.get("phase") != report:
-                        raise WorkerFailed("the worker wrote a malformed frame")
-                    got = frame
+        async with asyncio.timeout(call_seconds) as call:
+            for seen["phase"], report in steps:
+                work = report == "done"
+                async with asyncio.timeout(phases.work if work else None) as own:
+                    got = await _step(
+                        proc, request_bytes, seen, output_limit_bytes, report
+                    )
                 if got is None:
                     code = await proc.wait()
                     return WorkerEnd(
                         code=code, phase=seen["phase"], failure=seen.get("failure")
                     )
     except TimeoutError:
-        if bound is None or not bound.expired():
+        if own is not None and own.expired() and seen["phase"] == "work":
+            bound = "work"
+        elif call is not None and call.expired():
+            bound = "call"
+        else:
             raise
-        return WorkerEnd(timed_out=True, phase=seen["phase"])
+        _log_expiry(proc, seen["phase"], bound, seen.get("module"))
+        return WorkerEnd(timed_out=True, phase=seen["phase"], bound=bound)
     return WorkerEnd(result=got, phase="result")
+
+
+async def _step(
+    proc: "asyncio.subprocess.Process",
+    request_bytes: bytes,
+    seen: Dict[str, Any],
+    output_limit_bytes: int,
+    report: Optional[str],
+) -> Any:
+    """One step of a phased worker: the frame reporting ``report``, or with
+    none the result's parts; None when its output ended first."""
+    if report == "working":
+        try:
+            proc.stdin.write(request_bytes)
+            await proc.stdin.drain()
+            proc.stdin.close()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # it died before reading; its exit answers below
+    if report is None:
+        return await _parts(proc, seen, output_limit_bytes)
+    frame = await _control(proc, seen, output_limit_bytes)
+    if frame is not None and frame.get("phase") != report:
+        raise WorkerFailed("the worker wrote a malformed frame")
+    return frame
+
+
+def _cpu_seconds(pid: int) -> Optional[float]:
+    """The CPU time a process has used (``utime + stime``, Linux), or None."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _log_expiry(
+    proc: "asyncio.subprocess.Process", phase: str, bound: str, module: Any
+) -> None:
+    """Log a phased worker's expired bound with the CPU it had used, read
+    before the reap: starved (less than its start costs), hung (about none) and
+    spinning (about the wall time) then name themselves."""
+    cpu = _cpu_seconds(proc.pid)
+    logging.getLogger(__name__).warning(
+        "Worker %s passed the %s bound in its %s step, having used %s s of CPU",
+        module,
+        bound,
+        phase,
+        "unknown" if cpu is None else f"{cpu:.2f}",
+    )
 
 
 async def run(
@@ -368,7 +418,7 @@ async def run(
     spawn runs to its end, unbounded, through a caller's cancellation, which is
     then re-raised with any started worker reaped; ``deadline_seconds`` runs
     from the spawn's end, and ``phases`` (a worker served with ``result_parts``)
-    bound each step after it, with ``parts`` and the result raw. Raises
+    bound the call after it by their sum and the work by its own, with ``parts`` and the result raw. Raises
     ``WorkerNotStarted`` (a spawn's ``OSError``, no cancellation pending) or
     ``WorkerFailed``, the worker reaped first. Its stderr is drained and
     dropped, only its size logged (:func:`_reap`)."""
@@ -389,6 +439,7 @@ async def run(
     line = json.dumps(request, ensure_ascii=False).encode("utf-8", "surrogatepass")
     request_bytes = b"".join([line, b"\n", *raw])
     seen: Dict[str, Any] = {"stage": None, "received": 0, "stderr_bytes": 0}
+    seen["module"] = module
     # The spawn runs to its end through a cancellation, as _reap's wait does: a
     # cancellation inside it can leave CPython 3.11's transport waiting forever
     # on pipes it never connected, with no process handle to kill (#3232).
