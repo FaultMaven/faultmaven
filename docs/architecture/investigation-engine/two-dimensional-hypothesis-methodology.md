@@ -41,9 +41,10 @@ PRs #487–#507. What is built versus still design-intent:
   diagnostic with a recovery reason (engine veto, extends INV-23; mitigation
   exempt). M5 is judged on the cause the turn ends with, in both directions:
   a fix downgraded when proposed is a SOLUTION that turn when the cause the
-  same response establishes licenses it, and every licence read of a live
-  `solution_accepted` decision is made on the turn's final state; accepting a
-  pending SOLUTION reads no licence, on any turn (#3039 R1). *Quadrant-level
+  same response establishes licenses it, and a `solution_accepted` that reads
+  such a fix is decided once, on the state the apply's recompute leaves
+  (INV-32); accepting a pending SOLUTION reads no licence, on any turn
+  (#3039 R1). *Quadrant-level
   precision (exempting `defensive_fix`) is deferred until the solution
   emission carries an `InterventionQuadrant`.* Also
   **F3 signature-screening** (§4) — a *prompt-level* formation rule (the LLM

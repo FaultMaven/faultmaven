@@ -14,6 +14,7 @@ was identified one turn earlier. No model call.
 from __future__ import annotations
 
 import asyncio
+import re
 
 import pytest
 
@@ -691,11 +692,10 @@ def test_a_registered_fix_named_beside_its_re_judged_copy_is_absorbed(by_index):
 # --- the final recompute (change 4) ----------------------------------------
 
 
-def test_a_hold_ended_by_housekeeping_upgrades_the_fix_at_the_final_recompute():
-    """Housekeeping's retirement spares only validated and count-held roots: a
-    hypothesis whose root its own verdict marked non-terminal is retired
-    between the apply's recompute and the final one, the hold ends, and the
-    working conclusion licenses the fix on the cycle's last state."""
+def _held_by_housekeeping():
+    """A hold housekeeping can end: a hypothesis whose root its own verdict
+    marked non-terminal holds the cause open, and retiring it (as
+    ``retire_if_aged_out`` does) leaves the working conclusion licensing."""
     case = _case(leading_likelihood=0.9, stale_wc=0.9)
     case.causal_nodes["cn_00000000000b"] = CausalNode(
         node_id="cn_00000000000b",
@@ -722,6 +722,15 @@ def test_a_hold_ended_by_housekeeping_upgrades_the_fix_at_the_final_recompute():
     case.hypotheses[held_by.hypothesis_id] = held_by
     _recompute_cause_state_from_chain(case)  # last turn's stored hold
     assert case.progress.cause_identification_held_open is True, "premise"
+    return case, held_by
+
+
+def test_a_hold_ended_by_housekeeping_upgrades_the_fix_at_the_final_recompute():
+    """Housekeeping's retirement spares only validated and count-held roots: a
+    hypothesis whose root its own verdict marked non-terminal is retired
+    between the apply's recompute and the final one, the hold ends, and the
+    working conclusion licenses the fix on the cycle's last state."""
+    case, held_by = _held_by_housekeeping()
     eng = _engine()
     metadata = _apply(
         case,
@@ -750,3 +759,118 @@ def test_a_hold_ended_by_housekeeping_upgrades_the_fix_at_the_final_recompute():
     notices = "\n".join(narrated(case, metadata))
     assert "'mitigation_accepted' was not registered" in notices
     assert "is a downgraded fix" not in notices
+
+
+# --- the review delta: a decided acceptance freezes the turn's judgment ----
+
+
+def _accepted_then_housekeeping(*, registered: bool):
+    """The housekeeping hold with ``solution_accepted`` naming the fix this
+    response proposes (``new_index_0``), refused on the state the apply's
+    recompute leaves; then housekeeping ends the hold and the final recompute
+    runs. ``registered``: the fix was registered last turn (a SOLUTION R)."""
+    case, held_by = _held_by_housekeeping()
+    if registered:
+        _solution(
+            case,
+            _fix()[0].description,
+            state="accepted",
+            accepted_in_turn=case.current_turn - 1,
+        )
+        case.progress.solution_accepted = True
+    eng = _engine()
+    metadata = _apply(
+        case, eng, solutions_to_add=_fix(), milestones=_accept("new_index_0")
+    )
+    after_apply = _record(case, metadata)
+    held_by.state = HypothesisState.RETIRED  # as ``retire_if_aged_out`` does
+    asyncio.run(_final_recompute(eng.responses, case, metadata))
+    assert _solution_cause_validated(case), "premise: the licence holds now"
+    return case, metadata, after_apply
+
+
+def test_rowa_a_refused_acceptance_is_the_turns_record_when_housekeeping_licenses():
+    case, metadata, after_apply = _accepted_then_housekeeping(registered=False)
+    assert _record(case, metadata) == after_apply
+    (copy,) = case.proposed_actions
+    assert (copy.action_type, copy.state, copy.reported_done_in_turn) == (
+        _DIAG,
+        "pending",
+        case.current_turn,
+    )
+    assert case.action_attempts == []
+
+
+def test_rowb_the_stamped_copy_beside_a_registered_fix_is_kept():
+    case, metadata, _after_apply = _accepted_then_housekeeping(registered=True)
+    registered, copy = case.proposed_actions
+    assert (registered.action_type, registered.state) == (_SOL, "accepted")
+    assert (copy.action_type, copy.reported_done_in_turn) == (_DIAG, case.current_turn)
+    cited = set(re.findall(r"act_[0-9a-f]+", "\n".join(narrated(case, metadata))))
+    assert cited and cited <= {a.action_id for a in case.proposed_actions}
+
+
+def _older_copy_and_mitigation(start, *, identify: bool):
+    """An older fix M5 downgraded (D0) still pending; the response proposes
+    another fix and reports a mitigation with no MITIGATION pending."""
+    case, _root, hyp = start()
+    d0 = ProposedAction(
+        case_id=case.case_id,
+        action_type=_DIAG,
+        description="rewrite the unit file ExecStart path",
+        proposed_in_turn=case.current_turn - 1,
+        downgrade_reason=WHY_OPEN_DOWNGRADE_REASON,
+    )
+    case.proposed_actions.append(d0)
+    updates = {"hypotheses_to_update": _terminal(case, hyp)} if identify else {}
+    metadata = _apply(
+        case,
+        solutions_to_add=_fix(),
+        milestones=MilestoneUpdates(mitigation_accepted=True),
+        **updates,
+    )
+    return case, d0, metadata
+
+
+def test_rowc_the_clause_names_an_older_downgraded_fix_once_this_one_is_upgraded():
+    case, d0, metadata = _older_copy_and_mitigation(_held, identify=True)
+    notices = "\n".join(narrated(case, metadata))
+    assert f"DIAGNOSTIC {d0.action_id} is a downgraded fix" in notices
+    assert "re-propose it, with its description unchanged" in notices
+    control, _d0, control_md = _older_copy_and_mitigation(_identified, identify=False)
+    assert _record(case, metadata) == _record(control, control_md)
+
+
+def test_rowd_no_clause_for_a_copy_the_deferred_acceptance_stamped():
+    case, _root, _hyp = _held()
+    metadata = _apply(
+        case,
+        solutions_to_add=_fix(),
+        milestones=_accept("new_index_0", mitigation_accepted=True),
+    )
+    (copy,) = case.proposed_actions
+    assert (copy.action_type, copy.reported_done_in_turn) == (_DIAG, case.current_turn)
+    assert "is a downgraded fix" not in "\n".join(narrated(case, metadata))
+
+
+def _identifying_acceptance(start, ref, *, identify: bool):
+    case, _root, hyp = start()
+    updates = {"hypotheses_to_update": _terminal(case, hyp)} if identify else {}
+    metadata = _apply(case, solutions_to_add=_fix(), milestones=_accept(ref), **updates)
+    return case, metadata
+
+
+@pytest.mark.parametrize("ref", ["new_index_+0", "new_index_ 0", "new_index_-0"])
+def test_rowe_every_spelling_int_reads_as_entry_0_is_decided_like_it(ref):
+    case, metadata = _identifying_acceptance(_held, ref, identify=True)
+    control, control_md = _identifying_acceptance(_held, "new_index_0", identify=True)
+    assert _record(case, metadata) == _record(control, control_md)
+
+
+def test_rowf_a_ref_int_cannot_read_is_refused_as_naming_no_fix():
+    ref = "new_index_\u00b2"
+    case, metadata = _identifying_acceptance(_held, ref, identify=True)
+    notices = "\n".join(narrated(case, metadata))
+    assert "names no fix this response proposes" in notices
+    control, control_md = _identifying_acceptance(_identified, ref, identify=False)
+    assert _record(case, metadata) == _record(control, control_md)

@@ -302,9 +302,10 @@ def _solution_cause_validated(
        therefore judged again, on this predicate, after the turn's recompute
        (``response_application._rejudge_m5_types``, #3039 R1): M5 grants and
        withdraws (``_withdraw_unlicensed_solution_offers``) on the cause the
-       turn ends with, and every licence read of a live ``solution_accepted``
-       decision is made on that state; accepting a pending SOLUTION reads no
-       licence, on any turn.
+       turn ends with. A ``solution_accepted`` that reads such a fix is
+       decided once, on the state the apply's recompute leaves, and freezes
+       that judgment (``decide_deferred_fix_acceptance``); accepting a
+       pending SOLUTION reads no licence, on any turn.
 
     ``working_conclusion`` replaces ``case.working_conclusion`` for that leg;
     ``None`` reads the case's.
@@ -655,10 +656,10 @@ def _newest_fix_bearer(
     ``minted`` as an M5-downgraded DIAGNOSTIC by this apply or, at a replay, by
     an earlier bundle of it. The copy outranks a non-pending SOLUTION only
     while the license is down at the decision (``licensed`` False): a live
-    apply decides a copy's bearer on the turn's final state, after M5 judged
-    the copy again (#3039 R1), and a replay's bundle can mint the copy and
-    its recompute restore the license before a later bundle decides the
-    carried fix (#2256). Pending always wins."""
+    apply decides a copy's bearer on the state its recompute leaves, after M5
+    judged the copy again (#3039 R1), and a replay's bundle can mint the
+    copy and its recompute restore the license before a later bundle decides
+    the carried fix (#2256). Pending always wins."""
     downgraded = None
     for action in reversed(case.proposed_actions):
         if fix_identity(action.description) != identity:
@@ -1203,17 +1204,18 @@ REPLAY_HELD_SINCE_KEY = "replay_held_since_turn"
 #: chain emission has run (``response_application._settle_fix_attempts``).
 FIXES_ACCEPTED_KEY = "fixes_accepted_this_apply"
 #: The fixes a live apply's M5 downgraded at the mint, as ``(action_id,
-#: solution_id)``: judged again on the turn's final state, after the apply's
-#: recompute and the final one (``response_application._rejudge_m5_types``,
-#: #3039 R1).
+#: solution_id)``: judged again after the apply's recompute and the final one
+#: (``response_application._rejudge_m5_types``, #3039 R1); a deferred
+#: acceptance's decision pops it (``decide_deferred_fix_acceptance``).
 M5_DOWNGRADED_KEY = "m5_downgraded_this_apply"
 #: A live ``solution_accepted`` that reads what that judgment decides
 #: (``_decision_reads_final_state``), as ``(milestones, user_message)``:
 #: decided after it (``decide_deferred_fix_acceptance``).
 DEFERRED_FIX_ACCEPTANCE_KEY = "deferred_fix_acceptance"
-#: The mitigation notice whose downgraded-fix clause names one of those fixes,
-#: as ``(head, tail, action_id, written)``: the clause is written after the
-#: judgment (``write_deferred_fix_clause``).
+#: The mitigation notice whose downgraded-fix clause would name one of those
+#: fixes, as ``(head, tail, written)``: the clause is written after the
+#: judgment, for the fix ``_downgraded_fix`` gives then
+#: (``write_deferred_fix_clause``).
 DEFERRED_FIX_CLAUSE_KEY = "deferred_fix_clause"
 
 
@@ -1401,26 +1403,24 @@ def _downgraded_fix_clause(fix: Any, licensed: bool) -> str:
 
 def write_deferred_fix_clause(case: Case, metadata: dict[str, Any]) -> None:
     """Write the downgraded-fix clause the stage gates held back
-    (``DEFERRED_FIX_CLAUSE_KEY``) on the case as it stands: for a fix still
-    a downgraded DIAGNOSTIC, its route from the licence now; none for one
-    M5's judgment made a SOLUTION or removed (#3039 R1). Rewrites its own
-    last text, so a later judgment restates it."""
+    (``DEFERRED_FIX_CLAUSE_KEY``) on the case as it stands: for the fix
+    ``_downgraded_fix`` gives now, its route from the licence now; none when
+    it gives none (#3039 R1). Rewrites its own last text, so a later judgment
+    restates it."""
     held = metadata.get(DEFERRED_FIX_CLAUSE_KEY)
     notices = metadata.get("system_notices") or []
-    if held is None or held[3] not in notices:
+    if held is None or held[2] not in notices:
         return
-    head, tail, aid, written = held
-    fix = next((a for a in case.proposed_actions if a.action_id == aid), None)
+    head, tail, written = held
+    fix = _downgraded_fix(case)
     clause = (
         _downgraded_fix_clause(fix, _solution_cause_validated(case))
         if fix is not None
-        and fix.state == "pending"
-        and fix.action_type == InvestigationActionType.DIAGNOSTIC
         else ""
     )
     text = head + clause + tail
     notices[notices.index(written)] = text
-    metadata[DEFERRED_FIX_CLAUSE_KEY] = (head, tail, aid, text)
+    metadata[DEFERRED_FIX_CLAUSE_KEY] = (head, tail, text)
 
 
 def _refuse_fix_ref(
@@ -1589,6 +1589,16 @@ def _note_unnamed_acceptance(
     )
 
 
+def _new_index(ref: str, entries: Sequence[Any]) -> Optional[int]:
+    """The entry a ``new_index_N`` ref names, read as ``int()`` reads it; None
+    when it names none."""
+    try:
+        index = int(ref.removeprefix("new_index_"))
+    except ValueError:
+        return None
+    return index if 0 <= index < len(entries) else None
+
+
 def _resolve_fix_identity(
     case: Case,
     ref: Optional[str],
@@ -1634,11 +1644,8 @@ def _resolve_fix_identity(
         _add_system_feedback(metadata, NO_PENDING_SOLUTION_NOTICE)
         return None
     if ref.startswith("new_index_"):
-        try:
-            index = int(ref.removeprefix("new_index_"))
-        except ValueError:
-            index = -1
-        if not 0 <= index < len(entries):
+        index = _new_index(ref, entries)
+        if index is None:
             _refuse_fix_ref(case, metadata, ref, "no fix this response proposes")
             return None
         entry = entries[index]
@@ -1703,10 +1710,11 @@ def _bearer_registers(
       re-proposal can).
 
     ``licensed`` is the M5 license at this decision, computed once by a
-    carried decision, or by a live decision made on the turn's final state
-    (``decide_deferred_fix_acceptance``, #3039 R1). A live decision made at
-    the stage gates passes nothing: it never has a superseded bearer nor one
-    of this apply's downgraded copies (``_decision_reads_final_state``)."""
+    carried decision, or by a live decision made on the state the apply's
+    recompute leaves (``decide_deferred_fix_acceptance``, #3039 R1). A live
+    decision made at the stage gates passes nothing: it never has a
+    superseded bearer nor one of this apply's downgraded copies
+    (``_decision_reads_final_state``)."""
     turn = case.current_turn if reported_in is None else reported_in
     if bearer.action_type != InvestigationActionType.SOLUTION:
         recorded = _stamp_report(case, bearer, metadata, turn, carried)
@@ -1838,11 +1846,12 @@ def decide_fix_acceptance(
     fix, and which SOLUTION action. Returns the action to register now, or None.
 
     Called once per apply: at the stage gates, after the solutions step, or,
-    for a live decision that reads what M5's judgment on the turn's final
-    state decides (``_decision_reads_final_state``), after that judgment
-    (``decide_deferred_fix_acceptance``), with ``licensed`` the M5 licence on
-    that state (#3039 R1). ``proposals``: the actions
-    this response's ``solutions_to_add`` entries minted or kept, in order.
+    for a live decision that reads what M5's judgment decides
+    (``_decision_reads_final_state``), after that judgment on the state the
+    apply's recompute leaves (``decide_deferred_fix_acceptance``), with
+    ``licensed`` the M5 licence on that state (#3039 R1). ``proposals``: the
+    actions this response's ``solutions_to_add`` entries minted or kept, in
+    order.
     ``held``: on a hold turn, those entries, staged rather than minted.
     ``fixes``: the actions minted from fix entries (not WORKAROUNDs) by this
     apply and, at a replay, by its earlier bundles (``REPLAY_FIX_SLOTS_KEY``).
@@ -1921,8 +1930,9 @@ def _decision_reads_final_state(
     """Whether a live ``solution_accepted`` reads the type, the downgrade or
     the licence of a fix this apply's M5 downgraded (``copies``, their ids),
     or the licence for a superseded bearer (#3039 R1), read without a write.
-    Such a decision is made after M5's judgment on the turn's final state;
-    any other is made at the stage gates. The bearer choice is where a copy's
+    Such a decision is made after M5's judgment, on the state the apply's
+    recompute leaves (``decide_deferred_fix_acceptance``); any other is made
+    at the stage gates. The bearer choice is where a copy's
     type decides: ``_fix_named_by`` passes a ref to an entry of this response
     whatever its type, and passes a ref to an older action only when a newer
     SOLUTION bears its fix, which a copy can be only as that fix's bearer.
@@ -1943,9 +1953,9 @@ def _decision_reads_final_state(
             fix_entries[-1].action if fix_entries else _newest_pending_solution(case)
         )
     elif ref.startswith("new_index_"):
-        index = ref.removeprefix("new_index_")
-        if index.isdigit() and int(index) < len(entries):
-            named = entries[int(index)].action
+        index = _new_index(ref, entries)
+        if index is not None:
+            named = entries[index].action
     if named is None:
         return False
     bearer = _newest_fix_bearer(case, fix_identity(named.description), fixes)
@@ -1961,12 +1971,22 @@ def decide_deferred_fix_acceptance(
     fixes: Sequence[Any],
 ) -> Any:
     """A live ``solution_accepted`` deferred at the stage gates, decided by
-    ``decide_fix_acceptance`` on the turn's final state, with the licence on
-    the predicate the withdrawal reads, and registered with the same side
-    effects. Returns the action registered, or None."""
+    ``decide_fix_acceptance``, with the licence on the predicate the
+    withdrawal reads, and registered with the same side effects. Returns the
+    action registered, or None.
+
+    A ``solution_accepted`` that reads a fix the same response proposes is
+    decided once (INV-32), on the state the apply's recompute leaves: the
+    last state the response's own work produces. What that decision read is
+    the turn's record: the final recompute re-types no fix of a turn that
+    decided one (this pops ``M5_DOWNGRADED_KEY``, registered or not). A
+    registration stands when the licence later falls, and a refusal stands
+    when housekeeping later raises it; the report it stamped is registered on
+    a later turn (#3039 R1)."""
     deferred = metadata.pop(DEFERRED_FIX_ACCEPTANCE_KEY, None)
     if deferred is None:
         return None
+    metadata.pop(M5_DOWNGRADED_KEY, None)
     m, user_message = deferred
     bearer = decide_fix_acceptance(
         case,
@@ -2379,8 +2399,8 @@ def _apply_stage_gate_signals(
     state rule registers the carried fix and nothing is decided again. A live
     decision that reads a fix this apply's M5 downgraded, or the licence for
     a superseded bearer (``_decision_reads_final_state``), is not decided
-    here: it is decided once, on the turn's final state, after M5 judged the
-    fix again (``decide_deferred_fix_acceptance``, #3039 R1). A
+    here: it is decided once, after M5 judged the fix again, on the state the
+    apply's recompute leaves (``decide_deferred_fix_acceptance``, #3039 R1). A
     re-assertion of the registered fix is absorbed silently — LLMs re-assert
     standing booleans, and rejecting the re-emission produced false "was not
     registered" feedback that invited a redundant re-proposal.
@@ -2502,12 +2522,7 @@ def _apply_stage_gate_signals(
         _add_system_feedback(metadata, notice)
         if deferred_clause:
             # Its type is judged on the turn's final state (#3039 R1).
-            metadata[DEFERRED_FIX_CLAUSE_KEY] = (
-                head,
-                notice[len(head) :],
-                fix.action_id,
-                notice,
-            )
+            metadata[DEFERRED_FIX_CLAUSE_KEY] = (head, notice[len(head) :], notice)
 
     if stab_accepted_signal:
         if p.mitigation is None:

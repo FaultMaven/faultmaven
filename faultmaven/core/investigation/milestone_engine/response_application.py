@@ -538,7 +538,9 @@ def _rejudge_m5_types(
     (#2105), taking the copy's place in ``slots``; else it supersedes the
     standing pending offers (INV-32), records its licence, and takes its
     ``node_ref`` as its named target. Run after the apply's recompute and
-    again after the final one: between them housekeeping's retirements
+    again after the final one, which judges nothing after a deferred
+    ``solution_accepted`` was decided (``decide_deferred_fix_acceptance``
+    pops the key): between them housekeeping's retirements
     (``retire_if_aged_out``, anti-anchoring) and the monitor's deadlock
     repair (``ProgressMonitor._repair_deadlock``) retire hypotheses, which
     can end a hold or a MECE contest and so raise the licence; decay only
@@ -606,10 +608,11 @@ def _rejudge_m5_downgrades(
     slots: list,
     fixes: list,
 ) -> bool:
-    """After the apply's recompute: M5's type and reason on the turn's final
-    state (``_rejudge_m5_types``), then the live ``solution_accepted`` the
-    stage gates deferred, decided on that state whether or not any fix was
-    judged, and kinded; then the mitigation notice's downgraded-fix clause
+    """After the apply's recompute: M5's type and reason
+    (``_rejudge_m5_types``), then the live ``solution_accepted`` the stage
+    gates deferred, decided on that state whether or not any fix was judged,
+    and kinded (``decide_deferred_fix_acceptance``: the state the apply's
+    recompute leaves); then the mitigation notice's downgraded-fix clause
     (#3039 R1). Returns whether a fix changed type or registered."""
     changed = _rejudge_m5_types(case, metadata, slots, fixes)
     registered = decide_deferred_fix_acceptance(case, metadata, slots, fixes)
