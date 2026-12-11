@@ -1212,6 +1212,12 @@ M5_DOWNGRADED_KEY = "m5_downgraded_this_apply"
 #: (``_decision_reads_final_state``), as ``(milestones, user_message)``:
 #: decided after it (``decide_deferred_fix_acceptance``).
 DEFERRED_FIX_ACCEPTANCE_KEY = "deferred_fix_acceptance"
+#: The SOLUTIONs this apply minted, as ``(action_id, leg, subject)``: the leg
+#: M5 licensed each on (``cause_identification_leg``) and what it read there
+#: (``licence_subject``), taken at the mint.
+FIXES_MINTED_KEY = "fixes_minted_this_apply"
+#: SPIKE: the M5-downgraded fixes a ref registered by name this apply.
+FIXES_UPGRADED_BY_NAME_KEY = "fixes_upgraded_by_name"
 #: The mitigation notice whose downgraded-fix clause would name one of those
 #: fixes, as ``(head, tail, written)``: the clause is written after the
 #: judgment, for the fix ``_downgraded_fix`` gives then
@@ -1338,6 +1344,70 @@ def record_reported_change(action: Any, turn: int) -> Optional[int]:
     if action.reported_done_in_turn is None:
         action.reported_done_in_turn = turn
     return action.reported_done_in_turn
+
+
+def upgrade_downgraded_fix(
+    case: Case, action: Any, metadata: dict[str, Any], leg: Any, subject: Any
+) -> None:
+    """M5's upgrade of a fix it downgraded, minted as at the mint: supersede
+    the standing pending offers (INV-32), a pending SOLUTION, its licence
+    from ``leg``, recorded as minted by this apply."""
+    _supersede_pending_solution_offers(case, reason="reproposal")
+    action.action_type = InvestigationActionType.SOLUTION
+    action.downgrade_reason = None
+    if action.state != "pending":
+        action.state = "pending"
+        action.superseded_reason = None
+        action.superseded_in_turn = None
+    action.licence_ids, action.licence_in_words = licence_leg_ids(case, leg, subject)
+    metadata.setdefault(FIXES_MINTED_KEY, []).append((action.action_id, leg, subject))
+
+
+def _registers_by_name(case: Case, action: Any) -> bool:
+    """SPIKE (#3039 R2): an M5-downgraded fix DIAGNOSTIC (not the 3D
+    workaround marker), pending or retired ``stale_pending``, that no newer
+    SOLUTION bears: a ref naming it registers it under its own description
+    while the licence holds."""
+    if (
+        action.action_type != InvestigationActionType.DIAGNOSTIC
+        or not action.downgrade_reason
+        or is_workaround_downgrade(action)
+        or (action.state, action.superseded_reason)
+        not in (("pending", None), ("superseded", "stale_pending"))
+    ):
+        return False
+    identity = fix_identity(action.description)
+    actions = case.proposed_actions
+    later = actions[actions.index(action) + 1 :]
+    return not any(
+        a.action_type == InvestigationActionType.SOLUTION
+        and fix_identity(a.description) == identity
+        for a in later
+    )
+
+
+def _named_fix_target(case: Case, action: Any) -> None:
+    """SPIKE (#3039 R2, change 5): a fix registered by name takes the
+    ``node_id`` of the ``Solution`` row sharing its content key, when that
+    node is on the case; else it stays unnamed."""
+    from faultmaven.modules.case.contracts import (
+        action_content_key,
+        solution_content_key,
+    )
+
+    if action.target_named or action.fix_kind is not None:
+        return
+    key = action_content_key(action)
+    node_id = next(
+        (
+            sol.node_id
+            for sol in case.solutions
+            if solution_content_key(sol) == key and sol.node_id
+        ),
+        None,
+    )
+    if node_id in case.causal_nodes:
+        action.target_ids, action.target_named = [node_id], True
 
 
 def _downgraded_workaround(case: Case) -> Any:
@@ -1885,6 +1955,31 @@ def decide_fix_acceptance(
         if declared and held is None
         else case.current_turn
     )
+    named = (
+        next((a for a in case.proposed_actions if a.action_id == ref), None)
+        if held is None and licensed and ref and not ref.startswith("new_index_")
+        else None
+    )
+    if named is not None and _registers_by_name(case, named):
+        kept = standing_fix_action(case, named.description)
+        if kept is not None:
+            if not _bearer_registers(
+                case,
+                kept,
+                metadata,
+                carried=False,
+                licensed=licensed,
+                reported_in=report_turn,
+            ):
+                return None
+            return kept if _registration_justified(case, metadata) else None
+        if not _registration_justified(case, metadata):
+            return None
+        leg = solution_licence_leg(case)
+        upgrade_downgraded_fix(case, named, metadata, leg, licence_subject(case, leg))
+        _named_fix_target(case, named)
+        metadata.setdefault(FIXES_UPGRADED_BY_NAME_KEY, []).append(named.action_id)
+        return named
     resolved = _resolve_fix_identity(
         case,
         ref,
@@ -1960,6 +2055,12 @@ def _decision_reads_final_state(
             named = entries[index].action
     if named is None:
         return False
+    if (
+        ref is not None
+        and not ref.startswith("new_index_")
+        and _registers_by_name(case, named)
+    ):
+        return True  # SPIKE (#3039 R2): a ref the named route takes
     bearer = _newest_fix_bearer(case, fix_identity(named.description), fixes)
     return bearer is not None and (
         bearer.action_id in copies or bearer.state == "superseded"
@@ -2267,7 +2368,15 @@ def _apply_stage_gate_side_effects(
         # "DIAGNOSTIC asks carry no lifecycle" boundary INV-33 leaves standing.
         if is_solution:
             metadata.setdefault(FIXES_ACCEPTED_KEY, []).append(target.action_id)
-            _retire_shadowed_diagnostic_asks(case, before_turn=target.proposed_in_turn)
+            by_name = metadata.get(FIXES_UPGRADED_BY_NAME_KEY) or ()
+            _retire_shadowed_diagnostic_asks(
+                case,
+                before_turn=(
+                    case.current_turn
+                    if target.action_id in by_name
+                    else target.proposed_in_turn
+                ),
+            )
             _retire_downgraded_copies(case, target, minted)
             # The persisted projection: True from the first registration on.
             case.progress.solution_accepted = True
