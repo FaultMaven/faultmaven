@@ -542,9 +542,10 @@ opik==1.11.14
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)
-orjson==3.11.8
+orjson==3.10.5
     # via
     #   -c requirements/cloud.txt
+    #   faultmaven (pyproject.toml)
     #   chromadb
 overrides==7.7.0
     # via
