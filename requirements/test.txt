@@ -334,8 +334,10 @@ opentelemetry-sdk==1.45.2
     #   opentelemetry-exporter-otlp-proto-grpc
 opentelemetry-semantic-conventions==0.66b2
     # via opentelemetry-sdk
-orjson==3.11.8
-    # via chromadb
+orjson==3.10.5
+    # via
+    #   faultmaven (pyproject.toml)
+    #   chromadb
 overrides==7.7.0
     # via chromadb
 packaging==26.3
