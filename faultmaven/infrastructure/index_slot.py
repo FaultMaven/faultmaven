@@ -10,7 +10,7 @@ both overran. This module is both halves, and what an encode costs here.
 evidence, are driven from one single-thread executor per process in submit
 order. It takes an exclusive ``flock`` on a file in the container's temp
 directory first (the host lock), and each encode then runs in an
-``encode_worker`` process its phase bounds kill (Principle 14, #2851, #2905):
+``encode_worker`` process its call bound kills (Principle 14, #2851, #2905):
 the thread waits on a file lock and a worker, which is I/O. The file is per
 container, which is the scope of the CPU quota, so the worker processes of one
 pod take turns too. Query embeds use neither.
@@ -171,7 +171,7 @@ def encode_threads() -> int:
 
 def encode_cpu_seconds(guard_seconds: float) -> int:
     """``RLIMIT_CPU`` of an encode worker: its guard bound on every thread,
-    and 10 s more, so the phase bounds end it first."""
+    and 10 s more, so the call bound ends it first."""
     return math.ceil(guard_seconds * encode_threads()) + 10
 
 
@@ -204,7 +204,7 @@ def encode_in_worker(
 ) -> Optional[List[List[float]]]:
     """On the order's thread: one ``encode_worker`` over ``texts``, its
     vectors, or None when it gave none (logged with how it ended). Raises
-    ``TimeoutError`` past its phases, ``ModelNotLoaded`` when the model would
+    ``TimeoutError`` past its call bound or its work's own, ``ModelNotLoaded`` when the model would
     not load."""
     return asyncio.run(_encode_in_worker(ticket, texts, guard_seconds))
 
@@ -230,7 +230,9 @@ async def _encode_in_worker(
     except asyncio.CancelledError:
         return None  # its caller gave up: the worker is reaped
     if end.timed_out:
-        raise TimeoutError(f"Encode worker passed its {end.phase} phase bound")
+        raise TimeoutError(
+            f"Encode worker passed its {end.bound} bound in its {end.phase} step"
+        )
     if end.failure == encode_worker.MODEL_NOT_LOADED:
         raise ModelNotLoaded(end.failure)
     if end.result is None:

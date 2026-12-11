@@ -369,10 +369,14 @@ async def test_a_check_past_its_deadline_is_killed_and_refused(
         ),
         pytest.param(
             "never_starts",
-            {"GATE_START_SECONDS": 0.5},
+            {
+                "GATE_START_SECONDS": 0.5,
+                "GATE_TRANSFER_SECONDS": 0.1,
+                "GATE_WORK_WALL_SECONDS": 0.1,
+            },
             GateUnavailable,
             -signal.SIGKILL,
-            id="start-timeout",
+            id="start-never-ends",
         ),
     ],
 )
@@ -400,6 +404,20 @@ async def test_each_end_of_a_worker_answers_as_ruled(
     if code is not None:
         assert spawned[0].returncode == code
     assert runbook_gate._gate_slots().locked() is False
+
+
+async def test_a_start_slower_than_its_allowance_still_answers(monkeypatch):
+    """A start's wall time is the host's load, not the worker (#3236): one
+    past ``GATE_START_SECONDS`` borrows from the call's bound and answers."""
+    _serve_stub(monkeypatch, "passes", FM_GATE_STUB_START_SECONDS="1.5")
+    monkeypatch.setattr(runbook_gate, "GATE_START_SECONDS", 0.5)
+    monkeypatch.setattr(runbook_gate, "GATE_TRANSFER_SECONDS", 5.0)
+    monkeypatch.setattr(runbook_gate, "GATE_WORK_WALL_SECONDS", 5.0)
+
+    async with asyncio.timeout(_HARNESS_SECONDS):
+        answer = await runbook_gate.avalidate_and_score("body", principal=USER)
+
+    assert answer
 
 
 async def test_imports_that_burn_cpu_leave_the_work_its_whole_deadline(

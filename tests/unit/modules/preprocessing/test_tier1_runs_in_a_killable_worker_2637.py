@@ -25,6 +25,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from faultmaven.container.providers.infrastructure import create_extractors
+from faultmaven.infrastructure import worker_process
 from faultmaven.modules.preprocessing import preprocessing_service as ps
 from tests.unit.modules.preprocessing import extraction_stubs as stubs
 
@@ -334,11 +335,22 @@ async def test_a_failure_in_the_worker_is_kept_as_the_error(spawned, caplog):
     assert spawned[0].returncode == 1
 
 
-async def test_a_worker_that_never_reports_ready_is_killed_at_its_start_bound(
+def _call_bound_of(monkeypatch, start: float) -> None:
+    """Tier 1's call bound made ``start`` plus 0.3 s: the start's allowance,
+    0.1 s for each transfer and 0.1 s for the work."""
+    monkeypatch.setattr(ps, "TIER1_START_SECONDS", start)
+    monkeypatch.setattr(ps, "TIER1_TRANSFER_BASE_SECONDS", 0.1)
+    monkeypatch.setattr(ps, "TIER1_TRANSFER_SECONDS_PER_MB", 0.0)
+    monkeypatch.setattr(ps, "TIER1_TIMEOUT_SECONDS", 0.1)
+
+
+async def test_a_worker_that_never_reports_ready_is_killed_at_the_call_bound(
     monkeypatch, spawned
 ):
+    """No start bound of its own (#3236): a start that never ends is killed
+    when the call's bound, the sum of the allowances, expires."""
     monkeypatch.setattr(ps, "_EXTRACTION_WORKER", stubs.__name__)
-    monkeypatch.setattr(ps, "TIER1_START_SECONDS", 0.5)
+    _call_bound_of(monkeypatch, 0.5)
 
     result = await _service()._extract_with_timeout(
         stubs.CrimeScene(), _CONTENT, "x.log", principal="u1"
@@ -346,9 +358,42 @@ async def test_a_worker_that_never_reports_ready_is_killed_at_its_start_bound(
 
     assert result.metadata == {
         "error_fallback": True,
-        "error": "the extraction worker ran past its start bound",
+        "error": "the extraction worker ran past its call bound in start",
     }
     assert spawned[0].returncode == -signal.SIGKILL
+
+
+@pytest.mark.parametrize(
+    "bound, metadata",
+    [
+        pytest.param("work", {"timeout_fallback": True}, id="the-work-s-own"),
+        pytest.param(
+            "call",
+            {
+                "error_fallback": True,
+                "error": "the extraction worker ran past its call bound in work",
+            },
+            id="the-call-s",
+        ),
+    ],
+)
+async def test_only_the_work_s_own_bound_is_the_timeout_preview(
+    monkeypatch, bound, metadata
+):
+    """The work's own bound is a verdict on the extraction, the timeout
+    preview; the call's bound, expiring in the work after a slow start, is
+    load's, the error preview (#3236)."""
+
+    async def run(*args, **kwargs):
+        return worker_process.WorkerEnd(timed_out=True, phase="work", bound=bound)
+
+    monkeypatch.setattr(worker_process, "run", run)
+
+    result = await _service()._extract_with_timeout(
+        stubs.CrimeScene(), _CONTENT, "x.log", principal="u1"
+    )
+
+    assert result.metadata == metadata
 
 
 async def test_no_slot_within_its_bound_is_the_busy_preview(

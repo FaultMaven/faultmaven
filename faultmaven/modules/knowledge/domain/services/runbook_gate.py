@@ -86,14 +86,17 @@ GATE_SLOTS = 4
 _CORES = index_cores()
 _CPU_SHARE = min(1.0, _CORES / (max(2, int(_CORES)) + PREPARATION_SLOTS + GATE_SLOTS))
 
-#: Spawn to ``ready``: 1.0 s of CPU at the worst share. In the image (#3212,
-#: 2026-12-03), over 10 starts each. On 48 cores with no CPU quota under a load
-#: average of 9-13 from other work, the imports took 0.67-1.15 s of CPU, and
-#: spawn to ``ready`` 0.70-1.08 s. The slowest import's CPU at the worst share
-#: (a quarter of a core, on two cores) is about 4.6 s, past this (4 s). On a two-CPU quota
-#: with seven busy loops standing in for the other slots, spawn to ``ready``
-#: took a median of 3.19 s and at most 3.68 s: inside this (4 s) for that
-#: sample, not as a derived bound, and past 0.75 of it (3 s).
+#: Spawn to ``ready``: 1.0 s of CPU at the worst share, the start's allowance
+#: inside the call's bound (``worker_process.Phases``), not a bound of its own:
+#: its CPU is fixed and its wall time is the host's load, foreign load included,
+#: so a slow start borrows from the rest of the call (#3236). In the image
+#: (#3212, 2026-12-03), over 10 starts each. On 48 cores with no CPU quota
+#: under a load average of 9-13 from other work, the imports took 0.67-1.15 s
+#: of CPU, and spawn to ``ready`` 0.70-1.08 s. On a two-CPU quota with seven
+#: busy loops standing in for the other slots, spawn to ``ready`` took a median
+#: of 3.19 s and at most 3.68 s. Pinned to two cores at a load average of 22
+#: (2026-12-11), 0.75-0.90 s of CPU took up to 3.74 s alone and 7.99 s with
+#: eight starts at once.
 GATE_START_SECONDS = 1.0 / _CPU_SHARE
 
 #: Each check's wall-clock backstop, a 503: its CPU deadline plus 2 s, at the
@@ -113,8 +116,8 @@ GATE_TRANSFER_SECONDS = 1.0
 #: How long a request waits behind full slots before it is told to retry; the
 #: ``Retry-After`` of every 503 here. A request makes one call, of at most two
 #: checks (upload: quality and security; verify: the draft's security and the
-#: published text's). Its worst on two cores is wait + start + transfers + two
-#: walls = 5 + 4 + 2 + 2 x 20 = 51 s, inside a 60 s ingress read timeout; the
+#: published text's). Its worst on two cores is wait + the call's bound (start
+#: + transfers + two walls) = 5 + (4 + 2 + 2 x 20) = 51 s, inside a 60 s ingress read timeout; the
 #: slowest upload call measured at full load took 15.8 s. On one core the share
 #: is 1/8 and it is 95 s, past it: there the ingress can answer before the gate
 #: does. Measured 2026-11-16 (#2661 3b2) at full load on two cores, with the
@@ -128,8 +131,8 @@ GATE_SLOT_WAIT_SECONDS = RUNBOOK_CHECK_RETRY_AFTER_SECONDS
 #: busy gate does not drop a paid-for draft. A case's conversion holds its
 #: case's in-flight lease meanwhile. 46 s on two cores. A request waits on it
 #: too: ``POST /knowledge/convert`` runs its drafts' checks before it answers,
-#: so the gate's share of that request is wait + start + transfers + one wall
-#: = 46 + 4 + 2 + 20 = 72 s on two cores (60 s before 3b2), beside its
+#: so the gate's share of that request is wait + the call's bound (start +
+#: transfers + one wall) = 46 + (4 + 2 + 20) = 72 s on two cores (60 s before 3b2), beside its
 #: document's preparation and model calls. Measured 2026-11-16
 #: (#2661 3b2) at full load on two cores, with the four slots held by checks
 #: running to their deadline, a conversion's check got a slot in 0.8-10.3 s.
@@ -205,14 +208,14 @@ def _refusal(checks: List[str], end: worker_process.WorkerEnd) -> Exception:
         # could not start, below.
         logger.error("runbook checks %s failed", checks)
         return GateFailed()
-    # The wall-clock backstop in any phase, a kill (the OOM killer's included),
+    # A wall bound in any phase (the call's, or the work's own), a kill (the OOM killer's included),
     # or a worker that could not start: load, never the input alone.
     logger.error(
-        "runbook checks %s did not answer: ended in %s, exit %s, timed out %s",
+        "runbook checks %s did not answer: ended in %s, exit %s, bound expired %s",
         checks,
         end.phase,
         end.code,
-        end.timed_out,
+        end.bound,
     )
     return GateUnavailable()
 

@@ -211,7 +211,7 @@ def _service(state, *, commit_raises=None, commit_lands=True):
 @pytest.fixture(autouse=True)
 def _gate_stubbed():
     """The runbook security gate, stubbed for every test here (#3037). Its
-    real worker must start within GATE_START_SECONDS, and on a loaded runner
+    real worker must answer within its call's bound, and on a loaded runner
     one that does not ends the update with GateUnavailable before its chunks
     are written. None of these tests is about the gate; its worker has its
     own tests."""
