@@ -3073,15 +3073,16 @@ def _procedure(fixed: float, linear: float, quadratic: float) -> str:
 
 
 def test_a_sample_measures_the_function_not_a_tracer_on_it():
-    """#3327: a trace function (coverage's, on CI) charges every Python line;
-    a sample runs with it paused and gives it back after."""
+    """#3327: a trace function (coverage's, on CI) charges every Python line.
+    It sees each size once, from the window's warm-up, so coverage records
+    every size's lines; no sample runs under it; it is given back after."""
     from tests.wallclock import growth
 
     called = []
 
     def tracer(frame, event, arg):
-        if event == "call":
-            called.append(frame.f_code.co_name)
+        if event == "call" and frame.f_code.co_name == "measured":
+            called.append(frame.f_locals["n"])
         return None
 
     def measured(n):
@@ -3090,15 +3091,15 @@ def test_a_sample_measures_the_function_not_a_tracer_on_it():
     original = sys.gettrace()
     sys.settrace(tracer)
     try:
-        growth._cpu_seconds(measured, 10, 3)
-        during = list(called)
-        measured(1)
+        reading = growth.measure_growth(
+            measured, lambda size: size, small=1000, max_escalations=0
+        )
         restored = sys.gettrace() is tracer
     finally:
         sys.settrace(original)
 
-    assert "measured" not in during, during
-    assert restored and called[-1] == "measured", called
+    assert called == list(reading.sizes), called
+    assert restored
 
 
 def _noisy(seconds, errors):

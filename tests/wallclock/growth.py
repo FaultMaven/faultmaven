@@ -236,14 +236,19 @@ The measurement, each choice against a measured failure
 * **Thread CPU time, not wall clock.** ``time.thread_time`` does not
   advance while this thread is descheduled, which is most of what xdist
   adds.
-* **The function, not a tracer on it.** A sample runs with the thread's
-  ``sys.settrace`` function paused, restored after. CI collects coverage, and
-  its tracer (CTracer, coverage's core on CPython before 3.14) charges every
-  Python line a call runs, so it adds to the fixed per-call cost and not to a
-  C regex's scan: 0.75 ms a call on ``_cost`` of #1980, which took the middle
-  size's cost from 6.0 to 4.0 times the smallest's and left a linear shape's
-  noise ceiling past the bound on a runner (#3327). The warm-up call stays
-  traced, so the lines a sample runs are still covered.
+* **The function, not a tracer on it.** A window warms up every size with
+  the thread's ``sys.settrace`` function in place, so coverage records each
+  size's lines, then pauses it until the window ends. CI collects coverage,
+  and its tracer (CTracer, coverage's core on CPython before 3.14) charges
+  every Python line a call runs, so it adds to the fixed per-call cost and
+  not to a C regex's scan: 0.75 ms a call on ``_cost`` of #1980, which took
+  the middle size's cost from 6.0 to 4.0 times the smallest's and left a
+  linear shape's noise ceiling past the bound on a runner (#3327). The pause
+  is the window's, not each sample's: on CPython 3.12+ a tracer switched off
+  or on re-instruments every code object at its next run, so one more
+  warm-up per size, untraced, takes that cost, once. A measured function
+  must not depend on a trace function of its own (a debugger's breakpoint
+  inside it does not stop during a window).
 * **Interleaved rounds, the second-smallest per size.** A size's figure is
   the second-smallest of its per-call samples (the one that settled its
   call count, then one per round), for the reasons above. Taking the three
@@ -436,25 +441,20 @@ class Growth:
 
 
 def _cpu_seconds(fn: Callable[[P], object], payload: P, calls: int) -> float:
-    """Thread CPU seconds for ``calls`` calls, with the collector and the
-    thread's trace function paused.
+    """Thread CPU seconds for ``calls`` calls, with the collector paused.
 
     A collection that happens to land inside one sample is CPU time spent on
     something other than ``fn``. The figure would shed one such sample, but
-    pausing costs nothing and removes the question. A tracer is cost on every
-    sample, never shed: see the module docstring.
+    pausing costs nothing and removes the question.
     """
     was_enabled = gc.isenabled()
-    tracer = sys.gettrace()
     gc.disable()
-    sys.settrace(None)
     try:
         started = time.thread_time()
         for _ in range(calls):
             fn(payload)
         return time.thread_time() - started
     finally:
-        sys.settrace(tracer)
         if was_enabled:
             gc.enable()
 
@@ -496,24 +496,35 @@ def _measure_window(
     sizes = (small, small * step, small * step * step)
     payloads = [payload_at(size) for size in sizes]
 
-    fn(payloads[0])  # warm-up: first-call costs belong to no size
-    calls: List[int] = []
-    samples: List[List[float]] = []
-    for payload in payloads:
-        count, first = _calibrate(fn, payload)
-        calls.append(count)
-        samples.append([first])
+    for payload in payloads:  # traced, so a size's own lines are covered
+        fn(payload)  # warm-up: first-call costs belong to no size
+    tracer = sys.gettrace()
+    sys.settrace(None)  # the function, not a tracer on it (module docstring)
+    try:
+        if sys.version_info >= (3, 12):
+            # Toggling a tracer re-instruments each code object at its next
+            # run: here, not in a sample.
+            for payload in payloads:
+                fn(payload)
+        calls: List[int] = []
+        samples: List[List[float]] = []
+        for payload in payloads:
+            count, first = _calibrate(fn, payload)
+            calls.append(count)
+            samples.append([first])
 
-    bound = growth_bound(step)
-    for taken in range(2, repetitions + 1):
-        for index, payload in enumerate(payloads):
-            per_call = _cpu_seconds(fn, payload, calls[index]) / calls[index]
-            samples[index].append(per_call)
-        if taken >= MIN_REPETITIONS:
-            growth = _reading(sizes, samples, step)
-            if growth.verdict == SUPER_LINEAR and growth.ratio_floor >= 2 * bound:
-                return growth
-    return _reading(sizes, samples, step)
+        bound = growth_bound(step)
+        for taken in range(2, repetitions + 1):
+            for index, payload in enumerate(payloads):
+                per_call = _cpu_seconds(fn, payload, calls[index]) / calls[index]
+                samples[index].append(per_call)
+            if taken >= MIN_REPETITIONS:
+                growth = _reading(sizes, samples, step)
+                if growth.verdict == SUPER_LINEAR and growth.ratio_floor >= 2 * bound:
+                    return growth
+        return _reading(sizes, samples, step)
+    finally:
+        sys.settrace(tracer)
 
 
 def _settle_allocator(nbytes: int) -> None:
