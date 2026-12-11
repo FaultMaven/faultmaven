@@ -30,6 +30,7 @@ from faultmaven.infrastructure.logging.url_redaction import (
 )
 from faultmaven.utils.exception_name import exception_frames
 from tests.wallclock import assert_linear_growth
+from tests.wallclock.growth import _calibrate, _cpu_seconds
 
 pytestmark = [pytest.mark.unit]
 
@@ -387,19 +388,38 @@ def test_a_line_of_separators_is_returned_after_a_fixed_count_of_scans():
     decoded.assert_not_called()
 
 
-#: A quadratic term 16x the str arm's cost at the limit: whole-text copies,
-#: their count proportional to the length (1,364 at the limit, from 0.31 ms a
-#: call and 3.7 us a copy, measured on one machine).
-_CONTROL_COPIES_AT_LIMIT = 1_364
+#: The control's quadratic term at the limit, as a multiple of the str arm's
+#: cost there.
+_CONTROL_TERM_MULTIPLE = 16
+
+
+def _per_call_cpu(fn, payload) -> float:
+    """``fn``'s per-call CPU seconds over ``payload``, as the harness reads a
+    size: the second-smallest of five samples."""
+    calls, first = _calibrate(fn, payload)
+    samples = [first] + [_cpu_seconds(fn, payload, calls) / calls for _ in range(4)]
+    return sorted(samples)[1]
+
+
+def _control_copies_at_limit(text: str) -> int:
+    """Whole-text copies costing ``_CONTROL_TERM_MULTIPLE`` times the str arm
+    at the limit, measured on the machine running the test. A copy's cost
+    against the redactor's is the machine's: 3.7-4.2 us against 0.31-0.36 ms
+    on one (1,364 copies), and about a fifth of that ratio on a CI runner, where
+    a fixed count left the term inside the window's undecided band."""
+    arm = _per_call_cpu(redact_log_line, text)
+    copy = _per_call_cpu(lambda t: t[1:], text)
+    return max(1, round(_CONTROL_TERM_MULTIPLE * arm / copy))
 
 
 @pytest.mark.performance
 def test_the_window_catches_a_quadratic_term_16x_the_str_arm():
     """The positive control for the window above, on the separators payload."""
+    copies = _control_copies_at_limit(GROWTH["separators"](LOG_LINE_MAX_CHARS))
 
     def quadratic(text: str) -> None:
         redact_log_line(text)
-        for _ in range(_CONTROL_COPIES_AT_LIMIT * len(text) // LOG_LINE_MAX_CHARS):
+        for _ in range(copies * len(text) // LOG_LINE_MAX_CHARS):
             text[1:]
 
     with pytest.raises(AssertionError, match="is the usual cause"):
