@@ -29,7 +29,6 @@ from faultmaven.core.investigation.milestone_engine.response_application import 
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     M5_DOWNGRADED_KEY,
-    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     _solution_cause_validated,
 )
 from faultmaven.core.investigation.milestone_engine.turn_application import (
@@ -44,6 +43,7 @@ from faultmaven.core.investigation.schemas import (
     SolutionToAdd,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     CausalNode,
     CauseState,
     EvidenceCategory,
@@ -836,7 +836,7 @@ def test_rowc_the_clause_names_an_older_downgraded_fix_once_this_one_is_upgraded
     case, d0, metadata = _older_copy_and_mitigation(_held, identify=True)
     notices = "\n".join(narrated(case, metadata))
     assert f"DIAGNOSTIC {d0.action_id} is a downgraded fix" in notices
-    assert "re-propose it, with its description unchanged" in notices
+    assert f"accepted_action_ref {d0.action_id} (accepted_fix" in notices
     control, _d0, control_md = _older_copy_and_mitigation(_identified, identify=False)
     assert _record(case, metadata) == _record(control, control_md)
 

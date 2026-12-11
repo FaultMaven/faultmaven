@@ -18,9 +18,6 @@ import pytest
 from faultmaven.core.investigation.milestone_engine.response_application import (
     WHY_OPEN_DOWNGRADE_REASON,
 )
-from faultmaven.core.investigation.milestone_engine.stage_gates import (
-    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
-)
 from faultmaven.core.investigation.milestone_engine.terminal_proposals import (
     _refuse_deferral_over_applied_fix,
 )
@@ -37,6 +34,7 @@ from faultmaven.core.investigation.schemas import (
     MilestoneUpdates,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     ClosureEligibility,
     ClosureReason,
     FixWindowRecord,

@@ -781,6 +781,8 @@ _ADDED_BY_SHAPE = {
         ("problem", f"last_observed_{f}")
         for f in ("turn", "gone_row_id", "present_row_id")
     ),
+    # #3039 R2: on every attempt.
+    9: (("attempts", "reported_in_turn"),),
 }
 
 
@@ -791,7 +793,9 @@ def _stored(case, shape: int) -> CaseOutcome:
     raw["shape"] = shape
     for later, fields in _ADDED_BY_SHAPE.items():
         for section, field in fields if later > shape else ():
-            (raw if section is None else raw[section]).pop(field)
+            held = raw if section is None else raw[section]
+            for entry in held if isinstance(held, list) else [held]:
+                entry.pop(field)
     return CaseOutcome.model_validate(raw)
 
 

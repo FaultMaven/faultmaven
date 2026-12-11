@@ -278,7 +278,8 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
 def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list:
     """An accepted fix's route is remaining work as its own fix; a reported
     one's cause clause is the record's (``IF_CARRIED_OUT``'s rule): with no
-    record, the cause is not named, as ``assembly._record_names_a_cause`` reads it."""
+    record, the cause is not named, as ``assembly._record_names_a_cause`` reads it.
+    ``by_name``: its ACTION_ID registers it (``registers_by_name``, #3039 R2)."""
     if params.get("accepted"):
         return [
             "SYSTEM: solution_feasible is not 'deferred': "
@@ -291,10 +292,14 @@ def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list
             "that same response."
         ]
     named = outcome is not None and outcome.cause.identification_leg is not None
+    by_name = (
+        f"set solution_accepted with accepted_action_ref {params['action_id']}"
+        if params.get("by_name")
+        else "re-propose it, with its description unchanged, as a SolutionToAdd "
+        "and set solution_accepted with accepted_action_ref new_index_N naming it"
+    )
     route = (
-        "The root cause is established: re-propose it, with its description "
-        "unchanged, as a SolutionToAdd and set solution_accepted with "
-        "accepted_action_ref new_index_N naming it, which registers it as the fix."
+        f"The root cause is established: {by_name}, which registers it as the fix."
         if named
         else "It needs no re-proposal until its root cause is established."
     )
@@ -807,9 +812,8 @@ def _licence_refused_line(params: dict, subject: str) -> str:
             f"SYSTEM: 'solution_accepted' was not registered: {subject} was "
             "downgraded to a DIAGNOSTIC when it was proposed, because its root "
             "cause was not established then. The cause is established now: if the "
-            "user carried out the fix, re-propose it, with its description "
-            "unchanged, as a SolutionToAdd and set solution_accepted with "
-            "accepted_action_ref new_index_N naming it."
+            "user carried out the fix, set solution_accepted with "
+            f"accepted_action_ref {subject}, which registers it as the fix."
         )
     return license_notice(subject)
 
@@ -825,6 +829,10 @@ def fix_report_reason(params: dict) -> str:
             f"turn, {turn}"
         ),
         "no_previous": lambda: f"there is no message before turn {turn}; {dated_here}",
+        "reported_earlier": lambda: (
+            "the record holds the user's report of carrying it out at turn "
+            f"{params['reported']}, before their previous message; {dated_here}"
+        ),
         "window_not_failed": lambda: (
             f"the fix executed at turn {params['fix_turn']} was not seen failing "
             f"before turn {previous}, so turn {previous}'s observations stay "

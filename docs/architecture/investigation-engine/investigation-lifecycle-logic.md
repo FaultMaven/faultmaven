@@ -1257,7 +1257,10 @@ written*, as amended by #2811, ruled 2026-11-15):
   `reported_change_turns`, is the identity, S4c-2a: below shape 7 the API
   publishes no closure statement; 7 -> 8, which adds the problem's last
   observation, `problem.last_observed_*`, is the identity, #3299: below shape
-  8 the report states no status at close), and
+  8 the report states no status at close; 8 -> 9, which adds an attempt's
+  earlier report turn, `attempts[].reported_in_turn`, is the identity,
+  #3039 R2: below shape 9 the closing line dates a fix registered by name at
+  its registration), and
   `fm-backfill-case-outcome` rewrites it, so the backfill runs after each
   shape change, not once (amending #2615 Q6). A re-shape mints nothing.
 - **The narrators read by id.** The record holds codes and ids, never display

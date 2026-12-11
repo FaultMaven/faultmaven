@@ -280,12 +280,15 @@ class ProposedAction(BaseModel):
             "Turn the user reported carrying this action out, when that report "
             "did NOT register it as a fix: an M5/3D-downgraded DIAGNOSTIC the "
             "gate refused (INV-49, #3039). A fact of the case, written once "
-            "(the first report wins) and never cleared. It registers nothing: "
-            "no gate, fix window, liveness or outcome reader consults it; "
-            "``accepted``/``accepted_in_turn`` remain the only record of a "
-            "registered fix. Read by ``<pending_action>`` (which skips it), "
-            "``<user_changes>``, the closure line and the deferral refusal "
-            "(INV-49)."
+            "(the first report wins) and never cleared, kept when the action "
+            "later registers by name (#3039 R2). It registers nothing: no "
+            "gate, fix window or liveness consults it; ``accepted``/"
+            "``accepted_in_turn`` remain the only record of a registered fix. "
+            "Read by ``<pending_action>`` (which skips it), ``<user_changes>``, "
+            "the closure line, the deferral refusal, an attempt's "
+            "``reported_in_turn`` and one decision: an "
+            "``accepted_fix_reported_in`` previous_message is not applied "
+            "over a report older than the previous turn (INV-49)."
         ),
     )
 
@@ -511,6 +514,26 @@ def fix_identity(description: Optional[str]) -> str:
     """A fix's identity (#2105): its description, whitespace-collapsed and
     case-folded. A reworded fix is a new one (#1136)."""
     return " ".join((description or "").split()).casefold()
+
+
+#: The 3D downgrade's reason (a WORKAROUND with no SYMPTOM_EVIDENCE on the
+#: case): the marker that a DIAGNOSTIC was a workaround, which a report of
+#: carrying it out names through ``mitigation_accepted`` (INV-49).
+NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON = (
+    "Your previous MITIGATION proposal was downgraded to "
+    "DIAGNOSTIC because no SYMPTOM_EVIDENCE existed on "
+    "the case. A mitigation must target an observed "
+    "failure, not an unverified user claim. Inspect the "
+    "case data (pod logs / status / metrics / config "
+    "snapshot), file SYMPTOM_EVIDENCE for what you find, "
+    "then re-propose the mitigation grounded in that "
+    "evidence."
+)
+
+
+def is_workaround_downgrade(action: "ProposedAction") -> bool:
+    """The action is a WORKAROUND 3D downgraded to DIAGNOSTIC."""
+    return action.downgrade_reason == NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON
 
 
 def unregistered_reported_changes(case: "Case") -> list:

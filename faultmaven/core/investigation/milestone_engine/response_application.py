@@ -81,6 +81,7 @@ from faultmaven.infrastructure.observability.evidence_metrics import (
     EVIDENCE_ROW_REFUSED_TOTAL,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     AnswerKind,
     AnswerVia,
     Case,
@@ -132,8 +133,8 @@ from .stage_gates import (
     DEFERRED_FIX_CLAUSE_KEY,
     FIX_JUSTIFICATION_KEY,
     FIXES_ACCEPTED_KEY,
+    FIXES_MINTED_KEY,
     M5_DOWNGRADED_KEY,
-    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     RELIEF_ANSWERS,
     _add_system_feedback,
     _apply_stage_gate_signals,
@@ -156,6 +157,7 @@ from .stage_gates import (
     refuse_on_invalidated,
     solution_licence_leg,
     standing_fix_action,
+    upgrade_downgraded_fix,
     write_deferred_fix_clause,
 )
 from .statement_revision import (
@@ -222,7 +224,9 @@ def _mint_before_the_chain(case: Case) -> None:
     read through, so the cycle's record carries it. Nothing between the
     evidence (step 2) and here re-roots. Its own write point
     (``WritePoint.PRE_CHAIN``) labels a failure apart from the cycle's; the
-    failure is logged with the FAILED windows it did not mint."""
+    failure is logged with the FAILED windows it did not mint. A deferred
+    acceptance registers after this fold, so the cycle's fold mints its
+    attempt (#3039 R2)."""
     if record_case_outcome(case, at=WritePoint.PRE_CHAIN):
         return
     try:
@@ -368,10 +372,6 @@ ASSESSMENT_RECOMPUTED_KEY = "assessment_recomputed"
 #: turn, after the replay): the turn's identification edge is measured from it
 #: (``ResponseApplier.recompute_assessment``).
 CAUSE_STATE_AT_START_KEY = "cause_state_at_start"
-#: The SOLUTIONs this apply minted, as ``(action_id, leg, subject)``: the leg
-#: M5 licensed each on (``cause_identification_leg``) and what it read there
-#: (``licence_subject``), taken at the mint.
-FIXES_MINTED_KEY = "fixes_minted_this_apply"
 
 
 def _record_licences(case: Case, metadata: dict[str, Any]) -> None:
@@ -581,13 +581,7 @@ def _rejudge_m5_types(
                 fixes.remove(action)
             target = kept if kept.state == "pending" else None
         else:
-            _supersede_pending_solution_offers(case, reason="reproposal")
-            action.action_type = InvestigationActionType.SOLUTION
-            action.downgrade_reason = None
-            action.licence_ids, action.licence_in_words = licence_leg_ids(
-                case, leg, subject
-            )
-            metadata.setdefault(FIXES_MINTED_KEY, []).append((action_id, leg, subject))
+            upgrade_downgraded_fix(case, action, metadata, leg, subject)
             target = action
         if named and target is not None and not target.target_named:
             if target.fix_kind is None:

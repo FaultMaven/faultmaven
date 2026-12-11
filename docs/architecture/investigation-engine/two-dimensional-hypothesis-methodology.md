@@ -1145,16 +1145,19 @@ records only what it can substantiate:
   (INV-42). A fix carried out before its licence is different (INV-49,
   #3039): the user's report is recorded on its downgraded action
   (`reported_done_in_turn`) and opens no window, and when the cause is later
-  established the fix registers only by a re-proposal, dated at that
-  registration, not at the report (#3047). Observations are ordered by
+  established the fix registers only when the model names it: by its
+  ACTION_ID, which registers that action in place, its report kept (#3039
+  R2), or by a re-proposal; either way dated at that registration, not at
+  the report (#3047), and the record states the report turn as when it was
+  carried out (`AttemptOutcome.reported_in_turn`). Observations are ordered by
   submit turn; a row's data clock is the host's and is never compared with a
   message time, so nothing tells a post-report observation from a later row
   quoting pre-fix data (a journal excerpt of the original failure), and a
   FAILED window is final. Rows between the report and the registration lie
   outside the fix's window, so the gate asks for one cause re-check after the
-  registration. The change is re-proposed under its own description: a
-  reworded re-proposal is another fix (`fix_identity`), and the report stays
-  listed as not registered. The gate reads a failed fix the same
+  registration. A re-proposal carries the change's own description: a
+  reworded one is another fix (`fix_identity`), and the report stays listed
+  as not registered; the engine never infers the name from wording. The gate reads a failed fix the same
   whether or not M6 could act on it, so the two cannot disagree about
   whether a fix failed. M6's record trigger demotes the identified
   (validated, still-standing) cause when the latest window *with a verdict*
