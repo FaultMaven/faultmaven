@@ -144,8 +144,10 @@ class SearchRequest(BaseModel):
     document_type: Optional[str] = Field(None, description="Filter by document type")
     category: Optional[str] = Field(None, description="Filter by document category")
     tags: Optional[str] = Field(None, description="Filter by tags (comma-separated)")
-    filters: Optional[Dict[str, Any]] = Field(
-        None, description="Advanced filters for search"
+    # String values only (#3365): ``document_type`` lands in the vector query's
+    # ``where`` clause, so no caller-built structure may reach it.
+    filters: Optional[Dict[str, str]] = Field(
+        None, description="Advanced filters for search; every value is a string"
     )
     similarity_threshold: Optional[float] = Field(
         None, description="Minimum similarity score threshold (0.0-1.0)", ge=0.0, le=1.0
