@@ -339,7 +339,8 @@ SHAPES: Dict[str, Tuple[List[str], List[str], List[str]]] = {
         ["{{token}}", "<password>", "{{.Values.pw}}", "{{.Values.pw|quote}}",
          '{{printf"%s".Values.pw}}', "<$(cat${IFS}s)>"],
         ['{{"hunter2"}}', '{{.Values.pw|default"s3cret"}}', '{{printf"hunter2"}}',
-         "<$(echo${IFS}hunter2)>", "<`printf${IFS}hunter2`>"],
+         "{{'hunter2'}}", "<$(echo${IFS}hunter2)>", "<`printf${IFS}hunter2`>",
+         "<`cat${IFS}s`>"],
     ),
 }  # fmt: skip
 
