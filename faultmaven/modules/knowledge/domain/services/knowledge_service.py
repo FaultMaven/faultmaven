@@ -285,6 +285,61 @@ def build_kb_scope_filter(
     return {"$or": arms} if len(arms) > 1 else arms[0]
 
 
+def _row_matches(
+    category: Optional[str],
+    tags: Optional[List[str]],
+    row_category: Optional[str],
+    row_tags: List[str],
+) -> bool:
+    """Whether a ``knowledge_items`` row passes a search's ``category`` (equal)
+    and ``tags`` (holds one of them): both search routes read the row so."""
+    if tags and not any(t in row_tags for t in tags):
+        return False
+    return not category or (row_category or "") == category
+
+
+def _priority_order(priority: Optional[str]) -> int:
+    """A row's place under ``rank_by="priority"``: high, medium, then the rest."""
+    return {"high": -1, "medium": 0}.get(priority or "", 1)
+
+
+def _reported_category(category: Optional[str], document_type: str) -> str:
+    """The category a search result reports: its row's, else its type."""
+    return category or document_type
+
+
+def _reported_priority(priority: Optional[str]) -> str:
+    """The priority a search result reports: its row's, else ``normal``."""
+    return priority or "normal"
+
+
+def _semantic_result(
+    hit: Dict[str, Any], row: Optional[Any], may_read_content: bool
+) -> Dict[str, Any]:
+    """One ``search_documents`` result: the chunk's text and score, and its
+    row's category, tags and priority as the full-text route reports them."""
+    from faultmaven.api.v1.utils.parsing import normalize_tags_field
+
+    meta = hit.get("metadata") or {}
+    document_type = meta.get("document_type", "runbook")
+    return {
+        "document_id": chunk_parent_id(hit.get("id"), meta),
+        "content": hit.get("content", "")[:200] + "..." if may_read_content else "",
+        "metadata": {
+            "title": meta.get("title", "Untitled"),
+            "document_type": document_type,
+            "category": _reported_category(
+                getattr(row, "category", None), document_type
+            ),
+            "tags": normalize_tags_field(
+                row.tags if row is not None else meta.get("tags", [])
+            ),
+            "priority": _reported_priority(getattr(row, "priority", None)),
+        },
+        "similarity_score": hit.get("score", 0.0),
+    }
+
+
 async def resolve_shared_kb_ids(
     share_repository: Optional[Any],
     team_ids: Optional[List[str]],
@@ -339,6 +394,10 @@ _EXCERPT_RADIUS = 120
 # visible knowledge base per call, on a route an unauthenticated caller can
 # reach. Kept at the same 500 so the bound is no looser than what it replaced.
 _MAX_SCORED_DOCUMENTS = 500
+
+#: The most ids one narrowed KB search sends in its ``$in``: far under SQLite's
+#: 32,766 bound variables, and about 40 KB of request body at a 36-character id.
+_NARROW_BATCH_IDS = 1000
 
 # Matching is on WORD boundaries, not substrings. The first cut of this used
 # ``word in field_lower``, which scored a document because a query's one-letter
@@ -2973,6 +3032,75 @@ class KnowledgeService:
             )
             return set()
 
+    async def _search_attributes(
+        self,
+        enterprise_id: Optional[str],
+        user_id: Optional[str],
+        team_ids: Optional[List[str]],
+        item_ids: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """The search attributes of the rows the caller may list, by item id
+        (``list_search_attributes``), under the enterprise the full-text route
+        reads: every such row, or those among ``item_ids``. A failed read
+        raises ``KnowledgeBaseError``, as the admission check's does."""
+        from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
+        from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (  # noqa: E501
+            DatabaseKnowledgeItemRepository,
+        )
+
+        try:
+            async with self._db_session_factory() as session:
+                rows = await DatabaseKnowledgeItemRepository(
+                    session
+                ).list_search_attributes(
+                    enterprise_id or STANDALONE_ENTERPRISE_ID,
+                    user_id,
+                    team_ids,
+                    item_ids=item_ids,
+                )
+        except Exception as e:
+            logger.error(
+                "KB search attributes read failed (%s); the search is refused",
+                exception_class_name(e),
+            )
+            raise KnowledgeBaseError(
+                "The knowledge base could not read its documents' records, so no "
+                "document was retrieved. This is not a result of zero matches.",
+                error_code="KNOWLEDGE_ADMISSION_UNAVAILABLE",
+            ) from e
+        return {row.item_id: row for row in rows}
+
+    async def _search_narrowed(
+        self, query: str, k: int, batch_filters: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """The ``k`` best hits under ``batch_filters``, the filters
+        ``search_documents`` builds (its scope filter and one batch of ids
+        each): one query per filter, best first, ties by chunk id. The merge is
+        exact against each batch's admitted top ``k``; each batch deepens on
+        its own, so admission can leave a batched answer holding a hit one
+        query would have cut at its deepening bound. The query is embedded
+        once for every batch. It composes no clause: it forwards each filter
+        as it was built."""
+        from faultmaven.infrastructure.embedding_guard import embed_query_or_raise
+
+        embedding = None
+        if len(batch_filters) > 1:
+            embedding = await embed_query_or_raise(
+                query, subject="Knowledge base search", operation="search", log=logger
+            )
+        hits: List[Dict[str, Any]] = []
+        for batch_filter in batch_filters:
+            hits += await self._vector_store.search(
+                collection_name=KB_COLLECTION,
+                query=query,
+                k=k,
+                where=batch_filter,
+                query_embedding=embedding,
+                admit=self.admitted_generations,
+            )
+        hits.sort(key=lambda r: (-r.get("score", 0.0), str(r.get("id"))))
+        return hits[:k] if len(batch_filters) > 1 else hits
+
     async def admitted_generations(self, document_ids: Sequence[str]) -> Dict[str, str]:
         """Of ``document_ids``, each whose row is complete and published,
         mapped to the ``vector_generation`` it carries: the KB retrieval
@@ -3176,12 +3304,12 @@ class KnowledgeService:
         the store or the check cannot run, the answer is the "unavailable"
         body, never zero results.
         """
-        from faultmaven.api.v1.utils.parsing import normalize_tags_field
 
         if not self._vector_store:
             return await self.fulltext_search_documents(
                 query=query,
                 document_type=document_type,
+                category=category,
                 tags=tags,
                 limit=limit,
                 similarity_threshold=similarity_threshold,
@@ -3217,13 +3345,52 @@ class KnowledgeService:
                     "$and": [scope_filter, {"document_type": document_type}]
                 }
 
-            vector_results = await self._vector_store.search(
-                collection_name=KB_COLLECTION,
-                query=query,
-                k=limit * 3,
-                where=scope_filter,
-                admit=self.admitted_generations,
-            )
+            # What narrows, orders and labels a hit is the row's, not the
+            # chunk's: category and tags are edited after indexing. A row
+            # narrowing narrows the query itself, to the matching rows' ids,
+            # so a small category ranked below the store's deepening is found.
+            # Every chunk carries ``parent_document_id`` (its one writer,
+            # ``_index_document_in_vector_store``), as the scope filter's team
+            # arm already relies on.
+            rows = None
+            if category or tags:
+                rows = await self._search_attributes(enterprise_id, user_id, team_ids)
+                matching = [
+                    row.item_id
+                    for row in rows.values()
+                    if _row_matches(category, tags, row.category, row.tags)
+                ]
+                if not matching:
+                    return {"query": query, "total_results": 0, "results": []}
+                # One filter per batch of ids (sorted, so the batches are the
+                # same on every call): a bounded ``$in`` each (SQLite's
+                # bound-variable limit, the HTTP client's body).
+                matching.sort()
+                vector_results = await self._search_narrowed(
+                    query,
+                    limit * 3,
+                    [
+                        {
+                            "$and": [
+                                scope_filter,
+                                {
+                                    "parent_document_id": {
+                                        "$in": matching[at : at + _NARROW_BATCH_IDS]
+                                    }
+                                },
+                            ]
+                        }
+                        for at in range(0, len(matching), _NARROW_BATCH_IDS)
+                    ],
+                )
+            else:
+                vector_results = await self._vector_store.search(
+                    collection_name=KB_COLLECTION,
+                    query=query,
+                    k=limit * 3,
+                    where=scope_filter,
+                    admit=self.admitted_generations,
+                )
 
             if similarity_threshold is not None:
                 vector_results = [
@@ -3232,6 +3399,32 @@ class KnowledgeService:
                     if r.get("score", 0.0) >= similarity_threshold
                 ]
 
+            if rows is None:
+                hit_ids = {
+                    chunk_parent_id(r.get("id"), r.get("metadata"))
+                    for r in vector_results
+                }
+                hit_ids.discard(None)
+                rows = (
+                    await self._search_attributes(
+                        enterprise_id, user_id, team_ids, item_ids=sorted(hit_ids)
+                    )
+                    if hit_ids
+                    else {}
+                )
+
+            def row_of(result: Dict[str, Any]) -> Optional[Any]:
+                return rows.get(
+                    chunk_parent_id(result.get("id"), result.get("metadata"))
+                )
+
+            if rank_by == "priority":
+                vector_results.sort(
+                    key=lambda r: (
+                        _priority_order(getattr(row_of(r), "priority", None)),
+                        -r.get("score", 0.0),
+                    )
+                )
             limited = vector_results[:limit]
 
             logger.info(
@@ -3243,29 +3436,7 @@ class KnowledgeService:
                 "query": query,
                 "total_results": len(limited),
                 "results": [
-                    {
-                        "document_id": chunk_parent_id(r.get("id"), r.get("metadata")),
-                        "content": (
-                            r.get("content", "")[:200] + "..."
-                            if may_read_content
-                            else ""
-                        ),
-                        "metadata": {
-                            "title": r.get("metadata", {}).get("title", "Untitled"),
-                            "document_type": r.get("metadata", {}).get(
-                                "document_type", "runbook"
-                            ),
-                            "category": r.get("metadata", {}).get(
-                                "document_type", "general"
-                            ),
-                            "tags": normalize_tags_field(
-                                r.get("metadata", {}).get("tags", [])
-                            ),
-                            "priority": "normal",
-                        },
-                        "similarity_score": r.get("score", 0.0),
-                    }
-                    for r in limited
+                    _semantic_result(r, row_of(r), may_read_content) for r in limited
                 ],
             }
 
@@ -3391,17 +3562,16 @@ class KnowledgeService:
             if not query_tokens:
                 return {"query": query, "total_results": 0, "results": []}
 
+            # Filters are applied over the already tenant-isolated set,
+            # mirroring list_documents, and before the scoring cap, so a small
+            # category is scored as the vector route narrows to it.
+            matching_items = [
+                item
+                for item in items
+                if _row_matches(category, tags, item.category, list(item.tags or []))
+            ]
             scored_results = []
-            for item in items[:_MAX_SCORED_DOCUMENTS]:
-                tag_list = list(item.tags) if item.tags else []
-
-                # Filters are applied over the already tenant-isolated set,
-                # mirroring list_documents.
-                if tags and not any(t in tag_list for t in tags):
-                    continue
-                if category and (item.category or "") != category:
-                    continue
-
+            for item in matching_items[:_MAX_SCORED_DOCUMENTS]:
                 score = await asyncio.to_thread(
                     _score_text_match,
                     query_tokens,
@@ -3415,18 +3585,10 @@ class KnowledgeService:
 
                 scored_results.append((item, score))
 
-            if rank_by and rank_by in ["priority"]:
+            if rank_by == "priority":
                 scored_results.sort(
                     key=lambda x: (
-                        (
-                            -1
-                            if (x[0].metadata or {}).get(rank_by) == "high"
-                            else (
-                                0
-                                if (x[0].metadata or {}).get(rank_by) == "medium"
-                                else 1
-                            )
-                        ),
+                        _priority_order((x[0].metadata or {}).get("priority")),
                         -x[1],
                     )
                 )
@@ -3456,11 +3618,15 @@ class KnowledgeService:
                         "metadata": {
                             "title": item.title or "Untitled",
                             "document_type": item.item_type.value,
-                            "category": item.category or item.item_type.value,
+                            "category": _reported_category(
+                                item.category, item.item_type.value
+                            ),
                             "tags": normalize_tags_field(
                                 list(item.tags) if item.tags else []
                             ),
-                            "priority": (item.metadata or {}).get("priority", "normal"),
+                            "priority": _reported_priority(
+                                (item.metadata or {}).get("priority")
+                            ),
                         },
                         "similarity_score": score,
                     }

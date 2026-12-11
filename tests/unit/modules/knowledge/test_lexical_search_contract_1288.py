@@ -476,14 +476,14 @@ class TestExcerptAnchorsOnTheMatch:
 class TestSearchArmsDoNotDivergeOnCategory:
     """``POST /knowledge/search`` must answer the same with or without vectors.
 
-    Its vector arm filters only on ``document_type``; the scope filter has no
-    category term. Passing ``category`` down to the vectorless fallback — which
-    CAN filter it — made the endpoint's answer depend on whether a store
-    happened to be bound, which is the configuration-dependence #1288 removed
-    from the snippet path.
+    Both arms apply ``category`` from the ``knowledge_items`` row: the vector
+    arm narrows its query to the matching rows' ids, the vectorless fallback
+    filters the rows it scores. Applying it in one arm only made the
+    endpoint's answer depend on whether a store happened to be bound, which is
+    the configuration-dependence #1288 removed from the snippet path.
     """
 
-    async def test_the_vectorless_fallback_ignores_category_as_the_vector_arm_does(
+    async def test_the_vectorless_fallback_applies_category_as_the_vector_arm_does(
         self, search_service
     ):
         search_service._vector_store = None
@@ -495,11 +495,9 @@ class TestSearchArmsDoNotDivergeOnCategory:
             query=SEARCH_TERM, user=USER
         )
 
-        assert [r["document_id"] for r in with_category["results"]] == [
-            r["document_id"] for r in without_category["results"]
-        ], (
-            "the vectorless arm filtered on category while the vector arm "
-            "cannot, so this endpoint's answer depends on configuration"
+        assert with_category["results"] == [], (
+            "the vectorless arm ignored category, which the vector arm applies, "
+            "so this endpoint's answer depends on configuration"
         )
         assert without_category["results"], "guard the guard: the query matched nothing"
 

@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.13.0",
+  "contractVersion": "16.14.0",
   "entries": [
+    {
+      "body": "The vector route ignored `category` and `rank_by`, read `tags` from the\nindexed chunk, and reported `document_type` as the `category` and `normal` as\nevery `priority`. It now narrows the vector query itself to the documents whose\nrecord matches, so a small category ranked below the store's other hits is\nstill found, and it applies the same filters as the vectorless route, which\nnow also narrows by `category` before it scores. `rank_by=priority` orders the\nhits the vector route recalled; it does not widen the recall. A filter no\ndocument matches answers zero results. The response's shape is unchanged.",
+      "level": "MINOR",
+      "title": "`POST /knowledge/search` with a vector store applies `category`, `tags` and `rank_by=priority` from each document's record, and each result reports that record's `category`, `tags` and `priority`; without a vector store `category` now narrows too.",
+      "version": "16.14.0"
+    },
     {
       "body": "`filters[\"document_type\"]` narrows the vector query, and only a string\nnarrows it as documented. No client sends `filters`, so every existing client\nsurvives the change.",
       "level": "MINOR",
