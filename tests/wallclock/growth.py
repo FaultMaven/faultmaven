@@ -236,6 +236,14 @@ The measurement, each choice against a measured failure
 * **Thread CPU time, not wall clock.** ``time.thread_time`` does not
   advance while this thread is descheduled, which is most of what xdist
   adds.
+* **The function, not a tracer on it.** A sample runs with the thread's
+  ``sys.settrace`` function paused, restored after. CI collects coverage, and
+  its tracer (CTracer, coverage's core on CPython before 3.14) charges every
+  Python line a call runs, so it adds to the fixed per-call cost and not to a
+  C regex's scan: 0.75 ms a call on ``_cost`` of #1980, which took the middle
+  size's cost from 6.0 to 4.0 times the smallest's and left a linear shape's
+  noise ceiling past the bound on a runner (#3327). The warm-up call stays
+  traced, so the lines a sample runs are still covered.
 * **Interleaved rounds, the second-smallest per size.** A size's figure is
   the second-smallest of its per-call samples (the one that settled its
   call count, then one per round), for the reasons above. Taking the three
@@ -269,6 +277,7 @@ from __future__ import annotations
 
 import gc
 import math
+import sys
 import time
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple, TypeVar
@@ -427,20 +436,25 @@ class Growth:
 
 
 def _cpu_seconds(fn: Callable[[P], object], payload: P, calls: int) -> float:
-    """Thread CPU seconds for ``calls`` calls, with the collector paused.
+    """Thread CPU seconds for ``calls`` calls, with the collector and the
+    thread's trace function paused.
 
     A collection that happens to land inside one sample is CPU time spent on
     something other than ``fn``. The figure would shed one such sample, but
-    pausing costs nothing and removes the question.
+    pausing costs nothing and removes the question. A tracer is cost on every
+    sample, never shed: see the module docstring.
     """
     was_enabled = gc.isenabled()
+    tracer = sys.gettrace()
     gc.disable()
+    sys.settrace(None)
     try:
         started = time.thread_time()
         for _ in range(calls):
             fn(payload)
         return time.thread_time() - started
     finally:
+        sys.settrace(tracer)
         if was_enabled:
             gc.enable()
 

@@ -2476,6 +2476,10 @@ TREE_UNJUDGED_TIMED_TESTS = {
         "tests/unit/modules/agent/tools/test_search_file_regex_worker_2686.py",
         "test_a_catastrophic_pattern_stops_at_its_bound_off_the_loop",
     ): "judges a count of event-loop turns (allowlisted)",
+    (_SELF, "test_a_sample_measures_the_function_not_a_tracer_on_it"): (
+        "the growth harness's own test (#3327): runs a sample to read which "
+        "frames a tracer saw, and judges no duration"
+    ),
     (_SELF, "test_a_faster_machine_is_never_held_to_a_tighter_budget"): (
         _CALIBRATION_SELF_TEST
     ),
@@ -2827,20 +2831,22 @@ class TestTheRestOfTheTree:
         assert not dead, dead
 
     def test_the_tree_allowlist_cost_is_what_was_measured(self):
-        """Counted, not tuned: eleven comparisons, sixteen tests.
+        """Counted, not tuned: eleven comparisons, seventeen tests.
 
         The eleven are orderings of timestamps, two counts of log records, a
         floor under a sleep, a bracket, two tick counts with their window
         memberships (the runbook gate's and ``search_file``'s regex worker's,
-        #2686) and a test double's TTL check. Ten of the sixteen tests are the
+        #2686) and a test double's TTL check. Ten of the seventeen tests are the
         calibration instrument's own tests, which reach the real measurement
-        through the call graph and pin or stub it at run time. One (#1882)
+        through the call graph and pin or stub it at run time. One is the
+        growth harness's (#3327): it reads which frames a tracer saw during a
+        sample. One (#1882)
         prints the PostgreSQL measurement a constant is sized from and
         judges nothing on the clock. (#2622 retired document preparation's
         tick count: its responsiveness is an ordering now.)
         """
         assert len(TREE_THRESHOLD_ALLOWLIST) == 11
-        assert len(TREE_UNJUDGED_TIMED_TESTS) == 16
+        assert len(TREE_UNJUDGED_TIMED_TESTS) == 17
 
     def test_the_three_scopes_partition_tests(self):
         """Every module under tests/ is watched by exactly one rule."""
@@ -3064,6 +3070,35 @@ def _procedure(fixed: float, linear: float, quadratic: float) -> str:
         if verdict != UNDECIDED:
             return verdict
     return "refused"
+
+
+def test_a_sample_measures_the_function_not_a_tracer_on_it():
+    """#3327: a trace function (coverage's, on CI) charges every Python line;
+    a sample runs with it paused and gives it back after."""
+    from tests.wallclock import growth
+
+    called = []
+
+    def tracer(frame, event, arg):
+        if event == "call":
+            called.append(frame.f_code.co_name)
+        return None
+
+    def measured(n):
+        return sum(range(n))
+
+    original = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        growth._cpu_seconds(measured, 10, 3)
+        during = list(called)
+        measured(1)
+        restored = sys.gettrace() is tracer
+    finally:
+        sys.settrace(original)
+
+    assert "measured" not in during, during
+    assert restored and called[-1] == "measured", called
 
 
 def _noisy(seconds, errors):
