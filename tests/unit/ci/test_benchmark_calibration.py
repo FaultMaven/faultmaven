@@ -2476,6 +2476,14 @@ TREE_UNJUDGED_TIMED_TESTS = {
         "tests/unit/modules/agent/tools/test_search_file_regex_worker_2686.py",
         "test_a_catastrophic_pattern_stops_at_its_bound_off_the_loop",
     ): "judges a count of event-loop turns (allowlisted)",
+    (_SELF, "test_a_toggled_tracer_is_re_instrumented_before_the_samples"): (
+        "the growth harness's own test (#3327): counts the warm-up calls "
+        "before the first calibration, and judges no duration"
+    ),
+    (_SELF, "test_a_sample_measures_the_function_not_a_tracer_on_it"): (
+        "the growth harness's own test (#3327): runs a sample to read which "
+        "frames a tracer saw, and judges no duration"
+    ),
     (_SELF, "test_a_faster_machine_is_never_held_to_a_tighter_budget"): (
         _CALIBRATION_SELF_TEST
     ),
@@ -2827,20 +2835,22 @@ class TestTheRestOfTheTree:
         assert not dead, dead
 
     def test_the_tree_allowlist_cost_is_what_was_measured(self):
-        """Counted, not tuned: eleven comparisons, sixteen tests.
+        """Counted, not tuned: eleven comparisons, eighteen tests.
 
         The eleven are orderings of timestamps, two counts of log records, a
         floor under a sleep, a bracket, two tick counts with their window
         memberships (the runbook gate's and ``search_file``'s regex worker's,
-        #2686) and a test double's TTL check. Ten of the sixteen tests are the
+        #2686) and a test double's TTL check. Ten of the eighteen tests are the
         calibration instrument's own tests, which reach the real measurement
-        through the call graph and pin or stub it at run time. One (#1882)
+        through the call graph and pin or stub it at run time. Two are the
+        growth harness's (#3327): they read which frames a tracer saw and
+        count the warm-up calls before a window's samples. One (#1882)
         prints the PostgreSQL measurement a constant is sized from and
         judges nothing on the clock. (#2622 retired document preparation's
         tick count: its responsiveness is an ordering now.)
         """
         assert len(TREE_THRESHOLD_ALLOWLIST) == 11
-        assert len(TREE_UNJUDGED_TIMED_TESTS) == 16
+        assert len(TREE_UNJUDGED_TIMED_TESTS) == 18
 
     def test_the_three_scopes_partition_tests(self):
         """Every module under tests/ is watched by exactly one rule."""
@@ -3064,6 +3074,93 @@ def _procedure(fixed: float, linear: float, quadratic: float) -> str:
         if verdict != UNDECIDED:
             return verdict
     return "refused"
+
+
+def test_a_sample_measures_the_function_not_a_tracer_on_it():
+    """#3327: a trace function (coverage's, on CI) charges every Python line.
+    It sees each size once, from the window's warm-up, so coverage records
+    every size's lines; no sample runs under it; it is given back after.
+    The counting tracer stands in for coverage's for this test only."""
+    from tests.wallclock import growth
+
+    called = []
+
+    def tracer(frame, event, arg):
+        if event == "call" and frame.f_code.co_name == "measured":
+            called.append(frame.f_locals["n"])
+        return None
+
+    def measured(n):
+        return sum(range(n))
+
+    original = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        reading = growth.measure_growth(
+            measured,
+            lambda size: size,
+            small=1000,
+            step=8,
+            max_escalations=0,
+        )
+        restored = sys.gettrace() is tracer
+    finally:
+        sys.settrace(original)
+
+    assert called == [1000, 8000, 64000] == list(reading.sizes), called
+    assert restored
+
+
+@pytest.mark.parametrize(
+    "reinstruments, traced, extra",
+    [(False, True, 0), (True, True, 1), (True, False, 0)],
+)
+def test_a_toggled_tracer_is_re_instrumented_before_the_samples(
+    monkeypatch, reinstruments, traced, extra
+):
+    """#3327: on CPython 3.12+ a tracer switched off re-instruments each code
+    object at its next run, so with a tracer in place one warm-up at the
+    smallest size, untraced, runs before the first calibration; with none, or
+    before 3.12, the traced warm-up at each size is all.
+
+    A tracer already in place (coverage's, under ``--cov``) is the one the
+    window pauses, so coverage keeps recording this test."""
+    from tests.wallclock import growth
+
+    calls = []
+    at_calibration = []  # the calls made so far, at each calibration's start
+    real_calibrate = growth._calibrate
+
+    def calibrate(fn, payload):
+        at_calibration.append(list(calls))
+        return real_calibrate(fn, payload)
+
+    def measured(n):
+        calls.append((n, sys.gettrace() is not None))
+        return sum(range(n))
+
+    monkeypatch.setattr(growth, "_RETRACE_REINSTRUMENTS", reinstruments)
+    monkeypatch.setattr(growth, "_calibrate", calibrate)
+    original = sys.gettrace()
+    if traced and original is None:
+        sys.settrace(lambda frame, event, arg: None)
+    elif not traced:
+        sys.settrace(None)
+    try:
+        growth.measure_growth(
+            measured, lambda size: size, small=1000, step=8, max_escalations=0
+        )
+    finally:
+        sys.settrace(original)
+
+    sizes = [1000, 8000, 64000]
+    warm_ups = [(size, traced) for size in sizes] + [(sizes[0], False)] * extra
+    assert len(at_calibration) == 3 and at_calibration[0] == warm_ups
+    for size, before, after in zip(sizes, at_calibration, at_calibration[1:]):
+        # between two calibrations, only the earlier size's untraced calls
+        between = after[len(before) :]
+        assert after[: len(before)] == before and between, between
+        assert set(between) == {(size, False)}, between
 
 
 def _noisy(seconds, errors):
