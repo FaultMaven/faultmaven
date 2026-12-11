@@ -692,6 +692,60 @@ def test_a_generator_or_tool_change_beside_a_product_change_is_not_settled():
     assert fuzz.settled(other, real_weakened, _SETTLED, False, False) == []
 
 
+def _baseline_on(generated: list, verdicts: list) -> dict:
+    table = sorted(set(verdicts))
+    return {
+        "texts": len(generated),
+        "digest": fuzz.digest(generated),
+        "signatures": table,
+        "verdicts": fuzz.encode(verdicts, table),
+        "fixed": {},
+        "accepted": {},
+    }
+
+
+def test_an_extension_still_compares_the_texts_both_generators_hold():
+    """#3366: a base read on the generator less this change's texts gives each
+    old verdict its identity, so a shared text that moved is refused, and the
+    added text is new, not a move."""
+    older = _SETTLED[:1]
+    base = _baseline_on(older, [_W])
+    assert (
+        fuzz.settled(base, _baseline([_W, _E], {}), _SETTLED, False, False, older) == []
+    )
+    refused = fuzz.settled(base, _baseline([_E, _E], {}), _SETTLED, False, False, older)
+    assert len(refused) == 1 and "not named" in refused[0]
+    # Positive control: without the older generator the same move is hidden.
+    assert fuzz.settled(base, _baseline([_E, _E], {}), _SETTLED, False, False) == []
+
+
+def test_an_old_text_rewritten_under_its_identity_is_removed_not_compared():
+    rewritten = [fuzz.Item("url", "ghp_", "xxx", "https://v:ghp_xxx@h")]
+    by_identity = fuzz._old_by_identity(
+        _baseline_on(rewritten, [_E]), _SETTLED, rewritten
+    )
+    assert _SETTLED[0].identity not in by_identity
+    assert by_identity == {f"old\x1f{_SETTLED[0].identity}": _E}
+
+
+def test_an_older_generator_whose_digest_differs_is_not_used():
+    base = _baseline_on(_SETTLED[:1], [_W])
+    stale = [fuzz.Item("url", "ghp_", "xxx", "other")]
+    assert (
+        fuzz.settled(base, _baseline([_E, _E], {}), _SETTLED, False, False, stale) == []
+    )
+
+
+def test_the_generator_at_a_commit_is_that_commit_s_items():
+    """``generator_at`` runs the tool's copy at a commit: at the commit that
+    holds this file's generator unchanged, it is ``items`` itself."""
+    head = fuzz.generator_at("HEAD")
+    if fuzz._git("diff", "--quiet", "HEAD", "--", fuzz.TOOL[0]).returncode:
+        pytest.skip("the tool differs from HEAD in this working tree")
+    assert head is not None and fuzz.digest(head) == fuzz.digest(fuzz.items())
+    assert fuzz.generator_at("0" * 40) is None
+
+
 def test_overlapping_selectors_are_settled_in_the_order_capture_took_them():
     """The baseline is written with sorted keys; a narrower selector before a
     broader one is read back in capture's order (``order``), not by name."""
@@ -811,11 +865,30 @@ def test_ci_settles_a_moved_baseline_with_the_changes_own_flags(monkeypatch):
 
     changed = [_PATH, "faultmaven/x.py", "tests/eval/runbook_gate/direction_fuzz.py"]
     code, calls = _ci(monkeypatch, "pull_request", changed, git)
-    assert code == 0 and len(calls) == 1 and calls[0][3:] == (True, True)
+    assert code == 0 and len(calls) == 1 and calls[0][3:] == (True, True, None)
     code, calls = _ci(monkeypatch, "pull_request", [_PATH], git)
-    assert calls[0][3:] == (False, False)
+    assert calls[0][3:] == (False, False, None)
     code, calls = _ci(monkeypatch, "merge_group", changed, git)
     assert code == 0 and not calls  # not in a merge group
+
+
+def test_ci_hands_settled_the_base_generator_when_the_generator_changed(monkeypatch):
+    """#3366: an extension's baseline is settled with the base's own texts;
+    an unchanged generator loads none."""
+
+    def git(*args):
+        return _Done(0, '{"digest": "base"}')
+
+    monkeypatch.setattr(fuzz, "generator_at", lambda ref: [ref])
+    for head, expected in (("base", None), ("head", ["b" * 40])):
+        code, calls = _ci(monkeypatch, "pull_request", [_PATH], git)
+        monkeypatch.setattr(
+            fuzz.BASELINE.__class__,
+            "read_text",
+            lambda self, head=head: f'{{"digest": "{head}"}}',
+        )
+        calls.clear()
+        assert fuzz.ci(1) == 0 and calls[0][5] == expected
 
 
 def test_ci_refuses_a_base_baseline_that_exists_and_cannot_be_read(monkeypatch):

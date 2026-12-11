@@ -31,7 +31,8 @@ every text with the working tree's gate and compares each, by its identity
   itself (``TOOL``: its classes, its compare), while any file under
   ``faultmaven/`` differs from ``origin/main``: an extension is captured on
   its own, so it cannot hide a move. Texts new to the generator are reported
-  as new, never as moves.
+  as new, never as moves; a text the base's generator also held, unchanged,
+  is compared like any other (``generator_at``, #3366).
 
 A name or a selector that matches no moved text, or a value that lacks ``=``
 or a reason, is a usage error. The baseline then records the verdicts,
@@ -80,6 +81,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import types
 import zlib
 from multiprocessing import Pool
 from typing import (
@@ -1033,7 +1035,8 @@ def capture(names: Names, jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
         )
         print("nothing written: capture an extension on its own")
         return 1
-    old_by_identity = _old_by_identity(old, generated)
+    older = generator_at("origin/main") if old["digest"] != new["digest"] else None
+    old_by_identity = _old_by_identity(old, generated, older)
     new_by_identity = _by_identity(generated, new)
     added = len(new_by_identity.keys() - old_by_identity.keys())
     removed = len(old_by_identity.keys() - new_by_identity.keys())
@@ -1053,15 +1056,45 @@ def capture(names: Names, jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
     return 0
 
 
-def _old_by_identity(old: dict, generated: List[Item]) -> Dict[str, str]:
+def generator_at(ref: str) -> Optional[List[Item]]:
+    """The texts this tool's copy at ``ref`` generates (its ``items``), or None
+    when that copy cannot be read or run (#3366). A generator change is
+    captured only with ``faultmaven/`` unchanged, so the copy reads the same
+    gate source it was written against."""
+    path = "tests/eval/runbook_gate/direction_fuzz.py"
+    shown = _git("show", f"{ref}:{path}")
+    if shown.returncode:
+        return None
+    module = types.ModuleType("direction_fuzz_at_base")
+    module.__file__ = str(REPO / path)
+    try:
+        exec(compile(shown.stdout, f"{ref}:{path}", "exec"), module.__dict__)
+        return list(module.items())
+    except Exception as error:  # the old copy's failure is reported, not raised
+        print(f"the generator at {ref} cannot be run: {error!r}")
+        return None
+
+
+def _old_by_identity(
+    old: dict, generated: List[Item], older: Optional[List[Item]] = None
+) -> Dict[str, str]:
     """``old``'s verdicts by identity: its bodies and rows, and its generated
-    texts when it was read on this generator (its digest matches). Otherwise
-    its generated texts are no identity of this one: each is removed, each of
-    this generator's is new, and none is a move."""
+    texts. Read on this generator (its digest matches), every text is one of
+    this generator's. Read on another, ``older`` (that generator's texts, whose
+    digest must match) gives each verdict its identity, and a text this
+    generator still holds unchanged is compared like any other (#3366); one it
+    dropped or rewrote is removed. Without ``older`` every old text is
+    removed, every text here is new, and none is a move."""
     table = old["signatures"]
     out = {k: table[v] for k, v in old["fixed"].items()}
+    verdicts = decode(old["verdicts"], table)
     if old["digest"] == digest(generated):
-        out.update(zip((i.identity for i in generated), decode(old["verdicts"], table)))
+        out.update(zip((i.identity for i in generated), verdicts))
+    elif older is not None and old["digest"] == digest(older):
+        texts = {item.identity: item.text for item in generated}
+        for item, verdict in zip(older, verdicts):
+            kept = texts.get(item.identity) == item.text
+            out[item.identity if kept else f"old\x1f{item.identity}"] = verdict
     else:
         out.update({f"old\x1f{i}": "" for i in range(old["texts"])})
     return out
@@ -1098,6 +1131,7 @@ def settled(
     generated: List[Item],
     product_changed: bool,
     tool_changed: bool,
+    base_generated: Optional[List[Item]] = None,
 ) -> List[str]:
     """Why ``head`` (a baseline) is not what ``capture`` writes over ``base``
     (the baseline on the change's base), the change touching ``faultmaven/``
@@ -1113,7 +1147,7 @@ def settled(
         return ["the baseline was not read on this generator: capture it"]
     if (base["digest"] != head["digest"] or tool_changed) and product_changed:
         return ["the generator or the tool changed beside faultmaven/: capture apart"]
-    old_by_identity = _old_by_identity(base, generated)
+    old_by_identity = _old_by_identity(base, generated, base_generated)
     new_by_identity = _by_identity(generated, head)
     added = len(new_by_identity.keys() - old_by_identity.keys())
     removed = len(old_by_identity.keys() - new_by_identity.keys())
@@ -1220,12 +1254,19 @@ def ci(jobs: int) -> int:
             )
             return 1
         if committed.returncode == 0:
+            base_baseline = json.loads(committed.stdout)
+            head_baseline = json.loads(BASELINE.read_text())
             refused = settled(
-                json.loads(committed.stdout),
-                json.loads(BASELINE.read_text()),
+                base_baseline,
+                head_baseline,
                 items(),
                 any(p.startswith("faultmaven/") for p in changed),
                 any(p in TOOL for p in changed),
+                (
+                    generator_at(base)
+                    if base_baseline.get("digest") != head_baseline.get("digest")
+                    else None
+                ),
             )
             for line in refused:
                 print(f"refused: the baseline against the base's: {line}")
