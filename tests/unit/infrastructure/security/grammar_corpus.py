@@ -415,10 +415,108 @@ def occurrences(text: str, parts: Sequence[str]) -> Set[int]:
     return at
 
 
+#: What may follow a value's closing quote inside its span (#3289).
+_TAIL = ",;)]}"
+
+
+def _escapes_before(text: str, at: int) -> int:
+    """The backslashes directly before ``text[at]``."""
+    start = at
+    while start > 0 and text[start - 1] == "\\":
+        start -= 1
+    return at - start
+
+
+def _opener(text: str, span) -> tuple[int, int] | None:
+    """``(index, E)``: the double quote that opens ``span``'s value and the
+    backslashes before it: the first quote of the span's leading run of
+    ``[{(`` and backslash runs that a quote follows, when it is a double
+    quote. None otherwise; a quote before the span is never its opener."""
+    at = span.start
+    while at < span.end:
+        if text[at] in "\"'":
+            return (at, _escapes_before(text, at)) if text[at] == '"' else None
+        run = at
+        while run < span.end and text[run] == "\\":
+            run += 1
+        if text[at] in "[{(":
+            at += 1
+        elif at < run < span.end and text[run] in "\"'":
+            at = run
+        else:
+            return None
+    return None
+
+
+def _closer_start(text: str, span, at: int, escapes: int) -> int | None:
+    """Where the closer of the opener at ``at`` starts: the first double
+    quote after it in the span, when (a) E backslashes stand before it after
+    whole value backslashes, (b) no double quote follows it past any
+    backslashes, and (c) only a tail of ``,;)]}`` and escaped controls lies
+    between it and the span's end. Else None.
+
+    A quoted value writes its own backslash as ``\\\\`` at depth 0 and each
+    JSON encoding doubles every backslash, so at depth d, E is 2^d - 1 and a
+    value backslash is 2(E+1) characters."""
+    close = text.find('"', at + 1, span.end)
+    if close < 0:
+        return None
+    run = _escapes_before(text, close)
+    if run < escapes or (run - escapes) % (2 * (escapes + 1)):
+        return None
+    after = close + 1
+    while after < len(text) and text[after] == "\\":
+        after += 1
+    if text[after : after + 1] == '"':
+        return None
+    end = close + 1
+    while end < span.end:
+        run = end
+        while run < span.end and text[run] == "\\":
+            run += 1
+        if text[end] in _TAIL:
+            end += 1
+        elif end < run < span.end and text[run] in "nrt":
+            end = run + 1
+        else:
+            return None
+    return close - escapes
+
+
 def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
     """Characters at the edges of ``spans``: the run of quotes and closing
     punctuation that ends a span, and the run of quotes, ``[``, ``{``, ``(``
-    and a ``\\`` directly before a quote that starts one."""
+    and a ``\\`` directly before a quote that starts one.
+
+    Escaped closers (#3289), within a span only:
+
+    1. the opener is the first quote of the span's leading run of ``[{(``
+       and backslash runs (``_opener``): a double quote, inside the span,
+       with E backslashes before it, E the count of a JSON depth of at least
+       one (1, 3, 7, ...); else nothing is added;
+    2. the opener and its E backslashes are edges;
+    3. the closer is the first double quote after the opener
+       (``_closer_start``): it carries E backslashes after whole value
+       backslashes, no double quote follows it, and only a tail lies between
+       it and the span's end;
+    4. the closer's last E backslashes, its quote and the tail are edges.
+
+    Named limits, each read as main reads it apart from the opener's escape,
+    so a loss is left for a person to read and never excused:
+
+    - L1: a span that does not start at its opener's run (from a key, quoted
+      or not, from the separator, or directly after the opener);
+    - L2: a value wrapped in the other quote;
+    - L3: an unquoted value;
+    - L4: a nested document's closing run, whose outer levels close with
+      fewer escapes after the closer;
+    - L5: a single-quote opener at any escape count, and an unescaped double
+      quote: neither proves a depth;
+    - L6: a value that holds a double quote, however written (escaped,
+      doubled, or several quoted strings in one span);
+    - L7: an escape count that is no JSON depth.
+
+    A span that starts inside its value is outside the rule."""
     edges: Set[int] = set()
     for span in spans:
         end = span.end
@@ -433,6 +531,14 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
         ):
             edges.add(start)
             start += 1
+        opened = _opener(text, span)
+        if opened is None or not opened[1] or opened[1] & (opened[1] + 1):
+            continue
+        at, escapes = opened
+        edges.update(range(max(at - escapes, span.start), at + 1))
+        close = _closer_start(text, span, at, escapes)
+        if close is not None:
+            edges.update(range(close, span.end))
     return edges
 
 
