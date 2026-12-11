@@ -3071,37 +3071,35 @@ class KnowledgeService:
         return {row.item_id: row for row in rows}
 
     async def _search_narrowed(
-        self, query: str, k: int, scope_filter: Dict[str, Any], ids: List[str]
+        self, query: str, k: int, batch_filters: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
-        """The ``k`` best hits among the chunks of ``ids`` under
-        ``scope_filter``: one query per ``_NARROW_BATCH_IDS`` ids (sorted, so
-        the batches are the same on every call), best first, ties by chunk id. The
-        merge is exact against each batch's admitted top ``k``; each batch
-        deepens on its own, so admission can leave a batched answer holding a
-        hit one query would have cut at its deepening bound. Batching bounds a
-        query's ``$in`` (SQLite's bound-variable limit, the HTTP client's body).
-        The query is embedded once for every batch."""
+        """The ``k`` best hits under ``batch_filters``, the filters
+        ``search_documents`` builds (its scope filter and one batch of ids
+        each): one query per filter, best first, ties by chunk id. The merge is
+        exact against each batch's admitted top ``k``; each batch deepens on
+        its own, so admission can leave a batched answer holding a hit one
+        query would have cut at its deepening bound. The query is embedded
+        once for every batch. It composes no clause: it forwards each filter
+        as it was built."""
         from faultmaven.infrastructure.embedding_guard import embed_query_or_raise
 
         embedding = None
-        if len(ids) > _NARROW_BATCH_IDS:
+        if len(batch_filters) > 1:
             embedding = await embed_query_or_raise(
                 query, subject="Knowledge base search", operation="search", log=logger
             )
-        ids = sorted(ids)
         hits: List[Dict[str, Any]] = []
-        for at in range(0, len(ids), _NARROW_BATCH_IDS):
-            batch = ids[at : at + _NARROW_BATCH_IDS]
+        for batch_filter in batch_filters:
             hits += await self._vector_store.search(
                 collection_name=KB_COLLECTION,
                 query=query,
                 k=k,
-                where={"$and": [scope_filter, {"parent_document_id": {"$in": batch}}]},
+                where=batch_filter,
                 query_embedding=embedding,
                 admit=self.admitted_generations,
             )
         hits.sort(key=lambda r: (-r.get("score", 0.0), str(r.get("id"))))
-        return hits[:k] if len(ids) > _NARROW_BATCH_IDS else hits
+        return hits[:k] if len(batch_filters) > 1 else hits
 
     async def admitted_generations(self, document_ids: Sequence[str]) -> Dict[str, str]:
         """Of ``document_ids``, each whose row is complete and published,
@@ -3364,8 +3362,26 @@ class KnowledgeService:
                 ]
                 if not matching:
                     return {"query": query, "total_results": 0, "results": []}
+                # One filter per batch of ids (sorted, so the batches are the
+                # same on every call): a bounded ``$in`` each (SQLite's
+                # bound-variable limit, the HTTP client's body).
+                matching.sort()
                 vector_results = await self._search_narrowed(
-                    query, limit * 3, scope_filter, matching
+                    query,
+                    limit * 3,
+                    [
+                        {
+                            "$and": [
+                                scope_filter,
+                                {
+                                    "parent_document_id": {
+                                        "$in": matching[at : at + _NARROW_BATCH_IDS]
+                                    }
+                                },
+                            ]
+                        }
+                        for at in range(0, len(matching), _NARROW_BATCH_IDS)
+                    ],
                 )
             else:
                 vector_results = await self._vector_store.search(
