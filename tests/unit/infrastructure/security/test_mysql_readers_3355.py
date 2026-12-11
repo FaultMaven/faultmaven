@@ -131,6 +131,9 @@ _LIMITS = [
     # The word-end limit: main's read stepped over `mysql"<x` (a start of its
     # own, which reads nothing here) and read `Q r`; the word now ends there.
     'mysqldump mysqldump "a b" ) -u x mysql"<x | "-p -p"Q r"',
+    # The same row escaped once: the surface reads no start in `mysql\"<x`,
+    # the decoded level does, and the word ends there as above.
+    r"mysqldump mysqldump \"a b\" ) -u x mysql\"<x | \"-p -p\"Q r\"",
 ]
 
 
@@ -168,6 +171,50 @@ def test_a_closed_values_delimiters_through_a_merged_read_are_l_c(name):
     assert "".join(_LC[i] for i in sorted(lost)) == _LC_LOST
     assert not tokenizes(_LC)
     assert failing_shapes(_LC, patterns, redact_spans) == []
+
+
+#: A run through an unclosed escaped quote, on a line at two escape depths:
+#: main read ``\\\"no 1234[<JWT>\\\n<pw>)]sh -c \"password2:]-p\"[`` as one
+#: run; it is now read as its parts (``\\\"no``, the JWT, ``]-p\"[``) and
+#: what lies between them stays clear. A password in that slot is read whole,
+#: as on main (``_SPLIT_CONTROL``).
+_SPLIT = (
+    "mysql -u root password2 = ]yes\\\\n[REDACTED:password]'$(cat&?[-p!]export"
+    ' secret\\": ;/home/app -p\\\\\\"no 1234[eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.'
+    'abcdefghij\\\\\\n<pw>)]sh -c \\"password2:]-p\\"[ '
+)
+_SPLIT_CONTROL = _SPLIT.replace(
+    "no 1234[eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij\\\\\\n<pw>)]",
+    "correct horse ",
+)
+#: Main's spans of ``_SPLIT`` (b0708134f), the same in both sets.
+_SPLIT_MAIN = [(26, 71), (82, 92), (95, 188)]
+
+
+def _runs(text: str, at: set) -> list:
+    runs: list = []
+    for i in sorted(at):
+        if runs and runs[-1][1] == i:
+            runs[-1] = (runs[-1][0] + text[i], i + 1)
+        else:
+            runs.append((text[i], i + 1))
+    return [run for run, _ in runs]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_run_through_an_unclosed_escaped_quote_is_read_as_its_parts(name):
+    patterns = _SETS[name]
+    main = [type("S", (), {"start": a, "end": b}) for a, b in _SPLIT_MAIN]
+    spans = find_redaction_spans(_SPLIT, patterns)
+    lost = covered(main) - covered(spans)
+    assert _runs(_SPLIT, lost) == [" 1234[", '\\\\\\n<pw>)]sh -c \\"password2:']
+    read = _read(_SPLIT, patterns)
+    assert '\\\\\\"no' in read and ']-p\\"[' in read
+    assert "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij" in read
+    assert not tokenizes(_SPLIT)
+    assert failing_shapes(_SPLIT, patterns, redact_spans) == []
+    control = _read(_SPLIT_CONTROL, patterns)
+    assert control[-1] == '\\\\\\"correct horse sh -c \\"password2:]-p\\"['
 
 
 def test_a_quote_is_closed_or_unpaired_never_both():

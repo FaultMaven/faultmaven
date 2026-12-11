@@ -424,7 +424,8 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
     ``\\n`` after it) is not an edge. Where this set is the whole excuse, a
     reading that leaves one in clear is charged with a lost character: on
     ``grammar_bar diff --stored`` text that fails ``diff``; on the fuzz it
-    is printed and fails nothing. On a corpus row ``closed_value_loss``
+    fails ``diff`` unless another class covers it (``loss_classes``). On a
+    corpus row ``closed_value_loss``
     excuses a reading that ends at an escaped closing quote; a loss it does
     not excuse can be named with ``grammar_bar capture --accept-loss`` so
     ``capture`` writes the baseline, but ``diff`` still fails on it and the
