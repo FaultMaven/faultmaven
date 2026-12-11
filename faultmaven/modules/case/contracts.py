@@ -672,6 +672,7 @@ from faultmaven.modules.case.domain.models.progress import (
     VerificationStatus,
 )
 from faultmaven.modules.case.domain.models.solution import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     ActionAttempt,
     InvestigationActionType,
     ProposedAction,
@@ -682,6 +683,7 @@ from faultmaven.modules.case.domain.models.solution import (
     executed_actions,
     fix_identity,
     in_acceptance_order,
+    is_workaround_downgrade,
     reported_change_turns,
     solution_content_key,
     solution_outcome,
@@ -1011,6 +1013,8 @@ __all__ = [
     "action_content_key",
     "executed_actions",
     "fix_identity",
+    "NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON",
+    "is_workaround_downgrade",
     "in_acceptance_order",
     "reported_change_turns",
     "solution_content_key",

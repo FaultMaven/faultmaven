@@ -516,6 +516,26 @@ def fix_identity(description: Optional[str]) -> str:
     return " ".join((description or "").split()).casefold()
 
 
+#: The 3D downgrade's reason (a WORKAROUND with no SYMPTOM_EVIDENCE on the
+#: case): the marker that a DIAGNOSTIC was a workaround, which a report of
+#: carrying it out names through ``mitigation_accepted`` (INV-49).
+NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON = (
+    "Your previous MITIGATION proposal was downgraded to "
+    "DIAGNOSTIC because no SYMPTOM_EVIDENCE existed on "
+    "the case. A mitigation must target an observed "
+    "failure, not an unverified user claim. Inspect the "
+    "case data (pod logs / status / metrics / config "
+    "snapshot), file SYMPTOM_EVIDENCE for what you find, "
+    "then re-propose the mitigation grounded in that "
+    "evidence."
+)
+
+
+def is_workaround_downgrade(action: "ProposedAction") -> bool:
+    """The action is a WORKAROUND 3D downgraded to DIAGNOSTIC."""
+    return action.downgrade_reason == NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON
+
+
 def unregistered_reported_changes(case: "Case") -> list:
     """The changes the user reported carrying out that registered as no fix
     (INV-49): stamped, not accepted, and not since registered under the same

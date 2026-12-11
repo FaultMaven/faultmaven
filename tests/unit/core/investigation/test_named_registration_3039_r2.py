@@ -21,14 +21,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from faultmaven.core.investigation.cause_assurance import fix_windows
+from faultmaven.core.investigation.cause_assurance import fix_windows, reported_turn
 from faultmaven.core.investigation.milestone_engine.response_application import (
     WHY_OPEN_DOWNGRADE_REASON,
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     FIX_JUSTIFICATION_KEY,
-    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
+    _downgraded_fix,
     _solution_cause_validated,
+    registers_by_name,
 )
 from faultmaven.core.investigation.milestone_engine.statement_revision import (
     confirm_revision,
@@ -57,6 +58,7 @@ from faultmaven.core.investigation.prompts.context_builder.assembly import (
 )
 from faultmaven.core.investigation.schemas import MilestoneUpdates, SolutionToAdd
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     AnswerVia,
     ClosureReason,
     EvidenceCategory,
@@ -330,22 +332,25 @@ def test_row4_the_stamp_is_kept_and_opens_no_window():
     assert [w.fix_turn for w in fix_windows(case)][1:] == [14]
 
 
-def test_row4_a_standing_fix_of_the_same_identity_is_not_registered_twice():
-    """#2105: an older accepted fix that stands is what the name means."""
+@pytest.mark.parametrize("state", ["accepted", "pending"])
+def test_row4_a_registered_or_offered_fix_of_the_same_identity_takes_todays_path(state):
+    """An older SOLUTION bearing the fix is registered or on offer: the copy
+    registers nothing by name; the ref is refused as on main, its report kept."""
     case, x = _reported()
-    standing = ProposedAction(
+    older = ProposedAction(
         case_id=case.case_id,
         action_type=_SOL,
         description=_REPORTED,
         proposed_in_turn=2,
-        state="accepted",
-        accepted_in_turn=2,
+        state=state,
+        accepted_in_turn=2 if state == "accepted" else None,
     )
-    case.proposed_actions.insert(0, standing)
-    _named(case, x)
-    assert [a.state for a in case.proposed_actions] == ["accepted", "pending"]
-    assert x.action_type == _DIAG
-    assert sum(a.state == "accepted" for a in case.proposed_actions) == 1
+    case.proposed_actions.insert(0, older)
+    assert not registers_by_name(case, x)
+    metadata = _named(case, x)
+    assert (older.state, older.action_type) == (state, _SOL)
+    assert (x.action_type, x.state, x.reported_done_in_turn) == (_DIAG, "pending", 4)
+    assert f"accepted_action_ref {x.action_id} names" in _notices(case, metadata)
 
 
 @pytest.mark.parametrize("withdrawn", [False, True], ids=["pending", "withdrawn"])
@@ -592,25 +597,18 @@ def test_row7_an_unjustified_named_registration_changes_nothing():
 # --- Row 8: a failed same-identity attempt between the stamp and the name ---
 
 
-def test_row8_a_report_inside_a_failed_attempts_window_is_not_this_ones():
-    """F, the same fix, ran at 5 and failed at 7; X was reported at 6, inside
-    F's window, and is named at 8: a new attempt, no earlier report of it,
-    and previous_message decided as for any fix."""
+def test_row8_a_report_inside_a_failed_attempts_window_is_not_the_next_ones():
+    """F, the same fix, ran at T and failed at T+2; its copy X was reported
+    at T+1, inside F's window. A ref to X registers nothing (F is the
+    registered fix); re-proposed at T+3 it is a new attempt with no earlier
+    report of it, and previous_message is decided as for any fix."""
     case, _root, hyp = _held()
     turn = case.current_turn
+    earlier = _standing(case, turn)
     x = _fix_down(case)
     case.current_turn = turn + 1
     _apply(case, milestones=_accept(x.action_id))
     assert x.reported_done_in_turn == turn + 1, "premise"
-    earlier = ProposedAction(
-        case_id=case.case_id,
-        action_type=_SOL,
-        description=_REPORTED,
-        proposed_in_turn=turn - 1,
-        state="accepted",
-        accepted_in_turn=turn,
-    )
-    case.proposed_actions.insert(0, earlier)
     _row(case, EvidenceCategory.SYMPTOM_EVIDENCE, turn=1, evidence_id="ev_5e5e00000001", summary="checkout returns 503")  # fmt: skip
     case.problem_verification = case.problem_verification or ProblemVerification(
         symptom_statement="x"
@@ -623,13 +621,17 @@ def test_row8_a_report_inside_a_failed_attempts_window_is_not_this_ones():
     metadata = _whole_turn(
         case,
         hypotheses_to_update=_terminal(case, hyp),
-        milestones=_accept(x.action_id, accepted_fix_reported_in="previous_message"),
+        solutions_to_add=_entry(),
+        milestones=_accept("new_index_0", accepted_fix_reported_in="previous_message"),
     )
     windows = [(w.fix_turn, str(w.state), w.failure_turn) for w in fix_windows(case)]
     assert (turn, "failed", turn + 2) in windows, "premise: F failed"
-    assert (x.action_type, x.state, x.accepted_in_turn) == (_SOL, "accepted", turn + 3)
+    again = case.proposed_actions[-1]
+    assert again is not x and again is not earlier
+    assert (again.action_type, again.state, again.accepted_in_turn) == (_SOL, "accepted", turn + 3)  # fmt: skip
+    assert (x.action_type, x.reported_done_in_turn) == (_DIAG, turn + 1)
     record = compute_case_outcome(None, case, at=WritePoint.CYCLE)
-    assert record.attempts[-1].action_id == x.action_id
+    assert record.attempts[-1].action_id == again.action_id
     assert record.attempts[-1].reported_in_turn is None
     notices = _notices(case, metadata)
     assert "was not seen failing before turn" in notices
@@ -768,3 +770,136 @@ def test_the_clause_waits_for_a_named_registration_of_its_fix():
     )
     assert (x.action_type, x.state) == (_SOL, "accepted")
     assert "is a downgraded fix" not in _notices(case, metadata)
+
+
+# --- Review delta: a fix the record has registered or on offer ------------
+_MIT = InvestigationActionType.MITIGATION
+
+
+def _standing(case, turn):
+    fix = ProposedAction(
+        case_id=case.case_id,
+        action_type=_SOL,
+        description=_REPORTED,
+        proposed_in_turn=turn - 1,
+        state="accepted",
+        accepted_in_turn=turn,
+    )
+    case.proposed_actions.append(fix)
+    return fix
+
+
+def _pending_action(case) -> str:
+    context = "\n".join(str(v) for v in build_investigation_context(case, "x").values())
+    start = context.find("<pending_action>")
+    return context[start : context.find("</pending_action>")] if start >= 0 else ""
+
+
+def test_delta1_a_copy_of_a_registered_fix_is_refused_and_recorded():
+    """An accepted SOLUTION stands; its restatement with the licence down
+    mints a copy; the cause is then established. The copy's cue never says
+    the name registers it, and a ref to it is refused and stamped, so it
+    leaves <pending_action> (#2256's loop)."""
+    case, _root, hyp = _held()
+    fix = _standing(case, case.current_turn)
+    copy = _fix_down(case)
+    assert case.proposed_actions.index(fix) < case.proposed_actions.index(copy)
+    case.current_turn += 1
+    _apply(case, hypotheses_to_update=_terminal(case, hyp))
+    assert _solution_cause_validated(case), "premise: licensed"
+    assert not registers_by_name(case, copy)
+    assert _downgraded_fix(case) is None
+    cue = _pending_action(case)
+    assert copy.action_id in cue, "premise: the copy is the pending action"
+    assert "it registers no fix" in cue and "registers it as the fix" not in cue
+
+    case.current_turn += 1
+    metadata = _apply(case, milestones=_accept(copy.action_id))
+
+    assert (copy.action_type, copy.state) == (_DIAG, "pending")
+    assert copy.reported_done_in_turn == case.current_turn
+    assert [a for a in case.proposed_actions if a.state == "accepted"] == [fix]
+    assert f"accepted_action_ref {copy.action_id} names" in _notices(case, metadata)
+    assert _pending_action(case) == ""
+
+
+def test_delta3_a_sibling_copy_of_a_registered_fix_registers_no_second_attempt():
+    """Two copies of one fix; one registers by name; another fix then ends
+    its standing. A ref to the retired sibling is refused and stamped: to be
+    run again the fix is proposed again (INV-49)."""
+    case, first = _minted()
+    _at(case, 4, solutions_to_add=_entry())
+    sibling = case.proposed_actions[-1]
+    assert sibling is not first, "premise: a second copy"
+    _at(case, 14, root_cause_conclusion=_rcc(), milestones=_accept(first.action_id))
+    assert (first.state, sibling.superseded_reason) == ("accepted", "stale_pending")
+    _at(case, 16, solutions_to_add=_entry(_OTHER), milestones=_accept("new_index_0"))
+    assert [w.fix_turn for w in fix_windows(case)][1:] == [14, 16], "premise"
+    assert _solution_cause_validated(case), "premise: licensed"
+
+    metadata = _at(case, 17, milestones=_accept(sibling.action_id))
+
+    assert (sibling.action_type, sibling.state) == (_DIAG, "superseded")
+    assert sibling.reported_done_in_turn == 17
+    assert sorted(
+        a.accepted_in_turn for a in case.proposed_actions if a.state == "accepted"
+    ) == [14, 16]
+    assert f"accepted_action_ref {sibling.action_id} names" in _notices(case, metadata)
+
+
+def _restart(case, **fields) -> ProposedAction:
+    action = ProposedAction(
+        case_id=case.case_id, description="Restart billing-exporter", **fields
+    )
+    case.proposed_actions.append(action)
+    return action
+
+
+@pytest.mark.parametrize(
+    "other, expected",
+    [
+        ({"action_type": _DIAG, "downgrade_reason": NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON}, None),
+        ({"action_type": _DIAG}, None),
+        ({"action_type": _MIT}, None),
+        ({"action_type": _DIAG, "downgrade_reason": "the cause was open"}, 3),
+        ({"action_type": _SOL, "state": "superseded", "superseded_reason": "license_lost"}, 3),
+    ],
+    ids=["workaround", "ask", "mitigation", "downgraded_fix", "withdrawn_solution"],
+)  # fmt: skip
+def test_delta2_only_a_bearer_of_the_fix_dates_when_it_was_carried_out(other, expected):
+    """A fix is borne by a SOLUTION or a DIAGNOSTIC downgraded from one, not
+    a workaround (INV-49): no other action's stamp dates it."""
+    case, _first = _minted()
+    case.proposed_actions.clear()
+    _restart(case, proposed_in_turn=2, reported_done_in_turn=3, **other)
+    fix = _restart(case, action_type=_SOL, proposed_in_turn=5, state="accepted", accepted_in_turn=6)  # fmt: skip
+    assert reported_turn(case, fix) == expected
+    record = compute_case_outcome(None, case, at=WritePoint.CYCLE)
+    assert record.attempts[-1].reported_in_turn == expected
+
+
+def test_delta2_an_accepted_mitigation_of_the_same_wording_bounds_no_report():
+    case, _first = _minted()
+    case.proposed_actions.clear()
+    _restart(case, action_type=_DIAG, downgrade_reason="the cause was open", proposed_in_turn=2, reported_done_in_turn=3)  # fmt: skip
+    _restart(case, action_type=_MIT, proposed_in_turn=4, state="accepted", accepted_in_turn=5)  # fmt: skip
+    fix = _restart(case, action_type=_SOL, proposed_in_turn=7, state="accepted", accepted_in_turn=8)  # fmt: skip
+    assert reported_turn(case, fix) == 3
+
+
+def test_delta4_a_plain_ask_is_never_cued_to_register():
+    """A DIAGNOSTIC ask that is no downgraded fix, pending with the cause
+    established: no ref registers it, so its cue never says one does."""
+    case, x = _reported()
+    _named(case, x)
+    ask = ProposedAction(
+        case_id=case.case_id,
+        action_type=_DIAG,
+        description="Share systemctl status billing-exporter",
+        proposed_in_turn=15,
+    )
+    case.proposed_actions.append(ask)
+    case.current_turn = 15
+    cue = _pending_action(case)
+    assert ask.action_id in cue, "premise: the ask is the pending action"
+    assert "it registers no fix" in cue and "registers it as the fix" not in cue

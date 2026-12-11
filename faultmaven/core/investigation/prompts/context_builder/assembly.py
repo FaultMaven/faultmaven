@@ -19,7 +19,6 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
     awaits_answer,
     held_relief_names,
     is_relief_offer,
-    is_workaround_downgrade,
     registers_by_name,
 )
 from faultmaven.core.investigation.narration.prompt_state import (
@@ -45,6 +44,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     InvestigationActionType,
     InvestigationStage,
+    is_workaround_downgrade,
     unregistered_reported_changes,
 )
 
@@ -122,7 +122,7 @@ def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
     return outcome is not None and outcome.cause.identification_leg is not None
 
 
-def _if_carried_out(action: Any, fold: NarrationFold) -> str:
+def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
     """The ``<pending_action>`` cue for a downgraded action (INV-49): how a
     report of carrying it out is put on record. A downgraded workaround is
     reported through ``mitigation_accepted``; a downgraded fix by naming it,
@@ -134,7 +134,7 @@ def _if_carried_out(action: Any, fold: NarrationFold) -> str:
             "carrying this out: the report is recorded as carried out "
             "(<user_changes>); it registers no mitigation\n"
         )
-    if _record_names_a_cause(fold, _PENDING_ACTION):
+    if registers_by_name(case, action) and _record_names_a_cause(fold, _PENDING_ACTION):
         return (
             "IF_CARRIED_OUT: the root cause is established now: when the user "
             "reports carrying this out, set solution_accepted, with "
@@ -1384,7 +1384,7 @@ def build_investigation_context(
             elif action_type_upper == "DIAGNOSTIC":
                 # INV-49: a report of carrying it out is recorded, not lost;
                 # the cue names the path that also registers what can.
-                pending_action_str += _if_carried_out(action, narration_fold)
+                pending_action_str += _if_carried_out(case, action, narration_fold)
             if getattr(action, "downgrade_reason", None):
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"

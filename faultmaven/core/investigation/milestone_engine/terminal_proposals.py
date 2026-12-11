@@ -35,11 +35,11 @@ from faultmaven.modules.case.contracts import (
     ProblemStatus,
     SolutionFeasible,
     fix_identity,
+    is_workaround_downgrade,
 )
 
 from .stage_gates import (
     _solution_cause_validated,
-    is_workaround_downgrade,
     record_decision,
     registers_by_name,
 )

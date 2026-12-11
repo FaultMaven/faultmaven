@@ -41,7 +41,6 @@ from faultmaven.core.investigation.milestone_engine.response_application import 
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     FIX_JUSTIFICATION_KEY,
-    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
 )
 from faultmaven.core.investigation.milestone_engine.terminal_proposals import (
     _refuse_deferral_over_applied_fix,
@@ -58,6 +57,7 @@ from faultmaven.core.investigation.prompts.context_builder.assembly import (
 )
 from faultmaven.core.investigation.schemas import MilestoneUpdates, SolutionToAdd
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     ClosureReason,
     EvidenceCategory,
     ProblemStatus,
@@ -837,7 +837,7 @@ class TestTheCue:
             _if_carried_out,
         )
 
-        return _if_carried_out(_diagnostic(case), fold)
+        return _if_carried_out(case, _diagnostic(case), fold)
 
     def test_a_downgraded_fix_is_named_while_the_cause_is_down(self):
         cue = self._pending(_downgraded_case(), _Fold())
@@ -876,6 +876,24 @@ class TestTheCue:
 
 #: The notice the refusal records, as the model reads it.
 _REFUSED = "solution_feasible is not 'deferred'"
+
+#: The two routes a report reaches the deferral refusal by: on record from
+#: an earlier turn, or named now, which registers it (#3039 R2).
+_ROUTES = pytest.mark.parametrize("named", [False, True], ids=["recorded", "by_name"])
+
+
+async def _report_on_route(case, action, named: bool) -> None:
+    """The re-check verifying the report, with the report on record from an
+    earlier turn (turn 5) or named in this response."""
+    if not named:
+        action.reported_done_in_turn = 5
+    ref = MilestoneUpdates(solution_accepted=True, accepted_action_ref=action.action_id)
+    await _apply(
+        case,
+        evidence_to_add=[_absence_to_add(case)],
+        **({"milestones": ref} if named else {}),
+    )
+    assert action.state == ("accepted" if named else "pending"), "premise: the route"
 
 
 def _deferral_case(*, turn: int = 6):
@@ -1065,19 +1083,19 @@ class TestADeferralOverAVerifiedReport:
         assert f"carrying out {action.action_id} ({_FIX}) at turn 5" in text
         assert f"accepted_action_ref {action.action_id}, which registers it" in text
 
-    async def test_a_deferral_from_an_earlier_turn_is_refused_by_the_report(self):
-        """(b) DEFERRED stands from an earlier turn; the report is on record
-        and the re-check verifying it arrives now. With the cause established
-        the report would register by name (#3039 R2), so the report is the
-        earlier turn's."""
+    @_ROUTES
+    async def test_a_deferral_from_an_earlier_turn_is_refused_by_the_report(
+        self, named
+    ):
+        """(b) DEFERRED stands from an earlier turn; the report arrives now
+        with the re-check verifying it: by name, it registers the fix
+        (#3039 R2); recorded, it is on record from an earlier turn."""
         case = _deferral_case()
         case.progress.solution_feasible = SolutionFeasible.DEFERRED
         action = _diagnostic(case)
-        action.reported_done_in_turn = 5
 
-        await _apply(case, evidence_to_add=[_absence_to_add(case)])
+        await _report_on_route(case, action, named)
 
-        assert action.state == "pending", "the stamped route"
         assert case.progress.solution_feasible == SolutionFeasible.NOW
         assert case.offer_record.open is None
 
@@ -1219,7 +1237,8 @@ class TestADeferralOverAVerifiedReport:
         assert case.progress.solution_feasible == SolutionFeasible.NOW
         assert "was carried out at turn 6" in _notices(case, metadata)
 
-    async def test_an_open_offer_is_not_withdrawn(self):
+    @_ROUTES
+    async def test_an_open_offer_is_not_withdrawn(self, named):
         """(h) The close was offered before the report; the refusal changes
         the flag and no offer."""
         case = _deferral_case()
@@ -1228,13 +1247,9 @@ class TestADeferralOverAVerifiedReport:
         offer = case.offer_record.open
         assert (offer.kind, offer.basis) == ("close", "deferred"), "premise"
         action = _diagnostic(case)
-        # On record from an earlier turn: a ref now would register it by
-        # name (#3039 R2).
-        action.reported_done_in_turn = 5
 
-        await _apply(case, evidence_to_add=[_absence_to_add(case)])
+        await _report_on_route(case, action, named)
 
-        assert action.state == "pending", "the stamped route"
         assert case.progress.solution_feasible == SolutionFeasible.NOW
         assert case.offer_record.open is offer
 

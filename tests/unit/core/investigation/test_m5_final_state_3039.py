@@ -29,7 +29,6 @@ from faultmaven.core.investigation.milestone_engine.response_application import 
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     M5_DOWNGRADED_KEY,
-    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     _solution_cause_validated,
 )
 from faultmaven.core.investigation.milestone_engine.turn_application import (
@@ -44,6 +43,7 @@ from faultmaven.core.investigation.schemas import (
     SolutionToAdd,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     CausalNode,
     CauseState,
     EvidenceCategory,

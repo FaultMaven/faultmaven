@@ -81,6 +81,7 @@ from faultmaven.infrastructure.observability.evidence_metrics import (
     EVIDENCE_ROW_REFUSED_TOTAL,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     AnswerKind,
     AnswerVia,
     Case,
@@ -134,7 +135,6 @@ from .stage_gates import (
     FIXES_ACCEPTED_KEY,
     FIXES_MINTED_KEY,
     M5_DOWNGRADED_KEY,
-    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     RELIEF_ANSWERS,
     _add_system_feedback,
     _apply_stage_gate_signals,

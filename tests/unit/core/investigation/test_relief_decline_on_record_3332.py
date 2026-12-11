@@ -23,10 +23,6 @@ from faultmaven.core.investigation.cause_assurance import has_actionable_solutio
 from faultmaven.core.investigation.milestone_engine.milestone_inference import (
     validate_reasoning_first,
 )
-from faultmaven.core.investigation.milestone_engine.stage_gates import (
-    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
-    is_workaround_downgrade,
-)
 from faultmaven.core.investigation.milestone_engine.statement_revision import (
     confirm_revision,
 )
@@ -49,6 +45,7 @@ from faultmaven.core.investigation.schemas import (
     SolutionToAdd,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     AnswerVia,
     ClosureReason,
     InvestigationActionType,
@@ -56,6 +53,7 @@ from faultmaven.modules.case.contracts import (
     MitigationRecord,
     Solution,
     SolutionType,
+    is_workaround_downgrade,
 )
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.test_mitigation_record_2100 import (

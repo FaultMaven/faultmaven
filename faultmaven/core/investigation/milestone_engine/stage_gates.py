@@ -72,6 +72,7 @@ from faultmaven.modules.case.contracts import (
     WorkingConclusion,
     action_content_key,
     fix_identity,
+    is_workaround_downgrade,
     solution_content_key,
 )
 
@@ -1295,26 +1296,6 @@ def _report_justified(case: Case, metadata: dict[str, Any]) -> bool:
     return not metadata.get(FIX_JUSTIFICATION_KEY) or justification_skipped(case)
 
 
-#: The 3D downgrade's reason (a WORKAROUND with no SYMPTOM_EVIDENCE on the
-#: case): the marker that a DIAGNOSTIC was a workaround, which a report of
-#: carrying it out names through ``mitigation_accepted`` (INV-49).
-NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON = (
-    "Your previous MITIGATION proposal was downgraded to "
-    "DIAGNOSTIC because no SYMPTOM_EVIDENCE existed on "
-    "the case. A mitigation must target an observed "
-    "failure, not an unverified user claim. Inspect the "
-    "case data (pod logs / status / metrics / config "
-    "snapshot), file SYMPTOM_EVIDENCE for what you find, "
-    "then re-propose the mitigation grounded in that "
-    "evidence."
-)
-
-
-def is_workaround_downgrade(action: Any) -> bool:
-    """The action is a WORKAROUND 3D downgraded to DIAGNOSTIC."""
-    return action.downgrade_reason == NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON
-
-
 def is_relief_offer(action: Any) -> bool:
     """A MITIGATION, or a workaround 3D downgraded: what a relief decline
     rejects and the fallback holds relief on (#3332)."""
@@ -1368,10 +1349,11 @@ def upgrade_downgraded_fix(
 
 def registers_by_name(case: Case, action: Any) -> bool:
     """An M5-downgraded fix DIAGNOSTIC (not the 3D workaround marker),
-    pending or retired ``stale_pending``, that no newer SOLUTION bears: a ref
-    naming its ACTION_ID registers it, under its own description, on a live
-    turn while the licence holds (#3039 R2). The name is the model's; the
-    engine never infers it from wording (INV-49)."""
+    pending or retired ``stale_pending``, whose fix no SOLUTION has registered
+    or on offer, and no newer SOLUTION bears: a ref naming its ACTION_ID
+    registers it, under its own description, on a live turn while the
+    licence holds (#3039 R2). The name is the model's; the engine never
+    infers it from wording (INV-49)."""
     if (
         action.action_type != InvestigationActionType.DIAGNOSTIC
         or not action.downgrade_reason
@@ -1382,11 +1364,12 @@ def registers_by_name(case: Case, action: Any) -> bool:
         return False
     identity = fix_identity(action.description)
     actions = case.proposed_actions
-    later = actions[actions.index(action) + 1 :]
+    at = actions.index(action)
     return not any(
         a.action_type == InvestigationActionType.SOLUTION
         and fix_identity(a.description) == identity
-        for a in later
+        and (index > at or a.state in ("pending", "accepted"))
+        for index, a in enumerate(actions)
     )
 
 
@@ -1428,7 +1411,8 @@ def _downgraded_workaround(case: Case) -> Any:
 def _downgraded_fix(case: Case) -> Any:
     """The newest pending fix M5 downgraded to DIAGNOSTIC (a downgrade reason
     that is not the 3D marker), unless it is already on record as carried
-    out; never an older one behind it. ``mitigation_accepted`` never stamps
+    out, nor one no ref registers by name (``registers_by_name``); never an
+    older one behind it. ``mitigation_accepted`` never stamps
     it: the engine never infers which fix an unnamed report means (INV-49)."""
     fix = next(
         (
@@ -1441,7 +1425,9 @@ def _downgraded_fix(case: Case) -> Any:
         ),
         None,
     )
-    return fix if fix is not None and fix.reported_done_in_turn is None else None
+    if fix is None or fix.reported_done_in_turn is not None:
+        return None
+    return fix if registers_by_name(case, fix) else None
 
 
 def _downgraded_fix_clause(fix: Any) -> str:
@@ -1915,9 +1901,9 @@ def decide_fix_acceptance(
     apply and, at a replay, by its earlier bundles (``REPLAY_FIX_SLOTS_KEY``).
 
     A live ref naming an M5-downgraded fix on record (``registers_by_name``)
-    while ``licensed`` registers it by name (#3039 R2): the fix a restatement
-    keeps when one stands (#2105), else, once justified, that DIAGNOSTIC
-    upgraded in place (``upgrade_downgraded_fix``, INV-32), its stamp kept.
+    while ``licensed`` registers it by name (#3039 R2): once justified, that
+    DIAGNOSTIC upgraded in place (``upgrade_downgraded_fix``, INV-32), its
+    stamp kept.
     Otherwise step 1 resolves a fix identity; on a live turn step 2 applies
     the state rule to its newest bearer, and a registration is justified like
     the first (``FIX_JUSTIFICATION_KEY``). A hold turn registers nothing: it
@@ -1951,18 +1937,6 @@ def decide_fix_acceptance(
         else None
     )
     if named is not None and registers_by_name(case, named):
-        kept = standing_fix_action(case, named.description)
-        if kept is not None:
-            if not _bearer_registers(
-                case,
-                kept,
-                metadata,
-                carried=False,
-                licensed=licensed,
-                reported_in=report_turn,
-            ):
-                return None
-            return kept if _registration_justified(case, metadata) else None
         if not _registration_justified(case, metadata):
             return None
         leg = solution_licence_leg(case)

@@ -72,6 +72,7 @@ from faultmaven.modules.case.contracts import (
     UncitedKind,
     UncitedRecheck,
     fix_identity,
+    is_workaround_downgrade,
     solution_outcome,
 )
 
@@ -2305,15 +2306,25 @@ def attempt_window(case: "Case", action) -> FixWindow | None:
 def reported_turn(case: "Case", action) -> int | None:
     """The turn the user first reported carrying out the fix ``action``
     registers, when before ``accepted_in_turn``: the earliest stamp
-    (``reported_done_in_turn``) on it or on an unaccepted action bearing its
-    fix identity, after every earlier attempt of that fix (its acceptance, and
-    its window's failure, which judged a run reported inside it); else None
-    (#3039 R2). One fix whichever route registered it: by name or verbatim."""
+    (``reported_done_in_turn``) on it or on an unaccepted bearer of its fix (a
+    SOLUTION, or a DIAGNOSTIC downgraded from one, not a workaround), after
+    every earlier attempt of that fix (its acceptance, and its window's
+    failure, which judged a run reported inside it); else None (#3039 R2).
+    One fix whichever route registered it: by name or verbatim."""
     identity, turn = fix_identity(action.description), action.accepted_in_turn
     bearers = [
         a
         for a in case.proposed_actions
-        if fix_identity(a.description) == identity and a.action_id != action.action_id
+        if fix_identity(a.description) == identity
+        and a.action_id != action.action_id
+        and (
+            a.action_type == InvestigationActionType.SOLUTION
+            or (
+                a.action_type == InvestigationActionType.DIAGNOSTIC
+                and a.downgrade_reason
+                and not is_workaround_downgrade(a)
+            )
+        )
     ]
     stamps = [
         a.reported_done_in_turn
