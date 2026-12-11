@@ -451,24 +451,48 @@ def _opener(text: str, span) -> tuple[int, int] | None:
     return None
 
 
+def _mirrors(text: str, at: int, quote: str, escapes: int) -> bool:
+    """Whether ``text[at]`` is ``quote`` with E backslashes before it, after
+    whole value backslashes (2(E+1) characters each)."""
+    run = _escapes_before(text, at)
+    return (
+        text[at] == quote
+        and run >= escapes
+        and (run - escapes) % (2 * (escapes + 1)) == 0
+    )
+
+
 def _closer_start(text: str, span, at: int, escapes: int) -> int | None:
     """Where the mirror of the opener at ``at`` starts, when ``span`` ends at
-    it and a tail of ``,;)]}`` and escaped controls; else None.
+    it and a tail of ``,;)]}`` and escaped controls; else None. The mirror
+    must pair with the opener (an even count of mirrors between them: a
+    quoted key's own closing quote is one, its value's opening quote
+    another), and no mirror stands directly beside it (a doubled quote,
+    ``\\"\\"``, is the value's own).
 
     The mirror is the opener's quote with E backslashes before it, after
     whole value backslashes: a quoted value writes its own backslash as
     ``\\\\`` at depth 0 and each JSON encoding doubles every backslash, so
     at depth d, E is 2^d - 1 and a value backslash is 2(E+1) characters. An
     escaped control is ``n``, ``r`` or ``t`` after a backslash run of any
-    count: the tail lies after the mirror, so it holds no value character.
+    count: once the mirror is the value's closer, the tail lies after it.
     Nothing before the mirror is taken."""
     quote, end = text[at], span.end
     while end > max(at + 1, span.start):
         run = _escapes_before(text, end - 1)
         if text[end - 1] == quote and run >= escapes:
-            if (run - escapes) % (2 * (escapes + 1)) == 0:
-                return end - 1 - escapes
-            return None
+            if not _mirrors(text, end - 1, quote, escapes):
+                return None
+            close = end - 1 - escapes
+            between = range(at + 1, close)
+            if sum(_mirrors(text, i, quote, escapes) for i in between) % 2:
+                return None
+            after = end + escapes
+            if text[close - 1] == quote and _mirrors(text, close - 1, quote, escapes):
+                return None  # a doubled quote (``\\"\\"``) is the value's own
+            if after < len(text) and _mirrors(text, after, quote, escapes):
+                return None
+            return close
         if text[end - 1] in _TAIL:
             end -= 1
         elif text[end - 1] in "nrt" and run:
@@ -484,12 +508,13 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
     and a ``\\`` directly before a quote that starts one.
 
     Escaped closers (#3289): where a span's value opens at a quote escaped
-    E times, E being a JSON depth's count (2^d - 1), the opener's whole
-    escape and the mirrored closer at the span's end with its tail
-    (``_closer_start``) are edges too, within the span only. The rule reads
-    a span's first quote as its opener, so a span that starts inside its
-    value is outside it. Named limits, each a loss left for a person to
-    read, never one excused:
+    E times, E being the count of a JSON depth of at least one (2^d - 1),
+    the opener's whole escape and the mirrored closer at the span's end
+    with its tail (``_closer_start``) are edges too, within the span only.
+    The rule reads a span's first quote as its opener, so it is unguarded on
+    a span that starts inside its value: there it can excuse that value's
+    own escaped quote. Named limits, each a loss left for a person to read,
+    never one excused:
 
     - L1: a span that starts before its opener (at the key) mirrors nothing;
     - L2: in a value wrapped in the other quote (``'\\"a\\"'``), the outer
@@ -498,6 +523,10 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
       not mirrored, since it may be the value's own;
     - L4: the closing run of a nested document, whose outer levels close with
       fewer escapes after the mirror (``\\\\\\"x\\\\\\"\\"}\\n"``), is no tail;
+    - L5: an unescaped opener proves no depth (a single quote at any depth,
+      a double quote in raw text), so its value is read as main reads it: a
+      value's own quote there (``\\\\'``, ``''``) cannot be told from its
+      closer;
     - an escape count that is no JSON depth (``\\\\"``, ``\\\\'``) is not
       mirrored."""
     edges: Set[int] = set()
@@ -515,7 +544,7 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
             edges.add(start)
             start += 1
         opened = _opener(text, span)
-        if opened is None or opened[1] & (opened[1] + 1):
+        if opened is None or not opened[1] or opened[1] & (opened[1] + 1):
             continue
         at, escapes = opened
         edges.update(range(max(at - escapes, span.start), at + 1))

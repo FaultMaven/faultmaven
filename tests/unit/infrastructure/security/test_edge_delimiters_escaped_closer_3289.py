@@ -65,13 +65,41 @@ def test_a_configmap_values_escaped_closer_and_newline_are_edges(depth):
     assert not set(range(text.index("hunter2"), text.index("hunter2") + 7)) & edges
 
 
-@pytest.mark.parametrize("depth", [1, 2])
-def test_a_single_quoted_value_mirrors_its_quote(depth):
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_an_unescaped_opener_is_read_as_main_reads_it(depth):
+    """L5: a single quote proves no depth (JSON never escapes it), so its
+    value is read as main reads it."""
     text = _encode("password: 'hunter2',\n", depth)
     span = _span(text, text[len("password: ") :])
-    assert _chars(text, span, edge_delimiters(text, [span])) == "''," + _encode(
-        "\n", depth
-    )
+    assert edge_delimiters(text, [span]) == _main(text, [span])
+
+
+@pytest.mark.parametrize(
+    "doc, depth, cut",
+    [
+        # an unquoted value after a quoted key ends in its own escaped quote
+        ('"password": ab"', 1, None),
+        ('"password": ab"\n}', 2, None),
+        # a single-quoted value's own backslash-escaped quote, cut after it
+        ("password = 'ab\\'\\ncd'", 1, "cd"),
+        # doubled quotes: YAML and SQL, CSV inside JSON
+        ("password: 'ab''\nxy'", 1, "xy"),
+        ('password,"ab""xy"', 1, "xy"),
+        ('password,"ab""xy"', 2, "xy"),
+    ],
+)
+def test_a_values_own_quote_is_no_mirror(doc, depth, cut):
+    """#3375's review: a value's own quote read as the mirror excused the
+    value after it. Each is refused: the mirror must pair with the opener,
+    stand beside no mirror, and carry a depth's escape."""
+    text = _encode(doc, depth)
+    start = text.index(_encode('"', depth)) if doc.startswith('"') else 0
+    start = text.index(next(q for q in "\"'" if q in doc[9:])) if not start else start
+    end = text.index(cut) if cut else len(text)
+    span = RedactionSpan(start, end, "PASSWORD")
+    gained = edge_delimiters(text, [span]) - _main(text, [span])
+    value = text.index("ab")
+    assert not {i for i in gained if i >= value}, repr(text[min(gained) :])
 
 
 def test_the_openers_whole_escape_is_an_edge():
@@ -182,9 +210,9 @@ def test_the_named_limits(text, part, edges):
         # a span between two own quotes
         ('password: \\"a\\"b\\"c\\"', 'b\\"c', ""),
         # an apostrophe directly before the span
-        ("password: \\\"don't 'x'\\n", "t 'x'\\n", "'\\n"),
+        ("password: \\\"don't 'x'\\n", "t 'x'\\n", ""),
         # a control-only value after a quoted key
-        ('\\"password\\": \\"\\n', '\\"password\\": \\"\\n', '\\"\\"\\n'),
+        ('\\"password\\": \\"\\n', '\\"password\\": \\"\\n', '\\"'),
     ],
 )
 def test_a_span_starting_inside_its_value_is_outside_the_rule(text, part, edges):
@@ -200,33 +228,59 @@ _VALUE = ["a", "n", "t", ".", ")", "\\", '"', "'", "\n", "\t", ","]
 _TAILS = ["", ",", "}", "\n", "\n}", "\t", "\r\n", ",x"]
 _CLEAN = {"", ",", "}"}  # tails the rule mirrors at depth 0
 _KEYS = ["password: ", '"password": ', '{"password": ']
+#: How a value writes its own quote: ``bs`` with a backslash, ``dbl`` doubled
+#: (YAML, SQL, CSV), ``plain`` not at all (the value holds none).
+_STYLES = {'"': ("bs", "dbl"), "'": ("plain", "bs", "dbl"), "": ("bare",)}
 
 
-def _key_shape(quote: str, outer: str, other: str) -> str:
-    """A span from a quoted key's quote: ``full-key`` where that quote is the
-    value's own kind; else a limit (L2 inside the other quote, L1 for a
-    single-quoted value, whose opener the span starts before)."""
+def _own(raw: str, quote: str, style: str) -> str | None:
+    """``raw`` as a value quoted by ``quote`` in ``style``; None when the
+    style cannot write it (a plain value holding its quote, an unquoted one
+    starting as a quoted or bracketed one would)."""
+    if style == "bs":
+        return raw.replace("\\", "\\\\").replace(quote, "\\" + quote)
+    if style == "dbl":
+        return raw.replace(quote, quote + quote)
+    if style == "plain":
+        return None if quote in raw else raw
+    return None if raw[0] in "\"'\\[{(" else raw
+
+
+def _label(depth, quote, style, raw, outer, other, shape):
+    """The shape a full span takes: a named limit where the rule reads the
+    value as main does. L2 inside the other quote; L5 an unescaped opener
+    (a single quote, a double quote at depth 0); L6 a doubled own quote
+    beside the closer, or an odd run of a doubling grammar's own backslashes
+    before it (CSV ``"\\"``), which reads as an escaped quote; L1 a span from a key whose
+    quote is not the value's."""
     if outer == other:
-        return "L2-key"
-    return "L1-key" if quote == "'" else "full-key"
+        return "L2"
+    if quote == "'" or not depth:
+        return "L5"
+    if style == "dbl" and (
+        raw.endswith(quote) or (len(raw) - len(raw.rstrip("\\"))) % 2
+    ):
+        return "L6"
+    if shape == "key" and quote != '"':
+        return "L1"
+    return "full"
 
 
 def _cases(lengths=(1, 2)):
     """``(depth, shape, text, span, value, closer)``: the value's and the
-    closer's character positions. ``full`` shapes start at or before the
-    opener and contain the closer; ``L1``/``L2`` are the named limits; a
-    ``cut`` span stops inside the value."""
+    closer's character positions. ``full`` spans start at or before the
+    opener and contain the closer; ``L1``-``L6`` are the named limits; a
+    ``cut`` span stops inside the value; a ``bare`` value is unquoted."""
     for depth, quote, key in itertools.product(range(4), "\"'", _KEYS):
-        for n in lengths:
+        for style, n in itertools.product(_STYLES[quote], lengths):
             for chars in itertools.product(_VALUE, repeat=n):
                 raw = "".join(chars)
-                if quote == "'" and "'" in raw:
+                own = _own(raw, quote, style)
+                if own is None:
                     continue
-                own = raw.replace("\\", "\\\\").replace('"', '\\"')
-                own = own if quote == '"' else raw
-                other = "'" if quote == '"' else '"'
-                for outer in ("", "[", other):
-                    if outer == other and other in raw:
+                other = {"'": '"', '"': "'"}.get(quote, "")
+                for outer in ("", "[", other) if quote else ("",):
+                    if outer and outer == other and other in raw:
                         continue
                     close = {"": "", "[": "]"}.get(outer, outer)
                     for tail in _TAILS:
@@ -236,22 +290,33 @@ def _cases(lengths=(1, 2)):
                         text = "".join(enc)
                         value = set(range(at[2], at[3]))
                         closer = set(range(at[3], at[4]))
-                        shapes = {
-                            "L2" if outer == other else "full": (at[1], at[5]),
-                            "cut": (at[1], at[3] - 1) if at[3] - at[2] > 1 else None,
-                        }
-                        if outer == "[":
-                            shapes["full"] = (at[1] - 1, at[5])
-                        if key == "password: " and not outer:
-                            shapes["L1"] = (0, at[5])
-                        if key.endswith('": '):
-                            shapes[_key_shape(quote, outer, other)] = (
-                                text.index(_encode('"', depth)),
-                                at[5],
-                            )
                         clean = tail in _CLEAN or depth and tail not in (",x", "\t")
+                        if not quote:
+                            shapes = {"bare": (at[2], at[5]), "bare-key": (0, at[5])}
+                        else:
+                            whole = _label(depth, quote, style, raw, outer, other, "")
+                            start = at[1] - 1 if outer == "[" else at[1]
+                            after = "after" if whole == "full" else "after-" + whole
+                            shapes = {whole: (start, at[5]), after: (at[2], at[5])}
+                            if key == "password: " and not outer:
+                                shapes["L1"] = (0, at[5])
+                            if key.endswith('": '):
+                                keyed = _label(
+                                    depth, quote, style, raw, outer, other, "key"
+                                )
+                                shapes["key-" + keyed] = (
+                                    text.index(_encode('"', depth)),
+                                    at[5],
+                                )
+                            if not tail:  # a cut ends inside the value
+                                for cut in range(at[2] + 1, at[3]):
+                                    shapes[f"cut{cut}"] = (at[1], cut)
                         for shape, bounds in shapes.items():
-                            if bounds and (shape == "cut" or clean or tail == "\t"):
+                            if (
+                                shape.startswith(("cut", "bare"))
+                                or clean
+                                or tail == "\t"
+                            ):
                                 span = RedactionSpan(*bounds, "PASSWORD")
                                 yield depth, shape, text, span, value, closer
 
@@ -265,14 +330,23 @@ def _read(cases):
         new, old = edge_delimiters(text, [span]), _main(text, [span])
         if (new - old) & value or new - set(range(span.start, span.end)):
             excused[depth] += 1  # a value character, or one outside the span
-        if shape in ("full", "full-key") and closer <= set(range(span.start, span.end)):
+        inside = closer and closer <= set(range(span.start, span.end))
+        kind = shape.removeprefix("key-").removeprefix("after-")
+        if kind in ("full", "after") and inside:
             tab = text.endswith(_encode("\t", depth)) and not depth
-            if not closer <= new and not tab:
+            if not closer <= new and not tab and not _limited(text, span, depth):
                 missed[depth] += 1
-        elif shape.startswith("L") and closer <= set(range(span.start, span.end)):
+        elif kind.startswith("L") and inside:
             if (closer <= new) != (closer <= old):
                 missed[depth] += 1  # a limit is main's reading, exactly
     return excused, missed
+
+
+def _limited(text, span, depth):
+    """An ``after`` span of a value whose opener is a limit's (L5, L6), read
+    with the unpatched opener so a mutant cannot pass itself off as one."""
+    found = _OPENER(text, span)
+    return found is None or not found[1]
 
 
 @pytest.fixture(scope="module")
@@ -348,6 +422,6 @@ def test_the_generated_test_fails_at_every_depth_under_each_mutant(
     """F3: each rule #3294's review found (F1, F2, F4) makes the generated
     test fail at each of depths 1-3, not only in total."""
     monkeypatch.setattr(grammar_corpus, name, patch)
-    excused, missed = _read(cases)
+    excused, missed = _read(cases[::4])  # every fourth case: thousands per depth
     counts = excused if reads == "excused" else missed
     assert all(counts[depth] > 0 for depth in (1, 2, 3)), dict(counts)
