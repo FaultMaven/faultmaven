@@ -9,7 +9,7 @@
    "reason": "#3362: a template or command that renders a literal is refused"
   }
  },
- "base": "5cf9eb92377221241e2327969f6e97e003e075aa test(knowledge): the direction fuzz reads a template's quoted key, name or message beside the forms that render a literal (#3362) (#3372)",
+ "base": "70cd2232c3a7b978e99d61be3be12b204f5bb717 test(wallclock): a growth sample measures the function with the thread's tracer paused (#3327) (#3371)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -282,7 +282,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "1744e293e61a0a21a05e74909c3c8bc90c72a4165fbb4ba5e8edfafc2f69d3aa",
+ "gate_source": "e626c4b2e8e834a53d1809d41be7dcf91dd69fdb2992f4561af352174a26d1c2",
  "per_context": {
   "atslash": {
    "16": 255,
