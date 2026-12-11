@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "35759b47693bca049287b8f25acd8a3eff9cf309 docs(security): the two stale Not-yet sentences state main's named limits (#3374)",
+ "base": "66b47a1522de2a7188b1a30084b12fcd2cdc6d17 fix(investigation): M5 is judged on the cause the turn ends with (#3039 R1) (#3378)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "c0ca3dcb2b7fb6d74372f0ea28433bc16d7531c319735904a829a3de189720a0",
+ "gate_source": "3046a4c90ff958ddac3ed93e4ed01685b79c9e033f26c218a07c0519fc2f8b18",
  "per_context": {
   "atslash": {
    "16": 255,
