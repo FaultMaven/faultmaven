@@ -304,19 +304,21 @@ EXEMPT = [
 ]
 
 
-#: `S3cret` is not read in these rows, as on main (#3268).
-_P_NOT_READ = [
-    ('run "mysql -u root" -pS3cret db', []),
+#: A quote the line leaves unpaired, seen from a client inside a quoted
+#: string, is a run character of the client's words (#3355): `S3cret` is read
+#: past the string's close, an over-read where the client sits in the string.
+_P_PAST_A_CLOSE = [
+    ('run "mysql -u root" -pS3cret db', ["S3cret"]),
     (
         'password: "a mysql -u root password: x" -pS3cret',
-        ["a mysql -u root password: x"],
+        ["a mysql -u root password: x", "S3cret"],
+    ),
+    ('run "mysql -u root password: x" -pS3cret', ['x"', "S3cret"]),
+    (
+        'secret: "no mysql -u root password: x" -pS3cret db',
+        ['"no mysql -u root password: x"', "S3cret"],
     ),
 ]
-#: `x"` and `S3cret` are read here, as on main.
-_P_INNER_KEY = [('run "mysql -u root password: x" -pS3cret', ['x"', "S3cret"])]
-#: Main reads `x"` and `S3cret`; here the value is read, quotes and all, as
-#: the inner key's `x"` joins it, not `S3cret` (#3268).
-_P_AFTER_QUOTED = 'secret: "no mysql -u root password: x" -pS3cret db'
 #: `S3cret` is read here, as on main.
 _P_READ = ['token: "no mysql" -pS3cret']
 #: `S3cret` is read here, as on main.
@@ -324,11 +326,9 @@ _P_AFTER_KEYED = ['PASSWORD="yes it is" mysqldump -uroot -pS3cret db']
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_p_password_after_a_quoted_command_is_the_named_limit(name):
-    text, patterns = _P_AFTER_QUOTED, _SETS[name]
-    spans = _spans(text, patterns)
-    assert [text[s.start : s.end] for s in spans] == ['"no mysql -u root password: x"']
-    for text, read in _P_NOT_READ + _P_INNER_KEY:
+def test_a_p_password_after_a_quoted_command_is_read(name):
+    patterns = _SETS[name]
+    for text, read in _P_PAST_A_CLOSE:
         spans = _spans(text, patterns)
         assert [text[s.start : s.end] for s in spans] == read
     for text in _P_READ + _P_AFTER_KEYED:
@@ -392,28 +392,37 @@ def test_a_marker_after_the_closing_quote_reads_the_same_twice():
     assert failing_shapes(_I2, SANITIZER_PATTERNS, redact_spans) == []
 
 
-#: Nothing is read here, as on main (#3272).
-_UNCLOSED = """mysql "-p'no way out' -pOther db"""
+#: A quote that does not close on its line is a run character of the
+#: command's words, and an exempt glued `-p` is skipped (#3355): the read goes
+#: on to the next `-p`. ``'no`` is judged as the unclosed argument's bare value.
+_UNCLOSED = [
+    ("""mysql "-p'no way out' -pOther db""", ["Other"]),
+    ('mysql -u root "unclosed -pS3cret', ["S3cret"]),
+    ("mysql -p3306 -pS3cret", ["S3cret"]),
+    ("mysql -pno! -pS3cret", ["S3cret"]),
+    ("mysql -p$(cat /x) -pS3cret", ["S3cret"]),
+    ("[mysql, -p$(mysql -p'QC0'), -p$(cat mysql), -pX]", ["QC0", "X]"]),
+]
 #: Each row's spans, as on main.
 _P_AS_MAIN = [
     ("mysql -u root -pS3cret db", ["S3cret"]),
     ("mysql -p'S3cret x' db", ["S3cret x"]),
+    ("mysql -p[REDACTED] -pS3cret db", ["S3cret"]),
+    ('mysql -e "x mysql -pA" -pB', ['A"', "B"]),
 ]
 #: A closed value's quote, which main's run swallowed, leaves a later quote
-#: unclosed: the reader reads nothing after it, where main read the `-p`
-#: (ruling 7, a regression named in #3355's acceptance). Without the key it
-#: leaks on main too; balanced, the lane reads what main lost.
+#: unpaired (ruling 7): it is a run character, so the `-p` after it is read.
 _P_AFTER_A_CLOSED_VALUE = [
-    ('mysql -e "token: x" " -pS3cret', ["x"]),
-    ('mysql "PASSWORD=x" " -phunter2', ["x"]),
-    ("mysql -e 'token: x' ' -pS3cret", ["x"]),
-    ('mysql -e "x" " -pS3cret', []),
+    ('mysql -e "token: x" " -pS3cret', ["x", "S3cret"]),
+    ('mysql "PASSWORD=x" " -phunter2', ["x", "hunter2"]),
+    ("mysql -e 'token: x' ' -pS3cret", ["x", "S3cret"]),
+    ('mysql -e "x" " -pS3cret', ["S3cret"]),
 ]
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
 @pytest.mark.parametrize("text, read", _P_AFTER_A_CLOSED_VALUE)
-def test_a_p_after_a_closed_values_stray_quote_is_the_readers_limit(name, text, read):
+def test_a_p_after_a_closed_values_stray_quote_is_read(name, text, read):
     assert [text[s.start : s.end] for s in _spans(text, _SETS[name])] == read
 
 
@@ -424,11 +433,11 @@ def test_a_balanced_line_reads_the_p_main_lost():
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_an_unclosed_outer_quote_is_the_named_limit(name):
-    assert _spans(_UNCLOSED, _SETS[name]) == []
-    for text, read in _P_AS_MAIN:
+def test_an_unclosed_quote_and_an_exempt_p_are_read_past(name):
+    for text, read in _UNCLOSED + _P_AS_MAIN:
         spans = _spans(text, _SETS[name])
         assert [text[s.start : s.end] for s in spans] == read
+        assert failing_shapes(text, _SETS[name], redact_spans) == []
 
 
 #: The preprocessor's `[REDACTED]` (``config_extractor.py``, ``utils.py``)

@@ -2678,6 +2678,66 @@ def _nested(text: str) -> str:
     return text
 
 
+#: The units of #3355's growth shapes (``mysql-word-ends-*``), each tried
+#: from the size that keeps an escalated payload under 256 KB.
+_WORD_END_UNITS = [
+    'mysql"<x ',
+    '<x mysql"',
+    '<x x -pno mysql"',
+    '<x -p$(cat mysql"',
+    "mysql\"<x '",
+    '-p3306 mysql"<x ',
+    '<x mysql"mysql"',
+    'mysql"<x -pa"b ',
+    "mysql'<x <x ",
+    "'<x mysql",
+    '-p[REDACTED] -pno mysql"<x ',
+    'mysql"<x -p$(cat \\',
+    'mysql""mysql"<x ',
+    '<x \\mysql"',
+    '$(mysql"<x ',
+    ') mysql"<x ',
+    '<x mysql\\"',
+    'mysql"<x "',
+    "mysql'<x \" ",
+    '"mysql\'<x" ',
+    "mysql\"<x a' mysql'<x a\" ",
+    "mysql'<x mysql\"<x a' ",
+    '"mysql"<x ',
+    '/mysql"<x ',
+    "'mysql'<x ",
+    '"mysql"<x -pno ',
+    '-p3306 "/usr/bin/mysql"<x ',
+    '"mysql"<x "',
+    "/mysql'<x \" ",
+    '"/mysql\'<x" ',
+    '\\mysql"<x ',
+    "\"mysql\"<x 'mysql'<x ",
+    '"mysql"<x -p"$(a ',
+    '/mysql"<x x" ',
+    '"mysql"<x \\"',
+    '"mysql">x mysql ',
+    'mysql "mysql"<x ',
+    'mysql"<x -pno ',
+    "mysql -p3306 ",
+    "-p3306 ",
+    'mysql "x ',
+    'mysql x" ',
+    '"',
+    'mysql " -p3306 ',
+    "mysql -p'no ",
+    'mysql -p"$(a ',
+    "-p$(cat ",
+    "[mysql, -p$(x), ",
+    'mysql "<x -pno! ',
+    "mysql'<x ' ",
+    'x" mysql -p3306 ',
+    'mysql -e "a" " ',
+    "mysql -pno! ",
+    '\\"mysql \\" ',
+]
+
+
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
 #: escalation, if those cannot decide). Every payload stays under ~256 KB.
@@ -2817,6 +2877,17 @@ _HOSTILE = {
         64,
         1,
     ),
+    # #3355: a read past an exempt `-p` and an unpaired quote, beside every
+    # attempt start a word now ends at (a client's quote glued to `<` or
+    # `>` included): main and the first cut were quadratic on the starts.
+    **{
+        f"mysql-word-ends-{i:02d}": (
+            (lambda unit: lambda n: unit * n)(unit),
+            min(64, 1 << (512 // len(unit)).bit_length() - 1),
+            1,
+        )
+        for i, unit in enumerate(_WORD_END_UNITS)
+    },
     # #3201: suffixes after a secret word. One unbroken run of keywords past
     # the cap, with a separator and without; repeated keywords in one key;
     # digit and camel runs; a run every segmentation of which ends in a
@@ -3392,7 +3463,7 @@ _MYSQL_COSTS = [
     # exempt `-p` word that is not placeholder-shaped is not passed; tails; a
     # capitalised client.
     ('mysql -e "use mysql ; select 1" -pS3cret', []),
-    ("mysql -p3306 -pS3cret", []),
+    ("mysql -p3306 -pS3cret", ["S3cret"]),  # #3355: an exempt -p is skipped
     ("mysql -uroot -p`cat pw`", ["`cat"]),
     ("mysql -uroot -pa\\ b db", ["a\\"]),
     ("MySQL -pS3cret", []),

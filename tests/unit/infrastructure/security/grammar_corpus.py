@@ -489,34 +489,6 @@ def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
     return found & lost
 
 
-def unclosed_quote_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
-    """Characters of a span of ``old`` (main's) glued after ``-p`` whose line
-    holds a quote left unclosed before it, that ``new`` leaves in clear,
-    where earlier on that line a span of main's holds a quote ``new`` leaves
-    in clear, of the kind the line leaves unpaired: the ``-p`` reader reads
-    nothing after an unclosed quote (its named limit, #3355), and main read it
-    only because its run had swallowed a closed value's quote (ruling 7). A quote no span of main's held (an
-    apostrophe, `don't run mysql -pS3cret`) excuses nothing."""
-    lost = covered(old) - covered(new)
-    found: Set[int] = set()
-    for wide in old:
-        if not text.endswith("-p", 0, wide.start):
-            continue
-        start = text.rfind("\n", 0, wide.start) + 1
-        line = text[start : wide.start]
-        unpaired = [quote for quote in "\"'" if line.count(quote) % 2]
-        if not unpaired:
-            continue
-        if any(
-            text[i] in unpaired and i in lost
-            for span in old
-            if start <= span.start and span.end <= wide.start
-            for i in range(span.start, span.end)
-        ):
-            found.update(range(wide.start, wide.end))
-    return found & lost
-
-
 def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:
     """Characters of ``spans`` (main's) a reading may leave in clear: edge
     delimiters outside every ``secrets`` occurrence, on a marked row only.
@@ -525,3 +497,54 @@ def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:
     if not secrets:
         return set()
     return edge_delimiters(text, spans) - occurrences(text, secrets)
+
+
+def tokenizes(line: str) -> bool:
+    """Whether ``line`` tokenizes under one quote form at one escape level
+    (#3272 ruling 4, change 4(b); #3355): read once at the escape depth of its
+    first quote, every quote of that depth pairs (``'…'`` literal, ``"…"``
+    with backslash pairs) and no quote of another depth lies outside a pair.
+    At depth ``d`` (JSON-escaped ``d`` times) a quote after a run of ``r``
+    backslashes stands for one after ``n`` at depth 0: ``r = 2**d * (n + 1) -
+    1`` for ``"``, ``r = 2**d * n`` for ``'`` (JSON leaves it unescaped); it is
+    of that depth when ``n`` is whole, and opens or closes when ``n`` is even.
+    A line with no quote tokenizes."""
+
+    def run(at: int) -> int:
+        start = at
+        while start and line[start - 1] == "\\":
+            start -= 1
+        return at - start
+
+    quotes = [(i, c, run(i)) for i, c in enumerate(line) if c in "\"'"]
+    if not quotes:
+        return True
+    _, first, r = quotes[0]
+    depth = 0
+    if first == '"':
+        while (r + 1) % 2 ** (depth + 1) == 0:
+            depth += 1
+    scale = 2**depth
+
+    def literal(char: str, r: int) -> "int | None":
+        """``n``, the backslashes before the quote at depth 0; None when the
+        quote is of another depth."""
+        whole = r + 1 if char == '"' else r
+        if whole % scale:
+            return None
+        return whole // scale - (char == '"')
+
+    open_quote = ""
+    for _, char, r in quotes:
+        n = literal(char, r)
+        if open_quote == "'":
+            if char == "'" and n is not None:
+                open_quote = ""
+        elif open_quote == '"':
+            if char == '"' and n is not None and n % 2 == 0:
+                open_quote = ""
+        elif n is None or n % 2:
+            return False
+        else:
+            open_quote = char
+    return not open_quote
