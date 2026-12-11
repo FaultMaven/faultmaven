@@ -343,10 +343,13 @@ async def _phased(
                         code=code, phase=seen["phase"], failure=seen.get("failure")
                     )
     except TimeoutError:
-        if own is not None and own.expired() and seen["phase"] == "work":
-            bound = "work"
-        elif call is not None and call.expired():
-            bound = "call"
+        work_expired = own is not None and own.expired() and seen["phase"] == "work"
+        call_expired = call is not None and call.expired()
+        if work_expired and call_expired:
+            # Both fell due in one pass of a stalled loop: the earlier names it.
+            bound = "work" if own.when() <= call.when() else "call"
+        elif work_expired or call_expired:
+            bound = "work" if work_expired else "call"
         else:
             raise
         _log_expiry(proc, seen["phase"], bound, seen.get("module"))
@@ -392,8 +395,9 @@ def _log_expiry(
 ) -> None:
     """Log a phased worker's expired bound with the CPU it had used, read
     before the reap: starved (less than its start costs), hung (about none) and
-    spinning (about the wall time) then name themselves."""
-    cpu = _cpu_seconds(proc.pid)
+    spinning (about the wall time) then name themselves. A worker that already
+    exited (the child watcher reaps it at once) has no CPU to read: unknown."""
+    cpu = _cpu_seconds(proc.pid) if proc.returncode is None else None
     logging.getLogger(__name__).warning(
         "Worker %s passed the %s bound in its %s step, having used %s s of CPU",
         module,

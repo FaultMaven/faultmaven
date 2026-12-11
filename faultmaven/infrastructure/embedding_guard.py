@@ -120,7 +120,8 @@ TOKEN_COUNT_OUTPUT_LIMIT_BYTES = 1024 * 1024
 #: drops any other answer, an off-shape one its defect.
 TOKEN_COUNT_ANSWER_HOLD = worker_process.PHASED_ANSWER_HOLD
 
-#: Each step of a count: spawn to ``ready`` (0.3-0.4 s measured), each
+#: Each step's allowance in a count's call bound (``worker_process.Phases``):
+#: spawn to ``ready`` (0.3-0.4 s measured), each
 #: transfer, and the work: loading the tokenizer (1.0-1.1 s) and counting 10 MB
 #: of pack text (4.3 s at 2 CPUs), with an order of magnitude of headroom.
 TOKEN_COUNT_PHASES = worker_process.Phases(
@@ -169,7 +170,7 @@ async def count_index_tokens(
 ) -> Optional[tuple[int, int]]:
     """BGE-M3 tokens in ``texts``, counted the way the encode sees them, and
     priced by each text's length (#2920), as ``(tokens, priced)``, in a
-    ``token_count_worker`` its phase bounds kill (Principle 14, #2851).
+    ``token_count_worker`` its call bound kills (Principle 14, #2851).
 
     The worker runs under ``TOKEN_COUNT_SLOTS`` slots keyed by ``principal``,
     the user who asked. A count waits for a slot for its hang bound at most.
@@ -217,10 +218,10 @@ async def count_index_tokens(
         slots.release(*slot_key)
     if end.result is None:
         logger.warning(
-            "BGE-M3 token count did not answer: ended in %s, exit %s, timed out %s",
+            "BGE-M3 token count did not answer: ended in %s, exit %s, bound expired %s",
             end.phase,
             end.code,
-            end.timed_out,
+            end.bound,
         )
         return None
     fields = end.result[0].split(" ") if len(end.result) == 1 else []

@@ -121,3 +121,35 @@ def test_the_cpu_read_counts_a_process_s_cpu_time():
 
 def test_the_cpu_read_of_no_process_is_unknown():
     assert worker_process._cpu_seconds(2**22 + 12345) is None
+
+
+@pytest.mark.parametrize(
+    "phases, earlier",
+    [
+        # The work's own deadline (about 0.5 s + 1 s) is before the call's (8 s).
+        pytest.param(worker_process.Phases(5.0, 1.0, 1.0, 1.0), "work", id="work"),
+        # The call's (3 s from the spawn) is before the work's own (3 s from
+        # the work's start, which comes after the spawn).
+        pytest.param(worker_process.Phases(0.0, 0.0, 3.0, 0.0), "call", id="call"),
+    ],
+)
+async def test_two_bounds_due_in_one_stalled_pass_are_named_by_the_earlier(
+    monkeypatch, phases, earlier
+):
+    """A loop that stalls past both deadlines sees both expired at once: the
+    one that fell due first names the end, so load is never read as the
+    work's verdict."""
+    import time
+
+    real = worker_process._step
+
+    async def stalling(proc, request_bytes, seen, limit, report):
+        if report == "done":
+            time.sleep(sum((phases.start, phases.request, phases.work)) + 1.0)
+        return await real(proc, request_bytes, seen, limit, report)
+
+    monkeypatch.setattr(worker_process, "_step", stalling)
+
+    end = await _run(monkeypatch, "slow_work", phases, 3600)
+
+    assert end.timed_out is True and end.bound == earlier

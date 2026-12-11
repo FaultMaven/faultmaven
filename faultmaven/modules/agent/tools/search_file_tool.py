@@ -84,7 +84,8 @@ SEARCH_SLOT_WAIT_SECONDS = 10.0
 #: its pattern did not finish within it.
 SEARCH_WORK_CPU_SECONDS = 15.0
 
-#: Each step's bound: spawn to ``ready`` (the worker imports ``re``, ``json``
+#: Each step's allowance in the call's bound (``worker_process.Phases``), the
+#: work's also its own bound: spawn to ``ready`` (the worker imports ``re``, ``json``
 #: and ``worker_process``: 0.07-0.09 s), each transfer (at most 30 MiB of UTF-8
 #: at the 10 MB upload limit, 3 bytes a byte of the file), and the work's wall
 #: backstop, the CPU deadline at half a core: past it the search is load's,
@@ -892,10 +893,10 @@ class SearchFileTool(AgentTool):
             )
         logger.error(
             "search_file: regex worker gave no answer: ended in %s, exit %s, "
-            "timed out %s",
+            "bound expired %s",
             end.phase,
             end.code,
-            end.timed_out,
+            end.bound,
         )
         return _search_error(
             "Regex search is unavailable right now; use a keyword search."
