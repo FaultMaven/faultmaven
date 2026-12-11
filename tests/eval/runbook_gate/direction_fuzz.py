@@ -255,7 +255,9 @@ def _cells() -> Iterator[Tuple[str, str]]:
 #: finds); ``oauth`` is #3292's ``x-oauth-basic`` user, under both URL shapes,
 #: a scheme typed ``CREDENTIAL_URL`` that is not HTTP (``sqlserver``), and an
 #: HTTP URL after a JSON escape, where the grammar's span starts at the
-#: escape's letter (``nhttps``; review of #3359).
+#: escape's letter (``nhttps``; review of #3359); ``renders`` is #3362's
+#: template or command that renders a literal, in a URL's password and an
+#: ``x-oauth-basic`` user, bare and after a listed provider prefix.
 H32 = "0123456789abcdef" * 2
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0."
 PEM = "-----BEGIN RSA PRIVATE KEY-----\n{t}\n-----END RSA PRIVATE KEY-----"
@@ -328,6 +330,13 @@ SHAPES: Dict[str, Tuple[List[str], List[str], List[str]]] = {
         ["ghp_" + "X" * 36, "<token>", "$GITHUB_TOKEN", "${TOKEN}", "", "sk-ant-api03-xxxx"],
         [H32 + "01234567", "ghp_" + R40[:36], "hunter2", "Asia$unrise", "akiaxxx",
          "GHP_xxxx", "apikey", "ghp_"],
+    ),
+    "renders": (
+        ["https://u:{t}@h", "https://{t}:x-oauth-basic@github.com",
+         "https://u:sk-{t}@h", "https://sk-{t}:x-oauth-basic@github.com"],
+        ["{{token}}", "<password>"],
+        ['{{"hunter2"}}', '{{.Values.pw|default"s3cret"}}', '{{printf"hunter2"}}',
+         "<$(echo${IFS}hunter2)>", "<`cat${IFS}/s`>"],
     ),
 }  # fmt: skip
 
