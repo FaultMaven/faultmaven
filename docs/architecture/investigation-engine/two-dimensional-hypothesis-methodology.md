@@ -39,8 +39,15 @@ PRs #487–#507. What is built versus still design-intent:
   set `RootCauseConclusion`, or a working conclusion ≥ 0.6) so M5 is never
   stricter than the gate that lets a case resolve; else downgraded to a
   diagnostic with a recovery reason (engine veto, extends INV-23; mitigation
-  exempt). *Quadrant-level precision (exempting `defensive_fix`) is deferred
-  until the solution emission carries an `InterventionQuadrant`.* Also
+  exempt). M5 is judged on the cause the turn ends with, in both directions:
+  a fix downgraded when proposed is a SOLUTION that turn when the cause the
+  same response establishes licenses it, and a `solution_accepted` that reads
+  such a fix is decided once, on the state the apply's recompute leaves,
+  after which no fix of that response is re-typed that turn, one the
+  acceptance did not name included (INV-32); accepting a pending SOLUTION reads no licence, on any turn
+  (#3039 R1). *Quadrant-level
+  precision (exempting `defensive_fix`) is deferred until the solution
+  emission carries an `InterventionQuadrant`.* Also
   **F3 signature-screening** (§4) — a *prompt-level* formation rule (the LLM
   rejects a cause whose mechanism cannot produce D's observed signature; this is
   a semantic judgment, deliberately not an engine token-match), sim-validated for
@@ -1042,7 +1049,9 @@ records only what it can substantiate:
     fix ran in (`TurnProgress.cause_at_start`, taken once at the start of
     that turn's live apply; the turn #2427 backdates it to, when declared),
     and the licence M5 recorded on the fix in the apply that proposed it
-    (`ProposedAction.licence_ids`: what M5 read on its leg then, the
+    (`ProposedAction.licence_ids`: what M5 read on its leg then, at the mint
+    or, for a fix the mint downgraded and the turn's final state licensed,
+    on that state (#3039 R1); the
     hypothesis or the conclusion, resolved to its root after that apply's
     chain emission with nothing re-scored; never changed by a restatement,
     save that pruning a node drops it). The target

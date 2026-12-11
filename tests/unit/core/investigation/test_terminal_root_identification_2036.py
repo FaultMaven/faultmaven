@@ -897,11 +897,15 @@ def test_the_bound_reads_the_cause_the_conclusion_names():
 
 
 def test_m5_at_proposal_names_the_why_while_held():
-    from tests.unit.core.investigation.test_m5_recovery_1679 import _case, _fix
+    """The why still open when the turn ends (#3039 R1: M5 reads the final
+    state, so the hold is the chain's, not a stored flag)."""
+    from tests.unit.core.investigation.test_m5_recovery_1679 import _fix
 
-    case = _case(leading_likelihood=0.9, stale_wc=0.9)
-    case.progress.cause_identification_held_open = True
+    case, _root, _hyp = _open_chain_case()
+    _recompute_cause_state_from_chain(case)
+    assert case.progress.cause_identification_held_open is True, "premise"
     _turn(case, solutions_to_add=_fix())
+    assert case.progress.cause_identification_held_open is True, "premise"
     action = case.proposed_actions[-1]
     assert action.action_type == InvestigationActionType.DIAGNOSTIC
     assert action.downgrade_reason == WHY_OPEN_DOWNGRADE_REASON

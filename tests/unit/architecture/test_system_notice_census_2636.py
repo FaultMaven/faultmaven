@@ -178,7 +178,7 @@ DECISIONS: dict[tuple[str, str], dict[str, int]] = {
         "NoticeCode.ROOT_TERMINAL_REFUSED": 1,
     },
     (_HU, "_apply_pending_refutations"): {"NoticeCode.REFUTATION_REFUSED": 1},
-    (_RA, "_settle_fix_attempts"): {"NoticeCode.FIX_UNTARGETED": 1},
+    (_RA, "_kind_accepted_fixes"): {"NoticeCode.FIX_UNTARGETED": 1},
     (_RA, "ResponseApplier._apply_verification_updates"): {
         "NoticeCode.FALSE_ALARM_REFUSED": 1,
         "NoticeCode.REVISION_REFUSED": 1,

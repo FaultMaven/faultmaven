@@ -1260,12 +1260,22 @@ def _license_down(case):
         hyp.likelihood = 0.1
 
 
+def _license_down_at_turn_end(case):
+    """The license down on the turn's final state too (#3039 R1: M5 reads
+    it): ``_license_down``, and each root's why reopened, so the recompute
+    holds identification open."""
+    _license_down(case)
+    for node in case.causal_nodes.values():
+        node.metadata.pop("root_terminal", None)
+        node.metadata.pop("root_terminal_evidence_ids", None)
+
+
 async def test_a_downgraded_re_send_of_a_failed_fix_gets_the_license_line():
     """Finding 5's variant: the license is down, so the re-sent failed fix mints
     a DIAGNOSTIC, a fix entry of this response that outranks the older accepted
     SOLUTION (E1/E2): the license line."""
     eng, case = await _relapsed()
-    _license_down(case)
+    _license_down_at_turn_end(case)
 
     meta = await _turn(
         eng,
@@ -1509,8 +1519,10 @@ async def test_a_same_text_workaround_never_bears_the_fix(shape, symptom):
 @pytest.mark.parametrize("ref", ["action-id", "none"])
 async def test_a_pending_fix_re_sent_on_a_license_down_turn_registers(ref):
     """Ruled: an M5-downgraded fix entry outranks only a non-pending SOLUTION.
-    The license fell after the last recompute, so pending X still stands; the
-    re-send is minted a DIAGNOSTIC, and the X the user ran registers."""
+    The license fell after the last recompute, so pending X still stands and
+    the re-send is minted a DIAGNOSTIC; the turn's own recompute restores the
+    license, so on the final state the re-send restates X and mints nothing
+    (#2105, #3039 R1), and the X the user ran registers."""
     eng, case = _identified()
     await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
     (x,) = _solutions(case)
@@ -1524,7 +1536,7 @@ async def test_a_pending_fix_re_sent_on_a_license_down_turn_registers(ref):
         milestones=_accepted(x.action_id if ref == "action-id" else None),
     )
 
-    assert case.proposed_actions[-1].action_type == InvestigationActionType.DIAGNOSTIC
+    assert case.proposed_actions == [x]
     assert (x.state, x.accepted_in_turn) == ("accepted", 6)
     assert len(case.action_attempts) == 1
 
@@ -1578,7 +1590,9 @@ async def test_a_same_text_workaround_beside_a_carried_fix_bears_nothing_at_repl
 async def test_a_pending_fix_wins_over_its_downgraded_re_send_named_by_new_index():
     """E1: X pending, the license down; the re-send of X is M5-downgraded and
     named by ``new_index_0``: a fix entry of this response, resolved by
-    identity, and the pending X the user ran registers."""
+    identity, and the pending X the user ran registers. On the final state the
+    license holds, so the re-send restates X and mints nothing (#2105, #3039
+    R1)."""
     eng, case = _identified()
     await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
     (x,) = _solutions(case)
@@ -1594,12 +1608,7 @@ async def test_a_pending_fix_wins_over_its_downgraded_re_send_named_by_new_index
 
     assert (x.state, x.accepted_in_turn) == ("accepted", 6)
     assert len(case.action_attempts) == 1
-    copy = case.proposed_actions[-1]
-    assert (copy.action_type, copy.state, copy.superseded_reason) == (
-        InvestigationActionType.DIAGNOSTIC,
-        "superseded",
-        "stale_pending",
-    )
+    assert case.proposed_actions == [x]
 
 
 async def test_a_bare_acceptance_of_a_downgraded_fix_gets_the_license_line():
@@ -1608,7 +1617,7 @@ async def test_a_bare_acceptance_of_a_downgraded_fix_gets_the_license_line():
     eng, case = _identified()
     await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
     (first,) = _solutions(case)
-    _license_down(case)
+    _license_down_at_turn_end(case)
 
     meta = await _turn(
         eng,
@@ -1618,7 +1627,12 @@ async def test_a_bare_acceptance_of_a_downgraded_fix_gets_the_license_line():
         milestones=_accepted(),
     )
 
-    assert (first.state, case.action_attempts) == ("pending", [])
+    # FIRST is withdrawn on the final state, never registered.
+    assert (first.state, first.superseded_reason, case.action_attempts) == (
+        "superseded",
+        "license_lost",
+        [],
+    )
     assert _LICENSE in "\n".join(meta["system_notices"])
 
 

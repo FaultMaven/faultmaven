@@ -128,8 +128,11 @@ from .milestone_inference import (
 from .response_synthesis import state_drop_of, state_drop_system_notice
 from .stage_gates import (
     CARRIED_FIX_KEY,
+    DEFERRED_FIX_ACCEPTANCE_KEY,
+    DEFERRED_FIX_CLAUSE_KEY,
     FIX_JUSTIFICATION_KEY,
     FIXES_ACCEPTED_KEY,
+    M5_DOWNGRADED_KEY,
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     RELIEF_ANSWERS,
     _add_system_feedback,
@@ -140,8 +143,10 @@ from .stage_gates import (
     _normalise_id_ref,
     _settled_likelihoods,
     _settled_working_conclusion,
+    _solution_cause_validated,
     _supersede_pending_solution_offers,
     add_evidence_validation_feedback,
+    decide_deferred_fix_acceptance,
     fix_cause,
     held_relief_names,
     licence_leg_ids,
@@ -151,6 +156,7 @@ from .stage_gates import (
     refuse_on_invalidated,
     solution_licence_leg,
     standing_fix_action,
+    write_deferred_fix_clause,
 )
 from .statement_revision import (
     REPLAY_FIX_SLOTS_KEY,
@@ -166,7 +172,8 @@ from .terminal_proposals import (
 logger = logging.getLogger(__name__)
 
 
-#: M5's recovery when the cause holds but its why is open (#2036). The
+#: M5's recovery when the cause holds but its why is open (#2036), chosen
+#: when the turn the fix was proposed in ends held open (#3039 R1). The
 #: conclusion backstop does not license a fix then, so the generic recovery
 #: would send the model round a loop. At most 500 characters
 #: (``ProposedAction.downgrade_reason``).
@@ -179,6 +186,28 @@ WHY_OPEN_DOWNGRADE_REASON = (
     "If the user has not run it, a WORKAROUND proposal restores service; if they "
     "have, report it as IF_CARRIED_OUT says."
 )
+#: M5's recovery when that turn ends with no cause established. At most 500
+#: characters.
+NO_CAUSE_DOWNGRADE_REASON = (
+    "Downgraded from SOLUTION: when proposed, no root "
+    "cause was established; a permanent fix needs one, "
+    "and a diagnostic test is not a fix (M5). To register "
+    "a real fix, send in ONE response a "
+    "root_cause_conclusion on evidence and the fix verbatim as a "
+    "SolutionToAdd; the conclusion counts once the "
+    "symptom is verified and no rival cause is "
+    "contested. If the user already applied that fix, also "
+    "set solution_accepted, accepted_action_ref naming it. "
+    "Or propose a WORKAROUND mitigation."
+)
+
+
+def m5_downgrade_reason(case: Case) -> str:
+    """M5's downgrade reason, true of the case as it stands: at the mint, and
+    again on the turn's final state (``_rejudge_m5_types``)."""
+    if case.progress.cause_identification_held_open:
+        return WHY_OPEN_DOWNGRADE_REASON
+    return NO_CAUSE_DOWNGRADE_REASON
 
 
 #: The rows ``_reclassify_premature_causal_absence`` held this turn, which its
@@ -447,8 +476,16 @@ def _settle_fix_attempts(case: Case, metadata: dict[str, Any]) -> None:
         if action is not None and not action.target_named and action.fix_kind is None:
             action.target_ids, action.target_named = [node_id], True
     _record_licences(case, metadata)
+    _kind_accepted_fixes(case, metadata, metadata.get(FIXES_ACCEPTED_KEY) or [])
+
+
+def _kind_accepted_fixes(
+    case: Case, metadata: dict[str, Any], accepted: list[str]
+) -> None:
+    """Step 3 of ``_settle_fix_attempts``, for the SOLUTIONs ``accepted``."""
+    actions = {a.action_id: a for a in case.proposed_actions}
     minted = {entry[0] for entry in metadata.get(FIXES_MINTED_KEY) or []}
-    for action_id in metadata.get(FIXES_ACCEPTED_KEY) or []:
+    for action_id in accepted:
         action = actions.get(action_id)
         if action is None or action.fix_kind is not None:
             continue
@@ -485,6 +522,110 @@ def _settle_fix_attempts(case: Case, metadata: dict[str, Any]) -> None:
         # the run turn's record named it or left in an unkinded fix's targets
         # by pruning. The kind stands.
         action.target_ids = [t for t in action.target_ids if t in case.causal_nodes]
+
+
+def _rejudge_m5_types(
+    case: Case,
+    metadata: dict[str, Any],
+    slots: list | None = None,
+    fixes: list | None = None,
+) -> bool:
+    """M5 on the turn's final state (#3039 R1), its type and reason: each fix
+    this live apply's M5 downgraded at the mint (``M5_DOWNGRADED_KEY``) and
+    still a pending DIAGNOSTIC is a SOLUTION exactly when the licence holds
+    now, on the predicate the withdrawal reads (``_solution_cause_validated``,
+    the working conclusion just rebuilt), and otherwise keeps a downgrade
+    reason true of now. Upgraded, it is minted as at the mint: a fix a
+    standing action keeps mints nothing and names the kept pending fix once
+    (#2105), taking the copy's place in ``slots``; else it supersedes the
+    standing pending offers (INV-32), records its licence, and takes its
+    ``node_ref`` as its named target. Run after the apply's recompute and
+    again after the final one, which judges nothing after a deferred
+    ``solution_accepted`` was decided (``decide_deferred_fix_acceptance``
+    pops the key): between them housekeeping's retirements
+    (``retire_if_aged_out``, anti-anchoring) and the monitor's deadlock
+    repair (``ProgressMonitor._repair_deadlock``) retire hypotheses, which
+    can end a hold or a MECE contest and so raise the licence; decay only
+    lowers belief, and the lapse rule, the automatic transitions and the
+    needs sweeps write no cause. Returns whether any fix changed type."""
+    actions = {a.action_id: a for a in case.proposed_actions}
+    solutions = {sol.solution_id: sol for sol in case.solutions}
+    licensed = _solution_cause_validated(case)
+    leg = solution_licence_leg(case) if licensed else None
+    subject = licence_subject(case, leg)
+    changed = False
+    for action_id, solution_id in metadata.get(M5_DOWNGRADED_KEY) or ():
+        action = actions.get(action_id)
+        if action is None or action.action_type != InvestigationActionType.DIAGNOSTIC:
+            continue
+        kept = standing_fix_action(case, action.description) if licensed else None
+        # A copy the stage gates retired when its fix registered
+        # (``_retire_downgraded_copies``) was never minted either (#2105).
+        retired = (action.state, action.superseded_reason) == (
+            "superseded",
+            "stale_pending",
+        )
+        if action.state != "pending" and not (retired and kept is not None):
+            continue
+        if not licensed:
+            action.downgrade_reason = m5_downgrade_reason(case)
+            continue
+        changed = True
+        node_id = getattr(solutions.get(solution_id), "node_id", None)
+        named = node_id if node_id in case.causal_nodes else None
+        if kept is not None:
+            case.proposed_actions.remove(action)
+            if slots is not None and action in slots:
+                slots[slots.index(action)] = kept
+            if fixes is not None and action in fixes:
+                fixes.remove(action)
+            target = kept if kept.state == "pending" else None
+        else:
+            _supersede_pending_solution_offers(case, reason="reproposal")
+            action.action_type = InvestigationActionType.SOLUTION
+            action.downgrade_reason = None
+            action.licence_ids, action.licence_in_words = licence_leg_ids(
+                case, leg, subject
+            )
+            metadata.setdefault(FIXES_MINTED_KEY, []).append((action_id, leg, subject))
+            target = action
+        if named and target is not None and not target.target_named:
+            if target.fix_kind is None:
+                target.target_ids, target.target_named = [named], True
+    return changed
+
+
+def _derive_solution_surface(case: Case) -> None:
+    """``derive_solution_surface`` (imported here: it imports this package)."""
+    from faultmaven.core.investigation.terminal_transitions import (
+        derive_solution_surface,
+    )
+
+    derive_solution_surface(case)
+
+
+def _rejudge_m5_downgrades(
+    case: Case,
+    metadata: dict[str, Any],
+    slots: list,
+    fixes: list,
+) -> bool:
+    """After the apply's recompute: M5's type and reason
+    (``_rejudge_m5_types``), then the live ``solution_accepted`` the stage
+    gates deferred, decided on that state whether or not any fix was judged,
+    and kinded (``decide_deferred_fix_acceptance``: the state the apply's
+    recompute leaves); then the mitigation notice's downgraded-fix clause
+    (#3039 R1), written once on a turn that decided an acceptance. Returns
+    whether a fix changed type or registered."""
+    changed = _rejudge_m5_types(case, metadata, slots, fixes)
+    decided = DEFERRED_FIX_ACCEPTANCE_KEY in metadata
+    registered = decide_deferred_fix_acceptance(case, metadata, slots, fixes)
+    if registered is not None:
+        _kind_accepted_fixes(case, metadata, [registered.action_id])
+    write_deferred_fix_clause(case, metadata)
+    if decided:
+        metadata.pop(DEFERRED_FIX_CLAUSE_KEY, None)
+    return changed or registered is not None
 
 
 def _names_hypothesis(je: Any) -> bool:
@@ -654,6 +795,10 @@ class ResponseApplier:
                 metadata["outcome"] = _determine_turn_outcome(
                     case, metadata, TurnOutcome.CONVERSATION
                 )
+            # M5's type and reason on the cycle's last state (#3039 R1).
+            if _rejudge_m5_types(case, metadata):
+                _derive_solution_surface(case)
+            write_deferred_fix_clause(case, metadata)
             if not is_identification_edge(start, after):
                 return
         query = _kb_prefetch_query_on_identification(
@@ -1845,6 +1990,7 @@ class ResponseApplier:
                 # Gap 0: Create ProposedAction for compliance detection chain
                 action_type = _determine_action_type(case, s_item.solution_type)
                 downgrade_reason: str | None = None
+                m5_downgraded = False
 
                 # 3C / M5: Solution-validation gate — a SOLUTION (permanent fix)
                 # requires the cause to be mechanistically validated, i.e.
@@ -1861,7 +2007,11 @@ class ResponseApplier:
                 # re-proposes, or proposes a mitigation.
                 # The leg M5 licenses a SOLUTION on and what it reads there,
                 # taken now; the settle resolves it to the fix's licence
-                # after chain emission (#2036 D2.3).
+                # after chain emission (#2036 D2.3). The mint reads the case
+                # as the solutions step finds it (last turn's cause_state and
+                # hold, this turn's conclusion); a downgrade here is judged
+                # again on the turn's final state (``_rejudge_m5_types``,
+                # #3039 R1), so M5 grants and withdraws on that state.
                 licence_leg = licence_read = None
                 if action_type == InvestigationActionType.SOLUTION:
                     licence_leg = solution_licence_leg(
@@ -1883,28 +2033,15 @@ class ResponseApplier:
                     )
                     action_type = InvestigationActionType.DIAGNOSTIC
                     # Rendered on every turn this action stays pending, so it
-                    # states what was true WHEN it was proposed, never the
-                    # current state, and gives a recovery that works either
-                    # way: an RCC licenses the fix once the symptom is verified
-                    # and no rival cause is contested, whatever the other legs
-                    # say (fm#1679). ``ProposedAction.downgrade_reason`` holds
-                    # at most 500 characters.
-                    downgrade_reason = (
-                        WHY_OPEN_DOWNGRADE_REASON
-                        if case.progress.cause_identification_held_open
-                        else (
-                            "Downgraded from SOLUTION: when proposed, no root "
-                            "cause was established; a permanent fix needs one, "
-                            "and a diagnostic test is not a fix (M5). To register "
-                            "a real fix, send in ONE response a "
-                            "root_cause_conclusion on evidence and the fix verbatim as a "
-                            "SolutionToAdd; the conclusion counts once the "
-                            "symptom is verified and no rival cause is "
-                            "contested. If the user already applied that fix, also "
-                            "set solution_accepted, accepted_action_ref naming it. "
-                            "Or propose a WORKAROUND mitigation."
-                        )
-                    )
+                    # states what was true of the turn it was proposed in, as
+                    # that turn ended (re-chosen by ``_rejudge_m5_types``),
+                    # never a later state, and gives a recovery that works
+                    # either way: an RCC licenses the fix once the symptom is
+                    # verified and no rival cause is contested, whatever the
+                    # other legs say (fm#1679). ``ProposedAction.
+                    # downgrade_reason`` holds at most 500 characters.
+                    downgrade_reason = m5_downgrade_reason(case)
+                    m5_downgraded = True
 
                 # 3D: Symptom-evidence gate — MITIGATION requires at least one
                 # SYMPTOM_EVIDENCE row on the case. The mitigation must target
@@ -1982,6 +2119,11 @@ class ResponseApplier:
                 )
                 case.proposed_actions.append(proposed_action)
                 solution_slots.append(proposed_action)
+                if m5_downgraded and not metadata.get(REPLAY_METADATA_KEY):
+                    # Judged again on the turn's final state (#3039 R1).
+                    metadata.setdefault(M5_DOWNGRADED_KEY, []).append(
+                        (proposed_action.action_id, sol.solution_id)
+                    )
                 if action_type == InvestigationActionType.SOLUTION:
                     metadata.setdefault(FIXES_MINTED_KEY, []).append(
                         (proposed_action.action_id, licence_leg, licence_read)
@@ -2111,6 +2253,9 @@ class ResponseApplier:
         # now that this turn's hypotheses and solutions are applied (redesign
         # R1), and react to the identification edge.
         await self.recompute_assessment(case, metadata)
+        # M5 on the final state, beside the withdrawal the recompute ran.
+        if _rejudge_m5_downgrades(case, metadata, solution_slots, fix_slots):
+            _derive_solution_surface(case)
 
         # Deferred-implementation disposition: if the fix is known but can't be
         # applied this session, propose CLOSE-with-documented-solution (§3.1 row 3).
