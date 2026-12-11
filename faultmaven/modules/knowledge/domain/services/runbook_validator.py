@@ -207,13 +207,60 @@ _UNESCAPED = {"\n": ""}
 _SCHEME_RE = re.compile(r"\s*+(?:bearer|basic)\s", re.IGNORECASE)
 _SEPARATORS_RE = re.compile(r"[\s:@/.,;=-]*+")
 _WORD_RE = re.compile(r"\w")
+#: A ``{{…}}`` template (#3362) and its parts: a quoted string (Go's ``"…"``
+#: with escapes, ``'…'``), a printf verb, and a pipeline stage that renders
+#: what it is given (it starts with a quoted string, or with ``print``,
+#: ``printf``, ``println`` or ``default`` as a whole, case-sensitive word,
+#: after blanks, ``(`` and the trim marker ``-``).
+_TEMPLATE_RE = re.compile(r"\{\{[^{}]*+\}\}")
+_QUOTED_RE = re.compile(r"\"(?:[^\"\\]|\\.)*+\"|'[^']*+'")
+_FORMAT_VERB_RE = re.compile(r"%[-+# 0-9.*]*+[a-zA-Z%]")
+_RENDERING_STAGE_RE = re.compile(
+    r"[\s(-]*+(?:[\"']|(?:printf|println|print|default)(?!\w))"
+)
+
+
+def _template_renders_a_literal(template: str) -> bool:
+    """Whether a ``{{…}}`` template has a rendering stage
+    (``_RENDERING_STAGE_RE``) holding a quoted string with a word character
+    outside its printf verbs. Stages are what lies between ``|`` outside
+    quoted strings, and in a rendering stage every quoted string counts."""
+    body = template[2:-2]
+    masked = _QUOTED_RE.sub(lambda m: m[0][0] + "\0" * (len(m[0]) - 2) + m[0][0], body)
+    start = 0
+    for stage in masked.split("|"):
+        end = start + len(stage)
+        if _RENDERING_STAGE_RE.match(stage) and any(
+            _WORD_RE.search(_FORMAT_VERB_RE.sub("", quoted[1:-1]))
+            for quoted in _QUOTED_RE.findall(body[start:end])
+        ):
+            return True
+        start = end + 1
+    return False
 
 
 def _prints_a_literal(text: str) -> bool:
-    """Whether ``text`` holds a backtick, or a ``$(`` and what can print a
-    literal (``_PRINTS_A_LITERAL_RE``), whatever reference it sits in."""
+    """Whether ``text`` can print a literal, whatever reference it sits in: a
+    backtick, a ``$(`` and what can print one (``_PRINTS_A_LITERAL_RE``), or a
+    ``{{…}}`` template whose stage renders a quoted string
+    (``_template_renders_a_literal``, #3362): ``{{"hunter2"}}``,
+    ``{{.Values.pw|default"s3cret"}}``, ``{{printf"%s""hunter2"}}``.
+
+    A quoted string in any other stage names a key, a template or a message,
+    so ``{{index .Values "pw"}}``, ``{{include "x.tpl" .}}``, ``{{required
+    "msg" .Values.pw}}`` and ``{{env "PW"}}`` stay references, as do
+    ``{{"%s"}}``, ``{{""}}`` and an angle form around quotes (``<"x">``).
+    The rule is a list of what renders, so an unknown function clears; its
+    named limits: cleared, a literal given to any other function
+    (``{{tpl "x" .}}``, ``{{coalesce .Values.pw "x"}}``, ``{{upper "x"}}``,
+    ``{{pw|d('x')}}``), a filter argument other than ``default``'s
+    (``{{.Values.pw|trimPrefix "v"}}``) and an unclosed quote; refused though
+    a reference, a key quoted inside a rendering stage (``{{default (index
+    .Values "a") .Values.b}}``) and a Go raw-string key (a backtick)."""
     text = re.sub(r"\\(.)", lambda m: _UNESCAPED.get(m[1], m[1]), text, flags=re.S)
     if "`" in text:
+        return True
+    if any(_template_renders_a_literal(t) for t in _TEMPLATE_RE.findall(text)):
         return True
     text = _PARAMETER_OPERATOR_RE.sub(r"\1 ", text) if "$(" in text else ""
     return _PRINTS_A_LITERAL_RE.search(text) is not None
@@ -281,7 +328,9 @@ def _value_is_placeholder(value: str) -> bool:
 
     The rule is lexical: it judges the text, not what a shell runs, and is a
     heuristic for the accidental leak, not a boundary. Any other closed
-    ``$(…)`` is a reference, ``$(hunter2)`` included. Out of scope, so
+    ``$(…)`` is a reference, ``$(hunter2)`` included. The template clause
+    (#3362) is inherited, but the keyed capture stops at a quote, so it never
+    holds a quoted template. Out of scope, so
     cleared: assembled spellings (``$(e$()cho …)``, ``$(e${Z}cho …)``, globs
     such as ``$(/bin/ech? …)``), text a command re-evaluates
     (``$(eval e\\\\cho …)``) and other printing commands (``print``, ``yes``,
@@ -492,9 +541,13 @@ def _is_placeholder(value: str) -> bool:
     """Whether a shape's secret portion is a placeholder (F3): one of the
     strict spellings, or a closed reference (``<…>``, ``${…}``, ``{{…}}``, a
     ``[…]`` mark) that the sanitizer reads as one, or an author's bracketed
-    word (``_BRACKETED_WORD_RE``), never ``${X:-hunter2}``."""
+    word (``_BRACKETED_WORD_RE``), never ``${X:-hunter2}``, nor a form that
+    can print a literal (``_prints_a_literal``: ``{{"hunter2"}}``,
+    ``<$(echo hunter2)>``)."""
     stripped = value.strip()
     if _braced_default_holds_literal(stripped):
+        return False
+    if _prints_a_literal(stripped):
         return False
     return _SHAPE_PLACEHOLDER_RE.match(value) is not None or (
         _CLOSED_REFERENCE_RE.fullmatch(stripped) is not None
