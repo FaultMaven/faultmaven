@@ -11,6 +11,8 @@ owner's delegation."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
@@ -49,6 +51,18 @@ RENDERED = [
     '<{{"hunter2"}}>',
 ]
 
+#: Beside the fuzz's: a percent-encoded literal with a digit or letter left
+#: over, and a string's escaped quote, which arrives decoded (the stretch
+#: between a stage's outermost quotes is judged; Fable's ruling on #3373).
+RENDERED_TOO = [
+    '{{"%70%61%73%73"}}',
+    '{{"p%40ss"}}',
+    '{{"\\"hunter2"}}',
+    '{{"\\"hunter2\\""}}',
+    '{{.Values.pw|default"\\"s3cret"}}',
+    "{{'\\'hunter2'}}",
+]
+
 #: References: the fuzz's controls, and the words the rule lists inside
 #: other words or out of their stage's head (case-sensitive, as the engines).
 REFERENCES = [
@@ -82,13 +96,18 @@ REFERENCES = [
     '{{Printf"x"}}',
     '{{DEFAULT"x"}}',
     '{{index.Values"default"}}',
+    '{{index.Values"p\\"w"}}',
+    '{{default"\\"".Values.pw}}',
+    '{{printf"\\"%s\\"".Values.pw}}',
+    '{{printf"%s"(.Values.pw|default"")}}',
+    '{{pw|default("",true)}}',
 ]
 
 _SLOTS = ["https://u:{t}@h", "postgres://u:{t}@db/x"]
 
 
 @pytest.mark.parametrize("slot", _SLOTS)
-@pytest.mark.parametrize("form", RENDERED)
+@pytest.mark.parametrize("form", RENDERED + RENDERED_TOO)
 def test_a_form_that_renders_a_literal_is_refused(form, slot):
     assert _verdict(slot.format(t=form)) == "error"
 
@@ -111,10 +130,17 @@ NAMED_LIMITS = [
     ("{{pw|d('x')}}", "warning"),
     ('{{.Values.pw|trimPrefix"v"}}', "warning"),
     ('{{.Values.pw|default"s3cret}}', "warning"),
+    # cleared: a literal made only of printf verbs, which a percent-encoded
+    # byte with a letter for its second digit also is
+    ('{{"%x%y"}}', "warning"),
+    ('{{default"%1a%2B".Values.pw}}', "warning"),
+    ('{{"%6a%6b%6c"}}', "warning"),
     # refused though a reference: a key quoted inside a rendering stage, and a
     # Go raw-string key (a backtick)
     ('{{default(index.Values"a").Values.b}}', "error"),
     ('{{printf"%s"(index.Values"pw")}}', "error"),
+    ('{{printf"%s"(default"".Values.b)}}', "error"),
+    ("{{.Values.pw|default\"s3cret'}}", "error"),
     ("{{index.Values`pw`}}", "error"),
 ]
 
@@ -131,11 +157,29 @@ def test_a_stage_is_split_at_a_bar_outside_quotes(form):
 
 
 @pytest.mark.parametrize(
+    "form, verdict",
+    [
+        ('{{"hun{ter2"}}', "error"),
+        ('{{.Values.pw|default"{s3cret"}}', "error"),
+        ('<{{"hun{ter2"}}>', "error"),
+        ('{{"{{hunter2"}}', "error"),
+        ('{{index.Values"a{b"}}', "warning"),
+    ],
+)
+def test_a_template_is_read_as_the_placeholder_vocabulary_reads_it(form, verdict):
+    """A template is ``{{`` to the first ``}}``, a ``{`` inside included, as
+    ``_SHAPE_PLACEHOLDER_RE`` and ``_CLOSED_REFERENCE_RE`` read it."""
+    assert _verdict(f"https://u:{form}@h") == verdict
+
+
+@pytest.mark.parametrize(
     "content, verdict",
     [
         ('{"url": "https://u:{{\\"hunter2\\"}}@h"}', "error"),
         ('{"url": "https://u:{{index.Values\\"pw\\"}}@h"}', "warning"),
         ('curl "https://u:{{\\"hunter2\\"}}@h"', "error"),
+        (json.dumps({"url": 'https://u:{{"\\"hunter2"}}@h'}), "error"),
+        ('curl "https://u:{{\\"\\\\\\"hunter2\\"}}@h"', "error"),
     ],
 )
 def test_an_escaped_quote_is_read_as_the_quote_it_stands_for(content, verdict):
@@ -155,8 +199,21 @@ def test_the_keyed_vocabulary_is_unmoved(content, verdict):
 
 @pytest.mark.parametrize(
     "unit",
-    ['"a', "%0", "{{", "|", '"\\', "''", "(("],
-    ids=["quote-word", "verbs", "openers", "bars", "escapes", "empty-quotes", "parens"],
+    ['"a', "%0", "{{", "{", "{{}", "|", '"\\', '"\\\\', "''", "((", '"', '\'"a"|'],
+    ids=[
+        "quote-word",
+        "verbs",
+        "openers",
+        "braces",
+        "unclosed-openers",
+        "bars",
+        "escapes",
+        "escaped-quotes",
+        "empty-quotes",
+        "parens",
+        "quotes",
+        "quoted-stages",
+    ],
 )
 @pytest.mark.parametrize("closed", [True, False], ids=["closed", "unclosed"])
 def test_reading_a_template_grows_linearly(unit, closed):
