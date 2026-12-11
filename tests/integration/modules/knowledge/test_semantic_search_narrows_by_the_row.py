@@ -239,8 +239,17 @@ async def test_a_small_category_below_the_deepening_bound_is_found(factory, tmp_
     assert [r["document_id"] for r in answer["results"]] == [_id("rare")]
 
 
-async def test_an_unfiltered_search_reads_only_its_hits_rows(kb, monkeypatch):
-    """The labels need only the hits' rows: no read of every visible row."""
+async def test_an_unfiltered_search_reads_only_its_hits_rows(factory, kb, monkeypatch):
+    """The labels need only the hits' rows: no read of every visible row. At
+    ``limit=1`` the store recalls three chunks; three more rows rank below."""
+    for rank, name in enumerate(("d", "e", "f"), start=3):
+        await _ingest(
+            kb,
+            factory,
+            name,
+            rank,
+            {"category": "network", "tags": ["dns"], "priority": "low"},
+        )
     real = DatabaseKnowledgeItemRepository.list_search_attributes
     asked = []
 
@@ -252,11 +261,10 @@ async def test_an_unfiltered_search_reads_only_its_hits_rows(kb, monkeypatch):
         DatabaseKnowledgeItemRepository, "list_search_attributes", recording
     )
 
-    answer = await kb.search_documents(QUERY, limit=2, user=USER)
+    answer = await kb.search_documents(QUERY, limit=1, user=USER)
 
-    assert _names(answer) == ["a", "b"]
-    assert len(asked) == 1 and asked[0] is not None
-    assert set(asked[0]) <= {_id(n) for n in ROWS}
+    assert _names(answer) == ["a"]
+    assert len(asked) == 1 and set(asked[0]) == {_id(n) for n in ROWS}
 
 
 async def test_the_fallback_narrows_before_its_scoring_cap(factory, kb, monkeypatch):
@@ -273,21 +281,32 @@ async def test_the_fallback_narrows_before_its_scoring_cap(factory, kb, monkeypa
         assert found == {category}, (category, _names(answer))
 
 
-async def test_a_narrowing_past_one_batch_answers_as_one_query(kb, monkeypatch):
+async def test_a_narrowing_past_one_batch_answers_as_one_query(
+    factory, kb, monkeypatch
+):
     """One ``$in`` per batch of ids, the query embedded once: the merged
-    answer is the unbatched one."""
+    answer is the unbatched one, its best hit in the second batch. ``b`` also
+    holds ``dns`` now, so ``tags=["dns"]`` matches ``a`` and ``b``; batched one
+    id at a time in id order, ``b`` comes first and ``a``, the nearer, second."""
     import faultmaven.infrastructure.embedding_guard as guard
     import faultmaven.modules.knowledge.domain.services.knowledge_service as ks
 
-    whole = await kb.search_documents(QUERY, category="database", user=USER)
+    async with factory() as session:
+        await DatabaseKnowledgeItemRepository(session).update_fields(
+            _id("b"), {"tags": ["postgres", "dns"]}
+        )
+    assert sorted([_id("a"), _id("b")]) == [_id("b"), _id("a")]
+    whole = await kb.search_documents(QUERY, tags=["dns"], user=USER)
     embed = AsyncMock(return_value=list(Q))
     monkeypatch.setattr(guard, "embed_query_or_raise", embed)
     monkeypatch.setattr(ks, "_NARROW_BATCH_IDS", 1)
 
-    batched = await kb.search_documents(QUERY, category="database", user=USER)
+    batched = await kb.search_documents(QUERY, tags=["dns"], user=USER)
+    best = await kb.search_documents(QUERY, tags=["dns"], limit=1, user=USER)
 
-    assert _names(batched) == _names(whole) == ["b", "c"]
-    assert embed.await_count == 1
+    assert _names(batched) == _names(whole) == ["a", "b"]
+    assert _names(best) == ["a"]
+    assert embed.await_count == 2
 
 
 async def test_a_failed_record_read_says_unavailable_not_zero(kb, monkeypatch):

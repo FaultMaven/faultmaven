@@ -353,28 +353,6 @@ class KnowledgeItemRepository(ABC):
         """
         pass
 
-    async def list_search_attributes(
-        self,
-        enterprise_id: str,
-        user_id: Optional[str] = None,
-        team_ids: Optional[List[str]] = None,
-        item_ids: Optional[List[str]] = None,
-    ) -> List[SearchAttributes]:
-        """The search attributes of every row :meth:`list_for_inventory`
-        lists, by the same visibility, or of those among ``item_ids``. The
-        database reads these columns alone."""
-        wanted = None if item_ids is None else set(item_ids)
-        return [
-            SearchAttributes(
-                item.item_id,
-                item.category,
-                list(item.tags or []),
-                (item.metadata or {}).get("priority"),
-            )
-            for item in await self.list_for_inventory(enterprise_id, user_id, team_ids)
-            if wanted is None or item.item_id in wanted
-        ]
-
     @abstractmethod
     async def get_visible_by_id(
         self,

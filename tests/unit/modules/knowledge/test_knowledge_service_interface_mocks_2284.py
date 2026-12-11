@@ -153,3 +153,34 @@ def test_the_service_takes_no_ingester() -> None:
             tracer=create_autospec(ITracer, instance=True),
             db_session_factory=create_autospec(get_db_session),
         )
+
+
+async def test_a_narrowed_search_documents_runs_on_interface_mocks(
+    monkeypatch,
+) -> None:
+    """A category narrowing reads through ``search`` with ``query_embedding``,
+    which the port declares (#3368)."""
+    from types import SimpleNamespace
+
+    from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (  # noqa: E501
+        SearchAttributes,
+    )
+
+    vector_store = create_autospec(IKnowledgeVectorStore, instance=True)
+    vector_store.search.return_value = [_HIT]
+    service = _service(
+        _sanitizer(), create_autospec(ITracer, instance=True), vector_store
+    )
+
+    async def rows(*args, **kwargs):
+        return {"kb_pool": SearchAttributes("kb_pool", "database", [], "high")}
+
+    monkeypatch.setattr(service, "_search_attributes", rows)
+    user = SimpleNamespace(user_id="u1", enterprise_id=STANDALONE_ENTERPRISE_ID)
+
+    answer = await service.search_documents(
+        "database timeout", category="database", user=user
+    )
+
+    assert [r["document_id"] for r in answer["results"]] == ["kb_pool"]
+    assert vector_store.search.await_args.kwargs["query_embedding"] is None

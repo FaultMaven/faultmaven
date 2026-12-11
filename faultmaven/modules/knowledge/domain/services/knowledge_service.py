@@ -3074,11 +3074,13 @@ class KnowledgeService:
         self, query: str, k: int, scope_filter: Dict[str, Any], ids: List[str]
     ) -> List[Dict[str, Any]]:
         """The ``k`` best hits among the chunks of ``ids`` under
-        ``scope_filter``: one query per ``_NARROW_BATCH_IDS`` ids, best first.
-        The top ``k`` of the union is the top ``k`` of each batch's top ``k``,
-        so batching changes no answer; it bounds a query's ``$in`` (SQLite's
-        bound-variable limit, the HTTP client's body). The query is embedded
-        once for every batch."""
+        ``scope_filter``: one query per ``_NARROW_BATCH_IDS`` ids (sorted, so
+        the batches are the same on every call), best first, ties by id. The
+        merge is exact against each batch's admitted top ``k``; each batch
+        deepens on its own, so admission can leave a batched answer holding a
+        hit one query would have cut at its deepening bound. Batching bounds a
+        query's ``$in`` (SQLite's bound-variable limit, the HTTP client's body).
+        The query is embedded once for every batch."""
         from faultmaven.infrastructure.embedding_guard import embed_query_or_raise
 
         embedding = None
@@ -3086,6 +3088,7 @@ class KnowledgeService:
             embedding = await embed_query_or_raise(
                 query, subject="Knowledge base search", operation="search", log=logger
             )
+        ids = sorted(ids)
         hits: List[Dict[str, Any]] = []
         for at in range(0, len(ids), _NARROW_BATCH_IDS):
             batch = ids[at : at + _NARROW_BATCH_IDS]
@@ -3097,7 +3100,7 @@ class KnowledgeService:
                 query_embedding=embedding,
                 admit=self.admitted_generations,
             )
-        hits.sort(key=lambda r: -r.get("score", 0.0))
+        hits.sort(key=lambda r: (-r.get("score", 0.0), str(r.get("id"))))
         return hits[:k] if len(ids) > _NARROW_BATCH_IDS else hits
 
     async def admitted_generations(self, document_ids: Sequence[str]) -> Dict[str, str]:

@@ -520,9 +520,8 @@ class IKnowledgeVectorStore(ABC):
     defaults are the implementation's. An optional parameter no consumer
     passes belongs to the implementation and is not part of this port: the
     per-call ``collection_name`` of the write, delete and listing methods
-    (each defaults to the KB collection), ``search``'s ``query_embedding`` and
-    ``hybrid_search``'s ``context_metadata`` / ``filter_mode``. With those two
-    left out, ``hybrid_search`` takes ``min_score`` by keyword only, as every
+    (each defaults to the KB collection) and ``hybrid_search``'s
+    ``context_metadata`` / ``filter_mode``. With those two left out, ``hybrid_search`` takes ``min_score`` by keyword only, as every
     consumer passes it. Both reads take ``admit`` (:data:`AdmitParents`) by
     keyword only and with no default: the store keeps a hit only when its
     parent is admitted, and refuses a call without a callable check
@@ -537,6 +536,7 @@ class IKnowledgeVectorStore(ABC):
         query: str,
         k: int = 5,
         where: Optional[Dict[str, Any]] = None,
+        query_embedding: Optional[List[float]] = None,
         *,
         admit: AdmitParents,
     ) -> List[Dict[str, Any]]:
@@ -544,10 +544,13 @@ class IKnowledgeVectorStore(ABC):
 
         Args:
             collection_name: The collection, named exactly.
-            query: Search text, embedded by the store.
+            query: Search text, embedded by the store unless
+                ``query_embedding`` is given.
             k: Number of hits to return.
             where: ChromaDB metadata filter. Required on the KB collection,
                 where it must name a scope key.
+            query_embedding: ``query``'s vector, when the caller embedded it
+                once for several reads (a narrowed search's batches).
             admit: The admission check; an admission-thinned page is read
                 again deeper.
 
