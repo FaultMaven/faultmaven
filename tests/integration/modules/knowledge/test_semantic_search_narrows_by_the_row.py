@@ -237,3 +237,84 @@ async def test_a_small_category_below_the_deepening_bound_is_found(factory, tmp_
     )
 
     assert [r["document_id"] for r in answer["results"]] == [_id("rare")]
+
+
+async def test_an_unfiltered_search_reads_only_its_hits_rows(kb, monkeypatch):
+    """The labels need only the hits' rows: no read of every visible row."""
+    real = DatabaseKnowledgeItemRepository.list_search_attributes
+    asked = []
+
+    async def recording(self, *args, **kwargs):
+        asked.append(kwargs.get("item_ids"))
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        DatabaseKnowledgeItemRepository, "list_search_attributes", recording
+    )
+
+    answer = await kb.search_documents(QUERY, limit=2, user=USER)
+
+    assert _names(answer) == ["a", "b"]
+    assert len(asked) == 1 and asked[0] is not None
+    assert set(asked[0]) <= {_id(n) for n in ROWS}
+
+
+async def test_the_fallback_narrows_before_its_scoring_cap(factory, kb, monkeypatch):
+    """With room to score one row, each category still finds its rows: the
+    filter runs over every visible row, then the cap."""
+    import faultmaven.modules.knowledge.domain.services.knowledge_service as ks
+
+    monkeypatch.setattr(ks, "_MAX_SCORED_DOCUMENTS", 1)
+    fallback = _service(factory, None)
+
+    for category in ("network", "database"):
+        answer = await fallback.search_documents(QUERY, category=category, user=USER)
+        found = {ROWS[n]["category"] for n in _names(answer)}
+        assert found == {category}, (category, _names(answer))
+
+
+async def test_a_narrowing_past_one_batch_answers_as_one_query(kb, monkeypatch):
+    """One ``$in`` per batch of ids, the query embedded once: the merged
+    answer is the unbatched one."""
+    import faultmaven.infrastructure.embedding_guard as guard
+    import faultmaven.modules.knowledge.domain.services.knowledge_service as ks
+
+    whole = await kb.search_documents(QUERY, category="database", user=USER)
+    embed = AsyncMock(return_value=list(Q))
+    monkeypatch.setattr(guard, "embed_query_or_raise", embed)
+    monkeypatch.setattr(ks, "_NARROW_BATCH_IDS", 1)
+
+    batched = await kb.search_documents(QUERY, category="database", user=USER)
+
+    assert _names(batched) == _names(whole) == ["b", "c"]
+    assert embed.await_count == 1
+
+
+async def test_a_failed_record_read_says_unavailable_not_zero(kb, monkeypatch):
+    async def failing(self, *args, **kwargs):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(
+        DatabaseKnowledgeItemRepository, "list_search_attributes", failing
+    )
+
+    for kwargs in ({}, {"category": "database"}):
+        answer = await kb.search_documents(QUERY, user=USER, **kwargs)
+        assert answer["results"] == []
+        assert "not a result of zero matches" in answer["error"].lower(), answer
+
+
+async def test_both_routes_report_a_row_with_no_priority_as_normal(factory, kb):
+    async with factory() as session:
+        repo = DatabaseKnowledgeItemRepository(session)
+        stored = await repo.get_by_id(_id("a"))
+        await repo.update_fields(
+            _id("a"), {"metadata": {**(stored.metadata or {}), "priority": None}}
+        )
+
+    semantic = await kb.search_documents(QUERY, user=USER)
+    lexical = await _service(factory, None).search_documents(QUERY, user=USER)
+
+    for answer in (semantic, lexical):
+        by_name = dict(zip(_names(answer), answer["results"]))
+        assert by_name["a"]["metadata"]["priority"] == "normal"

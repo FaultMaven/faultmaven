@@ -163,7 +163,9 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
 indexed chunk, and reported `document_type` as the `category` and `normal` as
 every `priority`. It now narrows the vector query itself to the documents whose
 record matches, so a small category ranked below the store's other hits is
-still found, and it answers the same as the vectorless route. A filter no
+still found, and it applies the same filters as the vectorless route, which
+now also narrows by `category` before it scores. `rank_by=priority` orders the
+hits the vector route recalled; it does not widen the recall. A filter no
 document matches answers zero results. The response's shape is unchanged.""",
     ),
     ContractChange(

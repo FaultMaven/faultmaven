@@ -358,9 +358,12 @@ class KnowledgeItemRepository(ABC):
         enterprise_id: str,
         user_id: Optional[str] = None,
         team_ids: Optional[List[str]] = None,
+        item_ids: Optional[List[str]] = None,
     ) -> List[SearchAttributes]:
         """The search attributes of every row :meth:`list_for_inventory`
-        lists, by the same visibility. The database reads these columns alone."""
+        lists, by the same visibility, or of those among ``item_ids``. The
+        database reads these columns alone."""
+        wanted = None if item_ids is None else set(item_ids)
         return [
             SearchAttributes(
                 item.item_id,
@@ -369,6 +372,7 @@ class KnowledgeItemRepository(ABC):
                 (item.metadata or {}).get("priority"),
             )
             for item in await self.list_for_inventory(enterprise_id, user_id, team_ids)
+            if wanted is None or item.item_id in wanted
         ]
 
     @abstractmethod
@@ -869,21 +873,24 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
         enterprise_id: str,
         user_id: Optional[str] = None,
         team_ids: Optional[List[str]] = None,
+        item_ids: Optional[List[str]] = None,
     ) -> List[SearchAttributes]:
-        """:meth:`list_for_inventory`'s rows, by its clause, as their id,
-        category, tags and priority: no content column is read."""
+        """:meth:`list_for_inventory`'s rows, by its clause, or those among
+        ``item_ids``, as their id, category, tags and priority: no content
+        column is read."""
+        conditions = [
+            KnowledgeItemModel.is_published == True,  # noqa: E712
+            self._inventory_visibility_clause(enterprise_id, user_id, team_ids),
+        ]
+        if item_ids is not None:
+            conditions.append(KnowledgeItemModel.item_id.in_(list(item_ids)))
         try:
             stmt = select(
                 KnowledgeItemModel.item_id,
                 KnowledgeItemModel.category,
                 KnowledgeItemModel.tags,
                 KnowledgeItemModel.knowledge_metadata,
-            ).where(
-                and_(
-                    KnowledgeItemModel.is_published == True,  # noqa: E712
-                    self._inventory_visibility_clause(enterprise_id, user_id, team_ids),
-                )
-            )
+            ).where(and_(*conditions))
             rows = (await self.db.execute(stmt)).all()
         except Exception as e:
             logger.error(
