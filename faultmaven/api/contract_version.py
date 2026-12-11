@@ -151,6 +151,19 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.13.0",
+        level="MINOR",
+        title=(
+            "`SearchRequest.filters` (`POST /knowledge/search`, "
+            "`POST /knowledge/documents/search`) takes string values only: a "
+            "list, object, number, boolean or null value answers **422** "
+            "(#3365)."
+        ),
+        body=r"""`filters["document_type"]` narrows the vector query, and only a string
+narrows it as documented. No client sends `filters`, so every existing client
+survives the change.""",
+    ),
+    ContractChange(
         version="16.12.0",
         level="MINOR",
         title=(

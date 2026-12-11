@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.12.0
+**Version:** 16.13.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -6856,7 +6856,7 @@ Request model for knowledge base search
 
 - `category` (object, optional) — Filter by document category
 - `document_type` (object, optional) — Filter by document type
-- `filters` (object, optional) — Advanced filters for search
+- `filters` (object, optional) — Advanced filters for search; every value is a string
 - `limit` (integer, optional) — Maximum number of results
 - `query` (string, required) — Search query
 - `rank_by` (object, optional) — Field to rank results by (e.g., priority)
