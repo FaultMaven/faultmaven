@@ -8,6 +8,7 @@ Each end below is asserted with its reap and the expiry's log line, which
 names the CPU the worker had used.
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -31,6 +32,7 @@ _EXPIRY = re.compile(
 async def _run(monkeypatch, mode: str, phases, seconds: float = 0.0):
     monkeypatch.setenv("FM_START_STUB", mode)
     monkeypatch.setenv("FM_START_STUB_SECONDS", str(seconds))
+    monkeypatch.setenv("FM_START_STUB_PARENT", str(os.getpid()))
     return await worker_process.run(
         stubs.__name__,
         {},
@@ -124,32 +126,42 @@ def test_the_cpu_read_of_no_process_is_unknown():
 
 
 @pytest.mark.parametrize(
-    "phases, earlier",
+    "phases",
     [
-        # The work's own deadline (about 0.5 s + 1 s) is before the call's (8 s).
-        pytest.param(worker_process.Phases(5.0, 1.0, 1.0, 1.0), "work", id="work"),
+        # The work's own deadline (its start + 1 s) is before the call's (8 s)
+        # unless the start takes 7 s.
+        pytest.param(worker_process.Phases(5.0, 1.0, 1.0, 1.0), id="work-first"),
         # The call's (3 s from the spawn) is before the work's own (3 s from
-        # the work's start, which comes after the spawn).
-        pytest.param(worker_process.Phases(0.0, 0.0, 3.0, 0.0), "call", id="call"),
+        # the work's start, which comes after the spawn), always.
+        pytest.param(worker_process.Phases(0.0, 0.0, 3.0, 0.0), id="call-first"),
     ],
 )
 async def test_two_bounds_due_in_one_stalled_pass_are_named_by_the_earlier(
-    monkeypatch, phases, earlier
+    monkeypatch, phases
 ):
     """A loop that stalls past both deadlines sees both expired at once: the
-    one that fell due first names the end, so load is never read as the
-    work's verdict."""
+    one that fell due first names the end."""
     import time
 
-    real = worker_process._step
+    made = []
+    real_timeout, real_step = asyncio.timeout, worker_process._step
+
+    def recording(delay):
+        made.append(real_timeout(delay))
+        return made[-1]
 
     async def stalling(proc, request_bytes, seen, limit, report):
         if report == "done":
-            time.sleep(sum((phases.start, phases.request, phases.work)) + 1.0)
-        return await real(proc, request_bytes, seen, limit, report)
+            call, own = made[0], made[-1]
+            expected.append("work" if own.when() <= call.when() else "call")
+            loop = asyncio.get_running_loop()
+            time.sleep(max(call.when(), own.when()) - loop.time() + 0.2)
+        return await real_step(proc, request_bytes, seen, limit, report)
 
+    expected: list = []
+    monkeypatch.setattr(asyncio, "timeout", recording)
     monkeypatch.setattr(worker_process, "_step", stalling)
 
     end = await _run(monkeypatch, "slow_work", phases, 3600)
 
-    assert end.timed_out is True and end.bound == earlier
+    assert end.timed_out is True and [end.bound] == expected

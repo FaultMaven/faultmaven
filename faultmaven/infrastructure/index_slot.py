@@ -204,7 +204,7 @@ def encode_in_worker(
 ) -> Optional[List[List[float]]]:
     """On the order's thread: one ``encode_worker`` over ``texts``, its
     vectors, or None when it gave none (logged with how it ended). Raises
-    ``TimeoutError`` past its phases, ``ModelNotLoaded`` when the model would
+    ``TimeoutError`` past its call bound or its work's own, ``ModelNotLoaded`` when the model would
     not load."""
     return asyncio.run(_encode_in_worker(ticket, texts, guard_seconds))
 

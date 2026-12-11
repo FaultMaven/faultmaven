@@ -6,6 +6,7 @@ reports ready, as a start on a starved host is slow; ``hang`` never reports
 ready and uses no CPU; ``spin`` never reports ready and uses all it gets;
 ``slow_work`` starts at once and sleeps ``FM_START_STUB_SECONDS`` in its work;
 ``slow_both`` sleeps that before ready and never ends its work.
+``FM_START_STUB_PARENT`` is the test process's pid.
 The start's behaviour runs before any import of the package (a hung or
 spinning stub first dies with its parent and caps its CPU, as ``serve`` would),
 so a hung start's CPU is the interpreter's alone.
@@ -25,7 +26,10 @@ def _die_with_the_parent() -> None:
     import resource
     import signal
 
-    ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    if ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL) != 0:
+        raise SystemExit("PR_SET_PDEATHSIG was refused")  # PR_SET_PDEATHSIG
+    if os.getppid() != int(os.environ["FM_START_STUB_PARENT"]):
+        raise SystemExit("the test process died before the stub armed its signal")
     resource.setrlimit(resource.RLIMIT_CPU, (30, 31))
 
 

@@ -396,7 +396,10 @@ def _log_expiry(
     """Log a phased worker's expired bound with the CPU it had used, read
     before the reap: starved (less than its start costs), hung (about none) and
     spinning (about the wall time) then name themselves. A worker that already
-    exited (the child watcher reaps it at once) has no CPU to read: unknown."""
+    exited (the child watcher reaps it at once) has no CPU to read: unknown.
+    The watcher's thread can reap one a moment before ``returncode`` is set,
+    so a figure read in that moment is unknown too, or, were the pid reused
+    within it, another process's: a diagnostic, never a decision."""
     cpu = _cpu_seconds(proc.pid) if proc.returncode is None else None
     logging.getLogger(__name__).warning(
         "Worker %s passed the %s bound in its %s step, having used %s s of CPU",
