@@ -387,20 +387,24 @@ def test_a_line_of_separators_is_returned_after_a_fixed_count_of_scans():
     decoded.assert_not_called()
 
 
-#: A quadratic term 16x the str arm's cost at the limit: whole-text copies,
-#: their count proportional to the length (1,364 at the limit, from 0.31 ms a
-#: call and 3.7 us a copy, measured on one machine).
-_CONTROL_COPIES_AT_LIMIT = 1_364
+#: The control's quadratic term at the limit, as a multiple of the str arm's
+#: cost there.
+_CONTROL_TERM_MULTIPLE = 16
 
 
 @pytest.mark.performance
 def test_the_window_catches_a_quadratic_term_16x_the_str_arm():
-    """The positive control for the window above, on the separators payload."""
+    """The positive control for the window above, on the separators payload.
+    The term is the str arm itself, run ``_CONTROL_TERM_MULTIPLE`` times at the
+    limit and proportionally fewer below it: 16x the arm at the limit on any
+    machine. A term of other work (whole-text copies) was sized from one
+    machine's ratio of its cost to the arm's, and on a CI runner, at about a
+    fifth of that ratio, it fell inside the window's undecided band."""
 
     def quadratic(text: str) -> None:
         redact_log_line(text)
-        for _ in range(_CONTROL_COPIES_AT_LIMIT * len(text) // LOG_LINE_MAX_CHARS):
-            text[1:]
+        for _ in range(_CONTROL_TERM_MULTIPLE * len(text) // LOG_LINE_MAX_CHARS):
+            redact_log_line(text)
 
     with pytest.raises(AssertionError, match="is the usual cause"):
         assert_linear_growth(
