@@ -57,7 +57,7 @@ import logging
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -76,6 +76,16 @@ from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import decode_json_blob
 
 logger = logging.getLogger(__name__)
+
+
+class SearchAttributes(NamedTuple):
+    """What a search reads of a visible row beside its chunks: what narrows,
+    orders and labels a hit, never its content."""
+
+    item_id: str
+    category: Optional[str]
+    tags: List[str]
+    priority: Optional[str]
 
 
 class KnowledgeItemRepositoryException(Exception):
@@ -342,6 +352,24 @@ class KnowledgeItemRepository(ABC):
         reader below but :meth:`get_by_id`.
         """
         pass
+
+    async def list_search_attributes(
+        self,
+        enterprise_id: str,
+        user_id: Optional[str] = None,
+        team_ids: Optional[List[str]] = None,
+    ) -> List[SearchAttributes]:
+        """The search attributes of every row :meth:`list_for_inventory`
+        lists, by the same visibility. The database reads these columns alone."""
+        return [
+            SearchAttributes(
+                item.item_id,
+                item.category,
+                list(item.tags or []),
+                (item.metadata or {}).get("priority"),
+            )
+            for item in await self.list_for_inventory(enterprise_id, user_id, team_ids)
+        ]
 
     @abstractmethod
     async def get_visible_by_id(
@@ -835,6 +863,45 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
             raise KnowledgeItemRepositoryException(
                 f"Failed to list inventory for enterprise {enterprise_id}: {e}"
             ) from e
+
+    async def list_search_attributes(
+        self,
+        enterprise_id: str,
+        user_id: Optional[str] = None,
+        team_ids: Optional[List[str]] = None,
+    ) -> List[SearchAttributes]:
+        """:meth:`list_for_inventory`'s rows, by its clause, as their id,
+        category, tags and priority: no content column is read."""
+        try:
+            stmt = select(
+                KnowledgeItemModel.item_id,
+                KnowledgeItemModel.category,
+                KnowledgeItemModel.tags,
+                KnowledgeItemModel.knowledge_metadata,
+            ).where(
+                and_(
+                    KnowledgeItemModel.is_published == True,  # noqa: E712
+                    self._inventory_visibility_clause(enterprise_id, user_id, team_ids),
+                )
+            )
+            rows = (await self.db.execute(stmt)).all()
+        except Exception as e:
+            logger.error(
+                "Failed to list search attributes for enterprise "
+                f"{enterprise_id}: {exception_log_name(e)}"
+            )
+            raise KnowledgeItemRepositoryException(
+                f"Failed to list search attributes for enterprise {enterprise_id}: {e}"
+            ) from e
+        return [
+            SearchAttributes(
+                item_id,
+                category,
+                list(tags or []),
+                (self._parse_json_dict(metadata) or {}).get("priority"),
+            )
+            for item_id, category, tags, metadata in rows
+        ]
 
     async def get_visible_by_id(
         self,
