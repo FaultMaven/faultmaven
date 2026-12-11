@@ -415,10 +415,94 @@ def occurrences(text: str, parts: Sequence[str]) -> Set[int]:
     return at
 
 
+_QUOTES = "\"'"
+#: What may follow a value's closing quote inside its span (#3289).
+_TAIL = ",;)]}"
+
+
+def _escapes_before(text: str, at: int) -> int:
+    """The backslashes directly before ``text[at]``."""
+    start = at
+    while start > 0 and text[start - 1] == "\\":
+        start -= 1
+    return at - start
+
+
+def _opener(text: str, span) -> tuple[int, int] | None:
+    """``(index, E)``: the quote that opens ``span``'s value and the
+    backslashes before it. That is the quote directly before the span, else
+    the first quote of the span's leading run of ``[{(`` and backslash runs
+    that a quote follows. None when there is no such quote."""
+    if span.start > 0 and text[span.start - 1] in _QUOTES:
+        return span.start - 1, _escapes_before(text, span.start - 1)
+    at = span.start
+    while at < span.end:
+        if text[at] in _QUOTES:
+            return at, _escapes_before(text, at)
+        run = at
+        while run < span.end and text[run] == "\\":
+            run += 1
+        if text[at] in "[{(":
+            at += 1
+        elif run > at and run < span.end and text[run] in _QUOTES:
+            at = run
+        else:
+            return None
+    return None
+
+
+def _closer_start(text: str, span, at: int, escapes: int) -> int | None:
+    """Where the mirror of the opener at ``at`` starts, when ``span`` ends at
+    it and a tail of ``,;)]}`` and escaped controls; else None.
+
+    The mirror is the opener's quote with E backslashes before it, after
+    whole value backslashes: a quoted value writes its own backslash as
+    ``\\\\`` at depth 0 and each JSON encoding doubles every backslash, so
+    at depth d, E is 2^d - 1 and a value backslash is 2(E+1) characters. An
+    escaped control after it carries (E+1)/2 backslashes, or any count after
+    a quote that carries none. Nothing before the mirror is taken."""
+    quote, end = text[at], span.end
+    while end > max(at + 1, span.start):
+        run = _escapes_before(text, end - 1)
+        if text[end - 1] == quote and run >= escapes:
+            if (run - escapes) % (2 * (escapes + 1)) == 0:
+                return end - 1 - escapes
+            return None
+        if text[end - 1] in _TAIL:
+            end -= 1
+        elif (
+            text[end - 1] in "nrt"
+            and run
+            and (run == (escapes + 1) // 2 or not escapes)
+        ):
+            end -= 1 + run
+        else:
+            return None
+    return None
+
+
 def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
     """Characters at the edges of ``spans``: the run of quotes and closing
     punctuation that ends a span, and the run of quotes, ``[``, ``{``, ``(``
-    and a ``\\`` directly before a quote that starts one."""
+    and a ``\\`` directly before a quote that starts one.
+
+    Escaped closers (#3289): where a span's value opens at a quote escaped
+    E times, E being a JSON depth's count (2^d - 1), the opener's whole
+    escape and the mirrored closer at the span's end with its tail
+    (``_closer_start``) are edges too, within the span only. The rule reads
+    a span's first quote as its opener, so a span that starts inside its
+    value is outside it. Named limits, each a loss left for a person to
+    read, never one excused:
+
+    - L1: a span that starts before its opener (at the key) mirrors nothing;
+    - L2: in a value wrapped in the other quote (``'\\"a\\"'``), the outer
+      quote is the opener and the inner escaped quotes are content;
+    - L3: an unquoted value has no opener, so its escaped closing quote is
+      not mirrored, since it may be the value's own;
+    - L4: the closing run of a nested document, whose outer levels close with
+      fewer escapes after the mirror (``\\\\\\"x\\\\\\"\\"}\\n"``), is no tail;
+    - an escape count that is no JSON depth (``\\\\"``, ``\\\\'``) is not
+      mirrored."""
     edges: Set[int] = set()
     for span in spans:
         end = span.end
@@ -433,6 +517,14 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
         ):
             edges.add(start)
             start += 1
+        opened = _opener(text, span)
+        if opened is None or opened[1] & (opened[1] + 1):
+            continue
+        at, escapes = opened
+        edges.update(range(max(at - escapes, span.start), at + 1))
+        close = _closer_start(text, span, at, escapes)
+        if close is not None:
+            edges.update(range(max(close, span.start), span.end))
     return edges
 
 
