@@ -1215,7 +1215,8 @@ DEFERRED_FIX_ACCEPTANCE_KEY = "deferred_fix_acceptance"
 #: The mitigation notice whose downgraded-fix clause would name one of those
 #: fixes, as ``(head, tail, written)``: the clause is written after the
 #: judgment, for the fix ``_downgraded_fix`` gives then
-#: (``write_deferred_fix_clause``).
+#: (``write_deferred_fix_clause``); dropped once a deferred acceptance is
+#: decided.
 DEFERRED_FIX_CLAUSE_KEY = "deferred_fix_clause"
 
 
@@ -1406,7 +1407,8 @@ def write_deferred_fix_clause(case: Case, metadata: dict[str, Any]) -> None:
     (``DEFERRED_FIX_CLAUSE_KEY``) on the case as it stands: for the fix
     ``_downgraded_fix`` gives now, its route from the licence now; none when
     it gives none (#3039 R1). Rewrites its own last text, so a later judgment
-    restates it."""
+    restates it; none follows a decided deferred acceptance
+    (``_rejudge_m5_downgrades`` drops the key)."""
     held = metadata.get(DEFERRED_FIX_CLAUSE_KEY)
     notices = metadata.get("system_notices") or []
     if held is None or held[2] not in notices:
@@ -1979,8 +1981,9 @@ def decide_deferred_fix_acceptance(
     decided once (INV-32), on the state the apply's recompute leaves: the
     last state the response's own work produces. What that decision read is
     the turn's record: the final recompute re-types no fix of a turn that
-    decided one (this pops ``M5_DOWNGRADED_KEY``, registered or not). A
-    registration stands when the licence later falls, and a refusal stands
+    decided one, a fix the acceptance did not name included, and the
+    mitigation notice's downgraded-fix clause is not rewritten (this pops
+    ``M5_DOWNGRADED_KEY``, registered or not). A registration stands when the licence later falls, and a refusal stands
     when housekeeping later raises it; the report it stamped is registered on
     a later turn (#3039 R1)."""
     deferred = metadata.pop(DEFERRED_FIX_ACCEPTANCE_KEY, None)

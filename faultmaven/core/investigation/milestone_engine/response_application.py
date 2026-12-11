@@ -128,6 +128,8 @@ from .milestone_inference import (
 from .response_synthesis import state_drop_of, state_drop_system_notice
 from .stage_gates import (
     CARRIED_FIX_KEY,
+    DEFERRED_FIX_ACCEPTANCE_KEY,
+    DEFERRED_FIX_CLAUSE_KEY,
     FIX_JUSTIFICATION_KEY,
     FIXES_ACCEPTED_KEY,
     M5_DOWNGRADED_KEY,
@@ -613,12 +615,16 @@ def _rejudge_m5_downgrades(
     gates deferred, decided on that state whether or not any fix was judged,
     and kinded (``decide_deferred_fix_acceptance``: the state the apply's
     recompute leaves); then the mitigation notice's downgraded-fix clause
-    (#3039 R1). Returns whether a fix changed type or registered."""
+    (#3039 R1), written once on a turn that decided an acceptance. Returns
+    whether a fix changed type or registered."""
     changed = _rejudge_m5_types(case, metadata, slots, fixes)
+    decided = DEFERRED_FIX_ACCEPTANCE_KEY in metadata
     registered = decide_deferred_fix_acceptance(case, metadata, slots, fixes)
     if registered is not None:
         _kind_accepted_fixes(case, metadata, [registered.action_id])
     write_deferred_fix_clause(case, metadata)
+    if decided:
+        metadata.pop(DEFERRED_FIX_CLAUSE_KEY, None)
     return changed or registered is not None
 
 

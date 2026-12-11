@@ -42,8 +42,9 @@ PRs #487–#507. What is built versus still design-intent:
   exempt). M5 is judged on the cause the turn ends with, in both directions:
   a fix downgraded when proposed is a SOLUTION that turn when the cause the
   same response establishes licenses it, and a `solution_accepted` that reads
-  such a fix is decided once, on the state the apply's recompute leaves
-  (INV-32); accepting a pending SOLUTION reads no licence, on any turn
+  such a fix is decided once, on the state the apply's recompute leaves,
+  after which no fix of that response is re-typed that turn, one the
+  acceptance did not name included (INV-32); accepting a pending SOLUTION reads no licence, on any turn
   (#3039 R1). *Quadrant-level
   precision (exempting `defensive_fix`) is deferred until the solution
   emission carries an `InterventionQuadrant`.* Also

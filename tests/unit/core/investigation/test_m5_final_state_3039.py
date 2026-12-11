@@ -874,3 +874,41 @@ def test_rowf_a_ref_int_cannot_read_is_refused_as_naming_no_fix():
     assert "names no fix this response proposes" in notices
     control, control_md = _identifying_acceptance(_identified, ref, identify=False)
     assert _record(case, metadata) == _record(control, control_md)
+
+
+def test_rowg_a_decided_acceptance_freezes_the_clause_and_every_fix_of_the_turn():
+    """Delta 2 (D1, D2): on a turn that decided a deferred acceptance, the
+    mitigation notice's downgraded-fix clause is the one written on the state
+    the apply's recompute leaves, and a fix the acceptance did not name keeps
+    its type and reason too, when housekeeping then raises the licence."""
+    case, held_by = _held_by_housekeeping()
+    eng = _engine()
+    other = _fix()[0].model_copy(
+        update={"description": "Disable the rotation timer that rewrites the unit"}
+    )
+    metadata = _apply(
+        case,
+        eng,
+        solutions_to_add=_fix() + [other],
+        milestones=_accept("new_index_0", mitigation_accepted=True),
+    )
+    after_apply = _record(case, metadata)
+    notices = list(narrated(case, metadata))
+    assert any("is a downgraded fix" in n for n in notices), "premise"
+
+    held_by.state = HypothesisState.RETIRED  # as ``retire_if_aged_out`` does
+    asyncio.run(_final_recompute(eng.responses, case, metadata))
+    assert _solution_cause_validated(case), "premise: the licence holds now"
+
+    assert list(narrated(case, metadata)) == notices
+    assert _record(case, metadata) == after_apply
+    named, unnamed = case.proposed_actions
+    assert (named.action_type, named.reported_done_in_turn) == (
+        _DIAG,
+        case.current_turn,
+    )
+    assert (unnamed.action_type, unnamed.state, unnamed.reported_done_in_turn) == (
+        _DIAG,
+        "pending",
+        None,
+    )
