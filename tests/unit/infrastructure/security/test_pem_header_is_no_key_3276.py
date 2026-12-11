@@ -48,6 +48,9 @@ HEADER_NO_KEY = [
     f"a_secret=>AWS_SECRET_ACCESS_KEY: {_PEM}hunter2",
     "db_password=abc,password: hunter1 db_password=abc,password: hunter1 "
     f'user_token="password": {_PEM}hunter2',
+    # The same inside a JSON literal: only the decoded level's header
+    # reading reads it (#3273 found no pin biting that reading).
+    f'{{"log": "user_token=\\"password\\": {_PEM}hunter2"}}',
 ]
 
 #: Main's view re-reads what follows a header's ``PRIVATE``; a reading that
