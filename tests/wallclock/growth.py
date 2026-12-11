@@ -251,10 +251,11 @@ The measurement, each choice against a measured failure
   once. The sizes share their code objects; one reached only at a larger
   size pays in that size's calibration probe, which is discarded unless
   one call alone reaches ``MIN_SAMPLE_SECONDS``, and then it is that size's
-  first sample, which the figure sheds as any one sample. A ``sys.monitoring`` tracer (coverage's sysmon core, opt-in on
-  3.12 and 3.13) is not a ``sys.settrace`` function and is not paused. A
-  measured function must not depend on a trace function of its own (a
-  debugger's breakpoint inside it does not stop during a window).
+  first sample, which the figure sheds as any one sample. A
+  ``sys.monitoring`` tracer (coverage's sysmon core, opt-in on 3.12 and
+  3.13) is not a ``sys.settrace`` function and is not paused. A measured
+  function must not depend on a trace function of its own (a debugger's
+  breakpoint inside it does not stop during a window).
 * **Interleaved rounds, the second-smallest per size.** A size's figure is
   the second-smallest of its per-call samples (the one that settled its
   call count, then one per round), for the reasons above. Taking the three
