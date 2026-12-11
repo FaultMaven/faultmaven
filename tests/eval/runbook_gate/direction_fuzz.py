@@ -1035,8 +1035,13 @@ def capture(names: Names, jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
         )
         print("nothing written: capture an extension on its own")
         return 1
-    older = generator_at("origin/main") if old["digest"] != new["digest"] else None
-    old_by_identity = _old_by_identity(old, generated, older)
+    old_by_identity = _old_by_identity(
+        old, generated, lambda: generator_at("origin/main")
+    )
+    if old_by_identity is None:
+        print(f"refused: {NO_BASE_GENERATOR}")
+        print("nothing written")
+        return 1
     new_by_identity = _by_identity(generated, new)
     added = len(new_by_identity.keys() - old_by_identity.keys())
     removed = len(old_by_identity.keys() - new_by_identity.keys())
@@ -1058,46 +1063,61 @@ def capture(names: Names, jobs: int = 4, out: pathlib.Path = BASELINE) -> int:
 
 def generator_at(ref: str) -> Optional[List[Item]]:
     """The texts this tool's copy at ``ref`` generates (its ``items``), or None
-    when that copy cannot be read or run (#3366). A generator change is
-    captured only with ``faultmaven/`` unchanged, so the copy reads the same
-    gate source it was written against."""
+    when that copy cannot be read or run (#3366). Only its ``items`` is used,
+    and only once ``capture`` or ``settled`` has refused a generator change
+    beside ``faultmaven/``. Its imports resolve to this working tree (the
+    ``rows`` modules included), so the copy is trusted only through its
+    digest: ``_old_by_identity`` uses it when it reproduces the stored one."""
     path = "tests/eval/runbook_gate/direction_fuzz.py"
     shown = _git("show", f"{ref}:{path}")
     if shown.returncode:
         return None
     module = types.ModuleType("direction_fuzz_at_base")
     module.__file__ = str(REPO / path)
+    saved = list(sys.path)
     try:
         exec(compile(shown.stdout, f"{ref}:{path}", "exec"), module.__dict__)
         return list(module.items())
     except Exception as error:  # the old copy's failure is reported, not raised
         print(f"the generator at {ref} cannot be run: {error!r}")
         return None
+    finally:
+        sys.path[:] = saved
 
 
 def _old_by_identity(
-    old: dict, generated: List[Item], older: Optional[List[Item]] = None
-) -> Dict[str, str]:
+    old: dict,
+    generated: List[Item],
+    older: Callable[[], Optional[List[Item]]] = lambda: None,
+) -> Optional[Dict[str, str]]:
     """``old``'s verdicts by identity: its bodies and rows, and its generated
     texts. Read on this generator (its digest matches), every text is one of
-    this generator's. Read on another, ``older`` (that generator's texts, whose
-    digest must match) gives each verdict its identity, and a text this
-    generator still holds unchanged is compared like any other (#3366); one it
-    dropped or rewrote is removed. Without ``older`` every old text is
-    removed, every text here is new, and none is a move."""
+    this generator's. Read on another, ``older()`` (that generator's texts,
+    called only then) must reproduce its digest: each verdict then gets its
+    identity, and a text this generator still holds unchanged is compared like
+    any other (#3366); one it dropped or rewrote is removed. None when it
+    cannot: no move would be compared, so the caller refuses."""
     table = old["signatures"]
     out = {k: table[v] for k, v in old["fixed"].items()}
     verdicts = decode(old["verdicts"], table)
     if old["digest"] == digest(generated):
         out.update(zip((i.identity for i in generated), verdicts))
-    elif older is not None and old["digest"] == digest(older):
-        texts = {item.identity: item.text for item in generated}
-        for item, verdict in zip(older, verdicts):
-            kept = texts.get(item.identity) == item.text
-            out[item.identity if kept else f"old\x1f{item.identity}"] = verdict
-    else:
-        out.update({f"old\x1f{i}": "" for i in range(old["texts"])})
+        return out
+    base_items = older()
+    if base_items is None or old["digest"] != digest(base_items):
+        return None
+    texts = {item.identity: item.text for item in generated}
+    for item, verdict in zip(base_items, verdicts):
+        kept = texts.get(item.identity) == item.text
+        out[item.identity if kept else f"old\x1f{item.identity}"] = verdict
     return out
+
+
+#: Why a generator change cannot be settled when ``_old_by_identity`` is None.
+NO_BASE_GENERATOR = (
+    "the base's generator cannot reproduce its baseline, so no shared text "
+    "could be compared: capture against a base whose tool runs"
+)
 
 
 def diff(jobs: int = 4, path: pathlib.Path = BASELINE) -> int:
@@ -1131,7 +1151,7 @@ def settled(
     generated: List[Item],
     product_changed: bool,
     tool_changed: bool,
-    base_generated: Optional[List[Item]] = None,
+    base_generated: Callable[[], Optional[List[Item]]] = lambda: None,
 ) -> List[str]:
     """Why ``head`` (a baseline) is not what ``capture`` writes over ``base``
     (the baseline on the change's base), the change touching ``faultmaven/``
@@ -1140,7 +1160,9 @@ def settled(
     ``capture`` records it (direction, reason, a selector's order, count and
     names), a lenient move that is not a placeholder's must cite a posted
     ruling, and the generator or the tool changes only in a change that
-    leaves ``faultmaven/`` alone. Empty when it is. Stated limit, as for
+    leaves ``faultmaven/`` alone. A base read on another generator is compared
+    through ``base_generated()``, the base's own texts, and refused when they
+    do not reproduce its digest (#3366). Empty when it is. Stated limit, as for
     ``capture``: a reason is taken as citing a ruling by its form
     (``RULING``), not by looking the comment up."""
     if head["digest"] != digest(generated):
@@ -1148,6 +1170,8 @@ def settled(
     if (base["digest"] != head["digest"] or tool_changed) and product_changed:
         return ["the generator or the tool changed beside faultmaven/: capture apart"]
     old_by_identity = _old_by_identity(base, generated, base_generated)
+    if old_by_identity is None:
+        return [NO_BASE_GENERATOR]
     new_by_identity = _by_identity(generated, head)
     added = len(new_by_identity.keys() - old_by_identity.keys())
     removed = len(old_by_identity.keys() - new_by_identity.keys())
@@ -1254,19 +1278,13 @@ def ci(jobs: int) -> int:
             )
             return 1
         if committed.returncode == 0:
-            base_baseline = json.loads(committed.stdout)
-            head_baseline = json.loads(BASELINE.read_text())
             refused = settled(
-                base_baseline,
-                head_baseline,
+                json.loads(committed.stdout),
+                json.loads(BASELINE.read_text()),
                 items(),
                 any(p.startswith("faultmaven/") for p in changed),
                 any(p in TOOL for p in changed),
-                (
-                    generator_at(base)
-                    if base_baseline.get("digest") != head_baseline.get("digest")
-                    else None
-                ),
+                lambda: generator_at(base),
             )
             for line in refused:
                 print(f"refused: the baseline against the base's: {line}")

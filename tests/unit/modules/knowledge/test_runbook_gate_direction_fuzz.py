@@ -13,6 +13,7 @@ import hashlib
 import json
 import pathlib
 import re
+import sys
 
 import pytest
 
@@ -689,7 +690,9 @@ def test_a_generator_or_tool_change_beside_a_product_change_is_not_settled():
     # Positive control: the same base, nothing changed beside it, is refused
     # for the move itself; with the generator alone changed it is no move.
     assert fuzz.settled(_baseline([_W, _E], {}), real_weakened, _SETTLED, True, False)
-    assert fuzz.settled(other, real_weakened, _SETTLED, False, False) == []
+    assert fuzz.settled(other, real_weakened, _SETTLED, False, False) == [
+        fuzz.NO_BASE_GENERATOR
+    ]
 
 
 def _baseline_on(generated: list, verdicts: list) -> dict:
@@ -710,38 +713,99 @@ def test_an_extension_still_compares_the_texts_both_generators_hold():
     added text is new, not a move."""
     older = _SETTLED[:1]
     base = _baseline_on(older, [_W])
-    assert (
-        fuzz.settled(base, _baseline([_W, _E], {}), _SETTLED, False, False, older) == []
-    )
-    refused = fuzz.settled(base, _baseline([_E, _E], {}), _SETTLED, False, False, older)
+
+    def settle(head):
+        return fuzz.settled(base, head, _SETTLED, False, False, lambda: older)
+
+    assert settle(_baseline([_W, _E], {})) == []
+    refused = settle(_baseline([_E, _E], {}))
     assert len(refused) == 1 and "not named" in refused[0]
-    # Positive control: without the older generator the same move is hidden.
-    assert fuzz.settled(base, _baseline([_E, _E], {}), _SETTLED, False, False) == []
+
+
+def test_a_generator_change_whose_base_generator_cannot_stand_in_is_refused():
+    """Never the dummy keys of before #3366, which compared no shared text: no
+    base generator, or one that does not reproduce the base's digest, refuses,
+    the unchanged and the moved head alike."""
+    base = _baseline_on(_SETTLED[:1], [_W])
+    stale = [fuzz.Item("url", "ghp_", "xxx", "other")]
+    for older in (lambda: None, lambda: stale):
+        for head in (_baseline([_W, _E], {}), _baseline([_E, _E], {})):
+            assert fuzz.settled(base, head, _SETTLED, False, False, older) == [
+                fuzz.NO_BASE_GENERATOR
+            ]
 
 
 def test_an_old_text_rewritten_under_its_identity_is_removed_not_compared():
     rewritten = [fuzz.Item("url", "ghp_", "xxx", "https://v:ghp_xxx@h")]
     by_identity = fuzz._old_by_identity(
-        _baseline_on(rewritten, [_E]), _SETTLED, rewritten
+        _baseline_on(rewritten, [_E]), _SETTLED, lambda: rewritten
     )
-    assert _SETTLED[0].identity not in by_identity
     assert by_identity == {f"old\x1f{_SETTLED[0].identity}": _E}
 
 
-def test_an_older_generator_whose_digest_differs_is_not_used():
-    base = _baseline_on(_SETTLED[:1], [_W])
-    stale = [fuzz.Item("url", "ghp_", "xxx", "other")]
-    assert (
-        fuzz.settled(base, _baseline([_E, _E], {}), _SETTLED, False, False, stale) == []
+def test_the_base_generator_runs_only_when_the_generator_changed():
+    ran = []
+    fuzz._old_by_identity(_baseline([_W, _E], {}), _SETTLED, lambda: ran.append(1))
+    assert ran == []
+
+
+def _capture(monkeypatch, tmp_path, base: dict, head_verdicts: list, older) -> tuple:
+    """``capture`` over ``_SETTLED`` against ``base`` as origin/main's
+    baseline, faultmaven/ unchanged, the head judged ``head_verdicts``."""
+
+    def git(*args):
+        if args[0] == "show":
+            return _Done(0, json.dumps(base))
+        if args[0] == "log":
+            return _Done(0, "base-sha subject")
+        return _Done(0)
+
+    asked = []
+    monkeypatch.setattr(fuzz, "_git", git)
+    monkeypatch.setattr(fuzz, "items", lambda: _SETTLED)
+    monkeypatch.setattr(
+        fuzz, "reading", lambda generated, jobs: _baseline(head_verdicts, {})
     )
+    monkeypatch.setattr(fuzz, "generator_at", lambda ref: asked.append(ref) or older)
+    out = tmp_path / "baseline.json"
+    return fuzz.capture(fuzz.named([]), 1, out), out, asked
+
+
+def test_capture_compares_an_extension_s_kept_texts_by_origin_main_s_generator(
+    monkeypatch, tmp_path
+):
+    base = _baseline_on(_SETTLED[:1], [_W])
+    code, out, asked = _capture(monkeypatch, tmp_path, base, [_W, _E], _SETTLED[:1])
+    assert code == 0 and out.exists() and asked == ["origin/main"]
+    code, out, _ = _capture(
+        monkeypatch, tmp_path / "moved", base, [_E, _E], _SETTLED[:1]
+    )
+    assert code == 1 and not out.exists()
+    code, out, _ = _capture(monkeypatch, tmp_path / "none", base, [_W, _E], None)
+    assert code == 1 and not out.exists()
+
+
+def test_a_base_copy_that_raises_is_none_and_leaves_sys_path(monkeypatch):
+    def git(*args):
+        return _Done(
+            0, "import sys\nsys.path.insert(0, 'x')\nraise RuntimeError('old')\n"
+        )
+
+    monkeypatch.setattr(fuzz, "_git", git)
+    before = list(sys.path)
+    assert fuzz.generator_at("base") is None
+    assert sys.path == before
 
 
 def test_the_generator_at_a_commit_is_that_commit_s_items():
     """``generator_at`` runs the tool's copy at a commit: at the commit that
-    holds this file's generator unchanged, it is ``items`` itself."""
-    head = fuzz.generator_at("HEAD")
+    holds this file's generator unchanged, it is ``items`` itself, and the
+    copy's own ``sys.path`` insert does not outlive it."""
     if fuzz._git("diff", "--quiet", "HEAD", "--", fuzz.TOOL[0]).returncode:
         pytest.skip("the tool differs from HEAD in this working tree")
+    before = list(sys.path)
+    head = fuzz.generator_at("HEAD")
+    assert sys.path == before
     assert head is not None and fuzz.digest(head) == fuzz.digest(fuzz.items())
     assert fuzz.generator_at("0" * 40) is None
 
@@ -865,30 +929,21 @@ def test_ci_settles_a_moved_baseline_with_the_changes_own_flags(monkeypatch):
 
     changed = [_PATH, "faultmaven/x.py", "tests/eval/runbook_gate/direction_fuzz.py"]
     code, calls = _ci(monkeypatch, "pull_request", changed, git)
-    assert code == 0 and len(calls) == 1 and calls[0][3:] == (True, True, None)
+    assert code == 0 and len(calls) == 1 and calls[0][3:5] == (True, True)
     code, calls = _ci(monkeypatch, "pull_request", [_PATH], git)
-    assert calls[0][3:] == (False, False, None)
+    assert calls[0][3:5] == (False, False)
     code, calls = _ci(monkeypatch, "merge_group", changed, git)
     assert code == 0 and not calls  # not in a merge group
 
 
-def test_ci_hands_settled_the_base_generator_when_the_generator_changed(monkeypatch):
-    """#3366: an extension's baseline is settled with the base's own texts;
-    an unchanged generator loads none."""
-
-    def git(*args):
-        return _Done(0, '{"digest": "base"}')
-
-    monkeypatch.setattr(fuzz, "generator_at", lambda ref: [ref])
-    for head, expected in (("base", None), ("head", ["b" * 40])):
-        code, calls = _ci(monkeypatch, "pull_request", [_PATH], git)
-        monkeypatch.setattr(
-            fuzz.BASELINE.__class__,
-            "read_text",
-            lambda self, head=head: f'{{"digest": "{head}"}}',
-        )
-        calls.clear()
-        assert fuzz.ci(1) == 0 and calls[0][5] == expected
+def test_ci_hands_settled_the_base_s_own_generator(monkeypatch):
+    """#3366: ``settled`` receives the base's generator, to call only if it
+    needs it, so ``ci`` itself runs no old copy."""
+    ran = []
+    monkeypatch.setattr(fuzz, "generator_at", lambda ref: ran.append(ref) or [])
+    _, calls = _ci(monkeypatch, "pull_request", [_PATH], lambda *a: _Done(0, "{}"))
+    assert ran == []
+    assert calls[0][5]() == [] and ran == ["b" * 40]
 
 
 def test_ci_refuses_a_base_baseline_that_exists_and_cannot_be_read(monkeypatch):
