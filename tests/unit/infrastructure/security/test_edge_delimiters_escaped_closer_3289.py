@@ -106,12 +106,17 @@ def test_a_values_trailing_backslash_is_not_an_edge(depth):
 
 def test_a_neighbours_closer_is_no_opener_escape_for_the_next_span():
     """F2 through a neighbour: the second span reads the first's closer as
-    its opener, and excuses nothing outside itself."""
+    its opener, and excuses nothing outside itself: every edge lies within
+    its own span."""
     text = 'password: \\"ab\\\\\\\\\\"token=xyz'
     first, second = _span(text, '\\"ab\\\\\\\\\\"'), _span(text, "token=xyz")
     edges = edge_delimiters(text, [first, second])
     assert _chars(text, first, edges) == '\\"\\"'
     assert _chars(text, second, edges) == ""
+    # an opener at a depth's count before the span lends its quote and E only
+    text = 'password: \\"ab\\"token=xyz'
+    second = _span(text, "token=xyz")
+    assert edge_delimiters(text, [second]) <= set(range(second.start, second.end))
 
 
 @pytest.mark.parametrize(
@@ -252,13 +257,14 @@ def _cases(lengths=(1, 2)):
 
 
 def _read(cases):
-    """Per depth: value characters excused beyond main's set, and covered
-    closers missed where the rule should mirror them."""
+    """Per depth: spans with a value character excused beyond main's set or
+    an edge outside the span, and covered closers missed where the rule
+    should mirror them."""
     excused, missed = collections.Counter(), collections.Counter()
     for depth, shape, text, span, value, closer in cases:
         new, old = edge_delimiters(text, [span]), _main(text, [span])
-        if (new - old) & value:
-            excused[depth] += 1
+        if (new - old) & value or new - set(range(span.start, span.end)):
+            excused[depth] += 1  # a value character, or one outside the span
         if shape in ("full", "full-key") and closer <= set(range(span.start, span.end)):
             tab = text.endswith(_encode("\t", depth)) and not depth
             if not closer <= new and not tab:

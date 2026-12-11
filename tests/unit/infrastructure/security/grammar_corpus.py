@@ -459,8 +459,9 @@ def _closer_start(text: str, span, at: int, escapes: int) -> int | None:
     whole value backslashes: a quoted value writes its own backslash as
     ``\\\\`` at depth 0 and each JSON encoding doubles every backslash, so
     at depth d, E is 2^d - 1 and a value backslash is 2(E+1) characters. An
-    escaped control after it carries (E+1)/2 backslashes, or any count after
-    a quote that carries none. Nothing before the mirror is taken."""
+    escaped control is ``n``, ``r`` or ``t`` after a backslash run of any
+    count: the tail lies after the mirror, so it holds no value character.
+    Nothing before the mirror is taken."""
     quote, end = text[at], span.end
     while end > max(at + 1, span.start):
         run = _escapes_before(text, end - 1)
@@ -470,11 +471,7 @@ def _closer_start(text: str, span, at: int, escapes: int) -> int | None:
             return None
         if text[end - 1] in _TAIL:
             end -= 1
-        elif (
-            text[end - 1] in "nrt"
-            and run
-            and (run == (escapes + 1) // 2 or not escapes)
-        ):
+        elif text[end - 1] in "nrt" and run:
             end -= 1 + run
         else:
             return None
@@ -524,7 +521,7 @@ def edge_delimiters(text: str, spans: Sequence) -> Set[int]:
         edges.update(range(max(at - escapes, span.start), at + 1))
         close = _closer_start(text, span, at, escapes)
         if close is not None:
-            edges.update(range(max(close, span.start), span.end))
+            edges.update(range(close, span.end))
     return edges
 
 
