@@ -1042,7 +1042,10 @@ async def test_a_fix_withdrawn_before_the_hold_keeps_the_ruled_refusal(
         if licensed
         else f"{x.action_id} {_LICENSE}"
     )
-    assert said in "\n".join(meta["system_notices"])
+    notices = "\n".join(meta["system_notices"])
+    assert said in notices
+    # A hold registers nothing by name (#3382): the route is after it.
+    assert licensed == ("after the revised statement is confirmed" in notices)
     assert all(b.held_fix is None for b in pending_revision(case).staged)
 
 

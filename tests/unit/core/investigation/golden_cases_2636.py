@@ -127,6 +127,13 @@ differed.
 decider holds, "its fix window failed", in place of "its fix window failed or
 a later fix followed it". No other entry's render differed.
 
+#3382 re-rendered ``cycle:licence_withdrawn_once_it_holds`` by hand, the
+same way: it equalled its stored entry on ``main``, and on the #3382 branch,
+its bearer on the case (a withdrawn bearer's route is read off it), the route
+names the action ("the fix it names is <act:0>, withdrawn … set
+solution_accepted with accepted_action_ref <act:0>, which registers it as the
+fix.") in place of the re-proposal. No other entry's render differed.
+
 #3039 (the open why is not a recurring state) re-rendered one B1b entry by
 hand, the same way: ``cycle:withdrawn_held_open_beside_a_retired_validated_root``,
 equal to the stored entry on ``main`` at ``131251052``; on the branch the
@@ -1014,8 +1021,11 @@ def _bearer(action_type, state, **fields):
     )
 
 
-def _registers(bearer, *, licensed, carried=False):
+def _registers(bearer, *, licensed, carried=False, on_case=False):
     case, _root, _hyp = _m6_identified_case()
+    if on_case:
+        # A withdrawn bearer's route is read off the case (#3382).
+        case.proposed_actions.append(bearer)
     metadata: dict = {}
     stage_gates._bearer_registers(
         case, bearer, metadata, carried=carried, licensed=licensed
@@ -1041,11 +1051,11 @@ def _withdrawn():
 
 
 def licence_withdrawn_once_it_holds():
-    return _registers(_withdrawn(), licensed=True)
+    return _registers(_withdrawn(), licensed=True, on_case=True)
 
 
 def licence_withdrawn_while_it_is_down():
-    return _registers(_withdrawn(), licensed=False)
+    return _registers(_withdrawn(), licensed=False, on_case=True)
 
 
 def licence_downgraded_once_it_holds():

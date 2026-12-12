@@ -23,8 +23,10 @@ line.
 import pytest
 
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    _withdrawn_route,
     registers_by_name,
 )
+from faultmaven.core.investigation.narration.notices import _licence_refused_line
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     USER_CHANGES_REGISTER_LINE,
     WITHDRAWN_FIXES_MAX,
@@ -141,16 +143,31 @@ async def test_a_pending_copy_of_the_fix_is_what_registers():
     assert x.action_id not in _block(case)
 
 
+async def _withdrawn_targeting_the_root():
+    """As ``_withdrawn_with_the_licence_back``, the fix proposed with
+    ``node_ref`` naming the root: its mint names it, and so does its
+    ``Solution`` row."""
+    eng, case = _identified()
+    root = next(n for n in case.causal_nodes.values() if n.node_type.value == "root")
+    fix = _fix(_FIRST).model_copy(update={"node_ref": root.node_id})
+    await _turn(eng, case, 5, solutions_to_add=[fix])
+    (x,) = _solutions(case)
+    assert (x.target_ids, x.target_named) == ([root.node_id], True), "premise"
+    _revise(case)
+    await _turn(eng, case, 6)
+    await _confirm(eng, case, 7)
+    assert (x.state, x.superseded_reason) == ("superseded", "license_lost")
+    return eng, case, x
+
+
 async def test_the_registered_fix_is_kinded_as_its_re_proposal_would_be():
-    """A withdrawn SOLUTION's mint-time target named the cause that fell: it
-    is cleared, so the fix is kinded as a verbatim re-proposal without a node
-    ref would be."""
-    named = await _withdrawn_with_the_licence_back()
-    eng, case, x = named
-    x.target_ids, x.target_named = ["cn_fallen_cause"], True
+    """A withdrawn SOLUTION's mint-time target, and its Solution row's, named
+    the cause as it stood when it was offered: neither is restored, so the
+    fix is kinded as a verbatim re-proposal without a node ref would be."""
+    eng, case, x = await _withdrawn_targeting_the_root()
     await _turn(eng, case, 8, milestones=_accepted(x.action_id))
 
-    eng2, twin, _x2 = await _withdrawn_with_the_licence_back()
+    eng2, twin, _x2 = await _withdrawn_targeting_the_root()
     await _turn(
         eng2,
         twin,
@@ -159,7 +176,7 @@ async def test_the_registered_fix_is_kinded_as_its_re_proposal_would_be():
         milestones=_accepted("new_index_0"),
     )
     re_proposal = next(a for a in _solutions(twin) if a.state == "accepted")
-    assert x.state == "accepted"
+    assert x.state == "accepted" and not x.target_named
     assert (x.target_ids, x.target_named, x.fix_kind) == (
         re_proposal.target_ids,
         re_proposal.target_named,
@@ -206,3 +223,65 @@ async def test_the_block_names_the_newest_and_counts_the_rest():
     assert block.count("\n- ") == WITHDRAWN_FIXES_MAX
     # A description is cut as <user_changes> cuts it.
     assert "x" * 400 not in block and "x" * 280 + "...\n" in block
+
+
+# ---------------------------------------------------------------------------
+# Round 1: one ACTION_ID per fix, and a refusal's route that works
+# ---------------------------------------------------------------------------
+async def test_a_newer_downgraded_copy_is_the_fix_s_one_name():
+    """Re-proposed while the licence is down, the fix is minted an
+    M5-downgraded DIAGNOSTIC: that copy is its name, and the withdrawn
+    SOLUTION is neither listed nor registered by name."""
+    eng, case = _identified()
+    await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
+    (x,) = _solutions(case)
+    await _refute_the_cause(eng, case, 6)
+    await _turn(eng, case, 7, solutions_to_add=[_fix(_FIRST)])
+    copy = case.proposed_actions[-1]
+    assert copy.action_type == InvestigationActionType.DIAGNOSTIC, "premise"
+    assert registers_by_name(case, copy)
+    assert not registers_by_name(case, x)
+    assert x.action_id not in _block(case)
+
+
+@pytest.mark.parametrize(
+    "route, says",
+    [
+        ("name", "which registers it as the fix"),
+        ("after_hold", "only on a turn after the revised statement is confirmed"),
+        ("repropose", "re-propose it, with its description unchanged"),
+    ],
+)
+def test_the_withdrawn_refusal_names_the_route_that_registers(route, says):
+    line = _licence_refused_line({"variant": "withdrawn", "route": route}, "act_x")
+    assert "act_x, withdrawn while its root cause" in line and says in line
+
+
+async def test_a_fix_no_ref_registers_is_refused_with_the_re_proposal():
+    """An accepted SOLUTION of the same fix is on record: the withdrawn one
+    does not register by name, so naming it again would loop."""
+    _eng, case, x = await _withdrawn_with_the_licence_back()
+    case.proposed_actions.insert(
+        0,
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.SOLUTION,
+            description=_FIRST,
+            proposed_in_turn=2,
+            state="accepted",
+            accepted_in_turn=2,
+        ),
+    )
+    assert not registers_by_name(case, x)
+    assert _withdrawn_route(case, x, held=False) == "repropose"
+
+
+async def test_during_a_hold_the_route_is_after_the_confirmation():
+    _eng, case, x = await _withdrawn_with_the_licence_back()
+    assert _withdrawn_route(case, x, held=False) == "name"
+    assert _withdrawn_route(case, x, held=True) == "after_hold"
+    _revise(case)
+    block = _block(case)
+    assert x.action_id in block
+    assert "only on a turn after the revised statement is confirmed" in block
+    assert _ROUTE not in block

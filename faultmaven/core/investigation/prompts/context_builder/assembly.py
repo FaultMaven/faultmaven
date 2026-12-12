@@ -137,7 +137,8 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
     them, so a user's "done" for one had no ACTION_ID to name. Each by id and
     description, cut as ``<user_changes>`` cuts it, with the route the
     IF_CARRIED_OUT cue gives a downgraded fix: it registers once the record
-    names a cause, and is recorded until then."""
+    names a cause, and is recorded until then; during a revision hold, it
+    registers only after the revised statement is confirmed."""
     withdrawn = [
         a
         for a in case.proposed_actions or []
@@ -161,7 +162,15 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
     lines.append(
         "Withdrawn when proposed, because the root cause was not established then."
     )
-    if _record_names_a_cause(fold, _WITHDRAWN_FIXES):
+    if pending_revision(case) is not None:
+        # A hold turn, and its replay, register nothing by name (#3382).
+        lines.append(
+            "A fix registers by its ACTION_ID only on a turn after the revised "
+            "statement is confirmed: when the user reports carrying one out, "
+            "set solution_accepted with accepted_action_ref naming its "
+            "ACTION_ID then."
+        )
+    elif _record_names_a_cause(fold, _WITHDRAWN_FIXES):
         lines.append(
             "The root cause is established now: when the user reports carrying "
             "one out, set solution_accepted with accepted_action_ref naming its "
