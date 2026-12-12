@@ -555,6 +555,52 @@ def unregistered_reported_changes(case: "Case") -> list:
     ]
 
 
+def withdrawn_for_licence(case: "Case") -> list:
+    """The SOLUTIONs withdrawn ``license_lost`` (the cause they were offered
+    for fell, or was never established) that nothing has carried since: no
+    SOLUTION after one is pending or accepted, and the user did not report
+    carrying it out (``<user_changes>`` names those). Nothing renders them
+    otherwise, so while M5's licence holds again each is named by its
+    ACTION_ID with its re-proposal route (#3382: a fix offered at T3,
+    withdrawn the same turn, was carried out at T9 with nothing to name).
+    The caller decides whether the licence holds."""
+    actions = case.proposed_actions or []
+    out = []
+    for index, action in enumerate(actions):
+        if (
+            action.action_type != InvestigationActionType.SOLUTION
+            or action.state != "superseded"
+            or action.superseded_reason != "license_lost"
+            or action.reported_done_in_turn is not None
+        ):
+            continue
+        if any(
+            later.action_type == InvestigationActionType.SOLUTION
+            and later.state in ("pending", "accepted")
+            for later in actions[index + 1 :]
+        ):
+            continue
+        out.append(action)
+    return out
+
+
+def withdrawn_fix_route(actions: list) -> str:
+    """The sentence naming ``actions`` (``withdrawn_for_licence``) and how
+    one is offered or registered again: a ref to it never registers it (ruled
+    2026-10-21), a re-proposal does."""
+    named = ", ".join(
+        f"{a.action_id} (proposed turn {a.proposed_in_turn}: {a.description})"
+        for a in actions
+    )
+    return (
+        f"Withdrawn while the root cause was not established: {named}. The "
+        "cause is established now: if one is the fix, re-propose it, with its "
+        "description unchanged, as a SolutionToAdd; if the user reports "
+        "carrying it out, also set solution_accepted with accepted_action_ref "
+        "new_index_N naming the re-proposal."
+    )
+
+
 def reported_change_turns(case: "Case") -> list[int]:
     """The report turns of ``unregistered_reported_changes``: the record's
     ``CaseOutcome.reported_change_turns``, derived on every fold (#3140)."""

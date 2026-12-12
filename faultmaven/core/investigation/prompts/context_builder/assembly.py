@@ -16,6 +16,7 @@ from faultmaven.core.investigation.kb_question import (
     take_over_pushed,
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    _solution_cause_validated,
     awaits_answer,
     held_relief_names,
     is_relief_offer,
@@ -46,6 +47,8 @@ from faultmaven.modules.case.contracts import (
     InvestigationStage,
     is_workaround_downgrade,
     unregistered_reported_changes,
+    withdrawn_fix_route,
+    withdrawn_for_licence,
 )
 
 from .budget import (
@@ -114,6 +117,17 @@ USER_CHANGES_REPROPOSE_LINE = (
     "description unchanged, as a SolutionToAdd and set solution_accepted with "
     "accepted_action_ref new_index_N naming it."
 )
+
+
+def _withdrawn_fixes_line(case: Case) -> str:
+    """The SOLUTIONs withdrawn before their cause was established that
+    nothing carries since (``withdrawn_for_licence``), named with their
+    re-proposal route while M5's licence holds (#3382): nothing else renders
+    them, so a user's "done" for one had no ACTION_ID to name."""
+    withdrawn = withdrawn_for_licence(case)
+    if not withdrawn or not _solution_cause_validated(case):
+        return ""
+    return f"<withdrawn_fixes>\n{withdrawn_fix_route(withdrawn)}\n</withdrawn_fixes>"
 
 
 def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
@@ -1389,7 +1403,10 @@ def build_investigation_context(
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"
     declined, held = relief_declined_line(case), held_relief_line(case)
-    pending_action_str = "\n".join(filter(None, [pending_action_str, declined, held]))
+    withdrawn = _withdrawn_fixes_line(case)
+    pending_action_str = "\n".join(
+        filter(None, [pending_action_str, declined, held, withdrawn])
+    )
     changes = user_changes_block(case, narration_fold)
     if changes:
         pending_action_str = (

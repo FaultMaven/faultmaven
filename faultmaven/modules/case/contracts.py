@@ -689,6 +689,8 @@ from faultmaven.modules.case.domain.models.solution import (
     solution_content_key,
     solution_outcome,
     unregistered_reported_changes,
+    withdrawn_fix_route,
+    withdrawn_for_licence,
 )
 from faultmaven.modules.case.domain.models.turn import (
     MAX_SYSTEM_NOTICE_CHARS,
@@ -1022,6 +1024,8 @@ __all__ = [
     "solution_content_key",
     "solution_outcome",
     "unregistered_reported_changes",
+    "withdrawn_fix_route",
+    "withdrawn_for_licence",
     "established_by_for_display",
     "mechanism_for_display",
     "normalize_stored_report_content",

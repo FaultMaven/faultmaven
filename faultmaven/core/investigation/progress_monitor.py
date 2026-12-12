@@ -62,6 +62,8 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     HypothesisState,
     InvestigationStage,
+    withdrawn_fix_route,
+    withdrawn_for_licence,
 )
 
 logger = logging.getLogger(__name__)
@@ -299,7 +301,10 @@ class ProgressMonitor:
             milestone_info=milestone_info,
             investigative_turns=investigative_turns,
             repair=repair,
-            pending_text=self._held_open_pending_text(case, milestone_name),
+            pending_text=(
+                self._held_open_pending_text(case, milestone_name)
+                or self._withdrawn_fix_pending_text(case, milestone_name)
+            ),
         )
 
         result = ProgressCheckResult(
@@ -425,6 +430,23 @@ class ProgressMonitor:
     # =========================================================================
     # Prompt Injection Builder
     # =========================================================================
+
+    @staticmethod
+    def _withdrawn_fix_pending_text(case: Case, milestone_name: str) -> Optional[str]:
+        """What ``solution_proposed`` waits on when a fix was offered before
+        the cause was established and withdrawn (#3382): that fix, by its
+        ACTION_ID, and how it is offered again; None otherwise, so the
+        generic description stands."""
+        if milestone_name != "solution_proposed":
+            return None
+        from faultmaven.core.investigation.milestone_engine.stage_gates import (
+            _solution_cause_validated,
+        )
+
+        withdrawn = withdrawn_for_licence(case)
+        if not withdrawn or not _solution_cause_validated(case):
+            return None
+        return withdrawn_fix_route(withdrawn)
 
     @staticmethod
     def _held_open_pending_text(case: Case, milestone_name: str) -> Optional[str]:

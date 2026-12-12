@@ -74,6 +74,8 @@ from faultmaven.modules.case.contracts import (
     fix_identity,
     is_workaround_downgrade,
     solution_content_key,
+    withdrawn_fix_route,
+    withdrawn_for_licence,
 )
 
 logger = logging.getLogger(__name__)
@@ -1712,7 +1714,18 @@ def _resolve_fix_identity(
         return entry.identity, "the fix this response proposes"
     named = next((a for a in case.proposed_actions if a.action_id == ref), None)
     if named is None:
-        _refuse_fix_ref(case, metadata, ref, "no action on this case")
+        # A fix withdrawn before its cause was established renders nowhere,
+        # so the model may have nothing to name (#3382): name it here.
+        withdrawn = (
+            withdrawn_for_licence(case) if _license_holds(case, metadata) else []
+        )
+        _refuse_fix_ref(
+            case,
+            metadata,
+            ref,
+            "no action on this case",
+            f" {withdrawn_fix_route(withdrawn)}" if withdrawn else "",
+        )
         return None
     proposed = {e.identity for e in entries if e.is_fix} if holding else set()
     return _fix_named_by(case, ref, named, metadata, proposed, report_turn)
