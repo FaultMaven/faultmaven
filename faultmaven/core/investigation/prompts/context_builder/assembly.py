@@ -44,6 +44,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     InvestigationActionType,
     InvestigationStage,
+    fix_identity,
     is_workaround_downgrade,
     unregistered_reported_changes,
 )
@@ -114,9 +115,10 @@ USER_CHANGES_REGISTER_LINE = (
 #: ``<withdrawn_fixes>``, the ``<user_changes>`` register line and the
 #: IF_CARRIED_OUT cue.
 AFTER_HOLD_REGISTER_LINE = (
-    "A fix registers by its ACTION_ID only on a turn after the revised "
-    "statement is confirmed: when the user reports carrying one out, set "
-    "solution_accepted with accepted_action_ref naming its ACTION_ID then."
+    "A revised statement awaits confirmation: when the user reports carrying "
+    "one out, set solution_accepted with accepted_action_ref naming its "
+    "ACTION_ID now. The report is recorded (<user_changes>); the fix "
+    "registers when it is named again after the revision is confirmed."
 )
 USER_CHANGES_REPROPOSE_LINE = (
     "The root cause is established now. If a SOLUTION recorded above as not a "
@@ -146,13 +148,22 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
     them, so a user's "done" for one had no ACTION_ID to name. Each by id and
     description, cut as ``<user_changes>`` cuts it, with the route the
     IF_CARRIED_OUT cue gives a downgraded fix: it registers once the record
-    names a cause, and is recorded until then; during a revision hold, it
-    registers only after the revised statement is confirmed."""
+    names a cause, and is recorded until then; during a revision hold, a
+    report is recorded now and the fix registers when named after the
+    confirmation. A fix reported or registered through any bearer is left
+    out."""
+    # A fix the user reported through any of its bearers is a
+    # <user_changes> row (its copy's, say), never listed here as unreported.
+    reported = {
+        fix_identity(a.description)
+        for a in case.proposed_actions or []
+        if a.reported_done_in_turn is not None or a.state == "accepted"
+    }
     withdrawn = [
         a
         for a in case.proposed_actions or []
         if a.action_type == InvestigationActionType.SOLUTION
-        and a.reported_done_in_turn is None
+        and fix_identity(a.description) not in reported
         and registers_by_name(case, a)
     ]
     if not withdrawn:

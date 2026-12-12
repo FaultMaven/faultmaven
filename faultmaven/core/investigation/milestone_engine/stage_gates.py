@@ -662,8 +662,7 @@ def _newest_fix_bearer(
     apply decides a copy's bearer on the state its recompute leaves, after M5
     judged the copy again (#3039 R1), and a replay's bundle can mint the
     copy and its recompute restore the license before a later bundle decides
-    the carried fix (#2256). Pending always wins, and a standing accepted
-    SOLUTION outranks a newer one withdrawn ``license_lost`` (#3382)."""
+    the carried fix (#2256). Pending always wins."""
     downgraded = None
     for action in reversed(case.proposed_actions):
         if fix_identity(action.description) != identity:
@@ -672,18 +671,7 @@ def _newest_fix_bearer(
             copy_outranks = (
                 downgraded is not None and action.state != "pending" and not licensed
             )
-            if copy_outranks:
-                return downgraded
-            if (action.state, action.superseded_reason) == (
-                "superseded",
-                "license_lost",
-            ):
-                # A standing registered fix outranks a newer withdrawn offer
-                # of it: naming either is a re-assertion, absorbed (#3382).
-                standing = standing_fix_action(case, action.description)
-                if standing is not None and standing.state == "accepted":
-                    return standing
-            return action
+            return downgraded if copy_outranks else action
         if downgraded is None and action in minted:
             downgraded = action
     return downgraded
@@ -1787,8 +1775,9 @@ def _bearer_registers(
       withdrawn ``license_lost`` registers by its own ACTION_ID
       (``registers_by_name``, #3382, superseding the 2026-10-21 ruling's
       live-turn refusal), a ref reaching it otherwise is told the route that
-      registers it (``_withdrawn_route``), and a standing accepted SOLUTION
-      of its fix outranks it as the bearer (``_newest_fix_bearer``). A decision
+      registers it (``_withdrawn_route``), and on a live turn a standing
+      accepted SOLUTION of its fix outranks it as the bearer
+      (``decide_fix_acceptance``). A decision
       ``carried`` through a revision hold registers on the license whatever
       superseded it, since the hold withdraws every pending fix — except one
       withdrawn before the hold began, which ``_register_carried_fix`` refuses
@@ -2027,6 +2016,17 @@ def decide_fix_acceptance(
                 _ignore_fix_report(case, metadata, "carried", turn=case.current_turn)
         return None
     bearer = _newest_fix_bearer(case, identity, fixes, licensed=bool(licensed))
+    if bearer is not None and (bearer.state, bearer.superseded_reason) == (
+        "superseded",
+        "license_lost",
+    ):
+        # On a live turn a standing registered fix outranks a newer withdrawn
+        # offer of it: naming either is a re-assertion, absorbed (#3382). A
+        # carried decision keeps its bearer: the replay registers what the
+        # hold withdrew.
+        standing = standing_fix_action(case, bearer.description)
+        if standing is not None and standing.state == "accepted":
+            bearer = standing
     if bearer is None:
         _refuse_fix_ref(case, metadata, ref, what)
         return None

@@ -45,6 +45,7 @@ from faultmaven.core.investigation.schemas import MilestoneUpdates
 from faultmaven.modules.case.contracts import (
     InvestigationActionType,
     ProposedAction,
+    fix_identity,
 )
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
     _identified_case,
@@ -313,6 +314,9 @@ async def test_a_standing_registered_fix_absorbs_a_ref_to_its_withdrawn_offer():
     meta = await _turn(eng, case, 8, milestones=_accepted(x.action_id))
     assert "withdrawn while its root cause" not in _said(case, meta)
     assert x.state == "superseded" and standing.accepted_in_turn == 2
+    # Live only: the carried path's bearer is still the withdrawn offer, which
+    # the replay registers when the hold withdrew it.
+    assert stage_gates._newest_fix_bearer(case, fix_identity(_FIRST)) is x
 
 
 async def test_during_a_hold_the_route_is_after_the_confirmation():
@@ -322,8 +326,9 @@ async def test_during_a_hold_the_route_is_after_the_confirmation():
     _revise(case)
     block = _block(case)
     assert x.action_id in block
-    assert "only on a turn after the revised statement is confirmed" in block
-    assert _ROUTE not in block
+    assert AFTER_HOLD_REGISTER_LINE in block and _ROUTE not in block
+    # The report is set now, so it is recorded: it registers after.
+    assert "ACTION_ID now. The report is recorded" in AFTER_HOLD_REGISTER_LINE
 
 
 async def test_d_named_beside_a_withdrawn_offer_takes_no_fallen_target():
@@ -366,3 +371,10 @@ def test_during_a_hold_every_register_route_is_after_the_confirmation():
     assert USER_CHANGES_REGISTER_LINE not in user_changes_block(case, fold)
     d.reported_done_in_turn = None
     assert AFTER_HOLD_REGISTER_LINE in _if_carried_out(case, d, fold)
+
+
+async def test_a_fix_reported_through_its_copy_is_not_listed_as_unreported():
+    _eng, case, w, d = await _withdrawn_then_a_copy()
+    assert w.action_id in _block(case)
+    d.reported_done_in_turn = 8
+    assert _block(case) == "", "a <user_changes> row, through its copy"
