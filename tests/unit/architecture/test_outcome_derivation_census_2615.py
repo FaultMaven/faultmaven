@@ -647,7 +647,13 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # name, ``record.reported_change_turns``, which a census of names cannot
     # tell apart; pin 2's poisoned-case test of ``outcome.closure.statement``
     # guards that the closing line reads the record.
-    (_INV + "narration/replies.py", "closure_statement"): {"reported_change_turns": 1},
+    # #3382: and again, the same field, for the changed-then-gone shape the
+    # closing line and the closure summary state (``changed_then_gone``).
+    (_INV + "narration/replies.py", "closure_statement"): {"reported_change_turns": 2},
+    (
+        "faultmaven/modules/report/domain/services/report_generation_service.py",
+        "ReportGenerationService._changed_then_gone",
+    ): {"reported_change_turns": 1},
     # #3140 S4b-2: the assurance grade and its overclaim, which the record
     # does not hold, where they are derived: the cause recompute and its log
     # line, the per-turn response, the runbook gates (``runbook_conversion_
