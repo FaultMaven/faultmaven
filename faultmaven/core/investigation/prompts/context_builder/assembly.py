@@ -47,6 +47,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     InvestigationActionType,
     InvestigationStage,
+    ProblemStatus,
     is_workaround_downgrade,
     unregistered_reported_changes,
 )
@@ -117,6 +118,13 @@ USER_CHANGES_REPROPOSE_LINE = (
     "description unchanged, as a SolutionToAdd and set solution_accepted with "
     "accepted_action_ref new_index_N naming it."
 )
+
+
+def _record_invalidated(fold: NarrationFold, block: str) -> bool:
+    """The record's problem is a false alarm, where ``refuse_on_invalidated``
+    strips every acceptance (#3388); False with no record."""
+    outcome = fold.outcome(block)
+    return outcome is not None and outcome.problem.status == ProblemStatus.INVALIDATED
 
 
 def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
@@ -190,7 +198,10 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
     report of carrying it out is put on record. A downgraded workaround is
     reported through ``mitigation_accepted``; a downgraded fix by naming it,
     which registers it once the record holds an identified cause (#3039 R2)
-    and records it, registering nothing, until then."""
+    and records it, registering nothing, until then. No cue on a false alarm:
+    ``refuse_on_invalidated`` strips both answers (#3388)."""
+    if _record_invalidated(fold, _PENDING_ACTION):
+        return ""
     if is_workaround_downgrade(action):
         return (
             "IF_CARRIED_OUT: set mitigation_accepted when the user reports "
@@ -319,7 +330,11 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
         for _turn, action, is_registered in rows[omitted:]
         if not is_registered and not is_workaround_downgrade(action)
     ]
-    if by_name and _record_names_a_cause(fold, _USER_CHANGES):
+    if (
+        by_name
+        and not _record_invalidated(fold, _USER_CHANGES)
+        and _record_names_a_cause(fold, _USER_CHANGES)
+    ):
         if any(by_name):
             lines.append(USER_CHANGES_REGISTER_LINE)
         if not all(by_name):
