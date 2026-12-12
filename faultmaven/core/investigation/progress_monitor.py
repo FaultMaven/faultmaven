@@ -49,19 +49,12 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_SUCCEEDED,
     carried_fix_windows,
 )
-from faultmaven.core.investigation.cause_identification import (
-    cause_identification_leg,
-)
 from faultmaven.core.investigation.exhaustion_thresholds import (
     EXHAUSTION_MIN_REFUTED,
     EXHAUSTION_MIN_TURNS,
     EXHAUSTION_STALL_THRESHOLD,
     WORK_GATE_MIN_CATEGORIES,
     WORK_GATE_MIN_EVIDENCE,
-)
-from faultmaven.core.investigation.milestone_engine.stage_gates import (
-    unshown_withdrawn_fixes,
-    withdrawn_fix_route,
 )
 from faultmaven.modules.case.contracts import (
     NON_INVESTIGATIVE_OUTCOMES,
@@ -306,10 +299,7 @@ class ProgressMonitor:
             milestone_info=milestone_info,
             investigative_turns=investigative_turns,
             repair=repair,
-            pending_text=(
-                self._held_open_pending_text(case, milestone_name)
-                or self._withdrawn_fix_pending_text(case, milestone_name)
-            ),
+            pending_text=self._held_open_pending_text(case, milestone_name),
         )
 
         result = ProgressCheckResult(
@@ -435,20 +425,6 @@ class ProgressMonitor:
     # =========================================================================
     # Prompt Injection Builder
     # =========================================================================
-
-    @staticmethod
-    def _withdrawn_fix_pending_text(case: Case, milestone_name: str) -> Optional[str]:
-        """What ``solution_proposed`` waits on when a fix was offered before
-        the cause was established and withdrawn (#3382): that fix, by its
-        ACTION_ID, and how it is offered again, while a cause is identified
-        (``cause_identification_leg``, the leg the context block's record
-        reads); None otherwise, so the generic description stands."""
-        if milestone_name != "solution_proposed":
-            return None
-        withdrawn = unshown_withdrawn_fixes(case)
-        if not withdrawn or cause_identification_leg(case) is None:
-            return None
-        return withdrawn_fix_route(withdrawn, limit=1)
 
     @staticmethod
     def _held_open_pending_text(case: Case, milestone_name: str) -> Optional[str]:

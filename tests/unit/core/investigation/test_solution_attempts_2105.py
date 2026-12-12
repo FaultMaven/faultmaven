@@ -815,11 +815,11 @@ async def test_a_fix_withdrawn_when_its_license_fell_is_refused():
     assert f"{x.action_id} {_LICENSE}" in "\n".join(meta["system_notices"])
 
 
-async def test_a_fix_the_hold_withdrew_is_not_registered_by_name_on_a_live_turn():
-    """Ruled 2026-10-21: on a live turn a ``license_lost`` bearer stays refused,
-    even once the license holds again; only a decision carried through the
-    hold registers it. The line says how to register it: re-propose and name
-    the copy."""
+async def test_a_fix_the_hold_withdrew_registers_by_name_on_a_live_turn():
+    """#3382 (superseding the 2026-10-21 ruling's live-turn refusal): once the
+    license holds again, a ``license_lost`` bearer named by its ACTION_ID
+    registers in place, as an M5-downgraded fix does (``registers_by_name``),
+    at the turn it is named; no copy is minted."""
     eng, case = _identified()
     await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
     (x,) = _solutions(case)
@@ -828,20 +828,10 @@ async def test_a_fix_the_hold_withdrew_is_not_registered_by_name_on_a_live_turn(
     await _confirm(eng, case, 7)
     assert (x.state, x.superseded_reason) == ("superseded", "license_lost")
 
-    meta = await _turn(eng, case, 8, milestones=_accepted(x.action_id))
-    assert case.action_attempts == []
-    assert f"{x.action_id} was withdrawn while its root cause" in (
-        "\n".join(meta["system_notices"])
-    )
-
-    await _turn(
-        eng,
-        case,
-        9,
-        solutions_to_add=[_fix(_FIRST)],
-        milestones=_accepted("new_index_0"),
-    )
-    assert _accepted_turns(case) == [9]
+    await _turn(eng, case, 8, milestones=_accepted(x.action_id))
+    assert (x.state, x.accepted_in_turn) == ("accepted", 8)
+    assert _accepted_turns(case) == [8]
+    assert len(_solutions(case)) == 1
 
 
 async def test_a_superseded_fix_does_not_register_after_the_license_fell():
@@ -1047,8 +1037,12 @@ async def test_a_fix_withdrawn_before_the_hold_keeps_the_ruled_refusal(
 
     meta = await _turn(eng, case, 8, milestones=_accepted(x.action_id))
 
-    said = "was withdrawn while its root cause" if licensed else _LICENSE
-    assert f"{x.action_id} {said}" in "\n".join(meta["system_notices"])
+    said = (
+        f"is {x.action_id}, withdrawn while its root cause"
+        if licensed
+        else f"{x.action_id} {_LICENSE}"
+    )
+    assert said in "\n".join(meta["system_notices"])
     assert all(b.held_fix is None for b in pending_revision(case).staged)
 
 
@@ -1813,7 +1807,7 @@ async def test_a_carried_fix_withdrawn_before_the_hold_stays_refused_at_the_repl
     assert case.proposed_actions[-1].action_type == InvestigationActionType.DIAGNOSTIC
     assert (x.state, x.accepted_in_turn) == ("superseded", None)
     assert case.action_attempts == []
-    assert f"{x.action_id} was withdrawn while its root cause" in (_said(case, meta))
+    assert f"is {x.action_id}, withdrawn while its root cause" in (_said(case, meta))
 
 
 async def test_a_carried_fix_with_only_a_downgraded_copy_gets_the_downgraded_line():

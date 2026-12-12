@@ -1,0 +1,208 @@
+"""A fix withdrawn before its cause was established registers by its
+ACTION_ID, and is listed where the model can name it (#3382, Run A,
+``case_8889fae2d03d``).
+
+The model offered the fix at T3, before the root cause was established, so
+M5 withdrew it ``license_lost`` in the same turn. The cause was identified at
+T6. Nothing showed the withdrawn fix afterwards, so when the user said they
+had carried it out (T9) the model had no ACTION_ID to name, the acceptance
+was refused as naming "no action on this case", and the stall notice asked
+for a proposal in generic words.
+
+A SOLUTION withdrawn ``license_lost`` is a fix offered before its cause was
+established, as an M5-downgraded fix DIAGNOSTIC is. So it registers by name
+under the same conditions (``registers_by_name``, #3039 R2): on a live turn,
+while the licence holds, justified, when no SOLUTION of its fix is pending or
+accepted and none newer bears it. This supersedes the 2026-10-21 ruling's
+live-turn refusal, whose protection (a fix needs an established cause) the
+licence already gives. ``<withdrawn_fixes>`` lists each one not yet reported
+carried out; one reported is a ``<user_changes>`` row under its register
+line.
+"""
+
+import pytest
+
+from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    registers_by_name,
+)
+from faultmaven.core.investigation.prompts.context_builder.assembly import (
+    USER_CHANGES_REGISTER_LINE,
+    WITHDRAWN_FIXES_MAX,
+    user_changes_block,
+    withdrawn_fixes_block,
+)
+from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
+    NarrationFold,
+)
+from faultmaven.core.investigation.schemas import MilestoneUpdates
+from faultmaven.modules.case.contracts import (
+    InvestigationActionType,
+    ProposedAction,
+)
+from tests.unit.core.investigation.test_solution_attempts_2105 import (
+    _FIRST,
+    _LICENSE,
+    _accepted,
+    _accepted_turns,
+    _confirm,
+    _fix,
+    _identified,
+    _refute_the_cause,
+    _revise,
+    _said,
+    _solutions,
+    _turn,
+)
+
+pytestmark = pytest.mark.unit
+
+_ROUTE = "which registers it as the fix"
+_RECORDED_ONLY = "it registers no fix until the root cause is established"
+
+
+async def _withdrawn_with_the_licence_back():
+    """X offered at 5, withdrawn ``license_lost`` by a revision hold, the
+    licence back once the revision is confirmed at 7 (the hold's recompute
+    withdraws every pending fix)."""
+    eng, case = _identified()
+    await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
+    (x,) = _solutions(case)
+    _revise(case)
+    await _turn(eng, case, 6)
+    await _confirm(eng, case, 7)
+    assert (x.state, x.superseded_reason) == ("superseded", "license_lost")
+    return eng, case, x
+
+
+def _block(case) -> str:
+    return withdrawn_fixes_block(case, NarrationFold(case))
+
+
+# ---------------------------------------------------------------------------
+# Run A: listed, named, registered
+# ---------------------------------------------------------------------------
+async def test_run_a_the_withdrawn_fix_is_listed_and_its_name_registers_it():
+    eng, case, x = await _withdrawn_with_the_licence_back()
+    block = _block(case)
+    assert x.action_id in block and _ROUTE in block
+
+    await _turn(
+        eng,
+        case,
+        8,
+        milestones=MilestoneUpdates(
+            solution_accepted=True,
+            accepted_action_ref=x.action_id,
+            accepted_fix_reported_in="previous_message",
+        ),
+    )
+    # Dated to the user's report, their previous message (#2427).
+    assert (x.state, x.accepted_in_turn) == ("accepted", 7)
+    assert _accepted_turns(case) == [7]
+    assert len(_solutions(case)) == 1, "registered in place: no copy"
+    assert _block(case) == ""
+
+
+# ---------------------------------------------------------------------------
+# The conditions: licence, hold turn, a newer bearer, the target
+# ---------------------------------------------------------------------------
+async def test_with_the_licence_down_the_name_records_the_report_only():
+    eng, case = _identified()
+    await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
+    (x,) = _solutions(case)
+    await _refute_the_cause(eng, case, 6)
+    assert (x.state, x.superseded_reason) == ("superseded", "license_lost")
+    block = _block(case)
+    assert x.action_id in block and _RECORDED_ONLY in block
+
+    meta = await _turn(eng, case, 7, milestones=_accepted(x.action_id))
+    assert x.accepted_in_turn is None
+    assert f"{x.action_id} {_LICENSE}" in _said(case, meta)
+    assert x.reported_done_in_turn == 7, "the report is recorded (INV-49)"
+    assert _block(case) == "", "reported: a <user_changes> row now"
+
+
+async def test_a_hold_turn_registers_nothing_by_name():
+    eng, case, x = await _withdrawn_with_the_licence_back()
+    _revise(case)
+    await _turn(eng, case, 8, milestones=_accepted(x.action_id))
+    assert x.accepted_in_turn is None
+    assert _accepted_turns(case) == []
+
+
+async def test_a_pending_copy_of_the_fix_is_what_registers():
+    """A newer SOLUTION of the same fix bears it: the withdrawn one is not
+    listed, and does not register by name."""
+    eng, case, x = await _withdrawn_with_the_licence_back()
+    await _turn(eng, case, 8, solutions_to_add=[_fix(_FIRST)])
+    copy = _solutions(case)[-1]
+    assert copy.state == "pending" and copy is not x
+    assert not registers_by_name(case, x)
+    assert x.action_id not in _block(case)
+
+
+async def test_the_registered_fix_is_kinded_as_its_re_proposal_would_be():
+    """A withdrawn SOLUTION's mint-time target named the cause that fell: it
+    is cleared, so the fix is kinded as a verbatim re-proposal without a node
+    ref would be."""
+    named = await _withdrawn_with_the_licence_back()
+    eng, case, x = named
+    x.target_ids, x.target_named = ["cn_fallen_cause"], True
+    await _turn(eng, case, 8, milestones=_accepted(x.action_id))
+
+    eng2, twin, _x2 = await _withdrawn_with_the_licence_back()
+    await _turn(
+        eng2,
+        twin,
+        8,
+        solutions_to_add=[_fix(_FIRST)],
+        milestones=_accepted("new_index_0"),
+    )
+    re_proposal = next(a for a in _solutions(twin) if a.state == "accepted")
+    assert x.state == "accepted"
+    assert (x.target_ids, x.target_named, x.fix_kind) == (
+        re_proposal.target_ids,
+        re_proposal.target_named,
+        re_proposal.fix_kind,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The block: one place each, bounded
+# ---------------------------------------------------------------------------
+def _withdrawn(case, i, turn, reported=None) -> ProposedAction:
+    action = ProposedAction(
+        case_id=case.case_id,
+        action_type=InvestigationActionType.SOLUTION,
+        description=f"fix number {i}",
+        proposed_in_turn=turn,
+        state="superseded",
+        superseded_reason="license_lost",
+        superseded_in_turn=turn,
+        reported_done_in_turn=reported,
+    )
+    case.proposed_actions.append(action)
+    return action
+
+
+async def test_each_registrable_withdrawn_fix_is_in_exactly_one_place():
+    _eng, case, x = await _withdrawn_with_the_licence_back()
+    reported = _withdrawn(case, 1, 4, reported=6)
+    fold = NarrationFold(case)
+    block, changes = withdrawn_fixes_block(case, fold), user_changes_block(case, fold)
+    for action in (x, reported):
+        assert registers_by_name(case, action)
+        assert (action.action_id in block) != (action.action_id in changes)
+    assert reported.action_id in changes and USER_CHANGES_REGISTER_LINE in changes
+
+
+async def test_the_block_names_the_newest_and_counts_the_rest():
+    _eng, case, _x = await _withdrawn_with_the_licence_back()
+    for i in range(WITHDRAWN_FIXES_MAX + 1):
+        _withdrawn(case, i, 2 + i)
+        _withdrawn(case, f"{i} " + "x" * 400, 2 + i)
+    block = _block(case)
+    assert "earlier omitted" in block
+    assert block.count("\n- ") == WITHDRAWN_FIXES_MAX
+    # A description is cut as <user_changes> cuts it.
+    assert "x" * 400 not in block and "x" * 280 + "...\n" in block

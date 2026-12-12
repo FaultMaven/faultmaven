@@ -74,7 +74,6 @@ from faultmaven.modules.case.contracts import (
     fix_identity,
     is_workaround_downgrade,
     solution_content_key,
-    unregistered_reported_changes,
 )
 
 logger = logging.getLogger(__name__)
@@ -1313,137 +1312,6 @@ def awaits_answer(action: Any) -> bool:
     return action.state == "pending" and action.reported_done_in_turn is None
 
 
-#: ``<user_changes>`` lists at most this many rows, the newest (INV-49).
-USER_CHANGES_MAX = 8
-
-
-def shown_pending_action(case: Case) -> Optional[Any]:
-    """The one action ``<pending_action>`` shows (INV-33): the newest
-    compliance-bearing pending action (a SOLUTION or MITIGATION carries a
-    MILESTONE_TO_SET and drives a stage transition), else the newest pending
-    one; None with none pending. A bare DIAGNOSTIC surfaces only when nothing
-    compliance-bearing stands pending."""
-    pending = [a for a in case.proposed_actions or [] if awaits_answer(a)]
-    compliance_bearing = [
-        a
-        for a in pending
-        if a.action_type
-        in (InvestigationActionType.SOLUTION, InvestigationActionType.MITIGATION)
-    ]
-    return (compliance_bearing or pending)[-1] if pending else None
-
-
-def shown_user_changes(case: Case) -> tuple[list, int]:
-    """The rows ``<user_changes>`` shows, as ``(turn, action, registered)``
-    in report order, and how many earlier rows it omits (INV-49, #3039): a
-    registered fix or mitigation at the user's earlier report of it, else
-    its acceptance; a change recorded but not registered at its report."""
-    from faultmaven.core.investigation.cause_assurance import reported_turn
-
-    registered = [
-        a
-        for a in case.proposed_actions or []
-        if a.state == "accepted" and a.accepted_in_turn is not None
-    ]
-    rows = sorted(
-        [(reported_turn(case, a) or a.accepted_in_turn, a, True) for a in registered]
-        + [
-            (a.reported_done_in_turn, a, False)
-            for a in unregistered_reported_changes(case)
-        ],
-        key=lambda row: row[0],
-    )
-    omitted = max(0, len(rows) - USER_CHANGES_MAX)
-    return rows[omitted:], omitted
-
-
-#: At most this many withdrawn fixes are named in ``<withdrawn_fixes>``, the
-#: newest (#3382); a feedback line names the newest one. Each description is
-#: whole: a re-proposal registers by its exact text (``fix_identity``), so a
-#: route that needs the text never shows part of it; a cap omits a fix whole.
-WITHDRAWN_FIXES_MAX = 3
-
-
-def shows_fix_route(case: Case, action: Any) -> bool:
-    """The renderer showing ``action`` (``<pending_action>`` or a
-    ``<user_changes>`` row) gives the model a way to register its fix: a
-    SOLUTION (``solution_accepted``, or the block's re-propose line, written
-    for an unregistered SOLUTION row), or a downgraded fix a ref registers by
-    name (``registers_by_name``: the cue's IF_CARRIED_OUT line, the block's
-    register line). Any other action, a MITIGATION or a workaround with the
-    fix's words included, gives none."""
-    return action.action_type == InvestigationActionType.SOLUTION or registers_by_name(
-        case, action
-    )
-
-
-def unshown_withdrawn_fixes(case: Case) -> list:
-    """THE rule (#3382, Run A): a fix (``fix_identity``) is named while its
-    newest SOLUTION bearer is superseded ``license_lost`` (its offer record:
-    withdrawn before its cause was established; a SOLUTION superseded by a
-    re-proposal is the model's own replacement, and names nothing), and no
-    action bearing it is shown to the model this turn with a way to register
-    it (``shows_fix_route``: the one ``<pending_action>`` shows, the
-    ``<user_changes>`` rows shown) nor registered as a fix (an accepted
-    SOLUTION). Read from the renderers' own selections and route lines,
-    never guessed from action states. A route that needs a fix's exact text
-    shows the whole text (``withdrawn_fix_route``, ``<user_changes>``). Each
-    the newest withdrawal's id, in withdrawal order. Callers decide whether
-    the licence holds."""
-    actions = case.proposed_actions or []
-    rows, _omitted = shown_user_changes(case)
-    shown = {
-        fix_identity(a.description)
-        for _turn, a, _registered in rows
-        if shows_fix_route(case, a)
-    }
-    selected = shown_pending_action(case)
-    if selected is not None and shows_fix_route(case, selected):
-        shown.add(fix_identity(selected.description))
-    shown |= {
-        fix_identity(a.description)
-        for a in actions
-        if a.state == "accepted" and a.action_type == InvestigationActionType.SOLUTION
-    }
-    newest: dict = {}
-    for action in actions:
-        if action.action_type == InvestigationActionType.SOLUTION:
-            newest[fix_identity(action.description)] = action
-    named = [
-        action
-        for identity, action in newest.items()
-        if identity not in shown
-        and action.state == "superseded"
-        and action.superseded_reason == "license_lost"
-    ]
-    return sorted(named, key=lambda a: a.superseded_in_turn or 0)
-
-
-def withdrawn_fix_route(actions: list, limit: int = WITHDRAWN_FIXES_MAX) -> str:
-    """The sentence naming ``actions`` (``unshown_withdrawn_fixes``, the
-    newest ``limit``, each description whole) and how one is offered or
-    registered again: a ref to it never registers it (ruled 2026-10-21), a
-    re-proposal does, dated to the user's report when it was their previous
-    message. It claims nothing about the cause."""
-    shown = actions[-limit:]
-
-    def described(action) -> str:
-        text = " ".join((action.description or "").split())
-        return f"{action.action_id} (proposed turn {action.proposed_in_turn}: {text})"
-
-    named = "; ".join(described(a) for a in shown)
-    omitted = len(actions) - len(shown)
-    more = f" (and {omitted} earlier)" if omitted else ""
-    return (
-        f"Withdrawn while the root cause was not established: {named}{more}. If "
-        "one is the fix, re-propose it, with its description unchanged, as a "
-        "SolutionToAdd; if the user reports carrying it out, also set "
-        "solution_accepted with accepted_action_ref new_index_N naming the "
-        "re-proposal, and accepted_fix_reported_in previous_message when the "
-        "report was in their previous message."
-    )
-
-
 def _stamp_report(
     case: Case, action: Any, metadata: dict[str, Any], turn: int, carried: bool
 ) -> Optional[int]:
@@ -1482,19 +1350,25 @@ def upgrade_downgraded_fix(
 
 
 def registers_by_name(case: Case, action: Any) -> bool:
-    """An M5-downgraded fix DIAGNOSTIC (not the 3D workaround marker),
-    pending or retired ``stale_pending``, whose fix no SOLUTION has registered
-    or on offer, and no newer SOLUTION bears: a ref naming its ACTION_ID
-    registers it, under its own description, on a live turn while the
-    licence holds (#3039 R2). The name is the model's; the engine never
-    infers it from wording (INV-49)."""
-    if (
-        action.action_type != InvestigationActionType.DIAGNOSTIC
-        or not action.downgrade_reason
-        or is_workaround_downgrade(action)
-        or (action.state, action.superseded_reason)
-        not in (("pending", None), ("superseded", "stale_pending"))
-    ):
+    """A fix offered before its cause was established — an M5-downgraded fix
+    DIAGNOSTIC (not the 3D workaround marker), pending or retired
+    ``stale_pending``, or a SOLUTION withdrawn ``license_lost`` (#3382) —
+    whose fix no SOLUTION has registered or on offer, and no newer SOLUTION
+    bears: a ref naming its ACTION_ID registers it, under its own
+    description, on a live turn while the licence holds (#3039 R2). The name
+    is the model's; the engine never infers it from wording (INV-49)."""
+    withdrawn = action.action_type == InvestigationActionType.SOLUTION and (
+        action.state,
+        action.superseded_reason,
+    ) == ("superseded", "license_lost")
+    downgraded = (
+        action.action_type == InvestigationActionType.DIAGNOSTIC
+        and bool(action.downgrade_reason)
+        and not is_workaround_downgrade(action)
+        and (action.state, action.superseded_reason)
+        in (("pending", None), ("superseded", "stale_pending"))
+    )
+    if not (withdrawn or downgraded):
         return False
     identity = fix_identity(action.description)
     actions = case.proposed_actions
@@ -1785,7 +1659,6 @@ def _resolve_fix_identity(
     *,
     holding: bool,
     report_turn: Optional[int] = None,
-    name_withdrawn: bool = False,
 ) -> Optional[tuple[str, str]]:
     """Step 1: the fix identity an acceptance names, and how a refusal would
     describe what its ref names; None once a notice has settled it.
@@ -1820,14 +1693,7 @@ def _resolve_fix_identity(
             f"Rejected stage-gate milestone 'solution_accepted' for case "
             f"{case.case_id}: no pending SOLUTION ProposedAction exists"
         )
-        # A fix withdrawn before its cause was established renders nowhere
-        # else, so the model may have had nothing to name (#3382).
-        withdrawn = unshown_withdrawn_fixes(case) if name_withdrawn else []
-        _add_system_feedback(
-            metadata,
-            NO_PENDING_SOLUTION_NOTICE
-            + (f" {withdrawn_fix_route(withdrawn, limit=1)}" if withdrawn else ""),
-        )
+        _add_system_feedback(metadata, NO_PENDING_SOLUTION_NOTICE)
         return None
     if ref.startswith("new_index_"):
         index = _new_index(ref, entries)
@@ -1852,16 +1718,7 @@ def _resolve_fix_identity(
         return entry.identity, "the fix this response proposes"
     named = next((a for a in case.proposed_actions if a.action_id == ref), None)
     if named is None:
-        # A fix withdrawn before its cause was established renders nowhere,
-        # so the model may have nothing to name (#3382): name it here.
-        withdrawn = unshown_withdrawn_fixes(case) if name_withdrawn else []
-        _refuse_fix_ref(
-            case,
-            metadata,
-            ref,
-            "no action on this case",
-            f" {withdrawn_fix_route(withdrawn, limit=1)}" if withdrawn else "",
-        )
+        _refuse_fix_ref(case, metadata, ref, "no action on this case")
         return None
     proposed = {e.identity for e in entries if e.is_fix} if holding else set()
     return _fix_named_by(case, ref, named, metadata, proposed, report_turn)
@@ -1893,7 +1750,9 @@ def _bearer_registers(
       re-send an earlier bundle downgraded is a report, never silence, #2256);
     - superseded registers only while the M5 license holds now (the mint
       path's predicate), and on a live turn only as a ``reproposal``: one
-      withdrawn ``license_lost`` stays refused (ruled 2026-10-21). A decision
+      withdrawn ``license_lost`` registers by its own ACTION_ID
+      (``registers_by_name``, #3382, superseding the 2026-10-21 ruling's
+      live-turn refusal), and a ref reaching it otherwise is told so. A decision
       ``carried`` through a revision hold registers on the license whatever
       superseded it, since the hold withdraws every pending fix — except one
       withdrawn before the hold began, which ``_register_carried_fix`` refuses
@@ -2090,6 +1949,10 @@ def decide_fix_acceptance(
     if named is not None and registers_by_name(case, named):
         if not _registration_justified(case, metadata):
             return None
+        if named.action_type == InvestigationActionType.SOLUTION:
+            # A withdrawn SOLUTION's mint-time target named the cause that
+            # fell: it is kinded as its verbatim re-proposal would be (#3382).
+            named.target_ids, named.target_named = [], False
         leg = solution_licence_leg(case)
         upgrade_downgraded_fix(case, named, metadata, leg, licence_subject(case, leg))
         _named_fix_target(case, named)
@@ -2102,10 +1965,6 @@ def decide_fix_acceptance(
         metadata,
         holding=held is not None,
         report_turn=report_turn,
-        # A refusal names a withdrawn fix only where the acceptance could
-        # register its re-proposal: a live turn, on the decision's licence.
-        name_withdrawn=held is None
-        and (licensed if licensed is not None else _license_holds(case, metadata)),
     )
     if resolved is None:
         return None

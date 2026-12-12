@@ -813,12 +813,11 @@ def recorded_change_clause(subject: str, turn: int) -> str:
 def _licence_refused_line(params: dict, subject: str) -> str:
     if params["variant"] == "withdrawn":
         return (
-            f"SYSTEM: 'solution_accepted' was not registered: {subject} was "
-            "withdrawn while its root cause was not established, and a withdrawn "
-            "fix does not register by its ACTION_ID. If the user carried it out, "
-            "re-propose it, with its description unchanged, as a SolutionToAdd "
-            "and set solution_accepted with accepted_action_ref new_index_N "
-            "naming it."
+            f"SYSTEM: 'solution_accepted' was not registered: the fix it names "
+            f"is {subject}, withdrawn while its root cause was not established. "
+            "The cause is established now: if the user carried out the fix, set "
+            f"solution_accepted with accepted_action_ref {subject}, which "
+            "registers it as the fix."
         )
     if params["variant"] == "downgraded":
         return (
