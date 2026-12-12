@@ -23,6 +23,7 @@ import pytest
 
 from faultmaven.core.investigation.milestone_engine import stage_gates
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    carries_fix_route,
     decide_fix_acceptance,
     shown_pending_action,
     shown_user_changes,
@@ -36,6 +37,7 @@ from faultmaven.core.investigation.prompts.context_builder.narration_fold import
     NarrationFold,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     CauseState,
     InvestigationActionType,
     ProblemStatus,
@@ -99,9 +101,10 @@ def _ids_reaching_the_model(case) -> dict:
     line = _withdrawn_fixes_line(case, NarrationFold(case))
     shown += [a for a in case.proposed_actions if a.action_id in line]
     for action in shown:
-        reached.setdefault(fix_identity(action.description), set()).add(
-            action.action_id
-        )
+        if carries_fix_route(action):
+            reached.setdefault(fix_identity(action.description), set()).add(
+                action.action_id
+            )
     return reached
 
 
@@ -115,7 +118,12 @@ def _expects_one(case) -> set:
     accepted = {
         fix_identity(a.description)
         for a in case.proposed_actions
-        if a.state == "accepted"
+        if a.state == "accepted" and a.action_type == _SOL
+    }
+    declined = {
+        fix_identity(a.description)
+        for a in case.proposed_actions
+        if a.state == "rejected"
     }
     return {
         identity
@@ -123,6 +131,7 @@ def _expects_one(case) -> set:
         if bearers[-1].superseded_reason == "license_lost"
         and bearers[-1].state == "superseded"
         and identity not in accepted
+        and identity not in declined
     }
 
 
@@ -239,6 +248,27 @@ def _shape_declined_relief_same_words(case):
     _act(case, _MIT, proposed_in_turn=6, state="rejected")
 
 
+def _shape_accepted_mitigation_same_words(case):
+    _act(case, _MIT, state="accepted", proposed_in_turn=2, accepted_in_turn=2)
+    _withdrawn(case, turn=5)
+
+
+def _shape_reported_workaround_same_words(case):
+    _act(
+        case,
+        _DIAG,
+        proposed_in_turn=2,
+        reported_done_in_turn=3,
+        downgrade_reason=NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
+    )
+    _withdrawn(case, turn=5)
+
+
+def _shape_declined_copy(case):
+    _withdrawn(case)
+    _act(case, _DIAG, proposed_in_turn=4, state="rejected", downgrade_reason="M5")
+
+
 _SHAPES = [
     _shape_run_a,
     _shape_unrelated_later_pending,
@@ -255,6 +285,9 @@ _SHAPES = [
     _shape_withdrawn_twice,
     _shape_reported_pushed_out,
     _shape_declined_relief_same_words,
+    _shape_accepted_mitigation_same_words,
+    _shape_reported_workaround_same_words,
+    _shape_declined_copy,
 ]
 
 
@@ -398,4 +431,27 @@ def test_a_registered_fix_pushed_out_of_user_changes_is_still_not_named():
     _act(case, _SOL, state="accepted", proposed_in_turn=2, accepted_in_turn=2)
     _withdrawn(case, turn=4)
     _nine_later_reports(case)
+    assert unshown_withdrawn_fixes(case) == []
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        _shape_same_mitigation_selected,
+        _shape_accepted_mitigation_same_words,
+        _shape_reported_workaround_same_words,
+    ],
+    ids=lambda f: f.__name__[7:],
+)
+def test_a_same_wording_relief_does_not_hide_the_fix(shape):
+    """A MITIGATION or a workaround with the fix's words gives no way to
+    register the fix, so the withdrawal is still named."""
+    case = _identified()
+    shape(case)
+    assert len(unshown_withdrawn_fixes(case)) == 1
+
+
+def test_a_fix_the_user_declined_is_not_named():
+    case = _identified()
+    _shape_declined_copy(case)
     assert unshown_withdrawn_fixes(case) == []

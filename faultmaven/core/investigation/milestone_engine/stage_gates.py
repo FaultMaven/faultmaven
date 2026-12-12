@@ -1363,36 +1363,63 @@ WITHDRAWN_FIXES_MAX = 3
 WITHDRAWN_FIX_DESCRIPTION_CHARS = 300
 
 
+def carries_fix_route(action: Any) -> bool:
+    """The action gives the model a way to register its fix: a SOLUTION, or a
+    fix M5 downgraded to a DIAGNOSTIC (not a workaround), which a ref
+    registers once the licence holds (#3039 R2). A MITIGATION, or a
+    workaround downgrade, with the same words gives none."""
+    return action.action_type == InvestigationActionType.SOLUTION or (
+        action.action_type == InvestigationActionType.DIAGNOSTIC
+        and bool(action.downgrade_reason)
+        and not is_workaround_downgrade(action)
+    )
+
+
 def unshown_withdrawn_fixes(case: Case) -> list:
     """THE rule (#3382, Run A): a fix (``fix_identity``) is named while its
     newest SOLUTION bearer is superseded ``license_lost`` (its offer record:
     withdrawn before its cause was established; a SOLUTION superseded by a
-    re-proposal is the model's own replacement, and names nothing) and no
-    action bearing it is shown to the model this turn (the one
-    ``<pending_action>`` shows, the ``<user_changes>`` rows shown, which
-    carry their own register and re-propose lines) or accepted (registered).
-    Read from the renderers' own selections, never guessed from action
-    states. Each the newest withdrawal's id, in withdrawal order. Callers
-    decide whether the licence holds."""
+    re-proposal is the model's own replacement, and names nothing), no
+    bearer newer than that withdrawal was rejected (the user's decline), and
+    no action bearing it that carries a fix route (``carries_fix_route``) is
+    shown to the model this turn (the one ``<pending_action>`` shows, the
+    ``<user_changes>`` rows shown, which carry their own register and
+    re-propose lines) or registered as a fix (an accepted SOLUTION). Read from
+    the renderers' own selections, never guessed from action states. Each
+    the newest withdrawal's id, in withdrawal order. Callers decide whether
+    the licence holds."""
     actions = case.proposed_actions or []
     rows, _omitted = shown_user_changes(case)
     shown_actions = [a for _turn, a, _registered in rows]
     selected = shown_pending_action(case)
     if selected is not None:
         shown_actions.append(selected)
-    shown = {fix_identity(a.description) for a in shown_actions}
-    shown |= {fix_identity(a.description) for a in actions if a.state == "accepted"}
+    shown = {fix_identity(a.description) for a in shown_actions if carries_fix_route(a)}
+    shown |= {
+        fix_identity(a.description)
+        for a in actions
+        if a.state == "accepted" and a.action_type == InvestigationActionType.SOLUTION
+    }
     solutions: dict = {}
-    for action in actions:
+    for index, action in enumerate(actions):
         if action.action_type == InvestigationActionType.SOLUTION:
-            solutions.setdefault(fix_identity(action.description), []).append(action)
-    named = [
-        bearers[-1]
-        for identity, bearers in solutions.items()
-        if identity not in shown
-        and bearers[-1].state == "superseded"
-        and bearers[-1].superseded_reason == "license_lost"
-    ]
+            solutions.setdefault(fix_identity(action.description), []).append(
+                (index, action)
+            )
+    named = []
+    for identity, bearers in solutions.items():
+        index, newest = bearers[-1]
+        if (
+            identity in shown
+            or newest.state != "superseded"
+            or newest.superseded_reason != "license_lost"
+            or any(
+                a.state == "rejected" and fix_identity(a.description) == identity
+                for a in actions[index + 1 :]
+            )
+        ):
+            continue
+        named.append(newest)
     return sorted(named, key=lambda a: a.superseded_in_turn or 0)
 
 
