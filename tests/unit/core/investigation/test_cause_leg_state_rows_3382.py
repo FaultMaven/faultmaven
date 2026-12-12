@@ -504,3 +504,24 @@ def test_an_unkinded_window_before_a_remediation_never_reads_state_rows():
     assert _eid("pool_log") in subject_index(case).state_rows[root.node_id]
     unkinded = next(w for w in fix_windows(case) if w.fix_turn == 6)
     assert row not in unkinded.confirmed_cause_rows
+
+
+@pytest.mark.parametrize("newer", ["unkinded", "another_root"])
+def test_a_confirmed_window_stays_confirmed_when_a_newer_fix_lands(newer):
+    """A state re-check confirmed the remediation at 6. A newer fix at 9,
+    unkinded or of another root and not yet observed, leaves that window the
+    confirming one: the row still binds, readiness stays READY, and the lists
+    stop naming state rows a new re-check could not confirm through."""
+    case, root, ticket = _stored_case()
+    _remediated(case, root)
+    row = _recheck(case, _eid("pool_log"))
+    assert _verdict(case) == ResolutionReadiness.READY, "premise"
+    if newer == "unkinded":
+        _fix(case, 9, None, [])
+    else:
+        _fix(case, 9, "remediation", ["cn_000000000other"])
+    case.current_turn = 9
+    assert subject_index(case).subject(row) == SUBJECT_CAUSE
+    assert _verdict(case) == ResolutionReadiness.READY
+    _problem, cause = subject_index(case).bindable_rows()
+    assert [e.evidence_id for e in cause] == [ticket.evidence_id]

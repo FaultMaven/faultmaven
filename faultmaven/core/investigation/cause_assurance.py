@@ -661,6 +661,10 @@ class SubjectIndex:
     #: pool root id -> its own state rows (#3382, ``_state_rows``): what a
     #: fix of the root changes, where the cited basis may be a past act.
     state_rows: dict
+    #: The roots whose state rows a NEW re-check could confirm through: those
+    #: the latest cause window's remediation targets. The lists and texts
+    #: name state rows of these roots only (``state_basis_rows``).
+    state_listed: set
     upload_turns: dict
     _bound: dict
 
@@ -827,7 +831,13 @@ class SubjectIndex:
         verdict cites, in the order recorded, the verifying rows excluded: a
         cited row is listed as the cited basis."""
         cited = set().union(*(self.citations.get(n, ()) for n in self.pool_roots))
-        ids = set().union(*self.state_rows.values()) - set(self.verifying) - cited
+        ids = (
+            set().union(
+                *(rows for n, rows in self.state_rows.items() if n in self.state_listed)
+            )
+            - set(self.verifying)
+            - cited
+        )
         return sorted((self.rows[i] for i in ids if i in self.rows), key=_recorded)
 
     def bindable_rows(self) -> tuple[list, list]:
@@ -1182,10 +1192,14 @@ def subject_index(case: "Case") -> SubjectIndex:
         hypothesis_supports={k: frozenset(v) for k, v in hypothesis_supports.items()},
         citations=citations,
         state_rows={},
+        state_listed=set(),
         upload_turns=upload_turns,
         _bound={},
     )
     index.state_rows.update(_state_rows(case, index))
+    fixes = _window_fixes(case)
+    if fixes:
+        index.state_listed.update(fixes[max(fixes)][1])
     return index
 
 
@@ -1194,10 +1208,13 @@ def _state_rows(case: "Case", subjects: SubjectIndex) -> dict:
     changes, so a re-check of one can show the cause gone where the cited
     basis records a past act (a ticket, a person's edit) no check sees gone.
 
-    Only where one can confirm: a root the latest cause window's fix, kinded
-    remediation, targets (S4). Window 0, an unkinded latest fix and a root
-    the fix did not target have none, so every reader there (the subject,
-    the lists, the texts, the unbound feedback) reads the cited basis alone.
+    Only where one can confirm: a root some kinded remediation targets (S4),
+    and each window binds only its own targets' (``cause_targets``), so a
+    window a state re-check confirmed stays confirmed when a newer fix lands.
+    The lists and texts name only the roots the latest window's remediation
+    targets (``state_listed``): where a NEW re-check could confirm. A root no
+    remediation targeted has none, so every reader there (the subject, the
+    lists, the texts, the unbound feedback) reads the cited basis alone.
 
     A state row is a non-engine causal_evidence row (S1) whose node-axis
     SUPPORTS links include the root, and all land on standing ROOT nodes of
@@ -1210,10 +1227,8 @@ def _state_rows(case: "Case", subjects: SubjectIndex) -> dict:
     earlier one included, is no state a fix changed. Only a root whose
     verdict cites a row has any: an uncited pool root binds nothing
     (#2557)."""
-    fixes = _window_fixes(case)
-    if not fixes:
-        return {}
-    _kinded, targets = fixes[max(fixes)]  # an unkinded fix carries none
+    # An unkinded window carries no targets.
+    targets = {t for _kinded, ts in _window_fixes(case).values() for t in ts}
     nodes = getattr(case, "causal_nodes", None) or {}
     roots = [
         n for n in subjects.pool_roots if subjects.citations.get(n) and n in targets
