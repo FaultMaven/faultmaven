@@ -1,0 +1,421 @@
+"""A post-fix cause re-check also binds through the root's own state rows
+(#3382, amending the #2557 strict-citation rule).
+
+The terminal verdict cites how the root state came to be (#2036 D6). When
+that is a past act (a ticket, a person's edit), the cited row is a record of
+the act, which no check can see "gone": in the stored case
+(``case_8889fae2d03d``) the root's verdict cited only the 2024 change ticket,
+the user applied the fix and the problem went, and no honest re-check could
+confirm the cause, so the case ran to the reply limit with no resolve offer.
+
+A re-check therefore also binds when it names one of the root's own STATE
+rows: a non-engine causal_evidence row whose node SUPPORTS links all land on
+the standing root of that one cause (no rung, no deepened-past root),
+observed before the fix of the window reading it, and only in a window
+kinded remediation whose targets include the root. Window 0, an unkinded
+window and an interception keep the cited-basis-only read.
+
+The fixture mirrors the stored case: the root (the local unit's ExecStart
+names a path the package no longer installs) SUPPORTS-linked to three state
+rows, its verdict citing a ticket row linked neutral.
+"""
+
+import pytest
+
+from faultmaven.core.investigation.cause_assurance import (
+    FIX_FAILED,
+    FIX_SUCCEEDED,
+    SUBJECT_CAUSE,
+    SUBJECT_UNBOUND,
+    confirm_root_from_resolution_absence,
+    fix_windows,
+    subject_index,
+)
+from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    _flag_unbound_post_fix_rows,
+)
+from faultmaven.core.investigation.terminal_transitions import (
+    ResolutionReadiness,
+    assess_resolution_readiness,
+    resolution_record_lines,
+)
+from faultmaven.modules.case.contracts import (
+    CausalEdge,
+    CausalNode,
+    CauseState,
+    EvidenceCategory,
+    EvidenceStance,
+    InvestigationActionType,
+    NodeEvidenceLink,
+    NodeState,
+    NodeType,
+    ProposedAction,
+    ValidationMethod,
+)
+from tests.unit.core.investigation.narrated import narrated, recheck_texts
+from tests.unit.core.investigation.test_cause_leg_cited_basis_2557 import (
+    _mirror as _approle_mirror,
+)
+from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
+    _ROOT_ID,
+    VERIFYING_ID,
+    _eid,
+    _identified_case,
+    _recompute_at,
+    _row,
+)
+from tests.utils import terminal_verdict
+
+pytestmark = pytest.mark.unit
+
+_CAUSAL = EvidenceCategory.CAUSAL_EVIDENCE
+_CAUSE_GONE = EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE
+_GONE = EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+_PRESENT = EvidenceCategory.SYMPTOM_EVIDENCE
+
+_RUNG_ID = "cn_000000003382"
+
+
+def _link(node, row, stance=EvidenceStance.SUPPORTS, turn=4):
+    node.evidence_links.append(
+        NodeEvidenceLink(
+            evidence_id=row.evidence_id,
+            stance=stance,
+            reasoning="bears on it",
+            linked_at_turn=turn,
+        )
+    )
+
+
+def _stored_case():
+    """The root, its two state rows from the base fixture (SUPPORTS-linked to
+    it alone), and the ticket its verdict cites (linked neutral): the past act
+    the state came from. Identified at 5."""
+    case, root, hyp = _identified_case()
+    ticket = _row(
+        "ticket",
+        _CAUSAL,
+        4,
+        "CHG-12804 (2024): copied the packaged unit to /etc/systemd/system by hand",
+    )
+    case.evidence.append(ticket)
+    _link(root, ticket, EvidenceStance.NEUTRAL)
+    root.metadata.update(terminal_verdict(ticket.evidence_id))
+    _recompute_at(case, 5)
+    assert case.progress.cause_state == CauseState.IDENTIFIED, "premise"
+    subjects = subject_index(case)
+    assert subjects.pool_roots == {root.node_id}, "premise: the pool"
+    assert subjects.citations[root.node_id] == {ticket.evidence_id}, "premise"
+    return case, root, ticket
+
+
+def _fix(case, turn, kind, targets) -> ProposedAction:
+    action = ProposedAction(
+        case_id=case.case_id,
+        action_type=InvestigationActionType.SOLUTION,
+        description="set ExecStart to the installed binary, reload, restart",
+        proposed_in_turn=turn - 1,
+        accepted_in_turn=turn,
+        state="accepted",
+        target_ids=list(targets),
+        fix_kind=kind,
+    )
+    case.proposed_actions.append(action)
+    case.progress.solution_accepted = True
+    return action
+
+
+def _gone(case, turn=7):
+    case.evidence.append(
+        _row("gone", _GONE, turn, "target health=up; service active (running)")
+    )
+
+
+def _recheck(case, named, turn=7, label="recheck"):
+    row = _row(label, _CAUSE_GONE, turn, "the unit now names /usr/bin", rechecks=named)
+    case.evidence.append(row)
+    case.current_turn = turn
+    return row
+
+
+def _remediated(case, root):
+    _fix(case, 6, "remediation", [root.node_id])
+    _gone(case)
+
+
+def _verdict(case):
+    return assess_resolution_readiness(case).verdict
+
+
+# ---------------------------------------------------------------------------
+# 1. The stored case: a re-check of the root's state confirms the cause
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("label", ["pool_log", "pool_metric"])
+def test_a_recheck_of_a_state_row_confirms_the_cause(label):
+    case, root, _ticket = _stored_case()
+    _remediated(case, root)
+    row = _recheck(case, _eid(label))
+
+    assert subject_index(case).subject(row) == SUBJECT_CAUSE
+    window = fix_windows(case)[-1]
+    assert row in window.confirmed_cause_rows and window.state == FIX_SUCCEEDED
+    assert recheck_texts(case) == [(row, None)]
+    assert _verdict(case) == ResolutionReadiness.READY
+
+
+def test_a_recheck_of_the_cited_ticket_still_confirms():
+    case, root, ticket = _stored_case()
+    _remediated(case, root)
+    row = _recheck(case, ticket.evidence_id)
+    assert row in fix_windows(case)[-1].confirmed_cause_rows
+    assert _verdict(case) == ResolutionReadiness.READY
+
+
+def test_the_bindable_rows_list_the_state_rows_before_the_cited_basis():
+    case, _root, ticket = _stored_case()
+    _problem, cause = subject_index(case).bindable_rows()
+    assert [e.evidence_id for e in cause] == [
+        _eid("pool_log"),
+        _eid("pool_metric"),
+        ticket.evidence_id,
+    ]
+    assert subject_index(case).state_rows[_ROOT_ID] == {
+        _eid("pool_log"),
+        _eid("pool_metric"),
+    }
+
+
+def test_an_unbound_recheck_is_told_the_state_rows_and_the_basis():
+    """A re-check naming the root's consequence (linked to a rung as well)
+    binds to nothing; the feedback names what would: the root's state rows
+    first, then the cited basis."""
+    case, root, ticket = _stored_case()
+    _remediated(case, root)
+    consequence = _row("consequence", _CAUSAL, 4, "checkout pods restart")
+    case.evidence.append(consequence)
+    rung = CausalNode(
+        node_id=_RUNG_ID,
+        statement="the pool starves",
+        node_type=NodeType.INTERMEDIATE,
+        node_state=NodeState.VALIDATED,
+        validation_method=ValidationMethod.EMPIRICAL,
+        belief=0.9,
+        actionable=False,
+        generated_at_turn=3,
+    )
+    case.causal_nodes[_RUNG_ID] = rung
+    case.causal_edges.append(
+        CausalEdge(cause_node_id=root.node_id, effect_node_id=_RUNG_ID)
+    )
+    _link(root, consequence)
+    _link(rung, consequence)
+    row = _recheck(case, consequence.evidence_id)
+
+    assert subject_index(case).subject(row) == SUBJECT_UNBOUND
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+    meta: dict = {}
+    assert _flag_unbound_post_fix_rows(case, meta)
+    text = "\n".join(narrated(case, meta))
+    assert (
+        f"causal_absence rows: one of {_eid('pool_log')}, {_eid('pool_metric')} "
+        f"(the root cause's state) or {ticket.evidence_id} (the cited basis of "
+        "the root cause)."
+    ) in text
+
+
+def test_the_uncited_why_names_the_state_rows_then_the_basis():
+    """A state re-check under an unkinded fix is inside its window but cannot
+    confirm: its why names the root's state rows, then the cited basis."""
+    case, _root, ticket = _stored_case()
+    _fix(case, 6, None, [])
+    _gone(case)
+    row = _recheck(case, _eid("pool_log"))
+    assert recheck_texts(case) == [
+        (
+            row,
+            "it re-checks a row the root's verdict does not cite; name one of "
+            f"{_eid('pool_log')}, {_eid('pool_metric')} (the root's state) or "
+            f"{ticket.evidence_id} (the cited basis)",
+        )
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 2. What a state row is not (S2): a row a rung or a deepened-past root shares
+# ---------------------------------------------------------------------------
+
+
+def test_a_row_also_linked_to_a_rung_is_no_state_row():
+    case, root, _ticket = _stored_case()
+    rung = CausalNode(
+        node_id=_RUNG_ID,
+        statement="the pool starves",
+        node_type=NodeType.INTERMEDIATE,
+        node_state=NodeState.VALIDATED,
+        validation_method=ValidationMethod.EMPIRICAL,
+        belief=0.9,
+        actionable=False,
+        generated_at_turn=3,
+    )
+    case.causal_nodes[_RUNG_ID] = rung
+    _link(rung, case.evidence[1])  # pool_log
+    assert subject_index(case).state_rows[_ROOT_ID] == {_eid("pool_metric")}
+    _remediated(case, root)
+    row = _recheck(case, _eid("pool_log"))
+    assert subject_index(case).subject(row) == SUBJECT_UNBOUND
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+@pytest.mark.parametrize("which", ["relief", "consequence"])
+def test_the_approle_relief_and_consequence_stay_unbound(which):
+    """#2557's stored case: the relief read-back and the login failure are each
+    also linked to the deepened-past secret_id root, so neither is a state
+    row of the final root, and a re-check of either still confirms nothing."""
+    case, final, relief, login, ttl = _approle_mirror()
+    assert subject_index(case).state_rows[final.node_id] == {ttl.evidence_id}
+    _fix(case, 6, "remediation", [final.node_id])
+    case.evidence.append(_row("gone_ar", _GONE, 7, "503s at 0.0/s"))
+    row = _recheck(case, (relief if which == "relief" else login).evidence_id, 8)
+    assert subject_index(case).subject(row) == SUBJECT_UNBOUND
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+# ---------------------------------------------------------------------------
+# 3. Where a state row binds (S3, S4)
+# ---------------------------------------------------------------------------
+
+
+def test_a_root_only_row_observed_at_the_fix_turn_does_not_confirm():
+    """A read-back recorded with the fix (the relief's own result) is linked to
+    the root alone, but its data is not from before the fix: a re-check of it
+    stays in the window and confirms nothing (S3)."""
+    case, root, _ticket = _stored_case()
+    _fix(case, 6, "remediation", [root.node_id])
+    readback = _row("readback", _CAUSAL, 6, "service active after the restart")
+    case.evidence.append(readback)
+    _link(root, readback, turn=6)
+    _gone(case)
+    row = _recheck(case, readback.evidence_id)
+    window = fix_windows(case)[-1]
+    assert row not in window.confirmed_cause_rows
+    assert window.state != FIX_SUCCEEDED
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+def test_an_interception_never_confirms_through_a_state_row():
+    case, _root, _ticket = _stored_case()
+    _fix(case, 6, "interception", [])
+    _gone(case)
+    _recheck(case, _eid("pool_log"))
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+def test_window_zero_never_confirms_through_a_state_row():
+    """No dated fix: the state re-check may be a diagnosis-time exclusion."""
+    case, _root, _ticket = _stored_case()
+    _gone(case)
+    _recheck(case, _eid("pool_log"))
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+def test_an_unkinded_fix_never_confirms_through_a_state_row():
+    case, _root, _ticket = _stored_case()
+    _fix(case, 6, None, [])
+    _gone(case)
+    row = _recheck(case, _eid("pool_log"))
+    assert row not in fix_windows(case)[-1].confirmed_cause_rows
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+def test_a_fix_of_another_root_never_confirms_through_this_roots_state():
+    case, _root, _ticket = _stored_case()
+    other = CausalNode(
+        node_id="cn_00000000338b",
+        statement="the pgbouncer pool is too small",
+        node_type=NodeType.ROOT,
+        node_state=NodeState.CANDIDATE,
+        validation_method=ValidationMethod.NONE,
+        belief=0.3,
+        actionable=True,
+        generated_at_turn=3,
+    )
+    case.causal_nodes[other.node_id] = other
+    _fix(case, 6, "remediation", [other.node_id])
+    _gone(case)
+    row = _recheck(case, _eid("pool_log"))
+    assert row not in fix_windows(case)[-1].confirmed_cause_rows
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+# ---------------------------------------------------------------------------
+# 4. A state re-check can still fail the fix
+# ---------------------------------------------------------------------------
+
+
+def test_a_state_recheck_then_the_problem_seen_again_fails_the_window():
+    case, root, _ticket = _stored_case()
+    _fix(case, 6, "remediation", [root.node_id])
+    _recheck(case, _eid("pool_log"))
+    case.evidence.append(
+        _row("again", _PRESENT, 8, "checkout returns 503 again", rechecks=VERIFYING_ID)
+    )
+    case.current_turn = 8
+    window = fix_windows(case)[-1]
+    assert window.state == FIX_FAILED
+    assert window.disconfirms_cause
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+def test_the_residual_a_root_only_relief_row_before_the_fix_binds():
+    """INV-48's residual for #3382: nothing judges what a row says, so a relief
+    read-back linked to the root alone and observed before the remediation
+    is one of its state rows, and a re-check of it confirms, as ruled."""
+    case, root, _ticket = _stored_case()
+    readback = _row("early_readback", _CAUSAL, 5, "service active after a restart")
+    case.evidence.append(readback)
+    _link(root, readback, turn=5)
+    _remediated(case, root)
+    row = _recheck(case, readback.evidence_id)
+    assert row in fix_windows(case)[-1].confirmed_cause_rows
+    assert _verdict(case) == ResolutionReadiness.READY
+
+
+def test_a_state_confirmation_reaches_the_record_lines_and_the_stamp():
+    """Past READY, the readers of a confirmed row bind it the same way: the
+    offer's record line names the root, and the confirm-stamp at the RESOLVED
+    handshake links the row to it."""
+    case, root, _ticket = _stored_case()
+    _remediated(case, root)
+    row = _recheck(case, _eid("pool_log"))
+    assert _verdict(case) == ResolutionReadiness.READY, "premise"
+    assert subject_index(case).addresses(row, {root.node_id})
+    lines = resolution_record_lines(case)
+    assert root.statement[:40] in lines and "no root cause on record" not in lines
+    assert confirm_root_from_resolution_absence(case)
+    assert row.evidence_id in {
+        link.evidence_id
+        for link in root.evidence_links
+        if link.stance == EvidenceStance.SUPPORTS
+    }
+
+
+def test_an_earlier_fix_is_not_confirmed_by_a_state_row_observed_after_it():
+    """Two remediations of the root, at 6 and 10. A root-only row observed at
+    7 is a state row for the fix at 10, but its data is the first fix's
+    read-back: a re-check of it at 8 confirms nothing in that fix's window
+    (S3, read per window)."""
+    case, root, _ticket = _stored_case()
+    _fix(case, 6, "remediation", [root.node_id])
+    between = _row("between", _CAUSAL, 7, "unit reloaded after the first edit")
+    case.evidence.append(between)
+    _link(root, between, turn=7)
+    _gone(case, turn=8)
+    row = _recheck(case, between.evidence_id, turn=8)
+    _fix(case, 10, "remediation", [root.node_id])
+    case.current_turn = 10
+    assert between.evidence_id in subject_index(case).state_rows[root.node_id]
+    first = next(w for w in fix_windows(case) if w.fix_turn == 6)
+    assert row not in first.confirmed_cause_rows
+    assert first.state != FIX_SUCCEEDED

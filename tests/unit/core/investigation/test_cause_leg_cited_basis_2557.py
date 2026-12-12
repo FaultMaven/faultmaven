@@ -10,7 +10,10 @@ it confirms nothing — on the confirmation read and on a kinded window's
 SUCCEEDED read alike. The window reads that FAIL a fix (M6's pair, window 0's
 relapse) keep binding through the SUPPORTS links, so a relief-row re-check can
 still fail the fix. The model is told which rows are the cited basis; the user
-is asked for the fix's state at the root, with no row ids.
+is asked for the fix's state at the root, with no row ids. In a remediation
+of the root, a re-check of one of its own state rows confirms as well
+(#3382, ``test_cause_leg_state_rows_3382.py``): here only the TTL row, which
+is also the cited basis.
 
 The fixture mirrors the stored case (``case_34c150b5cab6``): the chain
 deepened twice (certificate expired → the AppRole secret_id expired → nothing
@@ -479,11 +482,14 @@ def test_the_schema_tells_the_model_to_name_the_cited_basis():
     states the rule the feedback enforces."""
     description = EvidenceToAdd.model_fields["rechecks"].description
     assert "terminal verdict cites (the cited basis)" in description
+    # The root's own state rows bind too (#3382).
+    assert "a row that showed the root cause's state" in description
     assert (
         "An observation naming no row confirms and disconfirms nothing" in description
     )
     assert (
-        "does not cite confirms nothing, though it can show a fix failed" in description
+        "another row of the cause confirms nothing, though it can show a fix failed"
+        in description
     )
     assert "supports the root cause alone" not in description
 
@@ -1171,8 +1177,11 @@ def test_six_pending_uncited_rows_cut_no_need_and_name_the_basis_once():
     assert block.count(f"it {_UNCITED}") == 6, "premise: six rows, each says why"
     assert cap_fix_verification_block(block, TokenBudget(100000)) == block
     assert block.count("[eneed_") == 5
-    for row in basis:
-        assert block.count(row.evidence_id) == 1
+    # The re-verdict cites five new rows, so ``ttl`` (linked to the final root
+    # alone, before the fix) is now its own state row (#3382). It leads the
+    # list of five, which then holds the first four of the basis.
+    for evidence_id in [_eid("ttl"), *(row.evidence_id for row in basis[:4])]:
+        assert block.count(evidence_id) == 1
     assert len(re.findall(r"ev_[0-9a-f]{12}", block)) <= 12
 
 

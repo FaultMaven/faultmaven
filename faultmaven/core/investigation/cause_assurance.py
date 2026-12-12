@@ -657,6 +657,9 @@ class SubjectIndex:
     hypothesis_supports: dict
     #: node id -> the rows its terminal verdict cites (the cited basis, D6).
     citations: dict
+    #: pool root id -> its own state rows (#3382, ``_state_rows``): what a
+    #: fix of the root changes, where the cited basis may be a past act.
+    state_rows: dict
     upload_turns: dict
     _bound: dict
 
@@ -677,7 +680,13 @@ class SubjectIndex:
         return turn
 
     def cause_targets(
-        self, evidence_id: str, windows: bool = False, roots=None, *, cited=None
+        self,
+        evidence_id: str,
+        windows: bool = False,
+        roots=None,
+        *,
+        cited=None,
+        states: bool = True,
     ) -> frozenset:
         """What a cause observation naming ``evidence_id`` re-observes, or
         empty when it binds to none (always for an absence row: absence rows
@@ -691,6 +700,12 @@ class SubjectIndex:
         citation alone, and for the cluster when one member cites it (#2557).
         A pool citing no row binds nothing until the verdict is re-sent. A
         rootless hypothesis binds as before (it has no verdict to cite).
+        With ``states`` (the default) a row also binds to the pool roots whose
+        own state rows hold it (``state_rows``, #3382): the cited basis may
+        record a past act, which no check sees gone. Where a state row may
+        CONFIRM is the window's call (a remediation of the root, observed
+        before its fix): ``fix_windows`` and ``cause_recheck_status``;
+        ``states=False`` is the cited basis alone (``binds_by_state_only``).
 
         On a WINDOW read the row binds to the ROOT nodes it supports, when
         they are one cause and touch ``roots``. Only node-axis SUPPORTS
@@ -701,7 +716,12 @@ class SubjectIndex:
         certificate) does not show the cause gone (#2036, c1021-1)."""
         if cited is None:
             cited = roots is None and not windows
-        key = (evidence_id, windows if roots is None else frozenset(roots), cited)
+        key = (
+            evidence_id,
+            windows if roots is None else frozenset(roots),
+            cited,
+            states,
+        )
         if key in self._bound:
             return self._bound[key]
         target = self.rows.get(evidence_id)
@@ -717,7 +737,10 @@ class SubjectIndex:
                 roots = self.window_roots if windows else self.pool_roots
             if roots and cited:
                 citing = frozenset(
-                    n for n in self.pool_roots if evidence_id in self.citations[n]
+                    n
+                    for n in self.pool_roots
+                    if evidence_id in self.citations[n]
+                    or (states and evidence_id in self.state_rows.get(n, ()))
                 )
                 if citing & roots or (
                     citing and _one_cause(self.case, citing | frozenset(roots))
@@ -738,7 +761,9 @@ class SubjectIndex:
         self._bound[key] = bound
         return bound
 
-    def subject(self, row, windows: bool = False, roots=None, *, cited=None) -> str:
+    def subject(
+        self, row, windows: bool = False, roots=None, *, cited=None, states=True
+    ) -> str:
         """What ``row`` observes: ``SUBJECT_PROBLEM``, ``SUBJECT_CAUSE`` or
         ``SUBJECT_UNBOUND``.
 
@@ -754,7 +779,7 @@ class SubjectIndex:
           stored unbound when the turn records it
           (``response_application._record_rechecks``).
 
-        ``roots`` and ``cited`` bind it as ``cause_targets`` does."""
+        ``roots``, ``cited`` and ``states`` bind it as ``cause_targets`` does."""
         target_id = getattr(row, "rechecks_evidence_id", None)
         if (
             not isinstance(target_id, str)
@@ -766,7 +791,7 @@ class SubjectIndex:
         if category in _PROBLEM_OBSERVATIONS:
             return SUBJECT_PROBLEM if target_id in self.verifying else SUBJECT_UNBOUND
         if category == EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE and (
-            self.cause_targets(target_id, windows, roots, cited=cited)
+            self.cause_targets(target_id, windows, roots, cited=cited, states=states)
         ):
             return SUBJECT_CAUSE
         return SUBJECT_UNBOUND
@@ -782,20 +807,45 @@ class SubjectIndex:
             target & roots or _one_cause(self.case, target | roots)
         )
 
+    def binds_by_state_only(self, row, roots=None) -> bool:
+        """Whether cause-bound ``row`` binds through a root's state rows alone
+        (#3382): what it names is no row the pool's verdicts cite."""
+        named = getattr(row, "rechecks_evidence_id", None)
+        return isinstance(named, str) and not self.cause_targets(
+            named, roots=roots, cited=True if roots is not None else None, states=False
+        )
+
+    def state_basis_rows(self) -> list:
+        """The pool roots' own state rows (``state_rows``) that no pool
+        verdict cites, in the order recorded, the verifying rows excluded: a
+        cited row is listed as the cited basis."""
+        cited = set().union(*(self.citations.get(n, ()) for n in self.pool_roots))
+        ids = set().union(*self.state_rows.values()) - set(self.verifying) - cited
+        return sorted((self.rows[i] for i in ids if i in self.rows), key=_recorded)
+
     def bindable_rows(self) -> tuple[list, list]:
         """The rows a re-check could name and bind to, against the
         confirmation pool: the verifying rows in their recorded order, and
-        the cited basis of its roots (``cause_targets``) in the order
-        recorded. The narrowed re-verification checklist and the unbound-row
-        feedback both render this."""
+        for the cause the roots' own state rows (#3382), then the rest of the
+        cited basis (``cause_targets``), each in the order recorded. The
+        narrowed re-verification checklist and the unbound-row feedback both
+        render this."""
         problem = [self.rows[i] for i in self.verifying if i in self.rows]
-        cause = [
+        state = self.state_basis_rows()
+        listed = {e.evidence_id for e in state}
+        cited = [
             row
             for evidence_id, row in self.rows.items()
-            if evidence_id not in self.verifying and self.cause_targets(evidence_id)
+            if evidence_id not in self.verifying
+            and evidence_id not in listed
+            and self.cause_targets(evidence_id, states=False)
         ]
-        order = lambda row: getattr(row, "collected_at_turn", 0) or 0  # noqa: E731
-        return problem, sorted(cause, key=order)
+        return problem, [*state, *sorted(cited, key=_recorded)]
+
+
+def _recorded(row) -> int:
+    """A row's ``collected_at_turn``, 0 when unset: the order rows are listed."""
+    return getattr(row, "collected_at_turn", 0) or 0
 
 
 @lru_cache(maxsize=4096)
@@ -1101,29 +1151,84 @@ def subject_index(case: "Case") -> SubjectIndex:
         )
         for node_id, node in (getattr(case, "causal_nodes", None) or {}).items()
     }
-    return SubjectIndex(
+    rows = {
+        e.evidence_id: e
+        for e in (getattr(case, "evidence", None) or [])
+        if getattr(e, "evidence_id", None)
+        and getattr(e, "collected_by", None) != ENGINE_EVIDENCE_AUTHOR
+    }
+    supports = {k: frozenset(v) for k, v in node_supports.items()}
+    upload_turns = {
+        f.file_id: f.uploaded_at_turn
+        for f in (getattr(case, "uploaded_files", None) or [])
+    }
+    index = SubjectIndex(
         case=case,
-        rows={
-            e.evidence_id: e
-            for e in (getattr(case, "evidence", None) or [])
-            if getattr(e, "evidence_id", None)
-            and getattr(e, "collected_by", None) != ENGINE_EVIDENCE_AUTHOR
-        },
+        rows=rows,
         verifying=tuple(
             dict.fromkeys(getattr(pv, "verifying_evidence_ids", None) or ())
         ),
         pool_roots=pool_roots,
         window_roots=window_roots,
         pool_hypotheses=pool_hypotheses,
-        node_supports={k: frozenset(v) for k, v in node_supports.items()},
+        node_supports=supports,
         hypothesis_supports={k: frozenset(v) for k, v in hypothesis_supports.items()},
         citations=citations,
-        upload_turns={
-            f.file_id: f.uploaded_at_turn
-            for f in (getattr(case, "uploaded_files", None) or [])
-        },
+        state_rows={},
+        upload_turns=upload_turns,
         _bound={},
     )
+    index.state_rows.update(_state_rows(case, index))
+    return index
+
+
+def _state_rows(case: "Case", subjects: SubjectIndex) -> dict:
+    """Each citing pool root's own STATE rows (#3382): what a fix of the root
+    changes, so a re-check of one can show the cause gone where the cited
+    basis records a past act (a ticket, a person's edit) no check sees gone.
+
+    A state row is a non-engine causal_evidence row (S1) whose node-axis
+    SUPPORTS links include the root, and all land on standing ROOT nodes of
+    that one cause (S2): a link to a rung, the PROBLEM node or a root a chain
+    was deepened past (``deepened_past_root_ids``) makes it a row about the
+    consequence or a superseded cause, which #2557 keeps out (the relief's
+    read-back and the consequence of its stored case are each linked to a
+    deepened-past root). Its data was observed before the root's latest
+    remediation (S3, ``fix_windows`` reads it per window): a read-back of the
+    fix is no state the fix changed. Only a root whose verdict cites a row
+    has any: an uncited pool root binds nothing (#2557). Where a state row
+    may confirm is the window's call (``fix_windows``)."""
+    nodes = getattr(case, "causal_nodes", None) or {}
+    citing = [n for n in subjects.pool_roots if subjects.citations.get(n)]
+    if not citing:
+        return {}
+    deepened = deepened_past_root_ids(case)
+    latest_fix: dict = {}
+    for a in _dated_fixes(case):
+        if _is_remediation(a):
+            for target in getattr(a, "target_ids", None) or ():
+                latest_fix[target] = max(
+                    latest_fix.get(target, a.accepted_in_turn), a.accepted_in_turn
+                )
+    out = {}
+    for root in citing:
+        before = latest_fix.get(root)
+        out[root] = frozenset(
+            evidence_id
+            for evidence_id, linked in subjects.node_supports.items()
+            if root in linked
+            and evidence_id in subjects.rows
+            and subjects.rows[evidence_id].category == EvidenceCategory.CAUSAL_EVIDENCE
+            and all(
+                n in nodes and nodes[n].node_type == NodeType.ROOT and n not in deepened
+                for n in linked
+            )
+            and _one_cause(case, linked)
+            and (
+                before is None or subjects.observed(subjects.rows[evidence_id]) < before
+            )
+        )
+    return out
 
 
 def observation_subject(case: "Case", row) -> str:
@@ -1355,6 +1460,15 @@ def cause_recheck_status(
             or e.evidence_id in {r.evidence_id for r in window.cause_rows}
         ):
             why = RecheckWhy(RecheckReason.UNCITED, uncited=uncited)
+        elif (
+            bound
+            and e not in window.confirmed_cause_rows
+            and subjects.binds_by_state_only(e)
+        ):
+            # A state row confirms only in a remediation of its root, from
+            # data before the fix (#3382): elsewhere it is a row the verdict
+            # does not cite.
+            why = RecheckWhy(RecheckReason.UNCITED, uncited=uncited)
         elif window.kind is not None and e not in window.confirmed_cause_rows:
             why = RecheckWhy(RecheckReason.OTHER_CAUSE, window.fix_turn)
         out.append((e, why))
@@ -1368,8 +1482,12 @@ def uncited_recheck(subjects: "SubjectIndex") -> UncitedRecheck:
         return UncitedRecheck(kind=UncitedKind.NO_ROOT)
     _problem, cause = subjects.bindable_rows()
     if cause:
+        state = {e.evidence_id for e in subjects.state_basis_rows()}
+        shown = [e.evidence_id for e in cause[:5]]
         return UncitedRecheck(
-            kind=UncitedKind.CITED, cited_row_ids=[e.evidence_id for e in cause[:5]]
+            kind=UncitedKind.CITED,
+            cited_row_ids=[i for i in shown if i not in state],
+            state_row_ids=[i for i in shown if i in state],
         )
     return UncitedRecheck(kind=UncitedKind.NO_CITATION)
 
@@ -1856,7 +1974,15 @@ def fix_windows(
         if kinded:
             own = nodes.keys() & set(targets)
             observed_rows = bound_to(fell | own, shell)
-            confirmed_cause_rows = bound_to(confirming, shell, cited=True)
+            # A re-check of a target's state row confirms only when that row's
+            # data predates this fix (#3382, S3): a read-back of the fix
+            # itself shows no state it changed.
+            confirmed_cause_rows = tuple(
+                e
+                for e in bound_to(confirming, shell, cited=True)
+                if not subjects.binds_by_state_only(e, confirming)
+                or subjects.observed(subjects.rows[e.rechecks_evidence_id]) < fix_turn
+            )
         else:
             own = {n for n, at in fell_at.items() if at >= (fix_turn or 0)}
             observed_rows = tuple(
@@ -1864,11 +1990,13 @@ def fix_windows(
                 for category, subject, turn, e in bound
                 if subject == SUBJECT_CAUSE and shell.holds(turn)
             )
+            # Window 0 and an unkinded fix name no cause they were run
+            # against, so only the cited basis confirms them (#3382, S4).
             confirmed_cause_rows = tuple(
                 e
                 for e in absence
                 if shell.holds(subjects.observed(e))
-                and subjects.subject(e) == SUBJECT_CAUSE
+                and subjects.subject(e, states=False) == SUBJECT_CAUSE
             )
         # A row its own roots cite is inside it, also once they fall (#2557).
         cause_rows = merged(

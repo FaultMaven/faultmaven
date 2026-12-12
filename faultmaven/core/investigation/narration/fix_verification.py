@@ -225,9 +225,10 @@ def _attempt_lines(attempts, content, fresh) -> list[str]:
 
 
 def _cited_basis_clause(outcome, attempts, fresh, status) -> str:
-    """The rows a re-check confirms the cause through (#2557), so the model asks
-    for those, not for the relief: only where a re-check can count (a fix of
-    the cause on record, its window not FAILED, the cause not held open), and
+    """The rows a re-check confirms the cause through, so the model asks for
+    those, not for the relief: the root's own state rows first (#3382), then
+    the cited basis (#2557). Only where a re-check can count (a fix of the
+    cause on record, its window not FAILED, the cause not held open), and
     not when a pending row's why already names them."""
     basis = outcome.bindable.cause_row_ids
     if (
@@ -239,7 +240,12 @@ def _cited_basis_clause(outcome, attempts, fresh, status) -> str:
         or any(basis[0] in why for _row, why in status[:MAX_IDS])
     ):
         return ""
-    return "; the cited basis to re-check: " + _ids(basis)
+    state = [i for i in basis if i in outcome.bindable.state_row_ids]
+    cited = [i for i in basis if i not in outcome.bindable.state_row_ids]
+    if not state:
+        return "; the cited basis to re-check: " + _ids(cited)
+    tail = f", or the cited basis: {_ids(cited)}" if cited else ""
+    return "; re-check the root's state: " + _ids(state) + tail
 
 
 def _leg_lines(outcome, attempts, fresh) -> list[str]:

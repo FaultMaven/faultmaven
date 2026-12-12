@@ -584,9 +584,18 @@ def unbound_lines(
     uncited = [u.evidence_id for u in rows if u.uncited][:5]
     unnamed = [u.evidence_id for u in rows if not u.uncited][:5]
     problem_ids = ", ".join(params["problem_row_ids"][:5])
-    cause_ids = ", ".join(params["cause_row_ids"][:5])
+    shown = params["cause_row_ids"][:5]
+    cause_ids = ", ".join(shown)
+    # The root's own state rows lead the list (#3382); a param recorded
+    # before them reads as none.
+    state = [i for i in shown if i in params.get("state_row_ids", ())]
+    cited = ", ".join(i for i in shown if i not in state)
     why = params["why"]
-    if cause_ids:
+    if state:
+        cause_text = f"one of {', '.join(state)} (the root cause's state)" + (
+            f" or {cited} (the cited basis of the root cause)." if cited else "."
+        )
+    elif cause_ids:
         cause_text = f"one of {cause_ids} (the cited basis of the root cause)."
     elif params["pool_roots"]:
         cause_text = (

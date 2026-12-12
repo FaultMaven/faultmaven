@@ -1953,7 +1953,8 @@ being confirmed — any author, any confidence. A hedged self-claimed failed
 fix neither demotes the root nor counts against it (§7.2, #2106), but the top
 grade is never minted from a row recorded at-or-before it; only the user's strictly-newer post-refute
 gone⇒gone completes `CONFIRMED`. The candidates are bound rows naming the
-cited basis of the cause being confirmed (#1906 D1; #2557, INV-48): a row
+cited basis of the cause being confirmed, or, in a remediation of it, one of
+its own state rows (#1906 D1; #2557, #3382, INV-48): a row
 re-checking one the root's verdict does not cite, one SUPPORTS-linked to an
 intermediate rung among them, binds to no cause, however worded — the
 reversal of the stance `test_absence_bearing_calibration` pinned

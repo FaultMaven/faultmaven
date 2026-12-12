@@ -94,10 +94,21 @@ def no_window_text(window: NoConfirmingWindow) -> str:
 
 
 def uncited_text(uncited: UncitedRecheck) -> str:
-    """Why a window-bound cause re-check confirms nothing, naming the cited
-    basis to re-check (#2557)."""
+    """Why a window-bound cause re-check confirms nothing, naming the rows to
+    re-check: the root's own state rows first (#3382), then the cited basis
+    (#2557)."""
     if uncited.kind == UncitedKind.NO_ROOT:
         return "no root cause is identified to confirm"
+    if uncited.kind == UncitedKind.CITED and uncited.state_row_ids:
+        basis = (
+            f" or {', '.join(uncited.cited_row_ids)} (the cited basis)"
+            if uncited.cited_row_ids
+            else ""
+        )
+        return (
+            "it re-checks a row the root's verdict does not cite; name one of "
+            f"{', '.join(uncited.state_row_ids)} (the root's state){basis}"
+        )
     if uncited.kind == UncitedKind.CITED:
         return (
             "it re-checks a row the root's verdict does not cite; name one of "
