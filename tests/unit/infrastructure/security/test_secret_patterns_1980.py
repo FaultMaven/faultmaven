@@ -2874,8 +2874,8 @@ _HOSTILE = {
         4,
         1,
     ),
-    # #3379: a round's decoded candidates read staged beside all at once, the
-    # k-th on a line after the ones left of it: one line of many, many of five.
+    # #3355: a round's cut decoded values settle after its others: one line
+    # of many, many lines of five.
     "decoded-staged-one-line": (
         lambda n: "mysql " + 'secret\\": ;x -p\\\\\\"correct horse\\ndb\\" ' * n,
         16,

@@ -445,7 +445,43 @@ def test_every_value_after_a_cut_decoded_value_on_a_line_is_read(name, depth, ro
     assert [at for at in starts if not set(range(at, at + 13)) <= covered] == []
 
 
-#: The seed-6 critique text: reading staged only loses ``\\\",[path]``.
+def _blocked(*values: tuple[str, str]) -> str:
+    """``_CUT`` with ``;x`` then each of ``values`` (a key and its value)
+    before ``-p``: a blocker apiece the cut value's quote must not mask."""
+    keyed = "".join(BS + '"' + key + BS + '": ;' + v + " " for key, v in values)
+    return _CUT.replace(";x -p", ";x " + keyed + "-p")
+
+
+#: Three and four blockers before ``-p``; then one decoded value ahead of
+#: three blockers, and ten mixed copies on one line, raw values among them.
+_B3 = _blocked(("token", "y"), ("password", "z"))
+_B4 = _blocked(("token", "y"), ("password", "z"), ("api_key", "w"))
+_RAW = "token=abc123def " + _CUT
+_BLOCKED = {
+    "four blockers": (" ".join([_B4] * 8), 8),
+    "a value, then three blockers": (_PASSWORD + " ".join([_B3] * 8), 8),
+    "mixed": (
+        " ".join([_CUT, _B3, _THIRD, _RAW, _B4, _CUT, _B3, _B4, _THIRD, _CUT]),
+        10,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("row", sorted(_BLOCKED))
+def test_a_cut_value_is_read_whole_behind_blockers(name, depth, row):
+    """Every copy's ``correct horse``: the read cut at a line break is written
+    after the blockers' values settle, so it cannot cut ``-p``'s quote."""
+    base, copies = _BLOCKED[row]
+    text = _escaped(base, depth)
+    covered = _covered(find_redaction_spans(text, _SETS[name]), text)
+    starts = [m.start() for m in re.finditer("correct horse", text)]
+    assert len(starts) == copies
+    assert [at for at in starts if not set(range(at, at + 13)) <= covered] == []
+
+
+#: The seed-6 critique text, where a staged-only reading lost ``\\\",[path]``.
 _SEED_6 = (
     "- db_password: =3306:3306'yes" + BS * 6 + "n<PASSWORD_ab12>]" + BS * 3
     + '"sh -c ' + BS * 3 + '"api_key: ' + BS * 3 + '" [REDACTED:password]&str)'
@@ -455,43 +491,44 @@ _SEED_6 = (
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_the_all_at_once_reading_stands_beside_the_staged_one(name):
-    """Read staged only, the text loses those 11 characters."""
+def test_the_seed_6_text_keeps_its_path_covered(name):
+    """Its 11 characters ending in ``[path]`` stay covered."""
     at = _SEED_6.index("[path]") - 5
     covered = _covered(find_redaction_spans(_SEED_6, _SETS[name]), _SEED_6)
     assert set(range(at, at + 11)) <= covered
 
 
-@pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_text_is_decoded_once_for_every_trajectory(name, monkeypatch):
-    """Depth 3, eight values on one line: each text's own literals are
-    decoded once for every trajectory, and a masked view that added nothing
-    is not decoded again by the next trajectory to reach it."""
-    calls: dict = {}
-    decode = secret_patterns._decoded_candidates
+def _settles_a_round(text: str, patterns, monkeypatch) -> list:
+    """The ``_settle`` calls on ``text`` in each decoded round of ``_find``."""
+    rounds: list = []
+    settle, decode = secret_patterns._settle, secret_patterns._decoded_candidates
 
-    def counted(text, patterns, level):
-        calls[level] = calls.get(level, 0) + 1
-        return decode(text, patterns, level)
+    def settled(on, *args):
+        if on is text and rounds:
+            rounds[-1] += 1
+        return settle(on, *args)
 
-    monkeypatch.setattr(secret_patterns, "_decoded_candidates", counted)
-    one = "mysql secret" + BS + '": ;x -p' + "'correct horse" + BS + "ndb' "
-    assert find_redaction_spans(_escaped(one * 8, 3), _SETS[name])
-    assert calls == {0: 2, 1: 3, 2: 4, 3: 5}
+    def decoded(view, patterns, level):
+        if level == 0:
+            rounds.append(0)
+        return decode(view, patterns, level)
+
+    monkeypatch.setattr(secret_patterns, "_settle", settled)
+    monkeypatch.setattr(secret_patterns, "_decoded_candidates", decoded)
+    rest = secret_patterns._without_added(patterns)[1]
+    assert secret_patterns._find(text, rest, 0)
+    return rounds
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_one_decoded_value_a_line_is_read_once(name, monkeypatch):
-    """No round adds two candidates on one line: no staged reading."""
-    staged: list = []
-    rounds = secret_patterns._rounds
-
-    def recorded(*args):
-        staged.append(args[6])
-        return rounds(*args)
-
-    monkeypatch.setattr(secret_patterns, "_rounds", recorded)
+    """No candidate is cut at a line break: one settle a round that adds."""
     line = '{"log":"token=a,' + BS + '"password' + BS + '": ' + BS + '"b' + BS + '"}'
     text = "\n".join([line] * 3)
-    assert find_redaction_spans(text, _SETS[name])
-    assert staged == [None]
+    assert _settles_a_round(text, _SETS[name], monkeypatch) == [1, 0]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_cut_value_beside_another_settles_after_it(name, monkeypatch):
+    """``;x`` settles first, then the cut ``'correct``, still uncovered."""
+    assert _settles_a_round(_CUT, _SETS[name], monkeypatch)[0] == 2

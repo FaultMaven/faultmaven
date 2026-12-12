@@ -2217,10 +2217,6 @@ def _with_line_before_and_after(
 #: redacted whole: it fails closed, and stays linear.
 _MAX_MASKED_ROUNDS = 8
 
-#: The staged trajectories' stages a round: a line's candidates repeat them,
-#: so the settles a round stay bounded however many a line holds.
-_STAGES = 4
-
 #: Each pattern set's two phases, by the set's identity: its suffix patterns,
 #: the rest (None without suffix patterns), and the suffix patterns' triggers
 #: when a keyed pattern of the rest shares each, as phase 1 scans one exactly
@@ -2271,17 +2267,14 @@ def find_redaction_spans(
     map back to the raw characters they were decoded from, whole escapes,
     and join the candidates, which settle again; it reads the masked text
     too, as a second pass reads it, while it adds, and past
-    ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. Where
-    a round adds two candidates on one line, two more trajectories from the
-    raw reading settle each line's candidates in turn, ``_STAGES`` stages a
-    round, the second two candidates out of step with the first, so each is
-    settled after the two left of it on its line (the first four after all
-    left of them), since a short decoded span can mask text that a read with
-    only its left masked takes whole; all the candidate sets are merged and
-    settled once, no trajectory fed another. It only adds, so every character
-    the raw reading covers stays covered, and a span holding a raw one takes
-    its type. An escaped and an unescaped copy of one value are two raw
-    values: a keyed placeholder tells them apart.
+    ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. A
+    round's decoded read cut at a line break (its quote left open) is written
+    after the round's other candidates settle, and only where still
+    uncovered, so it cannot mask text a read under those marks takes whole
+    (#3355). It only adds, so every character the raw reading covers stays
+    covered, and a span holding a raw one takes its type. An escaped and an
+    unescaped copy of one value are two raw values: a keyed placeholder tells
+    them apart.
 
     A value run does not stop at a separator, so it can swallow the next
     key, which no masked round reads as a key (#3229). So, once that reading
@@ -2417,77 +2410,42 @@ def _find(
     raw = spans = _read(text, patterns, candidates, scanned)
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
         return spans
-    # Three trajectories, a round's decoded candidates all at once and twice
-    # staged in turn on each line, merged and settled once; none fed another.
-    first = list(candidates)
-    decoded = _decoded_candidates(text, patterns, level)
-    settled: Set[Tuple[RedactionSpan, ...]] = set()
-    spans, split = _rounds(
-        text, patterns, level, candidates, scanned, raw, None, decoded, settled
-    )
-    if split:
-        for offset in (0, _STAGES // 2):
-            staged = list(first)
-            _rounds(
-                text, patterns, level, staged, scanned, raw, offset, decoded, settled
-            )
-            candidates += staged
-        candidates = list(dict.fromkeys(candidates))
-        spans = _settle(text, patterns, candidates, scanned)
-    return _typed_as(spans, raw)
-
-
-def _rounds(
-    text: str,
-    patterns: Sequence[RedactionPattern],
-    level: int,
-    candidates: List[_Candidate],
-    scanned: Set[int],
-    spans: List[RedactionSpan],
-    staged: Optional[int],
-    decoded: List[_Candidate],
-    settled: Set[Tuple[RedactionSpan, ...]],
-) -> Tuple[List[RedactionSpan], bool]:
-    """The decoded rounds of ``_find`` from ``spans``, staged from offset
-    ``staged`` (``None``: all at once); whether a round added two candidates
-    on one line (the staged trajectories then differ). ``decoded`` is the
-    text's own decoded candidates, read once for every trajectory.
-    ``settled`` holds the spans of each masked view that added nothing: a
-    trajectory reaching one stops without decoding it again."""
     # The raw text, then the masked text, as a second pass reads it: a span
     # over a quote changes which literals there are. Only the whole text
     # does: a level below reads once a round, so the work is linear in depth.
-    view, split = text, False
+    view = text
     for _round in range(_MAX_MASKED_ROUNDS if level == 0 else 1):
-        if view is not text and tuple(spans) in settled:
-            break
         ends = [span.end for span in spans]
-        found = decoded if view is text else _decoded_candidates(view, patterns, level)
         added = [
             candidate
-            for candidate in found
+            for candidate in _decoded_candidates(view, patterns, level)
             if not _within_a_span(spans, ends, candidate[0], -candidate[1])
         ]
-        stages: Dict[int, List[_Candidate]] = {}
-        last, k = 0, -1
-        for candidate in sorted(added):
-            k = k + 1 if text.find("\n", last, candidate[0]) == -1 else 0
-            last = candidate[0]
-            stages.setdefault((k + (staged or 0)) % _STAGES, []).append(candidate)
-        split |= len(stages) > 1
-        sequence = [stages[i] for i in sorted(stages)]
-        for stage in sequence if staged is not None else [added] if added else []:
-            candidates += stage
-            spans = _settle(text, patterns, candidates, scanned)
-        if not added and (view is not text or not spans):
-            settled.add(tuple(spans))
+        if added:
+            rest = added
+            late = [c for c in added if _left_open(text, c)]
+            if late and len(late) < len(added):  # the round's others settle first
+                candidates += [c for c in added if c not in late]
+                spans = _settle(text, patterns, candidates, scanned)
+                ends = [span.end for span in spans]
+                rest = [c for c in late if not _within_a_span(spans, ends, c[0], -c[1])]
+            if rest:
+                candidates += rest
+                spans = _settle(text, patterns, candidates, scanned)
+        elif view is not text or not spans:
             break
         view = _masked(text, spans)
     else:  # still adding: the lines it touched, whole, as ``_settle`` fails
         if level == 0:
             grew = sorted(RedactionSpan(c[0], -c[1], c[3]) for c in added)
             spans = _whole_lines(text, spans, grew, candidates)
-    return spans, split
+    return _typed_as(spans, raw)
+
+
+def _left_open(text: str, candidate: _Candidate) -> bool:
+    """Whether ``candidate`` opens, past backslashes, with a quote it never closes."""
+    body = text[candidate[0] : -candidate[1]].lstrip("\\")
+    return body[:1] in ("'", '"') and body[0] not in body[1:]
 
 
 def _typed_as(
@@ -3072,9 +3030,7 @@ def read_units(text: str) -> int:
     (``_opened``, #3311); the views at each decoded level are charged nothing
     more, nor is the reading with a private key's header word no key
     (#3276), which a text takes only where that word moves a cut, as a
-    fourth; the staged trajectories (#3355) are charged nothing more, and
-    cost up to about 4x main where a round splits.
-    Measured, the worst cost per unit charged this is no higher than
+    fourth. Measured, the worst cost per unit charged this is no higher than
     the worst before the second view, over the shapes the linear-time test
     holds (``_HOSTILE`` in ``test_secret_patterns_1980.py``), each also read
     under a private key's header and with a reopened key on every line, and
