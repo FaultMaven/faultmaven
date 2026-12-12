@@ -1,0 +1,368 @@
+"""A fix of a validated root whose origin is declared unknown can be confirmed
+(#3382, Run B, ``case_af71661f6c1d``).
+
+A validated root with no ``True`` why-stopping verdict holds identification
+open (#2036): the case can close, never resolve. ``False`` meant two things,
+a row shows a mechanism that produces the state again, or no row shows how
+the state came to be. In the stored case the user fixed the unit, the problem
+went, and nobody could say how the unit came to be copied; the engine kept
+asking for provenance until the reply limit.
+
+The verdict now carries its meaning (``root_origin_why``). With
+``origin_unknown``, given at a turn after the root was posited, the root:
+
+- licenses a fix of it (M5's ``origin_open`` leg), which kinds remediation;
+- joins the confirmation pool's last root leg, binding a re-check through its
+  own state rows;
+- reads READY once its fix is confirmed, the record lines naming it with the
+  origin stated open and the recurrence risk;
+- is never identified, never stamped CONFIRMED, and every surface reading
+  ``cause_identification_leg`` still reads none.
+
+``mechanism_shown`` and a ``False`` with no why hold the case as before: the
+renewed credential of #2036 must not read READY.
+"""
+
+import pytest
+
+from faultmaven.core.investigation.cause_assurance import (
+    FIX_SUCCEEDED,
+    SUBJECT_CAUSE,
+    _cause_pool,
+    confirm_root_from_resolution_absence,
+    fix_windows,
+    origin_open_root_ids,
+    subject_index,
+)
+from faultmaven.core.investigation.cause_identification import (
+    cause_identification_leg,
+)
+from faultmaven.core.investigation.milestone_engine.chain_emission import (
+    _record_verdict_on_root,
+)
+from faultmaven.core.investigation.milestone_engine.response_application import (
+    FIX_CAUSE_AT_START_KEY,
+    _kind_accepted_fixes,
+)
+from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    _solution_cause_validated,
+    fix_cause,
+    licence_subject,
+    registers_by_name,
+    solution_licence_leg,
+    upgrade_downgraded_fix,
+)
+from faultmaven.core.investigation.progress_monitor import ProgressMonitor
+from faultmaven.core.investigation.schemas import HypothesisToAdd, HypothesisUpdate
+from faultmaven.core.investigation.terminal_transitions import (
+    ResolutionReadiness,
+    assess_resolution_readiness,
+    resolution_record_lines,
+)
+from faultmaven.modules.case.contracts import (
+    CauseState,
+    InvestigationActionType,
+    ProposedAction,
+    RootOriginWhy,
+)
+from faultmaven.modules.report.domain.services.report_generation_service import (
+    ReportGenerationService,
+)
+from tests.unit.core.investigation.test_cause_leg_cited_basis_2557 import (
+    _mirror as _approle_mirror,
+)
+from tests.unit.core.investigation.test_cause_leg_state_rows_3382 import (
+    _fix,
+    test_every_reader_of_a_recheck_agrees as every_reader_agrees,
+    _gone,
+    _recheck,
+    _remediated,
+)
+from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
+    _eid,
+    _identified_case,
+    _recompute_at,
+)
+
+pytestmark = pytest.mark.unit
+
+_ORIGIN_OPEN_LINE = "how it came to be was not established, so it can recur"
+
+
+def _held_case(why=RootOriginWhy.ORIGIN_UNKNOWN, verdict_turn=3):
+    """The base fixture's root validated with ``False`` and ``why``, given at
+    ``verdict_turn`` (the root was posited at 1), recomputed at 5."""
+    case, root, hyp = _identified_case()
+    root.metadata.clear()
+    root.record_root_terminal(False, None, verdict_turn, why)
+    _recompute_at(case, 5)
+    assert case.progress.cause_state == CauseState.CANDIDATES, "premise: not IDENTIFIED"
+    assert case.progress.cause_identification_held_open, "premise: held open"
+    return case, root, hyp
+
+
+def _verdict(case):
+    return assess_resolution_readiness(case).verdict
+
+
+# ---------------------------------------------------------------------------
+# 1. Origin unknown: licensed, confirmable, never identified
+# ---------------------------------------------------------------------------
+
+
+def test_an_origin_unknown_root_licenses_its_fix_and_joins_the_pool():
+    case, root, _hyp = _held_case()
+    assert origin_open_root_ids(case) == {root.node_id}
+    assert solution_licence_leg(case) == "origin_open"
+    assert _solution_cause_validated(case)
+    assert cause_identification_leg(case) is None
+    assert _cause_pool(case)[0] == {root.node_id}
+    cause = fix_cause(case)
+    assert cause.licence_ids == (root.node_id,)
+    assert root.node_id in cause.reference_ids
+
+
+def test_a_state_recheck_after_its_fix_reads_ready_and_states_the_origin_open():
+    case, root, _hyp = _held_case()
+    _remediated(case, root)
+    row = _recheck(case, _eid("pool_log"))
+
+    assert subject_index(case).subject(row) == SUBJECT_CAUSE
+    window = fix_windows(case)[-1]
+    assert row in window.confirmed_cause_rows and window.state == FIX_SUCCEEDED
+    assert _verdict(case) == ResolutionReadiness.READY
+    lines = resolution_record_lines(case)
+    assert root.statement[:40] in lines and _ORIGIN_OPEN_LINE in lines
+    assert "no root cause on record" not in lines
+
+
+def test_it_is_never_identified_stamped_or_runbook_ready():
+    case, root, _hyp = _held_case()
+    _remediated(case, root)
+    _recheck(case, _eid("pool_log"))
+    _recompute_at(case, 7)
+    assert _verdict(case) == ResolutionReadiness.READY, "premise"
+    assert not root.is_identified_root
+    assert case.progress.cause_state != CauseState.IDENTIFIED
+    assert not confirm_root_from_resolution_absence(case)
+    assert not getattr(case.progress, "runbook_conversion_ready", False)
+
+
+def test_the_resolution_summary_states_the_origin_open():
+    case, root, _hyp = _held_case()
+    lines = ReportGenerationService._origin_open_lines(case)
+    assert len(lines) == 1
+    assert root.statement in lines[0] and "it can recur" in lines[0]
+    root.metadata["root_terminal_why"] = RootOriginWhy.MECHANISM_SHOWN.value
+    assert ReportGenerationService._origin_open_lines(case) == []
+
+
+# ---------------------------------------------------------------------------
+# 2. Must not admit
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("why", [RootOriginWhy.MECHANISM_SHOWN, None])
+def test_a_false_verdict_without_origin_unknown_holds_the_case(why):
+    case, root, _hyp = _held_case(why=why)
+    assert origin_open_root_ids(case) == set()
+    assert solution_licence_leg(case) is None
+    assert _cause_pool(case)[0] == frozenset()
+    _remediated(case, root)
+    _recheck(case, _eid("pool_log"))
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+def test_origin_unknown_given_in_the_turn_the_root_was_posited_is_no_leg():
+    """The why must have been asked for: a verdict at the root's first attach
+    turn reads as ``mechanism_shown``."""
+    case, root, _hyp = _held_case(verdict_turn=1)
+    assert not root.origin_unknown
+    assert origin_open_root_ids(case) == set()
+
+
+def _second_root(case, root, hyp, why, distinct=True):
+    """A second validated root, its own hypothesis standing on it, marked
+    ``False`` with ``why``: a distinct cause, or a duplicate emission of this
+    one (one cause)."""
+    other = root.model_copy(deep=True)
+    other.node_id = "cn_00000000other"
+    if distinct:
+        other.statement = (
+            "the exporter binary was removed by an unattended package upgrade"
+        )
+    other.metadata = {}
+    other.record_root_terminal(False, None, 3, why)
+    case.causal_nodes[other.node_id] = other
+    second = hyp.model_copy(deep=True)
+    second.hypothesis_id = "hyp_00000000other"
+    second.root_node_id = other.node_id
+    case.hypotheses[second.hypothesis_id] = second
+
+
+def test_a_second_validated_root_without_origin_unknown_blocks_the_leg():
+    """Even of the same cause: every validated held root must be declared."""
+    case, root, hyp = _held_case()
+    _second_root(case, root, hyp, None, distinct=False)
+    assert origin_open_root_ids(case) == set()
+
+
+def test_two_distinct_causes_both_origin_unknown_are_no_leg():
+    """Distinct causes are an unarbitrated contest: the engine never guesses
+    which one the fix removed."""
+    case, root, hyp = _held_case()
+    _second_root(case, root, hyp, RootOriginWhy.ORIGIN_UNKNOWN)
+    assert all(
+        case.causal_nodes[n].origin_unknown
+        for n in case.causal_nodes
+        if n.startswith("cn_0") and case.causal_nodes[n].node_type.value == "root"
+    ), "premise"
+    assert origin_open_root_ids(case) == set()
+    assert solution_licence_leg(case) is None
+
+
+def test_an_interception_never_confirms_an_origin_unknown_root():
+    case, root, _hyp = _held_case()
+    _fix(case, 6, "interception", [])
+    _gone(case)
+    _recheck(case, _eid("pool_log"))
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+def test_the_renewed_credential_of_2036_still_reads_no_offer():
+    """The AppRole mirror: a root marked ``False`` (no why), a new secret_id
+    written and read back. No origin-open leg, so nothing confirms."""
+    case, *_rest = _approle_mirror()
+    assert origin_open_root_ids(case) == set()
+    assert _verdict(case) != ResolutionReadiness.READY
+
+
+# ---------------------------------------------------------------------------
+# 3. The writer and the schema
+# ---------------------------------------------------------------------------
+
+
+def test_the_writer_records_the_why_with_a_false_verdict_only():
+    case, root, hyp = _held_case(why=None)
+    case.current_turn = 6
+    _record_verdict_on_root(case, hyp, False, [], {}, RootOriginWhy.ORIGIN_UNKNOWN)
+    assert root.metadata["root_terminal_why"] == "origin_unknown"
+    assert root.origin_unknown
+    _record_verdict_on_root(case, hyp, False, [], {})
+    assert "root_terminal_why" not in root.metadata
+
+
+def test_both_hypothesis_entries_carry_the_why():
+    for model in (HypothesisToAdd, HypothesisUpdate):
+        field = model.model_fields["root_origin_why"]
+        assert field.default is None
+        assert "origin_unknown" in field.description
+    assert (
+        "mechanism_shown" in HypothesisToAdd.model_fields["root_origin_why"].description
+    )
+
+
+# ---------------------------------------------------------------------------
+# 4. The notice
+# ---------------------------------------------------------------------------
+
+
+def _carried_out(case, turn=4):
+    """Run B's shape: the fix downgraded to a DIAGNOSTIC, naming no target,
+    reported done; the problem re-checked gone after it."""
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.DIAGNOSTIC,
+            description="set ExecStart to the installed binary, reload, restart",
+            proposed_in_turn=turn,
+            reported_done_in_turn=turn + 1,
+            state="pending",
+        )
+    )
+
+
+def test_the_notice_asks_for_provenance_until_a_change_and_a_recheck():
+    case, _root, _hyp = _held_case(why=RootOriginWhy.MECHANISM_SHOWN)
+    before = ProgressMonitor._held_open_pending_text(case, "root_cause_identified")
+    assert "re-send root_is_terminal true citing" in before
+    _carried_out(case)
+    assert (
+        ProgressMonitor._held_open_pending_text(case, "root_cause_identified") == before
+    ), "a change alone, the problem not re-checked: unchanged"
+    _gone(case, turn=6)
+    after = ProgressMonitor._held_open_pending_text(case, "root_cause_identified")
+    assert "root_origin_why origin_unknown" in after
+    assert "re-send root_is_terminal true citing" not in after
+
+
+def test_a_mitigation_carried_out_does_not_move_the_notice():
+    case, _root, _hyp = _held_case(why=RootOriginWhy.MECHANISM_SHOWN)
+    before = ProgressMonitor._held_open_pending_text(case, "root_cause_identified")
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.MITIGATION,
+            description="restart the exporter",
+            proposed_in_turn=4,
+            accepted_in_turn=5,
+            state="accepted",
+        )
+    )
+    _gone(case, turn=6)
+    assert (
+        ProgressMonitor._held_open_pending_text(case, "root_cause_identified") == before
+    )
+
+
+def test_an_origin_unknown_root_is_told_what_it_leaves():
+    case, _root, _hyp = _held_case()
+    text = ProgressMonitor._held_open_pending_text(case, "root_cause_identified")
+    assert "origin is declared unknown" in text
+    assert "root_is_terminal true" not in text
+
+
+def test_run_b_the_carried_out_diagnostic_registers_by_name_as_a_remediation():
+    """The stored shape: M5 downgraded the fix to a DIAGNOSTIC naming no target
+    (the root's why was open), the user carried it out. Once the origin is
+    declared unknown, naming its ACTION_ID registers it (#3039 R2) on the
+    ``origin_open`` licence, and run against that cause it kinds remediation
+    of the root, so its window reads the root's state rows."""
+    case, root, _hyp = _held_case()
+    diagnostic = ProposedAction(
+        case_id=case.case_id,
+        action_type=InvestigationActionType.DIAGNOSTIC,
+        description="set ExecStart to the installed binary, reload, restart",
+        proposed_in_turn=4,
+        reported_done_in_turn=5,
+        state="pending",
+        downgrade_reason="M5: the cause is not established",
+    )
+    case.proposed_actions.append(diagnostic)
+    case.current_turn = 6
+    assert registers_by_name(case, diagnostic)
+    leg = solution_licence_leg(case)
+    metadata: dict = {FIX_CAUSE_AT_START_KEY: fix_cause(case)}
+    upgrade_downgraded_fix(case, diagnostic, metadata, leg, licence_subject(case, leg))
+    assert diagnostic.action_type == InvestigationActionType.SOLUTION
+    assert diagnostic.licence_ids == [root.node_id]
+    diagnostic.state, diagnostic.accepted_in_turn = "accepted", 6
+    _kind_accepted_fixes(case, metadata, [diagnostic.action_id])
+    assert diagnostic.fix_kind == "remediation"
+    assert diagnostic.target_ids == [root.node_id]
+    _gone(case, turn=7)
+    _recheck(case, _eid("pool_log"), turn=7)
+    assert _verdict(case) == ResolutionReadiness.READY
+
+
+def test_every_reader_of_a_recheck_agrees_on_an_origin_open_root():
+    """The agreement property (#3383's ``test_every_reader_of_a_recheck_agrees``)
+    on an origin-open root: it cites nothing, so it binds through its state
+    rows alone, inside its remediation's window."""
+
+    def origin_open_remediated():
+        case, root, _hyp = _held_case()
+        _fix(case, 6, "remediation", [root.node_id])
+        return case
+
+    every_reader_agrees(origin_open_remediated)

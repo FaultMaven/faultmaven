@@ -64,6 +64,22 @@ class ValidationMethod(str, Enum):
     """Proof by exclusion over a certified-exhaustive OR-set (§7.1.1)."""
 
 
+class RootOriginWhy(str, Enum):
+    """Why a root's why-stopping verdict is ``False`` (#3382): the two
+    meanings clause b of the ROOT-CAUSE TEST gives ``False``, which only the
+    model can tell apart. Absent reads ``MECHANISM_SHOWN``."""
+
+    MECHANISM_SHOWN = "mechanism_shown"
+    """A row shows a lifetime, mechanism or writer that produces the state
+    again, or no row shows how it came to be and the origin is still being
+    sought: the why stays open and the cause is not resolvable."""
+
+    ORIGIN_UNKNOWN = "origin_unknown"
+    """The origin was asked for, no row shows how the state came to be, and no
+    row shows anything that produces it again: a fix of the root can be
+    confirmed through its state rows, with the origin stated open."""
+
+
 class InterventionQuadrant(str, Enum):
     """Where × how-durable an intervention acts (methodology §7.4)."""
 
@@ -288,6 +304,22 @@ class CausalNode(BaseModel):
         return verdict if isinstance(verdict, bool) else None
 
     @property
+    def origin_unknown(self) -> bool:
+        """The root's verdict is ``False`` with the origin unknown
+        (``RootOriginWhy.ORIGIN_UNKNOWN``, #3382), given at a turn after the
+        root was first posited, so the why was asked for before it was
+        declared unobtainable. Node-local: whether it stands, is validated and
+        is no deepened-past root is ``origin_open_root_ids``' call."""
+        turn = self.metadata.get("root_terminal_turn")
+        return (
+            self.root_terminal is False
+            and self.metadata.get("root_terminal_why")
+            == RootOriginWhy.ORIGIN_UNKNOWN.value
+            and isinstance(turn, int)
+            and turn > self.root_first_attached_turn
+        )
+
+    @property
     def validated_as_rung(self) -> bool:
         """This node entered VALIDATED while a chain was deepened past it, on
         the rung bar and outside the restatement guard (#2060). Written only by
@@ -317,16 +349,25 @@ class CausalNode(BaseModel):
         )
 
     def record_root_terminal(
-        self, verdict: bool, evidence_ids: Optional[List[str]], turn: int
+        self,
+        verdict: bool,
+        evidence_ids: Optional[List[str]],
+        turn: int,
+        why: Optional[RootOriginWhy] = None,
     ) -> None:
         """Record the verdict. ``evidence_ids`` are the rows a ``True``
         verdict cites, already checked by the caller; a ``False`` verdict
-        cites none. A recorded verdict supersedes a refused one."""
+        cites none, and carries ``why`` (none reads ``MECHANISM_SHOWN``). A
+        recorded verdict supersedes a refused one."""
         self.metadata["root_terminal"] = verdict
         self.metadata["root_terminal_evidence_ids"] = (
             list(evidence_ids or []) if verdict else []
         )
         self.metadata["root_terminal_turn"] = turn
+        if verdict or why is None:
+            self.metadata.pop("root_terminal_why", None)
+        else:
+            self.metadata["root_terminal_why"] = RootOriginWhy(why).value
         self.metadata.pop("root_terminal_refused_turn", None)
 
     @property

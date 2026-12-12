@@ -519,6 +519,7 @@ from faultmaven.modules.case.domain.models.causal import (
     NodeEvidenceLink,
     NodeState,
     NodeType,
+    RootOriginWhy,
     ValidationMethod,
 )
 from faultmaven.modules.case.domain.models.chat_data import (
@@ -989,6 +990,7 @@ __all__ = [
     "NodeState",
     "NodeType",
     "InterventionQuadrant",
+    "RootOriginWhy",
     "ValidationMethod",
     "PreliminaryUrgency",
     "PendingRevision",

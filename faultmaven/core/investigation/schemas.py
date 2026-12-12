@@ -83,6 +83,7 @@ from faultmaven.modules.case.contracts import (
     NeedPurpose,
     NeedState,
     NodeType,
+    RootOriginWhy,
     SolutionType,
     TurnOutcome,
 )
@@ -1017,6 +1018,19 @@ class HypothesisToAdd(BaseModel):
             "a validated root marked true that cites terminal_basis_evidence_ids."
         ),
     )
+    root_origin_why: Optional[RootOriginWhy] = Field(
+        default=None,
+        description=(
+            "With root_is_terminal false, which meaning: mechanism_shown (a row "
+            "shows a mechanism that produces the state again, or the origin is "
+            "still being sought), or origin_unknown: how the state came to be "
+            "was asked for, no row shows it, and no row shows anything that "
+            "produces it again. With origin_unknown a fix of the root can be "
+            "confirmed by re-checking the root's state, and the case resolves "
+            "with its origin stated open; the cause is never identified. "
+            "Absent reads mechanism_shown."
+        ),
+    )
     terminal_basis_evidence_ids: Optional[List[IdRef]] = Field(
         default=None,
         description=(
@@ -1093,6 +1107,13 @@ class HypothesisUpdate(BaseModel):
             "The why-stopping verdict on this hypothesis's root (its new root when "
             "root_node_ref re-roots it): true or false as for hypotheses_to_add; "
             "null leaves it unchanged. Give it once the why is answered."
+        ),
+    )
+    root_origin_why: Optional[RootOriginWhy] = Field(
+        default=None,
+        description=(
+            "With root_is_terminal false: mechanism_shown or origin_unknown, as "
+            "for hypotheses_to_add."
         ),
     )
     terminal_basis_evidence_ids: Optional[List[IdRef]] = Field(

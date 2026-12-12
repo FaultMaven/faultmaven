@@ -331,8 +331,18 @@ def solution_licence_leg(
     """The leg M5 licenses a SOLUTION on (``cause_identification_leg``), or
     None: the one reading ``_solution_cause_validated`` and the fix's
     recorded licence share (#2036 D2.3). M5 and the resolution gate read ONE
-    predicate."""
-    return cause_identification_leg(case, working_conclusion=working_conclusion)
+    predicate. Past it, and only here, ``"origin_open"``: identification is
+    held on a validated root whose origin is declared unknown
+    (``origin_open_root_ids``, #3382), so a fix of that cause is licensed and
+    can be confirmed through the root's state rows, while the cause is never
+    identified and every surface reading ``cause_identification_leg`` still
+    reads none."""
+    leg = cause_identification_leg(case, working_conclusion=working_conclusion)
+    if leg is not None:
+        return leg
+    from faultmaven.core.investigation.cause_assurance import origin_open_root_ids
+
+    return "origin_open" if origin_open_root_ids(case) else None
 
 
 def licence_subject(
@@ -342,12 +352,18 @@ def licence_subject(
     (#2036 D2.3): the identified, else count-held, roots ("chain"); the
     conclusion's hypothesis id and the node it names, as given ("rcc"); the
     leading hypothesis's id, scored with ``likelihood_overrides`` as M5's
-    working conclusion is ("working_conclusion"); else None."""
-    from faultmaven.core.investigation.cause_assurance import _pool_legs
+    working conclusion is ("working_conclusion"); the origin-open roots
+    ("origin_open", #3382); else None."""
+    from faultmaven.core.investigation.cause_assurance import (
+        _pool_legs,
+        origin_open_root_ids,
+    )
 
     if leg == "chain":
         identified, held, _fallen = _pool_legs(case)
         return tuple(sorted(identified or held))
+    if leg == "origin_open":
+        return tuple(sorted(origin_open_root_ids(case)))
     rcc = case.root_cause_conclusion
     if leg == "rcc" and rcc is not None:
         return (rcc.validated_hypothesis_id, rcc.names_root_node_id)
@@ -363,7 +379,7 @@ def licence_leg_ids(
     """``(ids, in_words)``: the root(s) a licence ``subject``
     (``licence_subject``) names on the graph as it stands now (#2036 D2.3).
 
-    - ``"chain"``: those roots still on the graph;
+    - ``"chain"`` and ``"origin_open"``: those roots still on the graph;
     - ``"rcc"``: the conclusion's standing hypothesis root
       (``conclusion_node``); else the node it names: a ROOT only when the
       cause pool holds it (#2485), an intermediate as named; none and
@@ -378,7 +394,7 @@ def licence_leg_ids(
     )
 
     nodes = case.causal_nodes or {}
-    if leg == "chain":
+    if leg in ("chain", "origin_open"):
         return [node_id for node_id in subject or () if node_id in nodes], False
     if leg == "rcc" and subject is not None:
         hypothesis_id, named = subject

@@ -44,6 +44,7 @@ from faultmaven.modules.case.contracts import (
     InvestigationActionType,
     NeedObtainability,
     NeedPurpose,
+    NodeState,
     ProblemStatus,
     ReportGenerationRequest,
     ReportGenerationResponse,
@@ -1005,6 +1006,24 @@ class ReportGenerationService:
             f"{fenced}\n",
         ]
 
+    @staticmethod
+    def _origin_open_lines(case: Case) -> List[str]:
+        """The origin-open line (#3382): one per validated root whose verdict
+        is ``False`` with the origin unknown (``CausalNode.origin_unknown``).
+        Such a cause is resolved through a re-check of its state, never
+        identified, so the summary states what stays unknown."""
+        roots = [
+            node
+            for node in (case.causal_nodes or {}).values()
+            if node.node_state == NodeState.VALIDATED and node.origin_unknown
+        ]
+        return [
+            f"**Origin not established:** {node.statement} The fix removed this "
+            "state, but no evidence showed how it came to be, so it can recur "
+            "if something re-creates it.\n"
+            for node in roots
+        ]
+
     async def _generate_resolution_summary(
         self, case: Case, context: Dict[str, Any]
     ) -> str:
@@ -1117,6 +1136,11 @@ class ReportGenerationService:
                         parts.append(f"{h.rationale}\n")
                 # Last line already ends with \n; no extra separator needed.
             root_cause_stated = bool(validated_hyps)
+
+        # A cause resolved with its origin declared unknown (#3382): the fix
+        # removed the state, but nothing showed how it came to be, so say
+        # that it can recur.
+        parts.extend(self._origin_open_lines(case))
 
         # Causal Map — after the cause is stated, before the fix. Renders
         # only for an established cause over a non-trivial graph, and only

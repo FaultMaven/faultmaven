@@ -57,7 +57,8 @@ def record_root_verdict(metadata: dict[str, Any], hyp_id: str, entry: Any) -> No
         for ref in getattr(entry, "terminal_basis_evidence_ids", None) or []
     ]
     ref = getattr(entry, "root_node_ref", None) or None
-    metadata.setdefault("hyp_root_verdicts", {})[hyp_id] = (verdict, cited, ref)
+    why = getattr(entry, "root_origin_why", None)
+    metadata.setdefault("hyp_root_verdicts", {})[hyp_id] = (verdict, why, cited, ref)
 
 
 def resolve_root_ref(case: Case, ref: str | None, created: Sequence[str]) -> str | None:
@@ -355,14 +356,14 @@ def _apply_chain_emission(
     # orphan pass (``_nudge_ambiguous_orphan_chains``), and the verdict waits
     # for that. A dropped verdict joins its hypothesis's note (#3029).
     pending: dict[str, tuple] = {}
-    for hyp_id, (verdict, cited, named_ref) in verdicts.items():
+    for hyp_id, (verdict, why, cited, named_ref) in verdicts.items():
         hyp = case.hypotheses.get(hyp_id)
         if hyp is None:
             continue
         if named_ref:
             named = _resolve_root(named_ref)
             if named is not None and named == hyp.root_node_id:
-                _record_verdict_on_root(case, hyp, verdict, cited, metadata)
+                _record_verdict_on_root(case, hyp, verdict, cited, metadata, why)
                 continue
             note = notes.setdefault(hyp_id, [None, None, None, []])
             if note[0] is not None and note[0] in (named_ref, named):
@@ -372,9 +373,9 @@ def _apply_chain_emission(
                 note[3].append((named_ref, named, why))
             continue
         if not hyp.root_node_id:
-            pending[hyp_id] = (verdict, cited)
+            pending[hyp_id] = (verdict, why, cited)
             continue
-        _record_verdict_on_root(case, hyp, verdict, cited, metadata)
+        _record_verdict_on_root(case, hyp, verdict, cited, metadata, why)
     metadata["hyp_root_verdicts_pending"] = pending
 
     # B1 (#695): mirror each hypothesis's flat causal SUPPORTS links onto its
@@ -419,7 +420,12 @@ def _apply_chain_emission(
 
 
 def _record_verdict_on_root(
-    case: "Case", hyp: Any, verdict: bool, cited: list, metadata: dict[str, Any]
+    case: "Case",
+    hyp: Any,
+    verdict: bool,
+    cited: list,
+    metadata: dict[str, Any],
+    why: Any = None,
 ) -> None:
     """Record ``verdict`` on ``hyp``'s root. A ``True`` verdict stands only on
     a cited row that qualifies (``_terminal_basis``, D6); its new rows extend a
@@ -427,12 +433,13 @@ def _record_verdict_on_root(
     (any rows it cited that do not qualify are named).
     One citing none on a root without a standing ``True`` is refused with a
     feedback line, marked on the node (``root_terminal_refused_turn``, read by
-    the graph block's note), and the root's why stays open."""
+    the graph block's note), and the root's why stays open. A ``False``
+    verdict records its ``why`` (``RootOriginWhy``, #3382)."""
     node = case.causal_nodes.get(hyp.root_node_id or "")
     if node is None or node.node_type != NodeType.ROOT:
         return
     if not verdict:
-        node.record_root_terminal(False, None, case.current_turn)
+        node.record_root_terminal(False, None, case.current_turn, why)
         return
     kept, refused = _terminal_basis(case, node, cited)
     standing = (
@@ -504,12 +511,12 @@ def _nudge_ambiguous_orphan_chains(case: "Case", metadata: dict[str, Any]) -> No
     dropped when T1 gave it none (#3029)."""
     ambiguous = resolve_orphan_chains(case, turn=emission_turn(case, metadata))
     notes = metadata.setdefault("hyp_root_notes", {})
-    for hyp_id, (verdict, cited) in (
+    for hyp_id, (verdict, why, cited) in (
         metadata.pop("hyp_root_verdicts_pending", None) or {}
     ).items():
         hyp = case.hypotheses.get(hyp_id)
         if hyp is not None and hyp.root_node_id:
-            _record_verdict_on_root(case, hyp, verdict, cited, metadata)
+            _record_verdict_on_root(case, hyp, verdict, cited, metadata, why)
         elif hyp is not None:
             notes.setdefault(hyp_id, [None, None, None, []])[3].append((None,) * 3)
     _report_unanchored_roots(case, metadata)

@@ -47,7 +47,9 @@ from faultmaven.core.investigation.causal_graph.queries import is_chain_root_val
 from faultmaven.core.investigation.cause_assurance import (
     FIX_FAILED,
     FIX_SUCCEEDED,
+    SUBJECT_PROBLEM,
     carried_fix_windows,
+    subject_index,
 )
 from faultmaven.core.investigation.exhaustion_thresholds import (
     EXHAUSTION_MIN_REFUTED,
@@ -60,11 +62,39 @@ from faultmaven.modules.case.contracts import (
     NON_INVESTIGATIVE_OUTCOMES,
     Case,
     CaseState,
+    EvidenceCategory,
     HypothesisState,
+    InvestigationActionType,
     InvestigationStage,
+    is_workaround_downgrade,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _changed_then_problem_gone(case: Case, root_id: str) -> bool:
+    """A change of ``root_id`` is on record as carried out (accepted, or
+    reported done: a change that registered as no fix counts), targeting it or
+    naming no target, and a re-check of the reported problem shows it gone at
+    or after that turn (#3382). A mitigation or a workaround downgrade is no
+    change of the cause."""
+    turns = [
+        min(t for t in (a.accepted_in_turn, a.reported_done_in_turn) if t is not None)
+        for a in case.proposed_actions or []
+        if (a.accepted_in_turn is not None or a.reported_done_in_turn is not None)
+        and a.action_type != InvestigationActionType.MITIGATION
+        and not is_workaround_downgrade(a)
+        and (not a.target_ids or root_id in a.target_ids)
+    ]
+    if not turns:
+        return False
+    subjects = subject_index(case)
+    return any(
+        e.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+        and subjects.subject(e) == SUBJECT_PROBLEM
+        and subjects.observed(e) >= min(turns)
+        for e in case.evidence or []
+    )
 
 
 def _failed_attempts(windows) -> int:
@@ -433,7 +463,12 @@ class ProgressMonitor:
         ``False`` (a row shows a mechanism, or none yet shows how its state
         came to be: clause b) is offered both routes, a validated root with no
         verdict is asked for one, and a set holding both gets both lines. None for every other case (an unvalidated held
-        root included), so the generic description stands."""
+        root included), so the generic description stands. Once a change of
+        each such root is carried out and the problem re-checked gone since
+        (``_changed_then_problem_gone``), the verdict's why is asked for
+        instead: re-root onto a mechanism a row shows, or declare the origin
+        unknown (#3382). A root whose origin is declared unknown is told what
+        that leaves."""
         if milestone_name != "root_cause_identified":
             return None
         if not getattr(case.progress, "cause_identification_held_open", False):
@@ -447,6 +482,26 @@ class ProgressMonitor:
         ]
         if not validated:
             return None
+        if all(node.origin_unknown for node in validated):
+            return (
+                "The validated root's origin is declared unknown: a fix of it is "
+                "confirmed by re-checking the root's state, and the root cause "
+                "stays unidentified unless a row shows how the state came to be"
+            )
+        validated = [node for node in validated if not node.origin_unknown]
+        # A change carried out and the problem re-checked gone since (#3382):
+        # asking again for how the state came to be is a push the user may have
+        # no answer to, so ask for the verdict's why instead.
+        if all(_changed_then_problem_gone(case, n.node_id) for n in validated):
+            return (
+                "A validated root stands, a change was carried out and the "
+                "problem was re-checked gone since: if a row shows a mechanism "
+                "that produces the root's state again, re-root the hypothesis "
+                "onto it; if how the state came to be was asked for and no row "
+                "shows it, send root_is_terminal false with root_origin_why "
+                "origin_unknown, so the fix can be confirmed by re-checking the "
+                "root's state, with the origin stated open"
+            )
         lines = []
         if any(node.root_terminal is False for node in validated):
             # False has two meanings: a row shows a mechanism, or none yet
