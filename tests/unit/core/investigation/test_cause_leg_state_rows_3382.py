@@ -525,3 +525,28 @@ def test_a_confirmed_window_stays_confirmed_when_a_newer_fix_lands(newer):
     assert _verdict(case) == ResolutionReadiness.READY
     _problem, cause = subject_index(case).bindable_rows()
     assert [e.evidence_id for e in cause] == [ticket.evidence_id]
+
+
+@pytest.mark.parametrize("newer", ["unkinded", "another_root"])
+def test_a_state_recheck_after_a_newer_fix_is_told_it_confirms_nothing(newer):
+    """A remediation of the root at 6, then a newer fix at 9, unkinded or of
+    another root. A re-check at 10 naming the root's state row lies in no
+    remediation window of the root, so it binds to nothing and the unbound
+    feedback names it (as main told a re-check of any row
+    that cannot confirm)."""
+    case, root, ticket = _stored_case()
+    _remediated(case, root)
+    if newer == "unkinded":
+        _fix(case, 9, None, [])
+    else:
+        _fix(case, 9, "remediation", ["cn_000000000other"])
+    late = _recheck(case, _eid("pool_metric"), turn=10, label="late")
+    assert subject_index(case).subject(late) == SUBJECT_UNBOUND
+    # An unkinded window binds it by its links, and its why names only the
+    # cited basis, never the state row just re-checked.
+    for row, why in recheck_texts(case):
+        if row is late:
+            assert _eid("pool_metric") not in why and ticket.evidence_id in why
+    metadata: dict = {}
+    _flag_unbound_post_fix_rows(case, metadata)
+    assert any(f"{late.evidence_id}" in line for line in narrated(case, metadata))

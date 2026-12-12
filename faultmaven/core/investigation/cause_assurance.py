@@ -665,6 +665,10 @@ class SubjectIndex:
     #: the latest cause window's remediation targets. The lists and texts
     #: name state rows of these roots only (``state_basis_rows``).
     state_listed: set
+    #: root id -> the spans ``(fix_turn, end_turn)`` of the kinded
+    #: remediation windows targeting it, ``end_turn`` None for the latest: a
+    #: re-check binds through the root's state rows only inside one.
+    state_spans: dict
     upload_turns: dict
     _bound: dict
 
@@ -801,11 +805,33 @@ class SubjectIndex:
         category = getattr(row, "category", None)
         if category in _PROBLEM_OBSERVATIONS:
             return SUBJECT_PROBLEM if target_id in self.verifying else SUBJECT_UNBOUND
-        if category == EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE and (
-            self.cause_targets(target_id, windows, roots, cited=cited, states=states)
+        if category != EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE:
+            return SUBJECT_UNBOUND
+        if roots is not None or windows or cited is not None:
+            bound = self.cause_targets(
+                target_id, windows, roots, cited=cited, states=states
+            )
+            return SUBJECT_CAUSE if bound else SUBJECT_UNBOUND
+        # The confirmation read: the cited basis, or a root's state row for a
+        # re-check inside a remediation window of that root (#3382), the
+        # only place one can confirm.
+        if self.cause_targets(target_id, states=False) or (
+            states and self._binds_by_state_in_span(target_id, self.observed(row))
         ):
             return SUBJECT_CAUSE
         return SUBJECT_UNBOUND
+
+    def _binds_by_state_in_span(self, target_id: str, turn: int) -> bool:
+        """``target_id`` is a state row of a pool root, and ``turn`` lies in
+        a kinded remediation window targeting that root (``state_spans``)."""
+        return any(
+            target_id in self.state_rows.get(n, ())
+            and any(
+                start <= turn and (end is None or turn < end)
+                for start, end in self.state_spans.get(n, ())
+            )
+            for n in self.pool_roots
+        )
 
     def addresses(self, row, root_ids, windows: bool = False) -> bool:
         """Whether a cause-bound ``row`` re-observes the cause ``root_ids``
@@ -1193,6 +1219,7 @@ def subject_index(case: "Case") -> SubjectIndex:
         citations=citations,
         state_rows={},
         state_listed=set(),
+        state_spans={},
         upload_turns=upload_turns,
         _bound={},
     )
@@ -1200,6 +1227,10 @@ def subject_index(case: "Case") -> SubjectIndex:
     fixes = _window_fixes(case)
     if fixes:
         index.state_listed.update(fixes[max(fixes)][1])
+    turns = sorted(fixes)
+    for start, end in zip(turns, [*turns[1:], None]):
+        for root in fixes[start][1]:
+            index.state_spans.setdefault(root, []).append((start, end))
     return index
 
 
