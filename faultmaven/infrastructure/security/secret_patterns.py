@@ -2217,6 +2217,10 @@ def _with_line_before_and_after(
 #: redacted whole: it fails closed, and stays linear.
 _MAX_MASKED_ROUNDS = 8
 
+#: The staged trajectories' stages a round: a line's candidates repeat them,
+#: so the settles a round stay bounded however many a line holds.
+_STAGES = 4
+
 #: Each pattern set's two phases, by the set's identity: its suffix patterns,
 #: the rest (None without suffix patterns), and the suffix patterns' triggers
 #: when a keyed pattern of the rest shares each, as phase 1 scans one exactly
@@ -2268,14 +2272,16 @@ def find_redaction_spans(
     and join the candidates, which settle again; it reads the masked text
     too, as a second pass reads it, while it adds, and past
     ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. Where
-    a round adds two candidates on one line, a second trajectory from the raw
-    reading settles each line's candidates left to right, since a short
-    decoded span can mask text that a read with only its left masked takes
-    whole; the two candidate sets are merged and settled once, neither
-    trajectory fed the other. It only adds, so every character the raw
-    reading covers stays covered, and a span holding a raw one takes its
-    type. An escaped and an unescaped copy of one value are two raw values: a
-    keyed placeholder tells them apart.
+    a round adds two candidates on one line, two more trajectories from the
+    raw reading settle each line's candidates in turn, ``_STAGES`` stages a
+    round, the second two candidates out of step with the first, so each is
+    settled after the two left of it on its line (the first four after all
+    left of them), since a short decoded span can mask text that a read with
+    only its left masked takes whole; all the candidate sets are merged and
+    settled once, no trajectory fed another. It only adds, so every character
+    the raw reading covers stays covered, and a span holding a raw one takes
+    its type. An escaped and an unescaped copy of one value are two raw
+    values: a keyed placeholder tells them apart.
 
     A value run does not stop at a separator, so it can swallow the next
     key, which no masked round reads as a key (#3229). So, once that reading
@@ -2411,16 +2417,19 @@ def _find(
     raw = spans = _read(text, patterns, candidates, scanned)
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
         return spans
-    # Two trajectories, a round's decoded candidates all at once and staged
-    # left to right on each line, merged and settled once; neither fed the other.
-    staged = list(candidates)
-    decoded: Dict[str, List[_Candidate]] = {}
+    # Three trajectories, a round's decoded candidates all at once and twice
+    # staged in turn on each line, merged and settled once; none fed another.
+    first = list(candidates)
+    decoded = _decoded_candidates(text, patterns, level)
     spans, split = _rounds(
-        text, patterns, level, candidates, scanned, raw, False, decoded
+        text, patterns, level, candidates, scanned, raw, None, decoded
     )
     if split:
-        _rounds(text, patterns, level, staged, scanned, raw, True, decoded)
-        candidates = list(dict.fromkeys([*candidates, *staged]))
+        for offset in (0, _STAGES // 2):
+            staged = list(first)
+            _rounds(text, patterns, level, staged, scanned, raw, offset, decoded)
+            candidates += staged
+        candidates = list(dict.fromkeys(candidates))
         spans = _settle(text, patterns, candidates, scanned)
     return _typed_as(spans, raw)
 
@@ -2432,34 +2441,34 @@ def _rounds(
     candidates: List[_Candidate],
     scanned: Set[int],
     spans: List[RedactionSpan],
-    staged: bool,
-    decoded: Dict[str, List[_Candidate]],
+    staged: Optional[int],
+    decoded: List[_Candidate],
 ) -> Tuple[List[RedactionSpan], bool]:
-    """The decoded rounds of ``_find`` from ``spans``; whether a round added
-    two candidates on one line (the staged trajectory then differs).
-    ``decoded`` holds each view's decoded candidates, so a view both
-    trajectories read is decoded once."""
+    """The decoded rounds of ``_find`` from ``spans``, staged from offset
+    ``staged`` (``None``: all at once); whether a round added two candidates
+    on one line (the staged trajectories then differ). ``decoded`` is the
+    text's own decoded candidates, read once for every trajectory."""
     # The raw text, then the masked text, as a second pass reads it: a span
     # over a quote changes which literals there are. Only the whole text
     # does: a level below reads once a round, so the work is linear in depth.
     view, split = text, False
     for _round in range(_MAX_MASKED_ROUNDS if level == 0 else 1):
         ends = [span.end for span in spans]
-        if view not in decoded:
-            decoded[view] = _decoded_candidates(view, patterns, level)
+        found = decoded if view is text else _decoded_candidates(view, patterns, level)
         added = [
             candidate
-            for candidate in decoded[view]
+            for candidate in found
             if not _within_a_span(spans, ends, candidate[0], -candidate[1])
         ]
         stages: Dict[int, List[_Candidate]] = {}
-        line, k = -2, 0
+        last, k = 0, -1
         for candidate in sorted(added):
-            at = text.rfind("\n", 0, candidate[0])
-            k, line = (k + 1 if at == line else 0), at
-            stages.setdefault(min(k, _MAX_MASKED_ROUNDS - 1), []).append(candidate)
+            k = k + 1 if text.find("\n", last, candidate[0]) == -1 else 0
+            last = candidate[0]
+            stages.setdefault((k + (staged or 0)) % _STAGES, []).append(candidate)
         split |= len(stages) > 1
-        for stage in stages.values() if staged else [added] if added else []:
+        sequence = [stages[i] for i in sorted(stages)]
+        for stage in sequence if staged is not None else [added] if added else []:
             candidates += stage
             spans = _settle(text, patterns, candidates, scanned)
         if not added and (view is not text or not spans):
