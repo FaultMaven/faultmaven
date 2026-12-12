@@ -822,11 +822,30 @@ class SubjectIndex:
             return SUBJECT_CAUSE
         return SUBJECT_UNBOUND
 
-    def addresses(self, row, root_ids, windows: bool = False) -> bool:
+    def window_targets(self, row, window) -> frozenset:
+        """What ``row`` binds to as ``window`` confirms it: in a kinded
+        window, against the pool roots its fix targeted (the read its
+        ``confirmed_cause_rows`` makes); else the confirmation read. A row
+        one root cites and another root's window confirms through that
+        root's state is a re-check of the fixed root there, not of the
+        citer (#3382)."""
+        targets = set(getattr(window, "targets", None) or ())
+        if getattr(window, "kind", None) is not None and targets:
+            return self.recheck_targets(
+                row, roots=self.pool_roots & targets, cited=True
+            )
+        return self.recheck_targets(row)
+
+    def addresses(self, row, root_ids, windows: bool = False, window=None) -> bool:
         """Whether a cause-bound ``row`` re-observes the cause ``root_ids``
-        stand for: it binds (``recheck_targets``) to a member of that cause,
-        or a root in one cluster with it."""
-        target = self.recheck_targets(row, windows)
+        stand for: it binds (``recheck_targets``, or ``window_targets`` for
+        the ``window`` that confirmed it) to a member of that cause, or a
+        root in one cluster with it."""
+        target = (
+            self.window_targets(row, window)
+            if window is not None
+            else self.recheck_targets(row, windows)
+        )
         roots = set(root_ids)
         return bool(target) and bool(
             target & roots or _one_cause(self.case, target | roots)
@@ -861,7 +880,11 @@ class SubjectIndex:
             - set(self.verifying)
             - cited
         )
-        return sorted((self.rows[i] for i in ids if i in self.rows), key=_recorded)
+        # Case order, then stably by turn, so ties are deterministic.
+        return sorted(
+            (row for evidence_id, row in self.rows.items() if evidence_id in ids),
+            key=_recorded,
+        )
 
     def bindable_rows(self) -> tuple[list, list]:
         """The rows a re-check could name and bind to, against the
@@ -3524,12 +3547,16 @@ def confirm_root_from_resolution_absence(case: "Case") -> bool:
     # Bound rows only (#1906 D1): each names this cause's cited basis. Dated
     # by the data (``observed_turn``, #2145).
     subjects = subject_index(case)
+    # Read as the window that confirmed them (#3382): a row the cause cites
+    # that confirmed another root's fix through that root's state is no
+    # confirmation of this cause.
+    window = confirming_window(case, subjects=subjects)
     candidates = [
         e
         for e in cause_elimination_rows(case)
         if e.evidence_id not in supports_linked_ids
         and subjects.observed(e) > root_refute_turn
-        and subjects.addresses(e, cluster_ids)
+        and subjects.addresses(e, cluster_ids, window=window)
     ]
     if not candidates:
         return False

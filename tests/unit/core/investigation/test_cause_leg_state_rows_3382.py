@@ -22,6 +22,7 @@ rows, its verdict citing a ticket row linked neutral.
 
 import pytest
 
+from faultmaven.core.investigation.causal_graph.disconfirmation import failed_fix_of
 from faultmaven.core.investigation.cause_assurance import (
     FIX_FAILED,
     FIX_SUCCEEDED,
@@ -63,6 +64,7 @@ from tests.unit.core.investigation.test_cause_leg_cited_basis_2557 import (
     _mirror as _approle_mirror,
 )
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
+    _HYP_ID,
     _ROOT_ID,
     VERIFYING_ID,
     _eid,
@@ -719,3 +721,53 @@ def test_every_reader_of_a_recheck_agrees(shape):
     for row, why in cause_recheck_status(case, subjects=subjects, windows=windows):
         if row.evidence_id in confirmed:
             assert why is None or why.reason != RecheckReason.UNCITED, row.evidence_id
+
+
+def test_a_state_confirmation_of_one_root_is_never_credited_to_a_root_citing_it():
+    """pool_metric is a state row of R and cited by A. R is remediated at 6
+    and pool_metric re-checked gone at 7: the row confirms R's window through
+    R's state. Read as that window reads it, it re-observes R alone, so the
+    confirm-stamp's ``addresses`` never credits A."""
+    case, r, a = _two_causes()
+    _fix(case, 6, "remediation", [r.node_id])
+    _gone(case, turn=7)
+    row = _recheck(case, _eid("pool_metric"), turn=7)
+    subjects = subject_index(case)
+    window = fix_windows(case, subjects)[-1]
+    assert row in window.confirmed_cause_rows, "premise: R's state confirms"
+    assert subjects.window_targets(row, window) == {r.node_id}
+    assert subjects.addresses(row, {r.node_id}, window=window)
+    assert not subjects.addresses(row, {a.node_id}, window=window)
+
+
+def test_a_failed_fix_of_one_root_is_never_blamed_on_a_root_citing_its_state():
+    """As above, then the problem seen again at 8: the failure is R's fix
+    (M6 reads it as R's), never a fix of A, which was never fixed."""
+    case, r, a = _two_causes()
+    _fix(case, 6, "remediation", [r.node_id])
+    _recheck(case, _eid("pool_metric"), turn=7)
+    case.evidence.append(
+        _row("again", _PRESENT, 8, "503s again", rechecks=VERIFYING_ID)
+    )
+    case.current_turn = 8
+    assert failed_fix_of(case, case.hypotheses[_HYP_ID]) is not None, "premise"
+    assert failed_fix_of(case, case.hypotheses["hyp_00000000aa"]) is None
+
+
+def test_same_turn_state_rows_list_in_case_order():
+    """Rows from one upload share a turn: the lists order them as the case
+    holds them, never by hash order."""
+    case, root, _ticket = _stored_case()
+    extra = [_row(f"same_{i}", _CAUSAL, 3, f"unit file line {i}") for i in range(4)]
+    for row in extra:
+        case.evidence.append(row)
+        _link(root, row)
+    _remediated(case, root)
+    listed = [e.evidence_id for e in subject_index(case).state_basis_rows()]
+    in_case = [e.evidence_id for e in case.evidence if e.evidence_id in listed]
+    in_case.sort(
+        key=lambda i: next(
+            e.collected_at_turn for e in case.evidence if e.evidence_id == i
+        )
+    )
+    assert listed == in_case
