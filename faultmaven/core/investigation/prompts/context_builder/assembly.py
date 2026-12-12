@@ -109,6 +109,15 @@ USER_CHANGES_REGISTER_LINE = (
     "accepted_action_ref naming its ACTION_ID, and leave accepted_fix_reported_in "
     "unset: its report is on record at its turn."
 )
+#: The register route while a revision awaits confirmation: a hold turn, and
+#: its replay, register nothing by name (#3382). One wording for
+#: ``<withdrawn_fixes>``, the ``<user_changes>`` register line and the
+#: IF_CARRIED_OUT cue.
+AFTER_HOLD_REGISTER_LINE = (
+    "A fix registers by its ACTION_ID only on a turn after the revised "
+    "statement is confirmed: when the user reports carrying one out, set "
+    "solution_accepted with accepted_action_ref naming its ACTION_ID then."
+)
 USER_CHANGES_REPROPOSE_LINE = (
     "The root cause is established now. If a SOLUTION recorded above as not a "
     "fix is the fix of that cause, register it: re-propose it, with its "
@@ -163,13 +172,7 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
         "Withdrawn when proposed, because the root cause was not established then."
     )
     if pending_revision(case) is not None:
-        # A hold turn, and its replay, register nothing by name (#3382).
-        lines.append(
-            "A fix registers by its ACTION_ID only on a turn after the revised "
-            "statement is confirmed: when the user reports carrying one out, "
-            "set solution_accepted with accepted_action_ref naming its "
-            "ACTION_ID then."
-        )
+        lines.append(AFTER_HOLD_REGISTER_LINE)
     elif _record_names_a_cause(fold, _WITHDRAWN_FIXES):
         lines.append(
             "The root cause is established now: when the user reports carrying "
@@ -200,6 +203,8 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
             "(<user_changes>); it registers no mitigation\n"
         )
     if registers_by_name(case, action) and _record_names_a_cause(fold, _PENDING_ACTION):
+        if pending_revision(case) is not None:
+            return f"IF_CARRIED_OUT: {AFTER_HOLD_REGISTER_LINE}\n"
         return (
             "IF_CARRIED_OUT: the root cause is established now: when the user "
             "reports carrying this out, set solution_accepted, with "
@@ -325,7 +330,11 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     ]
     if by_name and _record_names_a_cause(fold, _USER_CHANGES):
         if any(by_name):
-            lines.append(USER_CHANGES_REGISTER_LINE)
+            lines.append(
+                USER_CHANGES_REGISTER_LINE
+                if pending_revision(case) is None
+                else AFTER_HOLD_REGISTER_LINE
+            )
         if not all(by_name):
             lines.append(USER_CHANGES_REPROPOSE_LINE)
     lines.append("</user_changes>")

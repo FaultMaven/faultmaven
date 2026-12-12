@@ -662,7 +662,8 @@ def _newest_fix_bearer(
     apply decides a copy's bearer on the state its recompute leaves, after M5
     judged the copy again (#3039 R1), and a replay's bundle can mint the
     copy and its recompute restore the license before a later bundle decides
-    the carried fix (#2256). Pending always wins."""
+    the carried fix (#2256). Pending always wins, and a standing accepted
+    SOLUTION outranks a newer one withdrawn ``license_lost`` (#3382)."""
     downgraded = None
     for action in reversed(case.proposed_actions):
         if fix_identity(action.description) != identity:
@@ -671,7 +672,18 @@ def _newest_fix_bearer(
             copy_outranks = (
                 downgraded is not None and action.state != "pending" and not licensed
             )
-            return downgraded if copy_outranks else action
+            if copy_outranks:
+                return downgraded
+            if (action.state, action.superseded_reason) == (
+                "superseded",
+                "license_lost",
+            ):
+                # A standing registered fix outranks a newer withdrawn offer
+                # of it: naming either is a re-assertion, absorbed (#3382).
+                standing = standing_fix_action(case, action.description)
+                if standing is not None and standing.state == "accepted":
+                    return standing
+            return action
         if downgraded is None and action in minted:
             downgraded = action
     return downgraded
@@ -1368,8 +1380,7 @@ def registers_by_name(case: Case, action: Any) -> bool:
     DIAGNOSTIC (not the 3D workaround marker), pending or retired
     ``stale_pending``, or a SOLUTION withdrawn ``license_lost`` (#3382) —
     whose fix no SOLUTION has registered or on offer, and no newer SOLUTION
-    bears (nor, for a withdrawn SOLUTION, a newer downgraded copy, which is
-    the fix's one ACTION_ID then): a ref naming its ACTION_ID registers it,
+    bears: a ref naming its ACTION_ID registers it,
     under its own description, on a live turn while the licence holds
     (#3039 R2). The name is the model's; the engine never infers it from
     wording (INV-49)."""
@@ -1385,14 +1396,9 @@ def registers_by_name(case: Case, action: Any) -> bool:
     if at is None:
         return False  # not on the case: no ACTION_ID names it
     return not any(
-        fix_identity(a.description) == identity
-        and (
-            (
-                a.action_type == InvestigationActionType.SOLUTION
-                and (index > at or a.state in ("pending", "accepted"))
-            )
-            or (withdrawn and index > at and _downgraded_fix_bearer(a))
-        )
+        a.action_type == InvestigationActionType.SOLUTION
+        and fix_identity(a.description) == identity
+        and (index > at or a.state in ("pending", "accepted"))
         for index, a in enumerate(actions)
     )
 
@@ -1780,7 +1786,9 @@ def _bearer_registers(
       path's predicate), and on a live turn only as a ``reproposal``: one
       withdrawn ``license_lost`` registers by its own ACTION_ID
       (``registers_by_name``, #3382, superseding the 2026-10-21 ruling's
-      live-turn refusal), and a ref reaching it otherwise is told so. A decision
+      live-turn refusal), a ref reaching it otherwise is told the route that
+      registers it (``_withdrawn_route``), and a standing accepted SOLUTION
+      of its fix outranks it as the bearer (``_newest_fix_bearer``). A decision
       ``carried`` through a revision hold registers on the license whatever
       superseded it, since the hold withdraws every pending fix — except one
       withdrawn before the hold began, which ``_register_carried_fix`` refuses
@@ -1980,14 +1988,22 @@ def decide_fix_acceptance(
         if not _registration_justified(case, metadata):
             return None
         withdrawn = named.action_type == InvestigationActionType.SOLUTION
+        identity = fix_identity(named.description)
+        # A fix whose licence fell (a SOLUTION of it withdrawn license_lost)
+        # was targeted at a cause that fell, and its Solution row names it:
+        # it is kinded with no named target, as its verbatim re-proposal
+        # would be (#3382). A #3039 R2 copy alone keeps its row's target.
+        fell = withdrawn or any(
+            a.action_type == InvestigationActionType.SOLUTION
+            and (a.state, a.superseded_reason) == ("superseded", "license_lost")
+            and fix_identity(a.description) == identity
+            for a in case.proposed_actions
+        )
         if withdrawn:
-            # A withdrawn SOLUTION's mint-time target named the cause that
-            # fell, and its Solution row names it too: it is kinded as its
-            # verbatim re-proposal would be, with no named target (#3382).
             named.target_ids, named.target_named = [], False
         leg = solution_licence_leg(case)
         upgrade_downgraded_fix(case, named, metadata, leg, licence_subject(case, leg))
-        if not withdrawn:
+        if not fell:
             _named_fix_target(case, named)
         metadata.setdefault(FIXES_UPGRADED_BY_NAME_KEY, []).append(named.action_id)
         return named
