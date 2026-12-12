@@ -68,27 +68,36 @@ def _stall(case):
     return ProgressMonitor._held_open_pending_text(case, "root_cause_identified")
 
 
-def _surfaces(case) -> dict:
-    """Every held surface that names the provenance route, as it renders."""
-    params = {
-        "problem_row_ids": ["ev_symptom"],
-        "cause_row_ids": [],
-        "why": "none can confirm the cause while its why is open",
-        "pool_roots": True,
-        "fix_dated": True,
-    }
+_PARAMS = {
+    "problem_row_ids": ["ev_symptom"],
+    "cause_row_ids": [],
+    "why": "none can confirm the cause while its why is open",
+    "pool_roots": True,
+    "fix_dated": True,
+}
+
+
+def _unbound(held=True, rows=(("ev_gone", True),)):
+    """An unbound re-check notice's inputs: the pool has roots, none cited."""
     outcome = SimpleNamespace(
         problem=SimpleNamespace(status=ProblemStatus.VERIFIED),
         unbound_rechecks=[
             SimpleNamespace(
-                evidence_id="ev_gone",
-                uncited=True,
+                evidence_id=evidence_id,
+                uncited=uncited,
                 narrated_turn=None,
                 after_mitigation=False,
             )
+            for evidence_id, uncited in rows
         ],
-        cause=None,
+        cause=SimpleNamespace(identification_held_open=held),
     )
+    return dict(_PARAMS), outcome
+
+
+def _surfaces(case) -> dict:
+    """Every held surface that names the provenance route, as it renders."""
+    params, outcome = _unbound()
     held = SimpleNamespace(
         pool_empty_reason=PoolEmptyReason.HELD_OPEN,
         held_open_root_ids=["cn_root"],
@@ -160,3 +169,33 @@ def test_a_held_injection_has_no_generic_evidence_ask():
         repair=None,
     )
     assert "name specific files" in generic
+
+
+def test_the_pool_roots_route_carries_no_exit_outside_the_hold():
+    """An identified root whose verdict cites nothing bindable is not held:
+    "say the cause is not established" would deny the record."""
+    lines = unbound_lines(*_unbound(held=False))
+    assert lines and not any(HOLD_ASK_ONCE_EXIT in line for line, _ids in lines)
+
+
+@pytest.mark.parametrize("pool_roots", [True, False], ids=["pool_roots", "held_reason"])
+def test_the_exit_is_once_per_notice(pool_roots):
+    params, outcome = _unbound(rows=(("ev_uncited", True), ("ev_unnamed", False)))
+    params["pool_roots"] = pool_roots
+    outcome.cause.pool_empty_reason = PoolEmptyReason.HELD_OPEN
+    outcome.cause.held_open_root_ids = ["cn_root"]
+    outcome.cause.identification_leg = None
+    lines = unbound_lines(params, outcome)
+    assert len(lines) == 2, "premise: both lines"
+    text = "\n".join(line for line, _ids in lines)
+    assert text.count(HOLD_ASK_ONCE_EXIT) == 1
+    assert HOLD_ASK_ONCE_EXIT in lines[-1][0]
+
+
+def test_a_contested_hold_still_asks_for_discriminating_evidence():
+    case, _root = _held(False)
+    assert "discriminate" not in _stall(case)
+    case.progress.cause_identification_contested = True
+    text = _stall(case)
+    assert HOLD_ASK_ONCE_EXIT in text
+    assert "evidence that would discriminate between them" in text

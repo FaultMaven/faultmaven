@@ -608,6 +608,7 @@ def unbound_lines(
     )
     cause_ids = ", ".join(state + cited_ids)
     cited = ", ".join(cited_ids)
+    held_route = False
     why = params["why"]
     if state:
         cause_text = f"one of {', '.join(state)} (the root cause's state)" + (
@@ -616,10 +617,12 @@ def unbound_lines(
     elif cause_ids:
         cause_text = f"one of {cause_ids} (the cited basis of the root cause)."
     elif params["pool_roots"]:
+        # The provenance route: under the hold it carries the exit (#3382).
+        held_route = outcome.cause.identification_held_open
         cause_text = (
             f"{why}; re-send root_is_terminal true citing the causal_evidence "
             "rows that show how its state came to be (RE-ROOT if a deeper "
-            "cause produced it), then re-check one of them. " + HOLD_ASK_ONCE_EXIT + "."
+            "cause produced it), then re-check one of them."
         )
     else:
         cause_text = (
@@ -654,6 +657,24 @@ def unbound_lines(
                 unnamed,
             )
         )
+    return _exit_once(lines, held_route)
+
+
+def _exit_once(
+    lines: list[tuple[str, list[str]]], held_route: bool
+) -> list[tuple[str, list[str]]]:
+    """The hold's ask-once exit once in the notice, on its last line (#3382):
+    the pool-roots provenance route carries it under the hold
+    (``held_route``); the held empty-pool reason carries it already; two
+    lines holding it keep only the last."""
+    if not lines:
+        return lines
+    if held_route and not any(HOLD_ASK_ONCE_EXIT in line for line, _ids in lines):
+        line, ids = lines[-1]
+        lines[-1] = (f"{line} {HOLD_ASK_ONCE_EXIT}.", ids)
+    exit_ = f" {HOLD_ASK_ONCE_EXIT}."
+    for index, (line, ids) in enumerate(lines[:-1]):
+        lines[index] = (line.replace(exit_, ""), ids)
     return lines
 
 

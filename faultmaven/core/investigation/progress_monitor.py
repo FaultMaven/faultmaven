@@ -468,7 +468,15 @@ class ProgressMonitor:
                 "above it"
             )
         # The hold's ask-once exit (#3382 Run B): no surface asks without end.
-        return "; ".join(lines) + ". " + HOLD_ASK_ONCE_EXIT
+        text = "; ".join(lines) + ". " + HOLD_ASK_ONCE_EXIT
+        if getattr(case.progress, "cause_identification_contested", False):
+            # The provenance exit is not the contest's: the evidence that
+            # discriminates between the contesting roots is still asked for.
+            text += (
+                ". Mutually exclusive roots also contest the cause: name the "
+                "evidence that would discriminate between them"
+            )
+        return text
 
     def _build_prompt_injection(
         self,
