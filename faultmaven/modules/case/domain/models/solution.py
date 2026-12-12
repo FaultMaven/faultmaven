@@ -562,38 +562,32 @@ WITHDRAWN_FIX_DESCRIPTION_CHARS = 300
 
 
 def withdrawn_for_licence(case: "Case") -> list:
-    """The fixes withdrawn before their cause was established that have no
-    record elsewhere (#3382): a fix (``fix_identity``) is named while every
-    action bearing it is a SOLUTION superseded ``license_lost`` or by a
-    re-proposal, and at least one was withdrawn ``license_lost``. Any other
-    bearer, at any position, means the fix lives elsewhere: pending or
-    retired ``stale_pending`` (``<pending_action>``), accepted (registered),
-    rejected (the user declined it), or reported carried out
-    (``<user_changes>``). Nothing renders the rest, so while M5's licence
-    holds each is named by its ACTION_ID with its re-proposal route (Run A: a
-    fix offered at T3, withdrawn the same turn, was carried out at T9 with
-    nothing to name). One per fix, its newest withdrawal, in withdrawal order.
-    The caller decides whether the licence holds."""
+    """The fixes whose current state is "withdrawn before the cause was
+    established" (#3382): a fix (``fix_identity``) whose newest bearer is a
+    SOLUTION superseded ``license_lost``, and no bearer of which was
+    accepted (registered) or reported carried out (``<user_changes>``). A
+    newer bearer is the fix's current record whatever it is: a pending copy
+    (``<pending_action>``), a re-proposal the model replaced with another
+    fix, a rejection by the user. An older one, a retired copy included, is
+    history. Nothing renders such a fix, so while M5's licence holds each is
+    named by its ACTION_ID with its re-proposal route (Run A: a fix offered
+    at T3, withdrawn the same turn, was carried out at T9 with nothing to
+    name). In withdrawal order. The caller decides whether the licence
+    holds."""
     bearers: dict = {}
     for action in case.proposed_actions or []:
         bearers.setdefault(fix_identity(action.description), []).append(action)
-    named = []
-    for actions in bearers.values():
-        withdrawn = [
-            a
+    named = [
+        actions[-1]
+        for actions in bearers.values()
+        if actions[-1].action_type == InvestigationActionType.SOLUTION
+        and actions[-1].state == "superseded"
+        and actions[-1].superseded_reason == "license_lost"
+        and not any(
+            a.state == "accepted" or a.reported_done_in_turn is not None
             for a in actions
-            if a.action_type == InvestigationActionType.SOLUTION
-            and a.state == "superseded"
-            and a.superseded_reason == "license_lost"
-        ]
-        if withdrawn and all(
-            a.action_type == InvestigationActionType.SOLUTION
-            and a.state == "superseded"
-            and a.superseded_reason in ("license_lost", "reproposal")
-            and a.reported_done_in_turn is None
-            for a in actions
-        ):
-            named.append(withdrawn[-1])
+        )
+    ]
     return sorted(named, key=lambda a: a.superseded_in_turn or 0)
 
 

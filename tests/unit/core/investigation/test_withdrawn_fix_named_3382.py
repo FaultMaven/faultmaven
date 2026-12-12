@@ -273,9 +273,43 @@ def test_a_fix_withdrawn_again_is_named_as_the_newest():
     assert again.action_id in line and "(and 1 earlier)" in line
 
 
-def test_a_copy_superseded_by_reproposal_leaves_it_named():
-    """A later copy of the fix superseded by a re-proposal holds no record of
-    its own: the fix is still only on record as withdrawn."""
-    case, action = _run_a()
-    _withdrawn(case, superseded_reason="reproposal", superseded_in_turn=4)
-    assert withdrawn_for_licence(case) == [action]
+def test_an_earlier_copy_is_history_a_later_one_is_the_record():
+    """An earlier retired DIAGNOSTIC copy (M5 downgraded, shadow-retired
+    ``stale_pending``) leaves the newer withdrawal named; a later copy
+    superseded by a re-proposal (the model replaced the fix) ends it."""
+    case, _root, _hyp = _identified_case()
+    _recompute_at(case, 5)
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.DIAGNOSTIC,
+            description=_FIX,
+            proposed_in_turn=2,
+            state="superseded",
+            superseded_reason="stale_pending",
+            downgrade_reason="M5",
+        )
+    )
+    withdrawn = _withdrawn(case, superseded_in_turn=8)
+    assert withdrawn_for_licence(case) == [withdrawn]
+    _withdrawn(case, superseded_reason="reproposal", superseded_in_turn=10)
+    assert withdrawn_for_licence(case) == []
+
+
+def test_a_registered_fix_withdrawn_again_is_not_named():
+    """Registered earlier (accepted), re-offered and withdrawn later: the fix
+    is on record as registered, so no re-proposal is asked for."""
+    case, _root, _hyp = _identified_case()
+    _recompute_at(case, 5)
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.SOLUTION,
+            description=_FIX,
+            proposed_in_turn=2,
+            accepted_in_turn=3,
+            state="accepted",
+        )
+    )
+    _withdrawn(case, superseded_in_turn=8)
+    assert withdrawn_for_licence(case) == []
