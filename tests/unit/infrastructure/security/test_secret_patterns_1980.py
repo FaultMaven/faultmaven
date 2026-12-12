@@ -2682,6 +2682,12 @@ def _nested(text: str) -> str:
     return text
 
 
+def _u_spelled_step_over(n: int) -> str:
+    """A `\\u`-spelled client's exempt `-p` words in a JSON string (#3355)."""
+    text = json.dumps({"cmd": "mysql " + "-p3306 " * n + '-pS "q"'})
+    return text.replace("mysql", "\\u006dysql")
+
+
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
 #: escalation, if those cannot decide). Every payload stays under ~256 KB.
@@ -2794,6 +2800,21 @@ _HOSTILE = {
     # looks one character ahead, so a run of them is read once.
     "mysql-separated-clients": (lambda n: "mysql -pA" + ";mysql -pA" * n, 64, 1),
     "mysql-separator-run": (lambda n: "mysql -pa" + "&" * n + "b", 512, 1),
+    # #3355: glued `-p` words the judge exempts, each stepped over by the open
+    # reading to the value after them; behind `İ`; a `\u`-spelled client in a
+    # JSON string, and that string wrapped once more behind `İ`.
+    "mysql-exempt-step-over": (lambda n: "mysql " + "-p3306 " * n + "-pS", 32, 1),
+    "mysql-exempt-step-over-unmapped": (
+        lambda n: "İ mysql " + "-p3306 " * n + "-pS",
+        32,
+        1,
+    ),
+    "mysql-exempt-step-over-escaped": (lambda n: _u_spelled_step_over(n), 32, 1),
+    "mysql-exempt-step-over-escaped-unmapped": (
+        lambda n: "İ " + json.dumps({"log": _u_spelled_step_over(n)}),
+        32,
+        1,
+    ),
     # #3180: a client's list of other elements; clients, by path too, each an
     # attempt that stops at the next; quoted clients that are no element; a
     # chain of values; open quotes in values.
