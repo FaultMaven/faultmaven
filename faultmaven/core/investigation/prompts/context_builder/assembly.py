@@ -26,7 +26,10 @@ from faultmaven.core.investigation.narration.prompt_state import (
     MilestoneStatus,
     milestone_status,
 )
-from faultmaven.core.investigation.problem_status import pending_revision
+from faultmaven.core.investigation.problem_status import (
+    pending_revision,
+    problem_on_hold,
+)
 from faultmaven.core.investigation.prompts.fence import (
     PromptFence,
     render_fenced,
@@ -141,8 +144,10 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
     """``<withdrawn_fixes>`` (#3382): every fix a ref registers by name
     (``registers_by_name``) not reported carried out on itself, so its
     ACTION_ID is in the prompt; a withdrawn or masked one is shown nowhere
-    else. The newest ``WITHDRAWN_FIXES_MAX``, by id, turn and cut
-    description; a route sentence only outside a revision hold."""
+    else. The newest ``WITHDRAWN_FIXES_MAX``, by id, turn, cut description
+    and when it was withdrawn or downgraded; a route sentence only while the
+    problem is on no hold (``problem_on_hold``: a pending revision registers
+    nothing by name, a false alarm strips the report)."""
     fixes = [
         a
         for a in case.proposed_actions or []
@@ -154,15 +159,18 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
     lines = ["<withdrawn_fixes>"]
     if len(fixes) > len(shown):
         lines.append(f"[... {len(fixes) - len(shown)} earlier omitted ...]")
-    lines += [
-        f"- {a.action_id} (proposed turn {a.proposed_in_turn}): {_cut_description(a)}"
-        for a in shown
-    ]
-    lines.append(
-        "Withdrawn or downgraded when proposed, because the root cause was not "
-        "established then."
-    )
-    if pending_revision(case) is None:
+    for a in shown:
+        when = (
+            f"withdrawn at turn {a.superseded_in_turn}"
+            if a.action_type == InvestigationActionType.SOLUTION
+            else "downgraded when proposed"
+        )
+        lines.append(
+            f"- {a.action_id} (proposed turn {a.proposed_in_turn}): "
+            f"{_cut_description(a)} — {when}: its root cause was not "
+            "established then"
+        )
+    if not problem_on_hold(case):
         lines.append(
             "The root cause is established now: naming one's ACTION_ID in "
             "accepted_action_ref, with solution_accepted, when the user reports "

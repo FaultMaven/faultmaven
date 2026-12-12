@@ -28,7 +28,11 @@ from faultmaven.core.investigation.prompts.context_builder.narration_fold import
     NarrationFold,
 )
 from faultmaven.core.investigation.schemas import MilestoneUpdates
-from faultmaven.modules.case.contracts import InvestigationActionType, ProposedAction
+from faultmaven.modules.case.contracts import (
+    InvestigationActionType,
+    ProblemStatus,
+    ProposedAction,
+)
 from tests.unit.core.investigation.test_solution_attempts_2105 import (
     _FIRST,
     _LICENSE,
@@ -46,10 +50,7 @@ from tests.unit.core.investigation.test_solution_attempts_2105 import (
 
 pytestmark = pytest.mark.unit
 
-_FACT = (
-    "Withdrawn or downgraded when proposed, because the root cause was not "
-    "established then."
-)
+_NOT_ESTABLISHED = ": its root cause was not established then"
 _REGISTERS = "when the user reports carrying it out registers it as the fix."
 _RECORDS = "it registers no fix until the root cause is established."
 
@@ -160,13 +161,30 @@ async def test_a_masked_downgraded_fix_is_listed():
         superseded_reason="stale_pending",
     )
     assert registers_by_name(case, d)
-    assert f"- {d.action_id} (proposed turn 6): another fix" in _block(case)
+    assert (
+        f"- {d.action_id} (proposed turn 6): another fix — downgraded when "
+        f"proposed{_NOT_ESTABLISHED}"
+    ) in _block(case)
 
 
-async def test_the_fact_sentence_and_the_registering_route_once_a_cause_is_named():
+async def test_a_fix_withdrawn_after_its_turn_says_when():
+    """Proposed at 5 with the cause established, withdrawn at 6 when it fell:
+    the row dates the withdrawal, never "when proposed"."""
+    eng, case = _identified()
+    await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
+    (x,) = _solutions(case)
+    await _refute_the_cause(eng, case, 6)
+    assert (x.proposed_in_turn, x.superseded_in_turn) == (5, 6)
+    assert (
+        f"- {x.action_id} (proposed turn 5): {_FIRST} — withdrawn at turn 6"
+        f"{_NOT_ESTABLISHED}"
+    ) in _block(case)
+
+
+async def test_the_registering_route_once_a_cause_is_named():
     _eng, case, _x = await _withdrawn_with_the_licence_back()
     block = _block(case)
-    assert _FACT in block and _REGISTERS in block and _RECORDS not in block
+    assert _REGISTERS in block and _RECORDS not in block
 
 
 async def test_with_no_cause_named_the_route_records_only():
@@ -174,14 +192,27 @@ async def test_with_no_cause_named_the_route_records_only():
     await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
     await _refute_the_cause(eng, case, 6)
     block = _block(case)
-    assert _FACT in block and _RECORDS in block and _REGISTERS not in block
+    assert _RECORDS in block and _REGISTERS not in block
 
 
 async def test_during_a_revision_hold_the_block_states_facts_only():
     _eng, case, x = await _withdrawn_with_the_licence_back()
     _revise(case)
     block = _block(case)
-    assert x.action_id in block and _FACT in block
+    assert x.action_id in block
+    assert _REGISTERS not in block and _RECORDS not in block
+
+
+async def test_on_a_false_alarm_the_block_states_facts_only():
+    """An INVALIDATED problem strips solution_accepted: no report is
+    recorded, so no route is stated."""
+    eng, case = _identified()
+    await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
+    (x,) = _solutions(case)
+    await _refute_the_cause(eng, case, 6)
+    case.progress.problem_status = ProblemStatus.INVALIDATED
+    block = _block(case)
+    assert x.action_id in block
     assert _REGISTERS not in block and _RECORDS not in block
 
 
@@ -199,7 +230,7 @@ async def test_the_block_lists_the_newest_and_counts_the_rest():
     assert "[... 1 earlier omitted ...]" in block
     assert block.count("\n- ") == WITHDRAWN_FIXES_MAX
     # A description is cut as <user_changes> cuts it.
-    assert "x" * 400 not in block and "x" * 280 + "...\n" in block
+    assert "x" * 400 not in block and "x" * 280 + "... — withdrawn" in block
 
 
 def test_the_withdrawn_refusal_no_longer_says_the_name_never_registers():
