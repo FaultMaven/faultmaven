@@ -2270,11 +2270,12 @@ def find_redaction_spans(
     ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. A
     round's decoded read cut at a line break (its quote left open) is written
     after the round's other candidates settle, and only where still
-    uncovered, so it cannot mask text a read under those marks takes whole
-    (#3355). It only adds, so every character the raw reading covers stays
-    covered, and a span holding a raw one takes its type. An escaped and an
-    unescaped copy of one value are two raw values: a keyed placeholder tells
-    them apart.
+    uncovered, so it cannot mask text a read under those marks takes whole;
+    the round's cut reads are written together, none before another (#3355).
+    It only adds, so every character the raw reading covers stays covered,
+    and a span holding a raw one takes its type. An escaped and an unescaped
+    copy of one value are two raw values: a keyed placeholder tells them
+    apart.
 
     A value run does not stop at a separator, so it can swallow the next
     key, which no masked round reads as a key (#3229). So, once that reading
@@ -2425,7 +2426,8 @@ def _find(
             rest = added
             late = [c for c in added if _left_open(text, c)]
             if late and len(late) < len(added):  # the round's others settle first
-                candidates += [c for c in added if c not in late]
+                cut = set(late)
+                candidates += [c for c in added if c not in cut]
                 spans = _settle(text, patterns, candidates, scanned)
                 ends = [span.end for span in spans]
                 rest = [c for c in late if not _within_a_span(spans, ends, c[0], -c[1])]

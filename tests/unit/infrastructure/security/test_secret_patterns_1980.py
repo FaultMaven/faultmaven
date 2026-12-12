@@ -2886,6 +2886,13 @@ _HOSTILE = {
         8,
         1,
     ),
+    # #3355: a cut value beside another in every copy (``mysql`` in each, so
+    # each literal reads one), so a round splits n late from n others.
+    "decoded-late-one-line": (
+        lambda n: ("mysql " + "\\\"secret\\\": ;x -p'correct horse\\ndb' ") * n,
+        16,
+        1,
+    ),
     "decoded-only-second-trigger": (
         lambda n: '{"log":"token=a' + ',\\"p\\u0061ssword\\": \\"b\\"' * n + '"}',
         16,
