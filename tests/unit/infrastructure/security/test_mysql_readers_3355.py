@@ -11,12 +11,19 @@ The rows are the issue's two leaks, ruling 7's three rows and its control,
 the skip past an exempt or marked `-p`, the list reader's step over an
 unpaired quote, and two rows an earlier in-place cut lost (#3379's review,
 findings 1 and 8). Each is read, and reads the same twice, at JSON depths
-0-2 in both sets."""
+0-2 in both sets.
+
+The open reading is gated on a client's name in any text the strict
+reading read, a masked view's decoding included (``_client_read``), and a
+text that may name a client is charged twice in ``read_units`` (#3392's
+review)."""
 
 from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
+import json
 import re
 
 import pytest
@@ -197,3 +204,110 @@ def test_a_strict_reader_edited_by_one_character_is_not_mains():
         reader, regex=re.compile(reader.regex.pattern.replace(",", ";", 1))
     )
     assert _strict_readers(patterns) != _MAINS_READERS["secret"]
+
+
+# --- the gate: a client's name in any text the strict reading read ----------
+
+#: A client spelled with a `\u` escape is a client's name only in the
+#: decoded literal: here at depth 1, and wrapped once and twice more.
+_U_CLIENT = '{"cmd": "\\u006dysql -p3306 -pS3cret \\"q\\""}'
+#: A client only a masked view decodes: masking `abc"def` removes the quote
+#: that split the line into two literals, and the one literal left holds
+#: `mysql`, decoded. No decoding of the raw text holds a client's name.
+_MASKED_VIEW_CLIENT = '\\u006dysql -p3306 -pS3cret password=abc"def \\"q\\"'
+
+
+def _wrapped(text: str, times: int) -> str:
+    """``text`` wrapped in a JSON string ``times`` times."""
+    for _ in range(times):
+        text = json.dumps({"log": text})
+    return text
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_a_u_spelled_client_is_read_at_every_depth(depth, name):
+    text = _wrapped(_U_CLIENT, depth - 1)
+    assert not secret_patterns._CLIENT_WORD.search(text)
+    assert _read_in_order(text, find_redaction_spans(text, _SETS[name]), ["S3cret"])
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_client_only_a_masked_view_decodes_is_read(name):
+    text = _MASKED_VIEW_CLIENT
+    assert secret_patterns._decoding(text)[0] == 'def "q"'  # no client's name
+    spans = find_redaction_spans(text, _SETS[name])
+    assert _read_in_order(text, spans, ["S3cret", 'abc"def'])
+
+
+#: Client spellings, plain and `\u`-spelled, by templates that hold an
+#: escaped quote (so literals are decoded), at depths 0-3.
+_SPELLINGS = [
+    "mysql",
+    "\\u006dysql",
+    "my\\u0073ql",
+    "\\u006D\\u0079sql",
+    "m\\u0061riadb",
+    "/usr/bin/\\u006dysql",
+    "İ \\u006dysql",
+    "\\u006dysql.exe",
+    "[\\u006dysql,",
+]
+_TEMPLATES = [
+    '{} -p3306 -pS3cret \\"q\\"',
+    '{} -p3306 -pS3cret password=abc"def \\"q\\"',
+    '{} -u root "unclosed -pS3cret \\"q\\"',
+    '{} -e "token: x" " -pS3cret \\"q\\"',
+    '{} -pS3cret token: abcdefghij"klm \\"q\\"',
+    '{}, -u, "root, -pS3cret] \\"q\\"',
+]
+_GATE_SAMPLE = [
+    _wrapped(template.format(spelling), depth)
+    for spelling, template, depth in itertools.product(_SPELLINGS, _TEMPLATES, range(4))
+]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_the_gate_changes_no_result(name, monkeypatch):
+    """Each sample text reads as with the gate forced open; on some, the
+    open reading adds to the strict one, so the gate is not idle."""
+    patterns = _SETS[name]
+    gated = {text: find_redaction_spans(text, patterns) for text in _GATE_SAMPLE}
+    assert any(secret_patterns._reading(t, patterns) != s for t, s in gated.items())
+    monkeypatch.setattr(secret_patterns, "_client_read", lambda _text: True)
+    differ = [t for t in _GATE_SAMPLE if find_redaction_spans(t, patterns) != gated[t]]
+    assert differ == []
+
+
+# --- the charge: a text read twice is charged twice ---------------------------
+
+
+def test_a_text_that_may_name_a_client_is_charged_twice():
+    units, per_level = secret_patterns.read_units, secret_patterns._UNITS_PER_LEVEL
+    assert units("mysql -pS3cret") == 2 * len("mysql -pS3cret")
+    assert units(_U_CLIENT) == 2 * len(_U_CLIENT) * (1 + per_level)
+    assert units("password: x") == len("password: x")
+
+
+def test_every_text_read_twice_is_charged_twice(monkeypatch):
+    texts = [row for row, _ in _ROWS] + _GATE_SAMPLE + [_U_CLIENT, "password: x"]
+    texts += ['{"a": "x \\"y\\" \\u0041"}', "İ mysql -p3306 -pS"]
+    readings: list = []
+    real = secret_patterns._reading
+
+    def counted(text, patterns):
+        readings.append(text)
+        return real(text, patterns)
+
+    monkeypatch.setattr(secret_patterns, "_reading", counted)
+    twice = []
+    for text in texts:
+        readings.clear()
+        find_redaction_spans(text, SANITIZER_PATTERNS)
+        twice += [text] if len(readings) == 2 else []
+    assert _U_CLIENT in twice and _MASKED_VIEW_CLIENT in twice
+    assert all(secret_patterns._may_name_a_client(text) for text in twice)
+    charged = {text: secret_patterns.read_units(text) for text in twice}
+    monkeypatch.setattr(secret_patterns, "_may_name_a_client", lambda _text: False)
+    once = {text: 2 * secret_patterns.read_units(text) for text in twice}
+    assert charged == once

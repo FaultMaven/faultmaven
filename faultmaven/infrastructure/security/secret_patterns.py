@@ -2372,23 +2372,39 @@ def find_redaction_spans(
     merged span takes (``_joined``). An added key that only a view would
     reopen is not read.
 
-    A command line with an unpaired quote has two parses (#3355). Where the
-    text holds a MySQL-family client's name, the set with each strict reader
-    replaced by its open twin (``_open_twin``) reads it too, the same
-    way, and that reading is joined to the strict one, settled with both
-    readers: the values of both parses are read, and every character the
-    strict reading covers stays covered.
+    A command line with an unpaired quote has two parses (#3355). Where a
+    text that reading read holds a client's name (``_client_read``), the set
+    with each strict reader replaced by its open twin (``_open_twin``) reads
+    it too, the same way, and that reading is joined to the strict one,
+    settled with both readers: the values of both parses are read, and every
+    character the strict reading covers stays covered.
     """
     with decoding_kept():
         spans = _reading(text, patterns)
         sets = _open_sets(patterns)
-        if sets is None or not _CLIENT_WORD.search(text):
+        if sets is None or not _client_read(text):
             return spans
         return _joined(text, sets[1], spans, _reading(text, sets[0]))
 
 
 #: A MySQL-family client's name, anywhere: a text holding none is read strictly.
 _CLIENT_WORD = re.compile("mysql|mariadb", re.IGNORECASE)
+
+
+def _may_name_a_client(text: str) -> bool:
+    """Whether ``text`` can hold a client's name at any level: as written,
+    or spelled with a ``\\u`` escape in a literal (`\\u006dysql`)."""
+    return bool(_CLIENT_WORD.search(text)) or ("\\u" in text and '\\"' in text)
+
+
+def _client_read(text: str) -> bool:
+    """Whether the reading of ``text`` just made, within ``decoding_kept``,
+    read a text holding a client's name: ``text``, or a decoded one, each
+    kept (``_decoded``), a masked view's too."""
+    kept = _KEPT.texts.values() if _may_name_a_client(text) else ()
+    return any(_CLIENT_WORD.search(t) for t in [text, *(d[0] for d in kept)])
+
+
 #: Each pattern set's open sets (#3355), by the set's identity: the set with
 #: each strict MySQL reader replaced by its open twin, and the set with both;
 #: None where it holds no strict reader.
@@ -3135,12 +3151,15 @@ def read_units(text: str) -> int:
     (``_opened``, #3311); the views at each decoded level are charged nothing
     more, nor is the reading with a private key's header word no key
     (#3276), which a text takes only where that word moves a cut, as a
-    fourth. Measured, the worst cost per unit charged this is no higher than
+    fourth. A text that may name a MySQL client (``_may_name_a_client``) is
+    read twice and counts twice (#3355). Measured, the worst cost per unit
+    charged this, with a client word added to each shape too, is no higher than
     the worst before the second view, over the shapes the linear-time test
     holds (``_HOSTILE`` in ``test_secret_patterns_1980.py``), each also read
     under a private key's header and with a reopened key on every line, and
     over one span of many headers (#3212, #3229, #3272, #3311, #3276)."""
     units = len(text) * (3 if _may_swallow(text) else 1)
+    units *= 2 if _may_name_a_client(text) else 1
     if '\\"' not in text:
         return units
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1
