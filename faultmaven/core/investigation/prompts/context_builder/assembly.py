@@ -16,7 +16,6 @@ from faultmaven.core.investigation.kb_question import (
     take_over_pushed,
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
-    _solution_cause_validated,
     awaits_answer,
     held_relief_names,
     is_relief_offer,
@@ -87,6 +86,7 @@ logger = logging.getLogger(__name__)
 USER_CHANGES_MAX = 8
 #: What the block names itself as to the narration fold.
 _USER_CHANGES = "user changes"
+_WITHDRAWN_FIXES = "withdrawn fixes"
 _PENDING_ACTION = "pending action"
 USER_CHANGE_DESCRIPTION_CHARS = 300
 
@@ -119,13 +119,15 @@ USER_CHANGES_REPROPOSE_LINE = (
 )
 
 
-def _withdrawn_fixes_line(case: Case) -> str:
-    """The SOLUTIONs withdrawn before their cause was established that
+def _withdrawn_fixes_line(case: Case, fold: NarrationFold) -> str:
+    """The SOLUTIONs withdrawn before their cause was established whose fix
     nothing carries since (``withdrawn_for_licence``), named with their
-    re-proposal route while M5's licence holds (#3382): nothing else renders
-    them, so a user's "done" for one had no ACTION_ID to name."""
+    re-proposal route while the record names a cause (``_record_names_a_cause``,
+    as ``<user_changes>`` and IF_CARRIED_OUT gate their register lines, #3382):
+    nothing else renders them, so a user's "done" for one had no ACTION_ID to
+    name. Its own block name keeps the fold's reads apart."""
     withdrawn = withdrawn_for_licence(case)
-    if not withdrawn or not _solution_cause_validated(case):
+    if not withdrawn or not _record_names_a_cause(fold, _WITHDRAWN_FIXES):
         return ""
     return f"<withdrawn_fixes>\n{withdrawn_fix_route(withdrawn)}\n</withdrawn_fixes>"
 
@@ -1403,7 +1405,7 @@ def build_investigation_context(
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"
     declined, held = relief_declined_line(case), held_relief_line(case)
-    withdrawn = _withdrawn_fixes_line(case)
+    withdrawn = _withdrawn_fixes_line(case, narration_fold)
     pending_action_str = "\n".join(
         filter(None, [pending_action_str, declined, held, withdrawn])
     )

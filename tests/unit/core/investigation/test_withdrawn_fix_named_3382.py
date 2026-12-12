@@ -25,6 +25,9 @@ from faultmaven.core.investigation.progress_monitor import ProgressMonitor
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     _withdrawn_fixes_line,
 )
+from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
+    NarrationFold,
+)
 from faultmaven.modules.case.contracts import (
     CauseState,
     InvestigationActionType,
@@ -72,7 +75,7 @@ def _feedback(metadata) -> str:
 
 def test_the_withdrawn_fix_is_named_beside_the_pending_action():
     case, action = _run_a()
-    line = _withdrawn_fixes_line(case)
+    line = _withdrawn_fixes_line(case, NarrationFold(case))
     assert action.action_id in line and _FIX in line
     assert "re-propose it, with its description unchanged" in line
     assert "accepted_action_ref new_index_N" in line
@@ -111,7 +114,7 @@ def test_nothing_is_named_while_the_licence_is_down():
     case.progress.cause_state = CauseState.CANDIDATES
     case.progress.problem_status = ProblemStatus.UNVERIFIED
     assert withdrawn_for_licence(case), "premise: withdrawn"
-    assert _withdrawn_fixes_line(case) == ""
+    assert _withdrawn_fixes_line(case, NarrationFold(case)) == ""
     assert (
         ProgressMonitor._withdrawn_fix_pending_text(case, "solution_proposed") is None
     )
@@ -120,21 +123,69 @@ def test_nothing_is_named_while_the_licence_is_down():
     assert "Withdrawn while" not in _feedback(metadata)
 
 
-@pytest.mark.parametrize("later", ["pending", "accepted"])
-def test_a_later_solution_offered_or_registered_ends_the_naming(later):
+@pytest.mark.parametrize("later", ["pending", "accepted", "stale", "reported"])
+def test_a_later_copy_of_the_same_fix_ends_the_naming(later):
+    """Re-proposed, downgraded and retired, registered, or reported carried
+    out under a later action: that action carries the fix now."""
     case, _action = _run_a()
     case.proposed_actions.append(
         ProposedAction(
             case_id=case.case_id,
-            action_type=InvestigationActionType.SOLUTION,
+            action_type=(
+                InvestigationActionType.SOLUTION
+                if later in ("pending", "accepted")
+                else InvestigationActionType.DIAGNOSTIC
+            ),
             description=_FIX,
-            proposed_in_turn=16,
-            state=later,
-            accepted_in_turn=18 if later == "accepted" else None,
+            proposed_in_turn=7,
+            state={"stale": "superseded", "reported": "superseded"}.get(later, later),
+            superseded_reason={"stale": "stale_pending", "reported": "reproposal"}.get(
+                later
+            ),
+            accepted_in_turn=8 if later == "accepted" else None,
+            reported_done_in_turn=9 if later == "reported" else None,
+            downgrade_reason="M5" if later in ("stale", "reported") else None,
         )
     )
     assert withdrawn_for_licence(case) == []
-    assert _withdrawn_fixes_line(case) == ""
+    assert _withdrawn_fixes_line(case, NarrationFold(case)) == ""
+
+
+def test_an_unrelated_later_fix_does_not_hide_it():
+    """A different fix offered later is no carrier of this one: Run A's
+    failure would come back the moment the model offered anything else."""
+    case, action = _run_a()
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.SOLUTION,
+            description="raise RestartSec to 10",
+            proposed_in_turn=7,
+            state="pending",
+        )
+    )
+    assert withdrawn_for_licence(case) == [action]
+
+
+def test_the_list_is_bounded_and_claims_nothing_about_the_cause():
+    case, _root, _hyp = _identified_case()
+    _recompute_at(case, 5)
+    for i in range(5):
+        _withdrawn(case, description=f"fix number {i} " + "x" * 400)
+    line = _withdrawn_fixes_line(case, NarrationFold(case))
+    assert "(and 2 earlier)" in line and "fix number 4" in line
+    assert "fix number 1" not in line and "..." in line
+    assert "established now" not in line
+    assert "accepted_fix_reported_in previous_message" in line
+
+
+def test_a_done_with_no_ref_is_told_the_withdrawn_fix():
+    """The model had nothing to name, so it may send no ref at all."""
+    case, action = _run_a()
+    metadata: dict = {}
+    assert _resolve_fix_identity(case, None, [], metadata, holding=False) is None
+    text = _feedback(metadata)
+    assert action.action_id in text and "new_index_N" in text
 
 
 def test_a_withdrawn_fix_the_user_reported_is_left_to_user_changes():

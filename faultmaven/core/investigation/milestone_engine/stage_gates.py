@@ -1689,7 +1689,16 @@ def _resolve_fix_identity(
             f"Rejected stage-gate milestone 'solution_accepted' for case "
             f"{case.case_id}: no pending SOLUTION ProposedAction exists"
         )
-        _add_system_feedback(metadata, NO_PENDING_SOLUTION_NOTICE)
+        # A fix withdrawn before its cause was established renders nowhere
+        # else, so the model may have had nothing to name (#3382).
+        withdrawn = (
+            withdrawn_for_licence(case) if _license_holds(case, metadata) else []
+        )
+        _add_system_feedback(
+            metadata,
+            NO_PENDING_SOLUTION_NOTICE
+            + (f" {withdrawn_fix_route(withdrawn)}" if withdrawn else ""),
+        )
         return None
     if ref.startswith("new_index_"):
         index = _new_index(ref, entries)

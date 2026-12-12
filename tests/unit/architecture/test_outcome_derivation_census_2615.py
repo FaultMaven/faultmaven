@@ -628,6 +628,12 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_CB + "causal_graph_block.py", "_root_recovery_reasons"): {
         "held_open_root_ids": 1
     },
+    # #3382: the solution_proposed stall text names a fix withdrawn before its
+    # cause was established while a cause is identified; the progress monitor
+    # runs on the live case, before any record of the turn is written.
+    (_MONITOR, "ProgressMonitor._withdrawn_fix_pending_text"): {
+        "cause_identification_leg": 1
+    },
     # #3140 S4c-2a: the reported changes' one reader, and the prompt's
     # ``<user_changes>`` block, which lists each change by its action's id,
     # turn and description, content the record does not hold: a declared

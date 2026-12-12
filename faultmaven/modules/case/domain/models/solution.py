@@ -555,17 +555,33 @@ def unregistered_reported_changes(case: "Case") -> list:
     ]
 
 
+#: At most this many withdrawn fixes are named, newest first (#3382); each
+#: description collapsed and cut, as ``<user_changes>`` does.
+WITHDRAWN_FIXES_MAX = 3
+WITHDRAWN_FIX_DESCRIPTION_CHARS = 300
+
+
 def withdrawn_for_licence(case: "Case") -> list:
     """The SOLUTIONs withdrawn ``license_lost`` (the cause they were offered
-    for fell, or was never established) that nothing has carried since: no
-    SOLUTION after one is pending or accepted, and the user did not report
-    carrying it out (``<user_changes>`` names those). Nothing renders them
-    otherwise, so while M5's licence holds again each is named by its
-    ACTION_ID with its re-proposal route (#3382: a fix offered at T3,
-    withdrawn the same turn, was carried out at T9 with nothing to name).
-    The caller decides whether the licence holds."""
+    for fell, or was never established) whose fix nothing has carried since:
+    no later action with the same fix (``fix_identity``) is pending, retired
+    ``stale_pending``, accepted, or reported carried out, and the user did not
+    report carrying it out (``<user_changes>`` names those). Nothing renders
+    them otherwise, so while M5's licence holds each is named by its ACTION_ID
+    with its re-proposal route (#3382: a fix offered at T3, withdrawn the same
+    turn, was carried out at T9 with nothing to name). One per fix, the
+    newest withdrawal. The caller decides whether the licence holds."""
     actions = case.proposed_actions or []
-    out = []
+    carried = {
+        (index, fix_identity(action.description))
+        for index, action in enumerate(actions)
+        if action.state in ("pending", "accepted")
+        or (
+            action.state == "superseded" and action.superseded_reason == "stale_pending"
+        )
+        or action.reported_done_in_turn is not None
+    }
+    by_identity: dict = {}
     for index, action in enumerate(actions):
         if (
             action.action_type != InvestigationActionType.SOLUTION
@@ -574,30 +590,37 @@ def withdrawn_for_licence(case: "Case") -> list:
             or action.reported_done_in_turn is not None
         ):
             continue
-        if any(
-            later.action_type == InvestigationActionType.SOLUTION
-            and later.state in ("pending", "accepted")
-            for later in actions[index + 1 :]
-        ):
+        identity = fix_identity(action.description)
+        if any(at > index and same == identity for at, same in carried):
             continue
-        out.append(action)
-    return out
+        by_identity[identity] = action
+    return list(by_identity.values())
 
 
 def withdrawn_fix_route(actions: list) -> str:
-    """The sentence naming ``actions`` (``withdrawn_for_licence``) and how
-    one is offered or registered again: a ref to it never registers it (ruled
-    2026-10-21), a re-proposal does."""
-    named = ", ".join(
-        f"{a.action_id} (proposed turn {a.proposed_in_turn}: {a.description})"
-        for a in actions
-    )
+    """The sentence naming ``actions`` (``withdrawn_for_licence``, the newest
+    ``WITHDRAWN_FIXES_MAX``) and how one is offered or registered again: a ref
+    to it never registers it (ruled 2026-10-21), a re-proposal does, dated to
+    the user's report when it was their previous message. It claims nothing
+    about the cause: the caller names it only while M5's licence holds."""
+    shown = actions[-WITHDRAWN_FIXES_MAX:]
+
+    def described(action) -> str:
+        text = " ".join((action.description or "").split())
+        if len(text) > WITHDRAWN_FIX_DESCRIPTION_CHARS:
+            text = text[: WITHDRAWN_FIX_DESCRIPTION_CHARS - 3] + "..."
+        return f"{action.action_id} (proposed turn {action.proposed_in_turn}: {text})"
+
+    named = "; ".join(described(a) for a in shown)
+    omitted = len(actions) - len(shown)
+    more = f" (and {omitted} earlier)" if omitted else ""
     return (
-        f"Withdrawn while the root cause was not established: {named}. The "
-        "cause is established now: if one is the fix, re-propose it, with its "
-        "description unchanged, as a SolutionToAdd; if the user reports "
-        "carrying it out, also set solution_accepted with accepted_action_ref "
-        "new_index_N naming the re-proposal."
+        f"Withdrawn while the root cause was not established: {named}{more}. If "
+        "one is the fix, re-propose it, with its description unchanged, as a "
+        "SolutionToAdd; if the user reports carrying it out, also set "
+        "solution_accepted with accepted_action_ref new_index_N naming the "
+        "re-proposal, and accepted_fix_reported_in previous_message when the "
+        "report was in their previous message."
     )
 
 

@@ -49,6 +49,9 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_SUCCEEDED,
     carried_fix_windows,
 )
+from faultmaven.core.investigation.cause_identification import (
+    cause_identification_leg,
+)
 from faultmaven.core.investigation.exhaustion_thresholds import (
     EXHAUSTION_MIN_REFUTED,
     EXHAUSTION_MIN_TURNS,
@@ -435,16 +438,13 @@ class ProgressMonitor:
     def _withdrawn_fix_pending_text(case: Case, milestone_name: str) -> Optional[str]:
         """What ``solution_proposed`` waits on when a fix was offered before
         the cause was established and withdrawn (#3382): that fix, by its
-        ACTION_ID, and how it is offered again; None otherwise, so the
-        generic description stands."""
+        ACTION_ID, and how it is offered again, while a cause is identified
+        (``cause_identification_leg``, the leg the context block's record
+        reads); None otherwise, so the generic description stands."""
         if milestone_name != "solution_proposed":
             return None
-        from faultmaven.core.investigation.milestone_engine.stage_gates import (
-            _solution_cause_validated,
-        )
-
         withdrawn = withdrawn_for_licence(case)
-        if not withdrawn or not _solution_cause_validated(case):
+        if not withdrawn or cause_identification_leg(case) is None:
             return None
         return withdrawn_fix_route(withdrawn)
 
