@@ -130,15 +130,15 @@ def test_a_mark_in_a_list_elements_expression_keeps_its_verdict(name, text, main
 #: Named limits, each read as on main but the last: a `-p` glued to an
 #: unpaired quote is no word of its own; an exempt list element ends the list
 #: read unless it is placeholder-shaped; a `-p` element is read only with its
-#: quote closed; a value after a client's quote glued to `<` or `>` is that
-#: attempt's (the word-end limit).
+#: quote closed. The last two read nothing, and that is no limit: their lines
+#: tokenize, so the loss is unclassed (#3379, ruling 1).
 _LIMITS = [
     'mysql x"-pS3cret',
     "[mysql, -p3306, -pS3cret]",
     '["mysql", "-p3306", "-pS3cret"]',
     '["mysql", "-u", "root", "-pS3cret]',
-    # The word-end limit: main's read stepped over `mysql"<x` (a start of its
-    # own, which reads nothing here) and read `Q r`; the word now ends there.
+    # Main's read stepped over `mysql"<x` (a start of its own, which reads
+    # nothing here) and read `Q r`; the word now ends there.
     'mysqldump mysqldump "a b" ) -u x mysql"<x | "-p -p"Q r"',
     # The same row escaped once: the surface reads no start in `mysql\"<x`,
     # the decoded level does, and the word ends there as above.
@@ -182,10 +182,12 @@ def test_a_closed_values_delimiters_through_a_merged_read_are_l_c(name):
     assert failing_shapes(_LC, patterns, redact_spans) == []
 
 
-#: The word-end rows (``_LIMITS``' last two) are the word-end limit: main
-#: reads `Q r` from the first client, and neither grammar reads it from the
-#: redirect-form start. Main's readings (b0708134f), by the suffix read, the
-#: same in both sets; a suffix not pinned here fails the test.
+#: The word-end rows (``_LIMITS``' last two): main reads `Q r` from the
+#: first client, and neither grammar reads it from the redirect-form start.
+#: Their lines tokenize, so the word-end limit is not theirs and `Q r` is a
+#: lost value character: unclassed (#3379, rulings 1 and 3). Main's readings
+#: (b0708134f), by the suffix read, the same in both sets; a suffix not
+#: pinned here fails the test.
 _WORD_END_MAIN = {
     _LIMITS[4]: [(51, 54)],
     _LIMITS[4][_LIMITS[4].index('mysql"<x') :]: [],
@@ -196,7 +198,7 @@ _WORD_END_MAIN = {
 
 @pytest.mark.parametrize("name", sorted(_SETS))
 @pytest.mark.parametrize("text", _LIMITS[4:])
-def test_a_word_end_row_is_the_word_end_limit(name, text):
+def test_a_tokenizing_word_end_row_is_unclassed(name, text):
     patterns = _SETS[name]
 
     def main(t):
@@ -208,9 +210,8 @@ def test_a_word_end_row_is_the_word_end_limit(name, text):
     old, new = main(text), head(text)
     gone = covered(old) - covered(new)
     assert gone
-    assert loss_classes(secret_patterns, text, old, new, gone, main, head) == [
-        "word-end limit"
-    ]
+    assert tokenizes(text)
+    assert loss_classes(secret_patterns, text, old, new, gone, main, head) == []
 
 
 #: Seed 12's L-C row, and main's span of it (b0708134f), in both sets.
@@ -238,15 +239,14 @@ def test_an_l_c_row_is_a_closed_value_past_an_unpaired_quote(name, text, pinned)
 
 #: Continued rows (#3379), each classed against main's pinned readings
 #: (d011022d1), the same in both sets, at JSON depths 0-2: the text itself
-#: (``main``), the text with head's two values masked (``plain``) and each
-#: suffix the word-end class reads, by its offset. A text not pinned fails.
-#: ``between values`` (the F2 rows): main covers the run between two values
-#: this reading reads whole only through the values' own text, a join its
-#: masked rounds form; with the two masked it covers none of the run, and no
-#: value character is lost. ``word-end limit`` and nothing else (the `Q r`
-#: and `Z]` rows): main reads the value from an earlier client on the
-#: logical line, across a `\`-newline, and still covers it with head's
-#: values masked, or head reads no value after it.
+#: (``main``) and each suffix the word-end class reads, by its offset. A
+#: text not pinned fails. ``between values`` (the F2 rows): the run lost
+#: between two of head's values is, by its own text, blanks, bare `-p` and
+#: a `-p` word whole exempt (`-p$(cat \\\n/x)`), no value character.
+#: ``word-end limit`` and nothing else (the `Q r` and `Z]` rows, whose lines
+#: do not tokenize): main reads the value from an earlier client on the
+#: logical line, across a `\`-newline, and neither grammar reads it from the
+#: redirect-form start.
 _CONTINUED = {
     "F2": 'mysql \\"-p \\"-p -p$(cat \\\\\\n/x) -p\\"Q r\\"',
     "F2 crlf": 'mysql \\"-p \\"-p -p$(cat \\\\\\r\\n/x) -p\\"Q r\\"',
@@ -257,33 +257,30 @@ _CONTINUED = {
     ),
 }
 _CONTINUED_MAIN = {
-    ("F2", 0): {"main": [(10, 39)], "plain": [(10, 15)]},
-    ("F2", 1): {"main": [(12, 48)], "plain": [(12, 19)]},
-    ("F2", 2): {"main": [(16, 66)], "plain": [(16, 27)]},
-    ("F2 crlf", 0): {"main": [(10, 41)], "plain": [(10, 15)]},
-    ("F2 crlf", 1): {"main": [(12, 51)], "plain": [(12, 19)]},
-    ("F2 crlf", 2): {"main": [(16, 71)], "plain": [(16, 27)]},
-    ("F2 raw", 0): {"main": [(9, 30)], "plain": [(9, 13)]},
-    ("F2 raw", 1): {"main": [(10, 39)], "plain": [(10, 15)]},
-    ("F2 raw", 2): {"main": [(12, 48)], "plain": [(12, 19)]},
+    ("F2", 0): {"main": [(10, 39)]},
+    ("F2", 1): {"main": [(12, 48)]},
+    ("F2", 2): {"main": [(16, 66)]},
+    ("F2 crlf", 0): {"main": [(10, 41)]},
+    ("F2 crlf", 1): {"main": [(12, 51)]},
+    ("F2 crlf", 2): {"main": [(16, 71)]},
+    ("F2 raw", 0): {"main": [(9, 30)]},
+    ("F2 raw", 1): {"main": [(10, 39)]},
+    ("F2 raw", 2): {"main": [(12, 48)]},
     ("Q r", 0): {"main": [(61, 64)], 31: [], 16: [(45, 48)]},
     ("Z]", 0): {
         "main": [(27, 29), (36, 42), (53, 54)],
         2: [(25, 27), (34, 40), (51, 52)],
         14: [(13, 15), (39, 40)],
-        "plain": [(27, 29), (36, 42), (53, 54)],
     },
     ("Z]", 1): {
         "main": [(32, 34), (42, 48), (59, 60)],
         2: [(30, 32), (40, 46), (57, 58)],
         18: [(14, 16), (41, 42)],
-        "plain": [(32, 34), (42, 48), (59, 60)],
     },
     ("Z]", 2): {
         "main": [(40, 42), (52, 58), (69, 70)],
         2: [(38, 40), (50, 56), (67, 68)],
         24: [(16, 18), (45, 46)],
-        "plain": [(40, 42), (52, 58), (69, 70)],
     },
 }
 
@@ -297,8 +294,6 @@ def test_a_continued_row_is_its_class(name, row, depth):
     def main(t):
         if t == text:
             return _spans(pins["main"])
-        if len(t) == len(text):
-            return _spans(pins["plain"])
         assert text.endswith(t)
         return _spans(pins[len(text) - len(t)])
 
@@ -310,6 +305,34 @@ def test_a_continued_row_is_its_class(name, row, depth):
     assert gone
     want = "between values" if row.startswith("F2") else "word-end limit"
     assert loss_classes(secret_patterns, text, old, new, gone, main, head) == [want]
+
+
+#: The holistic ruling's password rows (#3379, item 7), each with its secret
+#: named, main's spans (d011022d1) and bb9c3a855's, the same in both sets:
+#: that reading lost the secret and called it ``between values`` and
+#: ``word-end limit``. A lost value character is classed by nothing.
+_PASSWORD_ROWS = [
+    (
+        'mysql "-p "-p -p$(cat /x)S3cret -p"Q \\\nr"',
+        "S3cret",
+        [(9, 36)],
+        [(9, 13), (34, 36)],
+    ),
+    ('mysqldump -u root mysql"<x.sql" -p"Q r" db', "Q r", [(35, 38)], []),
+]
+
+
+@pytest.mark.parametrize("text, secret, main, lost_reading", _PASSWORD_ROWS)
+def test_a_lost_password_is_never_classed(text, secret, main, lost_reading):
+    old, new = _spans(main), _spans(lost_reading)
+    gone = covered(old) - covered(new)
+    at = text.index(secret)
+    assert set(range(at, at + len(secret))) <= gone
+
+    def unread(t):  # no class reads past ruling 1
+        raise AssertionError(t)
+
+    assert loss_classes(secret_patterns, text, old, new, gone, unread, unread) == []
 
 
 #: The stop rule (``_UNPAIRED_QUOTE``): a `"` that closes past a

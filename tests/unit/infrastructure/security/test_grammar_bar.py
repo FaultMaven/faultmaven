@@ -904,15 +904,22 @@ def _reader(part: str, only_from: str = ""):
 _LOSS_CLASS_ROWS = [
     ('mysql -pS3cret"', 'S3cret"', "S3cret", "", ["edge delimiters"]),
     ("mysql -u x -pS3cret", "S3cret", "", "", []),
-    # Main read `S3cret` from an earlier client, stepping over the start.
-    ('mysql -u x mysql"<x y" -pS3cret', "S3cret", "", "mysql -u", ["word-end limit"]),
+    # Main read `S3cret` from an earlier client, stepping over the start, on
+    # a line that does not tokenize.
+    ('mysql -u x mysql"<x y -pS3cret', "S3cret", "", "mysql -u", ["word-end limit"]),
     (
-        _escaped('mysql -u x mysql"<x y" -pS3cret', 1),
+        _escaped('mysql -u x mysql"<x y -pS3cret', 1),
         "S3cret",
         "",
         "mysql -u",
         ["word-end limit"],
     ),
+    # On one that does, a value character is never classed (#3379, ruling
+    # 1), nor is any loss the word-end limit (ruling 3): the start's own read
+    # is the line's.
+    ('mysql -u x mysql"<x y" -pS3cret', "S3cret", "", "mysql -u", []),
+    (_escaped('mysql -u x mysql"<x y" -pS3cret', 1), "S3cret", "", "mysql -u", []),
+    ('mysql -u x mysql"<x y" -pS3cret', 'y" -pS3cret', "S3cret", "mysql -u", []),
     # Main reads it from the start itself, so the start reads it: no class.
     ("echo 'mysql'>log; mysql -u root -pS3cret", "S3cret", "", "", []),
     ('mysql"<x y" -pS3cret', "S3cret", "", "", []),  # no earlier client
@@ -957,28 +964,44 @@ def _parts(*parts: str):
     return read
 
 
-#: ``between values`` rows (#3379): a text, what main covers, what head
-#: covers, and whether the loss is the class. Main's stub covers its run only
-#: through the two values' own text, unless a value of its own lies between
-#: them (`-pS3cret`, `password=q9`), which it reads with the two masked.
+#: ``between values`` rows (#3379, the holistic ruling's items 1 and 2): a
+#: text, what main covers, what head covers, and whether the loss is the
+#: class. The lost run must be, by its own text, blanks and continuations,
+#: bare `-p` and `-p` words whole exempt, between two of head's spans on its
+#: logical line; a lost value character on a line that tokenizes is never
+#: classed.
 _BETWEEN_ROWS = [
-    ("mysql -pA1 x y -pB2", ["A1 x y -pB2"], ["A1", "B2"], True),
-    ("mysql -pA1 -pS3cret -pB2", ["A1 -pS3cret -pB2", "S3cret"], ["A1", "B2"], False),
-    ("mysql -pA1 password=q9 -pB2", ["A1 password=q9 -pB2", "q9"], ["A1", "B2"], False),
-    ("mysql -pA1 x y", ["A1 x y"], ["A1"], False),  # no span after
-    ("mysql x y -pB2", ["x y -pB2"], ["B2"], False),  # no span before
-    ("mysql -pA1 x\ny -pB2", ["A1 x", "y -pB2"], ["A1", "B2"], False),  # a newline
-    # Past a `\`-newline the second span is on the same logical line.
-    ("mysql -pA1 x \\\ny -pB2", ["A1 x \\\ny -pB2"], ["A1", "B2"], True),
-    ("mysql -pA1 x \\\r\ny -pB2", ["A1 x \\\r\ny -pB2"], ["A1", "B2"], True),
+    ("mysql -pA1 -p3306 -pB2", ["A1 -p3306 -pB2"], ["A1", "B2"], True),
+    ("mysql -pA1 -p -pB2", ["A1 -p -pB2"], ["A1", "B2"], True),
+    ("mysql -pA1 -p$(cat /x) -pB2", ["A1 -p$(cat /x) -pB2"], ["A1", "B2"], True),
+    ('mysql -pA1 "-ptrue" -pB2', ['A1 "-ptrue" -pB2'], ["A1", "B2"], True),
+    ("mysql -pA1 x y -pB2", ["A1 x y -pB2"], ["A1", "B2"], False),  # words
+    ("mysql -pA1 -pS3cret -pB2", ["A1 -pS3cret -pB2"], ["A1", "B2"], False),
+    ("mysql -pA1 password=q9 -pB2", ["A1 password=q9 -pB2"], ["A1", "B2"], False),
+    # A reference is exempt only as the whole value (ruling 4).
+    ("mysql -pA1 -p$(cat /x)S3 -pB2", ["A1 -p$(cat /x)S3 -pB2"], ["A1", "B2"], False),
+    ("mysql -pA1 -p3306", ["A1 -p3306"], ["A1"], False),  # no span after
+    ("mysql -p3306 -pB2", ["3306 -pB2"], ["B2"], False),  # no span before
+    ("mysql -pA1 -p\n-pB2", ["A1 -p", "-pB2"], ["A1", "B2"], False),  # a newline
+    # Past a `\`-newline the second span is on the same logical line; past
+    # an escaped backslash and a newline it is not (review finding 2).
+    ("mysql -pA1 -p3306 \\\n-pB2", ["A1 -p3306 \\\n-pB2"], ["A1", "B2"], True),
+    ("mysql -pA1 -p3306 \\\r\n-pB2", ["A1 -p3306 \\\r\n-pB2"], ["A1", "B2"], True),
+    ("mysql -pA1 -p3306 \\\\\n-pB2", ["A1 -p3306 \\\\\n-pB2"], ["A1", "B2"], False),
+    # A lost value character (ruling 1): inside a `-p` word's value after a
+    # client, on a line that tokenizes; not before a client, nor on a line
+    # that does not tokenize.
+    ('mysql -p"A1 -p B2"', ["A1 -p B2"], ["A1", "B2"], False),
+    ('echo -p"A1 -p B2" mysql', ["A1 -p B2"], ["A1", "B2"], True),
+    ('mysql -p"A1 -p B2" "', ["A1 -p B2"], ["A1", "B2"], True),
 ]
 
 
 @pytest.mark.parametrize("text, main, head, joined", _BETWEEN_ROWS)
 def test_a_join_between_two_values_is_between_values(text, main, head, joined):
     """``between values`` (#3379): the lost run lies between two of head's
-    spans on its logical line, and main covers none of it with those two
-    masked."""
+    spans on its logical line and is, by its own text, blanks, bare `-p` and
+    exempt `-p` words; no value character is lost."""
     read_base, read_head = _parts(*main), _parts(*head)
     old, new = read_base(text), read_head(text)
     gone = covered(old) - covered(new)
@@ -989,6 +1012,37 @@ def test_a_join_between_two_values_is_between_values(text, main, head, joined):
     assert found == (["between values"] if joined else [])
 
 
+_TWO_LINES = 'mysql -pA1 -p3306 -pB2\nmysql -u x mysql"<x y -pS3cret'
+
+
+@pytest.mark.parametrize(
+    "text, classes",
+    [
+        # Each logical line takes its own class (review finding 5).
+        (_TWO_LINES, ["between values", "word-end limit"]),
+        # A line no class holds leaves the loss unclassed.
+        (_TWO_LINES + "\nmysql -pA2 x -pB3", []),
+    ],
+)
+def test_each_logical_line_takes_its_own_class(text, classes):
+    """``loss_classes`` (#3379, review finding 5): each logical line holding
+    a lost character takes its own class, and every line must take one.
+    Main's stub reads `S3cret` from any text but the redirect-form start's."""
+
+    def read_base(t):
+        parts = ["A1 -p3306 -pB2", "A2 x -pB3"]
+        parts += [] if t.startswith('mysql"<') else ["S3cret"]
+        return sorted((_at(t, p) for p in parts if p in t), key=lambda s: s.start)
+
+    read_head = _parts("A1", "B2", "A2", "B3")
+    old, new = read_base(text), read_head(text)
+    gone = covered(old) - covered(new)
+    found = grammar_bar.loss_classes(
+        secret_patterns, text, old, new, gone, read_base, read_head
+    )
+    assert found == classes
+
+
 @pytest.mark.parametrize(
     "text, at, start",
     [
@@ -997,16 +1051,52 @@ def test_a_join_between_two_values_is_between_values(text, main, head, joined):
         ("a \\\r\nb \\\nc", 9, 0),
         ("a\nb \\\nc", 6, 2),
         ("a \\\n\nb", 5, 5),
+        # An even run is escaped backslashes (review finding 2).
+        ("a \\\\\nb", 5, 5),
+        ("a \\\\\r\nb", 6, 6),
+        ("a \\\\\\\nb", 6, 0),
     ],
 )
 def test_a_logical_line_runs_back_over_continuations(text, at, start):
     assert grammar_bar._logical_start(text, at) == start
 
 
+@pytest.mark.parametrize(
+    "text, start, end",
+    [
+        ("a", 0, 1),
+        ("a \\\nb\nc", 0, 5),
+        ("a \\\r\nb", 0, 6),
+        ("a \\\\\nb", 0, 4),
+        ("a\nb \\\nc", 2, 7),
+    ],
+)
+def test_a_logical_line_runs_on_over_continuations(text, start, end):
+    assert grammar_bar._logical_end(text, start) == end
+
+
+@pytest.mark.parametrize(
+    "line, words",
+    [
+        ('mysql -p"Q r" db', ["mysql", '-p"Q r"', "db"]),
+        ('"-p "-p -p$(cat /x)S3 x', ['"-p "-p', "-p$(cat /x)S3", "x"]),
+        ('\\"-p a\\" -p\\"x\\"y', ['\\"-p a\\"', '-p\\"x\\"y']),
+        ('-p"a\\"b c" d', ['-p"a\\"b c"', "d"]),  # an escaped quote is content
+        ("-p$(a $(b) c", ["-p$(a", "$(b)", "c"]),  # no expression past an opening
+        ("-p'a \"b' c", ["-p'a \"b'", "c"]),
+        ("-p{{ .Values.pw }} -p$(a \\\nb)", ["-p{{ .Values.pw }}", "-p$(a \\\nb)"]),
+    ],
+)
+def test_a_line_splits_into_shell_words(line, words):
+    """``_words`` (#3379): a quote pairs with the same quote after as many
+    backslashes, and a spaced expression is one run of its word."""
+    assert [line[a:b] for a, b in grammar_bar._words(line)] == words
+
+
 def test_an_unclassed_fuzz_loss_fails_the_diff(capsys):
     """In a fuzz family (``classed``) an unclassed loss fails the run and is
     printed UNCLASSED; a classed one is printed with its class and does not."""
-    lost, kept = "mysql -u x -pS3cret", 'mysql -u x mysql"<x y" -pS3cret'
+    lost, kept = "mysql -u x -pS3cret", 'mysql -u x mysql"<x y -pS3cret'
 
     def base_spans(t, patterns):
         return [_at(t, "S3cret")] if t.startswith("mysql -u") else []
@@ -1016,7 +1106,10 @@ def test_an_unclassed_fuzz_loss_fails_the_diff(capsys):
         SANITIZER_PATTERNS=SANITIZER_PATTERNS,
         find_redaction_spans=base_spans,
         redact_spans=redact_spans,
-        _MYSQL_CLIENT=secret_patterns._MYSQL_CLIENT,
+        **{
+            name: getattr(secret_patterns, name)
+            for name in ("_MYSQL_CLIENT", "_PORT", "_STATUS", "_OPENS", "_REFERENCE")
+        },
     )
     head = types.SimpleNamespace(
         SECRET_PATTERNS=SECRET_PATTERNS,
