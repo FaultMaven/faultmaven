@@ -3072,7 +3072,9 @@ def read_units(text: str) -> int:
     (``_opened``, #3311); the views at each decoded level are charged nothing
     more, nor is the reading with a private key's header word no key
     (#3276), which a text takes only where that word moves a cut, as a
-    fourth. Measured, the worst cost per unit charged this is no higher than
+    fourth; the staged trajectories (#3355) are charged nothing more, and
+    cost up to about 4x main where a round splits.
+    Measured, the worst cost per unit charged this is no higher than
     the worst before the second view, over the shapes the linear-time test
     holds (``_HOSTILE`` in ``test_secret_patterns_1980.py``), each also read
     under a private key's header and with a reopened key on every line, and
