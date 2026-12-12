@@ -43,6 +43,7 @@ from faultmaven.core.investigation.cause_assurance import (
     cause_elimination_rows,
     conclusion_overclaims,
     confirm_root_from_resolution_absence,
+    confirming_window,
     grade_cause_assurance,
     has_actionable_solution,
     has_problem_definition,
@@ -1639,10 +1640,13 @@ def resolution_record_lines(case) -> str:
 
     causes: dict = {}
     rechecked: dict = {}
+    # Each cause row named as the window that confirmed it reads it (#3382),
+    # as the confirm-stamp and M6 read it.
+    window = confirming_window(case, subjects=subjects)
     for row in rows:
         named = getattr(row, "rechecks_evidence_id", None)
         if row.category == EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE:
-            latest(causes, subjects.cause_targets(named), row)
+            latest(causes, subjects.window_targets(row, window), row)
         else:
             latest(rechecked, named, row)
 
@@ -1651,7 +1655,7 @@ def resolution_record_lines(case) -> str:
         if not cause_on_record:
             label = "no root cause on record"
         else:
-            # A rootless pool binds to its hypothesis (``cause_targets``).
+            # A rootless pool binds to its hypothesis (``recheck_targets``).
             label = " / ".join(
                 _clip(
                     nodes[t].statement

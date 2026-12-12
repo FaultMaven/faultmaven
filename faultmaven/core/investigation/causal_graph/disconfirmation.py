@@ -246,7 +246,7 @@ def failed_fix_of(case: Case, hyp: Hypothesis) -> FixWindow | None:
             subjects.addresses(row, {root.node_id}, windows=True)
             or (
                 row in read.confirmed_cause_rows
-                and subjects.addresses(row, {root.node_id})
+                and subjects.addresses(row, {root.node_id}, window=read)
             )
             for row in rows
         )

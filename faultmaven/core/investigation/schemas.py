@@ -898,10 +898,11 @@ class EvidenceToAdd(NullTolerantModel):
             "causal_absence_evidence, or symptom_evidence showing the problem "
             "still present): the id of the row it re-checks, or new_index_N "
             "for a row of this response. For the problem, a row that showed "
-            "it; for the cause, a row the root cause's terminal verdict cites "
-            "(the cited basis). An observation naming no row confirms and "
-            "disconfirms nothing; one naming a row of the cause the verdict "
-            "does not cite confirms nothing, though it can show a fix failed."
+            "it; for the cause, a row that showed the root cause's state "
+            "(what the fix changed) or one its terminal verdict cites (the "
+            "cited basis). An observation naming no row confirms and "
+            "disconfirms nothing; one naming another row of the cause "
+            "confirms nothing, though it can show a fix failed."
         ),
     )
 

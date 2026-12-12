@@ -4,7 +4,7 @@ test that means a confirming (or a persisting) row.
 A post-fix row confirms or disconfirms only the subject it names: its
 ``rechecks`` must name one of the rows that showed the problem
 (``ProblemVerification.verifying_evidence_ids``) or a row supporting the cause
-alone (``cause_assurance.SubjectIndex.cause_targets``), and it counts as after a
+alone (``cause_assurance.SubjectIndex.recheck_targets``), and it counts as after a
 fix only when its data was uploaded after it (#2145). So a test that means "the
 user showed the problem gone" needs all three: a verifying row, a cause the row
 can be about, and a file uploaded on the row's turn. ``ensure_subjects`` gives a
