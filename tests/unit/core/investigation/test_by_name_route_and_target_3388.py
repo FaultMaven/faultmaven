@@ -7,17 +7,22 @@ is on hold, and the target a fix registered by name takes (#3388).
    register lines state none then, as ``<withdrawn_fixes>`` states none
    (#3385). A revision hold is unchanged: its record names no cause, and the
    cue's record-only route is what a hold turn does (R2 row 9).
-2. A fix M5 downgraded is named at its mint as its SOLUTION would be: its own
-   ``node_ref``, or none. A registration by name keeps that target; it no
-   longer takes the node of the oldest ``Solution`` row of its content key,
-   which an older send of the fix may have written.
+2. The M5-downgraded copies of one fix sent since its last SOLUTION action
+   are one offer, as a restated SOLUTION is one action: each copy is named
+   at its mint from its own ``node_ref``, and a copy upgraded takes the
+   offer's first name. An earlier SOLUTION offer of the fix that ended no
+   longer lends its row's node (main read the first ``Solution`` row of the
+   content key ever written).
 """
 
 from unittest.mock import patch
 
 import pytest
 
-from faultmaven.core.investigation.milestone_engine import stage_gates
+from faultmaven.core.investigation.milestone_engine import (
+    response_application,
+    stage_gates,
+)
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     USER_CHANGES_REGISTER_LINE,
     USER_CHANGES_REPROPOSE_LINE,
@@ -118,43 +123,109 @@ async def test_on_a_false_alarm_naming_records_nothing():
 
 
 # ---------------------------------------------------------------------------
-# 2. A fix registered by name keeps its own target
+# 2. A copy upgraded takes its offer's first name
 # ---------------------------------------------------------------------------
 def _licence_back():
     return patch.object(stage_gates, "_solution_cause_validated", lambda *a, **k: True)
 
 
-async def _two_sends():
-    """D1 sent at 6 naming the root, D2 the same fix sent at 7 with no
-    ``node_ref``: both M5-downgraded while the cause is refuted."""
-    eng, case = _identified()
+def _nodes(case):
     root = next(n for n in case.causal_nodes.values() if n.node_type.value == "root")
+    other = next(n for n in case.causal_nodes.values() if n is not root)
+    return root.node_id, other.node_id
+
+
+def _sent(node_ref=None):
+    fix = _fix(_FIRST)
+    return fix.model_copy(update={"node_ref": node_ref}) if node_ref else fix
+
+
+async def _copies(*refs):
+    """The cause refuted at 5, then the fix sent once per ref ("root",
+    "other" or None) from 6, each M5-downgraded. Returns the two node ids."""
+    eng, case = _identified()
+    nodes = dict(zip(("root", "other"), _nodes(case)))
     await _refute_the_cause(eng, case, 5)
-    named = _fix(_FIRST).model_copy(update={"node_ref": root.node_id})
-    await _turn(eng, case, 6, solutions_to_add=[named])
-    await _turn(eng, case, 7, solutions_to_add=[_fix(_FIRST)])
-    d1, d2 = case.proposed_actions[-2:]
-    assert (d1.action_type, d2.action_type) == (_DIAGNOSTIC, _DIAGNOSTIC), "premise"
-    return eng, case, root, d1, d2
+    for turn, ref in enumerate(refs, start=6):
+        await _turn(eng, case, turn, solutions_to_add=[_sent(nodes.get(ref))])
+    copies = case.proposed_actions[-len(refs) :]
+    assert all(c.action_type == _DIAGNOSTIC for c in copies), "premise"
+    return eng, case, copies, nodes
+
+
+async def _named(eng, case, action, turn):
+    with _licence_back():
+        await _turn(eng, case, turn, milestones=_accepted(action.action_id))
+    assert action.state == "accepted", "premise: registered by name"
+    return action.target_ids, action.target_named
 
 
 async def test_a_downgraded_fix_is_named_at_its_mint():
-    _eng, _case, root, d1, d2 = await _two_sends()
-    assert (d1.target_ids, d1.target_named) == ([root.node_id], True)
+    _eng, _case, (d1, d2), n = await _copies("root", None)
+    root = n["root"]
+    assert (d1.target_ids, d1.target_named) == ([root], True)
     assert (d2.target_ids, d2.target_named) == ([], False)
 
 
-async def test_a_copy_sent_without_a_node_ref_takes_no_older_sends_target():
-    eng, case, root, _d1, d2 = await _two_sends()
-    with _licence_back():
-        await _turn(eng, case, 8, milestones=_accepted(d2.action_id))
-    assert d2.state == "accepted"
-    assert not d2.target_named and root.node_id not in d2.target_ids
-
-
 async def test_a_copy_named_keeps_its_own_target():
-    eng, case, root, d1, _d2 = await _two_sends()
-    with _licence_back():
-        await _turn(eng, case, 8, milestones=_accepted(d1.action_id))
-    assert d1.state == "accepted"
-    assert (d1.target_ids, d1.target_named) == ([root.node_id], True)
+    eng, case, (d1, _d2), n = await _copies("root", None)
+    root = n["root"]
+    assert await _named(eng, case, d1, 8) == ([root], True)
+
+
+async def test_a_later_unnamed_copy_takes_the_offers_name():
+    eng, case, (_d1, d2), n = await _copies("root", None)
+    root = n["root"]
+    assert await _named(eng, case, d2, 8) == ([root], True)
+
+
+async def test_an_earlier_unnamed_copy_takes_a_later_sends_name():
+    """As a SOLUTION restated with a node_ref names the pending fix it keeps."""
+    eng, case, (x1, _x2), n = await _copies(None, "other")
+    assert await _named(eng, case, x1, 8) == ([n["other"]], True)
+
+
+async def test_the_first_name_wins():
+    eng, case, (_x1, x2), n = await _copies("root", "other")
+    assert await _named(eng, case, x2, 8) == ([n["root"]], True)
+
+
+async def test_an_ended_solution_offer_lends_no_name():
+    """S0, a SOLUTION named the root, is withdrawn when the cause is refuted;
+    the fix re-sent with no node_ref is a new offer: unnamed."""
+    eng, case = _identified()
+    root, _other = _nodes(case)
+    await _turn(eng, case, 5, solutions_to_add=[_sent(root)])
+    s0 = case.proposed_actions[-1]
+    assert s0.target_named, "premise"
+    await _refute_the_cause(eng, case, 6)
+    assert s0.superseded_reason == "license_lost", "premise"
+    await _turn(eng, case, 7, solutions_to_add=[_sent()])
+    x1 = case.proposed_actions[-1]
+    assert x1.action_type == _DIAGNOSTIC, "premise"
+    assert await _named(eng, case, x1, 8) == ([], False)
+
+
+async def test_a_withdrawn_solution_registered_by_name_keeps_its_own_name():
+    eng, case = _identified()
+    root, _other = _nodes(case)
+    await _turn(eng, case, 5, solutions_to_add=[_sent()])
+    s0 = case.proposed_actions[-1]
+    await _refute_the_cause(eng, case, 6)
+    await _turn(eng, case, 7, solutions_to_add=[_sent(root)])
+    assert case.proposed_actions[-1].target_named, "premise: a named copy after"
+    assert await _named(eng, case, s0, 8) == ([], False)
+
+
+async def test_a_copy_upgraded_in_its_own_apply_takes_the_offers_name():
+    """``_rejudge_m5_types``: x2 sent with no node_ref on the turn the
+    licence returns is upgraded by the rejudge, and takes x1's name."""
+    eng, case, (x1,), n = await _copies("root")
+    root = n["root"]
+    with patch.object(
+        response_application, "_solution_cause_validated", lambda *a, **k: True
+    ):
+        await _turn(eng, case, 7, solutions_to_add=[_sent()])
+    x2 = case.proposed_actions[-1]
+    assert x2 is not x1 and x2.action_type == InvestigationActionType.SOLUTION
+    assert (x2.target_ids, x2.target_named) == ([root], True)

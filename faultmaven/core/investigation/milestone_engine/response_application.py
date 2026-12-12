@@ -2126,8 +2126,9 @@ class ResponseApplier:
                 if s_item.solution_type != SolutionType.WORKAROUND:
                     fix_slots.append(proposed_action)
                 if node_ref:
-                    # A fix M5 downgraded is named as its SOLUTION would be,
-                    # so a registration by name keeps its own target (#3388).
+                    # A fix M5 downgraded is named from its own node_ref, as a
+                    # SOLUTION is; its upgrade takes its offer's first name
+                    # (``_named_fix_target``, #3388).
                     named = (
                         proposed_action.action_id
                         if action_type == InvestigationActionType.SOLUTION

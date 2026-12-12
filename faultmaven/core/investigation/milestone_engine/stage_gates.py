@@ -1333,9 +1333,11 @@ def record_reported_change(action: Any, turn: int) -> Optional[int]:
 def upgrade_downgraded_fix(
     case: Case, action: Any, metadata: dict[str, Any], leg: Any, subject: Any
 ) -> None:
-    """M5's upgrade of a fix it downgraded, minted as at the mint: supersede
-    the standing pending offers (INV-32), a pending SOLUTION, its licence
-    from ``leg``, recorded as minted by this apply."""
+    """M5's upgrade of a fix it downgraded, minted as at the mint: named as
+    its offer (``_named_fix_target``), supersede the standing pending offers
+    (INV-32), a pending SOLUTION, its licence from ``leg``, recorded as
+    minted by this apply."""
+    _named_fix_target(case, action)
     _supersede_pending_solution_offers(case, reason="reproposal")
     action.action_type = InvestigationActionType.SOLUTION
     action.downgrade_reason = None
@@ -1382,6 +1384,28 @@ def _downgraded_fix_bearer(action: Any) -> bool:
         and (action.state, action.superseded_reason)
         in (("pending", None), ("superseded", "stale_pending"))
     )
+
+
+def _named_fix_target(case: Case, action: Any) -> None:
+    """The M5-downgraded copies of one fix sent since its last SOLUTION
+    action are one offer, as a restated SOLUTION is one action (#3388): its
+    named target is the first a copy's own ``node_ref`` named at its mint,
+    and a copy upgraded takes it. None named: unnamed, kinded as an unnamed
+    fix is. A withdrawn SOLUTION keeps its own."""
+    if action.action_type != InvestigationActionType.DIAGNOSTIC or (
+        action.fix_kind is not None
+    ):
+        return
+    identity, first = fix_identity(action.description), None
+    for a in case.proposed_actions:
+        if fix_identity(a.description) != identity:
+            continue
+        if a.action_type == InvestigationActionType.SOLUTION:
+            first = None  # an earlier offer of the fix ended here
+        elif a.target_named and first is None:
+            first = a
+    if first is not None:
+        action.target_ids, action.target_named = list(first.target_ids), True
 
 
 def _downgraded_workaround(case: Case) -> Any:
