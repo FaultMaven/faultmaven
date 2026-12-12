@@ -15,6 +15,7 @@ from faultmaven.core.investigation.cause_assurance import (
     deepened_past_root_ids,
     latest_decided_fix_window,
 )
+from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
 from faultmaven.core.investigation.narration.prompt_state import cause_work_rule
 from faultmaven.modules.case.contracts import (
     Case,
@@ -472,9 +473,17 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
 
     outcome = (NarrationFold(case) if fold is None else fold).outcome(_RECOVERY_BLOCK)
     reasons = _root_recovery_reasons(case, outcome)
+    # The hold's ask-once exit, after a held root's notes, only while the
+    # record holds identification open: a why-open root beside an identified
+    # cause is not one whose cause is "not established" (#3382).
+    held = outcome is not None and outcome.cause.identification_held_open
 
     def _node_line(indent: str, n, node_type: str | None = None) -> str:
-        note = "".join(_RECOVERY_NOTES.get(r, "") for r in reasons.get(n.node_id, ()))
+        note = "".join(
+            _RECOVERY_NOTES.get(r, "")
+            + (". " + HOLD_ASK_ONCE_EXIT if held and r == _WHY_OPEN else "")
+            for r in reasons.get(n.node_id, ())
+        )
         shown = node_type or n.node_type.value
         # A node validated as a rung, shown as a root before the derive judges
         # it as one, is not a validated root (#2060).

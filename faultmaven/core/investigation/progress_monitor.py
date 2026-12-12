@@ -56,6 +56,7 @@ from faultmaven.core.investigation.exhaustion_thresholds import (
     WORK_GATE_MIN_CATEGORIES,
     WORK_GATE_MIN_EVIDENCE,
 )
+from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
 from faultmaven.modules.case.contracts import (
     NON_INVESTIGATIVE_OUTCOMES,
     Case,
@@ -466,7 +467,16 @@ class ProgressMonitor:
                 "state came to be, or re-root the hypothesis onto the mechanism "
                 "above it"
             )
-        return "; ".join(lines)
+        # The hold's ask-once exit (#3382 Run B): no surface asks without end.
+        text = "; ".join(lines) + ". " + HOLD_ASK_ONCE_EXIT
+        if getattr(case.progress, "cause_identification_contested", False):
+            # The provenance exit is not the contest's: the evidence that
+            # discriminates between the contesting roots is still asked for.
+            text += (
+                ". Mutually exclusive roots also contest the cause: name the "
+                "evidence that would discriminate between them"
+            )
+        return text
 
     def _build_prompt_injection(
         self,
@@ -503,10 +513,16 @@ class ProgressMonitor:
             f"{stage.value.upper()} for {investigative_turns} investigative turns "
             f"without reaching the next milestone.\n"
             f"Pending milestone: {milestone_name} — {pending_text or milestone_info['description']}.\n"
-            f"In your response, provide case-specific guidance on what evidence "
-            f"would advance this milestone. Be concrete: name specific files, "
-            f"services, time ranges, or commands based on what you know about "
-            f"this case."
+            # A pending text states what the milestone needs, its exit
+            # included: no generic evidence ask is added to it (#3382).
+            + (
+                ""
+                if pending_text
+                else "In your response, provide case-specific guidance on what "
+                "evidence would advance this milestone. Be concrete: name "
+                "specific files, services, time ranges, or commands based on "
+                "what you know about this case."
+            )
         )
 
         # Repair pattern injection (if detected)
