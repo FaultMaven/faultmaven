@@ -1654,21 +1654,21 @@ ARGUMENT_LIST_PATTERNS: Tuple[RedactionPattern, ...] = tuple(
     for p in SECRET_PATTERNS
     if p.then is not None and p.then.pattern == _LIST_NEXT_FLAG
 )
-#: Each strict MySQL reader's open twin (#3355), by the strict one's identity.
-_OPEN_READERS = {
-    id(p): dataclasses.replace(
-        p,
-        regex=re.compile(_swapped(p.regex.pattern, swaps)),
-        then=re.compile(_swapped(p.then.pattern, swaps)),
+#: Each strict MySQL reader's swaps (#3355), by the reader it reads on with.
+_OPEN_SWAPS = {_MYSQL_NEXT_FLAG: _OPEN_COMMAND, _LIST_NEXT_FLAG: _OPEN_LIST}
+
+
+def _open_twin(pattern: RedactionPattern) -> Optional[RedactionPattern]:
+    """A strict MySQL reader's open twin, all else kept; None for another."""
+    swaps = _OPEN_SWAPS.get(pattern.then.pattern) if pattern.then else None
+    if swaps is None:
+        return None
+    return dataclasses.replace(
+        pattern,
+        regex=re.compile(_swapped(pattern.regex.pattern, swaps)),
+        then=re.compile(_swapped(pattern.then.pattern, swaps)),
     )
-    for p in SECRET_PATTERNS
-    if p.then is not None
-    for flag, swaps in (
-        (_MYSQL_NEXT_FLAG, _OPEN_COMMAND),
-        (_LIST_NEXT_FLAG, _OPEN_LIST),
-    )
-    if p.then.pattern == flag
-}
+
 
 #: Every fixed-prefix token's prefix (``RedactionPattern.prefix``), read
 #: case-blind: the runbook gate judges what follows the one a span starts with.
@@ -2374,7 +2374,7 @@ def find_redaction_spans(
 
     A command line with an unpaired quote has two parses (#3355). Where the
     text holds a MySQL-family client's name, the set with each strict reader
-    replaced by its open twin (``_OPEN_READERS``) reads it too, the same
+    replaced by its open twin (``_open_twin``) reads it too, the same
     way, and that reading is joined to the strict one, settled with both
     readers: the values of both parses are read, and every character the
     strict reading covers stays covered.
@@ -2398,7 +2398,7 @@ _OPEN_SETS: Dict[int, Tuple[Sequence[RedactionPattern], Any]] = {}
 def _open_sets(patterns: Sequence[RedactionPattern]) -> Any:
     cached = _OPEN_SETS.get(id(patterns))
     if cached is None or cached[0] is not patterns:
-        twins = [_OPEN_READERS.get(id(p)) for p in patterns]
+        twins = [_open_twin(p) for p in patterns]
         sets = None
         if any(twins):
             opened = tuple(t or p for t, p in zip(twins, patterns))
