@@ -327,8 +327,10 @@ async def test_during_a_hold_the_route_is_after_the_confirmation():
     block = _block(case)
     assert x.action_id in block
     assert AFTER_HOLD_REGISTER_LINE in block and _ROUTE not in block
-    # The report is set now, so it is recorded: it registers after.
-    assert "ACTION_ID now. The report is recorded" in AFTER_HOLD_REGISTER_LINE
+    # The report is set now, and kept: the fix registers after.
+    assert "naming its ACTION_ID now, and the report is kept" in (
+        AFTER_HOLD_REGISTER_LINE
+    )
 
 
 async def test_d_named_beside_a_withdrawn_offer_takes_no_fallen_target():
@@ -378,3 +380,47 @@ async def test_a_fix_reported_through_its_copy_is_not_listed_as_unreported():
     assert w.action_id in _block(case)
     d.reported_done_in_turn = 8
     assert _block(case) == "", "a <user_changes> row, through its copy"
+
+
+def test_an_older_reported_copy_does_not_hide_the_withdrawn_name():
+    """D was reported before the fix was offered again as W, later withdrawn:
+    W is the only name that registers it, so W stays listed."""
+    case, _root, _hyp = _identified_case()
+    _recompute_at(case, 5)
+    d = ProposedAction(
+        case_id=case.case_id,
+        action_type=InvestigationActionType.DIAGNOSTIC,
+        description=_FIRST,
+        proposed_in_turn=3,
+        reported_done_in_turn=3,
+        downgrade_reason="M5",
+    )
+    w = ProposedAction(
+        case_id=case.case_id,
+        action_type=_SOLUTION,
+        description=_FIRST,
+        proposed_in_turn=4,
+        state="superseded",
+        superseded_reason="license_lost",
+        superseded_in_turn=4,
+    )
+    case.proposed_actions += [d, w]
+    assert registers_by_name(case, w) and not registers_by_name(case, d)
+    assert w.action_id in _block(case)
+
+
+async def test_a_fix_carried_on_the_hold_leaves_the_block():
+    """X withdrawn by the hold, named on a hold turn: the hold carries it, so
+    it is no longer listed as unreported, and the replay registers it."""
+    eng, case = _identified()
+    await _turn(eng, case, 5, solutions_to_add=[_fix(_FIRST)])
+    (x,) = _solutions(case)
+    _revise(case)
+    await _turn(eng, case, 6)
+    assert (x.state, x.superseded_reason) == ("superseded", "license_lost")
+    assert x.action_id in _block(case)
+    await _turn(eng, case, 7, milestones=_accepted(x.action_id))
+    assert x.reported_done_in_turn is None, "carried, not stamped"
+    assert _block(case) == ""
+    await _confirm(eng, case, 8)
+    assert x.state == "accepted"

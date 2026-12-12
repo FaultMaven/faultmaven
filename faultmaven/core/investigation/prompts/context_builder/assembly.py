@@ -115,10 +115,11 @@ USER_CHANGES_REGISTER_LINE = (
 #: ``<withdrawn_fixes>``, the ``<user_changes>`` register line and the
 #: IF_CARRIED_OUT cue.
 AFTER_HOLD_REGISTER_LINE = (
-    "A revised statement awaits confirmation: when the user reports carrying "
-    "one out, set solution_accepted with accepted_action_ref naming its "
-    "ACTION_ID now. The report is recorded (<user_changes>); the fix "
-    "registers when it is named again after the revision is confirmed."
+    "A revised statement awaits confirmation, and no fix registers until it "
+    "is confirmed: when the user reports carrying one out, set "
+    "solution_accepted with accepted_action_ref naming its ACTION_ID now, "
+    "and the report is kept. After the confirmation the fix registers, or "
+    "is listed to be named again."
 )
 USER_CHANGES_REPROPOSE_LINE = (
     "The root cause is established now. If a SOLUTION recorded above as not a "
@@ -149,21 +150,37 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
     description, cut as ``<user_changes>`` cuts it, with the route the
     IF_CARRIED_OUT cue gives a downgraded fix: it registers once the record
     names a cause, and is recorded until then; during a revision hold, a
-    report is recorded now and the fix registers when named after the
-    confirmation. A fix reported or registered through any bearer is left
-    out."""
-    # A fix the user reported through any of its bearers is a
-    # <user_changes> row (its copy's, say), never listed here as unreported.
-    reported = {
-        fix_identity(a.description)
-        for a in case.proposed_actions or []
-        if a.reported_done_in_turn is not None or a.state == "accepted"
-    }
+    report is kept now and the fix registers after the confirmation, or is
+    listed to be named again. A fix reported on itself, through a newer
+    bearer (its downgraded copy), or carried on the hold is left out."""
+    actions = case.proposed_actions or []
+    revision = pending_revision(case)
+    carried = {b.held_fix for b in revision.staged if b.held_fix} if revision else set()
+
+    def reported(at: int, action: Any) -> bool:
+        """The user reported this fix: on this action, through a newer
+        bearer of it (its downgraded copy, a <user_changes> row), or on a
+        hold bundle carrying it (#3382)."""
+        identity = fix_identity(action.description)
+        return (
+            action.reported_done_in_turn is not None
+            or identity in carried
+            or any(
+                b.reported_done_in_turn is not None
+                and fix_identity(b.description) == identity
+                and (
+                    b.action_type == InvestigationActionType.SOLUTION
+                    or (b.downgrade_reason and not is_workaround_downgrade(b))
+                )
+                for b in actions[at + 1 :]
+            )
+        )
+
     withdrawn = [
         a
-        for a in case.proposed_actions or []
+        for at, a in enumerate(actions)
         if a.action_type == InvestigationActionType.SOLUTION
-        and fix_identity(a.description) not in reported
+        and not reported(at, a)
         and registers_by_name(case, a)
     ]
     if not withdrawn:
