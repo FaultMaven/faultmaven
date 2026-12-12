@@ -43,6 +43,7 @@ from faultmaven.core.investigation.cause_assurance import (
     cause_elimination_rows,
     conclusion_overclaims,
     confirm_root_from_resolution_absence,
+    confirming_window,
     grade_cause_assurance,
     has_actionable_solution,
     has_problem_definition,
@@ -1643,10 +1644,13 @@ def resolution_record_lines(case) -> str:
 
     causes: dict = {}
     rechecked: dict = {}
+    # Each cause row named as the window that confirmed it reads it (#3382),
+    # as the confirm-stamp and M6 read it.
+    window = confirming_window(case, subjects=subjects)
     for row in rows:
         named = getattr(row, "rechecks_evidence_id", None)
         if row.category == EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE:
-            latest(causes, subjects.recheck_targets(row), row)
+            latest(causes, subjects.window_targets(row, window), row)
         else:
             latest(rechecked, named, row)
 
