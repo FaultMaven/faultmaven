@@ -267,7 +267,11 @@ def _patch_populations(monkeypatch, memberships):
         else:
             monkeypatch.setattr(cgb, name, lambda case, ids=ids[k]: set(ids))
     return SimpleNamespace(
-        cause=SimpleNamespace(contested_root_ids=ids[0], held_open_root_ids=ids[1])
+        cause=SimpleNamespace(
+            contested_root_ids=ids[0],
+            held_open_root_ids=ids[1],
+            origin_open_root_ids=[],  # #3382: none declared origin-unknown
+        )
     )
 
 
