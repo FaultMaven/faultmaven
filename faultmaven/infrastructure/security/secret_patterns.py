@@ -1105,7 +1105,15 @@ _MYSQL_NEXT_FLAG = (
     rf"""|(?P<cq>\\?+["'])-p(?P=cq)(?=\S)"""
     rf"|-p(?(cont)(?!\\\r?\n)|(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n)))){_COMMAND_VALUE}"
 )
-_MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
+#: A redirect-form start reads from itself (#3355): where the client's quote
+#: read as a closer finds no `-p`, the quote glued to `<` or `>` opens its
+#: first word (`mysql"<x.sql" -p"Q r"` reads `Q r`).
+_MYSQL_PASSWORD_FLAG = (
+    rf"{_MYSQL_CLIENT}"
+    # the client's quote, else the redirect form's first word from its quote
+    rf"""(?:["']?+|(?=["'][<>]){_COMMAND_WORD})"""
+    rf"{_MYSQL_NEXT_FLAG}"
+)
 #: The same client's `-p<password>` in a one-line argument list (#3180): a JSON
 #: or single-quoted array, or a YAML flow sequence (`["mysql", "-pS3cret"]`,
 #: `[mysql, -pS3cret]`). Its elements are `"` strings (`\` escapes), `'`

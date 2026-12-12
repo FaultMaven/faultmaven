@@ -127,22 +127,14 @@ def test_a_mark_in_a_list_elements_expression_keeps_its_verdict(name, text, main
     assert failing_shapes(text, _SETS[name], redact_spans) == []
 
 
-#: Named limits, each read as on main but the last: a `-p` glued to an
-#: unpaired quote is no word of its own; an exempt list element ends the list
-#: read unless it is placeholder-shaped; a `-p` element is read only with its
-#: quote closed. The last two read nothing, and that is no limit: their lines
-#: tokenize, so the loss is unclassed (#3379, ruling 1).
+#: Named limits, each read as on main: a `-p` glued to an unpaired quote is
+#: no word of its own; an exempt list element ends the list read unless it
+#: is placeholder-shaped; a `-p` element is read only with its quote closed.
 _LIMITS = [
     'mysql x"-pS3cret',
     "[mysql, -p3306, -pS3cret]",
     '["mysql", "-p3306", "-pS3cret"]',
     '["mysql", "-u", "root", "-pS3cret]',
-    # Main's read stepped over `mysql"<x` (a start of its own, which reads
-    # nothing here) and read `Q r`; the word now ends there.
-    'mysqldump mysqldump "a b" ) -u x mysql"<x | "-p -p"Q r"',
-    # The same row escaped once: the surface reads no start in `mysql\"<x`,
-    # the decoded level does, and the word ends there as above.
-    r"mysqldump mysqldump \"a b\" ) -u x mysql\"<x | \"-p -p\"Q r\"",
 ]
 
 
@@ -182,38 +174,6 @@ def test_a_closed_values_delimiters_through_a_merged_read_are_l_c(name):
     assert failing_shapes(_LC, patterns, redact_spans) == []
 
 
-#: The word-end rows (``_LIMITS``' last two): main reads `Q r` from the
-#: first client, and neither grammar reads it from the redirect-form start.
-#: Their lines tokenize, so the word-end limit is not theirs and `Q r` is a
-#: lost value character: unclassed (#3379, rulings 1 and 3). Main's readings
-#: (b0708134f), by the suffix read, the same in both sets; a suffix not
-#: pinned here fails the test.
-_WORD_END_MAIN = {
-    _LIMITS[4]: [(51, 54)],
-    _LIMITS[4][_LIMITS[4].index('mysql"<x') :]: [],
-    _LIMITS[5]: [(56, 59)],
-    _LIMITS[5][_LIMITS[5].index('mysql\\"<x') :]: [],
-}
-
-
-@pytest.mark.parametrize("name", sorted(_SETS))
-@pytest.mark.parametrize("text", _LIMITS[4:])
-def test_a_tokenizing_word_end_row_is_unclassed(name, text):
-    patterns = _SETS[name]
-
-    def main(t):
-        return _spans(_WORD_END_MAIN[t])
-
-    def head(t):
-        return find_redaction_spans(t, patterns)
-
-    old, new = main(text), head(text)
-    gone = covered(old) - covered(new)
-    assert gone
-    assert tokenizes(text)
-    assert loss_classes(secret_patterns, text, old, new, gone, main, head) == []
-
-
 #: Seed 12's L-C row, and main's span of it (b0708134f), in both sets.
 _LC_SEED_12 = 'mysql -p3306 \\\\\\"-p PASSWORD=\\\\\\"q r\\\\\\" root'
 _LC_SEED_12_MAIN = [(29, 40)]
@@ -246,7 +206,8 @@ def test_an_l_c_row_is_a_closed_value_past_an_unpaired_quote(name, text, pinned)
 #: ``word-end limit`` and nothing else (the `Q r` and `Z]` rows, whose lines
 #: do not tokenize): main reads the value from an earlier client on the
 #: logical line, across a `\`-newline, and neither grammar reads it from the
-#: redirect-form start.
+#: redirect-form start. At depth 0 the `Q r` row's start reads `Q r` from
+#: its own first word, as main does, so it loses nothing there.
 _CONTINUED = {
     "F2": 'mysql \\"-p \\"-p -p$(cat \\\\\\n/x) -p\\"Q r\\"',
     "F2 crlf": 'mysql \\"-p \\"-p -p$(cat \\\\\\r\\n/x) -p\\"Q r\\"',
@@ -266,7 +227,6 @@ _CONTINUED_MAIN = {
     ("F2 raw", 0): {"main": [(9, 30)]},
     ("F2 raw", 1): {"main": [(10, 39)]},
     ("F2 raw", 2): {"main": [(12, 48)]},
-    ("Q r", 0): {"main": [(61, 64)], 31: [], 16: [(45, 48)]},
     ("Z]", 0): {
         "main": [(27, 29), (36, 42), (53, 54)],
         2: [(25, 27), (34, 40), (51, 52)],
@@ -307,10 +267,12 @@ def test_a_continued_row_is_its_class(name, row, depth):
     assert loss_classes(secret_patterns, text, old, new, gone, main, head) == [want]
 
 
-#: The holistic ruling's password rows (#3379, item 7), each with its secret
-#: named, main's spans (d011022d1) and bb9c3a855's, the same in both sets:
-#: that reading lost the secret and called it ``between values`` and
-#: ``word-end limit``. A lost value character is classed by nothing.
+#: The holistic ruling's password rows (#3379, item 7, and the addendum's
+#: redirect rows), each with its password named, main's spans (d011022d1)
+#: and bb9c3a855's, the same in both sets: that reading lost the password
+#: and called it ``between values`` or ``word-end limit``. A lost value
+#: character is classed by nothing, and this head reads every password at
+#: JSON depths 0-2.
 _PASSWORD_ROWS = [
     (
         'mysql "-p "-p -p$(cat /x)S3cret -p"Q \\\nr"',
@@ -319,6 +281,13 @@ _PASSWORD_ROWS = [
         [(9, 13), (34, 36)],
     ),
     ('mysqldump -u root mysql"<x.sql" -p"Q r" db', "Q r", [(35, 38)], []),
+    ('mysqldump mysqldump "a b" ) -u x mysql"<x | "-p -p"Q r"', "Q r", [(51, 54)], []),
+    (
+        r"mysqldump mysqldump \"a b\" ) -u x mysql\"<x | \"-p -p\"Q r\"",
+        "Q r",
+        [(56, 59)],
+        [],
+    ),
 ]
 
 
@@ -335,21 +304,44 @@ def test_a_lost_password_is_never_classed(text, secret, main, lost_reading):
     assert loss_classes(secret_patterns, text, old, new, gone, unread, unread) == []
 
 
-#: The stop rule (``_UNPAIRED_QUOTE``): a `"` that closes past a
-#: `\`-newline is not unpaired, so the decoded level's read stops at it, as
-#: main's does, and `password=y` and `Q r` stay covered. a76b18afe's regex,
-#: which called that quote unpaired, loses 10 characters here. Main's spans
-#: (d011022d1) at JSON depths 0-2, the same in both sets.
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("text, secret", [r[:2] for r in _PASSWORD_ROWS])
+def test_each_ruling_password_is_read_at_every_depth(text, secret, depth, name):
+    escaped = _esc(text, depth)
+    at = escaped.index(secret)
+    found = covered(find_redaction_spans(escaped, _SETS[name]))
+    assert set(range(at, at + len(secret))) <= found
+    assert failing_shapes(escaped, _SETS[name], redact_spans) == []
+
+
+#: The stop rule (``_UNPAIRED_QUOTE``, KEY): a `"` that closes past a
+#: `\`-newline is not unpaired, so no read passes the redirect-form start
+#: `mysql\"<x`, and the keyed value `y\\\n-p\"Q r\"` is read through its
+#: closing quote (the addendum). This head's spans at JSON depths 0-2, the
+#: same in both sets. Main (d011022d1) read ` password=y\\\n-p\"Q r` at
+#: (16, 38), (20, 47) and (28, 65), pairing the quotes the other way: the
+#: key ` password=` it covered is lost, and it is ``key before a value``.
+#: a76b18afe's regex, which called that quote unpaired, lost the same 10.
 _STOP_RULE = 'x mysql\\"<x \\"-p password=y\\\\\\n-p\\"Q r\\"'
 _STOP_RULE_MAIN = [[(16, 38)], [(20, 47)], [(28, 65)]]
+_STOP_RULE_READ = [[(26, 40)], [(30, 51)], [(38, 73)]]
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
 @pytest.mark.parametrize("depth", [0, 1, 2])
 def test_a_quote_closing_past_a_continuation_stops_the_read(name, depth):
     patterns, text = _SETS[name], _esc(_STOP_RULE, depth)
-    main = _spans(_STOP_RULE_MAIN[depth])
-    assert covered(main) - covered(find_redaction_spans(text, patterns)) == set()
+    old, new = _spans(_STOP_RULE_MAIN[depth]), find_redaction_spans(text, patterns)
+    assert [(s.start, s.end) for s in new] == _STOP_RULE_READ[depth]
+    gone = covered(old) - covered(new)
+    assert "".join(text[i] for i in sorted(gone)) == " password="
+
+    def unread(t):  # the line tokenizes: no class reads
+        raise AssertionError(t)
+
+    classes = loss_classes(secret_patterns, text, old, new, gone, unread, unread)
+    assert classes == ["key before a value"]
     assert failing_shapes(text, patterns, redact_spans) == []
 
 
