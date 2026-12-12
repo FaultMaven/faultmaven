@@ -2451,9 +2451,13 @@ def _view_faults(text: str, patterns, reference: list) -> list:
     covers stays covered; a run of added characters starts after a
     span that swallowed a key (none is read from in front of one); and what
     the reference reads in the text from a span's last key on, past the span
-    and on the key's line, is covered."""
+    and on the key's line, is covered. It judges the strict reading
+    (``_reading``): the open reading of a MySQL command line (#3355) is a
+    second parse, which this judge, of one parse, cannot rule on."""
     covered = {
-        i for s in find_redaction_spans(text, patterns) for i in range(s.start, s.end)
+        i
+        for s in secret_patterns._reading(text, patterns)
+        for i in range(s.start, s.end)
     }
     raw = {i for s in reference for i in range(s.start, s.end)}
     faults, first = sorted(raw - covered), None
@@ -3408,10 +3412,10 @@ _MYSQL_COSTS = [
         ["Qz7;/usr/bin/mysql", "B9q"],
     ),
     # R6: a client and a blank inside a quoted argument stop the read; an
-    # exempt `-p` word that is not placeholder-shaped is not passed; tails; a
-    # capitalised client.
+    # exempt `-p` word, which main's reader does not pass, the open reading
+    # steps over (#3355); tails; a capitalised client.
     ('mysql -e "use mysql ; select 1" -pS3cret', []),
-    ("mysql -p3306 -pS3cret", []),
+    ("mysql -p3306 -pS3cret", ["S3cret"]),
     ("mysql -uroot -p`cat pw`", ["`cat"]),
     ("mysql -uroot -pa\\ b db", ["a\\"]),
     ("MySQL -pS3cret", []),
@@ -3697,7 +3701,8 @@ def _command_generated(rng: random.Random) -> str:
 def test_command_lines_are_idempotent_and_gated_alike_on_every_path(sanitizer):
     """The #3183 review: other spans, placeholders, markers, separators and
     escapes between a client and its `-p` values change nothing a second
-    pass, the ungated scan or the reference reads."""
+    pass, the ungated scan or the reference reads. The reference judges the
+    strict reading, and the result covers it (#3355)."""
     rng = random.Random("3175-commands")
     differ = []
     for _ in range(1500):
@@ -3705,6 +3710,11 @@ def test_command_lines_are_idempotent_and_gated_alike_on_every_path(sanitizer):
         for patterns in (SANITIZER_PATTERNS, SECRET_PATTERNS):
             if not _agrees_with_the_reference(text, patterns):
                 differ.append(("reference", text))
+            strict = secret_patterns._reading(text, patterns)
+            if {i for x in strict for i in range(x.start, x.end)} - _covered(
+                text, patterns
+            ):
+                differ.append(("covers the strict reading", text))
         if find_redaction_spans(text, _UNGATED) != find_redaction_spans(
             text, SANITIZER_PATTERNS
         ):

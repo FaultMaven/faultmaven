@@ -506,9 +506,10 @@ def unclosed_quote_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
     """Characters of a span of ``old`` (main's) glued after ``-p`` whose line
     holds a quote left unclosed before it, that ``new`` leaves in clear,
     where earlier on that line a span of main's holds a quote ``new`` leaves
-    in clear, of the kind the line leaves unpaired: the ``-p`` reader reads
-    nothing after an unclosed quote (its named limit, #3355), and main read it
-    only because its run had swallowed a closed value's quote (ruling 7). A quote no span of main's held (an
+    in clear, of the kind the line leaves unpaired: the strict ``-p`` reader
+    reads nothing after an unclosed quote (the open reading does, #3355), and
+    main read it only because its run had swallowed a closed value's quote
+    (ruling 7). A quote no span of main's held (an
     apostrophe, `don't run mysql -pS3cret`) excuses nothing."""
     lost = covered(old) - covered(new)
     found: Set[int] = set()

@@ -304,36 +304,41 @@ EXEMPT = [
 ]
 
 
-#: `S3cret` is not read in these rows, as on main (#3268).
-_P_NOT_READ = [
+#: Each row's values main reads (#3268), in order: main reads no `S3cret` in
+#: the first three, as its quotes pair across the `-p`. The open reading
+#: (#3355) reads it, and main's values stay covered.
+_P_AFTER_QUOTED = [
     ('run "mysql -u root" -pS3cret db', []),
     (
         'password: "a mysql -u root password: x" -pS3cret',
         ["a mysql -u root password: x"],
     ),
+    (
+        'secret: "no mysql -u root password: x" -pS3cret db',
+        ['"no mysql -u root password: x"'],
+    ),
+    ('run "mysql -u root password: x" -pS3cret', ['x"', "S3cret"]),
+    ('token: "no mysql" -pS3cret', ["S3cret"]),
+    ('PASSWORD="yes it is" mysqldump -uroot -pS3cret db', ["S3cret"]),
 ]
-#: `x"` and `S3cret` are read here, as on main.
-_P_INNER_KEY = [('run "mysql -u root password: x" -pS3cret', ['x"', "S3cret"])]
-#: Main reads `x"` and `S3cret`; here the value is read, quotes and all, as
-#: the inner key's `x"` joins it, not `S3cret` (#3268).
-_P_AFTER_QUOTED = 'secret: "no mysql -u root password: x" -pS3cret db'
-#: `S3cret` is read here, as on main.
-_P_READ = ['token: "no mysql" -pS3cret']
-#: `S3cret` is read here, as on main.
-_P_AFTER_KEYED = ['PASSWORD="yes it is" mysqldump -uroot -pS3cret db']
+
+
+def _covers_in_order(text: str, spans, values: list) -> bool:
+    found, at = covered(spans), 0
+    for value in values:
+        at = text.index(value, at)
+        if not set(range(at, at + len(value))) <= found:
+            return False
+        at += len(value)
+    return True
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_a_p_password_after_a_quoted_command_is_the_named_limit(name):
-    text, patterns = _P_AFTER_QUOTED, _SETS[name]
-    spans = _spans(text, patterns)
-    assert [text[s.start : s.end] for s in spans] == ['"no mysql -u root password: x"']
-    for text, read in _P_NOT_READ + _P_INNER_KEY:
-        spans = _spans(text, patterns)
-        assert [text[s.start : s.end] for s in spans] == read
-    for text in _P_READ + _P_AFTER_KEYED:
-        at = text.index("S3cret")
-        assert covered(_spans(text, patterns)) >= set(range(at, at + len("S3cret")))
+@pytest.mark.parametrize("text, main", _P_AFTER_QUOTED)
+def test_a_p_password_after_a_quoted_command_is_read(name, text, main):
+    spans = _spans(text, _SETS[name])
+    assert _covers_in_order(text, spans, main)
+    assert _covers_in_order(text, spans, ["S3cret"])
 
 
 @pytest.mark.parametrize("text", EXEMPT)
@@ -392,7 +397,7 @@ def test_a_marker_after_the_closing_quote_reads_the_same_twice():
     assert failing_shapes(_I2, SANITIZER_PATTERNS, redact_spans) == []
 
 
-#: Nothing is read here, as on main (#3272).
+#: Main reads nothing here (#3272); the open reading (#3355) reads `Other`.
 _UNCLOSED = """mysql "-p'no way out' -pOther db"""
 #: Each row's spans, as on main.
 _P_AS_MAIN = [
@@ -400,21 +405,22 @@ _P_AS_MAIN = [
     ("mysql -p'S3cret x' db", ["S3cret x"]),
 ]
 #: A closed value's quote, which main's run swallowed, leaves a later quote
-#: unclosed: the reader reads nothing after it, where main read the `-p`
-#: (ruling 7, a regression named in #3355's acceptance). Without the key it
-#: leaks on main too; balanced, the lane reads what main lost.
+#: unclosed (ruling 7): main reads the key's value and not the `-p`. The open
+#: reading (#3355) reads the password too, and main's values stay covered.
+#: Balanced, main reads it too.
 _P_AFTER_A_CLOSED_VALUE = [
-    ('mysql -e "token: x" " -pS3cret', ["x"]),
-    ('mysql "PASSWORD=x" " -phunter2', ["x"]),
-    ("mysql -e 'token: x' ' -pS3cret", ["x"]),
-    ('mysql -e "x" " -pS3cret', []),
+    ('mysql -e "token: x" " -pS3cret', ["x"], "S3cret"),
+    ('mysql "PASSWORD=x" " -phunter2', ["x"], "hunter2"),
+    ("mysql -e 'token: x' ' -pS3cret", ["x"], "S3cret"),
+    ('mysql -e "x" " -pS3cret', [], "S3cret"),
 ]
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-@pytest.mark.parametrize("text, read", _P_AFTER_A_CLOSED_VALUE)
-def test_a_p_after_a_closed_values_stray_quote_is_the_readers_limit(name, text, read):
-    assert [text[s.start : s.end] for s in _spans(text, _SETS[name])] == read
+@pytest.mark.parametrize("text, main, password", _P_AFTER_A_CLOSED_VALUE)
+def test_a_p_after_a_closed_values_stray_quote_is_read(name, text, main, password):
+    spans = _spans(text, _SETS[name])
+    assert _covers_in_order(text, spans, main + [password])
 
 
 def test_a_balanced_line_reads_the_p_main_lost():
@@ -424,8 +430,8 @@ def test_a_balanced_line_reads_the_p_main_lost():
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
-def test_an_unclosed_outer_quote_is_the_named_limit(name):
-    assert _spans(_UNCLOSED, _SETS[name]) == []
+def test_a_p_past_an_unclosed_outer_quote_is_read(name):
+    assert _covers_in_order(_UNCLOSED, _spans(_UNCLOSED, _SETS[name]), ["Other"])
     for text, read in _P_AS_MAIN:
         spans = _spans(text, _SETS[name])
         assert [text[s.start : s.end] for s in spans] == read
