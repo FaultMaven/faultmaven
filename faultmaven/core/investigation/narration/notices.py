@@ -524,9 +524,9 @@ def _absence_in_failed(params: dict, outcome, log) -> list:
 #: surface asks without end. It offers no close: an insufficient-evidence close
 #: is capture-on-close only (insufficient-evidence-handling.md §5.4).
 HOLD_ASK_ONCE_EXIT = (
-    "Once the user has been asked and cannot supply it, nothing more is "
-    "asked: do not ask again; say the cause is not established and which "
-    "record would establish it"
+    "Once the user has been asked how its state came to be and cannot say, "
+    "nothing more is asked about it: do not ask for it again; say the cause "
+    "is not established and which record would establish it"
 )
 
 

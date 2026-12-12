@@ -286,7 +286,7 @@ _RECOVERY_NOTES: dict[str, str] = {
         "state came to be and none shows a mechanism: root_is_terminal true, "
         "citing that row in terminal_basis_evidence_ids. Or re-root this "
         "hypothesis onto the mechanism a row shows. The cause is not identified "
-        "until one of them is done. " + HOLD_ASK_ONCE_EXIT
+        "until one of them is done"
     ),
     _VERDICT_REFUSED: (
         " — its root_is_terminal true was refused: it cited no causal_evidence "
@@ -473,9 +473,17 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
 
     outcome = (NarrationFold(case) if fold is None else fold).outcome(_RECOVERY_BLOCK)
     reasons = _root_recovery_reasons(case, outcome)
+    # The hold's ask-once exit, after a held root's notes, only while the
+    # record holds identification open: a why-open root beside an identified
+    # cause is not one whose cause is "not established" (#3382).
+    held = outcome is not None and outcome.cause.identification_held_open
 
     def _node_line(indent: str, n, node_type: str | None = None) -> str:
-        note = "".join(_RECOVERY_NOTES.get(r, "") for r in reasons.get(n.node_id, ()))
+        note = "".join(
+            _RECOVERY_NOTES.get(r, "")
+            + (". " + HOLD_ASK_ONCE_EXIT if held and r == _WHY_OPEN else "")
+            for r in reasons.get(n.node_id, ())
+        )
         shown = node_type or n.node_type.value
         # A node validated as a rung, shown as a root before the derive judges
         # it as one, is not a validated root (#2060).

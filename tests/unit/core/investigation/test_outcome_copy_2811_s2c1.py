@@ -211,7 +211,7 @@ _BY_REASON = {
     PoolEmptyReason.HELD_OPEN: (
         {"held_open_root_ids": _IDS},
         f"none can confirm the cause while what produced {_FIVE} is open; "
-        "re-send root_is_terminal true citing how its state came to be, then re-check it. Once the user has been asked and cannot supply it, nothing more is asked: do not ask again; say the cause is not established and which record would establish it.",
+        "re-send root_is_terminal true citing how its state came to be, then re-check it. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; say the cause is not established and which record would establish it.",
     ),
     PoolEmptyReason.IDENTIFICATION_CONTESTED: (
         {"contested_root_ids": ["cn_a", "cn_b"]},

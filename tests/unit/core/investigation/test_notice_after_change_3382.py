@@ -34,6 +34,7 @@ from faultmaven.core.investigation.progress_monitor import ProgressMonitor
 from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
     _RECOVERY_NOTES,
     _WHY_OPEN,
+    _build_causal_graph_block,
 )
 from faultmaven.core.investigation.prompts.templates.blocks import (
     _ROOT_CAUSE_TEST_BLOCK,
@@ -95,7 +96,13 @@ def _unbound(held=True, rows=(("ev_gone", True),)):
     return dict(_PARAMS), outcome
 
 
-def _surfaces(case) -> dict:
+def _root_line(case, root_id) -> str:
+    """The root's line in the causal graph block, as the prompt renders it."""
+    block = _build_causal_graph_block(case)
+    return next(line for line in block.splitlines() if root_id in line)
+
+
+def _surfaces(case, root_id) -> dict:
     """Every held surface that names the provenance route, as it renders."""
     params, outcome = _unbound()
     held = SimpleNamespace(
@@ -104,7 +111,7 @@ def _surfaces(case) -> dict:
         identification_leg=None,
     )
     return {
-        "graph note": _RECOVERY_NOTES[_WHY_OPEN],
+        "graph note": _root_line(case, root_id),
         "stall text": _stall(case),
         "empty pool (held)": empty_pool_text(held),
         "empty pool (pool roots)": unbound_lines(params, outcome)[0][0],
@@ -113,8 +120,8 @@ def _surfaces(case) -> dict:
 
 @pytest.mark.parametrize("verdict", [False, None], ids=["false", "pending"])
 def test_every_surface_naming_provenance_carries_the_exit(verdict):
-    case, _root = _held(verdict)
-    for name, text in _surfaces(case).items():
+    case, root = _held(verdict)
+    for name, text in _surfaces(case, root.node_id).items():
         assert text and _PROVENANCE in text, f"premise: {name} names provenance"
         assert HOLD_ASK_ONCE_EXIT in text, name
 
@@ -139,8 +146,8 @@ def test_the_stall_text_carries_the_exit_once_with_both_verdicts():
 @pytest.mark.parametrize("verdict", [False, None], ids=["false", "pending"])
 def test_no_held_surface_offers_a_close(verdict):
     """§5.4: the engine never nudges toward an insufficient-evidence close."""
-    case, _root = _held(verdict)
-    for name, text in _surfaces(case).items():
+    case, root = _held(verdict)
+    for name, text in _surfaces(case, root.node_id).items():
         assert "close" not in text.lower(), name
 
 
@@ -199,3 +206,24 @@ def test_a_contested_hold_still_asks_for_discriminating_evidence():
     text = _stall(case)
     assert HOLD_ASK_ONCE_EXIT in text
     assert "evidence that would discriminate between them" in text
+
+
+def test_a_why_open_root_beside_an_identified_cause_carries_no_exit():
+    """``held_open_root_ids`` keeps a why-open root while another
+    hypothesis's root is identified; the record then holds nothing open, and
+    "say the cause is not established" would deny it."""
+    case, root, hyp = _identified_case()
+    _recompute_at(case, 5)
+    other = root.model_copy(deep=True)
+    other.node_id = "cn_00000000other"
+    other.metadata.clear()
+    other.record_root_terminal(False, None, 4)
+    case.causal_nodes[other.node_id] = other
+    second = hyp.model_copy(deep=True)
+    second.hypothesis_id = "hyp_00000000other"
+    second.root_node_id = other.node_id
+    case.hypotheses[second.hypothesis_id] = second
+    _recompute_at(case, 5)
+    line = _root_line(case, other.node_id)
+    assert "its WHY is open" in line, "premise: the why-open note renders"
+    assert HOLD_ASK_ONCE_EXIT not in line
