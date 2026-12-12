@@ -1655,6 +1655,7 @@ def _resolve_fix_identity(
     *,
     holding: bool,
     report_turn: Optional[int] = None,
+    name_withdrawn: bool = False,
 ) -> Optional[tuple[str, str]]:
     """Step 1: the fix identity an acceptance names, and how a refusal would
     describe what its ref names; None once a notice has settled it.
@@ -1691,9 +1692,7 @@ def _resolve_fix_identity(
         )
         # A fix withdrawn before its cause was established renders nowhere
         # else, so the model may have had nothing to name (#3382).
-        withdrawn = (
-            withdrawn_for_licence(case) if _license_holds(case, metadata) else []
-        )
+        withdrawn = withdrawn_for_licence(case) if name_withdrawn else []
         _add_system_feedback(
             metadata,
             NO_PENDING_SOLUTION_NOTICE
@@ -1725,9 +1724,7 @@ def _resolve_fix_identity(
     if named is None:
         # A fix withdrawn before its cause was established renders nowhere,
         # so the model may have nothing to name (#3382): name it here.
-        withdrawn = (
-            withdrawn_for_licence(case) if _license_holds(case, metadata) else []
-        )
+        withdrawn = withdrawn_for_licence(case) if name_withdrawn else []
         _refuse_fix_ref(
             case,
             metadata,
@@ -1975,6 +1972,10 @@ def decide_fix_acceptance(
         metadata,
         holding=held is not None,
         report_turn=report_turn,
+        # A refusal names a withdrawn fix only where the acceptance could
+        # register its re-proposal: a live turn, on the decision's licence.
+        name_withdrawn=held is None
+        and (licensed if licensed is not None else _license_holds(case, metadata)),
     )
     if resolved is None:
         return None

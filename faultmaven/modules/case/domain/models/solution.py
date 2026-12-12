@@ -562,39 +562,39 @@ WITHDRAWN_FIX_DESCRIPTION_CHARS = 300
 
 
 def withdrawn_for_licence(case: "Case") -> list:
-    """The SOLUTIONs withdrawn ``license_lost`` (the cause they were offered
-    for fell, or was never established) whose fix nothing has carried since:
-    no later action with the same fix (``fix_identity``) is pending, retired
-    ``stale_pending``, accepted, or reported carried out, and the user did not
-    report carrying it out (``<user_changes>`` names those). Nothing renders
-    them otherwise, so while M5's licence holds each is named by its ACTION_ID
-    with its re-proposal route (#3382: a fix offered at T3, withdrawn the same
-    turn, was carried out at T9 with nothing to name). One per fix, the
-    newest withdrawal. The caller decides whether the licence holds."""
-    actions = case.proposed_actions or []
-    carried = {
-        (index, fix_identity(action.description))
-        for index, action in enumerate(actions)
-        if action.state in ("pending", "accepted")
-        or (
-            action.state == "superseded" and action.superseded_reason == "stale_pending"
-        )
-        or action.reported_done_in_turn is not None
-    }
-    by_identity: dict = {}
-    for index, action in enumerate(actions):
-        if (
-            action.action_type != InvestigationActionType.SOLUTION
-            or action.state != "superseded"
-            or action.superseded_reason != "license_lost"
-            or action.reported_done_in_turn is not None
+    """The fixes withdrawn before their cause was established that have no
+    record elsewhere (#3382): a fix (``fix_identity``) is named while every
+    action bearing it is a SOLUTION superseded ``license_lost`` or by a
+    re-proposal, and at least one was withdrawn ``license_lost``. Any other
+    bearer, at any position, means the fix lives elsewhere: pending or
+    retired ``stale_pending`` (``<pending_action>``), accepted (registered),
+    rejected (the user declined it), or reported carried out
+    (``<user_changes>``). Nothing renders the rest, so while M5's licence
+    holds each is named by its ACTION_ID with its re-proposal route (Run A: a
+    fix offered at T3, withdrawn the same turn, was carried out at T9 with
+    nothing to name). One per fix, its newest withdrawal, in withdrawal order.
+    The caller decides whether the licence holds."""
+    bearers: dict = {}
+    for action in case.proposed_actions or []:
+        bearers.setdefault(fix_identity(action.description), []).append(action)
+    named = []
+    for actions in bearers.values():
+        withdrawn = [
+            a
+            for a in actions
+            if a.action_type == InvestigationActionType.SOLUTION
+            and a.state == "superseded"
+            and a.superseded_reason == "license_lost"
+        ]
+        if withdrawn and all(
+            a.action_type == InvestigationActionType.SOLUTION
+            and a.state == "superseded"
+            and a.superseded_reason in ("license_lost", "reproposal")
+            and a.reported_done_in_turn is None
+            for a in actions
         ):
-            continue
-        identity = fix_identity(action.description)
-        if any(at > index and same == identity for at, same in carried):
-            continue
-        by_identity[identity] = action
-    return list(by_identity.values())
+            named.append(withdrawn[-1])
+    return sorted(named, key=lambda a: a.superseded_in_turn or 0)
 
 
 def withdrawn_fix_route(actions: list) -> str:

@@ -16,10 +16,13 @@ beside ``<pending_action>``, in that refusal, and in the ``solution_proposed``
 stall text.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
+from faultmaven.core.investigation.milestone_engine import stage_gates
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
-    _resolve_fix_identity,
+    decide_fix_acceptance,
 )
 from faultmaven.core.investigation.progress_monitor import ProgressMonitor
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
@@ -69,6 +72,15 @@ def _run_a():
     return case, _withdrawn(case)
 
 
+def _accept(case, metadata, ref, held=None):
+    """A response setting solution_accepted with ``ref``, through THE
+    acceptance decision; ``held``: a hold turn's staged entries."""
+    m = SimpleNamespace(
+        solution_accepted=True, accepted_action_ref=ref, accepted_fix_reported_in=None
+    )
+    return decide_fix_acceptance(case, m, metadata, held=held)
+
+
 def _feedback(metadata) -> str:
     return "\n".join(str(v) for v in metadata.values())
 
@@ -86,12 +98,7 @@ def test_a_done_naming_nothing_is_told_the_withdrawn_fix():
     withdrawn fix and how its report registers."""
     case, action = _run_a()
     metadata: dict = {}
-    assert (
-        _resolve_fix_identity(
-            case, "<pending_action action id not given>", [], metadata, holding=False
-        )
-        is None
-    )
+    assert _accept(case, metadata, "<pending_action action id not given>") is None
     text = _feedback(metadata)
     assert "names no action on this case" in text
     assert action.action_id in text and "new_index_N" in text
@@ -119,7 +126,7 @@ def test_nothing_is_named_while_the_licence_is_down():
         ProgressMonitor._withdrawn_fix_pending_text(case, "solution_proposed") is None
     )
     metadata: dict = {}
-    _resolve_fix_identity(case, "act_unknown", [], metadata, holding=False)
+    _accept(case, metadata, "act_unknown")
     assert "Withdrawn while" not in _feedback(metadata)
 
 
@@ -183,7 +190,7 @@ def test_a_done_with_no_ref_is_told_the_withdrawn_fix():
     """The model had nothing to name, so it may send no ref at all."""
     case, action = _run_a()
     metadata: dict = {}
-    assert _resolve_fix_identity(case, None, [], metadata, holding=False) is None
+    assert _accept(case, metadata, None) is None
     text = _feedback(metadata)
     assert action.action_id in text and "new_index_N" in text
 
@@ -203,3 +210,72 @@ def test_a_reproposal_withdrawn_or_a_mitigation_is_not_named():
     _withdrawn(case, superseded_reason="reproposal")
     _withdrawn(case, action_type=InvestigationActionType.MITIGATION)
     assert withdrawn_for_licence(case) == []
+
+
+@pytest.mark.parametrize("held", [None, []], ids=["live", "hold"])
+def test_only_a_live_turn_names_it_in_a_refusal(monkeypatch, held):
+    """On a hold turn nothing registers (INV-49), so the refusal offers no
+    route; on a live turn the decision's licence decides."""
+    case, _action = _run_a()
+    seen = {}
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return None
+
+    monkeypatch.setattr(stage_gates, "_resolve_fix_identity", spy)
+    _accept(case, {}, None, held=held)
+    assert seen["name_withdrawn"] is (held is None)
+
+
+@pytest.mark.parametrize("bearer", ["reported_earlier", "rejected_later"])
+def test_a_fix_with_a_record_elsewhere_is_not_named(bearer):
+    """Reported carried out on an earlier bearer (``<user_changes>`` names
+    it), or re-proposed and declined by the user: whatever the position."""
+    case, _root, _hyp = _identified_case()
+    _recompute_at(case, 5)
+    if bearer == "reported_earlier":
+        case.proposed_actions.append(
+            ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.DIAGNOSTIC,
+                description=_FIX,
+                proposed_in_turn=2,
+                reported_done_in_turn=9,
+                state="pending",
+                downgrade_reason="M5",
+            )
+        )
+    _withdrawn(case)
+    if bearer == "rejected_later":
+        case.proposed_actions.append(
+            ProposedAction(
+                case_id=case.case_id,
+                action_type=InvestigationActionType.SOLUTION,
+                description=_FIX,
+                proposed_in_turn=7,
+                state="rejected",
+            )
+        )
+    assert withdrawn_for_licence(case) == []
+
+
+def test_a_fix_withdrawn_again_is_named_as_the_newest():
+    case, _root, _hyp = _identified_case()
+    _recompute_at(case, 5)
+    _withdrawn(case, description="fix A", superseded_in_turn=3)
+    for turn, name in ((4, "B"), (5, "C"), (6, "D")):
+        _withdrawn(case, description=f"fix {name}", superseded_in_turn=turn)
+    again = _withdrawn(case, description="fix A", superseded_in_turn=10)
+    withdrawn = withdrawn_for_licence(case)
+    assert withdrawn[-1] is again
+    line = _withdrawn_fixes_line(case, NarrationFold(case))
+    assert again.action_id in line and "(and 1 earlier)" in line
+
+
+def test_a_copy_superseded_by_reproposal_leaves_it_named():
+    """A later copy of the fix superseded by a re-proposal holds no record of
+    its own: the fix is still only on record as withdrawn."""
+    case, action = _run_a()
+    _withdrawn(case, superseded_reason="reproposal", superseded_in_turn=4)
+    assert withdrawn_for_licence(case) == [action]
