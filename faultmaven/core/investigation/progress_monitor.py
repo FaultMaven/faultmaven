@@ -59,14 +59,16 @@ from faultmaven.core.investigation.exhaustion_thresholds import (
     WORK_GATE_MIN_CATEGORIES,
     WORK_GATE_MIN_EVIDENCE,
 )
+from faultmaven.core.investigation.milestone_engine.stage_gates import (
+    unshown_withdrawn_fixes,
+    withdrawn_fix_route,
+)
 from faultmaven.modules.case.contracts import (
     NON_INVESTIGATIVE_OUTCOMES,
     Case,
     CaseState,
     HypothesisState,
     InvestigationStage,
-    withdrawn_fix_route,
-    withdrawn_for_licence,
 )
 
 logger = logging.getLogger(__name__)
@@ -443,7 +445,7 @@ class ProgressMonitor:
         reads); None otherwise, so the generic description stands."""
         if milestone_name != "solution_proposed":
             return None
-        withdrawn = withdrawn_for_licence(case)
+        withdrawn = unshown_withdrawn_fixes(case)
         if not withdrawn or cause_identification_leg(case) is None:
             return None
         return withdrawn_fix_route(withdrawn)

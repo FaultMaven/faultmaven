@@ -20,6 +20,10 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
     held_relief_names,
     is_relief_offer,
     registers_by_name,
+    shown_pending_action,
+    shown_user_changes,
+    unshown_withdrawn_fixes,
+    withdrawn_fix_route,
 )
 from faultmaven.core.investigation.narration.prompt_state import (
     MILESTONES_OMITTED,
@@ -46,8 +50,6 @@ from faultmaven.modules.case.contracts import (
     InvestigationStage,
     is_workaround_downgrade,
     unregistered_reported_changes,
-    withdrawn_fix_route,
-    withdrawn_for_licence,
 )
 
 from .budget import (
@@ -83,7 +85,6 @@ logger = logging.getLogger(__name__)
 
 #: The ``<user_changes>`` block (INV-49, #3039) lists at most this many
 #: changes, newest kept, and each description at most this many characters.
-USER_CHANGES_MAX = 8
 #: What the block names itself as to the narration fold.
 _USER_CHANGES = "user changes"
 _WITHDRAWN_FIXES = "withdrawn fixes"
@@ -121,12 +122,12 @@ USER_CHANGES_REPROPOSE_LINE = (
 
 def _withdrawn_fixes_line(case: Case, fold: NarrationFold) -> str:
     """The SOLUTIONs withdrawn before their cause was established whose fix
-    nothing carries since (``withdrawn_for_licence``), named with their
+    no shown action bears (``unshown_withdrawn_fixes``), named with their
     re-proposal route while the record names a cause (``_record_names_a_cause``,
     as ``<user_changes>`` and IF_CARRIED_OUT gate their register lines, #3382):
     nothing else renders them, so a user's "done" for one had no ACTION_ID to
     name. Its own block name keeps the fold's reads apart."""
-    withdrawn = withdrawn_for_licence(case)
+    withdrawn = unshown_withdrawn_fixes(case)
     if not withdrawn or not _record_names_a_cause(fold, _WITHDRAWN_FIXES):
         return ""
     return f"<withdrawn_fixes>\n{withdrawn_fix_route(withdrawn)}\n</withdrawn_fixes>"
@@ -225,27 +226,16 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     Informational: no gate reads it. Empty when the user reported none.
     Whether the cause is identified is the outcome record's
     (``fold.outcome``); with no record, the register line is left out."""
-    registered = [
-        a
-        for a in case.proposed_actions or []
-        if a.state == "accepted" and a.accepted_in_turn is not None
-    ]
-    recorded = unregistered_reported_changes(case)
-    rows = sorted(
-        [(reported_turn(case, a) or a.accepted_in_turn, a, True) for a in registered]
-        + [(a.reported_done_in_turn, a, False) for a in recorded],
-        key=lambda row: row[0],
-    )
+    rows, omitted = shown_user_changes(case)
     if not rows:
         return ""
-    omitted = max(0, len(rows) - USER_CHANGES_MAX)
     lines = [
         "<user_changes>",
         "Actions the user reported carrying out (engine record):",
     ]
     if omitted:
         lines.append(f"[... {omitted} earlier actions omitted ...]")
-    for turn, action, is_registered in rows[omitted:]:
+    for turn, action, is_registered in rows:
         text = " ".join((action.description or "").split())
         if len(text) > USER_CHANGE_DESCRIPTION_CHARS:
             text = text[: USER_CHANGE_DESCRIPTION_CHARS - 3] + "..."
@@ -271,7 +261,7 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     lines.append(USER_CHANGES_RULE)
     by_name = [
         registers_by_name(case, action)
-        for _turn, action, is_registered in rows[omitted:]
+        for _turn, action, is_registered in rows
         if not is_registered and not is_workaround_downgrade(action)
     ]
     if by_name and _record_names_a_cause(fold, _USER_CHANGES):
@@ -1360,14 +1350,7 @@ def build_investigation_context(
     # its state (INV-49): it renders in <user_changes> instead.
     pending_action_str = ""
     if case.proposed_actions:
-        pending = [a for a in case.proposed_actions if awaits_answer(a)]
-        compliance_bearing = [
-            a
-            for a in pending
-            if a.action_type
-            in (InvestigationActionType.SOLUTION, InvestigationActionType.MITIGATION)
-        ]
-        action = (compliance_bearing or pending)[-1] if pending else None
+        action = shown_pending_action(case)
         if action is not None:
             action_type_upper = action.action_type.value.upper()
             pending_action_str = "<pending_action>\n"

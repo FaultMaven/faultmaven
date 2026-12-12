@@ -555,69 +555,6 @@ def unregistered_reported_changes(case: "Case") -> list:
     ]
 
 
-#: At most this many withdrawn fixes are named, newest first (#3382); each
-#: description collapsed and cut, as ``<user_changes>`` does.
-WITHDRAWN_FIXES_MAX = 3
-WITHDRAWN_FIX_DESCRIPTION_CHARS = 300
-
-
-def withdrawn_for_licence(case: "Case") -> list:
-    """The fixes whose current state is "withdrawn before the cause was
-    established" (#3382): a fix (``fix_identity``) whose newest bearer is a
-    SOLUTION superseded ``license_lost``, and no bearer of which was
-    accepted (registered) or reported carried out (``<user_changes>``). A
-    newer bearer is the fix's current record whatever it is: a pending copy
-    (``<pending_action>``), a re-proposal the model replaced with another
-    fix, a rejection by the user. An older one, a retired copy included, is
-    history. Nothing renders such a fix, so while M5's licence holds each is
-    named by its ACTION_ID with its re-proposal route (Run A: a fix offered
-    at T3, withdrawn the same turn, was carried out at T9 with nothing to
-    name). In withdrawal order. The caller decides whether the licence
-    holds."""
-    bearers: dict = {}
-    for action in case.proposed_actions or []:
-        bearers.setdefault(fix_identity(action.description), []).append(action)
-    named = [
-        actions[-1]
-        for actions in bearers.values()
-        if actions[-1].action_type == InvestigationActionType.SOLUTION
-        and actions[-1].state == "superseded"
-        and actions[-1].superseded_reason == "license_lost"
-        and not any(
-            a.state == "accepted" or a.reported_done_in_turn is not None
-            for a in actions
-        )
-    ]
-    return sorted(named, key=lambda a: a.superseded_in_turn or 0)
-
-
-def withdrawn_fix_route(actions: list) -> str:
-    """The sentence naming ``actions`` (``withdrawn_for_licence``, the newest
-    ``WITHDRAWN_FIXES_MAX``) and how one is offered or registered again: a ref
-    to it never registers it (ruled 2026-10-21), a re-proposal does, dated to
-    the user's report when it was their previous message. It claims nothing
-    about the cause: the caller names it only while M5's licence holds."""
-    shown = actions[-WITHDRAWN_FIXES_MAX:]
-
-    def described(action) -> str:
-        text = " ".join((action.description or "").split())
-        if len(text) > WITHDRAWN_FIX_DESCRIPTION_CHARS:
-            text = text[: WITHDRAWN_FIX_DESCRIPTION_CHARS - 3] + "..."
-        return f"{action.action_id} (proposed turn {action.proposed_in_turn}: {text})"
-
-    named = "; ".join(described(a) for a in shown)
-    omitted = len(actions) - len(shown)
-    more = f" (and {omitted} earlier)" if omitted else ""
-    return (
-        f"Withdrawn while the root cause was not established: {named}{more}. If "
-        "one is the fix, re-propose it, with its description unchanged, as a "
-        "SolutionToAdd; if the user reports carrying it out, also set "
-        "solution_accepted with accepted_action_ref new_index_N naming the "
-        "re-proposal, and accepted_fix_reported_in previous_message when the "
-        "report was in their previous message."
-    )
-
-
 def reported_change_turns(case: "Case") -> list[int]:
     """The report turns of ``unregistered_reported_changes``: the record's
     ``CaseOutcome.reported_change_turns``, derived on every fold (#3140)."""

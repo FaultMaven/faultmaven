@@ -641,7 +641,9 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_CASE + "domain/models/solution.py", "reported_change_turns"): {
         "unregistered_reported_changes": 1
     },
-    (_CB + "assembly.py", "user_changes_block"): {"unregistered_reported_changes": 1},
+    # #3382: the rows ``<user_changes>`` shows are selected in one place, which
+    # the block renders and the withdrawn-fix naming reads.
+    (_SG, "shown_user_changes"): {"unregistered_reported_changes": 1},
     # #3039, #3300: the deferral refusal reads each fix's runs off its bearers
     # (accepted and reported turns, content the record does not hold: a
     # declared source), the problem's readings after each run, read as a
