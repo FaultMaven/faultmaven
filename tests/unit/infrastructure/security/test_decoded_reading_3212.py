@@ -532,3 +532,22 @@ def test_one_decoded_value_a_line_is_read_once(name, monkeypatch):
 def test_a_cut_value_beside_another_settles_after_it(name, monkeypatch):
     """``;x`` settles first, then the cut ``'correct``, still uncovered."""
     assert _settles_a_round(_CUT, _SETS[name], monkeypatch)[0] == 2
+
+
+@pytest.mark.parametrize(
+    "body,late",
+    [
+        ("'correct", True),
+        (BS * 3 + '"correct horse', True),
+        ("'x", True),
+        (";x", False),
+        ("'correct horse'", False),
+        (BS + '"hunter2abc' + BS + '"', False),
+        ("", False),
+    ],
+)
+def test_a_late_read_opens_with_a_quote_it_never_closes(body, late):
+    """Past its backslashes, a quote first and no second of it."""
+    text = "mysql " + body + " db"
+    candidate = (6, -(6 + len(body)), 0, "PASSWORD", True)
+    assert secret_patterns._left_open(text, candidate) is late
