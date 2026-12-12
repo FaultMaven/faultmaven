@@ -2874,6 +2874,18 @@ _HOSTILE = {
         4,
         1,
     ),
+    # #3379: a round's decoded candidates read staged beside all at once, the
+    # k-th on a line after the ones left of it: one line of many, many of five.
+    "decoded-staged-one-line": (
+        lambda n: "mysql " + 'secret\\": ;x -p\\\\\\"correct horse\\ndb\\" ' * n,
+        16,
+        1,
+    ),
+    "decoded-staged-lines-of-five": (
+        lambda n: ("mysql " + 'secret\\": ;x -p\\"a ' * 5 + "\n") * n,
+        8,
+        1,
+    ),
     "decoded-only-second-trigger": (
         lambda n: '{"log":"token=a' + ',\\"p\\u0061ssword\\": \\"b\\"' * n + '"}',
         16,

@@ -262,6 +262,7 @@ A command-line flag (`--password value`) is a key only when the word holding the
 
 - Where a text holds a JSON-escaped quote (`\"`), each JSON string literal holding one (JSON held in JSON) is decoded and read the same way, its own literals in turn, `_DECODED_LEVELS` (4) deep (#3212); what it finds is redacted on the raw characters, whole escapes. A run with only `\/`, `\n` or a path's backslashes is not decoded.
 - It only adds: a value the raw reading over-reads is still over-read, and an escaped and an unescaped copy of one value take different keyed placeholders.
+- Where a round finds two decoded values on one line, they are also settled one at a time, left to right, and both readings are merged (#3355): a decoded value cut at a JSON `\n` would otherwise mask text the raw read takes whole (`mysql \"secret\": ;x -p'correct horse\ndb'`).
 - **Pinned by:** `test_decoded_reading_3212.py`.
 
 #### The swallowed-key view

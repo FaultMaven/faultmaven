@@ -392,3 +392,80 @@ def test_may_match_clears_only_escaped_text_with_no_span(name):
     url = NESTED[3][0]
     assert not secret_patterns._may_match_raw(url, patterns)
     assert may_match(url, patterns)
+
+
+# --- #3355: two decoded values on one line -----------------------------------
+
+
+def _escaped(text: str, depth: int) -> str:
+    """``text`` held as a JSON string body ``depth`` times."""
+    for _ in range(depth):
+        text = json.dumps(text)[1:-1]
+    return text
+
+
+#: A decoded value cut at a JSON ``\n`` (``;x``) masks ``-p``'s quote: read
+#: all at once, ``'correct horse`` was left in clear and ``db'`` taken.
+_CUT = "mysql " + BS + '"secret' + BS + '": ;x -p' + "'correct horse" + BS + "ndb'"
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize(
+    "depth,spans",
+    [(0, [(18, 20), (23, 41)]), (1, [(22, 24), (27, 46)]), (2, [(30, 32), (35, 56)])],
+)
+def test_a_value_after_a_cut_decoded_value_is_read_whole(name, depth, spans):
+    """The ``-p`` value whole, its closing quote clear, at each depth."""
+    text = _escaped(_CUT, depth)
+    found = find_redaction_spans(text, _SETS[name])
+    assert [(s.start, s.end) for s in found] == spans
+
+
+#: The seed-6 critique text: reading staged only loses ``\\\",[path]``.
+_SEED_6 = (
+    "- db_password: =3306:3306'yes" + BS * 6 + "n<PASSWORD_ab12>]" + BS * 3
+    + '"sh -c ' + BS * 3 + '"api_key: ' + BS * 3 + '" [REDACTED:password]&str)'
+    + BS * 3 + '"]{' + BS * 3 + '"password: ' + BS * 3 + '" 3306:3306['
+    + "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij $(cat" + BS * 3 + '",[path] }'
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_the_all_at_once_reading_stands_beside_the_staged_one(name):
+    """Read staged only, the text loses those 11 characters."""
+    at = _SEED_6.index("[path]") - 5
+    covered = _covered(find_redaction_spans(_SEED_6, _SETS[name]), _SEED_6)
+    assert set(range(at, at + 11)) <= covered
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_view_both_readings_take_is_decoded_once(name, monkeypatch):
+    """Depth 3, eight values on one line: each level's views, once each."""
+    calls: dict = {}
+    decode = secret_patterns._decoded_candidates
+
+    def counted(text, patterns, level):
+        calls[level] = calls.get(level, 0) + 1
+        return decode(text, patterns, level)
+
+    monkeypatch.setattr(secret_patterns, "_decoded_candidates", counted)
+    one = "mysql secret" + BS + '": ;x -p' + "'correct horse" + BS + "ndb' "
+    assert find_redaction_spans(_escaped(one * 8, 3), _SETS[name])
+    assert calls == {0: 2, 1: 3, 2: 4, 3: 5}
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_one_decoded_value_a_line_is_read_once(name, monkeypatch):
+    """No round adds two candidates on one line: no staged reading."""
+    staged: list = []
+    rounds = secret_patterns._rounds
+
+    def recorded(*args):
+        staged.append(args[6])
+        return rounds(*args)
+
+    monkeypatch.setattr(secret_patterns, "_rounds", recorded)
+    line = '{"log":"token=a,' + BS + '"password' + BS + '": ' + BS + '"b' + BS + '"}'
+    text = "\n".join([line] * 3)
+    assert find_redaction_spans(text, _SETS[name])
+    assert staged == [False]

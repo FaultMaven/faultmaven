@@ -2267,11 +2267,15 @@ def find_redaction_spans(
     map back to the raw characters they were decoded from, whole escapes,
     and join the candidates, which settle again; it reads the masked text
     too, as a second pass reads it, while it adds, and past
-    ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. It
-    only adds, so every character the raw reading covers stays covered, and
-    a span holding a raw one takes its type. An escaped and an unescaped
-    copy of one value are two raw values: a keyed placeholder tells them
-    apart.
+    ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. Where
+    a round adds two candidates on one line, a second trajectory from the raw
+    reading settles each line's candidates left to right, since a short
+    decoded span can mask text that a read with only its left masked takes
+    whole; the two candidate sets are merged and settled once, neither
+    trajectory fed the other. It only adds, so every character the raw
+    reading covers stays covered, and a span holding a raw one takes its
+    type. An escaped and an unescaped copy of one value are two raw values: a
+    keyed placeholder tells them apart.
 
     A value run does not stop at a separator, so it can swallow the next
     key, which no masked round reads as a key (#3229). So, once that reading
@@ -2407,28 +2411,65 @@ def _find(
     raw = spans = _read(text, patterns, candidates, scanned)
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
         return spans
+    # Two trajectories, a round's decoded candidates all at once and staged
+    # left to right on each line, merged and settled once; neither fed the other.
+    staged = list(candidates)
+    decoded: Dict[str, List[_Candidate]] = {}
+    spans, split = _rounds(
+        text, patterns, level, candidates, scanned, raw, False, decoded
+    )
+    if split:
+        _rounds(text, patterns, level, staged, scanned, raw, True, decoded)
+        candidates = list(dict.fromkeys([*candidates, *staged]))
+        spans = _settle(text, patterns, candidates, scanned)
+    return _typed_as(spans, raw)
+
+
+def _rounds(
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    level: int,
+    candidates: List[_Candidate],
+    scanned: Set[int],
+    spans: List[RedactionSpan],
+    staged: bool,
+    decoded: Dict[str, List[_Candidate]],
+) -> Tuple[List[RedactionSpan], bool]:
+    """The decoded rounds of ``_find`` from ``spans``; whether a round added
+    two candidates on one line (the staged trajectory then differs).
+    ``decoded`` holds each view's decoded candidates, so a view both
+    trajectories read is decoded once."""
     # The raw text, then the masked text, as a second pass reads it: a span
     # over a quote changes which literals there are. Only the whole text
     # does: a level below reads once a round, so the work is linear in depth.
-    view = text
+    view, split = text, False
     for _round in range(_MAX_MASKED_ROUNDS if level == 0 else 1):
         ends = [span.end for span in spans]
+        if view not in decoded:
+            decoded[view] = _decoded_candidates(view, patterns, level)
         added = [
             candidate
-            for candidate in _decoded_candidates(view, patterns, level)
+            for candidate in decoded[view]
             if not _within_a_span(spans, ends, candidate[0], -candidate[1])
         ]
-        if added:
-            candidates += added
+        stages: Dict[int, List[_Candidate]] = {}
+        line, k = -2, 0
+        for candidate in sorted(added):
+            at = text.rfind("\n", 0, candidate[0])
+            k, line = (k + 1 if at == line else 0), at
+            stages.setdefault(min(k, _MAX_MASKED_ROUNDS - 1), []).append(candidate)
+        split |= len(stages) > 1
+        for stage in stages.values() if staged else [added] if added else []:
+            candidates += stage
             spans = _settle(text, patterns, candidates, scanned)
-        elif view is not text or not spans:
+        if not added and (view is not text or not spans):
             break
         view = _masked(text, spans)
     else:  # still adding: the lines it touched, whole, as ``_settle`` fails
         if level == 0:
             grew = sorted(RedactionSpan(c[0], -c[1], c[3]) for c in added)
             spans = _whole_lines(text, spans, grew, candidates)
-    return _typed_as(spans, raw)
+    return spans, split
 
 
 def _typed_as(

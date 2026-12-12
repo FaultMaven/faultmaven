@@ -1,15 +1,6 @@
 {
- "accepted": {
-  "strict:shape:renders:*": {
-   "direction": "strict",
-   "moves": 72,
-   "names": "d2d27b64468a9ef6a941b7388eadaa72e25125d3b05aed9243674eb885e178fa",
-   "order": 0,
-   "real": 72,
-   "reason": "#3362: a template or command that renders a literal is refused"
-  }
- },
- "base": "70cd2232c3a7b978e99d61be3be12b204f5bb717 test(wallclock): a growth sample measures the function with the thread's tracer paused (#3327) (#3371)",
+ "accepted": {},
+ "base": "d011022d19c5944fc89aed12389a610b5b529c9c feat(investigation): a registration can name the reported change it registers (#3039 R2) (#3380)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -282,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "e626c4b2e8e834a53d1809d41be7dcf91dd69fdb2992f4561af352174a26d1c2",
+ "gate_source": "08a59a7a34df040a93a7f5c6a49c83005eec6ba7973a538cd557ff7678b58a55",
  "per_context": {
   "atslash": {
    "16": 255,
