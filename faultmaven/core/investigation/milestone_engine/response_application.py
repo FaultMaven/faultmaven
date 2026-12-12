@@ -437,8 +437,9 @@ def _settle_fix_attempts(case: Case, metadata: dict[str, Any]) -> None:
     reads settled windows (#2036 D2.3).
 
     1. A ``node_ref`` this apply sent resolves through the turn's created
-       nodes and sets its ``Solution.node_id``. On a SOLUTION not yet named or
-       run it is the named target, never changed after; a ref naming no node
+       nodes and sets its ``Solution.node_id``. On a SOLUTION, or a fix M5
+       downgraded, not yet named or run it is the named target, never changed
+       after; a ref naming no node
        leaves the fix unnamed, with one line.
     2. Each SOLUTION this apply minted records its licence
        (``_record_licences``).
@@ -2125,9 +2126,12 @@ class ResponseApplier:
                 if s_item.solution_type != SolutionType.WORKAROUND:
                     fix_slots.append(proposed_action)
                 if node_ref:
+                    # A fix M5 downgraded is named as its SOLUTION would be,
+                    # so a registration by name keeps its own target (#3388).
                     named = (
                         proposed_action.action_id
                         if action_type == InvestigationActionType.SOLUTION
+                        or m5_downgraded
                         else None
                     )
                     refs.append((node_ref, sol.solution_id, named))

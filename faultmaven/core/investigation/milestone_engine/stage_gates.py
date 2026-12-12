@@ -70,10 +70,8 @@ from faultmaven.modules.case.contracts import (
     ProblemStatus,
     SolutionType,
     WorkingConclusion,
-    action_content_key,
     fix_identity,
     is_workaround_downgrade,
-    solution_content_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -1386,25 +1384,6 @@ def _downgraded_fix_bearer(action: Any) -> bool:
     )
 
 
-def _named_fix_target(case: Case, action: Any) -> None:
-    """A fix registered by name takes the ``node_id`` of the ``Solution`` row
-    its mint wrote (the same content key) when that node is on the case, else
-    no named target, kinded as an unnamed fix is (#3039 R2)."""
-    if action.target_named or action.fix_kind is not None:
-        return
-    key = action_content_key(action)
-    node_id = next(
-        (
-            sol.node_id
-            for sol in case.solutions
-            if solution_content_key(sol) == key and sol.node_id
-        ),
-        None,
-    )
-    if node_id in case.causal_nodes:
-        action.target_ids, action.target_named = [node_id], True
-
-
 def _downgraded_workaround(case: Case) -> Any:
     """The newest pending WORKAROUND 3D downgraded to DIAGNOSTIC
     (``is_workaround_downgrade``): what an unregistered
@@ -1957,7 +1936,6 @@ def decide_fix_acceptance(
             return None
         leg = solution_licence_leg(case)
         upgrade_downgraded_fix(case, named, metadata, leg, licence_subject(case, leg))
-        _named_fix_target(case, named)
         metadata.setdefault(FIXES_UPGRADED_BY_NAME_KEY, []).append(named.action_id)
         return named
     resolved = _resolve_fix_identity(
