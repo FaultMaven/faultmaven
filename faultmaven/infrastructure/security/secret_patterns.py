@@ -3153,7 +3153,7 @@ def read_units(text: str) -> int:
     (#3276), which a text takes only where that word moves a cut, as a
     fourth. A text that may name a MySQL client (``_may_name_a_client``) is
     read twice and counts twice (#3355). Measured, the worst cost per unit
-    charged this, with a client word added to each shape too, is no higher than
+    charged this (each shape also with a client word, ``İ`` aside) is no higher than
     the worst before the second view, over the shapes the linear-time test
     holds (``_HOSTILE`` in ``test_secret_patterns_1980.py``), each also read
     under a private key's header and with a reopened key on every line, and
