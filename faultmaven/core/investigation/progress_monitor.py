@@ -40,7 +40,7 @@ Usage:
 import logging
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from faultmaven.core.investigation.causal_graph.projection import standing_hypotheses
 from faultmaven.core.investigation.causal_graph.queries import is_chain_root_validated
@@ -48,6 +48,7 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_FAILED,
     FIX_SUCCEEDED,
     carried_fix_windows,
+    subject_index,
 )
 from faultmaven.core.investigation.exhaustion_thresholds import (
     EXHAUSTION_MIN_REFUTED,
@@ -56,15 +57,51 @@ from faultmaven.core.investigation.exhaustion_thresholds import (
     WORK_GATE_MIN_CATEGORIES,
     WORK_GATE_MIN_EVIDENCE,
 )
+from faultmaven.core.investigation.outcome import problem_last_observation
 from faultmaven.modules.case.contracts import (
     NON_INVESTIGATIVE_OUTCOMES,
     Case,
     CaseState,
     HypothesisState,
     InvestigationStage,
+    reported_then_gone,
+    unregistered_reported_changes,
 )
 
 logger = logging.getLogger(__name__)
+
+
+#: The held-open routes once a change was carried out and the problem
+#: re-checked gone since (#3382, ``_changed_then_gone_for``).
+CHANGED_THEN_GONE_ROUTES = (
+    "A validated root stands, a change was carried out and the problem was "
+    "re-checked gone since: if a causal_evidence row recorded since the root "
+    "was posited shows how its state came to be, set root_is_terminal true "
+    "citing it; if a row shows a mechanism that produces the root's state "
+    "again, re-root the hypothesis onto it; if how the state came to be was "
+    "asked for and no row shows it, stop asking: tell the user the cause is "
+    "not established and offer to close with the change documented"
+)
+
+
+def _changed_then_gone_for(case: Case, root: Any) -> bool:
+    """#3382: a change the user reported carrying out that targets ``root``
+    or names no target, then the verified problem's last observation gone
+    (``reported_then_gone``, the core the honest close reads, over the same
+    inputs: the unregistered reported changes and the record's
+    ``problem_last_observation``), narrowed to this root."""
+    reported = [
+        a.reported_done_in_turn
+        for a in unregistered_reported_changes(case)
+        if not a.target_ids or root.node_id in a.target_ids
+    ]
+    if not reported:
+        return False
+    turn, gone, present = problem_last_observation(case, subject_index(case))
+    return (
+        reported_then_gone(reported, case.progress.problem_status, turn, gone, present)
+        is not None
+    )
 
 
 def _failed_attempts(windows) -> int:
@@ -447,6 +484,12 @@ class ProgressMonitor:
         ]
         if not validated:
             return None
+        # A change carried out and the problem re-checked gone since (#3382):
+        # asking again for how the state came to be is a push the user may
+        # have no answer to, so offer the verdict's routes, the last of them
+        # to stop asking and close with the change documented.
+        if all(_changed_then_gone_for(case, node) for node in validated):
+            return CHANGED_THEN_GONE_ROUTES
         lines = []
         if any(node.root_terminal is False for node in validated):
             # False has two meanings: a row shows a mechanism, or none yet

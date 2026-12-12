@@ -26,8 +26,8 @@ from faultmaven.modules.case.contracts import (
     ClosureReason,
     FixWindowState,
     ProblemOutcome,
-    ProblemStatus,
     closure_reason_table,
+    reported_then_gone,
 )
 
 from .fix_verification import Content
@@ -252,22 +252,17 @@ def changed_then_gone(
     if (
         reason != ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
         or leg is not None
-        or not reported
         or problem is None
-        # "Checked gone" presumes a problem the record established.
-        or problem.status != ProblemStatus.VERIFIED
     ):
         return None
-    turn = problem.last_observed_turn
-    if (
-        turn is None
-        or not problem.last_observed_gone_row_id
-        or problem.last_observed_present_row_id
-    ):
-        return None
-    before = [t for t in reported if t <= turn]
-    # The latest report before the gone reading: the one nearest it.
-    return (max(before), turn) if before else None
+    # The one core the live notice reads too (#3382).
+    return reported_then_gone(
+        list(reported),
+        problem.status,
+        problem.last_observed_turn,
+        problem.last_observed_gone_row_id,
+        problem.last_observed_present_row_id,
+    )
 
 
 def changed_then_gone_text(turns: tuple[int, int]) -> str:

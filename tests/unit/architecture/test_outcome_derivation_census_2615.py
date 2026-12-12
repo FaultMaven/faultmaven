@@ -628,6 +628,10 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_CB + "causal_graph_block.py", "_root_recovery_reasons"): {
         "held_open_root_ids": 1
     },
+    # #3382: the held-open stall text reads the reported changes on the live
+    # case, narrowed to the root, with the problem's last observation, into
+    # the core the honest close reads (``reported_then_gone``).
+    (_MONITOR, "_changed_then_gone_for"): {"unregistered_reported_changes": 1},
     # #3140 S4c-2a: the reported changes' one reader, and the prompt's
     # ``<user_changes>`` block, which lists each change by its action's id,
     # turn and description, content the record does not hold: a declared

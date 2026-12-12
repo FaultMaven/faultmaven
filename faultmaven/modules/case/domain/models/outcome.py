@@ -524,6 +524,25 @@ def cause_row_shortlist(
     return state, cited_ids[: limit - len(state)]
 
 
+def reported_then_gone(
+    reported: List[int],
+    status: Optional[ProblemStatus],
+    turn: Optional[int],
+    gone: Optional[str],
+    present: Optional[str],
+) -> Optional[tuple[int, int]]:
+    """#3382: a change the user reported carrying out, then the verified
+    problem's last observation (``turn``, its ``gone`` and ``present`` rows)
+    showing it gone and nothing at that turn present. ``(the latest report at
+    or before that turn, the turn)``, else None. The one core the honest
+    close (``replies.changed_then_gone``) and the live notice
+    (``progress_monitor``) read, so they hold on the same turn."""
+    if status != ProblemStatus.VERIFIED or turn is None or not gone or present:
+        return None
+    before = [t for t in reported if t <= turn]
+    return (max(before), turn) if before else None
+
+
 class MitigationOutcome(BaseModel):
     """The accepted mitigation as the record holds it (``mitigation_observation``)."""
 
