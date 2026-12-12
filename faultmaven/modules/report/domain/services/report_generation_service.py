@@ -100,6 +100,14 @@ _IDENTIFIED_FOLLOW_UP = (
     "and confirm the problem is gone."
 )
 
+#: #3382's shape (``_changed_then_gone``): its Recommendation. The label
+#: stays the reason's table entry, the one the API's label states; the Data
+#: Boundary is the shape's sentence (``replies.changed_then_gone_text``).
+_CHANGED_THEN_GONE_FOLLOW_UP = (
+    "If the problem recurs, a follow-up should start from the action reported "
+    "carried out and what it touched."
+)
+
 #: The shape from which a declined close holds the confirmation it declined
 #: (#3140 S4b-1): fixed, so a later shape raise does not refuse it.
 _DECLINED_CONFIRMATION_SHAPE = 6
@@ -586,6 +594,25 @@ class ReportGenerationService:
             ReportGenerationService._unread(case, "no closure reason on the record")
             return column
         return record.closure.reason
+
+    @staticmethod
+    def _changed_then_gone(
+        record: Optional[CaseOutcome], reason: Optional[ClosureReason]
+    ) -> Optional[tuple[int, int]]:
+        """#3382's shape on the record (``replies.changed_then_gone``)."""
+        # Function-local import: the _mitigation_status precedent.
+        from faultmaven.core.investigation.narration.replies import (
+            changed_then_gone,
+        )
+
+        if record is None:
+            return None
+        return changed_then_gone(
+            reason,
+            record.cause.identification_leg,
+            record.reported_change_turns,
+            record.problem,
+        )
 
     @staticmethod
     def _identified_unconfirmed(
@@ -1503,6 +1530,7 @@ class ReportGenerationService:
         reason = self._bound_closure_reason(case, record, closure_reason_raw)
         declined = reason == ClosureReason.RESOLUTION_DECLINED
         identified = self._identified_unconfirmed(record, reason)
+        gone = self._changed_then_gone(record, reason)
         # The list the close prompt counts (#2100), as the record holds it.
         milestones = list(record.milestones_shown) if record is not None else []
 
@@ -1547,6 +1575,19 @@ class ReportGenerationService:
         # state, so no separate snapshot column is needed.
         if reason == ClosureReason.CLOSED_FALSE_ALARM:
             parts.extend(self._false_alarm_finding_block(case))
+        elif reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE and gone:
+            # #3382: an action was reported carried out and the problem went; neither
+            # "no fix was confirmed to work" nor "resuming can resolve this".
+            from faultmaven.core.investigation.narration.replies import (
+                changed_then_gone_text,
+            )
+
+            parts.extend(
+                [
+                    "## Data Boundary — Why This Remains Unresolved\n",
+                    f"{changed_then_gone_text(gone)}\n",
+                ]
+            )
         elif reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE:
             parts.extend(
                 self._insufficient_evidence_boundary_block(
@@ -1639,6 +1680,11 @@ class ReportGenerationService:
             # #2419: the cause is on record; what is missing is a confirmed fix.
             parts.append("## Recommendation\n")
             parts.append(f"{_IDENTIFIED_FOLLOW_UP}\n")
+        elif gone:
+            # #3382: the problem went after the change; what is open is how
+            # the state came to be.
+            parts.append("## Recommendation\n")
+            parts.append(f"{_CHANGED_THEN_GONE_FOLLOW_UP}\n")
         elif reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE:
             parts.append("## Recommendation\n")
             # Only a hypothesis still in play can be a lead. REFUTED ones are

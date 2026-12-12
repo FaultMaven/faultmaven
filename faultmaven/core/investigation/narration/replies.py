@@ -25,6 +25,8 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     ClosureReason,
     FixWindowState,
+    ProblemOutcome,
+    ProblemStatus,
     closure_reason_table,
 )
 
@@ -234,11 +236,59 @@ def identified_unconfirmed(
     )
 
 
+def changed_then_gone(
+    reason: Optional[ClosureReason],
+    leg: Optional[str],
+    reported: Sequence[int],
+    problem: Optional[ProblemOutcome],
+) -> Optional[tuple[int, int]]:
+    """#3382's shape: a ``closed_insufficient_evidence`` close with no
+    identification leg, after a change the user reported carrying out, whose
+    problem's last observation since shows it gone and nothing at that turn
+    shows it present. ``(report turn, gone turn)``, the report the latest at
+    or before the gone reading, else None. The closed reply and the closure
+    summary state both facts and that no root cause was established, in
+    place of the reason's generic line."""
+    if (
+        reason != ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
+        or leg is not None
+        or not reported
+        or problem is None
+        # "Checked gone" presumes a problem the record established.
+        or problem.status != ProblemStatus.VERIFIED
+    ):
+        return None
+    turn = problem.last_observed_turn
+    if (
+        turn is None
+        or not problem.last_observed_gone_row_id
+        or problem.last_observed_present_row_id
+    ):
+        return None
+    before = [t for t in reported if t <= turn]
+    # The latest report before the gone reading: the one nearest it.
+    return (max(before), turn) if before else None
+
+
+def changed_then_gone_text(turns: tuple[int, int]) -> str:
+    """The shape's one sentence (``changed_then_gone``): the closing line's
+    and the closure summary's. It states the two recorded facts and claims
+    no causation: the record knows an action was reported carried out, not
+    that it was a fix or that it made the problem go."""
+    reported, gone = turns
+    return (
+        f"The user reported carrying out an action at turn {reported}, and "
+        f"the problem was checked gone at turn {gone}; no root cause was "
+        "established."
+    )
+
+
 def closed_line(
     reason: ClosureReason,
     leg: Optional[str],
     attempts: Sequence[AttemptOutcome],
     reported: Sequence[int] = (),
+    gone: Optional[tuple[int, int]] = None,
 ) -> str:
     """The closure reason's line, composed from the record where the reason
     alone says more than it holds (#2419, #2421). An accepted attempt has an
@@ -254,7 +304,13 @@ def closed_line(
     ``reported``: the turns of changes the user reported carrying out that
     registered as no fix (``ProposedAction.reported_done_in_turn``, INV-49).
     Where the line would say nothing was carried out, it says that instead
-    (#3039): the record holds the report, so "not carried out" is false."""
+    (#3039): the record holds the report, so "not carried out" is false.
+
+    ``gone``: ``changed_then_gone``'s turns; with them the close states the
+    change and the problem gone after it, and that the cause was not
+    established (#3382)."""
+    if gone is not None:
+        return f"Case closed — not resolved. {changed_then_gone_text(gone)}"
     accepted = [a for a in attempts if a.action_id is not None]
     fixes = [a for a in accepted if a.kind != "interception"]
     if reason == ClosureReason.SOLUTION_DEFERRED:
@@ -291,6 +347,7 @@ def terminal_status_line(
     leg: Optional[str],
     attempts: Sequence[AttemptOutcome],
     reported: Sequence[int] = (),
+    gone: Optional[tuple[int, int]] = None,
 ) -> str:
     """The status line after a transition is confirmed: "Case resolved.", or
     the closure reason's line (``closed_line``, from the record's
@@ -304,10 +361,10 @@ def terminal_status_line(
         reason == ClosureReason.MITIGATION_SUFFICIENT
         or reason in _MITIGATION_LINE_FOLLOWS
     ):
-        return closed_line(reason, leg, attempts, reported)
+        return closed_line(reason, leg, attempts, reported, gone)
     if reason == ClosureReason.MITIGATION_SUFFICIENT:
         return f"Case closed — {line}; root-cause analysis was deferred."
-    return f"{closed_line(reason, leg, attempts, reported)} {mitigation_sentence(line)}"
+    return f"{closed_line(reason, leg, attempts, reported, gone)} {mitigation_sentence(line)}"
 
 
 def closure_statement(record: CaseOutcome) -> Optional[str]:
@@ -327,4 +384,10 @@ def closure_statement(record: CaseOutcome) -> Optional[str]:
         leg=record.cause.identification_leg,
         attempts=record.attempts,
         reported=record.reported_change_turns,
+        gone=changed_then_gone(
+            reason,
+            record.cause.identification_leg,
+            record.reported_change_turns,
+            record.problem,
+        ),
     )
