@@ -28,6 +28,7 @@ from faultmaven.modules.case.contracts import (
     PendingCheckReason,
     PoolEmptyReason,
     ProblemStatus,
+    cause_row_shortlist,
 )
 
 from .codes import NoticeCode
@@ -584,12 +585,15 @@ def unbound_lines(
     uncited = [u.evidence_id for u in rows if u.uncited][:5]
     unnamed = [u.evidence_id for u in rows if not u.uncited][:5]
     problem_ids = ", ".join(params["problem_row_ids"][:5])
-    shown = params["cause_row_ids"][:5]
-    cause_ids = ", ".join(shown)
-    # The root's own state rows lead the list (#3382); a param recorded
-    # before them reads as none.
-    state = [i for i in shown if i in params.get("state_row_ids", ())]
-    cited = ", ".join(i for i in shown if i not in state)
+    # The root's own state rows lead the list, never cutting the cited basis
+    # away (#3382); a param recorded before them reads as none.
+    states = params.get("state_row_ids", ())
+    state, cited_ids = cause_row_shortlist(
+        [i for i in params["cause_row_ids"] if i in states],
+        [i for i in params["cause_row_ids"] if i not in states],
+    )
+    cause_ids = ", ".join(state + cited_ids)
+    cited = ", ".join(cited_ids)
     why = params["why"]
     if state:
         cause_text = f"one of {', '.join(state)} (the root cause's state)" + (

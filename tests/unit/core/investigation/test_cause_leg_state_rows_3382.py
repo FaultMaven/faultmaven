@@ -51,6 +51,7 @@ from faultmaven.modules.case.contracts import (
     NodeType,
     ProposedAction,
     ValidationMethod,
+    cause_row_shortlist,
 )
 from tests.unit.core.investigation.narrated import narrated, recheck_texts
 from tests.unit.core.investigation.test_cause_leg_cited_basis_2557 import (
@@ -174,7 +175,14 @@ def test_a_recheck_of_the_cited_ticket_still_confirms():
 
 
 def test_the_bindable_rows_list_the_state_rows_before_the_cited_basis():
-    case, _root, ticket = _stored_case()
+    """Before a remediation of the root nothing but the cited basis can
+    confirm, so it is all that is listed; once one is recorded, the root's
+    state rows lead."""
+    case, root, ticket = _stored_case()
+    assert subject_index(case).state_rows == {}
+    _problem, cause = subject_index(case).bindable_rows()
+    assert [e.evidence_id for e in cause] == [ticket.evidence_id]
+    _remediated(case, root)
     _problem, cause = subject_index(case).bindable_rows()
     assert [e.evidence_id for e in cause] == [
         _eid("pool_log"),
@@ -225,9 +233,10 @@ def test_an_unbound_recheck_is_told_the_state_rows_and_the_basis():
     ) in text
 
 
-def test_the_uncited_why_names_the_state_rows_then_the_basis():
+def test_the_uncited_why_under_an_unkinded_fix_names_the_cited_basis_alone():
     """A state re-check under an unkinded fix is inside its window but cannot
-    confirm: its why names the root's state rows, then the cited basis."""
+    confirm there, so its why names only what can: the cited basis, never
+    the row it just re-checked."""
     case, _root, ticket = _stored_case()
     _fix(case, 6, None, [])
     _gone(case)
@@ -236,10 +245,23 @@ def test_the_uncited_why_names_the_state_rows_then_the_basis():
         (
             row,
             "it re-checks a row the root's verdict does not cite; name one of "
-            f"{_eid('pool_log')}, {_eid('pool_metric')} (the root's state) or "
             f"{ticket.evidence_id} (the cited basis)",
         )
     ]
+
+
+def test_a_state_recheck_in_window_zero_is_told_it_confirms_nothing():
+    """With no dated fix, a re-check of a state row binds to nothing and gets
+    the unbound feedback naming the cited basis (#2557's line)."""
+    case, _root, ticket = _stored_case()
+    _gone(case)
+    row = _recheck(case, _eid("pool_log"))
+    assert subject_index(case).subject(row) == SUBJECT_UNBOUND
+    metadata: dict = {}
+    _flag_unbound_post_fix_rows(case, metadata)
+    text = "\n".join(narrated(case, metadata))
+    assert f"{row.evidence_id} confirm nothing" in text
+    assert ticket.evidence_id in text and "the root's state" not in text
 
 
 # ---------------------------------------------------------------------------
@@ -261,8 +283,8 @@ def test_a_row_also_linked_to_a_rung_is_no_state_row():
     )
     case.causal_nodes[_RUNG_ID] = rung
     _link(rung, case.evidence[1])  # pool_log
-    assert subject_index(case).state_rows[_ROOT_ID] == {_eid("pool_metric")}
     _remediated(case, root)
+    assert subject_index(case).state_rows[_ROOT_ID] == {_eid("pool_metric")}
     row = _recheck(case, _eid("pool_log"))
     assert subject_index(case).subject(row) == SUBJECT_UNBOUND
     assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
@@ -274,8 +296,8 @@ def test_the_approle_relief_and_consequence_stay_unbound(which):
     also linked to the deepened-past secret_id root, so neither is a state
     row of the final root, and a re-check of either still confirms nothing."""
     case, final, relief, login, ttl = _approle_mirror()
-    assert subject_index(case).state_rows[final.node_id] == {ttl.evidence_id}
     _fix(case, 6, "remediation", [final.node_id])
+    assert subject_index(case).state_rows[final.node_id] == {ttl.evidence_id}
     case.evidence.append(_row("gone_ar", _GONE, 7, "503s at 0.0/s"))
     row = _recheck(case, (relief if which == "relief" else login).evidence_id, 8)
     assert subject_index(case).subject(row) == SUBJECT_UNBOUND
@@ -401,11 +423,11 @@ def test_a_state_confirmation_reaches_the_record_lines_and_the_stamp():
     }
 
 
-def test_an_earlier_fix_is_not_confirmed_by_a_state_row_observed_after_it():
+def test_a_readback_of_an_earlier_fix_is_no_state_row():
     """Two remediations of the root, at 6 and 10. A root-only row observed at
-    7 is a state row for the fix at 10, but its data is the first fix's
-    read-back: a re-check of it at 8 confirms nothing in that fix's window
-    (S3, read per window)."""
+    7 is the first fix's read-back: no state row for either fix (S3 dates a
+    state row before the root's FIRST fix), so a re-check of it confirms
+    nothing."""
     case, root, _ticket = _stored_case()
     _fix(case, 6, "remediation", [root.node_id])
     between = _row("between", _CAUSAL, 7, "unit reloaded after the first edit")
@@ -415,7 +437,70 @@ def test_an_earlier_fix_is_not_confirmed_by_a_state_row_observed_after_it():
     row = _recheck(case, between.evidence_id, turn=8)
     _fix(case, 10, "remediation", [root.node_id])
     case.current_turn = 10
-    assert between.evidence_id in subject_index(case).state_rows[root.node_id]
-    first = next(w for w in fix_windows(case) if w.fix_turn == 6)
-    assert row not in first.confirmed_cause_rows
-    assert first.state != FIX_SUCCEEDED
+    assert between.evidence_id not in subject_index(case).state_rows[root.node_id]
+    for window in fix_windows(case)[1:]:
+        assert row not in window.confirmed_cause_rows
+
+
+def test_a_fix_of_a_cluster_sibling_never_confirms_through_this_roots_state():
+    """Two pool roots of one cause (a duplicate emission), each its own
+    hypothesis. A remediation targets the sibling only: a re-check of a row
+    linked to this root alone confirms nothing, since the fix never ran
+    against it (S4: a state row binds to its own root, never through the
+    cluster)."""
+    case, root, _ticket = _stored_case()
+    hyp = next(iter(case.hypotheses.values()))
+    sibling = root.model_copy(deep=True)
+    sibling.node_id = "cn_00000000sibl"
+    case.causal_nodes[sibling.node_id] = sibling
+    twin = hyp.model_copy(deep=True)
+    twin.hypothesis_id = "hyp_0000000sibl"
+    twin.root_node_id = sibling.node_id
+    case.hypotheses[twin.hypothesis_id] = twin
+    own = _row("own", _CAUSAL, 4, "max_connections = 20 in postgresql.conf")
+    case.evidence.append(own)
+    _link(root, own)
+    _recompute_at(case, 5)
+    assert subject_index(case).pool_roots == {root.node_id, sibling.node_id}
+    _fix(case, 6, "remediation", [sibling.node_id])
+    _gone(case)
+    row = _recheck(case, own.evidence_id)
+    assert subject_index(case).subject(row) == SUBJECT_UNBOUND
+    assert row not in fix_windows(case)[-1].confirmed_cause_rows
+    # Once a later fix targets this root, its state rows exist, and the
+    # sibling's window still does not read them.
+    _fix(case, 9, "remediation", [root.node_id])
+    case.current_turn = 9
+    assert own.evidence_id in subject_index(case).state_rows[root.node_id]
+    sibling_window = next(w for w in fix_windows(case) if w.fix_turn == 6)
+    assert row not in sibling_window.confirmed_cause_rows
+
+
+def test_the_short_list_never_cuts_the_cited_basis_away():
+    """Five or more state rows still leave room for the cited basis, the rows
+    that confirm wherever state rows cannot."""
+    state = [f"s{i}" for i in range(6)]
+    assert cause_row_shortlist(state, ["c1", "c2", "c3"]) == (
+        ["s0", "s1", "s2"],
+        ["c1", "c2"],
+    )
+    assert cause_row_shortlist(state, []) == (state[:5], [])
+    assert cause_row_shortlist(["s0"], ["c1", "c2", "c3", "c4", "c5"]) == (
+        ["s0"],
+        ["c1", "c2", "c3", "c4"],
+    )
+
+
+def test_an_unkinded_window_before_a_remediation_never_reads_state_rows():
+    """An unkinded fix at 6, a state re-check at 7, then a remediation of the
+    root at 9: the root now has state rows, and the unkinded window still
+    reads the cited basis alone."""
+    case, root, _ticket = _stored_case()
+    _fix(case, 6, None, [])
+    _gone(case)
+    row = _recheck(case, _eid("pool_log"))
+    _fix(case, 9, "remediation", [root.node_id])
+    case.current_turn = 9
+    assert _eid("pool_log") in subject_index(case).state_rows[root.node_id]
+    unkinded = next(w for w in fix_windows(case) if w.fix_turn == 6)
+    assert row not in unkinded.confirmed_cause_rows

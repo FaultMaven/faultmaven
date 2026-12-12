@@ -508,6 +508,22 @@ class BindableRows(BaseModel):
     why: str = ""
 
 
+#: The cited-basis rows a short list of the cause's rows keeps (#3382): the
+#: state rows lead, but where they cannot confirm, the cited basis can, so it
+#: is never cut away.
+CITED_ROWS_KEPT = 2
+
+
+def cause_row_shortlist(
+    state_ids: List[str], cited_ids: List[str], limit: int = 5
+) -> tuple[List[str], List[str]]:
+    """``(state, cited)``: at most ``limit`` of the cause's rows, the state
+    rows first, keeping up to ``CITED_ROWS_KEPT`` of the cited basis."""
+    kept = cited_ids[: min(CITED_ROWS_KEPT, limit)]
+    state = state_ids[: limit - len(kept)]
+    return state, cited_ids[: limit - len(state)]
+
+
 class MitigationOutcome(BaseModel):
     """The accepted mitigation as the record holds it (``mitigation_observation``)."""
 
