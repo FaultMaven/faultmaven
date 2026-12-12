@@ -53,7 +53,6 @@ from faultmaven.core.investigation.cause_assurance import (
     latest_fix_window,
     mitigation_observation,
     off_cause_attempt,
-    origin_open_pool_root_ids,
     pending_symptom_check,
     remediations_at,
     resolution_confirmation_rows,
@@ -1619,9 +1618,7 @@ def resolution_record_lines(case) -> str:
     (``subject_index``), the verifying rows, and whether a root cause is on
     record (``cause_identification_leg``, the one source every surface reads:
     without a leg the cause line says "no root cause on record" instead of
-    naming the root the row re-checked), except for a cause resolved with its
-    origin declared unknown (``origin_open_root_ids``, #3382), named with that
-    origin stated open and the recurrence risk it leaves. Here, beside the closure pivot that
+    naming the root the row re-checked). Here, beside the closure pivot that
     composes with it, because the replies in ``milestone_engine`` import this
     module.
 
@@ -1634,7 +1631,6 @@ def resolution_record_lines(case) -> str:
         return ""
     cause_on_record = cause_identification_leg(case) is not None
     subjects = subject_index(case)
-    origin_open = origin_open_pool_root_ids(case, subjects)
     nodes = getattr(case, "causal_nodes", None) or {}
     hypotheses = getattr(case, "hypotheses", None) or {}
 
@@ -1656,15 +1652,7 @@ def resolution_record_lines(case) -> str:
 
     lines = []
     for targets, row in causes.items():
-        if targets and targets <= origin_open:
-            # Resolved on its state with the origin declared unknown (#3382):
-            # named, never as the root cause, with what that leaves open.
-            label = (
-                " / ".join(_clip(nodes[t].statement) for t in sorted(targets))
-                + " (how it came to be was not established, so it can recur if "
-                "something re-creates it)"
-            )
-        elif not cause_on_record:
+        if not cause_on_record:
             label = "no root cause on record"
         else:
             # A rootless pool binds to its hypothesis (``recheck_targets``).

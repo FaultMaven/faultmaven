@@ -1030,15 +1030,11 @@ def _cause_pool(case: "Case") -> tuple[frozenset, frozenset, frozenset]:
        interception of it, and a remediation of another cause leaves the
        fallen one nothing to confirm. With no remediation, or an unkinded
        latest one, every fallen root stands;
-    4. the ORIGIN-OPEN roots (``origin_open_root_ids``, #3382): held open
-       on a validated root marked ``False`` with the origin unknown. Such a
-       root cites no basis, so a cause row binds to it through its own state
-       rows alone (``state_rows``), in a remediation of it;
-    5. a VALIDATED hypothesis with no root node (inert while a rootless
+    4. a VALIDATED hypothesis with no root node (inert while a rootless
        hypothesis cannot validate).
 
     The WINDOW pool is the confirmation roots plus the fallen roots, always
-    (on legs 4 and 5 too). A fix's window must keep observing the cause it addressed
+    (on leg 4 too). A fix's window must keep observing the cause it addressed
     when that cause falls (M6 demotes it) or loses its verdict in the very
     turn its fix is seen failing (#2042), so a re-check of it can still fail
     the window (``FixWindow.cause_rows``); only a confirmation-bound cause
@@ -1054,9 +1050,6 @@ def _cause_pool(case: "Case") -> tuple[frozenset, frozenset, frozenset]:
     leg, _why = _fallen_leg(case, fallen)
     if leg:
         return leg, frozenset(fallen), frozenset()
-    origin_open = origin_open_root_ids(case)
-    if origin_open:
-        return frozenset(origin_open), frozenset(origin_open | fallen), frozenset()
     return (
         frozenset(),
         frozenset(fallen),
@@ -1068,53 +1061,6 @@ def _cause_pool(case: "Case") -> tuple[frozenset, frozenset, frozenset]:
             and not h.root_node_id
         ),
     )
-
-
-def origin_open_root_ids(case: "Case") -> set[str]:
-    """The held-open roots a fix can be confirmed at with the origin stated
-    open (#3382): the standing hypotheses' validated roots (no root
-    identified, none validated as a rung) all marked ``False`` with the origin
-    unknown (``CausalNode.origin_unknown``), and one cause. Empty otherwise: a
-    validated root marked ``mechanism_shown`` or with no verdict holds the
-    case as before, and distinct causes are an unarbitrated contest. A
-    standing hypothesis's root is never one a chain was deepened past. Such a
-    root is never identified: it licenses a fix (M5's ``origin_open`` leg,
-    ``stage_gates.solution_licence_leg``) and joins the confirmation pool's
-    last root leg (``_cause_pool``), and nothing else."""
-    nodes = getattr(case, "causal_nodes", None) or {}
-    progress = getattr(case, "progress", None)
-    # The chain leg's anchor: the problem verified, and no revision or
-    # finding holding it (``cause_state`` IDENTIFIED needs the same).
-    if not nodes or not getattr(progress, "symptom_verified", False):
-        return set()
-    roots = {
-        h.root_node_id
-        for h in (getattr(case, "hypotheses", None) or {}).values()
-        if h is not None and h.state in STANDING_HYP_STATES and h.root_node_id in nodes
-    }
-    if any(nodes[n].is_identified_root for n in roots):
-        return set()
-    validated = {
-        n
-        for n in roots
-        if nodes[n].node_state == NodeState.VALIDATED and not nodes[n].validated_as_rung
-    }
-    if not validated or not all(nodes[n].origin_unknown for n in validated):
-        return set()
-    return validated if _one_cause(case, frozenset(validated)) else set()
-
-
-def origin_open_pool_root_ids(
-    case: "Case", subjects: "SubjectIndex | None" = None
-) -> frozenset:
-    """The confirmation pool when it is the origin-open leg (#3382): the
-    pool's roots when non-empty and all in ``origin_open_root_ids``, else
-    empty. The one definition every claim about confirming an origin-open
-    root reads (its state rows, the lifted hold, the record line, the
-    fix-verification clause, the summary): the leg itself is read only by
-    M5's licence and ``_cause_pool``."""
-    pool = (subject_index(case) if subjects is None else subjects).pool_roots
-    return pool if pool and pool <= origin_open_root_ids(case) else frozenset()
 
 
 def _fallen_leg(case: "Case", fallen: set) -> tuple[frozenset, PoolEmptyReason | None]:
@@ -1327,15 +1273,12 @@ def _state_rows(case: "Case", subjects: SubjectIndex) -> dict:
     deepened-past root). Its data was observed before the FIRST fix of the
     root, remediation or interception (S3): a read-back of any fix, an
     earlier one included, is no state a fix changed. Only a root whose
-    verdict cites a row has any, or an origin-open root (``origin_unknown``,
-    which cites none): any other uncited pool root binds nothing (#2557)."""
+    verdict cites a row has any: an uncited pool root binds nothing
+    (#2557)."""
     targets = subjects.state_spans.keys()
     nodes = getattr(case, "causal_nodes", None) or {}
-    origin_open = origin_open_pool_root_ids(case, subjects)
     roots = [
-        n
-        for n in subjects.pool_roots
-        if n in targets and (subjects.citations.get(n) or n in origin_open)
+        n for n in subjects.pool_roots if subjects.citations.get(n) and n in targets
     ]
     if not roots:
         return {}
@@ -1511,9 +1454,7 @@ def cause_elimination_rows(
       failed.
     - About the case's cause (#2036): none while identification is held on an
       open root (a validated cause whose why is unanswered is not yet the
-      root cause, so nothing shows the root cause removed) unless the pool is
-      the origin-open leg (#3382: the origin was declared unknown, so the
-      fix of that cause is confirmed with the origin stated open), and none recorded
+      root cause, so nothing shows the root cause removed), and none recorded
       before that cause was attached as a hypothesis's root
       (``_cause_posited_turn``). Twin of the rule that a cause cannot be shown
       removed before the problem is verified
@@ -1561,10 +1502,6 @@ def cause_recheck_status(
     held_open = seeded_identification_held_open(case)
     if held_open is None:
         held_open = getattr(case.progress, "cause_identification_held_open", False)
-    if held_open and subjects.pool_roots:
-        # Held on a root whose origin is declared unknown, and the pool is that
-        # leg (#3382): its fix can be confirmed, the origin stated open.
-        held_open = not origin_open_pool_root_ids(case, subjects)
     disconfirmation_ids = _disconfirmation_row_ids(case)
     last_disconfirm = latest_disconfirmation_turn(case)
     posited = _cause_posited_turn(case)

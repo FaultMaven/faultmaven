@@ -645,6 +645,7 @@ from faultmaven.modules.case.domain.models.outcome import (
     UncitedRecheck,
     WritePoint,
     cause_row_shortlist,
+    hold_is_all_declared,
 )
 from faultmaven.modules.case.domain.models.problem import (
     PROBLEM_ON_HOLD,
@@ -933,6 +934,7 @@ __all__ = [
     "AttemptOutcome",
     "BindableRows",
     "cause_row_shortlist",
+    "hold_is_all_declared",
     "CaseOutcome",
     "CauseOutcome",
     "ClosureEligibility",

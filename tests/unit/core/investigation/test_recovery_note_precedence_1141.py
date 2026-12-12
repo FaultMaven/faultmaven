@@ -272,7 +272,6 @@ def _patch_populations(monkeypatch, memberships):
             held_open_root_ids=ids[1],
             # #3382: none declared origin-unknown.
             origin_declared_root_ids=[],
-            origin_open_root_ids=[],
         )
     )
 

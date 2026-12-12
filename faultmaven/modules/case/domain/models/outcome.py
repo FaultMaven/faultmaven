@@ -280,14 +280,6 @@ class CauseOutcome(BaseModel):
             "state came to be"
         ),
     )
-    origin_open_root_ids: List[str] = Field(
-        default_factory=list,
-        description=(
-            "The confirmation pool when it is the origin-open leg "
-            "(``origin_open_pool_root_ids``, #3382): a fix of these roots is "
-            "confirmed through their state rows; never identified"
-        ),
-    )
     cited_basis: Dict[str, List[str]] = Field(
         default_factory=dict,
         description="Root id -> the rows its terminal verdict cites",
@@ -522,6 +514,14 @@ class BindableRows(BaseModel):
     #: (#3382), listed first; the rest is the cited basis.
     state_row_ids: List[str] = Field(default_factory=list)
     why: str = ""
+
+
+def hold_is_all_declared(held, declared) -> bool:
+    """Every held-open root's origin is declared unknown (#3382): a text
+    about the hold asks no provenance; one undeclared root keeps the ask.
+    Over the record's ``cause.held_open_root_ids`` and
+    ``cause.origin_declared_root_ids``, or their live derivations."""
+    return bool(held) and set(held) <= set(declared)
 
 
 #: The cited-basis rows a short list of the cause's rows keeps (#3382): the

@@ -42,7 +42,6 @@ from .stage_gates import (
     _solution_cause_validated,
     record_decision,
     registers_by_name,
-    solution_licence_leg,
 )
 
 logger = logging.getLogger(__name__)
@@ -293,9 +292,6 @@ def _maybe_propose_deferred_close(case: "Case", metadata: dict) -> None:
             OfferCode.DEFERRED_CLOSE,
             proposal_id=record.open.proposal_id,
             verdict=closure.verdict,
-            # An origin-open root (#3382) licenses the fix but is no
-            # documented root cause: the close says so.
-            origin_open=solution_licence_leg(case) == "origin_open",
         )
     logger.info(
         f"Proposed {kind.value.upper()} offer for case {case.case_id} "

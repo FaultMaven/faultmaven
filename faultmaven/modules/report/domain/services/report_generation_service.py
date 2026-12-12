@@ -44,7 +44,6 @@ from faultmaven.modules.case.contracts import (
     InvestigationActionType,
     NeedObtainability,
     NeedPurpose,
-    NodeState,
     ProblemStatus,
     ReportGenerationRequest,
     ReportGenerationResponse,
@@ -1006,25 +1005,6 @@ class ReportGenerationService:
             f"{fenced}\n",
         ]
 
-    @staticmethod
-    def _origin_open_lines(case: Case, record: Optional[CaseOutcome]) -> List[str]:
-        """The cause section of a case resolved on an origin-open root
-        (#3382, the record's ``cause.origin_open_root_ids``): the state the
-        fix removed, named as the cause fixed, not an identified root cause,
-        and that how it came to be is not established, so it can recur."""
-        roots = record.cause.origin_open_root_ids if record is not None else []
-        nodes = case.causal_nodes or {}
-        named = [nodes[n].statement for n in roots if n in nodes]
-        if not named:
-            return []
-        return [
-            "## Cause Fixed (origin not established)\n",
-            "_No evidence showed how this state came to be, so this is the "
-            "cause the fix removed, not an identified root cause; it can recur "
-            "if something re-creates it._\n",
-            *(f"**{statement}**\n" for statement in named),
-        ]
-
     async def _generate_resolution_summary(
         self, case: Case, context: Dict[str, Any]
     ) -> str:
@@ -1063,14 +1043,8 @@ class ReportGenerationService:
 
         # Root Cause — prefer the authoritative root_cause_conclusion,
         # fall back to validated hypotheses only when no conclusion exists.
-        # A case resolved on an origin-open root (#3382) has no identified root
-        # cause: it names the cause the fix removed, and draws no causal map.
         rcc = case.root_cause_conclusion
-        origin_open = self._origin_open_lines(case, record)
-        if origin_open:
-            parts.extend(origin_open)
-            root_cause_stated = False
-        elif rcc and rcc.root_cause:
+        if rcc and rcc.root_cause:
             root_cause_stated = True
             parts.append("## Root Cause\n")
             parts.append(f"{rcc.root_cause}\n")
@@ -1134,34 +1108,15 @@ class ReportGenerationService:
                 and hasattr(h.state, "value")
                 and h.state.value == "validated"
             ]
-            # A validated hypothesis names the root cause only when its root
-            # is identified (or, a flat hypothesis, it has none): one whose
-            # why is open, an origin declared unknown included, is a cause,
-            # not the root cause (#3382), whatever record could be read.
-            nodes = case.causal_nodes or {}
-            identified = [
-                h
-                for h in validated_hyps
-                if getattr(h, "root_node_id", None) not in nodes
-                or nodes[h.root_node_id].is_identified_root
-            ]
-            if identified:
+            if validated_hyps:
                 parts.append("## Root Cause\n")
                 parts.append("_Identified via validated hypothesis._\n")
-                for h in identified:
+                for h in validated_hyps:
                     parts.append(f"**{h.statement}**\n")
                     if getattr(h, "rationale", None):
                         parts.append(f"{h.rationale}\n")
                 # Last line already ends with \n; no extra separator needed.
-            elif validated_hyps:
-                parts.append("## Cause (not identified)\n")
-                parts.append(
-                    "_A validated cause; how its state came to be was not "
-                    "established, so no root cause is recorded._\n"
-                )
-                for h in validated_hyps:
-                    parts.append(f"**{h.statement}**\n")
-            root_cause_stated = bool(identified)
+            root_cause_stated = bool(validated_hyps)
 
         # Causal Map — after the cause is stated, before the fix. Renders
         # only for an established cause over a non-trivial graph, and only

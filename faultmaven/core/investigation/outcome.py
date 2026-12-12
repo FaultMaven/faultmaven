@@ -100,7 +100,6 @@ from faultmaven.core.investigation.cause_assurance import (
     mitigation_refusal_reason,
     mitigation_settled,
     off_cause_attempt,
-    origin_open_pool_root_ids,
     pending_symptom_check,
     reading_order,
     reported_turn,
@@ -618,7 +617,6 @@ def _cause(
         contested_root_ids=sorted(contested),
         confirmation_root_ids=sorted(subjects.pool_roots),
         origin_declared_root_ids=sorted(origin_declared_root_ids(case)),
-        origin_open_root_ids=sorted(origin_open_pool_root_ids(case, subjects)),
         cited_basis={
             node_id: sorted(rows)
             for node_id, rows in subjects.citations.items()

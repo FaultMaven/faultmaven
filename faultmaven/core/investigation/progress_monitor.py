@@ -52,7 +52,6 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_SUCCEEDED,
     SUBJECT_PROBLEM,
     carried_fix_windows,
-    origin_open_pool_root_ids,
     subject_index,
 )
 from faultmaven.core.investigation.exhaustion_thresholds import (
@@ -81,14 +80,11 @@ logger = logging.getLogger(__name__)
 ORIGIN_DECLARED_LINE = (
     "A validated root's origin is declared unknown (root_origin_why "
     "origin_unknown): do not ask how its state came to be again. The root "
-    "cause stays unidentified; if a row later shows a mechanism that produces "
-    "it again, re-root onto that mechanism or send root_origin_why "
-    "mechanism_shown"
-)
-#: Appended while the confirmation pool is that root's leg.
-ORIGIN_OPEN_CLAUSE = (
-    ". A fix of it is confirmed by re-checking one of its own state rows after "
-    "the fix"
+    "cause stays unidentified, so the case cannot resolve on it: once the "
+    "problem is checked gone after a change, offer to close with the change "
+    "documented. If a row later shows how its state came to be or a mechanism "
+    "producing it again, set root_is_terminal true citing that row, or re-root "
+    "onto the mechanism"
 )
 
 
@@ -519,15 +515,11 @@ class ProgressMonitor:
         if not validated:
             return None
         # The declaration (#3382): a root whose origin is declared unknown is
-        # never asked how its state came to be; while the pool is its leg, the
-        # line also says how its fix is confirmed.
+        # never asked how its state came to be again.
         declared = origin_declared_root_ids(case)
         lines = []
         if any(node.node_id in declared for node in validated):
-            lines.append(
-                ORIGIN_DECLARED_LINE
-                + (ORIGIN_OPEN_CLAUSE if origin_open_pool_root_ids(case) else "")
-            )
+            lines.append(ORIGIN_DECLARED_LINE)
         validated = [node for node in validated if node.node_id not in declared]
         if not validated:
             return "; ".join(lines)
@@ -540,12 +532,14 @@ class ProgressMonitor:
                 + [
                     (
                         "A validated root stands, a change was carried out and the "
-                        "problem was re-checked gone since: if a row shows a mechanism "
-                        "that produces the root's state again, re-root the hypothesis "
-                        "onto it; if how the state came to be was asked for and no row "
-                        "shows it, send root_is_terminal false with root_origin_why "
-                        "origin_unknown, so the fix can be confirmed by re-checking the "
-                        "root's state, with the origin stated open"
+                        "problem was re-checked gone since: if a causal_evidence row "
+                        "recorded since the root was posited shows how its state came "
+                        "to be, set root_is_terminal true citing it; if a row shows a "
+                        "mechanism that produces the root's state again, re-root the "
+                        "hypothesis onto it; if how the state came to be was asked for "
+                        "and no row shows it, send root_is_terminal false with "
+                        "root_origin_why origin_unknown: no more provenance is "
+                        "asked, and the case can close with the change documented"
                     )
                 ]
             )

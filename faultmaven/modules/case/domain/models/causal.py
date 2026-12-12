@@ -79,8 +79,9 @@ class RootOriginWhy(str, Enum):
 
     ORIGIN_UNKNOWN = "origin_unknown"
     """The origin was asked for, no row shows how the state came to be, and no
-    row shows anything that produces it again: a fix of the root can be
-    confirmed through its state rows, with the origin stated open."""
+    row shows anything that produces it again: no provenance is asked again.
+    The root is never identified, so its case can close with the change
+    documented, never resolve on it."""
 
 
 class InterventionQuadrant(str, Enum):
@@ -312,7 +313,7 @@ class CausalNode(BaseModel):
         (``RootOriginWhy.ORIGIN_UNKNOWN``, #3382), given at a turn after the
         root was first posited, so the why was asked for before it was
         declared unobtainable. Node-local: whether it stands, is validated and
-        is no deepened-past root is ``origin_open_root_ids``' call."""
+        is no deepened-past root is ``origin_declared_root_ids``' call."""
         turn = self.metadata.get("root_terminal_turn")
         return (
             self.root_terminal is False
@@ -377,6 +378,13 @@ class CausalNode(BaseModel):
         )
         self.metadata.pop("root_terminal_refused_turn", None)
         if kept:
+            # A declaration stored in the turn the root was posited does not
+            # count yet (``origin_unknown``'s floor); a later re-send carries
+            # it past the floor rather than keeping it stuck there.
+            first = self.root_first_attached_turn
+            stored = self.metadata.get("root_terminal_turn")
+            if isinstance(stored, int) and stored <= first < turn:
+                self.metadata["root_terminal_turn"] = turn
             return
         self.metadata["root_terminal_turn"] = turn
         if verdict or why is None:

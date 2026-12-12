@@ -68,8 +68,9 @@ def origin_declared_root_ids(case: Case) -> set[str]:
     as a rung) whose verdict is ``False`` with the origin declared unknown
     (``CausalNode.origin_unknown``). No verification, one-cause or pool gate:
     every text that would ask how such a root's state came to be reads this
-    and does not ask again. Whether its fix can be confirmed is the pool's
-    question (``cause_assurance.origin_open_pool_root_ids``)."""
+    and does not ask again. It licenses nothing: the root is never
+    identified, so its case can close with the change documented, never
+    resolve on it."""
     nodes = case.causal_nodes
     return {
         node_id

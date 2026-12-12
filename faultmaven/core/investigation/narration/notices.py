@@ -29,6 +29,7 @@ from faultmaven.modules.case.contracts import (
     PoolEmptyReason,
     ProblemStatus,
     cause_row_shortlist,
+    hold_is_all_declared,
 )
 
 from .codes import NoticeCode
@@ -250,15 +251,22 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
         if outcome is not None
         else params["held_open"]
     )
-    if held_open and outcome is not None and outcome.cause.origin_declared_root_ids:
-        # #3382: its origin is declared unknown; no provenance is asked.
+    if (
+        held_open
+        and outcome is not None
+        and hold_is_all_declared(
+            outcome.cause.held_open_root_ids, outcome.cause.origin_declared_root_ids
+        )
+    ):
+        # #3382: every held root's origin is declared unknown; no provenance
+        # is asked.
         return [
             "SYSTEM: Your pending SOLUTION proposal was withdrawn: the cause it "
-            "targets has its origin declared unknown, and it licenses a fix only "
-            "while the problem stands verified and it is the one cause "
-            "standing. Re-propose it then. If the user has not run it, a "
+            "targets has its origin declared unknown, so no root cause is "
+            "established to license a fix. If the user has not run it, a "
             "WORKAROUND proposal restores service; if they have, report it as "
-            "IF_CARRIED_OUT says."
+            "IF_CARRIED_OUT says, and the case can close with the change "
+            "documented."
         ]
     if held_open:
         # #2036: the cause holds but its why is open (clause b, decided on
@@ -581,10 +589,10 @@ def empty_pool_text(cause: CauseOutcome) -> Optional[str]:
         named = [i for i in named if i not in declared]
         if not named:
             return (
-                f"none can confirm the cause yet: "
+                f"none can confirm the cause: "
                 f"{', '.join(cause.origin_declared_root_ids[:5])} has its origin "
-                "declared unknown, and its fix is confirmed only while the "
-                "problem stands verified and it is the one cause standing."
+                "declared unknown, so no root cause is on record to re-check; "
+                "the case can close with the change documented."
             )
     ids = ", ".join(named[:5])
     return line.format(ids=ids) if ids else None
@@ -624,18 +632,6 @@ def unbound_lines(
         )
     elif cause_ids:
         cause_text = f"one of {cause_ids} (the cited basis of the root cause)."
-    elif (
-        params["pool_roots"]
-        and outcome is not None
-        and (outcome.cause.origin_open_root_ids)
-    ):
-        # #3382: the pool is the origin-open leg; its state rows confirm it
-        # inside a remediation of it, and no provenance is asked.
-        cause_text = (
-            f"{why}; register the fix as a remediation of the root "
-            "(solution_accepted naming its ACTION_ID), then re-check one of the "
-            "root's state rows."
-        )
     elif params["pool_roots"]:
         cause_text = (
             f"{why}; re-send root_is_terminal true citing the causal_evidence "

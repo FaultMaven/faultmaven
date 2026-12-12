@@ -439,7 +439,9 @@ def _record_verdict_on_root(
     if node is None or node.node_type != NodeType.ROOT:
         return
     if not verdict:
-        node.record_root_terminal(False, None, case.current_turn, why)
+        # Dated by the emission's turn, as the root's attach is (#2537), so a
+        # declaration replayed from a staged turn is judged on one clock.
+        node.record_root_terminal(False, None, emission_turn(case, metadata), why)
         return
     kept, refused = _terminal_basis(case, node, cited)
     standing = (
