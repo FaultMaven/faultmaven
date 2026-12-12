@@ -392,7 +392,10 @@ class _Fold:
 
     def __init__(self, leg=None, record=True):
         self._record = (
-            SimpleNamespace(cause=SimpleNamespace(identification_leg=leg))
+            SimpleNamespace(
+                cause=SimpleNamespace(identification_leg=leg),
+                problem=SimpleNamespace(status=ProblemStatus.VERIFIED),
+            )
             if record
             else None
         )
