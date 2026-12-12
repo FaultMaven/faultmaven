@@ -267,7 +267,20 @@ _REFERENCE = (
 #: when its opening word is one as main read it, then a blank (`"$(cat /x)"`,
 #: not `"$(/bin/echo x)"`). Only these ``_REFERENCE`` openings can begin one.
 _OPENS = r"(?=(?:\$?\{\{|\$\((?-i:[a-z][a-z0-9_.-]*))\s)"
-_NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE)
+#: A bare spaced expression's character: across a `\`-newline, never past
+#: the next opening, so an unclosed one is read once (linear).
+_SPACED_PART = r"(?!\$\(|\{\{)(?:\\\r?\n|[^\r\n])"
+#: The MySQL reader's reference, whole as its shell word reads it (#3355):
+#: an opening is one only as its whole spaced expression, so
+#: `-p$(cat /x)` is exempt and `-p$(cat /x)S3cret` is read.
+_NOT_A_REFERENCE = _not_the_whole_value(
+    # any reference but an opening then a blank
+    rf"(?!{_OPENS}){_REFERENCE}"
+    # an opening, then its expression to the closer, across `\`-newlines
+    + "|"
+    + _OPENS
+    + _spaced(_SPACED_PART)
+)
 _WHOLE_REFERENCE = re.compile(_REFERENCE, re.IGNORECASE)
 
 
@@ -1010,7 +1023,10 @@ _ARGQ_PART = r"(?!(?P=argq))(?(argsq)[^\r\n]|(?:\\[^\r\n]|[^\\\r\n]))"
 _Q = "(?(argq)(?P=argq)|(?P=quote))"
 _QUOTED_PART = _ARGQ_PART.replace("(?P=argq)", _Q)
 _WORD_PART = (
-    rf"""(?:"(?:\\[^\r\n]|[^"\\\r\n])*+"|'[^'\r\n]*+'"""
+    # a spaced expression, whole, its blanks the word's (`$(cat /x)S3cret`)
+    "(?:"
+    + _spaced(_N + _SPACED_PART)
+    + rf"""|"(?:\\[^\r\n]|[^"\\\r\n])*+"|'[^'\r\n]*+'"""
     r'|\\"(?:(?!\\")(?:\\[^\r\n]|[^\\\r\n]))*+\\"'
     rf"|(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))"
 )

@@ -66,8 +66,8 @@ _READ = [
         """'-p$(cat /x)' , '-pQW6vW9']"}""",
         [
             "`mysql -p<x>`' , '-p$(mysql -p$(cat mysql))",
-            "Q@t^MeuJv9)x)' , '-p$(cat",
-            "QW6vW9",
+            # A spaced expression is one run of its word (#3379).
+            "Q@t^MeuJv9)x)' , '-p$(cat /x)' , '-pQW6vW9']\"}",
         ],
     ),
     ("[mysql, -p$(mysql -p'QC0'), -p$(cat mysql), -pX]", ["QC0", "X]"]),
@@ -87,6 +87,11 @@ _READ = [
     ('x=$(mysql -p"Qa\\")b9" db)', ['Qa\\")b9']),
     ("{{ mysql }} -u root -pQA9", ["QA9"]),
     ("mysql -p3306 -pS3cret", ["S3cret"]),
+    # A reference is exempt only as the whole value (#3379, ruling 4): its
+    # spaced expression is one run of the word, so the read takes it whole.
+    ("mysql -p$(cat /x)S3cret db", ["$(cat /x)S3cret"]),
+    ('mysql "-p "-p -p$(cat /x)S3cret -p"Q \\\nr"', [' "-p', "$(cat /x)S3cret", '"Q']),
+    ("mysql -p$(cat /x) -p{{ .Values.pw }} -p$(cat \\\n/x) db", []),
     ("mysql -p[REDACTED] -pS3cret db", ["S3cret"]),
     # A list element opening with an unpaired quote is a bare element.
     ('[mysql, -u, "root, -pS3cret]', ["S3cret"]),
