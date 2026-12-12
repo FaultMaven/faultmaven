@@ -357,18 +357,29 @@ class CausalNode(BaseModel):
     ) -> None:
         """Record the verdict. ``evidence_ids`` are the rows a ``True``
         verdict cites, already checked by the caller; a ``False`` verdict
-        cites none, and carries ``why`` (none reads ``MECHANISM_SHOWN``). A
-        recorded verdict supersedes a refused one."""
+        cites none, and carries ``why``. A ``False`` re-sent with no why keeps
+        the why on record and its turn (a strict schema sends the field null
+        on every entry), so only ``True`` or an explicit ``MECHANISM_SHOWN``
+        clears a declared ``ORIGIN_UNKNOWN`` (#3382). A recorded verdict
+        supersedes a refused one."""
+        kept = (
+            not verdict
+            and why is None
+            and self.metadata.get("root_terminal") is False
+            and "root_terminal_why" in self.metadata
+        )
         self.metadata["root_terminal"] = verdict
         self.metadata["root_terminal_evidence_ids"] = (
             list(evidence_ids or []) if verdict else []
         )
+        self.metadata.pop("root_terminal_refused_turn", None)
+        if kept:
+            return
         self.metadata["root_terminal_turn"] = turn
         if verdict or why is None:
             self.metadata.pop("root_terminal_why", None)
         else:
             self.metadata["root_terminal_why"] = RootOriginWhy(why).value
-        self.metadata.pop("root_terminal_refused_turn", None)
 
     @property
     def root_attached_turn(self) -> int:

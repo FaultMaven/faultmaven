@@ -1007,21 +1007,22 @@ class ReportGenerationService:
         ]
 
     @staticmethod
-    def _origin_open_lines(case: Case) -> List[str]:
-        """The origin-open line (#3382): one per validated root whose verdict
-        is ``False`` with the origin unknown (``CausalNode.origin_unknown``).
-        Such a cause is resolved through a re-check of its state, never
-        identified, so the summary states what stays unknown."""
-        roots = [
-            node
-            for node in (case.causal_nodes or {}).values()
-            if node.node_state == NodeState.VALIDATED and node.origin_unknown
-        ]
+    def _origin_open_lines(case: Case, record: Optional[CaseOutcome]) -> List[str]:
+        """The cause section of a case resolved on an origin-open root
+        (#3382, the record's ``cause.origin_open_root_ids``): the state the
+        fix removed, named as the cause fixed, not an identified root cause,
+        and that how it came to be is not established, so it can recur."""
+        roots = record.cause.origin_open_root_ids if record is not None else []
+        nodes = case.causal_nodes or {}
+        named = [nodes[n].statement for n in roots if n in nodes]
+        if not named:
+            return []
         return [
-            f"**Origin not established:** {node.statement} The fix removed this "
-            "state, but no evidence showed how it came to be, so it can recur "
-            "if something re-creates it.\n"
-            for node in roots
+            "## Cause Fixed (origin not established)\n",
+            "_No evidence showed how this state came to be, so this is the "
+            "cause the fix removed, not an identified root cause; it can recur "
+            "if something re-creates it._\n",
+            *(f"**{statement}**\n" for statement in named),
         ]
 
     async def _generate_resolution_summary(
@@ -1062,8 +1063,14 @@ class ReportGenerationService:
 
         # Root Cause — prefer the authoritative root_cause_conclusion,
         # fall back to validated hypotheses only when no conclusion exists.
+        # A case resolved on an origin-open root (#3382) has no identified root
+        # cause: it names the cause the fix removed, and draws no causal map.
         rcc = case.root_cause_conclusion
-        if rcc and rcc.root_cause:
+        origin_open = self._origin_open_lines(case, record)
+        if origin_open:
+            parts.extend(origin_open)
+            root_cause_stated = False
+        elif rcc and rcc.root_cause:
             root_cause_stated = True
             parts.append("## Root Cause\n")
             parts.append(f"{rcc.root_cause}\n")
@@ -1136,11 +1143,6 @@ class ReportGenerationService:
                         parts.append(f"{h.rationale}\n")
                 # Last line already ends with \n; no extra separator needed.
             root_cause_stated = bool(validated_hyps)
-
-        # A cause resolved with its origin declared unknown (#3382): the fix
-        # removed the state, but nothing showed how it came to be, so say
-        # that it can recur.
-        parts.extend(self._origin_open_lines(case))
 
         # Causal Map — after the cause is stated, before the fix. Renders
         # only for an established cause over a non-trivial graph, and only

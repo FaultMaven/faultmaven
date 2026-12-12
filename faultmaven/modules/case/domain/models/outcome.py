@@ -272,6 +272,15 @@ class CauseOutcome(BaseModel):
     confirmation_root_ids: List[str] = Field(
         default_factory=list, description="The confirmation pool"
     )
+    origin_open_root_ids: List[str] = Field(
+        default_factory=list,
+        description=(
+            "The held-open roots whose origin is declared unknown and whose "
+            "fix can be confirmed through their state rows "
+            "(``origin_open_root_ids``, #3382): held open, never identified, "
+            "but no longer asked for provenance"
+        ),
+    )
     cited_basis: Dict[str, List[str]] = Field(
         default_factory=dict,
         description="Root id -> the rows its terminal verdict cites",

@@ -194,7 +194,10 @@ def _maybe_propose_deferred_close(case: "Case", metadata: dict) -> None:
     # without this gate a case whose cause fell THIS turn (offer just
     # withdrawn license_lost, feedback telling the LLM to re-ground) would be
     # proposed for closure citing the disconfirmed cause in the same breath.
-    if not _solution_cause_validated(case):
+    # An identified cause, not the licence alone: an origin-open root (#3382)
+    # licenses a fix but is no documented root cause; its resolution offer
+    # comes from the readiness backstop.
+    if cause_identification_leg(case) is None:
         return
     # Don't clobber an in-flight handshake: the slot holds one offer, and a
     # remembered resolution request is step 0's to decide (#2408).

@@ -201,6 +201,9 @@ _MECE_CONTESTED = "mece_contested"
 # marked it terminal holds identification. The S3 question for that node,
 # rendered on it, is the hold's recovery.
 _WHY_OPEN = "why_open"
+# #3382: a held-open root whose origin is declared unknown, the pool's leg:
+# its fix is confirmed through its state rows, and no provenance is asked.
+_ORIGIN_OPEN = "origin_open"
 # D6 (#2036): a ``true`` verdict refused for want of a cited row, on the
 # current root of a STANDING (ACTIVE or VALIDATED) hypothesis that the open-WHY
 # hold does not cover (not yet validated). Render only: the hold population is
@@ -286,6 +289,12 @@ _RECOVERY_NOTES: dict[str, str] = {
         "citing that row in terminal_basis_evidence_ids. Or re-root this "
         "hypothesis onto the mechanism a row shows. The cause is not identified "
         "until one of them is done"
+    ),
+    _ORIGIN_OPEN: (
+        " — its origin is declared unknown (root_origin_why origin_unknown): "
+        "a fix of it is confirmed by re-checking one of its own state rows "
+        "after the fix. It is not identified unless a row later shows how its "
+        "state came to be; do not ask for that again"
     ),
     _VERDICT_REFUSED: (
         " — its root_is_terminal true was refused: it cited no causal_evidence "
@@ -404,7 +413,17 @@ def _root_recovery_reasons(
                 _MECE_POPULATION,
                 dict.fromkeys(outcome.cause.contested_root_ids, _MECE_CONTESTED),
             ),
-            (_WHY_POPULATION, dict.fromkeys(why, _WHY_OPEN)),
+            (
+                _WHY_POPULATION,
+                {
+                    root: (
+                        _ORIGIN_OPEN
+                        if root in outcome.cause.origin_open_root_ids
+                        else _WHY_OPEN
+                    )
+                    for root in why
+                },
+            ),
             (
                 _REFUSED_POPULATION,
                 dict.fromkeys(refused_verdict_root_ids(case) - why, _VERDICT_REFUSED),

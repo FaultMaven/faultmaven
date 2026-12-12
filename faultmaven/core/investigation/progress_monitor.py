@@ -40,7 +40,7 @@ Usage:
 import logging
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from faultmaven.core.investigation.causal_graph.projection import standing_hypotheses
 from faultmaven.core.investigation.causal_graph.queries import is_chain_root_validated
@@ -49,6 +49,7 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_SUCCEEDED,
     SUBJECT_PROBLEM,
     carried_fix_windows,
+    origin_open_root_ids,
     subject_index,
 )
 from faultmaven.core.investigation.exhaustion_thresholds import (
@@ -72,29 +73,40 @@ from faultmaven.modules.case.contracts import (
 logger = logging.getLogger(__name__)
 
 
-def _changed_then_problem_gone(case: Case, root_id: str) -> bool:
-    """A change of ``root_id`` is on record as carried out (accepted, or
-    reported done: a change that registered as no fix counts), targeting it or
-    naming no target, and a re-check of the reported problem shows it gone at
-    or after that turn (#3382). A mitigation or a workaround downgrade is no
-    change of the cause."""
+def _changed_then_problem_gone(case: Case, root: Any) -> bool:
+    """A fix of ``root`` is on record as carried out, and the reported
+    problem's latest reading since is gone (#3382). A fix: a SOLUTION, or a
+    fix M5 downgraded to a DIAGNOSTIC (not a workaround), proposed since the
+    root was posited, accepted or reported done, targeting it or naming no
+    target. A read, a mitigation, or a change before the root existed is no
+    fix of it; a problem seen again after the fix is no problem gone."""
     turns = [
         min(t for t in (a.accepted_in_turn, a.reported_done_in_turn) if t is not None)
         for a in case.proposed_actions or []
         if (a.accepted_in_turn is not None or a.reported_done_in_turn is not None)
-        and a.action_type != InvestigationActionType.MITIGATION
-        and not is_workaround_downgrade(a)
-        and (not a.target_ids or root_id in a.target_ids)
+        and (
+            a.action_type == InvestigationActionType.SOLUTION
+            or (
+                a.action_type == InvestigationActionType.DIAGNOSTIC
+                and a.downgrade_reason
+                and not is_workaround_downgrade(a)
+            )
+        )
+        and a.proposed_in_turn >= root.root_first_attached_turn
+        and (not a.target_ids or root.node_id in a.target_ids)
     ]
     if not turns:
         return False
     subjects = subject_index(case)
-    return any(
-        e.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
-        and subjects.subject(e) == SUBJECT_PROBLEM
-        and subjects.observed(e) >= min(turns)
+    readings = [
+        e
         for e in case.evidence or []
-    )
+        if subjects.subject(e) == SUBJECT_PROBLEM and subjects.observed(e) >= min(turns)
+    ]
+    if not readings:
+        return False
+    latest = max(readings, key=subjects.observed)
+    return latest.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
 
 
 def _failed_attempts(windows) -> int:
@@ -482,17 +494,18 @@ class ProgressMonitor:
         ]
         if not validated:
             return None
-        if all(node.origin_unknown for node in validated):
+        origin_open = origin_open_root_ids(case)
+        if origin_open and all(node.node_id in origin_open for node in validated):
             return (
                 "The validated root's origin is declared unknown: a fix of it is "
                 "confirmed by re-checking the root's state, and the root cause "
                 "stays unidentified unless a row shows how the state came to be"
             )
-        validated = [node for node in validated if not node.origin_unknown]
+        validated = [node for node in validated if node.node_id not in origin_open]
         # A change carried out and the problem re-checked gone since (#3382):
         # asking again for how the state came to be is a push the user may have
         # no answer to, so ask for the verdict's why instead.
-        if all(_changed_then_problem_gone(case, n.node_id) for n in validated):
+        if all(_changed_then_problem_gone(case, n) for n in validated):
             return (
                 "A validated root stands, a change was carried out and the "
                 "problem was re-checked gone since: if a row shows a mechanism "

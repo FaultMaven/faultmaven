@@ -1082,7 +1082,10 @@ def origin_open_root_ids(case: "Case") -> set[str]:
     ``stage_gates.solution_licence_leg``) and joins the confirmation pool's
     last root leg (``_cause_pool``), and nothing else."""
     nodes = getattr(case, "causal_nodes", None) or {}
-    if not nodes:
+    progress = getattr(case, "progress", None)
+    # The chain leg's anchor: the problem verified, and no revision or
+    # finding holding it (``cause_state`` IDENTIFIED needs the same).
+    if not nodes or not getattr(progress, "symptom_verified", False):
         return set()
     roots = {
         h.root_node_id

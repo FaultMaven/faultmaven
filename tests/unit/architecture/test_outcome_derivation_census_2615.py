@@ -1091,7 +1091,9 @@ CYCLE_SOURCES: dict[tuple[str, str], Source] = {
     _DEFERRED: Source(
         {
             "assess_closure_readiness": 1,
-            "cause_identification_leg": 1,
+            # Its gate and its RESOLVE leg: the gate needs an identified cause,
+            # not the licence alone, which an origin-open root holds (#3382).
+            "cause_identification_leg": 2,
             "pending_symptom_check": 1,
             "resolution_record_lines": 1,
         },

@@ -236,7 +236,11 @@ def _cited_basis_clause(outcome, attempts, fresh, status) -> str:
         or not attempts
         or fresh.problem_leg == ProblemLeg.FAILED
         or outcome.resolution.off_cause_turn is not None
-        or outcome.cause.identification_held_open
+        or (
+            outcome.cause.identification_held_open
+            # The origin-open leg confirms through its state rows (#3382).
+            and not outcome.cause.origin_open_root_ids
+        )
         or any(basis[0] in why for _row, why in status[:MAX_IDS])
     ):
         return ""
