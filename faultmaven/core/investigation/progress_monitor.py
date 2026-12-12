@@ -56,6 +56,7 @@ from faultmaven.core.investigation.exhaustion_thresholds import (
     WORK_GATE_MIN_CATEGORIES,
     WORK_GATE_MIN_EVIDENCE,
 )
+from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
 from faultmaven.modules.case.contracts import (
     NON_INVESTIGATIVE_OUTCOMES,
     Case,
@@ -466,7 +467,8 @@ class ProgressMonitor:
                 "state came to be, or re-root the hypothesis onto the mechanism "
                 "above it"
             )
-        return "; ".join(lines)
+        # The hold's ask-once exit (#3382 Run B): no surface asks without end.
+        return "; ".join(lines) + ". " + HOLD_ASK_ONCE_EXIT
 
     def _build_prompt_injection(
         self,
@@ -503,10 +505,10 @@ class ProgressMonitor:
             f"{stage.value.upper()} for {investigative_turns} investigative turns "
             f"without reaching the next milestone.\n"
             f"Pending milestone: {milestone_name} — {pending_text or milestone_info['description']}.\n"
+            # A pending text states what the milestone needs, its exit
+            # included: no generic evidence ask is added to it (#3382).
             + (
-                # A held root's note in the causal graph says what it needs,
-                # an exit to close included (#3382): no generic evidence ask.
-                "Follow the held root's note in the causal graph."
+                ""
                 if pending_text
                 else "In your response, provide case-specific guidance on what "
                 "evidence would advance this milestone. Be concrete: name "

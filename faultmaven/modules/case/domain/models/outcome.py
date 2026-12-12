@@ -524,25 +524,6 @@ def cause_row_shortlist(
     return state, cited_ids[: limit - len(state)]
 
 
-def reported_then_gone(
-    reported: List[int],
-    status: Optional[ProblemStatus],
-    turn: Optional[int],
-    gone: Optional[str],
-    present: Optional[str],
-) -> Optional[tuple[int, int]]:
-    """#3382: a change the user reported carrying out, then the verified
-    problem's last observation (``turn``, its ``gone`` and ``present`` rows)
-    showing it gone and nothing at that turn present. ``(the latest report at
-    or before that turn, the turn)``, else None. The one core the honest
-    close (``replies.changed_then_gone``) and the live notice
-    (``progress_monitor``) read, so they hold on the same turn."""
-    if status != ProblemStatus.VERIFIED or turn is None or not gone or present:
-        return None
-    before = [t for t in reported if t <= turn]
-    return (max(before), turn) if before else None
-
-
 class MitigationOutcome(BaseModel):
     """The accepted mitigation as the record holds it (``mitigation_observation``)."""
 
@@ -621,25 +602,4 @@ class CaseOutcome(BaseModel):
             "and entry, and the turn the disagreement was first read: counted "
             "once, when a saved record first carries it (#2689)"
         ),
-    )
-
-
-def changed_then_gone_while_held(record: CaseOutcome) -> bool:
-    """#3382: identification is held open, and a change the user reported
-    carrying out (``reported_change_turns``) was followed by the verified
-    problem's last observation gone (``reported_then_gone``, the core the
-    honest close reads). Read off the record, so the graph block's why-open
-    note offers the exit to close on the turns the close's shape holds."""
-    if not record.cause.identification_held_open:
-        return False
-    problem = record.problem
-    return (
-        reported_then_gone(
-            list(record.reported_change_turns),
-            problem.status,
-            problem.last_observed_turn,
-            problem.last_observed_gone_row_id,
-            problem.last_observed_present_row_id,
-        )
-        is not None
     )

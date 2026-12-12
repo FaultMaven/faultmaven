@@ -518,13 +518,27 @@ def _absence_in_failed(params: dict, outcome, log) -> list:
     ]
 
 
+#: The exit every per-turn surface of the identification hold carries where
+#: it names the provenance route (#3382 Run B): the static doctrine's "When
+#: the user cannot obtain that, nothing more is asked" (``blocks.py``), so no
+#: surface asks without end. It offers no close: an insufficient-evidence close
+#: is capture-on-close only (insufficient-evidence-handling.md §5.4).
+HOLD_ASK_ONCE_EXIT = (
+    "Once the user has been asked and cannot supply it, nothing more is "
+    "asked: do not ask again; say the cause is not established and which "
+    "record would establish it"
+)
+
+
 #: Why the confirmation pool is empty, for the reasons that name roots: the
 #: record's ids each names (``CauseOutcome``) and its line (#2496).
 _EMPTY_POOL_BY_IDS = {
     PoolEmptyReason.HELD_OPEN: (
         "held_open_root_ids",
         "none can confirm the cause while what produced {ids} is open; re-send "
-        "root_is_terminal true citing how its state came to be, then re-check it.",
+        "root_is_terminal true citing how its state came to be, then re-check it. "
+        + HOLD_ASK_ONCE_EXIT
+        + ".",
     ),
     PoolEmptyReason.IDENTIFICATION_CONTESTED: (
         "contested_root_ids",
@@ -605,7 +619,7 @@ def unbound_lines(
         cause_text = (
             f"{why}; re-send root_is_terminal true citing the causal_evidence "
             "rows that show how its state came to be (RE-ROOT if a deeper "
-            "cause produced it), then re-check one of them."
+            "cause produced it), then re-check one of them. " + HOLD_ASK_ONCE_EXIT + "."
         )
     else:
         cause_text = (

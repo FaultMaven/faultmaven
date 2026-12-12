@@ -628,11 +628,6 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_CB + "causal_graph_block.py", "_root_recovery_reasons"): {
         "held_open_root_ids": 1
     },
-    # #3382: the record's field of that name, read off the record the graph
-    # note is chosen by (``changed_then_gone_while_held``).
-    (_CASE + "domain/models/outcome.py", "changed_then_gone_while_held"): {
-        "reported_change_turns": 1
-    },
     # #3140 S4c-2a: the reported changes' one reader, and the prompt's
     # ``<user_changes>`` block, which lists each change by its action's id,
     # turn and description, content the record does not hold: a declared
