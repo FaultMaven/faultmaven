@@ -429,8 +429,11 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     },
     (_TT, "mitigation_closure_line"): {"mitigation_observation": 1},
     (_TT, "open_disposition_offer"): {"closure_outcome": 1},
+    # It names each cause row as the window that confirmed it reads it
+    # (#3382), so it takes that window beside the rows it already derives.
     (_TT, "resolution_record_lines"): {
         "cause_identification_leg": 1,
+        "confirming_window": 1,
         "resolution_confirmation_rows": 1,
     },
     # #2811 S2b-2b: whether a cause is identified, and its two wrappers, where

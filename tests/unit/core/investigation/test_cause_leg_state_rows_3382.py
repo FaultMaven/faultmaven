@@ -738,6 +738,13 @@ def test_a_state_confirmation_of_one_root_is_never_credited_to_a_root_citing_it(
     assert subjects.window_targets(row, window) == {r.node_id}
     assert subjects.addresses(row, {r.node_id}, window=window)
     assert not subjects.addresses(row, {a.node_id}, window=window)
+    # The record line names R alone, as the stamp reads it, once a cause
+    # leg stands (forced here: two distinct causes hold one open).
+    case.progress.cause_state = CauseState.IDENTIFIED
+    case.progress.cause_identification_contested = False
+    case.progress.cause_identification_held_open = False
+    lines = resolution_record_lines(case)
+    assert r.statement[:30] in lines and a.statement[:30] not in lines
 
 
 def test_a_failed_fix_of_one_root_is_never_blamed_on_a_root_citing_its_state():
