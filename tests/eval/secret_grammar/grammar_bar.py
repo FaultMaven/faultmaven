@@ -383,6 +383,50 @@ def _lists(seed: int, n: int) -> list:
     return out
 
 
+#: MySQL command lines (#3355): words drawn at random and joined by blanks,
+#: holding every attempt start (a client then a blank, a quote and a blank,
+#: or a quote glued to `<` or `>`), quotes that pair and that do not (an
+#: apostrophe, a lone quote), and `-p` values exempt and not.
+_COMMAND_PIECES = ["mysql", "mysqldump", "-u", "root", "-p3306", "-pno!", "-pS3cret",
+                   "-p$(cat /x)", "-p${PW}", '"', "'", '"a b"', "'a b'", '"-pQ1"',
+                   "-p'no way'", '-p"$(cat /x)"', "-p[REDACTED]", "token: x", '"token: x"',
+                   "password=y", "|", ";", "&&", "db", "$(mysql", ")", "-pA;mysql",
+                   'mysql"<x', "-e", '"select 1"', '\\"', "[mysql,", "-pZ]", 'x"', "-p<x>",
+                   "<dump.sql", 'PASSWORD="q r"', '"mysql"<x', "'mysql'<dump.sql",
+                   '"/usr/bin/mysql"<d.sql', "mysql'<x", 'x mysql"<x', '"a mysql"<x',
+                   'mysql">out', "it's", '"x', "-pT0p", '"-p', '-p"Q r"', 'mysql"',
+                   "mysql'"]  # fmt: skip
+
+
+def _commands(seed: int, n: int) -> list:
+    rng, out = random.Random(f"3355-commands-{seed}"), []
+    for _ in range(n):
+        text = " ".join(rng.choice(_COMMAND_PIECES) for _ in range(rng.randint(3, 9)))
+        out.append(text if "mysql" in text else "mysql " + text)
+    return out
+
+
+#: Continued MySQL command lines (#3355): ``_COMMAND_PIECES`` and the pieces of
+#: a key decoded from a JSON string (`secret\":`) and a `-p` value whose
+#: quote closes on a later line, joined by blanks, `\`-newlines (`\r\n` too)
+#: and newlines. ``_commands`` holds no continuation.
+_JOINS = [" ", " ", " ", " ", " \\\n", "\\\n", " \\\r\n", "\n"]
+_CONTINUED_PIECES = ['secret\\":', ";x", '-p\\\\\\"correct', "-p'correct", "horse",
+                     'db\\"', "db'", '\\"secret\\":']  # fmt: skip
+
+
+def _continued(seed: int, n: int) -> list:
+    rng, out = random.Random(f"3355-continued-{seed}"), []
+    pieces = _COMMAND_PIECES + _CONTINUED_PIECES
+    for _ in range(n):
+        words = [rng.choice(pieces) for _ in range(rng.randint(3, 9))]
+        text = words[0]
+        for word in words[1:]:
+            text += rng.choice(_JOINS) + word
+        out.append(text if "mysql" in text else "mysql " + text)
+    return out
+
+
 #: The #3174 vendor tokens, a ``whsec_`` body alphanumeric and base64, and
 #: the triggers that once hid a key (``dmesg.``, ``msg.``), as values glued by
 #: ``/`` and ``+`` too, keyed and swallowed (a key glued after a value).
@@ -603,7 +647,8 @@ def fuzz(seed: int, n: int = 3000) -> dict:
     ``critique``, the round-134 critique's with #3212's and #3229's (#3257's
     16,575 at seed 12, unchanged by the families after it); ``lists``,
     ``vendor`` and ``judged`` (#3272), 2,250 each per seed; ``urls`` (#3303),
-    3,000 per seed."""
+    3,000 per seed; ``commands`` and ``continued`` (#3355), 4,500 each per
+    seed."""
     families = {
         "critique": _critic(seed, n)
         + _swallowing(seed, n // 4)
@@ -613,6 +658,8 @@ def fuzz(seed: int, n: int = 3000) -> dict:
         "vendor": _vendor(seed, n // 4),
         "judged": _judged(seed, n // 4),
         "urls": _urls(seed, n // 3),
+        "commands": _commands(seed, n // 2),
+        "continued": _continued(seed, n // 2),
     }
     return {
         family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]
