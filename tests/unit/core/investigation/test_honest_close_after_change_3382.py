@@ -24,6 +24,7 @@ from faultmaven.core.investigation.narration.replies import (
 )
 from faultmaven.core.investigation.outcome import compute_case_outcome
 from faultmaven.modules.case.contracts import (
+    CLOSURE_REASON_LABELS,
     CauseState,
     ClosureReason,
     EvidenceCategory,
@@ -46,9 +47,8 @@ pytestmark = pytest.mark.unit
 _GONE = EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
 _PRESENT = EvidenceCategory.SYMPTOM_EVIDENCE
 _LINE = (
-    "A change was carried out (reported at turn 5) and the problem was checked "
-    "gone at turn 6; how the state came to be was not established, so no root "
-    "cause is recorded."
+    "The user reported carrying out an action at turn 5, and the problem was "
+    "checked gone at turn 6; no root cause was established."
 )
 
 
@@ -93,6 +93,7 @@ def test_the_closing_line_states_the_change_and_the_problem_gone():
     statement = closure_statement(record)
     assert statement == f"Case closed — not resolved. {_LINE}"
     assert "no fix was confirmed" not in statement
+    assert "fix" not in statement.lower(), "claims no fix, no causation"
 
 
 async def test_the_closure_summary_says_it_and_never_resuming_can_resolve(monkeypatch):
@@ -102,11 +103,12 @@ async def test_the_closure_summary_says_it_and_never_resuming_can_resolve(monkey
         ReportGenerationService, "_terminal_record", staticmethod(lambda case: record)
     )
     summary = await ReportGenerationService()._generate_closure_summary(case, {})
-    assert "a change was carried out and the problem was checked gone" in summary
+    # The label stays the reason's table entry, the one the API states; the
+    # Data Boundary and the Recommendation say what happened.
+    assert CLOSURE_REASON_LABELS[ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE] in summary
     assert _LINE in summary
-    assert "no fix was confirmed to work" not in summary
     assert "can resolve this" not in summary
-    assert "start from what re-created the state" in summary
+    assert "start from the action reported carried out" in summary
 
 
 def test_the_problem_seen_again_keeps_the_ordinary_close():
@@ -123,17 +125,17 @@ def test_the_problem_seen_again_keeps_the_ordinary_close():
         )
         is None
     )
-    assert "A change was carried out" not in closure_statement(record)
+    assert "reported carrying out an action" not in closure_statement(record)
 
 
 def test_present_and_gone_at_the_same_turn_is_not_gone():
     case = _run_b()
     case.evidence.append(_row("again", _PRESENT, 6, "503s", rechecks=VERIFYING_ID))
-    assert "A change was carried out" not in closure_statement(_closed(case))
+    assert "reported carrying out an action" not in closure_statement(_closed(case))
 
 
 def test_no_reported_change_keeps_the_ordinary_close():
-    assert "A change was carried out" not in closure_statement(
+    assert "reported carrying out an action" not in closure_statement(
         _closed(_run_b(reported=False))
     )
 
@@ -141,4 +143,24 @@ def test_no_reported_change_keeps_the_ordinary_close():
 def test_an_identified_cause_keeps_its_own_close():
     """#2419's shape (a cause on record, no fix confirmed) is its own line."""
     statement = closure_statement(_closed(_run_b(held=False)))
-    assert "A change was carried out" not in statement
+    assert "reported carrying out an action" not in statement
+
+
+def test_the_latest_report_before_the_gone_reading_is_cited():
+    """Reports at 2 and 5, the problem gone at 6: the action nearest the gone
+    reading is named, never an earlier one a later reading outlived."""
+    case = _run_b()
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.DIAGNOSTIC,
+            description="restart the exporter",
+            proposed_in_turn=1,
+            reported_done_in_turn=2,
+            state="pending",
+            downgrade_reason="M5: the cause is not established",
+        )
+    )
+    record = _closed(case)
+    assert sorted(record.reported_change_turns) == [2, 5], "premise"
+    assert "an action at turn 5" in closure_statement(record)

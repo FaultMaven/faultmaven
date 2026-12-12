@@ -100,16 +100,12 @@ _IDENTIFIED_FOLLOW_UP = (
     "and confirm the problem is gone."
 )
 
-#: #3382's shape (``_changed_then_gone``): the close's label; its Data
-#: Boundary is the shape's one sentence (``replies.changed_then_gone_text``).
-_CHANGED_THEN_GONE_LABEL = (
-    "Closed — a change was carried out and the problem was checked gone; no "
-    "root cause was established"
-)
-
+#: #3382's shape (``_changed_then_gone``): its Recommendation. The label
+#: stays the reason's table entry, the one the API's label states; the Data
+#: Boundary is the shape's sentence (``replies.changed_then_gone_text``).
 _CHANGED_THEN_GONE_FOLLOW_UP = (
-    "Keep the change in place. If the problem recurs, a follow-up should start "
-    "from what re-created the state the change corrected."
+    "If the problem recurs, a follow-up should start from the action reported "
+    "carried out and what it touched."
 )
 
 #: The shape from which a declined close holds the confirmation it declined
@@ -1570,12 +1566,7 @@ class ReportGenerationService:
 
         # Closure Reason — human label, not raw enum
         parts.append("## Closure Reason\n")
-        label = (
-            _CHANGED_THEN_GONE_LABEL
-            if gone is not None
-            else self._format_closure_reason_label(reason)
-        )
-        parts.append(f"{label}\n")
+        parts.append(f"{self._format_closure_reason_label(reason)}\n")
 
         # Data Boundary — the durable capture for insufficient-evidence closes.
         # The residual candidates + the specific unmet (unobtainable) need are the
@@ -1585,7 +1576,7 @@ class ReportGenerationService:
         if reason == ClosureReason.CLOSED_FALSE_ALARM:
             parts.extend(self._false_alarm_finding_block(case))
         elif reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE and gone:
-            # #3382: a change was carried out and the problem went; neither
+            # #3382: an action was reported carried out and the problem went; neither
             # "no fix was confirmed to work" nor "resuming can resolve this".
             from faultmaven.core.investigation.narration.replies import (
                 changed_then_gone_text,
@@ -1594,8 +1585,7 @@ class ReportGenerationService:
             parts.extend(
                 [
                     "## Data Boundary — Why This Remains Unresolved\n",
-                    f"{changed_then_gone_text(gone)} If the problem recurs, "
-                    "start from that change.\n",
+                    f"{changed_then_gone_text(gone)}\n",
                 ]
             )
         elif reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE:

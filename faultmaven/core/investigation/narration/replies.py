@@ -244,10 +244,10 @@ def changed_then_gone(
     """#3382's shape: a ``closed_insufficient_evidence`` close with no
     identification leg, after a change the user reported carrying out, whose
     problem's last observation since shows it gone and nothing at that turn
-    shows it present. ``(report turn, gone turn)``, else None. The closed
-    reply and the closure summary say the change was made and the problem
-    went, and that the cause was not established, never that no fix was
-    confirmed to work."""
+    shows it present. ``(report turn, gone turn)``, the report the latest at
+    or before the gone reading, else None. The closed reply and the closure
+    summary state both facts and that no root cause was established, in
+    place of the reason's generic line."""
     if (
         reason != ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
         or leg is not None
@@ -255,25 +255,28 @@ def changed_then_gone(
         or problem is None
     ):
         return None
-    first, turn = min(reported), problem.last_observed_turn
+    turn = problem.last_observed_turn
     if (
         turn is None
-        or turn < first
         or not problem.last_observed_gone_row_id
         or problem.last_observed_present_row_id
     ):
         return None
-    return first, turn
+    before = [t for t in reported if t <= turn]
+    # The latest report before the gone reading: the one nearest it.
+    return (max(before), turn) if before else None
 
 
 def changed_then_gone_text(turns: tuple[int, int]) -> str:
     """The shape's one sentence (``changed_then_gone``): the closing line's
-    and the closure summary's."""
+    and the closure summary's. It states the two recorded facts and claims
+    no causation: the record knows an action was reported carried out, not
+    that it was a fix or that it made the problem go."""
     reported, gone = turns
     return (
-        f"A change was carried out (reported at turn {reported}) and the "
-        f"problem was checked gone at turn {gone}; how the state came to be "
-        "was not established, so no root cause is recorded."
+        f"The user reported carrying out an action at turn {reported}, and "
+        f"the problem was checked gone at turn {gone}; no root cause was "
+        "established."
     )
 
 
