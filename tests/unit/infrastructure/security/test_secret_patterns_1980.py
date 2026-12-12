@@ -2874,6 +2874,25 @@ _HOSTILE = {
         4,
         1,
     ),
+    # #3355: a round's cut decoded values settle after its others: one line
+    # of many, many lines of five.
+    "decoded-staged-one-line": (
+        lambda n: "mysql " + 'secret\\": ;x -p\\\\\\"correct horse\\ndb\\" ' * n,
+        16,
+        1,
+    ),
+    "decoded-staged-lines-of-five": (
+        lambda n: ("mysql " + 'secret\\": ;x -p\\"a ' * 5 + "\n") * n,
+        8,
+        1,
+    ),
+    # #3355: a cut value beside another in every copy (``mysql`` in each, so
+    # each literal reads one), so a round splits n late from n others.
+    "decoded-late-one-line": (
+        lambda n: ("mysql " + "\\\"secret\\\": ;x -p'correct horse\\ndb' ") * n,
+        16,
+        1,
+    ),
     "decoded-only-second-trigger": (
         lambda n: '{"log":"token=a' + ',\\"p\\u0061ssword\\": \\"b\\"' * n + '"}',
         16,
