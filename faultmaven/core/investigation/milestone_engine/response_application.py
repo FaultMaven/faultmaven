@@ -437,9 +437,10 @@ def _settle_fix_attempts(case: Case, metadata: dict[str, Any]) -> None:
     reads settled windows (#2036 D2.3).
 
     1. A ``node_ref`` this apply sent resolves through the turn's created
-       nodes and sets its ``Solution.node_id``. On a SOLUTION, or a fix M5
-       downgraded, not yet named or run it is the named target, never changed
-       after; a ref naming no node
+       nodes and sets its ``Solution.node_id``. On a SOLUTION not yet named or
+       run it is the named target, never changed after; on a fix M5
+       downgraded, its own until an upgrade gives it its offer's
+       (``_named_fix_target``, #3388); a ref naming no node
        leaves the fix unnamed, with one line.
     2. Each SOLUTION this apply minted records its licence
        (``_record_licences``).
@@ -540,7 +541,7 @@ def _rejudge_m5_types(
     standing action keeps mints nothing and names the kept pending fix once
     (#2105), taking the copy's place in ``slots``; else it supersedes the
     standing pending offers (INV-32), records its licence, and takes its
-    ``node_ref`` as its named target. Run after the apply's recompute and
+    offer's named target (``_named_fix_target``, #3388). Run after the apply's recompute and
     again after the final one, which judges nothing after a deferred
     ``solution_accepted`` was decided (``decide_deferred_fix_acceptance``
     pops the key): between them housekeeping's retirements

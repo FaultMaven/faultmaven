@@ -44,7 +44,9 @@ from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 impo
 )
 from tests.unit.core.investigation.test_solution_attempts_2105 import (
     _FIRST,
+    _PRESENT,
     _accepted,
+    _ev,
     _fix,
     _identified,
     _refute_the_cause,
@@ -229,3 +231,19 @@ async def test_a_copy_upgraded_in_its_own_apply_takes_the_offers_name():
     x2 = case.proposed_actions[-1]
     assert x2 is not x1 and x2.action_type == InvestigationActionType.SOLUTION
     assert (x2.target_ids, x2.target_named) == ([root], True)
+
+
+async def test_a_new_attempt_after_a_registered_copy_is_a_new_offer():
+    """x_older registers by name at 8, upgraded where it was sent, taking
+    x_old's name; the fix fails at 9. A new send naming the root at 10 is a
+    new offer: x_old, sent before x_older registered, lends it nothing."""
+    eng, case, (x_older, _x_old), n = await _copies(None, "other")
+    assert await _named(eng, case, x_older, 8) == ([n["other"]], True)
+    await _turn(eng, case, 9, _ev(_PRESENT, "checkout still returns 503"))
+    with patch.object(
+        response_application, "_solution_cause_validated", lambda *a, **k: True
+    ):
+        await _turn(eng, case, 10, solutions_to_add=[_sent(n["root"])])
+    x_new = case.proposed_actions[-1]
+    assert x_new.action_type == InvestigationActionType.SOLUTION, "premise"
+    assert (x_new.target_ids, x_new.target_named) == ([n["root"]], True)
