@@ -2421,13 +2421,16 @@ def _find(
     # staged in turn on each line, merged and settled once; none fed another.
     first = list(candidates)
     decoded = _decoded_candidates(text, patterns, level)
+    settled: Set[Tuple[RedactionSpan, ...]] = set()
     spans, split = _rounds(
-        text, patterns, level, candidates, scanned, raw, None, decoded
+        text, patterns, level, candidates, scanned, raw, None, decoded, settled
     )
     if split:
         for offset in (0, _STAGES // 2):
             staged = list(first)
-            _rounds(text, patterns, level, staged, scanned, raw, offset, decoded)
+            _rounds(
+                text, patterns, level, staged, scanned, raw, offset, decoded, settled
+            )
             candidates += staged
         candidates = list(dict.fromkeys(candidates))
         spans = _settle(text, patterns, candidates, scanned)
@@ -2443,16 +2446,21 @@ def _rounds(
     spans: List[RedactionSpan],
     staged: Optional[int],
     decoded: List[_Candidate],
+    settled: Set[Tuple[RedactionSpan, ...]],
 ) -> Tuple[List[RedactionSpan], bool]:
     """The decoded rounds of ``_find`` from ``spans``, staged from offset
     ``staged`` (``None``: all at once); whether a round added two candidates
     on one line (the staged trajectories then differ). ``decoded`` is the
-    text's own decoded candidates, read once for every trajectory."""
+    text's own decoded candidates, read once for every trajectory.
+    ``settled`` holds the spans of each masked view that added nothing: a
+    trajectory reaching one stops without decoding it again."""
     # The raw text, then the masked text, as a second pass reads it: a span
     # over a quote changes which literals there are. Only the whole text
     # does: a level below reads once a round, so the work is linear in depth.
     view, split = text, False
     for _round in range(_MAX_MASKED_ROUNDS if level == 0 else 1):
+        if view is not text and tuple(spans) in settled:
+            break
         ends = [span.end for span in spans]
         found = decoded if view is text else _decoded_candidates(view, patterns, level)
         added = [
@@ -2472,6 +2480,7 @@ def _rounds(
             candidates += stage
             spans = _settle(text, patterns, candidates, scanned)
         if not added and (view is not text or not spans):
+            settled.add(tuple(spans))
             break
         view = _masked(text, spans)
     else:  # still adding: the lines it touched, whole, as ``_settle`` fails

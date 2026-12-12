@@ -465,7 +465,8 @@ def test_the_all_at_once_reading_stands_beside_the_staged_one(name):
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_a_text_is_decoded_once_for_every_trajectory(name, monkeypatch):
     """Depth 3, eight values on one line: each text's own literals are
-    decoded once for every trajectory; only a masked view is decoded again."""
+    decoded once for every trajectory, and a masked view that added nothing
+    is not decoded again by the next trajectory to reach it."""
     calls: dict = {}
     decode = secret_patterns._decoded_candidates
 
@@ -476,7 +477,7 @@ def test_a_text_is_decoded_once_for_every_trajectory(name, monkeypatch):
     monkeypatch.setattr(secret_patterns, "_decoded_candidates", counted)
     one = "mysql secret" + BS + '": ;x -p' + "'correct horse" + BS + "ndb' "
     assert find_redaction_spans(_escaped(one * 8, 3), _SETS[name])
-    assert calls == {0: 4, 1: 5, 2: 6, 3: 7}
+    assert calls == {0: 2, 1: 3, 2: 4, 3: 5}
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
