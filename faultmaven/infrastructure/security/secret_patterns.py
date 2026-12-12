@@ -1078,8 +1078,7 @@ _QUOTED_WORD = rf"""(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'(?:{_N}[^'\r\n])*+'
 #: grammar decides (#3355). It is a run character of the word: `mysql "x
 #: -pS3cret` reads `S3cret`, and so does `mysql -e "x" " -pS3cret`. A stop
 #: rule: a `"` closing past a `\`-newline is not unpaired (nor closed), so
-#: the read stops there, as main's. It does not fix a decoded `-p` read cut
-#: at a JSON `\n`: that is ``_find``'s round/level interaction (#3355).
+#: the read stops there, as main's.
 _UNPAIRED_QUOTE = rf"""(?:"(?!(?:{_DQ}|\\\r?\n)*+")|'(?![^'\r\n]*+'))"""
 #: One word of the command: a quoted argument, read whole, an unpaired quote,
 #: or a run to a blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes

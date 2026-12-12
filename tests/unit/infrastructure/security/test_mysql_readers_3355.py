@@ -382,6 +382,55 @@ def test_a_run_through_an_unclosed_escaped_quote_is_read_whole(name, text, main)
     assert failing_shapes(text, patterns, redact_spans) == []
 
 
+#: A decoded `-p` value cut at a JSON `\\n` beside a short decoded span
+#: (`;x`): this PR's reader goes on past the `\\"` to that value, which
+#: ``_find``'s late write of a cut read (#3355) reads whole. The spans of
+#: d011022d1 (before the late write) at JSON depths 0-2, the same in both
+#: sets; this head covers every character of them.
+_CUT_ROWS = {
+    "F1": (
+        'mysql secret\\": ;x -p\\\\\\"correct horse\\ndb\\"',
+        [[(16, 18), (21, 44)], [(18, 20), (23, 53)], [(22, 24), (27, 71)]],
+    ),
+    "F1 escaped newline": (
+        'mysql secret\\": ;x -p\\\\\\"correct horse\\\\\\\\\\ndb\\"',
+        [[(16, 18), (21, 48)], [(18, 20), (23, 61)], [(22, 24), (27, 87)]],
+    ),
+    "F1 crlf": (
+        'mysql secret\\": ;x -p\\\\\\"correct horse\\r\\ndb\\"',
+        [[(16, 18), (21, 46)], [(18, 20), (23, 56)], [(22, 24), (27, 76)]],
+    ),
+    "Q1": (
+        "mysql secret\\\": ;x -p'correct horse\\ndb'",
+        [[(16, 18), (22, 39)], [(18, 20), (24, 42)], [(22, 24), (28, 48)]],
+    ),
+    "Q3": (
+        'mysql secret\\": ;x \\"-p3306\\" -p\'correct horse\\ndb\'',
+        [[(16, 18), (33, 50)], [(18, 20), (39, 57)], [(22, 24), (51, 71)]],
+    ),
+}
+#: d011022d1's own leak by the same cut: it covers `;x` and `'correct`
+#: only; this head reads the value whole, its closing `'` clear.
+_CUT_LEAK = "mysql \\\"secret\\\": ;x -p'correct horse\\ndb'"
+_CUT_LEAK_HEAD = [[(18, 20), (23, 41)], [(22, 24), (27, 46)], [(30, 32), (35, 56)]]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("row", sorted(_CUT_ROWS))
+def test_a_value_cut_at_a_decoded_newline_loses_nothing(name, depth, row):
+    text, main = _CUT_ROWS[row]
+    spans = find_redaction_spans(_esc(text, depth), _SETS[name])
+    assert covered(_spans(main[depth])) - covered(spans) == set()
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_mains_leak_by_the_cut_is_read_whole(name, depth):
+    spans = find_redaction_spans(_esc(_CUT_LEAK, depth), _SETS[name])
+    assert [(s.start, s.end) for s in spans] == _CUT_LEAK_HEAD[depth]
+
+
 def test_a_quote_is_closed_or_unpaired_never_both():
     """At every quote of a line holding no attempt start (nor a `\\`-newline),
     exactly one of the closed quoted word and the unpaired quote matches: one
