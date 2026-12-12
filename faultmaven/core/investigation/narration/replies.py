@@ -26,6 +26,7 @@ from faultmaven.modules.case.contracts import (
     ClosureReason,
     FixWindowState,
     ProblemOutcome,
+    ProblemStatus,
     closure_reason_table,
 )
 
@@ -253,6 +254,8 @@ def changed_then_gone(
         or leg is not None
         or not reported
         or problem is None
+        # "Checked gone" presumes a problem the record established.
+        or problem.status != ProblemStatus.VERIFIED
     ):
         return None
     turn = problem.last_observed_turn

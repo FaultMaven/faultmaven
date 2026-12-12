@@ -29,6 +29,7 @@ from faultmaven.modules.case.contracts import (
     ClosureReason,
     EvidenceCategory,
     InvestigationActionType,
+    ProblemStatus,
     ProposedAction,
     WritePoint,
 )
@@ -164,3 +165,10 @@ def test_the_latest_report_before_the_gone_reading_is_cited():
     record = _closed(case)
     assert sorted(record.reported_change_turns) == [2, 5], "premise"
     assert "an action at turn 5" in closure_statement(record)
+
+
+def test_a_problem_never_verified_keeps_the_ordinary_close():
+    """ "Checked gone" presumes a problem the record established."""
+    case = _run_b()
+    case.progress.problem_status = ProblemStatus.UNVERIFIED
+    assert "reported carrying out an action" not in closure_statement(_closed(case))
