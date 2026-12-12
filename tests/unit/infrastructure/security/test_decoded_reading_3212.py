@@ -551,3 +551,38 @@ def test_a_late_read_opens_with_a_quote_it_never_closes(body, late):
     text = "mysql " + body + " db"
     candidate = (6, -(6 + len(body)), 0, "PASSWORD", True)
     assert secret_patterns._left_open(text, candidate) is late
+
+
+#: The named limits. A value whose enabler is itself cut (``'x``): the
+#: round's cut reads are written together, so ``-p``'s read is not whole.
+#: A ``'``-quoted value with a JSON newline: no view pairs its quotes.
+_OPEN_ENABLER = (
+    "mysql " + BS + '"secret' + BS + '": ' + "'x -p" + BS + '"correct horse'
+    + BS + "ndb" + BS + '"'
+)  # fmt: skip
+_U0027 = _CUT.replace("'", BS + "u0027")
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_a_value_whose_enabler_is_cut_is_the_named_limit(name, depth):
+    """Beside a whole copy of ``_CUT``, the limit row's `` horse`` is clear."""
+    text = _escaped(_CUT + " " + _OPEN_ENABLER, depth)
+    covered = _covered(find_redaction_spans(text, _SETS[name]), text)
+    first, second = [m.start() for m in re.finditer("correct horse", text)]
+    assert set(range(first, first + 13)) <= covered
+    assert set(range(second, second + 7)) <= covered
+    assert not set(range(second + 7, second + 13)) & covered  # " horse"
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize(
+    "depth,spans",
+    [(0, [(18, 20), (23, 36)]), (1, [(22, 24), (27, 41)]), (2, [(30, 32), (35, 51)])],
+)
+def test_a_u0027_quoted_value_cut_at_a_newline_is_the_named_limit(name, depth, spans):
+    """Read to its first word, main's spans: `` horse`` and on stay clear."""
+    text = _escaped(_U0027, depth)
+    assert _U0027.count(BS + "u0027") == 2
+    found = find_redaction_spans(text, _SETS[name])
+    assert [(s.start, s.end) for s in found] == spans
