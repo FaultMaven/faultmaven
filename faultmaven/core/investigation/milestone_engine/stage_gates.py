@@ -1350,19 +1350,18 @@ def upgrade_downgraded_fix(
 
 
 def registers_by_name(case: Case, action: Any) -> bool:
-    """An M5-downgraded fix DIAGNOSTIC (not the 3D workaround marker),
-    pending or retired ``stale_pending``, whose fix no SOLUTION has registered
-    or on offer, and no newer SOLUTION bears: a ref naming its ACTION_ID
-    registers it, under its own description, on a live turn while the
-    licence holds (#3039 R2). The name is the model's; the engine never
-    infers it from wording (INV-49)."""
-    if (
-        action.action_type != InvestigationActionType.DIAGNOSTIC
-        or not action.downgrade_reason
-        or is_workaround_downgrade(action)
-        or (action.state, action.superseded_reason)
-        not in (("pending", None), ("superseded", "stale_pending"))
-    ):
+    """A fix offered before its cause was established — an M5-downgraded fix
+    DIAGNOSTIC (``_downgraded_fix_bearer``), or a SOLUTION withdrawn
+    ``license_lost`` (#3382) — whose fix no SOLUTION has registered or on
+    offer, and no newer SOLUTION bears: a ref naming its ACTION_ID registers
+    it, under its own description, on a live turn while the licence holds
+    (#3039 R2). The name is the model's; the engine never infers it from
+    wording (INV-49)."""
+    withdrawn = action.action_type == InvestigationActionType.SOLUTION and (
+        action.state,
+        action.superseded_reason,
+    ) == ("superseded", "license_lost")
+    if not (withdrawn or _downgraded_fix_bearer(action)):
         return False
     identity = fix_identity(action.description)
     actions = case.proposed_actions
@@ -1372,6 +1371,18 @@ def registers_by_name(case: Case, action: Any) -> bool:
         and fix_identity(a.description) == identity
         and (index > at or a.state in ("pending", "accepted"))
         for index, a in enumerate(actions)
+    )
+
+
+def _downgraded_fix_bearer(action: Any) -> bool:
+    """An M5-downgraded fix DIAGNOSTIC (not the 3D workaround marker),
+    pending or retired ``stale_pending``."""
+    return (
+        action.action_type == InvestigationActionType.DIAGNOSTIC
+        and bool(action.downgrade_reason)
+        and not is_workaround_downgrade(action)
+        and (action.state, action.superseded_reason)
+        in (("pending", None), ("superseded", "stale_pending"))
     )
 
 
@@ -1744,7 +1755,9 @@ def _bearer_registers(
       re-send an earlier bundle downgraded is a report, never silence, #2256);
     - superseded registers only while the M5 license holds now (the mint
       path's predicate), and on a live turn only as a ``reproposal``: one
-      withdrawn ``license_lost`` stays refused (ruled 2026-10-21). A decision
+      withdrawn ``license_lost`` registers only by its own ACTION_ID
+      (``registers_by_name``, #3382; this supersedes the 2026-10-21 ruling's
+      live-turn refusal, #2105 comments 6327641444 and 6383920145). A decision
       ``carried`` through a revision hold registers on the license whatever
       superseded it, since the hold withdraws every pending fix — except one
       withdrawn before the hold began, which ``_register_carried_fix`` refuses
@@ -1902,9 +1915,10 @@ def decide_fix_acceptance(
     ``fixes``: the actions minted from fix entries (not WORKAROUNDs) by this
     apply and, at a replay, by its earlier bundles (``REPLAY_FIX_SLOTS_KEY``).
 
-    A live ref naming an M5-downgraded fix on record (``registers_by_name``)
-    while ``licensed`` registers it by name (#3039 R2): once justified, that
-    DIAGNOSTIC upgraded in place (``upgrade_downgraded_fix``, INV-32), its
+    A live ref naming a fix ``registers_by_name`` admits (an M5-downgraded
+    fix, #3039 R2, or one withdrawn ``license_lost``, #3382) while
+    ``licensed`` registers it by name: once justified, that action upgraded
+    in place (``upgrade_downgraded_fix``, INV-32), its
     stamp kept.
     Otherwise step 1 resolves a fix identity; on a live turn step 2 applies
     the state rule to its newest bearer, and a registration is justified like

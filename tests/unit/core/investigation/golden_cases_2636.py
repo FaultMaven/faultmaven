@@ -135,6 +135,12 @@ shows how the state came to be, or a row shows a mechanism producing it
 again") and asks once for a record of how the state was issued or set, in
 place of "only intercept a state that comes back", which is stored.
 No other entry's render differed.
+
+#3382 re-rendered ``cycle:licence_withdrawn_once_it_holds`` by hand, the
+same way: it equalled its stored entry on ``main`` at ``a46c54fc0``; on the
+#3382 branch the notice drops the clause "and a withdrawn fix does not
+register by its ACTION_ID", which a withdrawn fix's registration by name
+made false. No other entry's render differed.
 """
 
 import asyncio

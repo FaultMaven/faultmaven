@@ -44,7 +44,10 @@ stored entry on ``main`` at 68ec0ac01, and on the #3039 branch, which is
 stored, its notice ends with the sentence that the user's report is recorded
 (INV-49). #3039 R2 re-rendered ``turn:cycle:licence_downgraded_once_it_holds``
 by hand: it equalled the stored entry at 26fb9487f, and on the R2 branch its
-route names the action by its ACTION_ID in place of the re-proposal.
+route names the action by its ACTION_ID in place of the re-proposal. #3382
+re-rendered ``turn:cycle:licence_withdrawn_once_it_holds`` by hand: it equalled
+the stored entry at a46c54fc0, and on the #3382 branch its notice drops the
+clause "and a withdrawn fix does not register by its ACTION_ID".
 
 #3048 (the why-stopping bar stated as what the record shows) re-rendered, by
 hand, the entries below: each equalled its stored entry on ``main``, and on the

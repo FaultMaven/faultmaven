@@ -438,16 +438,17 @@ class TestTheRecordRenders:
         assert "leave accepted_fix_reported_in unset" in block
         assert USER_CHANGES_REPROPOSE_LINE not in block
 
-    def test_a_recorded_withdrawn_solution_keeps_the_re_proposal(self):
-        """A withdrawn fix does not register by its ACTION_ID (ruled
-        2026-10-21), so its row keeps the re-proposal (#3047)."""
+    def test_a_recorded_withdrawn_solution_registers_by_name(self):
+        """A SOLUTION withdrawn ``license_lost`` registers by its ACTION_ID
+        (#3382, superseding the 2026-10-21 ruling), so its row takes the
+        register line, not the re-proposal (#3047)."""
         case = _reported_case()
         action = _diagnostic(case)
         action.action_type = InvestigationActionType.SOLUTION
         action.state, action.superseded_reason = "superseded", "license_lost"
         block = user_changes_block(case, _Fold(leg="chain"))
-        assert USER_CHANGES_REPROPOSE_LINE in block
-        assert USER_CHANGES_REGISTER_LINE not in block
+        assert USER_CHANGES_REGISTER_LINE in block
+        assert USER_CHANGES_REPROPOSE_LINE not in block
 
     def test_a_superseded_reported_change_still_renders(self):
         """``_retire_shadowed_diagnostic_asks`` may supersede it: the block
