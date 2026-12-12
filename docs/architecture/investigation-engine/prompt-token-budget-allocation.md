@@ -143,6 +143,8 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │        system template (skeleton) + identity + core_context + milestones
 │        + inquiry_state + pending_action + user_message(bounded) + system_feedback
 │        + exclusions + fix_verification (MITIGATION/TREATMENT, own fixed budget)
+│        + hypotheses: the causal graph, or a later stage's standing causes
+│          with their chain node ids (own fixed budget, ids kept, §6)
 │        + CONTINUITY: guaranteed via the conversation section's floor (§6 as-built)
 │        + CURRENT-TURN EVIDENCE: every fresh upload present (INV-1; §6 as-built)
 │
@@ -162,7 +164,7 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │                  a newest-end fragment when no whole entry is kept
 │        evidence: current-turn files first, then the Tier A/B/C/D window over
 │                  what they leave of its allotment (evidence-context-assembly.md §2.1)
-│        KB / hypotheses: rank, keep what fits, drop lowest with a marker
+│        KB: rank, keep what fits, drop lowest with a marker
 │
 ├─ 5. ASSEMBLE once; MEASURE the real assembled total in tokens (§8).
 │
@@ -207,13 +209,12 @@ remainder in pass B before journal/entity-highlights get anything. The caps:
 | Older conversation | history-turn limits (`HISTORY_*`) |
 | Working conclusion | small fixed cap (already bounded in code: `reasoning[:1000]`) |
 | KB results | `KB_MAX_SOLUTION_CHARS` × top-N |
-| Hypotheses | ranked, small per-item cap × N |
 | Evidence needs | small fixed cap |
 | Journal | strict ~1.5K-token cap, cut by whole entries in keep order, or to a newest-end fragment (§5.2) — the cap can bind on long or identifier-dense journals |
 | Entity highlights | already bounded (per-type limit) |
 
 Most are the "upper bounds" the codebase already has; the few currently-unbounded
-sections (working_conclusion is naturally small; hypotheses/evidence_needs/journal)
+sections (working_conclusion is naturally small; evidence_needs/journal)
 get an explicit cap so pass B can never let one section starve the rest. Floors
 are new and **default to 0** — with continuity
 already reserved (§4), pass A is typically a no-op and allocation degenerates to
@@ -246,15 +247,15 @@ budget redistributes automatically):
    low-footprint (~50 tokens/entry; ~1–1.5K for a 50-turn case) and prevents the
    agent from re-treading ruled-out hypotheses and known blockers. Preserving it
    yields far more reasoning value per token than verbose KB runbook text, so it
-   outranks working_conclusion / KB / hypotheses. (It is *also* carried in the
+   outranks working_conclusion / KB. (It is *also* carried in the
    `FALLBACK_*` templates — §7 — so anti-amnesia survives the tight-budget case
    that would otherwise drop it.)
 4. **Working conclusion.**
 5. **KB results.**
-6. **Hypotheses.** Next, on the non-tool fallback's prompt only, **tool
-   results**: what the tool loop's finding tools returned before it failed
-   (#3253), no floor, newest first and head-cut, after the case's own state,
-   which the fallback's answer updates.
+6. **Tool results**, on the non-tool fallback's prompt only: what the tool
+   loop's finding tools returned before it failed (#3253), no floor, newest
+   first and head-cut, after the case's own state, which the fallback's
+   answer updates.
 7. **Evidence needs.**
 8. **Entity highlights** — convenience surface; first to go.
 
@@ -302,7 +303,6 @@ Per-section policies:
   block (bounded as §7 states).
 - **KB results** — ranked; keep top matches that fit, per-item capped by
   `KB_MAX_SOLUTION_CHARS`.
-- **Hypotheses** — ranked by likelihood; lowest dropped beyond the allotment.
 
 ---
 
@@ -351,6 +351,16 @@ exceeding the hard limit).
   construction and capped at `FIX_VERIFICATION_MAX_TOKENS` with its tags kept;
   it is reserved rather than a floor-0 variable section because pressure is
   what the long post-fix cases that need it bring.
+- **`hypotheses`** (#3395) is the turn's id surface: the schema lets the model
+  write against its `cn_...` and `[hyp_...]` ids, and a turn that cannot see
+  them restates causes as duplicate nodes. In DIAGNOSIS it is the whole
+  `<causal_graph>` on every turn; in MITIGATION and TREATMENT, the standing
+  causes, each with its chain's node ids. It is capped at
+  `CAUSAL_GRAPH_MAX_TOKENS` by whole lines, never by a head cut: statement
+  text first, then the per-root notes (one line counts them), and only a graph
+  whose ids alone pass the cap loses lines from its tail, counted.
+  Reserved, it is also in what the evidence block is sized from, and the
+  starvation trigger counts it.
 - **Template skeleton** is measured each turn, not cached: format the active
   template with empty section placeholders and token-count it. Caching by
   (state, stage, knowledge_query) is unsafe — the DIAGNOSIS skeleton also varies
@@ -429,11 +439,13 @@ That is a documented non-goal, not an oversight:
   more gives up that bound: continuity can then be reduced to the marker
   without the fallback firing. Raise `PROMPT_MIN_VIABLE_TOKENS` with it.
 - **What it does not.** It reserves nothing for the sections below the
-  conversation (journal, working conclusion, KB, hypotheses,
+  conversation (journal, working conclusion, KB,
   evidence needs, entity highlights). Those degrade in strict
-  priority order and, when squeezed to nothing, carry INV-4's marker. Measured
-  on a 4-log, 12-turn case, those markers appear in the few hundred tokens of
-  target just above the fallback threshold.
+  priority order and, when squeezed to nothing, carry INV-4's marker. They
+  are cut anywhere between the fallback threshold and the case's uncut size,
+  which grows with the case: at the shipped target an ordinary mid-length
+  case sits in that band for many turns (#3395). Engine state the turn's
+  schema writes against is therefore reserved, not ranked (§6).
 - **Why not subtract the floors.** Firing the fallback whenever the floors
   would not leave `min_viable` over would move that band to the fallback, which
   keeps no evidence tiers, no KB and no conversation beyond the last exchange —
@@ -597,7 +609,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
 - **INV-2 (reserve present & bounded):** every reserved item — system template,
   security constraints, `identity`/`core_context`/`milestones`/`inquiry_state`/
   `pending_action` (small by construction), `user_message`, `system_feedback`,
-  `exclusions`, `fix_verification` (capped),
+  `exclusions`, `fix_verification` (capped), `hypotheses` (capped),
   the last exchange, and the current-turn stub — is bounded (§6), so the reserve
   cannot grow without bound.
 - **INV-3 (fits the budget):** the assembled prompt's measured tokens are **≤ the
@@ -617,7 +629,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
   tests sweep), not two. The marker is **charged to the margin**, not taken from another
   section — a section ends up empty only when its allotment could not hold its
   content — at 1–2 tokens each (the journal's element about a dozen; under 30
-  across all nine) against
+  across all eight) against
   `PROMPT_OVERHEAD_MARGIN_TOKENS` (256). An *empty* section (no content existed)
   still renders as nothing. What INV-4 does **not** promise is room: sections
   below the conversation carry no floor, and at a small target they may be
@@ -689,7 +701,10 @@ sim/playbook eval before merge.
    by the reserved last exchange (§4) and the current-turn stub, so the variable
    sections may need *no* floors at all — caps + strict-priority greedy fill may
    suffice. *Recommended: start with no variable-section floors; add one only if
-   a section proves it's routinely starved.*
+   a section proves it's routinely starved.* *Answered for the causal graph
+   (#3395): it was routinely starved, and a floor would not do (pass A's
+   floors are invisible to the evidence renderer's bounds), so it is reserved
+   within its own cap (§6).*
 2. **Priority of older conversation vs *historical* evidence** (§5.1 items 1–2):
    keeping evidence as one high-priority block is simplest. Splitting historical
    evidence below older conversation is more faithful but more complex.

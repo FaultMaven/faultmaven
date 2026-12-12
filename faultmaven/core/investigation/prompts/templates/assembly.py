@@ -824,6 +824,7 @@ _RESERVE_KEYS = (
     "system_feedback",
     "exclusions",
     "fix_verification",
+    "hypotheses",
     "user_message",
     "kb_lookup",
 )

@@ -48,6 +48,13 @@ which states clause (b) as the rows on record, and asks once for a record of
 how the state was issued or set, in place of "whether it returns once
 corrected". The declared differences (``C:retired``, ``C:refuted``,
 ``D:omitted``) keep ``main``'s text, and no other entry's render differed.
+#3395 (the graph is reserved within ``CAUSAL_GRAPH_MAX_TOKENS``, and a graph
+holding only the problem node renders no block) regenerated, with this
+generator on its branch, four entries: ``gate_one``, ``menu_close`` and
+``P:false_alarm_declined`` (only ``D``: now empty), and ``C:all_three``
+(1,001 tokens: now its terse tier, statements cut to 60 characters, every
+id and note kept). No other entry's render differed. ``graph`` calls the
+capped renderer the assembly calls.
 """
 
 from __future__ import annotations
@@ -162,13 +169,16 @@ def render(case, fold=None) -> dict:
 
 
 def graph(case) -> str:
-    """``_build_causal_graph_block`` called alone, as its tests call it."""
+    """``render_causal_graph`` called alone: the block within its cap."""
+    from faultmaven.core.investigation.prompts.context_builder.budget import (
+        TokenBudget,
+    )
     from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
-        _build_causal_graph_block,
+        render_causal_graph,
     )
 
     with frozen():
-        return _build_causal_graph_block(case)
+        return render_causal_graph(case, None, TokenBudget(BUDGET).count)
 
 
 async def render_all() -> dict[str, dict]:

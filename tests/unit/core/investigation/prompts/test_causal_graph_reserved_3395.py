@@ -1,0 +1,309 @@
+"""The causal graph is the turn's id surface, reserved and bounded (#3395).
+
+The schema lets the model write against the graph's ``cn_...`` and
+``[hyp_...]`` ids. A turn that cannot see them restates causes as duplicate
+nodes and skips its hypothesis updates. The block used to be a floor-0 variable
+section ranked sixth, so it fell to the bare marker as soon as the case
+outgrew the room the fixed template leaves. Past
+``STATE_SUMMARY_TURN_THRESHOLD`` it was also condensed to a top-3 list with no
+node ids and no per-root notes. It is now reserved within
+``CAUSAL_GRAPH_MAX_TOKENS``, degrades by whole lines with ids kept last, and
+shows on every DIAGNOSIS turn. MITIGATION and TREATMENT show each standing
+cause's chain node ids.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import pytest
+
+from faultmaven.core.investigation.prompts.context_builder.assembly import (
+    build_investigation_context,
+)
+from faultmaven.core.investigation.prompts.context_builder.budget import (
+    TokenBudget,
+)
+from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
+    CAUSAL_GRAPH_MAX_TOKENS,
+    _build_causal_graph_block,
+    render_causal_graph,
+)
+from faultmaven.modules.case.domain.models.case import Case
+from faultmaven.modules.case.domain.models.causal import (
+    CausalNode,
+    NodeState,
+    NodeType,
+)
+from faultmaven.modules.case.domain.models.problem import InvestigationStage
+from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
+from tests.unit.core.investigation.prompts.contest_cases_2811 import BUDGET, build
+from tests.unit.core.investigation.test_prompt_renders_hypothesis_ids import (
+    _case_with_hypotheses,
+)
+
+pytestmark = pytest.mark.unit
+
+_COUNT = TokenBudget(BUDGET).count
+
+
+def _with_roots(case: Case, statement_chars: int = 40) -> Case:
+    """Give each hypothesis of ``case`` a root node of its own, each statement
+    ``statement_chars`` long; the root ids are ``cn_`` + the hypothesis id's
+    tail."""
+    case.causal_nodes = case.causal_nodes or {}
+    for hid, h in case.hypotheses.items():
+        nid = "cn_" + hid.removeprefix("hyp_")
+        case.causal_nodes[nid] = CausalNode(
+            node_id=nid,
+            statement=(f"root of {hid} " + "detail " * statement_chars)[
+                :statement_chars
+            ],
+            node_type=NodeType.ROOT,
+            node_state=NodeState.CANDIDATE,
+            belief=0.3,
+            actionable=True,
+            generated_at_turn=1,
+        )
+        h.root_node_id = nid
+    return case
+
+
+def _ids(case: Case) -> list[str]:
+    return list(case.hypotheses) + [
+        nid for nid, n in case.causal_nodes.items() if n.node_type.value != "problem"
+    ]
+
+
+def _hyp_ids(n: int) -> list[str]:
+    return [f"hyp_{i:012x}" for i in range(1, n + 1)]
+
+
+# ---------------------------------------------------------------------------
+# The block within its cap
+# ---------------------------------------------------------------------------
+
+
+def test_a_graph_over_its_cap_keeps_every_id_within_the_cap():
+    """Twenty causes with long statements pass the cap at full width. The
+    block steps down to its terse tier: statements cut, every id kept, and
+    the block closed."""
+    case = _with_roots(_case_with_hypotheses(*_hyp_ids(20)), statement_chars=400)
+    full = _build_causal_graph_block(case)
+    assert _COUNT(full) > CAUSAL_GRAPH_MAX_TOKENS, "premise: over the cap"
+
+    block = render_causal_graph(case, None, _COUNT)
+
+    assert _COUNT(block) <= CAUSAL_GRAPH_MAX_TOKENS
+    assert block.endswith("</causal_graph>")
+    for oid in _ids(case):
+        assert oid in block, oid
+
+
+def test_a_graph_whose_ids_alone_pass_the_cap_loses_whole_lines_counted():
+    """The last tier: a graph whose ids alone do not fit drops whole lines
+    from its tail, says how many, and keeps its opening, its instruction and
+    its closing tag."""
+    case = _with_roots(_case_with_hypotheses(*_hyp_ids(80)))
+
+    block = render_causal_graph(case, None, _COUNT)
+
+    assert _COUNT(block) <= CAUSAL_GRAPH_MAX_TOKENS
+    lines = block.split("\n")
+    assert lines[0] == "<causal_graph>"
+    assert lines[1].startswith("Chains built so far")
+    assert lines[-1] == "</causal_graph>"
+    assert "line(s) omitted for space" in lines[-2]
+    # Whole lines: every line still shown is one the ids-only tier renders.
+    ids_only = _build_causal_graph_block(case, width=0, notes=False).split("\n")
+    assert set(lines[:-2]) <= set(ids_only)
+    # The head of the graph is what survives.
+    assert "[hyp_000000000001]" in block
+
+
+def test_a_graph_holding_only_the_problem_renders_no_block():
+    """A graph with nothing but the problem node has no id the model can
+    use; its 80-token preamble is not worth its reserve."""
+    case = _case_with_hypotheses()
+    case.causal_nodes = {
+        "cn_d00000000000": CausalNode(
+            node_id="cn_d00000000000",
+            statement="VM fails to start",
+            node_type=NodeType.PROBLEM,
+            node_state=NodeState.CANDIDATE,
+            belief=1.0,
+            actionable=False,
+            generated_at_turn=1,
+        )
+    }
+    assert render_causal_graph(case, None, _COUNT) == ""
+
+
+# ---------------------------------------------------------------------------
+# Every stage carries the ids
+# ---------------------------------------------------------------------------
+
+
+async def test_a_long_diagnosis_prompt_keeps_the_graph_its_node_ids_and_notes():
+    """Past ``STATE_SUMMARY_TURN_THRESHOLD`` a DIAGNOSIS turn used to show a
+    top-3 ``<working_hypotheses>`` list: no node id and no why-open note.
+    The state summary lists hypothesis ids only, so both were gone."""
+    case = await build("C:held_open")
+    assert case.current_stage == InvestigationStage.DIAGNOSIS, "premise"
+
+    ctx = build_investigation_context(
+        case,
+        "status",
+        max_tokens=BUDGET,
+        given_tools=DEFAULT_GIVEN,
+        use_state_summary=True,
+    )
+
+    graph = ctx["hypotheses"]
+    assert graph.startswith("<causal_graph>")
+    assert "cn_00000000000a [root/" in graph
+    assert "its WHY is open" in graph
+    assert "<working_hypotheses>" not in "\n".join(map(str, ctx.values()))
+
+
+@pytest.mark.parametrize(
+    "stage", [InvestigationStage.MITIGATION, InvestigationStage.TREATMENT]
+)
+def test_a_later_stage_lists_each_standing_causes_chain_node_ids(stage):
+    """A fix names its target in ``node_ref`` by ``cn_`` id; MITIGATION and
+    TREATMENT show the standing causes in place of the graph, so each one
+    carries its chain's node ids."""
+    from faultmaven.modules.case.domain.models.hypothesis import HypothesisState
+
+    case = _with_roots(
+        _case_with_hypotheses(
+            "hyp_aaaaaaaaaaaa",
+            "hyp_bbbbbbbbbbbb",
+            stage=stage,
+            likelihoods=(0.9, 0.4),
+            states=(HypothesisState.VALIDATED, HypothesisState.ACTIVE),
+        )
+    )
+
+    ctx = build_investigation_context(case, "what next?", provider_name="openai")
+
+    working = ctx["hypotheses"]
+    assert working.startswith("<working_hypotheses>")
+    assert "- [hyp_aaaaaaaaaaaa] cause number 0" in working
+    assert "chain: cn_aaaaaaaaaaaa" in working
+
+
+# ---------------------------------------------------------------------------
+# Under pressure, through the assembled prompt
+# ---------------------------------------------------------------------------
+
+
+def test_every_id_survives_the_band_where_the_variable_sections_are_squeezed(
+    monkeypatch, caplog
+):
+    """Sweep the prompt target from the starvation boundary up through the
+    band where the sections below the conversation are cut: on every
+    main-template prompt, every id the full block shows is on the prompt.
+
+    The graph is near its cap, so the evidence block, which is sized from
+    what the reserve leaves, must count it: else the allocator cuts the
+    evidence block it was told was whole, and says so."""
+    from faultmaven.config.settings import get_settings
+    from faultmaven.core.investigation.prompts import fence
+    from faultmaven.core.investigation.prompts.context_builder import assembly as cb
+    from faultmaven.core.investigation.prompts.templates import assembly as tp
+    from faultmaven.core.investigation.prompts.templates import fallback
+    from faultmaven.core.investigation.prompts.templates.assembly import (
+        get_prompt_for_case,
+    )
+    from tests.unit.core.investigation.test_prompt_budget_allocator import (
+        MODEL,
+        PROVIDER,
+        _pressure_case,
+    )
+
+    monkeypatch.setattr(fence, "mint_token", lambda: "a1b2c3d4")
+    monkeypatch.setattr(fallback, "mint_token", lambda: "a1b2c3d4")
+
+    def case() -> Case:
+        pressed = _pressure_case()
+        donor = _with_roots(_case_with_hypotheses(*_hyp_ids(10)), statement_chars=300)
+        pressed.hypotheses = donor.hypotheses
+        pressed.causal_nodes = donor.causal_nodes
+        return pressed
+
+    probe = case()
+    ids = _ids(probe)
+    graph_tokens = _COUNT(render_causal_graph(probe, None, _COUNT))
+    assert graph_tokens > CAUSAL_GRAPH_MAX_TOKENS * 0.6, "premise: a large graph"
+
+    settings = get_settings()
+    real_allocate = cb._allocate_sections
+    real_fallback = tp.get_fallback_prompt_for_case
+    seen: dict = {}
+
+    def spy_allocate(**kw):
+        seen["ctx"] = real_allocate(**kw)
+        return seen["ctx"]
+
+    def spy_fallback(*a, **k):
+        seen["fallback"] = True
+        return real_fallback(*a, **k)
+
+    monkeypatch.setattr(cb, "_allocate_sections", spy_allocate)
+    monkeypatch.setattr(tp, "get_fallback_prompt_for_case", spy_fallback)
+
+    def assemble(target: int) -> str | None:
+        """The prompt at ``target`` when the main template was emitted."""
+        monkeypatch.setattr(settings.model_context, "prompt_target_tokens", target)
+        seen.clear()
+        prompt = get_prompt_for_case(
+            case(), "why is it slow?", provider_name=PROVIDER, model_name=MODEL
+        )
+        return None if seen.get("fallback") else prompt
+
+    lo, hi = 2_000, 200_000
+    assert assemble(lo) is None and assemble(hi) is not None
+    while hi - lo > 10:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if assemble(mid) is not None else (mid, hi)
+
+    caplog.set_level(logging.WARNING, logger=cb.__name__)
+    main_runs = squeezed = 0
+    for target in range(hi, hi + 3000, 50):
+        prompt = assemble(target)
+        if prompt is None:
+            continue
+        main_runs += 1
+        for oid in ids:
+            assert oid in prompt, f"{oid} missing at target={target}"
+        squeezed += "entries omitted" in seen["ctx"]["investigation_journal"]
+
+    assert main_runs >= 40
+    # Positive control: the band reached is the one where the sections the
+    # graph used to rank below are cut.
+    assert squeezed > 0
+    assert not [
+        r for r in caplog.records if "Evidence block cut by the allocator" in r.message
+    ]
+
+
+@pytest.mark.parametrize("budget", range(2600, 9000, 200))
+@pytest.mark.parametrize("files", [1, 5, 30])
+@pytest.mark.parametrize("head", ["prose", "kv"])
+def test_the_evidence_fit_counts_the_reserved_graph(head, files, budget, caplog):
+    """The evidence block is sized from what the reserve leaves, and the
+    allocator grants it whole only when both count the same reserve (#3252).
+    A graph near its cap is in that reserve."""
+    from tests.unit.core.investigation.test_evidence_fit_sweep_3252 import (
+        HEADS,
+        HISTORIES,
+        _assert_fitted,
+        _case,
+    )
+
+    case, ids = _case(HEADS[head], files, HISTORIES["plain"], 30)
+    donor = _with_roots(_case_with_hypotheses(*_hyp_ids(12)), statement_chars=300)
+    case.hypotheses = donor.hypotheses
+    case.causal_nodes = donor.causal_nodes
+    _assert_fitted(case, ids, budget, caplog)

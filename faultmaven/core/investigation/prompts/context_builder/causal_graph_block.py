@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+from typing import Callable, Optional
 
 from faultmaven.core.investigation.causal_graph.projection import standing_hypotheses
 from faultmaven.core.investigation.causal_graph.support import (
@@ -30,9 +30,20 @@ from .narration_fold import NarrationFold
 logger = logging.getLogger(__name__)
 
 
-def _one_line(s: str) -> str:
+def _one_line(s: str, width: int = 140) -> str:
     s = " ".join((s or "").split())
-    return s if len(s) <= 140 else s[:137] + "..."
+    return s if len(s) <= width else s[: width - 3] + "..."
+
+
+#: The causal graph's own budget inside the reserve (#3395). The block is
+#: reserved because it is the turn's id surface: the schema lets the model
+#: write against its ``cn_...`` and ``[hyp_...]`` ids, so a turn that cannot
+#: see them restates causes as duplicate nodes. Over the cap it degrades by
+#: whole lines in tiers, ids last (``render_causal_graph``).
+CAUSAL_GRAPH_MAX_TOKENS = 1000
+
+#: Statement width in the terse tier, and none in the ids-only tier.
+_TERSE_WIDTH = 60
 
 
 #: How many refuted hypotheses the one-line record names. The reminder sits in
@@ -442,7 +453,13 @@ def _root_recovery_reasons(
     return reasons
 
 
-def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) -> str:
+def _build_causal_graph_block(
+    case: Case,
+    fold: Optional[NarrationFold] = None,
+    *,
+    width: int = 140,
+    notes: bool = True,
+) -> str:
     """Render the causal graph (hypotheses ARE chains, methodology M3).
 
     Render the chain STRUCTURE with node ids — not flat statements — so the LLM
@@ -457,7 +474,11 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
     guarantees it is non-empty when state=REFUTED.
 
     Returns an empty string when the case has no active hypotheses and no
-    causal nodes (nothing to render yet).
+    causal node but the problem (nothing to render yet).
+
+    ``width`` bounds each statement (0 shows none) and ``notes`` False
+    replaces the per-root notes with one line counting them: the tiers
+    ``render_causal_graph`` steps down when the block is over its cap.
 
     The contested and held-open roots are read off the record, from ``fold``
     (the prompt assembly's; a fresh one without it). If it cannot be read,
@@ -468,7 +489,7 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
 
     nodes = case.causal_nodes or {}
     active_h = [h for h in case.hypotheses.values() if h.state.value != "retired"]
-    if not (active_h or nodes):
+    if not active_h and all(n.node_type.value == "problem" for n in nodes.values()):
         return ""
 
     outcome = (NarrationFold(case) if fold is None else fold).outcome(_RECOVERY_BLOCK)
@@ -478,12 +499,20 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
     # cause is not one whose cause is "not established" (#3382).
     held = outcome is not None and outcome.cause.identification_held_open
 
+    def _text(statement: str) -> str:
+        return f" {_one_line(statement, width)}" if width else ""
+
+    noted: set[str] = set()
+
     def _node_line(indent: str, n, node_type: str | None = None) -> str:
         note = "".join(
             _RECOVERY_NOTES.get(r, "")
             + (". " + HOLD_ASK_ONCE_EXIT if held and r == _WHY_OPEN else "")
             for r in reasons.get(n.node_id, ())
         )
+        if note and not notes:
+            noted.add(n.node_id)
+            note = ""
         shown = node_type or n.node_type.value
         # A node validated as a rung, shown as a root before the derive judges
         # it as one, is not a validated root (#2060).
@@ -502,7 +531,7 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
         )
         return (
             f"{indent}{n.node_id} [{shown}/"
-            f"{state.value}] {_one_line(n.statement)}{posited}{note}"
+            f"{state.value}]{_text(n.statement)}{posited}{note}"
         )
 
     on_path: set[str] = set()
@@ -526,7 +555,7 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
         lines.append(RECOVERY_OMITTED)
     for h in active_h:
         lines.append(
-            f"- [{h.hypothesis_id}] {_one_line(h.statement)} "
+            f"- [{h.hypothesis_id}]{_text(h.statement)} "
             f"(Confidence: {h.likelihood * 100:.0f}%, State: {h.state.value})"
         )
         chain_ids = h.path or ([h.root_node_id] if h.root_node_id else [])
@@ -551,8 +580,10 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
             lines.append(
                 _node_line("    ", n, "intermediate" if nid in below_the_root else None)
             )
-        if h.state.value == "refuted" and h.refutation_reason:
-            lines.append(f"    Refuted because: {_one_line(h.refutation_reason)}")
+        if h.state.value == "refuted" and h.refutation_reason and width:
+            lines.append(
+                f"    Refuted because: {_one_line(h.refutation_reason, width)}"
+            )
     exclusions = exclusion_record(case, list_refuted=False)
     if exclusions:
         lines.append(f"  {exclusions}")
@@ -570,5 +601,51 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
         )
         for n in orphans:
             lines.append(_node_line("    ", n))
+    if noted:
+        lines.append(
+            f"  ({len(noted)} node(s) carry a recovery note omitted for space.)"
+        )
     lines.append("</causal_graph>")
     return "\n".join(lines)
+
+
+def render_causal_graph(
+    case: Case,
+    fold: Optional[NarrationFold],
+    count: Callable[[str], int],
+    cap: int = CAUSAL_GRAPH_MAX_TOKENS,
+) -> str:
+    """The causal graph within ``cap`` tokens, every id kept as long as the
+    ids alone fit (#3395).
+
+    The tiers drop what the model can do without first: statement text cut
+    to ``_TERSE_WIDTH``, then the per-root notes (one line counts them), then
+    the statements. Only a graph whose ids alone pass the cap loses whole
+    lines, from the tail (``fit_lines``)."""
+    block = ""
+    for width, notes in ((140, True), (_TERSE_WIDTH, True), (_TERSE_WIDTH, False)):
+        block = _build_causal_graph_block(case, fold, width=width, notes=notes)
+        if count(block) <= cap:
+            return block
+    return fit_lines(
+        _build_causal_graph_block(case, fold, width=0, notes=False), count, cap
+    )
+
+
+def fit_lines(block: str, count: Callable[[str], int], cap: int) -> str:
+    """``block`` within ``cap`` tokens by whole lines: its first two (the
+    opening tag and the line under it) and its last (the closing tag) kept,
+    the lines before the last dropped from the tail and counted on one."""
+    if not block or count(block) <= cap:
+        return block
+    lines = block.split("\n")
+    head, body, tail = lines[:2], lines[2:-1], lines[-1:]
+    while body:
+        body.pop()
+        omitted = len(lines) - 3 - len(body)
+        fitted = "\n".join(
+            head + body + [f"  [... {omitted} line(s) omitted for space ...]"] + tail
+        )
+        if count(fitted) <= cap:
+            return fitted
+    return "\n".join(head + tail)
