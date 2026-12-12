@@ -307,8 +307,10 @@ class ProposedAction(BaseModel):
     target_ids: List[str] = Field(
         default_factory=list,
         description=(
-            "SOLUTION only: the causal nodes the fix acts on. A named "
-            "``node_ref`` once it resolves, which nothing changes after; else, "
+            "A SOLUTION, or an M5-downgraded copy of one: the causal nodes "
+            "the fix acts on. A named ``node_ref`` of its own send once it "
+            "resolves, never another action's, which nothing changes after "
+            "(an upgrade drops it once off the graph); else, "
             "when the user runs it, the roots identified or count-held at the "
             "start of that turn; with none, the licence's cause, read from the "
             "turn's record and ``licence_ids``. A node off the graph is "
@@ -318,7 +320,10 @@ class ProposedAction(BaseModel):
     )
     target_named: bool = Field(
         default=False,
-        description="SOLUTION only: ``target_ids`` came from the model's node_ref.",
+        description=(
+            "A SOLUTION, or an M5-downgraded copy of one: ``target_ids`` came "
+            "from its own send's node_ref."
+        ),
     )
     licence_ids: Optional[List[str]] = Field(
         default=None,
