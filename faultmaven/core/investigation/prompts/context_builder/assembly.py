@@ -101,7 +101,7 @@ USER_CHANGES_RULE = (
 #: The standing line that names the registration path once the cause is
 #: established (INV-49: the engine never promotes a recorded change): by its
 #: ACTION_ID (``registers_by_name``, #3039 R2), else, for a recorded SOLUTION a
-#: ref cannot register (withdrawn, ruled 2026-10-21), the re-proposal.
+#: ref cannot register, the re-proposal.
 USER_CHANGES_REGISTER_LINE = (
     "The root cause is established now. If a change recorded above as not a "
     "fix is the fix of that cause, register it: set solution_accepted with "
@@ -120,6 +120,61 @@ def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
     """The outcome record holds an identified cause; False with no record."""
     outcome = fold.outcome(block)
     return outcome is not None and outcome.cause.identification_leg is not None
+
+
+#: What the ``<withdrawn_fixes>`` block names itself as to the narration
+#: fold, and at most how many fixes it lists, the newest (#3382).
+_WITHDRAWN_FIXES = "withdrawn fixes"
+WITHDRAWN_FIXES_MAX = 3
+
+
+def _cut_description(action: Any) -> str:
+    """An action's description on one line, cut at
+    ``USER_CHANGE_DESCRIPTION_CHARS``."""
+    text = " ".join((action.description or "").split())
+    if len(text) > USER_CHANGE_DESCRIPTION_CHARS:
+        text = text[: USER_CHANGE_DESCRIPTION_CHARS - 3] + "..."
+    return text
+
+
+def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
+    """``<withdrawn_fixes>`` (#3382): every fix a ref registers by name
+    (``registers_by_name``) not reported carried out on itself, so its
+    ACTION_ID is in the prompt; a withdrawn or masked one is shown nowhere
+    else. The newest ``WITHDRAWN_FIXES_MAX``, by id, turn and cut
+    description; a route sentence only outside a revision hold."""
+    fixes = [
+        a
+        for a in case.proposed_actions or []
+        if a.reported_done_in_turn is None and registers_by_name(case, a)
+    ]
+    if not fixes:
+        return ""
+    shown = fixes[-WITHDRAWN_FIXES_MAX:]
+    lines = ["<withdrawn_fixes>"]
+    if len(fixes) > len(shown):
+        lines.append(f"[... {len(fixes) - len(shown)} earlier omitted ...]")
+    lines += [
+        f"- {a.action_id} (proposed turn {a.proposed_in_turn}): {_cut_description(a)}"
+        for a in shown
+    ]
+    lines.append(
+        "Withdrawn or downgraded when proposed, because the root cause was not "
+        "established then."
+    )
+    if pending_revision(case) is None:
+        lines.append(
+            "The root cause is established now: naming one's ACTION_ID in "
+            "accepted_action_ref, with solution_accepted, when the user reports "
+            "carrying it out registers it as the fix."
+            if _record_names_a_cause(fold, _WITHDRAWN_FIXES)
+            else "Naming one's ACTION_ID in accepted_action_ref, with "
+            "solution_accepted, when the user reports carrying it out records "
+            "the report (<user_changes>); it registers no fix until the root "
+            "cause is established."
+        )
+    lines.append("</withdrawn_fixes>")
+    return "\n".join(lines)
 
 
 def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
@@ -230,9 +285,7 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     if omitted:
         lines.append(f"[... {omitted} earlier actions omitted ...]")
     for turn, action, is_registered in rows[omitted:]:
-        text = " ".join((action.description or "").split())
-        if len(text) > USER_CHANGE_DESCRIPTION_CHARS:
-            text = text[: USER_CHANGE_DESCRIPTION_CHARS - 3] + "..."
+        text = _cut_description(action)
         if is_registered:
             status = (
                 "registered as the mitigation"
@@ -1389,7 +1442,10 @@ def build_investigation_context(
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"
     declined, held = relief_declined_line(case), held_relief_line(case)
-    pending_action_str = "\n".join(filter(None, [pending_action_str, declined, held]))
+    withdrawn = withdrawn_fixes_block(case, narration_fold)
+    pending_action_str = "\n".join(
+        filter(None, [pending_action_str, declined, held, withdrawn])
+    )
     changes = user_changes_block(case, narration_fold)
     if changes:
         pending_action_str = (
