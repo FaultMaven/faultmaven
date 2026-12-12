@@ -165,10 +165,12 @@ class UncitedKind(StrEnum):
 
 class UncitedRecheck(BaseModel):
     """The parameters of ``UNCITED``: its variant, and for ``cited`` up to
-    five rows of the root's cited basis."""
+    five rows a re-check could name, split into the roots' own state rows
+    (#3382) and the rest of the cited basis."""
 
     kind: UncitedKind
     cited_row_ids: List[str] = Field(default_factory=list)
+    state_row_ids: List[str] = Field(default_factory=list)
 
 
 class RecheckWhy(NamedTuple):
@@ -500,7 +502,26 @@ class BindableRows(BaseModel):
 
     problem_row_ids: List[str] = Field(default_factory=list)
     cause_row_ids: List[str] = Field(default_factory=list)
+    #: The prefix of ``cause_row_ids`` that are the roots' own state rows
+    #: (#3382), listed first; the rest is the cited basis.
+    state_row_ids: List[str] = Field(default_factory=list)
     why: str = ""
+
+
+#: The cited-basis rows a short list of the cause's rows keeps (#3382): the
+#: state rows lead, but where they cannot confirm, the cited basis can, so it
+#: is never cut away.
+CITED_ROWS_KEPT = 2
+
+
+def cause_row_shortlist(
+    state_ids: List[str], cited_ids: List[str], limit: int = 5
+) -> tuple[List[str], List[str]]:
+    """``(state, cited)``: at most ``limit`` of the cause's rows, the state
+    rows first, keeping up to ``CITED_ROWS_KEPT`` of the cited basis."""
+    kept = cited_ids[: min(CITED_ROWS_KEPT, limit)]
+    state = state_ids[: limit - len(kept)]
+    return state, cited_ids[: limit - len(state)]
 
 
 class MitigationOutcome(BaseModel):

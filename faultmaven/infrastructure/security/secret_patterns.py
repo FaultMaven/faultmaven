@@ -2335,9 +2335,13 @@ def find_redaction_spans(
     map back to the raw characters they were decoded from, whole escapes,
     and join the candidates, which settle again; it reads the masked text
     too, as a second pass reads it, while it adds, and past
-    ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. It
-    only adds, so every character the raw reading covers stays covered, and
-    a span holding a raw one takes its type. An escaped and an unescaped
+    ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole. A
+    round's decoded read cut at a line break (its quote left open) is written
+    after the round's other candidates settle, and only where still
+    uncovered, so it cannot mask text a read under those marks takes whole;
+    the round's cut reads are written together, none before another (#3355).
+    It only adds, so every character the raw reading covers stays covered,
+    and a span holding a raw one takes its type. An escaped and an unescaped
     copy of one value are two raw values: a keyed placeholder tells them
     apart.
 
@@ -2487,8 +2491,17 @@ def _find(
             if not _within_a_span(spans, ends, candidate[0], -candidate[1])
         ]
         if added:
-            candidates += added
-            spans = _settle(text, patterns, candidates, scanned)
+            rest = added
+            late = [c for c in added if _left_open(text, c)]
+            if late and len(late) < len(added):  # the round's others settle first
+                cut = set(late)
+                candidates += [c for c in added if c not in cut]
+                spans = _settle(text, patterns, candidates, scanned)
+                ends = [span.end for span in spans]
+                rest = [c for c in late if not _within_a_span(spans, ends, c[0], -c[1])]
+            if rest:
+                candidates += rest
+                spans = _settle(text, patterns, candidates, scanned)
         elif view is not text or not spans:
             break
         view = _masked(text, spans)
@@ -2497,6 +2510,12 @@ def _find(
             grew = sorted(RedactionSpan(c[0], -c[1], c[3]) for c in added)
             spans = _whole_lines(text, spans, grew, candidates)
     return _typed_as(spans, raw)
+
+
+def _left_open(text: str, candidate: _Candidate) -> bool:
+    """Whether ``candidate`` opens, past backslashes, with a quote it never closes."""
+    body = text[candidate[0] : -candidate[1]].lstrip("\\")
+    return body[:1] in ("'", '"') and body[0] not in body[1:]
 
 
 def _typed_as(

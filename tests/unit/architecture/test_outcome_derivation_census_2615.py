@@ -357,7 +357,12 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # confirm-stamp, which runs at the RESOLVED transition before the
     # record's terminal fold and records the row the fold mints with.
     (_CA, "symptom_elimination_rows"): {"cause_elimination_rows": 1},
-    (_CA, "confirm_root_from_resolution_absence"): {"cause_elimination_rows": 1},
+    # It reads its candidates as the window that confirmed them reads them
+    # (#3382), so it takes that window too, at the same point.
+    (_CA, "confirm_root_from_resolution_absence"): {
+        "cause_elimination_rows": 1,
+        "confirming_window": 1,
+    },
     # #3046 S3a-2: the carried view lays the record's verdicts over the
     # fresh read; every window decider reads it (``CARRIED_VIEW_SITES``).
     (_CA, "carried_fix_windows"): {"fix_windows": 1},
@@ -424,8 +429,11 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     },
     (_TT, "mitigation_closure_line"): {"mitigation_observation": 1},
     (_TT, "open_disposition_offer"): {"closure_outcome": 1},
+    # It names each cause row as the window that confirmed it reads it
+    # (#3382), so it takes that window beside the rows it already derives.
     (_TT, "resolution_record_lines"): {
         "cause_identification_leg": 1,
+        "confirming_window": 1,
         "resolution_confirmation_rows": 1,
     },
     # #2811 S2b-2b: whether a cause is identified, and its two wrappers, where

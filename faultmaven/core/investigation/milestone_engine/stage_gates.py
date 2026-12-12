@@ -954,6 +954,7 @@ def _flag_unbound_post_fix_rows(
     if all(u.row.evidence_id in told for u in found):
         return False
     problem, cause = subjects.bindable_rows()
+    state = {e.evidence_id for e in subjects.state_basis_rows()}
     record_decision(
         metadata,
         NoticeCode.UNBOUND_RECHECKS,
@@ -961,6 +962,7 @@ def _flag_unbound_post_fix_rows(
         fix_dated=fix_turn is not None,
         problem_row_ids=[e.evidence_id for e in problem],
         cause_row_ids=[e.evidence_id for e in cause],
+        state_row_ids=[e.evidence_id for e in cause if e.evidence_id in state],
         why=uncited_recheck_why(subjects),
         pool_roots=bool(subjects.pool_roots),
     )

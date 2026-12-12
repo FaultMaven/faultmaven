@@ -903,9 +903,11 @@ def _bindable(subjects: "SubjectIndex") -> BindableRows:
     """What an unbound re-check could name instead, and why an uncited one
     confirms nothing: the same for every unbound row, so held once."""
     problem, cause = subjects.bindable_rows()
+    state = {e.evidence_id for e in subjects.state_basis_rows()}
     return BindableRows(
         problem_row_ids=[e.evidence_id for e in problem],
         cause_row_ids=[e.evidence_id for e in cause],
+        state_row_ids=[e.evidence_id for e in cause if e.evidence_id in state],
         why=uncited_recheck_why(subjects),
     )
 
