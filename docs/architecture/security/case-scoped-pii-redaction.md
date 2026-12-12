@@ -249,6 +249,7 @@ A command-line flag (`--password value`) is a key only when the word holding the
 - **Named limit:** in `secret: "no mysql -u root password: x" -pS3cret db` the keyed value takes the quoted command whole, and `S3cret` stays in clear (#3268; `test_a_p_password_after_a_quoted_command_is_the_named_limit`).
 - **Named limit:** a `-p` word after a quote its line leaves unclosed is not read (`mysql "-p'no way out' -pOther db"`, as main; #3355; `test_an_unclosed_outer_quote_is_the_named_limit`). A closed keyed value keeps such a quote unclosed (`mysql "passwd:5" " -phunter2.`), where main's run swallowed the closing quote and read the `-p` value in a later round.
 - Like the keyed families (`names_a_value`), this reader is not part of the runbook body scan, which takes the decoded levels for the shapes it scans.
+- **Cost** (#3355): an attempt can start at a client glued to a quote and `<` or `>` (`mysql"<x`), and no earlier attempt stops there. So the drivers share one walk of the line's word boundaries among the attempts (`_reads_on`): a boundary where a walk found no `-p` ends a later walk, and the reader still decides every match, so the spans are the reader's own (`test_client_reader_walk_3355.py`; growth: `client-redirect-*`).
 - **Pinned by:** `test_the_mysql_flags_stated_costs_hold`, `test_every_glued_value_of_a_mysql_command_is_read` (`test_secret_patterns_1980.py`).
 
 #### The one-line argument-list reader
