@@ -2216,7 +2216,7 @@
       "narration_conflicts": []
     },
     "notices": [
-      "SYSTEM: 'solution_accepted' was not registered: the fix it names is <act:0>, withdrawn while its root cause was not established. The cause is established now: if the user carried out the fix, set solution_accepted with accepted_action_ref <act:0>, which registers it as the fix. The user's report is recorded: <act:0> is on record as carried out at turn 5 (see <user_changes>); it counts as a fix only once it is registered as one."
+      "SYSTEM: 'solution_accepted' was not registered: <act:0> was withdrawn while its root cause was not established, and a withdrawn fix does not register by its ACTION_ID. If the user carried it out, re-propose it, with its description unchanged, as a SolutionToAdd and set solution_accepted with accepted_action_ref new_index_N naming it. The user's report is recorded: <act:0> is on record as carried out at turn 5 (see <user_changes>); it counts as a fix only once it is registered as one."
     ],
     "prose": {}
   },
@@ -2478,7 +2478,7 @@
       "narration_conflicts": []
     },
     "notices": [
-      "SYSTEM: Post-fix row(s) <ev:0> confirm nothing: the root cause's terminal verdict cites no row yet; re-send root_is_terminal true citing the causal_evidence rows that show how its state came to be (RE-ROOT if a deeper cause produced it), then re-check one of them."
+      "SYSTEM: Post-fix row(s) <ev:0> confirm nothing: the root cause's terminal verdict cites no row yet; re-send root_is_terminal true citing the causal_evidence rows that show how its state came to be (RE-ROOT if a deeper cause produced it), then re-check one of them. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; say the cause is not established and which record would establish it."
     ],
     "prose": {}
   },
@@ -2524,7 +2524,7 @@
       "narration_conflicts": []
     },
     "notices": [
-      "SYSTEM: Post-fix row(s) <ev:0> name nothing they re-check that binds, so they confirm and disconfirm nothing. Set rechecks — symptom rows: one of <ev:1>; causal_absence rows: none can confirm the cause while what produced <cn:2> is open; re-send root_is_terminal true citing how its state came to be, then re-check it."
+      "SYSTEM: Post-fix row(s) <ev:0> name nothing they re-check that binds, so they confirm and disconfirm nothing. Set rechecks — symptom rows: one of <ev:1>; causal_absence rows: none can confirm the cause while what produced <cn:2> is open; re-send root_is_terminal true citing how its state came to be, then re-check it. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; say the cause is not established and which record would establish it."
     ],
     "prose": {}
   },

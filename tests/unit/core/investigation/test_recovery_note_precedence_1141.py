@@ -37,6 +37,7 @@ from faultmaven.core.investigation.causal_graph.support import (
 from faultmaven.core.investigation.milestone_engine.cause_state import (
     _recompute_cause_state_from_chain,
 )
+from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
 from faultmaven.core.investigation.outcome import narration_outcome
 from faultmaven.core.investigation.prompts.context_builder import (
     causal_graph_block as cgb,
@@ -137,6 +138,11 @@ def _collisions(caplog):
     return [r for r in caplog.records if getattr(r, "event", None) == _COLLISION_EVENT]
 
 
+#: A held root's why-open note, as it renders while the record holds
+#: identification open: the hold's ask-once exit follows it (#3382).
+_HELD_WHY_NOTE = cgb._RECOVERY_NOTES[cgb._WHY_OPEN] + ". " + HOLD_ASK_ONCE_EXIT
+
+
 # 1. C and D: the contest's note, then the open WHY's
 def test_a_contested_root_whose_why_is_open_renders_both_notes():
     case = _CASES["C+D: contested roots, none terminal"]()
@@ -149,8 +155,7 @@ def test_a_contested_root_whose_why_is_open_renders_both_notes():
     assert block.count(_WHY_NOTE_FRAGMENT) == 3
     for node_id in ids:
         assert _root_line(block, node_id).endswith(
-            cgb._RECOVERY_NOTES[cgb._MECE_CONTESTED]
-            + cgb._RECOVERY_NOTES[cgb._WHY_OPEN]
+            cgb._RECOVERY_NOTES[cgb._MECE_CONTESTED] + _HELD_WHY_NOTE
         )
 
 
@@ -162,9 +167,7 @@ def test_a_count_held_root_under_the_why_hold_renders_both_notes():
     assert node_id in held_open_root_ids(case)
     assert _reasons(case) == {node_id: [cgb._WHY_OPEN, BLOCK_REASON_COUNT]}
     line = _root_line(cgb._build_causal_graph_block(case), node_id)
-    assert line.endswith(
-        cgb._RECOVERY_NOTES[cgb._WHY_OPEN] + cgb._RECOVERY_NOTES[BLOCK_REASON_COUNT]
-    )
+    assert line.endswith(_HELD_WHY_NOTE + cgb._RECOVERY_NOTES[BLOCK_REASON_COUNT])
 
 
 # 3. C and B (#2059)
@@ -175,10 +178,7 @@ def test_a_restatement_held_root_under_the_why_hold_renders_both_notes():
     assert node_id in held_open_root_ids(case)
     assert _reasons(case) == {node_id: [cgb._WHY_OPEN, BLOCK_REASON_RESTATEMENT]}
     line = _root_line(cgb._build_causal_graph_block(case), node_id)
-    assert line.endswith(
-        cgb._RECOVERY_NOTES[cgb._WHY_OPEN]
-        + cgb._RECOVERY_NOTES[BLOCK_REASON_RESTATEMENT]
-    )
+    assert line.endswith(_HELD_WHY_NOTE + cgb._RECOVERY_NOTES[BLOCK_REASON_RESTATEMENT])
 
 
 # 4. each population alone

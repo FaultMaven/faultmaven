@@ -1257,31 +1257,17 @@ def _refuse_withdrawn(
     action_id: str,
     licensed: bool,
     recorded: Optional[int] = None,
-    *,
-    route: str,
 ) -> None:
-    """The refusal of a fix withdrawn ``license_lost``: the license line while
-    it is down, else the withdrawn line with the ``route`` that registers it
-    (#3382): ``name``, its ACTION_ID now (``registers_by_name``); ``after_hold``,
-    its ACTION_ID once the revision is confirmed (a hold, and its replay,
-    register nothing by name); ``repropose``, a re-proposal, for a fix no ref
-    registers. ``recorded``, the turn the user's report was recorded at
-    (INV-49)."""
+    """The ruled refusal of a fix withdrawn ``license_lost``: the withdrawn
+    line once the license holds again, else the license line; ``recorded``,
+    the turn the user's report was recorded at (INV-49)."""
     record_decision(
         metadata,
         NoticeCode.FIX_LICENCE_REFUSED,
         variant="withdrawn" if licensed else "licence",
         subject=action_id,
-        route=route,
         **({} if recorded is None else {"recorded": recorded}),
     )
-
-
-def _withdrawn_route(case: Case, bearer: Any, *, held: bool) -> str:
-    """How a withdrawn bearer registers, for its refusal (``_refuse_withdrawn``)."""
-    if not registers_by_name(case, bearer):
-        return "repropose"
-    return "after_hold" if held else "name"
 
 
 def _license_holds(case: Case, metadata: dict[str, Any]) -> bool:
@@ -1364,42 +1350,28 @@ def upgrade_downgraded_fix(
 
 
 def registers_by_name(case: Case, action: Any) -> bool:
-    """A fix offered before its cause was established — an M5-downgraded fix
-    DIAGNOSTIC (not the 3D workaround marker), pending or retired
-    ``stale_pending``, or a SOLUTION withdrawn ``license_lost`` (#3382) —
-    whose fix no SOLUTION has registered or on offer, and no newer SOLUTION
-    bears: a ref naming its ACTION_ID registers it,
-    under its own description, on a live turn while the licence holds
-    (#3039 R2). The name is the model's; the engine never infers it from
-    wording (INV-49)."""
-    withdrawn = action.action_type == InvestigationActionType.SOLUTION and (
-        action.state,
-        action.superseded_reason,
-    ) == ("superseded", "license_lost")
-    if not (withdrawn or _downgraded_fix_bearer(action)):
+    """An M5-downgraded fix DIAGNOSTIC (not the 3D workaround marker),
+    pending or retired ``stale_pending``, whose fix no SOLUTION has registered
+    or on offer, and no newer SOLUTION bears: a ref naming its ACTION_ID
+    registers it, under its own description, on a live turn while the
+    licence holds (#3039 R2). The name is the model's; the engine never
+    infers it from wording (INV-49)."""
+    if (
+        action.action_type != InvestigationActionType.DIAGNOSTIC
+        or not action.downgrade_reason
+        or is_workaround_downgrade(action)
+        or (action.state, action.superseded_reason)
+        not in (("pending", None), ("superseded", "stale_pending"))
+    ):
         return False
     identity = fix_identity(action.description)
     actions = case.proposed_actions
-    at = next((i for i, a in enumerate(actions) if a is action), None)
-    if at is None:
-        return False  # not on the case: no ACTION_ID names it
+    at = actions.index(action)
     return not any(
         a.action_type == InvestigationActionType.SOLUTION
         and fix_identity(a.description) == identity
         and (index > at or a.state in ("pending", "accepted"))
         for index, a in enumerate(actions)
-    )
-
-
-def _downgraded_fix_bearer(action: Any) -> bool:
-    """An M5-downgraded fix DIAGNOSTIC (not the 3D workaround marker),
-    pending or retired ``stale_pending``."""
-    return (
-        action.action_type == InvestigationActionType.DIAGNOSTIC
-        and bool(action.downgrade_reason)
-        and not is_workaround_downgrade(action)
-        and (action.state, action.superseded_reason)
-        in (("pending", None), ("superseded", "stale_pending"))
     )
 
 
@@ -1772,12 +1744,7 @@ def _bearer_registers(
       re-send an earlier bundle downgraded is a report, never silence, #2256);
     - superseded registers only while the M5 license holds now (the mint
       path's predicate), and on a live turn only as a ``reproposal``: one
-      withdrawn ``license_lost`` registers by its own ACTION_ID
-      (``registers_by_name``, #3382, superseding the 2026-10-21 ruling's
-      live-turn refusal), a ref reaching it otherwise is told the route that
-      registers it (``_withdrawn_route``), and on a live turn a standing
-      accepted SOLUTION of its fix outranks it as the bearer
-      (``decide_fix_acceptance``). A decision
+      withdrawn ``license_lost`` stays refused (ruled 2026-10-21). A decision
       ``carried`` through a revision hold registers on the license whatever
       superseded it, since the hold withdraws every pending fix — except one
       withdrawn before the hold began, which ``_register_carried_fix`` refuses
@@ -1820,7 +1787,6 @@ def _bearer_registers(
             bearer.action_id,
             licensed,
             _stamp_report(case, bearer, metadata, turn, carried),
-            route=_withdrawn_route(case, bearer, held=carried),
         )
         return False
     recorded = _stamp_report(case, bearer, metadata, turn, carried)
@@ -1884,7 +1850,6 @@ def _hold_settles(
             bearer.action_id,
             _license_holds(case, metadata),
             _stamp_report(case, bearer, metadata, case.current_turn, carried=False),
-            route=_withdrawn_route(case, bearer, held=True),
         )
         return True
     return False
@@ -1976,24 +1941,9 @@ def decide_fix_acceptance(
     if named is not None and registers_by_name(case, named):
         if not _registration_justified(case, metadata):
             return None
-        withdrawn = named.action_type == InvestigationActionType.SOLUTION
-        identity = fix_identity(named.description)
-        # A fix whose licence fell (a SOLUTION of it withdrawn license_lost)
-        # was targeted at a cause that fell, and its Solution row names it:
-        # it is kinded with no named target, as its verbatim re-proposal
-        # would be (#3382). A #3039 R2 copy alone keeps its row's target.
-        fell = withdrawn or any(
-            a.action_type == InvestigationActionType.SOLUTION
-            and (a.state, a.superseded_reason) == ("superseded", "license_lost")
-            and fix_identity(a.description) == identity
-            for a in case.proposed_actions
-        )
-        if withdrawn:
-            named.target_ids, named.target_named = [], False
         leg = solution_licence_leg(case)
         upgrade_downgraded_fix(case, named, metadata, leg, licence_subject(case, leg))
-        if not fell:
-            _named_fix_target(case, named)
+        _named_fix_target(case, named)
         metadata.setdefault(FIXES_UPGRADED_BY_NAME_KEY, []).append(named.action_id)
         return named
     resolved = _resolve_fix_identity(
@@ -2016,17 +1966,6 @@ def decide_fix_acceptance(
                 _ignore_fix_report(case, metadata, "carried", turn=case.current_turn)
         return None
     bearer = _newest_fix_bearer(case, identity, fixes, licensed=bool(licensed))
-    if bearer is not None and (bearer.state, bearer.superseded_reason) == (
-        "superseded",
-        "license_lost",
-    ):
-        # On a live turn a standing registered fix outranks a newer withdrawn
-        # offer of it: naming either is a re-assertion, absorbed (#3382). A
-        # carried decision keeps its bearer: the replay registers what the
-        # hold withdrew.
-        standing = standing_fix_action(case, bearer.description)
-        if standing is not None and standing.state == "accepted":
-            bearer = standing
     if bearer is None:
         _refuse_fix_ref(case, metadata, ref, what)
         return None
@@ -2174,7 +2113,6 @@ def _register_carried_fix(
             bearer.action_id,
             licensed,
             _stamp_report(case, bearer, metadata, carried.turn, carried=True),
-            route=_withdrawn_route(case, bearer, held=True),
         )
         return None
     registers = _bearer_registers(

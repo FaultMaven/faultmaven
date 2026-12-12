@@ -518,13 +518,27 @@ def _absence_in_failed(params: dict, outcome, log) -> list:
     ]
 
 
+#: The exit every per-turn surface of the identification hold carries where
+#: it names the provenance route (#3382 Run B): the static doctrine's "When
+#: the user cannot obtain that, nothing more is asked" (``blocks.py``), so no
+#: surface asks without end. It offers no close: an insufficient-evidence close
+#: is capture-on-close only (insufficient-evidence-handling.md §5.4).
+HOLD_ASK_ONCE_EXIT = (
+    "Once the user has been asked how its state came to be and cannot say, "
+    "nothing more is asked about it: do not ask for it again; say the cause "
+    "is not established and which record would establish it"
+)
+
+
 #: Why the confirmation pool is empty, for the reasons that name roots: the
 #: record's ids each names (``CauseOutcome``) and its line (#2496).
 _EMPTY_POOL_BY_IDS = {
     PoolEmptyReason.HELD_OPEN: (
         "held_open_root_ids",
         "none can confirm the cause while what produced {ids} is open; re-send "
-        "root_is_terminal true citing how its state came to be, then re-check it.",
+        "root_is_terminal true citing how its state came to be, then re-check it. "
+        + HOLD_ASK_ONCE_EXIT
+        + ".",
     ),
     PoolEmptyReason.IDENTIFICATION_CONTESTED: (
         "contested_root_ids",
@@ -594,6 +608,7 @@ def unbound_lines(
     )
     cause_ids = ", ".join(state + cited_ids)
     cited = ", ".join(cited_ids)
+    held_route = False
     why = params["why"]
     if state:
         cause_text = f"one of {', '.join(state)} (the root cause's state)" + (
@@ -602,6 +617,8 @@ def unbound_lines(
     elif cause_ids:
         cause_text = f"one of {cause_ids} (the cited basis of the root cause)."
     elif params["pool_roots"]:
+        # The provenance route: under the hold it carries the exit (#3382).
+        held_route = outcome.cause.identification_held_open
         cause_text = (
             f"{why}; re-send root_is_terminal true citing the causal_evidence "
             "rows that show how its state came to be (RE-ROOT if a deeper "
@@ -640,6 +657,24 @@ def unbound_lines(
                 unnamed,
             )
         )
+    return _exit_once(lines, held_route)
+
+
+def _exit_once(
+    lines: list[tuple[str, list[str]]], held_route: bool
+) -> list[tuple[str, list[str]]]:
+    """The hold's ask-once exit once in the notice, on its last line (#3382):
+    the pool-roots provenance route carries it under the hold
+    (``held_route``); the held empty-pool reason carries it already; two
+    lines holding it keep only the last."""
+    if not lines:
+        return lines
+    if held_route and not any(HOLD_ASK_ONCE_EXIT in line for line, _ids in lines):
+        line, ids = lines[-1]
+        lines[-1] = (f"{line} {HOLD_ASK_ONCE_EXIT}.", ids)
+    exit_ = f" {HOLD_ASK_ONCE_EXIT}."
+    for index, (line, ids) in enumerate(lines[:-1]):
+        lines[index] = (line.replace(exit_, ""), ids)
     return lines
 
 
@@ -812,28 +847,13 @@ def recorded_change_clause(subject: str, turn: int) -> str:
 
 def _licence_refused_line(params: dict, subject: str) -> str:
     if params["variant"] == "withdrawn":
-        withdrawn = (
-            f"SYSTEM: 'solution_accepted' was not registered: the fix it names "
-            f"is {subject}, withdrawn while its root cause was not established."
-        )
-        route = params.get("route", "repropose")
-        if route == "name":
-            return (
-                f"{withdrawn} The cause is established now: if the user carried "
-                f"out the fix, set solution_accepted with accepted_action_ref "
-                f"{subject}, which registers it as the fix."
-            )
-        if route == "after_hold":
-            return (
-                f"{withdrawn} A fix registers by its ACTION_ID only on a turn "
-                "after the revised statement is confirmed, never through the "
-                "revision: if the user carried it out, set solution_accepted "
-                f"with accepted_action_ref {subject} then."
-            )
         return (
-            f"{withdrawn} If the user carried it out, re-propose it, with its "
-            "description unchanged, as a SolutionToAdd and set "
-            "solution_accepted with accepted_action_ref new_index_N naming it."
+            f"SYSTEM: 'solution_accepted' was not registered: {subject} was "
+            "withdrawn while its root cause was not established, and a withdrawn "
+            "fix does not register by its ACTION_ID. If the user carried it out, "
+            "re-propose it, with its description unchanged, as a SolutionToAdd "
+            "and set solution_accepted with accepted_action_ref new_index_N "
+            "naming it."
         )
     if params["variant"] == "downgraded":
         return (

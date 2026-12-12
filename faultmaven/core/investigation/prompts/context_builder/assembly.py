@@ -44,7 +44,6 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     InvestigationActionType,
     InvestigationStage,
-    fix_identity,
     is_workaround_downgrade,
     unregistered_reported_changes,
 )
@@ -101,25 +100,13 @@ USER_CHANGES_RULE = (
 
 #: The standing line that names the registration path once the cause is
 #: established (INV-49: the engine never promotes a recorded change): by its
-#: ACTION_ID (``registers_by_name``, #3039 R2; a SOLUTION withdrawn
-#: ``license_lost`` included, #3382, superseding the 2026-10-21 ruling), else,
-#: for a recorded SOLUTION no ref registers, the re-proposal.
+#: ACTION_ID (``registers_by_name``, #3039 R2), else, for a recorded SOLUTION a
+#: ref cannot register (withdrawn, ruled 2026-10-21), the re-proposal.
 USER_CHANGES_REGISTER_LINE = (
     "The root cause is established now. If a change recorded above as not a "
     "fix is the fix of that cause, register it: set solution_accepted with "
     "accepted_action_ref naming its ACTION_ID, and leave accepted_fix_reported_in "
     "unset: its report is on record at its turn."
-)
-#: The register route while a revision awaits confirmation: a hold turn, and
-#: its replay, register nothing by name (#3382). One wording for
-#: ``<withdrawn_fixes>``, the ``<user_changes>`` register line and the
-#: IF_CARRIED_OUT cue.
-AFTER_HOLD_REGISTER_LINE = (
-    "A revised statement awaits confirmation, and no fix registers until it "
-    "is confirmed: when the user reports carrying one out, set "
-    "solution_accepted with accepted_action_ref naming its ACTION_ID now, "
-    "and the report is kept. After the confirmation the fix registers, or "
-    "is listed to be named again."
 )
 USER_CHANGES_REPROPOSE_LINE = (
     "The root cause is established now. If a SOLUTION recorded above as not a "
@@ -135,89 +122,6 @@ def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
     return outcome is not None and outcome.cause.identification_leg is not None
 
 
-#: What the ``<withdrawn_fixes>`` block names itself as to the narration
-#: fold, and at most how many fixes it names, the newest (#3382).
-_WITHDRAWN_FIXES = "withdrawn fixes"
-WITHDRAWN_FIXES_MAX = 3
-
-
-def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
-    """``<withdrawn_fixes>`` (#3382, Run A): the SOLUTIONs withdrawn
-    ``license_lost`` that a ref registers by name (``registers_by_name``) and
-    the user has not reported carrying out (one reported is a
-    ``<user_changes>`` row, under its register line). Nothing else renders
-    them, so a user's "done" for one had no ACTION_ID to name. Each by id and
-    description, cut as ``<user_changes>`` cuts it, with the route the
-    IF_CARRIED_OUT cue gives a downgraded fix: it registers once the record
-    names a cause, and is recorded until then; during a revision hold, a
-    report is kept now and the fix registers after the confirmation, or is
-    listed to be named again. A fix reported on itself, through a newer
-    bearer (its downgraded copy), or carried on the hold is left out."""
-    actions = case.proposed_actions or []
-    revision = pending_revision(case)
-    carried = {b.held_fix for b in revision.staged if b.held_fix} if revision else set()
-
-    def reported(at: int, action: Any) -> bool:
-        """The user reported this fix: on this action, through a newer
-        bearer of it (its downgraded copy, a <user_changes> row), or on a
-        hold bundle carrying it (#3382)."""
-        identity = fix_identity(action.description)
-        return (
-            action.reported_done_in_turn is not None
-            or identity in carried
-            or any(
-                b.reported_done_in_turn is not None
-                and fix_identity(b.description) == identity
-                and (
-                    b.action_type == InvestigationActionType.SOLUTION
-                    or (b.downgrade_reason and not is_workaround_downgrade(b))
-                )
-                for b in actions[at + 1 :]
-            )
-        )
-
-    withdrawn = [
-        a
-        for at, a in enumerate(actions)
-        if a.action_type == InvestigationActionType.SOLUTION
-        and not reported(at, a)
-        and registers_by_name(case, a)
-    ]
-    if not withdrawn:
-        return ""
-    shown = withdrawn[-WITHDRAWN_FIXES_MAX:]
-    lines = ["<withdrawn_fixes>"]
-    if len(withdrawn) > len(shown):
-        lines.append(f"[... {len(withdrawn) - len(shown)} earlier omitted ...]")
-    for action in shown:
-        text = " ".join((action.description or "").split())
-        if len(text) > USER_CHANGE_DESCRIPTION_CHARS:
-            text = text[: USER_CHANGE_DESCRIPTION_CHARS - 3] + "..."
-        lines.append(
-            f"- {action.action_id} (proposed turn {action.proposed_in_turn}): {text}"
-        )
-    lines.append(
-        "Withdrawn when proposed, because the root cause was not established then."
-    )
-    if pending_revision(case) is not None:
-        lines.append(AFTER_HOLD_REGISTER_LINE)
-    elif _record_names_a_cause(fold, _WITHDRAWN_FIXES):
-        lines.append(
-            "The root cause is established now: when the user reports carrying "
-            "one out, set solution_accepted with accepted_action_ref naming its "
-            "ACTION_ID, which registers it as the fix."
-        )
-    else:
-        lines.append(
-            "When the user reports carrying one out, set solution_accepted with "
-            "accepted_action_ref naming its ACTION_ID: the report is recorded as "
-            "carried out (<user_changes>); it registers no fix until the root "
-            "cause is established."
-        )
-    lines.append("</withdrawn_fixes>")
-    return "\n".join(lines)
-
-
 def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
     """The ``<pending_action>`` cue for a downgraded action (INV-49): how a
     report of carrying it out is put on record. A downgraded workaround is
@@ -231,8 +135,6 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
             "(<user_changes>); it registers no mitigation\n"
         )
     if registers_by_name(case, action) and _record_names_a_cause(fold, _PENDING_ACTION):
-        if pending_revision(case) is not None:
-            return f"IF_CARRIED_OUT: {AFTER_HOLD_REGISTER_LINE}\n"
         return (
             "IF_CARRIED_OUT: the root cause is established now: when the user "
             "reports carrying this out, set solution_accepted, with "
@@ -358,11 +260,7 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     ]
     if by_name and _record_names_a_cause(fold, _USER_CHANGES):
         if any(by_name):
-            lines.append(
-                USER_CHANGES_REGISTER_LINE
-                if pending_revision(case) is None
-                else AFTER_HOLD_REGISTER_LINE
-            )
+            lines.append(USER_CHANGES_REGISTER_LINE)
         if not all(by_name):
             lines.append(USER_CHANGES_REPROPOSE_LINE)
     lines.append("</user_changes>")
@@ -1491,10 +1389,7 @@ def build_investigation_context(
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"
     declined, held = relief_declined_line(case), held_relief_line(case)
-    withdrawn = withdrawn_fixes_block(case, narration_fold)
-    pending_action_str = "\n".join(
-        filter(None, [pending_action_str, declined, held, withdrawn])
-    )
+    pending_action_str = "\n".join(filter(None, [pending_action_str, declined, held]))
     changes = user_changes_block(case, narration_fold)
     if changes:
         pending_action_str = (
