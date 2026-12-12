@@ -948,6 +948,61 @@ def test_a_fuzz_loss_is_classed_or_unclassed(text, main, head, only_from, classe
     assert found == classes
 
 
+def _parts(*parts: str):
+    """A stub grammar: it covers each of ``parts`` where it first occurs."""
+
+    def read(text: str) -> list:
+        return [_at(text, part) for part in parts if part in text]
+
+    return read
+
+
+#: ``between values`` rows (#3379): a text, what main covers, what head
+#: covers, and whether the loss is the class. Main's stub covers its run only
+#: through the two values' own text, unless a value of its own lies between
+#: them (`-pS3cret`, `password=q9`), which it reads with the two masked.
+_BETWEEN_ROWS = [
+    ("mysql -pA1 x y -pB2", ["A1 x y -pB2"], ["A1", "B2"], True),
+    ("mysql -pA1 -pS3cret -pB2", ["A1 -pS3cret -pB2", "S3cret"], ["A1", "B2"], False),
+    ("mysql -pA1 password=q9 -pB2", ["A1 password=q9 -pB2", "q9"], ["A1", "B2"], False),
+    ("mysql -pA1 x y", ["A1 x y"], ["A1"], False),  # no span after
+    ("mysql x y -pB2", ["x y -pB2"], ["B2"], False),  # no span before
+    ("mysql -pA1 x\ny -pB2", ["A1 x", "y -pB2"], ["A1", "B2"], False),  # a newline
+    # Past a `\`-newline the second span is on the same logical line.
+    ("mysql -pA1 x \\\ny -pB2", ["A1 x \\\ny -pB2"], ["A1", "B2"], True),
+    ("mysql -pA1 x \\\r\ny -pB2", ["A1 x \\\r\ny -pB2"], ["A1", "B2"], True),
+]
+
+
+@pytest.mark.parametrize("text, main, head, joined", _BETWEEN_ROWS)
+def test_a_join_between_two_values_is_between_values(text, main, head, joined):
+    """``between values`` (#3379): the lost run lies between two of head's
+    spans on its logical line, and main covers none of it with those two
+    masked."""
+    read_base, read_head = _parts(*main), _parts(*head)
+    old, new = read_base(text), read_head(text)
+    gone = covered(old) - covered(new)
+    assert gone
+    found = grammar_bar.loss_classes(
+        secret_patterns, text, old, new, gone, read_base, read_head
+    )
+    assert found == (["between values"] if joined else [])
+
+
+@pytest.mark.parametrize(
+    "text, at, start",
+    [
+        ("a\nb", 2, 2),
+        ("a \\\nb", 4, 0),
+        ("a \\\r\nb \\\nc", 9, 0),
+        ("a\nb \\\nc", 6, 2),
+        ("a \\\n\nb", 5, 5),
+    ],
+)
+def test_a_logical_line_runs_back_over_continuations(text, at, start):
+    assert grammar_bar._logical_start(text, at) == start
+
+
 def test_an_unclassed_fuzz_loss_fails_the_diff(capsys):
     """In a fuzz family (``classed``) an unclassed loss fails the run and is
     printed UNCLASSED; a classed one is printed with its class and does not."""

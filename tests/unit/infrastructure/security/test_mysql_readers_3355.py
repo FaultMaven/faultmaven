@@ -26,7 +26,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     find_redaction_spans,
     redact_spans,
 )
-from tests.eval.secret_grammar.grammar_bar import _commands, loss_classes
+from tests.eval.secret_grammar.grammar_bar import _commands, _esc, loss_classes
 from tests.unit.infrastructure.security.grammar_corpus import (
     covered,
     failing_shapes,
@@ -229,6 +229,100 @@ def test_an_l_c_row_is_a_closed_value_past_an_unpaired_quote(name, text, pinned)
 
     classes = loss_classes(secret_patterns, text, old, new, gone, unread, unread)
     assert classes == ["closed value past an unpaired quote"]
+
+
+#: Continued rows (#3379), each classed against main's pinned readings
+#: (d011022d1), the same in both sets, at JSON depths 0-2: the text itself
+#: (``main``), the text with head's two values masked (``plain``) and each
+#: suffix the word-end class reads, by its offset. A text not pinned fails.
+#: ``between values`` (the F2 rows): main covers the run between two values
+#: this reading reads whole only through the values' own text, a join its
+#: masked rounds form; with the two masked it covers none of the run, and no
+#: value character is lost. ``word-end limit`` and nothing else (the `Q r`
+#: and `Z]` rows): main reads the value from an earlier client on the
+#: logical line, across a `\`-newline, and still covers it with head's
+#: values masked, or head reads no value after it.
+_CONTINUED = {
+    "F2": 'mysql \\"-p \\"-p -p$(cat \\\\\\n/x) -p\\"Q r\\"',
+    "F2 crlf": 'mysql \\"-p \\"-p -p$(cat \\\\\\r\\n/x) -p\\"Q r\\"',
+    "F2 raw": 'mysql "-p "-p -p$(cat /x) -p"Q \\\nr"',
+    "Q r": '"x -p[REDACTED] mysqldump root mysql">out "select \\\r\n1" " -p"Q r" \'',
+    "Z]": (
+        'x mysql"<x \\\r\nmysql">out -pZ] x" -p\'no way\' password=y mysql">out "-p'
+    ),
+}
+_CONTINUED_MAIN = {
+    ("F2", 0): {"main": [(10, 39)], "plain": [(10, 15)]},
+    ("F2", 1): {"main": [(12, 48)], "plain": [(12, 19)]},
+    ("F2", 2): {"main": [(16, 66)], "plain": [(16, 27)]},
+    ("F2 crlf", 0): {"main": [(10, 41)], "plain": [(10, 15)]},
+    ("F2 crlf", 1): {"main": [(12, 51)], "plain": [(12, 19)]},
+    ("F2 crlf", 2): {"main": [(16, 71)], "plain": [(16, 27)]},
+    ("F2 raw", 0): {"main": [(9, 30)], "plain": [(9, 13)]},
+    ("F2 raw", 1): {"main": [(10, 39)], "plain": [(10, 15)]},
+    ("F2 raw", 2): {"main": [(12, 48)], "plain": [(12, 19)]},
+    ("Q r", 0): {"main": [(61, 64)], 31: [], 16: [(45, 48)]},
+    ("Z]", 0): {
+        "main": [(27, 29), (36, 42), (53, 54)],
+        2: [(25, 27), (34, 40), (51, 52)],
+        14: [(13, 15), (39, 40)],
+        "plain": [(27, 29), (36, 42), (53, 54)],
+    },
+    ("Z]", 1): {
+        "main": [(32, 34), (42, 48), (59, 60)],
+        2: [(30, 32), (40, 46), (57, 58)],
+        18: [(14, 16), (41, 42)],
+        "plain": [(32, 34), (42, 48), (59, 60)],
+    },
+    ("Z]", 2): {
+        "main": [(40, 42), (52, 58), (69, 70)],
+        2: [(38, 40), (50, 56), (67, 68)],
+        24: [(16, 18), (45, 46)],
+        "plain": [(40, 42), (52, 58), (69, 70)],
+    },
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("row, depth", sorted(_CONTINUED_MAIN))
+def test_a_continued_row_is_its_class(name, row, depth):
+    patterns, pins = _SETS[name], _CONTINUED_MAIN[(row, depth)]
+    text = _esc(_CONTINUED[row], depth)
+
+    def main(t):
+        if t == text:
+            return _spans(pins["main"])
+        if len(t) == len(text):
+            return _spans(pins["plain"])
+        assert text.endswith(t)
+        return _spans(pins[len(text) - len(t)])
+
+    def head(t):
+        return find_redaction_spans(t, patterns)
+
+    old, new = main(text), head(text)
+    gone = covered(old) - covered(new)
+    assert gone
+    want = "between values" if row.startswith("F2") else "word-end limit"
+    assert loss_classes(secret_patterns, text, old, new, gone, main, head) == [want]
+
+
+#: The stop rule (``_UNPAIRED_QUOTE``): a `"` that closes past a
+#: `\`-newline is not unpaired, so the decoded level's read stops at it, as
+#: main's does, and `password=y` and `Q r` stay covered. a76b18afe's regex,
+#: which called that quote unpaired, loses 10 characters here. Main's spans
+#: (d011022d1) at JSON depths 0-2, the same in both sets.
+_STOP_RULE = 'x mysql\\"<x \\"-p password=y\\\\\\n-p\\"Q r\\"'
+_STOP_RULE_MAIN = [[(16, 38)], [(20, 47)], [(28, 65)]]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_a_quote_closing_past_a_continuation_stops_the_read(name, depth):
+    patterns, text = _SETS[name], _esc(_STOP_RULE, depth)
+    main = _spans(_STOP_RULE_MAIN[depth])
+    assert covered(main) - covered(find_redaction_spans(text, patterns)) == set()
+    assert failing_shapes(text, patterns, redact_spans) == []
 
 
 #: A run through an unclosed escaped quote, on a line at two escape depths

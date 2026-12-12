@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "66b47a1522de2a7188b1a30084b12fcd2cdc6d17 fix(investigation): M5 is judged on the cause the turn ends with (#3039 R1) (#3378)",
+ "base": "d011022d19c5944fc89aed12389a610b5b529c9c feat(investigation): a registration can name the reported change it registers (#3039 R2) (#3380)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "3046a4c90ff958ddac3ed93e4ed01685b79c9e033f26c218a07c0519fc2f8b18",
+ "gate_source": "33b68733253ab37dc6f18a6b3b01f46e82f0e6d704f69a8d0e5b59f6ae984fa1",
  "per_context": {
   "atslash": {
    "16": 255,
