@@ -31,6 +31,7 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
 )
 from faultmaven.core.investigation.progress_monitor import ProgressMonitor
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
+    _if_carried_out,
     _withdrawn_fixes_line,
 )
 from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
@@ -92,19 +93,30 @@ def _run_a():
 
 
 def _ids_reaching_the_model(case) -> dict:
-    """Each fix identity's ids the prompt shows: the one ``<pending_action>``
-    shows, the ``<user_changes>`` rows shown, and ``<withdrawn_fixes>``."""
+    """Each fix identity's ids the prompt shows with a way to register them:
+    the ``<pending_action>`` action when its cue registers a fix (read from
+    the rendered cue), the ``<user_changes>`` rows shown that carry the
+    block's register or re-propose line, and ``<withdrawn_fixes>``."""
     reached: dict = {}
+    fold = NarrationFold(case)
+    shown = []
     selected = shown_pending_action(case)
-    shown = [selected] if selected is not None else []
-    shown += [a for _turn, a, _registered in shown_user_changes(case)[0]]
-    line = _withdrawn_fixes_line(case, NarrationFold(case))
+    if selected is not None and (
+        selected.action_type == _SOL
+        or "registers it as the fix" in _if_carried_out(case, selected, fold)
+    ):
+        shown.append(selected)
+    shown += [
+        a
+        for _turn, a, _registered in shown_user_changes(case)[0]
+        if carries_fix_route(a)
+    ]
+    line = _withdrawn_fixes_line(case, fold)
     shown += [a for a in case.proposed_actions if a.action_id in line]
     for action in shown:
-        if carries_fix_route(action):
-            reached.setdefault(fix_identity(action.description), set()).add(
-                action.action_id
-            )
+        reached.setdefault(fix_identity(action.description), set()).add(
+            action.action_id
+        )
     return reached
 
 
@@ -120,18 +132,12 @@ def _expects_one(case) -> set:
         for a in case.proposed_actions
         if a.state == "accepted" and a.action_type == _SOL
     }
-    declined = {
-        fix_identity(a.description)
-        for a in case.proposed_actions
-        if a.state == "rejected"
-    }
     return {
         identity
         for identity, bearers in solutions.items()
         if bearers[-1].superseded_reason == "license_lost"
         and bearers[-1].state == "superseded"
         and identity not in accepted
-        and identity not in declined
     }
 
 
@@ -264,9 +270,12 @@ def _shape_reported_workaround_same_words(case):
     _withdrawn(case, turn=5)
 
 
-def _shape_declined_copy(case):
-    _withdrawn(case)
-    _act(case, _DIAG, proposed_in_turn=4, state="rejected", downgrade_reason="M5")
+def _shape_copy_selected_but_shadowed_by_the_withdrawal(case):
+    """An M5 copy proposed the same turn, before the SOLUTION: it is the
+    pending action shown, but the newer SOLUTION bears its fix, so its cue
+    registers no fix (round 6)."""
+    _act(case, _DIAG, proposed_in_turn=3, downgrade_reason="M5")
+    _withdrawn(case, turn=3)
 
 
 _SHAPES = [
@@ -287,7 +296,7 @@ _SHAPES = [
     _shape_declined_relief_same_words,
     _shape_accepted_mitigation_same_words,
     _shape_reported_workaround_same_words,
-    _shape_declined_copy,
+    _shape_copy_selected_but_shadowed_by_the_withdrawal,
 ]
 
 
@@ -449,9 +458,3 @@ def test_a_same_wording_relief_does_not_hide_the_fix(shape):
     case = _identified()
     shape(case)
     assert len(unshown_withdrawn_fixes(case)) == 1
-
-
-def test_a_fix_the_user_declined_is_not_named():
-    case = _identified()
-    _shape_declined_copy(case)
-    assert unshown_withdrawn_fixes(case) == []
