@@ -392,3 +392,197 @@ def test_may_match_clears_only_escaped_text_with_no_span(name):
     url = NESTED[3][0]
     assert not secret_patterns._may_match_raw(url, patterns)
     assert may_match(url, patterns)
+
+
+# --- #3355: two decoded values on one line -----------------------------------
+
+
+def _escaped(text: str, depth: int) -> str:
+    """``text`` held as a JSON string body ``depth`` times."""
+    for _ in range(depth):
+        text = json.dumps(text)[1:-1]
+    return text
+
+
+#: A decoded value cut at a JSON ``\n`` (``;x``) masks ``-p``'s quote: read
+#: all at once, ``'correct horse`` was left in clear and ``db'`` taken.
+_CUT = "mysql " + BS + '"secret' + BS + '": ;x -p' + "'correct horse" + BS + "ndb'"
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize(
+    "depth,spans",
+    [(0, [(18, 20), (23, 41)]), (1, [(22, 24), (27, 46)]), (2, [(30, 32), (35, 56)])],
+)
+def test_a_value_after_a_cut_decoded_value_is_read_whole(name, depth, spans):
+    """The ``-p`` value whole, its closing quote clear, at each depth."""
+    text = _escaped(_CUT, depth)
+    found = find_redaction_spans(text, _SETS[name])
+    assert [(s.start, s.end) for s in found] == spans
+
+
+#: Twenty cut values on one line; then after a decoded-only value, which shifts
+#: each one's place on the line by one; then with a third decoded value
+#: between ``;x`` and ``-p``.
+_PASSWORD = "x " + BS + '"password' + BS + '": ' + BS + '"hunter2abc' + BS + '" '
+_THIRD = _CUT.replace(";x -p", ";x " + BS + '"token' + BS + '": zz9 -p')
+_MANY = {
+    "aligned": " ".join([_CUT] * 20),
+    "shifted": _PASSWORD + " ".join([_CUT] * 20),
+    "third": " ".join([_THIRD] * 20),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1])
+@pytest.mark.parametrize("row", sorted(_MANY))
+def test_every_value_after_a_cut_decoded_value_on_a_line_is_read(name, depth, row):
+    """Every copy's ``correct horse``, however many share the line."""
+    text = _escaped(_MANY[row], depth)
+    covered = _covered(find_redaction_spans(text, _SETS[name]), text)
+    starts = [m.start() for m in re.finditer("correct horse", text)]
+    assert len(starts) == 20
+    assert [at for at in starts if not set(range(at, at + 13)) <= covered] == []
+
+
+def _blocked(*values: tuple[str, str]) -> str:
+    """``_CUT`` with ``;x`` then each of ``values`` (a key and its value)
+    before ``-p``: a blocker apiece the cut value's quote must not mask."""
+    keyed = "".join(BS + '"' + key + BS + '": ;' + v + " " for key, v in values)
+    return _CUT.replace(";x -p", ";x " + keyed + "-p")
+
+
+#: Three and four blockers before ``-p``; then one decoded value ahead of
+#: three blockers, and ten mixed copies on one line, raw values among them.
+_B3 = _blocked(("token", "y"), ("password", "z"))
+_B4 = _blocked(("token", "y"), ("password", "z"), ("api_key", "w"))
+_RAW = "token=abc123def " + _CUT
+_BLOCKED = {
+    "four blockers": (" ".join([_B4] * 8), 8),
+    "a value, then three blockers": (_PASSWORD + " ".join([_B3] * 8), 8),
+    "mixed": (
+        " ".join([_CUT, _B3, _THIRD, _RAW, _B4, _CUT, _B3, _B4, _THIRD, _CUT]),
+        10,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("row", sorted(_BLOCKED))
+def test_a_cut_value_is_read_whole_behind_blockers(name, depth, row):
+    """Every copy's ``correct horse``: the read cut at a line break is written
+    after the blockers' values settle, so it cannot cut ``-p``'s quote."""
+    base, copies = _BLOCKED[row]
+    text = _escaped(base, depth)
+    covered = _covered(find_redaction_spans(text, _SETS[name]), text)
+    starts = [m.start() for m in re.finditer("correct horse", text)]
+    assert len(starts) == copies
+    assert [at for at in starts if not set(range(at, at + 13)) <= covered] == []
+
+
+#: The seed-6 critique text, where a staged-only reading lost ``\\\",[path]``.
+_SEED_6 = (
+    "- db_password: =3306:3306'yes" + BS * 6 + "n<PASSWORD_ab12>]" + BS * 3
+    + '"sh -c ' + BS * 3 + '"api_key: ' + BS * 3 + '" [REDACTED:password]&str)'
+    + BS * 3 + '"]{' + BS * 3 + '"password: ' + BS * 3 + '" 3306:3306['
+    + "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij $(cat" + BS * 3 + '",[path] }'
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_the_seed_6_text_keeps_its_path_covered(name):
+    """Its 11 characters ending in ``[path]`` stay covered."""
+    at = _SEED_6.index("[path]") - 5
+    covered = _covered(find_redaction_spans(_SEED_6, _SETS[name]), _SEED_6)
+    assert set(range(at, at + 11)) <= covered
+
+
+def _settles_a_round(text: str, patterns, monkeypatch) -> list:
+    """The ``_settle`` calls on ``text`` in each decoded round of ``_find``."""
+    rounds: list = []
+    settle, decode = secret_patterns._settle, secret_patterns._decoded_candidates
+
+    def settled(on, *args):
+        if on is text and rounds:
+            rounds[-1] += 1
+        return settle(on, *args)
+
+    def decoded(view, patterns, level):
+        if level == 0:
+            rounds.append(0)
+        return decode(view, patterns, level)
+
+    monkeypatch.setattr(secret_patterns, "_settle", settled)
+    monkeypatch.setattr(secret_patterns, "_decoded_candidates", decoded)
+    rest = secret_patterns._without_added(patterns)[1]
+    assert secret_patterns._find(text, rest, 0)
+    return rounds
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_one_decoded_value_a_line_is_read_once(name, monkeypatch):
+    """No candidate is cut at a line break: one settle a round that adds."""
+    line = '{"log":"token=a,' + BS + '"password' + BS + '": ' + BS + '"b' + BS + '"}'
+    text = "\n".join([line] * 3)
+    assert _settles_a_round(text, _SETS[name], monkeypatch) == [1, 0]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_a_cut_value_beside_another_settles_after_it(name, monkeypatch):
+    """``;x`` settles first, then the cut ``'correct``, still uncovered."""
+    assert _settles_a_round(_CUT, _SETS[name], monkeypatch)[0] == 2
+
+
+@pytest.mark.parametrize(
+    "body,late",
+    [
+        ("'correct", True),
+        (BS * 3 + '"correct horse', True),
+        ("'x", True),
+        (";x", False),
+        ("'correct horse'", False),
+        (BS + '"hunter2abc' + BS + '"', False),
+        ("", False),
+    ],
+)
+def test_a_late_read_opens_with_a_quote_it_never_closes(body, late):
+    """Past its backslashes, a quote first and no second of it."""
+    text = "mysql " + body + " db"
+    candidate = (6, -(6 + len(body)), 0, "PASSWORD", True)
+    assert secret_patterns._left_open(text, candidate) is late
+
+
+#: The named limits. A value whose enabler is itself cut (``'x``): the
+#: round's cut reads are written together, so ``-p``'s read is not whole.
+#: A ``'``-quoted value with a JSON newline: no view pairs its quotes.
+_OPEN_ENABLER = (
+    "mysql " + BS + '"secret' + BS + '": ' + "'x -p" + BS + '"correct horse'
+    + BS + "ndb" + BS + '"'
+)  # fmt: skip
+_U0027 = _CUT.replace("'", BS + "u0027")
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_a_value_whose_enabler_is_cut_is_the_named_limit(name, depth):
+    """Beside a whole copy of ``_CUT``, the limit row's `` horse`` is clear."""
+    text = _escaped(_CUT + " " + _OPEN_ENABLER, depth)
+    covered = _covered(find_redaction_spans(text, _SETS[name]), text)
+    first, second = [m.start() for m in re.finditer("correct horse", text)]
+    assert set(range(first, first + 13)) <= covered
+    assert set(range(second, second + 7)) <= covered
+    assert not set(range(second + 7, second + 13)) & covered  # " horse"
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize(
+    "depth,spans",
+    [(0, [(18, 20), (23, 36)]), (1, [(22, 24), (27, 41)]), (2, [(30, 32), (35, 51)])],
+)
+def test_a_u0027_quoted_value_cut_at_a_newline_is_the_named_limit(name, depth, spans):
+    """Read to its first word, main's spans: `` horse`` and on stay clear."""
+    text = _escaped(_U0027, depth)
+    assert _U0027.count(BS + "u0027") == 2
+    found = find_redaction_spans(text, _SETS[name])
+    assert [(s.start, s.end) for s in found] == spans

@@ -262,6 +262,9 @@ A command-line flag (`--password value`) is a key only when the word holding the
 
 - Where a text holds a JSON-escaped quote (`\"`), each JSON string literal holding one (JSON held in JSON) is decoded and read the same way, its own literals in turn, `_DECODED_LEVELS` (4) deep (#3212); what it finds is redacted on the raw characters, whole escapes. A run with only `\/`, `\n` or a path's backslashes is not decoded.
 - It only adds: a value the raw reading over-reads is still over-read, and an escaped and an unescaped copy of one value take different keyed placeholders.
+- A decoded value cut at a line break, its quote left open, is written after the round's other values settle, and only where they leave it uncovered (#3355): written with them, it would mask text a read under their marks takes whole (`mysql \"secret\": ;x -p'correct horse\ndb'`, where `;x` masked makes the line a command and `'correct` alone would cut `-p`'s quote).
+- **Named limit:** the cut values of a round are written together. Where the value that enables a read is itself cut that way, the read is not taken whole: in `mysql \"secret\": 'x -p\"correct horse\ndb\"` the enabling value is `'x`, and ` horse` stays in clear at depths 0-2, in every copy on a line.
+- **Named limit:** a quoted `-p` value holding a JSON newline whose quotes are written as `\u` escapes (`-p\u0027correct horse\ndb\u0027`) is read to its first word, as main reads it (#3355).
 - **Pinned by:** `test_decoded_reading_3212.py`.
 
 #### The swallowed-key view
