@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "d011022d19c5944fc89aed12389a610b5b529c9c feat(investigation): a registration can name the reported change it registers (#3039 R2) (#3380)",
+ "base": "b72b07b7d37fcd73d4fd38f80104bc4426068899 fix(security): a decoded value cut at a JSON newline no longer masks the raw read (#3355) (#3381)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "20bb34050f8807ec06b9956bb013966a63bf9a457040bd9618299f577f790442",
+ "gate_source": "e49a68338dc026a2836fa6f73da67fa7b7be753d9027ee7cd80857a6dbb1418c",
  "per_context": {
   "atslash": {
    "16": 255,
