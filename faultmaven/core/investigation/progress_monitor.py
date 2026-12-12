@@ -448,7 +448,7 @@ class ProgressMonitor:
         withdrawn = unshown_withdrawn_fixes(case)
         if not withdrawn or cause_identification_leg(case) is None:
             return None
-        return withdrawn_fix_route(withdrawn)
+        return withdrawn_fix_route(withdrawn, limit=1)
 
     @staticmethod
     def _held_open_pending_text(case: Case, milestone_name: str) -> Optional[str]:

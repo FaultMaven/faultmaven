@@ -1357,29 +1357,21 @@ def shown_user_changes(case: Case) -> tuple[list, int]:
     return rows[omitted:], omitted
 
 
-#: At most this many withdrawn fixes are named, the newest (#3382); each
-#: description collapsed and cut, as ``<user_changes>`` does.
+#: At most this many withdrawn fixes are named in ``<withdrawn_fixes>``, the
+#: newest (#3382); a feedback line names the newest one. Each description is
+#: whole: a re-proposal registers by its exact text (``fix_identity``), so a
+#: route that needs the text never shows part of it; a cap omits a fix whole.
 WITHDRAWN_FIXES_MAX = 3
-WITHDRAWN_FIX_DESCRIPTION_CHARS = 300
 
 
-def carries_fix_route(action: Any) -> bool:
-    """A ``<user_changes>`` row gives the model a way to register its fix: a
-    SOLUTION, or a fix M5 downgraded to a DIAGNOSTIC (not a workaround), each
-    carrying the block's register or re-propose line. A MITIGATION, or a
-    workaround downgrade, with the same words gives none."""
-    return action.action_type == InvestigationActionType.SOLUTION or (
-        action.action_type == InvestigationActionType.DIAGNOSTIC
-        and bool(action.downgrade_reason)
-        and not is_workaround_downgrade(action)
-    )
-
-
-def pending_carries_fix_route(case: Case, action: Any) -> bool:
-    """The ``<pending_action>`` cue gives the model a way to register the
-    action's fix: a SOLUTION (``solution_accepted``), or a downgraded fix a
-    ref registers by name (``registers_by_name``, the predicate the cue's
-    IF_CARRIED_OUT line reads); any other cue registers no fix."""
+def shows_fix_route(case: Case, action: Any) -> bool:
+    """The renderer showing ``action`` (``<pending_action>`` or a
+    ``<user_changes>`` row) gives the model a way to register its fix: a
+    SOLUTION (``solution_accepted``, or the block's re-propose line, written
+    for an unregistered SOLUTION row), or a downgraded fix a ref registers by
+    name (``registers_by_name``: the cue's IF_CARRIED_OUT line, the block's
+    register line). Any other action, a MITIGATION or a workaround with the
+    fix's words included, gives none."""
     return action.action_type == InvestigationActionType.SOLUTION or registers_by_name(
         case, action
     )
@@ -1391,21 +1383,22 @@ def unshown_withdrawn_fixes(case: Case) -> list:
     withdrawn before its cause was established; a SOLUTION superseded by a
     re-proposal is the model's own replacement, and names nothing), and no
     action bearing it is shown to the model this turn with a way to register
-    it (the one ``<pending_action>`` shows, by ``pending_carries_fix_route``;
-    the ``<user_changes>`` rows shown, by ``carries_fix_route``) nor
-    registered as a fix (an accepted SOLUTION). Read from the renderers' own
-    selections and route lines, never guessed from action states. Each the
-    newest withdrawal's id, in withdrawal order. Callers decide whether the
-    licence holds."""
+    it (``shows_fix_route``: the one ``<pending_action>`` shows, the
+    ``<user_changes>`` rows shown) nor registered as a fix (an accepted
+    SOLUTION). Read from the renderers' own selections and route lines,
+    never guessed from action states. A route that needs a fix's exact text
+    shows the whole text (``withdrawn_fix_route``, ``<user_changes>``). Each
+    the newest withdrawal's id, in withdrawal order. Callers decide whether
+    the licence holds."""
     actions = case.proposed_actions or []
     rows, _omitted = shown_user_changes(case)
     shown = {
         fix_identity(a.description)
         for _turn, a, _registered in rows
-        if carries_fix_route(a)
+        if shows_fix_route(case, a)
     }
     selected = shown_pending_action(case)
-    if selected is not None and pending_carries_fix_route(case, selected):
+    if selected is not None and shows_fix_route(case, selected):
         shown.add(fix_identity(selected.description))
     shown |= {
         fix_identity(a.description)
@@ -1426,18 +1419,16 @@ def unshown_withdrawn_fixes(case: Case) -> list:
     return sorted(named, key=lambda a: a.superseded_in_turn or 0)
 
 
-def withdrawn_fix_route(actions: list) -> str:
+def withdrawn_fix_route(actions: list, limit: int = WITHDRAWN_FIXES_MAX) -> str:
     """The sentence naming ``actions`` (``unshown_withdrawn_fixes``, the
-    newest ``WITHDRAWN_FIXES_MAX``) and how one is offered or registered
-    again: a ref to it never registers it (ruled 2026-10-21), a re-proposal
-    does, dated to the user's report when it was their previous message. It
-    claims nothing about the cause."""
-    shown = actions[-WITHDRAWN_FIXES_MAX:]
+    newest ``limit``, each description whole) and how one is offered or
+    registered again: a ref to it never registers it (ruled 2026-10-21), a
+    re-proposal does, dated to the user's report when it was their previous
+    message. It claims nothing about the cause."""
+    shown = actions[-limit:]
 
     def described(action) -> str:
         text = " ".join((action.description or "").split())
-        if len(text) > WITHDRAWN_FIX_DESCRIPTION_CHARS:
-            text = text[: WITHDRAWN_FIX_DESCRIPTION_CHARS - 3] + "..."
         return f"{action.action_id} (proposed turn {action.proposed_in_turn}: {text})"
 
     named = "; ".join(described(a) for a in shown)
@@ -1835,7 +1826,7 @@ def _resolve_fix_identity(
         _add_system_feedback(
             metadata,
             NO_PENDING_SOLUTION_NOTICE
-            + (f" {withdrawn_fix_route(withdrawn)}" if withdrawn else ""),
+            + (f" {withdrawn_fix_route(withdrawn, limit=1)}" if withdrawn else ""),
         )
         return None
     if ref.startswith("new_index_"):
@@ -1869,7 +1860,7 @@ def _resolve_fix_identity(
             metadata,
             ref,
             "no action on this case",
-            f" {withdrawn_fix_route(withdrawn)}" if withdrawn else "",
+            f" {withdrawn_fix_route(withdrawn, limit=1)}" if withdrawn else "",
         )
         return None
     proposed = {e.identity for e in entries if e.is_fix} if holding else set()

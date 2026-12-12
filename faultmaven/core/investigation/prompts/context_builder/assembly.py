@@ -84,7 +84,9 @@ logger = logging.getLogger(__name__)
 
 
 #: The ``<user_changes>`` block (INV-49, #3039) lists at most this many
-#: changes, newest kept, and each description at most this many characters.
+#: changes, newest kept, and each description at most this many characters,
+#: except a row its re-propose line covers, shown whole: a re-proposal
+#: registers by its exact text (#3382).
 #: What the block names itself as to the narration fold.
 _USER_CHANGES = "user changes"
 _WITHDRAWN_FIXES = "withdrawn fixes"
@@ -229,6 +231,18 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     rows, omitted = shown_user_changes(case)
     if not rows:
         return ""
+    unregistered = [
+        action
+        for _turn, action, is_registered in rows
+        if not is_registered and not is_workaround_downgrade(action)
+    ]
+    names_cause = bool(unregistered) and _record_names_a_cause(fold, _USER_CHANGES)
+    register = names_cause and any(registers_by_name(case, a) for a in unregistered)
+    # The re-propose line is written for an unregistered SOLUTION row: it
+    # renders only beside one, and shows that row whole (#3382).
+    repropose = names_cause and any(
+        a.action_type == InvestigationActionType.SOLUTION for a in unregistered
+    )
     lines = [
         "<user_changes>",
         "Actions the user reported carrying out (engine record):",
@@ -237,7 +251,12 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
         lines.append(f"[... {omitted} earlier actions omitted ...]")
     for turn, action, is_registered in rows:
         text = " ".join((action.description or "").split())
-        if len(text) > USER_CHANGE_DESCRIPTION_CHARS:
+        whole = (
+            repropose
+            and not is_registered
+            and action.action_type == InvestigationActionType.SOLUTION
+        )
+        if len(text) > USER_CHANGE_DESCRIPTION_CHARS and not whole:
             text = text[: USER_CHANGE_DESCRIPTION_CHARS - 3] + "..."
         if is_registered:
             status = (
@@ -259,16 +278,10 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
             )
         lines.append(f"- [T{turn}] {action.action_id}: {text} — {status}")
     lines.append(USER_CHANGES_RULE)
-    by_name = [
-        registers_by_name(case, action)
-        for _turn, action, is_registered in rows
-        if not is_registered and not is_workaround_downgrade(action)
-    ]
-    if by_name and _record_names_a_cause(fold, _USER_CHANGES):
-        if any(by_name):
-            lines.append(USER_CHANGES_REGISTER_LINE)
-        if not all(by_name):
-            lines.append(USER_CHANGES_REPROPOSE_LINE)
+    if register:
+        lines.append(USER_CHANGES_REGISTER_LINE)
+    if repropose:
+        lines.append(USER_CHANGES_REPROPOSE_LINE)
     lines.append("</user_changes>")
     return "\n".join(lines)
 

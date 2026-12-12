@@ -12,9 +12,11 @@ THE rule (``stage_gates.unshown_withdrawn_fixes``): a fix (``fix_identity``)
 is named while its newest SOLUTION bearer is superseded ``license_lost`` and
 no action bearing it is shown to the model this turn (the one
 ``<pending_action>`` shows, the ``<user_changes>`` rows shown) or accepted.
-"Shown" is read from the renderers' own selections, never guessed from
-action states: four review rounds of state-based rules each missed a case.
-The property: for every such fix, exactly one of its ids reaches the model.
+"Shown" is read from the renderers' own selections and route lines, never
+guessed from action states: four review rounds of state-based rules each
+missed a case. The property: for every such fix, exactly one of its ids
+reaches the model with a way to register it. A route that needs a fix's
+exact text (a re-proposal registers by ``fix_identity``) shows it whole.
 """
 
 from types import SimpleNamespace
@@ -23,7 +25,6 @@ import pytest
 
 from faultmaven.core.investigation.milestone_engine import stage_gates
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
-    carries_fix_route,
     decide_fix_acceptance,
     shown_pending_action,
     shown_user_changes,
@@ -31,8 +32,13 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
 )
 from faultmaven.core.investigation.progress_monitor import ProgressMonitor
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
+    _SYSTEM_FEEDBACK_CAP_FALLBACK,
+    USER_CHANGES_REGISTER_LINE,
+    USER_CHANGES_REPROPOSE_LINE,
     _if_carried_out,
+    _whole_notices,
     _withdrawn_fixes_line,
+    user_changes_block,
 )
 from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
     NarrationFold,
@@ -45,6 +51,7 @@ from faultmaven.modules.case.contracts import (
     ProposedAction,
     fix_identity,
 )
+from faultmaven.utils.token_estimation import estimate_tokens_fallback
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
     _identified_case,
     _recompute_at,
@@ -87,6 +94,13 @@ def _identified():
     return case
 
 
+def _unidentified():
+    case, _root, _hyp = _identified_case()
+    case.progress.cause_state = CauseState.CANDIDATES
+    case.progress.problem_status = ProblemStatus.UNVERIFIED
+    return case
+
+
 def _run_a():
     case = _identified()
     return case, _withdrawn(case)
@@ -95,8 +109,9 @@ def _run_a():
 def _ids_reaching_the_model(case) -> dict:
     """Each fix identity's ids the prompt shows with a way to register them:
     the ``<pending_action>`` action when its cue registers a fix (read from
-    the rendered cue), the ``<user_changes>`` rows shown that carry the
-    block's register or re-propose line, and ``<withdrawn_fixes>``."""
+    the rendered cue), the unregistered ``<user_changes>`` rows the rendered
+    block's re-propose line (a SOLUTION row) or register line (a fix a ref
+    registers by name) covers, and ``<withdrawn_fixes>``."""
     reached: dict = {}
     fold = NarrationFold(case)
     shown = []
@@ -106,11 +121,17 @@ def _ids_reaching_the_model(case) -> dict:
         or "registers it as the fix" in _if_carried_out(case, selected, fold)
     ):
         shown.append(selected)
-    shown += [
-        a
-        for _turn, a, _registered in shown_user_changes(case)[0]
-        if carries_fix_route(a)
-    ]
+    block = user_changes_block(case, fold)
+    for _turn, a, registered in shown_user_changes(case)[0]:
+        if registered:
+            continue
+        if (a.action_type == _SOL and USER_CHANGES_REPROPOSE_LINE in block) or (
+            a.action_type == _DIAG
+            and not a.action_type == _SOL
+            and USER_CHANGES_REGISTER_LINE in block
+            and stage_gates.registers_by_name(case, a)
+        ):
+            shown.append(a)
     line = _withdrawn_fixes_line(case, fold)
     shown += [a for a in case.proposed_actions if a.action_id in line]
     for action in shown:
@@ -410,7 +431,7 @@ def test_the_list_is_bounded():
         _withdrawn(case, description=f"fix number {i} " + "x" * 400, turn=3 + i)
     line = _withdrawn_fixes_line(case, NarrationFold(case))
     assert "(and 2 earlier)" in line and "fix number 4" in line
-    assert "fix number 1" not in line and "..." in line
+    assert "fix number 1" not in line and "..." not in line
 
 
 def _nine_later_reports(case, start=5):
@@ -458,3 +479,71 @@ def test_a_same_wording_relief_does_not_hide_the_fix(shape):
     case = _identified()
     shape(case)
     assert len(unshown_withdrawn_fixes(case)) == 1
+
+
+# ---------------------------------------------------------------------------
+# A route that needs the exact text shows it whole (round 7)
+# ---------------------------------------------------------------------------
+_LONG = "set ExecStart to /usr/bin/billing-exporter " + " ".join(
+    f"--flag-{i}=value-{i}" for i in range(100)
+)
+
+
+def test_a_long_withdrawn_fix_is_shown_whole_and_its_re_proposal_registers():
+    case, action = _run_a()
+    action.description = _LONG
+    assert 1800 < len(_LONG) <= 2000, "premise: near the 2000-char bound"
+    fold = NarrationFold(case)
+    metadata: dict = {}
+    _accept(case, metadata, None)
+    surfaces = {
+        "block": _withdrawn_fixes_line(case, fold),
+        "stall": ProgressMonitor._withdrawn_fix_pending_text(case, "solution_proposed"),
+        "refusal": _feedback(metadata),
+    }
+    for name, text in surfaces.items():
+        assert _LONG in text, name
+    re_proposal = _act(case, _SOL, _LONG, state="accepted", accepted_in_turn=10)
+    assert fix_identity(re_proposal.description) == fix_identity(action.description)
+    assert unshown_withdrawn_fixes(case) == []
+
+
+def test_the_refusal_naming_a_long_fix_survives_the_feedback_cap():
+    case, action = _run_a()
+    action.description = _LONG
+    metadata: dict = {}
+    _accept(case, metadata, None)
+    refusal = _feedback(metadata)
+    kept = _whole_notices(
+        [refusal],
+        "SYSTEM FEEDBACK",
+        "",
+        _SYSTEM_FEEDBACK_CAP_FALLBACK,
+        estimate_tokens_fallback,
+    )
+    assert refusal in kept
+
+
+def test_a_downgraded_row_shadowed_by_the_withdrawal_leaves_the_fix_named():
+    """The row's fix a newer SOLUTION bears is not registered by name, and
+    the re-propose line is written for SOLUTION rows: the withdrawal is
+    named, and the block prints no re-propose line."""
+    case = _identified()
+    _act(
+        case, _DIAG, proposed_in_turn=2, reported_done_in_turn=9, downgrade_reason="M5"
+    )
+    withdrawn = _withdrawn(case, turn=8)
+    fold = NarrationFold(case)
+    assert withdrawn.action_id in _withdrawn_fixes_line(case, fold)
+    block = user_changes_block(case, fold)
+    assert USER_CHANGES_REPROPOSE_LINE not in block
+    assert USER_CHANGES_REGISTER_LINE not in block
+
+
+@pytest.mark.parametrize("identified", [True, False], ids=["cause", "no_cause"])
+def test_a_long_unregistered_solution_row_is_whole_only_beside_its_line(identified):
+    case = _identified() if identified else _unidentified()
+    _act(case, _SOL, _LONG, proposed_in_turn=2, reported_done_in_turn=3)
+    block = user_changes_block(case, NarrationFold(case))
+    assert (USER_CHANGES_REPROPOSE_LINE in block) is identified
+    assert (_LONG in block) is identified
