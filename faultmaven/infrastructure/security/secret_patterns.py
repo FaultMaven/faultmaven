@@ -267,7 +267,20 @@ _REFERENCE = (
 #: when its opening word is one as main read it, then a blank (`"$(cat /x)"`,
 #: not `"$(/bin/echo x)"`). Only these ``_REFERENCE`` openings can begin one.
 _OPENS = r"(?=(?:\$?\{\{|\$\((?-i:[a-z][a-z0-9_.-]*))\s)"
-_NOT_A_REFERENCE = _not_the_whole_value(_REFERENCE)
+#: A bare spaced expression's character: across a `\`-newline, never past
+#: the next opening, so an unclosed one is read once (linear).
+_SPACED_PART = r"(?!\$\(|\{\{)(?:\\\r?\n|[^\r\n])"
+#: The MySQL reader's reference, whole as its shell word reads it (#3355):
+#: an opening is one only as its whole spaced expression, so
+#: `-p$(cat /x)` is exempt and `-p$(cat /x)S3cret` is read.
+_NOT_A_REFERENCE = _not_the_whole_value(
+    # any reference but an opening then a blank
+    rf"(?!{_OPENS}){_REFERENCE}"
+    # an opening, then its expression to the closer, across `\`-newlines
+    + "|"
+    + _OPENS
+    + _spaced(_SPACED_PART)
+)
 _WHOLE_REFERENCE = re.compile(_REFERENCE, re.IGNORECASE)
 
 
@@ -967,18 +980,11 @@ _MYSQL_CLIENT = (
     rf"(?=[mM])(?:(?<![\w.@=:-])|{ESCAPE_BOUNDARY}|(?<=(?<!\S)@)|(?<==)(?:{_PLAIN_KEY}))"
     rf"(?:{_MYSQL_NAMES}(?!\.)|(?i:{_MYSQL_NAMES}\.exe))(?![\w./-])"
 )
-#: Not where the next attempt starts (a client, an optional closing quote, a
-#: blank or `\`-newline): no attempt reads past it, anywhere in a word.
-_N = rf"""(?!{_MYSQL_CLIENT}["']?+(?=[ \t]|\\\r?\n))"""
+#: Not where the next attempt starts (a client, then an optional quote and a
+#: blank or `\`-newline, or a quote glued to `<` or `>`, `mysql"<dump.sql`):
+#: no read passes over it, anywhere in a word (#3355).
+_N = rf"""(?!{_MYSQL_CLIENT}(?:["']?+(?=[ \t]|\\\r?\n)|["'](?=[<>])))"""
 _READ_VALUE = rf"""["']?+{_PLACEHOLDER}["']?+[,;.)\]}}]*+(?=\s|\\\r?\n|\Z)"""
-#: One word of the command: a quoted argument, read whole, or a run to a
-#: blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes the next character
-#: (`\"` is no quote). Never a glued `-p…` unless placeholder-shaped: that
-#: is the value, or, exempt, where the read ends. A quoted one is read past.
-_COMMAND_WORD = (
-    rf"""(?!-p(?!{_READ_VALUE}|\\\r?\n)\S)(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'"""
-    rf"""(?:{_N}[^'\r\n])*+'|{_N}(?:[^\s|;&"'\\]|\\{_N}[^\r\n]|(?<=>)&|&(?=>)))++"""
-)
 #: A `-p` value that is, whole, a port or a port mapping (`-p3306:3306/tcp`,
 #: `-p127.0.0.1:80:80`, `-p1-1000`), as `docker run` and `nmap` write one.
 _PORT = (
@@ -1017,26 +1023,72 @@ _ARGQ_PART = r"(?!(?P=argq))(?(argsq)[^\r\n]|(?:\\[^\r\n]|[^\\\r\n]))"
 _Q = "(?(argq)(?P=argq)|(?P=quote))"
 _QUOTED_PART = _ARGQ_PART.replace("(?P=argq)", _Q)
 _WORD_PART = (
-    rf"""(?:"(?:\\[^\r\n]|[^"\\\r\n])*+"|'[^'\r\n]*+'"""
+    # a spaced expression, whole, its blanks the word's (`$(cat /x)S3cret`)
+    "(?:"
+    + _spaced(_N + _SPACED_PART)
+    + rf"""|"(?:\\[^\r\n]|[^"\\\r\n])*+"|'[^'\r\n]*+'"""
     r'|\\"(?:(?!\\")(?:\\[^\r\n]|[^\\\r\n]))*+\\"'
     rf"|(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))"
 )
-_COMMAND_VALUE = (
-    (
-        rf"(?!(?(argq){_exempt_to(f'(?P=argq){_CLOSED}', _ARGQ_PART)}"
-        rf"""|(?:"{_exempt_to(f'"{_CLOSED}', _DQ)}|'{_exempt_to(f"'{_CLOSED}", _SQ)})))"""
-        rf"""(?:(?=(?(argq)(?:{_ARGQ_PART})*+(?P=argq)|(?:"(?:{_DQ})*+"|'(?:\\[^\r\n]"""
-        rf"""|[^'\\\r\n])*+')))|{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}){_VALUE_BODY}"""
+_CLOSED_QUOTE = r"""(?:"(?:\\[^\r\n]|[^"\\\r\n])*+"|'(?:\\[^\r\n]|[^'\\\r\n])*+')"""
+_BARE_JUDGE = f"{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}"
+
+
+def _quoted_exempt(closed: str) -> str:
+    """A quoted value exempt whole, its closing quote then ``closed``."""
+    return rf"""(?:"{_exempt_to(f'"{closed}', _DQ)}|'{_exempt_to(f"'{closed}", _SQ)})"""
+
+
+def _command(expression: str) -> str:
+    """``expression`` as the command reader reads it: its value run is a
+    shell word (``_WORD_PART``), and a word ends at a continuation or at `;`,
+    `|` or `&` before a client too."""
+    return (
+        expression.replace(r"""(?P<quote>["'])?""", r"""(?P<quote>(?(argq)|["']))?""")
+        .replace("(?P=quote)", _Q)
+        .replace(r"\S", _WORD_PART)
+        .replace(
+            rf"(?:\\[^\r\n]|(?!{_Q})[^\\\r\n])++",
+            rf"(?:{_QUOTED_PART})++(?:(?={_Q}{_CLOSED})|{_Q}{_WORD_PART}*+)",
+        )
+        .replace(f"(?(quote){_Q}{_QUOTED_END})", f"(?(quote)(?:{_Q}{_CLOSED})?)")
+        .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
     )
-    .replace(r"""(?P<quote>["'])?""", r"""(?P<quote>(?(argq)|["']))?""")
-    .replace("(?P=quote)", _Q)
-    .replace(r"\S", _WORD_PART)
-    .replace(
-        rf"(?:\\[^\r\n]|(?!{_Q})[^\\\r\n])++",
-        rf"(?:{_QUOTED_PART})++(?:(?={_Q}{_CLOSED})|{_Q}{_WORD_PART}*+)",
-    )
-    .replace(f"(?(quote){_Q}{_QUOTED_END})", f"(?(quote)(?:{_Q}{_CLOSED})?)")
-    .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
+
+
+_COMMAND_VALUE = _command(
+    rf"(?!(?(argq){_exempt_to(f'(?P=argq){_CLOSED}', _ARGQ_PART)}"
+    rf"|{_quoted_exempt(_CLOSED)}))"
+    rf"(?:(?=(?(argq)(?:{_ARGQ_PART})*+(?P=argq)|{_CLOSED_QUOTE}))|{_BARE_JUDGE})"
+    rf"{_VALUE_BODY}"
+)
+#: The same judge with no quoted argument (``argq``), as a guard: a quoted
+#: value exempt whole, or an unquoted one a port, a status word or a
+#: reference (#3355). A command word steps over a glued `-p` it refuses, so
+#: the read goes on past an exempt value (`mysql -p3306 -pS3cret` reads
+#: `S3cret`): one judge for the value and the step.
+_BARE_CLOSED = r"[,;)\]}]*+(?=(?:\s|\Z))"  # ``_CLOSED`` with no ``argq``
+_BARE_GUARD = _command(
+    rf"(?!{_quoted_exempt(_BARE_CLOSED)})(?:(?={_CLOSED_QUOTE})|{_BARE_JUDGE})"
+)
+#: A quoted argument, closed on its line, holding no attempt start.
+_QUOTED_WORD = rf"""(?:"(?:\\{_N}[^\r\n]|{_N}[^"\\\r\n])*+"|'(?:{_N}[^'\r\n])*+')"""
+#: A quote that does not close on its line: the complement of
+#: ``_QUOTED_WORD``'s own bodies (``_DQ``; `'` has no escape), so one quote
+#: grammar decides (#3355). It is a run character of the word: `mysql "x
+#: -pS3cret` reads `S3cret`, and so does `mysql -e "x" " -pS3cret`. A stop
+#: rule: a `"` closing past a `\`-newline is not unpaired (nor closed), so
+#: the read stops there, as main's.
+_UNPAIRED_QUOTE = rf"""(?:"(?!(?:{_DQ}|\\\r?\n)*+")|'(?![^'\r\n]*+'))"""
+#: One word of the command: a quoted argument, read whole, an unpaired quote,
+#: or a run to a blank, a quote or `|`, `;`, `&` (not `2>&1`); `\` escapes
+#: the next character (`\"` is no quote). Never a glued `-p…` unless
+#: placeholder-shaped or exempt (``_BARE_GUARD``): that is the value. A word
+#: ends where an attempt starts (``_N``), so no read passes over a start.
+_COMMAND_WORD = (
+    rf"""(?!-p(?!{_READ_VALUE}|\\\r?\n|(?!{_BARE_GUARD}))\S)"""
+    rf"""(?:{_QUOTED_WORD}|{_UNPAIRED_QUOTE}"""
+    rf"""|{_N}(?:[^\s|;&"'\\]|\\{_N}[^\r\n]|(?<=>)&|&(?=>)))++"""
 )
 #: The next glued `-p<password>`, after the command's other words: on its
 #: line, or after one `\`-newline (between words or after `-p`), so a match
@@ -1052,7 +1104,15 @@ _MYSQL_NEXT_FLAG = (
     rf"""|(?P<cq>\\?+["'])-p(?P=cq)(?=\S)"""
     rf"|-p(?(cont)(?!\\\r?\n)|(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n)))){_COMMAND_VALUE}"
 )
-_MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
+#: A redirect-form start reads from itself (#3355): where the client's quote
+#: read as a closer finds no `-p`, the quote glued to `<` or `>` opens its
+#: first word (`mysql"<x.sql" -p"Q r"` reads `Q r`).
+_MYSQL_PASSWORD_FLAG = (
+    rf"{_MYSQL_CLIENT}"
+    # the client's quote, else the redirect form's first word from its quote
+    rf"""(?:["']?+|(?=["'][<>]){_COMMAND_WORD})"""
+    rf"{_MYSQL_NEXT_FLAG}"
+)
 #: The same client's `-p<password>` in a one-line argument list (#3180): a JSON
 #: or single-quoted array, or a YAML flow sequence (`["mysql", "-pS3cret"]`,
 #: `[mysql, -pS3cret]`). Its elements are `"` strings (`\` escapes), `'`
@@ -1065,10 +1125,17 @@ _BARE_END = r"[ \t]*+(?:[,\[\]{}]|(?![^\r\n]))"
 _LIST_END = rf"""["']?+{_BARE_END}"""
 _LN = rf"""(?!{_MYSQL_CLIENT}["']?+{_LIST_SEPARATOR})"""
 _BARE = r"[^\s,\[\]{}]++"
-_BARE_PART = r"[^,\[\]\r\n]"
+#: A bare element's spaced expression's character, a mark a pass wrote read
+#: whole (#3355): `-p$(mysql -p'[REDACTED]')` is exempt as `-p$(mysql -p'x')` is,
+#: so a mark written inside an element does not change its verdict.
+_BARE_PART = rf"(?:{_BRACKET_MARK}|[^,\[\]\r\n])"
+#: An element the list read steps over: quoted, or bare, a quote its line
+#: leaves unpaired (the complement of the quoted bodies) read as a bare
+#: element's first character (#3355): `[mysql, -u, "root, -pS3cret]`.
 _LIST_ELEMENT = (
     rf"""(?!["']?+-p(?!{_PLACEHOLDER}{_LIST_END})[^\s"',\]])"""
     rf"""(?:"(?:{_LN}(?:{_DQ}))*+"|'(?:{_LN}(?:{_SQ}))*+'"""
+    rf"""|{_LN}(?:"(?!(?:{_DQ})*+")|'(?!(?:{_SQ})*+'))(?:{_LN}[^,\[\]{{}}\r\n])*+"""
     rf"""|{_LN}[^\s,"'\[\]{{}}](?:{_LN}[^,\[\]{{}}\r\n])*+)"""
 )
 _LIST_NEXT_FLAG = (

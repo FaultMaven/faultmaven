@@ -44,11 +44,17 @@ does not read ``accepted_losses``, so a loss ``capture`` accepted by name
 still makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any
 other value loss in the corpus or stored text, or on a corpus or stored
 text failing in a replace shape it did not fail in with ``--base``'s
-grammar; fuzz findings are printed for the PR to list. The ``words``
-family (#3276) runs on its own seeds (``--words`` replaces them,
-``WORD_SEEDS`` when it is not given), in up to four processes, and fails on
-any loss outside its accepted classes (``compare_words``), or with
-``--strict`` on any character ``--base`` covers that ``--head`` does not.
+grammar. Fuzz findings are printed for the PR to list, each loss with its
+classes (``loss_classes``: edge delimiters, the word-end limit, a closed
+value past an unpaired quote, a join between two values, a key before a
+value, one a logical line; none for a lost `-p` value character on a line
+that tokenizes),
+counted apart by whether the text tokenizes (``grammar_corpus.tokenizes``);
+a fuzz loss with no class fails. The ``words`` family (#3276) runs on its own seeds
+(``--words`` replaces them, ``WORD_SEEDS`` when it is not given), in up to
+four processes, and fails on any loss outside its accepted classes
+(``compare_words``), or with ``--strict`` on any character ``--base``
+covers that ``--head`` does not.
 
 Stored and generated text has no ground truth: a real secret can end in
 ``)`` or ``.``. So a loss there made only of edge delimiters is counted
@@ -234,10 +240,9 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
             now = [_Span(a, b) for a, b in new["spans"][name][key]]
             gone = corpus.covered(old) - corpus.covered(now)
             edges = corpus.excusable(text, old, marks.get(key, ()))
-            closed = (
-                corpus.closed_value_loss(text, old, now)
-                | corpus.unclosed_quote_loss(text, old, now)
-            ) - corpus.occurrences(text, marks.get(key, ()))
+            closed = corpus.closed_value_loss(text, old, now) - corpus.occurrences(
+                text, marks.get(key, ())
+            )
             if gone - edges - closed:
                 found["accepted_losses"][key] = None
             elif gone:
@@ -380,6 +385,50 @@ def _lists(seed: int, n: int) -> list:
         head = rng.choice(_LIST_HEADS).format(k=rng.choice(_KEYS))
         body = rng.choice(_COMMAS).join(elements) + rng.choice(_CLOSES)
         out.append(rng.choice(_PRE) + head + "[" + body + rng.choice(_TAILS))
+    return out
+
+
+#: MySQL command lines (#3355): words drawn at random and joined by blanks,
+#: holding every attempt start (a client then a blank, a quote and a blank,
+#: or a quote glued to `<` or `>`), quotes that pair and that do not (an
+#: apostrophe, a lone quote), and `-p` values exempt and not.
+_COMMAND_PIECES = ["mysql", "mysqldump", "-u", "root", "-p3306", "-pno!", "-pS3cret",
+                   "-p$(cat /x)", "-p${PW}", '"', "'", '"a b"', "'a b'", '"-pQ1"',
+                   "-p'no way'", '-p"$(cat /x)"', "-p[REDACTED]", "token: x", '"token: x"',
+                   "password=y", "|", ";", "&&", "db", "$(mysql", ")", "-pA;mysql",
+                   'mysql"<x', "-e", '"select 1"', '\\"', "[mysql,", "-pZ]", 'x"', "-p<x>",
+                   "<dump.sql", 'PASSWORD="q r"', '"mysql"<x', "'mysql'<dump.sql",
+                   '"/usr/bin/mysql"<d.sql', "mysql'<x", 'x mysql"<x', '"a mysql"<x',
+                   'mysql">out', "it's", '"x', "-pT0p", '"-p', '-p"Q r"', 'mysql"',
+                   "mysql'"]  # fmt: skip
+
+
+def _commands(seed: int, n: int) -> list:
+    rng, out = random.Random(f"3355-commands-{seed}"), []
+    for _ in range(n):
+        text = " ".join(rng.choice(_COMMAND_PIECES) for _ in range(rng.randint(3, 9)))
+        out.append(text if "mysql" in text else "mysql " + text)
+    return out
+
+
+#: Continued MySQL command lines (#3355): ``_COMMAND_PIECES`` and the pieces of
+#: a key decoded from a JSON string (`secret\":`) and a `-p` value whose
+#: quote closes on a later line, joined by blanks, `\`-newlines (`\r\n` too)
+#: and newlines. ``_commands`` holds no continuation.
+_JOINS = [" ", " ", " ", " ", " \\\n", "\\\n", " \\\r\n", "\n"]
+_CONTINUED_PIECES = ['secret\\":', ";x", '-p\\\\\\"correct', "-p'correct", "horse",
+                     'db\\"', "db'", '\\"secret\\":']  # fmt: skip
+
+
+def _continued(seed: int, n: int) -> list:
+    rng, out = random.Random(f"3355-continued-{seed}"), []
+    pieces = _COMMAND_PIECES + _CONTINUED_PIECES
+    for _ in range(n):
+        words = [rng.choice(pieces) for _ in range(rng.randint(3, 9))]
+        text = words[0]
+        for word in words[1:]:
+            text += rng.choice(_JOINS) + word
+        out.append(text if "mysql" in text else "mysql " + text)
     return out
 
 
@@ -603,7 +652,8 @@ def fuzz(seed: int, n: int = 3000) -> dict:
     ``critique``, the round-134 critique's with #3212's and #3229's (#3257's
     16,575 at seed 12, unchanged by the families after it); ``lists``,
     ``vendor`` and ``judged`` (#3272), 2,250 each per seed; ``urls`` (#3303),
-    3,000 per seed."""
+    3,000 per seed; ``commands`` and ``continued`` (#3355), 4,500 each per
+    seed."""
     families = {
         "critique": _critic(seed, n)
         + _swallowing(seed, n // 4)
@@ -613,6 +663,8 @@ def fuzz(seed: int, n: int = 3000) -> dict:
         "vendor": _vendor(seed, n // 4),
         "judged": _judged(seed, n // 4),
         "urls": _urls(seed, n // 3),
+        "commands": _commands(seed, n // 2),
+        "continued": _continued(seed, n // 2),
     }
     return {
         family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]
@@ -636,7 +688,275 @@ def _stored(directories: list) -> list:
     return found
 
 
-def _compare(base, head, items: list, quote: bool) -> bool:
+#: A redirect-form attempt start after a client, its quote glued to `<` or
+#: `>` (`mysql"<dump.sql`), which ends a command word (#3355); escaped as a
+#: JSON string escapes it (`mysql\"<x`), where the decoded levels read it.
+_REDIRECT_START = r"""\\*["'][<>]"""
+#: What may follow a closed value's closing quote: quotes, backslashes and
+#: closing punctuation.
+_CLOSE_RUN = corpus._CLOSERS + "\\`\u201d\u2019"
+
+
+def _cover(read, text: str, at: int) -> set:
+    """The characters of ``text`` that ``read`` covers reading ``text[at:]``
+    alone."""
+    return {i + at for i in corpus.covered(read(text[at:]))}
+
+
+def _word_end(base, text: str, a: int, lost: list, read_base, read_head) -> bool:
+    """The word-end limit on the logical line at ``a``, one that does not
+    tokenize (``grammar_corpus.tokenizes``; on one that does, the start's
+    own read is the line's, #3379): a redirect-form start ``k`` before the
+    first lost character, where neither grammar reading ``text[k:]`` alone
+    covers a lost character, and main reading from some client before ``k``
+    on the line covers them all: main's read began at an earlier client and
+    stepped over ``k``."""
+    if corpus.tokenizes(text[a : _logical_end(text, a)]):
+        return False
+    chars = set(lost)
+    starts = re.compile(base._MYSQL_CLIENT + _REDIRECT_START)
+    clients = re.compile(base._MYSQL_CLIENT)
+    for k in starts.finditer(text, a, lost[0]):
+        at = k.start()
+        if chars & (_cover(read_base, text, at) | _cover(read_head, text, at)):
+            continue
+        if any(
+            chars <= _cover(read_base, text, c.start())
+            for c in clients.finditer(text, a, at)
+        ):
+            return True
+    return False
+
+
+def _closed_past_unpaired(text: str, a: int, lost: list, new: list) -> bool:
+    """L-C on the line at ``a``: a span of head's ending at or before the
+    first lost character, read as closed (``_CLOSE`` at its end), where only
+    the run after its end of closing quotes, backslashes and closing
+    punctuation is lost, and the line before the value's opener (or the span,
+    with none) does not tokenize: the unpaired quote lies before the read."""
+    for span in new:
+        if not a <= span.start <= span.end <= lost[0]:
+            continue
+        if not corpus._CLOSE.match(text, span.end):
+            continue
+        end = span.end
+        while end < len(text) and text[end] in _CLOSE_RUN:
+            end += 1
+        opener = corpus._OPEN.search(text, max(a, span.start - 8), span.start)
+        before = text[a : opener.start() if opener else span.start]
+        if set(lost) <= set(range(span.end, end)) and not corpus.tokenizes(before):
+            return True
+    return False
+
+
+def _continues(text: str, newline: int) -> bool:
+    """Whether the newline at ``newline`` continues its line: an odd run of
+    `\\` before it (a `\\r` between them included); an even run is escaped
+    backslashes (#3379)."""
+    end = newline - 1 if text.endswith("\r", 0, newline) else newline
+    start = end
+    while start and text[start - 1] == "\\":
+        start -= 1
+    return (end - start) % 2 == 1
+
+
+def _logical_start(text: str, i: int) -> int:
+    """The start of the logical line holding ``i``: its line's start, walked
+    back over every line that ends in a continuation (``_continues``), the
+    command reader's own unit (#3355)."""
+    a = text.rfind("\n", 0, i) + 1
+    while a > 0 and _continues(text, a - 1):
+        a = text.rfind("\n", 0, a - 1) + 1
+    return a
+
+
+def _logical_end(text: str, a: int) -> int:
+    """The end of the logical line starting at ``a``: its first newline that
+    does not continue it (``_continues``), or the end of the text."""
+    end = text.find("\n", a)
+    while end != -1 and _continues(text, end):
+        end = text.find("\n", end + 1)
+    return len(text) if end == -1 else end
+
+
+#: One quote at its depth: the quote and the backslashes before it.
+_QUOTE = re.compile(r"""\\*+["']""")
+#: A spaced expression (`$(cat /x)`, `{{ .Values.pw }}`), through its closer
+#: and across continuations, never past the next opening (linear).
+_SPACED_PART = r"(?:\\\r?\n|(?!\$\(|\{\{)[^\r\n])"
+_SPACED = re.compile(
+    rf"\$\((?:(?!\)){_SPACED_PART})*+\)|\$?\{{\{{(?:(?!\}}\}}){_SPACED_PART})*+\}}\}}"
+)
+#: A `-p` word's flag: at the word's start, behind its opening quote if any.
+_P_FLAG = re.compile(r"""(?:\\*+["'])?-p""")
+
+
+def _words(line: str, at: int = 0) -> list:
+    """The shell words of ``line`` from ``at``, each ``(start, end)``: a quote
+    stays open until the same quote after as many backslashes, a blank
+    outside one ends a word, and a spaced expression (``_SPACED``) is one
+    run of its word (`-p$(cat /x)S3cret` is one word) (#3379)."""
+    words, start, quote, i = [], None, "", at
+    while i < len(line):
+        spaced = None if quote else _SPACED.match(line, i)
+        found = None if spaced else _QUOTE.match(line, i)
+        if not (spaced or found or quote or not line[i].isspace()):
+            if start is not None:
+                words.append((start, i))
+            start, i = None, i + 1
+            continue
+        start = i if start is None else start
+        if found and not quote:
+            quote = found.group()
+        elif found and found.group() == quote:
+            quote = ""
+        i = (spaced or found).end() if spaced or found else i + 1
+    if start is not None:
+        words.append((start, len(line)))
+    return words
+
+
+def _exempt(base, value: str) -> bool:
+    """Whether a `-p` word's ``value``, its quotes dropped, is whole a port, a
+    status word or a reference in ``base``'s grammar, an opening (`$(cat`)
+    only with its whole spaced expression; empty, a bare `-p`, it is."""
+    plain = _QUOTE.sub("", value)
+    shapes = (
+        rf"(?:{base._PORT}|{base._STATUS}|(?!{base._OPENS}){base._REFERENCE}"
+        rf"|{base._OPENS}(?:{_SPACED.pattern}))"
+    )
+    return not plain or re.fullmatch(shapes, plain, re.IGNORECASE) is not None
+
+
+def _value_lost(base, text: str, a: int, lost: list) -> bool:
+    """A lost value character on the logical line at ``a`` (#3379): the line
+    tokenizes (``grammar_corpus.tokenizes``), and a lost character lies in
+    the value of a `-p` word (``_words``) after a client, a value not whole
+    exempt (``_exempt``). No class excuses it."""
+    line = text[a : _logical_end(text, a)]
+    client = re.compile(base._MYSQL_CLIENT).search(line)
+    if not client or not corpus.tokenizes(line):
+        return False
+    chars = {i - a for i in lost}
+    for start, end in _words(line, client.end()):
+        flag = _P_FLAG.match(line, start, end)
+        if flag and chars & set(range(flag.end(), end)):
+            if not _exempt(base, line[flag.end() : end]):
+                return True
+    return False
+
+
+def _runs(lost: list) -> list:
+    """The maximal runs of consecutive indices in ``lost`` (sorted)."""
+    runs = [[lost[0]]]
+    for i in lost[1:]:
+        if i == runs[-1][-1] + 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    return runs
+
+
+#: A key and its separator, between optional blanks: what ``key before a
+#: value`` may lose, by its own text.
+_KEY_RUN = re.compile(r"[ \t]*+[A-Za-z_][\w.-]*+[=:][ \t]*+")
+
+
+def _key_before_value(text: str, a: int, lost: list, new: list) -> bool:
+    """``key before a value`` on the logical line at ``a`` (#3379): each run
+    of lost characters is, by its own text, a key and its separator between
+    optional blanks (``_KEY_RUN``), a span of head's starts where the run
+    ends, and the text before the run, blanks dropped, does not end in `=` or
+    `:` (the run is no value itself). It reads neither grammar."""
+    starts = {s.start for s in new}
+    for run in _runs(lost):
+        end = run[-1] + 1
+        if not _KEY_RUN.fullmatch(text, run[0], end) or end not in starts:
+            return False
+        if text[a : run[0]].rstrip(" \t").endswith(("=", ":")):
+            return False
+    return True
+
+
+def _between_values(base, text: str, a: int, lost: list, new: list) -> bool:
+    """``between values`` on the logical line at ``a``: head has a span on the
+    line ending at or before the first lost character and one starting after
+    the last, and each run of lost characters is, by its own text, only
+    blanks and continuations, bare `-p` and `-p` words whole exempt
+    (``_exempt``) (#3379)."""
+    left = [s for s in new if a <= s.start and s.end <= lost[0]]
+    right = [
+        s for s in new if s.start > lost[-1] and _logical_start(text, s.start) == a
+    ]
+    if not left or not right:
+        return False
+    for run in _runs(lost):
+        piece = text[run[0] : run[-1] + 1]
+        for start, end in _words(piece):
+            word = piece[start:end].rstrip("\\")
+            flag = _P_FLAG.match(word)
+            if word and not (flag and _exempt(base, word[flag.end() :])):
+                return False
+    return True
+
+
+def _line_class(base, text: str, a: int, lost: list, new: list, read_base, read_head):
+    """The first class of ``loss_classes`` that holds on the logical line at
+    ``a``, or None."""
+    if _closed_past_unpaired(text, a, lost, new):
+        return "closed value past an unpaired quote"
+    if _word_end(base, text, a, lost, read_base, read_head):
+        return "word-end limit"
+    if _between_values(base, text, a, lost, new):
+        return "between values"
+    if _key_before_value(text, a, lost, new):
+        return "key before a value"
+    return None
+
+
+def loss_classes(
+    base, text: str, old: list, new: list, gone: set, read_base, read_head
+) -> list:
+    """The declared classes of a generated text's loss ``gone``, the
+    characters ``old`` (main's spans) covers that ``new`` (head's) leaves in
+    clear; ``read_base`` and ``read_head`` read a text with each grammar on
+    the set (#3355). ``edge delimiters`` (``grammar_corpus.edge_delimiters``)
+    when that is all it is. Else none when a logical line (``_logical_start``)
+    loses a value character (``_value_lost``, #3379); else each logical line
+    holding a lost character other than an edge delimiter takes the first
+    class that holds on it, and every line must take one: ``closed value
+    past an unpaired quote`` (L-C, ``_closed_past_unpaired``) when only the
+    closing quote, backslashes and closers after a value head reads as
+    closed are lost, and the line before that value does not tokenize
+    (``grammar_corpus.tokenizes``); ``word-end limit`` (``_word_end``) on a
+    line that does not tokenize, when a redirect-form start before them
+    reads none of them from itself, in either grammar, and main reads them
+    all from an earlier client on the line; ``between values``
+    (``_between_values``) when they lie between two of head's spans and are,
+    by their own text, blanks, bare `-p` and exempt `-p` words; ``key before
+    a value`` (``_key_before_value``) when each run is, by its own text, a
+    key and its separator that a span of head's follows, not itself in value
+    position. The classes of the lines, each once; empty: the loss is
+    unclassed."""
+    edges = corpus.edge_delimiters(text, old)
+    if gone <= edges:
+        return ["edge delimiters"]
+    lines: dict = {}
+    for i in sorted(gone - edges):
+        lines.setdefault(_logical_start(text, i), []).append(i)
+    if any(_value_lost(base, text, a, lost) for a, lost in lines.items()):
+        return []
+    classes: list = []
+    for a, lost in lines.items():
+        found = _line_class(base, text, a, lost, new, read_base, read_head)
+        if found is None:
+            return []
+        if found not in classes:
+            classes.append(found)
+    return classes
+
+
+def _compare(base, head, items: list, quote: bool, classed: bool = False) -> bool:
     """Print the counts over ``items`` (label, text, secrets), each text
     lost, and each text failing in a replace shape it did not fail in with
     ``base``'s grammar, with those shapes; whether any value character was lost
@@ -644,28 +964,41 @@ def _compare(base, head, items: list, quote: bool) -> bool:
     text, with no ground truth, whose edge-delimiter-only losses are counted
     apart for a person to read; else a corpus text, of which only a marked
     row's edge delimiters are excused (``grammar_corpus.excusable``), never a
-    loss ``accepted_losses`` names."""
+    loss ``accepted_losses`` names. ``classed`` (the fuzz families): each
+    loss is printed with its classes (``loss_classes``), the losses and the
+    new replace-shape failures are counted apart by whether the text
+    tokenizes (``grammar_corpus.tokenizes``, every line), and only an
+    unclassed loss is a finding."""
     failed = False
     for name in SETS:
         old, new = _sets(base)[name], _sets(head)[name]
         same = added = 0
-        lost, delimiters, idem = [], [], []
+        lost, delimiters, idem, unclassed = [], [], [], 0
+        readers = (
+            lambda t, p=old: base.find_redaction_spans(t, p),
+            lambda t, p=new: head.find_redaction_spans(t, p),
+        )
         for label, text, secrets in items:
             a = base.find_redaction_spans(text, old)
             b = head.find_redaction_spans(text, new)
             gone = corpus.covered(a) - corpus.covered(b)
-            if gone:
+            if gone and classed:
+                classes = loss_classes(base, text, a, b, gone, *readers)
+                unclassed += not classes
+                kind = "delimiters" if classes == ["edge delimiters"] else "lost"
+                why = ", ".join(classes) or "UNCLASSED"
+                (delimiters if kind == "delimiters" else lost).append(
+                    (label, f" ({why})")
+                )
+            elif gone:
                 edges = (
                     corpus.edge_delimiters(text, a)
                     if secrets is None
                     else corpus.excusable(text, a, secrets)
-                    | (
-                        corpus.closed_value_loss(text, a, b)
-                        | corpus.unclosed_quote_loss(text, a, b)
-                    )
+                    | corpus.closed_value_loss(text, a, b)
                     - corpus.occurrences(text, secrets)
                 )
-                (delimiters if gone <= edges else lost).append(label)
+                (delimiters if gone <= edges else lost).append((label, ""))
             elif corpus.covered(b) - corpus.covered(a):
                 added += 1
             else:
@@ -676,18 +1009,27 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                 shapes = newly_failing({0: was}, {0: now}, 0)
                 if shapes:
                     idem.append((label, ", ".join(sorted(shapes))))
+        split = ""
+        if classed:
+            whole = sum(all(map(corpus.tokenizes, t.split("\n"))) for t, _ in lost)
+            idem_whole = sum(all(map(corpus.tokenizes, t.split("\n"))) for t, _ in idem)
+            split = (
+                f" (tokenizing: {whole} lost, {idem_whole} newly failing; "
+                f"{unclassed} lost unclassed)"
+            )
         print(
             f"  {name}: {len(items)} texts, {same} same, {added} added, "
             f"{len(lost)} lost, {len(delimiters)} lost edge delimiters only, "
-            f"{len(idem)} newly failing a replace shape"
+            f"{len(idem)} newly failing a replace shape{split}"
         )
         for kind, labels in (("lost", lost), ("delimiters", delimiters)):
-            for label in labels:
-                print(f"    {kind}: {label!r}" if quote else f"    {kind}: {label}")
+            for label, why in labels:
+                shown = repr(label) if quote else label
+                print(f"    {kind}: {shown}{why}")
         for label, shapes in idem:
             shown = repr(label) if quote else label
             print(f"    replace shape: {shown} ({shapes})")
-        failed |= bool(lost or idem)
+        failed |= bool(unclassed) if classed else bool(lost or idem)
     return failed
 
 
@@ -914,8 +1256,6 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
                 lost.append((item.text, "".join(item.text[i] for i in sorted(gone))))
                 continue
             closed = corpus.closed_value_loss(item.text, spans, read)
-            unclosed = corpus.unclosed_quote_loss(item.text, spans, read)
-            gone -= unclosed
             values = {i for i in gone if item.labels[i] == "v"}
             if values & closed and _its_place_is_read(
                 base, old, head, new, item, values & closed
@@ -943,8 +1283,6 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
             classes = [", ".join(tails)] if tails else []
             if gone & closed:
                 classes.append("a closed value (#3272)")
-            if unclosed:
-                classes.append("-p after an unclosed quote (#3355)")
             if values:
                 classes.append(f"class 5: {', '.join(twins)} clear on main")
             if edges:
@@ -952,7 +1290,7 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
                 classes.append(
                     f"class 5, delimiter: {', '.join(edge_twins)} clear on main"
                 )
-            if gone or unclosed:
+            if gone:
                 accepted.append((item.text, "; ".join(classes)))
         print(
             f"  {name}: {len(texts)} texts, {len(lost)} lost outside the classes, "
@@ -1013,9 +1351,10 @@ def diff(
         for family, generated in fuzz(seed).items():
             print(
                 f"fuzz seed {seed}, {family}: {len(generated)} texts "
-                "(printed, never failing)"
+                "(an unclassed loss fails)"
             )
-            _compare(base, head, [(t, t, None) for t in generated], quote=True)
+            items = [(t, t, None) for t in generated]
+            failed |= _compare(base, head, items, quote=True, classed=True)
     _PAIR[:] = [base, head]
     jobs = [(seed, strict) for seed in word_seeds]
     with multiprocessing.get_context("fork").Pool(min(4, len(jobs) or 1)) as pool:
@@ -1023,7 +1362,8 @@ def diff(
             print(out, end="")
             failed |= seed_failed
     print(
-        "FAIL: a value character lost or a text newly failing a replace shape"
+        "FAIL: a value character lost, a text newly failing a replace shape "
+        "or a fuzz loss unclassed"
         if failed
         else "ok"
     )
