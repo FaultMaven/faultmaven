@@ -225,12 +225,13 @@ async def test_the_block_lists_the_newest_and_counts_the_rest():
             6,
             state="superseded",
             superseded_reason="license_lost",
+            superseded_in_turn=6,
         )
     block = _block(case)
     assert "[... 1 earlier omitted ...]" in block
     assert block.count("\n- ") == WITHDRAWN_FIXES_MAX
     # A description is cut as <user_changes> cuts it.
-    assert "x" * 400 not in block and "x" * 280 + "... — withdrawn" in block
+    assert "x" * 400 not in block and "x" * 280 + "... — withdrawn at turn 6" in block
 
 
 def test_the_withdrawn_refusal_no_longer_says_the_name_never_registers():
