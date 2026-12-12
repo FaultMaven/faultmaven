@@ -300,7 +300,7 @@ def test_a_cited_row_the_root_does_not_link_binds_end_to_end():
 
     subjects = subject_index(case)
     assert subjects.subject(row) == SUBJECT_CAUSE
-    assert subjects.cause_targets(why.evidence_id) == {final.node_id}
+    assert subjects._named_targets(why.evidence_id) == {final.node_id}
     window = _latest(case)
     assert row in window.cause_rows and row in window.confirmed_cause_rows
     assert window.state == FIX_SUCCEEDED
@@ -350,7 +350,7 @@ def test_a_row_cited_by_one_member_of_a_cluster_binds_for_the_cluster():
 
     subjects = subject_index(case)
     assert subjects.subject(row) == SUBJECT_CAUSE
-    assert subjects.cause_targets(policy.evidence_id) == {deeper.node_id}
+    assert subjects._named_targets(policy.evidence_id) == {deeper.node_id}
     window = _latest(case)
     assert window.targets == (final.node_id,)
     assert row in window.confirmed_cause_rows and window.state == FIX_SUCCEEDED
@@ -823,7 +823,7 @@ def test_a_citation_on_a_node_outside_the_pool_binds_nothing():
     )
     subjects = subject_index(case)
     assert subjects.pool_roots == {final.node_id}, "premise: outside the pool"
-    assert subjects.cause_targets(other.evidence_id) == frozenset()
+    assert subjects._named_targets(other.evidence_id) == frozenset()
     assert [e.evidence_id for e in subjects.bindable_rows()[1]] == [ttl.evidence_id]
 
 

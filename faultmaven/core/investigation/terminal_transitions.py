@@ -1642,7 +1642,7 @@ def resolution_record_lines(case) -> str:
     for row in rows:
         named = getattr(row, "rechecks_evidence_id", None)
         if row.category == EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE:
-            latest(causes, subjects.cause_targets(named), row)
+            latest(causes, subjects.recheck_targets(row), row)
         else:
             latest(rechecked, named, row)
 
@@ -1651,7 +1651,7 @@ def resolution_record_lines(case) -> str:
         if not cause_on_record:
             label = "no root cause on record"
         else:
-            # A rootless pool binds to its hypothesis (``cause_targets``).
+            # A rootless pool binds to its hypothesis (``recheck_targets``).
             label = " / ".join(
                 _clip(
                     nodes[t].statement

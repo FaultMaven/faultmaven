@@ -27,9 +27,13 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_SUCCEEDED,
     SUBJECT_CAUSE,
     SUBJECT_UNBOUND,
+    carried_fix_windows,
+    cause_recheck_status,
     confirm_root_from_resolution_absence,
+    confirming_window,
     fix_windows,
     subject_index,
+    unbound_post_fix_rows,
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     _flag_unbound_post_fix_rows,
@@ -50,6 +54,7 @@ from faultmaven.modules.case.contracts import (
     NodeState,
     NodeType,
     ProposedAction,
+    RecheckReason,
     ValidationMethod,
     cause_row_shortlist,
 )
@@ -550,3 +555,167 @@ def test_a_state_recheck_after_a_newer_fix_is_told_it_confirms_nothing(newer):
     metadata: dict = {}
     _flag_unbound_post_fix_rows(case, metadata)
     assert any(f"{late.evidence_id}" in line for line in narrated(case, metadata))
+
+
+# ---------------------------------------------------------------------------
+# 4. Every reader of a re-check agrees: one seam (``recheck_targets``)
+# ---------------------------------------------------------------------------
+
+
+def _two_causes():
+    """Root R (the base fixture, its state rows pool_log and pool_metric) and
+    a distinct root A with its own two supports, whose verdict cites
+    pool_metric: a row cited by A and a state row of R."""
+    case, r, _ticket = _stored_case()
+    hyp = next(iter(case.hypotheses.values()))
+    a = r.model_copy(deep=True)
+    a.node_id = "cn_0000000000aa"
+    a.statement = "the checkout pool size was raised without a matching limit"
+    a.evidence_links = []
+    for label, turn, text in (
+        ("a1", 3, "checkout config pool_size=40 since the deploy"),
+        ("a2", 4, "deploy diff raises pool_size from 10 to 40"),
+    ):
+        row = _row(label, _CAUSAL, turn, text)
+        case.evidence.append(row)
+        _link(a, row)
+    a.metadata = dict(terminal_verdict(_eid("pool_metric")))
+    case.causal_nodes[a.node_id] = a
+    other = hyp.model_copy(deep=True)
+    other.hypothesis_id = "hyp_00000000aa"
+    other.root_node_id = a.node_id
+    case.hypotheses[other.hypothesis_id] = other
+    _recompute_at(case, 5)
+    assert subject_index(case).pool_roots == {r.node_id, a.node_id}, "premise"
+    return case, r, a
+
+
+def test_a_row_cited_by_one_root_and_state_of_another_binds_to_the_citer_alone():
+    """R remediated at 6, A at 9, pool_metric re-checked at 10: outside every
+    remediation window of R, so it binds by A's citation alone, and no reader
+    (the confirm-stamp's ``addresses``, the record lines' grouping) credits R."""
+    case, r, a = _two_causes()
+    _fix(case, 6, "remediation", [r.node_id])
+    _fix(case, 9, "remediation", [a.node_id])
+    _gone(case, turn=10)
+    row = _recheck(case, _eid("pool_metric"), turn=10)
+    subjects = subject_index(case)
+    assert subjects.recheck_targets(row) == {a.node_id}
+    assert subjects.subject(row) == SUBJECT_CAUSE
+    assert subjects.addresses(row, {a.node_id})
+    assert not subjects.addresses(row, {r.node_id})
+
+
+def _shapes():
+    """The fix shapes a re-check can fall in, on the stored case."""
+
+    def remediated():
+        case, root, _t = _stored_case()
+        _fix(case, 6, "remediation", [root.node_id])
+        return case
+
+    def unkinded_then_remediated():
+        case, root, _t = _stored_case()
+        _fix(case, 6, None, [])
+        _fix(case, 9, "remediation", [root.node_id])
+        return case
+
+    def remediated_then_unkinded():
+        case, root, _t = _stored_case()
+        _fix(case, 6, "remediation", [root.node_id])
+        _fix(case, 9, None, [])
+        return case
+
+    def remediated_then_interception():
+        case, root, _t = _stored_case()
+        _fix(case, 6, "remediation", [root.node_id])
+        _fix(case, 9, "interception", [])
+        return case
+
+    def two_remediations():
+        case, root, _t = _stored_case()
+        _fix(case, 6, "remediation", [root.node_id])
+        _fix(case, 9, "remediation", [root.node_id])
+        return case
+
+    def two_causes():
+        case, r, a = _two_causes()
+        _fix(case, 6, "remediation", [r.node_id])
+        _fix(case, 9, "remediation", [a.node_id])
+        return case
+
+    def window_zero():
+        case, _root, _t = _stored_case()
+        return case
+
+    return [
+        remediated,
+        unkinded_then_remediated,
+        remediated_then_unkinded,
+        remediated_then_interception,
+        two_remediations,
+        two_causes,
+        window_zero,
+    ]
+
+
+@pytest.mark.parametrize("shape", _shapes(), ids=lambda f: f.__name__)
+def test_every_reader_of_a_recheck_agrees(shape):
+    """A synthetic re-check of every row the case holds, at every window's
+    first and last turn and one past it: the subject, ``addresses`` over the
+    pool and ``recheck_targets`` agree (P1); a kinded window confirms exactly
+    the re-checks it holds that bind against its own targets (P2); no row is
+    both cause-bound and reported unbound (P4)."""
+    case = shape()
+    named = [
+        e
+        for e in case.evidence
+        if e.category not in (_CAUSE_GONE, _GONE) and e.evidence_id != VERIFYING_ID
+    ]
+    turns = sorted({4, 5, 6, 7, 8, 9, 10, 11})
+    rechecks = [
+        _row(
+            f"x_{e.evidence_id}_{t}",
+            _CAUSE_GONE,
+            t,
+            "re-checked",
+            rechecks=e.evidence_id,
+        )
+        for e in named
+        for t in turns
+    ]
+    case.evidence.extend(rechecks)
+    case.current_turn = max(turns)
+    subjects = subject_index(case)
+    pool = subjects.pool_roots
+    for row in rechecks:
+        targets = subjects.recheck_targets(row)
+        cause = subjects.subject(row) == SUBJECT_CAUSE
+        assert cause == bool(targets), row.evidence_id
+        if pool:
+            assert cause == subjects.addresses(row, pool), row.evidence_id
+    for window in fix_windows(case, subjects):
+        if window.kind != "remediation":
+            continue
+        own = pool & set(window.targets)
+        for row in rechecks:
+            expected = window.holds(subjects.observed(row)) and bool(
+                subjects.recheck_targets(row, roots=own, cited=True)
+            )
+            assert (row in window.confirmed_cause_rows) == expected, row.evidence_id
+    windows = carried_fix_windows(case, subjects)
+    unbound = {
+        u.row.evidence_id for u in unbound_post_fix_rows(case, subjects, windows)
+    }
+    for row in rechecks:
+        if subjects.subject(row) == SUBJECT_CAUSE:
+            assert row.evidence_id not in unbound, row.evidence_id
+    confirming = confirming_window(case, windows=windows, subjects=subjects)
+    confirmed = (
+        {e.evidence_id for e in confirming.confirmed_cause_rows}
+        if confirming
+        else set()
+    )
+    for row, why in cause_recheck_status(case, subjects=subjects, windows=windows):
+        if row.evidence_id in confirmed:
+            assert why is None or why.reason != RecheckReason.UNCITED, row.evidence_id
