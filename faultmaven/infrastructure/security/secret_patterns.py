@@ -1653,19 +1653,19 @@ SANITIZER_PATTERNS: Tuple[RedactionPattern, ...] = (
 _Candidate = Tuple[int, int, int, str, bool]
 
 #: The non-ASCII letters `re.IGNORECASE` folds onto an ASCII one that
-#: `str.lower()` leaves alone: dotless i and long s (sre's `_equivalences`).
-#: Mapped back so a trigger is found wherever its pattern can match.
+#: `str.lower()` does not: dotless i and long s (sre's `_equivalences`), which
+#: it leaves alone, and dotted capital I (sre's simple lower-casing), the one
+#: character it lengthens. Mapped so a trigger is found wherever its pattern
+#: can match, and every index of the view is the text's.
 _IGNORECASE_ASCII_FOLDS = {0x131: "i", 0x17F: "s"}
 
 
-def _trigger_view(text: str) -> Optional[str]:
-    """``text`` lower-cased for the trigger checks, index for index — or
-    None when lower-casing changes its length (``İ``), when no index maps
-    and every pattern runs on the whole text."""
-    view = text.lower()
+def _trigger_view(text: str) -> str:
+    """``text`` lower-cased for the trigger checks, index for index."""
+    view = text.replace("\u0130", "i").lower()
     if "\u0131" in view or "\u017f" in view:
         view = view.translate(_IGNORECASE_ASCII_FOLDS)
-    return view if len(view) == len(text) else None
+    return view
 
 
 #: Each pattern set's distinct triggers, by the set's identity: one ``in``
@@ -1697,8 +1697,8 @@ _SKIPS: Dict[int, Tuple[Sequence[RedactionPattern], Any, Tuple[Any, ...], bool]]
 
 def may_match(text: str, patterns: Sequence[RedactionPattern]) -> bool:
     """False only where ``_detect`` skips every pattern, so
-    ``find_redaction_spans(text, patterns)`` is empty: no index maps no
-    view, and a pattern with neither triggers nor hint is always scanned.
+    ``find_redaction_spans(text, patterns)`` is empty: a pattern with
+    neither triggers nor hint is always scanned.
     The decoded reading's literals are asked the same, level by level."""
     return _may_match(text, patterns, 0)
 
@@ -1721,7 +1721,7 @@ def _may_match_raw(text: str, patterns: Sequence[RedactionPattern]) -> bool:
             any(not (pattern.triggers or pattern.hint) for pattern in patterns),
         )
     view = text.lower() if text.isascii() else _trigger_view(text)
-    if view is None or skip[3] or (skip[1] and skip[1].search(view)):
+    if skip[3] or (skip[1] and skip[1].search(view)):
         return True
     return bool(skip[2]) and any(hint.search(view) for hint in skip[2])
 
@@ -2016,7 +2016,7 @@ def _detect(
     found — only what it costs.
     """
     view = _trigger_view(text)
-    found = _triggers_in(view, patterns) if view is not None else set()
+    found = _triggers_in(view, patterns)
     span_starts = [span.start for span in spans] if spans is not None else None
     span_ends = [span.end for span in spans] if spans is not None else None
     if candidates is None:
@@ -2048,7 +2048,7 @@ def _detect(
                 block_line = _BLOCK_LINE_END.search(text) is not None
             if not block_line:
                 continue
-        located = view is not None and (pattern.triggers or pattern.hint)
+        located = pattern.triggers or pattern.hint
         if located and not _present(pattern, view, found):
             continue
         scanned.add(priority)
@@ -2202,7 +2202,7 @@ def _with_line_before_and_after(
 ) -> List[Tuple[int, int]]:
     """``lines``, each widened to the line before it and the line after it:
     the windows a keyed or line match starting on or before a touched line
-    can lie in, when the text has no index-mapped view and is scanned by
+    can lie in, for a pattern with neither triggers nor hint, scanned by
     ``finditer`` (its ``endpos`` cuts what a lookahead reads)."""
     windows = []
     for start, end in _with_line_before(text, lines) or ():
@@ -2475,7 +2475,7 @@ def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) 
 #: digit first: ``10.``, which starts no key), a ``keyless`` pattern's, and one
 #: holding a backslash (the URL shapes' ``:\/\/``, #3291: the view's walk-back
 #: stops at an escape, so it would cut a URL's scheme from its value):
-#: in the trigger view, or case-blind in the text itself where no index maps (``İ``).
+#: in the trigger view.
 _KEY_TRIGGERS = sorted(
     {
         t
@@ -2486,15 +2486,13 @@ _KEY_TRIGGERS = sorted(
     }
 )
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
-_KEY_TRIGGER_FOLDED = _Deferred(_KEY_TRIGGER.pattern, re.IGNORECASE)
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
 _ESCAPED = _Deferred(ESCAPE_BOUNDARY, 0)
 
 
 def _keys_in(text: str) -> Tuple[Any, str]:
     """The trigger search for ``text`` and the text it reads, index for index."""
-    view = _trigger_view(text)
-    return (_KEY_TRIGGER, view) if view is not None else (_KEY_TRIGGER_FOLDED, text)
+    return _KEY_TRIGGER, _trigger_view(text)
 
 
 def _may_swallow(text: str) -> bool:
@@ -2575,8 +2573,7 @@ def _word_start(text: str, span: RedactionSpan, last: int) -> int:
 #: of a key reopened before a header span, is stood in; ``_swallowed`` also
 #: reads the view in which it is none.
 _UNKEYED = "private key"
-#: ``_UNKEYED`` as the patterns read it: any letter case, ``ı`` and ``İ``
-#: included, which ``str.lower`` does not fold.
+#: ``_UNKEYED`` as a trigger hit in the view spells it.
 _UNKEYED_WORD = re.compile(re.escape(_UNKEYED), _I)
 
 
