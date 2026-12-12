@@ -22,6 +22,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     NodeState,
     NodeType,
+    changed_then_gone_while_held,
 )
 
 from .narration_fold import NarrationFold
@@ -201,6 +202,9 @@ _MECE_CONTESTED = "mece_contested"
 # marked it terminal holds identification. The S3 question for that node,
 # rendered on it, is the hold's recovery.
 _WHY_OPEN = "why_open"
+# #3382: the same hold once a change was carried out and the problem checked
+# gone since (``changed_then_gone_while_held``): its exit to close is named.
+_WHY_OPEN_AFTER_CHANGE = "why_open_after_change"
 # D6 (#2036): a ``true`` verdict refused for want of a cited row, on the
 # current root of a STANDING (ACTIVE or VALIDATED) hypothesis that the open-WHY
 # hold does not cover (not yet validated). Render only: the hold population is
@@ -286,6 +290,18 @@ _RECOVERY_NOTES: dict[str, str] = {
         "citing that row in terminal_basis_evidence_ids. Or re-root this "
         "hypothesis onto the mechanism a row shows. The cause is not identified "
         "until one of them is done"
+    ),
+    _WHY_OPEN_AFTER_CHANGE: (
+        " — its WHY is open (ROOT-CAUSE TEST, clause b), and a change was "
+        "carried out with the problem checked gone since. If a causal_evidence "
+        "row recorded since this root was posited shows how the state came to "
+        "be, mark this root terminal on its hypotheses_to_update entry: "
+        "root_is_terminal true, citing that row in terminal_basis_evidence_ids. "
+        "If a row shows a mechanism producing it again, re-root this "
+        "hypothesis onto that mechanism. If how the state came to be was asked "
+        "for and no row shows it, do not ask again: say the cause is not "
+        "established and offer to close the case with the change documented "
+        '(proposed_transition {"to_state": "closed"})'
     ),
     _VERDICT_REFUSED: (
         " — its root_is_terminal true was refused: it cited no causal_evidence "
@@ -404,7 +420,17 @@ def _root_recovery_reasons(
                 _MECE_POPULATION,
                 dict.fromkeys(outcome.cause.contested_root_ids, _MECE_CONTESTED),
             ),
-            (_WHY_POPULATION, dict.fromkeys(why, _WHY_OPEN)),
+            (
+                _WHY_POPULATION,
+                dict.fromkeys(
+                    why,
+                    (
+                        _WHY_OPEN_AFTER_CHANGE
+                        if changed_then_gone_while_held(outcome)
+                        else _WHY_OPEN
+                    ),
+                ),
+            ),
             (
                 _REFUSED_POPULATION,
                 dict.fromkeys(refused_verdict_root_ids(case) - why, _VERDICT_REFUSED),

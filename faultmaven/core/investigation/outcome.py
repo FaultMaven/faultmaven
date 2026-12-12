@@ -567,26 +567,6 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
     gone, present, or both. It credits no action, so no window's exclusion
     applies and no turn bounds it, the verifying turn included."
     """
-    turn, gone, present = problem_last_observation(case, subjects)
-    return ProblemOutcome(
-        status=case.progress.problem_status,
-        verifying_row_ids=list(subjects.verifying),
-        statement=statement,
-        last_observed_turn=turn,
-        last_observed_gone_row_id=gone,
-        last_observed_present_row_id=present,
-    )
-
-
-def problem_last_observation(
-    case: "Case", subjects: "SubjectIndex"
-) -> tuple[Optional[int], Optional[str], Optional[str]]:
-    """The problem's last observation (shape 8, #3299): the latest turn of the
-    data bound to the problem and its verifying rows (a verifying row is a
-    present reading), and what that turn's rows show, as ``(turn, a gone
-    row, a present row)``. It credits no action, so no window's exclusion
-    applies and no turn bounds it. The record's ``problem.last_observed_*``
-    and the live notice (#3382) read this one derivation."""
     verifying = set(subjects.verifying)
     rows = [
         e
@@ -607,7 +587,14 @@ def problem_last_observation(
         present = getattr(latest, "evidence_id", None)
         if len(shown) < len(at):
             gone = _relief_row(subjects, turn).evidence_id
-    return turn, gone, present
+    return ProblemOutcome(
+        status=case.progress.problem_status,
+        verifying_row_ids=list(subjects.verifying),
+        statement=statement,
+        last_observed_turn=turn,
+        last_observed_gone_row_id=gone,
+        last_observed_present_row_id=present,
+    )
 
 
 def _cause(

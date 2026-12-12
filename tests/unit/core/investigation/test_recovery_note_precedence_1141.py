@@ -267,7 +267,12 @@ def _patch_populations(monkeypatch, memberships):
         else:
             monkeypatch.setattr(cgb, name, lambda case, ids=ids[k]: set(ids))
     return SimpleNamespace(
-        cause=SimpleNamespace(contested_root_ids=ids[0], held_open_root_ids=ids[1])
+        cause=SimpleNamespace(
+            contested_root_ids=ids[0],
+            held_open_root_ids=ids[1],
+            # #3382: the exit-to-close variant reads the hold first.
+            identification_held_open=False,
+        )
     )
 
 

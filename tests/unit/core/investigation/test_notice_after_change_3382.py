@@ -1,43 +1,42 @@
-"""Once a change was carried out and the problem re-checked gone, the held
-root's stall text stops pushing for provenance (#3382, Run B).
+"""Once a change was carried out and the problem checked gone, the held
+root's note names the exit to close (#3382, Run B).
 
 In ``case_af71661f6c1d`` the root validated with its why open. The user
 carried out the fix (an M5-downgraded DIAGNOSTIC, reported done at T5) and
-the problem was checked gone (T6, T8), yet the ``root_cause_identified``
-stall text kept asking how the state came to be until the reply limit.
+the problem was checked gone (T6, T8), yet every turn's graph note ended
+"The cause is not identified until one of them is done" and nothing said
+that closing was a legitimate exit, so the model asked for provenance until
+the reply limit.
 
-Once a change the user reported carrying out (targeting the root or naming
-no target) is followed by the verified problem's last observation gone, the
-text offers the verdict's routes instead: ``true`` citing a row that shows
-how the state came to be, a re-root onto a mechanism, or stop asking and
-offer to close with the change documented. It reads the honest close's one
-core (``reported_then_gone``) over the same inputs, so the notice holds on
-the turn the close's shape does.
+One record fact (``changed_then_gone_while_held``: identification held open,
+and a change the user reported carrying out followed by the verified
+problem's last observation gone, the core #3386's honest close reads), one
+wording owner (the graph block's why-open note, which renders every held
+turn), and no exception in any other reader. The note's variant offers
+three routes: ``true`` citing a row, a re-root, or, when how the state came
+to be was asked for and no row shows it, stop asking and offer to close with
+the change documented. The stall text points at the note.
 """
 
 import pytest
 
-from faultmaven.core.investigation.cause_assurance import subject_index
 from faultmaven.core.investigation.narration.replies import changed_then_gone
-from faultmaven.core.investigation.outcome import (
-    compute_case_outcome,
-    problem_last_observation,
-)
-from faultmaven.core.investigation.progress_monitor import (
-    CHANGED_THEN_GONE_ROUTES,
-    ProgressMonitor,
-    _changed_then_gone_for,
+from faultmaven.core.investigation.outcome import compute_case_outcome
+from faultmaven.core.investigation.progress_monitor import ProgressMonitor
+from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
+    _RECOVERY_NOTES,
+    _root_recovery_reasons,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     CauseState,
     ClosureReason,
     EvidenceCategory,
     InvestigationActionType,
-    ProblemStatus,
+    InvestigationStage,
     ProposedAction,
     WritePoint,
-    reported_then_gone,
-    unregistered_reported_changes,
+    changed_then_gone_while_held,
 )
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
     VERIFYING_ID,
@@ -48,14 +47,11 @@ from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 impo
 
 pytestmark = pytest.mark.unit
 
-_STALL = "root_cause_identified"
-_PUSH = "re-send root_is_terminal true"
 
-
-def _held(targets=()):
-    """The root validated with its why open (``False``); the fix, M5
-    downgraded, reported carried out at 5."""
-    case, root, _hyp = _identified_case()
+def _held(reason="M5: the cause is not established"):
+    """The root validated with its why open (``False``); a change the user
+    reported carrying out at 5."""
+    case, root, hyp = _identified_case()
     root.metadata.clear()
     root.record_root_terminal(False, None, 3)
     _recompute_at(case, 5)
@@ -68,14 +64,13 @@ def _held(targets=()):
             proposed_in_turn=4,
             reported_done_in_turn=5,
             state="pending",
-            target_ids=list(targets),
-            downgrade_reason="M5: the cause is not established",
+            downgrade_reason=reason,
         )
     )
-    return case, root
+    return case, root, hyp
 
 
-def _gone(case, turn):
+def _gone(case, turn=6):
     case.evidence.append(
         _row(
             f"gone{turn}",
@@ -88,73 +83,122 @@ def _gone(case, turn):
     case.current_turn = turn
 
 
-def _text(case):
-    return ProgressMonitor._held_open_pending_text(case, _STALL)
+def _record(case):
+    return compute_case_outcome(None, case, at=WritePoint.CYCLE)
 
 
-def test_the_push_stops_once_the_problem_is_checked_gone_after_the_change():
-    case, _root = _held()
-    assert _PUSH in _text(case), "before: the provenance push"
-    _gone(case, 6)
-    text = _text(case)
-    assert text == CHANGED_THEN_GONE_ROUTES
-    assert _PUSH not in text
-    assert "set root_is_terminal true citing it" in text
-    assert "offer to close with the change documented" in text
+def _note(case, root_id):
+    return _root_recovery_reasons(case, _record(case))[root_id]
 
 
-def test_the_problem_present_at_the_last_turn_keeps_the_push():
-    case, _root = _held()
-    _gone(case, 6)
+def test_the_note_names_the_exit_once_the_problem_is_checked_gone():
+    case, root, _hyp = _held()
+    assert _note(case, root.node_id) == ["why_open"], "before: the hold's note"
+    _gone(case)
+    assert changed_then_gone_while_held(_record(case))
+    assert _note(case, root.node_id) == ["why_open_after_change"]
+    text = _RECOVERY_NOTES["why_open_after_change"]
+    assert "do not ask again" in text
+    assert "offer to close the case with the change documented" in text
+    assert "not identified until" not in text
+    assert "validated" not in text, "holds on both why-open slices"
+
+
+def test_the_problem_present_at_the_last_turn_keeps_the_hold_s_note():
+    case, root, _hyp = _held()
+    _gone(case)
     case.evidence.append(
         _row(
             "again", EvidenceCategory.SYMPTOM_EVIDENCE, 6, "503s", rechecks=VERIFYING_ID
         )
     )
-    assert _PUSH in _text(case)
+    assert not changed_then_gone_while_held(_record(case))
+    assert _note(case, root.node_id) == ["why_open"]
 
 
-def test_a_change_of_another_root_keeps_the_push():
-    case, _root = _held(targets=["cn_000000000other"])
-    _gone(case, 6)
-    assert _PUSH in _text(case)
+def test_every_held_root_carries_it():
+    """The fact is the case's, as the close's is: no per-root narrowing."""
+    case, root, hyp = _held()
+    other = root.model_copy(deep=True)
+    other.node_id = "cn_00000000other"
+    other.statement = "the exporter binary was removed by an unattended upgrade"
+    case.causal_nodes[other.node_id] = other
+    second = hyp.model_copy(deep=True)
+    second.hypothesis_id = "hyp_00000000other"
+    second.root_node_id = other.node_id
+    case.hypotheses[second.hypothesis_id] = second
+    _gone(case)
+    reasons = _root_recovery_reasons(case, _record(case))
+    for root_id in (root.node_id, other.node_id):
+        assert "why_open_after_change" in reasons[root_id], root_id
 
 
-def test_a_change_naming_this_root_moves_it():
-    case, root = _held(targets=[root_id := "cn_000000001927"])
-    assert root.node_id == root_id
-    _gone(case, 6)
-    assert _text(case) == CHANGED_THEN_GONE_ROUTES
+def test_a_reported_workaround_counts():
+    """The same set the close counts: a workaround reported carried out,
+    then the problem gone, names the exit (it claims no cause, and the exit
+    holds only once how the state came to be was asked for)."""
+    case, root, _hyp = _held(reason=NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON)
+    _gone(case)
+    assert _note(case, root.node_id) == ["why_open_after_change"]
 
 
-def test_an_unverified_problem_keeps_the_push():
-    case, root = _held()
-    _gone(case, 6)
-    case.progress.problem_status = ProblemStatus.UNVERIFIED
-    assert not _changed_then_gone_for(case, root)
+def test_no_reported_change_keeps_the_hold_s_note():
+    case, root, _hyp = _identified_case()
+    root.metadata.clear()
+    root.record_root_terminal(False, None, 3)
+    _recompute_at(case, 5)
+    _gone(case)
+    assert _note(case, root.node_id) == ["why_open"]
 
 
-def test_the_notice_and_the_close_read_one_core_on_the_same_turn():
-    """The live notice and the honest close agree on the fixture."""
-    case, root = _held()
-    _gone(case, 6)
-    turn, gone, present = problem_last_observation(case, subject_index(case))
-    live = reported_then_gone(
-        [a.reported_done_in_turn for a in unregistered_reported_changes(case)],
-        case.progress.problem_status,
-        turn,
-        gone,
-        present,
+def test_the_stall_text_points_at_the_note_not_at_more_evidence():
+    injection = ProgressMonitor()._build_prompt_injection(
+        stage=InvestigationStage.DIAGNOSIS,
+        milestone_name="root_cause_identified",
+        milestone_info={"description": "Validate a hypothesis"},
+        investigative_turns=5,
+        repair=None,
+        pending_text="A validated root stands and its why-stopping verdict is pending",
     )
-    record = compute_case_outcome(None, case, at=WritePoint.CYCLE)
-    assert (
-        live
-        == changed_then_gone(
-            ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE,
-            record.cause.identification_leg,
-            record.reported_change_turns,
-            record.problem,
+    assert "Follow the held root's note in the causal graph." in injection
+    assert "name specific files" not in injection
+    generic = ProgressMonitor()._build_prompt_injection(
+        stage=InvestigationStage.DIAGNOSIS,
+        milestone_name="solution_proposed",
+        milestone_info={"description": "Propose a fix"},
+        investigative_turns=5,
+        repair=None,
+    )
+    assert "name specific files" in generic
+
+
+def test_the_note_and_the_close_hold_on_the_same_turn():
+    case, _root, _hyp = _held()
+    _gone(case)
+    record = _record(case)
+    assert changed_then_gone_while_held(record)
+    assert changed_then_gone(
+        ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE,
+        record.cause.identification_leg,
+        record.reported_change_turns,
+        record.problem,
+    ) == (5, 6)
+
+
+def test_the_fact_needs_the_hold():
+    """An identified cause holds nothing open: its close has its own line."""
+    case, _root, _hyp = _identified_case()
+    _recompute_at(case, 5)
+    case.proposed_actions.append(
+        ProposedAction(
+            case_id=case.case_id,
+            action_type=InvestigationActionType.DIAGNOSTIC,
+            description="restart the exporter",
+            proposed_in_turn=4,
+            reported_done_in_turn=5,
+            state="pending",
+            downgrade_reason="M5",
         )
-        == (5, 6)
     )
-    assert _changed_then_gone_for(case, root)
+    _gone(case)
+    assert not changed_then_gone_while_held(_record(case))

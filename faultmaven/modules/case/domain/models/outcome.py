@@ -622,3 +622,24 @@ class CaseOutcome(BaseModel):
             "once, when a saved record first carries it (#2689)"
         ),
     )
+
+
+def changed_then_gone_while_held(record: CaseOutcome) -> bool:
+    """#3382: identification is held open, and a change the user reported
+    carrying out (``reported_change_turns``) was followed by the verified
+    problem's last observation gone (``reported_then_gone``, the core the
+    honest close reads). Read off the record, so the graph block's why-open
+    note offers the exit to close on the turns the close's shape holds."""
+    if not record.cause.identification_held_open:
+        return False
+    problem = record.problem
+    return (
+        reported_then_gone(
+            list(record.reported_change_turns),
+            problem.status,
+            problem.last_observed_turn,
+            problem.last_observed_gone_row_id,
+            problem.last_observed_present_row_id,
+        )
+        is not None
+    )
