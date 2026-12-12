@@ -1012,6 +1012,63 @@ def test_a_join_between_two_values_is_between_values(text, main, head, joined):
     assert found == (["between values"] if joined else [])
 
 
+#: ``key before a value`` rows (#3379, the holistic addendum): a text, what
+#: main covers, what head covers, and the classes. The lost run must be, by
+#: its own text, a key and its separator between optional blanks, followed
+#: by a span of head's, and not itself in value position.
+_STOP_ROW = 'x mysql\\"<x \\"-p password=y\\\\\\n-p\\"Q r\\"'
+_KEY_ROWS = [
+    ("x key=VALUE", ["key=VALUE"], ["VALUE"], ["key before a value"]),
+    ("mysql -u root password=Q9", [" password=Q9"], ["Q9"], ["key before a value"]),
+    # The variant's stop-rule row: main read the key through the quotes.
+    (
+        _STOP_ROW,
+        [' password=y\\\\\\n-p\\"Q r'],
+        ['y\\\\\\n-p\\"Q r\\"'],
+        ["key before a value"],
+    ),
+    # Refused: a `-p` value (``_value_lost``), a run in value position, a run
+    # holding a value character, a run no span of head's follows.
+    ('mysql "-p password=Q9" db', [" password=Q9"], ["Q9"], []),
+    ("password: token=def", ["token=def"], ["def"], []),
+    (_STOP_ROW, [' password=y\\\\\\n-p\\"Q r'], ['\\\\\\n-p\\"Q r\\"'], []),
+    ("x key= ; VALUE", ["key="], ["VALUE"], []),
+]
+
+
+@pytest.mark.parametrize("text, main, head, classes", _KEY_ROWS)
+def test_a_lost_key_before_a_value_is_its_class(text, main, head, classes):
+    """``key before a value`` (#3379): it reads neither grammar."""
+
+    def unread(t):
+        raise AssertionError(t)
+
+    old, new = _parts(*main)(text), _parts(*head)(text)
+    gone = covered(old) - covered(new)
+    assert gone
+    found = grammar_bar.loss_classes(
+        secret_patterns, text, old, new, gone, unread, unread
+    )
+    assert found == classes
+
+
+#: The holistic ruling's two password rows (#3379, items 1 and 7): at every
+#: depth a lost password character on them is a lost value.
+_VALUE_FIXTURES = [
+    ('mysql "-p "-p -p$(cat /x)S3cret -p"Q \\\nr"', "S3cret"),
+    ('mysqldump -u root mysql"<x.sql" -p"Q r" db', "Q r"),
+]
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("row, secret", _VALUE_FIXTURES)
+def test_a_lost_password_on_the_ruling_rows_is_a_lost_value(row, secret, depth):
+    text = _escaped(row, depth)
+    at = text.index(secret)
+    lost = list(range(at, at + len(secret)))
+    assert grammar_bar._value_lost(secret_patterns, text, 0, lost)
+
+
 _TWO_LINES = 'mysql -pA1 -p3306 -pB2\nmysql -u x mysql"<x y -pS3cret'
 
 

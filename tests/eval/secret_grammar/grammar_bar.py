@@ -46,8 +46,9 @@ other value loss in the corpus or stored text, or on a corpus or stored
 text failing in a replace shape it did not fail in with ``--base``'s
 grammar. Fuzz findings are printed for the PR to list, each loss with its
 classes (``loss_classes``: edge delimiters, the word-end limit, a closed
-value past an unpaired quote, a join between two values, one a logical
-line; none for a lost `-p` value character on a line that tokenizes),
+value past an unpaired quote, a join between two values, a key before a
+value, one a logical line; none for a lost `-p` value character on a line
+that tokenizes),
 counted apart by whether the text tokenizes (``grammar_corpus.tokenizes``);
 a fuzz loss with no class fails. The ``words`` family (#3276) runs on its own seeds
 (``--words`` replaces them, ``WORD_SEEDS`` when it is not given), in up to
@@ -845,6 +846,38 @@ def _value_lost(base, text: str, a: int, lost: list) -> bool:
     return False
 
 
+def _runs(lost: list) -> list:
+    """The maximal runs of consecutive indices in ``lost`` (sorted)."""
+    runs = [[lost[0]]]
+    for i in lost[1:]:
+        if i == runs[-1][-1] + 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    return runs
+
+
+#: A key and its separator, between optional blanks: what ``key before a
+#: value`` may lose, by its own text.
+_KEY_RUN = re.compile(r"[ \t]*+[A-Za-z_][\w.-]*+[=:][ \t]*+")
+
+
+def _key_before_value(text: str, a: int, lost: list, new: list) -> bool:
+    """``key before a value`` on the logical line at ``a`` (#3379): each run
+    of lost characters is, by its own text, a key and its separator between
+    optional blanks (``_KEY_RUN``), a span of head's starts where the run
+    ends, and the text before the run, blanks dropped, does not end in `=` or
+    `:` (the run is no value itself). It reads neither grammar."""
+    starts = {s.start for s in new}
+    for run in _runs(lost):
+        end = run[-1] + 1
+        if not _KEY_RUN.fullmatch(text, run[0], end) or end not in starts:
+            return False
+        if text[a : run[0]].rstrip(" \t").endswith(("=", ":")):
+            return False
+    return True
+
+
 def _between_values(base, text: str, a: int, lost: list, new: list) -> bool:
     """``between values`` on the logical line at ``a``: head has a span on the
     line ending at or before the first lost character and one starting after
@@ -857,13 +890,7 @@ def _between_values(base, text: str, a: int, lost: list, new: list) -> bool:
     ]
     if not left or not right:
         return False
-    runs = [[lost[0]]]
-    for i in lost[1:]:
-        if i == runs[-1][-1] + 1:
-            runs[-1].append(i)
-        else:
-            runs.append([i])
-    for run in runs:
+    for run in _runs(lost):
         piece = text[run[0] : run[-1] + 1]
         for start, end in _words(piece):
             word = piece[start:end].rstrip("\\")
@@ -882,6 +909,8 @@ def _line_class(base, text: str, a: int, lost: list, new: list, read_base, read_
         return "word-end limit"
     if _between_values(base, text, a, lost, new):
         return "between values"
+    if _key_before_value(text, a, lost, new):
+        return "key before a value"
     return None
 
 
@@ -904,8 +933,11 @@ def loss_classes(
     reads none of them from itself, in either grammar, and main reads them
     all from an earlier client on the line; ``between values``
     (``_between_values``) when they lie between two of head's spans and are,
-    by their own text, blanks, bare `-p` and exempt `-p` words. The classes
-    of the lines, each once; empty: the loss is unclassed."""
+    by their own text, blanks, bare `-p` and exempt `-p` words; ``key before
+    a value`` (``_key_before_value``) when each run is, by its own text, a
+    key and its separator that a span of head's follows, not itself in value
+    position. The classes of the lines, each once; empty: the loss is
+    unclassed."""
     edges = corpus.edge_delimiters(text, old)
     if gone <= edges:
         return ["edge delimiters"]
