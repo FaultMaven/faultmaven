@@ -1134,15 +1134,34 @@ class ReportGenerationService:
                 and hasattr(h.state, "value")
                 and h.state.value == "validated"
             ]
-            if validated_hyps:
+            # A validated hypothesis names the root cause only when its root
+            # is identified (or, a flat hypothesis, it has none): one whose
+            # why is open, an origin declared unknown included, is a cause,
+            # not the root cause (#3382), whatever record could be read.
+            nodes = case.causal_nodes or {}
+            identified = [
+                h
+                for h in validated_hyps
+                if getattr(h, "root_node_id", None) not in nodes
+                or nodes[h.root_node_id].is_identified_root
+            ]
+            if identified:
                 parts.append("## Root Cause\n")
                 parts.append("_Identified via validated hypothesis._\n")
-                for h in validated_hyps:
+                for h in identified:
                     parts.append(f"**{h.statement}**\n")
                     if getattr(h, "rationale", None):
                         parts.append(f"{h.rationale}\n")
                 # Last line already ends with \n; no extra separator needed.
-            root_cause_stated = bool(validated_hyps)
+            elif validated_hyps:
+                parts.append("## Cause (not identified)\n")
+                parts.append(
+                    "_A validated cause; how its state came to be was not "
+                    "established, so no root cause is recorded._\n"
+                )
+                for h in validated_hyps:
+                    parts.append(f"**{h.statement}**\n")
+            root_cause_stated = bool(identified)
 
         # Causal Map — after the cause is stated, before the fix. Renders
         # only for an established cause over a non-trivial graph, and only

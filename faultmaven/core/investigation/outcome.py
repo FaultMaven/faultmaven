@@ -75,6 +75,7 @@ from faultmaven.core.investigation.causal_graph.clusters import mece_contested_r
 from faultmaven.core.investigation.causal_graph.projection import (
     held_open_root_ids,
     identification_is_held_open,
+    origin_declared_root_ids,
 )
 from faultmaven.core.investigation.cause_assurance import (
     FIX_FAILED,
@@ -99,7 +100,7 @@ from faultmaven.core.investigation.cause_assurance import (
     mitigation_refusal_reason,
     mitigation_settled,
     off_cause_attempt,
-    origin_open_root_ids,
+    origin_open_pool_root_ids,
     pending_symptom_check,
     reading_order,
     reported_turn,
@@ -616,7 +617,8 @@ def _cause(
         held_open_root_ids=sorted(held_open_root_ids(case)),
         contested_root_ids=sorted(contested),
         confirmation_root_ids=sorted(subjects.pool_roots),
-        origin_open_root_ids=sorted(origin_open_root_ids(case)),
+        origin_declared_root_ids=sorted(origin_declared_root_ids(case)),
+        origin_open_root_ids=sorted(origin_open_pool_root_ids(case, subjects)),
         cited_basis={
             node_id: sorted(rows)
             for node_id, rows in subjects.citations.items()

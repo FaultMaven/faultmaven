@@ -377,6 +377,11 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_INV + "causal_graph/projection.py", "identification_is_held_open"): {
         "held_open_root_ids": 1
     },
+    # #3382: the declaration, the held-open set narrowed to the validated
+    # roots whose origin is declared unknown, folded into the record beside it.
+    (_INV + "causal_graph/projection.py", "origin_declared_root_ids"): {
+        "held_open_root_ids": 1
+    },
     (_TT, "_suggest_resolve_params"): {
         "cause_identification_leg": 1,
         "resolution_record_lines": 1,
@@ -1094,9 +1099,10 @@ CYCLE_SOURCES: dict[tuple[str, str], Source] = {
     _DEFERRED: Source(
         {
             "assess_closure_readiness": 1,
-            # Its gate and its RESOLVE leg: the gate needs an identified cause,
-            # not the licence alone, which an origin-open root holds (#3382).
-            "cause_identification_leg": 2,
+            "cause_identification_leg": 1,
+            # #3382: the CLOSE's copy, by the leg the fix is licensed on (an
+            # origin-open root is no documented root cause).
+            "solution_licence_leg": 1,
             "pending_symptom_check": 1,
             "resolution_record_lines": 1,
         },

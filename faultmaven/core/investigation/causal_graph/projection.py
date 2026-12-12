@@ -63,6 +63,23 @@ def held_open_root_ids(case: Case) -> set[str]:
     }
 
 
+def origin_declared_root_ids(case: Case) -> set[str]:
+    """The DECLARATION (#3382): the held-open validated roots (not validated
+    as a rung) whose verdict is ``False`` with the origin declared unknown
+    (``CausalNode.origin_unknown``). No verification, one-cause or pool gate:
+    every text that would ask how such a root's state came to be reads this
+    and does not ask again. Whether its fix can be confirmed is the pool's
+    question (``cause_assurance.origin_open_pool_root_ids``)."""
+    nodes = case.causal_nodes
+    return {
+        node_id
+        for node_id in held_open_root_ids(case)
+        if nodes[node_id].node_state == NodeState.VALIDATED
+        and not nodes[node_id].validated_as_rung
+        and nodes[node_id].origin_unknown
+    }
+
+
 def identification_is_held_open(case: Case) -> bool:
     """Whether cause identification is held open (#2036): a held-open root
     stands (``held_open_root_ids``) and no root is identified

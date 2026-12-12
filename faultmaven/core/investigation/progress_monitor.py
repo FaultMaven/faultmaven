@@ -42,14 +42,17 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from faultmaven.core.investigation.causal_graph.projection import standing_hypotheses
+from faultmaven.core.investigation.causal_graph.projection import (
+    origin_declared_root_ids,
+    standing_hypotheses,
+)
 from faultmaven.core.investigation.causal_graph.queries import is_chain_root_validated
 from faultmaven.core.investigation.cause_assurance import (
     FIX_FAILED,
     FIX_SUCCEEDED,
     SUBJECT_PROBLEM,
     carried_fix_windows,
-    origin_open_root_ids,
+    origin_open_pool_root_ids,
     subject_index,
 )
 from faultmaven.core.investigation.exhaustion_thresholds import (
@@ -71,6 +74,22 @@ from faultmaven.modules.case.contracts import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+#: The held-open note for a root whose origin is declared unknown (#3382):
+#: never asked for provenance again, and how to withdraw the declaration.
+ORIGIN_DECLARED_LINE = (
+    "A validated root's origin is declared unknown (root_origin_why "
+    "origin_unknown): do not ask how its state came to be again. The root "
+    "cause stays unidentified; if a row later shows a mechanism that produces "
+    "it again, re-root onto that mechanism or send root_origin_why "
+    "mechanism_shown"
+)
+#: Appended while the confirmation pool is that root's leg.
+ORIGIN_OPEN_CLAUSE = (
+    ". A fix of it is confirmed by re-checking one of its own state rows after "
+    "the fix"
+)
 
 
 def _changed_then_problem_gone(case: Case, root: Any) -> bool:
@@ -105,8 +124,13 @@ def _changed_then_problem_gone(case: Case, root: Any) -> bool:
     ]
     if not readings:
         return False
-    latest = max(readings, key=subjects.observed)
-    return latest.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+    # Gone only if nothing at the latest observed turn shows it present.
+    last = max(subjects.observed(e) for e in readings)
+    return all(
+        e.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+        for e in readings
+        if subjects.observed(e) == last
+    )
 
 
 def _failed_attempts(windows) -> int:
@@ -494,28 +518,37 @@ class ProgressMonitor:
         ]
         if not validated:
             return None
-        origin_open = origin_open_root_ids(case)
-        if origin_open and all(node.node_id in origin_open for node in validated):
-            return (
-                "The validated root's origin is declared unknown: a fix of it is "
-                "confirmed by re-checking the root's state, and the root cause "
-                "stays unidentified unless a row shows how the state came to be"
+        # The declaration (#3382): a root whose origin is declared unknown is
+        # never asked how its state came to be; while the pool is its leg, the
+        # line also says how its fix is confirmed.
+        declared = origin_declared_root_ids(case)
+        lines = []
+        if any(node.node_id in declared for node in validated):
+            lines.append(
+                ORIGIN_DECLARED_LINE
+                + (ORIGIN_OPEN_CLAUSE if origin_open_pool_root_ids(case) else "")
             )
-        validated = [node for node in validated if node.node_id not in origin_open]
+        validated = [node for node in validated if node.node_id not in declared]
+        if not validated:
+            return "; ".join(lines)
         # A change carried out and the problem re-checked gone since (#3382):
         # asking again for how the state came to be is a push the user may have
         # no answer to, so ask for the verdict's why instead.
         if all(_changed_then_problem_gone(case, n) for n in validated):
-            return (
-                "A validated root stands, a change was carried out and the "
-                "problem was re-checked gone since: if a row shows a mechanism "
-                "that produces the root's state again, re-root the hypothesis "
-                "onto it; if how the state came to be was asked for and no row "
-                "shows it, send root_is_terminal false with root_origin_why "
-                "origin_unknown, so the fix can be confirmed by re-checking the "
-                "root's state, with the origin stated open"
+            return "; ".join(
+                lines
+                + [
+                    (
+                        "A validated root stands, a change was carried out and the "
+                        "problem was re-checked gone since: if a row shows a mechanism "
+                        "that produces the root's state again, re-root the hypothesis "
+                        "onto it; if how the state came to be was asked for and no row "
+                        "shows it, send root_is_terminal false with root_origin_why "
+                        "origin_unknown, so the fix can be confirmed by re-checking the "
+                        "root's state, with the origin stated open"
+                    )
+                ]
             )
-        lines = []
         if any(node.root_terminal is False for node in validated):
             # False has two meanings: a row shows a mechanism, or none yet
             # shows how the state came to be.

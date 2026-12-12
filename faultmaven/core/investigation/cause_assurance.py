@@ -1104,6 +1104,19 @@ def origin_open_root_ids(case: "Case") -> set[str]:
     return validated if _one_cause(case, frozenset(validated)) else set()
 
 
+def origin_open_pool_root_ids(
+    case: "Case", subjects: "SubjectIndex | None" = None
+) -> frozenset:
+    """The confirmation pool when it is the origin-open leg (#3382): the
+    pool's roots when non-empty and all in ``origin_open_root_ids``, else
+    empty. The one definition every claim about confirming an origin-open
+    root reads (its state rows, the lifted hold, the record line, the
+    fix-verification clause, the summary): the leg itself is read only by
+    M5's licence and ``_cause_pool``."""
+    pool = (subject_index(case) if subjects is None else subjects).pool_roots
+    return pool if pool and pool <= origin_open_root_ids(case) else frozenset()
+
+
 def _fallen_leg(case: "Case", fallen: set) -> tuple[frozenset, PoolEmptyReason | None]:
     """``_cause_pool``'s third leg: the fallen roots that stand for the
     confirmation pool, or none with why (None when nothing fell)."""
@@ -1318,14 +1331,11 @@ def _state_rows(case: "Case", subjects: SubjectIndex) -> dict:
     which cites none): any other uncited pool root binds nothing (#2557)."""
     targets = subjects.state_spans.keys()
     nodes = getattr(case, "causal_nodes", None) or {}
+    origin_open = origin_open_pool_root_ids(case, subjects)
     roots = [
         n
         for n in subjects.pool_roots
-        if n in targets
-        and (
-            subjects.citations.get(n)
-            or (n in nodes and getattr(nodes[n], "origin_unknown", False))
-        )
+        if n in targets and (subjects.citations.get(n) or n in origin_open)
     ]
     if not roots:
         return {}
@@ -1554,7 +1564,7 @@ def cause_recheck_status(
     if held_open and subjects.pool_roots:
         # Held on a root whose origin is declared unknown, and the pool is that
         # leg (#3382): its fix can be confirmed, the origin stated open.
-        held_open = not subjects.pool_roots <= origin_open_root_ids(case)
+        held_open = not origin_open_pool_root_ids(case, subjects)
     disconfirmation_ids = _disconfirmation_row_ids(case)
     last_disconfirm = latest_disconfirmation_turn(case)
     posited = _cause_posited_turn(case)

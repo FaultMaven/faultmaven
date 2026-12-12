@@ -53,7 +53,7 @@ from faultmaven.core.investigation.cause_assurance import (
     latest_fix_window,
     mitigation_observation,
     off_cause_attempt,
-    origin_open_root_ids,
+    origin_open_pool_root_ids,
     pending_symptom_check,
     remediations_at,
     resolution_confirmation_rows,
@@ -1633,8 +1633,8 @@ def resolution_record_lines(case) -> str:
     if not rows:
         return ""
     cause_on_record = cause_identification_leg(case) is not None
-    origin_open = origin_open_root_ids(case)
     subjects = subject_index(case)
+    origin_open = origin_open_pool_root_ids(case, subjects)
     nodes = getattr(case, "causal_nodes", None) or {}
     hypotheses = getattr(case, "hypotheses", None) or {}
 

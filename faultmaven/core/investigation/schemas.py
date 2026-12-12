@@ -1028,7 +1028,9 @@ class HypothesisToAdd(BaseModel):
             "produces it again. With origin_unknown a fix of the root can be "
             "confirmed by re-checking the root's state, and the case resolves "
             "with its origin stated open; the cause is never identified. "
-            "Absent reads mechanism_shown."
+            "null leaves the why on record unchanged, and with none on record "
+            "it reads mechanism_shown; to withdraw origin_unknown, send "
+            "mechanism_shown, root_is_terminal true, or re-root."
         ),
     )
     terminal_basis_evidence_ids: Optional[List[IdRef]] = Field(
@@ -1113,7 +1115,7 @@ class HypothesisUpdate(BaseModel):
         default=None,
         description=(
             "With root_is_terminal false: mechanism_shown or origin_unknown, as "
-            "for hypotheses_to_add."
+            "for hypotheses_to_add; null leaves the why on record unchanged."
         ),
     )
     terminal_basis_evidence_ids: Optional[List[IdRef]] = Field(

@@ -6,6 +6,9 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from faultmaven.core.investigation.causal_graph.projection import (
+    origin_declared_root_ids,
+)
 from faultmaven.core.investigation.causal_graph.similarity import (
     find_duplicate_hypothesis,
 )
@@ -188,6 +191,16 @@ WHY_OPEN_DOWNGRADE_REASON = (
     "If the user has not run it, a WORKAROUND proposal restores service; if they "
     "have, report it as IF_CARRIED_OUT says."
 )
+#: The same, when the held root's origin is declared unknown (#3382): it
+#: licenses a fix only while the problem stands verified and it is the one
+#: cause standing. At most 500 characters.
+ORIGIN_DECLARED_DOWNGRADE_REASON = (
+    "Downgraded from SOLUTION: the cause's origin is declared unknown, and it "
+    "licenses a fix only while the problem stands verified and it is the one "
+    "cause standing. Re-propose it then. If the user has not run it, a "
+    "WORKAROUND proposal restores service; if they have, report it as "
+    "IF_CARRIED_OUT says."
+)
 #: M5's recovery when that turn ends with no cause established. At most 500
 #: characters.
 NO_CAUSE_DOWNGRADE_REASON = (
@@ -206,8 +219,11 @@ NO_CAUSE_DOWNGRADE_REASON = (
 
 def m5_downgrade_reason(case: Case) -> str:
     """M5's downgrade reason, true of the case as it stands: at the mint, and
-    again on the turn's final state (``_rejudge_m5_types``)."""
+    again on the turn's final state (``_rejudge_m5_types``). A held root whose
+    origin is declared unknown is not asked for provenance (#3382)."""
     if case.progress.cause_identification_held_open:
+        if origin_declared_root_ids(case):
+            return ORIGIN_DECLARED_DOWNGRADE_REASON
         return WHY_OPEN_DOWNGRADE_REASON
     return NO_CAUSE_DOWNGRADE_REASON
 

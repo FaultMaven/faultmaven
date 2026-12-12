@@ -201,9 +201,17 @@ _MECE_CONTESTED = "mece_contested"
 # marked it terminal holds identification. The S3 question for that node,
 # rendered on it, is the hold's recovery.
 _WHY_OPEN = "why_open"
-# #3382: a held-open root whose origin is declared unknown, the pool's leg:
-# its fix is confirmed through its state rows, and no provenance is asked.
+# #3382: a held-open root whose origin is declared unknown: no provenance is
+# asked (the declaration), and, while the pool is its leg, its fix is
+# confirmed through its state rows.
+_ORIGIN_DECLARED = "origin_declared"
 _ORIGIN_OPEN = "origin_open"
+_ORIGIN_DECLARED_NOTE = (
+    " — its origin is declared unknown (root_origin_why origin_unknown): do "
+    "not ask how its state came to be again. It is not identified; if a row "
+    "later shows a mechanism that produces it again, re-root onto that "
+    "mechanism or send root_origin_why mechanism_shown"
+)
 # D6 (#2036): a ``true`` verdict refused for want of a cited row, on the
 # current root of a STANDING (ACTIVE or VALIDATED) hypothesis that the open-WHY
 # hold does not cover (not yet validated). Render only: the hold population is
@@ -290,11 +298,11 @@ _RECOVERY_NOTES: dict[str, str] = {
         "hypothesis onto the mechanism a row shows. The cause is not identified "
         "until one of them is done"
     ),
+    _ORIGIN_DECLARED: _ORIGIN_DECLARED_NOTE,
     _ORIGIN_OPEN: (
-        " — its origin is declared unknown (root_origin_why origin_unknown): "
-        "a fix of it is confirmed by re-checking one of its own state rows "
-        "after the fix. It is not identified unless a row later shows how its "
-        "state came to be; do not ask for that again"
+        _ORIGIN_DECLARED_NOTE
+        + ". A fix of it is confirmed by re-checking one of its own state rows "
+        "after the fix"
     ),
     _VERDICT_REFUSED: (
         " — its root_is_terminal true was refused: it cited no causal_evidence "
@@ -419,7 +427,11 @@ def _root_recovery_reasons(
                     root: (
                         _ORIGIN_OPEN
                         if root in outcome.cause.origin_open_root_ids
-                        else _WHY_OPEN
+                        else (
+                            _ORIGIN_DECLARED
+                            if root in outcome.cause.origin_declared_root_ids
+                            else _WHY_OPEN
+                        )
                     )
                     for root in why
                 },

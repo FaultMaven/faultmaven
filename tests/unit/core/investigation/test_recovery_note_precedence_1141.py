@@ -270,7 +270,9 @@ def _patch_populations(monkeypatch, memberships):
         cause=SimpleNamespace(
             contested_root_ids=ids[0],
             held_open_root_ids=ids[1],
-            origin_open_root_ids=[],  # #3382: none declared origin-unknown
+            # #3382: none declared origin-unknown.
+            origin_declared_root_ids=[],
+            origin_open_root_ids=[],
         )
     )
 

@@ -486,6 +486,16 @@ _DEFERRED_CLOSE = (
     "with the solution documented for your team to follow up?"
 )
 
+#: The deferred close when the fix is licensed on an origin-open root
+#: (#3382): no root cause is recorded, so none is said to be documented.
+_DEFERRED_CLOSE_ORIGIN_OPEN = (
+    "The fix is documented, but it can't be finished and verified during this "
+    "session — it needs out-of-band work (a change request, maintenance "
+    "window, or another team). How the state it corrects came to be was not "
+    "established, so no root cause is recorded. Shall I close this case with "
+    "the solution documented for your team to follow up?"
+)
+
 _READINESS_PARAMS = (
     "request_text",
     "off_cause_turn",
@@ -748,6 +758,8 @@ def render_offer(code: str, params: dict) -> str:
             "incident held open. Shall I mark this case resolved?"
         )
     if code == OfferCode.DEFERRED_CLOSE:
+        if params.get("origin_open"):
+            return _DEFERRED_CLOSE_ORIGIN_OPEN
         return _DEFERRED_CLOSE
     if code == OfferCode.BACKSTOP_RESOLVE:
         # READY is a confirmed ELIMINATION, not a confirmed CAUSE: the

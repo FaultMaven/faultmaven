@@ -250,6 +250,16 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
         if outcome is not None
         else params["held_open"]
     )
+    if held_open and outcome is not None and outcome.cause.origin_declared_root_ids:
+        # #3382: its origin is declared unknown; no provenance is asked.
+        return [
+            "SYSTEM: Your pending SOLUTION proposal was withdrawn: the cause it "
+            "targets has its origin declared unknown, and it licenses a fix only "
+            "while the problem stands verified and it is the one cause "
+            "standing. Re-propose it then. If the user has not run it, a "
+            "WORKAROUND proposal restores service; if they have, report it as "
+            "IF_CARRIED_OUT says."
+        ]
     if held_open:
         # #2036: the cause holds but its why is open (clause b, decided on
         # the rows on record).
@@ -563,7 +573,20 @@ def empty_pool_text(cause: CauseOutcome) -> Optional[str]:
     if reason not in _EMPTY_POOL_BY_IDS:
         return None
     field, line = _EMPTY_POOL_BY_IDS[reason]
-    ids = ", ".join(getattr(cause, field)[:5])
+    named = list(getattr(cause, field))
+    if reason == PoolEmptyReason.HELD_OPEN and cause.origin_declared_root_ids:
+        # #3382: a root whose origin is declared unknown is never asked how
+        # its state came to be; the ask names the others alone.
+        declared = set(cause.origin_declared_root_ids)
+        named = [i for i in named if i not in declared]
+        if not named:
+            return (
+                f"none can confirm the cause yet: "
+                f"{', '.join(cause.origin_declared_root_ids[:5])} has its origin "
+                "declared unknown, and its fix is confirmed only while the "
+                "problem stands verified and it is the one cause standing."
+            )
+    ids = ", ".join(named[:5])
     return line.format(ids=ids) if ids else None
 
 
@@ -601,6 +624,18 @@ def unbound_lines(
         )
     elif cause_ids:
         cause_text = f"one of {cause_ids} (the cited basis of the root cause)."
+    elif (
+        params["pool_roots"]
+        and outcome is not None
+        and (outcome.cause.origin_open_root_ids)
+    ):
+        # #3382: the pool is the origin-open leg; its state rows confirm it
+        # inside a remediation of it, and no provenance is asked.
+        cause_text = (
+            f"{why}; register the fix as a remediation of the root "
+            "(solution_accepted naming its ACTION_ID), then re-check one of the "
+            "root's state rows."
+        )
     elif params["pool_roots"]:
         cause_text = (
             f"{why}; re-send root_is_terminal true citing the causal_evidence "

@@ -25,12 +25,17 @@ renewed credential of #2036 must not read READY.
 
 import pytest
 
+from faultmaven.core.investigation.causal_graph.projection import (
+    origin_declared_root_ids,
+)
 from faultmaven.core.investigation.cause_assurance import (
     FIX_SUCCEEDED,
     SUBJECT_CAUSE,
     _cause_pool,
+    cause_recheck_status,
     confirm_root_from_resolution_absence,
     fix_windows,
+    origin_open_pool_root_ids,
     origin_open_root_ids,
     subject_index,
 )
@@ -55,8 +60,14 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
 from faultmaven.core.investigation.milestone_engine.terminal_proposals import (
     _maybe_propose_deferred_close,
 )
+from faultmaven.core.investigation.narration.codes import DECISIONS_KEY, OfferCode
+from faultmaven.core.investigation.narration.notices import empty_pool_text
+from faultmaven.core.investigation.narration.offers import render_offer
 from faultmaven.core.investigation.outcome import compute_case_outcome
-from faultmaven.core.investigation.progress_monitor import ProgressMonitor
+from faultmaven.core.investigation.progress_monitor import (
+    ProgressMonitor,
+    _changed_then_problem_gone,
+)
 from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
     _root_recovery_reasons,
 )
@@ -69,9 +80,14 @@ from faultmaven.core.investigation.terminal_transitions import (
 from faultmaven.modules.case.contracts import (
     CauseState,
     EvidenceCategory,
+    EvidenceStance,
+    HypothesisState,
     InvestigationActionType,
+    NodeEvidenceLink,
+    NodeState,
     ProblemStatus,
     ProposedAction,
+    RecheckReason,
     RootOriginWhy,
     SolutionFeasible,
     WritePoint,
@@ -79,6 +95,7 @@ from faultmaven.modules.case.contracts import (
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
 )
+from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.prompts.test_resolution_model_text_3140_s4c4 import (
     _render,
 )
@@ -101,6 +118,7 @@ from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 impo
     _recompute_at,
     _row,
 )
+from tests.utils import terminal_verdict
 
 pytestmark = pytest.mark.unit
 
@@ -428,24 +446,32 @@ def test_the_graph_block_note_stops_asking_for_provenance():
     assert _root_recovery_reasons(case, outcome)[root.node_id] == ["why_open"]
 
 
-def test_no_deferred_close_claims_a_documented_root_cause():
-    """The deferred close says the root cause is documented; an origin-open
-    root licenses a fix but is no identified cause, so it is not offered."""
+def test_the_deferred_close_says_no_root_cause_is_recorded():
+    """A deferred fix licensed on an origin-open root still gets the CLOSE
+    offer, in words that record no root cause."""
     case, _root, _hyp = _held_case()
     case.progress.solution_feasible = SolutionFeasible.DEFERRED
     case.progress.solution_proposed = True
-    assert _solution_cause_validated(case), "premise: licensed"
-    _maybe_propose_deferred_close(case, {})
-    assert getattr(case, "offer_record", None) is None or not getattr(
-        case.offer_record, "open", None
-    )
+    metadata: dict = {}
+    _maybe_propose_deferred_close(case, metadata)
+    assert case.offer_record is not None and case.offer_record.open is not None
+    (entry,) = [
+        e for e in metadata[DECISIONS_KEY] if e["code"] == OfferCode.DEFERRED_CLOSE
+    ]
+    text = render_offer(entry["code"], entry["params"])
+    assert "no root cause is recorded" in text
+    assert "root cause and fix are documented" not in text
 
 
-def test_two_distinct_origin_unknown_causes_get_no_origin_open_notice():
+def test_two_distinct_origin_unknown_causes_are_declared_not_confirmable():
+    """No leg (two causes), so no confirmation clause; both declared, so no
+    provenance push."""
     case, root, hyp = _held_case()
     _second_root(case, root, hyp, RootOriginWhy.ORIGIN_UNKNOWN)
     text = ProgressMonitor._held_open_pending_text(case, "root_cause_identified")
-    assert "origin is declared unknown" not in text
+    assert "origin is declared unknown" in text
+    assert "A fix of it is confirmed" not in text
+    assert "re-send root_is_terminal true" not in text
 
 
 def test_a_read_carried_out_or_a_problem_seen_again_does_not_move_the_notice():
@@ -475,3 +501,187 @@ def test_a_read_carried_out_or_a_problem_seen_again_does_not_move_the_notice():
     assert (
         ProgressMonitor._held_open_pending_text(case, "root_cause_identified") == before
     ), "the problem seen again after the fix"
+
+
+# ---------------------------------------------------------------------------
+# 6. Three facts, one definition each: the declaration, the leg, the pool
+#    being the leg; every reader agrees (Fable ruling, review round 3)
+# ---------------------------------------------------------------------------
+
+_PUSH = ("re-send root_is_terminal true", "citing the causal_evidence row")
+
+
+def _leg_standing():
+    case, _root, _hyp = _held_case()
+    return case
+
+
+def _revision_pending():
+    case, _root, _hyp = _held_case()
+    case.progress.problem_status = ProblemStatus.REVISION_PENDING
+    return case
+
+
+def _two_declared_causes():
+    case, root, hyp = _held_case()
+    _second_root(case, root, hyp, RootOriginWhy.ORIGIN_UNKNOWN)
+    return case
+
+
+def _declared_beside_undeclared():
+    case, root, hyp = _held_case()
+    _second_root(case, root, hyp, None, distinct=False)
+    return case
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        _leg_standing,
+        _revision_pending,
+        _two_declared_causes,
+        _declared_beside_undeclared,
+    ],
+    ids=lambda f: f.__name__,
+)
+def test_every_reader_agrees_on_the_declaration_and_the_pool(shape):
+    case = shape()
+    declared = origin_declared_root_ids(case)
+    pool = origin_open_pool_root_ids(case)
+    assert declared, "premise: a declared root"
+    outcome = compute_case_outcome(None, case, at=WritePoint.CYCLE)
+    assert set(outcome.cause.origin_declared_root_ids) == declared
+    assert set(outcome.cause.origin_open_root_ids) == pool
+    # The graph block: a declared root is never asked for provenance, and is
+    # told how its fix confirms exactly while the pool is its leg.
+    reasons = _root_recovery_reasons(case, outcome)
+    for root in declared:
+        expected = "origin_open" if root in pool else "origin_declared"
+        assert expected in reasons[root] and "why_open" not in reasons[root], root
+    # The stall text, where every validated root is declared.
+    if shape is not _declared_beside_undeclared:
+        text = ProgressMonitor._held_open_pending_text(case, "root_cause_identified")
+        assert not any(push in text for push in _PUSH)
+        assert ("A fix of it is confirmed" in text) == bool(pool)
+    # The empty-pool line never asks for provenance on a declared root.
+    line = empty_pool_text(outcome.cause) or ""
+    if any(push in line for push in _PUSH):
+        assert not any(root in line for root in declared), line
+
+
+@pytest.mark.parametrize(
+    "shape", [_leg_standing, _revision_pending], ids=lambda f: f.__name__
+)
+def test_the_hold_lifts_exactly_where_the_pool_is_the_leg(shape):
+    case = shape()
+    pool = origin_open_pool_root_ids(case)
+    root = next(iter(origin_declared_root_ids(case)))
+    _fix(case, 6, "remediation", [root])
+    row = _recheck(case, _eid("pool_log"))
+    whys = {e.evidence_id: why for e, why in cause_recheck_status(case)}
+    held = whys.get(row.evidence_id)
+    assert (held is not None and held.reason == RecheckReason.HELD_OPEN) == (not pool)
+
+
+def test_only_the_definitions_read_the_leg_and_the_node_flag():
+    """The leg is called only by M5's licence, ``_cause_pool`` and the
+    pool-is-leg definition; the node flag is read only by the two
+    definitions (the leg and the declaration)."""
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parents[4] / "faultmaven"
+    leg_calls, flag_reads = set(), set()
+    for path in root.rglob("*.py"):
+        text = path.read_text()
+        rel = path.relative_to(root).as_posix()
+        if re.search(r"(?<!def )origin_open_root_ids\(", text):
+            leg_calls.add(rel)
+        if re.search(r"\]\.origin_unknown\b|\bnode\.origin_unknown\b", text):
+            flag_reads.add(rel)
+    assert leg_calls == {
+        "core/investigation/cause_assurance.py",
+        "core/investigation/milestone_engine/stage_gates.py",
+    }
+    assert flag_reads <= {
+        "core/investigation/cause_assurance.py",
+        "core/investigation/causal_graph/projection.py",
+    }
+
+
+def test_true_or_a_reroot_withdraws_the_declaration():
+    case, root, hyp = _held_case()
+    case.current_turn = 6
+    _record_verdict_on_root(case, hyp, True, [_eid("pool_log")], {})
+    assert not root.origin_unknown
+    assert "root_terminal_why" not in root.metadata
+
+
+def test_the_schema_says_a_null_why_keeps_the_declaration():
+    for model in (HypothesisToAdd, HypothesisUpdate):
+        description = model.model_fields["root_origin_why"].description
+        assert "null leaves the why on record unchanged" in description
+    assert "mechanism_shown, root_is_terminal true, or re-root" in (
+        HypothesisToAdd.model_fields["root_origin_why"].description
+    )
+
+
+async def test_the_summary_with_no_record_never_says_identified(monkeypatch):
+    """No record could be read: a validated hypothesis whose root is not
+    identified (its origin declared unknown, or its why open) is no root
+    cause."""
+    case, _root, hyp = _held_case()
+    hyp.state = HypothesisState.VALIDATED
+    monkeypatch.setattr(
+        ReportGenerationService, "_terminal_record", staticmethod(lambda case: None)
+    )
+    summary = await ReportGenerationService()._generate_resolution_summary(case, {})
+    assert "Identified via validated hypothesis" not in summary
+    assert "## Cause (not identified)" in summary
+
+
+def test_a_problem_present_and_gone_at_the_same_turn_is_not_gone():
+    case, root, _hyp = _held_case(why=RootOriginWhy.MECHANISM_SHOWN)
+    _carried_out(case, turn=4)
+    _gone(case, turn=6)
+    case.evidence.append(
+        _row(
+            "again", EvidenceCategory.SYMPTOM_EVIDENCE, 6, "503s", rechecks=VERIFYING_ID
+        )
+    )
+    assert not _changed_then_problem_gone(case, root)
+
+
+def test_a_pool_from_an_earlier_leg_keeps_the_hold_while_the_leg_stands():
+    """A count-held terminal root (pool leg 2) beside the declared root: the
+    leg is non-empty, but the pool is not it, so a re-check of the pool's
+    cited row stays held open (``origin_open_pool_root_ids``, not the leg)."""
+    case, root, hyp = _held_case()
+    other = root.model_copy(deep=True)
+    other.node_id = "cn_000000000ch2"
+    other.statement = "the pooler caps clients at 20 since the 2024 migration"
+    one = _row("one", EvidenceCategory.CAUSAL_EVIDENCE, 3, "default_pool_size=20")
+    case.evidence.append(one)
+    other.evidence_links = [
+        NodeEvidenceLink(
+            evidence_id=one.evidence_id,
+            stance=EvidenceStance.SUPPORTS,
+            reasoning="bears on it",
+            linked_at_turn=3,
+        )
+    ]
+    other.node_state = NodeState.CANDIDATE
+    other.metadata = dict(terminal_verdict(one.evidence_id))
+    case.causal_nodes[other.node_id] = other
+    second = hyp.model_copy(deep=True)
+    second.hypothesis_id = "hyp_000000000ch2"
+    second.root_node_id = other.node_id
+    case.hypotheses[second.hypothesis_id] = second
+    _recompute_at(case, 5)
+    assert origin_open_root_ids(case) == {root.node_id}, "premise: the leg"
+    assert subject_index(case).pool_roots == {other.node_id}, "premise: leg 2"
+    assert origin_open_pool_root_ids(case) == frozenset()
+    _fix(case, 6, "remediation", [other.node_id])
+    row = _recheck(case, one.evidence_id)
+    why = {e.evidence_id: w for e, w in cause_recheck_status(case)}[row.evidence_id]
+    assert why is not None and why.reason == RecheckReason.HELD_OPEN

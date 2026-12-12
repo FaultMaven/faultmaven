@@ -67,7 +67,10 @@ class ValidationMethod(str, Enum):
 class RootOriginWhy(str, Enum):
     """Why a root's why-stopping verdict is ``False`` (#3382): the two
     meanings clause b of the ROOT-CAUSE TEST gives ``False``, which only the
-    model can tell apart. Absent reads ``MECHANISM_SHOWN``."""
+    model can tell apart. A ``False`` re-sent with no why keeps the why on
+    record; with none on record it reads ``MECHANISM_SHOWN``. A declared
+    ``ORIGIN_UNKNOWN`` is withdrawn by ``MECHANISM_SHOWN``, a ``True``
+    verdict, or a re-root."""
 
     MECHANISM_SHOWN = "mechanism_shown"
     """A row shows a lifetime, mechanism or writer that produces the state
