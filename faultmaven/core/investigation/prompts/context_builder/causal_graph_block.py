@@ -559,12 +559,12 @@ def _graph_lines(
         reasons = facts.reasons.get(n.node_id, ())
         note = "".join(map(_note, reasons))
         if note and grouped:
-            tags = []
+            tags: dict[str, None] = {}  # every line its tags; each id listed once
             for text, r in ((_note(r), r) for r in reasons if _note(r)):
                 tag, ids = groups.setdefault(text, (r, []))
                 if n.node_id not in ids:
                     ids.append(n.node_id)
-                    tags.append(tag)
+                tags[tag] = None
             note = f" [notes: {'+'.join(tags)}]"
         shown = node_type or n.node_type.value
         # A node validated as a rung, shown as a root before the derive judges

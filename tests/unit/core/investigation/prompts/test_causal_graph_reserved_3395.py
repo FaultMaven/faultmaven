@@ -506,3 +506,26 @@ def test_every_reserved_section_with_content_is_on_the_prompt(state, monkeypatch
     assert state != "investigating" or "hypotheses" in shown, "positive control"
     for key in shown:
         assert seen["ctx"][key] in prompt, key
+
+
+def test_a_noted_root_on_two_chains_carries_its_tag_on_both_lines(monkeypatch):
+    """A root shared by two chains renders on each; each of its lines names
+    its notes' entry, which lists its id once."""
+    from faultmaven.core.investigation.prompts.context_builder import (
+        causal_graph_block as cgb,
+    )
+
+    case = _with_roots(_case_with_hypotheses(*_hyp_ids(2)))
+    r1, r2 = sorted(case.causal_nodes)
+    h1, h2 = case.hypotheses.values()
+    h1.path, h2.path = [r1], [r2, r1]
+    monkeypatch.setattr(
+        cgb, "_root_recovery_reasons", lambda *_a: {r1: [cgb._WHY_OPEN]}
+    )
+
+    lines = _graph_lines(case, _graph_facts(case, None), width=60, grouped=True)
+
+    shared = [ln for ln in lines if ln.lstrip().startswith(r1)]
+    assert len(shared) == 2, "premise: the root renders on both chains"
+    assert all(ln.endswith(f"[notes: {cgb._WHY_OPEN}]") for ln in shared)
+    assert f"[notes: {cgb._WHY_OPEN}] {r1} —" in "\n".join(lines)
