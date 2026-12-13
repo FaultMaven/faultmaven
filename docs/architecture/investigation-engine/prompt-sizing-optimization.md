@@ -53,6 +53,20 @@ tiny tool-call (~180 output tokens) — carries a ~22K prompt.
 1. **Per-call prompt ceiling — 32K flat.** Keep `PROMPT_TARGET_TOKENS = 32000`,
    clamped by the model window. Enforce it by enabling the allocator (§4.1). The
    real savings come from goals 2–3, not from lowering this number.
+   **Raising it to 36K was tested and not adopted (2026-12-13, #3395).** At 32K
+   the KB results, working conclusion and journal were cut on 709, 247 and 174
+   of 2,456 replayed stored turns, and on none at 36K; above 36K the extra
+   room buys only older evidence, which its cap strands by design. A paired
+   test then sent 100 stored late turns to the chat model at both sizes, twice
+   each, and a blind judge (Sonnet 5.5, after Haiku 5.5 failed its known-worse
+   control) compared the replies on 40 of them: 36K was materially preferred
+   on 9 turns, 32K on 14, with 17 ties, against a required net gain of 10
+   points; the 36K material-error rate was not lower. The same prompt sent
+   twice drew a material preference on 6 of 20 pairs, so run-to-run variation
+   is as large as the size effect. Indicative, not acceptance: simulator
+   cases, short user messages, and single-shot sends with no tool recourse.
+   The question is answered for this corpus. Case room is won back by
+   shrinking the fixed template, not by raising the target.
 2. **DA-turn evidence = structural index + addressable stub only.** In
    Directed-Analysis turns the base carries the file's addressable stub (`file_id`,
    `data_type`, `file_backed`) + `search_map`, **not** the ~19K `file_extract`; the
