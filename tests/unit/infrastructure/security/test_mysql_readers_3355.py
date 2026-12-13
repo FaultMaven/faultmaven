@@ -497,9 +497,13 @@ def test_a_second_reading_the_budget_refuses_is_not_made(monkeypatch):
     assert spans == ((at, at + len("S3cret")),)
 
 
-#: Texts the strict reading reads as the open one would, at several views
-#: and decoded levels.
-_ALIKE = ["mysql -u root -pS3cret db", _wrapped('mysql -u root -pS3cret \\"q\\"', 2)]
+#: Texts the strict reading reads as the open one would: one client, two
+#: (two hits), and one at several views and decoded levels.
+_ALIKE = [
+    "mysql -u root -pS3cret db",
+    "mysql -u root -pS3cret db\nmariadb -h db -pOther x",
+    _wrapped('mysql -u root -pS3cret \\"q\\"', 2),
+]
 
 
 @pytest.mark.parametrize("name", sorted(_ALL_SETS))
