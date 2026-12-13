@@ -30,7 +30,8 @@ def test_a_long_message_is_cut_in_place_before_the_case_falls_back(monkeypatch):
     # share: the fallback is the better use of the room there.
     assert prompts.at(make, boundary, _PASTE) is None
     cut = 0
-    for target in range(boundary + 200, boundary + 2_700, 100):
+    # Near the boundary: test_a_cut_message_keeps_at_least_the_fallbacks_share.
+    for target in range(boundary + 400, boundary + 2_700, 100):
         prompt = prompts.at(make, target, _PASTE)
         assert prompt is not None, f"the turn fell back at target={target}"
         assert prompts.seen["ctx"]["evidence"], "the case's evidence is kept"
@@ -44,3 +45,40 @@ def test_a_target_the_template_cannot_fit_still_falls_back(monkeypatch):
     prompts = _Prompts(monkeypatch)
 
     assert prompts.at(lambda: base.model_copy(deep=True), 8_000, _PASTE) is None
+
+
+def test_a_cut_message_keeps_at_least_the_fallbacks_share_at_every_target(
+    monkeypatch,
+):
+    """Near the threshold, a turn either falls back or quotes at least the
+    500 characters the fallback would have: counted in the message's own
+    tokens and its cut marker, never as four characters a token."""
+    base = _pressed()
+    make = lambda: base.model_copy(deep=True)  # noqa: E731
+    prompts = _Prompts(monkeypatch)
+    boundary = prompts.boundary(make)
+
+    cut = 0
+    for target in range(boundary, boundary + 400, 10):
+        prompt = prompts.at(make, target, _PASTE)
+        if prompt is not None:
+            assert _PASTE[:500] in prompt, f"target={target}"
+            cut += 1
+    assert cut > 0, "positive control: the band reaches the cut"
+
+
+def test_the_needs_block_gives_way_with_the_message_not_instead_of_it(
+    monkeypatch,
+):
+    """A deficit neither alone can close: the needs block goes to its marker
+    and the message covers the rest. The needs block never moves the
+    boundary, a long message included."""
+    with_needs = _pressed(outstanding=10, stopped=4)
+    bare = with_needs.model_copy(deep=True)
+    bare.evidence_needs = []
+    prompts = _Prompts(monkeypatch)
+
+    with_block = prompts.boundary(lambda: with_needs.model_copy(deep=True), _PASTE)
+    without = prompts.boundary(lambda: bare.model_copy(deep=True), _PASTE)
+
+    assert with_block <= without + 10

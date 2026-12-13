@@ -306,13 +306,15 @@ class _Prompts:
         )
         return None if self.seen.get("fallback") else prompt
 
-    def boundary(self, make) -> int:
+    def boundary(self, make, message: str = "why is it slow?") -> int:
         """The smallest target (to 10 tokens) that emits the main template."""
         lo, hi = 2_000, 200_000
-        assert self.at(make, lo) is None and self.at(make, hi) is not None
+        assert self.at(make, lo, message) is None
+        assert self.at(make, hi, message) is not None
         while hi - lo > 10:
             mid = (lo + hi) // 2
-            lo, hi = (lo, mid) if self.at(make, mid) is not None else (mid, hi)
+            fits = self.at(make, mid, message) is not None
+            lo, hi = (lo, mid) if fits else (mid, hi)
         return hi
 
 

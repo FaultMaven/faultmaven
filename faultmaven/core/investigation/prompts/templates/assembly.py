@@ -904,23 +904,26 @@ def _assemble_allocated(
     # prompt-token-budget-allocation.md §7.
     variable_room = target - template_overhead - reserve_tokens - margin
     needs = count(ctx.get("evidence_needs") or "")
-    if variable_room < min_viable <= variable_room + needs:
+    if variable_room < min_viable and needs:
         # The needs block gives way before the case does (#3395): re-rendered
-        # within what leaves min_viable, its shown ids kept, for every build of
-        # this assembly, so it never moves the fallback boundary.
+        # within what leaves min_viable (its shown ids kept), or to its marker
+        # when that is not enough, for every build of this assembly, so it
+        # never moves the fallback boundary.
         build_ctx = functools.partial(
-            build_ctx, evidence_needs_cap=variable_room + needs - min_viable
+            build_ctx,
+            evidence_needs_cap=max(0, variable_room + needs - min_viable),
         )
         ctx = build_ctx(target)
         section_sum, reserve_tokens = _measure(ctx)
         prompt = render(ctx)
         total = count(prompt)
         variable_room = target - template_overhead - reserve_tokens - margin
-    message = count(ctx.get("user_message") or "")
     # Then a long message, cut in place, while it keeps at least what the
     # fallback would give it: the fallback drops the case and cuts it anyway.
+    message = count(ctx.get("user_message") or "")
     keep = message - (min_viable - variable_room) - _MESSAGE_GIVE_WAY_SLACK
-    if variable_room < min_viable and keep * 4 >= _FallbackCaps().user_message:
+    share = count(user_message[: _FallbackCaps().user_message])
+    if variable_room < min_viable and keep >= share + _MESSAGE_GIVE_WAY_SLACK:
         build_ctx = functools.partial(build_ctx, user_message_cap=keep)
         ctx = build_ctx(target)
         section_sum, reserve_tokens = _measure(ctx)

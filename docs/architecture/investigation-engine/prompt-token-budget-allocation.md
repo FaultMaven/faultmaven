@@ -380,9 +380,11 @@ exceeding the hard limit).
   rebuilds the assembly with its cap lowered to what leaves that room (a
   lower rung, or the bare marker when none fits), and falls back only when
   the turn is starved without it too (§7).
-- **`user_message`** gives way next: still starved, the backstop cuts the
-  message in place to what closes the deficit, while it keeps at least the
-  fallback's 500 characters, and logs `prompt_message_gave_way`. The fallback
+- **`user_message`** gives way next: still starved after the needs block has
+  given way (to its marker when lowering it does not close the deficit), the
+  backstop cuts the message in place to what closes the rest, while it keeps
+  at least the fallback's 500 characters (measured in the message's own
+  tokens and its cut marker), and logs `prompt_message_gave_way`. The fallback
   would drop the case's evidence, conversation and KB and cut the message to
   500 characters anyway.
 - **Template skeleton** is measured each turn, not cached: format the active
@@ -442,10 +444,10 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
    last exchange, per the fallback's slots) instead of a near-empty one that's
    technically "under limit."
 
-   Before it falls back, reserve that has a smaller form gives way: when the
-   `evidence_needs` block alone leaves less than `min_viable`, the assembly is
-   rebuilt with that block's cap lowered to what leaves it (§6), and the turn
-   falls back only when it is starved without the block too.
+   Before it falls back, reserve that has a smaller form gives way, in order:
+   the `evidence_needs` block (to a lower shape, or to its marker), then the
+   user's message (§6). The turn falls back only when neither closes the
+   deficit.
 
 **What the starvation trigger does and does not reserve (#610).** It compares
 `variable_room` (target − template − reserve − margin) against
