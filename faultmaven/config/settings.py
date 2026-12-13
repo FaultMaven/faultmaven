@@ -3246,10 +3246,11 @@ class ModelContextSettings(BaseSettings):
     #
     # Flat across all big-window models (Claude/GPT/Gemini), clamped down only
     # for small/local models we happen to know. This protects fleet cost from
-    # the 200K/1M models, degrades gracefully on local hardware, and forces the
-    # agent to use RAG tools (search_file / KB / deep_analysis) instead of lazy
-    # context-dumping. Default 32K is safe for the curated large-context cloud
-    # models; LOCAL/smaller models MUST lower it to fit (see .env.example).
+    # the 200K/1M models and forces the agent to use RAG tools (search_file /
+    # KB / deep_analysis) instead of lazy context-dumping. Default 32K is safe
+    # for the curated large-context cloud models. A target below the template's
+    # size puts every investigating turn on the fallback prompt: a small model
+    # needs a larger window, not a lower target (budget doc §7).
     prompt_target_tokens: int = Field(
         default=32000,
         ge=2000,
@@ -3259,7 +3260,8 @@ class ModelContextSettings(BaseSettings):
             "Flat target (tokens) for the whole assembled prompt, independent "
             "of the model window. The model window only clamps this down for "
             "small/local models. Raise it to exploit larger, more advanced "
-            "models; lower it to fit a small/local model or cut per-turn cost."
+            "models. Below the template's size (about 18K-28K tokens) every "
+            "investigating turn runs on the minimal fallback prompt."
         ),
     )
 

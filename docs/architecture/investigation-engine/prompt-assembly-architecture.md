@@ -383,8 +383,10 @@ lazy context-dumping.
   small (or one declared via `MODEL_CONTEXT_WINDOWS`).
 - **Unknown / uncurated model → trust the configured target** (`window_known =
   False`); no clamp, no warning. This is the normal case for local/custom models;
-  the operator sets `PROMPT_TARGET_TOKENS` to fit (e.g. 8000 for an Ollama model
-  whose `num_ctx` is small — see `.env.example`).
+  the operator serves the model with a window that holds the prompt. Lowering
+  `PROMPT_TARGET_TOKENS` below the template's size puts every investigating
+  turn on the fallback (`prompt-token-budget-allocation.md` §7 gives the
+  floors).
 
 The registry in `faultmaven/utils/model_context.py` is therefore an **optional
 safety net**, not an authority anyone must maintain: it lists only models we are
