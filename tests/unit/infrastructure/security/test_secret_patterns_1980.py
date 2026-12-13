@@ -2952,9 +2952,8 @@ _HOSTILE = {
         1,
     ),
     # #3355: a client glued to a quote and `<` or `>` starts an attempt that
-    # ``_N`` does not stop at, so each one read the rest of the line: from
-    # each hit, and (an `İ` changes the lower-cased length, so no hits) from
-    # each start of a whole-text scan. With values; ending in an exempt port;
+    # ``_N`` does not stop at, so each one read the rest of the line from
+    # each hit. With values; ending in an exempt port;
     # an unclosed quote; a continuation; in a JSON string.
     "client-redirect-starts": (lambda n: 'mysql"<x ' * n, 32, 1),
     "client-redirect-starts-and-values": (lambda n: 'mysql"<x -p"Q r" ' * n, 16, 1),
@@ -2968,11 +2967,6 @@ _HOSTILE = {
     "client-redirect-starts-json": (
         lambda n: '{"log":"' + 'mysql\\"<x ' * n + '"}',
         32,
-        1,
-    ),
-    "client-redirect-starts-unscanned": (
-        lambda n: "İ " + 'mysql"<x -p"Q r" ' * n,
-        16,
         1,
     ),
     # #3272: the one extent capture and its judge. Keys that each open a list

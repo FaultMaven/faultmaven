@@ -1086,13 +1086,11 @@ def _reads_on(text: str, at: int, end: int, dead: Set[int]) -> bool:
     return False
 
 
-def _walk_memo(
-    pattern: RedactionPattern, text: str, hits: Optional[List[int]] = None
-) -> _Dead:
+def _walk_memo(pattern: RedactionPattern, text: str, hits: List[int]) -> _Dead:
     """A ``dead`` set for ``_reads_on``, when ``pattern`` chains the client
-    reader and, given ``hits``, one is a start ``_N`` does not stop at."""
+    reader and one of ``hits`` is a start ``_N`` does not stop at."""
     reader = pattern.then is not None and pattern.then.pattern == _MYSQL_NEXT_FLAG
-    if reader and (hits is None or any(_UNSTOPPED_RE.match(text, h) for h in hits)):
+    if reader and any(_UNSTOPPED_RE.match(text, h) for h in hits):
         return set()
     return None
 
@@ -1849,8 +1847,7 @@ def _finditer(
     exempts (``_exempt``). After a dropped match the scan resumes one past
     its start, so a match it covered is found, as a scan from each hit finds
     it (``_keyed_matches``). A match's chain (``_chained``) is one match: the
-    scan resumes at its end. The client reader skips a client ``_reads_on``
-    fails."""
+    scan resumes at its end."""
     end = len(text) if endpos is None else endpos
     flagged = "flag" in pattern.regex.groupindex
     judged = _judge_index(pattern.regex)
@@ -1858,13 +1855,7 @@ def _finditer(
         return pattern.regex.finditer(text, pos, end)
     matches = []
     walked = [-1, -1]
-    dead = _walk_memo(pattern, text)
     while pos <= end:
-        if dead is not None:  # to the first client whose walk passes
-            head = _CLIENT_HEAD_RE.search(text, pos, end)
-            while head is not None and not _reads_on(text, head.end(), end, dead):
-                head = _CLIENT_HEAD_RE.search(text, head.start() + 1, end)
-            pos = end + 1 if head is None else head.start()
         match = pattern.regex.search(text, pos, end)
         if match is None:
             break
