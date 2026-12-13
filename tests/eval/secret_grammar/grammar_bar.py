@@ -427,6 +427,31 @@ def _continued(seed: int, n: int) -> list:
     return out
 
 
+#: MySQL argument lists holding marks a pass wrote and the elements around
+#: them (#3355 step B): marks inside a spaced value, glued to a value or an
+#: element, bracketed words that are not marks, and exempt `-p` values.
+_MARKED = ["-p$(mysql -p'[REDACTED]')", "-p$(cat [REDACTED])", "-p{{ [REDACTED:password] }}",
+           "-p$(echo [info])", "-p$(mysql -p'[hunter2]')", "-p$(echo S3cret[REDACTED])",
+           "-p[REDACTED]S3cret", "-pab[REDACTED]cd", "-u[REDACTED]", "--password=[REDACTED]",
+           "db[REDACTED:ip]", "[PASSWORD_REDACTED]", "a[1]", "[a]", "-p3306", "-p$(cat /x)",
+           "-p$(mysql -p'QC0')", "-p$(cat mysql)", "-p[REDACTED]", "-pS3cret", "-e"]  # fmt: skip
+
+
+def _marked(seed: int, n: int) -> list:
+    rng, out = random.Random(f"3355-marked-{seed}"), []
+    for _ in range(n):
+        elements = [rng.choice(["mysql", "mysqladmin", "/usr/bin/mysql", ""])]
+        for _ in range(rng.randint(1, 5)):
+            quote = rng.choice(_QUOTES)
+            close = quote if rng.random() < 0.875 else ""  # an unbalanced quote
+            pool = _MARKED if rng.random() < 0.75 else _ELEMENTS
+            elements.append(quote + rng.choice(pool) + close)
+        head = rng.choice(_LIST_HEADS + ["", "command="]).format(k=rng.choice(_KEYS))
+        body = rng.choice(_COMMAS).join(elements) + rng.choice(_CLOSES)
+        out.append(rng.choice(_PRE) + head + "[" + body + rng.choice(_TAILS))
+    return out
+
+
 #: The #3174 vendor tokens, a ``whsec_`` body alphanumeric and base64, and
 #: the triggers that once hid a key (``dmesg.``, ``msg.``), as values glued by
 #: ``/`` and ``+`` too, keyed and swallowed (a key glued after a value).
@@ -648,7 +673,8 @@ def fuzz(seed: int, n: int = 3000) -> dict:
     16,575 at seed 12, unchanged by the families after it); ``lists``,
     ``vendor`` and ``judged`` (#3272), 2,250 each per seed; ``urls`` (#3303),
     3,000 per seed; ``commands`` and ``continued`` (#3355), 4,500 each per
-    seed."""
+    seed; ``marked`` (#3355), 2,250 per seed, last so no other family's
+    texts move."""
     families = {
         "critique": _critic(seed, n)
         + _swallowing(seed, n // 4)
@@ -660,6 +686,7 @@ def fuzz(seed: int, n: int = 3000) -> dict:
         "urls": _urls(seed, n // 3),
         "commands": _commands(seed, n // 2),
         "continued": _continued(seed, n // 2),
+        "marked": _marked(seed, n // 4),
     }
     return {
         family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]

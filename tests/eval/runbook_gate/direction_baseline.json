@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "782f3fec3b7ab7e65d092ac94893e2dcf3a365f4 fix(security): the decoded rounds' cap orders the spans still growing by their candidates (#3401)",
+ "base": "bc16391d57816522460d3a77d638010026ec35d7 docs(investigation): record that a 36K prompt target was tested and not adopted (#3404)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "ba3cd95694611ede553df45baeffebf7b9f54629c2db970dcfef6a72565f00c6",
+ "gate_source": "143647e89c4b4247bb8f8cce105569307559355ba635330deca99b5862113a5b",
  "per_context": {
   "atslash": {
    "16": 255,

@@ -1120,7 +1120,9 @@ _BARE_END = r"[ \t]*+(?:[,\[\]{}]|(?![^\r\n]))"
 _LIST_END = rf"""["']?+{_BARE_END}"""
 _LN = rf"""(?!{_MYSQL_CLIENT}["']?+{_LIST_SEPARATOR})"""
 _BARE = r"[^\s,\[\]{}]++"
-_BARE_PART = r"[^,\[\]\r\n]"
+#: A bare value's exemption reads a mark whole (#3355): a pass's mark in
+#: `-p$(mysql -p'[REDACTED]')` is not the list's bracket.
+_BARE_PART = rf"(?:{_BRACKET_MARK}|[^,\[\]\r\n])"
 _LIST_ELEMENT = (
     rf"""(?!["']?+-p(?!{_PLACEHOLDER}{_LIST_END})[^\s"',\]])"""
     rf"""(?:"(?:{_LN}(?:{_DQ}))*+"|'(?:{_LN}(?:{_SQ}))*+'"""

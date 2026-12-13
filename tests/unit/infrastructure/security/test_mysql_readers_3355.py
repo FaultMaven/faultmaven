@@ -184,8 +184,9 @@ def _strict_readers(patterns) -> dict:
 
 
 _COMMAND = "01337a34a57a5895"  # pragma: allowlist secret
-_LIST_READER = "d60b8ed38ab99435"  # pragma: allowlist secret
-#: Main's strict readers (a46c54fc0): the command reader and the list reader.
+_LIST_READER = "3d519aafce1e14d3"  # pragma: allowlist secret
+#: Main's strict readers (a46c54fc0): the command reader and the list reader,
+#: whose judge reads a mark whole since step B (``_BARE_PART``).
 _MAINS_READERS = {
     "secret": {39: _COMMAND, 40: _LIST_READER},
     "sanitizer": {39: _COMMAND, 40: _LIST_READER},
