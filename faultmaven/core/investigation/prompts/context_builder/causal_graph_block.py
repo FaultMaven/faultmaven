@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from itertools import product
 from typing import Callable, Optional
 
 from faultmaven.core.investigation.causal_graph.projection import standing_hypotheses
@@ -334,6 +335,8 @@ RECOVERY_OMITTED = (
     "this turn."
 )
 _RECOVERY_BLOCK = "graph block's recovery section"
+#: The last resort's line: the notes were read, and left out for space (#3396).
+_NOTES_OMITTED = "Recovery notes omitted for space"
 
 # The populations ``_root_recovery_reasons`` reads: the first two by the
 # record field that holds them (#2811 S2b-2a), the others by the live
@@ -536,31 +539,33 @@ def _graph_lines(
     omit_notes: bool = False,
 ) -> list[str]:
     """The block's lines. ``width`` bounds each statement (0 shows none).
-    ``grouped`` states each distinct note text once, after the chains, with
-    the ids it applies to, and tags each noted node line with the reasons
-    that text is for; ``omit_notes`` (the last resort) puts
-    ``RECOVERY_OMITTED`` in place of that notes block."""
+    ``grouped`` states each reason's note once, after the chains, with the
+    ids of every node carrying it, and tags each noted node line with its
+    reasons; ``omit_notes`` (the last resort) puts one line naming the
+    omitted tags in place of that notes block."""
     nodes = case.causal_nodes or {}
 
     def _text(statement: str) -> str:
         return f" {_one_line(statement, width)}" if width else ""
 
-    # Each distinct note text, first seen first: the reasons it is for, and
-    # the ids it applies to.
+    # Each reason's note, keyed by its text (count and mirror share one): tag, ids.
     groups: dict[str, tuple[str, list[str]]] = {}
+
+    def _note(r: str) -> str:
+        exit_ = ". " + HOLD_ASK_ONCE_EXIT if facts.held and r == _WHY_OPEN else ""
+        return _RECOVERY_NOTES.get(r, "") + exit_
 
     def _node_line(indent: str, n, node_type: str | None = None) -> str:
         reasons = facts.reasons.get(n.node_id, ())
-        note = "".join(
-            _RECOVERY_NOTES.get(r, "")
-            + (". " + HOLD_ASK_ONCE_EXIT if facts.held and r == _WHY_OPEN else "")
-            for r in reasons
-        )
+        note = "".join(map(_note, reasons))
         if note and grouped:
-            tag, ids = groups.setdefault(note, ("+".join(reasons), []))
-            if n.node_id not in ids:
-                ids.append(n.node_id)
-            note = f" [notes: {tag}]"
+            tags = []
+            for text, r in ((_note(r), r) for r in reasons if _note(r)):
+                tag, ids = groups.setdefault(text, (r, []))
+                if n.node_id not in ids:
+                    ids.append(n.node_id)
+                    tags.append(tag)
+            note = f" [notes: {'+'.join(tags)}]"
         shown = node_type or n.node_type.value
         # A node validated as a rung, shown as a root before the derive judges
         # it as one, is not a validated root (#2060).
@@ -643,7 +648,11 @@ def _graph_lines(
         for n in orphans:
             lines.append(_node_line("    ", n))
     if groups and omit_notes:
-        lines.append(f"  {RECOVERY_OMITTED}")
+        tags = ", ".join(tag for tag, _ids in groups.values())
+        lines.append(
+            f"  {_NOTES_OMITTED} ({tags}); do not treat a validated root as the "
+            "identified cause this turn."
+        )
     elif groups:
         lines.append("  Recovery notes, each for the ids it lists:")
         lines.extend(
@@ -666,14 +675,14 @@ def render_causal_graph(
     The full tier (notes inline on their node lines) while it fits. Over the
     cap, each distinct note is stated once after the chains, with its ids,
     at full width, then with statements cut to ``_TERSE_WIDTH``, then with
-    none. Past that, chain lines are cut from the tail, the notes block kept
-    (``fit_lines``); and only when the notes block alone does not fit does
-    ``RECOVERY_OMITTED`` stand in for it."""
+    none, each width inline before grouped. Then chain lines are cut from the
+    tail, notes kept (``fit_lines``); last, one line naming the notes' tags
+    stands in for a notes block that alone does not fit."""
     facts = _graph_facts(case, fold)
     if facts is None:
         return ""
     block = ""
-    for width, grouped in ((140, False), (140, True), (_TERSE_WIDTH, True)):
+    for width, grouped in product((140, _TERSE_WIDTH, 0), (False, True)):
         block = "\n".join(_graph_lines(case, facts, width=width, grouped=grouped))
         if count(block) <= cap:
             return block
@@ -684,7 +693,7 @@ def render_causal_graph(
     )
     if count("\n".join(lines[:2] + lines[-notes:])) > cap:
         lines = _graph_lines(case, facts, width=0, grouped=True, omit_notes=True)
-        notes = 2 if lines[-2] == f"  {RECOVERY_OMITTED}" else 1
+        notes = 2 if lines[-2].startswith(f"  {_NOTES_OMITTED}") else 1
     return fit_lines("\n".join(lines), count, cap, keep_tail=notes)
 
 

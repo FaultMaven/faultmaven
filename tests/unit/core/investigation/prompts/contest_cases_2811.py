@@ -55,8 +55,9 @@ generator on its branch, four entries: ``gate_one``, ``menu_close`` and
 (1,001 tokens: now its terse tier, statements cut to 60 characters, every
 id and note kept). No other entry's render differed. ``graph`` calls the
 capped renderer the assembly calls. Its review round (#3396) re-rendered
-``C:all_three`` once more: over the cap, its notes are now stated once
-after the chains, at full width, with the ids each applies to. The assembly
+``C:all_three`` once more: over the cap, each reason's note (the contest's,
+the open WHY's with its ask-once exit) is now stated once after the chains,
+at full width, with the ids of every root carrying it. The assembly
 carries the block on INVESTIGATING turns only, so for a fixture in any other
 state the oracle records the block ``graph`` renders and the assembly's
 section is empty.

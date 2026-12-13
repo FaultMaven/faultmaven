@@ -367,21 +367,77 @@ def test_over_its_cap_a_held_graph_states_each_note_once_and_drops_none():
     assert block.endswith("</causal_graph>")
 
 
-def test_a_notes_block_past_the_cap_alone_gives_way_to_the_declared_line():
+def test_a_notes_block_past_the_cap_alone_gives_way_to_a_line_naming_it():
     """The last resort, for boundedness: when the notes stated once do not
-    fit beside the head, ``RECOVERY_OMITTED`` stands in for them."""
-    from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
-        RECOVERY_OMITTED,
-    )
-
+    fit beside the head, one line says they were left out for space, names
+    their tags (the node lines still carry them), and keeps the caution. It
+    is not ``RECOVERY_OMITTED``: the record was read."""
     case = _with_roots(_case_with_hypotheses(*_hyp_ids(3)))
     cap = 250
 
     block = render_causal_graph(case, _held(case), _COUNT, cap=cap)
 
     assert _COUNT(block) <= cap
-    assert RECOVERY_OMITTED in block
+    assert "Recovery notes omitted for space (mece_contested, why_open)" in block
+    assert "do not treat a validated root as the identified cause" in block
+    assert "could not be read" not in block
     assert block.endswith("</causal_graph>")
+
+
+def test_each_reasons_note_is_stated_once_whatever_it_is_combined_with(
+    monkeypatch,
+):
+    """Grouped by reason, not by a node's whole note: the open WHY's text,
+    carried alone and beside two other reasons, is stated once, so the notes
+    block is bounded by the reasons that exist, not by their combinations."""
+    from faultmaven.core.investigation.prompts.context_builder import (
+        causal_graph_block as cgb,
+    )
+
+    case = _with_roots(_case_with_hypotheses(*_hyp_ids(6)), statement_chars=300)
+    roots = sorted(n for n in case.causal_nodes)
+    mixes = {
+        roots[0]: [cgb._WHY_OPEN],
+        roots[1]: [cgb._MECE_CONTESTED, cgb._WHY_OPEN],
+        roots[2]: [cgb._WHY_OPEN, cgb.BLOCK_REASON_RESTATEMENT],
+    }
+    monkeypatch.setattr(cgb, "_root_recovery_reasons", lambda *_a: mixes)
+
+    block = render_causal_graph(case, None, _COUNT)
+
+    assert _COUNT(block) <= CAUSAL_GRAPH_MAX_TOKENS
+    assert block.count(cgb._RECOVERY_NOTES[cgb._WHY_OPEN]) == 1
+    assert f"[notes: {cgb._WHY_OPEN}] {', '.join(roots[:3])}" in block
+    for oid in _ids(case):
+        assert oid in block, oid
+
+
+def test_a_terse_inline_block_that_fits_keeps_its_statements():
+    """Grouping a single note costs more than it saves (a header and a tag
+    per node): at each width the inline block is tried before the grouped
+    one, so a graph whose terse inline render fits keeps its statements."""
+    from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
+        NarrationFold,
+    )
+
+    case = _with_roots(_case_with_hypotheses(*_hyp_ids(20)), statement_chars=200)
+    fold = NarrationFold(case)
+    outcome = fold.outcome("test")
+    root = sorted(case.causal_nodes)[0]
+    fold._outcome = outcome.model_copy(
+        update={
+            "cause": outcome.cause.model_copy(
+                update={"held_open_root_ids": [root], "identification_held_open": True}
+            )
+        }
+    )
+    facts = _graph_facts(case, fold)
+    inline = "\n".join(_graph_lines(case, facts, width=60))
+    grouped = "\n".join(_graph_lines(case, facts, width=60, grouped=True))
+    cap = _COUNT(inline)
+    assert _COUNT(grouped) > cap, "premise: grouping one note costs tokens"
+
+    assert render_causal_graph(case, fold, _COUNT, cap=cap) == inline
 
 
 def test_a_render_over_its_cap_reads_the_graphs_facts_once(monkeypatch):

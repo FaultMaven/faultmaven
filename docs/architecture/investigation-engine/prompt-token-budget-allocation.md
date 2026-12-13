@@ -358,10 +358,12 @@ exceeding the hard limit).
   causes, each with its chain's node ids. It is capped at
   `CAUSAL_GRAPH_MAX_TOKENS` by whole lines, never by a head cut, and a
   per-root note is never dropped while the notes fit: over the cap each
-  distinct note is stated once, after the chains, with the ids it applies to
-  (a held root's note is the same text on every root), then statement text is
-  cut, then dropped, and only then are chain lines cut from the tail, counted,
-  the notes kept. Only on INVESTIGATING turns, the one template that shows
+  reason's note is stated once, after the chains, with the ids of every node
+  carrying it (a held root's note is the same text on every root), at each
+  width inline before grouped; statement text is cut, then dropped, and only
+  then are chain lines cut from the tail, counted, the notes kept. A notes
+  block too large for the cap alone is replaced by one line naming its
+  reasons. Only on INVESTIGATING turns, the one template that shows
   it. Reserved, it is also in what the evidence block is sized from, and the
   starvation trigger counts it.
 - **Template skeleton** is measured each turn, not cached: format the active
