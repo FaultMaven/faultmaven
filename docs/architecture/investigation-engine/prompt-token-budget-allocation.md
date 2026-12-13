@@ -40,7 +40,7 @@ context is managed:
 ### 1.1 Concrete illustration (target = 32K)
 
 ```text
-System template (instructions/blocks)  ~4–6K tokens   ← NOT counted against anything
+System template (instructions/blocks)  ~17.7K tokens  ← NOT counted against anything
 Evidence block        0.6 × 32K = ~19K tokens         ← its OWN budget, computed in chars×4
 Conversation history  turn-based, ~2–8K               ← compacts on turn count, not tokens
 KB results            5 × 800 chars ≈ ~1K
@@ -57,8 +57,8 @@ Two precise reconciliation failures:
    sections. Two budgets off the same number, different units, neither aware of
    the other or of the template.
 2. **The template is never in the jar.** `PROMPT_TARGET_TOKENS` is defined as the
-   *whole* prompt, but only the dynamic sections are budgeted to it; the ~4–6K
-   fixed template is added afterward, so the real prompt is `target + template`.
+   *whole* prompt, but only the dynamic sections are budgeted to it; the fixed
+   template (~17.7K then, ~27.7K now: §7) is added afterward, so the real prompt is `target + template`.
    On big-window models the model's hard limit is far higher (e.g. 192K), so this
    overshoot is never caught — silent and permanent.
 
@@ -449,6 +449,25 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
    user's message (§6). The turn falls back only when neither closes the
    deficit.
 
+**Where the boundary is.** The fallback is for a target the template cannot
+fit. The template is most of the jar: on a minimal case (`len // 4`, through
+`get_prompt_for_case`, 2026-12-13) the investigating templates measure 26,572
+(DIAGNOSIS), 17,835 (MITIGATION) and 20,982 (TREATMENT) tokens with no tools,
+and 27,732, 18,371 and 21,496 with every tool name. The smallest target that
+emits the main template on a minimal case is 11,583 (INQUIRY), 19,525
+(MITIGATION), 22,672 (TREATMENT) and 28,280 (DIAGNOSIS; 29,370 with tools).
+Below those, every turn runs on the fallback (about 560 tokens), so a target
+chosen to fit a small model's window gives investigations no evidence,
+conversation or KB context: serve the model with a larger window instead.
+
+At the shipped default the largest rendering leaves about 2.5K tokens beside
+it, which the worst stored turn's reserve (about 2.3K) nearly fills. A turn
+whose reserve passes that, a user message of several thousand characters
+included, reaches the fallback at the default. Growth is held by
+`test_template_size_pin.py`, which pins each rendering under a ceiling and ties
+the largest to the room the case needs at the default: a template that grows
+fails it, and raising a ceiling is the decision.
+
 **What the starvation trigger does and does not reserve (#610).** It compares
 `variable_room` (target − template − reserve − margin) against
 `PROMPT_MIN_VIABLE_TOKENS` *without* subtracting the floors pass A will grant.
@@ -596,8 +615,9 @@ independent budgets. Floors are new and small.
 
 ## 10. Edge cases
 
-- **Small/local target (e.g. 8K).** Template (~4–6K) dominates; `section_budget`
-  is tiny. The **starvation backstop (§7)** fires: the small `FALLBACK_*`
+- **Small/local target (e.g. 8K).** The template alone (17.8K–27.7K, §7)
+  passes the target, so every investigating turn takes the **starvation
+  backstop (§7)**: the small `FALLBACK_*`
   template replaces the large one, and because it now carries a current-turn stub
   slot, the prompt still contains the reserve + last exchange + the
   just-uploaded file's addressable stub (INV-1 holds) + a little content.
@@ -741,4 +761,8 @@ sim/playbook eval before merge.
    *Recommended: keep as one block initially.*
 3. **`PROMPT_MIN_VIABLE_TOKENS` value** (§7 starvation threshold) — what minimum
    variable-content headroom is "worth a full template" before the fallback is
-   the better use of the budget.
+   the better use of the budget. Open beside it: a compact DIAGNOSIS tier
+   between the full template and the fallback (`INVESTIGATION_BASE` without the
+   stage block is about 12K) would serve small targets, but it is a reduced
+   rule set against the same schema and needs live evaluation; worth doing only
+   if small local models become a supported target.
