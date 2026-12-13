@@ -33,7 +33,9 @@ R2: ``turn:cycle:licence_downgraded_once_it_holds``, differing from
 ``26fb9487f`` only in the refusal's route, which names the action. #3405:
 every ``prompt:`` entry whose ``steered_text`` is Zone 1's focus or the
 zoned omission line, which now ends on the verification procedure
-(``zone_1_procedure``), and in no other byte.
+(``zone_1_procedure``), and every one whose ``steered_text`` is a DIAGNOSIS
+problem hold, which carries the procedure right after the hold's text; in
+no other byte.
 """
 
 from __future__ import annotations

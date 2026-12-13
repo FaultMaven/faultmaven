@@ -16,7 +16,9 @@ but on the fixtures of the declared differences, where they differ exactly
 as declared. #3319 moved the oracle's ``focus`` of every fixture in a cause
 zone, which now ends on the relief pointer (``_RELIEF_FOCUS``), and #3405 the
 ``focus`` of every Zone 1 fixture, which now ends on the verification
-procedure (``zone_1_procedure``) that left the cached prefix.
+procedure (``zone_1_procedure``) that left the cached prefix, and of every
+DIAGNOSIS problem-hold fixture, which carries it right after the hold's
+text.
 """
 
 from __future__ import annotations
@@ -527,11 +529,15 @@ async def test_a_fresh_read_failure_omits_only_its_own_lines(
         elif place == "milestones":
             assert got[place] == MILESTONES_OMITTED
         else:
-            # A zoned turn keeps the Zone 1 procedure after the line (#3405).
-            zoned = (
-                place == "focus" and case.current_stage == InvestigationStage.DIAGNOSIS
+            # A DIAGNOSIS turn whose symptom is not verified keeps the
+            # verification procedure after the line; a verified one, whose
+            # record was read, does not (#3405).
+            unverified = (
+                place == "focus"
+                and case.current_stage == InvestigationStage.DIAGNOSIS
+                and not case.progress.symptom_verified
             )
-            procedure = zone_1_procedure(DEFAULT_GIVEN) if zoned else ""
+            procedure = zone_1_procedure(DEFAULT_GIVEN) if unverified else ""
             assert got[place] == f"\n{PROGRESS_OMITTED}\n" + procedure, place
     assert failures == [WritePoint.NARRATION] * prompts
 

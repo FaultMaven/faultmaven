@@ -392,14 +392,17 @@ proposal never forecloses a live diagnostic thread.
 _FOCUS = "focus emphasis"
 
 
-def _focus_lines(selection: FocusSelection, given: GivenTools) -> str:
-    """The focus emphasis's text for ``selection``: the hold, else the zone
-    (Zone 1 with its verification procedure, naming only the tools ``given``);
-    the resolve decline; the hypothesis cue; the verifying rows missing."""
+def _focus_lines(
+    selection: FocusSelection, given: GivenTools, *, procedure: bool = False
+) -> str:
+    """The focus emphasis's text for ``selection``: the hold, else the zone,
+    then, with ``procedure``, the verification procedure naming only the tools
+    ``given``; the resolve decline; the hypothesis cue; the verifying rows
+    missing."""
     focus = _problem_hold_emphasis(selection.hold)
     if selection.zone is not None:
         focus = _get_diagnosis_focus_emphasis(selection.zone)
-    if selection.zone == FocusZone.VERIFY:
+    if procedure:
         focus += zone_1_procedure(given)
     focus += _resolve_declined_emphasis(selection.resolve_declined)
     focus += _hypothesis_cue_emphasis(selection.hypothesis_cue)
@@ -420,10 +423,16 @@ def _focus_emphasis(
     emphasis is the one declared line ``PROGRESS_OMITTED``, in place of the
     hold, the zone, the resolve decline, the hypothesis cue and the
     verifying-rows lines; the failure is logged and counted once per assembly (``NarrationFold``), and
-    the prompt is built. On a zoned turn the Zone 1 verification procedure
-    follows that line, since the zone that would have dropped it is unknown.
-    Only the selection is guarded: a fault in the text raises, as on
-    ``main``."""
+    the prompt is built.
+
+    A zoned (DIAGNOSIS) turn carries the verification procedure while the
+    record does not show the symptom verified (#3405): in Zone 1 and under
+    a problem hold, whose way out is a verified or re-verified symptom. It
+    left the cached prefix, where it read on every DIAGNOSIS turn; when the
+    record cannot be read it follows ``PROGRESS_OMITTED``, the symptom's
+    state unknown. Only the selection is guarded: a fault in the text
+    raises, as on ``main``."""
+    outcome = None
     try:
         outcome = fold.outcome(_FOCUS)
         selection = (
@@ -436,9 +445,14 @@ def _focus_emphasis(
     except Exception:  # noqa: BLE001 — only the emphasis is lost (#2811)
         fold.fail(_FOCUS)
         selection = None
+    procedure = zoned and (
+        outcome is None or "symptom_verified" not in outcome.milestones_shown
+    )
     if selection is None:
-        return f"\n{PROGRESS_OMITTED}\n" + (zone_1_procedure(given) if zoned else "")
-    return _focus_lines(selection, given)
+        return f"\n{PROGRESS_OMITTED}\n" + (
+            zone_1_procedure(given) if procedure else ""
+        )
+    return _focus_lines(selection, given, procedure=procedure)
 
 
 def _select_diagnosis_block(case: Case, given: GivenTools) -> str:
