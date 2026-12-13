@@ -47,7 +47,7 @@ from .blocks import (
     unseen_text_rule,
 )
 from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block
-from .fallback import get_fallback_prompt_for_case
+from .fallback import _FallbackCaps, get_fallback_prompt_for_case
 from .inquiry import (
     INQUIRY_TEMPLATE,
     inquiry_knowledge_help,
@@ -821,6 +821,10 @@ def _budgeted_prompt(
     )
 
 
+#: What the message's own fence and cut marker cost beyond its text, so the
+#: cap that closes the deficit closes it once the message is re-rendered.
+_MESSAGE_GIVE_WAY_SLACK = 64
+
 _RESERVE_KEYS = (
     "identity",
     "core_context",
@@ -900,18 +904,38 @@ def _assemble_allocated(
     # prompt-token-budget-allocation.md §7.
     variable_room = target - template_overhead - reserve_tokens - margin
     needs = count(ctx.get("evidence_needs") or "")
-    if variable_room < min_viable <= variable_room + needs:
+    if variable_room < min_viable and needs:
         # The needs block gives way before the case does (#3395): re-rendered
-        # within what leaves min_viable, its shown ids kept, for every build of
-        # this assembly, so it never moves the fallback boundary.
+        # within what leaves min_viable (its shown ids kept), or to its marker
+        # when that is not enough, for every build of this assembly, so it
+        # never moves the fallback boundary.
         build_ctx = functools.partial(
-            build_ctx, evidence_needs_cap=variable_room + needs - min_viable
+            build_ctx,
+            evidence_needs_cap=max(0, variable_room + needs - min_viable),
         )
         ctx = build_ctx(target)
         section_sum, reserve_tokens = _measure(ctx)
         prompt = render(ctx)
         total = count(prompt)
         variable_room = target - template_overhead - reserve_tokens - margin
+    # Then a long message, cut in place, when the cut still quotes what the
+    # fallback would (its first 500 characters): the fallback drops the case
+    # and cuts the message anyway. Judged on the cut itself, whose characters
+    # per token vary with the text.
+    message = count(ctx.get("user_message") or "")
+    keep = message - (min_viable - variable_room) - _MESSAGE_GIVE_WAY_SLACK
+    cut_build = functools.partial(build_ctx, user_message_cap=keep)
+    cut = cut_build(target) if variable_room < min_viable and keep > 0 else None
+    if cut and user_message[: _FallbackCaps().user_message] in cut["user_message"]:
+        build_ctx, ctx = cut_build, cut
+        section_sum, reserve_tokens = _measure(ctx)
+        prompt = render(ctx)
+        total = count(prompt)
+        variable_room = target - template_overhead - reserve_tokens - margin
+        logger.warning(
+            "prompt_message_gave_way",
+            extra={"case_id": case.case_id, "user_message_cap": keep},
+        )
     if variable_room < min_viable:
         fb = get_fallback_prompt_for_case(
             case,

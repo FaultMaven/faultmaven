@@ -380,6 +380,13 @@ exceeding the hard limit).
   rebuilds the assembly with its cap lowered to what leaves that room (a
   lower rung, or the bare marker when none fits), and falls back only when
   the turn is starved without it too (§7).
+- **`user_message`** gives way next: still starved after the needs block has
+  given way (to its marker when lowering it does not close the deficit), the
+  backstop cuts the message in place to what closes the rest, when the cut
+  still quotes the message's first 500 characters, which is all the fallback
+  would quote (judged on the cut itself), and logs `prompt_message_gave_way`. The fallback
+  would drop the case's evidence, conversation and KB and cut the message to
+  500 characters anyway.
 - **Template skeleton** is measured each turn, not cached: format the active
   template with empty section placeholders and token-count it. Caching by
   (state, stage, knowledge_query) is unsafe — the DIAGNOSIS skeleton also varies
@@ -437,10 +444,10 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
    last exchange, per the fallback's slots) instead of a near-empty one that's
    technically "under limit."
 
-   Before it falls back, reserve that has a smaller form gives way: when the
-   `evidence_needs` block alone leaves less than `min_viable`, the assembly is
-   rebuilt with that block's cap lowered to what leaves it (§6), and the turn
-   falls back only when it is starved without the block too.
+   Before it falls back, reserve that has a smaller form gives way, in order:
+   the `evidence_needs` block (to a lower shape, or to its marker), then the
+   user's message (§6). The turn falls back only when neither closes the
+   deficit.
 
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
@@ -454,9 +461,9 @@ chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
 
 At the shipped default the largest rendering leaves about 2.5K tokens beside
-it, which the worst stored turn's reserve (about 2.3K) nearly fills. A turn
-whose reserve passes that, a user message of several thousand characters
-included, reaches the fallback at the default. Growth is held by
+it, which the worst stored turn's reserve (about 2.3K) nearly fills. A long
+user message gives way before the case does (§6); a turn whose reserve still
+passes that reaches the fallback at the default. Growth is held by
 `test_template_size_pin.py`, which pins each rendering under a ceiling and ties
 the largest to the room the case needs at the default: a template that grows
 fails it, and raising a ceiling is the decision.
