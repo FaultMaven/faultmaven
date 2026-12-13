@@ -1314,10 +1314,12 @@ def _pairs(lines: list[str], filler, at: int, count: int = 1200) -> str:
 
 
 def _mapping(content: str, monkeypatch, budget: int | None = None):
-    """Every pair as it prints, uncut; the flag; how many readings were made."""
-    readings, mappings = [], []
+    """Every pair as it prints, uncut; the meta; how many readings were made;
+    what the grammar spent."""
+    readings, mappings, grammars = [], [], []
     reading = secret_patterns._reading
     redact = StructuredConfigExtractor._redact_secrets_counted
+    grammar = config_extractor._Grammar
 
     def counted(text, patterns):
         readings.append(text)
@@ -1328,76 +1330,120 @@ def _mapping(content: str, monkeypatch, budget: int | None = None):
         mappings.append(found[0])
         return found
 
+    def made():
+        grammars.append(grammar())
+        return grammars[-1]
+
     with monkeypatch.context() as patched:
         patched.setattr(secret_patterns, "_reading", counted)
         patched.setattr(StructuredConfigExtractor, "_redact_secrets_counted", kept)
+        patched.setattr(config_extractor, "_Grammar", made)
         if budget is not None:
             patched.setattr(config_extractor, "READ_BUDGET_UNITS", budget)
         meta = _extract(content).file_meta
     assert meta["format"] == "key-value"
-    return mappings[0], meta.get("read_budget_reached", False), len(readings)
+    return mappings[0], meta, len(readings), grammars[0].spent
+
+
+def _charge(content: str) -> int:
+    return secret_patterns.read_units(content) + config_extractor._CALL_UNITS
 
 
 def _fits_once(content: str) -> bool:
-    units = secret_patterns.read_units(content) + config_extractor._CALL_UNITS
-    return units <= config_extractor.READ_BUDGET_UNITS < 2 * units
+    return _charge(content) <= config_extractor.READ_BUDGET_UNITS < 2 * _charge(content)
 
 
-def test_the_reviews_file_reads_as_with_no_budget(monkeypatch):
-    """The content's second reading does not fit: the first stands, and only
-    the pair that can have a second parse is read again (#3392's review)."""
+#: A pair redacted whole, key included: its line was.
+WHOLE = ("[REDACTED]", "[REDACTED]")
+
+
+def _unlike(mapping: dict, ideal: dict) -> dict:
+    """The pairs, by position, that print otherwise than with no budget."""
+    pairs = zip(mapping.items(), ideal.items())
+    return {i: pair for i, (pair, other) in enumerate(pairs) if pair != other}
+
+
+def test_the_reviews_file_reads_as_with_no_budget_but_its_parted_line(monkeypatch):
+    """The content's second reading does not fit: its first reading stands,
+    with the line a second parse was seen on redacted whole (#3392's review)."""
     content = _pairs([TWO_PARSE_PAIR], _dsn, at=0)
     assert _fits_once(content)
-    mapping, reached, readings = _mapping(content, monkeypatch)
+    mapping, meta, readings, spent = _mapping(content, monkeypatch)
+    ideal = _mapping(content, monkeypatch, budget=10**9)[0]
 
-    assert mapping == _mapping(content, monkeypatch, budget=10**9)[0]
-    assert (reached, readings) == (False, 3)
-    assert mapping["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
+    assert ideal["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
+    assert _unlike(mapping, ideal) == {0: WHOLE}
+    assert meta["read_budget_reached"] is True
+    assert (readings, spent) == (1, _charge(content))
 
 
 @pytest.mark.parametrize(
-    ("filler", "at"), [(_dsn, 0), (_windows, 600)], ids=["dsn", "windows_paths"]
+    "second",
+    [
+        'c2={"c": "\\u006dysql -p3306 -pS3cretB9 \\"q\\""}',
+        'c2=\\u006dysql -p3306 -pS3cretB9 password=abc"def \\"q\\"',
+    ],
+    ids=["u_spelled_literal", "masked_view_client"],
 )
-def test_a_pair_with_no_second_parse_is_not_read_again(filler, at, monkeypatch):
-    """Content, its second reading, the two-parse pair: three readings. A
-    backslash alone decodes nothing, so the Windows paths are not read."""
-    content = _pairs([TWO_PARSE_PAIR], filler, at)
+def test_the_twins_are_tried_past_the_first_parting(second, monkeypatch):
+    """A raw two-parse line, then one only a decoded level or a masked view
+    spells: the strict reading parts at the first, and still keeps what the
+    twins read at the second."""
+    content = _pairs([TWO_PARSE_PAIR, second], _dsn, at=100, count=200)
+    mapping, meta, readings, _ = _mapping(content, monkeypatch, _charge(content))
+
+    two = list(mapping.items())[100:102]
+    # The second key prints as `[REDACTED]#2`.
+    assert [(key[:10], value) for key, value in two] == [WHOLE, WHOLE]
+    assert meta["read_budget_reached"] is True and readings == 1
+
+
+def test_a_value_the_first_reading_covers_closes_no_line(monkeypatch):
+    """1,200 one-parse MySQL pairs around a two-parse one: each twin reads
+    their passwords too, which the strict reading covers."""
+    content = _pairs([TWO_PARSE_PAIR], _mysql, at=600)
     assert _fits_once(content)
-    mapping, reached, readings = _mapping(content, monkeypatch)
-
-    assert (reached, readings) == (False, 3)
-    assert mapping == _mapping(content, monkeypatch, budget=10**9)[0]
-
-
-def test_a_candidate_pair_past_the_budget_is_redacted_whole(monkeypatch):
-    """1,200 one-parse MySQL pairs ahead of a two-parse one: each is read
-    alone until the budget is reached, then redacted whole, as main redacts
-    a text it cannot read. Line order never prints a password."""
-    content = _pairs([TWO_PARSE_PAIR], _mysql, at=1200)
-    assert _fits_once(content)
-    mapping, reached, _ = _mapping(content, monkeypatch)
+    mapping, meta, _, _ = _mapping(content, monkeypatch)
     ideal = _mapping(content, monkeypatch, budget=10**9)[0]
 
-    assert reached and mapping["cmd"] == "[REDACTED]"
-    assert (
-        mapping["cmd_0"]
-        == ideal["cmd_0"]
-        == "mysql -u root -p[REDACTED] db0 --host=db0.internal"
+    assert _unlike(mapping, ideal) == {600: WHOLE}
+    assert mapping["cmd_0"] == "mysql -u root -p[REDACTED] db0 --host=db0.internal"
+    assert meta["read_budget_reached"] is True
+
+
+def test_a_parted_line_among_many_client_words_closes_only_itself(monkeypatch):
+    """Finding 3: 2,600 `MYSQL_HOST_i` pairs, each holding a client's word,
+    after a two-parse one: one pair is redacted, and the rest print."""
+    content = _pairs(
+        [TWO_PARSE_PAIR], lambda i: f"MYSQL_HOST_{i}=db{i}.internal", 0, 2600
     )
-    assert all(mapping[k] in (ideal[k], "[REDACTED]") for k in ideal)
-    assert "S3cret" not in json.dumps(mapping)
-
-
-def test_a_client_only_a_masked_view_decodes_is_read_in_its_pair(monkeypatch):
-    """No decoding of the raw pair names a client: the pair holds `\\u` and
-    an escaped quote, which is what can decode to one."""
-    masked = 'cmd=\\u006dysql -p3306 -pS3cret password=abc"def \\"q\\"'
-    content = _pairs([masked], _dsn, at=100, count=200)
     assert _fits_once(content)
-    mapping, reached, readings = _mapping(content, monkeypatch)
+    mapping, meta, _, _ = _mapping(content, monkeypatch)
 
-    assert "S3cret" not in mapping["cmd"]
-    assert (reached, readings) == (False, 3)
+    assert all(mapping[f"MYSQL_HOST_{i}"] == f"db{i}.internal" for i in range(2600))
+    assert next(iter(mapping.items())) == WHOLE
+    assert (meta["secrets_redacted"], meta["read_budget_reached"]) == (1, True)
+
+
+@pytest.mark.parametrize(
+    ("lines", "value"),
+    [
+        (["A=mysql -p3306 \\", "-pS3cret=x"], "S3cret"),
+        (["A=mariadb \\", "K=-u db 'y -pS3cret mysql"], "S3cret"),
+        (["cmd='mysql \"x -pS3'cr3t P4ss'"], " P4ss"),
+        (['cmd="mysql \'x -pS3"cr3t P4ss"'], " P4ss"),
+    ],
+    ids=["continued_flag", "client_on_the_line_before", "single_quoted", "double"],
+)
+def test_a_second_parse_across_lines_or_quotes_is_closed(lines, value):
+    """Findings 1 and 2: a second parse that reaches across a continued line,
+    or one a pair's own quotes hide when the pair is read alone."""
+    content = _pairs(lines, _dsn, at=0)
+    assert _fits_once(content)
+    result = _extract(content)
+
+    assert result.file_meta["read_budget_reached"] is True
+    assert value not in _every_field(result)
 
 
 def test_a_value_whose_second_reading_is_refused_is_redacted_whole():

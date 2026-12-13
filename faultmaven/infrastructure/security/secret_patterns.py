@@ -1718,16 +1718,16 @@ _SCANS: Dict[int, Any] = {}
 
 
 def _scans(patterns: Sequence[RedactionPattern]) -> Any:
-    """Each of ``patterns`` as ``(priority, pattern, False)``. While a strict
-    reading has not parted (``find_redaction_spans``), each strict reader's
-    open twin follows it, marked: ``_detect`` tries it as it tried the reader."""
+    """Each of ``patterns`` as ``(priority, pattern, False)``. Within a strict
+    reading (``find_redaction_spans``), each strict reader's open twin
+    follows it, marked: ``_detect`` tries it as it tried the reader."""
     cached = _SCANS.get(id(patterns))
     if cached is None or cached[0] is not patterns:
         plain = [(i, p, False) for i, p in enumerate(patterns)]
         twins = [(i, _open_twin(p), True) for i, p in enumerate(patterns)]
         both = [s for pair in zip(plain, twins) for s in pair if s[1]]
         cached = _SCANS[id(patterns)] = (patterns, plain, both)
-    return cached[2 if getattr(_KEPT, "parted", None) is False else 1]
+    return cached[1 if getattr(_KEPT, "parted", None) is None else 2]
 
 
 #: Every fixed-prefix token's prefix (``RedactionPattern.prefix``), read
@@ -2247,7 +2247,8 @@ def _detect(
             if end > start and not (held is not None and _held(held, candidate)):
                 into.append(candidate)
         if twin and into != candidates[strict:]:
-            _KEPT.parted = True  # here the open reading reads another text
+            # Here the open reading reads another text: what the twin read.
+            _KEPT.parted.append([RedactionSpan(c[0], -c[1], c[3]) for c in into])
         strict = first
     return scanned
 
@@ -2451,21 +2452,34 @@ def find_redaction_spans(
     reading above tries each strict reader's open twin (``_open_twin``) where
     it tries the reader (``_scans``). Until the two differ on a text, the set
     with the twins in the readers' place reads as this one does. Once they
-    do, that set reads the text too (``twice``, if given, is asked first, and
-    this reading stands if it refuses), and its reading is joined to the
+    do, that set reads the text too, and its reading is joined to the
     strict one, settled with both readers: the values of both parses are
     read, and every character the strict reading covers stays covered.
+    ``twice``, if given, is asked first. Where it refuses, the second
+    reading is not made, and it fails closed as a reading cut short does:
+    each line holding a value a twin read and the strict reading does not
+    cover is redacted whole (``_whole_lines``).
     """
     with decoding_kept():
         sets = _open_sets(patterns)
-        _KEPT.parted = False if sets else None
+        _KEPT.parted = [] if sets else None
         try:
             spans = _reading(text, patterns)
         finally:
             parted, _KEPT.parted = _KEPT.parted, None
-        if not parted or (twice is not None and not twice()):
+        if not parted:
             return spans
-        return _joined(text, sets[1], spans, _reading(text, sets[0]))
+        if twice is None or twice():
+            return _joined(text, sets[1], spans, _reading(text, sets[0]))
+        ends = [span.end for span in spans]
+        unread = sorted(
+            (p.start, -p.end, len(patterns), p.entity_type, True)
+            for p in itertools.chain.from_iterable(parted)
+            if not _within_a_span(spans, ends, p.start, p.end)
+        )
+        own = [(s.start, -s.end, -1, s.entity_type, False) for s in spans] + unread
+        grew = [RedactionSpan(c[0], -c[1], c[3]) for c in unread]
+        return _whole_lines(text, _merge(own, text), grew, own)
 
 
 #: Each pattern set's open sets (#3355), by the set's identity: the set with
@@ -2562,9 +2576,11 @@ def _added(
     if level < _DECODED_LEVELS and _may_decode(text, patterns):
         decoded, starts, pieces = _decoded(text)
         if any(word.search(decoded) for word in _ADDED_WORDS):
+            mark = _kept()
             spans = _find(decoded, rest, level + 1)
             below = _added(decoded, patterns, rest, added, spans, level + 1)
             found += _mapped(below, starts, pieces)
+            _raised(mark, starts, pieces)
     return found
 
 
@@ -2876,6 +2892,7 @@ def _opened(
         at += len(lines[-1]) + len(_BETWEEN)
     found: List[RedactionSpan] = []
     ends = [span.end for span in spans]
+    mark = _kept()
     for f in _read(_BETWEEN.join(lines), _on_a_line(patterns), [], set()):
         index = bisect.bisect_right(begins, f.start) - 1
         start, end, blanks = regions[index]
@@ -2887,6 +2904,10 @@ def _opened(
         reach = blanks[blank][1] if blank >= 0 and b <= blanks[blank][1] else b
         if not _bridges(spans, ends, a, reach):
             found.append(RedactionSpan(a, min(b, end), f.entity_type))
+    pieces: List[_Piece] = []  # the view's, as a decoded text's
+    for line, (start, end, _blanks) in zip(lines, regions):
+        pieces += [(line, start, end, True), (_BETWEEN, end, end, None)]
+    _raised(mark, [0, *itertools.accumulate(len(p[0]) for p in pieces)], pieces)
     return _joined(text, patterns, spans, found) if found else spans
 
 
@@ -2946,6 +2967,7 @@ def _swallowed_decoded(
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
         return [], [], []
     decoded, starts, pieces = _decoded(text)
+    mark = _kept()
     view: List[RedactionSpan] = []
     header: List[RedactionSpan] = []
     second: List[RedactionSpan] = []
@@ -2956,6 +2978,7 @@ def _swallowed_decoded(
         view = [] if found is spans else found
         second = [] if opened is found else opened
     below, below_header, below_second = _swallowed_decoded(decoded, patterns, level + 1)
+    _raised(mark, starts, pieces)
     return (
         _mapped(view + below, starts, pieces),
         _mapped(header + below_header, starts, pieces),
@@ -3226,6 +3249,18 @@ def read_units(text: str) -> int:
     return units * (1 + _UNITS_PER_LEVEL * levels)
 
 
+def _kept() -> int:
+    """How many times a strict reading has parted so far (``_detect``)."""
+    return len(getattr(_KEPT, "parted", None) or ())
+
+
+def _raised(mark: int, starts: List[int], pieces: List[_Piece]) -> None:
+    """What the twins read since ``mark``, on a text of ``pieces``, mapped to
+    the text it was made from (``_mapped``): in the end, to the raw text."""
+    for index in range(mark, _kept()):
+        _KEPT.parted[index] = _mapped(_KEPT.parted[index], starts, pieces)
+
+
 def _decoded_candidates(
     text: str, patterns: Sequence[RedactionPattern], level: int
 ) -> List[_Candidate]:
@@ -3234,7 +3269,9 @@ def _decoded_candidates(
     it covers in each literal, whole escapes. A candidate names a value: it
     never stands as a token in ``_merge``, so it cannot drop a raw span."""
     decoded, starts, pieces = _decoded(text)
+    mark = _kept()
     found = _mapped(_find(decoded, patterns, level + 1), starts, pieces)
+    _raised(mark, starts, pieces)
     return [(f.start, -f.end, len(patterns), f.entity_type, True) for f in found]
 
 

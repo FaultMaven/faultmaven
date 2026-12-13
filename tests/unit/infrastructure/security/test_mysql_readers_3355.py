@@ -17,7 +17,8 @@ The strict reading tries each strict reader's open twin where it tries the
 reader (``_scans``), and the open reading runs only where the two read a
 text differently. A caller's ``twice`` is asked before that second reading,
 so the extractor charges a text twice exactly where it is read twice
-(#3392's review)."""
+(#3392's review). Where it refuses, each line holding a value a twin read
+and the strict reading does not cover is redacted whole."""
 
 from __future__ import annotations
 
@@ -25,7 +26,6 @@ import dataclasses
 import hashlib
 import itertools
 import json
-import random
 import re
 
 import pytest
@@ -379,8 +379,8 @@ def _forced_open(monkeypatch) -> None:
     real = secret_patterns._reading
 
     def parted(text, patterns):
-        if getattr(secret_patterns._KEPT, "parted", None) is False:
-            secret_patterns._KEPT.parted = True
+        if getattr(secret_patterns._KEPT, "parted", None) == []:
+            secret_patterns._KEPT.parted.append([])
         return real(text, patterns)
 
     monkeypatch.setattr(secret_patterns, "_reading", parted)
@@ -498,9 +498,10 @@ def test_a_second_reading_the_budget_refuses_is_not_made(monkeypatch):
     assert spans == ((at, at + len("S3cret")),)
 
 
-def test_a_kept_first_reading_stands_where_the_second_is_refused(monkeypatch):
+def test_a_kept_first_reading_closes_its_parted_line(monkeypatch):
     """``read(..., keep=True)``, the key=value content's call: the strict
-    reading's spans, which are main's, with ``once`` set and one charge."""
+    reading, with the line a twin read past it redacted whole, ``once`` set
+    and one charge."""
     text = (
         'mysql "x -p3306 -pS3cret db; password=hunter2 ' + "lorem ipsum dolor " * 3300
     )
@@ -511,94 +512,97 @@ def test_a_kept_first_reading_stands_where_the_second_is_refused(monkeypatch):
     found = grammar.read(text, SECRET_PATTERNS, keep=True)
 
     assert grammar.once and len(readings) == 1 and grammar.spent == units
-    assert [text[span.start : span.end] for span in found] == ["hunter2"]
-    assert found == secret_patterns._reading(text, SECRET_PATTERNS)
+    assert [(span.start, span.end) for span in found] == [(0, len(text))]
     grammar = config_extractor._Grammar()
     assert grammar.read(_ONE_PARSE, SECRET_PATTERNS, keep=True)
     assert not grammar.once
 
 
-#: Pairs for the candidate test: the gate's sample, client names in other
-#: cases and Unicode folds, and client-free text a reading may match.
-_CASED = [
-    client + rest
-    for client, rest in itertools.product(
-        ["MYSQL.EXE", "MySQL", "MariaDB", "MARIADB-DUMP", "MAR\u0130ADB", "MY\u017fQL"],
-        [" -p3306 -pS3cret", ' "x -p3306 -pS3cret db', ', -u, "root, -pS3cret]'],
+# --- a refused second reading: the parted lines, redacted whole -------------
+
+
+def _refused(text: str, patterns=SECRET_PATTERNS) -> list:
+    """``find_redaction_spans`` with its second reading refused; [] where it
+    is not asked."""
+    asked: list = []
+
+    def refuse() -> bool:
+        asked.append(1)
+        return False
+
+    spans = find_redaction_spans(text, patterns, refuse)
+    return spans if asked else []
+
+
+def _line(text: str, inner: str) -> set:
+    """The positions of the line holding ``inner``, its newline excluded."""
+    at = text.index(inner)
+    start = text.rfind("\n", 0, at) + 1
+    end = text.find("\n", at)
+    return set(range(start, len(text) if end < 0 else end))
+
+
+_AMONG = 'host=db1\nport=5432\ncmd=mysql "x -p3306 -pS3cret db\nuser=app\n'
+
+
+def test_a_refused_reading_closes_the_parted_line():
+    strict = secret_patterns._reading(_AMONG, SECRET_PATTERNS)
+    line = _line(_AMONG, "cmd=")
+    assert not _read_in_order(_AMONG, strict, ["S3cret"])
+    assert covered(_refused(_AMONG)) == covered(strict) | line
+
+
+#: One row per place that reads a text of its own positions, which maps what
+#: the twins read back to the raw text. Unmapped, a value read at the
+#: place's positions closes another line (`port=5432`).
+_PLACES = {
+    "_decoded_candidates": 'log="- mysql \\"x -p"',
+    "_swallowed_decoded": 'log="mysql -p3306 -p\\"a b token="',
+    "_added": 'log="token=mysql \\"x -p.api_key:\\nDB_PASS=abc9zz \\""',
+    "_opened": 'token=mysql "x -p;password=',
+}
+
+
+@pytest.mark.parametrize("place", sorted(_PLACES))
+def test_a_refused_reading_closes_no_line_but_the_parted_one(place):
+    text = f"host=db1\nport=5432\n{_PLACES[place]}\nuser=app\n"
+    spans = _refused(text)
+    strict = covered(secret_patterns._reading(text, SECRET_PATTERNS))
+
+    assert spans and strict <= covered(spans) <= _line(text, _PLACES[place])
+
+
+def test_a_refused_reading_covers_both_readings_over_the_named_rows():
+    """The gate's sample and the rows, at depths 0-2, alone and among other
+    lines: each refused reading covers what the strict reading and the
+    unlimited one cover, where the strict reading alone does not."""
+    texts = _GATE_SAMPLE + [_U_CLIENT, _MASKED_VIEW_CLIENT]
+    texts += [_wrapped(text, depth) for text, _ in _ROWS for depth in (0, 1, 2)]
+    texts += [f"host=db1\nport=5432\n{text}\nuser=app\n" for text in texts[:400]]
+    refused, short, lost = 0, 0, []
+    for text, patterns in itertools.product(texts, _ALL_SETS.values()):
+        spans = covered(_refused(text, patterns))
+        if not spans:
+            continue
+        refused += 1
+        unlimited = covered(find_redaction_spans(text, patterns))
+        strict = covered(secret_patterns._reading(text, patterns))
+        short += not unlimited <= strict
+        if not unlimited | strict <= spans:
+            lost.append(text)
+    assert refused > 900 and short > 900 and lost == []
+
+
+def test_a_parted_line_is_closed_whole_not_at_the_twins_values():
+    """A fuzz-found row (#3392): the join and later rounds reach
+    `hunter2zz`, which no twin read."""
+    text = (
+        'log="password: mysql \\"x -p3306 -pAb9 api_key: >\\nsecret:\\n'
+        '  [mysql, -u, \\"root, -pS3cret]\\n-u root \\\\\\nhunter2zz"'
     )
-]
-_CLIENT_FREE = [
-    "C:\\\\srv\\\\app\\\\bin password=hunter2zz",
-    'C:\\users\\app say \\"hi\\" pw',
-    '{"t": "caf\\u00e9 \\"x\\" ok", "password": "hunter2zz"}',
-    "psql -p5432 -pS3cret db",
-    'my sql "x -p3306 -pS3cret',
-    "postgres://app:pw@db.internal:5432/app",
-    "restarting the database; token=sk_live_abcdefghij0123456789",
-]
-_WORDS = [
-    "mysql",
-    "MYSQL.EXE",
-    "\\u006dysql",
-    "maria db",
-    "-p3306",
-    "-pS3cret",
-    '"x',
-    "'y",
-    '\\"q\\"',
-    'password=abc"def',
-    "-u",
-    "root",
-    ",",
-    "[",
-    "]",
-    "\\",
-    "\u0130",
-    "token=sk_live_abcdefghij0123456789",
-    "C:\\users\\x",
-    "caf\\u00e9",
-    "-p$X",
-]
-
-
-def _generated(count: int) -> list[str]:
-    rng = random.Random(3355)
-    return [
-        " ".join(rng.choice(_WORDS) for _ in range(rng.randint(1, 8)))
-        for _ in range(count)
-    ]
-
-
-def test_the_candidate_test_clears_no_pair_that_parts(monkeypatch):
-    """In place of the content's refused second reading, ``_read`` reads a
-    pair alone only where it can have a second parse. A pair it clears never
-    asks ``twice``: its two parses read it alike."""
-    tested: list = []
-    may_match = config_extractor.may_match
-
-    def recorded(text, patterns):
-        if patterns is secret_patterns.ARGUMENT_LIST_PATTERNS:
-            tested.append(text)
-        return may_match(text, patterns)
-
-    monkeypatch.setattr(config_extractor, "may_match", recorded)
-    extractor = config_extractor.StructuredConfigExtractor()
-    values = _SAMPLE + _CASED + _CLIENT_FREE + _generated(3000)
-    values += [_MASKED_VIEW_CLIENT, _U_CLIENT]
-    cleared, parted = [], 0
-    for value in values:
-        read: list = []
-        grammar = config_extractor._Grammar()
-        grammar.pairs, grammar.spans = True, lambda pair: read.append(pair) or ()
-        tested.clear()
-        extractor._read("k", value, False, True, False, grammar)
-        asked: list = []
-        find_redaction_spans(tested[-1], SECRET_PATTERNS, lambda: not asked.append(1))
-        parted += bool(asked)
-        if not read:
-            cleared.append((tested[-1], bool(asked)))
-    assert parted and len(cleared) > 1000  # it parts some, and clears many
-    assert [pair for pair, asked in cleared if asked] == []
+    unlimited = find_redaction_spans(text, SECRET_PATTERNS)
+    assert _read_in_order(text, unlimited, ["hunter2zz"])
+    assert _read_in_order(text, _refused(text), ["hunter2zz"])
 
 
 #: Texts the strict reading reads as the open one would: one client, two

@@ -220,7 +220,7 @@ class _Grammar:
     read; one it keeps past the budget is ``None``, and sets ``reached``."""
 
     def __init__(self) -> None:
-        self.spent, self.reached, self.once, self.pairs = 0, False, False, False
+        self.spent, self.reached, self.once = 0, False, False
         self.cache: dict[str, tuple | None] = {}  # tuples: no GC tracking
 
     def charge(self, units: int) -> bool:
@@ -243,7 +243,8 @@ class _Grammar:
         """``find_redaction_spans`` within the budget: ``text`` is charged
         before it is read, and again before a second reading (#3355); None
         where a charge does not fit. With ``keep``, where the second does
-        not, the first reading, which is main's, and ``once`` is set."""
+        not, the first reading, which is main's, with each line a second
+        parse was seen on redacted whole, and ``once`` is set."""
         units, self.once = read_units(text) + _CALL_UNITS, False
         if not self.charge(units):
             return None
@@ -410,12 +411,13 @@ class StructuredConfigExtractor:
                 dropped = skipped
             # The grammar over the whole content masks pairs and dropped lines
             # where main reads it (dropped lines) or within the budget;
-            # otherwise each pair is read on its own, within the budget.
+            # otherwise each pair is read on its own, within the budget. A
+            # second reading that does not fit leaves the first, and is flagged.
             if dropped:
                 spans = find_redaction_spans(content, SECRET_PATTERNS)
             else:
                 found = grammar.read(content, SECRET_PATTERNS, True)
-                grammar.pairs = grammar.once  # the pairs' own take its place
+                grammar.reached = grammar.once
                 located, spans = (None, []) if found is None else (located, found)
         dropped_block, dropped_touched = _dropped_block(content, dropped, spans)
 
@@ -783,14 +785,7 @@ class StructuredConfigExtractor:
         whole, main = by_key or by_value, is_str and (by_value or by_main_key)
         read = key[-32:] if in_list else key
         pair = read if whole or text is None else f"{read}={text}"
-        # In the content's refused second reading's place, a pair is read
-        # alone where it can have a second parse: a text read holds a client's
-        # word only if the pair does, or holds what decodes to one. Past the
-        # budget, such a pair's value is redacted whole.
-        again = grammar.pairs and (
-            may_match(pair, ARGUMENT_LIST_PATTERNS) or ("\\u" in pair and '\\"' in pair)
-        )
-        found = grammar.spans(pair) if scan or again else ()
+        found = grammar.spans(pair) if scan else ()
         if found == ():
             return whole, (), (), main
         if found is None:
