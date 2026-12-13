@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "bc16391d57816522460d3a77d638010026ec35d7 docs(investigation): record that a 36K prompt target was tested and not adopted (#3404)",
+ "base": "6bac1ecc71f9e16eaea08dda0f24f5be622b71bd fix(security): the list judge reads a mark a pass wrote whole (#3355 step B) (#3406)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "143647e89c4b4247bb8f8cce105569307559355ba635330deca99b5862113a5b",
+ "gate_source": "f6a34479db5ff2438f42ed3b29ecd37e637625750ad6149e1969f19b9a5d090f",
  "per_context": {
   "atslash": {
    "16": 255,
