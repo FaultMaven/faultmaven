@@ -484,11 +484,16 @@ def test_every_reserved_section_with_content_is_on_the_prompt(state, monkeypatch
     from tests.unit.core.investigation.prompts.test_outcome_rule_2811_s2c3b import (
         _case,
     )
+    from tests.unit.core.investigation.test_evidence_needs_context_block import (
+        _make_need,
+    )
 
     donor = _with_roots(_case_with_hypotheses(*_hyp_ids(10)), statement_chars=300)
     # ``_case`` builds the state by an unvalidated copy, as the store loads
-    # one; the graph rides along the same way.
-    case = _case(CaseState(state)).model_copy(
+    # one; the graph and an outstanding need ride along the same way.
+    case = _case(CaseState(state))
+    _make_need(case)
+    case = case.model_copy(
         update={"hypotheses": donor.hypotheses, "causal_nodes": donor.causal_nodes}
     )
     real_allocate = cb._allocate_sections
@@ -503,7 +508,9 @@ def test_every_reserved_section_with_content_is_on_the_prompt(state, monkeypatch
     prompt = get_prompt_for_case(case, "what next?", given_tools=DEFAULT_GIVEN)
 
     shown = [k for k in _RESERVE_KEYS if seen["ctx"].get(k)]
-    assert state != "investigating" or "hypotheses" in shown, "positive control"
+    assert state != "investigating" or {"hypotheses", "evidence_needs"} <= set(
+        shown
+    ), "positive control"
     for key in shown:
         assert seen["ctx"][key] in prompt, key
 

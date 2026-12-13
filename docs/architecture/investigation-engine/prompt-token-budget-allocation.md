@@ -145,6 +145,7 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │        + exclusions + fix_verification (MITIGATION/TREATMENT, own fixed budget)
 │        + hypotheses: the causal graph, or a later stage's standing causes
 │          with their chain node ids (own fixed budget, ids kept, §6)
+│        + evidence_needs: the need and re-check ids (own fixed budget, §6)
 │        + CONTINUITY: guaranteed via the conversation section's floor (§6 as-built)
 │        + CURRENT-TURN EVIDENCE: every fresh upload present (INV-1; §6 as-built)
 │
@@ -209,12 +210,11 @@ remainder in pass B before journal/entity-highlights get anything. The caps:
 | Older conversation | history-turn limits (`HISTORY_*`) |
 | Working conclusion | small fixed cap (already bounded in code: `reasoning[:1000]`) |
 | KB results | `KB_MAX_SOLUTION_CHARS` × top-N |
-| Evidence needs | small fixed cap |
 | Journal | strict ~1.5K-token cap, cut by whole entries in keep order, or to a newest-end fragment (§5.2) — the cap can bind on long or identifier-dense journals |
 | Entity highlights | already bounded (per-type limit) |
 
 Most are the "upper bounds" the codebase already has; the few currently-unbounded
-sections (working_conclusion is naturally small; evidence_needs/journal)
+sections (working_conclusion is naturally small; the journal)
 get an explicit cap so pass B can never let one section starve the rest. Floors
 are new and **default to 0** — with continuity
 already reserved (§4), pass A is typically a no-op and allocation degenerates to
@@ -256,8 +256,7 @@ budget redistributes automatically):
    loop's finding tools returned before it failed (#3253), no floor, newest
    first and head-cut, after the case's own state, which the fallback's
    answer updates.
-7. **Evidence needs.**
-8. **Entity highlights** — convenience surface; first to go.
+7. **Entity highlights** — convenience surface; first to go.
 
 ### 5.2 Compaction selects cheaply, renders once
 
@@ -366,6 +365,28 @@ exceeding the hard limit).
   reasons. Only on INVESTIGATING turns, the one template that shows
   it. Reserved, it is also in what the evidence block is sized from, and the
   starvation trigger counts it.
+- **`evidence_needs`** (#3395) carries the `eneed_` and `ev_` ids the schema
+  updates by id, the same class as `hypotheses`. It is bounded by construction
+  (at most 15 entries in each of its three sections, about 2,900 tokens) and
+  reserved within `EVIDENCE_NEEDS_MAX_TOKENS` (800). Over the cap it is
+  re-rendered tighter, never cut: without the motivator lines, then with
+  texts cut to 60 characters, then with 10, 6, 3 and 1 entries per section,
+  the entries left out counted on the block's overflow lines, with the ids
+  the full shape would show listed on an `ids not shown:` line. The surfaced
+  causal asks hold at most half the slots while other needs wait. Every id
+  stays on the prompt, and the STOPPED-asks header is never cut.
+  The block never moves the fallback boundary: when it alone would leave
+  less than `PROMPT_MIN_VIABLE_TOKENS` of room, the starvation backstop
+  rebuilds the assembly with its cap lowered to what leaves that room (a
+  lower rung, or the bare marker when none fits), and falls back only when
+  the turn is starved without it too (§7).
+- **`user_message`** gives way next: still starved after the needs block has
+  given way (to its marker when lowering it does not close the deficit), the
+  backstop cuts the message in place to what closes the rest, when the cut
+  still quotes the message's first 500 characters, which is all the fallback
+  would quote (judged on the cut itself), and logs `prompt_message_gave_way`. The fallback
+  would drop the case's evidence, conversation and KB and cut the message to
+  500 characters anyway.
 - **Template skeleton** is measured each turn, not cached: format the active
   template with empty section placeholders and token-count it. Caching by
   (state, stage, knowledge_query) is unsafe — the DIAGNOSIS skeleton also varies
@@ -423,6 +444,11 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
    last exchange, per the fallback's slots) instead of a near-empty one that's
    technically "under limit."
 
+   Before it falls back, reserve that has a smaller form gives way, in order:
+   the `evidence_needs` block (to a lower shape, or to its marker), then the
+   user's message (§6). The turn falls back only when neither closes the
+   deficit.
+
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
 `get_prompt_for_case`, 2026-12-13) the investigating templates measure 26,572
@@ -435,9 +461,9 @@ chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
 
 At the shipped default the largest rendering leaves about 2.5K tokens beside
-it, which the worst stored turn's reserve (about 2.3K) nearly fills. A turn
-whose reserve passes that, a user message of several thousand characters
-included, reaches the fallback at the default. Growth is held by
+it, which the worst stored turn's reserve (about 2.3K) nearly fills. A long
+user message gives way before the case does (§6); a turn whose reserve still
+passes that reaches the fallback at the default. Growth is held by
 `test_template_size_pin.py`, which pins each rendering under a ceiling and ties
 the largest to the room the case needs at the default: a template that grows
 fails it, and raising a ceiling is the decision.
@@ -463,8 +489,7 @@ That is a documented non-goal, not an oversight:
   more gives up that bound: continuity can then be reduced to the marker
   without the fallback firing. Raise `PROMPT_MIN_VIABLE_TOKENS` with it.
 - **What it does not.** It reserves nothing for the sections below the
-  conversation (journal, working conclusion, KB,
-  evidence needs, entity highlights). Those degrade in strict
+  conversation (journal, working conclusion, KB, entity highlights). Those degrade in strict
   priority order and, when squeezed to nothing, carry INV-4's marker. They
   are cut anywhere between the fallback threshold and the case's uncut size,
   which grows with the case: at the shipped target an ordinary mid-length
@@ -634,7 +659,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
 - **INV-2 (reserve present & bounded):** every reserved item — system template,
   security constraints, `identity`/`core_context`/`milestones`/`inquiry_state`/
   `pending_action` (small by construction), `user_message`, `system_feedback`,
-  `exclusions`, `fix_verification` (capped), `hypotheses` (capped),
+  `exclusions`, `fix_verification` (capped), `hypotheses` (capped), `evidence_needs` (capped),
   the last exchange, and the current-turn stub — is bounded (§6), so the reserve
   cannot grow without bound.
 - **INV-3 (fits the budget):** the assembled prompt's measured tokens are **≤ the
@@ -654,7 +679,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
   tests sweep), not two. The marker is **charged to the margin**, not taken from another
   section — a section ends up empty only when its allotment could not hold its
   content — at 1–2 tokens each (the journal's element about a dozen; under 30
-  across all eight) against
+  across all seven) against
   `PROMPT_OVERHEAD_MARGIN_TOKENS` (256). An *empty* section (no content existed)
   still renders as nothing. What INV-4 does **not** promise is room: sections
   below the conversation carry no floor, and at a small target they may be

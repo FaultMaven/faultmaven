@@ -814,7 +814,9 @@ entirely when there are no outstanding needs and no confirmed findings
 to re-check (progressive activation, §10.6). Because presence-evidence
 rows exist whenever a symptom/cause was confirmed, the re-verification
 checklist activates in MITIGATION/TREATMENT for essentially every real
-investigation — that is the intended completeness, not a regression.
+investigation — that is the intended completeness, not a regression. The prompt
+reserves the block within 800 tokens and re-renders it tighter past that,
+every shown id kept (`prompt-token-budget-allocation.md` §6, #3395).
 
 ### 8.5 Relationship to `suggested_follow_ups`
 

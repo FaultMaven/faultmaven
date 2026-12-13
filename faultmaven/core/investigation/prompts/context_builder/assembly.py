@@ -74,7 +74,7 @@ from .evidence import (
     _build_evidence_context,
     _render_problem_context,
 )
-from .evidence_needs import _build_evidence_needs_block
+from .evidence_needs import EVIDENCE_NEEDS_MAX_TOKENS, _build_evidence_needs_block
 from .fix_verification_block import (
     build_fix_verification_block,
     cap_fix_verification_block,
@@ -501,6 +501,7 @@ def _reserved_texts(
     exclusions_str: str,
     fix_verification_str: str,
     hypothesis_str: str,
+    evidence_needs_str: str,
     user_message_block: str,
     kb_lookup_str: str,
     budget: "TokenBudget",
@@ -522,6 +523,8 @@ def _reserved_texts(
     graph, or a later stage's standing hypotheses) is the turn's id surface,
     the ids the schema lets the model write against, reserved within
     ``CAUSAL_GRAPH_MAX_TOKENS`` and capped when rendered (#3395).
+    ``evidence_needs`` carries the need and re-check ids the model updates by
+    id, reserved within ``EVIDENCE_NEEDS_MAX_TOKENS`` the same way.
     ``kb_lookup`` answers what the
     user asked this turn; bounded by construction (three excerpts of at most
     KB_QUESTION_EXCERPT_CHARS and a few titles).
@@ -536,6 +539,7 @@ def _reserved_texts(
         "exclusions": exclusions_str,
         "fix_verification": cap_fix_verification_block(fix_verification_str, budget),
         "hypotheses": hypothesis_str,
+        "evidence_needs": evidence_needs_str,
         "user_message": user_message_block,
         "kb_lookup": kb_lookup_str,
     }
@@ -591,6 +595,7 @@ def _allocate_sections(
     exclusions_str: str,
     # the turn's id surface, capped when rendered (#3395)
     hypothesis_str: str,
+    evidence_needs_str: str,
     # variable sections (priority order is fixed below)
     evidence_str: str,
     graduated_history: str,
@@ -598,7 +603,6 @@ def _allocate_sections(
     journal_str: str,
     conclusion_str: str,
     kb_str: str,
-    evidence_needs_str: str,
     entity_highlights_str: str,
     # reserved, with a fixed budget of its own (#1906 D7)
     fix_verification_str: str = "",
@@ -647,6 +651,7 @@ def _allocate_sections(
         exclusions_str=exclusions_str,
         fix_verification_str=fix_verification_str,
         hypothesis_str=hypothesis_str,
+        evidence_needs_str=evidence_needs_str,
         user_message_block=user_message_block,
         kb_lookup_str=kb_lookup_str,
         budget=budget,
@@ -728,13 +733,6 @@ def _allocate_sections(
             "tool_results",
             tool_results_str,
             budget.count(tool_results_str),
-            0,
-            section_budget,
-        ),
-        (
-            "evidence_needs",
-            evidence_needs_str,
-            budget.count(evidence_needs_str),
             0,
             section_budget,
         ),
@@ -839,7 +837,7 @@ def _allocate_sections(
             # ``remaining``: a section ends up empty only when its allotment
             # could not hold its content, so there is nothing to take the
             # marker's tokens from. 1-2 tokens per section (measured; the
-            # journal's element, below, 13), under 30 across all eight, against
+            # journal's element, below, 13), under 30 across all seven, against
             # ``overhead_margin_tokens`` (256);
             # ``used_tokens`` below counts them, so the running total stays
             # honest. The tool results' marker is then replaced by
@@ -1168,9 +1166,15 @@ def build_investigation_context(
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
     gathered_results: Sequence[str] = (),
+    evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
+    user_message_cap: Optional[int] = None,
 ) -> Dict[str, str]:
     """
     Gather and format context elements within token budget.
+
+    ``evidence_needs_cap`` is the ``<evidence_needs>`` block's cap, and
+    ``user_message_cap`` lowers the user message's below its setting; the
+    starvation backstop lowers them so each gives way before the case does.
 
     ``gathered_results`` is the text of each result the tool loop's finding
     tools returned before tool calling failed, rendered as
@@ -1243,7 +1247,10 @@ def build_investigation_context(
     # The user-message cap runs BEFORE the fence, never after: capping a
     # rendered element would cut its closing delimiter and its terminator.
     capped_user = _cap_text_tokens(
-        user_message_safe, _user_message_cap(), provider_name, model_name
+        user_message_safe,
+        min(_user_message_cap(), user_message_cap or _user_message_cap()),
+        provider_name,
+        model_name,
     )
 
     # Determine token budget (Gap #6: Provider-Specific Limits)
@@ -1364,6 +1371,7 @@ def build_investigation_context(
                 exclusions_str=exclusions_str,
                 fix_verification_str=fix_verification_str,
                 hypothesis_str=hypothesis_str,
+                evidence_needs_str=evidence_needs_str,
                 user_message_block=_fenced["user_message"],
                 kb_lookup_str=_fenced["kb_lookup"],
                 budget=budget,
@@ -1669,7 +1677,9 @@ def build_investigation_context(
     # Evidence-needs Phase 4 — demand-side pool block. Empty string when
     # the pool has no visible needs for this stage (progressive
     # activation; design §10.6).
-    evidence_needs_str = _build_evidence_needs_block(case, narration_fold)
+    evidence_needs_str = _build_evidence_needs_block(
+        case, narration_fold, budget.count, evidence_needs_cap
+    )
     # The fix, its legs and the open asks (#1906 D7): MITIGATION and TREATMENT.
     fix_verification_str = build_fix_verification_block(case, narration_fold)
 
