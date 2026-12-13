@@ -46,7 +46,7 @@ from .blocks import (
     tool_results_note,
     unseen_text_rule,
 )
-from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block
+from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block, zone_1_procedure
 from .fallback import _FallbackCaps, get_fallback_prompt_for_case
 from .inquiry import (
     INQUIRY_TEMPLATE,
@@ -392,19 +392,27 @@ proposal never forecloses a live diagnostic thread.
 _FOCUS = "focus emphasis"
 
 
-def _focus_lines(selection: FocusSelection) -> str:
-    """The focus emphasis's text for ``selection``: the hold, else the zone;
+def _focus_lines(selection: FocusSelection, given: GivenTools) -> str:
+    """The focus emphasis's text for ``selection``: the hold, else the zone
+    (Zone 1 with its verification procedure, naming only the tools ``given``);
     the resolve decline; the hypothesis cue; the verifying rows missing."""
     focus = _problem_hold_emphasis(selection.hold)
     if selection.zone is not None:
         focus = _get_diagnosis_focus_emphasis(selection.zone)
+    if selection.zone == FocusZone.VERIFY:
+        focus += zone_1_procedure(given)
     focus += _resolve_declined_emphasis(selection.resolve_declined)
     focus += _hypothesis_cue_emphasis(selection.hypothesis_cue)
     return focus + _verifying_rows_missing_emphasis(selection.verifying_rows_missing)
 
 
 def _focus_emphasis(
-    fold: NarrationFold, current_turn: int, *, steered: bool, zoned: bool
+    fold: NarrationFold,
+    current_turn: int,
+    *,
+    steered: bool,
+    zoned: bool,
+    given: GivenTools,
 ) -> str:
     """The focus emphasis, selected from the prompt assembly's record and its
     fresh inputs (``prompt_state.focus_selection``, #2811 S2b-1c-i). If the
@@ -412,8 +420,10 @@ def _focus_emphasis(
     emphasis is the one declared line ``PROGRESS_OMITTED``, in place of the
     hold, the zone, the resolve decline, the hypothesis cue and the
     verifying-rows lines; the failure is logged and counted once per assembly (``NarrationFold``), and
-    the prompt is built. Only the selection is guarded: a fault in the text
-    raises, as on ``main``."""
+    the prompt is built. On a zoned turn the Zone 1 verification procedure
+    follows that line, since the zone that would have dropped it is unknown.
+    Only the selection is guarded: a fault in the text raises, as on
+    ``main``."""
     try:
         outcome = fold.outcome(_FOCUS)
         selection = (
@@ -427,8 +437,8 @@ def _focus_emphasis(
         fold.fail(_FOCUS)
         selection = None
     if selection is None:
-        return f"\n{PROGRESS_OMITTED}\n"
-    return _focus_lines(selection)
+        return f"\n{PROGRESS_OMITTED}\n" + (zone_1_procedure(given) if zoned else "")
+    return _focus_lines(selection, given)
 
 
 def _select_diagnosis_block(case: Case, given: GivenTools) -> str:
@@ -664,6 +674,7 @@ def get_prompt_for_case(
                 case.current_turn,
                 steered=steered,
                 zoned=steered and stage == InvestigationStage.DIAGNOSIS,
+                given=given_tools,
             )
 
             # Add stage to context for schema reference

@@ -30,7 +30,10 @@ entry's selection also gains the ``hypothesis_cue`` key). #3319: every
 ``prompt:`` entry whose ``steered_text`` is a cause zone's focus, which now
 ends on the relief pointer (``_RELIEF_FOCUS``), and in no other byte. #3039
 R2: ``turn:cycle:licence_downgraded_once_it_holds``, differing from
-``26fb9487f`` only in the refusal's route, which names the action.
+``26fb9487f`` only in the refusal's route, which names the action. #3405:
+every ``prompt:`` entry whose ``steered_text`` is Zone 1's focus or the
+zoned omission line, which now ends on the verification procedure
+(``zone_1_procedure``), and in no other byte.
 """
 
 from __future__ import annotations
@@ -75,6 +78,7 @@ from tests.unit.core.investigation import offer_cases_2811 as oc
 from tests.unit.core.investigation import (
     test_problem_statement_revision_and_false_alarm as revision,
 )
+from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.prompts import prompt_state_cases_2811 as ps
 from tests.unit.core.investigation.prompts.test_prompt_state_record_2811 import (
     _poisoned_fold,
@@ -299,13 +303,17 @@ def test_the_false_alarm_hold_derives_no_resolve_decline(monkeypatch):
     case.progress.problem_status = ProblemStatus.INVALIDATED
     with ps.frozen():
         want = templates._focus_emphasis(
-            NarrationFold(case), case.current_turn, steered=True, zoned=True
+            NarrationFold(case),
+            case.current_turn,
+            steered=True,
+            zoned=True,
+            given=DEFAULT_GIVEN,
         )
         asked = _counting(monkeypatch, "standing_resolve_decline")
         fold = NarrationFold(case)
         fold.outcome("probe")  # the record, folded before the patch bites
         got = templates._focus_emphasis(
-            fold, case.current_turn, steered=True, zoned=True
+            fold, case.current_turn, steered=True, zoned=True, given=DEFAULT_GIVEN
         )
     assert "INVESTIGATION PROGRESS: Reported problem not present" in want, "premise"
     assert got == want and PROGRESS_OMITTED not in got

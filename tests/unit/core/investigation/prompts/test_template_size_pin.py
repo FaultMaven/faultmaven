@@ -28,7 +28,7 @@ from faultmaven.config.settings import (
 from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
-from faultmaven.modules.case.contracts import MitigationRecord
+from faultmaven.modules.case.contracts import MitigationRecord, ProblemStatus
 from tests.case_builders import investigating_case
 
 #: The default tools plus the entity and reclassify tools: the largest
@@ -49,11 +49,16 @@ _EVERY_TOOL = frozenset(
 _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 
 #: Ceilings in tokens (``len // 4``), set from the measured sizes (in
-#: brackets) when #3405's second cut landed. Lower one when a cut lands; raising
-#: one is the decision this file exists to surface.
+#: brackets) when #3405's third cut landed. Lower one when a cut lands; raising
+#: one is the decision this file exists to surface. DIAGNOSIS is pinned on a
+#: symptom-verified case too: Zone 1's procedure renders in the per-turn tail
+#: only until the symptom is verified (#3405), and the squeezed late turns are
+#: verified ones.
 CEILINGS = {
-    ("diagnosis", "no-tools"): 25_000,  # [24,989]
-    ("diagnosis", "every-tool"): 26_000,  # [25,978]
+    ("diagnosis", "no-tools"): 25_000,  # [24,985]
+    ("diagnosis", "every-tool"): 26_000,  # [25,964]
+    ("diagnosis-verified", "no-tools"): 24_500,  # [24,474]
+    ("diagnosis-verified", "every-tool"): 25_350,  # [25,313]
     ("mitigation", "no-tools"): 17_200,  # [17,169]
     ("mitigation", "every-tool"): 17_750,  # [17,705]
     ("treatment", "no-tools"): 20_350,  # [20,316]
@@ -74,7 +79,10 @@ def _size(stage: str, tools: frozenset, monkeypatch) -> int:
     the number is the template's size, never the fallback's."""
     monkeypatch.setattr(get_settings().model_context, "prompt_target_tokens", 10**6)
     case = investigating_case(statement="Checkout requests fail", current_turn=2)
-    if stage == "mitigation":
+    if stage == "diagnosis-verified":
+        case.progress.problem_status = ProblemStatus.VERIFIED
+        stage = "diagnosis"
+    elif stage == "mitigation":
         case.progress.mitigation = MitigationRecord(proposed_at_turn=1, accepted=True)
     elif stage == "treatment":
         case.progress.solution_accepted = True

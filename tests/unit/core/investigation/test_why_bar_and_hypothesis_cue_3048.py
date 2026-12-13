@@ -297,7 +297,8 @@ def _hyp(state=HypothesisState.ACTIVE) -> Hypothesis:
 def _lines(case, *, steered=True, zoned=True) -> str:
     outcome, fresh = selections(case)
     return _focus_lines(
-        focus_selection(outcome, fresh, 4, steered=steered, zoned=zoned)
+        focus_selection(outcome, fresh, 4, steered=steered, zoned=zoned),
+        DEFAULT_GIVEN,
     )
 
 
@@ -423,7 +424,7 @@ def test_a_stale_symptom_shows_the_cue_in_the_stale_cause_zone():
     stale = dataclasses.replace(fresh, symptom_stale=lambda: True)
     selection = focus_selection(outcome, stale, 4, steered=True, zoned=True)
     assert selection.zone == FocusZone.CAUSE_STALE
-    assert CUE in _focus_lines(selection)
+    assert CUE in _focus_lines(selection, DEFAULT_GIVEN)
 
 
 def test_the_cue_is_for_the_cause_zones_only():
@@ -445,7 +446,8 @@ def test_the_cue_is_for_the_cause_zones_only():
             }
         )
         text = _focus_lines(
-            focus_selection(outcome, fresh, 4, steered=True, zoned=True)
+            focus_selection(outcome, fresh, 4, steered=True, zoned=True),
+            DEFAULT_GIVEN,
         )
         assert CUE not in text
 
