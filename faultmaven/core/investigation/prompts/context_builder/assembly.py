@@ -74,7 +74,7 @@ from .evidence import (
     _build_evidence_context,
     _render_problem_context,
 )
-from .evidence_needs import _build_evidence_needs_block
+from .evidence_needs import EVIDENCE_NEEDS_MAX_TOKENS, _build_evidence_needs_block
 from .fix_verification_block import (
     build_fix_verification_block,
     cap_fix_verification_block,
@@ -1166,9 +1166,13 @@ def build_investigation_context(
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
     gathered_results: Sequence[str] = (),
+    evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
 ) -> Dict[str, str]:
     """
     Gather and format context elements within token budget.
+
+    ``evidence_needs_cap`` is the ``<evidence_needs>`` block's cap; the
+    starvation backstop lowers it so the block gives way before the case does.
 
     ``gathered_results`` is the text of each result the tool loop's finding
     tools returned before tool calling failed, rendered as
@@ -1668,7 +1672,9 @@ def build_investigation_context(
     # Evidence-needs Phase 4 — demand-side pool block. Empty string when
     # the pool has no visible needs for this stage (progressive
     # activation; design §10.6).
-    evidence_needs_str = _build_evidence_needs_block(case, narration_fold, budget.count)
+    evidence_needs_str = _build_evidence_needs_block(
+        case, narration_fold, budget.count, evidence_needs_cap
+    )
     # The fix, its legs and the open asks (#1906 D7): MITIGATION and TREATMENT.
     fix_verification_str = build_fix_verification_block(case, narration_fold)
 

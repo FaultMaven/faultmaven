@@ -30,6 +30,9 @@ from faultmaven.core.investigation.narration.fix_verification import (
     CaseIdentity,
     content_by_id,
 )
+from faultmaven.core.investigation.prompts.context_builder.budget import (
+    _SECTION_DROPPED_MARKER,
+)
 from faultmaven.modules.case.contracts import (
     Case,
     CaseState,
@@ -74,9 +77,11 @@ def _build_evidence_needs_block(
     count: Callable[[str], int] = lambda text: len(text) // 4,
     cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
 ) -> str:
-    """The block within ``cap`` tokens, or ``""`` (``render_evidence_needs``).
-    ``fold`` is the prompt assembly's (a fresh one per build without it). The
-    pool, the record and the fresh rows are read once; the rungs only format."""
+    """The block within ``cap`` tokens, or ``""`` (``render_evidence_needs``);
+    the bare dropped-section marker when no shape fits a cap the assembly
+    lowered. ``fold`` is the prompt assembly's (a fresh one per build without
+    it). The pool, the record and the fresh rows are read once; the rungs
+    only format."""
     identity = CaseIdentity.of(case)
     fold = NarrationFold(case) if fold is None else fold
     need_text = lambda item_id: content_by_id(case, item_id)  # noqa: E731
@@ -115,5 +120,5 @@ def _build_evidence_needs_block(
             motivators=motivators,
         )
         if count(block) <= cap:
-            break
-    return block
+            return block
+    return _SECTION_DROPPED_MARKER if block else ""

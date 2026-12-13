@@ -95,6 +95,13 @@ def _overflow(block: str, what: str) -> int:
     return int(found.group(1)) if found else 0
 
 
+def _whole(block: str) -> bool:
+    """A rendered shape of the block (never a head cut), or the marker."""
+    return block == "[...]" or (
+        block.startswith("<evidence_needs>") and block.endswith("</evidence_needs>")
+    )
+
+
 def _render(case: Case, **shape) -> str:
     """The block rendered at one shape, outside the ladder (no checklist)."""
     return render_evidence_needs(
@@ -184,7 +191,7 @@ def test_a_lower_entry_count_still_counts_the_causal_needs_held_back():
     assert _overflow(block, "outstanding") == 23 - len(shown)
 
 
-@pytest.mark.parametrize("cap", [150, 300, 500, 800, 10**9])
+@pytest.mark.parametrize("cap", [300, 500, 800, 10**9])
 def test_a_checklist_that_could_not_be_read_says_so_at_every_rung(cap, monkeypatch):
     def unreadable(self, block):
         raise RuntimeError("record does not fold")
@@ -327,38 +334,58 @@ def test_every_shown_id_survives_the_band_where_the_variable_sections_are_squeez
     prompts = _Prompts(monkeypatch)
 
     caplog.set_level(logging.WARNING, logger=cb.__name__)
-    main_runs = squeezed = 0
+    main_runs = squeezed = whole = 0
     for target in range(prompts.boundary(make), prompts.boundary(make) + 3000, 50):
         prompt = prompts.at(make, target)
         if prompt is None:
             continue
         main_runs += 1
-        for oid in ids:
-            assert oid in prompt, f"{oid} missing at target={target}"
-        assert "\n".join(_EXHAUSTED_SECTION_HEADER) in prompt
+        shown = prompts.seen["ctx"]["evidence_needs"]
+        assert _whole(shown) and shown in prompt, f"target={target}"
+        if shown == block:
+            whole += 1
+            assert all(oid in prompt for oid in ids)
+            assert "\n".join(_EXHAUSTED_SECTION_HEADER) in prompt
         squeezed += "entries omitted" in prompts.seen["ctx"]["investigation_journal"]
 
-    assert main_runs >= 40
+    assert main_runs >= 40 and whole >= main_runs - 25
     assert squeezed > 0, "positive control: the band cuts the journal"
     assert not [
         r for r in caplog.records if "Evidence block cut by the allocator" in r.message
     ]
 
 
-def test_the_block_counts_toward_the_starvation_trigger(monkeypatch):
-    """The reserve is what the starvation trigger subtracts: a case whose
-    needs block takes the room the variable sections needed gets the
-    fallback at a target where the same case without it does not."""
+def _with_and_without_needs(**fill):
+    """One pressed case with needs and the same case without them: the same
+    need ids on every build (deep copies of one case)."""
+    base = _pressed(**fill)
+    bare = base.model_copy(deep=True)
+    bare.evidence_needs = []
+    return (lambda: base.model_copy(deep=True)), (lambda: bare.model_copy(deep=True))
+
+
+def test_the_block_never_moves_the_fallback_boundary(monkeypatch):
+    """A turn that gets the main template without the needs block gets it
+    with the block: near the boundary the block gives way, re-rendered on a
+    lower rung (its shown ids kept) or reduced to the marker, before the case
+    falls back. Starved without the block too, the turn falls back as before."""
+    with_needs, without = _with_and_without_needs(outstanding=10, stopped=4)
+    full = _build_evidence_needs_block(with_needs(), None, _COUNT)
+    assert _COUNT(full) > 500, "premise: a block near its cap"
     prompts = _Prompts(monkeypatch)
-    without = prompts.boundary(_pressed)
-    block = _build_evidence_needs_block(
-        _pressed(outstanding=10, stopped=4), None, _COUNT
-    )
+    boundary = prompts.boundary(without)
 
-    with_needs = prompts.boundary(lambda: _pressed(outstanding=10, stopped=4))
-
-    assert with_needs - without >= _COUNT(block) - 20
-    assert prompts.at(lambda: _pressed(outstanding=10, stopped=4), without) is None
+    gave_way = 0
+    for target in range(boundary, boundary + _COUNT(full) + 100, 10):
+        prompt = prompts.at(with_needs, target)
+        assert prompt is not None, f"fallback at target={target}"
+        block = prompts.seen["ctx"]["evidence_needs"]
+        assert block in prompt
+        assert _whole(block), block
+        if block != full:
+            gave_way += 1
+    assert gave_way > 0, "positive control: the band is where the block gives way"
+    assert prompts.at(with_needs, boundary - 50) is None
 
 
 @pytest.mark.parametrize("budget", range(2600, 9000, 200))

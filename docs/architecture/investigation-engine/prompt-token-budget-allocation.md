@@ -373,6 +373,11 @@ exceeding the hard limit).
   texts cut to 60 characters, then with 10, 6, 3 and 1 entries per section,
   the entries left out counted on the block's overflow lines. Every entry
   shown keeps its id, and the STOPPED-asks header is never cut.
+  The block never moves the fallback boundary: when it alone would leave
+  less than `PROMPT_MIN_VIABLE_TOKENS` of room, the starvation backstop
+  rebuilds the assembly with its cap lowered to what leaves that room (a
+  lower rung, or the bare marker when none fits), and falls back only when
+  the turn is starved without it too (§7).
 - **Template skeleton** is measured each turn, not cached: format the active
   template with empty section placeholders and token-count it. Caching by
   (state, stage, knowledge_query) is unsafe — the DIAGNOSIS skeleton also varies
