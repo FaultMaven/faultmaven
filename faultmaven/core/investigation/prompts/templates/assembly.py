@@ -1,6 +1,7 @@
 """Prompt assembly: builds the final prompt string for a case's state and stage."""
 
 import dataclasses
+import functools
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -20,6 +21,9 @@ from faultmaven.core.investigation.narration.prompt_state import (
 )
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     build_investigation_context,
+)
+from faultmaven.core.investigation.prompts.context_builder.budget import (
+    _SECTION_DROPPED_MARKER,
 )
 from faultmaven.core.investigation.prompts.context_builder.entity_highlights import (
     EntityHighlightGroup,
@@ -567,8 +571,9 @@ def get_prompt_for_case(
     # them folds and reads the needs pool once.
     narration_fold = NarrationFold(case)
 
-    def _build_ctx(section_budget: Optional[int]) -> dict:
-        """Build the section ctx dict sized to *section_budget*."""
+    def _build_ctx(section_budget: Optional[int], **cap) -> dict:
+        """Build the section ctx dict sized to *section_budget*; ``cap`` is
+        the needs block's lowered cap when the backstop set one."""
         return build_investigation_context(
             case,
             user_message,
@@ -584,6 +589,7 @@ def get_prompt_for_case(
             kb_lookup=kb_lookup,
             narration_fold=narration_fold,
             gathered_results=gathered_results,
+            **cap,
         )
 
     rendered: Dict[str, str] = {}
@@ -825,6 +831,7 @@ _RESERVE_KEYS = (
     "exclusions",
     "fix_verification",
     "hypotheses",
+    "evidence_needs",
     "user_message",
     "kb_lookup",
 )
@@ -860,21 +867,21 @@ def _assemble_allocated(
     # would shrink to the smallest ceiling there is on every model (#1688).
     fallback_budget = (ceiling if ceiling is not None else target) - margin
 
+    def _measure(ctx: dict) -> tuple[int, int]:
+        """The total section tokens and the reserve subset, in one pass (avoids
+        tokenizing every section twice). A dropped needs block's marker is
+        charged to the margin, as the allocator's markers are (INV-4)."""
+        section_sum = reserve_tokens = 0
+        for k, v in ctx.items():
+            if v and not (k == "evidence_needs" and v == _SECTION_DROPPED_MARKER):
+                section_sum += count(v)
+                reserve_tokens += count(v) if k in _RESERVE_KEYS else 0
+        return section_sum, reserve_tokens
+
     # First cut: size sections to the full target, then measure the fixed
     # template overhead so we can re-size so template + sections ≈ target (§6).
     ctx = build_ctx(target)
-    # Single pass over the ctx: accumulate the total section tokens and the
-    # reserve subset together (avoids tokenizing every section twice).
-    reserve_keys = frozenset(_RESERVE_KEYS)
-    section_sum = 0
-    reserve_tokens = 0
-    for k, v in ctx.items():
-        if not v:
-            continue
-        n = count(v)
-        section_sum += n
-        if k in reserve_keys:
-            reserve_tokens += n
+    section_sum, reserve_tokens = _measure(ctx)
     prompt = render(ctx)
     total = count(prompt)
     template_overhead = max(0, total - section_sum)
@@ -892,6 +899,19 @@ def _assemble_allocated(
     # prompt as long as min_viable exceeds the evidence floor. See
     # prompt-token-budget-allocation.md §7.
     variable_room = target - template_overhead - reserve_tokens - margin
+    needs = count(ctx.get("evidence_needs") or "")
+    if variable_room < min_viable <= variable_room + needs:
+        # The needs block gives way before the case does (#3395): re-rendered
+        # within what leaves min_viable, its shown ids kept, for every build of
+        # this assembly, so it never moves the fallback boundary.
+        build_ctx = functools.partial(
+            build_ctx, evidence_needs_cap=variable_room + needs - min_viable
+        )
+        ctx = build_ctx(target)
+        section_sum, reserve_tokens = _measure(ctx)
+        prompt = render(ctx)
+        total = count(prompt)
+        variable_room = target - template_overhead - reserve_tokens - margin
     if variable_room < min_viable:
         fb = get_fallback_prompt_for_case(
             case,
