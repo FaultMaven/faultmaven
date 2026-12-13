@@ -4,6 +4,7 @@ it without the sanitizer's HTTP client and settings (#2622)."""
 
 import bisect
 import contextlib
+import dataclasses
 import itertools
 import re
 import string
@@ -1021,12 +1022,24 @@ _WORD_PART = (
     r'|\\"(?:(?!\\")(?:\\[^\r\n]|[^\\\r\n]))*+\\"'
     rf"|(?![;|&](?!{_N}))[^\s\\]|\\(?:\S|(?!\r?\n)))"
 )
+_CLOSED_QUOTE = rf"""(?:"(?:{_DQ})*+"|'(?:\\[^\r\n]|[^'\\\r\n])*+')"""
+_BARE_JUDGE = f"{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}"
+#: A word end, as the command reader reads one: at a continuation, or at `;`,
+#: `|` or `&` before a client too.
+_WORD_ENDS = (r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
+
+
+def _quoted_exempt(closed: str) -> str:
+    """A quoted value exempt whole, its closing quote then ``closed``."""
+    return rf"""(?:"{_exempt_to(f'"{closed}', _DQ)}|'{_exempt_to(f"'{closed}", _SQ)})"""
+
+
 _COMMAND_VALUE = (
     (
         rf"(?!(?(argq){_exempt_to(f'(?P=argq){_CLOSED}', _ARGQ_PART)}"
-        rf"""|(?:"{_exempt_to(f'"{_CLOSED}', _DQ)}|'{_exempt_to(f"'{_CLOSED}", _SQ)})))"""
-        rf"""(?:(?=(?(argq)(?:{_ARGQ_PART})*+(?P=argq)|(?:"(?:{_DQ})*+"|'(?:\\[^\r\n]"""
-        rf"""|[^'\\\r\n])*+')))|{_NOT_A_PORT}{_NOT_A_STATUS}{_NOT_A_REFERENCE}){_VALUE_BODY}"""
+        rf"|{_quoted_exempt(_CLOSED)}))"
+        rf"(?:(?=(?(argq)(?:{_ARGQ_PART})*+(?P=argq)|{_CLOSED_QUOTE}))|{_BARE_JUDGE})"
+        rf"{_VALUE_BODY}"
     )
     .replace(r"""(?P<quote>["'])?""", r"""(?P<quote>(?(argq)|["']))?""")
     .replace("(?P=quote)", _Q)
@@ -1036,7 +1049,7 @@ _COMMAND_VALUE = (
         rf"(?:{_QUOTED_PART})++(?:(?={_Q}{_CLOSED})|{_Q}{_WORD_PART}*+)",
     )
     .replace(f"(?(quote){_Q}{_QUOTED_END})", f"(?(quote)(?:{_Q}{_CLOSED})?)")
-    .replace(r"(?:\s|\Z)", rf"(?:\s|\\\r?\n|[;|&](?!{_N})|\Z)")
+    .replace(*_WORD_ENDS)
 )
 #: The next glued `-p<password>`, after the command's other words: on its
 #: line, or after one `\`-newline (between words or after `-p`), so a match
@@ -1120,6 +1133,44 @@ _LIST_NEXT_FLAG = (
     rf"(?P<secret>(?(dq)(?:{_DQ})++|(?(sq)(?:{_SQ})++"
     rf"""|[ \t]*+{_BARE}(?:[ \t]++{_BARE})*+)))(?(dq)"|(?(sq)'))"""
 )
+#: The open readers (#3355), each its strict reader's source with swaps
+#: made (``_swapped``). A line with an unpaired quote, or a redirect glued to
+#: a quote, has two parses, and the strict readers take one. The open ones
+#: end a word at every attempt start (a client's quote glued to `<` or `>`
+#: too: `mysql"<dump.sql`), read an unpaired quote as a run character
+#: (`mysql "x -pS3cret`), step over a glued `-p` whose value the judge
+#: exempts (`mysql -p3306 -pS3cret`), and read a list element opening with an
+#: unpaired quote as a bare one (`[mysql, -u, "root, -pS3cret]`).
+_N_OPEN = rf"""(?!{_MYSQL_CLIENT}(?:["']?+(?=[ \t]|\\\r?\n)|["'](?=[<>])))"""
+_UNPAIRED_QUOTE = rf"""(?:"(?!(?:{_DQ})*+")|'(?![^'\r\n]*+'))"""
+_BARE_CLOSED = r"[,;)\]}]*+(?=(?:\s|\Z))"  # ``_CLOSED`` with no ``argq``
+_BARE_GUARD = (
+    rf"(?!{_quoted_exempt(_BARE_CLOSED)})(?:(?={_CLOSED_QUOTE})|{_BARE_JUDGE})"
+)
+_OPEN_COMMAND = (
+    (
+        rf"(?!-p(?!{_READ_VALUE}|\\\r?\n)\S)",
+        rf"(?!-p(?!{_READ_VALUE}|\\\r?\n|(?!{_BARE_GUARD.replace(*_WORD_ENDS)}))\S)",
+    ),
+    (rf"""|{_N}(?:[^\s|;&"'\\]""", rf"""|{_UNPAIRED_QUOTE}|{_N}(?:[^\s|;&"'\\]"""),
+    (_N, _N_OPEN),
+)
+_OPEN_LIST = (
+    (
+        rf"""|{_LN}[^\s,"'\[\]{{}}]""",
+        rf"""|{_LN}(?:[^\s,"'\[\]{{}}]|"(?!(?:{_DQ})*+")|'(?!(?:{_SQ})*+'))""",
+    ),
+)
+
+
+def _swapped(expression: str, swaps: Tuple[Tuple[str, str], ...]) -> str:
+    """``expression``, a strict reader's, with each of ``swaps`` made, so no
+    reader's source is written twice."""
+    for strict, opened in swaps:
+        if strict not in expression:
+            raise ValueError(f"an open reader's swap reads nothing: {strict[:40]!r}")
+        expression = expression.replace(strict, opened)
+    return expression
 
 
 def _pattern(
@@ -1645,6 +1696,39 @@ ARGUMENT_LIST_PATTERNS: Tuple[RedactionPattern, ...] = tuple(
     for p in SECRET_PATTERNS
     if p.then is not None and p.then.pattern == _LIST_NEXT_FLAG
 )
+#: Each strict MySQL reader's swaps (#3355), by the reader it reads on with.
+_OPEN_SWAPS = {_MYSQL_NEXT_FLAG: _OPEN_COMMAND, _LIST_NEXT_FLAG: _OPEN_LIST}
+
+
+def _open_twin(pattern: RedactionPattern) -> Optional[RedactionPattern]:
+    """A strict MySQL reader's open twin, all else kept; None for another."""
+    swaps = _OPEN_SWAPS.get(pattern.then.pattern) if pattern.then else None
+    if swaps is None:
+        return None
+    return dataclasses.replace(
+        pattern,
+        regex=re.compile(_swapped(pattern.regex.pattern, swaps)),
+        then=re.compile(_swapped(pattern.then.pattern, swaps)),
+    )
+
+
+#: Each pattern set's scans (#3355), by the set's identity: each pattern at
+#: its priority, and those with each strict MySQL reader's open twin after it.
+_SCANS: Dict[int, Any] = {}
+
+
+def _scans(patterns: Sequence[RedactionPattern]) -> Any:
+    """Each of ``patterns`` as ``(priority, pattern, False)``. While a strict
+    reading has not parted (``find_redaction_spans``), each strict reader's
+    open twin follows it, marked: ``_detect`` tries it as it tried the reader."""
+    cached = _SCANS.get(id(patterns))
+    if cached is None or cached[0] is not patterns:
+        plain = [(i, p, False) for i, p in enumerate(patterns)]
+        twins = [(i, _open_twin(p), True) for i, p in enumerate(patterns)]
+        both = [s for pair in zip(plain, twins) for s in pair if s[1]]
+        cached = _SCANS[id(patterns)] = (patterns, plain, both)
+    return cached[2 if getattr(_KEPT, "parted", None) is False else 1]
+
 
 #: Every fixed-prefix token's prefix (``RedactionPattern.prefix``), read
 #: case-blind: the runbook gate judges what follows the one a span starts with.
@@ -2084,7 +2168,8 @@ def _detect(
     # a masked round touched, so it is tried at every hit, every round: the
     # rounds are capped, so that stays linear.
     all_hits: Dict[Tuple[str, ...], List[int]] = {}
-    for priority, pattern in enumerate(patterns):
+    strict = 0
+    for priority, pattern, twin in _scans(patterns):
         if only is not None and priority not in only:
             continue
         if pattern.scope == "line":
@@ -2148,6 +2233,8 @@ def _detect(
         group = pattern.span_group
         entity_type = pattern.entity_type
         names_a_value = pattern.names_a_value
+        into: List[_Candidate] = [] if twin else candidates
+        first = len(into)
         for match in matches:
             index = _judge_index(match.re)  # a chain's link has its own
             if index is not None:
@@ -2158,7 +2245,10 @@ def _detect(
                 start, end = match.span()
             candidate = (start, -end, priority, entity_type, names_a_value)
             if end > start and not (held is not None and _held(held, candidate)):
-                candidates.append(candidate)
+                into.append(candidate)
+        if twin and into != candidates[strict:]:
+            _KEPT.parted = True  # here the open reading reads another text
+        strict = first
     return scanned
 
 
@@ -2274,8 +2364,10 @@ _PHASES: Dict[int, Tuple[Sequence[RedactionPattern], Any, Any, Any]] = {}
 
 
 def find_redaction_spans(
-    text: str, patterns: Sequence[RedactionPattern]
-) -> List[RedactionSpan]:
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    twice: Optional[Callable[[], bool]] = None,
+) -> Optional[List[RedactionSpan]]:
     """Every span of ``text`` that ``patterns`` detect, in order, never
     overlapping.
 
@@ -2354,7 +2446,51 @@ def find_redaction_spans(
     its type unless the join merges it with one on its left, whose type the
     merged span takes (``_joined``). An added key that only a view would
     reopen is not read.
+
+    A command line with an unpaired quote has two parses (#3355). The
+    reading above tries each strict reader's open twin (``_open_twin``) where
+    it tries the reader (``_scans``). Until the two differ on a text, the set
+    with the twins in the readers' place reads as this one does. Once they
+    do, that set reads the text too (``twice``, if given, is asked first, and
+    the result is None, the text unread, if it refuses), and its reading is
+    joined to the strict one, settled with both readers: the values of both
+    parses are read, and every character the strict reading covers stays
+    covered.
     """
+    with decoding_kept():
+        sets = _open_sets(patterns)
+        _KEPT.parted = False if sets else None
+        try:
+            spans = _reading(text, patterns)
+        finally:
+            parted, _KEPT.parted = _KEPT.parted, None
+        if not parted:
+            return spans
+        if twice is not None and not twice():
+            return None
+        return _joined(text, sets[1], spans, _reading(text, sets[0]))
+
+
+#: Each pattern set's open sets (#3355), by the set's identity: the set with
+#: each strict MySQL reader replaced by its open twin, and the set with both;
+#: None where it holds no strict reader.
+_OPEN_SETS: Dict[int, Tuple[Sequence[RedactionPattern], Any]] = {}
+
+
+def _open_sets(patterns: Sequence[RedactionPattern]) -> Any:
+    cached = _OPEN_SETS.get(id(patterns))
+    if cached is None or cached[0] is not patterns:
+        twins = [_open_twin(p) for p in patterns]
+        sets = None
+        if any(twins):
+            opened = tuple(t or p for t, p in zip(twins, patterns))
+            sets = (opened, tuple(patterns) + tuple(t for t in twins if t))
+        cached = _OPEN_SETS[id(patterns)] = (patterns, sets)
+    return cached[1]
+
+
+def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionSpan]:
+    """One reading of ``text`` by ``patterns`` (``find_redaction_spans``)."""
     every, rest, added = _without_added(patterns)
     spans, unkeyed = _swallowed(text, rest, _find(text, rest, 0))
     with decoding_kept():
@@ -3078,7 +3214,9 @@ def read_units(text: str) -> int:
     (``_opened``, #3311); the views at each decoded level are charged nothing
     more, nor is the reading with a private key's header word no key
     (#3276), which a text takes only where that word moves a cut, as a
-    fourth. Measured, the worst cost per unit charged this is no higher than
+    fourth. A second reading (#3355) is charged by its caller
+    (``find_redaction_spans``'s ``twice``). Measured, the worst cost per unit
+    charged this (each shape also with a client word, ``İ`` aside) is no higher than
     the worst before the second view, over the shapes the linear-time test
     holds (``_HOSTILE`` in ``test_secret_patterns_1980.py``), each also read
     under a private key's header and with a reopened key on every line, and

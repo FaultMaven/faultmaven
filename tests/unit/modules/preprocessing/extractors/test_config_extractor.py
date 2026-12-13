@@ -995,7 +995,7 @@ def test_a_scalar_of_any_type_is_read_as_it_prints(value):
 def test_the_grammar_reads_an_aliased_value_once(monkeypatch):
     read = []
 
-    def counted(text, patterns):
+    def counted(text, patterns, *more):
         read.append(text)
         return find(text, patterns)
 
@@ -1067,7 +1067,7 @@ def _counted(monkeypatch) -> list[str]:
     read: list[str] = []
     find = config_extractor.find_redaction_spans
 
-    def counted(text, patterns):
+    def counted(text, patterns, *more):
         read.append(text)
         return find(text, patterns)
 
@@ -1285,6 +1285,177 @@ def test_a_mysql_password_in_an_argument_list_is_redacted(spelling):
     assert "S3cret" not in _every_field(result)
     assert "  - -p[REDACTED]" in result.file_extract.split("\n")
     assert "  - -uroot" in result.file_extract.split("\n")
+
+
+# --- #3355: a second reading the budget refuses (#3392, review round 4) ------
+
+#: A MySQL command with two parses: `-pS3cret` lies past an unpaired quote.
+TWO_PARSE_PAIR = 'cmd=mysql "x -p3306 -pS3cret db'
+
+
+def _dsn(i: int) -> str:
+    return f"dsn_{i}=postgres://app@db{i}.internal:5432/app{i}"
+
+
+def _windows(i: int) -> str:
+    return f"path_{i}=C:\\\\srv\\\\app{i}\\\\bin password{i}=hunter{i}zz"
+
+
+def _mysql(i: int) -> str:
+    """A MySQL command with one parse: a client's word in every pair."""
+    return f"cmd_{i}=mysql -u root -pS3cret{i}zz db{i} --host=db{i}.internal"
+
+
+def _pairs(lines: list[str], filler, at: int, count: int = 1200) -> str:
+    """``count`` filler pairs with ``lines`` inserted at ``at``."""
+    body = [filler(i) for i in range(count)]
+    body[at:at] = lines
+    return "\n".join(body) + "\n"
+
+
+def _mapping(content: str, monkeypatch, budget: int | None = None):
+    """Every pair as it prints, uncut; the meta; how many readings were made;
+    what the grammar spent."""
+    readings, mappings, grammars = [], [], []
+    reading = secret_patterns._reading
+    redact = StructuredConfigExtractor._redact_secrets_counted
+    grammar = config_extractor._Grammar
+
+    def counted(text, patterns):
+        readings.append(text)
+        return reading(text, patterns)
+
+    def kept(self, *args):
+        found = redact(self, *args)
+        mappings.append(found[0])
+        return found
+
+    def made():
+        grammars.append(grammar())
+        return grammars[-1]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(secret_patterns, "_reading", counted)
+        patched.setattr(StructuredConfigExtractor, "_redact_secrets_counted", kept)
+        patched.setattr(config_extractor, "_Grammar", made)
+        if budget is not None:
+            patched.setattr(config_extractor, "READ_BUDGET_UNITS", budget)
+        meta = _extract(content).file_meta
+    assert meta["format"] == "key-value"
+    return mappings[0], meta, len(readings), grammars[0].spent
+
+
+def _charge(content: str) -> int:
+    return secret_patterns.read_units(content) + config_extractor._CALL_UNITS
+
+
+def _fits_once(content: str) -> bool:
+    return _charge(content) <= config_extractor.READ_BUDGET_UNITS < 2 * _charge(content)
+
+
+#: The extract of a config with every pair redacted whole.
+FULLY_REDACTED = "[WARNING: Fully Redacted Config - No structural metadata available]"
+
+
+def _many_hosts(i: int) -> str:
+    return f"MYSQL_HOST_{i}=db{i}.internal"
+
+
+@pytest.mark.parametrize(
+    ("lines", "filler", "at", "count"),
+    [
+        ([TWO_PARSE_PAIR], _dsn, 0, 1200),
+        ([TWO_PARSE_PAIR], _mysql, 600, 1200),
+        ([TWO_PARSE_PAIR], _many_hosts, 0, 2600),
+        (["A=mysql -p3306 \\", "-pS3cret=x"], _dsn, 0, 1200),
+        (["A=mariadb \\", "K=-u db 'y -pS3cret mysql"], _dsn, 0, 1200),
+        (["cmd='mysql \"x -pS3'cr3t P4ss'"], _dsn, 0, 1200),
+        (['cmd="mysql \'x -pS3"cr3t P4ss"'], _dsn, 1199, 1200),
+    ],
+    ids=[
+        "the_reviews_file",
+        "among_one_parse_commands",
+        "among_client_words",
+        "continued_flag",
+        "client_on_the_line_before",
+        "single_quoted",
+        "double_quoted_last",
+    ],
+)
+def test_a_content_whose_second_reading_is_refused_is_redacted_whole(
+    lines, filler, at, count, monkeypatch
+):
+    """A key=value file that fits one reading and not two, with a line of
+    two parses: the content is unread, so no pair of it prints, as no value
+    past the budget does. One reading is made and one charge spent."""
+    content = _pairs(lines, filler, at, count)
+    assert _fits_once(content)
+    mapping, meta, readings, spent = _mapping(content, monkeypatch)
+    result = _extract(content)
+
+    assert len(mapping) == count + len(lines)
+    assert set(mapping.values()) == {"[REDACTED]"}
+    assert all(key.startswith("[REDACTED]") for key in mapping)
+    assert result.file_extract.strip() == FULLY_REDACTED
+    assert meta["read_budget_reached"] is True and meta["fully_redacted"] is True
+    assert (readings, spent) == (1, _charge(content))
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [[], ["cmd=mysql -u root -pS3cret db"], ["note=restarting mysql now"]],
+    ids=["no_client", "one_parse", "client_word"],
+)
+def test_a_content_read_once_whose_parses_agree_prints_as_with_no_budget(
+    lines, monkeypatch
+):
+    """The same file with no line of two parses is never asked for a second
+    reading: it prints as with no budget, unflagged, at one charge."""
+    content = _pairs(lines, _dsn, at=600)
+    assert _fits_once(content)
+    mapping, meta, readings, spent = _mapping(content, monkeypatch)
+
+    assert mapping == _mapping(content, monkeypatch, budget=10**9)[0]
+    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
+    assert "read_budget_reached" not in meta
+    assert (readings, spent) == (1, _charge(content))
+
+
+def test_a_content_whose_two_readings_fit_is_read_twice(monkeypatch):
+    content = _pairs([TWO_PARSE_PAIR], _dsn, at=0, count=400)
+    assert 2 * _charge(content) <= config_extractor.READ_BUDGET_UNITS
+    mapping, meta, readings, spent = _mapping(content, monkeypatch)
+
+    assert mapping["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
+    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
+    assert "read_budget_reached" not in meta
+    assert (readings, spent) == (2, 2 * _charge(content))
+
+
+def test_a_content_past_its_first_charge_is_read_pair_by_pair(monkeypatch):
+    """Past one reading the content is not read, as on main: each pair is
+    read alone within the budget, a two-parse pair twice."""
+    content = _pairs([TWO_PARSE_PAIR], _dsn, at=0, count=2400)
+    assert _charge(content) > config_extractor.READ_BUDGET_UNITS
+    mapping, meta, readings, _ = _mapping(content, monkeypatch)
+
+    assert mapping["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
+    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
+    assert meta["read_budget_reached"] is True and readings > 2
+
+
+def test_a_value_whose_second_reading_is_refused_is_redacted_whole():
+    """Past the budget's second charge a two-parse value is not printed as
+    its first reading left it: that reading stops at the unpaired quote."""
+    value = (
+        'mysql "x -p3306 -pS3cret db; password=hunter2 ' + "lorem ipsum dolor " * 3300
+    )
+    result = _extract(f"cmd: {value}\nhost: db\n")
+
+    assert result.file_meta["format"] == "yaml"
+    assert result.file_meta["read_budget_reached"] is True
+    assert "cmd: [REDACTED]" in result.file_extract.split("\n")
+    assert "S3cret" not in _every_field(result)
 
 
 @pytest.mark.parametrize(
