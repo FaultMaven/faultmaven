@@ -1168,7 +1168,7 @@ _EXEMPT_ELEMENT = (
 )
 _IN_ELEMENT = r"\[[^\[\]{}\r\n]*+\]|"  # a mark is one too
 _OPEN_LIST = (
-    (_LIST_ELEMENT, rf"(?:{_EXEMPT_ELEMENT}|{_LIST_ELEMENT})"),
+    (_LIST_ELEMENT, rf"(?>{_LIST_ELEMENT}|{_EXEMPT_ELEMENT})"),  # one parse each
     (
         rf"""|{_LN}[^\s,"'\[\]{{}}]""",
         rf"""|{_LN}(?:{_IN_ELEMENT}[^\s,"'\[\]{{}}]|"(?!(?:{_DQ})*+")|'(?!(?:{_SQ})*+'))""",
