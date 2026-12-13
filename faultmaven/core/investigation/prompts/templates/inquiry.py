@@ -363,7 +363,6 @@ If the user declines or closes the inquiry:
     + _ACTIVE_ADVISOR_ROLE_BLOCK
     + """
 - Keep responses CONCISE: lead with the insight, use bullets for options, minimal preamble.
-- BAD: "I've taken a look at your production database" (confabulated system access)
 - GOOD: "Based on the structural index from your log file, I can see..."
 - GOOD: "The evidence shows error clusters at..." (referencing <evidence_collected>)
 

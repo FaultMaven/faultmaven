@@ -452,16 +452,16 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
 `get_prompt_for_case`, after #3405's first cut) the investigating templates
-measure 25,793 (DIAGNOSIS), 17,601 (MITIGATION) and 20,748 (TREATMENT) tokens
-with no tools, and 26,950, 18,137 and 21,262 with every tool name. The smallest
+measure 25,840 (DIAGNOSIS), 17,637 (MITIGATION) and 20,784 (TREATMENT) tokens
+with no tools, and 26,997, 18,173 and 21,297 with every tool name. The smallest
 target that emits the main template on a minimal case is 11,583 (INQUIRY),
-19,291 (MITIGATION), 22,438 (TREATMENT) and 27,501 (DIAGNOSIS; 28,588 with
+19,327 (MITIGATION), 22,474 (TREATMENT) and 27,548 (DIAGNOSIS; 28,635 with
 tools).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
 
-At the shipped default the largest rendering leaves about 3.3K tokens beside
+At the shipped default the largest rendering leaves about 3.2K tokens beside
 it, of which the worst stored turn's reserve takes about 2.3K. A long
 user message gives way before the case does (§6); a turn whose reserve still
 passes that reaches the fallback at the default. Growth is held by
@@ -616,7 +616,7 @@ independent budgets. Floors are new and small.
 
 ## 10. Edge cases
 
-- **Small/local target (e.g. 8K).** The template alone (17.6K–27K, §7)
+- **Small/local target (e.g. 8K).** The template alone (17.6K–27.0K, §7)
   passes the target, so every investigating turn takes the **starvation
   backstop (§7)**: the small `FALLBACK_*`
   template replaces the large one, and because it now carries a current-turn stub

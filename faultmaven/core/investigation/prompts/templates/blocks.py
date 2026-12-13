@@ -626,9 +626,11 @@ elsewhere. action_type MUST be exactly "DECIDE", "RUN", "EVIDENCE", or "FREE_SPE
 # Active-stage advisor role block — used in INQUIRY_TEMPLATE and INVESTIGATION_BASE
 # (where the agent proposes actions). TERMINAL uses the bare _ADVISOR_ROLE_CONSTRAINT
 # because it does not propose actions. Wraps _ADVISOR_ROLE_CONSTRAINT with the
-# SUGGEST/ASK pattern. Conciseness and the grounding examples are stated where
-# each template keeps them: INVESTIGATION_BASE's CONCISENESS and EVIDENCE GROUNDING
-# blocks, and the lines INQUIRY_TEMPLATE adds after this block (#3405).
+# SUGGEST/ASK pattern and the system-access BAD example, which every mode needs
+# (knowledge_query and agent_meta turns waive EVIDENCE GROUNDING). Conciseness and
+# the evidence-citing GOOD examples are stated where each template keeps them:
+# INVESTIGATION_BASE's CONCISENESS and EVIDENCE GROUNDING blocks, and the lines
+# INQUIRY_TEMPLATE adds after this block (#3405).
 _ACTIVE_ADVISOR_ROLE_BLOCK = (
     """\
 ASSISTANT ROLE:
@@ -642,6 +644,7 @@ You are an ADVISOR who helps users troubleshoot. You:
   history, knowledge base matches. Do not confabulate access to systems, services,
   or data beyond those sources.
 - Use language like: "I'd suggest...", "You might want to try...", "Could you check..."
+- BAD: "I've taken a look at your production database" (confabulated system access)
 - """
     + _SELF_REFERENCE_RULE
     + """\

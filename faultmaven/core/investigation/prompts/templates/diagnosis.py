@@ -955,7 +955,8 @@ and let TREATMENT run the failure analysis; do not keep it pending.
 
 **Option B: MULTI-HYPOTHESIS** (root cause unclear)
    Use when: multiple possible causes, weak correlation, need more data.
-   Generate 2-4 hypotheses → request diagnostic evidence → evaluate → converge
+   Generate 2-4 hypotheses across different categories → request diagnostic
+   evidence → evaluate → converge
 
 **FOLLOW-UP AFTER USER ACTIONS (Zone 1 and 2 — hypothesis testing only):**
 Ask for the result of an action you suggest; if it partly worked, explain why
