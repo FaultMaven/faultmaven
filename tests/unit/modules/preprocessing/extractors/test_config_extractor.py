@@ -1353,97 +1353,95 @@ def _fits_once(content: str) -> bool:
     return _charge(content) <= config_extractor.READ_BUDGET_UNITS < 2 * _charge(content)
 
 
-#: A pair redacted whole, key included: its line was.
-WHOLE = ("[REDACTED]", "[REDACTED]")
+#: The extract of a config with every pair redacted whole.
+FULLY_REDACTED = "[WARNING: Fully Redacted Config - No structural metadata available]"
 
 
-def _unlike(mapping: dict, ideal: dict) -> dict:
-    """The pairs, by position, that print otherwise than with no budget."""
-    pairs = zip(mapping.items(), ideal.items())
-    return {i: pair for i, (pair, other) in enumerate(pairs) if pair != other}
+def _many_hosts(i: int) -> str:
+    return f"MYSQL_HOST_{i}=db{i}.internal"
 
 
-def test_the_reviews_file_reads_as_with_no_budget_but_its_parted_line(monkeypatch):
-    """The content's second reading does not fit: its first reading stands,
-    with the line a second parse was seen on redacted whole (#3392's review)."""
-    content = _pairs([TWO_PARSE_PAIR], _dsn, at=0)
+@pytest.mark.parametrize(
+    ("lines", "filler", "at", "count"),
+    [
+        ([TWO_PARSE_PAIR], _dsn, 0, 1200),
+        ([TWO_PARSE_PAIR], _mysql, 600, 1200),
+        ([TWO_PARSE_PAIR], _many_hosts, 0, 2600),
+        (["A=mysql -p3306 \\", "-pS3cret=x"], _dsn, 0, 1200),
+        (["A=mariadb \\", "K=-u db 'y -pS3cret mysql"], _dsn, 0, 1200),
+        (["cmd='mysql \"x -pS3'cr3t P4ss'"], _dsn, 0, 1200),
+        (['cmd="mysql \'x -pS3"cr3t P4ss"'], _dsn, 1199, 1200),
+    ],
+    ids=[
+        "the_reviews_file",
+        "among_one_parse_commands",
+        "among_client_words",
+        "continued_flag",
+        "client_on_the_line_before",
+        "single_quoted",
+        "double_quoted_last",
+    ],
+)
+def test_a_content_whose_second_reading_is_refused_is_redacted_whole(
+    lines, filler, at, count, monkeypatch
+):
+    """A key=value file that fits one reading and not two, with a line of
+    two parses: the content is unread, so no pair of it prints, as no value
+    past the budget does. One reading is made and one charge spent."""
+    content = _pairs(lines, filler, at, count)
     assert _fits_once(content)
     mapping, meta, readings, spent = _mapping(content, monkeypatch)
-    ideal = _mapping(content, monkeypatch, budget=10**9)[0]
+    result = _extract(content)
 
-    assert ideal["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
-    assert _unlike(mapping, ideal) == {0: WHOLE}
-    assert meta["read_budget_reached"] is True
+    assert len(mapping) == count + len(lines)
+    assert set(mapping.values()) == {"[REDACTED]"}
+    assert all(key.startswith("[REDACTED]") for key in mapping)
+    assert result.file_extract.strip() == FULLY_REDACTED
+    assert meta["read_budget_reached"] is True and meta["fully_redacted"] is True
     assert (readings, spent) == (1, _charge(content))
 
 
 @pytest.mark.parametrize(
-    "second",
-    [
-        'c2={"c": "\\u006dysql -p3306 -pS3cretB9 \\"q\\""}',
-        'c2=\\u006dysql -p3306 -pS3cretB9 password=abc"def \\"q\\"',
-    ],
-    ids=["u_spelled_literal", "masked_view_client"],
+    "lines",
+    [[], ["cmd=mysql -u root -pS3cret db"], ["note=restarting mysql now"]],
+    ids=["no_client", "one_parse", "client_word"],
 )
-def test_the_twins_are_tried_past_the_first_parting(second, monkeypatch):
-    """A raw two-parse line, then one only a decoded level or a masked view
-    spells: the strict reading parts at the first, and still keeps what the
-    twins read at the second."""
-    content = _pairs([TWO_PARSE_PAIR, second], _dsn, at=100, count=200)
-    mapping, meta, readings, _ = _mapping(content, monkeypatch, _charge(content))
-
-    two = list(mapping.items())[100:102]
-    # The second key prints as `[REDACTED]#2`.
-    assert [(key[:10], value) for key, value in two] == [WHOLE, WHOLE]
-    assert meta["read_budget_reached"] is True and readings == 1
-
-
-def test_a_value_the_first_reading_covers_closes_no_line(monkeypatch):
-    """1,200 one-parse MySQL pairs around a two-parse one: each twin reads
-    their passwords too, which the strict reading covers."""
-    content = _pairs([TWO_PARSE_PAIR], _mysql, at=600)
+def test_a_content_read_once_whose_parses_agree_prints_as_with_no_budget(
+    lines, monkeypatch
+):
+    """The same file with no line of two parses is never asked for a second
+    reading: it prints as with no budget, unflagged, at one charge."""
+    content = _pairs(lines, _dsn, at=600)
     assert _fits_once(content)
-    mapping, meta, _, _ = _mapping(content, monkeypatch)
-    ideal = _mapping(content, monkeypatch, budget=10**9)[0]
+    mapping, meta, readings, spent = _mapping(content, monkeypatch)
 
-    assert _unlike(mapping, ideal) == {600: WHOLE}
-    assert mapping["cmd_0"] == "mysql -u root -p[REDACTED] db0 --host=db0.internal"
-    assert meta["read_budget_reached"] is True
-
-
-def test_a_parted_line_among_many_client_words_closes_only_itself(monkeypatch):
-    """Finding 3: 2,600 `MYSQL_HOST_i` pairs, each holding a client's word,
-    after a two-parse one: one pair is redacted, and the rest print."""
-    content = _pairs(
-        [TWO_PARSE_PAIR], lambda i: f"MYSQL_HOST_{i}=db{i}.internal", 0, 2600
-    )
-    assert _fits_once(content)
-    mapping, meta, _, _ = _mapping(content, monkeypatch)
-
-    assert all(mapping[f"MYSQL_HOST_{i}"] == f"db{i}.internal" for i in range(2600))
-    assert next(iter(mapping.items())) == WHOLE
-    assert (meta["secrets_redacted"], meta["read_budget_reached"]) == (1, True)
+    assert mapping == _mapping(content, monkeypatch, budget=10**9)[0]
+    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
+    assert "read_budget_reached" not in meta
+    assert (readings, spent) == (1, _charge(content))
 
 
-@pytest.mark.parametrize(
-    ("lines", "value"),
-    [
-        (["A=mysql -p3306 \\", "-pS3cret=x"], "S3cret"),
-        (["A=mariadb \\", "K=-u db 'y -pS3cret mysql"], "S3cret"),
-        (["cmd='mysql \"x -pS3'cr3t P4ss'"], " P4ss"),
-        (['cmd="mysql \'x -pS3"cr3t P4ss"'], " P4ss"),
-    ],
-    ids=["continued_flag", "client_on_the_line_before", "single_quoted", "double"],
-)
-def test_a_second_parse_across_lines_or_quotes_is_closed(lines, value):
-    """Findings 1 and 2: a second parse that reaches across a continued line,
-    or one a pair's own quotes hide when the pair is read alone."""
-    content = _pairs(lines, _dsn, at=0)
-    assert _fits_once(content)
-    result = _extract(content)
+def test_a_content_whose_two_readings_fit_is_read_twice(monkeypatch):
+    content = _pairs([TWO_PARSE_PAIR], _dsn, at=0, count=400)
+    assert 2 * _charge(content) <= config_extractor.READ_BUDGET_UNITS
+    mapping, meta, readings, spent = _mapping(content, monkeypatch)
 
-    assert result.file_meta["read_budget_reached"] is True
-    assert value not in _every_field(result)
+    assert mapping["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
+    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
+    assert "read_budget_reached" not in meta
+    assert (readings, spent) == (2, 2 * _charge(content))
+
+
+def test_a_content_past_its_first_charge_is_read_pair_by_pair(monkeypatch):
+    """Past one reading the content is not read, as on main: each pair is
+    read alone within the budget, a two-parse pair twice."""
+    content = _pairs([TWO_PARSE_PAIR], _dsn, at=0, count=2400)
+    assert _charge(content) > config_extractor.READ_BUDGET_UNITS
+    mapping, meta, readings, _ = _mapping(content, monkeypatch)
+
+    assert mapping["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
+    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
+    assert meta["read_budget_reached"] is True and readings > 2
 
 
 def test_a_value_whose_second_reading_is_refused_is_redacted_whole():

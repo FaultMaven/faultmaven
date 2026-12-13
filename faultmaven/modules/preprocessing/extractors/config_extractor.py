@@ -220,7 +220,7 @@ class _Grammar:
     read; one it keeps past the budget is ``None``, and sets ``reached``."""
 
     def __init__(self) -> None:
-        self.spent, self.reached, self.once = 0, False, False
+        self.spent, self.reached = 0, False
         self.cache: dict[str, tuple | None] = {}  # tuples: no GC tracking
 
     def charge(self, units: int) -> bool:
@@ -239,22 +239,21 @@ class _Grammar:
                 self.cache[text], self.reached = None, True
         return self.cache[text]
 
-    def read(self, text: str, patterns: Any, keep: bool = False) -> list | None:
+    def read(self, text: str, patterns: Any) -> list | None:
         """``find_redaction_spans`` within the budget: ``text`` is charged
         before it is read, and again before a second reading (#3355); None
-        where a charge does not fit. With ``keep``, where the second does
-        not, the first reading, which is main's, with each line a second
-        parse was seen on redacted whole, and ``once`` is set."""
-        units, self.once = read_units(text) + _CALL_UNITS, False
+        where a charge does not fit, and ``reached`` is set where the second
+        does not: the text is unread."""
+        units = read_units(text) + _CALL_UNITS
         if not self.charge(units):
             return None
 
         def twice() -> bool:
-            self.once = not self.charge(units)
-            return not self.once
+            fits = self.charge(units)
+            self.reached = self.reached or not fits
+            return fits
 
-        found = find_redaction_spans(text, patterns, twice)
-        return found if keep or not self.once else None
+        return find_redaction_spans(text, patterns, twice)
 
 
 def _text(value: Any) -> str:
@@ -411,14 +410,17 @@ class StructuredConfigExtractor:
                 dropped = skipped
             # The grammar over the whole content masks pairs and dropped lines
             # where main reads it (dropped lines) or within the budget;
-            # otherwise each pair is read on its own, within the budget. A
-            # second reading that does not fit leaves the first, and is flagged.
+            # otherwise each pair is read on its own, within the budget. Where
+            # a second reading does not fit, the content is unread: redacted
+            # whole, as a value past the budget is.
             if dropped:
                 spans = find_redaction_spans(content, SECRET_PATTERNS)
+            elif (found := grammar.read(content, SECRET_PATTERNS)) is not None:
+                spans = found
+            elif grammar.reached:
+                spans = [RedactionSpan(0, len(content), "SECRET")]
             else:
-                found = grammar.read(content, SECRET_PATTERNS, True)
-                grammar.reached = grammar.once
-                located, spans = (None, []) if found is None else (located, found)
+                located = None
         dropped_block, dropped_touched = _dropped_block(content, dropped, spans)
 
         total_keys = self._count_keys(config_data)
