@@ -1,7 +1,8 @@
 """#3355 step B2: the open list reader (``_OPEN_LIST`` in
 ``secret_patterns.py``) reads a mark as no bracket of the list, steps over a
-`-p` element its judge exempts. Main's strict reader stops its walk at both,
-and a later `-p` goes unread. Any other bracket outside a quoted element is the
+`-p` element it does not read (exempt, or opening with a quote nothing pairs)
+as any element. Main's strict reader stops its walk at both, and a later `-p`
+goes unread. Any other bracket outside a quoted element is the
 list's own, so the open list ends where the strict one ends. The open reading
 only adds to the strict one (``_joined``), so these are gains. Each row at
 JSON depths 0-2, in both pattern sets.
@@ -42,10 +43,10 @@ _ROWS = {
         f"[mysql, {element}, -pS3cret]": ["S3cret"]
         for element in (
             "-p$(cat /x)",
+            "-p$(x, y)",
+            "-p$(cat '/run/secrets/pw')",
             "-p3306",
             "-ptrue",
-            "-p${PW}",
-            "-p{{ .Values.pw }}",
             "-u[REDACTED]",
             "--password=[REDACTED]",
             "[REDACTED]",
@@ -55,6 +56,11 @@ _ROWS = {
         )
     },
     '["mysql", "-p3306", "-pS3cret"]': ["S3cret"],
+    # A `-p` element opening with a quote nothing pairs is walked as any
+    # element (its value is B3's), and ends at the list's bracket as one does.
+    '[mysql, "-pfoo, -pS3cret]': ["S3cret"],
+    "[mysql, '-pfoo, -pS3cret]": ["S3cret"],
+    '[mysql, "-pfoo], -pretty much': [],
     "['mysql', '-p$(cat /x)', '-pS3cret']": ["S3cret"],
     "[mysql, -p$(cat /x), -p3306, -uroot, -pS3cret, -pOther]": ["S3cret", "Other"],
     "[mysql, -pab[REDACTED]cd]": ["ab[REDACTED]cd"],
@@ -83,6 +89,21 @@ _ROWS = {
     "[mysql, x[0] then later, -proxy on": [],
     "[mysql, a[1 b] then later, -proxy on": [],
     "`[mysql, x[0` and `y], -pS3cret`": [],
+    # An exempt element is read as any element is, so the walk over it is
+    # main's over its `-u` twin: it ends at the element's quote, comma or
+    # bracket, whatever its judge reads (#3412's third review). A brace ends it
+    # too, as on main.
+    "{'a':'[mysql, -p$(x','b':'y), -pS3cret'}": [],
+    '{"x":"[mysql, -p{{a\\",\\"b}}, -pS3cret"}': [],
+    "[mysql, -p{{x]}}, -pS3cret]": [],
+    "[mysql, -p$(X]), -pS3cret]": [],
+    "[mysql, -p$(X],y), -pS3cret": [],
+    "[mysql, -p${{X,y}}, -pS3cret]": [],
+    '["mysql", "-p{{x"]}}", "-pS3cret"]': [],
+    "[mysql, -p[::1]:3306, -pS3cret]": [],
+    "[mysql, -poptional[str], -pS3cret]": [],
+    "[mysql, -p${PW}, -pS3cret]": [],
+    "[mysql, -p{{ .Values.pw }}, -pS3cret]": [],
 }
 _CASES = [(row, n, d) for row in _ROWS for n in _SETS for d in range(3)]
 
@@ -130,6 +151,13 @@ def test_a_nested_list_is_its_own_list():
         (
             "{'[mysql, -p$(cat x': 'y), -pS3cret'}",
             "{'[mysql, -u$(cat x': 'y), -pS3cret'}",
+        ),
+        ('[mysql, "-pfoo, -pretty much', '[mysql, "-ufoo, -pretty much'),
+        # In a JSON string, where main's bare element runs across an escaped
+        # quote, as the `-u` twin shows.
+        (
+            r"{\"a\":\"[mysql, -p$(x\",\"b\":\"y), -pS3cret\"}",
+            r"{\"a\":\"[mysql, -u$(x\",\"b\":\"y), -pS3cret\"}",
         ),
         # And an element holding a mark as one without, an escaped quote after it too.
         (

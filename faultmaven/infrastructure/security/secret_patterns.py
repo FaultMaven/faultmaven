@@ -1123,11 +1123,11 @@ _BARE = r"[^\s,\[\]{}]++"
 #: A bare value's exemption reads a mark whole (#3355): a pass's mark in
 #: `-p$(mysql -p'[REDACTED]')` is not the list's bracket.
 _BARE_PART = rf"(?:{_BRACKET_MARK}|[^,\[\]\r\n])"
-_LIST_ELEMENT = (
-    rf"""(?!["']?+-p(?!{_PLACEHOLDER}{_LIST_END})[^\s"',\]])"""
+_ELEMENT = (
     rf"""(?:"(?:{_LN}(?:{_DQ}))*+"|'(?:{_LN}(?:{_SQ}))*+'"""
     rf"""|{_LN}[^\s,"'\[\]{{}}](?:{_LN}[^,\[\]{{}}\r\n])*+)"""
 )
+_LIST_ELEMENT = rf"""(?!["']?+-p(?!{_PLACEHOLDER}{_LIST_END})[^\s"',\]]){_ELEMENT}"""
 _LIST_NEXT_FLAG = (
     rf"""(?:{_LIST_SEPARATOR}{_LIST_ELEMENT})*?{_LIST_SEPARATOR}"""
     rf"""(?:(?P<dq>")|(?P<sq>'))?+-p(?!(?(dq){_exempt_to('"', _DQ)}"""
@@ -1159,17 +1159,14 @@ _OPEN_COMMAND = (
 )
 #: The open list reader also reads a mark as no bracket of the list (in a
 #: value and at its end: `-pab[REDACTED]cd`, `-p3306[REDACTED]`; in an element:
-#: `-u[REDACTED]`), and steps over a `-p` element its judge exempts
-#: (`-p$(cat /x)`, by the judge's own three readings). A mark is the exact text
+#: `-u[REDACTED]`), and walks a `-p` element it does not read (one its judge
+#: exempts, `-p$(cat /x)`, or opening with a quote nothing pairs) as any
+#: element, so its walk is main's over the `-u` twin. A mark is the exact text
 #: a pass wrote, never half of the list's bracket; any other `[` or `]` outside
 #: a quoted element is the list's own, so the open list ends where the strict
 #: one ends.
-_EXEMPT_ELEMENT = (
-    rf"""(?:"-p{_exempt_to('"', _DQ)}|'-p{_exempt_to("'(?!')", _SQ)}"""
-    rf"""|-p{_exempt_to(f"(?={_BARE_END})", _BARE_PART)})"""
-)
 _OPEN_LIST = (
-    (_LIST_ELEMENT, rf"(?>{_LIST_ELEMENT}|{_EXEMPT_ELEMENT})"),  # one parse each
+    (_LIST_ELEMENT, _ELEMENT),
     (
         rf"""|{_LN}[^\s,"'\[\]{{}}]""",
         rf"""|{_LN}(?:{_BRACKET_MARK}|[^\s,"'\[\]{{}}]|"(?!(?:{_DQ})*+")|'(?!(?:{_SQ})*+'))""",

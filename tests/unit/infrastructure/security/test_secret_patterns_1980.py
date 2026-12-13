@@ -3051,6 +3051,16 @@ _HOSTILE = {
     "open-list-marks": (lambda n: "[mysql" + ", -u[REDACTED]" * n + "]", 32, 1),
     "open-list-groups": (lambda n: "[mysql" + ", a[1]" * n + "]", 32, 1),
     "open-list-unclosed-groups": (lambda n: "[mysql" + ", a[1" * n + "]", 32, 1),
+    "open-list-exempt-clients": (
+        lambda n: '["mysql"' + ', "-p$(echo mysql, x)"' * n + "]",
+        32,
+        1,
+    ),
+    "open-list-bare-exempt-clients": (
+        lambda n: "[mysql" + ", -p$(X,mysql,y)" * n + "]",
+        32,
+        1,
+    ),
     "open-list-comma-groups": (lambda n: "[mysql" + ", a[1, b] c" * n + "]", 32, 1),
     "open-list-unclosed-comma-groups": (lambda n: "[mysql" + ", x[0, y" * n, 32, 1),
     "open-list-quoted-ports": (lambda n: '["mysql"' + ', "-p3306"' * n + "]", 32, 1),
