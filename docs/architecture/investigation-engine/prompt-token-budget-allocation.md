@@ -382,9 +382,9 @@ exceeding the hard limit).
   the turn is starved without it too (§7).
 - **`user_message`** gives way next: still starved after the needs block has
   given way (to its marker when lowering it does not close the deficit), the
-  backstop cuts the message in place to what closes the rest, while it keeps
-  at least the fallback's 500 characters (measured in the message's own
-  tokens and its cut marker), and logs `prompt_message_gave_way`. The fallback
+  backstop cuts the message in place to what closes the rest, when the cut
+  still quotes the message's first 500 characters, which is all the fallback
+  would quote (judged on the cut itself), and logs `prompt_message_gave_way`. The fallback
   would drop the case's evidence, conversation and KB and cut the message to
   500 characters anyway.
 - **Template skeleton** is measured each turn, not cached: format the active

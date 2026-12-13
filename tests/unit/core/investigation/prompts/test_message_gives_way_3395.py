@@ -11,6 +11,8 @@ back only when that cannot close the deficit.
 
 from __future__ import annotations
 
+import pytest
+
 from tests.unit.core.investigation.prompts.test_evidence_needs_reserved_3395 import (
     _pressed,
     _Prompts,
@@ -47,23 +49,27 @@ def test_a_target_the_template_cannot_fit_still_falls_back(monkeypatch):
     assert prompts.at(lambda: base.model_copy(deep=True), 8_000, _PASTE) is None
 
 
+_SPARSE = ("=" * 79 + "\n") * 130
+_CJK = "".join(chr(0x4E00 + (i * 7919) % 20_000) for i in range(3_000))
+
+
+@pytest.mark.parametrize("paste", [_PASTE, _SPARSE, _CJK], ids=["log", "rules", "cjk"])
 def test_a_cut_message_keeps_at_least_the_fallbacks_share_at_every_target(
-    monkeypatch,
+    monkeypatch, paste
 ):
-    """Near the threshold, a turn either falls back or quotes at least the
-    500 characters the fallback would have: counted in the message's own
-    tokens and its cut marker, never as four characters a token."""
+    """A turn either falls back or quotes at least the 500 characters the
+    fallback would have, whatever the text's characters per token."""
     base = _pressed()
     make = lambda: base.model_copy(deep=True)  # noqa: E731
     prompts = _Prompts(monkeypatch)
     boundary = prompts.boundary(make)
 
     cut = 0
-    for target in range(boundary, boundary + 400, 10):
-        prompt = prompts.at(make, target, _PASTE)
+    for target in range(boundary, boundary + 3_000, 25):
+        prompt = prompts.at(make, target, paste)
         if prompt is not None:
-            assert _PASTE[:500] in prompt, f"target={target}"
-            cut += 1
+            assert paste[:500] in prompt, f"target={target}"
+            cut += paste not in prompt
     assert cut > 0, "positive control: the band reaches the cut"
 
 

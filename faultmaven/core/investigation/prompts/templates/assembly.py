@@ -918,14 +918,16 @@ def _assemble_allocated(
         prompt = render(ctx)
         total = count(prompt)
         variable_room = target - template_overhead - reserve_tokens - margin
-    # Then a long message, cut in place, while it keeps at least what the
-    # fallback would give it: the fallback drops the case and cuts it anyway.
+    # Then a long message, cut in place, when the cut still quotes what the
+    # fallback would (its first 500 characters): the fallback drops the case
+    # and cuts the message anyway. Judged on the cut itself, whose characters
+    # per token vary with the text.
     message = count(ctx.get("user_message") or "")
     keep = message - (min_viable - variable_room) - _MESSAGE_GIVE_WAY_SLACK
-    share = count(user_message[: _FallbackCaps().user_message])
-    if variable_room < min_viable and keep >= share + _MESSAGE_GIVE_WAY_SLACK:
-        build_ctx = functools.partial(build_ctx, user_message_cap=keep)
-        ctx = build_ctx(target)
+    cut_build = functools.partial(build_ctx, user_message_cap=keep)
+    cut = cut_build(target) if variable_room < min_viable and keep > 0 else None
+    if cut and user_message[: _FallbackCaps().user_message] in cut["user_message"]:
+        build_ctx, ctx = cut_build, cut
         section_sum, reserve_tokens = _measure(ctx)
         prompt = render(ctx)
         total = count(prompt)
