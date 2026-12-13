@@ -165,7 +165,8 @@ def test_a_long_newest_reply_does_not_push_the_history_to_compact():
 
 def test_a_whole_newest_reply_never_costs_the_journal_a_blocker():
     """Below the state-summary threshold, at a budget where ``main`` keeps
-    every blocker line, the whole newest reply does not take their room."""
+    every blocker line, the whole newest reply does not take their room: the
+    blockers are standing facts, reserved (#3413)."""
     case = _five_turns()
     blockers = [
         JournalEntry(
@@ -183,10 +184,10 @@ def test_a_whole_newest_reply_never_costs_the_journal_a_blocker():
     ]
     case.investigation_journal = sorted([*blockers, *findings], key=lambda e: e.turn)
 
-    journal = _context(case, max_tokens=1600)["investigation_journal"]
+    standing = _context(case, max_tokens=1600)["standing_facts"]
 
     for entry in blockers:
-        assert f"BLOCKER: {entry.content}\n" in journal
+        assert f"BLOCKER: {entry.content}\n" in standing
 
 
 def test_a_cut_journal_keeps_an_older_blocker():
@@ -214,10 +215,13 @@ def test_a_cut_journal_keeps_an_older_blocker():
         ],
     ]
 
-    journal = _context(case, max_tokens=900)["investigation_journal"]
+    ctx = _context(case, max_tokens=900)
 
-    assert "entries omitted" in journal  # the journal was cut
-    assert "[T3] BLOCKER: jcmd/jmap/jstat not found in the JRE image" in journal
+    assert "entries omitted" in ctx["investigation_journal"]  # the journal was cut
+    assert (
+        "[T3] BLOCKER: jcmd/jmap/jstat not found in the JRE image"
+        in ctx["standing_facts"]
+    )
 
 
 @pytest.mark.parametrize("given", [DEFAULT_GIVEN, NO_TOOLS], ids=["tools", "toolless"])

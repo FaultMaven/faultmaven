@@ -82,6 +82,7 @@ from faultmaven.infrastructure.observability.evidence_metrics import (
 )
 from faultmaven.modules.case.contracts import (
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
+    STANDING_JOURNAL_TYPES,
     AnswerKind,
     AnswerVia,
     Case,
@@ -629,12 +630,20 @@ def _names_hypothesis(je: Any) -> bool:
     return bool(_normalise_id_ref(je.hypothesis_id))
 
 
+def _is_cause_work_entry(je: Any) -> bool:
+    """Whether a journal entry is cause work: it names a hypothesis and is
+    narrative. A standing entry (a refusal, a check that cannot run, what the
+    user said) is a fact of the user's situation whatever hypothesis it names,
+    so no gate holds or drops it (#3413)."""
+    return _names_hypothesis(je) and je.entry_type not in STANDING_JOURNAL_TYPES
+
+
 def _hypothesis_journal_entries(updates: Any) -> list[Any]:
-    """The journal entries that name a hypothesis: cause work (step 2d)."""
+    """The journal entries that are cause work (step 2d)."""
     return [
         je
         for je in getattr(updates, "journal_entries", None) or []
-        if _names_hypothesis(je)
+        if _is_cause_work_entry(je)
     ]
 
 
@@ -679,12 +688,21 @@ def _journal_evidence_id(
 def _drop_journal_entries_on_absent_hypotheses(case: Case, start: int) -> None:
     """Drop the entries this apply added that name a hypothesis the case does
     not hold (one the gate refused): the journal outlives the turn, and an
-    entry must not record cause work that never stood."""
+    entry must not record cause work that never stood. A standing entry stands
+    without the reference, as an entry citing absent evidence does."""
     added = case.investigation_journal[start:]
     kept = []
     for je in added:
         if not je.hypothesis_id or je.hypothesis_id in case.hypotheses:
             kept.append(je)
+        elif je.standing:
+            kept.append(je.model_copy(update={"hypothesis_id": None}))
+            logger.info(
+                "Case %s: standing journal entry stored without its "
+                "hypothesis reference %s, not on the case",
+                case.case_id,
+                je.hypothesis_id,
+            )
         else:
             logger.info(
                 "Case %s: journal entry dropped, hypothesis %s not on the case",
@@ -1376,8 +1394,9 @@ class ResponseApplier:
         ]
         if refutations:
             subset["hypotheses_to_update"] = refutations
-        # A journal entry naming a hypothesis is part of that cause work: held
-        # with it, replayed on confirmation, dropped with it on a decline.
+        # A narrative journal entry naming a hypothesis is part of that cause
+        # work: held with it, replayed on confirmation, dropped with it on a
+        # decline. A standing one was written live (step 6), so never here.
         named = _hypothesis_journal_entries(updates)
         if named:
             subset["journal_entries"] = [je.model_dump(mode="json") for je in named]
@@ -2188,13 +2207,14 @@ class ResponseApplier:
                 ),
             )
 
-        # 6. Journal Entries (append-only investigation memory). One naming a
-        # hypothesis was held at step 2d while the cause work is staged; a
-        # same-turn ref to a hypothesis or evidence is stored as the id it
-        # resolves to (on replay, through the bundle's own slots).
+        # 6. Journal Entries (append-only investigation memory). Cause work
+        # (a narrative entry naming a hypothesis) was held at step 2d while
+        # the cause work is staged; a same-turn ref to a hypothesis or
+        # evidence is stored as the id it resolves to (on replay, through the
+        # bundle's own slots).
         journal_at_start = len(case.investigation_journal)
         for je_item in getattr(updates, "journal_entries", None) or []:
-            if staging and _names_hypothesis(je_item):
+            if staging and _is_cause_work_entry(je_item):
                 continue
             case.investigation_journal.append(
                 JournalEntry(

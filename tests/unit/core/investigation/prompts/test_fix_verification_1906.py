@@ -656,6 +656,7 @@ def _allocate(budget: TokenBudget, case, block: str) -> dict:
         compact_history="LATEST TURN " * 40,
         journal_str="JOURNAL " * 200,
         conclusion_str="CONCLUSION " * 200,
+        standing_str="",
         kb_str="KB " * 200,
         hypothesis_str="HYPOTHESIS " * 400,
         evidence_needs_str="NEEDS " * 200,

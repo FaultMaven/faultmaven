@@ -1118,16 +1118,14 @@ When no source still available can supply a `causal_verification` need's data, t
 card never reaches the pool, so the journal entry is the limit's one carrier;
 history never is, for the reason §9.7 gives.
 
-What the prompt guarantees: the journal renders in every investigating prompt
-and in the fallback (at most 12 entries there). Under budget pressure:
-- the newest reply renders whole only when the room left after it holds the
-  journal's blockers (up to the journal cap); else the history drops to the rung
-  below (that reply smart-truncated, or the compact form);
-- a cut keeps whole entries in `journal_keep_order` (blockers, the other
-  high-signal types, the rest, each newest first) and stops at the first that
-  does not fit, so a blocker too large to fit drops every older one;
-- when the cut keeps no whole entry, the journal's newest end is kept as a fragment,
-  and an allotment too small for any of it renders the bare `[...]` marker.
+What the prompt guarantees: a blocker is a standing entry (#3413). It renders in
+every investigating prompt in `<standing_facts>`, a reserved section that no other
+section can cut, bounded only by the journal cap: past it, whole entries newest
+first under an omission marker (`prompt-token-budget-allocation.md` §5.2). The
+fallback's journal digest keeps standing entries first among its 12. No gate
+holds or drops a blocker: one naming a hypothesis is written on its own turn while
+cause work is staged, and keeps no reference to a hypothesis that does not stand
+(`investigation-journal.md`).
 
 The evidence-needs lifecycle rules (DIAGNOSIS, MITIGATION, TREATMENT) state the
 rule: record the blocker on that turn; never request a check a journal blocker

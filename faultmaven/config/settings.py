@@ -3304,7 +3304,8 @@ class PromptBudgetSettings(BaseSettings):
         le=50_000,
         validation_alias="PROMPT_JOURNAL_MAX_TOKENS",
         description=(
-            "Strict cap on the (high-priority) investigation-journal section. "
+            "Strict cap on the journal: the reserved standing facts and the "
+            "narrative journal together, which has what they leave (#3413). "
             "Small by design — the journal is high-density anti-amnesia memory."
         ),
     )

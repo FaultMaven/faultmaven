@@ -163,6 +163,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
         "page_capture_hint",
         "pending_action",
         "prior_files",
+        "standing_facts",
         "system_feedback",
         "tool_results_rule",
         "tools_this_turn",

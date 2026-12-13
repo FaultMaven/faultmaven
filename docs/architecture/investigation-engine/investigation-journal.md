@@ -29,16 +29,31 @@ The existing durable artifacts (evidence summaries, hypothesis state, working co
 
 ## The Solution: Investigation Journal
 
-An append-only list of short, structured entries that capture the key decisions, findings, user context, and ruled-out paths at each significant turn. The journal is included in every investigating prompt — a compact representation of the agent's accumulated knowledge that the LLM can access every turn. Under budget pressure it is cut by whole entries, blockers first (`journal_keep_order`, fm#2101), or, when no whole entry is kept, to a fragment of its newest end (`prompt-token-budget-allocation.md` §5.2).
+An append-only list of short, structured entries that capture the key decisions, findings, user context, and ruled-out paths at each significant turn. The journal is included in every investigating prompt — a compact representation of the agent's accumulated knowledge that the LLM can access every turn. Its standing entries (`blocker`, `user_context`) render in a reserved `<standing_facts>` section that no other section can cut; the narrative rest is cut under budget pressure by whole entries, or, when no whole entry is kept, to a fragment of its newest end (`prompt-token-budget-allocation.md` §5.2).
 
 ### Design Principles
 
 1. **Distilled, not verbose.** Each entry is max 200 characters. The journal is a compressed signal, not a conversation transcript.
 2. **Append-only.** Entries are never modified or deleted once appended. The chronological record is the ground truth.
 3. **Agent-generated.** The LLM produces journal entries as part of its structured output, like it produces evidence and hypotheses.
-4. **In every investigating prompt, under a budget.** The main prompt renders the journal as its own section, capped at `PROMPT_JOURNAL_MAX_TOKENS` and cut under budget pressure; the template-fallback prompt carries a shorter digest (`_fallback_journal_digest`). How each is cut: `prompt-token-budget-allocation.md` §5.2.
+4. **In every investigating prompt, under a budget.** The main prompt renders the standing entries as `<standing_facts>` (reserved) and the narrative ones as `<investigation_journal>`, the two together capped at `PROMPT_JOURNAL_MAX_TOKENS`; only the narrative journal is cut by budget pressure. The template-fallback prompt carries a shorter digest (`_fallback_journal_digest`), standing entries first. How each is cut: `prompt-token-budget-allocation.md` §5.2.
 5. **Selective, not exhaustive.** Not every turn produces a journal entry. Only turns with significant findings, decisions, or user context.
-6. **An entry naming a hypothesis is cause work.** The journal outlives the turn (it is stored in the case row's metadata blob), so it never records cause work that did not stand. While a revised statement awaits re-confirmation, an entry with a `hypothesis_id` is staged with the turn's other cause work: replayed, dated at its own turn, when the user confirms, and dropped with it on a decline. A same-turn reference (`new_index_N`, or a bare `N`, quoted, padded or not: both fields are `IdRef`) is resolved through the hypotheses that apply created, as the hypothesis links resolve it, and the entry stores the id it names. An entry naming a hypothesis the case does not hold once the turn's updates are applied (a slot the gate refused, or an id no hypothesis on the case has) is dropped and logged; a reference empty once normalised (whitespace, `[]`) names no hypothesis. An `evidence_id` resolves the same way through the apply's evidence slots (on a replay, the staged bundle's), and the entry stores it only when the id is among the case's loaded evidence rows: an out-of-range or refused slot, an unknown id, or a row outside the loaded set (each repository loads the 1,000 most recent; a failed load leaves none) is stored as no evidence, logged at INFO with the case id and the raw reference, and the entry stands, since the citation is bad, not the content. Entries naming no hypothesis (a blocker, a decision, user context) apply on their own turn as before (`response_application.py`, step 6).
+6. **A narrative entry naming a hypothesis is cause work.** The journal outlives the turn (it is stored in the case row's metadata blob), so it never records cause work that did not stand. While a revised statement awaits re-confirmation, an entry with a `hypothesis_id` is staged with the turn's other cause work: replayed, dated at its own turn, when the user confirms, and dropped with it on a decline. A same-turn reference (`new_index_N`, or a bare `N`, quoted, padded or not: both fields are `IdRef`) is resolved through the hypotheses that apply created, as the hypothesis links resolve it, and the entry stores the id it names. An entry naming a hypothesis the case does not hold once the turn's updates are applied (a slot the gate refused, or an id no hypothesis on the case has) is dropped and logged; a reference empty once normalised (whitespace, `[]`) names no hypothesis. An `evidence_id` resolves the same way through the apply's evidence slots (on a replay, the staged bundle's), and the entry stores it only when the id is among the case's loaded evidence rows: an out-of-range or refused slot, an unknown id, or a row outside the loaded set (each repository loads the 1,000 most recent; a failed load leaves none) is stored as no evidence, logged at INFO with the case id and the raw reference, and the entry stands, since the citation is bad, not the content. Entries naming no hypothesis apply on their own turn as before (`response_application.py`, step 6). A standing entry (`blocker`, `user_context`) is never cause work, whatever it names: it is written on its own turn while cause work is staged, never replayed, and a reference to a hypothesis the case does not hold is cleared and logged while the entry stands (#3413).
+
+### Durable facts are typed; the journal is narrative
+
+A fact the engine or a prompt rule depends on must not have a cut channel as its only home (#3413; #3332 lost a declined relief offer that way). No engine code reads the journal; prompt rules do. The audit, per entry type:
+
+| Type | Facts it carries | Read by | Typed home | Verdict |
+|---|---|---|---|---|
+| `finding` | Observations from evidence (counts, times, names; most cite an `evidence_id`); a change event | Continuity ("do not re-discover") | Evidence rows and their summaries; hypotheses and their links | Narrative |
+| `decision` | The direction chosen and why | Continuity | Hypotheses, needs and the working conclusion carry the direction. A refusal written as a decision is misfiled: refusals are blockers | Narrative |
+| `ruled_out` | A direction eliminated and why | "Do not re-propose directions ruled out" | A refuted hypothesis: its id and reason in `exclusion_record`. Without one it is not an exclusion: only a cause refuted on record is said ruled out (`causal_graph_block.py`) | Narrative |
+| `milestone` | A milestone reached, with its fact | Continuity | `InvestigationProgress` milestones, rendered in their own section | Narrative |
+| `blocker` | A check that cannot run here; a refusal no `causal_verification` need carries | "Never request a check a journal blocker names" (DIAGNOSIS, MITIGATION, TREATMENT) | A refusal a need carries: `obtainability=unobtainable` (engine-read, not rendered, revoked when the need is terminal). The rest: the entry, standing | **Standing** |
+| `user_context` | What the user said: constraints, holds, answers (the change question), refusals | The once-per-case change question; offers awaiting an answer | A relief decline: `relief_declined_in_turn` (#3332). The rest: the entry, standing | **Standing** |
+
+A standing entry is its own typed record: its type alone places it in `<standing_facts>`, reserved and cut only by the journal cap, and no gate holds or drops it (principle 6). It needs no second field: a separate list would carry the same shape as `JournalEntry` and a second writer.
 
 ### Entry Types
 
@@ -135,15 +150,18 @@ class JournalEntryOutput(BaseModel):
 
 ### Prompt Injection
 
-The journal is presented to the LLM in the context as a structured block:
+The journal is presented to the LLM in the context as two structured blocks, the standing entries first:
 
 ```xml
+<standing_facts>
+[T5] USER_CONTEXT: Deployed ChromaDB 0.4.22 on Feb 9; EU region only
+[T12] BLOCKER: User cannot access ChromaDB config to verify pool settings
+</standing_facts>
+
 <investigation_journal>
 [T3] FINDING: 142 OOM errors from service-A, 14:02-16:45 UTC
-[T5] USER_CONTEXT: Deployed ChromaDB 0.4.22 on Feb 9; EU region only
 [T7] RULED_OUT: Network hypothesis — no packet loss in captures
 [T9] DECISION: Focus on ChromaDB connection pooling (memory growth matches upgrade timeline)
-[T12] BLOCKER: User cannot access ChromaDB config to verify pool settings
 [T15] FINDING: kubectl top shows ChromaDB pods at 92% memory, growing 5MB/min
 [T18] MILESTONE: Root cause — ChromaDB 0.4.22 disabled connection pooling by default
 </investigation_journal>
@@ -152,10 +170,10 @@ The journal is presented to the LLM in the context as a structured block:
 The instruction to the LLM:
 
 ```text
-INVESTIGATION JOURNAL:
-The journal below records key findings, decisions, and context from this
-investigation. Use it to maintain continuity — do not re-discover what
-is already recorded, do not re-propose directions that were ruled out.
+INVESTIGATION JOURNAL (journal_entries):
+<investigation_journal> and <standing_facts> (its blocker and user_context
+entries) record this investigation: do not re-discover what is recorded or
+re-propose directions ruled out.
 
 If this turn produces a significant finding, decision, or context, add
 a journal entry via state_updates.journal_entries. Not every turn needs
@@ -164,7 +182,7 @@ an entry — only record what future turns would need to know.
 
 ### Context Builder Integration
 
-In `build_investigation_context()` (`context_builder/assembly.py`), the journal is the third variable section in priority order, after evidence and conversation history and ahead of KB results. The working conclusion and the causal graph are reserved (#3405, #3395). It is placed high because it is compact and critical. Its allotment is capped at `PROMPT_JOURNAL_MAX_TOKENS`. A journal that fits renders whole, one `[T<turn>] <TYPE>: <content>` line per entry in turn order. One that does not is cut by `_cut_journal`: whole entries in `journal_keep_order` (blockers; then `decision`, `finding` and `ruled_out` entries as one tier; then the rest; each tier newest first), up to the first that does not fit, rendered in turn order after a `[... N entries omitted ...]` line. When the cut keeps no whole entry, the newest end of the turn-ordered journal is kept as a fragment instead. Design, with the exact conditions: `prompt-token-budget-allocation.md` §5.2.
+In `build_investigation_context()` (`context_builder/assembly.py`), the standing entries are a reserved section (`standing_facts_block`), as the working conclusion and the causal graph are (#3405, #3395), bounded by `PROMPT_JOURNAL_MAX_TOKENS`. The narrative journal is the third variable section in priority order, after evidence and conversation history and ahead of KB results, capped at what the standing facts leave of `PROMPT_JOURNAL_MAX_TOKENS`. Each renders one `[T<turn>] <TYPE>: <content>` line per entry in turn order. A narrative journal that does not fit is cut by `_cut_journal`: whole entries in `journal_keep_order` (`decision`, `finding` and `ruled_out` entries as one tier, then milestones, each tier newest first), up to the first that does not fit, rendered in turn order after a `[... N entries omitted ...]` line. When the cut keeps no whole entry, the newest end of the turn-ordered journal is kept as a fragment instead. Design, with the exact conditions: `prompt-token-budget-allocation.md` §5.2.
 
 Budget impact: a 50-turn investigation produces about 25 entries of up to 200 characters, which can reach the cap on identifier-dense content; the cap: `prompt-token-budget-allocation.md` §5.1.
 

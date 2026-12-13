@@ -146,6 +146,8 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │        + hypotheses: the causal graph, or a later stage's standing causes
 │          with their chain node ids (own fixed budget, ids kept, §6)
 │        + evidence_needs: the need and re-check ids (own fixed budget, §6)
+│        + standing_facts: the journal's blocker and user_context entries,
+│          within the journal cap (§5.2)
 │        + CONTINUITY: guaranteed via the conversation section's floor (§6 as-built)
 │        + CURRENT-TURN EVIDENCE: every fresh upload present (INV-1; §6 as-built)
 │
@@ -160,8 +162,9 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │
 ├─ 4. COMPACT each section to its allotment (select level cheaply, render once, §5.2):
 │        history:  verbatim → graduated → state-summary → oldest-first elision
-│        journal:  whole entries in keep order (blockers, then decision/finding/ruled_out,
-│                  then the rest, each newest first); [... N entries omitted ...] marker;
+│        journal:  the narrative entries, within what the standing facts leave of the
+│                  cap: whole entries in keep order (decision/finding/ruled_out, then
+│                  milestones, each newest first); [... N entries omitted ...] marker;
 │                  a newest-end fragment when no whole entry is kept
 │        evidence: current-turn files first, then the Tier A/B/C/D window over
 │                  what they leave of its allotment (evidence-context-assembly.md §2.1)
@@ -209,7 +212,7 @@ remainder in pass B before entity highlights get anything. The caps:
 | Evidence | `EVIDENCE_CONTEXT_BUDGET_FRACTION` (× `section_budget`) + `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` per item |
 | Older conversation | history-turn limits (`HISTORY_*`) |
 | KB results | `KB_MAX_SOLUTION_CHARS` × top-N |
-| Journal | strict ~1.5K-token cap, cut by whole entries in keep order, or to a newest-end fragment (§5.2) — the cap can bind on long or identifier-dense journals |
+| Journal | strict ~1.5K-token cap, shared with the reserved standing facts: the narrative journal has what they leave, cut by whole entries in keep order, or to a newest-end fragment (§5.2) — the cap can bind on long or identifier-dense journals |
 | Entity highlights | already bounded (per-type limit) |
 
 Most are the "upper bounds" the codebase already has; the few currently-unbounded
@@ -244,7 +247,7 @@ budget redistributes automatically):
 3. **Investigation journal** — durable anti-amnesia memory; cut by whole
    entries in keep order, or to a newest-end fragment; strictly capped (§5.2). Placed high *on purpose*: it is high-density,
    low-footprint (~50 tokens/entry; ~1–1.5K for a 50-turn case) and prevents the
-   agent from re-treading ruled-out hypotheses and known blockers. Preserving it
+   agent from re-treading ruled-out directions. Preserving it
    yields far more reasoning value per token than verbose KB runbook text, so it
    outranks KB. (It is *also* carried in the
    `FALLBACK_*` templates — §7 — so anti-amnesia survives the tight-budget case
@@ -273,24 +276,37 @@ Per-section policies:
   In the graduated history's RECENT TURNS, older assistant replies keep their
   first and last paragraphs (`HISTORY_AGENT_TRUNCATE_THRESHOLD`), but the
   newest quoted reply renders whole, cut only past `LATEST_REPLY_MAX_CHARS`
-  (4,000) to its head and tail (fm#2101). When that form does not fit, or
-  would leave too little room for the journal's blockers, the history with the
-  newest reply smart-truncated is tried before the compact one. Durable facts
-  are the journal's job (`evidence-needs-design.md` §9.8).
-- **Investigation journal** — a cut keeps whole entries in `journal_keep_order`
-  (`context_builder/assembly.py`; blockers, the other high-signal types, the
-  rest, each newest first) up to the first that does not fit, in turn order
+  (4,000) to its head and tail (fm#2101). When that form does not fit, the
+  history with the newest reply smart-truncated is tried before the compact
+  one. Durable facts live in typed state, never in the history: the standing
+  facts below, the needs (`evidence-needs-design.md` §9.8).
+- **Standing facts** (#3413) — the journal's `blocker` and `user_context`
+  entries (`STANDING_JOURNAL_TYPES`), rendered as `<standing_facts>`. Each is
+  the only record of what it states (a refusal, a check that cannot run here,
+  the user's constraints, holds and answers), so the section is **reserved**:
+  no other section's claim cuts it. Its bound is the journal cap itself, and it
+  is cut by that cap alone: past it, whole entries newest first after the
+  journal's `[... N entries omitted ...]` line. No new constant; the measured
+  maximum is about 840 tokens a case (dev and replay databases, 2026-12-13).
+  The journal is narrative, and a durable fact is typed: the audit is
+  `investigation-journal.md` §"Durable facts are typed".
+- **Investigation journal** — the narrative entries, capped at what the
+  standing facts leave of the journal cap, so the two together never exceed
+  it. A cut keeps whole entries in `journal_keep_order`
+  (`context_builder/assembly.py`; `decision`/`finding`/`ruled_out`, then
+  milestones, each newest first) up to the first that does not fit, in turn order
   after a `[... N entries omitted ...]` line. The cut keeps no whole entry when
   the first in keep order does not fit (even if a smaller, lower-ranked entry
   would have), or when the recount of the full render pops every entry; the
   newest end of the turn-ordered journal is then kept as a fragment
   (`keep="tail"`). An allotment too small for any fragment leaves only a
   marker (INV-4), kept inside the `<investigation_journal>` element so a
-  dropped journal never reads as an absent one (#3322). Blockers and the other high-signal types rank first because
-  re-treading dead ends and known blockers is exactly what the journal exists
-  to prevent. Strictly capped at ~1.5K tokens; the allotment can be lower when
-  evidence and conversation take the budget first. The fallback prompt's digest
+  dropped journal never reads as an absent one (#3322). The high-signal types rank first because
+  re-treading dead ends is exactly what the journal exists
+  to prevent. The allotment can be lower when evidence and conversation take
+  the budget first. The fallback prompt's digest
   (`_fallback_journal_digest`) is not under that cap: it keeps the same order,
+  standing entries first,
   at most 12 entries, each cut to the fallback's per-entry cap (120 characters
   by default, less when the fallback shrinks to fit its budget).
 - **Evidence** — this turn's files, then the existing Tier A/B/C/D sliding
@@ -617,7 +633,7 @@ Two tiers, by design (principle 3):
 | `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` | 4000 | per-item upper cap |
 | `KB_MAX_SOLUTION_CHARS` | 800 | per-KB-item upper cap |
 | per-section caps | reuse `HISTORY_*` etc. | ceilings for pass B (already exist as "upper bounds") |
-| `PROMPT_JOURNAL_MAX_TOKENS` | ~1500 | strict cap on the (high-priority) journal section (§5.1/§5.2) |
+| `PROMPT_JOURNAL_MAX_TOKENS` | ~1500 | strict cap on the standing facts and the narrative journal together (§5.1/§5.2) |
 | per-section floors | new, **default 0** | optional minimums for pass A; see §15.1 (continuity is already reserved, so likely unused initially) |
 | `PROMPT_USER_MESSAGE_MAX_TOKENS` | new | cap on the reserved `user_message` (§6) |
 | `PROMPT_LAST_EXCHANGE_MAX_TOKENS` | new | cap on the reserved last exchange (§6) |
@@ -675,6 +691,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
   security constraints, `identity`/`core_context`/`milestones`/`inquiry_state`/
   `pending_action` (small by construction), `user_message`, `system_feedback`,
   `exclusions`, `fix_verification` (capped), `hypotheses` (capped), `evidence_needs` (capped),
+  `standing_facts` (the journal cap),
   the last exchange, and the current-turn stub — is bounded (§6), so the reserve
   cannot grow without bound.
 - **INV-3 (fits the budget):** the assembled prompt's measured tokens are **≤ the

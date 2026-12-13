@@ -540,6 +540,7 @@ from faultmaven.modules.case.domain.models.conclusion import (
 )
 from faultmaven.modules.case.domain.models.deletion import CaseDeletion
 from faultmaven.modules.case.domain.models.documentation import (
+    STANDING_JOURNAL_TYPES,
     DocumentationData,
     DocumentType,
     EscalationState,
@@ -981,6 +982,7 @@ __all__ = [
     "InvestigationStage",
     "InvestigationStrategy",
     "JournalEntry",
+    "STANDING_JOURNAL_TYPES",
     "NeedObtainability",
     "NeedPriority",
     "NeedPurpose",

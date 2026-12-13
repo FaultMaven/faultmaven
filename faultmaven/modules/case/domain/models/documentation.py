@@ -226,13 +226,23 @@ class DocumentationData(BaseModel):
 # ============================================================
 
 
+#: The entry types that state a standing fact about the user's situation: a
+#: check that cannot run here or a refusal (``blocker``), and what the user
+#: said of their constraints, holds and answers (``user_context``). The prompt
+#: renders them in their own reserved section, and a gate refusing cause work
+#: never holds or drops one (#3413). Every other type is narrative.
+STANDING_JOURNAL_TYPES = frozenset({"blocker", "user_context"})
+
+
 class JournalEntry(BaseModel):
     """A single entry in the investigation journal.
 
     Captures a distilled insight, decision, or context that the agent
     needs to remember across the entire investigation. Entries are
     append-only. The prompt renders the journal under a token budget; how it
-    is cut: ``prompt-token-budget-allocation.md`` §5.2.
+    is cut: ``prompt-token-budget-allocation.md`` §5.2. A standing entry
+    (``STANDING_JOURNAL_TYPES``) is cut only by the cap, never by another
+    section; the rest is narrative.
     """
 
     turn: int = Field(description="Turn number when this entry was created")
@@ -255,3 +265,8 @@ class JournalEntry(BaseModel):
         default=None,
         description="Hypothesis ID this entry relates to, if any",
     )
+
+    @property
+    def standing(self) -> bool:
+        """Whether the entry states a standing fact (``STANDING_JOURNAL_TYPES``)."""
+        return self.entry_type in STANDING_JOURNAL_TYPES

@@ -260,9 +260,9 @@ structural index is evicted from context. Be SPECIFIC:
 Include: counts, entity names, time ranges, error codes, version numbers.
 
 INVESTIGATION JOURNAL (journal_entries):
-The journal below records key findings, decisions, and context from this
-investigation. Use it to maintain continuity — do not re-discover what
-is already recorded, do not re-propose directions that were ruled out.
+<investigation_journal> and <standing_facts> (its blocker and user_context
+entries) record this investigation: do not re-discover what is recorded or
+re-propose directions ruled out.
 
 If this turn produces a significant finding, decision, or context, add
 a journal entry via state_updates.journal_entries. Not every turn needs
@@ -456,6 +456,8 @@ STATE: INVESTIGATING
 {entity_highlights}
 
 {hypotheses}
+
+{standing_facts}
 
 {investigation_journal}
 

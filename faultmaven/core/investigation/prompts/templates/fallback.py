@@ -297,8 +297,9 @@ def _fallback_journal_digest(
 ) -> str:
     """Compact journal digest for the fallback — anti-amnesia memory.
 
-    Keeps the first ``max_entries`` in ``journal_keep_order`` (blockers, then
-    the other high-signal types, then the rest, each newest first), the order
+    Keeps the first ``max_entries`` in ``journal_keep_order`` (standing
+    entries, then the high-signal narrative types, then the rest, each newest
+    first), the order
     the main prompt's journal cut keeps, shown chronologically. Empty when
     there is no journal.
     """

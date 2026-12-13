@@ -43,6 +43,7 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
 )
 from faultmaven.modules.case.contracts import (
     NOTICE_CUT_MARKER,
+    STANDING_JOURNAL_TYPES,
     Case,
     CaseState,
     InvestigationActionType,
@@ -429,30 +430,39 @@ def _shrink_fenced_tail(fenced: str, alloc: int, budget: "TokenBudget") -> str:
     return f"{opening}\n{terminate_dangling(kept)}\n{closing}"
 
 
-_KEEP_RANK = {"blocker": 0, "decision": 1, "finding": 1, "ruled_out": 1}
+#: The narrative types kept first when the journal is cut; the rest
+#: (milestones) after them. Standing entries lead (#3413).
+_HIGH_SIGNAL = frozenset({"decision", "finding", "ruled_out"})
 
 
 def journal_keep_order(journal: list) -> list:
-    """Newest first within rank: blockers, other high-signal types, the rest."""
+    """Newest first within rank: standing entries, the high-signal narrative
+    types, the rest."""
     newest_first = sorted(journal, key=lambda e: -e.turn)
-    return sorted(newest_first, key=lambda e: _KEEP_RANK.get(e.entry_type, 2))
-
-
-def _blocker_room(journal: list, cap: int, budget: "TokenBudget") -> int:
-    blockers = [e for e in journal if _KEEP_RANK.get(e.entry_type) == 0]
-    return min(cap, budget.count(_render_journal(blockers, 1)))
+    return sorted(
+        newest_first,
+        key=lambda e: (
+            0
+            if e.entry_type in STANDING_JOURNAL_TYPES
+            else 1 if e.entry_type in _HIGH_SIGNAL else 2
+        ),
+    )
 
 
 def _journal_line(e) -> str:
     return f"[T{e.turn}] {e.entry_type.upper()}: {e.content}\n"
 
 
-def _render_journal(entries: list, omitted: int = 0) -> str:
+def _render_entries(tag: str, entries: list, omitted: int = 0) -> str:
     if not entries:
         return ""
     lines = "".join(_journal_line(e) for e in sorted(entries, key=lambda e: e.turn))
     elided = f"[... {omitted} entries omitted ...]\n" if omitted else ""
-    return f"<investigation_journal>\n{elided}{lines}</investigation_journal>"
+    return f"<{tag}>\n{elided}{lines}</{tag}>"
+
+
+def _render_journal(entries: list, omitted: int = 0) -> str:
+    return _render_entries("investigation_journal", entries, omitted)
 
 
 #: A dropped journal keeps its element, so it cannot read as an absent (empty)
@@ -462,22 +472,54 @@ _JOURNAL_DROPPED = (
 )
 
 
-def _cut_journal(journal: list, alloc: int, budget: "TokenBudget") -> str:
-    """Entries in keep order up to the first that does not fit; "" if none."""
-    room = alloc - budget.count(_render_journal(journal[:1], len(journal)))
-    room += budget.count(_journal_line(journal[0]))
+def _cut_entries(tag: str, entries: list, alloc: int, budget: "TokenBudget") -> str:
+    """``entries``, in keep order, up to the first that does not fit; "" if
+    none does."""
+    room = alloc - budget.count(_render_entries(tag, entries[:1], len(entries)))
+    room += budget.count(_journal_line(entries[0]))
     kept: list = []
-    for entry in journal_keep_order(journal):
+    for entry in journal_keep_order(entries):
         room -= budget.count(_journal_line(entry))
         if room < 0:
             break
         kept.append(entry)
     # Line counts are near-additive; the whole is what must fit.
     while (
-        kept and budget.count(_render_journal(kept, len(journal) - len(kept))) > alloc
+        kept
+        and budget.count(_render_entries(tag, kept, len(entries) - len(kept))) > alloc
     ):
         kept.pop()
-    return _render_journal(kept, len(journal) - len(kept))
+    return _render_entries(tag, kept, len(entries) - len(kept))
+
+
+def _cut_journal(journal: list, alloc: int, budget: "TokenBudget") -> str:
+    return _cut_entries("investigation_journal", journal, alloc, budget)
+
+
+def _journal_cap() -> int:
+    return _prompt_budget_cap("journal_max_tokens", 1500)
+
+
+def narrative_journal(journal: list) -> list:
+    """The entries that are not standing: the journal's narrative part."""
+    return [e for e in journal if e.entry_type not in STANDING_JOURNAL_TYPES]
+
+
+def standing_facts_block(journal: list, cap: int, budget: "TokenBudget") -> str:
+    """The journal's standing entries (``STANDING_JOURNAL_TYPES``) as
+    ``<standing_facts>``, a reserved section (#3413).
+
+    A standing entry is the only record of a refusal, a check that cannot run
+    here, or what the user said of their constraints and answers, so it is cut
+    by its own bound alone, never by another section: the journal cap, whose
+    remainder is the narrative journal's. Past the cap, whole entries newest
+    first, with the journal's omission marker.
+    """
+    standing = [e for e in journal if e.entry_type in STANDING_JOURNAL_TYPES]
+    whole = _render_entries("standing_facts", standing)
+    if not whole or budget.count(whole) <= cap:
+        return whole
+    return _cut_entries("standing_facts", standing, cap, budget)
 
 
 def _evidence_fraction() -> float:
@@ -503,6 +545,7 @@ def _reserved_texts(
     hypothesis_str: str,
     evidence_needs_str: str,
     conclusion_str: str,
+    standing_str: str,
     user_message_block: str,
     kb_lookup_str: str,
     budget: "TokenBudget",
@@ -529,6 +572,8 @@ def _reserved_texts(
     ``working_conclusion`` is reserved within ``WORKING_CONCLUSION_MAX_TOKENS``
     (#3405): below the conversation it was cut on late turns, and it is
     bounded small.
+    ``standing_facts`` is reserved within the journal cap (#3413): a standing
+    entry has no other home, so no other section may cut it.
     ``kb_lookup`` answers what the
     user asked this turn; bounded by construction (three excerpts of at most
     KB_QUESTION_EXCERPT_CHARS and a few titles).
@@ -545,6 +590,7 @@ def _reserved_texts(
         "hypotheses": hypothesis_str,
         "evidence_needs": evidence_needs_str,
         "working_conclusion": conclusion_str,
+        "standing_facts": standing_str,
         "user_message": user_message_block,
         "kb_lookup": kb_lookup_str,
     }
@@ -603,6 +649,8 @@ def _allocate_sections(
     evidence_needs_str: str,
     # reserved within its own cap (#3405)
     conclusion_str: str,
+    # reserved within the journal cap, cut by it alone (#3413)
+    standing_str: str,
     # variable sections (priority order is fixed below)
     evidence_str: str,
     graduated_history: str,
@@ -632,12 +680,12 @@ def _allocate_sections(
     from faultmaven.config.settings import get_settings
 
     try:
-        pb = get_settings().prompt_budget
-        journal_cap = pb.journal_max_tokens
-        conversation_cap = pb.conversation_history_max_tokens
+        conversation_cap = get_settings().prompt_budget.conversation_history_max_tokens
     except Exception:
-        journal_cap = 1500
         conversation_cap = 8000
+    # The narrative journal has what the standing facts leave of the cap.
+    journal_cap = max(0, _journal_cap() - budget.count(standing_str))
+    narrative = narrative_journal(case.investigation_journal or [])
 
     ctx: Dict[str, str] = {}
 
@@ -659,6 +707,7 @@ def _allocate_sections(
         hypothesis_str=hypothesis_str,
         evidence_needs_str=evidence_needs_str,
         conclusion_str=conclusion_str,
+        standing_str=standing_str,
         user_message_block=user_message_block,
         kb_lookup_str=kb_lookup_str,
         budget=budget,
@@ -671,8 +720,8 @@ def _allocate_sections(
     # --- 2. Section sizes, measured ONCE and reused (no re-tokenization) ---
     # Conversation has three fidelities, all sized here: graduated, graduated with
     # its newest reply smart-truncated, and compact (always has the latest turn);
-    # pass B picks the largest that fits (the first only with room left for the
-    # journal's blockers) and, when it must truncate, keeps the TAIL (newest turns).
+    # pass B picks the largest that fits and, when it must truncate, keeps the
+    # TAIL (newest turns).
     graduated_tokens = budget.count(graduated_history)
     compact_tokens = budget.count(compact_history)
     trimmed_tokens = budget.count(trimmed_history) if trimmed_history else 0
@@ -766,12 +815,7 @@ def _allocate_sections(
             # must be cut, keep the TAIL (latest turns are at the end).
             if alloc <= 0:
                 rendered = ""
-            elif alloc >= graduated_tokens and (
-                # The whole newest reply only if the journal's blockers still fit.
-                not trimmed_history
-                or remaining + alloc - graduated_tokens
-                >= _blocker_room(case.investigation_journal or [], journal_cap, budget)
-            ):
+            elif alloc >= graduated_tokens:
                 rendered = graduated_history
             elif trimmed_history and alloc >= trimmed_tokens:
                 rendered = trimmed_history
@@ -784,7 +828,7 @@ def _allocate_sections(
         elif size <= alloc:
             rendered = text
         elif key == "investigation_journal" and (
-            cut := _cut_journal(case.investigation_journal, alloc, budget)
+            cut := _cut_journal(narrative, alloc, budget)
         ):
             rendered = cut
         else:
@@ -1451,6 +1495,7 @@ def build_investigation_context(
                 hypothesis_str=hypothesis_str,
                 evidence_needs_str=evidence_needs_str,
                 conclusion_str=conclusion_str,
+                standing_str=standing_str,
                 user_message_block=_fenced["user_message"],
                 kb_lookup_str=_fenced["kb_lookup"],
                 budget=budget,
@@ -1499,7 +1544,10 @@ def build_investigation_context(
 
     # 5a. Investigation Journal (durable long-term memory)
     # Compact, append-only record of key findings, decisions, and context.
-    journal_str = _render_journal(case.investigation_journal or [])
+    journal_str = _render_journal(narrative_journal(case.investigation_journal or []))
+    standing_str = standing_facts_block(
+        case.investigation_journal or [], _journal_cap(), budget
+    )
 
     # 5b. Working Conclusion (durable case-level understanding), reserved
     # within its cap (#3405); only the investigating template shows it.
@@ -1774,6 +1822,7 @@ def build_investigation_context(
         trimmed_history=_fenced["conversation_trimmed"],
         journal_str=journal_str,
         conclusion_str=conclusion_str,
+        standing_str=standing_str,
         kb_str=kb_str,
         hypothesis_str=hypothesis_str,
         evidence_needs_str=evidence_needs_str,
