@@ -386,7 +386,8 @@ exceeding the hard limit).
   reserved within `WORKING_CONCLUSION_MAX_TOKENS` (200; the stored blocks
   measure at most 166). Over the cap it is re-rendered tighter, never cut:
   five evidence ids with the rest counted, then without the reasoning line,
-  then with the statement cut to 300 characters and the ids only counted.
+  then with the statement cut, in the budget's own count, to the longest
+  head (at most 300 characters) the cap leaves, and the ids only counted.
   The NOTE is kept at every shape. Only on INVESTIGATING turns, the one
   template that shows it. It is the first reserve to give way (§7): it
   restates what the graph already shows.

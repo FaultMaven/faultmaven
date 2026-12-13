@@ -10,6 +10,8 @@ boundary.
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from faultmaven.core.investigation.prompts.context_builder import assembly as cb
@@ -128,6 +130,39 @@ def test_the_contest_note_is_kept_at_every_shape(monkeypatch):
     for cap in (10**9, WORKING_CONCLUSION_MAX_TOKENS):
         block = _render(case, cap)
         assert f"{CONTEST_OMITTED}\n</working_conclusion>" in block, cap
+
+
+_IDENTIFIERS = " ".join(
+    hashlib.sha256(str(i).encode()).hexdigest()[:20] for i in range(40)
+)[:600]
+_CJK = "连接池耗尽导致结账请求超时" * 40
+
+
+@pytest.mark.parametrize("statement", [_IDENTIFIERS, _CJK], ids=["ids", "cjk"])
+def test_at_its_cap_a_dense_statement_is_cut_in_the_budgets_own_count(
+    statement, monkeypatch
+):
+    """The last shape cuts the statement to what the cap leaves, counted by
+    the tokenizer in use, so a dense statement never turns the block into its
+    marker at the default cap. The NOTE stays."""
+    from tests.unit.core.investigation.test_prompt_budget_allocator import (
+        MODEL,
+        PROVIDER,
+    )
+
+    count = TokenBudget(32_000, provider_name=PROVIDER, model_name=MODEL).count
+    case = _conclude(_pressed(), statement=statement, ids=_ids(12))
+    monkeypatch.setattr(NarrationFold, "outcome", lambda self, _where: None)
+    assert count(f"STATEMENT: {statement[:300]}\n{CONTEST_OMITTED}") > (
+        WORKING_CONCLUSION_MAX_TOKENS
+    ), "premise: a fixed 300-character cut does not fit"
+
+    block = _render_working_conclusion(case, NarrationFold(case), count)
+
+    assert block != _SECTION_DROPPED_MARKER and _whole(block)
+    assert count(block) <= WORKING_CONCLUSION_MAX_TOKENS
+    assert f"{CONTEST_OMITTED}\n</working_conclusion>" in block
+    assert " [...]\n" in block and "EVIDENCE: 12 rows" in block
 
 
 def test_a_lowered_cap_no_shape_fits_gives_the_marker():

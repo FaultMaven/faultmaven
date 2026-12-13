@@ -1063,8 +1063,13 @@ def _whole_notices(
 #: written from the leading hypothesis, it is at most 166 tokens on the stored
 #: cases; over the cap it is re-rendered tighter, never cut.
 WORKING_CONCLUSION_MAX_TOKENS = 200
-#: The shapes tried in order: statement width, reasoning width, ids shown.
-_CONCLUSION_RUNGS = ((None, 1000, None), (None, 1000, 5), (None, 0, 5), (300, 0, 0))
+#: The shapes tried in order, the statement whole: reasoning width, ids
+#: shown. Then the statement is cut to what the cap leaves, in the budget's
+#: own count, so the block fits any cap its frame and NOTE fit, whatever the
+#: tokenizer.
+_CONCLUSION_RUNGS = ((1000, None), (1000, 5), (0, 5))
+#: The widest statement head the cut shape shows, in characters.
+_CONCLUSION_STATEMENT_CUT = 300
 
 
 def _render_working_conclusion(
@@ -1099,10 +1104,8 @@ def _render_working_conclusion(
             "before treating this statement as the cause.\n"
         )
     ids = wc.supporting_evidence_ids
-    for width, reasoning, shown in _CONCLUSION_RUNGS:
-        statement = wc.statement
-        if width is not None and len(statement) > width:
-            statement = statement[:width] + " [...]"
+
+    def shape(statement: str, reasoning: int, shown: Optional[int]) -> str:
         text = f"<working_conclusion>\nSTATEMENT: {statement}\n"
         text += f"CONFIDENCE: {wc.likelihood * 100:.0f}%\n"
         if reasoning:
@@ -1113,10 +1116,24 @@ def _render_working_conclusion(
             more = len(ids) - len(ids[:shown])
             text += f"EVIDENCE: {', '.join(ids[:shown])}"
             text += f" (+{more} more)\n" if more else "\n"
-        text += f"{note}</working_conclusion>"
+        return text + f"{note}</working_conclusion>"
+
+    for reasoning, shown in _CONCLUSION_RUNGS:
+        text = shape(wc.statement, reasoning, shown)
         if count(text) <= cap:
             return text
-    return _SECTION_DROPPED_MARKER
+    # The longest statement head that fits, the ids counted.
+    statement = wc.statement
+    lo, hi, best = 0, min(len(statement), _CONCLUSION_STATEMENT_CUT), None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cut = " [...]" if mid < len(statement) else ""
+        text = shape(statement[:mid] + cut, 0, 0)
+        if count(text) <= cap:
+            lo, best = mid + 1, text
+        else:
+            hi = mid - 1
+    return best if best is not None else _SECTION_DROPPED_MARKER
 
 
 _MILESTONE_STATUS = "milestone status"
