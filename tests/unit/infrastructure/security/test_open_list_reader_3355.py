@@ -1,0 +1,121 @@
+"""#3355 step B2: the open list reader (``_OPEN_LIST`` in
+``secret_patterns.py``) reads a mark as no bracket of the list, steps over a
+`-p` element its judge exempts, and over one bracket group. Main's strict
+reader stops its walk at each, and a later `-p` goes unread. The open reading
+only adds to the strict one (``_joined``), so these are gains. Each row at
+JSON depths 0-2, in both pattern sets.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from faultmaven.infrastructure.security.secret_patterns import (
+    _BRACKET_MARK,
+    ARGUMENT_LIST_PATTERNS,
+    SANITIZER_PATTERNS,
+    SECRET_PATTERNS,
+    find_redaction_spans,
+    redact_spans,
+)
+from tests.eval.secret_grammar.grammar_bar import fuzz
+from tests.unit.infrastructure.security.grammar_corpus import covered, failing_shapes
+
+pytestmark = [pytest.mark.unit, pytest.mark.security]
+
+_SETS = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}
+
+
+def _escaped(text: str, depth: int) -> str:
+    for _ in range(depth):
+        text = json.dumps(text)[1:-1]
+    return text
+
+
+#: Each row and the words that must lie inside a span; empty: nothing read.
+_ROWS = {
+    **{
+        f"[mysql, {element}, -pS3cret]": ["S3cret"]
+        for element in (
+            "-p$(cat /x)",
+            "-p3306",
+            "-ptrue",
+            "-p${PW}",
+            "-p{{ .Values.pw }}",
+            "-u[REDACTED]",
+            "--password=[REDACTED]",
+            "[REDACTED]",
+            "-p[REDACTED]",
+            "db[REDACTED:ip]",
+            "-p$(cat /x)[REDACTED]",
+            "[a]",
+            "-e, select a[1,2]",
+            "[a, b]",
+        )
+    },
+    '["mysql", "-p3306", "-pS3cret"]': ["S3cret"],
+    "['mysql', '-p$(cat /x)', '-pS3cret']": ["S3cret"],
+    "[mysql, -p$(cat /x), -p3306, -uroot, -pS3cret, -pOther]": ["S3cret", "Other"],
+    "[mysql, -pab[REDACTED]cd]": ["ab[REDACTED]cd"],
+    "[mysql, -p[REDACTED]S3cret]": ["[REDACTED]S3cret"],
+    "command=[mysql, -uroot, -e, select a[1] from t, -pS3cret]": ["S3cret"],
+    # Controls: marks alone. Named limits: a second list on the line is a
+    # list of its own, and a group does not nest.
+    "[mysql, -p[REDACTED]]": [],
+    "[mysql, -p[REDACTED:password], -uroot]": [],
+    "[mysql, -ptrue] [x, -pS3cret]": [],
+    "[mysql, -e, x] and [y, -pS3cret]": [],
+    "[mysql, a[b[c]], -pS3cret]": [],
+}
+_CASES = [(row, n, d) for row in _ROWS for n in _SETS for d in range(3)]
+
+
+@pytest.mark.parametrize("row,name,depth", _CASES)
+def test_the_open_list_reader_reads_past_what_the_strict_one_stops_at(row, name, depth):
+    text, patterns = _escaped(row, depth), _SETS[name]
+    read = [text[s.start : s.end] for s in find_redaction_spans(text, patterns)]
+    want = [_escaped(word, depth) for word in _ROWS[row]]
+    assert all(any(word in span for span in read) for word in want), read
+    assert want or read == []
+    assert failing_shapes(text, patterns, redact_spans) == []
+
+
+@pytest.mark.parametrize(
+    "text,read",
+    [
+        ("[mysql, -p3306 x, -pS3cret]", ["3306 x", "S3cret"]),
+        ("[mysql, -p3306, mysql, -pS3cret]", ["S3cret"]),
+        ("[mysql, --password=hunter2, -pS3cret]", ["hunter2,", "S3cret"]),
+    ],
+)
+def test_what_the_strict_reader_reads_stays(text, read):
+    spans = find_redaction_spans(text, SECRET_PATTERNS)
+    assert [text[s.start : s.end] for s in spans] == read
+
+
+def test_a_group_stepped_over_is_not_read_inside():
+    """Named limit: a `-p` inside a group the walk steps over stays clear."""
+    text = "[mysql, [a, -pHidden], -pS3cret]"
+    spans = find_redaction_spans(text, SECRET_PATTERNS)
+    assert [text[s.start : s.end] for s in spans] == ["S3cret"]
+
+
+def test_a_mark_reads_as_its_placeholder_in_the_list_rule():
+    """The list rule alone covers a text holding a mark where it covers the
+    same text with each mark respelled as a placeholder of its length."""
+    mark = re.compile(_BRACKET_MARK)
+
+    def respelled(text: str) -> str:
+        return mark.sub(lambda m: f"<{m.group(0)[1:-1].replace(':', '_')}>", text)
+
+    texts = [t for t in fuzz(1, 1200)["marked"] if mark.search(t)]
+    differ = [
+        t
+        for t in texts
+        if covered(find_redaction_spans(t, ARGUMENT_LIST_PATTERNS))
+        != covered(find_redaction_spans(respelled(t), ARGUMENT_LIST_PATTERNS))
+    ]
+    assert len(texts) > 500 and differ == [], differ[:3]

@@ -1157,11 +1157,28 @@ _OPEN_COMMAND = (
     (rf"""|{_N}(?:[^\s|;&"'\\]""", rf"""|{_UNPAIRED_QUOTE}|{_N}(?:[^\s|;&"'\\]"""),
     (_N, _N_OPEN),
 )
+#: The open list reader also reads a mark as no bracket of the list (in a
+#: value and at its end: `-pab[REDACTED]cd`, `-p3306[REDACTED]`), steps over a
+#: `-p` element its judge exempts (`-p$(cat /x)`, by the judge's own three
+#: readings) and over one bracket group in an element, a mark included, commas
+#: in it but no nesting (`-u[REDACTED]`, `select a[1,2]`, Java's `[a, b]`).
+_EXEMPT_ELEMENT = (
+    rf"""(?:"-p{_exempt_to('"', _DQ)}|'-p{_exempt_to("'(?!')", _SQ)}"""
+    rf"""|-p{_exempt_to(f"(?={_BARE_END})", _BARE_PART)})"""
+)
+_IN_ELEMENT = r"\[[^\[\]{}\r\n]*+\]|"  # a mark is one too
 _OPEN_LIST = (
+    (_LIST_ELEMENT, rf"(?:{_EXEMPT_ELEMENT}|{_LIST_ELEMENT})"),
     (
         rf"""|{_LN}[^\s,"'\[\]{{}}]""",
-        rf"""|{_LN}(?:[^\s,"'\[\]{{}}]|"(?!(?:{_DQ})*+")|'(?!(?:{_SQ})*+'))""",
+        rf"""|{_LN}(?:{_IN_ELEMENT}[^\s,"'\[\]{{}}]|"(?!(?:{_DQ})*+")|'(?!(?:{_SQ})*+'))""",
     ),
+    (
+        rf"(?:{_LN}[^,\[\]{{}}\r\n])*+)",
+        rf"(?:{_LN}(?:{_IN_ELEMENT}[^,\[\]{{}}\r\n]))*+)",
+    ),
+    (_BARE, rf"(?:{_BRACKET_MARK}|[^\s,\[\]{{}}])++"),
+    (_BARE_END, rf"[ \t]*+(?:(?!{_BRACKET_MARK})[,\[\]{{}}]|(?![^\r\n]))"),
 )
 
 
