@@ -31,7 +31,12 @@ from faultmaven.modules.case.contracts import (
 )
 
 from .fix_verification import CaseIdentity, Content, _dated
-from .needs import NeedsView, NeedView, _truncate_request_text
+from .needs import (
+    _REQUEST_TEXT_RENDER_CAP,
+    NeedsView,
+    NeedView,
+    _truncate_request_text,
+)
 
 # Cap on rendered needs per section to keep token cost bounded. Each
 # rendered need is ~80 chars of header (capped via
@@ -104,9 +109,11 @@ def _render_ask_history(need: NeedView) -> str:
     return f", asked {count}× (last turn {need.last_surfaced_turn})"
 
 
-def _render_need_line(need: NeedView, content) -> tuple[str, str]:
-    """Render one need into (header_line, motivator_line); a need whose text
-    does not read raises."""
+def _render_need_line(
+    need: NeedView, content, width: int, motivators: bool
+) -> tuple[str, ...]:
+    """Render one need into (header_line, motivator_line), the motivator line
+    only with ``motivators``; a need whose text does not read raises."""
     found = content(need.need_id)
     if found is None:
         raise LookupError(f"no text reads for need {need.need_id}")
@@ -117,7 +124,7 @@ def _render_need_line(need: NeedView, content) -> tuple[str, str]:
         f", {need.state.value.upper()}" if need.state != NeedState.PENDING else ""
     )
     header = (
-        f"  - [{need.need_id}] {_truncate_request_text(found.text)} "
+        f"  - [{need.need_id}] {_truncate_request_text(found.text, width)} "
         f"({purpose_label}, {need.priority.value.upper()}{status_suffix}"
         f"{_render_ask_history(need)})"
     )
@@ -130,10 +137,10 @@ def _render_need_line(need: NeedView, content) -> tuple[str, str]:
             if ids
             else "      motivated_by: []"
         )
-    return header, motivator_line
+    return (header, motivator_line) if motivators else (header,)
 
 
-def _render_finding_line(row_id: str, found: Content, label: str) -> str:
+def _render_finding_line(row_id: str, found: Content, label: str, width: int) -> str:
     """Render one confirmed presence-evidence row as a re-check line.
 
     The re-verification checklist (MITIGATION/TREATMENT) is anchored on
@@ -148,7 +155,7 @@ def _render_finding_line(row_id: str, found: Content, label: str) -> str:
     """
     summary = found.text or "(no summary)"
     return (
-        f"  - [{row_id}] {_truncate_request_text(summary)} "
+        f"  - [{row_id}] {_truncate_request_text(summary, width)} "
         f"({label}, established turn {found.established_turn})"
     )
 
@@ -157,6 +164,9 @@ def recheck_checklist(
     outcome: CaseOutcome,
     content: Callable[[str], Optional[Content]],
     fresh: Optional[EvidenceNeedsFresh],
+    *,
+    entries: int = _EVIDENCE_NEEDS_RENDER_CAP,
+    width: int = _REQUEST_TEXT_RENDER_CAP,
 ) -> tuple[str, ...]:
     """The re-verification checklist's lines, or ``()`` with no row: the rows
     a re-check can name in ``rechecks`` and bind to (#1906 D1, the record's
@@ -166,7 +176,8 @@ def recheck_checklist(
     every symptom_evidence row: the model is asked to cite one; ``fresh`` is
     required there, and its absence raises ``ValueError``. The verifying rows
     keep their recorded order; the cause rows and ``fresh``'s are
-    chronological. A row whose text does not read raises."""
+    chronological. A row whose text does not read raises. At most ``entries``
+    rows are shown, each text cut to ``width``; the rest are counted."""
     if outcome.problem.verifying_row_ids:
         problem = outcome.bindable.problem_row_ids
     elif fresh is None:
@@ -200,12 +211,12 @@ def recheck_checklist(
             "is gone):"
         )
     lines.append("")
-    for label, row_id in rows[:_EVIDENCE_NEEDS_RENDER_CAP]:
+    for label, row_id in rows[:entries]:
         found = content(row_id)
         if found is None:
             raise LookupError(f"no text reads for row {row_id}")
-        lines.append(_render_finding_line(row_id, found, label))
-    overflow = len(rows) - _EVIDENCE_NEEDS_RENDER_CAP
+        lines.append(_render_finding_line(row_id, found, label, width))
+    overflow = len(rows) - entries
     if overflow > 0:
         lines.append("")
         lines.append(
@@ -220,8 +231,15 @@ def render_evidence_needs(
     content: Callable[[str], Optional[Content]],
     needs: Callable[[], NeedsView],
     checklist: Optional[Sequence[str]],
+    *,
+    entries: int = _EVIDENCE_NEEDS_RENDER_CAP,
+    width: int = _REQUEST_TEXT_RENDER_CAP,
+    motivators: bool = True,
 ) -> str:
-    """Render the ``<evidence_needs>`` context block.
+    """Render the ``<evidence_needs>`` context block. ``entries``, ``width``
+    and ``motivators`` shape it (at most that many entries per section, each
+    text cut to ``width``, the motivator lines shown or not); the prompt
+    assembly lowers them to fit its cap.
 
     ``needs`` is called only on an INVESTIGATING case. ``checklist`` is
     ``recheck_checklist``'s lines (``()`` outside MITIGATION and TREATMENT),
@@ -386,8 +404,7 @@ def render_evidence_needs(
     out_rest = [n for n in outstanding if n.need_id not in _surfaced_causal_ids]
     out_rest.sort(key=lambda n: _PRIORITY_ORDER[n.priority])
     out_rendered = (
-        out_reserved
-        + out_rest[: max(0, _EVIDENCE_NEEDS_RENDER_CAP - len(out_reserved))]
+        out_reserved[:entries] + out_rest[: max(0, entries - len(out_reserved))]
     )
     out_rendered.sort(key=lambda n: _PRIORITY_ORDER[n.priority])
     # Overflow = needs dropped by the render cap PLUS causal needs the surface cap
@@ -410,7 +427,7 @@ def render_evidence_needs(
         lines.append("Outstanding needs (data to look for in uploads):")
         lines.append("")
         for need in out_rendered:
-            lines.extend(_render_need_line(need, content))
+            lines.extend(_render_need_line(need, content, width, motivators))
         if out_overflow > 0:
             lines.append("")
             lines.append(
@@ -427,9 +444,9 @@ def render_evidence_needs(
         # which asks still reach the user.
         lines.extend(_EXHAUSTED_SECTION_HEADER)
         lines.append("")
-        for need in exhausted[:_EVIDENCE_NEEDS_RENDER_CAP]:
-            lines.extend(_render_need_line(need, content))
-        exhausted_overflow = max(0, len(exhausted) - _EVIDENCE_NEEDS_RENDER_CAP)
+        for need in exhausted[:entries]:
+            lines.extend(_render_need_line(need, content, width, motivators))
+        exhausted_overflow = max(0, len(exhausted) - entries)
         if exhausted_overflow > 0:
             lines.append("")
             lines.append(

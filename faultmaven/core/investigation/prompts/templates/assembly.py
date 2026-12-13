@@ -825,6 +825,7 @@ _RESERVE_KEYS = (
     "exclusions",
     "fix_verification",
     "hypotheses",
+    "evidence_needs",
     "user_message",
     "kb_lookup",
 )

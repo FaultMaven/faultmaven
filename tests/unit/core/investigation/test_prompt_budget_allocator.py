@@ -367,7 +367,6 @@ _VARIABLE_KEYS = (
     "investigation_journal",
     "working_conclusion",
     "kb_results",
-    "evidence_needs",
     "entity_highlights",
 )
 
@@ -387,6 +386,7 @@ def _allocate(budget, **variable):
         feedback_str="",
         exclusions_str="",
         hypothesis_str="",
+        evidence_needs_str="",
     )
     sections = dict(
         evidence_str="",
@@ -395,7 +395,6 @@ def _allocate(budget, **variable):
         journal_str="",
         conclusion_str="",
         kb_str="",
-        evidence_needs_str="",
         entity_highlights_str="",
     )
     sections.update(variable)
@@ -440,16 +439,14 @@ def test_a_non_empty_section_allotted_two_tokens_or_fewer_is_marked(room):
         conclusion_str="CONCLUSION " * 50,
         kb_str="KB " * 50,
         entity_highlights_str="ENTITY " * 50,
-        # evidence_needs left empty: nothing existed, so nothing is marked.
     )
-    marked = [k for k in _VARIABLE_KEYS if k != "evidence_needs"]
+    marked = list(_VARIABLE_KEYS)
     # The journal keeps its element around the marker, so a dropped journal
     # does not read as an absent one (#3322).
     want = {k: _SECTION_DROPPED_MARKER for k in marked}
     want["investigation_journal"] = _JOURNAL_DROPPED
     for key in marked:
         assert ctx[key] == want[key], (key, ctx[key])
-    assert ctx["evidence_needs"] == ""
     # Charged honestly: every marker is counted, even past the budget.
     assert budget.used_tokens == reserve_tokens + sum(_count(m) for m in want.values())
 

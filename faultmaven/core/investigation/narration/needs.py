@@ -31,13 +31,13 @@ from faultmaven.modules.case.contracts import (
 _REQUEST_TEXT_RENDER_CAP = 120
 
 
-def _truncate_request_text(text: str) -> str:
-    """Truncate ``request_text`` for rendering only — full text stays in
-    the DB. Adds a single-char ellipsis when truncation actually
+def _truncate_request_text(text: str, width: int = _REQUEST_TEXT_RENDER_CAP) -> str:
+    """Truncate ``request_text`` to ``width`` for rendering only — full text
+    stays in the DB. Adds a single-char ellipsis when truncation actually
     occurs so the LLM knows the surfaced line is partial."""
-    if len(text) <= _REQUEST_TEXT_RENDER_CAP:
+    if len(text) <= width:
         return text
-    return text[: _REQUEST_TEXT_RENDER_CAP - 1].rstrip() + "…"
+    return text[: width - 1].rstrip() + "…"
 
 
 @dataclass(frozen=True)
