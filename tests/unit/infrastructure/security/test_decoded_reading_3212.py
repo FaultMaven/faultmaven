@@ -312,6 +312,29 @@ def test_a_decoded_chain_past_the_rounds_redacts_its_lines_whole(monkeypatch):
     assert [(s.start, s.end) for s in spans] == [(0, text.index("\n"))]
 
 
+def test_a_chain_adding_two_spans_a_round_past_the_rounds_is_redacted(monkeypatch):
+    """The same cap, with two spans added in each round: the spans still
+    growing are ordered by their candidates (a ``RedactionSpan`` has no
+    order), and every line they touch is redacted whole."""
+    text = 'token=\\"x\\" ' + "a " * 30 + "\nnext line " + "b " * 30
+    second = text.index("\n") + 12
+    calls = []
+
+    def chain(view, patterns, level):
+        calls.append(level)
+        at = 12 + 2 * len(calls)
+        return [
+            (second + 2 * len(calls), -(second + 2 * len(calls) + 1), 0, "TOKEN", True),
+            (at, -(at + 1), 0, "TOKEN", True),
+        ]
+
+    monkeypatch.setattr(secret_patterns, "_decoded_candidates", chain)
+    spans = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert calls == [0] * secret_patterns._MAX_MASKED_ROUNDS
+    held = {i for s in spans for i in range(s.start, s.end)}
+    assert held >= {i for i, c in enumerate(text) if c != "\n"}
+
+
 def test_past_the_levels_a_text_is_read_raw():
     """``_DECODED_LEVELS`` (4): a secret five levels deep is read as main reads
     it, which is not at all."""

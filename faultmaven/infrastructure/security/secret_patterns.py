@@ -2488,7 +2488,7 @@ def _find(
         view = _masked(text, spans)
     else:  # still adding: the lines it touched, whole, as ``_settle`` fails
         if level == 0:
-            grew = sorted(RedactionSpan(c[0], -c[1], c[3]) for c in added)
+            grew = [RedactionSpan(c[0], -c[1], c[3]) for c in sorted(added)]
             spans = _whole_lines(text, spans, grew, candidates)
     return _typed_as(spans, raw)
 
