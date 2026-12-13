@@ -291,16 +291,17 @@ Per-section policies:
   The journal is narrative, and a durable fact is typed: the audit is
   `investigation-journal.md` §"Durable facts are typed".
 - **Investigation journal** — the narrative entries, capped at what the
-  standing facts leave of the journal cap, so the two together never exceed
-  it. A cut keeps whole entries in `journal_keep_order`
+  standing facts leave of the journal cap, so the two together stay within
+  it (a dropped journal's marker, about a dozen tokens, is charged to the
+  margin). A cut keeps whole entries in `journal_keep_order`
   (`context_builder/assembly.py`; `decision`/`finding`/`ruled_out`, then
   milestones, each newest first) up to the first that does not fit, in turn order
   after a `[... N entries omitted ...]` line. The cut keeps no whole entry when
   the first in keep order does not fit (even if a smaller, lower-ranked entry
   would have), or when the recount of the full render pops every entry; the
-  newest end of the turn-ordered journal is then kept as a fragment
-  (`keep="tail"`). An allotment too small for any fragment leaves only a
-  marker (INV-4), kept inside the `<investigation_journal>` element so a
+  newest end of the turn-ordered journal is then kept as a fragment inside
+  its element, the delimiters reserved first (`_journal_tail`). An allotment
+  too small for any fragment leaves only a marker (INV-4), kept inside the `<investigation_journal>` element so a
   dropped journal never reads as an absent one (#3322). The high-signal types rank first because
   re-treading dead ends is exactly what the journal exists
   to prevent. The allotment can be lower when evidence and conversation take
@@ -492,7 +493,9 @@ chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
 
 At the shipped default the largest rendering leaves about 4.3K tokens beside
-it, of which the worst stored turn's reserve takes about 2.3K. A long
+it. The worst stored turn's reserve takes about 2.3K, and the standing facts,
+reserved since #3413, up to about 0.85K more on stored cases (1.5K at the
+journal cap): about 3.2K together, at most. A long
 user message gives way before the case does (§6); a turn whose reserve still
 passes that reaches the fallback at the default. Growth is held by
 `test_template_size_pin.py`, which pins each rendering under a ceiling and ties

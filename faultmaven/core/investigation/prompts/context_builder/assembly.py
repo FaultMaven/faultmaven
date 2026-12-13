@@ -513,13 +513,37 @@ def standing_facts_block(journal: list, cap: int, budget: "TokenBudget") -> str:
     here, or what the user said of their constraints and answers, so it is cut
     by its own bound alone, never by another section: the journal cap, whose
     remainder is the narrative journal's. Past the cap, whole entries newest
-    first, with the journal's omission marker.
+    first, with the journal's omission marker; when not one fits, the marker
+    alone, so a cut section never reads as an absent one.
     """
     standing = [e for e in journal if e.entry_type in STANDING_JOURNAL_TYPES]
     whole = _render_entries("standing_facts", standing)
     if not whole or budget.count(whole) <= cap:
         return whole
-    return _cut_entries("standing_facts", standing, cap, budget)
+    return _cut_entries("standing_facts", standing, cap, budget) or (
+        f"<standing_facts>\n[... {len(standing)} entries omitted ...]\n"
+        "</standing_facts>"
+    )
+
+
+_JOURNAL_OPEN = "<investigation_journal>\n"
+_JOURNAL_CLOSE = "</investigation_journal>"
+
+
+def _journal_tail(text: str, alloc: int, budget: "TokenBudget") -> str:
+    """The newest end of a rendered journal no whole entry of which fits,
+    inside its element: the delimiters are reserved first, so the fragment
+    never loses its opening tag; ``_JOURNAL_DROPPED`` when no body fits."""
+    body = text[len(_JOURNAL_OPEN) : -len(_JOURNAL_CLOSE)]
+    room = alloc - budget.count(_JOURNAL_OPEN) - budget.count(_JOURNAL_CLOSE)
+    kept = (
+        budget._truncate_to(body, room, keep="tail")
+        if room > _SILENT_DROP_MAX_TOKENS
+        else ""
+    )
+    if not kept:
+        return _JOURNAL_DROPPED
+    return f"{_JOURNAL_OPEN}{kept.rstrip(chr(10))}\n{_JOURNAL_CLOSE}"
 
 
 def _evidence_fraction() -> float:
@@ -827,10 +851,10 @@ def _allocate_sections(
             rendered = ""
         elif size <= alloc:
             rendered = text
-        elif key == "investigation_journal" and (
-            cut := _cut_journal(narrative, alloc, budget)
-        ):
-            rendered = cut
+        elif key == "investigation_journal":
+            rendered = _cut_journal(narrative, alloc, budget) or _journal_tail(
+                text, alloc, budget
+            )
         else:
             if key == "evidence":
                 # Unreachable while the renderer fits the block to
@@ -840,14 +864,10 @@ def _allocate_sections(
                     size,
                     alloc,
                 )
-            # The journal is recency-ordered (oldest anchors first, newest last)
-            # and is anti-amnesia memory: under hard truncation keep the TAIL so
-            # the most-recent decisions/findings/blockers survive — dropping the
-            # newest (the default keep="head") is exactly wrong here. The other
-            # variable sections (KB, tool results) are rank-ordered best-first, so
-            # keep="head" is correct for them.
-            keep = "tail" if key == "investigation_journal" else "head"
-            rendered = budget._truncate_to(text, alloc, keep=keep)
+            # The variable sections cut here (KB, tool results, entity
+            # highlights) are rank-ordered best-first, so the head is kept; the
+            # journal keeps its newest end above (``_journal_tail``).
+            rendered = budget._truncate_to(text, alloc, keep="head")
             # A fenced section loses its CLOSING delimiter and its terminator
             # to head truncation, which reopens #1217 downstream of every
             # check that would have caught it — see :func:`reseal`. Re-closing
@@ -1545,8 +1565,11 @@ def build_investigation_context(
     # 5a. Investigation Journal (durable long-term memory)
     # Compact, append-only record of key findings, decisions, and context.
     journal_str = _render_journal(narrative_journal(case.investigation_journal or []))
-    standing_str = standing_facts_block(
-        case.investigation_journal or [], _journal_cap(), budget
+    # Reserved only where the template renders it (the investigating one).
+    standing_str = (
+        standing_facts_block(case.investigation_journal or [], _journal_cap(), budget)
+        if case.state == CaseState.INVESTIGATING
+        else ""
     )
 
     # 5b. Working Conclusion (durable case-level understanding), reserved

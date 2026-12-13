@@ -22,8 +22,10 @@ from faultmaven.core.investigation.milestone_engine.statement_revision import (
 from faultmaven.core.investigation.problem_status import decline_revision
 from faultmaven.core.investigation.prompts.context_builder import assembly
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
+    _JOURNAL_DROPPED,
     _journal_cap,
     build_investigation_context,
+    standing_facts_block,
 )
 from faultmaven.core.investigation.prompts.context_builder.budget import TokenBudget
 from faultmaven.core.investigation.prompts.templates.assembly import (
@@ -36,6 +38,7 @@ from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
 from faultmaven.core.investigation.schemas import JournalEntryOutput
 from faultmaven.modules.case.contracts import (
     AnswerVia,
+    CaseState,
     Hypothesis,
     HypothesisCategory,
     HypothesisGenerationMode,
@@ -177,7 +180,34 @@ def test_standing_facts_past_the_cap_keep_the_newest_whole():
         r"<standing_facts>\n\[\.\.\. \d+ entries omitted \.\.\.\]", standing
     )
     assert "CHG-0080" in standing and "CHG-0001" not in standing
-    assert count(standing) + count(ctx["investigation_journal"]) <= _journal_cap()
+    # The narrative journal has what is left, inside its element: a fragment
+    # under its opening tag, or the drop marker (charged to the margin).
+    journal = ctx["investigation_journal"]
+    assert journal.startswith("<investigation_journal>\n")
+    assert journal == _JOURNAL_DROPPED or (
+        count(standing) + count(journal) <= _journal_cap()
+    )
+
+
+def test_standing_facts_none_of_which_fits_render_the_marker():
+    """A cut section never reads as an absent one: the change question's rule
+    treats an absent <standing_facts> as grounds to ask."""
+    journal = [JournalEntry(turn=1, entry_type="blocker", content="x " * 99)]
+
+    rendered = standing_facts_block(journal, 5, TokenBudget(10**6))
+
+    assert rendered == (
+        "<standing_facts>\n[... 1 entries omitted ...]\n</standing_facts>"
+    )
+
+
+def test_a_case_outside_investigating_reserves_no_standing_facts():
+    """Only the investigating template renders the section, so no other state
+    spends the reserve on it."""
+    case = _long_case()
+    object.__setattr__(case, "state", CaseState.CLOSED)
+
+    assert _ctx(case)["standing_facts"] == ""
 
 
 def test_the_refusal_survives_the_turn_it_was_cut_on():

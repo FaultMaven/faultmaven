@@ -170,10 +170,16 @@ def _long_journal(case) -> None:
 
 async def test_a_decline_with_no_offer_survives_the_journal_cut():
     """Refused before any offer: recorded, rendered on a prompt whose journal
-    is cut, and held by the fallback."""
+    is cut and holds no entry of the decline, and held by the fallback. The
+    record is the typed field, never a journal entry: a user_context entry
+    renders whole in <standing_facts> (#3413), so the entry is removed here to
+    keep the typed field the only source."""
     eng, (case, _shown) = _engine(), _pending()
     case.proposed_actions.clear()
     _long_journal(case)
+    case.investigation_journal = [
+        e for e in case.investigation_journal if e.entry_type != "user_context"
+    ]
     meta = await _turn(eng, case, 70, relief="declined")
 
     assert case.progress.relief_declined_in_turn == 70

@@ -149,9 +149,11 @@ async def test_a_blocker_written_on_turn_one_is_in_turn_twos_journal_block(
     )
 
     second_prompt = _prompt(engine.generator.generate_structured_output.await_args)
-    _, opened, rest = second_prompt.partition("<investigation_journal>")
-    assert opened, "turn 2's prompt has no <investigation_journal> block"
-    assert BLOCKER in rest.partition("</investigation_journal>")[0]
+    # A blocker is a standing entry: it renders in <standing_facts> (#3413).
+    # Keyed on the element's own first line; the rule prose names the tag too.
+    _, opened, rest = second_prompt.partition("<standing_facts>\n")
+    assert opened, "turn 2's prompt has no <standing_facts> block"
+    assert BLOCKER in rest.partition("</standing_facts>")[0]
 
 
 async def test_a_statement_revision_replay_does_not_append_the_entry_again(
