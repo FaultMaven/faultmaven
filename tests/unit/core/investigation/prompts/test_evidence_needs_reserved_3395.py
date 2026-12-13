@@ -289,7 +289,7 @@ class _Prompts:
         monkeypatch.setattr(cb, "_allocate_sections", spy_allocate)
         monkeypatch.setattr(tp, "get_fallback_prompt_for_case", spy_fallback)
 
-    def at(self, make, target: int) -> str | None:
+    def at(self, make, target: int, message: str = "why is it slow?") -> str | None:
         """The prompt at ``target`` when the main template was emitted."""
         from faultmaven.core.investigation.prompts.templates.assembly import (
             get_prompt_for_case,
@@ -302,7 +302,7 @@ class _Prompts:
         self._mp.setattr(self._settings.model_context, "prompt_target_tokens", target)
         self.seen.clear()
         prompt = get_prompt_for_case(
-            make(), "why is it slow?", provider_name=PROVIDER, model_name=MODEL
+            make(), message, provider_name=PROVIDER, model_name=MODEL
         )
         return None if self.seen.get("fallback") else prompt
 

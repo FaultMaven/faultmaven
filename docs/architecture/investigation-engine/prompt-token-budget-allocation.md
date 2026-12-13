@@ -380,6 +380,11 @@ exceeding the hard limit).
   rebuilds the assembly with its cap lowered to what leaves that room (a
   lower rung, or the bare marker when none fits), and falls back only when
   the turn is starved without it too (§7).
+- **`user_message`** gives way next: still starved, the backstop cuts the
+  message in place to what closes the deficit, while it keeps at least the
+  fallback's 500 characters, and logs `prompt_message_gave_way`. The fallback
+  would drop the case's evidence, conversation and KB and cut the message to
+  500 characters anyway.
 - **Template skeleton** is measured each turn, not cached: format the active
   template with empty section placeholders and token-count it. Caching by
   (state, stage, knowledge_query) is unsafe — the DIAGNOSIS skeleton also varies

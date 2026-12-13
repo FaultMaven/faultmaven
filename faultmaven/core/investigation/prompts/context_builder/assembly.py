@@ -1167,12 +1167,14 @@ def build_investigation_context(
     narration_fold: Optional[NarrationFold] = None,
     gathered_results: Sequence[str] = (),
     evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
+    user_message_cap: Optional[int] = None,
 ) -> Dict[str, str]:
     """
     Gather and format context elements within token budget.
 
-    ``evidence_needs_cap`` is the ``<evidence_needs>`` block's cap; the
-    starvation backstop lowers it so the block gives way before the case does.
+    ``evidence_needs_cap`` is the ``<evidence_needs>`` block's cap, and
+    ``user_message_cap`` lowers the user message's below its setting; the
+    starvation backstop lowers them so each gives way before the case does.
 
     ``gathered_results`` is the text of each result the tool loop's finding
     tools returned before tool calling failed, rendered as
@@ -1245,7 +1247,10 @@ def build_investigation_context(
     # The user-message cap runs BEFORE the fence, never after: capping a
     # rendered element would cut its closing delimiter and its terminator.
     capped_user = _cap_text_tokens(
-        user_message_safe, _user_message_cap(), provider_name, model_name
+        user_message_safe,
+        min(_user_message_cap(), user_message_cap or _user_message_cap()),
+        provider_name,
+        model_name,
     )
 
     # Determine token budget (Gap #6: Provider-Specific Limits)

@@ -47,7 +47,7 @@ from .blocks import (
     unseen_text_rule,
 )
 from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block
-from .fallback import get_fallback_prompt_for_case
+from .fallback import _FallbackCaps, get_fallback_prompt_for_case
 from .inquiry import (
     INQUIRY_TEMPLATE,
     inquiry_knowledge_help,
@@ -821,6 +821,10 @@ def _budgeted_prompt(
     )
 
 
+#: What the message's own fence and cut marker cost beyond its text, so the
+#: cap that closes the deficit closes it once the message is re-rendered.
+_MESSAGE_GIVE_WAY_SLACK = 64
+
 _RESERVE_KEYS = (
     "identity",
     "core_context",
@@ -912,6 +916,21 @@ def _assemble_allocated(
         prompt = render(ctx)
         total = count(prompt)
         variable_room = target - template_overhead - reserve_tokens - margin
+    message = count(ctx.get("user_message") or "")
+    # Then a long message, cut in place, while it keeps at least what the
+    # fallback would give it: the fallback drops the case and cuts it anyway.
+    keep = message - (min_viable - variable_room) - _MESSAGE_GIVE_WAY_SLACK
+    if variable_room < min_viable and keep * 4 >= _FallbackCaps().user_message:
+        build_ctx = functools.partial(build_ctx, user_message_cap=keep)
+        ctx = build_ctx(target)
+        section_sum, reserve_tokens = _measure(ctx)
+        prompt = render(ctx)
+        total = count(prompt)
+        variable_room = target - template_overhead - reserve_tokens - margin
+        logger.warning(
+            "prompt_message_gave_way",
+            extra={"case_id": case.case_id, "user_message_cap": keep},
+        )
     if variable_room < min_viable:
         fb = get_fallback_prompt_for_case(
             case,
