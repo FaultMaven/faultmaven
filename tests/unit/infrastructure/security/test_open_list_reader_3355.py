@@ -1,7 +1,8 @@
 """#3355 step B2: the open list reader (``_OPEN_LIST`` in
 ``secret_patterns.py``) reads a mark as no bracket of the list, steps over a
-`-p` element its judge exempts, and over one bracket group. Main's strict
-reader stops its walk at each, and a later `-p` goes unread. The open reading
+`-p` element its judge exempts. Main's strict reader stops its walk at both,
+and a later `-p` goes unread. Any other bracket outside a quoted element is the
+list's own, so the open list ends where the strict one ends. The open reading
 only adds to the strict one (``_joined``), so these are gains. Each row at
 JSON depths 0-2, in both pattern sets.
 """
@@ -51,9 +52,6 @@ _ROWS = {
             "-p[REDACTED]",
             "db[REDACTED:ip]",
             "-p$(cat /x)[REDACTED]",
-            "[a]",
-            "-e, select a[1,2]",
-            "[a, b]",
         )
     },
     '["mysql", "-p3306", "-pS3cret"]': ["S3cret"],
@@ -61,21 +59,30 @@ _ROWS = {
     "[mysql, -p$(cat /x), -p3306, -uroot, -pS3cret, -pOther]": ["S3cret", "Other"],
     "[mysql, -pab[REDACTED]cd]": ["ab[REDACTED]cd"],
     "[mysql, -p[REDACTED]S3cret]": ["[REDACTED]S3cret"],
-    "command=[mysql, -uroot, -e, select a[1] from t, -pS3cret]": ["S3cret"],
-    # Controls: marks alone. Named limits: a second list on the line is a
-    # list of its own, and a group does not nest.
+    # Controls: marks alone.
     "[mysql, -p[REDACTED]]": [],
     "[mysql, -p[REDACTED:password], -uroot]": [],
+    # Named limits: a bracket that is not a mark's ends the walk, as on main,
+    # and a second list on the line is a list of its own.
+    "[mysql, [a], -pS3cret]": [],
+    "[mysql, [a, b], -pS3cret]": [],
+    "[mysql, -e, select a[1,2], -pS3cret]": [],
+    "[mysql, -e, select a[1] from t, -pS3cret]": [],
+    "[mysql, a[b[c]], -pS3cret]": [],
     "[mysql, -ptrue] [x, -pS3cret]": [],
     "[mysql, -e, x] and [y, -pS3cret]": [],
-    "[mysql, a[b[c]], -pS3cret]": [],
-    # A group holds no quote, so an unclosed `[` takes no other string's text,
-    # and commas only when it ends its element, so it takes no list's `]`.
+    # So an unclosed `[` takes neither the list's `]` nor another string's text
+    # (#3412's reviews).
     '{"a": "[mysql, x[", "b": "], -pS3cret"}': [],
     "{'a': '[mysql, x[', 'b': '], -pS3cret'}": [],
     "[mysql, a[1, b] then later, -proxy on": [],
     "args=[mysql, x[0, y]  # see note, -prefix stuff": [],
-    "[mysql, -e, select a[1,2] from t, -pS3cret]": [],
+    "I ran [mysql, x[0, y], and it failed, -pretty much": [],
+    "f([mysql, x[0, y], check=True, -preserve)": [],
+    "cmd=[mysql, x[0, y], user=bob, -pid=42": [],
+    "[mysql, x[0] then later, -proxy on": [],
+    "[mysql, a[1 b] then later, -proxy on": [],
+    "`[mysql, x[0` and `y], -pS3cret`": [],
 }
 _CASES = [(row, n, d) for row in _ROWS for n in _SETS for d in range(3)]
 
@@ -103,11 +110,39 @@ def test_what_the_strict_reader_reads_stays(text, read):
     assert [text[s.start : s.end] for s in spans] == read
 
 
-def test_a_group_stepped_over_is_not_read_inside():
-    """Named limit: a `-p` inside a group the walk steps over stays clear."""
-    text = "[mysql, [a, -pHidden], -pS3cret]"
+def test_a_nested_list_is_its_own_list():
+    """Named limit: the inner list reads its own `-p`, and the outer walk
+    stops at the inner list's bracket."""
+    text = "[mysql, [mysql, -p3306, -pA], -pB]"
     spans = find_redaction_spans(text, SECRET_PATTERNS)
-    assert [text[s.start : s.end] for s in spans] == ["S3cret"]
+    assert [text[s.start : s.end] for s in spans] == ["A"]
+
+
+@pytest.mark.parametrize(
+    "text,twin",
+    [
+        # A stepped-over exempt element reads as main reads a `-u` element:
+        # a bare element runs across a quote to the next comma.
+        (
+            '{"[mysql, -p$(cat x": "y), -pS3cret"}',
+            '{"[mysql, -u$(cat x": "y), -pS3cret"}',
+        ),
+        (
+            "{'[mysql, -p$(cat x': 'y), -pS3cret'}",
+            "{'[mysql, -u$(cat x': 'y), -pS3cret'}",
+        ),
+        # And an element holding a mark as one without, an escaped quote after it too.
+        (
+            r"{\"a\": \"[mysql, -u[REDACTED]\", \"b\": \"z, -pS3cret\"}",
+            r"{\"a\": \"[mysql, -uroot\", \"b\": \"z, -pS3cret\"}",
+        ),
+    ],
+)
+def test_what_the_open_reader_adds_main_reads_on_the_twin(text, twin):
+    for patterns in _SETS.values():
+        read = [text[s.start : s.end] for s in find_redaction_spans(text, patterns)]
+        main = [twin[s.start : s.end] for s in find_redaction_spans(twin, patterns)]
+        assert read == main != []
 
 
 def test_a_mark_reads_as_its_placeholder_in_the_list_rule():
