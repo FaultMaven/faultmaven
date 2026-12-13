@@ -604,8 +604,12 @@ signal, and a sweep would revoke the wall: the verification-status rollup
 and the close record would lose it, and the next repeat of the refused ask
 would mint a fresh need that reaches the user again. An inferred wall with
 no motivator is in no candidate's rollup and nothing else ends it, so the
-sweep retires it like any silent inferred need. A wall renders nowhere in
-`<evidence_needs>`, including the "STOPPED surfacing" section (§10.5).
+sweep retires it like any silent inferred need; the close record, which reads
+any outstanding `UNOBTAINABLE` causal need, shows it only until then. A wall
+renders nowhere in `<evidence_needs>`, including the "STOPPED surfacing"
+section (§10.5), so the model holds no id for it: a reversal ("the data is
+available now") arrives as a fresh need, and the old wall stands until its
+motivators go terminal.
 
 ### 7.3 No Path Backstop (unified flow)
 

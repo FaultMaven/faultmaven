@@ -633,7 +633,9 @@ def sweep_silent_inferred_needs(case: Case, current_turn: int) -> int:
     ends by fulfilment, by the model's own revision or supersede, or when every
     motivator goes terminal (``_sweep_needs_for_terminal_hypotheses``). A wall
     with no motivator is in no candidate's rollup and has no terminator, so it
-    is swept like any silent inferred need.
+    is swept like any silent inferred need. The close record reads any
+    outstanding UNOBTAINABLE causal need, so such a wall appears there only
+    until the sweep retires it, as before #3413.
 
     Silence, not age, is the trigger — a need still being SURFACED stays, however
     old, and one that stopped reaching the user goes, however recently created.
