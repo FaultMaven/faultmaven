@@ -995,7 +995,7 @@ def test_a_scalar_of_any_type_is_read_as_it_prints(value):
 def test_the_grammar_reads_an_aliased_value_once(monkeypatch):
     read = []
 
-    def counted(text, patterns):
+    def counted(text, patterns, *more):
         read.append(text)
         return find(text, patterns)
 
@@ -1067,7 +1067,7 @@ def _counted(monkeypatch) -> list[str]:
     read: list[str] = []
     find = config_extractor.find_redaction_spans
 
-    def counted(text, patterns):
+    def counted(text, patterns, *more):
         read.append(text)
         return find(text, patterns)
 

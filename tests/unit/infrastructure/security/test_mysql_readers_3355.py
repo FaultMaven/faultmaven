@@ -13,11 +13,11 @@ unpaired quote, and two rows an earlier in-place cut lost (#3379's review,
 findings 1 and 8). Each is read, and reads the same twice, at JSON depths
 0-2 in both sets.
 
-The open reading is gated on a client's name where a reader can start, in
-any text the strict reading read, a masked view's decoding included
-(``_client_read``), and a text that may hold one at any level
-(``_may_name_a_client``) is charged twice in ``read_units`` (#3392's
-review)."""
+The strict reading tries each strict reader's open twin where it tries the
+reader (``_scans``), and the open reading runs only where the two read a
+text differently. A caller's ``twice`` is asked before that second reading,
+so the extractor charges a text twice exactly where it is read twice
+(#3392's review)."""
 
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ import hashlib
 import itertools
 import json
 import re
-import string
 
 import pytest
 
@@ -209,7 +208,7 @@ def test_a_strict_reader_edited_by_one_character_is_not_mains():
     assert _strict_readers(patterns) != _MAINS_READERS["secret"]
 
 
-# --- the gate: a client's name in any text the strict reading read ----------
+# --- the gate: each strict reader's twin, tried where the reader is ---------
 
 #: A client spelled with a `\u` escape is a client's name only in the
 #: decoded literal: here at depth 1, and wrapped once and twice more.
@@ -292,9 +291,10 @@ def _built(spelled: str, escape: str, builder: str) -> str:
     return _wrapped(_cmd(spelled), 1).replace("\\" + escape, builder)
 
 
-#: One row per group of characters a `\u` escape can write to spell a
-#: client's name a level down (``_CLIENT_ESCAPE_CHARS``). No row holds a
-#: reader's start as written, and the strict reading leaves `S3cret`.
+#: A client's name a `\u` escape spells a level down, by what the escape
+#: writes: a letter, as matched case-blind, or a character that builds an
+#: escape. No row names a client as written, and the strict reading leaves
+#: `S3cret`.
 _ESCAPE_ROWS = {
     "client letter": _cmd("\\u006dysql"),
     "upper-case letter": _cmd("\\u004dYSQL.EXE"),
@@ -306,9 +306,8 @@ _ESCAPE_ROWS = {
     "hex digit": _built("\\u006dysql", "\\u006d", "\\\\u00\\u0036d"),
     "hex letter": _built("mysq\\u006c", "\\u006c", "\\\\u006\\u0063"),
 }
-#: One row per start a reader has, as written (``_CLIENT_START``'s first
-#: arm, and its second arm's `\`-newline), and per escape that completes one
-#: at a decoded level (its second arm).
+#: One row per start a reader has, as written and as an escape completes one
+#: at a decoded level. The strict reading leaves `S3cret` on each.
 _START_ROWS = {
     "blank": "mysql -p3306 -pS3cret",
     "tab": "mysql\t-p3306 -pS3cret",
@@ -325,35 +324,76 @@ _START_ROWS = {
     "escaped quote": _cmd('mysql\\"<x.sql'),
     "escaped backslash-newline": _cmd("mysql\\\\\\n"),
 }
-#: Where no reader starts: a URL scheme, a daemon, a host name.
-_NOT_A_START = [
+#: Where both parses read alike: a URL scheme, a daemon, a host or container
+#: name, prose, a JSON value and a command with no unpaired quote (#3392's
+#: review, findings 2 and 4).
+_READ_ONCE = [
     "Database: mysql://user1:pass1@server1.local/db",
     "mysqld started",
     "host mysql.local up",
+    "MySQL server has gone away; password=hunter2",
+    "ssh root@mysql uptime",
+    "docker run --name=mysql -d x",
+    "kubectl logs app-mysql -f",
+    "host db.mysql is up",
+    '{"engine":"mysql"}',
+    "restarting mysql now",
+    "mysql -u root -pS3cret db",
 ]
-#: The review's overcharge text: client-free JSON whose `\u00e9` (`é`) is
-#: a `\u` escape beside escaped quotes. Main charges it 151,992 units.
-_ESCAPED_NON_ASCII = _wrapped(
-    json.dumps(
-        {
-            "msg": "<b>café</b> password=hunter2 " + "lorem ipsum " * 1400,
-            "q": 'say "hi"',
-        }
+#: Client-free JSON whose `\u` escapes sit beside escaped quotes: `é`, and
+#: Turkish letters a case-blind match folds into `mysql` (finding 3).
+_ESCAPED_NON_ASCII = {
+    "é": _wrapped(
+        json.dumps(
+            {
+                "msg": "<b>café</b> password=hunter2 " + "lorem ipsum " * 1400,
+                "q": 'say "hi"',
+            }
+        ),
+        1,
     ),
-    1,
+    "Turkish": _wrapped(
+        json.dumps(
+            {
+                "msg": "<b>kullanıcı İstanbul</b> password=hunter2 "
+                + "lorem ipsum " * 1400,
+                "q": 'say "hi"',
+            }
+        ),
+        1,
+    ),
+}
+_SAMPLE = (
+    _GATE_SAMPLE
+    + list(_ESCAPE_ROWS.values())
+    + list(_START_ROWS.values())
+    + _READ_ONCE
+    + list(_ESCAPED_NON_ASCII.values())
+    + ["x=" + "mysql" * 50]
 )
+
+
+def _forced_open(monkeypatch) -> None:
+    """Every reading parts before it starts: the open reading always runs."""
+    real = secret_patterns._reading
+
+    def parted(text, patterns):
+        if getattr(secret_patterns._KEPT, "parted", None) is False:
+            secret_patterns._KEPT.parted = True
+        return real(text, patterns)
+
+    monkeypatch.setattr(secret_patterns, "_reading", parted)
 
 
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_the_gate_changes_no_result(name, monkeypatch):
-    """Each sample text reads as with the gate forced open; on some, the
+    """Each sample text reads as with the open reading forced; on some, the
     open reading adds to the strict one, so the gate is not idle."""
     patterns = _SETS[name]
-    sample = _GATE_SAMPLE + list(_ESCAPE_ROWS.values()) + list(_START_ROWS.values())
-    gated = {text: find_redaction_spans(text, patterns) for text in sample}
+    gated = {text: find_redaction_spans(text, patterns) for text in _SAMPLE}
     assert any(secret_patterns._reading(t, patterns) != s for t, s in gated.items())
-    monkeypatch.setattr(secret_patterns, "_client_read", lambda _text: True)
-    differ = [t for t in sample if find_redaction_spans(t, patterns) != gated[t]]
+    _forced_open(monkeypatch)
+    differ = [t for t in _SAMPLE if find_redaction_spans(t, patterns) != gated[t]]
     assert differ == []
 
 
@@ -367,116 +407,20 @@ def _covers_s3cret(text: str, find) -> bool:
 @pytest.mark.parametrize("group", sorted(_ESCAPE_ROWS))
 def test_each_escape_that_can_spell_a_client_is_read(group):
     text = _ESCAPE_ROWS[group]
-    assert not secret_patterns._CLIENT_START.search(text)
+    assert not re.search("mysql|mariadb", text, re.IGNORECASE)
     assert not _covers_s3cret(text, secret_patterns._reading)
     assert _covers_s3cret(text, find_redaction_spans)
 
 
-def test_the_escape_set_is_the_client_letters_case_blind_and_the_builders():
-    """The letters of the names ``_CLIENT_START`` reads, each with what it
-    matches case-blind, and the characters that build an escape."""
-    names = re.search(r"\|\(\?:([a-z|]+)\)", secret_patterns._CLIENT_START.pattern)
-    letter = re.compile("[%s]" % names.group(1).replace("|", ""), re.IGNORECASE)
-    folded = {chr(c) for c in range(0x110000) if letter.fullmatch(chr(c))}
-    builders = {"\\", "u"} | set(string.hexdigits)
-    assert set(secret_patterns._CLIENT_ESCAPE_CHARS) == folded | builders
-
-
 @pytest.mark.parametrize("start", sorted(_START_ROWS))
-def test_each_start_a_reader_has_opens_the_gate(start):
+def test_each_start_a_reader_has_is_read(start):
     text = _START_ROWS[start]
     assert not _covers_s3cret(text, secret_patterns._reading)
     assert _covers_s3cret(text, find_redaction_spans)
 
 
-def _readings(text: str, monkeypatch) -> int:
-    """How many readings ``find_redaction_spans`` makes of ``text``."""
-    readings: list = []
-    real = secret_patterns._reading
-
-    def counted(text, patterns):
-        readings.append(text)
-        return real(text, patterns)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(secret_patterns, "_reading", counted)
-        find_redaction_spans(text, SANITIZER_PATTERNS)
-    return len(readings)
-
-
-def _units_once(text: str, monkeypatch) -> int:
-    """``read_units(text)`` without the doubling for a client."""
-    with monkeypatch.context() as patch:
-        patch.setattr(secret_patterns, "_may_name_a_client", lambda _text: False)
-        return secret_patterns.read_units(text)
-
-
-@pytest.mark.parametrize("text", _NOT_A_START)
-def test_a_url_scheme_or_daemon_name_is_read_once_and_charged_once(text, monkeypatch):
-    assert _readings(text, monkeypatch) == 1
-    assert secret_patterns.read_units(text) == _units_once(text, monkeypatch)
-
-
-def test_client_free_escaped_json_is_charged_once_and_read(monkeypatch):
-    """Charged twice, it passes ``READ_BUDGET_UNITS`` and is not read."""
-    text = _ESCAPED_NON_ASCII
-    assert len(text) == 16_888 and "\\u00e9" in text
-    assert secret_patterns.read_units(text) == 151_992
-    assert config_extractor._Grammar().spans(text) == ((48, 55),)
-    assert text[48:55] == "hunter2"
-    go = '{"log":"{\\"msg\\":\\"a \\\\u003c b \\\\u0026 c\\",\\"k\\":\\"v\\"}"}'
-    assert secret_patterns.read_units(go) == _units_once(go, monkeypatch)
-
-
-#: A reader's start, as the readers state it: a client, then an optional
-#: quote before a blank, a `\`-newline or a list's `,`, or a quote glued to
-#: `<` or `>`.
-_READER_START = re.compile(
-    secret_patterns._MYSQL_CLIENT
-    + r"""(?:["'](?=[<>])|["']?+(?=[ \t]|\\\r?\n|[ \t]*+,))"""
-)
-
-
-@pytest.mark.parametrize("name", sorted(_SETS))
-def test_no_text_the_strict_reading_read_holds_a_start_the_gate_missed(
-    name, monkeypatch
-):
-    """Every text ``_detect`` is given in the strict reading (the raw text,
-    its views and their decoded levels) holding a reader's start opens the
-    gate."""
-    seen: list = []
-    real = secret_patterns._detect
-
-    def kept(text, *args, **kwargs):
-        seen.append(text)
-        return real(text, *args, **kwargs)
-
-    monkeypatch.setattr(secret_patterns, "_detect", kept)
-    missed, started = [], 0
-    for text in _GATE_SAMPLE + list(_ESCAPE_ROWS.values()) + _NOT_A_START:
-        seen.clear()
-        with secret_patterns.decoding_kept():
-            secret_patterns._reading(text, _SETS[name])
-            start = any(_READER_START.search(t) for t in seen)
-            started += start
-            if start and not secret_patterns._client_read(text):
-                missed.append(text)
-    assert started and missed == []
-
-
-# --- the charge: a text read twice is charged twice ---------------------------
-
-
-def test_a_text_that_may_name_a_client_is_charged_twice():
-    units, per_level = secret_patterns.read_units, secret_patterns._UNITS_PER_LEVEL
-    assert units("mysql -pS3cret") == 2 * len("mysql -pS3cret")
-    assert units(_U_CLIENT) == 2 * len(_U_CLIENT) * (1 + per_level)
-    assert units("password: x") == len("password: x")
-
-
-def test_every_text_read_twice_is_charged_twice(monkeypatch):
-    texts = [row for row, _ in _ROWS] + _GATE_SAMPLE + [_U_CLIENT, "password: x"]
-    texts += ['{"a": "x \\"y\\" \\u0041"}', "İ mysql -p3306 -pS"]
+def _counted(monkeypatch) -> list:
+    """The texts each later ``_reading`` reads."""
     readings: list = []
     real = secret_patterns._reading
 
@@ -485,14 +429,104 @@ def test_every_text_read_twice_is_charged_twice(monkeypatch):
         return real(text, patterns)
 
     monkeypatch.setattr(secret_patterns, "_reading", counted)
-    twice = []
+    return readings
+
+
+@pytest.mark.parametrize("text", _READ_ONCE)
+def test_a_text_both_parses_read_alike_is_read_once_and_charged_once(text, monkeypatch):
+    readings = _counted(monkeypatch)
+    for patterns in _SETS.values():
+        readings.clear()
+        find_redaction_spans(text, patterns)
+        assert len(readings) == 1
+    grammar = config_extractor._Grammar()
+    grammar.read(text, SECRET_PATTERNS)
+    units = secret_patterns.read_units(text) + config_extractor._CALL_UNITS
+    assert grammar.spent == units
+
+
+@pytest.mark.parametrize("letters, units", [("é", 151_992), ("Turkish", 152_226)])
+def test_client_free_escaped_json_is_charged_once_and_read(letters, units):
+    """Charged twice, it passes ``READ_BUDGET_UNITS`` and is not read."""
+    text = _ESCAPED_NON_ASCII[letters]
+    assert secret_patterns.read_units(text) == units
+    assert 2 * units > config_extractor.READ_BUDGET_UNITS
+    at = text.index("hunter2")
+    assert config_extractor._Grammar().spans(text) == ((at, at + len("hunter2")),)
+
+
+# --- the charge: made where the second reading is -----------------------------
+
+
+def test_every_text_read_twice_is_charged_twice(monkeypatch):
+    texts = [row for row, _ in _ROWS] + _SAMPLE + [_U_CLIENT, _MASKED_VIEW_CLIENT]
+    texts += ["password: x", '{"a": "x \\"y\\" \\u0041"}', "İ mysql -p3306 -pS"]
+    readings = _counted(monkeypatch)
+    times, unequal = set(), []
     for text in texts:
         readings.clear()
-        find_redaction_spans(text, SANITIZER_PATTERNS)
-        twice += [text] if len(readings) == 2 else []
-    assert _U_CLIENT in twice and _MASKED_VIEW_CLIENT in twice
-    assert all(secret_patterns._may_name_a_client(text) for text in twice)
-    charged = {text: secret_patterns.read_units(text) for text in twice}
-    monkeypatch.setattr(secret_patterns, "_may_name_a_client", lambda _text: False)
-    once = {text: 2 * secret_patterns.read_units(text) for text in twice}
-    assert charged == once
+        grammar = config_extractor._Grammar()
+        grammar.read(text, SECRET_PATTERNS)
+        units = secret_patterns.read_units(text) + config_extractor._CALL_UNITS
+        times.add(len(readings))
+        if grammar.spent != len(readings) * units:
+            unequal.append(text)
+    assert times == {1, 2} and unequal == []
+
+
+#: A command with two parses, and the same with one, each about 162 KB: one
+#: reading fits ``READ_BUDGET_UNITS``, two do not.
+_PAST_TWICE = "lorem ipsum dolor " * 9000
+_TWO_PARSES = 'mysql "x -p3306 -pS3cret db; ' + _PAST_TWICE
+_ONE_PARSE = "mysql -u root -pS3cret db; " + _PAST_TWICE
+
+
+def test_a_second_reading_the_budget_refuses_is_not_made(monkeypatch):
+    readings = _counted(monkeypatch)
+    budget, call = config_extractor.READ_BUDGET_UNITS, config_extractor._CALL_UNITS
+    units = secret_patterns.read_units(_TWO_PARSES) + call
+    assert units <= budget < 2 * units
+    grammar = config_extractor._Grammar()
+    assert grammar.spans(_TWO_PARSES) is None and grammar.reached
+    assert len(readings) == 1 and grammar.spent == units
+    readings.clear()
+    grammar = config_extractor._Grammar()
+    spans = grammar.spans(_ONE_PARSE)
+    assert len(readings) == 1 and not grammar.reached
+    at = _ONE_PARSE.index("S3cret")
+    assert spans == ((at, at + len("S3cret")),)
+
+
+#: Texts the strict reading reads as the open one would, at several views
+#: and decoded levels.
+_ALIKE = ["mysql -u root -pS3cret db", _wrapped('mysql -u root -pS3cret \\"q\\"', 2)]
+
+
+@pytest.mark.parametrize("name", sorted(_ALL_SETS))
+@pytest.mark.parametrize("text", _ALIKE)
+def test_a_twin_is_tried_as_its_reader_is(text, name, monkeypatch):
+    """Each scan of a strict reader is followed by the same scans of its
+    twin: the same helper, text and hits or window."""
+    calls: list = []
+    for helper in ("_keyed_matches", "_finditer"):
+        real = getattr(secret_patterns, helper)
+
+        def recorded(pattern, *args, _helper=helper, _real=real):
+            calls.append((pattern, _helper, args))
+            return _real(pattern, *args)
+
+        monkeypatch.setattr(secret_patterns, helper, recorded)
+    readings = _counted(monkeypatch)
+    find_redaction_spans(text, _ALL_SETS[name])
+    assert len(readings) == 1
+    runs = [
+        (pattern, [call[1:] for call in run])
+        for pattern, run in itertools.groupby(calls, key=lambda call: call[0])
+    ]
+    tried = 0
+    for (pattern, scans), after in zip(runs, runs[1:] + [(None, None)]):
+        twin = secret_patterns._open_twin(pattern)
+        if twin is not None:
+            assert after == (twin, scans)
+            tried += 1
+    assert tried

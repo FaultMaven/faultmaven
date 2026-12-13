@@ -232,12 +232,21 @@ class _Grammar:
         if text not in self.cache:
             if not may_match(text, SECRET_PATTERNS):
                 return ()  # cleared again where it recurs: cheaper than kept
-            if self.charge(read_units(text) + _CALL_UNITS):
-                found = find_redaction_spans(text, SECRET_PATTERNS)
+            found = self.read(text, SECRET_PATTERNS)
+            if found is not None:
                 self.cache[text] = tuple((span.start, span.end) for span in found)
             else:
                 self.cache[text], self.reached = None, True
         return self.cache[text]
+
+    def read(self, text: str, patterns: Any) -> list | None:
+        """``find_redaction_spans`` within the budget: ``text`` is charged
+        before it is read, and again before a second reading (#3355); None
+        where a charge does not fit."""
+        units = read_units(text) + _CALL_UNITS
+        if not self.charge(units):
+            return None
+        return find_redaction_spans(text, patterns, lambda: self.charge(units))
 
 
 def _text(value: Any) -> str:
@@ -395,10 +404,11 @@ class StructuredConfigExtractor:
             # The grammar over the whole content masks pairs and dropped lines
             # where main reads it (dropped lines) or within the budget;
             # otherwise each pair is read on its own, within the budget.
-            if dropped or grammar.charge(read_units(content) + _CALL_UNITS):
+            if dropped:
                 spans = find_redaction_spans(content, SECRET_PATTERNS)
             else:
-                located = None
+                found = grammar.read(content, SECRET_PATTERNS)
+                located, spans = (None, []) if found is None else (located, found)
         dropped_block, dropped_touched = _dropped_block(content, dropped, spans)
 
         total_keys = self._count_keys(config_data)
@@ -709,12 +719,13 @@ class StructuredConfigExtractor:
         pieces = [written[text] for text in strings]
         starts = list(accumulate((len(w) + 2 for w in pieces), initial=2))
         line = "[" + ", ".join(pieces) + "]"
-        if not grammar.charge(read_units(line) + _CALL_UNITS):
+        spans = grammar.read(line, ARGUMENT_LIST_PATTERNS)
+        if spans is None:
             grammar.reached = True
             cache[slot] = {i: ((0, len(items[i])),) for i in at}
             return cache[slot]
         found = {}
-        for span in find_redaction_spans(line, ARGUMENT_LIST_PATTERNS):
+        for span in spans:
             n = bisect.bisect_right(starts, span.start) - 1
             text = items[at[n]]
             start, end = span.start - starts[n], span.end - starts[n]
