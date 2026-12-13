@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "015a7ed3d9cf416e6a482b6c1fc0d3fc039105a6 perf(security): a redirect-form client start no longer re-reads the line (#3355) (#3390)",
+ "base": "a3824b77537111cabbc86a0d98fee45f3764bf68 fix(investigation): a long user message gives way before the fallback (#3400)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "f55d1d6d4b31fad17c8d6123782b16c11b052512b3268ce93ec77e7f6176684b",
+ "gate_source": "8203f94e22312570eb92605c5c01a615680d11a11e4221630157cf35dab88feb",
  "per_context": {
   "atslash": {
    "16": 255,
