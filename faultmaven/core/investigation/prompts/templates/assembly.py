@@ -596,8 +596,8 @@ def get_prompt_for_case(
     narration_fold = NarrationFold(case)
 
     def _build_ctx(section_budget: Optional[int], **cap) -> dict:
-        """Build the section ctx dict sized to *section_budget*; ``cap`` is
-        the needs block's lowered cap when the backstop set one."""
+        """Build the section ctx dict sized to *section_budget*; ``cap`` holds
+        the lowered caps the backstop set (``_GIVE_WAY``, the message's)."""
         return build_investigation_context(
             case,
             user_message,
@@ -861,8 +861,17 @@ _RESERVE_KEYS = (
     "fix_verification",
     "hypotheses",
     "evidence_needs",
+    "working_conclusion",
     "user_message",
     "kb_lookup",
+)
+#: The reserved blocks that give way before the case does, first to last,
+#: each re-rendered within a lowered cap or to its marker: the working
+#: conclusion restates the leading hypothesis the graph shows (#3405), the
+#: needs block carries ids (#3395).
+_GIVE_WAY = (
+    ("working_conclusion", "working_conclusion_cap"),
+    ("evidence_needs", "evidence_needs_cap"),
 )
 
 
@@ -898,11 +907,11 @@ def _assemble_allocated(
 
     def _measure(ctx: dict) -> tuple[int, int]:
         """The total section tokens and the reserve subset, in one pass (avoids
-        tokenizing every section twice). A dropped needs block's marker is
+        tokenizing every section twice). A dropped give-way block's marker is
         charged to the margin, as the allocator's markers are (INV-4)."""
         section_sum = reserve_tokens = 0
         for k, v in ctx.items():
-            if v and not (k == "evidence_needs" and v == _SECTION_DROPPED_MARKER):
+            if v and not (k in dict(_GIVE_WAY) and v == _SECTION_DROPPED_MARKER):
                 section_sum += count(v)
                 reserve_tokens += count(v) if k in _RESERVE_KEYS else 0
         return section_sum, reserve_tokens
@@ -928,15 +937,16 @@ def _assemble_allocated(
     # prompt as long as min_viable exceeds the evidence floor. See
     # prompt-token-budget-allocation.md §7.
     variable_room = target - template_overhead - reserve_tokens - margin
-    needs = count(ctx.get("evidence_needs") or "")
-    if variable_room < min_viable and needs:
-        # The needs block gives way before the case does (#3395): re-rendered
-        # within what leaves min_viable (its shown ids kept), or to its marker
-        # when that is not enough, for every build of this assembly, so it
-        # never moves the fallback boundary.
+    for key, cap_kwarg in _GIVE_WAY:
+        size = count(ctx.get(key) or "")
+        if variable_room >= min_viable or not size:
+            continue
+        # Each gives way before the case does (#3395, #3405): re-rendered
+        # within what leaves min_viable, or to its marker when that is not
+        # enough, for every build of this assembly, so it never moves the
+        # fallback boundary.
         build_ctx = functools.partial(
-            build_ctx,
-            evidence_needs_cap=max(0, variable_room + needs - min_viable),
+            build_ctx, **{cap_kwarg: max(0, variable_room + size - min_viable)}
         )
         ctx = build_ctx(target)
         section_sum, reserve_tokens = _measure(ctx)

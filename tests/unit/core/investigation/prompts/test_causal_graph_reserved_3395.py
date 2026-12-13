@@ -480,7 +480,7 @@ def test_every_reserved_section_with_content_is_on_the_prompt(state, monkeypatch
         _RESERVE_KEYS,
         get_prompt_for_case,
     )
-    from faultmaven.modules.case.contracts import CaseState
+    from faultmaven.modules.case.contracts import CaseState, WorkingConclusion
     from tests.unit.core.investigation.prompts.test_outcome_rule_2811_s2c3b import (
         _case,
     )
@@ -494,7 +494,13 @@ def test_every_reserved_section_with_content_is_on_the_prompt(state, monkeypatch
     case = _case(CaseState(state))
     _make_need(case)
     case = case.model_copy(
-        update={"hypotheses": donor.hypotheses, "causal_nodes": donor.causal_nodes}
+        update={
+            "hypotheses": donor.hypotheses,
+            "causal_nodes": donor.causal_nodes,
+            "working_conclusion": WorkingConclusion(
+                statement="The pool is exhausted", likelihood=0.6, reasoning="r"
+            ),
+        }
     )
     real_allocate = cb._allocate_sections
     seen: dict = {}
@@ -508,9 +514,11 @@ def test_every_reserved_section_with_content_is_on_the_prompt(state, monkeypatch
     prompt = get_prompt_for_case(case, "what next?", given_tools=DEFAULT_GIVEN)
 
     shown = [k for k in _RESERVE_KEYS if seen["ctx"].get(k)]
-    assert state != "investigating" or {"hypotheses", "evidence_needs"} <= set(
-        shown
-    ), "positive control"
+    assert state != "investigating" or {
+        "hypotheses",
+        "evidence_needs",
+        "working_conclusion",
+    } <= set(shown), "positive control"
     for key in shown:
         assert seen["ctx"][key] in prompt, key
 
