@@ -180,8 +180,9 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
     the minimal `FALLBACK_*` prompt, and the rebuilt text is redacted like the
     original. If even that cannot fit, the loop is refused before anything is
     sent and the turn takes the non-tool path through the router the original
-    base was sized for. The investigation template alone is ~19,000 cl100k
-    tokens, so a re-assembly with less than ~21,000 tokens of room lands on the
+    base was sized for. The investigation template alone is 24,676 cl100k
+    tokens with no tools and 25,751 with every tool (2026-12-13), so a
+    re-assembly with less than about 27,000 tokens of room lands on the
     fallback prompt. Whether the loop should run on that minimal prompt at all,
     rather than hand the turn to the chat model with the full base, is an open
     question. On a default deployment nothing is re-assembled.

@@ -28,8 +28,10 @@ Resolution order for a (provider, model):
 4. Provider-family fallback (known provider, new/blank model id).
 5. Unknown → window unknown, trust the target (``window_known=False``).
 
-Operators owning a small/local model set ``PROMPT_TARGET_TOKENS`` to fit it
-(documented in ``.env.example``); they never touch a window table.
+Operators owning a small/local model serve it with a window that holds
+``PROMPT_TARGET_TOKENS``; a target below the template's size puts every
+investigating turn on the fallback prompt (``.env.example``, budget doc §7).
+They never touch a window table.
 """
 
 from __future__ import annotations
@@ -95,8 +97,8 @@ class ResolvedBudget:
 # we are confident comfortably exceed the default PROMPT_TARGET_TOKENS (32K), so
 # a registry hit is always "this model is big — the flat target fits." Small /
 # legacy / ambiguous models are deliberately ABSENT: they resolve to
-# window_known=False and we trust the operator's configured target (who lowers
-# PROMPT_TARGET_TOKENS to fit). That keeps the registry free of entries whose
+# window_known=False and we trust the operator's configured target (who serves
+# the model with a window that holds it). That keeps the registry free of entries whose
 # only effect would be to clamp operators down based on our guess.
 #
 # Keys match case-insensitively, exact-first then longest prefix. Operators can
@@ -273,7 +275,8 @@ def resolve_model_budget(
     if window is None:
         logger.debug(
             "Window unknown for provider %r model %r; trusting configured "
-            "PROMPT_TARGET_TOKENS=%d. Set it to fit your model if it is small.",
+            "PROMPT_TARGET_TOKENS=%d. Serve a small model with a window that "
+            "holds it; a lower target puts turns on the fallback prompt.",
             provider_name,
             model_name,
             target,
