@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "7b64c08859e380db047f6186c36fec03efdc53b3 test(investigation): pin each investigating template at its measured size (#3398)",
+ "base": "a3824b77537111cabbc86a0d98fee45f3764bf68 fix(investigation): a long user message gives way before the fallback (#3400)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "7ccdcd13da3a75e9e639cf5584f11492112ad25f16e2b8d987cd7a120f060e43",
+ "gate_source": "8203f94e22312570eb92605c5c01a615680d11a11e4221630157cf35dab88feb",
  "per_context": {
   "atslash": {
    "16": 255,
