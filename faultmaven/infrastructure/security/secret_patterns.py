@@ -2367,7 +2367,7 @@ def find_redaction_spans(
     text: str,
     patterns: Sequence[RedactionPattern],
     twice: Optional[Callable[[], bool]] = None,
-) -> Optional[List[RedactionSpan]]:
+) -> List[RedactionSpan]:
     """Every span of ``text`` that ``patterns`` detect, in order, never
     overlapping.
 
@@ -2452,7 +2452,7 @@ def find_redaction_spans(
     it tries the reader (``_scans``). Until the two differ on a text, the set
     with the twins in the readers' place reads as this one does. Once they
     do, that set reads the text too (``twice``, if given, is asked first, and
-    the result is None if it refuses), and its reading is joined to the
+    this reading stands if it refuses), and its reading is joined to the
     strict one, settled with both readers: the values of both parses are
     read, and every character the strict reading covers stays covered.
     """
@@ -2463,10 +2463,8 @@ def find_redaction_spans(
             spans = _reading(text, patterns)
         finally:
             parted, _KEPT.parted = _KEPT.parted, None
-        if not parted:
+        if not parted or (twice is not None and not twice()):
             return spans
-        if twice is not None and not twice():
-            return None
         return _joined(text, sets[1], spans, _reading(text, sets[0]))
 
 

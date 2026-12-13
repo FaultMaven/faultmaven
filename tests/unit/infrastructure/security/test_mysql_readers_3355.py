@@ -25,6 +25,7 @@ import dataclasses
 import hashlib
 import itertools
 import json
+import random
 import re
 
 import pytest
@@ -495,6 +496,109 @@ def test_a_second_reading_the_budget_refuses_is_not_made(monkeypatch):
     assert len(readings) == 1 and not grammar.reached
     at = _ONE_PARSE.index("S3cret")
     assert spans == ((at, at + len("S3cret")),)
+
+
+def test_a_kept_first_reading_stands_where_the_second_is_refused(monkeypatch):
+    """``read(..., keep=True)``, the key=value content's call: the strict
+    reading's spans, which are main's, with ``once`` set and one charge."""
+    text = (
+        'mysql "x -p3306 -pS3cret db; password=hunter2 ' + "lorem ipsum dolor " * 3300
+    )
+    units = secret_patterns.read_units(text) + config_extractor._CALL_UNITS
+    assert units <= config_extractor.READ_BUDGET_UNITS < 2 * units
+    readings = _counted(monkeypatch)
+    grammar = config_extractor._Grammar()
+    found = grammar.read(text, SECRET_PATTERNS, keep=True)
+
+    assert grammar.once and len(readings) == 1 and grammar.spent == units
+    assert [text[span.start : span.end] for span in found] == ["hunter2"]
+    assert found == secret_patterns._reading(text, SECRET_PATTERNS)
+    grammar = config_extractor._Grammar()
+    assert grammar.read(_ONE_PARSE, SECRET_PATTERNS, keep=True)
+    assert not grammar.once
+
+
+#: Pairs for the candidate test: the gate's sample, client names in other
+#: cases and Unicode folds, and client-free text a reading may match.
+_CASED = [
+    client + rest
+    for client, rest in itertools.product(
+        ["MYSQL.EXE", "MySQL", "MariaDB", "MARIADB-DUMP", "MAR\u0130ADB", "MY\u017fQL"],
+        [" -p3306 -pS3cret", ' "x -p3306 -pS3cret db', ', -u, "root, -pS3cret]'],
+    )
+]
+_CLIENT_FREE = [
+    "C:\\\\srv\\\\app\\\\bin password=hunter2zz",
+    'C:\\users\\app say \\"hi\\" pw',
+    '{"t": "caf\\u00e9 \\"x\\" ok", "password": "hunter2zz"}',
+    "psql -p5432 -pS3cret db",
+    'my sql "x -p3306 -pS3cret',
+    "postgres://app:pw@db.internal:5432/app",
+    "restarting the database; token=sk_live_abcdefghij0123456789",
+]
+_WORDS = [
+    "mysql",
+    "MYSQL.EXE",
+    "\\u006dysql",
+    "maria db",
+    "-p3306",
+    "-pS3cret",
+    '"x',
+    "'y",
+    '\\"q\\"',
+    'password=abc"def',
+    "-u",
+    "root",
+    ",",
+    "[",
+    "]",
+    "\\",
+    "\u0130",
+    "token=sk_live_abcdefghij0123456789",
+    "C:\\users\\x",
+    "caf\\u00e9",
+    "-p$X",
+]
+
+
+def _generated(count: int) -> list[str]:
+    rng = random.Random(3355)
+    return [
+        " ".join(rng.choice(_WORDS) for _ in range(rng.randint(1, 8)))
+        for _ in range(count)
+    ]
+
+
+def test_the_candidate_test_clears_no_pair_that_parts(monkeypatch):
+    """In place of the content's refused second reading, ``_read`` reads a
+    pair alone only where it can have a second parse. A pair it clears never
+    asks ``twice``: its two parses read it alike."""
+    tested: list = []
+    may_match = config_extractor.may_match
+
+    def recorded(text, patterns):
+        if patterns is secret_patterns.ARGUMENT_LIST_PATTERNS:
+            tested.append(text)
+        return may_match(text, patterns)
+
+    monkeypatch.setattr(config_extractor, "may_match", recorded)
+    extractor = config_extractor.StructuredConfigExtractor()
+    values = _SAMPLE + _CASED + _CLIENT_FREE + _generated(3000)
+    values += [_MASKED_VIEW_CLIENT, _U_CLIENT]
+    cleared, parted = [], 0
+    for value in values:
+        read: list = []
+        grammar = config_extractor._Grammar()
+        grammar.pairs, grammar.spans = True, lambda pair: read.append(pair) or ()
+        tested.clear()
+        extractor._read("k", value, False, True, False, grammar)
+        asked: list = []
+        find_redaction_spans(tested[-1], SECRET_PATTERNS, lambda: not asked.append(1))
+        parted += bool(asked)
+        if not read:
+            cleared.append((tested[-1], bool(asked)))
+    assert parted and len(cleared) > 1000  # it parts some, and clears many
+    assert [pair for pair, asked in cleared if asked] == []
 
 
 #: Texts the strict reading reads as the open one would: one client, two
