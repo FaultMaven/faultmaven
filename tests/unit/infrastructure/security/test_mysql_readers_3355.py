@@ -1,9 +1,9 @@
 """#3355: a MySQL command line has two parses, and both are read.
 
-Main's `-p` readers stay as they are: the strict reading. Where the text
-holds a MySQL-family client's name, the set with each strict reader replaced
-by its open twin reads it too (``secret_patterns._open_twin``), and that
-reading is joined to the strict one (``_joined``), which only appends. So
+Main's `-p` readers stay as they are: the strict reading. Where the two
+parses differ, the set with each strict reader replaced by its open twin
+reads the text too (``secret_patterns._open_twin``), and that reading is
+joined to the strict one (``_joined``), which only appends. So
 every character the strict reading covers stays covered, and the values the
 open reading finds past an unpaired quote or an exempt `-p` are added.
 
