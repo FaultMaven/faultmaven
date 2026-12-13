@@ -1429,10 +1429,10 @@ _UNGATED = tuple(
 _UNICODE = [
     "pa\u017fsword=hunter2 on replica",  # long s: re.IGNORECASE reads it as `s`
     "api_key=abc and pr\u0131vate notes",  # dotless i
-    "\u0130stanbul dc: password=hunter2",  # lower() lengthens it: no index maps
+    "\u0130stanbul dc: password=hunter2",  # dotted capital I: lower() lengthens it
     "\u212a8s_secret_0123456789abcdef0123456789abcdef",  # Kelvin sign
-    # No index maps, and a masked round finds a key whose value is on the
-    # line after the one it touched: its window must reach that line.
+    # A masked round finds a key whose value is on the line after the one it
+    # touched: its window must reach that line.
     "\u0130\n10.0.0.5password:\n    520",
     "\u0130\n10.0.0.5password=\n520",
 ]
@@ -1472,6 +1472,59 @@ def test_the_gating_controls_detect_something():
     """Positive control for the test above: the folded spellings ARE matched,
     so agreeing with the ungated scan is not agreeing on nothing."""
     assert _spans(_UNICODE[0]) and _spans(_UNICODE[2])
+
+
+def test_the_view_is_the_texts_index_for_index_as_the_patterns_read_it():
+    """``İ``, the one character ``str.lower`` lengthens, is ``i`` in the view,
+    as ``re.IGNORECASE`` reads it, like ``ı`` and ``ſ``."""
+    assert secret_patterns._trigger_view("AP\u0130_KEY \u0131\u017fK") == "api_key isk"
+
+
+@pytest.mark.parametrize(
+    "text, entity_type",
+    [
+        ("AP\u0130_KEY=sk_live_0123456789abcdef", "API_KEY"),
+        (
+            "-----BEG\u0130N PR\u0130VATE KEY-----\nMIIEowIBAAKCAQEA7bq98EXAMPLEabcdef"
+            "\n-----END PR\u0130VATE KEY-----",
+            "PRIVATE_KEY",
+        ),
+    ],
+)
+def test_a_key_spelled_with_a_dotted_capital_i_is_read(text, entity_type):
+    """A trigger the view misses is a pattern skipped: the span is lost."""
+    spans = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert [span.entity_type for span in spans] == [entity_type]
+    assert spans == find_redaction_spans(text, _UNGATED)
+
+
+def test_a_dotted_capital_i_changes_no_patterns_scan():
+    """An ``İ`` sends no pattern over the whole text: a text with no trigger
+    is cleared, and one with triggers scans the patterns its ``I`` would."""
+    assert not secret_patterns.may_match("\u015fehir: \u0130stanbul", SECRET_PATTERNS)
+    text = "\u0130 mysql db -u root"
+    assert secret_patterns._detect(text, SECRET_PATTERNS) == secret_patterns._detect(
+        text.replace("\u0130", "I"), SECRET_PATTERNS
+    )
+
+
+#: The shipped set with no triggers or hints: each pattern scanned on the
+#: lines and windows its scope gives, as ``_detect`` scans a pattern that
+#: declares neither (no shipped one does).
+_UNLOCATED = tuple(
+    dataclasses.replace(p, triggers=(), hint=None) for p in SANITIZER_PATTERNS
+)
+
+
+def test_a_set_without_triggers_reads_what_the_shipped_set_reads():
+    texts = [r[1] for r in POSITIVE] + NEGATIVE + _UNICODE + _CONTINUED
+    differ = [
+        t
+        for t in texts
+        if find_redaction_spans(t, SANITIZER_PATTERNS)
+        != find_redaction_spans(t, _UNLOCATED)
+    ]
+    assert differ == [], differ[:4]
 
 
 def test_every_keyed_trigger_starts_its_keyword():
@@ -2745,14 +2798,14 @@ _HOSTILE = {
         1,
     ),
     # #2025 (A4): command names read as flags and dropped, each a scan that
-    # resumes one past the dropped match; with an `İ` there is no index-mapped
-    # view, so the whole-text fallback does the dropping.
+    # resumes one past the dropped match; behind an `İ` too, which the trigger
+    # view reads as `i`.
     "flag-command-names": (
         lambda n: "aws ecr get-login-password --region us-east-1 " * n,
         64,
         1,
     ),
-    "flag-command-names-unmapped": (
+    "flag-command-names-dotted-i": (
         lambda n: "İ " + "x-password --password " * n,
         64,
         1,
@@ -2789,7 +2842,7 @@ _HOSTILE = {
     "mysql-escaped-clients": (lambda n: '\\mysql \\"' * n, 64, 1),
     "mariadb-escaped-clients": (lambda n: '\\mariadb \\"' * n, 64, 1),
     "exe-escaped-clients": (lambda n: '\\MYSQL.EXE \\"' * n, 64, 1),
-    "mysql-escaped-clients-unmapped": (lambda n: "İ " + '\\mysql \\"' * n, 64, 1),
+    "mysql-escaped-clients-dotted-i": (lambda n: "İ " + '\\mysql \\"' * n, 64, 1),
     "mysql-chained-values": (lambda n: "mysql " + "-pA " * n, 64, 1),
     "mysql-key-clients": (lambda n: "a=mysql " * n, 64, 1),
     # The #3183 delta: a client inside a value a chain read starts no chain
@@ -2924,9 +2977,8 @@ _HOSTILE = {
         1,
     ),
     # #3355: a client glued to a quote and `<` or `>` starts an attempt that
-    # ``_N`` does not stop at, so each one read the rest of the line: from
-    # each hit, and (an `İ` changes the lower-cased length, so no hits) from
-    # each start of a whole-text scan. With values; ending in an exempt port;
+    # ``_N`` does not stop at, so each one read the rest of the line from
+    # each hit. With values; ending in an exempt port;
     # an unclosed quote; a continuation; in a JSON string.
     "client-redirect-starts": (lambda n: 'mysql"<x ' * n, 32, 1),
     "client-redirect-starts-and-values": (lambda n: 'mysql"<x -p"Q r" ' * n, 16, 1),
@@ -2940,11 +2992,6 @@ _HOSTILE = {
     "client-redirect-starts-json": (
         lambda n: '{"log":"' + 'mysql\\"<x ' * n + '"}',
         32,
-        1,
-    ),
-    "client-redirect-starts-unscanned": (
-        lambda n: "İ " + 'mysql"<x -p"Q r" ' * n,
-        16,
         1,
     ),
     # #3272: the one extent capture and its judge. Keys that each open a list
@@ -3348,7 +3395,7 @@ def test_blocks_are_idempotent_on_both_paths():
 def test_blocks_agree_with_the_reference_and_the_ungated_scan():
     """The gated finder (hits, line prechecks, resumes, every hit retried in a
     masked round) finds what the independent reference and the ungated
-    whole-text scan find, an `İ` prefix included (no index-mapped view)."""
+    whole-text scan find, an `İ` prefix included."""
     rng = random.Random("2025-blocks-reference")
     differ = []
     for i in range(1500):

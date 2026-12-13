@@ -60,17 +60,18 @@ def _escaped(text: str, depth: int) -> str:
 
 def _texts() -> list:
     """The rows at JSON depths 0-2 and generated command lines (the bar's
-    ``commands`` and ``continued``, which hold those depths too), each also
-    behind an `İ`: it lower-cases to two characters, so no trigger index is
-    built and the reader is scanned over the whole text (``_finditer``)."""
+    ``commands`` and ``continued``, which hold those depths too)."""
     families = fuzz(3355, 600)
     texts = [_escaped(row, depth) for row in _ROWS for depth in range(3)]
     texts += families["commands"] + families["continued"]
-    return texts + ["İ " + text for text in texts]
+    return texts
 
 
 _TEXTS = _texts()
 _MEMO = secret_patterns._walk_memo
+_READER = (
+    lambda p: p.then is not None and p.then.pattern == secret_patterns._MYSQL_NEXT_FLAG
+)
 
 
 @pytest.mark.parametrize("name", ["secret", "sanitizer"])
@@ -93,11 +94,12 @@ def test_the_walk_memo_changes_no_span(monkeypatch, name):
     monkeypatch.setattr(
         secret_patterns,
         "_walk_memo",
-        lambda pattern, text, hits=None: _MEMO(pattern, text),
+        lambda pattern, text, hits: _MEMO(pattern, text, hits)
+        or (set() if _READER(pattern) else None),
     )
     forced = spans()
     differ = [t for t, a, b, c in zip(_TEXTS, off, shipped, forced) if not a == b == c]
     assert differ == [], differ[:3]
     unstopped = [t for t in _TEXTS if secret_patterns._UNSTOPPED_RE.search(t)]
-    assert len(unstopped) > 500, len(unstopped)
-    assert sum(any(s[2] == "PASSWORD" for s in spans) for spans in off) > 500
+    assert len(unstopped) > 250, len(unstopped)
+    assert sum(any(s[2] == "PASSWORD" for s in spans) for spans in off) > 250
