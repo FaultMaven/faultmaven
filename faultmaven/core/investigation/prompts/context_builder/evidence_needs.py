@@ -16,7 +16,7 @@ The block is reserved within ``EVIDENCE_NEEDS_MAX_TOKENS`` (#3395 rec 3): it
 carries the ``eneed_``/``ev_`` ids the schema updates by id. Over the cap it is
 re-rendered tighter, never cut: without the motivator lines, then with texts
 cut to 60 characters, then with fewer entries per section, the rest counted
-on the block's overflow lines.
+on the block's overflow lines with their ids listed.
 """
 
 from typing import Callable, Optional

@@ -371,8 +371,10 @@ exceeding the hard limit).
   reserved within `EVIDENCE_NEEDS_MAX_TOKENS` (800). Over the cap it is
   re-rendered tighter, never cut: without the motivator lines, then with
   texts cut to 60 characters, then with 10, 6, 3 and 1 entries per section,
-  the entries left out counted on the block's overflow lines. Every entry
-  shown keeps its id, and the STOPPED-asks header is never cut.
+  the entries left out counted on the block's overflow lines, with the ids
+  the full shape would show listed on an `ids not shown:` line. The surfaced
+  causal asks hold at most half the slots while other needs wait. Every id
+  stays on the prompt, and the STOPPED-asks header is never cut.
   The block never moves the fallback boundary: when it alone would leave
   less than `PROMPT_MIN_VIABLE_TOKENS` of room, the starvation backstop
   rebuilds the assembly with its cap lowered to what leaves that room (a
@@ -434,6 +436,11 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
    wasted, so a small-target deployment gets a usable prompt (reserve + stub +
    last exchange, per the fallback's slots) instead of a near-empty one that's
    technically "under limit."
+
+   Before it falls back, reserve that has a smaller form gives way: when the
+   `evidence_needs` block alone leaves less than `min_viable`, the assembly is
+   rebuilt with that block's cap lowered to what leaves it (§6), and the turn
+   falls back only when it is starved without the block too.
 
 **What the starvation trigger does and does not reserve (#610).** It compares
 `variable_room` (target − template − reserve − margin) against

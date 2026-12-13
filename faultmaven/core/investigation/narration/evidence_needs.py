@@ -86,6 +86,12 @@ class EvidenceNeedsFresh:
     uncited_symptom_row_ids: tuple[str, ...] = ()
 
 
+def _ids_not_shown(ids: Sequence[str]) -> list[str]:
+    """The line naming the ids a lowered entry count hides (none at the full
+    count): the schema updates each by id."""
+    return [f"      ids not shown: {', '.join(ids)}"] if ids else []
+
+
 def _render_ask_history(need: NeedView) -> str:
     """The ``asked N×`` fragment for a need's header line, or ``""`` if never.
 
@@ -222,6 +228,9 @@ def recheck_checklist(
         lines.append(
             f"  …and {overflow} more re-verification need(s) not "
             f"shown (cap reached)."
+        )
+        lines.extend(
+            _ids_not_shown([i for _, i in rows[entries:_EVIDENCE_NEEDS_RENDER_CAP]])
         )
     return tuple(lines)
 
@@ -403,10 +412,19 @@ def render_evidence_needs(
     out_reserved = [n for n in outstanding if n.need_id in _surfaced_causal_ids]
     out_rest = [n for n in outstanding if n.need_id not in _surfaced_causal_ids]
     out_rest.sort(key=lambda n: _PRIORITY_ORDER[n.priority])
-    out_rendered = (
-        out_reserved[:entries] + out_rest[: max(0, entries - len(out_reserved))]
-    )
+
+    def _pick(count: int) -> list[NeedView]:
+        # The surfaced causal asks hold at most half the slots while other
+        # needs wait; at the full count they all fit, as on main.
+        rest = out_rest[: count - min(len(out_reserved), count // 2)]
+        return out_reserved[: count - len(rest)] + rest
+
+    out_rendered = _pick(entries)
     out_rendered.sort(key=lambda n: _PRIORITY_ORDER[n.priority])
+    # The ids the full shape shows and a lowered count hides stay on the
+    # prompt: the schema updates a need by id.
+    out_hidden = [n.need_id for n in _pick(_EVIDENCE_NEEDS_RENDER_CAP)]
+    out_hidden = [i for i in out_hidden if i not in {n.need_id for n in out_rendered}]
     # Overflow = needs dropped by the render cap PLUS causal needs the surface cap
     # held back (`hidden_causal`), so the notice never under-reports the hidden demand.
     out_overflow = (len(outstanding) - len(out_rendered)) + hidden_causal
@@ -434,6 +452,7 @@ def render_evidence_needs(
                 f"  …and {out_overflow} more outstanding need(s) not shown "
                 f"(cap reached)."
             )
+            lines.extend(_ids_not_shown(out_hidden))
 
     if exhausted:
         if outstanding:
@@ -452,6 +471,11 @@ def render_evidence_needs(
             lines.append(
                 f"  …and {exhausted_overflow} more suppressed ask(s) not shown "
                 f"(cap reached)."
+            )
+            lines.extend(
+                _ids_not_shown(
+                    [n.need_id for n in exhausted[entries:_EVIDENCE_NEEDS_RENDER_CAP]]
+                )
             )
 
     if re_verification:

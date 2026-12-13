@@ -191,7 +191,7 @@ def test_a_lower_entry_count_still_counts_the_causal_needs_held_back():
     assert _overflow(block, "outstanding") == 23 - len(shown)
 
 
-@pytest.mark.parametrize("cap", [300, 500, 800, 10**9])
+@pytest.mark.parametrize("cap", [300, 450, 600, 800, 10**9])
 def test_a_checklist_that_could_not_be_read_says_so_at_every_rung(cap, monkeypatch):
     def unreadable(self, block):
         raise RuntimeError("record does not fold")
@@ -203,7 +203,8 @@ def test_a_checklist_that_could_not_be_read_says_so_at_every_rung(cap, monkeypat
 
     block = _build_evidence_needs_block(case, None, _COUNT, cap=cap)
 
-    assert CHECKLIST_OMITTED in block
+    # Any shape the ladder renders keeps it; below every shape, the marker.
+    assert CHECKLIST_OMITTED in block or block == "[...]"
 
 
 def test_an_over_cap_render_reads_the_pool_the_record_and_the_fresh_rows_once(
@@ -421,3 +422,110 @@ def test_at_a_cap_only_the_one_entry_shape_fits_the_block_fits_it():
 
     assert block == last
     assert "\n".join(_EXHAUSTED_SECTION_HEADER) in block
+
+
+# ---------------------------------------------------------------------------
+# The review of #3399: slots at a lowered count, and the ids it hides
+# ---------------------------------------------------------------------------
+
+
+def _outstanding_lines(block: str) -> list[str]:
+    head = block.split(_EXHAUSTED_SECTION_HEADER[0])[0]
+    return [ln for ln in head.splitlines() if ln.startswith("  - [eneed_")]
+
+
+def _ids_line(block: str, section_start: str = "") -> list[str]:
+    part = block.split(section_start, 1)[1] if section_start else block
+    found = re.search(r"ids not shown: ([^\n]*)", part)
+    return found.group(1).split(", ") if found else []
+
+
+@pytest.mark.parametrize("entries, causal, symptom", [(3, 1, 2), (1, 0, 1)])
+def test_at_a_lowered_count_the_causal_asks_hold_at_most_half_the_slots(
+    entries, causal, symptom
+):
+    case = _fill(_make_case(), outstanding=6, causal=3)
+
+    shown = _outstanding_lines(
+        _render(case, motivators=False, width=60, entries=entries)
+    )
+
+    assert sum("(CAUSAL" in ln for ln in shown) == causal
+    assert sum("(SYMPTOM" in ln for ln in shown) == symptom
+
+
+def test_with_nothing_else_waiting_the_causal_asks_take_every_slot():
+    case = _fill(_make_case(), causal=3)
+
+    shown = _outstanding_lines(_render(case, motivators=False, width=60, entries=3))
+
+    assert len(shown) == 3
+
+
+def test_at_the_full_count_every_surfaced_causal_ask_is_shown():
+    case = _fill(_make_case(), outstanding=14, causal=3)
+
+    block = _render(case)
+
+    shown = _outstanding_lines(block)
+    assert sum("(CAUSAL" in ln for ln in shown) == 3 and len(shown) == 15
+    assert "ids not shown" not in block
+
+
+def test_the_ids_line_names_exactly_what_the_lowered_count_hides():
+    """The ids the full shape shows and the rung does not; never the needs
+    past the full count, nor the causal asks the surface cap held back."""
+    case = _fill(_make_case(), outstanding=20, causal=8)
+    full = set(_ids(_render(case), "eneed"))
+    low = _render(case, motivators=False, width=60, entries=3)
+
+    shown = {ln.split("]")[0].split("[")[1] for ln in _outstanding_lines(low)}
+
+    assert set(_ids_line(low)) == full - shown
+    assert len(full - shown) == 12
+
+
+@pytest.mark.parametrize("stopped", [5, 18])
+def test_a_stopped_section_at_one_entry_lists_the_other_ids_it_would_show(stopped):
+    """Only those the full shape shows: an ask past the full count stays
+    counted, unlisted, as on main."""
+    case = _fill(_make_case(), stopped=stopped)
+    full = _ids(_render(case), "eneed")
+
+    block = _render(case, motivators=False, width=60, entries=1)
+
+    assert _overflow(block, "suppressed") == stopped - 1
+    assert sorted(_ids(block, "eneed") + _ids_line(block)) == sorted(full)
+
+
+def test_the_worst_case_keeps_every_id_on_the_block():
+    case = _fill(
+        _make_case(stage=InvestigationStage.MITIGATION),
+        outstanding=15,
+        stopped=15,
+        rows=15,
+    )
+    every = re.findall(
+        r"\[((?:eneed|ev)_[0-9a-z]+)\]",
+        _build_evidence_needs_block(case, None, _COUNT, cap=10**9),
+    )
+    assert len(every) == 45, "premise"
+
+    block = _build_evidence_needs_block(case, None, _COUNT)
+
+    assert _COUNT(block) <= EVIDENCE_NEEDS_MAX_TOKENS
+    for oid in every:
+        assert oid in block, oid
+
+
+def test_each_lower_shape_is_no_larger_than_the_one_before():
+    from faultmaven.core.investigation.prompts.context_builder.evidence_needs import (
+        _RUNGS,
+    )
+
+    case = _fill(_make_case(), outstanding=15, stopped=15, causal=3)
+    sizes = [
+        _COUNT(_render(case, motivators=m, width=w, entries=e)) for m, w, e in _RUNGS
+    ]
+
+    assert sizes == sorted(sizes, reverse=True), sizes
