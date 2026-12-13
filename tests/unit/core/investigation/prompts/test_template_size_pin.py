@@ -48,16 +48,16 @@ _EVERY_TOOL = frozenset(
 )
 _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 
-#: Ceilings in tokens (``len // 4``), set from the measured sizes on
-#: 2026-12-13 (in brackets). Lower one when a cut lands; raising one is the
-#: decision this file exists to surface.
+#: Ceilings in tokens (``len // 4``), set from the measured sizes (in
+#: brackets) when #3405's first cut landed. Lower one when a cut lands; raising
+#: one is the decision this file exists to surface.
 CEILINGS = {
-    ("diagnosis", "no-tools"): 26_600,  # [26,572]
-    ("diagnosis", "every-tool"): 27_750,  # [27,732]
-    ("mitigation", "no-tools"): 17_850,  # [17,835]
-    ("mitigation", "every-tool"): 18_400,  # [18,371]
-    ("treatment", "no-tools"): 21_000,  # [20,982]
-    ("treatment", "every-tool"): 21_550,  # [21,496]
+    ("diagnosis", "no-tools"): 25_800,  # [25,793]
+    ("diagnosis", "every-tool"): 27_000,  # [26,950]
+    ("mitigation", "no-tools"): 17_650,  # [17,601]
+    ("mitigation", "every-tool"): 18_150,  # [18,137]
+    ("treatment", "no-tools"): 20_750,  # [20,748]
+    ("treatment", "every-tool"): 21_300,  # [21,262]
 }
 #: How far under its ceiling a rendering may sit before the ceiling must be
 #: lowered to bank the cut.

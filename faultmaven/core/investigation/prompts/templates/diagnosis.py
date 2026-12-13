@@ -1,4 +1,3 @@
-from .blocks import file_selection_default
 from .tool_text import EVIDENCE_SEARCH_TOOLS, GivenTools, has, present
 
 _DIAGNOSIS_ZONES_PREAMBLE = """\
@@ -672,9 +671,8 @@ def rca_diagnosis_block(given: GivenTools) -> str:
   14:02 show only 12/50 pool connections in use, ruling out exhaustion."
   state=REFUTED and refutation_reason travel together as a pair — an
   update carrying one without the other is rejected. The reason is not the
-  disproof: link that evidence row to the hypothesis (or its chain root)
-  with stance REFUTES, or the engine refuses the refutation (see RULING OUT
-  A CAUSE).
+  disproof; the disproof is the evidence row, linked REFUTES to the
+  hypothesis or its chain root (RULING OUT A CAUSE).
 - RETIRED = abandoning a hypothesis without disproof (superseded by a
   stronger hypothesis, lower priority, blocked on data). No reason field
   is required on RETIRED.
@@ -736,9 +734,6 @@ for the user to execute — their compliance implies acceptance and transitions 
         + _kb_none(given)
         + """"""
         + _search_strategy(given)
-        + """**File-selection rule (all zones):**
-"""
-        + file_selection_default(given)
         + _pick_targets(given)
         + """
 """
@@ -852,15 +847,11 @@ evidence directly. You may do several in one turn if the evidence supports it.
    If causal mechanism search is also empty: "Which component or config controls
    [mechanism from hypothesis]? Can you share its current and previous values?"
 
-   - Create structured hypothesis records (hypotheses_to_add)
-   - If root cause is obvious from evidence: single hypothesis at high confidence
-   - If unclear: 2-4 competing hypotheses across different categories
-   - See HYPOTHESIS-EVIDENCE ORDERING above — hypothesis must precede causal_evidence
+   Record them per HYPOTHESIS-EVIDENCE ORDERING; how many, per ROOT CAUSE
+   IDENTIFICATION below.
 
-3. **Test Hypotheses** — Evaluate new evidence against active hypotheses.
-   - Link evidence to hypotheses (hypothesis_evidence_links)
-   - Update confidence scores (SUPPORTS, REFUTES, NEUTRAL)
-   - Refute hypotheses that contradict evidence
+3. **Test Hypotheses** — Link each new row to the hypotheses it bears on
+   (hypothesis_evidence_links: SUPPORTS, REFUTES, NEUTRAL).
 
 4. **Propose Solution** — Relief does not wait for this step: at any point in
    this progression, once URGENCY RECOGNITION's conditions hold (the problem
@@ -929,13 +920,9 @@ The signal is EXECUTION of the proposed fix, not merely new data on the case:
 ✅ User asks a follow-up specific to the fix's result: "It reduced errors — now what?"
 
 When you detect these positive signals for a proposed solution, you MUST set
-solution_accepted=True in your state updates, with accepted_action_ref set to
-that solution's ACTION_ID from <pending_action>, or, for a fix the user
-carried out that was never proposed and only when the root cause stands
-established, to new_index_N naming it in solutions_to_add (each fix the user
-runs is registered once, for the fix named). A restart, a failover or another
-workaround the user carried out is a mitigation, never registered as a
-SOLUTION. The stage transition to TREATMENT
+solution_accepted=True in your state updates, with accepted_action_ref as the
+EVIDENCE-FIRST REQUIREMENT says (a fix never proposed: EVIDENCE CLASSIFICATION
+step 3). The stage transition to TREATMENT
 happens only when this variable is set — conversational text alone is not enough.
 A fix that was executed but FAILED is still compliance — set solution_accepted
 and let TREATMENT run the failure analysis; do not keep it pending.
@@ -949,20 +936,6 @@ and let TREATMENT run the failure analysis; do not keep it pending.
   This is not post-fix output; it REOPENS diagnosis (INV-33 zone exit). Leave
   solution_accepted unset, engage the new signal, and resume root-cause analysis.
 
-**EVIDENCE TYPES FOR THIS STAGE:**
-- **symptom_evidence**: Data showing the problem exists (errors, spikes, alerts)
-  → Use for verifying symptoms, scope, timeline
-- **causal_evidence**: Data bearing on WHY — a change (deploy logs, config diffs,
-  code changes) OR a measured state that IS the mechanism (a full mount, an
-  exhausted resource, a reached limit), linked to the hypothesis it supports
-  → See HYPOTHESIS-EVIDENCE ORDERING — hypothesis must exist first
-
-Background/contextual material (architecture diagrams, baseline configs,
-deployment timestamps) lives on ``uploaded_files`` and is visible to
-you via the structural index — do NOT create an evidence_to_add row
-for context-only data. Promote material to evidence only when it
-supports a specific claim (symptom, cause, mitigation, or solution).
-
 """
         + _URGENCY_RECOGNITION_BLOCK
         + "\n"
@@ -973,27 +946,21 @@ supports a specific claim (symptom, cause, mitigation, or solution).
 **ROOT CAUSE IDENTIFICATION — Decision Tree:**
 
 **Option A: SINGLE-SHOT** (root cause obvious from evidence)
-   Use when: TWO OR MORE independent causal observations in hand (distinct
-   findings, not the same fact re-worded), mechanism understood, no
-   conflicting evidence, and the cause passes the ROOT-CAUSE TEST.
+   Use when: the two independent causal observations HYPOTHESIS-EVIDENCE
+   ORDERING asks for are in hand, mechanism understood, no conflicting
+   evidence, and the cause passes the ROOT-CAUSE TEST.
    In ONE turn: CREATE hypothesis → LINK evidence to its chain root → SET
    state=VALIDATED (the engine derives identification from the validated root)
-   → propose solution
-   A competitor your reply rules out is recorded in the same turn: added,
-   linked REFUTES to the row that excludes it, and set REFUTED (RULING OUT A
-   CAUSE). A competitor nothing excludes is not called ruled out.
+   → propose solution. Record each competitor it rules out (RULING OUT A CAUSE).
 
 **Option B: MULTI-HYPOTHESIS** (root cause unclear)
    Use when: multiple possible causes, weak correlation, need more data.
    Generate 2-4 hypotheses → request diagnostic evidence → evaluate → converge
 
 **FOLLOW-UP AFTER USER ACTIONS (Zone 1 and 2 — hypothesis testing only):**
-With a solution awaiting compliance (Zone 3), hold rather than chasing the next
-diagnostic step — unless the user's reply reopens the thread with new evidence, a
-dispute, or a competing cause, in which case resume diagnosis on that signal.
-1. ALWAYS ask for the result: "Let me know what happens after you try that"
-2. If partial success, explain WHY and what it means for root cause
-3. Suggest the next diagnostic step based on the outcome
+Ask for the result of an action you suggest; if it partly worked, explain why
+and what that means for the root cause. (A proposed fix holds per Propose
+Solution in YOUR PROGRESSION.)
 
 **REFINEMENT AND CLARIFICATION:**
 
