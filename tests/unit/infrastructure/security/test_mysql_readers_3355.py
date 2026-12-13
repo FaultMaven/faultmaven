@@ -13,9 +13,10 @@ unpaired quote, and two rows an earlier in-place cut lost (#3379's review,
 findings 1 and 8). Each is read, and reads the same twice, at JSON depths
 0-2 in both sets.
 
-The open reading is gated on a client's name in any text the strict
-reading read, a masked view's decoding included (``_client_read``), and a
-text that may name a client is charged twice in ``read_units`` (#3392's
+The open reading is gated on a client's name where a reader can start, in
+any text the strict reading read, a masked view's decoding included
+(``_client_read``), and a text that may hold one at any level
+(``_may_name_a_client``) is charged twice in ``read_units`` (#3392's
 review)."""
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import hashlib
 import itertools
 import json
 import re
+import string
 
 import pytest
 
@@ -35,6 +37,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     find_redaction_spans,
     redact_spans,
 )
+from faultmaven.modules.preprocessing.extractors import config_extractor
 from tests.eval.secret_grammar.grammar_bar import _commands, _continued, _esc
 from tests.unit.infrastructure.security.grammar_corpus import covered, failing_shapes
 
@@ -252,9 +255,20 @@ _SPELLINGS = [
     "İ \\u006dysql",
     "\\u006dysql.exe",
     "[\\u006dysql,",
+    "\\u004dYSQL.EXE",
+    "MY\\u017fQL.EXE",
+    "mar\\u0131adb.exe",
+    "mysql\\u0064ump",
+    "mysql.\\u0065xe",
+    "mysqld",
 ]
 _TEMPLATES = [
     '{} -p3306 -pS3cret \\"q\\"',
+    '{}\\t-p3306 -pS3cret \\"q\\"',
+    '{}\\u0020-p3306 -pS3cret \\"q\\"',
+    '{}"<x.sql -p3306 -pS3cret \\"q\\"',
+    '{}\\"<x.sql -p3306 -pS3cret \\"q\\"',
+    '{}://u:p4ss@h/db -p3306 -pS3cret \\"q\\"',
     '{} -p3306 -pS3cret password=abc"def \\"q\\"',
     '{} -u root "unclosed -pS3cret \\"q\\"',
     '{} -e "token: x" " -pS3cret \\"q\\"',
@@ -267,16 +281,187 @@ _GATE_SAMPLE = [
 ]
 
 
+def _cmd(client: str) -> str:
+    """``client`` in a JSON command whose literal is decoded once."""
+    return '{"cmd": "%s -p3306 -pS3cret \\"q\\""}' % client
+
+
+def _built(spelled: str, escape: str, builder: str) -> str:
+    """``_cmd(spelled)`` in a JSON string, its ``escape`` written by
+    ``builder``, which decodes to that escape a level down."""
+    return _wrapped(_cmd(spelled), 1).replace("\\" + escape, builder)
+
+
+#: One row per group of characters a `\u` escape can write to spell a
+#: client's name a level down (``_CLIENT_ESCAPE_CHARS``). No row holds a
+#: reader's start as written, and the strict reading leaves `S3cret`.
+_ESCAPE_ROWS = {
+    "client letter": _cmd("\\u006dysql"),
+    "upper-case letter": _cmd("\\u004dYSQL.EXE"),
+    "folded long s": _cmd("MY\\u017fQL.EXE"),
+    "folded dotted I": _cmd("MAR\\u0130ADB.EXE"),
+    "folded dotless i": _cmd("mar\\u0131adb.exe"),
+    "backslash": _built("\\u006dysql", "\\u006d", "\\u005cu006d"),
+    "u": _built("\\u006dysql", "\\u006d", "\\\\\\u0075006d"),
+    "hex digit": _built("\\u006dysql", "\\u006d", "\\\\u00\\u0036d"),
+    "hex letter": _built("mysq\\u006c", "\\u006c", "\\\\u006\\u0063"),
+}
+#: One row per start a reader has, as written (``_CLIENT_START``'s first
+#: arm, and its second arm's `\`-newline), and per escape that completes one
+#: at a decoded level (its second arm).
+_START_ROWS = {
+    "blank": "mysql -p3306 -pS3cret",
+    "tab": "mysql\t-p3306 -pS3cret",
+    "list comma": '[mysql, "u, -pS3cret]',
+    ".exe": "mysql.exe -p3306 -pS3cret",
+    "double quote": 'mysql"<x.sql -p3306 -pS3cret',
+    "single quote": "mysql'<x.sql -p3306 -pS3cret",
+    "backslash-newline": "mysql\\\n-p3306 -pS3cret",
+    "backslash-CRLF": "mysql\\\r\n-p3306 -pS3cret",
+    "escaped tab": _cmd("mysql\\t"),
+    "escaped blank": _cmd("mysql\\u0020"),
+    "escaped blank after a suffix": _cmd("mysqldump\\u0020"),
+    "escaped blank after .exe": _cmd("mysql.exe\\u0020"),
+    "escaped quote": _cmd('mysql\\"<x.sql'),
+    "escaped backslash-newline": _cmd("mysql\\\\\\n"),
+}
+#: Where no reader starts: a URL scheme, a daemon, a host name.
+_NOT_A_START = [
+    "Database: mysql://user1:pass1@server1.local/db",
+    "mysqld started",
+    "host mysql.local up",
+]
+#: The review's overcharge text: client-free JSON whose `\u00e9` (`é`) is
+#: a `\u` escape beside escaped quotes. Main charges it 151,992 units.
+_ESCAPED_NON_ASCII = _wrapped(
+    json.dumps(
+        {
+            "msg": "<b>café</b> password=hunter2 " + "lorem ipsum " * 1400,
+            "q": 'say "hi"',
+        }
+    ),
+    1,
+)
+
+
 @pytest.mark.parametrize("name", sorted(_SETS))
 def test_the_gate_changes_no_result(name, monkeypatch):
     """Each sample text reads as with the gate forced open; on some, the
     open reading adds to the strict one, so the gate is not idle."""
     patterns = _SETS[name]
-    gated = {text: find_redaction_spans(text, patterns) for text in _GATE_SAMPLE}
+    sample = _GATE_SAMPLE + list(_ESCAPE_ROWS.values()) + list(_START_ROWS.values())
+    gated = {text: find_redaction_spans(text, patterns) for text in sample}
     assert any(secret_patterns._reading(t, patterns) != s for t, s in gated.items())
     monkeypatch.setattr(secret_patterns, "_client_read", lambda _text: True)
-    differ = [t for t in _GATE_SAMPLE if find_redaction_spans(t, patterns) != gated[t]]
+    differ = [t for t in sample if find_redaction_spans(t, patterns) != gated[t]]
     assert differ == []
+
+
+def _covers_s3cret(text: str, find) -> bool:
+    return all(
+        _read_in_order(text, find(text, patterns), ["S3cret"])
+        for patterns in _SETS.values()
+    )
+
+
+@pytest.mark.parametrize("group", sorted(_ESCAPE_ROWS))
+def test_each_escape_that_can_spell_a_client_is_read(group):
+    text = _ESCAPE_ROWS[group]
+    assert not secret_patterns._CLIENT_START.search(text)
+    assert not _covers_s3cret(text, secret_patterns._reading)
+    assert _covers_s3cret(text, find_redaction_spans)
+
+
+def test_the_escape_set_is_the_client_letters_case_blind_and_the_builders():
+    """The letters of the names ``_CLIENT_START`` reads, each with what it
+    matches case-blind, and the characters that build an escape."""
+    names = re.search(r"\|\(\?:([a-z|]+)\)", secret_patterns._CLIENT_START.pattern)
+    letter = re.compile("[%s]" % names.group(1).replace("|", ""), re.IGNORECASE)
+    folded = {chr(c) for c in range(0x110000) if letter.fullmatch(chr(c))}
+    builders = {"\\", "u"} | set(string.hexdigits)
+    assert set(secret_patterns._CLIENT_ESCAPE_CHARS) == folded | builders
+
+
+@pytest.mark.parametrize("start", sorted(_START_ROWS))
+def test_each_start_a_reader_has_opens_the_gate(start):
+    text = _START_ROWS[start]
+    assert not _covers_s3cret(text, secret_patterns._reading)
+    assert _covers_s3cret(text, find_redaction_spans)
+
+
+def _readings(text: str, monkeypatch) -> int:
+    """How many readings ``find_redaction_spans`` makes of ``text``."""
+    readings: list = []
+    real = secret_patterns._reading
+
+    def counted(text, patterns):
+        readings.append(text)
+        return real(text, patterns)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(secret_patterns, "_reading", counted)
+        find_redaction_spans(text, SANITIZER_PATTERNS)
+    return len(readings)
+
+
+def _units_once(text: str, monkeypatch) -> int:
+    """``read_units(text)`` without the doubling for a client."""
+    with monkeypatch.context() as patch:
+        patch.setattr(secret_patterns, "_may_name_a_client", lambda _text: False)
+        return secret_patterns.read_units(text)
+
+
+@pytest.mark.parametrize("text", _NOT_A_START)
+def test_a_url_scheme_or_daemon_name_is_read_once_and_charged_once(text, monkeypatch):
+    assert _readings(text, monkeypatch) == 1
+    assert secret_patterns.read_units(text) == _units_once(text, monkeypatch)
+
+
+def test_client_free_escaped_json_is_charged_once_and_read(monkeypatch):
+    """Charged twice, it passes ``READ_BUDGET_UNITS`` and is not read."""
+    text = _ESCAPED_NON_ASCII
+    assert len(text) == 16_888 and "\\u00e9" in text
+    assert secret_patterns.read_units(text) == 151_992
+    assert config_extractor._Grammar().spans(text) == ((48, 55),)
+    assert text[48:55] == "hunter2"
+    go = '{"log":"{\\"msg\\":\\"a \\\\u003c b \\\\u0026 c\\",\\"k\\":\\"v\\"}"}'
+    assert secret_patterns.read_units(go) == _units_once(go, monkeypatch)
+
+
+#: A reader's start, as the readers state it: a client, then an optional
+#: quote before a blank, a `\`-newline or a list's `,`, or a quote glued to
+#: `<` or `>`.
+_READER_START = re.compile(
+    secret_patterns._MYSQL_CLIENT
+    + r"""(?:["'](?=[<>])|["']?+(?=[ \t]|\\\r?\n|[ \t]*+,))"""
+)
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+def test_no_text_the_strict_reading_read_holds_a_start_the_gate_missed(
+    name, monkeypatch
+):
+    """Every text ``_detect`` is given in the strict reading (the raw text,
+    its views and their decoded levels) holding a reader's start opens the
+    gate."""
+    seen: list = []
+    real = secret_patterns._detect
+
+    def kept(text, *args, **kwargs):
+        seen.append(text)
+        return real(text, *args, **kwargs)
+
+    monkeypatch.setattr(secret_patterns, "_detect", kept)
+    missed, started = [], 0
+    for text in _GATE_SAMPLE + list(_ESCAPE_ROWS.values()) + _NOT_A_START:
+        seen.clear()
+        with secret_patterns.decoding_kept():
+            secret_patterns._reading(text, _SETS[name])
+            start = any(_READER_START.search(t) for t in seen)
+            started += start
+            if start and not secret_patterns._client_read(text):
+                missed.append(text)
+    assert started and missed == []
 
 
 # --- the charge: a text read twice is charged twice ---------------------------
