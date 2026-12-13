@@ -221,7 +221,8 @@ def test_a_repeated_challenge_changes_the_approach():
 def test_the_diagnosis_block_ties_refuted_to_a_linked_row():
     text = " ".join(rca_diagnosis_block(DEFAULT_GIVEN).split())
     assert "The reason is not the disproof" in text
-    assert "A competitor your reply rules out is recorded in the same turn" in text
+    # The recording rule has one owner, RULING OUT A CAUSE (#3405).
+    assert "Record each competitor it rules out (RULING OUT A CAUSE)" in text
 
 
 def test_signature_screening_records_a_screened_cause_the_reply_names():

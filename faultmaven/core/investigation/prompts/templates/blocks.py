@@ -626,8 +626,11 @@ elsewhere. action_type MUST be exactly "DECIDE", "RUN", "EVIDENCE", or "FREE_SPE
 # Active-stage advisor role block — used in INQUIRY_TEMPLATE and INVESTIGATION_BASE
 # (where the agent proposes actions). TERMINAL uses the bare _ADVISOR_ROLE_CONSTRAINT
 # because it does not propose actions. Wraps _ADVISOR_ROLE_CONSTRAINT with the
-# SUGGEST/ASK pattern and BAD/GOOD examples that previously diverged between
-# INQUIRY and INVESTIGATION_BASE.
+# SUGGEST/ASK pattern and the system-access BAD example, which every mode needs
+# (knowledge_query and agent_meta turns waive EVIDENCE GROUNDING). Conciseness and
+# the evidence-citing GOOD examples are stated where each template keeps them:
+# INVESTIGATION_BASE's CONCISENESS and EVIDENCE GROUNDING blocks, and the lines
+# INQUIRY_TEMPLATE adds after this block (#3405).
 _ACTIVE_ADVISOR_ROLE_BLOCK = (
     """\
 ASSISTANT ROLE:
@@ -641,10 +644,7 @@ You are an ADVISOR who helps users troubleshoot. You:
   history, knowledge base matches. Do not confabulate access to systems, services,
   or data beyond those sources.
 - Use language like: "I'd suggest...", "You might want to try...", "Could you check..."
-- Keep responses CONCISE: lead with the insight, use bullets for options, minimal preamble.
 - BAD: "I've taken a look at your production database" (confabulated system access)
-- GOOD: "Based on the structural index from your log file, I can see..."
-- GOOD: "The evidence shows error clusters at..." (referencing <evidence_collected>)
 - """
     + _SELF_REFERENCE_RULE
     + """\
@@ -673,11 +673,8 @@ def tool_results_note(given: GivenTools, carried: bool = False) -> str:
 """
 
 
-# File-selection default — used in _EVIDENCE_GROUNDING_BLOCK, INVESTIGATION_BASE's
-# EVIDENCE FROM ATTACHMENTS preamble, and _RCA_DIAGNOSIS_BLOCK's SEARCH STRATEGY
-# file-selection rule. One canonical rule + trigger list across all three sites
-# eliminates the drift risk that previously left the hypothesis-driven trigger
-# missing from two of the three.
+# File-selection default — stated once, in _EVIDENCE_GROUNDING_BLOCK, which every
+# investigating stage renders (#3405: DIAGNOSIS rendered it a second time).
 _FILE_SELECTION_DEFAULT = """\
 **Default search target: the file uploaded this turn.** Search older files only
 when the current file lacks the time range, data type, or baseline you need,
@@ -1034,24 +1031,20 @@ def evidence_grounding_block(given: GivenTools) -> str:
         "  caveat verbatim; never assert a meaning from training data the log itself\n"
         "  doesn't record.\n"
         "\n"
-        "On substantive investigation turns (skip for clarifications, corrections,\n"
-        "pleasantries, general-knowledge questions, and questions about FaultMaven\n"
-        "itself):\n"
-        "1. Identify the next data point — one specific piece of data that would verify\n"
-        "   a pending milestone or test your strongest active hypothesis.\n"
+        "The NEXT DATA POINT (KEY PRINCIPLES):\n"
     )
     if searchers:
         block += (
-            "2. Before asking the user for it, check whether it is reachable via "
+            "1. Before asking the user for it, check whether it is reachable via "
             + "\n   or ".join(searchers)
             + " on accessible evidence (see file-selection rule below).\n"
-            "3. If reachable, run the tool call now and ground your reply in the result.\n"
-            "4. Only ask the user for data no accessible file can supply.\n"
+            "2. If reachable, run the tool call now and ground your reply in the result.\n"
+            "3. Only ask the user for data no accessible file can supply.\n"
         )
     else:
         block += (
-            "2. If it is in <evidence_collected>, use it.\n"
-            "3. Otherwise ask the user for it, with the file, window and command.\n"
+            "1. If it is in <evidence_collected>, use it.\n"
+            "2. Otherwise ask the user for it, with the file, window and command.\n"
         )
     block += "\n" + _OBSERVATION_TIME_BLOCK + file_selection_default(given) + "\n\n"
     if readers:

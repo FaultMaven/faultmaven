@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from faultmaven.config.settings import get_settings
 from faultmaven.core.investigation.coverage_trust import is_vouched
 from faultmaven.core.investigation.narration.prompt_state import (
     FocusZone,
@@ -387,11 +388,15 @@ def _conversation(prompt: str) -> str:
     return m.group(1)
 
 
-def test_a_tail_cut_conversation_is_never_grounds_to_ask():
+def test_a_tail_cut_conversation_is_never_grounds_to_ask(monkeypatch):
     """Delta review F3: at compact fidelity a long user message pushes the
     history past its allotment and the allocator keeps its tail, so the
     conversation shows the context-limit marker and none of the other three.
-    The rule in the same prompt names that marker."""
+    The rule in the same prompt names that marker.
+
+    The cut needs a target a little above the template (about 1.8K to 4.8K
+    over it measured), so the target is set from the template's own size
+    rather than the default, which moves with every template cut (#3405)."""
     case = investigating_case(
         statement="checkout 500s",
         problem_status=ProblemStatus.VERIFIED,
@@ -401,6 +406,10 @@ def test_a_tail_cut_conversation_is_never_grounds_to_ask():
         f"line {i}: upstream connect error reset before headers pod checkout-{i % 7}"
         for i in range(500)
     )
+    model_context = get_settings().model_context
+    monkeypatch.setattr(model_context, "prompt_target_tokens", 10**6)
+    template = len(get_prompt_for_case(case, "hi", given_tools=DEFAULT_GIVEN)) // 4
+    monkeypatch.setattr(model_context, "prompt_target_tokens", template + 3_300)
     prompt = get_prompt_for_case(case, message, given_tools=DEFAULT_GIVEN)
     body = _conversation(prompt)
     assert body.lstrip().startswith(_CONTEXT_LIMIT_MARKER), "premise: it is cut"
