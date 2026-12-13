@@ -819,8 +819,8 @@ def _revision_refused(params: dict, outcome, log) -> list:
 @_renders(NoticeCode.FIX_LICENCE_REFUSED)
 def _licence_refused(params: dict, outcome, log) -> list:
     """A fix not registered for its licence: withdrawn ``license_lost`` once
-    the license holds again (the name does not register it, a re-proposal
-    does), its only bearer an M5-downgraded copy once it holds (the copy
+    the license holds again where its name does not register it (a
+    re-proposal does), its only bearer an M5-downgraded copy once it holds (the copy
     cannot register, a re-proposal can), or the license down."""
     subject = params["subject"]
     recorded = params.get("recorded")
@@ -849,8 +849,8 @@ def _licence_refused_line(params: dict, subject: str) -> str:
     if params["variant"] == "withdrawn":
         return (
             f"SYSTEM: 'solution_accepted' was not registered: {subject} was "
-            "withdrawn while its root cause was not established, and a withdrawn "
-            "fix does not register by its ACTION_ID. If the user carried it out, "
+            "withdrawn while its root cause was not established. If the user "
+            "carried it out, "
             "re-propose it, with its description unchanged, as a SolutionToAdd "
             "and set solution_accepted with accepted_action_ref new_index_N "
             "naming it."

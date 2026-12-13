@@ -49,9 +49,10 @@ the namespace a post-fix row's ``rechecks`` is stored under, a different thing
 that shares the name.
 
 The allocator RESERVES it (``assembly._allocate_sections``) within a fixed
-budget, ``FIX_VERIFICATION_MAX_TOKENS``: a variable section with a floor of 0,
-as the causal graph is, is dropped first under pressure, and pressure is what
-the long post-fix cases that need this block bring.
+budget, ``FIX_VERIFICATION_MAX_TOKENS``: a variable section with a floor of 0
+is dropped first under pressure, and pressure is what the long post-fix cases
+that need this block bring. The causal graph is reserved the same way
+(#3395).
 """
 
 from typing import Optional

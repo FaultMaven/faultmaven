@@ -367,7 +367,6 @@ _VARIABLE_KEYS = (
     "investigation_journal",
     "working_conclusion",
     "kb_results",
-    "hypotheses",
     "evidence_needs",
     "entity_highlights",
 )
@@ -387,6 +386,7 @@ def _allocate(budget, **variable):
         user_message_block="the user asks something",
         feedback_str="",
         exclusions_str="",
+        hypothesis_str="",
     )
     sections = dict(
         evidence_str="",
@@ -395,7 +395,6 @@ def _allocate(budget, **variable):
         journal_str="",
         conclusion_str="",
         kb_str="",
-        hypothesis_str="",
         evidence_needs_str="",
         entity_highlights_str="",
     )
@@ -416,7 +415,7 @@ def _allocate(budget, **variable):
 def test_a_non_empty_section_allotted_two_tokens_or_fewer_is_marked(room):
     """INV-4 (#610). ``_truncate_to`` returns "" below 3 tokens, so a section
     allotted 0, 1 or 2 used to vanish unmarked — and absent engine state such
-    as ``hypotheses`` reads to the model as "none exist". It now carries the
+    as ``working_conclusion`` reads to the model as "none exists". It now carries the
     same bare ``[...]`` ``_truncate_to`` emits, charged to the margin."""
     from faultmaven.core.investigation.prompts.context_builder.assembly import (
         _JOURNAL_DROPPED,
@@ -440,7 +439,6 @@ def test_a_non_empty_section_allotted_two_tokens_or_fewer_is_marked(room):
         journal_str="JOURNAL " * 50,
         conclusion_str="CONCLUSION " * 50,
         kb_str="KB " * 50,
-        hypothesis_str="HYPOTHESIS " * 50,
         entity_highlights_str="ENTITY " * 50,
         # evidence_needs left empty: nothing existed, so nothing is marked.
     )

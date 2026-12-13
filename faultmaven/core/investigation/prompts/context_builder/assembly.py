@@ -26,7 +26,10 @@ from faultmaven.core.investigation.narration.prompt_state import (
     MilestoneStatus,
     milestone_status,
 )
-from faultmaven.core.investigation.problem_status import pending_revision
+from faultmaven.core.investigation.problem_status import (
+    pending_revision,
+    problem_on_hold,
+)
 from faultmaven.core.investigation.prompts.fence import (
     PromptFence,
     render_fenced,
@@ -44,6 +47,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     InvestigationActionType,
     InvestigationStage,
+    ProblemStatus,
     is_workaround_downgrade,
     unregistered_reported_changes,
 )
@@ -58,9 +62,12 @@ from .budget import (
     get_token_budget_for_provider,
 )
 from .causal_graph_block import (
-    _build_causal_graph_block,
+    CAUSAL_GRAPH_MAX_TOKENS,
+    _one_line,
     exclusion_record,
     exclusions_reminder,
+    fit_lines,
+    render_causal_graph,
 )
 from .entity_highlights import EntityHighlightGroup, _render_entity_highlights
 from .evidence import (
@@ -101,7 +108,7 @@ USER_CHANGES_RULE = (
 #: The standing line that names the registration path once the cause is
 #: established (INV-49: the engine never promotes a recorded change): by its
 #: ACTION_ID (``registers_by_name``, #3039 R2), else, for a recorded SOLUTION a
-#: ref cannot register (withdrawn, ruled 2026-10-21), the re-proposal.
+#: ref cannot register, the re-proposal.
 USER_CHANGES_REGISTER_LINE = (
     "The root cause is established now. If a change recorded above as not a "
     "fix is the fix of that cause, register it: set solution_accepted with "
@@ -116,10 +123,77 @@ USER_CHANGES_REPROPOSE_LINE = (
 )
 
 
+def _record_invalidated(fold: NarrationFold, block: str) -> bool:
+    """The record's problem is a false alarm, where ``refuse_on_invalidated``
+    strips every acceptance (#3388); False with no record."""
+    outcome = fold.outcome(block)
+    return outcome is not None and outcome.problem.status == ProblemStatus.INVALIDATED
+
+
 def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
     """The outcome record holds an identified cause; False with no record."""
     outcome = fold.outcome(block)
     return outcome is not None and outcome.cause.identification_leg is not None
+
+
+#: What the ``<withdrawn_fixes>`` block names itself as to the narration
+#: fold, and at most how many fixes it lists, the newest (#3382).
+_WITHDRAWN_FIXES = "withdrawn fixes"
+WITHDRAWN_FIXES_MAX = 3
+
+
+def _cut_description(action: Any) -> str:
+    """An action's description on one line, cut at
+    ``USER_CHANGE_DESCRIPTION_CHARS``."""
+    text = " ".join((action.description or "").split())
+    if len(text) > USER_CHANGE_DESCRIPTION_CHARS:
+        text = text[: USER_CHANGE_DESCRIPTION_CHARS - 3] + "..."
+    return text
+
+
+def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
+    """``<withdrawn_fixes>`` (#3382): every fix a ref registers by name
+    (``registers_by_name``) not reported carried out on itself, so its
+    ACTION_ID is in the prompt; a withdrawn or masked one is shown nowhere
+    else. The newest ``WITHDRAWN_FIXES_MAX``, by id, turn, cut description
+    and when it was withdrawn or downgraded; a route sentence only while the
+    problem is on no hold (``problem_on_hold``: a pending revision registers
+    nothing by name, a false alarm strips the report)."""
+    fixes = [
+        a
+        for a in case.proposed_actions or []
+        if a.reported_done_in_turn is None and registers_by_name(case, a)
+    ]
+    if not fixes:
+        return ""
+    shown = fixes[-WITHDRAWN_FIXES_MAX:]
+    lines = ["<withdrawn_fixes>"]
+    if len(fixes) > len(shown):
+        lines.append(f"[... {len(fixes) - len(shown)} earlier omitted ...]")
+    for a in shown:
+        when = (
+            f"withdrawn at turn {a.superseded_in_turn}"
+            if a.action_type == InvestigationActionType.SOLUTION
+            else "downgraded when proposed"
+        )
+        lines.append(
+            f"- {a.action_id} (proposed turn {a.proposed_in_turn}): "
+            f"{_cut_description(a)} — {when}: its root cause was not "
+            "established then"
+        )
+    if not problem_on_hold(case):
+        lines.append(
+            "The root cause is established now: naming one's ACTION_ID in "
+            "accepted_action_ref, with solution_accepted, when the user reports "
+            "carrying it out registers it as the fix."
+            if _record_names_a_cause(fold, _WITHDRAWN_FIXES)
+            else "Naming one's ACTION_ID in accepted_action_ref, with "
+            "solution_accepted, when the user reports carrying it out records "
+            "the report (<user_changes>); it registers no fix until the root "
+            "cause is established."
+        )
+    lines.append("</withdrawn_fixes>")
+    return "\n".join(lines)
 
 
 def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
@@ -127,7 +201,10 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
     report of carrying it out is put on record. A downgraded workaround is
     reported through ``mitigation_accepted``; a downgraded fix by naming it,
     which registers it once the record holds an identified cause (#3039 R2)
-    and records it, registering nothing, until then."""
+    and records it, registering nothing, until then. No cue on a false alarm:
+    ``refuse_on_invalidated`` strips both answers (#3388)."""
+    if _record_invalidated(fold, _PENDING_ACTION):
+        return ""
     if is_workaround_downgrade(action):
         return (
             "IF_CARRIED_OUT: set mitigation_accepted when the user reports "
@@ -230,9 +307,7 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     if omitted:
         lines.append(f"[... {omitted} earlier actions omitted ...]")
     for turn, action, is_registered in rows[omitted:]:
-        text = " ".join((action.description or "").split())
-        if len(text) > USER_CHANGE_DESCRIPTION_CHARS:
-            text = text[: USER_CHANGE_DESCRIPTION_CHARS - 3] + "..."
+        text = _cut_description(action)
         if is_registered:
             status = (
                 "registered as the mitigation"
@@ -258,7 +333,11 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
         for _turn, action, is_registered in rows[omitted:]
         if not is_registered and not is_workaround_downgrade(action)
     ]
-    if by_name and _record_names_a_cause(fold, _USER_CHANGES):
+    if (
+        by_name
+        and not _record_invalidated(fold, _USER_CHANGES)
+        and _record_names_a_cause(fold, _USER_CHANGES)
+    ):
         if any(by_name):
             lines.append(USER_CHANGES_REGISTER_LINE)
         if not all(by_name):
@@ -421,6 +500,7 @@ def _reserved_texts(
     feedback_str: str,
     exclusions_str: str,
     fix_verification_str: str,
+    hypothesis_str: str,
     user_message_block: str,
     kb_lookup_str: str,
     budget: "TokenBudget",
@@ -438,7 +518,11 @@ def _reserved_texts(
     first, and a notice ending mid-tag would absorb it; bounded at
     MAX_NAMED_EXCLUSIONS ids and two fixed sentences. ``fix_verification`` is
     reserved within its own fixed budget (#1906 D7), not a floor-0 variable
-    section, which pressure would drop first. ``kb_lookup`` answers what the
+    section, which pressure would drop first. ``hypotheses`` (the causal
+    graph, or a later stage's standing hypotheses) is the turn's id surface,
+    the ids the schema lets the model write against, reserved within
+    ``CAUSAL_GRAPH_MAX_TOKENS`` and capped when rendered (#3395).
+    ``kb_lookup`` answers what the
     user asked this turn; bounded by construction (three excerpts of at most
     KB_QUESTION_EXCERPT_CHARS and a few titles).
     """
@@ -451,6 +535,7 @@ def _reserved_texts(
         "system_feedback": feedback_str,
         "exclusions": exclusions_str,
         "fix_verification": cap_fix_verification_block(fix_verification_str, budget),
+        "hypotheses": hypothesis_str,
         "user_message": user_message_block,
         "kb_lookup": kb_lookup_str,
     }
@@ -504,6 +589,8 @@ def _allocate_sections(
     user_message_block: str,
     feedback_str: str,
     exclusions_str: str,
+    # the turn's id surface, capped when rendered (#3395)
+    hypothesis_str: str,
     # variable sections (priority order is fixed below)
     evidence_str: str,
     graduated_history: str,
@@ -511,7 +598,6 @@ def _allocate_sections(
     journal_str: str,
     conclusion_str: str,
     kb_str: str,
-    hypothesis_str: str,
     evidence_needs_str: str,
     entity_highlights_str: str,
     # reserved, with a fixed budget of its own (#1906 D7)
@@ -521,7 +607,7 @@ def _allocate_sections(
     trimmed_history: str = "",  # its newest reply smart-truncated (#2101)
     # the length of evidence_str's head that holds this turn's files (#3252)
     evidence_head_chars: int = 0,
-    # variable, after hypotheses: the non-tool fallback's tool results (#3253)
+    # variable, after KB: the non-tool fallback's tool results (#3253)
     tool_results_str: str = "",
 ) -> Dict[str, str]:
     """Priority-greedy allocation of ``budget`` across the prompt sections.
@@ -560,6 +646,7 @@ def _allocate_sections(
         feedback_str=feedback_str,
         exclusions_str=exclusions_str,
         fix_verification_str=fix_verification_str,
+        hypothesis_str=hypothesis_str,
         user_message_block=user_message_block,
         kb_lookup_str=kb_lookup_str,
         budget=budget,
@@ -611,7 +698,7 @@ def _allocate_sections(
             graduated_tokens,
             min(compact_tokens, section_budget),
             # Bounded cap (§5.1): must not default to the whole section_budget or
-            # verbose history starves the journal/KB/hypotheses below it. Kept at
+            # verbose history starves the journal and KB below it. Kept at
             # least as large as the continuity floor so the compact-history floor
             # is never capped below itself.
             max(
@@ -634,7 +721,6 @@ def _allocate_sections(
             section_budget,
         ),
         ("kb_results", kb_str, budget.count(kb_str), 0, section_budget),
-        ("hypotheses", hypothesis_str, budget.count(hypothesis_str), 0, section_budget),
         # What this turn's tools returned before tool calling failed (#3253):
         # after the case's own state, which the fallback's answer updates, so
         # it never displaces it. Head-cut, newest first.
@@ -716,7 +802,7 @@ def _allocate_sections(
             # and is anti-amnesia memory: under hard truncation keep the TAIL so
             # the most-recent decisions/findings/blockers survive — dropping the
             # newest (the default keep="head") is exactly wrong here. The other
-            # variable sections (KB, hypotheses) are rank-ordered best-first, so
+            # variable sections (KB, tool results) are rank-ordered best-first, so
             # keep="head" is correct for them.
             keep = "tail" if key == "investigation_journal" else "head"
             rendered = budget._truncate_to(text, alloc, keep=keep)
@@ -745,16 +831,15 @@ def _allocate_sections(
             # (``entity_highlights``), is every allotment up to the preamble
             # plus the opening tag, dozens of tokens, not two. The sections
             # that reach these states under a small target include
-            # ``hypotheses`` and
             # ``working_conclusion``, engine state the model is asked to
-            # UPDATE, which absent and unmarked read as "none exist".
+            # UPDATE, which absent and unmarked reads as "none exists".
             #
             # The marker is ``_truncate_to``'s own bare ``[...]``, carrying no
             # caller bytes and no delimiter. Charged to the margin, not to
             # ``remaining``: a section ends up empty only when its allotment
             # could not hold its content, so there is nothing to take the
             # marker's tokens from. 1-2 tokens per section (measured; the
-            # journal's element, below, 13), under 30 across all nine, against
+            # journal's element, below, 13), under 30 across all eight, against
             # ``overhead_margin_tokens`` (256);
             # ``used_tokens`` below counts them, so the running total stays
             # honest. The tool results' marker is then replaced by
@@ -816,19 +901,41 @@ def _allocate_sections(
     return ctx
 
 
-def _working_hypotheses(case: Case, standing: list[str]) -> str:
+def _working_hypotheses(
+    case: Case, standing: list, count: Callable[[str], int], *, verdict: bool
+) -> str:
     """The condensed ``<working_hypotheses>`` block a later stage shows in
-    place of the causal graph: the standing causes it keeps, then what the
-    record excludes (#1911). The exclusions stay in every stage, because a
-    user can question an alternative at any point, and the answer must come
-    from the record rather than be re-derived. Empty when there is neither."""
-    lines = list(standing)
+    place of the causal graph: the standing causes it keeps, each with its
+    chain's node ids (#3395), then what the record excludes (#1911). The
+    exclusions stay in every stage, because a user can question an
+    alternative at any point, and the answer must come from the record rather
+    than be re-derived. Empty when there is neither. ``verdict`` marks each
+    cause VALIDATED (TREATMENT's one validated cause). Reserved with the
+    graph, so held to the same cap by whole lines."""
+    nodes = case.causal_nodes or {}
+    lines = []
+    for h in standing:
+        chain = [
+            nid
+            for nid in (h.path or ([h.root_node_id] if h.root_node_id else []))
+            if nid in nodes and nodes[nid].node_type.value != "problem"
+        ]
+        lines.append(
+            f"- [{h.hypothesis_id}] {_one_line(h.statement)} "
+            f"(Confidence: {h.likelihood * 100:.0f}%"
+            + (", VALIDATED)" if verdict else ")")
+            + (f" — chain: {', '.join(chain)}" if chain else "")
+        )
     exclusions = exclusion_record(case, list_refuted=True)
     if exclusions:
         lines.append(exclusions)
     if not lines:
         return ""
-    return "<working_hypotheses>\n" + "\n".join(lines) + "\n</working_hypotheses>"
+    return fit_lines(
+        "<working_hypotheses>\n" + "\n".join(lines) + "\n</working_hypotheses>",
+        count,
+        CAUSAL_GRAPH_MAX_TOKENS,
+    )
 
 
 def system_feedback_block(
@@ -1256,6 +1363,7 @@ def build_investigation_context(
                 feedback_str=feedback_str,
                 exclusions_str=exclusions_str,
                 fix_verification_str=fix_verification_str,
+                hypothesis_str=hypothesis_str,
                 user_message_block=_fenced["user_message"],
                 kb_lookup_str=_fenced["kb_lookup"],
                 budget=budget,
@@ -1292,9 +1400,15 @@ def build_investigation_context(
     # 5. Causal graph (hypotheses ARE chains, methodology M3).
     # Rendered by _build_causal_graph_block — see its docstring for the
     # node-identity-loop rationale (render ids back so the LLM extends rather
-    # than re-emits). The stage-specific loading below may later REPLACE this
-    # with a condensed <working_hypotheses> block on non-DIAGNOSIS stages.
-    hypothesis_str = _build_causal_graph_block(case, narration_fold)
+    # than re-emits) — within its own reserved budget, ids kept (#3395). The
+    # stage-specific loading below REPLACES it with a condensed
+    # <working_hypotheses> block in MITIGATION and TREATMENT. Only the
+    # INVESTIGATING template shows it, so no other state reserves it.
+    hypothesis_str = (
+        render_causal_graph(case, narration_fold, budget.count)
+        if case.state == CaseState.INVESTIGATING
+        else ""
+    )
 
     # 5a. Investigation Journal (durable long-term memory)
     # Compact, append-only record of key findings, decisions, and context.
@@ -1389,7 +1503,10 @@ def build_investigation_context(
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
             pending_action_str += "</pending_action>"
     declined, held = relief_declined_line(case), held_relief_line(case)
-    pending_action_str = "\n".join(filter(None, [pending_action_str, declined, held]))
+    withdrawn = withdrawn_fixes_block(case, narration_fold)
+    pending_action_str = "\n".join(
+        filter(None, [pending_action_str, declined, held, withdrawn])
+    )
     changes = user_changes_block(case, narration_fold)
     if changes:
         pending_action_str = (
@@ -1469,48 +1586,24 @@ def build_investigation_context(
     exclusions_str = exclusions_reminder(case, narration_fold)
 
     # 9. Stage-Specific Context Loading (Gap #10: Section 11.4)
-    # Optimize context by condensing hypothesis details during stages where
-    # diagnosis is complete. Frees budget for action-focused context.
-    # Uses its own query against case.hypotheses rather than the active_h
-    # variable from section 5 (which contains all non-retired hypotheses).
+    # Once diagnosis is complete, MITIGATION and TREATMENT show the standing
+    # causes in place of the whole graph, each with its chain's node ids, which
+    # a fix names in ``node_ref`` (#3395). DIAGNOSIS keeps the graph on every
+    # turn: the state summary a long case switches to lists hypothesis ids
+    # only, so condensing the graph there took the node ids and the per-root
+    # notes off the prompt.
     if enable_stage_specific_loading and case.state == CaseState.INVESTIGATING:
         stage = case.current_stage or InvestigationStage.DIAGNOSIS
 
-        if stage == InvestigationStage.DIAGNOSIS:
-            # During long DIAGNOSIS investigations (state summary mode), condense
-            # to top 3 hypotheses — the full block would duplicate the state summary.
-            if use_state_summary:
-                active_validated = [
-                    h
-                    for h in case.hypotheses.values()
-                    if h.state.value in ("active", "validated")
-                ]
-                if active_validated:
-                    top_3 = sorted(
-                        active_validated, key=lambda h: h.likelihood, reverse=True
-                    )[:3]
-                    hypothesis_str = _working_hypotheses(
-                        case,
-                        [
-                            f"- [{h.hypothesis_id}] {h.statement} (Confidence: {h.likelihood * 100:.0f}%, State: {h.state.value})"
-                            for h in top_3
-                        ],
-                    )
-
-        elif stage == InvestigationStage.MITIGATION:
+        if stage == InvestigationStage.MITIGATION:
             logger.debug("Stage-specific loading: MITIGATION - condensing hypotheses")
-            active_validated = [
+            standing = [
                 h
                 for h in case.hypotheses.values()
                 if h.state.value in ("active", "validated")
             ]
             hypothesis_str = _working_hypotheses(
-                case,
-                [
-                    f"- [{h.hypothesis_id}] {h.statement} "
-                    f"(Confidence: {h.likelihood * 100:.0f}%)"
-                    for h in active_validated
-                ],
+                case, standing, budget.count, verdict=False
             )
 
         elif stage == InvestigationStage.TREATMENT:
@@ -1520,14 +1613,7 @@ def build_investigation_context(
             ]
             best = max(validated, key=lambda h: h.likelihood) if validated else None
             hypothesis_str = _working_hypotheses(
-                case,
-                (
-                    [
-                        f"- [{best.hypothesis_id}] {best.statement} (Confidence: {best.likelihood * 100:.0f}%, VALIDATED)"
-                    ]
-                    if best
-                    else []
-                ),
+                case, [best] if best else [], budget.count, verdict=True
             )
 
     # 10. INQUIRY State — surfaces an unconfirmed proposed_problem_statement

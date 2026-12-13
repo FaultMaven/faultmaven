@@ -123,19 +123,19 @@ def _corpus(case: Case) -> str:
     return "\n".join(str(v) for v in ctx.values())
 
 
-# The three ``<working_hypotheses>`` branches of ``build_investigation_context``
-# each render their own line. A mutation run against the first revision of this
-# file showed stripping the id from all three left the suite green: the
-# assembled-context test above runs at turn 3 with no stage, so only the
-# causal-graph renderer was covered.
+# The two ``<working_hypotheses>`` branches of ``build_investigation_context``
+# (MITIGATION, TREATMENT) each render their own line. A mutation run against
+# the first revision of this file showed stripping the id from every branch
+# left the suite green: the assembled-context test above runs at turn 3 with
+# no stage, so only the causal-graph renderer was covered.
 
 
 @pytest.mark.unit
 def test_long_diagnosis_case_carries_every_active_id_not_just_the_top_three():
-    """Past ``STATE_SUMMARY_TURN_THRESHOLD`` the causal-graph block gives way
-    to a top-3 list plus the state summary. Rank 4 must still have its id
-    somewhere, or its causal evidence can only be linked via a same-turn
-    ``new_index_N`` — the #1116 failure recurring on exactly the long cases."""
+    """Past ``STATE_SUMMARY_TURN_THRESHOLD`` a DIAGNOSIS turn keeps the whole
+    causal graph (#3395): every active id is in it, rank 4 included, or its
+    causal evidence can only be linked via a same-turn ``new_index_N`` — the
+    #1116 failure recurring on exactly the long cases."""
     ids = (
         "hyp_111111111111",
         "hyp_222222222222",
@@ -148,15 +148,10 @@ def test_long_diagnosis_case_carries_every_active_id_not_just_the_top_three():
         likelihoods=(0.9, 0.7, 0.5, 0.3),
     )
     corpus = _corpus(case)
+    graph = corpus[corpus.find("<causal_graph>") : corpus.find("</causal_graph>")]
     for hid in ids:
-        assert f"[{hid}]" in corpus, hid
-    # The top-3 working list carries ids too (the DIAGNOSIS state-summary branch).
-    working = corpus[
-        corpus.find("<working_hypotheses>") : corpus.find("</working_hypotheses>")
-    ]
-    assert "[hyp_111111111111]" in working
-    assert "[hyp_333333333333]" in working
-    assert "[hyp_444444444444]" not in working  # rank 4 lives in the summary
+        assert f"[{hid}]" in graph, hid
+    assert "<working_hypotheses>" not in corpus
 
 
 @pytest.mark.unit
