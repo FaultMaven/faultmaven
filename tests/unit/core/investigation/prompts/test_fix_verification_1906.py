@@ -665,7 +665,7 @@ def _allocate(budget: TokenBudget, case, block: str) -> dict:
 
 
 def test_the_block_survives_the_pressure_that_drops_variable_sections():
-    """The causal graph is a floor-0 variable section and is dropped first;
+    """A floor-0 variable section (here the KB) is dropped under pressure;
     the block is reserved, so the same budget leaves it whole."""
     case = _case("treatment")
     block = build_fix_verification_block(case)
@@ -675,7 +675,7 @@ def test_the_block_survives_the_pressure_that_drops_variable_sections():
     budget = TokenBudget(reserve + probe.count(block) + 40)
     ctx = _allocate(budget, case, block)
     assert ctx["fix_verification"] == block
-    assert ctx["hypotheses"] == _SECTION_DROPPED_MARKER, "premise: under pressure"
+    assert ctx["kb_results"] == _SECTION_DROPPED_MARKER, "premise: under pressure"
 
 
 def test_an_oversized_block_is_cut_to_its_budget_and_stays_closed():

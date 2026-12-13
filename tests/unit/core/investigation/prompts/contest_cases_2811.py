@@ -48,6 +48,19 @@ which states clause (b) as the rows on record, and asks once for a record of
 how the state was issued or set, in place of "whether it returns once
 corrected". The declared differences (``C:retired``, ``C:refuted``,
 ``D:omitted``) keep ``main``'s text, and no other entry's render differed.
+#3395 (the graph is reserved within ``CAUSAL_GRAPH_MAX_TOKENS``, and a graph
+holding only the problem node renders no block) regenerated, with this
+generator on its branch, four entries: ``gate_one``, ``menu_close`` and
+``P:false_alarm_declined`` (only ``D``: now empty), and ``C:all_three``
+(1,001 tokens: now its terse tier, statements cut to 60 characters, every
+id and note kept). No other entry's render differed. ``graph`` calls the
+capped renderer the assembly calls. Its review round (#3396) re-rendered
+``C:all_three`` once more: over the cap, each reason's note (the contest's,
+the open WHY's with its ask-once exit) is now stated once after the chains,
+at full width, with the ids of every root carrying it. The assembly
+carries the block on INVESTIGATING turns only, so for a fixture in any other
+state the oracle records the block ``graph`` renders and the assembly's
+section is empty.
 """
 
 from __future__ import annotations
@@ -59,7 +72,7 @@ from faultmaven.core.investigation.milestone_engine.cause_state import (
 from faultmaven.core.investigation.milestone_engine.hypothesis_updates import (
     _apply_hypothesis_action_intent,
 )
-from faultmaven.modules.case.contracts import WorkingConclusion
+from faultmaven.modules.case.contracts import CaseState, WorkingConclusion
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.prompts import prompt_state_cases_2811 as ps
 from tests.unit.core.investigation.prompts.prompt_state_cases_2811 import frozen
@@ -162,13 +175,16 @@ def render(case, fold=None) -> dict:
 
 
 def graph(case) -> str:
-    """``_build_causal_graph_block`` called alone, as its tests call it."""
+    """``render_causal_graph`` called alone: the block within its cap."""
+    from faultmaven.core.investigation.prompts.context_builder.budget import (
+        TokenBudget,
+    )
     from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
-        _build_causal_graph_block,
+        render_causal_graph,
     )
 
     with frozen():
-        return _build_causal_graph_block(case)
+        return render_causal_graph(case, None, TokenBudget(BUDGET).count)
 
 
 async def render_all() -> dict[str, dict]:
@@ -176,6 +192,11 @@ async def render_all() -> dict[str, dict]:
     what the assembly does."""
     out = {}
     for name in CASES:
-        out[name] = render(await build(name))
-        assert graph(await build(name)) == out[name]["graph"], name
+        case = await build(name)
+        out[name] = render(case)
+        if case.state == CaseState.INVESTIGATING:
+            assert graph(await build(name)) == out[name]["graph"], name
+        else:  # the assembly carries the block in INVESTIGATING only (#3396)
+            assert out[name]["graph"] == "", name
+            out[name]["graph"] = graph(await build(name))
     return out
