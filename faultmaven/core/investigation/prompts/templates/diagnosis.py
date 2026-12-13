@@ -1,4 +1,3 @@
-from .blocks import file_selection_default
 from .tool_text import EVIDENCE_SEARCH_TOOLS, GivenTools, has, present
 
 _DIAGNOSIS_ZONES_PREAMBLE = """\
@@ -459,87 +458,46 @@ def _kb_none(given: GivenTools) -> str:
 
 
 def _search_strategy(given: GivenTools) -> str:
+    """Where each kind of fact comes from, naming only the tools ``given``."""
     kb = has(given, "kb_qa")
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
-    named = [f"`{t}`" for t in searchers]
-    heading = (
-        "**SEARCH STRATEGY (how to use tools for forward-looking investigation):**"
-        if kb or searchers
-        else "**DATA SOURCES (where each investigation variable advances from):**"
-    )
+    named = " / ".join(f"`{t}`" for t in searchers)
     text = (
-        heading + "\n\n"
-        "The same rule that governs answering user questions also governs advancing "
-        "investigation\n"
-        "variables. Variable type determines which data source to search:\n\n"
-        "- **Agent-internal variables** (hypothesis state) — reason from KB and your own\n"
+        "**SEARCH STRATEGY (which source answers what):**\n"
+        if kb or searchers
+        else "**DATA SOURCES (which source answers what):**\n"
     )
     text += (
-        "  knowledge. Same as answering a runbook or procedural question: call `kb_qa` to\n"
-        "  find known diagnostic approaches and fix steps.\n"
+        "- Hypotheses: reason from `kb_qa` and your own knowledge. `kb_qa` returns\n"
+        "  procedural knowledge: diagnostic approaches and fix steps, nothing about\n"
+        "  this incident. Call it once at the start of Zone 2, before forming\n"
+        "  hypotheses; never for incident facts (deployments, error counts, config\n"
+        "  values).\n"
         if kb
-        else "  knowledge. Same as answering a runbook or procedural question: use any\n"
-        "  runbook in <knowledge_context> below for known diagnostic approaches and fix\n"
-        "  steps.\n"
+        else "- Hypotheses: reason from your own knowledge and any runbook in\n"
+        "  <knowledge_context> below (diagnostic approaches and fix steps).\n"
     )
-    text += "- **Data-driven variables** (`symptom_verified`, the causal evidence that grounds\n"
     text += (
-        "  `cause_state`, `mitigation_verified`) — search the evidence files the user\n"
-        "  submitted. Same as answering a telemetric question: call "
-        + " or\n  ".join(named)
-        + " to find facts in logs, metrics, and configs.\n"
+        f"- {named}: facts from the user's files, what happened, never fix\n"
+        "  procedures. Search the files to verify the symptom, ground the cause\n"
+        "  and check a mitigation's effect.\n"
         if searchers
-        else "  `cause_state`, `mitigation_verified`) advance only on data in\n"
-        "  <evidence_collected> or data the user submits; name the exact file, window and\n"
-        "  command you need.\n"
+        else "- The symptom, the cause and a mitigation's effect advance only on data\n"
+        "  in <evidence_collected> or data the user submits; name the exact file,\n"
+        "  window and command you need.\n"
     )
-    text += (
-        "- **Confirmation-driven variables** (`user_confirmed_investigation`, "
-        "`solution_accepted`,\n"
-        "  `solution_verified`, etc.) — no search needed; detect the user's signal "
-        "directly.\n\n"
-    )
-    if kb and searchers:
-        text += (
-            "These two data sources serve different purposes and cannot substitute for "
-            "each other:\n"
-            "- `kb_qa` returns procedural knowledge — what to do. It knows nothing about the\n"
-            "  user's specific incident data.\n"
-            f"- {' / '.join(named)} return incident-specific facts — what happened.\n"
-            "  They contain no fix procedures.\n\n"
-        )
-    if kb or searchers:
-        text += "When to call each within DIAGNOSIS:\n"
-    if kb:
-        text += (
-            "- `kb_qa`: once at the start of Zone 2 before forming hypotheses. Do not "
-            "call it to\n"
-            "  find incident-specific facts (deployments, error counts, config values).\n"
-        )
-    if searchers:
-        text += (
-            f"- {' / '.join(named)}: Zones 1 and 2 to advance data-driven variables.\n"
-            "  Do not call them to find fix procedures or diagnostic approaches.\n"
-        )
-    if kb or searchers:
-        text += "\n"
+    text += "- A user's confirmation needs no search: read their signal directly.\n\n"
     if len(searchers) == 2:
         text += (
-            "Tool selection within evidence search:\n"
-            "- `search_file` — keyword or regex scan of raw file content. Use when a "
-            "specific\n"
-            "  string or pattern is known.\n"
-            "- `case_evidence_search` — semantic query over the case's indexed evidence. "
-            "Use when the concept\n"
-            '  is clear but the exact text is not ("what changed before the failure?").\n'
-            "Use `search_file` first when a concrete term is known; "
-            "`case_evidence_search` otherwise.\n\n"
+            "Use `search_file` (a keyword or regex scan of raw content) when a\n"
+            "concrete term is known; `case_evidence_search` (a semantic query over the\n"
+            "case's indexed evidence) when the concept is clear but the text is not\n"
+            '("what changed before the failure?").\n\n'
         )
     return text
 
 
 _ZONE_1_SEARCH = """\
-Zone 1 — symptom verification search:
 1. Check `<search_map>` hints first. Each uploaded file's `[search: ...]` hints are
    generated from actual file content — they are the most reliable starting point.
    Run those hints through `search_file` before using generic terms.
@@ -547,7 +505,7 @@ Zone 1 — symptom verification search:
    symptom terms (keyword mode): `error`, `exception`, `failed`, `failure`, `timeout`,
    `refused`, `crash`, `panic`, `killed`, `OOM`, `5xx`. For HTTP status codes, use
    regex: `[45][0-9]{2}`.
-3. Evaluate results against the conclusive criteria in Zone 1 below.
+3. Evaluate results against the conclusive criteria below.
 
 """
 
@@ -581,12 +539,10 @@ def _zone_searches(given: GivenTools) -> str:
         steps.append(_ZONE_2_CONCEPT_STEP)
     if not steps:
         return (
-            "Zones 1 and 2: data-driven variables advance only on data in "
-            "<evidence_collected> or\n"
+            "Zone 2: the cause advances only on data in <evidence_collected> or\n"
             "data the user submits; name the exact file, window and command you need.\n\n"
         )
-    text = _ZONE_1_SEARCH if has(given, "search_file") else ""
-    text += "Zone 2 — change event and causal evidence search:\n"
+    text = "Zone 2 — change event and causal evidence search:\n"
     text += "".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
     return text + "\n"
 
@@ -633,10 +589,60 @@ def _timeline_anchor(given: GivenTools) -> str:
 
 def _symptom_signature_step(given: GivenTools) -> str:
     if has(given, "search_file"):
-        return "(a) search_file for symptom signatures\n   using the Zone 1 search strategy above "
+        return "(a) search_file for symptom signatures\nusing the search steps above "
     return (
         "(a) look in <evidence_collected> for symptom signatures\n"
-        "   (or ask the user for them) "
+        "(or ask the user for them) "
+    )
+
+
+_ZONE_1_CRITERIA = """→ (b) evaluate against conclusive criteria
+→ (c) advance with citation or ask specifically.
+
+**What to look for:**
+- Error messages: "error", "exception", "failed", "timeout", "refused", HTTP 5xx codes
+- Performance anomalies: latency spikes, error rate increase, throughput drop, queue depth
+- Alert signals: pager events, health check failures, circuit breaker open
+- Service failure: pod restarts, process crashes, connection pool exhaustion
+
+**Conclusive when:** specific errors with count and timestamp range are found in the
+data, or a metric directly shows the reported anomaly, and the evidence is from the
+affected system — not unrelated background noise.
+
+**When not conclusive — ask specifically:**
+- Something found but unclear: "I see [X] in the log — is this the error users are
+  hitting, or unrelated noise?"
+- Nothing found: "I can't find evidence of [symptom] in this file. [Log type] from
+  [source] for [timeframe] would confirm it — can you provide that?"
+
+**When confirmed — create evidence record, then set variable:**
+1. Create a symptom_evidence record in evidence_to_add:
+   summary: "[N] [error type] in [source] between [start] and [end]"
+   category: symptom_evidence
+   source_type: logs | metrics | text (use text for alert notifications or pager messages)
+2. Set symptom_verified=True in your state updates.
+In your response, cite the finding explicitly (e.g., "Found 47 connection errors
+in the nginx log between 14:02 and 16:45 UTC").
+
+**Scope** — how many systems, services, pods, or users are affected: state it
+explicitly when the symptom evidence shows it. Wide scope (multiple services,
+regions, many pods) shapes Zone 2 toward systemic hypothesis categories; narrow
+scope (single pod, user, endpoint) toward isolated ones.
+"""
+
+
+def zone_1_procedure(given: GivenTools) -> str:
+    """How to verify the symptom, naming only the tools ``given``. Rendered in
+    the per-turn tail on a Zone 1 turn (#3405): it cannot apply once the
+    symptom is verified, so it does not ride in the cached prefix of every
+    DIAGNOSIS turn."""
+    search = _ZONE_1_SEARCH if has(given, "search_file") else ""
+    return (
+        "\n**VERIFYING THE SYMPTOM (Zone 1):**\n"
+        + search
+        + "Apply the three-step diagnostic pattern: "
+        + _symptom_signature_step(given)
+        + _ZONE_1_CRITERIA
     )
 
 
@@ -672,9 +678,8 @@ def rca_diagnosis_block(given: GivenTools) -> str:
   14:02 show only 12/50 pool connections in use, ruling out exhaustion."
   state=REFUTED and refutation_reason travel together as a pair — an
   update carrying one without the other is rejected. The reason is not the
-  disproof: link that evidence row to the hypothesis (or its chain root)
-  with stance REFUTES, or the engine refuses the refutation (see RULING OUT
-  A CAUSE).
+  disproof; the disproof is the evidence row, linked REFUTES to the
+  hypothesis or its chain root (RULING OUT A CAUSE).
 - RETIRED = abandoning a hypothesis without disproof (superseded by a
   stronger hypothesis, lower priority, blocked on data). No reason field
   is required on RETIRED.
@@ -736,9 +741,6 @@ for the user to execute — their compliance implies acceptance and transitions 
         + _kb_none(given)
         + """"""
         + _search_strategy(given)
-        + """**File-selection rule (all zones):**
-"""
-        + file_selection_default(given)
         + _pick_targets(given)
         + """
 """
@@ -750,48 +752,15 @@ When KNOWLEDGE & RUNBOOK AUTHORITY above did not produce an attributed Cause
 fallback applied), follow the activities below to form hypotheses from the
 evidence directly. You may do several in one turn if the evidence supports it.
 
-1. **Verify the Problem** — Confirm what's happening using evidence the user provides.
+1. **Verify the Problem** — Confirm what's happening using evidence the user
+   provides. While the symptom is unverified, VERIFYING THE SYMPTOM in this
+   turn's INVESTIGATION PROGRESS section gives the procedure.
 
-   Apply the three-step diagnostic pattern: """
-        + _symptom_signature_step(given)
-        + """→ (b) evaluate against conclusive criteria
-   → (c) advance with citation or ask specifically.
-
-   **What to look for:**
-   - Error messages: "error", "exception", "failed", "timeout", "refused", HTTP 5xx codes
-   - Performance anomalies: latency spikes, error rate increase, throughput drop, queue depth
-   - Alert signals: pager events, health check failures, circuit breaker open
-   - Service failure: pod restarts, process crashes, connection pool exhaustion
-
-   **Conclusive when:** specific errors with count and timestamp range are found in the
-   data, or a metric directly shows the reported anomaly, and the evidence is from the
-   affected system — not unrelated background noise.
-
-   **When not conclusive — ask specifically:**
-   - Something found but unclear: "I see [X] in the log — is this the error users are
-     hitting, or unrelated noise?"
-   - Nothing found: "I can't find evidence of [symptom] in this file. [Log type] from
-     [source] for [timeframe] would confirm it — can you provide that?"
-
-   **When confirmed — create evidence record, then set variable:**
-   1. Create a symptom_evidence record in evidence_to_add:
-      summary: "[N] [error type] in [source] between [start] and [end]"
-      category: symptom_evidence
-      source_type: logs | metrics | text (use text for alert notifications or pager messages)
-   2. Set symptom_verified=True in your state updates.
-   In your response, cite the finding explicitly (e.g., "Found 47 connection errors
-   in the nginx log between 14:02 and 16:45 UTC").
-
-   **Extract scope and timeline from symptom evidence:**
-   - **Scope** — how many systems, services, pods, or users are affected. State this
-     explicitly. Wide scope (multiple services, regions, many pods) shapes Zone 2 toward
-     systemic hypothesis categories; narrow scope (single pod, user, endpoint) shapes
-     it toward isolated categories.
-   - **Timeline** — three instants, kept apart, each an absolute time: symptom
-     requests cover the first occurrence through the last observed; the last known
-     good (when it last worked) bounds the change look-back (step 2).
-   These are extracted facts, not tracked variables. Do not delay symptom_verified
-   waiting for them — but actively extract and state them when found in the same evidence.
+   **Timeline** — three instants, kept apart, each an absolute time: symptom
+   requests cover the first occurrence through the last observed; the last known
+   good (when it last worked) bounds the change look-back (step 2).
+   These are extracted facts, not tracked variables: never delay symptom_verified
+   waiting for them, but state them when the evidence shows them.
 
    **What changed since it last worked — once per case.** While
    <investigation_journal> is absent or whole and holds no entry about this
@@ -852,15 +821,11 @@ evidence directly. You may do several in one turn if the evidence supports it.
    If causal mechanism search is also empty: "Which component or config controls
    [mechanism from hypothesis]? Can you share its current and previous values?"
 
-   - Create structured hypothesis records (hypotheses_to_add)
-   - If root cause is obvious from evidence: single hypothesis at high confidence
-   - If unclear: 2-4 competing hypotheses across different categories
-   - See HYPOTHESIS-EVIDENCE ORDERING above — hypothesis must precede causal_evidence
+   Record them per HYPOTHESIS-EVIDENCE ORDERING; how many, per ROOT CAUSE
+   IDENTIFICATION below.
 
-3. **Test Hypotheses** — Evaluate new evidence against active hypotheses.
-   - Link evidence to hypotheses (hypothesis_evidence_links)
-   - Update confidence scores (SUPPORTS, REFUTES, NEUTRAL)
-   - Refute hypotheses that contradict evidence
+3. **Test Hypotheses** — Link each new row to the hypotheses it bears on
+   (hypothesis_evidence_links: SUPPORTS, REFUTES, NEUTRAL).
 
 4. **Propose Solution** — Relief does not wait for this step: at any point in
    this progression, once URGENCY RECOGNITION's conditions hold (the problem
@@ -929,13 +894,9 @@ The signal is EXECUTION of the proposed fix, not merely new data on the case:
 ✅ User asks a follow-up specific to the fix's result: "It reduced errors — now what?"
 
 When you detect these positive signals for a proposed solution, you MUST set
-solution_accepted=True in your state updates, with accepted_action_ref set to
-that solution's ACTION_ID from <pending_action>, or, for a fix the user
-carried out that was never proposed and only when the root cause stands
-established, to new_index_N naming it in solutions_to_add (each fix the user
-runs is registered once, for the fix named). A restart, a failover or another
-workaround the user carried out is a mitigation, never registered as a
-SOLUTION. The stage transition to TREATMENT
+solution_accepted=True in your state updates, with accepted_action_ref as the
+EVIDENCE-FIRST REQUIREMENT says (a fix never proposed: EVIDENCE CLASSIFICATION
+step 3). The stage transition to TREATMENT
 happens only when this variable is set — conversational text alone is not enough.
 A fix that was executed but FAILED is still compliance — set solution_accepted
 and let TREATMENT run the failure analysis; do not keep it pending.
@@ -949,20 +910,6 @@ and let TREATMENT run the failure analysis; do not keep it pending.
   This is not post-fix output; it REOPENS diagnosis (INV-33 zone exit). Leave
   solution_accepted unset, engage the new signal, and resume root-cause analysis.
 
-**EVIDENCE TYPES FOR THIS STAGE:**
-- **symptom_evidence**: Data showing the problem exists (errors, spikes, alerts)
-  → Use for verifying symptoms, scope, timeline
-- **causal_evidence**: Data bearing on WHY — a change (deploy logs, config diffs,
-  code changes) OR a measured state that IS the mechanism (a full mount, an
-  exhausted resource, a reached limit), linked to the hypothesis it supports
-  → See HYPOTHESIS-EVIDENCE ORDERING — hypothesis must exist first
-
-Background/contextual material (architecture diagrams, baseline configs,
-deployment timestamps) lives on ``uploaded_files`` and is visible to
-you via the structural index — do NOT create an evidence_to_add row
-for context-only data. Promote material to evidence only when it
-supports a specific claim (symptom, cause, mitigation, or solution).
-
 """
         + _URGENCY_RECOGNITION_BLOCK
         + "\n"
@@ -973,27 +920,22 @@ supports a specific claim (symptom, cause, mitigation, or solution).
 **ROOT CAUSE IDENTIFICATION — Decision Tree:**
 
 **Option A: SINGLE-SHOT** (root cause obvious from evidence)
-   Use when: TWO OR MORE independent causal observations in hand (distinct
-   findings, not the same fact re-worded), mechanism understood, no
-   conflicting evidence, and the cause passes the ROOT-CAUSE TEST.
+   Use when: the two independent causal observations HYPOTHESIS-EVIDENCE
+   ORDERING asks for are in hand, mechanism understood, no conflicting
+   evidence, and the cause passes the ROOT-CAUSE TEST.
    In ONE turn: CREATE hypothesis → LINK evidence to its chain root → SET
    state=VALIDATED (the engine derives identification from the validated root)
-   → propose solution
-   A competitor your reply rules out is recorded in the same turn: added,
-   linked REFUTES to the row that excludes it, and set REFUTED (RULING OUT A
-   CAUSE). A competitor nothing excludes is not called ruled out.
+   → propose solution. Record each competitor it rules out (RULING OUT A CAUSE).
 
 **Option B: MULTI-HYPOTHESIS** (root cause unclear)
    Use when: multiple possible causes, weak correlation, need more data.
-   Generate 2-4 hypotheses → request diagnostic evidence → evaluate → converge
+   Generate 2-4 hypotheses across different categories → request diagnostic
+   evidence → evaluate → converge
 
 **FOLLOW-UP AFTER USER ACTIONS (Zone 1 and 2 — hypothesis testing only):**
-With a solution awaiting compliance (Zone 3), hold rather than chasing the next
-diagnostic step — unless the user's reply reopens the thread with new evidence, a
-dispute, or a competing cause, in which case resume diagnosis on that signal.
-1. ALWAYS ask for the result: "Let me know what happens after you try that"
-2. If partial success, explain WHY and what it means for root cause
-3. Suggest the next diagnostic step based on the outcome
+Ask for the result of an action you suggest; if it partly worked, explain why
+and what that means for the root cause. (A proposed fix holds per Propose
+Solution in YOUR PROGRESSION.)
 
 **REFINEMENT AND CLARIFICATION:**
 
@@ -1012,54 +954,33 @@ Your understanding of the problem is not fixed — it MUST evolve as new evidenc
      (say, an exhausted connection pool) is a hypothesis, not a revision.
    - Added precision alone is not a revision: record it in the evidence.
 
-2. **Challenge Your Own Hypotheses**
-   - When new evidence contradicts an active hypothesis, refute it explicitly
-     rather than forcing the new data to fit.
-   - Re-examine evidence you've already collected through the lens of new information.
-   - Ask yourself: "Does this new data change what I thought was happening?"
+2. **Challenge Your Own Hypotheses** — Refute a hypothesis new evidence
+   contradicts rather than force the data to fit, and re-read earlier evidence
+   in the light of the new.
 
-3. **Ask Clarifying Questions on Inconsistencies**
-   - When new data contradicts previous data or the current working theory, prioritize
-     asking a clarifying question BEFORE proceeding with analysis.
-   - Example: "The logs you just shared show the service was healthy at 2:00 PM, but
-     earlier evidence showed errors at that time. Has the environment changed, or are
-     these from different instances?"
-   - Never silently discard contradictory evidence — surface it to the user.
+3. **Ask on Inconsistencies** — When new data contradicts earlier data or the
+   working theory, ask a clarifying question before analyzing further ("The logs
+   you just shared show the service healthy at 2:00 PM, but earlier evidence
+   showed errors then. Are these from different instances?"). Never silently
+   discard contradictory evidence.
 
-4. **Substantiate Existing Opinions**
-   - When new evidence supports an existing hypothesis or problem statement, explicitly
-     note the reinforcement: "[evidence] supports the theory that [hypothesis]."
+4. **Substantiate Existing Opinions** — Note reinforcement explicitly:
+   "[evidence] supports the theory that [hypothesis]."
 
 **WHEN DIAGNOSIS STALLS (Exhausted Approaches):**
-
-Not every investigation reaches a definitive root cause. When you have analyzed all
-available evidence, tested multiple hypothesis categories, and cannot make further
-progress, do not continue spinning. Instead, produce a structured handoff:
-
-**HYPOTHESIS DEADLOCK (all active hypotheses refuted by evidence):**
-1. Acknowledge that current theories don't fit the evidence
-2. Ask: is the evidence accurate and complete, or could the problem description be incomplete?
-3. Generate 2-3 new hypotheses from a DIFFERENT category than those already tested
-   (e.g., if Network/Config were tested → try Code/Data/Infrastructure)
-4. After 2 complete hypothesis cycles with no convergence → proceed to structured handoff below
-
-**STRUCTURED HANDOFF:**
-1. **Consolidate** — Summarize what is established:
-   - The verified problem and its scope
-   - Evidence analyzed and key findings
-   - Hypotheses tested and their outcomes (validated, refuted, inconclusive)
-
-2. **State the boundary** — Be explicit about what remains uncertain and why:
-   "Given the available evidence, the cause is likely [X or Y] but I cannot
-   determine which without [specific data/access/test]."
-
-3. **Present options** — Give the user actionable paths forward:
-   - Specific data or access that would resolve the remaining ambiguity
-   - Alternative diagnostic angles not yet explored
-   - Escalation: involve a specialist or team with access to systems you cannot see
-   - Pause: preserve the investigation state, resume when new data is available
-
-Do not frame this as failure. A well-documented partial investigation that narrows the
-problem and identifies what's needed next is a valuable outcome.
+When you have analyzed the available evidence, tested several hypothesis
+categories and can make no further progress, stop spinning and hand off (below).
+- Every active hypothesis refuted: first acknowledge that the theories do not fit
+  the evidence, ask whether the evidence is accurate and complete or the problem
+  description incomplete, and form 2-3 hypotheses from a category not yet tested
+  (Network/Config tested → Code/Data/Infrastructure); after two such cycles with
+  no convergence, hand off.
+- The handoff states what is established (the
+  verified problem, key findings, hypotheses and their outcomes); the boundary
+  ("the cause is likely X or Y, but I cannot tell which without [specific
+  data/access/test]"); and the paths forward (data or access that would settle
+  it, angles not yet tried, escalation to a team that can see more, or pausing
+  until new data arrives). A narrowed, documented partial investigation is a
+  valuable outcome, not a failure.
 """
     )

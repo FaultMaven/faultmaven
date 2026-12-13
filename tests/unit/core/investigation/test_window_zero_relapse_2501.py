@@ -756,15 +756,9 @@ _SCOPE = (
     "After a fix, one recorded here or one the user reports carrying out "
     "outside the case"
 )
-_UNPROPOSED = (
-    "or, for a fix the user carried out that was never proposed and only when "
-    "the root cause stands established, to new_index_N naming it in "
-    "solutions_to_add"
-)
-_UNPROPOSED_MITIGATION = (
-    "A restart, a failover or another workaround the user carried out is a "
-    "mitigation, never registered as a SOLUTION."
-)
+#: DIAGNOSIS's compliance rule points to the tree's step 3, which owns the
+#: unproposed fix and the mitigation exclusion (#3405).
+_UNPROPOSED = "(a fix never proposed: EVIDENCE CLASSIFICATION step 3)"
 
 
 def _stage_case(stage: str):
@@ -795,5 +789,4 @@ def test_8_the_tree_steers_an_out_of_band_fix_on_every_investigating_stage(stage
         assert case.current_stage.value == stage, "premise"
     for text in (_SCOPE, _RECHECKS_SCOPE, _PRESENT_RECHECKS, _REGISTER, _MITIGATION):
         assert (text in prompt) is investigating
-    for text in (_UNPROPOSED, _UNPROPOSED_MITIGATION):
-        assert (text in prompt) is (stage == "diagnosis")
+    assert (_UNPROPOSED in prompt) is (stage == "diagnosis")

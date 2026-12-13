@@ -46,7 +46,7 @@ from .blocks import (
     tool_results_note,
     unseen_text_rule,
 )
-from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block
+from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block, zone_1_procedure
 from .fallback import _FallbackCaps, get_fallback_prompt_for_case
 from .inquiry import (
     INQUIRY_TEMPLATE,
@@ -392,19 +392,30 @@ proposal never forecloses a live diagnostic thread.
 _FOCUS = "focus emphasis"
 
 
-def _focus_lines(selection: FocusSelection) -> str:
-    """The focus emphasis's text for ``selection``: the hold, else the zone;
-    the resolve decline; the hypothesis cue; the verifying rows missing."""
+def _focus_lines(
+    selection: FocusSelection, given: GivenTools, *, procedure: bool = False
+) -> str:
+    """The focus emphasis's text for ``selection``: the hold, else the zone,
+    then, with ``procedure``, the verification procedure naming only the tools
+    ``given``; the resolve decline; the hypothesis cue; the verifying rows
+    missing."""
     focus = _problem_hold_emphasis(selection.hold)
     if selection.zone is not None:
         focus = _get_diagnosis_focus_emphasis(selection.zone)
+    if procedure:
+        focus += zone_1_procedure(given)
     focus += _resolve_declined_emphasis(selection.resolve_declined)
     focus += _hypothesis_cue_emphasis(selection.hypothesis_cue)
     return focus + _verifying_rows_missing_emphasis(selection.verifying_rows_missing)
 
 
 def _focus_emphasis(
-    fold: NarrationFold, current_turn: int, *, steered: bool, zoned: bool
+    fold: NarrationFold,
+    current_turn: int,
+    *,
+    steered: bool,
+    zoned: bool,
+    given: GivenTools,
 ) -> str:
     """The focus emphasis, selected from the prompt assembly's record and its
     fresh inputs (``prompt_state.focus_selection``, #2811 S2b-1c-i). If the
@@ -412,8 +423,16 @@ def _focus_emphasis(
     emphasis is the one declared line ``PROGRESS_OMITTED``, in place of the
     hold, the zone, the resolve decline, the hypothesis cue and the
     verifying-rows lines; the failure is logged and counted once per assembly (``NarrationFold``), and
-    the prompt is built. Only the selection is guarded: a fault in the text
+    the prompt is built.
+
+    A zoned (DIAGNOSIS) turn carries the verification procedure while the
+    record does not show the symptom verified (#3405): in Zone 1 and under
+    a problem hold, whose way out is a verified or re-verified symptom. It
+    left the cached prefix, where it read on every DIAGNOSIS turn; when the
+    record cannot be read it follows ``PROGRESS_OMITTED``, the symptom's
+    state unknown. Only the selection is guarded: a fault in the text
     raises, as on ``main``."""
+    outcome = None
     try:
         outcome = fold.outcome(_FOCUS)
         selection = (
@@ -426,9 +445,14 @@ def _focus_emphasis(
     except Exception:  # noqa: BLE001 — only the emphasis is lost (#2811)
         fold.fail(_FOCUS)
         selection = None
+    procedure = zoned and (
+        outcome is None or "symptom_verified" not in outcome.milestones_shown
+    )
     if selection is None:
-        return f"\n{PROGRESS_OMITTED}\n"
-    return _focus_lines(selection)
+        return f"\n{PROGRESS_OMITTED}\n" + (
+            zone_1_procedure(given) if procedure else ""
+        )
+    return _focus_lines(selection, given, procedure=procedure)
 
 
 def _select_diagnosis_block(case: Case, given: GivenTools) -> str:
@@ -572,8 +596,8 @@ def get_prompt_for_case(
     narration_fold = NarrationFold(case)
 
     def _build_ctx(section_budget: Optional[int], **cap) -> dict:
-        """Build the section ctx dict sized to *section_budget*; ``cap`` is
-        the needs block's lowered cap when the backstop set one."""
+        """Build the section ctx dict sized to *section_budget*; ``cap`` holds
+        the lowered caps the backstop set (``_GIVE_WAY``, the message's)."""
         return build_investigation_context(
             case,
             user_message,
@@ -664,6 +688,7 @@ def get_prompt_for_case(
                 case.current_turn,
                 steered=steered,
                 zoned=steered and stage == InvestigationStage.DIAGNOSIS,
+                given=given_tools,
             )
 
             # Add stage to context for schema reference
@@ -836,8 +861,17 @@ _RESERVE_KEYS = (
     "fix_verification",
     "hypotheses",
     "evidence_needs",
+    "working_conclusion",
     "user_message",
     "kb_lookup",
+)
+#: The reserved blocks that give way before the case does, first to last,
+#: each re-rendered within a lowered cap or to its marker: the working
+#: conclusion restates the leading hypothesis the graph shows (#3405), the
+#: needs block carries ids (#3395).
+_GIVE_WAY = (
+    ("working_conclusion", "working_conclusion_cap"),
+    ("evidence_needs", "evidence_needs_cap"),
 )
 
 
@@ -873,11 +907,11 @@ def _assemble_allocated(
 
     def _measure(ctx: dict) -> tuple[int, int]:
         """The total section tokens and the reserve subset, in one pass (avoids
-        tokenizing every section twice). A dropped needs block's marker is
+        tokenizing every section twice). A dropped give-way block's marker is
         charged to the margin, as the allocator's markers are (INV-4)."""
         section_sum = reserve_tokens = 0
         for k, v in ctx.items():
-            if v and not (k == "evidence_needs" and v == _SECTION_DROPPED_MARKER):
+            if v and not (k in dict(_GIVE_WAY) and v == _SECTION_DROPPED_MARKER):
                 section_sum += count(v)
                 reserve_tokens += count(v) if k in _RESERVE_KEYS else 0
         return section_sum, reserve_tokens
@@ -903,15 +937,16 @@ def _assemble_allocated(
     # prompt as long as min_viable exceeds the evidence floor. See
     # prompt-token-budget-allocation.md §7.
     variable_room = target - template_overhead - reserve_tokens - margin
-    needs = count(ctx.get("evidence_needs") or "")
-    if variable_room < min_viable and needs:
-        # The needs block gives way before the case does (#3395): re-rendered
-        # within what leaves min_viable (its shown ids kept), or to its marker
-        # when that is not enough, for every build of this assembly, so it
-        # never moves the fallback boundary.
+    for key, cap_kwarg in _GIVE_WAY:
+        size = count(ctx.get(key) or "")
+        if variable_room >= min_viable or not size:
+            continue
+        # Each gives way before the case does (#3395, #3405): re-rendered
+        # within what leaves min_viable, or to its marker when that is not
+        # enough, for every build of this assembly, so it never moves the
+        # fallback boundary.
         build_ctx = functools.partial(
-            build_ctx,
-            evidence_needs_cap=max(0, variable_room + needs - min_viable),
+            build_ctx, **{cap_kwarg: max(0, variable_room + size - min_viable)}
         )
         ctx = build_ctx(target)
         section_sum, reserve_tokens = _measure(ctx)

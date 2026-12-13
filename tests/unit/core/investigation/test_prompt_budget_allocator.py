@@ -365,7 +365,6 @@ _VARIABLE_KEYS = (
     "evidence",
     "conversation_history",
     "investigation_journal",
-    "working_conclusion",
     "kb_results",
     "entity_highlights",
 )
@@ -387,13 +386,13 @@ def _allocate(budget, **variable):
         exclusions_str="",
         hypothesis_str="",
         evidence_needs_str="",
+        conclusion_str="",
     )
     sections = dict(
         evidence_str="",
         graduated_history="",
         compact_history="",
         journal_str="",
-        conclusion_str="",
         kb_str="",
         entity_highlights_str="",
     )
@@ -413,8 +412,8 @@ def _allocate(budget, **variable):
 @pytest.mark.parametrize("room", [0, 1, 2])
 def test_a_non_empty_section_allotted_two_tokens_or_fewer_is_marked(room):
     """INV-4 (#610). ``_truncate_to`` returns "" below 3 tokens, so a section
-    allotted 0, 1 or 2 used to vanish unmarked — and absent engine state such
-    as ``working_conclusion`` reads to the model as "none exists". It now carries the
+    allotted 0, 1 or 2 used to vanish unmarked — and an absent journal reads
+    to the model as "none exists". It now carries the
     same bare ``[...]`` ``_truncate_to`` emits, charged to the margin."""
     from faultmaven.core.investigation.prompts.context_builder.assembly import (
         _JOURNAL_DROPPED,
@@ -436,7 +435,6 @@ def test_a_non_empty_section_allotted_two_tokens_or_fewer_is_marked(room):
         graduated_history="HISTORY " * 80,
         compact_history="LATEST TURN " * 20,
         journal_str="JOURNAL " * 50,
-        conclusion_str="CONCLUSION " * 50,
         kb_str="KB " * 50,
         entity_highlights_str="ENTITY " * 50,
     )
@@ -531,8 +529,8 @@ def test_a_section_that_fits_a_tiny_allotment_renders_as_itself():
     budget = TokenBudget(
         probe.used_tokens + 2, provider_name=PROVIDER, model_name=MODEL
     )
-    ctx, _ = _allocate(budget, conclusion_str=tiny, kb_str="KB " * 50)
-    assert ctx["working_conclusion"] == tiny
+    ctx, _ = _allocate(budget, journal_str=tiny, kb_str="KB " * 50)
+    assert ctx["investigation_journal"] == tiny
     assert ctx["kb_results"] == _SECTION_DROPPED_MARKER
 
 

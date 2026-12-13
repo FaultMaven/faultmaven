@@ -43,6 +43,9 @@ from faultmaven.core.investigation.prompts.templates.blocks import (
     evidence_grounding_block,
     knowledge_query_instructions,
 )
+from faultmaven.core.investigation.prompts.templates.investigation import (
+    INVESTIGATION_BASE,
+)
 from faultmaven.modules.agent.domain.services.query_classifier import (
     EVIDENCE_REROUTE_MODES,
     ProcessingMode,
@@ -206,8 +209,14 @@ class TestBackstopRule:
         assert "NEVER ask for FaultMaven's own configuration" in flat
         assert "never guess a vendor or model name" in flat
 
-    def test_grounding_block_skip_list_names_self_reference(self):
-        assert "questions about FaultMaven\nitself" in evidence_grounding_block(
+    def test_next_data_point_skip_list_names_self_reference(self):
+        # The skip list has one home, KEY PRINCIPLES' NAME THE NEXT DATA POINT,
+        # which the grounding block's procedure points to (#3405).
+        flat = " ".join(INVESTIGATION_BASE.split())
+        assert (
+            "general-knowledge questions, and questions about FaultMaven itself" in flat
+        )
+        assert "The NEXT DATA POINT (KEY PRINCIPLES):" in evidence_grounding_block(
             DEFAULT_GIVEN
         )
 

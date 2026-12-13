@@ -683,12 +683,12 @@ def test_no_turn_asks_for_the_deleted_runbook_fix_field(row: str) -> None:
 #: Phrases that point at a tool without naming it. Text must not instruct a
 #: tool the turn lacks under a synonym either (#1939 review), so a tool-less
 #: turn renders none of them, and a turn missing one tool renders none of that
-#: tool's.
+#: tool's. Each phrase is one the six-tool renders use (non-vacuity, below):
+#: "tools for" left with the SEARCH STRATEGY heading that said it (#3405).
 TOOL_IMPLYING = (
     "search for",
     "search strategy",
     "zone 2 change event search",
-    "tools for",
     "tool call",
     "stay searchable",
 )

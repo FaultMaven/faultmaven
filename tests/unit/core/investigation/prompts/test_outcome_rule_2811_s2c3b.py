@@ -163,10 +163,11 @@ _REWORDED = {
         '"[evidence] supports the theory that [hypothesis]."',
         "This confirms what we suspected",
     ),
+    # EVIDENCE GROUNDING owns the rule; the reasoning block's copy went (#3405).
     "advisor_no_premature_resolution": (
         "diagnosis",
-        "Never state that a problem is resolved or fixed\n"
-        "without verification evidence",
+        "- NEVER state that a problem is resolved or fixed without\n"
+        "  verification evidence",
         "root-caused",
     ),
     # #3053 S3d-4 (D1): the MITIGATION prompt no longer hands the model a

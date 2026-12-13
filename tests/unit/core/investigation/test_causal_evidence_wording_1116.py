@@ -50,14 +50,12 @@ class TestMeasuredStateIsCausal:
     def test_a_datum_that_shows_and_explains_gets_both_rows(self):
         assert "gets BOTH rows" in INVESTIGATION_BASE
 
-    def test_diagnosis_stage_evidence_types_say_the_same(self):
-        """The stage block's shorter list must not contradict the tree."""
-        assert "a measured state that IS the mechanism" in rca_diagnosis_block(
-            DEFAULT_GIVEN
-        )
-        assert "(deploy logs, config diffs, code changes)\n" not in rca_diagnosis_block(
-            DEFAULT_GIVEN
-        )
+    def test_diagnosis_stage_keeps_no_second_list_to_contradict_the_tree(self):
+        """The tree is the one statement of the categories (#3405): the
+        DIAGNOSIS block's shorter list restated it and could drift from it."""
+        block = rca_diagnosis_block(DEFAULT_GIVEN)
+        assert "EVIDENCE TYPES FOR THIS STAGE" not in block
+        assert "causal_evidence**:" not in block
 
 
 @pytest.mark.unit

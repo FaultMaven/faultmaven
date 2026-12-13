@@ -14,7 +14,11 @@ corpus (``prompt_state_cases_2811``) these places render byte for byte what
 ``get_prompt_for_case`` and ``get_fallback_prompt_for_case`` at 19ab0e8b8),
 but on the fixtures of the declared differences, where they differ exactly
 as declared. #3319 moved the oracle's ``focus`` of every fixture in a cause
-zone, which now ends on the relief pointer (``_RELIEF_FOCUS``).
+zone, which now ends on the relief pointer (``_RELIEF_FOCUS``), and #3405 the
+``focus`` of every Zone 1 fixture, which now ends on the verification
+procedure (``zone_1_procedure``) that left the cached prefix, and of every
+DIAGNOSIS problem-hold fixture, which carries it right after the hold's
+text.
 """
 
 from __future__ import annotations
@@ -61,6 +65,7 @@ from faultmaven.core.investigation.prompts.templates import assembly as template
 from faultmaven.core.investigation.prompts.templates import (
     fallback as fallback_module,
 )
+from faultmaven.core.investigation.prompts.templates.diagnosis import zone_1_procedure
 from faultmaven.modules.case.contracts import (
     CaseState,
     ClosureReason,
@@ -272,6 +277,7 @@ async def test_the_entry_points_read_no_case_field(name):
                     identity.current_turn,
                     steered=steered,
                     zoned=steered and stage == InvestigationStage.DIAGNOSIS,
+                    given=DEFAULT_GIVEN,
                 )
                 assert focus == want[key], key
             assert fallback_module._fallback_milestones(fold) in want["fallback"]
@@ -431,7 +437,9 @@ async def test_each_input_is_read_once_per_assembly(monkeypatch):
     with frozen():
         for _ in range(3):
             context_assembly._milestone_status_section(fold)
-            templates._focus_emphasis(fold, case.current_turn, steered=True, zoned=True)
+            templates._focus_emphasis(
+                fold, case.current_turn, steered=True, zoned=True, given=DEFAULT_GIVEN
+            )
             exclusions_reminder(case, fold)
             history_module._build_state_summary(case, fold)
     assert calls == dict.fromkeys(readers, 1)
@@ -521,7 +529,16 @@ async def test_a_fresh_read_failure_omits_only_its_own_lines(
         elif place == "milestones":
             assert got[place] == MILESTONES_OMITTED
         else:
-            assert got[place] == f"\n{PROGRESS_OMITTED}\n", place
+            # A DIAGNOSIS turn whose symptom is not verified keeps the
+            # verification procedure after the line; a verified one, whose
+            # record was read, does not (#3405).
+            unverified = (
+                place == "focus"
+                and case.current_stage == InvestigationStage.DIAGNOSIS
+                and not case.progress.symptom_verified
+            )
+            procedure = zone_1_procedure(DEFAULT_GIVEN) if unverified else ""
+            assert got[place] == f"\n{PROGRESS_OMITTED}\n" + procedure, place
     assert failures == [WritePoint.NARRATION] * prompts
 
 
