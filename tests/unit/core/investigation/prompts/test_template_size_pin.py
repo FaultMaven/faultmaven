@@ -52,12 +52,12 @@ _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 #: brackets) when #3405's second cut landed. Lower one when a cut lands; raising
 #: one is the decision this file exists to surface.
 CEILINGS = {
-    ("diagnosis", "no-tools"): 24_950,  # [24,910]
-    ("diagnosis", "every-tool"): 25_900,  # [25,896]
-    ("mitigation", "no-tools"): 17_150,  # [17,143]
-    ("mitigation", "every-tool"): 17_700,  # [17,679]
-    ("treatment", "no-tools"): 20_300,  # [20,290]
-    ("treatment", "every-tool"): 20_850,  # [20,804]
+    ("diagnosis", "no-tools"): 25_000,  # [24,989]
+    ("diagnosis", "every-tool"): 26_000,  # [25,978]
+    ("mitigation", "no-tools"): 17_200,  # [17,169]
+    ("mitigation", "every-tool"): 17_750,  # [17,705]
+    ("treatment", "no-tools"): 20_350,  # [20,316]
+    ("treatment", "every-tool"): 20_850,  # [20,829]
 }
 #: How far under its ceiling a rendering may sit before the ceiling must be
 #: lowered to bank the cut.

@@ -468,13 +468,14 @@ def _search_strategy(given: GivenTools) -> str:
         else "**DATA SOURCES (which source answers what):**\n"
     )
     text += (
-        "- `kb_qa` returns procedural knowledge: diagnostic approaches and fix\n"
-        "  steps, nothing about this incident. Call it once at the start of Zone 2,\n"
-        "  before forming hypotheses; never for incident facts (deployments, error\n"
-        "  counts, config values).\n"
+        "- Hypotheses: reason from `kb_qa` and your own knowledge. `kb_qa` returns\n"
+        "  procedural knowledge: diagnostic approaches and fix steps, nothing about\n"
+        "  this incident. Call it once at the start of Zone 2, before forming\n"
+        "  hypotheses; never for incident facts (deployments, error counts, config\n"
+        "  values).\n"
         if kb
-        else "- Diagnostic approaches and fix steps: any runbook in <knowledge_context>\n"
-        "  below.\n"
+        else "- Hypotheses: reason from your own knowledge and any runbook in\n"
+        "  <knowledge_context> below (diagnostic approaches and fix steps).\n"
     )
     text += (
         f"- {named} return facts from the user's files:\n"
@@ -953,12 +954,14 @@ Your understanding of the problem is not fixed — it MUST evolve as new evidenc
    "[evidence] supports the theory that [hypothesis]."
 
 **WHEN DIAGNOSIS STALLS (Exhausted Approaches):**
-When the available evidence is analyzed and new hypotheses get nowhere, stop
-spinning:
-- Every active hypothesis refuted: ask whether the evidence or the problem
-  description could be incomplete, and form 2-3 hypotheses from a category not
-  yet tested (Network/Config tested → Code/Data/Infrastructure).
-- After two such cycles with no convergence, hand off: what is established (the
+When you have analyzed the available evidence, tested several hypothesis
+categories and can make no further progress, stop spinning and hand off (below).
+- Every active hypothesis refuted: first acknowledge that the theories do not fit
+  the evidence, ask whether the evidence is accurate and complete or the problem
+  description incomplete, and form 2-3 hypotheses from a category not yet tested
+  (Network/Config tested → Code/Data/Infrastructure); after two such cycles with
+  no convergence, hand off.
+- The handoff states what is established (the
   verified problem, key findings, hypotheses and their outcomes); the boundary
   ("the cause is likely X or Y, but I cannot tell which without [specific
   data/access/test]"); and the paths forward (data or access that would settle
