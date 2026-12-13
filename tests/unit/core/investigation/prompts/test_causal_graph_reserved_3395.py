@@ -367,6 +367,23 @@ def test_over_its_cap_a_held_graph_states_each_note_once_and_drops_none():
     assert block.endswith("</causal_graph>")
 
 
+def test_a_notes_block_past_the_cap_alone_gives_way_to_the_declared_line():
+    """The last resort, for boundedness: when the notes stated once do not
+    fit beside the head, ``RECOVERY_OMITTED`` stands in for them."""
+    from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
+        RECOVERY_OMITTED,
+    )
+
+    case = _with_roots(_case_with_hypotheses(*_hyp_ids(3)))
+    cap = 250
+
+    block = render_causal_graph(case, _held(case), _COUNT, cap=cap)
+
+    assert _COUNT(block) <= cap
+    assert RECOVERY_OMITTED in block
+    assert block.endswith("</causal_graph>")
+
+
 def test_a_render_over_its_cap_reads_the_graphs_facts_once(monkeypatch):
     """The tiers format; the recovery reasons and the exclusion record (which
     reads every evidence row) are read once per render."""

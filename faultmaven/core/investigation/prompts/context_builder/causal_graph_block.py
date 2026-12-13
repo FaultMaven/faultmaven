@@ -533,11 +533,13 @@ def _graph_lines(
     *,
     width: int = 140,
     grouped: bool = False,
+    omit_notes: bool = False,
 ) -> list[str]:
     """The block's lines. ``width`` bounds each statement (0 shows none).
     ``grouped`` states each distinct note text once, after the chains, with
     the ids it applies to, and tags each noted node line with the reasons
-    that text is for."""
+    that text is for; ``omit_notes`` (the last resort) puts
+    ``RECOVERY_OMITTED`` in place of that notes block."""
     nodes = case.causal_nodes or {}
 
     def _text(statement: str) -> str:
@@ -640,7 +642,9 @@ def _graph_lines(
         )
         for n in orphans:
             lines.append(_node_line("    ", n))
-    if groups:
+    if groups and omit_notes:
+        lines.append(f"  {RECOVERY_OMITTED}")
+    elif groups:
         lines.append("  Recovery notes, each for the ids it lists:")
         lines.extend(
             f"    [notes: {tag}] {', '.join(ids)}{note}"
@@ -663,7 +667,8 @@ def render_causal_graph(
     cap, each distinct note is stated once after the chains, with its ids,
     at full width, then with statements cut to ``_TERSE_WIDTH``, then with
     none. Past that, chain lines are cut from the tail, the notes block kept
-    (``fit_lines``)."""
+    (``fit_lines``); and only when the notes block alone does not fit does
+    ``RECOVERY_OMITTED`` stand in for it."""
     facts = _graph_facts(case, fold)
     if facts is None:
         return ""
@@ -677,6 +682,9 @@ def render_causal_graph(
         (i for i, line in enumerate(lines) if line.startswith("  Recovery notes")),
         len(lines) - 1,
     )
+    if count("\n".join(lines[:2] + lines[-notes:])) > cap:
+        lines = _graph_lines(case, facts, width=0, grouped=True, omit_notes=True)
+        notes = 2 if lines[-2] == f"  {RECOVERY_OMITTED}" else 1
     return fit_lines("\n".join(lines), count, cap, keep_tail=notes)
 
 
