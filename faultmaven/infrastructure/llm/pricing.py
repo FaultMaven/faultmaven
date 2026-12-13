@@ -84,8 +84,10 @@ _CLAUDE_RATES: dict[str, TokenRates] = {
     "claude-haiku-4-5": TokenRates(1.0, 5.0, 0.10, 1.25),
     # Haiku 5.5 bills by prompt size. This is the tier for prompts of 100K
     # tokens or fewer; above 100K every bucket is 5x. Investigation prompts
-    # target 32K (PROMPT_TARGET_TOKENS), but a deployment that sends longer
-    # prompts on Haiku 5.5 should override via LLM_PRICING_OVERRIDES.
+    # target 32K (PROMPT_TARGET_TOKENS), but a tool-loop call at its soft cap
+    # (target + observation allowance + tools) is about 62K estimated tokens,
+    # roughly 100K as Claude counts them: on the tier line. A deployment that
+    # runs investigations on Haiku 5.5 should override via LLM_PRICING_OVERRIDES.
     "claude-haiku-5-5": TokenRates(0.10, 0.50, 0.01, 0.125),
     "claude-fable-5": TokenRates(10.0, 50.0, 1.0, 12.50),
     "claude-fable-5-1": TokenRates(10.0, 50.0, 0.25, 12.50),
