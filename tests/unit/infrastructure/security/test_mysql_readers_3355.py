@@ -228,7 +228,7 @@ def _wrapped(text: str, times: int) -> str:
 @pytest.mark.parametrize("depth", [1, 2, 3])
 def test_a_u_spelled_client_is_read_at_every_depth(depth, name):
     text = _wrapped(_U_CLIENT, depth - 1)
-    assert not secret_patterns._CLIENT_WORD.search(text)
+    assert not re.search("mysql|mariadb", text, re.IGNORECASE)
     assert _read_in_order(text, find_redaction_spans(text, _SETS[name]), ["S3cret"])
 
 

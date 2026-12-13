@@ -2387,14 +2387,31 @@ def find_redaction_spans(
         return _joined(text, sets[1], spans, _reading(text, sets[0]))
 
 
-#: A MySQL-family client's name, anywhere: a text holding none is read strictly.
-_CLIENT_WORD = re.compile("mysql|mariadb", re.IGNORECASE)
+#: A client's name where a reader can start, in a text or a view of it: before
+#: a blank, a `,` or a quote (masking after a quote writes a redirect), or
+#: with an escape in or after its word that a decoded level turns into one.
+#: Not `mysql://`, `mysqld` or `mysql.local`.
+_CLIENT_START = re.compile(
+    rf"""{_MYSQL_NAMES}(?:\.exe)?(?=[ \t,"'])"""
+    r"""|(?:mysql|mariadb)[\w.-]*+\\(?:\r?\n|[t"\\u])""",
+    re.IGNORECASE,
+)
+#: The characters a `\u` escape writes to spell a client's name a level down:
+#: the letters of `mysql` and `mariadb` as matched case-blind (`İ`, `ı`, `ſ`
+#: included), and `\`, `u` and the hex digits, which build an escape.
+_CLIENT_ESCAPE_CHARS = "mysqlaridbMYSQLARIDB\u0130\u0131\u017f\\u" + string.hexdigits
+_CLIENT_ESCAPE = re.compile(
+    r"\\u(?:%s)" % "|".join(sorted({"%04x" % ord(c) for c in _CLIENT_ESCAPE_CHARS})),
+    re.IGNORECASE,
+)
 
 
 def _may_name_a_client(text: str) -> bool:
-    """Whether ``text`` can hold a client's name at any level: as written,
-    or spelled with a ``\\u`` escape in a literal (`\\u006dysql`)."""
-    return bool(_CLIENT_WORD.search(text)) or ("\\u" in text and '\\"' in text)
+    """Whether a level of ``text`` can hold a client's name where a reader
+    starts: as written, or built by a ``\\u`` escape in a literal."""
+    return bool(_CLIENT_START.search(text)) or (
+        '\\"' in text and _CLIENT_ESCAPE.search(text) is not None
+    )
 
 
 def _client_read(text: str) -> bool:
@@ -2402,7 +2419,7 @@ def _client_read(text: str) -> bool:
     read a text holding a client's name: ``text``, or a decoded one, each
     kept (``_decoded``), a masked view's too."""
     kept = _KEPT.texts.values() if _may_name_a_client(text) else ()
-    return any(_CLIENT_WORD.search(t) for t in [text, *(d[0] for d in kept)])
+    return any(_CLIENT_START.search(t) for t in [text, *(d[0] for d in kept)])
 
 
 #: Each pattern set's open sets (#3355), by the set's identity: the set with
