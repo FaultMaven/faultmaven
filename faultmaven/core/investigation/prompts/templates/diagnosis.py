@@ -478,9 +478,9 @@ def _search_strategy(given: GivenTools) -> str:
         "  <knowledge_context> below (diagnostic approaches and fix steps).\n"
     )
     text += (
-        f"- {named} return facts from the user's files:\n"
-        "  what happened, never fix procedures. Use them to verify the symptom,\n"
-        "  ground the cause and check a mitigation's effect.\n"
+        f"- {named}: facts from the user's files, what happened, never fix\n"
+        "  procedures. Search the files to verify the symptom, ground the cause\n"
+        "  and check a mitigation's effect.\n"
         if searchers
         else "- The symptom, the cause and a mitigation's effect advance only on data\n"
         "  in <evidence_collected> or data the user submits; name the exact file,\n"
