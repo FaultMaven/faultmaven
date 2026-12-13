@@ -593,6 +593,16 @@ calls. See §10.4.
 | Mitigation applied | LLM re-checks the confirmed `SYMPTOM_EVIDENCE` rows (the re-verification checklist, §8.4) by attempting to extract `SYMPTOM_ABSENCE_EVIDENCE`; absence row stands alone vs. the problem statement. Any FULFILLED need keeps its status |
 | Solution applied | LLM re-checks confirmed `CAUSAL_EVIDENCE` rows by attempting to extract `CAUSAL_ABSENCE_EVIDENCE` (stand-alone audit row — not linked to a hypothesis; a fix confirms the cause), and refreshes symptom-absence |
 | LLM judges a need irrelevant | LLM emits update: status → `SUPERSEDED` (any time) |
+| Engine-inferred need not surfaced for `_INFERRED_NEED_SILENCE_TURNS` turns | Engine supersedes it (`sweep_silent_inferred_needs`), unless it is a declared wall (below) |
+
+**A declared wall ends only on its own terms (#3413).** A causal need the
+model declared `UNOBTAINABLE` stays outstanding and walled until data
+fulfils it, the model revises or supersedes it, or every motivator goes
+terminal (§7.4). The silence sweep skips it, model-authored or inferred.
+Surfacing withholds a walled need, so its silence carries no signal, and a
+sweep would revoke the wall: the verification-status rollup and the close
+record would lose it, and the next repeat of the refused ask would mint a
+fresh need that reaches the user again.
 
 ### 7.3 No Path Backstop (unified flow)
 
