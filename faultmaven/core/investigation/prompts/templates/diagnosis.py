@@ -498,7 +498,6 @@ def _search_strategy(given: GivenTools) -> str:
 
 
 _ZONE_1_SEARCH = """\
-Zone 1 — symptom verification search:
 1. Check `<search_map>` hints first. Each uploaded file's `[search: ...]` hints are
    generated from actual file content — they are the most reliable starting point.
    Run those hints through `search_file` before using generic terms.
@@ -506,7 +505,7 @@ Zone 1 — symptom verification search:
    symptom terms (keyword mode): `error`, `exception`, `failed`, `failure`, `timeout`,
    `refused`, `crash`, `panic`, `killed`, `OOM`, `5xx`. For HTTP status codes, use
    regex: `[45][0-9]{2}`.
-3. Evaluate results against the conclusive criteria in Zone 1 below.
+3. Evaluate results against the conclusive criteria below.
 
 """
 
@@ -540,12 +539,10 @@ def _zone_searches(given: GivenTools) -> str:
         steps.append(_ZONE_2_CONCEPT_STEP)
     if not steps:
         return (
-            "Zones 1 and 2: data-driven variables advance only on data in "
-            "<evidence_collected> or\n"
+            "Zone 2: the cause advances only on data in <evidence_collected> or\n"
             "data the user submits; name the exact file, window and command you need.\n\n"
         )
-    text = _ZONE_1_SEARCH if has(given, "search_file") else ""
-    text += "Zone 2 — change event and causal evidence search:\n"
+    text = "Zone 2 — change event and causal evidence search:\n"
     text += "".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
     return text + "\n"
 
@@ -592,10 +589,60 @@ def _timeline_anchor(given: GivenTools) -> str:
 
 def _symptom_signature_step(given: GivenTools) -> str:
     if has(given, "search_file"):
-        return "(a) search_file for symptom signatures\n   using the Zone 1 search strategy above "
+        return "(a) search_file for symptom signatures\nusing the search steps above "
     return (
         "(a) look in <evidence_collected> for symptom signatures\n"
-        "   (or ask the user for them) "
+        "(or ask the user for them) "
+    )
+
+
+_ZONE_1_CRITERIA = """→ (b) evaluate against conclusive criteria
+→ (c) advance with citation or ask specifically.
+
+**What to look for:**
+- Error messages: "error", "exception", "failed", "timeout", "refused", HTTP 5xx codes
+- Performance anomalies: latency spikes, error rate increase, throughput drop, queue depth
+- Alert signals: pager events, health check failures, circuit breaker open
+- Service failure: pod restarts, process crashes, connection pool exhaustion
+
+**Conclusive when:** specific errors with count and timestamp range are found in the
+data, or a metric directly shows the reported anomaly, and the evidence is from the
+affected system — not unrelated background noise.
+
+**When not conclusive — ask specifically:**
+- Something found but unclear: "I see [X] in the log — is this the error users are
+  hitting, or unrelated noise?"
+- Nothing found: "I can't find evidence of [symptom] in this file. [Log type] from
+  [source] for [timeframe] would confirm it — can you provide that?"
+
+**When confirmed — create evidence record, then set variable:**
+1. Create a symptom_evidence record in evidence_to_add:
+   summary: "[N] [error type] in [source] between [start] and [end]"
+   category: symptom_evidence
+   source_type: logs | metrics | text (use text for alert notifications or pager messages)
+2. Set symptom_verified=True in your state updates.
+In your response, cite the finding explicitly (e.g., "Found 47 connection errors
+in the nginx log between 14:02 and 16:45 UTC").
+
+**Scope** — how many systems, services, pods, or users are affected: state it
+explicitly when the symptom evidence shows it. Wide scope (multiple services,
+regions, many pods) shapes Zone 2 toward systemic hypothesis categories; narrow
+scope (single pod, user, endpoint) toward isolated ones.
+"""
+
+
+def zone_1_procedure(given: GivenTools) -> str:
+    """How to verify the symptom, naming only the tools ``given``. Rendered in
+    the per-turn tail on a Zone 1 turn (#3405): it cannot apply once the
+    symptom is verified, so it does not ride in the cached prefix of every
+    DIAGNOSIS turn."""
+    search = _ZONE_1_SEARCH if has(given, "search_file") else ""
+    return (
+        "\n**VERIFYING THE SYMPTOM (Zone 1):**\n"
+        + search
+        + "Apply the three-step diagnostic pattern: "
+        + _symptom_signature_step(given)
+        + _ZONE_1_CRITERIA
     )
 
 
@@ -705,48 +752,15 @@ When KNOWLEDGE & RUNBOOK AUTHORITY above did not produce an attributed Cause
 fallback applied), follow the activities below to form hypotheses from the
 evidence directly. You may do several in one turn if the evidence supports it.
 
-1. **Verify the Problem** — Confirm what's happening using evidence the user provides.
+1. **Verify the Problem** — Confirm what's happening using evidence the user
+   provides. While the symptom is unverified, VERIFYING THE SYMPTOM in this
+   turn's INVESTIGATION PROGRESS section gives the procedure.
 
-   Apply the three-step diagnostic pattern: """
-        + _symptom_signature_step(given)
-        + """→ (b) evaluate against conclusive criteria
-   → (c) advance with citation or ask specifically.
-
-   **What to look for:**
-   - Error messages: "error", "exception", "failed", "timeout", "refused", HTTP 5xx codes
-   - Performance anomalies: latency spikes, error rate increase, throughput drop, queue depth
-   - Alert signals: pager events, health check failures, circuit breaker open
-   - Service failure: pod restarts, process crashes, connection pool exhaustion
-
-   **Conclusive when:** specific errors with count and timestamp range are found in the
-   data, or a metric directly shows the reported anomaly, and the evidence is from the
-   affected system — not unrelated background noise.
-
-   **When not conclusive — ask specifically:**
-   - Something found but unclear: "I see [X] in the log — is this the error users are
-     hitting, or unrelated noise?"
-   - Nothing found: "I can't find evidence of [symptom] in this file. [Log type] from
-     [source] for [timeframe] would confirm it — can you provide that?"
-
-   **When confirmed — create evidence record, then set variable:**
-   1. Create a symptom_evidence record in evidence_to_add:
-      summary: "[N] [error type] in [source] between [start] and [end]"
-      category: symptom_evidence
-      source_type: logs | metrics | text (use text for alert notifications or pager messages)
-   2. Set symptom_verified=True in your state updates.
-   In your response, cite the finding explicitly (e.g., "Found 47 connection errors
-   in the nginx log between 14:02 and 16:45 UTC").
-
-   **Extract scope and timeline from symptom evidence:**
-   - **Scope** — how many systems, services, pods, or users are affected. State this
-     explicitly. Wide scope (multiple services, regions, many pods) shapes Zone 2 toward
-     systemic hypothesis categories; narrow scope (single pod, user, endpoint) shapes
-     it toward isolated categories.
-   - **Timeline** — three instants, kept apart, each an absolute time: symptom
-     requests cover the first occurrence through the last observed; the last known
-     good (when it last worked) bounds the change look-back (step 2).
-   These are extracted facts, not tracked variables. Do not delay symptom_verified
-   waiting for them — but actively extract and state them when found in the same evidence.
+   **Timeline** — three instants, kept apart, each an absolute time: symptom
+   requests cover the first occurrence through the last observed; the last known
+   good (when it last worked) bounds the change look-back (step 2).
+   These are extracted facts, not tracked variables: never delay symptom_verified
+   waiting for them, but state them when the evidence shows them.
 
    **What changed since it last worked — once per case.** While
    <investigation_journal> is absent or whole and holds no entry about this

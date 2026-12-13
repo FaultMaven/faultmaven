@@ -117,6 +117,7 @@ from faultmaven.core.investigation.prompts.context_builder.narration_fold import
 from faultmaven.core.investigation.prompts.templates import assembly as templates
 from tests.unit.core.investigation import golden_cases_2636 as golden
 from tests.unit.core.investigation import test_lapsed_offer_b3_2636 as b3
+from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.prompts import prompt_state_cases_2811 as ps
 
@@ -204,7 +205,11 @@ def render_prompt(case) -> dict:
                 selection = f"raised {type(error).__name__}"
             out[mode] = selection
             out[f"{mode}_text"] = templates._focus_emphasis(
-                fold, case.current_turn, steered=steered, zoned=zoned
+                fold,
+                case.current_turn,
+                steered=steered,
+                zoned=zoned,
+                given=DEFAULT_GIVEN,
             )
     return out
 
