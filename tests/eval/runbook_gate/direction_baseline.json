@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "cd646c1b723b0968480ec438dd049b9e576294ba test(investigation): Run A of #3382 reaches the resolve offer end to end (#3394)",
+ "base": "22ac45c08082e44b44eb119cb47e261a6becf594 fix(investigation): a withdrawn fix registers by its ACTION_ID, and every fix that does is listed (#3382) (#3385)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "df8a751f0b171de10cbe172f98bf4b58fb8d8e2e94e03ebfe661542096e3f558",
+ "gate_source": "23262b532012d19b4024e0927dab362f0b3b48e06fa976cb5e751287deb86cfa",
  "per_context": {
   "atslash": {
    "16": 255,

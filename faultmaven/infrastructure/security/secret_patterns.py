@@ -1044,15 +1044,59 @@ _COMMAND_VALUE = (
 #: closing quote, or to punctuation after it, is read past), or `"-p"` glued to its value. The
 #: first follows the client; each later one is read on from the last
 #: (``_chained``), so every value is one span.
-_MYSQL_NEXT_FLAG = (
-    rf"""(?:(?<=["',;)\]}}])(?=[<>]){_COMMAND_WORD})?"""
-    rf"(?:[ \t]++{_COMMAND_WORD})*?(?:[ \t]*+\\\r?\n[ \t]*+"
+_REDIRECT_WORD = rf"""(?<=["',;)\]}}])(?=[<>]){_COMMAND_WORD}"""
+_NEXT_WORD = rf"[ \t]++{_COMMAND_WORD}"
+_FLAG_AFTER_WORDS = (
+    rf"(?:[ \t]*+\\\r?\n[ \t]*+"
     rf"(?:{_COMMAND_WORD}(?:[ \t]++{_COMMAND_WORD})*?[ \t]++)??(?P<cont>)|[ \t]++)"
     rf"""(?:(?P<argq>\\?+(?:"|(?P<argsq>')))-p(?!(?P=argq))"""
     rf"""|(?P<cq>\\?+["'])-p(?P=cq)(?=\S)"""
     rf"|-p(?(cont)(?!\\\r?\n)|(?:\\\r?\n[ \t]*+(?!-)|(?!\\\r?\n)))){_COMMAND_VALUE}"
 )
+_MYSQL_NEXT_FLAG = rf"(?:{_REDIRECT_WORD})?(?:{_NEXT_WORD})*?{_FLAG_AFTER_WORDS}"
 _MYSQL_PASSWORD_FLAG = rf"""{_MYSQL_CLIENT}["']?+{_MYSQL_NEXT_FLAG}"""
+#: The pieces ``_reads_on`` steps, the reader's client, and a start ``_N``
+#: does not stop at (a client, a quote, `<` or `>`): compiled at first use.
+_REDIRECT_RE, _NEXT_WORD_RE, _AFTER_WORDS_RE, _CLIENT_HEAD_RE, _UNSTOPPED_RE = (
+    _Deferred(piece, 0)
+    for piece in (_REDIRECT_WORD, _NEXT_WORD, _FLAG_AFTER_WORDS)
+    + (rf"""{_MYSQL_CLIENT}["']?+""", rf"""{_MYSQL_CLIENT}["'](?=[<>])""")
+)
+_Dead = Optional[Set[int]]
+
+
+def _reads_on(text: str, at: int, end: int, dead: Set[int]) -> bool:
+    """False only where ``_MYSQL_NEXT_FLAG`` cannot match at ``at``, to ``end``.
+    Its words are possessive: from a boundary the walk is one fixed run of
+    boundaries, and whether the flag follows one depends on the text alone. A
+    failed walk adds those it passed to ``dead``, where a later walk stops, so
+    no start ``_N`` lets through re-reads the line (#3355). True is a maybe."""
+    redirect = _REDIRECT_RE.match(text, at, end)
+    for start in (redirect.end(), at) if redirect else (at,):
+        path = []
+        while start not in dead:
+            if _AFTER_WORDS_RE.match(text, start, end):
+                return True
+            path.append(start)
+            word = _NEXT_WORD_RE.match(text, start, end)
+            if word is None:
+                break
+            start = word.end()
+        dead.update(path)
+    return False
+
+
+def _walk_memo(
+    pattern: RedactionPattern, text: str, hits: Optional[List[int]] = None
+) -> _Dead:
+    """A ``dead`` set for ``_reads_on``, when ``pattern`` chains the client
+    reader and, given ``hits``, one is a start ``_N`` does not stop at."""
+    reader = pattern.then is not None and pattern.then.pattern == _MYSQL_NEXT_FLAG
+    if reader and (hits is None or any(_UNSTOPPED_RE.match(text, h) for h in hits)):
+        return set()
+    return None
+
+
 #: The same client's `-p<password>` in a one-line argument list (#3180): a JSON
 #: or single-quoted array, or a YAML flow sequence (`["mysql", "-pS3cret"]`,
 #: `[mysql, -pS3cret]`). Its elements are `"` strings (`\` escapes), `'`
@@ -1805,7 +1849,8 @@ def _finditer(
     exempts (``_exempt``). After a dropped match the scan resumes one past
     its start, so a match it covered is found, as a scan from each hit finds
     it (``_keyed_matches``). A match's chain (``_chained``) is one match: the
-    scan resumes at its end."""
+    scan resumes at its end. The client reader skips a client ``_reads_on``
+    fails."""
     end = len(text) if endpos is None else endpos
     flagged = "flag" in pattern.regex.groupindex
     judged = _judge_index(pattern.regex)
@@ -1813,7 +1858,13 @@ def _finditer(
         return pattern.regex.finditer(text, pos, end)
     matches = []
     walked = [-1, -1]
+    dead = _walk_memo(pattern, text)
     while pos <= end:
+        if dead is not None:  # to the first client whose walk passes
+            head = _CLIENT_HEAD_RE.search(text, pos, end)
+            while head is not None and not _reads_on(text, head.end(), end, dead):
+                head = _CLIENT_HEAD_RE.search(text, head.start() + 1, end)
+            pos = end + 1 if head is None else head.start()
         match = pattern.regex.search(text, pos, end)
         if match is None:
             break
@@ -1828,14 +1879,16 @@ def _finditer(
 
 
 def _chained(
-    pattern: RedactionPattern, text: str, match: "re.Match[str]"
+    pattern: RedactionPattern, text: str, match: "re.Match[str]", dead: _Dead = None
 ) -> List["re.Match[str]"]:
     """``match``, then each match of ``pattern.then`` from the last one's end,
     while the run crosses at most one newline in all: the ``"keyed"`` scope's
-    two lines."""
+    two lines. With ``dead`` (``_walk_memo``), ``_reads_on`` is asked first."""
     links = [match]
     crossed = text.find("\n", match.start(), match.end()) != -1
     while pattern.then is not None:
+        if dead is not None and not _reads_on(text, links[-1].end(), len(text), dead):
+            break
         link = pattern.then.match(text, links[-1].end())
         if link is None:
             break
@@ -1861,13 +1914,18 @@ def _keyed_matches(
     flagged = "flag" in pattern.regex.groupindex
     judged = _judge_index(pattern.regex)
     walked = [-1, -1]
+    dead = _walk_memo(pattern, text, hits)
     for start in hits:
         if start >= resume:
+            if dead is not None:
+                head = _CLIENT_HEAD_RE.match(text, start)
+                if head is None or not _reads_on(text, head.end(), len(text), dead):
+                    continue
             match = pattern.regex.match(text, start)
             if match and judged is not None and _exempt(match, judged):
                 match = None
             if match and not (flagged and _flag_in_a_word(match, text, walked)):
-                matches.extend(_chained(pattern, text, match))
+                matches.extend(_chained(pattern, text, match, dead))
                 resume = matches[-1].end()
     return matches
 
