@@ -153,6 +153,12 @@ def test_a_nested_list_is_its_own_list():
             "{'[mysql, -u$(cat x': 'y), -pS3cret'}",
         ),
         ('[mysql, "-pfoo, -pretty much', '[mysql, "-ufoo, -pretty much'),
+        # A masked round's text: main's first round took the list's `]`, so
+        # the round reads on as main reads its `-u` twin (#3412's fourth review).
+        (
+            'x [mysql , "-p<AAAAAAAAAAA>\t-p<email>, -p<BBBBB> x',
+            'x [mysql , "-u<AAAAAAAAAAA>\t-p<email>, -p<BBBBB> x',
+        ),
         # In a JSON string, where main's bare element runs across an escaped
         # quote, as the `-u` twin shows.
         (
@@ -171,6 +177,28 @@ def test_what_the_open_reader_adds_main_reads_on_the_twin(text, twin):
         read = [text[s.start : s.end] for s in find_redaction_spans(text, patterns)]
         main = [twin[s.start : s.end] for s in find_redaction_spans(twin, patterns)]
         assert read == main != []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "['mysql' , \"-pfoo , -pX, -p[REDACTED]]] S3cretPass",
+        'mysql , "-pfoo , -pX, -p[REDACTED]]] S3cretPass',
+    ],
+)
+@pytest.mark.parametrize("depth", range(3))
+def test_a_mark_ends_no_value_its_placeholder_does_not(text, depth):
+    """Step B's oracle class (#3412's fourth review): main covered `]]
+    S3cretPass` only by cutting the mark at its bracket; the open reader
+    covers at least what the text with the mark respelled as its placeholder
+    is covered at (escaped, a round still reads the tail, as on main)."""
+    text = _escaped(text, depth)
+    twin = text.replace("[REDACTED]", "<REDACTED>")
+    for patterns in _SETS.values():
+        spans = find_redaction_spans(text, patterns)
+        assert covered(spans) >= covered(find_redaction_spans(twin, patterns))
+        if depth == 0:
+            assert [text[s.start : s.end] for s in spans] == ["foo", "X, -p[REDACTED]"]
 
 
 def test_a_mark_reads_as_its_placeholder_in_the_list_rule():

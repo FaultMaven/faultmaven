@@ -1163,8 +1163,8 @@ _OPEN_COMMAND = (
 #: exempts, `-p$(cat /x)`, or opening with a quote nothing pairs) as any
 #: element, so its walk is main's over the `-u` twin. A mark is the exact text
 #: a pass wrote, never half of the list's bracket; any other `[` or `]` outside
-#: a quoted element is the list's own, so the open list ends where the strict
-#: one ends.
+#: a quoted element is the list's own, so a match of the open list reader ends
+#: where the strict reader's would.
 _OPEN_LIST = (
     (_LIST_ELEMENT, _ELEMENT),
     (

@@ -452,6 +452,39 @@ def _marked(seed: int, n: int) -> list:
     return out
 
 
+#: MySQL argument lists whose masked rounds cascade (#3355 step B2, round 4):
+#: separators that differ within one list (a blank before the comma too), a
+#: `-p` element opening with an unpaired quote, exempt and readable `-p`
+#: elements, a last element holding a mark, and text after the list's `]`.
+_CASCADE_OPENS = ["[mysql", "['mysql'", '["mysql"', "x [mysql", "mysql"]
+_CASCADE_FIRST = [
+    '"-pfoo',
+    "'-pfoo",
+    '"-p3306"',
+    "-p$(cat /x)",
+    "-uroot",
+    "-p$(",
+    "-p3306",
+]
+_CASCADE_MID = ["-pX", "-pfoo", "-p3306", "x", "-p<email>", "-p)", "-ptrue"]
+_CASCADE_LAST = ["-p[REDACTED]", "-u[REDACTED]", "-pab[REDACTED]cd", "-pS3cret", "[REDACTED:ip]",
+                 "-p[REDACTED:password]"]  # fmt: skip
+_CASCADE_TAILS = ["]", "]] S3cretPass", "] x", "], -pretty much", "", "]]] S3cretPass"]
+_CASCADE_SEPS = [", ", " , ", ",\t", " ,\t"]
+
+
+def _cascaded(seed: int, n: int) -> list:
+    rng, out = random.Random(f"3355-cascaded-{seed}"), []
+    for _ in range(n):
+        parts = [rng.choice(_CASCADE_OPENS)]
+        parts += [rng.choice(_CASCADE_SEPS), rng.choice(_CASCADE_FIRST)]
+        for _ in range(rng.randint(1, 2)):
+            parts += [rng.choice(_CASCADE_SEPS), rng.choice(_CASCADE_MID)]
+        parts += [rng.choice(_CASCADE_SEPS), rng.choice(_CASCADE_LAST)]
+        out.append("".join(parts) + rng.choice(_CASCADE_TAILS))
+    return out
+
+
 #: The #3174 vendor tokens, a ``whsec_`` body alphanumeric and base64, and
 #: the triggers that once hid a key (``dmesg.``, ``msg.``), as values glued by
 #: ``/`` and ``+`` too, keyed and swallowed (a key glued after a value).
@@ -673,8 +706,8 @@ def fuzz(seed: int, n: int = 3000) -> dict:
     16,575 at seed 12, unchanged by the families after it); ``lists``,
     ``vendor`` and ``judged`` (#3272), 2,250 each per seed; ``urls`` (#3303),
     3,000 per seed; ``commands`` and ``continued`` (#3355), 4,500 each per
-    seed; ``marked`` (#3355), 2,250 per seed, last so no other family's
-    texts move."""
+    seed; ``marked`` (#3355), 2,250 per seed; ``cascaded`` (#3355), 2,250
+    per seed, last so no other family's texts move."""
     families = {
         "critique": _critic(seed, n)
         + _swallowing(seed, n // 4)
@@ -687,6 +720,7 @@ def fuzz(seed: int, n: int = 3000) -> dict:
         "commands": _commands(seed, n // 2),
         "continued": _continued(seed, n // 2),
         "marked": _marked(seed, n // 4),
+        "cascaded": _cascaded(seed, n // 4),
     }
     return {
         family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]
