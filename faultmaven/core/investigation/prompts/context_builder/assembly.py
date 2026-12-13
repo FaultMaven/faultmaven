@@ -502,6 +502,7 @@ def _reserved_texts(
     fix_verification_str: str,
     hypothesis_str: str,
     evidence_needs_str: str,
+    conclusion_str: str,
     user_message_block: str,
     kb_lookup_str: str,
     budget: "TokenBudget",
@@ -525,6 +526,9 @@ def _reserved_texts(
     ``CAUSAL_GRAPH_MAX_TOKENS`` and capped when rendered (#3395).
     ``evidence_needs`` carries the need and re-check ids the model updates by
     id, reserved within ``EVIDENCE_NEEDS_MAX_TOKENS`` the same way.
+    ``working_conclusion`` is reserved within ``WORKING_CONCLUSION_MAX_TOKENS``
+    (#3405): below the conversation it was cut on late turns, and it is
+    bounded small.
     ``kb_lookup`` answers what the
     user asked this turn; bounded by construction (three excerpts of at most
     KB_QUESTION_EXCERPT_CHARS and a few titles).
@@ -540,6 +544,7 @@ def _reserved_texts(
         "fix_verification": cap_fix_verification_block(fix_verification_str, budget),
         "hypotheses": hypothesis_str,
         "evidence_needs": evidence_needs_str,
+        "working_conclusion": conclusion_str,
         "user_message": user_message_block,
         "kb_lookup": kb_lookup_str,
     }
@@ -596,12 +601,13 @@ def _allocate_sections(
     # the turn's id surface, capped when rendered (#3395)
     hypothesis_str: str,
     evidence_needs_str: str,
+    # reserved within its own cap (#3405)
+    conclusion_str: str,
     # variable sections (priority order is fixed below)
     evidence_str: str,
     graduated_history: str,
     compact_history: str,
     journal_str: str,
-    conclusion_str: str,
     kb_str: str,
     entity_highlights_str: str,
     # reserved, with a fixed budget of its own (#1906 D7)
@@ -652,6 +658,7 @@ def _allocate_sections(
         fix_verification_str=fix_verification_str,
         hypothesis_str=hypothesis_str,
         evidence_needs_str=evidence_needs_str,
+        conclusion_str=conclusion_str,
         user_message_block=user_message_block,
         kb_lookup_str=kb_lookup_str,
         budget=budget,
@@ -717,13 +724,6 @@ def _allocate_sections(
             budget.count(journal_str),
             0,
             journal_cap,
-        ),
-        (
-            "working_conclusion",
-            conclusion_str,
-            budget.count(conclusion_str),
-            0,
-            section_budget,
         ),
         ("kb_results", kb_str, budget.count(kb_str), 0, section_budget),
         # What this turn's tools returned before tool calling failed (#3253):
@@ -828,16 +828,15 @@ def _allocate_sections(
             # which, for a section with a preamble before its fenced element
             # (``entity_highlights``), is every allotment up to the preamble
             # plus the opening tag, dozens of tokens, not two. The sections
-            # that reach these states under a small target include
-            # ``working_conclusion``, engine state the model is asked to
-            # UPDATE, which absent and unmarked reads as "none exists".
+            # that reach these states under a small target include the
+            # journal, which absent and unmarked reads as "none exists".
             #
             # The marker is ``_truncate_to``'s own bare ``[...]``, carrying no
             # caller bytes and no delimiter. Charged to the margin, not to
             # ``remaining``: a section ends up empty only when its allotment
             # could not hold its content, so there is nothing to take the
             # marker's tokens from. 1-2 tokens per section (measured; the
-            # journal's element, below, 13), under 30 across all seven, against
+            # journal's element, below, 13), under 30 across all six, against
             # ``overhead_margin_tokens`` (256);
             # ``used_tokens`` below counts them, so the running total stays
             # honest. The tool results' marker is then replaced by
@@ -1060,6 +1059,83 @@ def _whole_notices(
     return body
 
 
+#: The working conclusion's own budget inside the reserve (#3405). Engine
+#: written from the leading hypothesis, it is at most 166 tokens on the stored
+#: cases; over the cap it is re-rendered tighter, never cut.
+WORKING_CONCLUSION_MAX_TOKENS = 200
+#: The shapes tried in order, the statement whole: reasoning width, ids
+#: shown. Then the statement is cut to what the cap leaves, in the budget's
+#: own count, so the block fits any cap its frame and NOTE fit, whatever the
+#: tokenizer.
+_CONCLUSION_RUNGS = ((1000, None), (1000, 5), (0, 5))
+#: The widest statement head the cut shape shows, in characters.
+_CONCLUSION_STATEMENT_CUT = 300
+
+
+def _render_working_conclusion(
+    case: Case,
+    fold: NarrationFold,
+    count: Callable[[str], int],
+    cap: int = WORKING_CONCLUSION_MAX_TOKENS,
+) -> str:
+    """``<working_conclusion>`` in the first shape within ``cap`` tokens, or
+    ``""``; the bare dropped-section marker when no shape fits a cap the
+    assembly lowered. The contest NOTE is never cut: it is what keeps the
+    model from anchoring on one of several validated causes."""
+    wc = case.working_conclusion
+    if not wc:
+        return ""
+    # §7.1.2 coherence: the working conclusion is the max-likelihood pick
+    # over STANDING hypotheses — on a MECE-contested case that is one of
+    # several simultaneously-validated exclusive causes, and rendering it
+    # unqualified beside the graph block's discrimination ask invites the
+    # model to anchor on the pick instead of running the separating test.
+    # The contested roots are the record's (#2811 S2b-2a), the same the
+    # graph block's notes read; if it cannot be read, CONTEST_OMITTED.
+    outcome = fold.outcome(_CONTEST_NOTE)
+    note = ""
+    if outcome is None:
+        note = f"{CONTEST_OMITTED}\n"
+    elif outcome.cause.contested_root_ids:
+        note = (
+            "NOTE: this is ONE of several simultaneously-validated "
+            "mutually-exclusive candidate causes (see the causal graph) — "
+            "cause identification is HELD; gather DISCRIMINATING evidence "
+            "before treating this statement as the cause.\n"
+        )
+    ids = wc.supporting_evidence_ids
+
+    def shape(statement: str, reasoning: int, shown: Optional[int]) -> str:
+        text = f"<working_conclusion>\nSTATEMENT: {statement}\n"
+        text += f"CONFIDENCE: {wc.likelihood * 100:.0f}%\n"
+        if reasoning:
+            text += f"REASONING: {wc.reasoning[:reasoning]}\n"
+        if ids and shown == 0:
+            text += f"EVIDENCE: {len(ids)} rows\n"
+        elif ids:
+            more = len(ids) - len(ids[:shown])
+            text += f"EVIDENCE: {', '.join(ids[:shown])}"
+            text += f" (+{more} more)\n" if more else "\n"
+        return text + f"{note}</working_conclusion>"
+
+    for reasoning, shown in _CONCLUSION_RUNGS:
+        text = shape(wc.statement, reasoning, shown)
+        if count(text) <= cap:
+            return text
+    # The longest statement head that fits, the ids counted.
+    statement = wc.statement
+    lo, hi, best = 0, min(len(statement), _CONCLUSION_STATEMENT_CUT), None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cut = " [...]" if mid < len(statement) else ""
+        text = shape(statement[:mid] + cut, 0, 0)
+        if count(text) <= cap:
+            lo, best = mid + 1, text
+        else:
+            hi = mid - 1
+    return best if best is not None else _SECTION_DROPPED_MARKER
+
+
 _MILESTONE_STATUS = "milestone status"
 _CONTEST_NOTE = "working conclusion's contest note"
 
@@ -1167,14 +1243,16 @@ def build_investigation_context(
     narration_fold: Optional[NarrationFold] = None,
     gathered_results: Sequence[str] = (),
     evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
+    working_conclusion_cap: int = WORKING_CONCLUSION_MAX_TOKENS,
     user_message_cap: Optional[int] = None,
 ) -> Dict[str, str]:
     """
     Gather and format context elements within token budget.
 
-    ``evidence_needs_cap`` is the ``<evidence_needs>`` block's cap, and
-    ``user_message_cap`` lowers the user message's below its setting; the
-    starvation backstop lowers them so each gives way before the case does.
+    ``evidence_needs_cap`` and ``working_conclusion_cap`` are those blocks'
+    caps, and ``user_message_cap`` lowers the user message's below its
+    setting; the starvation backstop lowers them so each gives way before the
+    case does.
 
     ``gathered_results`` is the text of each result the tool loop's finding
     tools returned before tool calling failed, rendered as
@@ -1372,6 +1450,7 @@ def build_investigation_context(
                 fix_verification_str=fix_verification_str,
                 hypothesis_str=hypothesis_str,
                 evidence_needs_str=evidence_needs_str,
+                conclusion_str=conclusion_str,
                 user_message_block=_fenced["user_message"],
                 kb_lookup_str=_fenced["kb_lookup"],
                 budget=budget,
@@ -1422,36 +1501,15 @@ def build_investigation_context(
     # Compact, append-only record of key findings, decisions, and context.
     journal_str = _render_journal(case.investigation_journal or [])
 
-    # 5b. Working Conclusion (durable case-level understanding)
-    # Persists across turns even after evidence structural indexes are evicted
-    # from the Tier A window, ensuring the agent retains its accumulated findings.
-    conclusion_str = ""
-    if case.working_conclusion:
-        wc = case.working_conclusion
-        conclusion_str = "<working_conclusion>\n"
-        conclusion_str += f"STATEMENT: {wc.statement}\n"
-        conclusion_str += f"CONFIDENCE: {wc.likelihood * 100:.0f}%\n"
-        conclusion_str += f"REASONING: {wc.reasoning[:1000]}\n"
-        if wc.supporting_evidence_ids:
-            conclusion_str += f"EVIDENCE: {', '.join(wc.supporting_evidence_ids)}\n"
-        # §7.1.2 coherence: the working conclusion is the max-likelihood pick
-        # over STANDING hypotheses — on a MECE-contested case that is one of
-        # several simultaneously-validated exclusive causes, and rendering it
-        # unqualified beside the graph block's discrimination ask invites the
-        # model to anchor on the pick instead of running the separating test.
-        # The contested roots are the record's (#2811 S2b-2a), the same the
-        # graph block's notes read; if it cannot be read, CONTEST_OMITTED.
-        outcome = narration_fold.outcome(_CONTEST_NOTE)
-        if outcome is None:
-            conclusion_str += f"{CONTEST_OMITTED}\n"
-        elif outcome.cause.contested_root_ids:
-            conclusion_str += (
-                "NOTE: this is ONE of several simultaneously-validated "
-                "mutually-exclusive candidate causes (see the causal graph) — "
-                "cause identification is HELD; gather DISCRIMINATING evidence "
-                "before treating this statement as the cause.\n"
-            )
-        conclusion_str += "</working_conclusion>"
+    # 5b. Working Conclusion (durable case-level understanding), reserved
+    # within its cap (#3405); only the investigating template shows it.
+    conclusion_str = (
+        _render_working_conclusion(
+            case, narration_fold, budget.count, working_conclusion_cap
+        )
+        if case.state == CaseState.INVESTIGATING
+        else ""
+    )
 
     # 5c. Pending ProposedAction (Framework §4.1: LLM needs this to detect compliance)
     # Selection (INV-33): prefer the newest COMPLIANCE-BEARING pending action (a

@@ -201,20 +201,19 @@ jar). Allocation is two passes over the priority order:
   next priority.
 
 **Every variable section has a cap** — none is left uncapped, or an uncapped
-mid-priority section (e.g. working_conclusion at #3) would consume the entire
-remainder in pass B before journal/entity-highlights get anything. The caps:
+mid-priority section (e.g. KB results at #4) would consume the entire
+remainder in pass B before entity highlights get anything. The caps:
 
 | Section | Cap |
 |---|---|
 | Evidence | `EVIDENCE_CONTEXT_BUDGET_FRACTION` (× `section_budget`) + `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` per item |
 | Older conversation | history-turn limits (`HISTORY_*`) |
-| Working conclusion | small fixed cap (already bounded in code: `reasoning[:1000]`) |
 | KB results | `KB_MAX_SOLUTION_CHARS` × top-N |
 | Journal | strict ~1.5K-token cap, cut by whole entries in keep order, or to a newest-end fragment (§5.2) — the cap can bind on long or identifier-dense journals |
 | Entity highlights | already bounded (per-type limit) |
 
 Most are the "upper bounds" the codebase already has; the few currently-unbounded
-sections (working_conclusion is naturally small; the journal)
+sections (the journal)
 get an explicit cap so pass B can never let one section starve the rest. Floors
 are new and **default to 0** — with continuity
 already reserved (§4), pass A is typically a no-op and allocation degenerates to
@@ -247,16 +246,15 @@ budget redistributes automatically):
    low-footprint (~50 tokens/entry; ~1–1.5K for a 50-turn case) and prevents the
    agent from re-treading ruled-out hypotheses and known blockers. Preserving it
    yields far more reasoning value per token than verbose KB runbook text, so it
-   outranks working_conclusion / KB. (It is *also* carried in the
+   outranks KB. (It is *also* carried in the
    `FALLBACK_*` templates — §7 — so anti-amnesia survives the tight-budget case
    that would otherwise drop it.)
-4. **Working conclusion.**
-5. **KB results.**
-6. **Tool results**, on the non-tool fallback's prompt only: what the tool
+4. **KB results.**
+5. **Tool results**, on the non-tool fallback's prompt only: what the tool
    loop's finding tools returned before it failed (#3253), no floor, newest
    first and head-cut, after the case's own state, which the fallback's
    answer updates.
-7. **Entity highlights** — convenience surface; first to go.
+6. **Entity highlights** — convenience surface; first to go.
 
 ### 5.2 Compaction selects cheaply, renders once
 
@@ -380,6 +378,19 @@ exceeding the hard limit).
   rebuilds the assembly with its cap lowered to what leaves that room (a
   lower rung, or the bare marker when none fits), and falls back only when
   the turn is starved without it too (§7).
+- **`working_conclusion`** (#3405) is the leading hypothesis restated by the
+  engine: its statement, likelihood, a sentence counting its evidence, its
+  evidence ids and, when other validated causes contest it, the NOTE that
+  holds identification. Below the conversation it was cut on 2.7% of the
+  stored late turns at the shipped target after the template trim, so it is
+  reserved within `WORKING_CONCLUSION_MAX_TOKENS` (200; the stored blocks
+  measure at most 166). Over the cap it is re-rendered tighter, never cut:
+  five evidence ids with the rest counted, then without the reasoning line,
+  then with the statement cut, in the budget's own count, to the longest
+  head (at most 300 characters) the cap leaves, and the ids only counted.
+  The NOTE is kept at every shape. Only on INVESTIGATING turns, the one
+  template that shows it. It is the first reserve to give way (§7): it
+  restates what the graph already shows.
 - **`user_message`** gives way next: still starved after the needs block has
   given way (to its marker when lowering it does not close the deficit), the
   backstop cuts the message in place to what closes the rest, when the cut
@@ -445,8 +456,8 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
    technically "under limit."
 
    Before it falls back, reserve that has a smaller form gives way, in order:
-   the `evidence_needs` block (to a lower shape, or to its marker), then the
-   user's message (§6). The turn falls back only when neither closes the
+   the working conclusion, then the `evidence_needs` block (each to a lower
+   shape, or to its marker), then the user's message (§6). The turn falls back only when neither closes the
    deficit.
 
 **Where the boundary is.** The fallback is for a target the template cannot
@@ -493,7 +504,7 @@ That is a documented non-goal, not an oversight:
   more gives up that bound: continuity can then be reduced to the marker
   without the fallback firing. Raise `PROMPT_MIN_VIABLE_TOKENS` with it.
 - **What it does not.** It reserves nothing for the sections below the
-  conversation (journal, working conclusion, KB, entity highlights). Those degrade in strict
+  conversation (journal, KB, entity highlights). Those degrade in strict
   priority order and, when squeezed to nothing, carry INV-4's marker. They
   are cut anywhere between the fallback threshold and the case's uncut size,
   which grows with the case: at the shipped target an ordinary mid-length
