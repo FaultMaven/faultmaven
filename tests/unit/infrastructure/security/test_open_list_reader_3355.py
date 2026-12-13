@@ -69,6 +69,13 @@ _ROWS = {
     "[mysql, -ptrue] [x, -pS3cret]": [],
     "[mysql, -e, x] and [y, -pS3cret]": [],
     "[mysql, a[b[c]], -pS3cret]": [],
+    # A group holds no quote, so an unclosed `[` takes no other string's text,
+    # and commas only when it ends its element, so it takes no list's `]`.
+    '{"a": "[mysql, x[", "b": "], -pS3cret"}': [],
+    "{'a': '[mysql, x[', 'b': '], -pS3cret'}": [],
+    "[mysql, a[1, b] then later, -proxy on": [],
+    "args=[mysql, x[0, y]  # see note, -prefix stuff": [],
+    "[mysql, -e, select a[1,2] from t, -pS3cret]": [],
 }
 _CASES = [(row, n, d) for row in _ROWS for n in _SETS for d in range(3)]
 

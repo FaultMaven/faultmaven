@@ -1160,13 +1160,17 @@ _OPEN_COMMAND = (
 #: The open list reader also reads a mark as no bracket of the list (in a
 #: value and at its end: `-pab[REDACTED]cd`, `-p3306[REDACTED]`), steps over a
 #: `-p` element its judge exempts (`-p$(cat /x)`, by the judge's own three
-#: readings) and over one bracket group in an element, a mark included, commas
-#: in it but no nesting (`-u[REDACTED]`, `select a[1,2]`, Java's `[a, b]`).
+#: readings) and over one bracket group in an element, a mark included, no
+#: quote and no nesting in it, and commas only in one that ends the element
+#: (`-u[REDACTED]`, `select a[1,2]`, Java's `[a, b]`): an unclosed `[` takes
+#: neither the list's `]` nor another string's text.
 _EXEMPT_ELEMENT = (
     rf"""(?:"-p{_exempt_to('"', _DQ)}|'-p{_exempt_to("'(?!')", _SQ)}"""
     rf"""|-p{_exempt_to(f"(?={_BARE_END})", _BARE_PART)})"""
 )
-_IN_ELEMENT = r"\[[^\[\]{}\r\n]*+\]|"  # a mark is one too
+_IN_ELEMENT = (  # a mark is one too
+    rf"""\[[^\[\]{{}}"',\r\n]*+\]|\[[^\[\]{{}}"'\r\n]*+\](?={_LIST_SEPARATOR})|"""
+)
 _OPEN_LIST = (
     (_LIST_ELEMENT, rf"(?>{_LIST_ELEMENT}|{_EXEMPT_ELEMENT})"),  # one parse each
     (
