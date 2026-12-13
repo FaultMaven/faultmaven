@@ -1287,7 +1287,7 @@ class TestToolLoopSpendBound:
         target = _shipped_default(ModelContextSettings, "prompt_target_tokens")
         obs = _shipped_default(PromptBudgetSettings, "tool_observation_max_tokens")
         ceiling = _shipped_default(PromptBudgetSettings, "turn_token_ceiling")
-        assert (target, obs, ceiling) == (32_000, 16_000, 150_000)
+        assert (target, obs, ceiling) == (36_000, 16_000, 162_000)
         assert StructuredOutputGenerator.MAX_TOOL_ITERATIONS == 4
 
     @pytest.mark.parametrize(

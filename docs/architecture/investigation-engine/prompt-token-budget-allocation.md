@@ -137,7 +137,7 @@ the `tools=` payload (#614; see
 ## 4. The budget waterfall
 
 ```text
-resolved_budget                         (§3; e.g. 32K, or clamped lower on a small model)
+resolved_budget                         (§3; e.g. 36K, or clamped lower on a small model)
 │
 ├─ 1. RESERVE (counted first, always present; every item bounded — see §6):
 │        system template (skeleton) + identity + core_context + milestones
@@ -400,7 +400,7 @@ exceeding the hard limit).
 - **`margin`:** `section_budget = resolved_budget − reserved − margin`. The
   margin is a small buffer absorbing `estimate_tokens` error (tiktoken used as an
   Anthropic proxy is inexact). It only bites when `target ≈ hard limit` (small
-  models); on the flat-32K-under-a-big-window case the estimation error is
+  models); on the flat-36K-under-a-big-window case the estimation error is
   harmless.
 
 ---
@@ -460,8 +460,8 @@ Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
 
-At the shipped default the largest rendering leaves about 2.5K tokens beside
-it, which the worst stored turn's reserve (about 2.3K) nearly fills. A long
+At the shipped default the largest rendering leaves about 6.5K tokens beside
+it, about 4K more than the worst stored turn's reserve (about 2.3K). A long
 user message gives way before the case does (§6); a turn whose reserve still
 passes that reaches the fallback at the default. Growth is held by
 `test_template_size_pin.py`, which pins each rendering under a ceiling and ties
@@ -595,7 +595,7 @@ Two tiers, by design (principle 3):
 
 | Setting | Default | Role |
 |---|---|---|
-| `PROMPT_TARGET_TOKENS` | 32000 | the jar — whole-prompt budget |
+| `PROMPT_TARGET_TOKENS` | 36000 | the jar — whole-prompt budget |
 | `MODEL_CONTEXT_WINDOWS` | — | operator override of the model registry (window **and** `response_reserve`) |
 | `response_reserve` (per model) | 8K–16K by model | registry field; held out of the window before allocation (§3) |
 | `EVIDENCE_CONTEXT_BUDGET_FRACTION` | 0.6 | evidence **cap** (ceiling), as a fraction of `section_budget` |

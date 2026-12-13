@@ -250,7 +250,7 @@ def _crosses_turn_ceiling() -> bool:
         # A refusal is a programming error, never a fallback (#1998).
         raise
     except Exception:
-        ceiling = 150000
+        ceiling = 162000
     if tracker.spend_weighted_tokens <= ceiling:
         return False
     logger.warning(
@@ -342,7 +342,7 @@ class StructuredOutputGenerator:
     # ``messages`` of every call to the SOFT cap from _resolve_tool_loop_budget:
     #
     #     soft = PROMPT_TARGET_TOKENS + PROMPT_TOOL_OBSERVATION_MAX_TOKENS
-    #          = 32,000 + 16,000 = 48,000 with shipped defaults.
+    #          = 36,000 + 16,000 = 52,000 with shipped defaults.
     #
     # That is a bound on ``messages`` only, in ESTIMATED tokens: providers with
     # no local tokenizer (gemini, and the router, whose name is not a provider)
@@ -362,19 +362,21 @@ class StructuredOutputGenerator:
     # window known (the router) or a large one, the loop sends and elides
     # exactly what it did before.
     #
-    # PROMPT_TURN_TOKEN_CEILING (150,000) is a separate, METERED net: after each
+    # PROMPT_TURN_TOKEN_CEILING (162,000) is a separate, METERED net: after each
     # non-final call it compares the turn's spend_weighted_tokens — real
     # provider tokens of every metered call in the turn (messages, tools
     # payload, output, truncation retries, fallback attempts, LLM calls made by
     # tools), cache reads weighted 0.25 — and once over, every remaining
     # iteration is schema-only. It can change the loop only when crossed within
     # the first MAX_TOOL_ITERATIONS - 1 calls (after that, the next iteration is
-    # final anyway), i.e. when those calls average more than 50,000 each with
+    # final anyway), i.e. when those calls average more than 54,000 each with
     # defaults. That is NOT excluded by the message bound. An uncached turn
-    # with a full-size base and the Diagnosis schema meters ~3 x (32,000 +
-    # 1,350 + 11,300 + 1,100) = ~137,000 for the base, system instruction and
+    # with a full-size base and the Diagnosis schema meters ~3 x (36,000 +
+    # 1,350 + 11,300 + 1,100) = ~149,250 for the base, system instruction and
     # tools alone; the observation allowance, outputs, or a len // 4 undercount
-    # carries it past 150,000, and the ceiling removes the last tool round.
+    # carries it past 162,000, and the ceiling removes the last tool round.
+    # The ceiling keeps 12,750 above that base, the headroom it had over the
+    # same base at the earlier 32,000 target (3 x 4,000 added with the target).
     # Where the provider serves the repeated prefix from its prompt cache on
     # calls after the first, that prefix counts at 0.25 and the ceiling stays
     # out of normal turns.
@@ -417,7 +419,7 @@ class StructuredOutputGenerator:
             )
         except Exception:
             # Best-effort — never let budget resolution break a turn.
-            return _ToolLoopBudget(soft=32_000 + obs, window=None)
+            return _ToolLoopBudget(soft=36_000 + obs, window=None)
 
     def _bound_tool_loop_messages(
         self,

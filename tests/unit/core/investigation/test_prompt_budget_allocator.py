@@ -1022,10 +1022,10 @@ def test_resolve_tool_loop_budget_is_bounded():
     b = StructuredOutputGenerator._resolve_tool_loop_budget(
         SimpleNamespace(deps=SimpleNamespace(da_model=MODEL)), PROVIDER
     )
-    # Soft cap: prompt_target (32K default, clamped to the window) + observation
+    # Soft cap: prompt_target (36K default, clamped to the window) + observation
     # allowance (16K default), on messages alone. Hard cap: the window, known
     # for this registry model, less the call's completion (#614).
-    assert isinstance(b.soft, int) and 2000 <= b.soft <= 32000 + 16000
+    assert isinstance(b.soft, int) and 2000 <= b.soft <= 36000 + 16000
     assert isinstance(b.window, int) and b.hard(8_000) == b.window - max(
         8_000, b.response_reserve
     )

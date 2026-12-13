@@ -374,7 +374,7 @@ budget-allocated programmatically; this protects fleet cost on big-window models
 and forces the agent onto RAG tools (`search_file`/KB/`deep_analysis`) instead of
 lazy context-dumping.
 
-- **Budget** = `PROMPT_TARGET_TOKENS` (default 32K in `.env.example`). This is
+- **Budget** = `PROMPT_TARGET_TOKENS` (default 36K in `.env.example`). This is
   `get_token_budget_for_provider()`'s return and what the section/evidence fills
   are sized against.
 - The **model window only clamps it down** when known:
@@ -390,7 +390,7 @@ lazy context-dumping.
 
 The registry in `faultmaven/utils/model_context.py` is therefore an **optional
 safety net**, not an authority anyone must maintain: it lists only models we are
-confident exceed 32K, so its incompleteness is harmless. The GAP-3 overflow
+confident exceed 36K, so its incompleteness is harmless. The GAP-3 overflow
 backstop (step 2 above) uses `prompt_budget` only when the window is known and
 skips the check otherwise. The resolved budget — target, window (if known), hard
 ceiling, and `window_known` — is surfaced at `/debug/llm-providers`

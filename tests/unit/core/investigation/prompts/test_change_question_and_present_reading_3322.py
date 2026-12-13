@@ -387,11 +387,15 @@ def _conversation(prompt: str) -> str:
     return m.group(1)
 
 
-def test_a_tail_cut_conversation_is_never_grounds_to_ask():
+def test_a_tail_cut_conversation_is_never_grounds_to_ask(monkeypatch):
     """Delta review F3: at compact fidelity a long user message pushes the
     history past its allotment and the allocator keeps its tail, so the
     conversation shows the context-limit marker and none of the other three.
-    The rule in the same prompt names that marker."""
+    The rule in the same prompt names that marker. The target is pinned: the
+    squeeze is the premise, and it must not move with the shipped default."""
+    from faultmaven.config.settings import get_settings
+
+    monkeypatch.setattr(get_settings().model_context, "prompt_target_tokens", 32_000)
     case = investigating_case(
         statement="checkout 500s",
         problem_status=ProblemStatus.VERIFIED,

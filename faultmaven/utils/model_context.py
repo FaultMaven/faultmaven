@@ -1,7 +1,7 @@
 """Model context-window registry (GAP-1).
 
 The prompt budget FaultMaven sends is **operator-owned**: it is a flat target
-(``PROMPT_TARGET_TOKENS``, default 32K in ``.env.example``) driven by what the
+(``PROMPT_TARGET_TOKENS``, default 36K in ``.env.example``) driven by what the
 investigation task needs — NOT a fraction of the model window. Prompt tokens are
 a scarce resource budget-allocated programmatically; a flat target protects
 fleet cost on big-window models and forces the agent onto RAG tools instead of
@@ -51,7 +51,7 @@ DEFAULT_RESPONSE_RESERVE = 6_000
 MIN_PROMPT_BUDGET = 2_000
 # Mirrors ModelContextSettings.prompt_target_tokens so the module is usable
 # without a settings load (tests / internal callers).
-_DEFAULT_PROMPT_TARGET = 32_000
+_DEFAULT_PROMPT_TARGET = 36_000
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,7 @@ class ResolvedBudget:
 # Built-in registry — the OPTIONAL overflow safety net.
 #
 # Intentionally curated, NOT exhaustive. It contains ONLY large-context models
-# we are confident comfortably exceed the default PROMPT_TARGET_TOKENS (32K), so
+# we are confident comfortably exceed the default PROMPT_TARGET_TOKENS (36K), so
 # a registry hit is always "this model is big — the flat target fits." Small /
 # legacy / ambiguous models are deliberately ABSENT: they resolve to
 # window_known=False and we trust the operator's configured target (who serves

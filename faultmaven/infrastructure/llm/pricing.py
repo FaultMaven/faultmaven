@@ -84,9 +84,9 @@ _CLAUDE_RATES: dict[str, TokenRates] = {
     "claude-haiku-4-5": TokenRates(1.0, 5.0, 0.10, 1.25),
     # Haiku 5.5 bills by prompt size. This is the tier for prompts of 100K
     # tokens or fewer; above 100K every bucket is 5x. Investigation prompts
-    # target 32K (PROMPT_TARGET_TOKENS), but a tool-loop call at its soft cap
-    # (target + observation allowance + tools) is about 62K estimated tokens,
-    # roughly 100K as Claude counts them: on the tier line. A deployment that
+    # target 36K (PROMPT_TARGET_TOKENS), but a tool-loop call at its soft cap
+    # (target + observation allowance + tools) is about 66K estimated tokens,
+    # roughly 105K as Claude counts them: over the tier line. A deployment that
     # runs investigations on Haiku 5.5 should override via LLM_PRICING_OVERRIDES.
     "claude-haiku-5-5": TokenRates(0.10, 0.50, 0.01, 0.125),
     "claude-fable-5": TokenRates(10.0, 50.0, 1.0, 12.50),
@@ -121,7 +121,7 @@ DEFAULT_RATES: dict[str, dict[str, TokenRates]] = {
         # rates ($0.20 in / $1.20 out / $0.02 cache read / $0.25 cache write
         # per 1M). OpenAI bills a LONG-CONTEXT tier (2x in / 1.5x out) on
         # requests whose input exceeds 272K tokens; the flat rate here is the
-        # short tier because PROMPT_TARGET_TOKENS defaults to 32K — an order of
+        # short tier because PROMPT_TARGET_TOKENS defaults to 36K — an order of
         # magnitude below the threshold even after the tool loop accumulates.
         # A deployment that raises the budget near 272K should override via
         # LLM_PRICING_OVERRIDES rather than trust this row.

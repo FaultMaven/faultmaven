@@ -3247,12 +3247,12 @@ class ModelContextSettings(BaseSettings):
     # Flat across all big-window models (Claude/GPT/Gemini), clamped down only
     # for small/local models we happen to know. This protects fleet cost from
     # the 200K/1M models and forces the agent to use RAG tools (search_file /
-    # KB / deep_analysis) instead of lazy context-dumping. Default 32K is safe
+    # KB / deep_analysis) instead of lazy context-dumping. Default 36K is safe
     # for the curated large-context cloud models. A target below the template's
     # size puts every investigating turn on the fallback prompt: a small model
     # needs a larger window, not a lower target (budget doc §7).
     prompt_target_tokens: int = Field(
-        default=32000,
+        default=36000,
         ge=2000,
         le=1_000_000,
         validation_alias="PROMPT_TARGET_TOKENS",
@@ -3354,7 +3354,7 @@ class PromptBudgetSettings(BaseSettings):
 
     # --- Per-turn spend (sum across the tool-loop calls) ---
     turn_token_ceiling: int = Field(
-        default=150_000,
+        default=162_000,
         ge=10_000,
         le=2_000_000,
         validation_alias="PROMPT_TURN_TOKEN_CEILING",

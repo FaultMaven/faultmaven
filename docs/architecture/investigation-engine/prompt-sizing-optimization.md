@@ -50,8 +50,12 @@ tiny tool-call (~180 output tokens) — carries a ~22K prompt.
 
 ## 3. Goals (confirmed)
 
-1. **Per-call prompt ceiling — 32K flat.** Keep `PROMPT_TARGET_TOKENS = 32000`,
-   clamped by the model window. Enforce it by enabling the allocator (§4.1). The
+1. **Per-call prompt ceiling — 36K flat.** `PROMPT_TARGET_TOKENS = 36000`,
+   clamped by the model window. Raised from 32K on 2026-12-13 (#3395): at 32K the
+   KB results, working conclusion and journal were cut on 709, 247 and 174 of
+   2,456 replayed stored turns and on none at 36K, and a paired test of the
+   model's replies at both sizes preferred 36K (RESULT). Above 36K the extra
+   room buys only older evidence, which its cap strands by design. Enforce it by enabling the allocator (§4.1). The
    real savings come from goals 2–3, not from lowering this number.
 2. **DA-turn evidence = structural index + addressable stub only.** In
    Directed-Analysis turns the base carries the file's addressable stub (`file_id`,
@@ -135,7 +139,7 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
 
   ```
   soft = PROMPT_TARGET_TOKENS + PROMPT_TOOL_OBSERVATION_MAX_TOKENS    messages alone
-       = 32,000 + 16,000 = 48,000            (shipped defaults)
+       = 36,000 + 16,000 = 52,000            (shipped defaults)
   hard = context window − max(that call's max_tokens, response reserve), when known
                                              messages + that call's tools= payload
   ```
@@ -197,7 +201,7 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
     ([`prompt-token-budget-allocation.md`](./prompt-token-budget-allocation.md)
     §7.1) remains the net for a request whose real size the estimate missed.
 
-  `PROMPT_TURN_TOKEN_CEILING` (150,000 default, formerly a hard-coded abort) is
+  `PROMPT_TURN_TOKEN_CEILING` (162,000 default, formerly a hard-coded abort) is
   a separate, **metered** net. After each non-final call it compares the turn's
   `spend_weighted_tokens` — real provider tokens of every metered call in the
   turn: messages, tools payload, output, truncation retries, fallback attempts,
@@ -205,16 +209,18 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
   the turn — and once over, every remaining iteration is schema-only. It can
   change the loop only when crossed within the first `MAX_TOOL_ITERATIONS - 1`
   calls (after that, the next iteration is final anyway), i.e. when those three
-  calls average more than 50,000 each with defaults.
+  calls average more than 54,000 each with defaults.
 
   **The soft cap does not rule that out.** It bounds messages only; the tools
   payload rides on top of it, bounded only by the window. An uncached turn with
   a full-size base and the Diagnosis schema meters about
-  `3 × (32,000 + 1,350 + 11,300 + 1,100) ≈ 137,000` for the base, the system
+  `3 × (36,000 + 1,350 + 11,300 + 1,100) = 149,250` for the base, the system
   instruction and the tools alone; the
   observation allowance (up to 16,000 per call once tools have run), the
-  outputs, or a `len // 4` undercount of the base carries it past 150,000, and
-  the ceiling removes the last tool round. What keeps it out of normal turns is
+  outputs, or a `len // 4` undercount of the base carries it past 162,000, and
+  the ceiling removes the last tool round. The ceiling moves with the target:
+  162,000 keeps the 12,750 it held above the same base at the earlier 32,000
+  target (3 × 4,000 added). What keeps it out of normal turns is
   prefix caching: where the provider serves the repeated system + tools + base
   prefix from its prompt cache on calls after the first, that prefix counts at
   0.25. Whether the ceiling *should* be able to bite on an uncached normal turn
