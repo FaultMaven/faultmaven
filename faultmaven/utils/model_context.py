@@ -28,8 +28,10 @@ Resolution order for a (provider, model):
 4. Provider-family fallback (known provider, new/blank model id).
 5. Unknown → window unknown, trust the target (``window_known=False``).
 
-Operators owning a small/local model set ``PROMPT_TARGET_TOKENS`` to fit it
-(documented in ``.env.example``); they never touch a window table.
+Operators owning a small/local model serve it with a window that holds
+``PROMPT_TARGET_TOKENS``; a target below the template's size puts every
+investigating turn on the fallback prompt (``.env.example``, budget doc §7).
+They never touch a window table.
 """
 
 from __future__ import annotations
