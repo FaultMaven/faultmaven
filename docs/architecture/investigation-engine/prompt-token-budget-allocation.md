@@ -461,9 +461,9 @@ chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
 
 At the shipped default the largest rendering leaves about 2.5K tokens beside
-it, which the worst stored turn's reserve (about 2.3K) nearly fills. A turn
-whose reserve passes that, a user message of several thousand characters
-included, reaches the fallback at the default. Growth is held by
+it, which the worst stored turn's reserve (about 2.3K) nearly fills. A long
+user message gives way before the case does (§6); a turn whose reserve still
+passes that reaches the fallback at the default. Growth is held by
 `test_template_size_pin.py`, which pins each rendering under a ceiling and ties
 the largest to the room the case needs at the default: a template that grows
 fails it, and raising a ceiling is the decision.
