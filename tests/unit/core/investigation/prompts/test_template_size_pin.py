@@ -69,9 +69,11 @@ CEILINGS = {
 _BAND = 150
 #: What the case needs beside the largest rendering at the default target:
 #: the worst stored turn's reserve (2,317 tokens measured over the dev
-#: corpus, rounded up). Conditional tail text a minimal case does not render
-#: (up to about 104 tokens on stored cases) is inside it.
-CASE_ROOM_NEEDED = 2_350
+#: corpus) plus the standing facts reserved since #3413 (at most 836 tokens a
+#: case on the dev and replay corpora), both rounded up: an upper bound, as
+#: the two maxima need not fall on one turn. Conditional tail text a minimal
+#: case does not render (up to about 104 tokens on stored cases) is inside it.
+CASE_ROOM_NEEDED = 3_200
 
 
 def _size(stage: str, tools: frozenset, monkeypatch) -> int:

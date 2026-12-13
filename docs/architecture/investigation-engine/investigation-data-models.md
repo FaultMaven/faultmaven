@@ -1291,7 +1291,7 @@ class JournalEntry(BaseModel):
     hypothesis_id: Optional[str] = None
 ```
 
-Stored on `Case.investigation_journal` (append-only list) and persisted in the metadata JSONB blob. Included in every investigating prompt as an `<investigation_journal>` XML block; under budget pressure it is cut by whole entries, blockers first, up to the first that does not fit (fm#2101; `evidence-needs-design.md` §9.8).
+Stored on `Case.investigation_journal` (append-only list) and persisted in the metadata JSONB blob. Included in every investigating prompt: the standing entries (`blocker`, `user_context`) as a reserved `<standing_facts>` block, the narrative rest as an `<investigation_journal>` block cut under budget pressure by whole entries (#3413; `prompt-token-budget-allocation.md` §5.2).
 
 See **[Investigation Journal](./investigation-journal.md)** for the canonical design: entry-type taxonomy with examples, creation rules, LLM-context injection format, and the Phase 2/3 implementation plan.
 

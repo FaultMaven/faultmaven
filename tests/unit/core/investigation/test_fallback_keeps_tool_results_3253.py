@@ -459,6 +459,7 @@ def _allocated(budget_tokens: int, **variable) -> dict:
         compact_history="",
         journal_str="",
         conclusion_str="",
+        standing_str="",
         kb_str="",
         hypothesis_str="",
         evidence_needs_str="",
@@ -486,6 +487,7 @@ def test_results_never_displace_the_cases_own_state():
     take what those leave."""
     state = dict(
         conclusion_str="CONCLUSION " * 40,
+        standing_str="",
         kb_str="RUNBOOK " * 400,
         hypothesis_str="HYPOTHESIS h1 " * 40,
     )

@@ -862,6 +862,7 @@ _RESERVE_KEYS = (
     "hypotheses",
     "evidence_needs",
     "working_conclusion",
+    "standing_facts",
     "user_message",
     "kb_lookup",
 )

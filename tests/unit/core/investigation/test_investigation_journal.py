@@ -254,7 +254,10 @@ class TestJournalContextBuilder:
         assert "<investigation_journal>" in journal
         assert "</investigation_journal>" in journal
         assert "[T3] FINDING: 142 OOM errors" in journal
-        assert "[T5] USER_CONTEXT: Deployed v0.4.22" in journal
+        # A standing entry renders in its own reserved section (#3413).
+        assert ctx["standing_facts"] == (
+            "<standing_facts>\n[T5] USER_CONTEXT: Deployed v0.4.22\n</standing_facts>"
+        )
 
     def test_all_entry_types_formatted(self):
         entries = [
@@ -268,12 +271,13 @@ class TestJournalContextBuilder:
         case = _make_investigating_case(investigation_journal=entries)
         ctx = build_investigation_context(case, "Test", max_tokens=8000)
         journal = ctx["investigation_journal"]
+        standing = ctx["standing_facts"]
         assert "FINDING" in journal
         assert "DECISION" in journal
-        assert "USER_CONTEXT" in journal
         assert "RULED_OUT" in journal
-        assert "BLOCKER" in journal
         assert "MILESTONE" in journal
+        assert "USER_CONTEXT" in standing and "USER_CONTEXT" not in journal
+        assert "BLOCKER" in standing and "BLOCKER" not in journal
 
     def test_journal_included_in_template_format(self):
         """Journal content should be present in the formatted prompt."""

@@ -387,6 +387,7 @@ def _allocate(budget, **variable):
         hypothesis_str="",
         evidence_needs_str="",
         conclusion_str="",
+        standing_str="",
     )
     sections = dict(
         evidence_str="",
@@ -697,6 +698,7 @@ def test_no_section_vanishes_unmarked_on_the_assembled_prompt(monkeypatch):
             "conversation_history": kw["graduated_history"] or kw["compact_history"],
             "investigation_journal": kw["journal_str"],
             "working_conclusion": kw["conclusion_str"],
+            "standing_facts": kw["standing_str"],
             "kb_results": kw["kb_str"],
             "hypotheses": kw["hypothesis_str"],
             "evidence_needs": kw["evidence_needs_str"],

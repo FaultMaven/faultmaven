@@ -191,14 +191,14 @@ def test_inquiry_asks_the_question_in_one_place():
 def test_diagnosis_records_the_answer_and_asks_at_most_once(given):
     rule = _zone_1_question(given)
     assert (
-        "While <investigation_journal> is absent or whole and holds no entry about "
+        "While <standing_facts> is absent or whole and holds no entry about "
         "this question, record the user's answer from the conversation as a "
         "user_context journal entry, or, if the question was put and not answered, "
         "record that." in rule
     )
     # The ask: all three conditions, the journal's record among them.
     assert (
-        "only when all three hold: the journal is absent or whole; it holds no "
+        "only when all three hold: <standing_facts> is absent or whole; it holds no "
         "entry about the question, neither an ask nor an answer; and the "
         "conversation is whole and shows the question never put. On that turn add "
         "a user_context entry that you asked." in rule
@@ -248,7 +248,7 @@ def test_only_diagnosis_permits_the_ask(row):
     texts = renders(ROWS[row])
     for column, text in texts.items():
         flat = _flat(text)
-        has_rule = "once per case.** While <investigation_journal>" in flat
+        has_rule = "once per case.** While <standing_facts>" in flat
         assert has_rule is (column in _CARRIERS), column
         if column in ("mitigation", "treatment"):
             assert _NOT_A_DATA_REQUEST in flat, "premise"
@@ -302,25 +302,28 @@ def _long_case():
 
 
 @GIVEN
-def test_a_journal_past_its_cap_is_never_grounds_to_ask(given):
-    """Ruling change 3: the answer is the first entry a cut drops (lowest keep
-    rank, oldest), so a journal past its cap renders without it. The rule
-    names the very marker that journal shows, and the dropped section's."""
+def test_a_journal_past_its_cap_keeps_the_answer(given):
+    """#3413: the answer is a standing entry, so a journal past its cap cuts
+    findings, never the answer, which renders in <standing_facts>. The rule
+    reads that section, and names the marker its own cap would write."""
     prompt = get_prompt_for_case(_long_case(), "status", given_tools=given)
     journal = _journal(prompt)
-    omitted = re.match(r"\[\.\.\. (\d+) entries omitted \.\.\.\]\n", journal)
-    assert omitted, "premise: the journal renders cut"
-    assert "Asked what changed" not in journal, "premise: the answer was cut"
+    assert re.match(
+        r"\[\.\.\. \d+ entries omitted \.\.\.\]\n", journal
+    ), "premise: the journal renders cut"
+    standing = re.search(r"<standing_facts>\n(.*?)</standing_facts>", prompt, re.S)
+    assert standing and "Asked what changed" in standing.group(1)
+    assert "Asked what changed" not in journal
     rule = _section(
         _flat(prompt),
         "**What changed since it last worked — once per case.**",
         "Do not form hypotheses",
     )
-    marker = omitted.group(0).strip().replace(omitted.group(1), "N")
     assert (
-        f"A journal showing `{marker}`, a truncation marker or "
-        f"`{_SECTION_DROPPED_MARKER}`, or a conversation showing" in rule
+        "A <standing_facts> showing `[... N entries omitted ...]`, or a "
+        "conversation showing" in rule
     )
+    assert "<investigation_journal>" not in rule
     assert (
         "may have lost the record: it is never grounds to ask, or to record the "
         "question or its answer again." in rule
@@ -450,7 +453,6 @@ def test_a_dropped_journal_keeps_its_element():
     assert ctx["investigation_journal"] == (
         f"<investigation_journal>\n{_SECTION_DROPPED_MARKER}\n</investigation_journal>"
     )
-    assert f"`{_SECTION_DROPPED_MARKER}`" in _zone_1_question(DEFAULT_GIVEN)
 
 
 def test_the_over_budget_inquiry_fallback_asks_while_no_statement_stands():
