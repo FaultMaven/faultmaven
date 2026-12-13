@@ -458,81 +458,41 @@ def _kb_none(given: GivenTools) -> str:
 
 
 def _search_strategy(given: GivenTools) -> str:
+    """Where each kind of fact comes from, naming only the tools ``given``."""
     kb = has(given, "kb_qa")
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
-    named = [f"`{t}`" for t in searchers]
-    heading = (
-        "**SEARCH STRATEGY (how to use tools for forward-looking investigation):**"
-        if kb or searchers
-        else "**DATA SOURCES (where each investigation variable advances from):**"
-    )
+    named = " / ".join(f"`{t}`" for t in searchers)
     text = (
-        heading + "\n\n"
-        "The same rule that governs answering user questions also governs advancing "
-        "investigation\n"
-        "variables. Variable type determines which data source to search:\n\n"
-        "- **Agent-internal variables** (hypothesis state) — reason from KB and your own\n"
+        "**SEARCH STRATEGY (which source answers what):**\n"
+        if kb or searchers
+        else "**DATA SOURCES (which source answers what):**\n"
     )
     text += (
-        "  knowledge. Same as answering a runbook or procedural question: call `kb_qa` to\n"
-        "  find known diagnostic approaches and fix steps.\n"
+        "- Hypotheses: reason from `kb_qa` and your own knowledge. `kb_qa` returns\n"
+        "  procedural knowledge: diagnostic approaches and fix steps, nothing about\n"
+        "  this incident. Call it once at the start of Zone 2, before forming\n"
+        "  hypotheses; never for incident facts (deployments, error counts, config\n"
+        "  values).\n"
         if kb
-        else "  knowledge. Same as answering a runbook or procedural question: use any\n"
-        "  runbook in <knowledge_context> below for known diagnostic approaches and fix\n"
-        "  steps.\n"
+        else "- Hypotheses: reason from your own knowledge and any runbook in\n"
+        "  <knowledge_context> below (diagnostic approaches and fix steps).\n"
     )
-    text += "- **Data-driven variables** (`symptom_verified`, the causal evidence that grounds\n"
     text += (
-        "  `cause_state`, `mitigation_verified`) — search the evidence files the user\n"
-        "  submitted. Same as answering a telemetric question: call "
-        + " or\n  ".join(named)
-        + " to find facts in logs, metrics, and configs.\n"
+        f"- {named}: facts from the user's files, what happened, never fix\n"
+        "  procedures. Search the files to verify the symptom, ground the cause\n"
+        "  and check a mitigation's effect.\n"
         if searchers
-        else "  `cause_state`, `mitigation_verified`) advance only on data in\n"
-        "  <evidence_collected> or data the user submits; name the exact file, window and\n"
-        "  command you need.\n"
+        else "- The symptom, the cause and a mitigation's effect advance only on data\n"
+        "  in <evidence_collected> or data the user submits; name the exact file,\n"
+        "  window and command you need.\n"
     )
-    text += (
-        "- **Confirmation-driven variables** (`user_confirmed_investigation`, "
-        "`solution_accepted`,\n"
-        "  `solution_verified`, etc.) — no search needed; detect the user's signal "
-        "directly.\n\n"
-    )
-    if kb and searchers:
-        text += (
-            "These two data sources serve different purposes and cannot substitute for "
-            "each other:\n"
-            "- `kb_qa` returns procedural knowledge — what to do. It knows nothing about the\n"
-            "  user's specific incident data.\n"
-            f"- {' / '.join(named)} return incident-specific facts — what happened.\n"
-            "  They contain no fix procedures.\n\n"
-        )
-    if kb or searchers:
-        text += "When to call each within DIAGNOSIS:\n"
-    if kb:
-        text += (
-            "- `kb_qa`: once at the start of Zone 2 before forming hypotheses. Do not "
-            "call it to\n"
-            "  find incident-specific facts (deployments, error counts, config values).\n"
-        )
-    if searchers:
-        text += (
-            f"- {' / '.join(named)}: Zones 1 and 2 to advance data-driven variables.\n"
-            "  Do not call them to find fix procedures or diagnostic approaches.\n"
-        )
-    if kb or searchers:
-        text += "\n"
+    text += "- A user's confirmation needs no search: read their signal directly.\n\n"
     if len(searchers) == 2:
         text += (
-            "Tool selection within evidence search:\n"
-            "- `search_file` — keyword or regex scan of raw file content. Use when a "
-            "specific\n"
-            "  string or pattern is known.\n"
-            "- `case_evidence_search` — semantic query over the case's indexed evidence. "
-            "Use when the concept\n"
-            '  is clear but the exact text is not ("what changed before the failure?").\n'
-            "Use `search_file` first when a concrete term is known; "
-            "`case_evidence_search` otherwise.\n\n"
+            "Use `search_file` (a keyword or regex scan of raw content) when a\n"
+            "concrete term is known; `case_evidence_search` (a semantic query over the\n"
+            "case's indexed evidence) when the concept is clear but the text is not\n"
+            '("what changed before the failure?").\n\n'
         )
     return text
 
@@ -980,54 +940,33 @@ Your understanding of the problem is not fixed — it MUST evolve as new evidenc
      (say, an exhausted connection pool) is a hypothesis, not a revision.
    - Added precision alone is not a revision: record it in the evidence.
 
-2. **Challenge Your Own Hypotheses**
-   - When new evidence contradicts an active hypothesis, refute it explicitly
-     rather than forcing the new data to fit.
-   - Re-examine evidence you've already collected through the lens of new information.
-   - Ask yourself: "Does this new data change what I thought was happening?"
+2. **Challenge Your Own Hypotheses** — Refute a hypothesis new evidence
+   contradicts rather than force the data to fit, and re-read earlier evidence
+   in the light of the new.
 
-3. **Ask Clarifying Questions on Inconsistencies**
-   - When new data contradicts previous data or the current working theory, prioritize
-     asking a clarifying question BEFORE proceeding with analysis.
-   - Example: "The logs you just shared show the service was healthy at 2:00 PM, but
-     earlier evidence showed errors at that time. Has the environment changed, or are
-     these from different instances?"
-   - Never silently discard contradictory evidence — surface it to the user.
+3. **Ask on Inconsistencies** — When new data contradicts earlier data or the
+   working theory, ask a clarifying question before analyzing further ("The logs
+   you just shared show the service healthy at 2:00 PM, but earlier evidence
+   showed errors then. Are these from different instances?"). Never silently
+   discard contradictory evidence.
 
-4. **Substantiate Existing Opinions**
-   - When new evidence supports an existing hypothesis or problem statement, explicitly
-     note the reinforcement: "[evidence] supports the theory that [hypothesis]."
+4. **Substantiate Existing Opinions** — Note reinforcement explicitly:
+   "[evidence] supports the theory that [hypothesis]."
 
 **WHEN DIAGNOSIS STALLS (Exhausted Approaches):**
-
-Not every investigation reaches a definitive root cause. When you have analyzed all
-available evidence, tested multiple hypothesis categories, and cannot make further
-progress, do not continue spinning. Instead, produce a structured handoff:
-
-**HYPOTHESIS DEADLOCK (all active hypotheses refuted by evidence):**
-1. Acknowledge that current theories don't fit the evidence
-2. Ask: is the evidence accurate and complete, or could the problem description be incomplete?
-3. Generate 2-3 new hypotheses from a DIFFERENT category than those already tested
-   (e.g., if Network/Config were tested → try Code/Data/Infrastructure)
-4. After 2 complete hypothesis cycles with no convergence → proceed to structured handoff below
-
-**STRUCTURED HANDOFF:**
-1. **Consolidate** — Summarize what is established:
-   - The verified problem and its scope
-   - Evidence analyzed and key findings
-   - Hypotheses tested and their outcomes (validated, refuted, inconclusive)
-
-2. **State the boundary** — Be explicit about what remains uncertain and why:
-   "Given the available evidence, the cause is likely [X or Y] but I cannot
-   determine which without [specific data/access/test]."
-
-3. **Present options** — Give the user actionable paths forward:
-   - Specific data or access that would resolve the remaining ambiguity
-   - Alternative diagnostic angles not yet explored
-   - Escalation: involve a specialist or team with access to systems you cannot see
-   - Pause: preserve the investigation state, resume when new data is available
-
-Do not frame this as failure. A well-documented partial investigation that narrows the
-problem and identifies what's needed next is a valuable outcome.
+When you have analyzed the available evidence, tested several hypothesis
+categories and can make no further progress, stop spinning and hand off (below).
+- Every active hypothesis refuted: first acknowledge that the theories do not fit
+  the evidence, ask whether the evidence is accurate and complete or the problem
+  description incomplete, and form 2-3 hypotheses from a category not yet tested
+  (Network/Config tested → Code/Data/Infrastructure); after two such cycles with
+  no convergence, hand off.
+- The handoff states what is established (the
+  verified problem, key findings, hypotheses and their outcomes); the boundary
+  ("the cause is likely X or Y, but I cannot tell which without [specific
+  data/access/test]"); and the paths forward (data or access that would settle
+  it, angles not yet tried, escalation to a team that can see more, or pausing
+  until new data arrives). A narrowed, documented partial investigation is a
+  valuable outcome, not a failure.
 """
     )

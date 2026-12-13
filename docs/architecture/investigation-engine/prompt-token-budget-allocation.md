@@ -58,7 +58,7 @@ Two precise reconciliation failures:
    the other or of the template.
 2. **The template is never in the jar.** `PROMPT_TARGET_TOKENS` is defined as the
    *whole* prompt, but only the dynamic sections are budgeted to it; the fixed
-   template (~17.7K then, ~27K now: §7) is added afterward, so the real prompt is `target + template`.
+   template (~17.7K then, ~26K now: §7) is added afterward, so the real prompt is `target + template`.
    On big-window models the model's hard limit is far higher (e.g. 192K), so this
    overshoot is never caught — silent and permanent.
 
@@ -451,17 +451,17 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
-`get_prompt_for_case`, after #3405's first cut) the investigating templates
-measure 25,840 (DIAGNOSIS), 17,637 (MITIGATION) and 20,784 (TREATMENT) tokens
-with no tools, and 26,997, 18,173 and 21,297 with every tool name. The smallest
-target that emits the main template on a minimal case is 11,583 (INQUIRY),
-19,327 (MITIGATION), 22,474 (TREATMENT) and 27,548 (DIAGNOSIS; 28,635 with
+`get_prompt_for_case`, after #3405's second cut) the investigating templates
+measure 24,989 (DIAGNOSIS), 17,169 (MITIGATION) and 20,316 (TREATMENT) tokens
+with no tools, and 25,978, 17,705 and 20,829 with every tool name. The smallest
+target that emits the main template on a minimal case is 11,546 (INQUIRY),
+18,859 (MITIGATION), 22,006 (TREATMENT) and 26,697 (DIAGNOSIS; 27,616 with
 tools).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
 
-At the shipped default the largest rendering leaves about 3.2K tokens beside
+At the shipped default the largest rendering leaves about 4.3K tokens beside
 it, of which the worst stored turn's reserve takes about 2.3K. A long
 user message gives way before the case does (§6); a turn whose reserve still
 passes that reaches the fallback at the default. Growth is held by
@@ -616,7 +616,7 @@ independent budgets. Floors are new and small.
 
 ## 10. Edge cases
 
-- **Small/local target (e.g. 8K).** The template alone (17.6K–27.0K, §7)
+- **Small/local target (e.g. 8K).** The template alone (17.2K–26.0K, §7)
   passes the target, so every investigating turn takes the **starvation
   backstop (§7)**: the small `FALLBACK_*`
   template replaces the large one, and because it now carries a current-turn stub
