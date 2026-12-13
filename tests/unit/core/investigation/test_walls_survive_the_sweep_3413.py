@@ -7,10 +7,15 @@ always went silent and was swept. The sweep's supersede then revoked the wall:
 the verification-status rollup and the close record lost it, and the next
 repeat of the refused ask minted a fresh need that reached the user again.
 
-Each test drives ``_apply_turn_response``, the step of ``process_turn`` that
-runs the sweep, on a turn whose response changes nothing. The silence gap is
-the sweep's own threshold, so the UNKNOWN case is the positive control: the
-same need with no declaration IS swept on the same turn.
+The sweep tests drive ``_apply_turn_response``, the step of ``process_turn``
+that runs the sweep, on a turn whose response changes nothing. The silence gap
+is the sweep's own threshold, so the UNKNOWN case is the positive control: the
+same need with no declaration IS swept on the same turn. Only a wall tied to a
+candidate is kept; one with no motivator discriminates nothing and is swept.
+
+A kept wall is already disposed, so ``<evidence_needs>`` must not list it in
+the "STOPPED surfacing" section, which asks the model to dispose of each need
+there and offers supersede, the one move that revokes the wall.
 """
 
 import pytest
@@ -20,6 +25,9 @@ from faultmaven.core.investigation.evidence_need_linking import (
 )
 from faultmaven.core.investigation.milestone_engine.turn_application import (
     _apply_turn_response,
+)
+from faultmaven.core.investigation.prompts.context_builder.evidence_needs import (
+    _build_evidence_needs_block,
 )
 from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
 from faultmaven.core.investigation.verification_status import _declared_wall
@@ -50,7 +58,14 @@ _SWEEP_REASON = "engine-inferred ask not surfaced for"
 _REQUEST = "app-02 systemd unit-enablement audit history around the reboot"
 
 
-def _case(obtainability: NeedObtainability, hyp_state=HypothesisState.ACTIVE):
+def _case(
+    obtainability: NeedObtainability,
+    hyp_state=HypothesisState.ACTIVE,
+    *,
+    motivators=(_HYP,),
+    inferred=True,
+    surfaced=(_ASKED_AT,),
+):
     """One candidate whose only discriminator is an inferred need the model
     later motivated (the update path merges motivators onto inferred needs).
     The turn is the first on which the sweep's silence gap is met."""
@@ -72,10 +87,10 @@ def _case(obtainability: NeedObtainability, hyp_state=HypothesisState.ACTIVE):
             rationale="r",
             state=NeedState.PENDING,
             obtainability=obtainability,
-            engine_inferred=True,
-            surfaced_turns=[_ASKED_AT],
+            engine_inferred=inferred,
+            surfaced_turns=list(surfaced),
             created_at_turn=_ASKED_AT,
-            motivating_hypothesis_ids=[_HYP],
+            motivating_hypothesis_ids=list(motivators),
         )
     )
     case.current_turn = _ASKED_AT + _INFERRED_NEED_SILENCE_TURNS
@@ -145,3 +160,40 @@ async def test_a_wall_still_ends_when_its_motivator_goes_terminal():
     assert need.state == NeedState.SUPERSEDED
     assert not need.superseded_reason.startswith(_SWEEP_REASON)
     assert need.obtainability == NeedObtainability.UNKNOWN
+
+
+async def test_a_wall_tied_to_no_candidate_is_swept_and_revoked():
+    """Nothing else ends a motivator-less wall, and no candidate's rollup reads
+    it, so it keeps the silence GC. Positive control: the same wall with one
+    live motivator survives the same turn."""
+    _, kept = await _turn(_case(NeedObtainability.UNOBTAINABLE))
+    assert kept.state == NeedState.PENDING
+
+    _, need = await _turn(_case(NeedObtainability.UNOBTAINABLE, motivators=()))
+    assert need.state == NeedState.SUPERSEDED
+    assert need.superseded_reason.startswith(_SWEEP_REASON)
+    assert need.obtainability == NeedObtainability.UNKNOWN
+
+
+@pytest.mark.parametrize("inferred", [True, False], ids=["inferred", "authored"])
+def test_a_wall_is_not_listed_among_the_asks_to_dispose_of(inferred):
+    """Asked twice and two turns old, so ask-exhausted. Positive control: the
+    same need undeclared is listed under the STOPPED header."""
+
+    def block(obtainability):
+        case = _case(
+            obtainability,
+            inferred=inferred,
+            surfaced=(_ASKED_AT, _ASKED_AT + 1),
+        )
+        (need,) = case.evidence_needs
+        return need.need_id, _build_evidence_needs_block(case)
+
+    need_id, undeclared = block(NeedObtainability.UNKNOWN)
+    assert "STOPPED" in undeclared
+    assert need_id in undeclared and _REQUEST in undeclared
+
+    need_id, walled = block(NeedObtainability.UNOBTAINABLE)
+    assert need_id not in walled
+    assert _REQUEST not in walled
+    assert "STOPPED" not in walled

@@ -80,7 +80,11 @@ every turn. That residue is deliberate. An inferred need is the engine's guess
 at what was asked and the matcher is calibrated permissive, so a permanent mute
 would occasionally silence a request the user could have answered; a
 model-authored need, which is a deliberate demand, gets no sweep and stays muted
-until the model disposes of it.
+until the model disposes of it. The residue holds for an inferred need that is
+undeclared or walled with no motivator. One the model walled AND tied to a
+candidate is a deliberate disposition too: it is not swept, and asks folded into
+it stay muted until data fulfils it, the model revises it, or its motivators go
+terminal (#3413).
 
 An inferred need is born thinner than an authored one: no real rationale, and
 no ``motivating_hypothesis_ids``, because the engine knows an ask was made but
@@ -89,7 +93,9 @@ not which candidate it separates. The orphan needs its own GC (see
 ``evidence_need_update`` (the update path merges them), and most inferred needs
 in stored cases carry one. Such a need is a discriminator in
 ``verification_status._candidate_unresolvable``, so an UNOBTAINABLE declaration
-on it is a real wall. That is why the GC skips a declared wall (#3413).
+on it is a real wall. That is why the GC skips a declared wall that carries
+a motivator (#3413). A wall with no motivator discriminates nothing and nothing
+else ends it, so it is swept like any silent inferred need.
 """
 
 from __future__ import annotations
@@ -615,16 +621,19 @@ def sweep_silent_inferred_needs(case: Case, current_turn: int) -> int:
     need is the model's deliberate demand and is not the engine's to retire; a
     FULFILLED or SUPERSEDED need is already terminal.
 
-    A declared wall (``obtainability == UNOBTAINABLE``) is never swept (#3413).
-    Its silence is not the agent moving on: surfacing withholds a walled need
+    A declared wall (``obtainability == UNOBTAINABLE``) that carries at least
+    one motivating hypothesis is never swept (#3413). Its silence is not the
+    agent moving on: surfacing withholds a walled need
     (``select_surfaced_causal_needs``), so the silence is guaranteed and says
     nothing. The declaration is the model's deliberate act on this need, the
     same reason a model-authored need gets no sweep. Sweeping it would revoke
     the wall (``revoke_obtainability_if_terminal``), drop it from the
     verification-status rollup and the close record, and let the next repeat of
-    the refused ask mint a fresh need that reaches the user again. A wall ends
-    by fulfilment, by the model's own revision or supersede, or when every
-    motivator goes terminal (``_sweep_needs_for_terminal_hypotheses``).
+    the refused ask mint a fresh need that reaches the user again. Such a wall
+    ends by fulfilment, by the model's own revision or supersede, or when every
+    motivator goes terminal (``_sweep_needs_for_terminal_hypotheses``). A wall
+    with no motivator is in no candidate's rollup and has no terminator, so it
+    is swept like any silent inferred need.
 
     Silence, not age, is the trigger — a need still being SURFACED stays, however
     old, and one that stopped reaching the user goes, however recently created.
@@ -652,7 +661,10 @@ def sweep_silent_inferred_needs(case: Case, current_turn: int) -> int:
     for need in case.evidence_needs:
         if not need.engine_inferred or not need.is_outstanding:
             continue
-        if need.obtainability == NeedObtainability.UNOBTAINABLE:
+        if (
+            need.obtainability == NeedObtainability.UNOBTAINABLE
+            and need.motivating_hypothesis_ids
+        ):
             continue
         last = need.last_surfaced_turn
         if last is None or current_turn - last < _INFERRED_NEED_SILENCE_TURNS:
