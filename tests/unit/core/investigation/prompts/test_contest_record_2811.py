@@ -43,6 +43,7 @@ from faultmaven.core.investigation.prompts.context_builder.assembly import (
 )
 from faultmaven.modules.case.contracts import (
     CURRENT_OUTCOME_SHAPE,
+    CaseState,
     WritePoint,
 )
 from tests.unit.core.investigation.prompts.contest_cases_2811 import (
@@ -85,8 +86,14 @@ _DECLARED_FIXTURES = {name for names in DECLARED.values() for name in names}
 
 @pytest.mark.parametrize("name", sorted(set(CASES) - _DECLARED_FIXTURES))
 async def test_each_place_renders_as_main_did(name):
+    """The block renders as ``main`` did; the assembly carries it only where
+    the INVESTIGATING template shows it, and reserves nothing for it in any
+    other state (#3396)."""
     case = await build(name)
-    assert render(case) == ORACLE[name]
+    want = dict(ORACLE[name])
+    if case.state != CaseState.INVESTIGATING:
+        want["graph"] = ""
+    assert render(case) == want
     assert graph(case) == ORACLE[name]["graph"]
 
 

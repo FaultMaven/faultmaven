@@ -1402,8 +1402,13 @@ def build_investigation_context(
     # node-identity-loop rationale (render ids back so the LLM extends rather
     # than re-emits) — within its own reserved budget, ids kept (#3395). The
     # stage-specific loading below REPLACES it with a condensed
-    # <working_hypotheses> block in MITIGATION and TREATMENT.
-    hypothesis_str = render_causal_graph(case, narration_fold, budget.count)
+    # <working_hypotheses> block in MITIGATION and TREATMENT. Only the
+    # INVESTIGATING template shows it, so no other state reserves it.
+    hypothesis_str = (
+        render_causal_graph(case, narration_fold, budget.count)
+        if case.state == CaseState.INVESTIGATING
+        else ""
+    )
 
     # 5a. Investigation Journal (durable long-term memory)
     # Compact, append-only record of key findings, decisions, and context.

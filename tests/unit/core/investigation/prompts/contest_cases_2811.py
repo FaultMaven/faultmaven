@@ -54,7 +54,12 @@ generator on its branch, four entries: ``gate_one``, ``menu_close`` and
 ``P:false_alarm_declined`` (only ``D``: now empty), and ``C:all_three``
 (1,001 tokens: now its terse tier, statements cut to 60 characters, every
 id and note kept). No other entry's render differed. ``graph`` calls the
-capped renderer the assembly calls.
+capped renderer the assembly calls. Its review round (#3396) re-rendered
+``C:all_three`` once more: over the cap, its notes are now stated once
+after the chains, at full width, with the ids each applies to. The assembly
+carries the block on INVESTIGATING turns only, so for a fixture in any other
+state the oracle records the block ``graph`` renders and the assembly's
+section is empty.
 """
 
 from __future__ import annotations
@@ -66,7 +71,7 @@ from faultmaven.core.investigation.milestone_engine.cause_state import (
 from faultmaven.core.investigation.milestone_engine.hypothesis_updates import (
     _apply_hypothesis_action_intent,
 )
-from faultmaven.modules.case.contracts import WorkingConclusion
+from faultmaven.modules.case.contracts import CaseState, WorkingConclusion
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.prompts import prompt_state_cases_2811 as ps
 from tests.unit.core.investigation.prompts.prompt_state_cases_2811 import frozen
@@ -186,6 +191,11 @@ async def render_all() -> dict[str, dict]:
     what the assembly does."""
     out = {}
     for name in CASES:
-        out[name] = render(await build(name))
-        assert graph(await build(name)) == out[name]["graph"], name
+        case = await build(name)
+        out[name] = render(case)
+        if case.state == CaseState.INVESTIGATING:
+            assert graph(await build(name)) == out[name]["graph"], name
+        else:  # the assembly carries the block in INVESTIGATING only (#3396)
+            assert out[name]["graph"] == "", name
+            out[name]["graph"] = graph(await build(name))
     return out

@@ -27,6 +27,8 @@ from faultmaven.core.investigation.prompts.context_builder.budget import (
 from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
     CAUSAL_GRAPH_MAX_TOKENS,
     _build_causal_graph_block,
+    _graph_facts,
+    _graph_lines,
     render_causal_graph,
 )
 from faultmaven.modules.case.domain.models.case import Case
@@ -115,7 +117,7 @@ def test_a_graph_whose_ids_alone_pass_the_cap_loses_whole_lines_counted():
     assert lines[-1] == "</causal_graph>"
     assert "line(s) omitted for space" in lines[-2]
     # Whole lines: every line still shown is one the ids-only tier renders.
-    ids_only = _build_causal_graph_block(case, width=0, notes=False).split("\n")
+    ids_only = _graph_lines(case, _graph_facts(case, None), width=0, grouped=True)
     assert set(lines[:-2]) <= set(ids_only)
     # The head of the graph is what survives.
     assert "[hyp_000000000001]" in block
@@ -307,3 +309,127 @@ def test_the_evidence_fit_counts_the_reserved_graph(head, files, budget, caplog)
     case.hypotheses = donor.hypotheses
     case.causal_nodes = donor.causal_nodes
     _assert_fitted(case, ids, budget, caplog)
+
+
+# ---------------------------------------------------------------------------
+# The review round (#3396)
+# ---------------------------------------------------------------------------
+
+
+def _held(case: Case):
+    """A fold over ``case`` whose record says every root is contested and
+    held open, and identification held open: each root's note is the
+    contest's, the open WHY's and the ask-once exit."""
+    from faultmaven.core.investigation.prompts.context_builder.narration_fold import (
+        NarrationFold,
+    )
+
+    roots = sorted(n for n in case.causal_nodes if n.startswith("cn_"))
+    fold = NarrationFold(case)
+    outcome = fold.outcome("test")
+    cause = outcome.cause.model_copy(
+        update={
+            "contested_root_ids": roots,
+            "held_open_root_ids": roots,
+            "identification_held_open": True,
+        }
+    )
+    fold._outcome = outcome.model_copy(update={"cause": cause})
+    return fold
+
+
+def test_over_its_cap_a_held_graph_states_each_note_once_and_drops_none():
+    """Each held root's notes are about 235 tokens of the same text. Over the
+    cap they are stated once, after the chains, with the ids they apply to,
+    rather than dropped: a bare ``[root/validated]`` reads as settled."""
+    from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
+    from faultmaven.core.investigation.prompts.context_builder import (
+        causal_graph_block as cgb,
+    )
+
+    case = _with_roots(_case_with_hypotheses(*_hyp_ids(6)), statement_chars=200)
+    fold = _held(case)
+    full = _build_causal_graph_block(case, fold)
+    assert _COUNT(full) > CAUSAL_GRAPH_MAX_TOKENS, "premise: over the cap"
+    assert full.count(HOLD_ASK_ONCE_EXIT) == 6, "premise: six held roots"
+
+    block = render_causal_graph(case, fold, _COUNT)
+
+    assert _COUNT(block) <= CAUSAL_GRAPH_MAX_TOKENS
+    for note in (
+        cgb._RECOVERY_NOTES[cgb._MECE_CONTESTED],
+        cgb._RECOVERY_NOTES[cgb._WHY_OPEN],
+        HOLD_ASK_ONCE_EXIT,
+    ):
+        assert block.count(note) == 1, note
+    for oid in _ids(case):
+        assert oid in block, oid
+    assert block.endswith("</causal_graph>")
+
+
+def test_a_render_over_its_cap_reads_the_graphs_facts_once(monkeypatch):
+    """The tiers format; the recovery reasons and the exclusion record (which
+    reads every evidence row) are read once per render."""
+    from faultmaven.core.investigation.prompts.context_builder import (
+        causal_graph_block as cgb,
+    )
+
+    calls: dict[str, int] = {}
+
+    def counted(name):
+        real = getattr(cgb, name)
+
+        def wrapper(*a, **k):
+            calls[name] = calls.get(name, 0) + 1
+            return real(*a, **k)
+
+        monkeypatch.setattr(cgb, name, wrapper)
+
+    counted("_root_recovery_reasons")
+    counted("exclusion_record")
+    case = _with_roots(_case_with_hypotheses(*_hyp_ids(80)))
+    fold = _held(case)
+
+    render_causal_graph(case, fold, _COUNT)
+
+    assert calls == {"_root_recovery_reasons": 1, "exclusion_record": 1}
+
+
+@pytest.mark.parametrize(
+    "state", ["inquiry", "investigating", "resolved", "closed"], ids=str
+)
+def test_every_reserved_section_with_content_is_on_the_prompt(state, monkeypatch):
+    """The reserve is room taken from the case's own sections, so a reserved
+    section the state's template does not show costs room for nothing. In
+    every state, each reserved section with content is on the prompt."""
+    from faultmaven.core.investigation.prompts.context_builder import assembly as cb
+    from faultmaven.core.investigation.prompts.templates.assembly import (
+        _RESERVE_KEYS,
+        get_prompt_for_case,
+    )
+    from faultmaven.modules.case.contracts import CaseState
+    from tests.unit.core.investigation.prompts.test_outcome_rule_2811_s2c3b import (
+        _case,
+    )
+
+    donor = _with_roots(_case_with_hypotheses(*_hyp_ids(10)), statement_chars=300)
+    # ``_case`` builds the state by an unvalidated copy, as the store loads
+    # one; the graph rides along the same way.
+    case = _case(CaseState(state)).model_copy(
+        update={"hypotheses": donor.hypotheses, "causal_nodes": donor.causal_nodes}
+    )
+    real_allocate = cb._allocate_sections
+    seen: dict = {}
+
+    def spy(**kw):
+        seen["ctx"] = real_allocate(**kw)
+        return seen["ctx"]
+
+    monkeypatch.setattr(cb, "_allocate_sections", spy)
+
+    prompt = get_prompt_for_case(case, "what next?", given_tools=DEFAULT_GIVEN)
+
+    shown = [k for k in _RESERVE_KEYS if seen["ctx"].get(k)]
+    assert state != "investigating" or "hypotheses" in shown, "positive control"
+    for key in shown:
+        assert seen["ctx"][key] in prompt, key

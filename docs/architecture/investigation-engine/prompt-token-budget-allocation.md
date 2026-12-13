@@ -356,10 +356,13 @@ exceeding the hard limit).
   them restates causes as duplicate nodes. In DIAGNOSIS it is the whole
   `<causal_graph>` on every turn; in MITIGATION and TREATMENT, the standing
   causes, each with its chain's node ids. It is capped at
-  `CAUSAL_GRAPH_MAX_TOKENS` by whole lines, never by a head cut: statement
-  text first, then the per-root notes (one line counts them), and only a graph
-  whose ids alone pass the cap loses lines from its tail, counted.
-  Reserved, it is also in what the evidence block is sized from, and the
+  `CAUSAL_GRAPH_MAX_TOKENS` by whole lines, never by a head cut, and a
+  per-root note is never dropped while the notes fit: over the cap each
+  distinct note is stated once, after the chains, with the ids it applies to
+  (a held root's note is the same text on every root), then statement text is
+  cut, then dropped, and only then are chain lines cut from the tail, counted,
+  the notes kept. Only on INVESTIGATING turns, the one template that shows
+  it. Reserved, it is also in what the evidence block is sized from, and the
   starvation trigger counts it.
 - **Template skeleton** is measured each turn, not cached: format the active
   template with empty section placeholders and token-count it. Caching by
