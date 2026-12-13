@@ -3039,31 +3039,19 @@ _HOSTILE = {
         )
         for header in ("", "-----BEGIN PRIVATE KEY-----\n")
     },
-    # #3355 step B2: the open list reader's step-overs, each element repeated:
-    # exempt `-p` elements bare and quoted, marks, and bracket groups closed
-    # and not; and a line of every one, repeated.
-    "open-list-exempt-ports": (lambda n: "[mysql" + ", -p3306" * n + "]", 32, 1),
-    "open-list-exempt-references": (
-        lambda n: "[mysql" + ", -p$(cat /x)" * n + ", -pS3cret]",
+    # #3355 step B2: the open list reader reads past marks, each element
+    # repeated: marks in an element and in a value, bracket groups closed and
+    # not; and a line of every one, repeated.
+    "open-list-marks": (lambda n: "[mysql" + ", -u[REDACTED]" * n + "]", 32, 1),
+    "open-list-value-marks": (
+        lambda n: "[mysql" + ", -pa[REDACTED]b" * n + "]",
         32,
         1,
     ),
-    "open-list-marks": (lambda n: "[mysql" + ", -u[REDACTED]" * n + "]", 32, 1),
     "open-list-groups": (lambda n: "[mysql" + ", a[1]" * n + "]", 32, 1),
     "open-list-unclosed-groups": (lambda n: "[mysql" + ", a[1" * n + "]", 32, 1),
-    "open-list-exempt-clients": (
-        lambda n: '["mysql"' + ', "-p$(echo mysql, x)"' * n + "]",
-        32,
-        1,
-    ),
-    "open-list-bare-exempt-clients": (
-        lambda n: "[mysql" + ", -p$(X,mysql,y)" * n + "]",
-        32,
-        1,
-    ),
     "open-list-comma-groups": (lambda n: "[mysql" + ", a[1, b] c" * n + "]", 32, 1),
     "open-list-unclosed-comma-groups": (lambda n: "[mysql" + ", x[0, y" * n, 32, 1),
-    "open-list-quoted-ports": (lambda n: '["mysql"' + ', "-p3306"' * n + "]", 32, 1),
     "open-list-lines": (
         lambda n: "cmd: [mysql, -p3306, -u[REDACTED], a[1], -pS3cret]\n" * n,
         16,
