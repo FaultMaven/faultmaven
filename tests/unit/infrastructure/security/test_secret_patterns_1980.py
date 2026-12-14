@@ -2744,11 +2744,14 @@ def _u_spelled_step_over(n: int) -> str:
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
 #: escalation, if those cannot decide). Every payload stays under ~256 KB.
-#: So a shape's last window cannot move up, and an undecided reading there is
-#: measured again at the same sizes, twice at most, before the call is refused
-#: (``undecided_repeats``). A runner whose fixed cost is higher than a
-#: development box's sends the shapes nearest the gate to that window every
-#: time (#3327).
+#: So a shape's last window cannot move up, and a call refused on one
+#: undecided reading of it has no other window to go to. An undecided window is
+#: therefore measured again at the same sizes, twice at most, before the call
+#: moves up or is refused (``undecided_repeats``; the helper repeats at every
+#: window, the first included, so a call takes up to six readings where it
+#: took two). A repeat turns only an undecided reading into a verdict. A runner
+#: whose fixed cost is higher than a development box's sends the shapes nearest
+#: the gate to the last window every time (#3327).
 _HOSTILE = {
     # R2: a BEGIN line, then one long line of spaces: the old body split the
     # spaces between two `[ \t]*`.
