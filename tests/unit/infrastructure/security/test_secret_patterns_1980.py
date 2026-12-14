@@ -2744,6 +2744,11 @@ def _u_spelled_step_over(n: int) -> str:
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
 #: escalation, if those cannot decide). Every payload stays under ~256 KB.
+#: So a shape's last window cannot move up, and an undecided reading there is
+#: measured again at the same sizes, twice at most, before the call is refused
+#: (``undecided_repeats``). A runner whose fixed cost is higher than a
+#: development box's sends the shapes nearest the gate to that window every
+#: time (#3327).
 _HOSTILE = {
     # R2: a BEGIN line, then one long line of spaces: the old body split the
     # spaces between two `[ \t]*`.
@@ -3052,12 +3057,6 @@ _HOSTILE = {
 }
 
 
-#: A shape whose window cannot move up (no escalation at its input's bound):
-#: an undecided window is measured again at the same sizes before it fails.
-_UNDECIDED_REPEATS = {"one-line-of-spans": 2}
-assert set(_UNDECIDED_REPEATS) <= set(_HOSTILE), set(_UNDECIDED_REPEATS) - set(_HOSTILE)
-
-
 @pytest.mark.parametrize("name", sorted(_HOSTILE))
 def test_a_hostile_shape_costs_linear_time(sanitizer, name):
     build, small, escalations = _HOSTILE[name]
@@ -3067,7 +3066,7 @@ def test_a_hostile_shape_costs_linear_time(sanitizer, name):
         small=small,
         label=name,
         max_escalations=escalations,
-        undecided_repeats=_UNDECIDED_REPEATS.get(name, 0),
+        undecided_repeats=2,
     )
 
 

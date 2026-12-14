@@ -168,6 +168,15 @@ had two of five at one size, and in 56 of those another size had at most
 one, so the two figures were read in different regimes. The second-smallest
 of five read over 20% in 1 of 6525.
 
+A size whose one call outlasts a regime reads the mixture in every sample,
+while a size sampled in 2-3 ms reads the fast regime in its second-smallest.
+With the x0.645 shift on the top size alone the difference ratio reads up to
+~12.5 for a linear cost: inside the interval, so the window is undecided, and
+its ceiling passes the bound once the fixed cost is over ~0.5x the work at the
+smallest size. One CI reading (#3327: 12.4x, range 9.4x to 23.0x) and a local
+simulation of the shift; a caller whose last window is bounded re-measures it
+(``undecided_repeats``).
+
 A first-touch page fault is not growth (#1991)
 ----------------------------------------------
 
