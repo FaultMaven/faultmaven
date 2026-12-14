@@ -2213,8 +2213,8 @@ def fix_windows(
 
 def _with_deepened_from(case: "Case", roots) -> frozenset:
     """``roots`` plus every root deepened into one of them, transitively: the
-    attach writer records ``deepened_to`` on a root a hypothesis was re-rooted
-    past (``causal_graph.pruning.attach_root``, #2036 D2.3)."""
+    attach writer lists in ``deepened_to`` the roots a root was re-rooted past
+    onto (``causal_graph.pruning.attach_root``, #2036 D2.3; a list, #3425)."""
     nodes = getattr(case, "causal_nodes", None) or {}
     out, frontier = set(roots), set(roots)
     while frontier:
@@ -2222,7 +2222,9 @@ def _with_deepened_from(case: "Case", roots) -> frozenset:
             node_id
             for node_id, node in nodes.items()
             if node_id not in out
-            and (getattr(node, "metadata", None) or {}).get("deepened_to") in frontier
+            and not frontier.isdisjoint(
+                (getattr(node, "metadata", None) or {}).get("deepened_to") or ()
+            )
         }
         out |= frontier
     return frozenset(out)

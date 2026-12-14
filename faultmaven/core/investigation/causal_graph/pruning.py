@@ -83,8 +83,9 @@ def attach_root(
     attached before it was recorded keeps its last attach as the first
     (#2501). Re-rooting past the old root (the new path runs through it)
     says a cause sits above that node: clause b fails for it, whatever was
-    recorded before, and ``deepened_to`` names the root it was deepened to,
-    so a relapse observed on it still fails window 0. A move to another
+    recorded before, and ``deepened_to`` lists the roots it was deepened to,
+    in order (a list: another hypothesis may later take the old root and
+    deepen it again, #3425), so a relapse observed on it still fails window 0. A move to another
     chain says nothing about the old root."""
     old_root = hyp.root_node_id
     hyp.root_node_id = root_id
@@ -99,7 +100,9 @@ def attach_root(
     stale = case.causal_nodes.get(old_root) if old_root else None
     if stale is not None and stale.node_type == NodeType.ROOT and old_root in path:
         stale.record_root_terminal(False, None, turn)
-        stale.metadata["deepened_to"] = root_id
+        deepened = stale.metadata.setdefault("deepened_to", [])
+        if root_id not in deepened:
+            deepened.append(root_id)
 
 
 def _hypothesis_lacks_real_chain(hyp: "Hypothesis") -> bool:

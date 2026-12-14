@@ -23,7 +23,10 @@ from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
 from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
     _build_causal_graph_block,
 )
-from faultmaven.core.investigation.schemas import CausalNodeToAdd, HypothesisUpdate
+from faultmaven.core.investigation.schemas import (
+    CausalNodeToAdd,
+    HypothesisUpdate,
+)
 from faultmaven.modules.case.contracts import (
     CauseState,
     EvidenceStance,
@@ -36,6 +39,7 @@ from tests.unit.core.investigation.test_terminal_verdict_cites_data_2036 import 
     _REFUSED,
     _apply,
     _d6_case,
+    _mark_terminal,
     _row,
 )
 
@@ -77,7 +81,7 @@ def test_a_deepened_root_may_cite_the_rows_since_the_root_it_deepens():
     ttl = _row(case, 5, "secret_id_ttl=2160h; no later secret_id issued")
     meta = _reroot(case, hyp, [ttl], produces=root.node_id)
     new = _new_root(case, hyp)
-    assert root.metadata["deepened_to"] == new.node_id
+    assert root.metadata["deepened_to"] == [new.node_id]
     assert new.root_terminal is True
     assert new.metadata["root_terminal_evidence_ids"] == [ttl]
     # The stored first attach does not move: the cause leg reads it.
@@ -136,7 +140,7 @@ def test_the_ask_once_exit_states_the_rows_decide():
     assert "re-root onto that mechanism" in exit_
     assert "in the same response" in exit_
     assert "Proving that nothing else renews or writes it is not asked" in exit_
-    assert exit_.index("Only when no row shows either") < exit_.index(
+    assert exit_.index("Only when no such row shows either") < exit_.index(
         "say the cause is not established"
     )
     assert not exit_.endswith(".")
@@ -151,7 +155,7 @@ def test_a_deepening_of_a_deepening_reaches_the_first_root():
     ttl = _row(case, 5, "secret_id_ttl=2160h; no later secret_id issued")
     _reroot(case, hyp, [ttl], produces=middle.node_id, turn=8, statement=top)
     new = _new_root(case, hyp, top)
-    assert middle.metadata["deepened_to"] == new.node_id
+    assert middle.metadata["deepened_to"] == [new.node_id]
     assert terminal_floor(case, new) == _ATTACH
     assert new.metadata["root_terminal_evidence_ids"] == [ttl]
 
@@ -187,3 +191,45 @@ def test_the_held_note_ends_its_exit_before_the_next_note():
         if ln.lstrip().startswith(root.node_id)
     ]
     assert HOLD_ASK_ONCE_EXIT + ". — " in line, line
+
+
+def test_a_root_deepened_twice_keeps_both_lineages():
+    """The designed hand-off: a root one hypothesis deepened past becomes
+    another's root, and that hypothesis deepens it again. Both new roots keep
+    the floor of the root they deepen; a scalar ``deepened_to`` lost the first."""
+    case, root, hyp = _d6_case()
+    _reroot(case, hyp, [], produces=root.node_id, statement="B: issued once")
+    b = _new_root(case, hyp, "B: issued once")
+    case.current_turn = 7
+    h2 = hyp.model_copy(
+        update={"hypothesis_id": "hyp_second", "root_node_id": None, "path": []}
+    )
+    case.hypotheses[h2.hypothesis_id] = h2
+    _apply(
+        case,
+        hypotheses_to_update=[
+            HypothesisUpdate(hypothesis_id=h2.hypothesis_id, root_node_ref=root.node_id)
+        ],
+    )
+    assert h2.root_node_id == root.node_id, "premise: H2 anchors on the old root"
+    _reroot(case, h2, [], produces=root.node_id, turn=9, statement="C: no rotation")
+    c = _new_root(case, h2, "C: no rotation")
+    assert root.metadata["deepened_to"] == [b.node_id, c.node_id]
+    assert terminal_floor(case, b) == terminal_floor(case, c) == _ATTACH
+    case.current_turn = 10
+    row = _row(case, 5, "secret_id_ttl=2160h; no later secret_id issued")
+    _mark_terminal(case, hyp, [row])
+    assert b.root_terminal is True
+    (line,) = [
+        ln
+        for ln in _build_causal_graph_block(case).splitlines()
+        if ln.lstrip().startswith(b.node_id)
+    ]
+    assert f"deepening a root posited turn {_ATTACH}" in line
+
+
+def test_the_exit_never_asks_an_older_row_to_be_recorded_again():
+    """A copy of an older row would pass the floor it exists to enforce."""
+    assert "recorded again" not in HOLD_ASK_ONCE_EXIT
+    assert "as a new row" not in HOLD_ASK_ONCE_EXIT
+    assert "no such row shows either" in HOLD_ASK_ONCE_EXIT

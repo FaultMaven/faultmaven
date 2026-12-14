@@ -535,11 +535,10 @@ HOLD_ASK_ONCE_EXIT = (
     "that mechanism, placed above this root, and give the new root its verdict "
     "in the same response, citing the rows that show how it came to be. A row "
     "showing how the state came to be and none showing such a mechanism: mark "
-    "it terminal, citing that row. A verdict cites rows recorded since this "
-    "root, or a root it deepens, was posited; what only an older row shows is "
-    "recorded again as a new row. Proving that nothing else renews or writes "
-    "it is not asked. Only when no row shows either, say the cause is not "
-    "established and which record would establish it"
+    "it terminal, citing that row. A verdict cites only rows recorded since "
+    "this root, or a root it deepens, was posited. Proving that nothing else "
+    "renews or writes it is not asked. Only when no such row shows either, say "
+    "the cause is not established and which record would establish it"
 )
 
 
