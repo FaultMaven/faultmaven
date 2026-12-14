@@ -655,3 +655,28 @@ def test_an_opening_continued_across_a_line_is_read_decoded_only(depth, name):
     text = _esc("mysql -p$(cat\\\n/x)S3cret db", depth)
     spans = find_redaction_spans(text, _SETS[name])
     assert [text[s.start : s.end] for s in spans] == [_esc("$(cat\\\n/x)S3cret", depth)]
+
+
+#: The list reader's named limits (#3416), each read as stated in
+#: ``case-scoped-pii-redaction.md``: its walk to a later `-p` ends at a `-p`
+#: element it does not read (exempt, or opening with a quote nothing pairs),
+#: at a brace, and at a mark a pass wrote, in an element or in a value. Raw;
+#: escaped, `\"-pfoo` opens no unpaired quote and the walk reads on.
+_LIST_LIMITS = [
+    ("[mysql, -p3306, -pS3cret]", []),
+    ('[mysql, "-pfoo, -pS3cret]', []),
+    ("[mysql, -p${PW}, -pS3cret]", []),
+    ("[mysql, -u[REDACTED], -pS3cret]", []),
+    ("[mysql, -pab[REDACTED]cd]", ["ab"]),
+]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("text, values", _LIST_LIMITS)
+def test_each_named_limit_of_the_list_reader_reads_as_stated(text, values, name):
+    patterns = _SETS[name]
+    spans = find_redaction_spans(text, patterns)
+    assert [text[s.start : s.end] for s in spans] == values
+    for depth in range(3):
+        escaped = _esc(text, depth)
+        assert failing_shapes(escaped, patterns, redact_spans) == []

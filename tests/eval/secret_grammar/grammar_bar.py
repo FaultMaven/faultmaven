@@ -234,10 +234,9 @@ def gate(base: dict, new: dict, texts: dict, names: dict, old_keys=()) -> tuple:
             now = [_Span(a, b) for a, b in new["spans"][name][key]]
             gone = corpus.covered(old) - corpus.covered(now)
             edges = corpus.excusable(text, old, marks.get(key, ()))
-            closed = (
-                corpus.closed_value_loss(text, old, now)
-                | corpus.unclosed_quote_loss(text, old, now)
-            ) - corpus.occurrences(text, marks.get(key, ()))
+            closed = corpus.closed_value_loss(text, old, now) - corpus.occurrences(
+                text, marks.get(key, ())
+            )
             if gone - edges - closed:
                 found["accepted_losses"][key] = None
             elif gone:
@@ -778,10 +777,7 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                     corpus.edge_delimiters(text, a)
                     if secrets is None
                     else corpus.excusable(text, a, secrets)
-                    | (
-                        corpus.closed_value_loss(text, a, b)
-                        | corpus.unclosed_quote_loss(text, a, b)
-                    )
+                    | corpus.closed_value_loss(text, a, b)
                     - corpus.occurrences(text, secrets)
                 )
                 (delimiters if gone <= edges else lost).append(label)
@@ -1033,8 +1029,6 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
                 lost.append((item.text, "".join(item.text[i] for i in sorted(gone))))
                 continue
             closed = corpus.closed_value_loss(item.text, spans, read)
-            unclosed = corpus.unclosed_quote_loss(item.text, spans, read)
-            gone -= unclosed
             values = {i for i in gone if item.labels[i] == "v"}
             if values & closed and _its_place_is_read(
                 base, old, head, new, item, values & closed
@@ -1062,8 +1056,6 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
             classes = [", ".join(tails)] if tails else []
             if gone & closed:
                 classes.append("a closed value (#3272)")
-            if unclosed:
-                classes.append("-p after an unclosed quote (#3355)")
             if values:
                 classes.append(f"class 5: {', '.join(twins)} clear on main")
             if edges:
@@ -1071,7 +1063,7 @@ def compare_words(base, head, texts: List[Labelled], strict: bool = False) -> bo
                 classes.append(
                     f"class 5, delimiter: {', '.join(edge_twins)} clear on main"
                 )
-            if gone or unclosed:
+            if gone:
                 accepted.append((item.text, "; ".join(classes)))
         print(
             f"  {name}: {len(texts)} texts, {len(lost)} lost outside the classes, "

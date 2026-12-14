@@ -65,7 +65,6 @@ from tests.unit.infrastructure.security.grammar_corpus import (
     failing_shapes,
     occurrences,
     placeholder,
-    unclosed_quote_loss,
 )
 from tests.unit.infrastructure.security.test_secret_patterns_1980 import _GL
 from tests.utils import regex_only_sanitizer
@@ -726,7 +725,7 @@ def test_a_lost_delimiter_is_refused_where_its_value_is_lost_too():
     assert grammar_bar.compare_words(main, head, [item])
 
 
-# --- #3272's classes: a closed value, and -p after an unclosed quote ----------
+# --- #3272's class: a closed value ------------------------------------------
 
 
 def _at(text: str, part: str, kind: str = "PASSWORD") -> RedactionSpan:
@@ -795,29 +794,6 @@ def test_a_member_literal_is_its_value_alone():
     assert (
         closed_value_loss(escaped_run, [_at(escaped_run, "true,S3cret}")], []) == set()
     )
-
-
-def test_a_p_value_after_an_unclosed_quote_is_the_readers_limit():
-    text = 'mysql "passwd:5" " -phunter2.'
-    main = [_at(text, '5"'), _at(text, "hunter2.")]
-    assert unclosed_quote_loss(text, main, [_at(text, "5")]) == set(
-        range(text.index("hunter2."), len(text))
-    )
-    balanced = 'mysql "passwd:5" -phunter2.'
-    main = [_at(balanced, '5"'), _at(balanced, "hunter2.")]
-    assert unclosed_quote_loss(balanced, main, [_at(balanced, "5")]) == set()
-    # A quote no span of main's held excuses nothing (ruling 7).
-    apostrophe = "don't run mysql -pS3cret"
-    main = [_at(apostrophe, "S3cret")]
-    assert unclosed_quote_loss(apostrophe, main, []) == set()
-    # Nor does a swallowed quote the reading still covers.
-    kept = 'mysql "passwd:5" " -phunter2.'
-    main = [_at(kept, '5"'), _at(kept, "hunter2.")]
-    assert unclosed_quote_loss(kept, main, [_at(kept, '5"')]) == set()
-    # Nor a lost quote of the kind the line pairs: its `'` is the unpaired one.
-    other = 'mysql -e "token: x" it\'s -pS3cret'
-    main = [_at(other, 'x" it'), _at(other, "S3cret")]
-    assert unclosed_quote_loss(other, main, [_at(other, "x")]) == set()
 
 
 def _reads_only_abc() -> types.SimpleNamespace:

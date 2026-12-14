@@ -502,35 +502,6 @@ def closed_value_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
     return found & lost
 
 
-def unclosed_quote_loss(text: str, old: Sequence, new: Sequence) -> Set[int]:
-    """Characters of a span of ``old`` (main's) glued after ``-p`` whose line
-    holds a quote left unclosed before it, that ``new`` leaves in clear,
-    where earlier on that line a span of main's holds a quote ``new`` leaves
-    in clear, of the kind the line leaves unpaired: the strict ``-p`` reader
-    reads nothing after an unclosed quote (the open reading does, #3355), and
-    main read it only because its run had swallowed a closed value's quote
-    (ruling 7). A quote no span of main's held (an
-    apostrophe, `don't run mysql -pS3cret`) excuses nothing."""
-    lost = covered(old) - covered(new)
-    found: Set[int] = set()
-    for wide in old:
-        if not text.endswith("-p", 0, wide.start):
-            continue
-        start = text.rfind("\n", 0, wide.start) + 1
-        line = text[start : wide.start]
-        unpaired = [quote for quote in "\"'" if line.count(quote) % 2]
-        if not unpaired:
-            continue
-        if any(
-            text[i] in unpaired and i in lost
-            for span in old
-            if start <= span.start and span.end <= wide.start
-            for i in range(span.start, span.end)
-        ):
-            found.update(range(wide.start, wide.end))
-    return found & lost
-
-
 def excusable(text: str, spans: Sequence, secrets: Sequence[str]) -> Set[int]:
     """Characters of ``spans`` (main's) a reading may leave in clear: edge
     delimiters outside every ``secrets`` occurrence, on a marked row only.
