@@ -51,29 +51,43 @@ def _utc(*parts: int) -> datetime:
 
 def _main_time_range(content: str, allow_bare_epoch: bool = True):
     """``extract_time_range_ts`` as it stood on ``main``: every line split off
-    the content, each read whole; since #3422 no span joins an invented year
-    to a stated one."""
+    the content, each read whole; since #3422 the displayed range joins no
+    invented year to a stated one, searching first the head for a start of
+    the end's year class, then the tail for an end of the start's."""
+
+    def read(line):
+        return utils._extract_timestamp_with_source(
+            line, allow_bare_epoch=allow_bare_epoch
+        )
+
     lines = content.split("\n")
     first = source = head_idx = None
     for i, line in enumerate(lines[:_HEAD_SCAN_LINES]):
-        first, source = utils._extract_timestamp_with_source(
-            line, allow_bare_epoch=allow_bare_epoch
-        )
+        first, source = read(line)
         if first:
             head_idx = i
             break
     floor = head_idx + 1 if head_idx is not None else 0
+    tail_from = max(floor, len(lines) - _TAIL_SCAN_LINES)
     last = None
-    for line in reversed(lines[max(floor, len(lines) - _TAIL_SCAN_LINES) :]):
-        last, tail_source = utils._extract_timestamp_with_source(
-            line, allow_bare_epoch=allow_bare_epoch
-        )
+    for end_idx in range(len(lines) - 1, tail_from - 1, -1):
+        last, tail_source = read(lines[end_idx])
         if last:
-            if is_inferred(source) != is_inferred(tail_source) and source:
-                first, source = None, tail_source
-            source = source or tail_source
             break
-    return first, last, source
+    if not last:
+        return first, None, source
+    if first and is_inferred(source) != is_inferred(tail_source):
+        starts = [read(x) for x in lines[: min(_HEAD_SCAN_LINES, end_idx)]]
+        ends = [read(x) for x in reversed(lines[tail_from:])]
+        cls = is_inferred
+        start = [(t, s) for t, s in starts if t and cls(s) == cls(tail_source)]
+        end = [(t, s) for t, s in ends if t and cls(s) == cls(source)]
+        if start:
+            return start[0][0], last, start[0][1]
+        if end:
+            return first, end[0][0], source
+        return None, last, tail_source
+    return first, last, source or tail_source
 
 
 class _Recording:

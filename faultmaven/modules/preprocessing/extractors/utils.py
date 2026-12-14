@@ -22,7 +22,12 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 
-from faultmaven.core.investigation.coverage_trust import is_inferred, is_local
+from faultmaven.core.investigation.coverage_trust import (
+    LOCAL_CLOCK_MAX_EAST,
+    RECORDED_CLOCK_ALLOWANCE,
+    is_inferred,
+    is_local,
+)
 from faultmaven.infrastructure.security.secret_patterns import (
     _PEM_BEGIN,
     SECRET_PATTERNS,
@@ -785,9 +790,9 @@ def _extract_timestamp_with_source(
                 return datetime(yyyy, mo, dd, hh, mi, ss, tzinfo=UTC), name
             if name == "syslog_bsd":
                 # Single parser for the full BSD-syslog family. Use the
-                # explicit year when the input provides one; fall back to the
-                # "now or previous year" heuristic only when the year is
-                # genuinely absent from the log line.
+                # explicit year when the input provides one; invent one
+                # (``_invent_year``) only when the year is genuinely absent
+                # from the log line.
                 month = _SYSLOG_MONTHS.get(m.group("month"), 1)
                 day = int(m.group("day"))
                 hh, mm, ss = (int(x) for x in m.group("time").split(":"))
@@ -804,22 +809,14 @@ def _extract_timestamp_with_source(
                 # guess. ``extract_time_range`` already refuses to print the
                 # year for this reason; naming it here lets every other consumer
                 # make the same distinction instead of re-deriving it.
-                now = datetime.now(tz=UTC)
-                dt = datetime(now.year, month, day, hh, mm, ss, tzinfo=UTC)
-                if dt > now:
-                    dt = dt.replace(year=now.year - 1)
+                dt = _invent_year(month, day, hh, mm, ss)
                 return _zoned(dt, zone, "syslog_bsd_noyear", not allow_stated_dates)
             if name == "klog_noyear":
-                # No year in the header: invented as for ``syslog_bsd_noyear``
-                # (this year, or the last when that would be in the future),
+                # No year in the header: invented as for ``syslog_bsd_noyear``,
                 # which the pattern's name says. No zone either.
                 hh, mm, ss = (int(x) for x in m.group("time").split(":"))
                 month, day = int(m.group("month")), int(m.group("day"))
-                now = datetime.now(tz=UTC)
-                dt = datetime(now.year, month, day, hh, mm, ss, tzinfo=UTC)
-                if dt > now:
-                    dt = dt.replace(year=now.year - 1)
-                return dt, name
+                return _invent_year(month, day, hh, mm, ss), name
             if name == "clf":
                 if read := _clf(m, not allow_stated_dates):
                     return read
@@ -861,6 +858,25 @@ def _extract_timestamp_with_source(
         except (ValueError, OSError, OverflowError):
             continue
     return None, None
+
+
+def _invent_year(month: int, day: int, hh: int, mm: int, ss: int) -> datetime:
+    """The latest wall clock at this month, day and clock that is not later
+    than now's latest wall clock anywhere (UTC+14) plus
+    ``RECORDED_CLOCK_ALLOWANCE``: the year a year-less stamp is given, before
+    any zone it states applies. So a live log from a host east of UTC, or one
+    whose clock runs minutes fast, is not put a year back; a stamp truly ahead
+    meets the future bound of ``coverage_trust`` (#3341). February 29 goes to
+    the latest leap year (#3422). A day no year has raises ``ValueError``."""
+    ceiling = datetime.now(tz=UTC) + LOCAL_CLOCK_MAX_EAST + RECORDED_CLOCK_ALLOWANCE
+    for year in range(ceiling.year, ceiling.year - 9, -1):
+        try:
+            dt = datetime(year, month, day, hh, mm, ss, tzinfo=UTC)
+        except ValueError:
+            continue
+        if dt <= ceiling:
+            return dt
+    raise ValueError(f"no year has {month:02d}-{day:02d}")
 
 
 def _clf(m: re.Match, applied: bool) -> tuple[datetime, str] | None:
@@ -973,8 +989,9 @@ def extract_time_range_ts(
     head's stamp, the tail's when the head has none. On the observation path it
     names the end's, the head's only when there is no end, and a start of
     another zone or year class (``coverage_trust``) is not returned (#3341);
-    elsewhere a start of another year class only is not returned, and the end
-    is named (#3422).
+    elsewhere a start and an end of different year classes are paired as the
+    displayed range's rule says (design spec §2.7, #3422): a start of the
+    end's class, else an end of the start's, else the end alone, named.
     See ``CoverageMetadata.source`` in ``core/preprocessing/evidence_metadata.py``.
     """
 
@@ -1001,13 +1018,16 @@ def extract_time_range_ts(
     first_ts: datetime | None = None
     source: str | None = None
     head_match_idx: int | None = None
+    # Every timed head line, for a start of the end's class (below).
+    head_times: list[tuple[int, datetime, str | None]] = []
     for i, line in enumerate(head):
         found, ts, src = read(line)
-        if found:
+        if found and head_match_idx is None:
             first_ts = ts
             source = src
             head_match_idx = i
-            break
+        if ts is not None:
+            head_times.append((i, ts, src))
 
     # Walk backwards through the trailing window so trailing blank lines
     # do not mask the actual final timestamp. ISS-036: a fixed
@@ -1028,12 +1048,15 @@ def extract_time_range_ts(
     tail_count = line_count - max(tail_floor, line_count - _TAIL_SCAN_LINES)
     tail = content.rsplit("\n", _TAIL_SCAN_LINES)[-tail_count:] if tail_count else []
     last_ts: datetime | None = None
-    for line in reversed(tail):
+    tail_src: str | None = None
+    end_idx = line_count  # the end's line, counted from the content's start
+    for j, line in zip(range(line_count - 1, -1, -1), reversed(tail)):
         # Not ``extract_timestamp`` — the tail has to honour the same gating as
         # the head, or a config suppressed at one end still acquires a bound at
         # the other and reports a span built from one real parse and one
         # integer.
         found, last_ts, tail_src = read(line)
+        end_idx = j
         if found:
             # If the head never matched, fall back to the tail's pattern
             # so a single-bounded file still gets a ``source`` value.
@@ -1046,14 +1069,40 @@ def extract_time_range_ts(
         if _classes(source) != _classes(tail_src):
             first_ts = None
         source = tail_src
-    elif last_ts is not None and is_inferred(source) != is_inferred(tail_src):
-        # Nor does any span join a year the parser invented to one the stamp
-        # states: its length would be the guess (#3422). The end stands.
-        first_ts, source = None, tail_src
+    elif (
+        last_ts is not None
+        and first_ts is not None
+        and is_inferred(source) != is_inferred(tail_src)
+    ):
+        # Nor does the displayed range join a year the parser invented to one
+        # the stamp states: its length would be the guess (#3422). The start
+        # is the head's first time of the end's year class, on a line before
+        # the end; failing that the end is the tail's last time of the head's;
+        # failing that the end stands alone. A head that read no time searches
+        # nothing (#3321).
+        start = next(
+            (
+                (ts, src)
+                for i, ts, src in head_times
+                if i < end_idx and is_inferred(src) == is_inferred(tail_src)
+            ),
+            None,
+        )
+        end = next(
+            (
+                (ts, src)
+                for ts, src in (read(line)[1:] for line in reversed(tail))
+                if ts is not None and is_inferred(src) == is_inferred(source)
+            ),
+            None,
+        )
+        if start is not None:
+            first_ts, source = start
+        elif end is not None:
+            last_ts = end[0]
+        else:
+            first_ts, source = None, tail_src
 
-    # Meaningful coverage span requires both bounds. A single head
-    # timestamp without a tail bound collapses to (ts, None, source);
-    # callers who need a strict range check the end_ts for None.
     return first_ts, last_ts, source
 
 
@@ -1099,7 +1148,9 @@ def _classes(source: str | None) -> tuple[bool, bool]:
 
 
 def extract_time_range(content: str) -> dict[str, str]:
-    """Return ``{"Time range": "<start> to <end>"}`` from content.
+    """Return ``{"Time range": "<start> to <end>"}`` from content, a lone
+    bound as ``from <start> (end unknown)`` or ``until <end> (start unknown)``,
+    or ``unknown``.
 
     String-formatting helper used by extractors that embed the range in
     their coverage-metadata text block. Callers that need the
@@ -1108,8 +1159,8 @@ def extract_time_range(content: str) -> dict[str, str]:
 
     When the stamps read carry no year (a yearless syslog BSD stamp, e.g.
     ``"Jun 14 15:16:01"``, or a klog header) we omit the year from the
-    output. The underlying ``datetime`` objects do carry a synthetic year (the
-    parser uses ``datetime.now().year`` as a fallback), but emitting
+    output. The underlying ``datetime`` objects do carry a synthetic year
+    (``_invent_year``), but emitting
     that year as an ISO date misleads downstream consumers — the LLM
     treats the formatted string as a known fact even when accompanied
     by a hedge. Better to render the format that the source actually
@@ -1120,6 +1171,9 @@ def extract_time_range(content: str) -> dict[str, str]:
 
     if first_ts and last_ts:
         return {"Time range": f"{first_ts.strftime(fmt)} to {last_ts.strftime(fmt)}"}
-    if first_ts or last_ts:
-        return {"Time range": (first_ts or last_ts).strftime(fmt)}
+    # A lone bound is said to be one: the range is not that instant (#3422).
+    if first_ts:
+        return {"Time range": f"from {first_ts.strftime(fmt)} (end unknown)"}
+    if last_ts:
+        return {"Time range": f"until {last_ts.strftime(fmt)} (start unknown)"}
     return {"Time range": "unknown"}

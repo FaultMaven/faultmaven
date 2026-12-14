@@ -34,6 +34,7 @@ from typing import Optional
 
 __all__ = [
     "CALLER_DECLARED_COVERAGE_SOURCE",
+    "LOCAL_CLOCK_MAX_EAST",
     "RECORDED_CLOCK_ALLOWANCE",
     "VOUCHED_COVERAGE_SOURCES",
     "INFERRED_COVERAGE_SOURCES",
@@ -121,7 +122,8 @@ def dated_by_its_coverage(item, case=None, *, trusted=is_vouched) -> bool:
 
 
 #: How far a local stamp's wall clock can sit from its instant: UTC-12 to UTC+14.
-_WEST, _EAST = timedelta(hours=12), timedelta(hours=14)
+#: The east bound also caps the year a year-less stamp is given (#3422).
+_WEST, LOCAL_CLOCK_MAX_EAST = timedelta(hours=12), timedelta(hours=14)
 
 
 def instant_bounds(item, case=None) -> tuple[datetime, datetime]:
@@ -135,7 +137,7 @@ def instant_bounds(item, case=None) -> tuple[datetime, datetime]:
     recorded = _recorded_instant(item, case)
     if recorded is not None:
         latest = min(latest, _as_utc(recorded) + RECORDED_CLOCK_ALLOWANCE)
-    return end - _EAST, latest
+    return end - LOCAL_CLOCK_MAX_EAST, latest
 
 
 def _recorded_instant(item, case) -> Optional[datetime]:

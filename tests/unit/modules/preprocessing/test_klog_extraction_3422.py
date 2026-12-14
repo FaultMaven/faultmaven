@@ -11,7 +11,7 @@ severity, and ``controller.go:167`` counted as a host and port.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -20,12 +20,14 @@ from faultmaven.core.investigation.coverage_trust import (
     is_local,
     is_vouched,
 )
+from faultmaven.modules.preprocessing.extractors import utils
 from faultmaven.modules.preprocessing.extractors.logs_extractor import (
     LogsAndErrorsExtractor,
     _normalize_template,
 )
 from faultmaven.modules.preprocessing.extractors.utils import (
     _extract_timestamp_with_source,
+    _invent_year,
     extract_time_range,
     extract_time_range_ts,
     has_yearless_timestamps,
@@ -49,10 +51,11 @@ ERR = _klog(
 
 
 def _invented(month: int, day: int, hh: int, mm: int, ss: int) -> datetime:
-    """The year the parser invents: this year, or the last when that is ahead."""
-    now = datetime.now(tz=UTC)
-    dt = datetime(now.year, month, day, hh, mm, ss, tzinfo=UTC)
-    return dt.replace(year=now.year - 1) if dt > now else dt
+    """The year the parser invents: this year, or the last when the wall clock
+    would be ahead of every zone's (UTC+14) by more than five minutes."""
+    ceiling = datetime.now(tz=UTC) + timedelta(hours=14, minutes=5)
+    dt = datetime(ceiling.year, month, day, hh, mm, ss, tzinfo=UTC)
+    return dt.replace(year=ceiling.year - 1) if dt > ceiling else dt
 
 
 # --- the stamp ---------------------------------------------------------------
@@ -132,7 +135,118 @@ def test_no_span_joins_a_stated_year_to_an_invented_one(tail):
     assert first is None
     assert last == _invented(12, 14, 4, 10, 3)
     assert is_inferred(source)
-    assert extract_time_range(content) == {"Time range": "Dec 14 04:10:03"}
+    assert extract_time_range(content) == {
+        "Time range": "until Dec 14 04:10:03 (start unknown)"
+    }
+
+
+#: An ingress-nginx controller log: klog startup lines, then access lines.
+CLF = '10.0.0.{n} - - [13/Dec/2026:18:{n:02d}:00 +0000] "GET / HTTP/1.1" 503 0'
+INGRESS = "\n".join(
+    [_klog("I", "1213 16:00:00.000001", "starting", "main.go:1")]
+    + [CLF.format(n=n) for n in range(1, 30)]
+)
+
+
+def test_the_displayed_range_starts_at_the_heads_time_of_the_ends_class():
+    first, last, source = extract_time_range_ts(INGRESS)
+
+    assert (first.minute, last.minute, source) == (1, 29, "clf")
+
+
+def test_the_displayed_range_ends_at_the_tails_time_of_the_starts_class():
+    """A year-less log whose last line is a certificate's stated expiry spans
+    its own lines, not the expiry."""
+    content = "\n".join(
+        [f"Dec 14 0{h}:00:00 host app[1]: tick" for h in range(1, 4)]
+        + ["notAfter=Mar  6 00:00:00 2027 GMT"]
+    )
+
+    first, last, source = extract_time_range_ts(content)
+
+    assert (first, last) == (_invented(12, 14, 1, 0, 0), _invented(12, 14, 3, 0, 0))
+    assert source == "syslog_bsd_noyear"
+
+
+def test_the_observation_path_keeps_3341s_rule():
+    """Observation still drops a start of another class (#3341): a klog head
+    above access lines persists the end alone."""
+    first, last, source = extract_time_range_ts(INGRESS, allow_stated_dates=False)
+
+    assert (first, last.minute, source) == (None, 29, "clf_zoned")
+
+
+def test_a_lone_bound_is_displayed_as_a_bound():
+    assert extract_time_range("2026-12-14T04:10:03Z start") == {
+        "Time range": "from 2026-12-14 04:10:03 (end unknown)"
+    }
+
+
+def test_a_lone_end_gives_the_summary_no_duration():
+    """A describe longer than the head scan, its one ISO time above klog
+    lines: the head holds no klog start, the tail no ISO end, so the end
+    stands alone and the summary states no duration."""
+    describe = "Creation Timestamp:  2026-02-04T00:52:56Z\n" + "".join(
+        f"  Field{i}:   value {i}\n" for i in range(12)
+    )
+    content = describe + "\n".join(
+        ERR.replace("1213 16:15", f"1214 04:{m:02d}") for m in range(10)
+    )
+
+    result = LogsAndErrorsExtractor().extract(content)
+
+    assert result.file_meta["time_range"] == "until Dec 14 04:09:03 (start unknown)"
+    assert "Log time range: until Dec 14 04:09:03 (start unknown)." in (
+        result.file_extract
+    )
+    assert "duration" not in result.file_extract
+
+
+# --- the invented year, on a fixed clock -------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    def at(*parts):
+        fixed = datetime(*parts, tzinfo=UTC)
+
+        class Fixed(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed
+
+        monkeypatch.setattr(utils, "datetime", Fixed)
+
+    return at
+
+
+def test_a_host_east_of_utc_keeps_this_year(clock):
+    clock(2026, 12, 14, 4, 0)  # 13:00 at UTC+9
+
+    assert _invent_year(12, 14, 13, 0, 0).year == 2026
+    assert _extract_timestamp_with_source(ERR.replace("1213 16:15", "1214 13:00"))[
+        0
+    ] == datetime(2026, 12, 14, 13, 0, 3, tzinfo=UTC)
+
+
+def test_a_clock_minutes_fast_east_of_utc_keeps_this_year(clock):
+    clock(2026, 12, 14, 4, 0)
+
+    assert _invent_year(12, 14, 18, 4, 59).year == 2026  # +14 h, 4:59 fast
+
+
+def test_a_stamp_ahead_of_every_zone_is_last_year(clock):
+    clock(2026, 12, 14, 4, 0)
+
+    assert _invent_year(12, 14, 18, 5, 1).year == 2025
+
+
+def test_february_29_goes_to_the_latest_leap_year(clock):
+    clock(2027, 3, 1, 0, 0)
+
+    assert _invent_year(2, 29, 12, 0, 0) == datetime(2024, 2, 29, 12, tzinfo=UTC)
+    with pytest.raises(ValueError):
+        _invent_year(2, 30, 12, 0, 0)
 
 
 def test_a_span_of_one_year_class_is_joined_as_before():
