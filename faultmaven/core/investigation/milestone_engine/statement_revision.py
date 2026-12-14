@@ -51,6 +51,7 @@ from .stage_gates import (
     discards_mitigation,
     merge_decisions,
     merge_system_notices,
+    mitigation_answer_names,
 )
 from .transition_consent import (
     TYPED_CONFIRMATION_LINE,
@@ -185,7 +186,7 @@ async def confirm_revision(
         milestones = bundle.updates.get("milestones")
         if discards_mitigation(milestones, dropped, bundle.turn, metadata):
             updates.milestones = updates.milestones and updates.milestones.model_copy(
-                update=dict.fromkeys(RELIEF_ANSWERS[:3])
+                update=dict.fromkeys(mitigation_answer_names(milestones))
             )
         bundle_metadata: dict[str, Any] = {
             "milestones_completed": [],

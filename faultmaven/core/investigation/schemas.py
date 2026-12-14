@@ -659,8 +659,8 @@ class MilestoneUpdates(NullTolerantModel):
         None,
         description=(
             "declined when the user declines relief: a mitigation offered, or "
-            "relief refused before any offer; unavailable when the user cannot "
-            "carry out the relief offered. Never with mitigation_accepted."
+            "relief refused before any offer, never with mitigation_accepted; "
+            "unavailable when the user cannot carry out the relief offered."
         ),
     )
     solution_accepted: Optional[bool] = None

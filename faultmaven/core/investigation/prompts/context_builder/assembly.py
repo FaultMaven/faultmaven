@@ -230,8 +230,10 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
 
 def relief_declined_line(case: Case) -> str:
     """RELIEF DECLINED, from the record (#3332), while a decline is on it, no
-    relief offer awaits an answer and the mitigation is not accepted; else
-    "". Names the offer declined at that turn, when one was, by its bounded
+    relief offer awaits an answer, the mitigation is not accepted and no offer
+    was answered unavailable after it (that answered a re-offer the user did
+    not decline: the later answer governs, #3425); else "". Names the offer
+    declined at that turn, when one was, by its bounded
     description, and by its turn when that is not after the decline's: a
     replay mints at the confirmation turn (#3336)."""
     turn = case.progress.relief_declined_in_turn
@@ -241,6 +243,7 @@ def relief_declined_line(case: Case) -> str:
         turn is None
         or (record is not None and record.accepted)
         or any(awaits_answer(a) for a in offers)
+        or any((a.unavailable_in_turn or 0) > turn for a in offers)
     ):
         return ""
     line = f"RELIEF DECLINED: the user declined relief at turn {turn}"
@@ -271,7 +274,9 @@ _IF_UNAVAILABLE = (
 def relief_unavailable_line(case: Case) -> str:
     """RELIEF UNAVAILABLE, from the record (#3425): each relief offer the user
     said they cannot carry out, by its bounded description and turn, so it is
-    not offered again; "" when there is none or the mitigation is accepted."""
+    not offered again; "" when there is none or the mitigation is accepted.
+    It says a different relief may still be offered only while no decline
+    renders: a later decline governs."""
     record = case.progress.mitigation
     offers = [
         a
@@ -285,10 +290,14 @@ def relief_unavailable_line(case: Case) -> str:
         f"{a.unavailable_in_turn}: {' '.join(a.description.split())[:200]}"
         for a in offers
     )
+    may = (
+        ""
+        if relief_declined_line(case)
+        else "; a different relief the user can act on may still be offered"
+    )
     return (
         "RELIEF UNAVAILABLE: the user cannot carry out this relief, so do not "
-        "offer it again; a different relief the user can act on may still be "
-        f"offered: {named}"
+        f"offer it again{may}: {named}"
     )
 
 
