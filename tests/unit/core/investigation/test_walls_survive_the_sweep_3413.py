@@ -1,4 +1,4 @@
-"""A declared wall on an engine-inferred need survives the silence sweep (#3413).
+"""A declared wall survives the silence sweep and the model's supersede (#3413).
 
 ``sweep_silent_inferred_needs`` retires an inferred need that has gone
 ``_INFERRED_NEED_SILENCE_TURNS`` turns without being surfaced. Surfacing
@@ -12,6 +12,13 @@ that runs the sweep, on a turn whose response changes nothing. The silence gap
 is the sweep's own threshold, so the UNKNOWN case is the positive control: the
 same need with no declaration IS swept on the same turn. Only a wall tied to a
 candidate is kept; one with no motivator discriminates nothing and is swept.
+
+The model's own supersede revoked a wall the same way. Replayed live on stored
+refusal turns, the model walled the refused need and then, a turn later,
+superseded it with "the reporter can't obtain it" (2 of 9 walls), or declared
+the wall and superseded in one update (1 of 30). While a motivator is live, a
+supersede now leaves the need outstanding and walled; a supersede that also
+revokes the declaration, or one on an undeclared need, goes through.
 
 A kept wall is already disposed, so ``<evidence_needs>`` must not list it in
 the "STOPPED surfacing" section, which asks the model to dispose of each need
@@ -97,7 +104,7 @@ def _case(
     return case
 
 
-async def _turn(case):
+async def _turn(case, *need_updates):
     engine = revision._engine()
     metadata = {**revision._meta(), "outcome": TurnOutcome.CONVERSATION}
     case_updated, _ = await _apply_turn_response(
@@ -110,13 +117,24 @@ async def _turn(case):
         case=case,
         metadata=metadata,
         response_obj=InvestigationResponse_Diagnosis(
-            agent_response="Noted.", state_updates={}
+            agent_response="Noted.",
+            state_updates={"evidence_need_updates": list(need_updates)},
         ),
         upload_report=None,
         user_message="nothing new",
     )
     (need,) = case_updated.evidence_needs
     return case_updated, need
+
+
+def _supersede(case, **declaration):
+    (need,) = case.evidence_needs
+    return {
+        "need_id": need.need_id,
+        "state": "superseded",
+        "superseded_reason": "the reporter cannot obtain it",
+        **declaration,
+    }
 
 
 def _close_record(case) -> str:
@@ -197,3 +215,50 @@ def test_a_wall_is_not_listed_among_the_asks_to_dispose_of(inferred):
     assert need_id not in walled
     assert _REQUEST not in walled
     assert "STOPPED" not in walled
+
+
+@pytest.mark.parametrize(
+    "declaration, standing",
+    [
+        ({}, NeedObtainability.UNOBTAINABLE),
+        ({"obtainability": "unobtainable"}, NeedObtainability.UNKNOWN),
+    ],
+    ids=["already-walled", "walled-in-the-same-update"],
+)
+@pytest.mark.parametrize("inferred", [True, False], ids=["inferred", "authored"])
+async def test_a_supersede_does_not_end_a_motivated_wall(
+    declaration, standing, inferred
+):
+    """The early turn keeps the silence sweep out of it, so only the model's
+    update acts."""
+    case = _case(standing, inferred=inferred, surfaced=(_ASKED_AT + 4,))
+
+    case_updated, need = await _turn(case, _supersede(case, **declaration))
+
+    assert need.state == NeedState.PENDING
+    assert need.obtainability == NeedObtainability.UNOBTAINABLE
+    assert need.superseded_reason is None
+    assert _declared_wall(case_updated)
+    assert "declared unobtainable" in _close_record(case_updated)
+
+
+@pytest.mark.parametrize(
+    "standing, declaration, motivators",
+    [
+        (NeedObtainability.UNKNOWN, {}, (_HYP,)),
+        (NeedObtainability.UNOBTAINABLE, {"obtainability": "obtainable"}, (_HYP,)),
+        (NeedObtainability.UNOBTAINABLE, {}, ()),
+    ],
+    ids=["undeclared", "declaration-revoked", "no-motivator"],
+)
+async def test_a_supersede_still_ends_any_other_need(standing, declaration, motivators):
+    """Positive controls for the test above, on the same turn path."""
+    case = _case(
+        standing, inferred=False, motivators=motivators, surfaced=(_ASKED_AT + 4,)
+    )
+
+    _, need = await _turn(case, _supersede(case, **declaration))
+
+    assert need.state == NeedState.SUPERSEDED
+    assert need.superseded_reason == "the reporter cannot obtain it"
+    assert need.obtainability == NeedObtainability.UNKNOWN
