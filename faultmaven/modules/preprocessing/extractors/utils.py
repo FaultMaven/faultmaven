@@ -989,9 +989,8 @@ def extract_time_range_ts(
     head's stamp, the tail's when the head has none. On the observation path it
     names the end's, the head's only when there is no end, and a start of
     another zone or year class (``coverage_trust``) is not returned (#3341);
-    elsewhere a start and an end of different year classes are paired as the
-    displayed range's rule says (design spec §2.7, #3422): a start of the
-    end's class, else an end of the start's, else the end alone, named.
+    elsewhere a start of another year class only is not returned, and the end
+    is named (#3422).
     See ``CoverageMetadata.source`` in ``core/preprocessing/evidence_metadata.py``.
     """
 
@@ -1018,16 +1017,13 @@ def extract_time_range_ts(
     first_ts: datetime | None = None
     source: str | None = None
     head_match_idx: int | None = None
-    # Every timed head line, for a start of the end's class (below).
-    head_times: list[tuple[int, datetime, str | None]] = []
     for i, line in enumerate(head):
         found, ts, src = read(line)
-        if found and head_match_idx is None:
+        if found:
             first_ts = ts
             source = src
             head_match_idx = i
-        if ts is not None:
-            head_times.append((i, ts, src))
+            break
 
     # Walk backwards through the trailing window so trailing blank lines
     # do not mask the actual final timestamp. ISS-036: a fixed
@@ -1048,15 +1044,12 @@ def extract_time_range_ts(
     tail_count = line_count - max(tail_floor, line_count - _TAIL_SCAN_LINES)
     tail = content.rsplit("\n", _TAIL_SCAN_LINES)[-tail_count:] if tail_count else []
     last_ts: datetime | None = None
-    tail_src: str | None = None
-    end_idx = line_count  # the end's line, counted from the content's start
-    for j, line in zip(range(line_count - 1, -1, -1), reversed(tail)):
+    for line in reversed(tail):
         # Not ``extract_timestamp`` — the tail has to honour the same gating as
         # the head, or a config suppressed at one end still acquires a bound at
         # the other and reports a span built from one real parse and one
         # integer.
         found, last_ts, tail_src = read(line)
-        end_idx = j
         if found:
             # If the head never matched, fall back to the tail's pattern
             # so a single-bounded file still gets a ``source`` value.
@@ -1069,40 +1062,14 @@ def extract_time_range_ts(
         if _classes(source) != _classes(tail_src):
             first_ts = None
         source = tail_src
-    elif (
-        last_ts is not None
-        and first_ts is not None
-        and is_inferred(source) != is_inferred(tail_src)
-    ):
-        # Nor does the displayed range join a year the parser invented to one
-        # the stamp states: its length would be the guess (#3422). The start
-        # is the head's first time of the end's year class, on a line before
-        # the end; failing that the end is the tail's last time of the head's;
-        # failing that the end stands alone. A head that read no time searches
-        # nothing (#3321).
-        start = next(
-            (
-                (ts, src)
-                for i, ts, src in head_times
-                if i < end_idx and is_inferred(src) == is_inferred(tail_src)
-            ),
-            None,
-        )
-        end = next(
-            (
-                (ts, src)
-                for ts, src in (read(line)[1:] for line in reversed(tail))
-                if ts is not None and is_inferred(src) == is_inferred(source)
-            ),
-            None,
-        )
-        if start is not None:
-            first_ts, source = start
-        elif end is not None:
-            last_ts = end[0]
-        else:
-            first_ts, source = None, tail_src
+    elif last_ts is not None and is_inferred(source) != is_inferred(tail_src):
+        # Nor does any span join a year the parser invented to one the stamp
+        # states: its length would be the guess (#3422). The end stands.
+        first_ts, source = None, tail_src
 
+    # Meaningful coverage span requires both bounds. A single head
+    # timestamp without a tail bound collapses to (ts, None, source);
+    # callers who need a strict range check the end_ts for None.
     return first_ts, last_ts, source
 
 

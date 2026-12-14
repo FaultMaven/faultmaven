@@ -121,14 +121,12 @@ class TestExtractTimeRangeTs:
         _, _, dated_source = extract_time_range_ts(dated)
         assert dated_source == "syslog_bsd"
 
-        # A dated head and a yearless end make no span, whose length would be
-        # the invented year's guess: the displayed range starts at the head's
-        # first yearless time instead (#3422).
+        # A dated head and a yearless end make no span: its length would be
+        # the invented year's guess, so the end alone stands (#3422).
         mixed = content.replace("Jun 14 15:16:01", "Jun 14 15:16:01 2024", 1)
         start, end, mixed_source = extract_time_range_ts(mixed)
-        assert mixed_source == "syslog_bsd_noyear"
-        assert (start.year, start.second) == (end.year, 0)
-        assert (end - start).total_seconds() == 90
+        assert (start, mixed_source) == (None, "syslog_bsd_noyear")
+        assert end is not None
 
 
 # ---------------------------------------------------------------------------

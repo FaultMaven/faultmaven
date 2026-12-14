@@ -140,32 +140,89 @@ def test_no_span_joins_a_stated_year_to_an_invented_one(tail):
     }
 
 
-#: An ingress-nginx controller log: klog startup lines, then access lines.
-CLF = '10.0.0.{n} - - [13/Dec/2026:18:{n:02d}:00 +0000] "GET / HTTP/1.1" 503 0'
-INGRESS = "\n".join(
-    [_klog("I", "1213 16:00:00.000001", "starting", "main.go:1")]
-    + [CLF.format(n=n) for n in range(1, 30)]
-)
+def _k(h: int, m: int, sec: int, day: str = "1213") -> str:
+    return _klog("I", f"{day} {h:02d}:{m:02d}:{sec:02d}.000000", f'"msg" n={sec}')
 
 
-def test_the_displayed_range_starts_at_the_heads_time_of_the_ends_class():
-    first, last, source = extract_time_range_ts(INGRESS)
-
-    assert (first.minute, last.minute, source) == (1, 29, "clf")
+def _clf(m: int) -> str:
+    return f'10.0.0.1 - - [13/Dec/2026:18:{m:02d}:00 +0000] "GET / HTTP/1.1" 200 12'
 
 
-def test_the_displayed_range_ends_at_the_tails_time_of_the_starts_class():
-    """A year-less log whose last line is a certificate's stated expiry spans
-    its own lines, not the expiry."""
-    content = "\n".join(
-        [f"Dec 14 0{h}:00:00 host app[1]: tick" for h in range(1, 4)]
-        + ["notAfter=Mar  6 00:00:00 2027 GMT"]
-    )
+_FIELDS = [f"Field{i}: v" for i in range(10)]
+_KLOG_1214 = [_k(4, 9, i, "1214") for i in range(10)]
+INGRESS = "\n".join([_k(16, 0, i) for i in range(12)] + [_clf(m) for m in range(1, 30)])
+SYSLOG_TO_EXPIRY = [
+    "Dec 14 01:00:00 host app[1]: tick",
+    "Dec 14 02:00:00 host app[1]: cert notBefore=2026-01-01T00:00:00Z",
+    "Dec 14 03:00:00 host app[1]: tick",
+    "notAfter=Mar  6 00:00:00 2027 GMT",
+]
 
+#: Content whose first and last times differ in year class displays its end
+#: only: nothing is searched for another pairing (#3422). Each shape is one a
+#: search paired wrongly or one where it found the span; both are given up.
+MISMATCHED = {
+    "describe, two ISO stamps, above klog": (
+        "\n".join(
+            ["Name: x", "Creation Timestamp:  2026-02-04T00:52:56Z", *_FIELDS]
+            + ["  Last Transition Time:  2026-12-13T10:00:00Z", *_KLOG_1214]
+        ),
+        "until Dec 14 04:09:09 (start unknown)",
+    ),
+    "describe, one ISO stamp, above klog": (
+        "\n".join(["Name: x", "Creation Timestamp:  2026-02-04T00:52:56Z", *_FIELDS])
+        + "\n"
+        + "\n".join(_KLOG_1214),
+        "until Dec 14 04:09:09 (start unknown)",
+    ),
+    "short describe, klog inside the head": (
+        "\n".join(["Name: x", "Creation Timestamp:  2026-02-04T00:52:56Z", "x: y"])
+        + "\n"
+        + "\n".join(_KLOG_1214),
+        "until Dec 14 04:09:09 (start unknown)",
+    ),
+    "ingress: 12 klog startup lines, then access lines": (
+        INGRESS,
+        "until 2026-12-13 18:29:00 (start unknown)",
+    ),
+    "ingress: 1 klog startup line, then access lines": (
+        "\n".join([_k(16, 0, 0)] + [_clf(m) for m in range(1, 30)]),
+        "until 2026-12-13 18:29:00 (start unknown)",
+    ),
+    "year-less log, a date in a message, a stated expiry last": (
+        "\n".join(SYSLOG_TO_EXPIRY),
+        "until 2027-03-06 00:00:00 (start unknown)",
+    ),
+    "year-less log, a stated expiry last": (
+        "\n".join(SYSLOG_TO_EXPIRY[:1] + SYSLOG_TO_EXPIRY[2:]),
+        "until 2027-03-06 00:00:00 (start unknown)",
+    ),
+}
+
+
+@pytest.mark.parametrize("content, shown", MISMATCHED.values(), ids=MISMATCHED.keys())
+def test_mismatched_year_classes_display_the_end_alone(content, shown):
     first, last, source = extract_time_range_ts(content)
+    _, end_source = _extract_timestamp_with_source(content.rsplit("\n", 1)[-1])
 
-    assert (first, last) == (_invented(12, 14, 1, 0, 0), _invented(12, 14, 3, 0, 0))
-    assert source == "syslog_bsd_noyear"
+    assert extract_time_range(content) == {"Time range": shown}
+    assert (first, source) == (None, end_source)
+    assert last is not None
+
+
+@pytest.mark.parametrize(
+    "content, shown",
+    [
+        (
+            "\n".join(_k(16, 0, i) for i in range(12)),
+            "Dec 13 16:00:00 to Dec 13 16:00:11",
+        ),
+        (INGRESS + "\n" + _k(18, 30, 0), "Dec 13 16:00:00 to Dec 13 18:30:00"),
+    ],
+    ids=["klog only", "ingress ending on a klog line"],
+)
+def test_one_year_class_at_both_ends_spans(content, shown):
+    assert extract_time_range(content) == {"Time range": shown}
 
 
 def test_the_observation_path_keeps_3341s_rule():
@@ -182,24 +239,26 @@ def test_a_lone_bound_is_displayed_as_a_bound():
     }
 
 
-def test_a_lone_end_gives_the_summary_no_duration():
-    """A describe longer than the head scan, its one ISO time above klog
-    lines: the head holds no klog start, the tail no ISO end, so the end
-    stands alone and the summary states no duration."""
-    describe = "Creation Timestamp:  2026-02-04T00:52:56Z\n" + "".join(
-        f"  Field{i}:   value {i}\n" for i in range(12)
-    )
-    content = describe + "\n".join(
-        ERR.replace("1213 16:15", f"1214 04:{m:02d}") for m in range(10)
-    )
+def _errors_at(minutes: range) -> list[str]:
+    return [ERR.replace("1213 16:15:03", f"1214 03:{m:02d}:03") for m in minutes]
 
-    result = LogsAndErrorsExtractor().extract(content)
 
-    assert result.file_meta["time_range"] == "until Dec 14 04:09:03 (start unknown)"
-    assert "Log time range: until Dec 14 04:09:03 (start unknown)." in (
-        result.file_extract
+def test_a_lone_end_gives_the_summary_no_duration_and_no_rate():
+    errors = _errors_at(range(60))  # at least MIN_RATE_EVENT_COUNT
+    describe = ["Name: x", "Creation Timestamp:  2026-02-04T00:52:56Z", *_FIELDS]
+    describe.append("  Last Transition Time:  2026-12-13T10:00:00Z")
+
+    alone = LogsAndErrorsExtractor().extract("\n".join(errors)).file_extract
+    mixed = LogsAndErrorsExtractor().extract("\n".join(describe + errors))
+
+    # Positive control: the klog lines alone carry both.
+    assert "duration" in alone and "events/" in alone
+    assert mixed.file_meta["time_range"] == "until Dec 14 03:59:03 (start unknown)"
+    assert "Log time range: until Dec 14 03:59:03 (start unknown)." in (
+        mixed.file_extract
     )
-    assert "duration" not in result.file_extract
+    assert "duration" not in mixed.file_extract
+    assert "events/" not in mixed.file_extract
 
 
 # --- the invented year, on a fixed clock -------------------------------------
