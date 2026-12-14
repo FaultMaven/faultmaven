@@ -61,8 +61,10 @@ def _tool_loop_message_tokens(
 ) -> int:
     """The estimator the tool-loop bound applies to one message:
     ``estimate_tokens`` for the loop's provider name and model — tiktoken
-    cl100k for openai/openrouter/anthropic/fireworks, ``len // 4`` for gemini,
-    local, and the router (whose name, ``LLMRouter``, is not a provider)."""
+    cl100k for openai/openrouter/azure/anthropic/fireworks, ``len // 4`` for
+    gemini, local and the rest. Through the router the loop passes the route
+    the engine asks it for (``prompt_sizing_identity``, #3418), never the
+    router's own class name."""
     from faultmaven.utils.token_estimation import estimate_tokens
 
     # Memoize by object identity — `messages` is append-only within a turn and

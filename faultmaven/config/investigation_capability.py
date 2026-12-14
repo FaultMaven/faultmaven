@@ -114,18 +114,28 @@ def resolve_investigation_route(llm: Any) -> tuple[str, str, str]:
             llm.get_da_model(),
             "DA_PROVIDER",
         )
+    provider, model = resolve_schema_route(llm)
+    pinned = getattr(llm, "structured_output_provider", None) is not None
+    return (
+        provider,
+        model,
+        _SO_ROUTE_SOURCE if pinned else "CHAT_PROVIDER (no DA_PROVIDER override set)",
+    )
+
+
+def resolve_schema_route(llm: Any) -> tuple[str, str]:
+    """``(provider, model)`` a schema-bound call through the router asks for.
+
+    The engine's sends through the router (the single shot, and the tool loop
+    without a DA provider) pass ``STRUCTURED_OUTPUT_PROVIDER`` and its model
+    when that is set, and otherwise no override, so the chat provider answers
+    with its base model. A turn's prompt is sized for this pair
+    (``model_context.prompt_sizing_identity``, #3418).
+    """
     so_provider = getattr(llm, "structured_output_provider", None)
     if so_provider is not None:
-        return (
-            provider_label(so_provider),
-            llm.get_structured_output_model(),
-            _SO_ROUTE_SOURCE,
-        )
-    return (
-        provider_label(llm.get_da_provider()),
-        llm.get_da_model(),
-        "CHAT_PROVIDER (no DA_PROVIDER override set)",
-    )
+        return provider_label(so_provider), llm.get_structured_output_model()
+    return provider_label(llm.provider), llm.get_base_model()
 
 
 def resolve_investigation_capability(

@@ -790,13 +790,19 @@ class LLMSettings(BaseSettings):
         """Get DA (directed analysis) provider (falls back to chat provider if not set)"""
         return self.da_provider or self.provider
 
+    def get_base_model(self) -> str:
+        """The chat provider's base model (``{PROVIDER}_MODEL``): the model the
+        registry builds it with, so the one that answers a routed call that
+        names no model. ``{PROVIDER}_CHAT_MODEL`` is not read on that path."""
+        return self._get_base_model_for_provider(self.provider)
+
     def get_da_model(self) -> str:
         """The DA role's model: ``{PROVIDER}_DA_MODEL`` applies only with
         ``DA_PROVIDER`` set, else the chat provider's base model (#2142). The
         model a turn sends is ``investigation_capability``'s route, which also
         honours ``STRUCTURED_OUTPUT_PROVIDER``."""
         if self.da_provider is None:
-            return self._get_base_model_for_provider(self.provider)
+            return self.get_base_model()
         return self._get_model_for_provider_and_task(self.da_provider, "da")
 
     def get_knowledge_provider(self) -> LLMProvider:

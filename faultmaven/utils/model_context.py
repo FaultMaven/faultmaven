@@ -238,15 +238,30 @@ def _configured_target() -> int:
 
 
 def prompt_sizing_identity(llm_provider) -> Tuple[Optional[str], Optional[str]]:
-    """The (provider, model) a turn's first prompt build is sized for: what
-    ``llm_provider`` names itself. The engine and ``/admin/config/status``
-    both read it here, so the status reports the budget the engine applies.
-    The LLM router names neither today, so that build resolves as an unknown
-    model: the configured target, no hard ceiling (#3418)."""
+    """The (provider, model) a turn's prompt is sized for when it is sent
+    through ``llm_provider`` (#3418).
+
+    A provider that names itself is its own receiver: its name and default
+    model. The LLM router names nothing, so a send through it is sized for the
+    route the engine asks it for (``resolve_schema_route``): the
+    ``STRUCTURED_OUTPUT_PROVIDER`` pin and its model, else the chat provider and
+    its base model. The engine's builds, ``/admin/config/status`` and
+    ``/debug/llm-providers`` all read it here, so none reports a ceiling the
+    engine does not apply.
+
+    Sized for what the call asks for, not where it lands: a pin whose provider
+    is not initialized is routed to the chain, and health or sticky routing can
+    land a call on a fallback provider; the context-length retry to the minimal
+    prompt is the net there."""
     provider_name = getattr(llm_provider, "provider_name", None)
-    config = getattr(llm_provider, "config", None)
-    model_name = getattr(config, "default_model", None) if config else None
-    return provider_name, model_name
+    if isinstance(provider_name, str) and provider_name:
+        config = getattr(llm_provider, "config", None)
+        model_name = getattr(config, "default_model", None) if config else None
+        return provider_name, model_name if isinstance(model_name, str) else None
+    from faultmaven.config.investigation_capability import resolve_schema_route
+    from faultmaven.config.settings import get_settings
+
+    return resolve_schema_route(get_settings().llm)
 
 
 def resolve_model_budget(

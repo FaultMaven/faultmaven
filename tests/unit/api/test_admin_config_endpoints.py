@@ -1720,21 +1720,39 @@ class TestGetEnvConfigStatus:
         self, mock_admin_user, mock_settings, rate_limited_app
     ):
         """``prompt_budget`` (#3411) resolves through the engine's own
-        ``prompt_sizing_identity``: behind the router, which names no model,
-        no hard ceiling is enforced, and the block says so (#3418); a provider
-        naming a known model gets that model's ceiling."""
+        ``prompt_sizing_identity``. Behind the router, which names nothing, it
+        is the route the router is asked for (#3418): a known chat model gets
+        its ceiling, an uncurated one none. A provider naming a known model
+        gets that model's ceiling."""
+        from faultmaven.config.settings import LLMProvider, LLMSettings
+
         reports = {}
-        for name, provider in (
-            ("router", SimpleNamespace()),
+        for name, provider, llm in (
+            (
+                "router",
+                SimpleNamespace(),
+                LLMSettings.model_construct(
+                    provider=LLMProvider.ANTHROPIC, anthropic_model="claude-sonnet-4-6"
+                ),
+            ),
+            (
+                "router_uncurated",
+                SimpleNamespace(),
+                LLMSettings.model_construct(
+                    provider=LLMProvider.LOCAL, local_model="house-model-7b"
+                ),
+            ),
             (
                 "named",
                 SimpleNamespace(
                     provider_name="openai",
                     config=SimpleNamespace(default_model="gpt-4o"),
                 ),
+                LLMSettings.model_construct(provider=LLMProvider.ANTHROPIC),
             ),
         ):
             rate_limited_app.state.llm_provider = provider
+            mock_settings.llm = llm
             with patch(SETTINGS_PATCH, return_value=mock_settings):
                 result = await get_env_config_status(
                     request=_request_for(rate_limited_app),
@@ -1744,8 +1762,10 @@ class TestGetEnvConfigStatus:
 
         assert reports["router"].configured_target_tokens == 32_000
         assert reports["router"].target_tokens == 32_000
-        assert reports["router"].hard_ceiling_tokens is None
-        assert reports["router"].window_known is False
+        assert reports["router"].hard_ceiling_tokens == 200_000 - 8_000
+        assert reports["router"].window_known is True
+        assert reports["router_uncurated"].hard_ceiling_tokens is None
+        assert reports["router_uncurated"].window_known is False
         assert reports["named"].hard_ceiling_tokens == 128_000 - 8_000
         assert reports["named"].window_known is True
 

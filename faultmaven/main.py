@@ -592,23 +592,19 @@ if _is_debug_enabled(settings=_debug_settings):
             settings_debug = get_settings()
             strict_mode = settings_debug.llm.strict_provider_mode
 
-            # GAP-1: surface the resolved context-window budget for the active
-            # provider/model so operators can see the true window, the derived
-            # hard prompt ceiling, the soft fill target, and whether the
-            # conservative default fired for an unrecognized model.
+            # GAP-1: surface the resolved context-window budget so operators
+            # can see the true window, the derived hard prompt ceiling, the
+            # soft fill target, and whether the window is known. Resolved by
+            # the function the engine sizes with, so it never shows a ceiling
+            # the engine does not apply (#3418).
             prompt_budget = None
             try:
-                from .utils.model_context import resolve_model_budget
+                from .utils.model_context import (
+                    prompt_sizing_identity,
+                    resolve_model_budget,
+                )
 
-                active_provider = getattr(llm_provider, "provider_name", None) or (
-                    fallback_chain[0] if fallback_chain else None
-                )
-                active_model = (
-                    getattr(llm_provider.config, "default_model", None)
-                    if hasattr(llm_provider, "config")
-                    else None
-                )
-                rb = resolve_model_budget(active_provider, active_model)
+                rb = resolve_model_budget(*prompt_sizing_identity(llm_provider))
                 prompt_budget = {
                     "provider": rb.provider,
                     "model": rb.model,

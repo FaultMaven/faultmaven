@@ -101,6 +101,7 @@ from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
     is_empty_result,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.model_context import prompt_sizing_identity
 from faultmaven.utils.schema_converter import omit_schema_properties
 
 from .affordances import (
@@ -358,9 +359,10 @@ class StructuredOutputGenerator:
     # which is bounded again), or the registry's reserve if larger.
     # _fit_tool_loop_base fits the base to that before the first call,
     # re-assembling it for the receiving model, or refusing the loop, when it
-    # does not fit; with the window unknown it never touches the base. With no
-    # window known (the router) or a large one, the loop sends and elides
-    # exactly what it did before.
+    # does not fit; with the window unknown it never touches the base. Through
+    # the router, the receiving model is the route the engine asks it for
+    # (``prompt_sizing_identity``, #3418). With no window known or a large one,
+    # the loop sends and elides exactly what it did before.
     #
     # PROMPT_TURN_TOKEN_CEILING (150,000) is a separate, METERED net: after each
     # non-final call it compares the turn's spend_weighted_tokens — real
@@ -392,7 +394,9 @@ class StructuredOutputGenerator:
         self.deps = deps
         self.vectorizer = vectorizer
 
-    def _resolve_tool_loop_budget(self, provider_name: str) -> _ToolLoopBudget:
+    def _resolve_tool_loop_budget(
+        self, provider_name: Optional[str], *, model_name: Optional[str]
+    ) -> _ToolLoopBudget:
         """The two caps on every tool-loop call (#614). The SOFT cap is
         ``prompt_target + a bounded observation scratchpad`` on ``messages``
         alone — the base task fits the jar, the accumulated tool observations get
@@ -409,7 +413,7 @@ class StructuredOutputGenerator:
             obs = 16_000
         try:
             pn = provider_name if isinstance(provider_name, str) else None
-            resolved = resolve_model_budget(pn, self.deps.da_model)
+            resolved = resolve_model_budget(pn, model_name)
             return _ToolLoopBudget(
                 soft=resolved.prompt_target + obs,
                 window=resolved.context_window,  # None: unknown, trust the target
@@ -423,9 +427,10 @@ class StructuredOutputGenerator:
         self,
         messages: list[dict],
         budget_tokens: int,
-        provider_name: str,
+        provider_name: Optional[str],
         token_cache: Optional[dict] = None,
         *,
+        model_name: Optional[str],
         tools: Optional[list[dict]],
         window_tokens: Optional[int],
     ) -> list[dict]:
@@ -459,15 +464,13 @@ class StructuredOutputGenerator:
         """
 
         def _tok(m: dict) -> int:
-            return _tool_loop_message_tokens(
-                m, provider_name, self.deps.da_model, token_cache
-            )
+            return _tool_loop_message_tokens(m, provider_name, model_name, token_cache)
 
         msg_cap = budget_tokens
         tools_tokens = 0
         if window_tokens is not None:
             tools_tokens = _tool_payload_tokens(
-                tools, provider_name, self.deps.da_model, token_cache
+                tools, provider_name, model_name, token_cache
             )
             msg_cap = min(msg_cap, window_tokens - tools_tokens)
         total = sum(_tok(m) for m in messages)
@@ -489,9 +492,7 @@ class StructuredOutputGenerator:
         # so once the returned list is dropped its address can be reused by a
         # later message dict — which would then read the marker's count from the
         # cache and be under-counted (#614).
-        marker_tokens = _tool_loop_message_tokens(
-            marker, provider_name, self.deps.da_model
-        )
+        marker_tokens = _tool_loop_message_tokens(marker, provider_name, model_name)
         head_tokens = sum(_tok(m) for m in head)
         avail = msg_cap - head_tokens - marker_tokens
         kept: list[list[dict]] = []
@@ -525,7 +526,7 @@ class StructuredOutputGenerator:
                     f"{window_tokens}-token window budget; not sending."
                 ),
                 provider=provider_name if isinstance(provider_name, str) else None,
-                model=self.deps.da_model,
+                model=model_name,
             )
         return out
 
@@ -534,23 +535,23 @@ class StructuredOutputGenerator:
         messages: list[dict],
         tools: list[dict],
         budget: _ToolLoopBudget,
-        provider_name: str,
+        provider_name: Optional[str],
         max_tokens: int,
         base_prompt_builder: Optional[Callable[..., str]] = None,
         token_cache: Optional[dict] = None,
         *,
+        model_name: Optional[str],
         redaction_ctx: CaseRedactionContext,
     ) -> list[dict]:
         """Return the loop's opening ``[system, base task]`` messages with the
         base sized to the WINDOW of the model that receives the tool loop
         (#614), or refuse the loop.
 
-        The base arrives assembled for the chat path (through the router, which
-        names no provider or model: ``PROMPT_TARGET_TOKENS``, no window clamp,
-        ``len // 4``), but the loop sends it to ``provider_name`` /
-        ``self.da_model`` — a dedicated DA model whose window can be too small
-        for it — beside a system instruction and a ``tools=`` payload the
-        assembly never saw. When that window is known, the head must fit
+        The base arrives assembled for the router's route
+        (``prompt_sizing_identity``), but the loop sends it to ``provider_name``
+        / ``model_name`` — with ``DA_PROVIDER``, a dedicated model whose window
+        can be too small for it — beside a system instruction and a ``tools=``
+        payload the assembly never saw. When that window is known, the head must fit
         ``budget.hard(max_tokens)`` — the window less the completion the first
         attempt asks for — beside the largest ``tools`` list the loop offers and
         the elision marker, or no iteration's request can.
@@ -582,20 +583,18 @@ class StructuredOutputGenerator:
             return messages  # window unknown: nothing to overflow, send as main
 
         def _tok(m: dict) -> int:
-            return _tool_loop_message_tokens(
-                m, provider_name, self.deps.da_model, token_cache
-            )
+            return _tool_loop_message_tokens(m, provider_name, model_name, token_cache)
 
         system_msg, base_msg = messages[0], messages[1]
         tools_tokens = _tool_payload_tokens(
-            tools, provider_name, self.deps.da_model, token_cache
+            tools, provider_name, model_name, token_cache
         )
         fixed = (
             _tok(system_msg)
             + _tool_loop_message_tokens(
                 {"content": _TOOL_LOOP_ELISION_MARKER},
                 provider_name,
-                self.deps.da_model,
+                model_name,
             )
             + tools_tokens
         )
@@ -608,7 +607,7 @@ class StructuredOutputGenerator:
         # sends to, so the allocator counts with this estimator and clamps to
         # this model's window.
         sizing_provider = provider_name if isinstance(provider_name, str) else None
-        model = self.deps.da_model if isinstance(self.deps.da_model, str) else None
+        model = model_name if isinstance(model_name, str) else None
         logger.warning(
             "tool_loop_base_resized: base task prompt (%d tokens) does not fit the "
             "%d-token window of provider %s (model %s) beside a %d-token "
@@ -653,7 +652,7 @@ class StructuredOutputGenerator:
                 f"sending the tool loop."
             ),
             provider=provider_name if isinstance(provider_name, str) else None,
-            model=self.deps.da_model,
+            model=model_name,
         )
 
     async def _tool_augmented_generate(
@@ -725,6 +724,15 @@ class StructuredOutputGenerator:
         logger.info(
             f"Tool-augmented generate using provider: {provider_name}{model_info}"
         )
+        # What every count and cap of this loop is sized for (#3418): the DA
+        # provider and its model when the loop sends to one, else the route the
+        # engine asks the router for, the identity the base was built for.
+        # ``provider_name`` above stays the log label.
+        size_provider, size_model = (
+            (provider_name, self.deps.da_model)
+            if self.deps.da_provider is not None
+            else prompt_sizing_identity(self.deps.llm_provider)
+        )
         # Per-call caps: messages within the soft cap (prompt_target +
         # observations), and — when the model's window is known — messages plus
         # that call's tools= payload within what the window leaves beside that
@@ -733,7 +741,9 @@ class StructuredOutputGenerator:
         # loop, accumulated observations compact to fit — see
         # _fit_tool_loop_base / _bound_tool_loop_messages /
         # _resolve_tool_loop_budget).
-        tool_loop_budget = self._resolve_tool_loop_budget(provider_name)
+        tool_loop_budget = self._resolve_tool_loop_budget(
+            size_provider, model_name=size_model
+        )
         kb_citations = getattr(tool_context, "kb_citations", None)
         if kb_citations is not None:
             kb_citations.start_loop()
@@ -824,9 +834,10 @@ class StructuredOutputGenerator:
             ],
             all_tools,
             tool_loop_budget,
-            provider_name,
+            size_provider,
             max_tokens,
             base_prompt_builder=base_prompt_builder,
+            model_name=size_model,
             redaction_ctx=redaction_ctx,
             token_cache=_msg_token_cache,
         )
@@ -909,8 +920,9 @@ class StructuredOutputGenerator:
             bounded_messages = self._bound_tool_loop_messages(
                 messages,
                 tool_loop_budget.soft,
-                provider_name,
+                size_provider,
                 token_cache=_msg_token_cache,
+                model_name=size_model,
                 tools=tools_for_call,
                 window_tokens=tool_loop_budget.hard(max_tokens),
             )
@@ -990,8 +1002,9 @@ class StructuredOutputGenerator:
                     call_kwargs["messages"] = self._bound_tool_loop_messages(
                         messages,
                         tool_loop_budget.soft,
-                        provider_name,
+                        size_provider,
                         token_cache=_msg_token_cache,
+                        model_name=size_model,
                         tools=tools_for_call,
                         window_tokens=tool_loop_budget.hard(cap),
                     )

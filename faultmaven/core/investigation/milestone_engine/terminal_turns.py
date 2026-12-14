@@ -454,7 +454,7 @@ class TerminalTurnHandler:
         """
 
         # The same sizing identity a non-terminal turn's first build reads
-        # (``prompt_sizing_identity``; unresolved behind the router, #3418).
+        # (``prompt_sizing_identity``: the route the router is asked for).
         provider_name, model_name = prompt_sizing_identity(self.deps.llm_provider)
         # Attach terminal-Q&A suggestions deterministically. The
         # TERMINAL_TEMPLATE instructs the LLM to leave its own

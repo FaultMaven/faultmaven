@@ -1326,7 +1326,9 @@ class TestToolLoopSpendBound:
                 return_value=fake_settings,
             ),
         ):
-            caps = engine.generator._resolve_tool_loop_budget("openai")
+            caps = engine.generator._resolve_tool_loop_budget(
+                "openai", model_name=engine.generator.deps.da_model
+            )
         assert caps.soft == 32_000 + 17_000
         assert caps.window == window
         assert (caps.hard(8_000), caps.hard(16_000)) == (hard_at_8k, hard_at_16k)
@@ -1735,7 +1737,7 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
         """The regression pin. On a full-size diagnosis turn — a 32,000-token
         base, the real Diagnosis schema tool and the six investigation tools
         (~12,200 tokens of tools payload) — every call sends exactly what
-        origin/main sent, both through the router (window unknown) and to a
+        origin/main sent, both to a receiver whose window is unknown and to a
         large-window DA model. Counting the tools against the soft cap left
         ~2,150 tokens for observations here instead of ~14,400."""
         from faultmaven.config.settings import get_settings
@@ -1828,7 +1830,9 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
         )
         window = 5_000
         # The soft cap is far away: only the window can bind here.
-        engine.generator._resolve_tool_loop_budget = lambda _name: _caps(10**6, window)
+        engine.generator._resolve_tool_loop_budget = lambda _name, **_kw: _caps(
+            10**6, window
+        )
 
         await engine.generator._tool_augmented_generate(
             prompt=vetted("BASE " + "b" * 400),
@@ -1863,12 +1867,12 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
 
         assert (
             engine.generator._bound_tool_loop_messages(
-                msgs, cap, "local", tools=tools, window_tokens=None
+                msgs, cap, "local", model_name=None, tools=tools, window_tokens=None
             )
             is msgs
         )
         out = engine.generator._bound_tool_loop_messages(
-            msgs, 10**6, "local", tools=tools, window_tokens=cap
+            msgs, 10**6, "local", model_name=None, tools=tools, window_tokens=cap
         )
         assert out is not msgs
         assert sum(_msg_tokens(m) for m in out) + _tools_tokens(tools) <= cap
@@ -1884,7 +1888,9 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
             mock_provider=provider, mock_registry=_registry_returning(2_000)
         )
         window = 5_000
-        engine.generator._resolve_tool_loop_budget = lambda _name: _caps(10**6, window)
+        engine.generator._resolve_tool_loop_budget = lambda _name, **_kw: _caps(
+            10**6, window
+        )
 
         await engine.generator._tool_augmented_generate(
             prompt=vetted("BASE " + "b" * 400),
@@ -1917,24 +1923,30 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
         assert len(final["messages"]) > len(last_tool_call["messages"])
 
     async def test_every_caller_must_state_the_tools_and_the_window(self):
-        """Neither has a default: a new call site that forgets one fails loudly
-        instead of bounding its request with the window skipped or the tools
-        uncounted."""
+        """None of the three has a default: a new call site that forgets one
+        fails loudly instead of bounding its request with the window skipped,
+        the tools uncounted, or the receiving model's estimator unstated."""
         engine = _make_engine()
         msgs = [{"role": "system", "content": "S"}, {"role": "user", "content": "B"}]
         # Positive control: stating "no tools, window unknown" is accepted.
         assert (
             engine.generator._bound_tool_loop_messages(
-                msgs, 100, "local", tools=None, window_tokens=None
+                msgs, 100, "local", model_name=None, tools=None, window_tokens=None
             )
             is msgs
         )
         with pytest.raises(TypeError):
             engine.generator._bound_tool_loop_messages(
-                msgs, 100, "local", window_tokens=None
+                msgs, 100, "local", model_name=None, window_tokens=None
             )
         with pytest.raises(TypeError):
-            engine.generator._bound_tool_loop_messages(msgs, 100, "local", tools=None)
+            engine.generator._bound_tool_loop_messages(
+                msgs, 100, "local", model_name=None, tools=None
+            )
+        with pytest.raises(TypeError):
+            engine.generator._bound_tool_loop_messages(
+                msgs, 100, "local", tools=None, window_tokens=None
+            )
 
     async def test_a_request_past_the_window_is_refused_a_soft_overrun_is_not(self):
         """The window is the hard limit: a head that overflows it beside this
@@ -1951,20 +1963,35 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
         head = sum(_msg_tokens(m) for m in msgs)
         assert (
             engine.generator._bound_tool_loop_messages(
-                msgs, head - 100, "local", tools=tools, window_tokens=None
+                msgs,
+                head - 100,
+                "local",
+                model_name=None,
+                tools=tools,
+                window_tokens=None,
             )
             is msgs
         )
         # Positive control: without the tools the same head fits the window.
         assert (
             engine.generator._bound_tool_loop_messages(
-                msgs, 10**6, "local", tools=None, window_tokens=head + 100
+                msgs,
+                10**6,
+                "local",
+                model_name=None,
+                tools=None,
+                window_tokens=head + 100,
             )
             is msgs
         )
         with pytest.raises(ToolCallingUnsupportedError, match=_BOUND_REFUSAL):
             engine.generator._bound_tool_loop_messages(
-                msgs, 10**6, "local", tools=tools, window_tokens=head + 100
+                msgs,
+                10**6,
+                "local",
+                model_name=None,
+                tools=tools,
+                window_tokens=head + 100,
             )
 
     async def test_the_token_cache_holds_only_messages_still_alive(self):
@@ -1977,7 +2004,7 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
         msgs = _groups_history(3)
         cache: dict = {}
         out = engine.generator._bound_tool_loop_messages(
-            msgs, 1_000, "local", cache, tools=None, window_tokens=None
+            msgs, 1_000, "local", cache, model_name=None, tools=None, window_tokens=None
         )
         # Positive control: an elision happened, so a marker was counted.
         assert any(m.get("content") == _MARKER_TEXT for m in out)
@@ -2053,7 +2080,9 @@ class TestToolLoopBaseFitsTheReceivingModel:
 
     async def test_a_smaller_da_window_gets_a_head_that_fits(self, monkeypatch):
         engine, provider, calls = _da_engine(20_000, 2_000, monkeypatch)
-        caps = engine.generator._resolve_tool_loop_budget(_DA_PROVIDER)
+        caps = engine.generator._resolve_tool_loop_budget(
+            _DA_PROVIDER, model_name=engine.generator.deps.da_model
+        )
         # The window less the first attempt's 8,000-token completion.
         assert caps.hard(8_000) == 12_000 < caps.soft
         budget = caps.hard(8_000)
@@ -2157,7 +2186,9 @@ class TestToolLoopBaseFitsTheReceivingModel:
             redaction_ctx=disabled_redaction(),
         )
 
-        budget = engine.generator._resolve_tool_loop_budget("local").hard(8_000)
+        budget = engine.generator._resolve_tool_loop_budget(
+            "local", model_name=engine.generator.deps.da_model
+        ).hard(8_000)
         assert len(calls) == 3
         # Positive control: the room was filled, so observations were elided
         # and the marker had to fit in what the fit reserved for it.
@@ -2210,9 +2241,10 @@ class TestToolLoopBaseFitsTheReceivingModel:
         return decisions
 
     async def test_an_unknown_window_sends_the_base_as_main_did(self, monkeypatch):
-        """The router path with ``PROMPT_TOOL_OBSERVATION_MAX_TOKENS=1000`` (an
-        allowed setting): the head is over the soft cap, but with the window
-        unknown nothing can overflow, so the base goes out whole and the
+        """A receiver whose window is unknown (a local server's uncurated
+        model) with ``PROMPT_TOOL_OBSERVATION_MAX_TOKENS=1000`` (an allowed
+        setting): the head is over the soft cap, but with the window unknown
+        nothing can overflow, so the base goes out whole and the
         observations elide exactly as main elided them. A fit against the soft
         cap rebuilt this base smaller for nothing."""
         from faultmaven.config.settings import get_settings
@@ -2222,16 +2254,18 @@ class TestToolLoopBaseFitsTheReceivingModel:
         monkeypatch.setattr(
             settings.prompt_budget, "tool_observation_max_tokens", 1_000
         )
-        provider, calls = _recording_provider(result_after=2, provider_name="LLMRouter")
+        provider, calls = _recording_provider(result_after=2, provider_name="local")
         engine = _make_engine(
             mock_provider=provider, mock_registry=_registry_returning(2_000)
         )
         decisions = self._spy_on_the_bound(engine)
-        caps = engine.generator._resolve_tool_loop_budget("LLMRouter")
+        caps = engine.generator._resolve_tool_loop_budget(
+            "local", model_name=engine.generator.deps.da_model
+        )
         assert caps.window is None and caps.soft == 33_000
         system_tokens = _est(
             _build_da_system_instruction(["search_file"], "SampleResponse"),
-            "LLMRouter",
+            "local",
         )
         base = "B" * (4 * (caps.soft - system_tokens + 500))
         builder = MagicMock()
@@ -2248,11 +2282,11 @@ class TestToolLoopBaseFitsTheReceivingModel:
         builder.assert_not_called()
         assert all(c["messages"][1]["content"] == base for c in calls)
         for history, sent in decisions:
-            main = _main_bound(history, caps.soft, "LLMRouter", None)
+            main = _main_bound(history, caps.soft, "local", None)
             assert _shape(sent, history) == _shape(main, history)
         # Positive control: the head alone is over the soft cap.
         head = calls[0]["messages"][:2]
-        assert sum(_msg_tokens(m, "LLMRouter") for m in head) > caps.soft
+        assert sum(_msg_tokens(m, "local") for m in head) > caps.soft
 
     async def test_a_large_known_window_sends_a_dense_base_as_main_did(
         self, monkeypatch
@@ -2269,7 +2303,9 @@ class TestToolLoopBaseFitsTheReceivingModel:
             da_model="gpt-4o",
         )
         decisions = self._spy_on_the_bound(engine)
-        caps = engine.generator._resolve_tool_loop_budget("openai")
+        caps = engine.generator._resolve_tool_loop_budget(
+            "openai", model_name=engine.generator.deps.da_model
+        )
         assert caps.window == 128_000
         base = _chat_sized_base(caps.soft + 5_000)
         builder = MagicMock()
@@ -2308,7 +2344,9 @@ class TestToolLoopBaseFitsTheReceivingModel:
             provider_name="local",
             result_chars=6_000,
         )
-        caps = engine.generator._resolve_tool_loop_budget("local")
+        caps = engine.generator._resolve_tool_loop_budget(
+            "local", model_name=engine.generator.deps.da_model
+        )
         assert (caps.window, caps.response_reserve) == (window, 6_000)
         seen: list = []
 
@@ -2423,7 +2461,9 @@ class TestToolLoopBaseFitsTheReceivingModel:
         window = 24_000
         engine, calls = self._truncation_engine(monkeypatch, window, result_after=0)
         # A base filling the room the window leaves beside an 8,000 completion.
-        caps = engine.generator._resolve_tool_loop_budget("local")
+        caps = engine.generator._resolve_tool_loop_budget(
+            "local", model_name=engine.generator.deps.da_model
+        )
         tools = engine.generator.build_da_tool_schemas()
         fixed = (
             _est(
@@ -2453,7 +2493,9 @@ class TestToolLoopBaseFitsTheReceivingModel:
         its count must go with it, or a later message dict allocated at its
         address reads a ~20,000-token count."""
         engine, _provider, _calls = _da_engine(20_000, 2_000, monkeypatch)
-        caps = engine.generator._resolve_tool_loop_budget(_DA_PROVIDER)
+        caps = engine.generator._resolve_tool_loop_budget(
+            _DA_PROVIDER, model_name=engine.generator.deps.da_model
+        )
         head = [
             {"role": "system", "content": "SYS"},
             {"role": "user", "content": _chat_sized_base(20_000)},
@@ -2466,6 +2508,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
             _DA_PROVIDER,
             8_000,
             base_prompt_builder=lambda **kw: _sized_text("RESIZED", 2_000),
+            model_name=engine.generator.deps.da_model,
             token_cache=cache,
             redaction_ctx=disabled_redaction(),
         )
@@ -2523,7 +2566,9 @@ class TestToolLoopBaseFitsTheReceivingModel:
         # A 26K per-call budget: under the chat-sized head, over the ~22K the
         # investigation template needs before it falls to the fallback.
         engine, provider, calls = _da_engine(34_000, 4_000, monkeypatch)
-        budget = engine.generator._resolve_tool_loop_budget(_DA_PROVIDER).hard(8_000)
+        budget = engine.generator._resolve_tool_loop_budget(
+            _DA_PROVIDER, model_name=engine.generator.deps.da_model
+        ).hard(8_000)
 
         def builder(**kw):
             return get_prompt_for_case(case, "why slow?", **kw)

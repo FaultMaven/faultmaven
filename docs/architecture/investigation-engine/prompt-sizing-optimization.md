@@ -156,11 +156,12 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
 
   - **The soft cap is a size/cost target on `messages` alone** — the pre-#614
     rule, unchanged. The `tools=` payload is not counted against it, so where no
-    window is known (every call through the router) or the window is far above
-    it (Gemini's 1M), the loop elides exactly what it did before #614.
+    window is known (an uncurated model) or the window is far above it
+    (Gemini's 1M), the loop elides exactly what it did before #614.
   - **The hard cap is the window, completion included.** When the resolver
-    knows the window — a dedicated DA model in the registry or
-    `MODEL_CONTEXT_WINDOWS` — `messages` plus the `tools=` payload of that call
+    knows the window — the receiving model in the registry or
+    `MODEL_CONTEXT_WINDOWS`: a dedicated DA model, or without one the route the
+    engine asks the router for (#3418) — `messages` plus the `tools=` payload of that call
     must fit what the window leaves beside the completion the call asks for: its
     own `max_tokens`, or the registry's response reserve if that is larger. The
     loop asks for 8,000 against a default reserve of 6,000, and a truncation
@@ -178,10 +179,10 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
     can hold 1,131 (`web_search` among them is 121) — not the ~2,400 an earlier
     measurement quoted.
   - **The head is fitted to the window before the first call**
-    (`_fit_tool_loop_base`). The base task arrives assembled for the chat path —
-    and since the router exposes no provider or model name, that means
-    `PROMPT_TARGET_TOKENS` with no window clamp, counted at `len // 4`. Only a
-    known window can reject it, so only a known window is checked: the head must
+    (`_fit_tool_loop_base`). The base task arrives assembled for the route the
+    engine asks the router for (`prompt_sizing_identity`, #3418), which without
+    a DA provider is also the loop's receiver. Only a known window can reject
+    it, so only a known window is checked: the head must
     fit it beside the first attempt's completion, the largest `tools=` payload,
     the DA system instruction and the elision marker. A dedicated DA model with a
     smaller window can break that. With the window unknown, or when the head
@@ -203,9 +204,10 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
   - **Every call is bounded** (`_bound_tool_loop_messages`): the oldest tool
     exchanges are elided until both caps hold.
   - **Estimated tokens.** Both count with `estimate_tokens` for the loop's
-    provider name and model — the `tools=` payload over the JSON it is sent as.
-    Gemini, and the router (whose name, `LLMRouter`, is not a provider), have no
-    local tokenizer and fall back to `len // 4`, which read 1.51× and 1.65×
+    receiving provider and model (through the router, the route the engine asks
+    it for, #3418) — the `tools=` payload over the JSON it is sent as. Gemini,
+    local and the other providers with no local tokenizer fall back to
+    `len // 4`, which read 1.51× and 1.65×
     under cl100k on two log files from the dev evidence store. The runtime
     context-length recovery
     ([`prompt-token-budget-allocation.md`](./prompt-token-budget-allocation.md)

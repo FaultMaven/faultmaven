@@ -48,10 +48,12 @@ def _settings(
 ):
     prov = NS(value=provider_name)
     llm = NS(
+        provider=prov,
         da_provider=(prov if da_set else None),
         allow_toolless_investigation=allow,
         get_da_provider=lambda: prov,
         get_da_model=lambda: model,
+        get_base_model=lambda: model,
     )
     return NS(llm=llm)
 
@@ -319,6 +321,7 @@ def _enforcement_settings(
         structured_output_provider=so_prov,
         get_da_provider=lambda: (da_prov if da_set else prov),
         get_da_model=lambda: (da_model if da_set and da_model else model),
+        get_base_model=lambda: model,
         get_model=lambda task="chat": model,
         get_structured_output_provider=lambda: so_prov,
         get_structured_output_model=lambda: so_model,
