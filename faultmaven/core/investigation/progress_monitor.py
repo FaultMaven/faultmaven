@@ -456,14 +456,15 @@ class ProgressMonitor:
                 "A validated root stands and its why-stopping verdict is "
                 "false (ROOT-CAUSE TEST, clause b): re-root the hypothesis onto "
                 "a mechanism a row shows, or re-send root_is_terminal true "
-                "citing the causal_evidence row, recorded since the root was "
-                "posited, that shows how its state came to be"
+                "citing the causal_evidence row, recorded since the root, or a "
+                "root it deepens, was posited, that shows how its state came to be"
             )
         if any(node.root_terminal is not False for node in validated):
             lines.append(
                 "A validated root stands and its why-stopping verdict is "
                 "pending: set root_is_terminal true citing the causal_evidence "
-                "row, recorded since the root was posited, that shows how its "
+                "row, recorded since the root, or a root it deepens, was posited, "
+                "that shows how its "
                 "state came to be, or re-root the hypothesis onto the mechanism "
                 "above it"
             )

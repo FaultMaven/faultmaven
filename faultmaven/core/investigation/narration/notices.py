@@ -261,7 +261,8 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
             "how it was issued or set, by what act or change. Mark the root "
             "terminal (root_is_terminal true, citing in "
             "terminal_basis_evidence_ids "
-            "the causal_evidence row, recorded since the root was posited, "
+            "the causal_evidence row, recorded since the root, or a root it "
+            "deepens, was posited, "
             "that shows how it came to be) or re-root onto the mechanism a "
             "row shows; then re-propose. If the user has not run it, a "
             "WORKAROUND proposal restores service; if they have, report it as "
@@ -520,13 +521,26 @@ def _absence_in_failed(params: dict, outcome, log) -> list:
 
 #: The exit every per-turn surface of the identification hold carries where
 #: it names the provenance route (#3382 Run B): the static doctrine's "When
-#: the user cannot obtain that, nothing more is asked" (``blocks.py``), so no
-#: surface asks without end. It offers no close: an insufficient-evidence close
-#: is capture-on-close only (insufficient-evidence-handling.md §5.4).
+#: the user cannot obtain that, nothing more is asked; (b) is decided, as
+#: always, on the rows on record" (``blocks.py``), so no surface asks without
+#: end, and none ends on "not established" while a row decides it (#3425). A
+#: re-root's verdict may cite the rows already on record (``terminal_floor``).
+#: It offers no close: an insufficient-evidence close is capture-on-close only
+#: (insufficient-evidence-handling.md §5.4).
 HOLD_ASK_ONCE_EXIT = (
     "Once the user has been asked how its state came to be and cannot say, "
-    "nothing more is asked about it: do not ask for it again; say the cause "
-    "is not established and which record would establish it"
+    "nothing more is asked about it: do not ask for it again; the rows on "
+    "record decide. A row showing a mechanism that produces the state again "
+    "(a fixed lifetime and no renewal, a job that rewrites it): re-root onto "
+    "that mechanism, placed above this root, and give the new root its verdict "
+    "in the same response, citing the rows that show how it came to be. A row "
+    "showing how the state came to be and none showing such a mechanism: mark "
+    "it terminal, citing that row. A verdict cites only rows recorded since "
+    "this root, or a root it deepens, was posited; what only an older row "
+    "shows counts once its source is read again and recorded from that "
+    "reading, never copied. Proving that nothing else renews or writes it is "
+    "not asked. Only when no such row shows either, say "
+    "the cause is not established and which record would establish it"
 )
 
 
@@ -797,7 +811,7 @@ def _root_refused(params: dict, outcome, log) -> list:
     return [
         f"Root {params['node_id']} was NOT marked terminal: root_is_terminal true "
         "must cite, in terminal_basis_evidence_ids, a causal_evidence row "
-        f"recorded since this root was posited (turn "
+        f"recorded since this root, or a root it deepens, was posited (turn "
         f"{params['posited_turn']}) showing how its state came to be (how it "
         "was issued or set), with no row on record showing a mechanism that "
         "produces it again. "

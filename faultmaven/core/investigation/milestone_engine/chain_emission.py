@@ -13,7 +13,10 @@ from faultmaven.core.investigation.causal_graph.pruning import (
     prune_abandoned_nodes,
     resolve_orphan_chains,
 )
-from faultmaven.core.investigation.cause_assurance import ENGINE_EVIDENCE_AUTHOR
+from faultmaven.core.investigation.cause_assurance import (
+    ENGINE_EVIDENCE_AUTHOR,
+    terminal_floor,
+)
 from faultmaven.core.investigation.lifecycle_metrics import (
     hypothesis_root_adoption_refused_total,
 )
@@ -457,7 +460,7 @@ def _record_verdict_on_root(
         metadata,
         NoticeCode.ROOT_TERMINAL_REFUSED,
         node_id=node.node_id,
-        posited_turn=node.root_first_attached_turn,
+        posited_turn=terminal_floor(case, node),
         refused=refused,
     )
 
@@ -466,13 +469,13 @@ def _terminal_basis(case: "Case", node: Any, cited: list) -> tuple[list, list]:
     """The rows a ``True`` verdict on ``node`` cites, split into those that
     qualify and why each other does not. A row qualifies when it is a
     non-engine causal_evidence row recorded (``collected_at_turn``, not the
-    upload's date) at or after the root was first posited, which a staged
+    upload's date) at or after ``terminal_floor``, which a staged
     turn replayed after its revision is confirmed dates at its own turn
     (``emission_turn``, #2537), so the same emission counts. This is a floor:
     it cannot judge what the row says, so a row showing only that the state
     exists still qualifies."""
     rows = {e.evidence_id: e for e in case.evidence}
-    floor = node.root_first_attached_turn
+    floor = terminal_floor(case, node)
     kept, refused = [], []
     for ref in dict.fromkeys(cited):
         row = rows.get(ref)
@@ -485,7 +488,7 @@ def _terminal_basis(case: "Case", node: Any, cited: list) -> tuple[list, list]:
         elif row.collected_at_turn < floor:
             refused.append(
                 f"{ref} (recorded at turn {row.collected_at_turn}, before the "
-                "root was posited)"
+                "root, or a root it deepens, was posited)"
             )
         else:
             kept.append(ref)
