@@ -593,6 +593,23 @@ calls. See §10.4.
 | Mitigation applied | LLM re-checks the confirmed `SYMPTOM_EVIDENCE` rows (the re-verification checklist, §8.4) by attempting to extract `SYMPTOM_ABSENCE_EVIDENCE`; absence row stands alone vs. the problem statement. Any FULFILLED need keeps its status |
 | Solution applied | LLM re-checks confirmed `CAUSAL_EVIDENCE` rows by attempting to extract `CAUSAL_ABSENCE_EVIDENCE` (stand-alone audit row — not linked to a hypothesis; a fix confirms the cause), and refreshes symptom-absence |
 | LLM judges a need irrelevant | LLM emits update: status → `SUPERSEDED` (any time) |
+| Engine-inferred need not surfaced for `_INFERRED_NEED_SILENCE_TURNS` turns | Engine supersedes it (`sweep_silent_inferred_needs`), unless it is a declared wall with a motivator (below) |
+
+**A declared wall ends only on its own terms (#3413).** A causal need the
+model declared `UNOBTAINABLE` and tied to at least one hypothesis stays
+outstanding and walled until data fulfils it, the model revises or
+supersedes it, or every motivator goes terminal (§7.4). The silence sweep
+skips it. Surfacing withholds a walled need, so its silence carries no
+signal, and a sweep would revoke the wall: the verification-status rollup
+and the close record would lose it, and the next repeat of the refused ask
+would mint a fresh need that reaches the user again. An inferred wall with
+no motivator is in no candidate's rollup and nothing else ends it, so the
+sweep retires it like any silent inferred need; the close record, which reads
+any outstanding `UNOBTAINABLE` causal need, shows it only until then. A wall
+renders nowhere in `<evidence_needs>`, including the "STOPPED surfacing"
+section (§10.5), so the model holds no id for it: a reversal ("the data is
+available now") arrives as a fresh need, and the old wall stands until its
+motivators go terminal.
 
 ### 7.3 No Path Backstop (unified flow)
 
@@ -1247,7 +1264,8 @@ stated policy's "third+" case is reachable. An exhausted need:
 - is rendered in a **separate "STOPPED surfacing" section** of
   `<evidence_needs>` rather than among live asks, because the pool matches
   on `request_text` — a need the model cannot see is one it re-authors,
-  and the duplicate resets the ask history.
+  and the duplicate resets the ask history. A declared wall is left out: it
+  is already disposed, and the section asks for a disposition (§7.2).
 
 Exhaustion is measured from the *first* ask rather than from the count,
 because the count under-measures: `surfaced_turns` records a surfacing only

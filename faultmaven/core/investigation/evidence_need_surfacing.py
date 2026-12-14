@@ -77,9 +77,10 @@ def is_ask_exhausted(need: "EvidenceNeed", current_turn: int) -> bool:
 
     Monotone in the ask history: once exhausted, a need stays exhausted for as
     long as it is outstanding. Re-arming on later activity would restore exactly
-    the loop this exists to break. The escapes are the correct ones and all
-    remove the need from ``is_outstanding``: it gets FULFILLED by data that
-    arrives, or the model supersedes it, or the model declares the wall.
+    the loop this exists to break. The escapes are the correct ones: data that
+    arrives FULFILLS it, or the model supersedes it (both end
+    ``is_outstanding``), or the model declares the wall, which keeps it
+    outstanding and takes it out of the surfaced set.
     """
     if not need.is_outstanding:
         return False
