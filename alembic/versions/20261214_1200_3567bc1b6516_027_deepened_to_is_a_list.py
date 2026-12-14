@@ -14,9 +14,10 @@ nothing.
 Rolling deploys
 ---------------
 
-Run this release with no pod on an older image serving turns after the
-revision has run (a Recreate rollout, or scale the old replicas down first).
-Such a pod still writes a string, and Alembic never runs 027 again.
+The API rolls, so a pod on the previous image can serve turns after this
+revision has run and write a string again. Alembic never runs 027 again. The
+attach writer turns such a string into a list the next time that root is
+deepened; until then the lineage reads do not see it.
 
 Row-level security
 ------------------

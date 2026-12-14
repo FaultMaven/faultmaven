@@ -101,6 +101,8 @@ def attach_root(
     if stale is not None and stale.node_type == NodeType.ROOT and old_root in path:
         stale.record_root_terminal(False, None, turn)
         deepened = stale.metadata.setdefault("deepened_to", [])
+        if isinstance(deepened, str):  # a pod on the previous image, mid-rollout
+            deepened = stale.metadata["deepened_to"] = [deepened]
         if root_id not in deepened:
             deepened.append(root_id)
 

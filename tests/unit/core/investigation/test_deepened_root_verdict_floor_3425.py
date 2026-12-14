@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 
+from faultmaven.core.investigation.causal_graph.pruning import attach_root
 from faultmaven.core.investigation.cause_assurance import terminal_floor
 from faultmaven.core.investigation.milestone_engine.cause_state import (
     _recompute_cause_state_from_chain,
@@ -248,3 +249,24 @@ def test_the_older_row_from_a_re_read_source_still_does_not_count_alone():
     meta = _mark_terminal(case, hyp, [stale])
     assert root.root_terminal is not True
     assert f"Root {root.node_id} {_REFUSED}" in "\n".join(narrated(case, meta))
+
+
+def test_a_string_an_older_pod_wrote_becomes_a_list_on_the_next_deepening():
+    """A pod on the previous image, serving during the rollout after revision
+    027, writes a string; the next deepening of that root keeps it, in a list."""
+    case, root, hyp = _d6_case()
+    root.metadata["deepened_to"] = "cn_old"
+    _reroot(case, hyp, [], produces=root.node_id)
+    new = _new_root(case, hyp)
+    assert root.metadata["deepened_to"] == ["cn_old", new.node_id]
+
+
+def test_a_string_naming_the_new_root_becomes_that_one_entry():
+    case, root, hyp = _d6_case()
+    _reroot(case, hyp, [], produces=root.node_id)
+    new = _new_root(case, hyp)
+    path = list(hyp.path)
+    root.metadata["deepened_to"] = new.node_id
+    hyp.root_node_id = root.node_id
+    attach_root(case, hyp, new.node_id, path, 7)
+    assert root.metadata["deepened_to"] == [new.node_id]
