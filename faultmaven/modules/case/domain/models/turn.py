@@ -225,8 +225,9 @@ class PromptSectionCut(BaseModel):
 
 
 class PromptAllocation(BaseModel):
-    """How a turn's prompt fit its budget (#3411): the last build's sizes,
-    the prompt the model answered from. Telemetry only: never rendered into a
+    """How a turn's prompt fit its budget (#3411): the last build's sizes.
+    On a fallback turn they are the prompt assembled before the fallback
+    replaced it, which is what the target cut. Telemetry only: never rendered into a
     prompt and on no API schema. Plain types, no constraints: the record is
     rebuilt on every case load, where a rejection would make the case
     unloadable."""
@@ -250,7 +251,7 @@ class PromptAllocation(BaseModel):
     sections: Dict[str, PromptSectionCut] = Field(default_factory=dict)
     journal_entries: int = 0
     journal_omitted: Dict[str, int] = Field(
-        default_factory=dict, description="Entries left out, by entry_type"
+        default_factory=dict, description="Entries not shown whole, by entry_type"
     )
 
 

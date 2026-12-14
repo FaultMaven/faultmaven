@@ -295,7 +295,65 @@ def test_an_over_budget_build_marks_exactly_the_sections_it_cut():
     assert all(c.cause == "cap" for c in roomy.cuts.values())
 
 
+def _history(line: str, n: int) -> str:
+    return "<conversation_history>\n" + line * n + "</conversation_history>"
+
+
+def test_a_conversation_whose_cap_admits_only_compact_is_the_caps_cut():
+    """The conversation renders a fidelity, not a size: past its own cap the
+    graduated transcript never renders, whatever the target, so the compact
+    render a small target also gives is the cap's cut, not the budget's."""
+    case = _case()
+    grad = _history("graduated turn text line\n", 1800)
+    comp = _history("compact\n", 700)
+    assert COUNT(grad) > 8_000, "premise: past CONVERSATION_HISTORY_MAX_TOKENS"
+
+    for limit in (7_000, 100_000):
+        _, sink = _allocate(case, limit, graduated_history=grad, compact_history=comp)
+        assert sink.cuts["conversation_history"].cause == "cap"
+        assert sink.budget_shortfall() == 0
+
+
+def test_a_conversation_dropped_to_compact_within_eight_of_its_size_is_cut():
+    """An allotment just under the graduated size renders the compact one:
+    a cut of most of the section, whatever the allotment says."""
+    case = _case()
+    grad = _history("graduated turn text line\n", 500)
+    comp = _history("compact\n", 300)
+
+    ctx, sink = _allocate(
+        case, COUNT(grad) - 5, graduated_history=grad, compact_history=comp
+    )
+
+    assert ctx["conversation_history"] == comp
+    cut = sink.cuts["conversation_history"]
+    assert (cut.cause, cut.natural, cut.allotted) == (
+        "budget",
+        COUNT(grad),
+        COUNT(comp),
+    )
+    assert sink.budget_shortfall() == COUNT(grad) - COUNT(comp)
+
+
 # --- evidence: the renderer holds its natural size ---------------------
+
+
+@pytest.mark.parametrize("provider", [None, "openai"])
+def test_evidence_rendered_whole_is_not_cut(provider):
+    """Measured with the build's own per-piece counter, files rendered in full
+    withhold nothing: their natural size is the joined render, as the render's
+    is."""
+    case, _ = _evidence_case(HEADS["kv"], 20, HISTORIES["plain"], turns=2)
+    sink = SectionAllocation()
+    build_investigation_context(
+        case,
+        "why?",
+        max_tokens=400_000,
+        allocation=sink,
+        provider_name=provider,
+        model_name="gpt-4" if provider else None,
+    )
+    assert "evidence" not in sink.cuts
 
 
 def test_evidence_the_renderer_left_out_for_budget_is_a_budget_cut():
@@ -312,19 +370,19 @@ def test_evidence_the_renderer_left_out_for_budget_is_a_budget_cut():
     assert cut.natural > cut.allotted + SQUEEZE_THRESHOLD_TOKENS
 
 
-def test_the_file_fit_withholds_every_file_in_full_less_its_render():
+def test_the_file_fit_withholds_the_files_in_full_less_its_render():
     case, _ = _evidence_case(HEADS["kv"], 4, HISTORIES["plain"], turns=2)
     files, turn = case.uploaded_files, case.current_turn
     seen = {}
 
     def fit(fence):
-        full = sum(
-            COUNT(
+        full = COUNT(
+            "".join(
                 evidence._render_orphan_file_block(
                     uf, {}, turn, fence=fence, given=NO_TOOLS
                 )
+                for uf in files
             )
-            for uf in files
         )
         seen["full"] = full
         seen["fit"] = evidence._render_files_fitted(

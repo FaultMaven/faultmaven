@@ -126,25 +126,25 @@ class PromptReport:
     def observe(self, case: Case) -> Optional[PromptAllocation]:
         """Count the turn's allocation (#3411) and log it once, at INFO;
         returns the record the turn history keeps."""
-        record = self.turn_record()
-        if record is None:
+        allocation = self.turn_record()
+        if allocation is None:
             return None
         band = turn_band(case.current_turn)
         prompt_allocation_turns_total.labels(
-            turn_band=band, squeezed=record.squeezed
+            turn_band=band, squeezed=allocation.squeezed
         ).inc()
         for section, cause in self.squeezed.items():
             prompt_section_squeezed_total.labels(section=section, cause=cause).inc()
-        prompt_uncut_tokens.labels(turn_band=band).observe(record.uncut_tokens)
+        prompt_uncut_tokens.labels(turn_band=band).observe(allocation.uncut_tokens)
         logger.info(
             "prompt_allocation",
             extra={
                 "case_id": case.case_id,
                 "turn": case.current_turn,
-                **record.model_dump(mode="json"),
+                **allocation.model_dump(mode="json"),
             },
         )
-        return record
+        return allocation
 
 
 @dataclasses.dataclass

@@ -845,10 +845,22 @@ def _allocate_sections(
         ),
     ]
 
-    # A section's own cap, apart from the budget: a cut it alone makes is not
-    # target pressure (#3411).
+    def fidelity(limit: int) -> Tuple[Optional[str], int]:
+        """The largest conversation fidelity within ``limit`` and its size;
+        ``(None, limit)`` when even the compact one must be cut."""
+        if limit >= graduated_tokens:
+            return graduated_history, graduated_tokens
+        if trimmed_history and limit >= trimmed_tokens:
+            return trimmed_history, trimmed_tokens
+        if limit >= compact_tokens:
+            return compact_history, compact_tokens
+        return None, limit
+
+    # What a section's own cap lets it render, apart from the budget: a cut it
+    # alone makes is not target pressure (#3411). The conversation renders a
+    # fidelity, not a size, so its bound is the fidelity its cap admits.
     own_caps = {
-        "conversation_history": conversation_cap,
+        "conversation_history": fidelity(conversation_cap)[1],
         "investigation_journal": journal_cap,
     }
     journal_kept = narrative  # the narrative entries the journal renders
@@ -874,14 +886,10 @@ def _allocate_sections(
             # must be cut, keep the TAIL (latest turns are at the end).
             if alloc <= 0:
                 rendered = ""
-            elif alloc >= graduated_tokens:
-                rendered = graduated_history
-            elif trimmed_history and alloc >= trimmed_tokens:
-                rendered = trimmed_history
-            elif alloc >= compact_tokens:
-                rendered = compact_history
             else:
-                rendered = _shrink_fenced_tail(compact_history, alloc, budget)
+                rendered = fidelity(alloc)[0]
+                if rendered is None:
+                    rendered = _shrink_fenced_tail(compact_history, alloc, budget)
         elif not text or alloc <= 0:
             rendered = ""
             journal_kept = [] if key == "investigation_journal" else journal_kept
@@ -962,7 +970,8 @@ def _allocate_sections(
             allocation.offer(
                 key,
                 natural=natural,
-                allotted=alloc,
+                # A fidelity below its allotment is still a cut.
+                allotted=used if key == "conversation_history" else alloc,
                 rendered=used,
                 own_cap=own_caps.get(key),
             )

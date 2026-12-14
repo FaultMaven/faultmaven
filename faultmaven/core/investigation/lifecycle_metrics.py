@@ -945,8 +945,9 @@ UNCUT_TOKEN_BUCKETS = [
 prompt_uncut_tokens = Histogram(
     "faultmaven_prompt_uncut_tokens",
     "A turn's prompt as assembled plus what the budget withheld from it, by "
-    "``turn_band``: the target that would have cut no section for budget "
-    "(#3411).",
+    "``turn_band``: its size with no section cut for budget (#3411). Not a "
+    "target that would admit it: evidence's bound is a share of the section "
+    "budget.",
     labelnames=["turn_band"],
     buckets=UNCUT_TOKEN_BUCKETS,
 )

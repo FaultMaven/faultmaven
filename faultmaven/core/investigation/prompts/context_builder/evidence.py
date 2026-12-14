@@ -1178,8 +1178,12 @@ def _render_files_fitted(
     text = "".join(
         full if i in in_full else stub for i, (full, stub) in enumerate(renders[:kept])
     )
-    natural = sum(fulls) + sum(measure(full) for full, _ in renders[kept:])
-    return text, files[kept:], max(0, natural - measure(text))
+    # Measured as one string, as ``text`` is: a sum of per-file measures
+    # counts each piece's seam and would report a whole render as cut.
+    whole = "".join(full for full, _ in renders)
+    if text == whole:
+        return text, [], 0
+    return text, files[kept:], max(0, measure(whole) - measure(text))
 
 
 def _fit_files_marking_omissions(

@@ -679,9 +679,11 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
   into a prompt): the resolved target and hard ceiling, the assembled total,
   the uncut total (assembled plus what budget cuts withheld, each up to its own
   cap), `{natural, allotted, cause}` for each section cut, the fallback reason,
-  and the journal's entries and those left out by `entry_type`. It is the last
-  build's, the prompt answered from; the turn's `squeezed` is the worst cut over
-  all its builds.
+  and the journal's entries and those not shown whole by `entry_type`. It is
+  the last build's (on a fallback turn, the prompt assembled before the fallback
+  replaced it); the turn's `squeezed` is the worst cut over all its builds. The
+  conversation renders a fidelity, not a size: it is judged on the fidelity it
+  rendered against the one its own cap admits.
 - **Counters.** `faultmaven_investigating_model_turns_total{provider, reason}`
   (`none | starvation | overflow | context_length`),
   `faultmaven_prompt_allocation_turns_total{turn_band, squeezed}`,
