@@ -1024,8 +1024,8 @@ class HypothesisToAdd(BaseModel):
             "'new_index_N' of a row in evidence_to_add) showing how this root "
             "state came to be, such as how it was issued or set and by what "
             "act. A row showing only that the state exists is not one. A true "
-            "verdict citing no causal_evidence row recorded since the root was "
-            "posited is refused."
+            "verdict citing no causal_evidence row recorded since the root, or a "
+            "root it deepens, was posited is refused."
         ),
     )
 

@@ -16,6 +16,7 @@ from faultmaven.core.investigation.cause_assurance import (
     FIX_SUCCEEDED,
     deepened_past_root_ids,
     latest_decided_fix_window,
+    terminal_floor,
 )
 from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
 from faultmaven.core.investigation.narration.prompt_state import cause_work_rule
@@ -295,7 +296,8 @@ _RECOVERY_NOTES: dict[str, str] = {
         "the state came to be, or a row shows a mechanism producing it again. "
         "Ask once for a record of how it was issued or set, by what act or "
         "change. Mark this root terminal on its hypotheses_to_update entry once a "
-        "causal_evidence row recorded since this root was posited shows how the "
+        "causal_evidence row recorded since this root, or a root it deepens, "
+        "was posited shows how the "
         "state came to be and none shows a mechanism: root_is_terminal true, "
         "citing that row in terminal_basis_evidence_ids. Or re-root this "
         "hypothesis onto the mechanism a row shows. The cause is not identified "
@@ -303,7 +305,7 @@ _RECOVERY_NOTES: dict[str, str] = {
     ),
     _VERDICT_REFUSED: (
         " — its root_is_terminal true was refused: it cited no causal_evidence "
-        "row recorded since this root was posited. Cite in "
+        "row recorded since this root, or a root it deepens, was posited. Cite in "
         "terminal_basis_evidence_ids the row that shows how the state came to be"
     ),
 }
@@ -552,7 +554,8 @@ def _graph_lines(
     groups: dict[str, tuple[str, list[str]]] = {}
 
     def _note(r: str) -> str:
-        exit_ = ". " + HOLD_ASK_ONCE_EXIT if facts.held and r == _WHY_OPEN else ""
+        # Closed with a full stop: a note after it is not read as its clause.
+        exit_ = ". " + HOLD_ASK_ONCE_EXIT + "." if facts.held and r == _WHY_OPEN else ""
         return _RECOVERY_NOTES.get(r, "") + exit_
 
     def _node_line(indent: str, n, node_type: str | None = None) -> str:
@@ -575,13 +578,16 @@ def _graph_lines(
             else n.node_state
         )
         # D6's floor: a verdict cites rows recorded since a hypothesis first
-        # attached to the root. A root never attached has no floor yet.
+        # attached to the root, or to a root it deepens (#3425). A root never
+        # attached has no floor yet.
         attached = {"root_first_attached_turn", "root_attached_turn"} & set(n.metadata)
-        posited = (
-            f" (posited turn {n.root_first_attached_turn})"
-            if shown == "root" and attached
-            else ""
-        )
+        posited = ""
+        if shown == "root" and attached:
+            first, floor = n.root_first_attached_turn, terminal_floor(case, n)
+            deepens = (
+                f", deepening a root posited turn {floor}" if floor < first else ""
+            )
+            posited = f" (posited turn {first}{deepens})"
         return (
             f"{indent}{n.node_id} [{shown}/"
             f"{state.value}]{_text(n.statement)}{posited}{note}"

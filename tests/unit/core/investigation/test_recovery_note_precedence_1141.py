@@ -140,7 +140,7 @@ def _collisions(caplog):
 
 #: A held root's why-open note, as it renders while the record holds
 #: identification open: the hold's ask-once exit follows it (#3382).
-_HELD_WHY_NOTE = cgb._RECOVERY_NOTES[cgb._WHY_OPEN] + ". " + HOLD_ASK_ONCE_EXIT
+_HELD_WHY_NOTE = cgb._RECOVERY_NOTES[cgb._WHY_OPEN] + ". " + HOLD_ASK_ONCE_EXIT + "."
 
 
 # 1. C and D: the contest's note, then the open WHY's

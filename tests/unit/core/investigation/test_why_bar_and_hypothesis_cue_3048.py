@@ -205,7 +205,7 @@ def test_a_held_open_validated_root_is_told_its_verdict_is_pending():
     text = _injection(_stalled_case(held_open=True, root=NodeState.VALIDATED))
     assert "why-stopping verdict is pending" in text
     assert "root_is_terminal true" in text
-    assert "recorded since the root was posited" in text
+    assert "recorded since the root, or a root it deepens, was posited" in text
     assert "Validate a hypothesis" not in text
 
 
@@ -215,7 +215,7 @@ def test_a_validated_root_marked_false_is_told_to_re_root():
     # #3039: false has two meanings, so both routes are offered.
     assert "re-root the hypothesis onto a mechanism a row shows" in text
     assert "re-send root_is_terminal true" in text
-    assert "recorded since the root was posited" in text
+    assert "recorded since the root, or a root it deepens, was posited" in text
     assert "a mechanism produces its state" not in text
     assert "verdict is pending" not in text
 

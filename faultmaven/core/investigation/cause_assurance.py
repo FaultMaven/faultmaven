@@ -149,6 +149,7 @@ __all__ = [
     "runbook_conversion_ready",
     "subject_index",
     "symptom_elimination_rows",
+    "terminal_floor",
     "unbound_post_fix_rows",
 ]
 
@@ -2211,20 +2212,49 @@ def fix_windows(
 
 
 def _with_deepened_from(case: "Case", roots) -> frozenset:
-    """``roots`` plus every root deepened into one of them, transitively: the
-    attach writer records ``deepened_to`` on a root a hypothesis was re-rooted
-    past (``causal_graph.pruning.attach_root``, #2036 D2.3)."""
+    """``roots`` plus every root deepened into one of them, transitively. The
+    attach writer records each deepening at both ends
+    (``causal_graph.pruning.attach_root``): ``deepened_to`` on the old root
+    (#2036 D2.3), which a later deepening of it overwrites, and
+    ``deepened_from`` on the new root, which nothing overwrites (#3425); an
+    edge either end records counts."""
     nodes = getattr(case, "causal_nodes", None) or {}
+
+    def meta(node) -> dict:
+        return getattr(node, "metadata", None) or {}
+
     out, frontier = set(roots), set(roots)
     while frontier:
-        frontier = {
+        older = {
             node_id
             for node_id, node in nodes.items()
-            if node_id not in out
-            and (getattr(node, "metadata", None) or {}).get("deepened_to") in frontier
+            if node_id not in out and meta(node).get("deepened_to") in frontier
         }
-        out |= frontier
+        older |= {
+            node_id
+            for root in frontier
+            if root in nodes
+            for node_id in meta(nodes[root]).get("deepened_from") or ()
+            if node_id not in out and node_id in nodes
+        }
+        out |= older
+        frontier = older
     return frozenset(out)
+
+
+def terminal_floor(case: "Case", node: "CausalNode") -> int:
+    """The turn from which a row may qualify for ``node``'s verdict: the
+    earliest first attach of ``node`` and of the roots deepened to it,
+    transitively (#3425). A root a hypothesis is deepened onto answers the
+    why of the root it deepens, so the rows recorded since that root was
+    posited qualify for its verdict. The stored ``root_first_attached_turn``
+    does not move: the cause leg reads it."""
+    nodes = case.causal_nodes
+    return min(
+        nodes[n].root_first_attached_turn
+        for n in _with_deepened_from(case, {node.node_id})
+        if n in nodes
+    )
 
 
 def _window_zero_relapse(
