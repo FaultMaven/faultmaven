@@ -326,15 +326,15 @@ async def _compose_turn_reply(
     validation_repairs,
     baseline: OutcomeBaseline | None = None,
     prompted_state: CaseState | None = None,
-    prompt_fallback: bool = False,
+    prompt_fallback_reason: str = "none",
 ):
     """Compose the final agent-facing reply text, gate prose, follow-ups and telemetry for the turn.
 
     ``prompted_state`` is the state the model's prompt was rendered in and
-    ``prompt_fallback`` whether the model answered from the minimal fallback
-    prompt instead (``assembly.PromptReport``): the outcome-prose counter
-    counts only INVESTIGATING turns whose prompt carried the rule (#2811
-    S2c-3b).
+    ``prompt_fallback_reason`` why the model answered from the minimal
+    fallback prompt instead, ``none`` when it did not
+    (``assembly.PromptReport``): the outcome-prose counter counts only
+    INVESTIGATING turns whose prompt carried the rule (#2811 S2c-3b).
     """
     # Each offer prose the narration published, and the record the outcome
     # statement reads (#2811 S2c-3a), which every prose's ``stated`` is read
@@ -659,9 +659,9 @@ async def _compose_turn_reply(
     if prompted_state == CaseState.INVESTIGATING and not response_synthesized:
         provider = _resolve_chat_provider_name(llm_provider)
         investigating_model_turns_total.labels(
-            provider=provider, prompt="fallback" if prompt_fallback else "full"
+            provider=provider, reason=prompt_fallback_reason
         ).inc()
-        if not prompt_fallback:
+        if prompt_fallback_reason == "none":
             for prose_set in outcome_prose_sets(response_obj.agent_response):
                 narration_outcome_prose_total.labels(
                     provider=provider, set=prose_set

@@ -53,6 +53,7 @@ from faultmaven.modules.case.contracts import (
     unregistered_reported_changes,
 )
 
+from .allocation import SectionAllocation
 from .budget import (
     _SECTION_DROPPED_MARKER,
     _SILENT_DROP_MAX_TOKENS,
@@ -475,6 +476,12 @@ _JOURNAL_DROPPED = (
 def _cut_entries(tag: str, entries: list, alloc: int, budget: "TokenBudget") -> str:
     """``entries``, in keep order, up to the first that does not fit; "" if
     none does."""
+    kept = _kept_entries(tag, entries, alloc, budget)
+    return _render_entries(tag, kept, len(entries) - len(kept))
+
+
+def _kept_entries(tag: str, entries: list, alloc: int, budget: "TokenBudget") -> list:
+    """The entries ``_cut_entries`` renders."""
     room = alloc - budget.count(_render_entries(tag, entries[:1], len(entries)))
     room += budget.count(_journal_line(entries[0]))
     kept: list = []
@@ -489,11 +496,7 @@ def _cut_entries(tag: str, entries: list, alloc: int, budget: "TokenBudget") -> 
         and budget.count(_render_entries(tag, kept, len(entries) - len(kept))) > alloc
     ):
         kept.pop()
-    return _render_entries(tag, kept, len(entries) - len(kept))
-
-
-def _cut_journal(journal: list, alloc: int, budget: "TokenBudget") -> str:
-    return _cut_entries("investigation_journal", journal, alloc, budget)
+    return kept
 
 
 def _journal_cap() -> int:
@@ -505,7 +508,12 @@ def narrative_journal(journal: list) -> list:
     return [e for e in journal if e.entry_type not in STANDING_JOURNAL_TYPES]
 
 
-def standing_facts_block(journal: list, cap: int, budget: "TokenBudget") -> str:
+def standing_facts_block(
+    journal: list,
+    cap: int,
+    budget: "TokenBudget",
+    allocation: Optional[SectionAllocation] = None,
+) -> str:
     """The journal's standing entries (``STANDING_JOURNAL_TYPES``) as
     ``<standing_facts>``, a reserved section (#3413).
 
@@ -514,16 +522,29 @@ def standing_facts_block(journal: list, cap: int, budget: "TokenBudget") -> str:
     by its own bound alone, never by another section: the journal cap, whose
     remainder is the narrative journal's. Past the cap, whole entries newest
     first, with the journal's omission marker; when not one fits, the marker
-    alone, so a cut section never reads as an absent one.
+    alone, so a cut section never reads as an absent one. ``allocation``,
+    when given, records the entries and the cut (#3411).
     """
     standing = [e for e in journal if e.entry_type in STANDING_JOURNAL_TYPES]
     whole = _render_entries("standing_facts", standing)
-    if not whole or budget.count(whole) <= cap:
+    natural = budget.count(whole) if whole else 0
+    if allocation is not None:
+        allocation.journal_entries += len(standing)
+    if natural <= cap:
         return whole
-    return _cut_entries("standing_facts", standing, cap, budget) or (
+    kept = _kept_entries("standing_facts", standing, cap, budget)
+    rendered = _render_entries("standing_facts", kept, len(standing) - len(kept)) or (
         f"<standing_facts>\n[... {len(standing)} entries omitted ...]\n"
         "</standing_facts>"
     )
+    if allocation is not None:
+        shown = {id(e) for e in kept}
+        allocation.omit(e for e in standing if id(e) not in shown)
+        size = budget.count(rendered)
+        allocation.offer(
+            "standing_facts", natural=natural, allotted=cap, rendered=size, own_cap=cap
+        )
+    return rendered
 
 
 _JOURNAL_OPEN = "<investigation_journal>\n"
@@ -691,6 +712,9 @@ def _allocate_sections(
     evidence_head_chars: int = 0,
     # variable, after KB: the non-tool fallback's tool results (#3253)
     tool_results_str: str = "",
+    # the tokens the evidence renderer left out for budget (#3411)
+    evidence_withheld: int = 0,
+    allocation: Optional[SectionAllocation] = None,
 ) -> Dict[str, str]:
     """Priority-greedy allocation of ``budget`` across the prompt sections.
 
@@ -700,6 +724,9 @@ def _allocate_sections(
     is guaranteed by the conversation floor (its lowest fidelity, the compact
     history, always carries the latest turn); INV-1 (current-turn upload) is
     guaranteed by evidence's floor + its internal current-turn render.
+
+    ``allocation``, when given, records each section the build squeezed and
+    the journal entries it left out (#3411).
     """
     from faultmaven.config.settings import get_settings
 
@@ -818,6 +845,14 @@ def _allocate_sections(
         ),
     ]
 
+    # A section's own cap, apart from the budget: a cut it alone makes is not
+    # target pressure (#3411).
+    own_caps = {
+        "conversation_history": conversation_cap,
+        "investigation_journal": journal_cap,
+    }
+    journal_kept = narrative  # the narrative entries the journal renders
+
     # Pass A — pre-reserve floors (highest priority first, while budget remains)
     reserved_floor: Dict[str, int] = {}
     remaining = section_budget
@@ -849,12 +884,15 @@ def _allocate_sections(
                 rendered = _shrink_fenced_tail(compact_history, alloc, budget)
         elif not text or alloc <= 0:
             rendered = ""
+            journal_kept = [] if key == "investigation_journal" else journal_kept
         elif size <= alloc:
             rendered = text
         elif key == "investigation_journal":
-            rendered = _cut_journal(narrative, alloc, budget) or _journal_tail(
-                text, alloc, budget
-            )
+            kept = _kept_entries("investigation_journal", narrative, alloc, budget)
+            journal_kept = kept
+            rendered = _render_entries(
+                "investigation_journal", kept, len(narrative) - len(kept)
+            ) or _journal_tail(text, alloc, budget)
         else:
             if key == "evidence":
                 # Unreachable while the renderer fits the block to
@@ -919,11 +957,25 @@ def _allocate_sections(
         else:
             used = 0
         budget.used_tokens += used
+        if allocation is not None:
+            natural = size + (evidence_withheld if key == "evidence" else 0)
+            allocation.offer(
+                key,
+                natural=natural,
+                allotted=alloc,
+                rendered=used,
+                own_cap=own_caps.get(key),
+            )
         # Reclaim any allotment the section didn't consume (e.g. conversation
         # downgraded to a smaller fidelity than its graduated-sized alloc) so it
         # flows down to lower-priority sections instead of being stranded.
         if used < alloc:
             remaining += alloc - used
+
+    if allocation is not None:
+        allocation.journal_entries += len(narrative)
+        shown = {id(e) for e in journal_kept}
+        allocation.omit(e for e in narrative if id(e) not in shown)
 
     # --- 3. No section may end part-way through a tag (#1254, #1256) ---
     #
@@ -948,17 +1000,6 @@ def _allocate_sections(
             ctx[_key] = guarded
             budget.used_tokens += budget.count(guarded) - budget.count(_text)
 
-    if logger.isEnabledFor(logging.DEBUG):
-        logger.debug(
-            "prompt_allocation_v2",
-            extra={
-                "case_id": case.case_id,
-                "resolved_limit_tokens": budget.limit_tokens,
-                "reserve_tokens": reserve_tokens,
-                "section_budget_tokens": section_budget,
-                "used_tokens": budget.used_tokens,
-            },
-        )
     return ctx
 
 
@@ -1309,9 +1350,12 @@ def build_investigation_context(
     evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
     working_conclusion_cap: int = WORKING_CONCLUSION_MAX_TOKENS,
     user_message_cap: Optional[int] = None,
+    allocation: Optional[SectionAllocation] = None,
 ) -> Dict[str, str]:
     """
     Gather and format context elements within token budget.
+
+    ``allocation``, when given, records what this build cut (#3411).
 
     ``evidence_needs_cap`` and ``working_conclusion_cap`` are those blocks'
     caps, and ``user_message_cap`` lowers the user message's below its
@@ -1527,6 +1571,7 @@ def build_investigation_context(
             budget.count(_fenced["conversation_floor"]),
         )
         evidence_head.clear()
+        evidence_withheld.clear()
         _fenced["evidence"] = _build_evidence_context(
             case,
             processing_mode=processing_mode,
@@ -1541,6 +1586,7 @@ def build_investigation_context(
             # Measured piece by piece, the allocator measures the whole: one
             # token a piece covers a merge across a seam.
             measure=lambda text: budget.count(text) + 1,
+            withheld=evidence_withheld,
         )
         # Tool output is file and web content (#3253).
         _fenced["tool_results"] = _render_gathered_results(gathered_results, fence)
@@ -1548,6 +1594,7 @@ def build_investigation_context(
         return "\n\n".join(part for part in _fenced.values() if part)
 
     evidence_head: List[int] = []
+    evidence_withheld: List[int] = []
 
     # 5. Causal graph (hypotheses ARE chains, methodology M3).
     # Rendered by _build_causal_graph_block — see its docstring for the
@@ -1567,7 +1614,9 @@ def build_investigation_context(
     journal_str = _render_journal(narrative_journal(case.investigation_journal or []))
     # Reserved only where the template renders it (the investigating one).
     standing_str = (
-        standing_facts_block(case.investigation_journal or [], _journal_cap(), budget)
+        standing_facts_block(
+            case.investigation_journal or [], _journal_cap(), budget, allocation
+        )
         if case.state == CaseState.INVESTIGATING
         else ""
     )
@@ -1854,6 +1903,8 @@ def build_investigation_context(
         kb_lookup_str=_fenced["kb_lookup"],
         evidence_head_chars=evidence_head[0] if evidence_head else 0,
         tool_results_str=_fenced["tool_results"],
+        evidence_withheld=sum(evidence_withheld),
+        allocation=allocation,
     )
     if ctx["tool_results"] == _SECTION_DROPPED_MARKER:
         ctx["tool_results"] = GATHERED_RESULTS_DROPPED

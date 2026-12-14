@@ -1924,8 +1924,9 @@ class StructuredOutputGenerator:
         ``kb_rendered`` is the turn's report of the KB entries its prompt
         carried; the fallback carries only the lookup's, so the retry narrows
         the report to them, as the budget fallback does. ``prompt_report``
-        (``assembly.PromptReport``) is marked as a fallback when the retry
-        answers, as the budget fallback marks it.
+        (``assembly.PromptReport``) is marked with the ``context_length``
+        fallback reason when the retry answers, as the budget fallback marks
+        its own.
         """
         refusal = RefusalState()  # one per engine call (#1770)
         starve = StarveState()  # one per engine call (#2802)
@@ -2002,7 +2003,7 @@ class StructuredOutputGenerator:
                     # than citing none.
                     kb_rendered[:] = lookup_entries_only(kb_rendered)
                 if prompt_report is not None:
-                    prompt_report.fallback = True
+                    prompt_report.fallback_reason = "context_length"
                 return degraded
             raise
 

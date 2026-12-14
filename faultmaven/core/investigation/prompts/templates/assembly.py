@@ -6,6 +6,12 @@ import logging
 from typing import Any, Dict, List, Optional, Sequence
 
 from faultmaven.core.investigation.kb_question import KbLookup, lookup_entries_only
+from faultmaven.core.investigation.lifecycle_metrics import (
+    prompt_allocation_turns_total,
+    prompt_overflow_actions_total,
+    prompt_section_squeezed_total,
+    prompt_uncut_tokens,
+)
 from faultmaven.core.investigation.narration.notices import (
     RESOLVE_DECLINED_RULE,
     resolve_declined_actions,
@@ -18,6 +24,10 @@ from faultmaven.core.investigation.narration.prompt_state import (
     ProblemHold,
     ResolveDeclined,
     focus_selection,
+)
+from faultmaven.core.investigation.prompts.context_builder.allocation import (
+    SectionAllocation,
+    turn_band,
 )
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     build_investigation_context,
@@ -35,6 +45,8 @@ from faultmaven.modules.case.contracts import (
     Case,
     CaseState,
     InvestigationStage,
+    PromptAllocation,
+    PromptSectionCut,
 )
 
 from .blocks import (
@@ -73,12 +85,113 @@ logger = logging.getLogger(__name__)
 
 @dataclasses.dataclass
 class PromptReport:
-    """What a turn's last prompt build sent (#2811 S2c-3b): ``fallback`` when
-    the minimal fallback prompt replaced the assembled one (the budget
-    backstop here, or the provider context-length retry in ``generation``).
-    The fallback carries no outcome rule, so its turn is not counted."""
+    """What a turn's prompt builds sent (#2811 S2c-3b, #3411).
 
-    fallback: bool = False
+    ``fallback_reason`` is why the minimal fallback prompt replaced the last
+    build's assembled one: ``starvation`` or ``overflow`` (the budget
+    backstop here), ``context_length`` (the provider retry in
+    ``generation``), ``none`` when it did not. The fallback carries no
+    outcome rule, so its turn is not counted. ``allocation`` is the last
+    build's record, the prompt answered from; ``squeezed`` holds each section
+    any build squeezed, by cause, ``budget`` dominating."""
+
+    fallback_reason: str = "none"
+    allocation: Optional[PromptAllocation] = None
+    squeezed: Dict[str, str] = dataclasses.field(default_factory=dict)
+
+    @property
+    def fallback(self) -> bool:
+        return self.fallback_reason != "none"
+
+    def add_build(self, build: "_PromptBuild") -> None:
+        self.fallback_reason = build.fallback_reason
+        if build.record is None:
+            return
+        self.allocation = build.record
+        for section, cut in build.record.sections.items():
+            if self.squeezed.get(section) != "budget":
+                self.squeezed[section] = cut.cause
+
+    def turn_record(self) -> Optional[PromptAllocation]:
+        """The turn's record: the last build's, with the turn's fallback
+        reason and its worst cut over every build."""
+        if self.allocation is None:
+            return None
+        causes = set(self.squeezed.values())
+        worst = next((c for c in ("budget", "cap") if c in causes), "none")
+        return self.allocation.model_copy(
+            update={"fallback_reason": self.fallback_reason, "squeezed": worst}
+        )
+
+    def observe(self, case: Case) -> Optional[PromptAllocation]:
+        """Count the turn's allocation (#3411) and log it once, at INFO;
+        returns the record the turn history keeps."""
+        record = self.turn_record()
+        if record is None:
+            return None
+        band = turn_band(case.current_turn)
+        prompt_allocation_turns_total.labels(
+            turn_band=band, squeezed=record.squeezed
+        ).inc()
+        for section, cause in self.squeezed.items():
+            prompt_section_squeezed_total.labels(section=section, cause=cause).inc()
+        prompt_uncut_tokens.labels(turn_band=band).observe(record.uncut_tokens)
+        logger.info(
+            "prompt_allocation",
+            extra={
+                "case_id": case.case_id,
+                "turn": case.current_turn,
+                **record.model_dump(mode="json"),
+            },
+        )
+        return record
+
+
+@dataclasses.dataclass
+class _PromptBuild:
+    """One ``get_prompt_for_case`` call: each section ctx it built, with what
+    that build cut, and the record of the one it returned. Held beside the
+    ctx, never in it: the backstop counts every ctx value."""
+
+    by_ctx: Dict[int, tuple] = dataclasses.field(default_factory=dict)
+    fallback_reason: str = "none"
+    record: Optional[PromptAllocation] = None
+
+    def track(self, ctx: dict, allocation: SectionAllocation) -> dict:
+        self.by_ctx[id(ctx)] = (ctx, allocation)
+        return ctx
+
+    def finish(
+        self,
+        ctx: dict,
+        resolved,
+        total: int,
+        reason: str,
+        give_way: Dict[str, int],
+        count,
+    ) -> None:
+        """Record ``ctx``, the build the prompt was assembled from:
+        ``give_way`` holds the natural size of each reserved block the
+        backstop cut, by key; ``ctx`` holds what it cut it to."""
+        self.fallback_reason = reason
+        allocation = self.by_ctx[id(ctx)][1]
+        for key, natural in give_way.items():
+            size = count(ctx.get(key) or "")
+            allocation.offer(key, natural=natural, allotted=size, rendered=size)
+        self.record = PromptAllocation(
+            target_tokens=resolved.prompt_target,
+            hard_ceiling_tokens=resolved.prompt_budget,
+            used_tokens=total,
+            uncut_tokens=total + allocation.budget_shortfall(),
+            sections={
+                key: PromptSectionCut(
+                    natural=cut.natural, allotted=cut.allotted, cause=cut.cause
+                )
+                for key, cut in allocation.cuts.items()
+            },
+            journal_entries=allocation.journal_entries,
+            journal_omitted=dict(allocation.journal_omitted),
+        )
 
 
 # =============================================================================
@@ -568,9 +681,10 @@ def get_prompt_for_case(
         terminal_affordances: What a terminal Q&A turn offers below its reply
             (#1955), built from the suggestion list the engine attaches to it.
             The default offers nothing, so the prompt points at no suggestion.
-        prompt_report: When given, set on every build to whether the minimal
-            fallback replaced the assembled prompt, as ``kb_rendered`` is
-            refilled: the last build is the prompt the model answered from.
+        prompt_report: When given, updated by every build, as ``kb_rendered``
+            is refilled: why the minimal fallback replaced the assembled
+            prompt, and what the allocation cut (#3411). The last build is the
+            prompt the model answered from.
         gathered_results: The text of each result the tool loop's finding
             tools returned before tool calling failed: the non-tool
             fallback's rebuild carries them (#3253). The minimal fallback
@@ -594,11 +708,13 @@ def get_prompt_for_case(
     # return instead renders several candidates; every block of all of
     # them folds and reads the needs pool once.
     narration_fold = NarrationFold(case)
+    build = _PromptBuild()
 
     def _build_ctx(section_budget: Optional[int], **cap) -> dict:
         """Build the section ctx dict sized to *section_budget*; ``cap`` holds
         the lowered caps the backstop set (``_GIVE_WAY``, the message's)."""
-        return build_investigation_context(
+        allocation = SectionAllocation()
+        ctx = build_investigation_context(
             case,
             user_message,
             kb_results,
@@ -613,8 +729,10 @@ def get_prompt_for_case(
             kb_lookup=kb_lookup,
             narration_fold=narration_fold,
             gathered_results=gathered_results,
+            allocation=allocation,
             **cap,
         )
+        return build.track(ctx, allocation)
 
     rendered: Dict[str, str] = {}
 
@@ -763,12 +881,13 @@ def get_prompt_for_case(
         target_tokens=target_tokens,
         kb_lookup=kb_lookup,
         narration_fold=narration_fold,
+        build=build,
     )
     # The overflow/starvation backstop returned the minimal fallback in place
     # of the assembled prompt.
-    fell_back = prompt != rendered.get("prompt")
+    fell_back = build.fallback_reason != "none"
     if prompt_report is not None:
-        prompt_report.fallback = fell_back
+        prompt_report.add_build(build)
     if kb_rendered is not None and fell_back:
         # It carries no pushed KB context, only the lookup's verdict, which
         # names its candidates by title.
@@ -787,6 +906,7 @@ def _budgeted_prompt(
     target_tokens: Optional[int] = None,
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
+    build: Optional["_PromptBuild"] = None,
 ) -> str:
     """Whole-prompt token-budget accountant + overflow/starvation backstop.
 
@@ -843,6 +963,7 @@ def _budgeted_prompt(
         given_tools,
         kb_lookup=kb_lookup,
         narration_fold=narration_fold,
+        build=build,
     )
 
 
@@ -890,6 +1011,7 @@ def _assemble_allocated(
     given_tools,
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
+    build: Optional[_PromptBuild] = None,
 ) -> str:
     """Allocator assembly: template-aware section budget + backstop (§4/§6/§7).
 
@@ -897,8 +1019,16 @@ def _assemble_allocated(
     assembled prompt was built for: it replaces that prompt on the same call.
     It reads the assembly's record (``narration_fold``), so one assembly
     folds once, and a fold failure is counted once, whichever prompt it
-    returns.
+    returns. ``build``, when given, records the build the returned prompt was
+    assembled from (on a fallback, the one it replaced) and why it fell back
+    (#3411).
     """
+    give_way: Dict[str, int] = {}
+
+    def finish(ctx: dict, total: int, reason: str) -> None:
+        if build is not None:
+            build.finish(ctx, resolved, total, reason, give_way, count)
+
     target = resolved.prompt_target
     ceiling = resolved.prompt_budget  # None when window unknown
     # What a fallback from either arm below must fit: the hard ceiling when the
@@ -946,6 +1076,7 @@ def _assemble_allocated(
         # within what leaves min_viable, or to its marker when that is not
         # enough, for every build of this assembly, so it never moves the
         # fallback boundary.
+        give_way.setdefault(key, size)
         build_ctx = functools.partial(
             build_ctx, **{cap_kwarg: max(0, variable_room + size - min_viable)}
         )
@@ -964,10 +1095,12 @@ def _assemble_allocated(
     cut = cut_build(target) if variable_room < min_viable and keep > 0 else None
     if cut and user_message[: _FallbackCaps().user_message] in cut["user_message"]:
         build_ctx, ctx = cut_build, cut
+        give_way["user_message"] = message
         section_sum, reserve_tokens = _measure(ctx)
         prompt = render(ctx)
         total = count(prompt)
         variable_room = target - template_overhead - reserve_tokens - margin
+        prompt_overflow_actions_total.labels(action="message_gave_way").inc()
         logger.warning(
             "prompt_message_gave_way",
             extra={"case_id": case.case_id, "user_message_cap": keep},
@@ -995,6 +1128,7 @@ def _assemble_allocated(
                 "action": "minimal_fallback_prompt",
             },
         )
+        finish(ctx, total, "starvation")
         return fb
 
     # Re-size sections so the WHOLE prompt fits the target (template reserved) —
@@ -1037,7 +1171,9 @@ def _assemble_allocated(
                     "action": "minimal_fallback_prompt",
                 },
             )
+            finish(ctx, total, "overflow")
             return fb
+        prompt_overflow_actions_total.labels(action="trimmed").inc()
         logger.warning(
             "prompt_overflow_trimmed",
             extra={
@@ -1062,4 +1198,5 @@ def _assemble_allocated(
             "template_overhead": template_overhead,
         },
     )
+    finish(ctx, total, "none")
     return prompt

@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, List, Literal, Optional, get_args
+from typing import Any, Dict, List, Literal, Optional, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -215,6 +215,45 @@ MAX_SYSTEM_NOTICE_CHARS = 4000
 NOTICE_CUT_MARKER = "\n... [notice truncated]"
 
 
+class PromptSectionCut(BaseModel):
+    """A section the prompt build squeezed: its uncut size, its allotment,
+    and whether its own cap or the target's budget cut it (#3411)."""
+
+    natural: int
+    allotted: int
+    cause: str
+
+
+class PromptAllocation(BaseModel):
+    """How a turn's prompt fit its budget (#3411): the last build's sizes,
+    the prompt the model answered from. Telemetry only: never rendered into a
+    prompt and on no API schema. Plain types, no constraints: the record is
+    rebuilt on every case load, where a rejection would make the case
+    unloadable."""
+
+    target_tokens: int
+    hard_ceiling_tokens: Optional[int] = Field(
+        default=None, description="None when the model's window is unknown"
+    )
+    used_tokens: int = Field(description="The assembled prompt")
+    uncut_tokens: int = Field(
+        description="The assembled prompt plus what the budget withheld"
+    )
+    fallback_reason: str = Field(
+        default="none",
+        description="none | starvation | overflow | context_length",
+    )
+    squeezed: str = Field(
+        default="none",
+        description="Over every build of the turn: none | cap | budget",
+    )
+    sections: Dict[str, PromptSectionCut] = Field(default_factory=dict)
+    journal_entries: int = 0
+    journal_omitted: Dict[str, int] = Field(
+        default_factory=dict, description="Entries left out, by entry_type"
+    )
+
+
 class TurnProgress(BaseModel):
     """
     Record of what happened in one turn.
@@ -373,6 +412,14 @@ class TurnProgress(BaseModel):
         description="Agent state repair pattern detected this turn: "
         "hypothesis_anchoring, hypothesis_deadlock, exhausted, "
         "fix_failure_cycle, action_loop",
+    )
+
+    prompt_allocation: Optional[PromptAllocation] = Field(
+        default=None,
+        description=(
+            "How the turn's prompt fit its budget (#3411); None on a turn "
+            "that built no prompt and on a record from before it existed"
+        ),
     )
 
     validation_repairs: List[str] = Field(
