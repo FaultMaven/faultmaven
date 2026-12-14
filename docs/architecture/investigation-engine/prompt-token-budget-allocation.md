@@ -695,8 +695,9 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
   (`prompt_sizing_identity`); `/debug/llm-providers` surfaces the budget for
   the fallback chain's first provider.
 - Not counted: a question on a resolved or closed case, answered through its
-  own build (`terminal_turns.py`). Evidence's natural size leaves out the
-  per-item character cap and is a lower bound for the files uploaded this turn.
+  own build (`terminal_turns.py`). Evidence's natural size leaves out its fixed
+  item caps (the per-item character cap, the five most recent engine
+  inferences), which are not budget.
 
 ---
 
