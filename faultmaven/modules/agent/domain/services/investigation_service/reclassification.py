@@ -304,8 +304,8 @@ def _reclassified_collections(
         # Which is which is decided by comparing the stored triple against the
         # file row as it stood BEFORE this reclassification, rather than by
         # re-parsing the extract. Re-parsing would be the obvious way and it is
-        # wrong: ``extract_time_range_ts`` INVENTS the year for
-        # ``syslog_bsd_noyear`` from ``datetime.now()``, so the same bytes
+        # wrong: ``extract_time_range_ts`` INVENTS the year for a
+        # ``*_noyear`` source from ``datetime.now()``, so the same bytes
         # parse to a different instant on a different day. Measured — a row
         # written on 2026-12-10 from ``Dec 15 03:00:00`` stores 2025-12-15, and
         # re-parsing it on 2026-12-20 yields 2026-12-15: a 365-day jump on an

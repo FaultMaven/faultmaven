@@ -249,7 +249,7 @@ class PreprocessingResult(BaseModel):
             "Which timestamp-format pattern read the coverage end — "
             "how much the parse can be trusted, not just what it produced. "
             "``epoch_s``/``epoch_ms`` are bare-integer regexes that match "
-            "ordinary config values; ``syslog_bsd_noyear`` carries an invented "
+            "ordinary config values; a ``*_noyear`` name carries an invented "
             "year; a stamp name without ``_zoned`` is a wall clock in an unknown "
             "zone. Consumers that state the span as an absolute observation "
             "time need this to know whether they may. None when no pattern "

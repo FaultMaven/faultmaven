@@ -1,0 +1,185 @@
+"""The logs extractor reads a klog log (#3422).
+
+Kubernetes components and controller-runtime operators log in klog's format:
+``E1213 16:15:03.568834       1 controller.go:167] "msg" key="value"``. The
+level is the line's first letter, the stamp ``MMDD hh:mm:ss.uuuuuu`` has no
+year and no zone, and ``file:line]`` is the source location that logged it.
+The extractor read none of that: every line was its own template, the time
+range came from whatever ISO stamp the content held, a level letter was not a
+severity, and ``controller.go:167`` counted as a host and port.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from faultmaven.core.investigation.coverage_trust import (
+    is_inferred,
+    is_local,
+    is_vouched,
+)
+from faultmaven.modules.preprocessing.extractors.logs_extractor import (
+    LogsAndErrorsExtractor,
+    _normalize_template,
+)
+from faultmaven.modules.preprocessing.extractors.utils import (
+    _extract_timestamp_with_source,
+    extract_time_range,
+    extract_time_range_ts,
+    has_yearless_timestamps,
+)
+
+pytestmark = [pytest.mark.unit]
+
+PAD = "       1"
+
+
+def _klog(level: str, stamp: str, msg: str, where: str = "controller.go:167") -> str:
+    return f"{level}{stamp}{PAD} {where}] {msg}"
+
+
+ERR = _klog(
+    "E",
+    "1213 16:15:03.568834",
+    '"re-queuing item due to error processing" err="Failed to initialize Vault'
+    ' client: error logging in to vault-0.vault:8200"',
+)
+
+
+def _invented(month: int, day: int, hh: int, mm: int, ss: int) -> datetime:
+    """The year the parser invents: this year, or the last when that is ahead."""
+    now = datetime.now(tz=UTC)
+    dt = datetime(now.year, month, day, hh, mm, ss, tzinfo=UTC)
+    return dt.replace(year=now.year - 1) if dt > now else dt
+
+
+# --- the stamp ---------------------------------------------------------------
+
+
+def test_a_klog_header_reads_as_a_time_with_an_invented_year():
+    assert _extract_timestamp_with_source(ERR) == (
+        _invented(12, 13, 16, 15, 3),
+        "klog_noyear",
+    )
+
+
+def test_a_stamp_in_the_message_is_not_the_lines_time():
+    line = _klog("I", "1213 16:15:03.568834", 'cert notAfter="2026-12-14T02:05:49Z"')
+
+    assert _extract_timestamp_with_source(line)[1] == "klog_noyear"
+
+
+def test_behind_kubectl_timestamps_the_prefix_states_the_time():
+    line = "2026-12-14T04:10:03.581251Z " + ERR
+
+    assert _extract_timestamp_with_source(line)[1] == "iso8601_t"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "E1213 16:15:03.568834       1 re-queuing item",  # no file:line]
+        _klog("E", "1313 16:15:03.568834", "msg"),  # month 13
+        _klog("E", "1232 16:15:03.568834", "msg"),  # day 32
+        _klog("E", "1213 25:15:03.568834", "msg"),  # hour 25
+        _klog("X", "1213 16:15:03.568834", "msg"),  # not a level letter
+        "  " + ERR,  # not at the line's start
+    ],
+)
+def test_a_near_klog_line_is_not_read_as_one(line):
+    assert _extract_timestamp_with_source(line)[1] != "klog_noyear"
+
+
+def test_klog_noyear_is_a_local_time_with_an_invented_year():
+    assert is_inferred("klog_noyear") and is_local("klog_noyear")
+    assert not is_vouched("klog_noyear")
+
+
+# --- the time range ----------------------------------------------------------
+
+KLOG = "\n".join(
+    [
+        ERR,
+        _klog("I", "1213 18:00:00.000001", '"Syncing item" key="production/web"'),
+        _klog("E", "1214 04:10:03.581251", '"re-queuing item" err="denied"'),
+    ]
+)
+
+
+def test_a_klog_range_is_rendered_without_a_year():
+    assert extract_time_range(KLOG) == {
+        "Time range": "Dec 13 16:15:03 to Dec 14 04:10:03"
+    }
+    assert has_yearless_timestamps(KLOG) == (True, "E1213 16:15:03.568834")
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        _klog("E", "1214 04:10:03.581251", "msg"),
+        "Dec 14 04:10:03 host app[1]: msg",
+    ],
+)
+def test_no_span_joins_a_stated_year_to_an_invented_one(tail):
+    # A `kubectl describe` head (an ISO creation stamp), then a log whose
+    # stamps carry no year: a span between them would measure the guess.
+    content = "Creation Timestamp:  2026-02-04T00:52:56Z\n" + tail
+
+    first, last, source = extract_time_range_ts(content)
+
+    assert first is None
+    assert last == _invented(12, 14, 4, 10, 3)
+    assert is_inferred(source)
+    assert extract_time_range(content) == {"Time range": "Dec 14 04:10:03"}
+
+
+def test_a_span_of_one_year_class_is_joined_as_before():
+    content = "2026-02-04T00:52:56Z a\n2026-02-05T00:00:00Z b"
+
+    first, last, source = extract_time_range_ts(content)
+
+    assert (first.day, last.day, source) == (4, 5, "iso8601_t")
+
+
+# --- the extractor -----------------------------------------------------------
+
+
+def _errors(lines: list[str]) -> list[tuple[int, str]]:
+    found = LogsAndErrorsExtractor()._find_all_errors_with_severity(lines)
+    return [(e["line_idx"], e["keyword"]) for e in found]
+
+
+def test_the_level_letter_is_the_lines_severity():
+    lines = [
+        _klog("I", "1213 16:00:00.000001", '"retrying" err="error logging in"'),
+        _klog("E", "1213 16:00:01.000001", '"Failed to watch" reason="denied"'),
+        _klog("W", "1213 16:00:02.000001", '"slow sync"'),
+        _klog("F", "1213 16:00:03.000001", '"cannot start"'),
+    ]
+
+    assert _errors(lines) == [(1, "ERROR"), (2, "WARN"), (3, "FATAL")]
+
+
+def test_lines_differing_only_in_stamp_and_thread_share_a_template():
+    a = _klog("E", "1213 16:15:03.568834", '"re-queuing item"')
+    b = 'E1214 04:10:03.581251   42 controller.go:167] "re-queuing item"'
+
+    assert _normalize_template(a) == _normalize_template(b)
+    assert _normalize_template(a) == 'E controller.go:167] "re-queuing item"'
+
+
+def test_the_source_location_is_not_a_port():
+    result = LogsAndErrorsExtractor().extract(KLOG)
+
+    assert "8200: " in result.search_map
+    assert "167: " not in result.search_map
+
+
+def test_a_klog_log_is_one_template_with_its_range_and_severities():
+    result = LogsAndErrorsExtractor().extract(KLOG)
+
+    assert result.file_meta["severity"] == {"ERROR": 2}
+    assert result.file_meta["time_range"] == "Dec 13 16:15:03 to Dec 14 04:10:03"
+    assert "have no year" in result.file_extract

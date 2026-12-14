@@ -460,7 +460,26 @@ _ISO_ZONE = (
     rf"|(?:\+(?:0\d|1[0-4])|-(?:0\d|1[0-2]))(?![\d:.])|Z(?!\w)| ?{_ZONE_WORD})?"
 )
 _ISO = r"(?P<core>\d{4}-\d{2}-\d{2}%s\d{2}:\d{2}:\d{2})" + _ISO_ZONE
+# A klog line header (Kubernetes components, controller-runtime operators,
+# #3422): the severity letter, ``MMDD hh:mm:ss.uuuuuu``, the thread id and the
+# ``file:line]`` that logged it. klog writes no year and no zone.
+_KLOG = (
+    r"(?P<stamp>(?P<level>[IWEF])(?P<month>0[1-9]|1[0-2])(?P<day>0[1-9]|[12]\d|3[01]) "
+    r"(?P<time>(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)\.\d{6})\s+(?P<thread>\d+) "
+    r"[^\s:\]]+:\d+\]"
+)
+#: A klog header at a line's start, or after the RFC 3339 stamp
+#: ``kubectl logs --timestamps`` puts before it. The coverage pattern
+#: ``klog_noyear`` reads only the bare header: behind that prefix, the prefix's ISO stamp,
+#: which states a year and a zone, is the line's time.
+KLOG_HEADER = re.compile(
+    r"^(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}) )?" + _KLOG
+)
 _TS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    # First: it matches only a klog header at the line's start, so it never
+    # reads a line another pattern owns, and a stamp in the message after it
+    # (``notAfter="2026-…"``) is not the line's time.
+    ("klog_noyear", re.compile("^" + _KLOG)),
     ("iso8601_t", re.compile(_ISO % "T")),
     ("iso8601", re.compile(_ISO % " ")),
     # Android HealthApp / similar mobile-app logs (ISS-017):
@@ -790,6 +809,17 @@ def _extract_timestamp_with_source(
                 if dt > now:
                     dt = dt.replace(year=now.year - 1)
                 return _zoned(dt, zone, "syslog_bsd_noyear", not allow_stated_dates)
+            if name == "klog_noyear":
+                # No year in the header: invented as for ``syslog_bsd_noyear``
+                # (this year, or the last when that would be in the future),
+                # which the pattern's name says. No zone either.
+                hh, mm, ss = (int(x) for x in m.group("time").split(":"))
+                month, day = int(m.group("month")), int(m.group("day"))
+                now = datetime.now(tz=UTC)
+                dt = datetime(now.year, month, day, hh, mm, ss, tzinfo=UTC)
+                if dt > now:
+                    dt = dt.replace(year=now.year - 1)
+                return dt, name
             if name == "clf":
                 if read := _clf(m, not allow_stated_dates):
                     return read
@@ -876,14 +906,18 @@ def extract_timestamp(line: str) -> datetime | None:
 
 
 def has_yearless_timestamps(content: str) -> tuple[bool, str | None]:
-    """Return (is_yearless, sample_raw_timestamp) when leading timestamps are syslog BSD without year.
+    """Return (is_yearless, sample_raw_timestamp) when leading timestamps carry
+    no year: a syslog BSD stamp without one, or a klog header (#3422).
 
-    Checks only the first 20 non-empty lines for speed. Returns (False, None) when no
-    syslog_bsd timestamps are found (the file may use a format that always
-    includes a year, or no recognisable timestamps at all).
+    Checks only the first 20 lines for speed. Returns (False, None) when the
+    first such stamp states a year, or none is found (the file may use a format
+    that always includes a year, or no recognisable timestamps at all).
     """
-    syslog_pat = next(pat for name, pat in _TS_PATTERNS if name == "syslog_bsd")
+    patterns = dict(_TS_PATTERNS)
+    syslog_pat, klog_pat = patterns["syslog_bsd"], patterns["klog_noyear"]
     for line in content.split("\n")[:20]:
+        if k := klog_pat.match(line):
+            return True, k.group("stamp")
         m = syslog_pat.search(line)
         if m:
             is_yearless = m.group("year") is None
@@ -933,11 +967,14 @@ def extract_time_range_ts(
     for ``clf``'s exception (design spec §2.7) (one of ``iso8601_t``,
     ``iso8601``, ``healthapp``, ``syslog_bsd``, ``clf``, ``yymmdd``,
     ``yy_slash_mmdd``, ``epoch_ms``, ``epoch_s``, ``yyyy_slash_mmdd``, or
-    ``syslog_bsd_noyear`` for a year the parser supplied), with ``_zoned`` when
+    ``syslog_bsd_noyear`` for a year the parser supplied, or ``klog_noyear``,
+    which always supplies one), with ``_zoned`` when
     the observation path applies its stated zone, or ``None`` when none matched. It names the
     head's stamp, the tail's when the head has none. On the observation path it
     names the end's, the head's only when there is no end, and a start of
-    another zone or year class (``coverage_trust``) is not returned (#3341).
+    another zone or year class (``coverage_trust``) is not returned (#3341);
+    elsewhere a start of another year class only is not returned, and the end
+    is named (#3422).
     See ``CoverageMetadata.source`` in ``core/preprocessing/evidence_metadata.py``.
     """
 
@@ -1009,6 +1046,10 @@ def extract_time_range_ts(
         if _classes(source) != _classes(tail_src):
             first_ts = None
         source = tail_src
+    elif last_ts is not None and is_inferred(source) != is_inferred(tail_src):
+        # Nor does any span join a year the parser invented to one the stamp
+        # states: its length would be the guess (#3422). The end stands.
+        first_ts, source = None, tail_src
 
     # Meaningful coverage span requires both bounds. A single head
     # timestamp without a tail bound collapses to (ts, None, source);
@@ -1065,21 +1106,20 @@ def extract_time_range(content: str) -> dict[str, str]:
     ``datetime`` objects or the matched pattern name should call
     ``extract_time_range_ts`` directly.
 
-    When the source has yearless syslog BSD timestamps (e.g.,
-    ``"Jun 14 15:16:01"``) we omit the year from the output. The
-    underlying ``datetime`` objects do carry a synthetic year (the
+    When the stamps read carry no year (a yearless syslog BSD stamp, e.g.
+    ``"Jun 14 15:16:01"``, or a klog header) we omit the year from the
+    output. The underlying ``datetime`` objects do carry a synthetic year (the
     parser uses ``datetime.now().year`` as a fallback), but emitting
     that year as an ISO date misleads downstream consumers — the LLM
     treats the formatted string as a known fact even when accompanied
     by a hedge. Better to render the format that the source actually
     has.
     """
-    first_ts, last_ts, _ = extract_time_range_ts(content)
-    yearless, _ = has_yearless_timestamps(content)
-    fmt = "%b %d %H:%M:%S" if yearless else "%Y-%m-%d %H:%M:%S"
+    first_ts, last_ts, source = extract_time_range_ts(content)
+    fmt = "%b %d %H:%M:%S" if is_inferred(source) else "%Y-%m-%d %H:%M:%S"
 
     if first_ts and last_ts:
         return {"Time range": f"{first_ts.strftime(fmt)} to {last_ts.strftime(fmt)}"}
-    if first_ts:
-        return {"Time range": first_ts.strftime(fmt)}
+    if first_ts or last_ts:
+        return {"Time range": (first_ts or last_ts).strftime(fmt)}
     return {"Time range": "unknown"}

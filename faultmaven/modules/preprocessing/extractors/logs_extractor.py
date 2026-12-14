@@ -9,10 +9,12 @@ import json
 import re
 from collections import Counter
 
+from faultmaven.core.investigation.coverage_trust import is_inferred
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.sshd_auth import read_sshd_auth_line
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
+    KLOG_HEADER,
     PID_MAX,
     PORT_KEYWORD_RE,
     distinct_on_line,
@@ -59,17 +61,30 @@ _TPL_PID_BRACKET = re.compile(r"\[\d+\]")
 # collapse to the same template.
 _TPL_ANY_NUMBER = re.compile(r"\b\d+\b")
 
+#: The keyword a klog header's severity letter stands for (#3422).
+_KLOG_LEVELS = {"I": "INFO", "W": "WARN", "E": "ERROR", "F": "FATAL"}
+
+
+def _klog_template(line: str) -> str:
+    """A klog line without its stamp and thread id: its severity letter, then
+    the ``file:line]`` that logged it and the message. The line unchanged when
+    it carries no klog header."""
+    k = KLOG_HEADER.match(line)
+    if k is None:
+        return line
+    return f"{k.group('level')} {line[k.end('thread') :].lstrip()}"
+
 
 def _normalize_template(line: str) -> str:
     """Return the message-template of a log line with variable parts removed.
 
-    Strips timestamps, hex literals, and pure-digit brackets (PIDs), then
-    trims whitespace. Trailing numeric tokens are intentionally left intact:
+    Strips timestamps (a klog header's stamp and thread id included), hex
+    literals, and pure-digit brackets (PIDs), then trims whitespace. Trailing numeric tokens are intentionally left intact:
     they are often semantic (e.g. "error state 6" vs "error state 7") rather
     than variable process ordinals, so collapsing them would merge distinct
     templates.
     """
-    s = line.strip()
+    s = _klog_template(line.strip())
     s = _TPL_TS_APACHE.sub("", s)
     s = _TPL_TS_ISO.sub("", s)
     s = _TPL_TS_SYSLOG.sub("", s)
@@ -223,6 +238,10 @@ class LogsAndErrorsExtractor:
         prose like "to fix this error...") are ignored because they are
         almost always field labels or prose — not severity assertions.
 
+        A klog header states the line's level in its first letter (I, W, E,
+        F for INFO, WARN, ERROR, FATAL), and that letter decides, whatever
+        words the message holds (#3422).
+
         Weight-0 keywords (INFO/DEBUG/TRACE/VERBOSE) act as level anchors:
         when one is leftmost, the line is excluded from the error list
         regardless of any higher-severity keyword in the body. This prevents
@@ -243,6 +262,20 @@ class LogsAndErrorsExtractor:
         errors = []
 
         for idx, line in enumerate(lines):
+            if klog := KLOG_HEADER.match(line):
+                # A klog line states its severity in its first letter, and
+                # that letter, not a word in the message, is its level (#3422).
+                keyword = _KLOG_LEVELS[klog.group("level")]
+                if self.SEVERITY_WEIGHTS[keyword] > 0:
+                    errors.append(
+                        {
+                            "line_idx": idx,
+                            "line_text": line,
+                            "severity": self.SEVERITY_WEIGHTS[keyword],
+                            "keyword": keyword,
+                        }
+                    )
+                continue
             best_keyword: str | None = None
             best_pos = len(line) + 1
             best_severity = 0
@@ -293,6 +326,11 @@ class LogsAndErrorsExtractor:
         burst_errors = []
         for idx in range(start, end):
             line = lines[idx]
+            if klog := KLOG_HEADER.match(line):
+                # A klog line's level is its first letter (#3422).
+                if self.SEVERITY_WEIGHTS[_KLOG_LEVELS[klog.group("level")]]:
+                    burst_errors.append(idx)
+                continue
             # Check for any error keyword (skip weight-0 level anchors like INFO/DEBUG)
             for keyword, weight in self.SEVERITY_WEIGHTS.items():
                 if weight == 0:
@@ -1141,7 +1179,11 @@ class LogsAndErrorsExtractor:
                 user_all_counts[user] += 1
                 if is_error:
                     user_error_counts[user] += 1
-            for port_str in distinct_on_line(line, PORT_KEYWORD_RE, HOST_PORT_RE):
+            # A klog header ends in the ``file:line]`` that logged the line,
+            # a source location, not a host and port (#3422).
+            klog = KLOG_HEADER.match(line)
+            port_text = line[klog.end() :] if klog else line
+            for port_str in distinct_on_line(port_text, PORT_KEYWORD_RE, HOST_PORT_RE):
                 if is_port(port_str):
                     port_counts[port_str] += 1
             for pid_str in distinct_on_line(
@@ -1324,9 +1366,12 @@ class LogsAndErrorsExtractor:
         )
 
         # FILE SUMMARY — returned separately so extract() can place it in file_extract
-        first_ts, last_ts, _ = extract_time_range_ts(content)
+        first_ts, last_ts, source = extract_time_range_ts(content)
         tr = extract_time_range(content)
-        yearless_ts, sample_raw_ts = has_yearless_timestamps(content)
+        # Whether the range read carries an invented year, as the range is
+        # rendered; the sample comes from the content's first lines.
+        yearless_ts = is_inferred(source)
+        sample_raw_ts = has_yearless_timestamps(content)[1] if yearless_ts else None
         summary = self._build_summary(
             event_counts,
             ip_all_counts,

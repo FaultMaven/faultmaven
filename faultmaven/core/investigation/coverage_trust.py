@@ -67,9 +67,11 @@ ZONED_COVERAGE_SOURCES = frozenset(
 )
 LOCAL_COVERAGE_SOURCES = frozenset(
     {"iso8601_t", "iso8601", "healthapp", "syslog_bsd", "syslog_bsd_noyear"}
-    | {"yymmdd", "yy_slash_mmdd", "yyyy_slash_mmdd", "clf"}
+    | {"yymmdd", "yy_slash_mmdd", "yyyy_slash_mmdd", "clf", "klog_noyear"}
 )
-INFERRED_COVERAGE_SOURCES = frozenset({"syslog_bsd_noyear", "syslog_bsd_noyear_zoned"})
+INFERRED_COVERAGE_SOURCES = frozenset(
+    {"syslog_bsd_noyear", "syslog_bsd_noyear_zoned", "klog_noyear"}
+)
 VOUCHED_COVERAGE_SOURCES = ZONED_COVERAGE_SOURCES - INFERRED_COVERAGE_SOURCES
 
 

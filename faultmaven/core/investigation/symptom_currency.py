@@ -134,7 +134,7 @@ def _symptom_windows(case: "Case") -> list[tuple[datetime, datetime, object]]:
     A stated year only, zoned or local — stricter than the prompt, deliberately.
     The prompt can render an INFERRED instant with ``observed_basis`` and let the
     model weigh it; this function feeds a CURRENT/STALE classification
-    with nowhere to put a caveat. ``syslog_bsd_noyear``'s year comes from the
+    with nowhere to put a caveat. A ``*_noyear`` source's year comes from the
     wall clock, so its age can be wrong by a whole year — the one error size
     that flips that classification. Unrecorded provenance is likewise not
     counted: a span nobody vouched for cannot establish the symptom was seen
