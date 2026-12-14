@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import pytest
 
+from faultmaven.core.investigation.cause_assurance import terminal_floor
 from faultmaven.core.investigation.milestone_engine.cause_state import (
     _recompute_cause_state_from_chain,
 )
-from faultmaven.core.investigation.cause_assurance import terminal_floor
 from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
 from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
     _build_causal_graph_block,
