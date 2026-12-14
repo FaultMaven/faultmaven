@@ -518,6 +518,11 @@ def upgrade() -> None:
         batch_op.alter_column("review_state", existing_type=sa.String(20), nullable=False)
 ```
 
+Pods on the previous image keep reading and writing after a revision has run:
+the API rolls, and Alembic never runs a revision again. So prefer adding a key
+to changing the shape of a stored value. Where a value must change, the old
+write must fail loudly and be retried, as `007`'s CHECK does.
+
 ### 6. Back up before production migrations
 
 ```bash
