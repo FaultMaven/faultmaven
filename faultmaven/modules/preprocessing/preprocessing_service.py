@@ -267,7 +267,9 @@ def _truncate(value: str, limit: int) -> str:
     return value[: max(0, limit - 1)] + "…"
 
 
-def _build_content_preview(filename: str, content: str) -> Optional[str]:
+def _build_content_preview(
+    filename: str, content: str, total_lines: int
+) -> Optional[str]:
     """Build a small orienting preview for the classification_failed placeholder.
 
     The preview is what lets the agent answer "what columns / structure did
@@ -276,7 +278,10 @@ def _build_content_preview(filename: str, content: str) -> Optional[str]:
 
     For CSV/TSV files: emits an explicit ``Columns:`` line followed by up to
     two sample data rows. For other text inputs: emits a ``Preview:`` block
-    with the first 2-3 non-empty lines.
+    with the first 2-3 non-empty lines, saying they are the first of
+    ``total_lines``, the upload's own count: three lines alone read as the
+    whole upload, and a paste holding two outputs looked like its first
+    (#3422).
 
     Returns ``None`` for empty / whitespace-only content (the UNANALYZABLE
     branch handles that case separately and shouldn't carry a preview).
@@ -328,7 +333,10 @@ def _build_content_preview(filename: str, content: str) -> Optional[str]:
     if not text_lines:
         return None
     preview_lines = text_lines[:_PREVIEW_MAX_LINES_TEXT]
-    return "Preview:\n" + "\n".join(preview_lines)
+    return (
+        f"Preview: the first {len(preview_lines)} of {total_lines} lines\n"
+        + "\n".join(preview_lines)
+    )
 
 
 # Data types where a bare integer is not a timestamp. ``epoch_s`` matches
@@ -874,7 +882,9 @@ class PreprocessingService:
                         kept_upload, content, MAX_STORED_EXTRACT_CHARS, redact=True
                     )
                 )[0]
-            preview_block = _build_content_preview(filename, previewed)
+            preview_block = _build_content_preview(
+                filename, previewed, _line_count(content)
+            )
             # This text is not internal: it lands on ``summary`` and
             # ``structural_index``, so it is rendered into <summary> and
             # <file_extract> for the model AND appended verbatim to
