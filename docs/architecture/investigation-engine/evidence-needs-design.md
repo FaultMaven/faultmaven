@@ -592,19 +592,14 @@ calls. See §10.4.
 | Problem statement revised (re-confirmed) or found a false alarm | The **engine** supersedes every PENDING / PARTIALLY_MET symptom need (`problem_status._supersede_symptom_needs`): they asked for evidence of a statement that no longer stands. The LLM adds needs for the revised statement |
 | Mitigation applied | LLM re-checks the confirmed `SYMPTOM_EVIDENCE` rows (the re-verification checklist, §8.4) by attempting to extract `SYMPTOM_ABSENCE_EVIDENCE`; absence row stands alone vs. the problem statement. Any FULFILLED need keeps its status |
 | Solution applied | LLM re-checks confirmed `CAUSAL_EVIDENCE` rows by attempting to extract `CAUSAL_ABSENCE_EVIDENCE` (stand-alone audit row — not linked to a hypothesis; a fix confirms the cause), and refreshes symptom-absence |
-| LLM judges a need irrelevant | LLM emits update: status → `SUPERSEDED` (any time), except on a declared wall with a live motivator (below) |
+| LLM judges a need irrelevant | LLM emits update: status → `SUPERSEDED` (any time) |
 | Engine-inferred need not surfaced for `_INFERRED_NEED_SILENCE_TURNS` turns | Engine supersedes it (`sweep_silent_inferred_needs`), unless it is a declared wall with a motivator (below) |
 
 **A declared wall ends only on its own terms (#3413).** A causal need the
 model declared `UNOBTAINABLE` and tied to at least one hypothesis stays
-outstanding and walled until data fulfils it, the model revises the
-declaration, or every motivator goes terminal (§7.4)
-(`EvidenceNeed.is_motivated_wall`). The silence sweep skips it, and a model
-supersede leaves it outstanding with a `validation_repairs` note: replayed
-live on stored refusal turns, the model walled a refused need and superseded
-it a turn later ("the reporter can't obtain it"), which revoked the wall it
-had just declared. A supersede that also revokes the declaration goes
-through. Surfacing withholds a walled need, so its silence carries no
+outstanding and walled until data fulfils it, the model revises or
+supersedes it, or every motivator goes terminal (§7.4). The silence sweep
+skips it. Surfacing withholds a walled need, so its silence carries no
 signal, and a sweep would revoke the wall: the verification-status rollup
 and the close record would lose it, and the next repeat of the refused ask
 would mint a fresh need that reaches the user again. An inferred wall with

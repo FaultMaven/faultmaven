@@ -279,20 +279,6 @@ class EvidenceNeed(BaseModel):
         return self.state in (NeedState.PENDING, NeedState.PARTIALLY_MET)
 
     @property
-    def is_motivated_wall(self) -> bool:
-        """A declared wall (``obtainability == UNOBTAINABLE``) that still
-        separates a candidate: it carries at least one motivating hypothesis.
-
-        Such a wall ends only by fulfilment, by a revision of the declaration,
-        or when every motivator goes terminal (the terminal-hypothesis sweep
-        empties the list and supersedes the need). Neither the silence sweep
-        nor a model supersede ends it (#3413).
-        """
-        return self.obtainability == NeedObtainability.UNOBTAINABLE and bool(
-            self.motivating_hypothesis_ids
-        )
-
-    @property
     def times_surfaced(self) -> int:
         """How many distinct turns this need has been asked for."""
         return len(self.surfaced_turns)

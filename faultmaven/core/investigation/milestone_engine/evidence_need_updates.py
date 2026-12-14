@@ -321,25 +321,6 @@ def _apply_evidence_need_updates(
                 f"Demoted FULFILLED→PARTIALLY_MET on need {target.need_id} "
                 f"(all fulfilling_evidence_ids dropped as dangling)"
             )
-        # Obtainability (§5.3): opt-in model declaration, scoped to
-        # causal_verification (symptom declarations are out of scope). Applied
-        # before the state so a supersede is judged against the declaration
-        # this same update makes.
-        _declared_obtainability = getattr(update, "obtainability", None)
-        if _declared_obtainability is not None and (
-            target.purpose == NeedPurpose.CAUSAL_VERIFICATION
-        ):
-            target.obtainability = _declared_obtainability
-        # A supersede does not end a motivated wall (#3413): superseding it
-        # would revoke the declaration and drop it from the verification-status
-        # rollup and the close record, though the user's refusal still stands.
-        # The need stays outstanding and walled; surfacing already withholds it.
-        if effective_status == NeedState.SUPERSEDED and target.is_motivated_wall:
-            metadata.setdefault("validation_repairs", []).append(
-                f"Kept need {target.need_id} outstanding: a supersede does not "
-                f"end a declared wall while a motivating hypothesis is live"
-            )
-            effective_status = None
         if effective_status is not None:
             target.state = effective_status
         if effective_status == NeedState.SUPERSEDED:
@@ -347,11 +328,20 @@ def _apply_evidence_need_updates(
         elif effective_status is not None and effective_status != NeedState.SUPERSEDED:
             # Clearing superseded_reason on non-SUPERSEDED transition
             target.superseded_reason = None
-        # Auto-revoke on terminal state (§5.3) — centralized invariant.
+        # Obtainability (§5.3): opt-in model declaration, scoped to
+        # causal_verification (symptom declarations are out of scope).
         # ``validate_assignment`` is off on EvidenceNeed, so the model
-        # validator's auto-revoke does not fire on in-place mutation — apply
-        # the same rule here: reset to UNKNOWN when the need reaches a terminal
-        # state (the question is moot).
+        # validator's auto-revoke does not fire on in-place mutation —
+        # apply the same rule here: reset to UNKNOWN when the need reaches a
+        # terminal state (the question is moot). The rollup only reads
+        # outstanding causal needs, so this is belt-and-suspenders for a
+        # clean record rather than the correctness guarantee.
+        _declared_obtainability = getattr(update, "obtainability", None)
+        if _declared_obtainability is not None and (
+            target.purpose == NeedPurpose.CAUSAL_VERIFICATION
+        ):
+            target.obtainability = _declared_obtainability
+        # Auto-revoke on terminal state (§5.3) — centralized invariant.
         target.revoke_obtainability_if_terminal()
         target.updated_at = datetime.now(UTC)
         if target.need_id not in metadata["evidence_needs_updated"]:

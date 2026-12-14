@@ -110,6 +110,7 @@ from faultmaven.core.investigation.narration.codes import DECISIONS_KEY, OfferCo
 from faultmaven.modules.case.contracts import (
     CaseState,
     EvidenceNeed,
+    NeedObtainability,
     NeedPriority,
     NeedPurpose,
     NeedState,
@@ -629,9 +630,8 @@ def sweep_silent_inferred_needs(case: Case, current_turn: int) -> int:
     the wall (``revoke_obtainability_if_terminal``), drop it from the
     verification-status rollup and the close record, and let the next repeat of
     the refused ask mint a fresh need that reaches the user again. Such a wall
-    ends by fulfilment, by the model's revision of the declaration, or when
-    every motivator goes terminal (``_sweep_needs_for_terminal_hypotheses``);
-    a model supersede does not end it either (``EvidenceNeed.is_motivated_wall``). A wall
+    ends by fulfilment, by the model's own revision or supersede, or when every
+    motivator goes terminal (``_sweep_needs_for_terminal_hypotheses``). A wall
     with no motivator is in no candidate's rollup and has no terminator, so it
     is swept like any silent inferred need. The close record reads any
     outstanding UNOBTAINABLE causal need, so such a wall appears there only
@@ -663,7 +663,10 @@ def sweep_silent_inferred_needs(case: Case, current_turn: int) -> int:
     for need in case.evidence_needs:
         if not need.engine_inferred or not need.is_outstanding:
             continue
-        if need.is_motivated_wall:
+        if (
+            need.obtainability == NeedObtainability.UNOBTAINABLE
+            and need.motivating_hypothesis_ids
+        ):
             continue
         last = need.last_surfaced_turn
         if last is None or current_turn - last < _INFERRED_NEED_SILENCE_TURNS:
