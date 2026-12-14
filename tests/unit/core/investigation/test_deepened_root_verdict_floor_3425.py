@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import pytest
 
-from faultmaven.core.investigation.causal_graph.pruning import attach_root
 from faultmaven.core.investigation.cause_assurance import terminal_floor
 from faultmaven.core.investigation.milestone_engine.cause_state import (
     _recompute_cause_state_from_chain,
@@ -83,7 +82,8 @@ def test_a_deepened_root_may_cite_the_rows_since_the_root_it_deepens():
     ttl = _row(case, 5, "secret_id_ttl=2160h; no later secret_id issued")
     meta = _reroot(case, hyp, [ttl], produces=root.node_id)
     new = _new_root(case, hyp)
-    assert root.metadata["deepened_to"] == [new.node_id]
+    assert root.metadata["deepened_to"] == new.node_id
+    assert new.metadata["deepened_from"] == [root.node_id]
     assert new.root_terminal is True
     assert new.metadata["root_terminal_evidence_ids"] == [ttl]
     # The stored first attach does not move: the cause leg reads it.
@@ -127,6 +127,7 @@ def test_a_move_to_another_chain_keeps_its_own_floor():
     meta = _reroot(case, hyp, [ttl], produces=problem.node_id)
     new = _new_root(case, hyp)
     assert "deepened_to" not in root.metadata
+    assert "deepened_from" not in new.metadata
     assert terminal_floor(case, new) == 6
     assert new.root_terminal is not True
     assert f"was posited (turn 6)" in "\n".join(narrated(case, meta))
@@ -157,7 +158,8 @@ def test_a_deepening_of_a_deepening_reaches_the_first_root():
     ttl = _row(case, 5, "secret_id_ttl=2160h; no later secret_id issued")
     _reroot(case, hyp, [ttl], produces=middle.node_id, turn=8, statement=top)
     new = _new_root(case, hyp, top)
-    assert middle.metadata["deepened_to"] == [new.node_id]
+    assert middle.metadata["deepened_to"] == new.node_id
+    assert new.metadata["deepened_from"] == [middle.node_id]
     assert terminal_floor(case, new) == _ATTACH
     assert new.metadata["root_terminal_evidence_ids"] == [ttl]
 
@@ -198,7 +200,8 @@ def test_the_held_note_ends_its_exit_before_the_next_note():
 def test_a_root_deepened_twice_keeps_both_lineages():
     """The designed hand-off: a root one hypothesis deepened past becomes
     another's root, and that hypothesis deepens it again. Both new roots keep
-    the floor of the root they deepen; a scalar ``deepened_to`` lost the first."""
+    the floor of the root they deepen: the second deepening overwrites the old
+    root's ``deepened_to``, and each new root's ``deepened_from`` keeps its edge."""
     case, root, hyp = _d6_case()
     _reroot(case, hyp, [], produces=root.node_id, statement="B: issued once")
     b = _new_root(case, hyp, "B: issued once")
@@ -216,7 +219,8 @@ def test_a_root_deepened_twice_keeps_both_lineages():
     assert h2.root_node_id == root.node_id, "premise: H2 anchors on the old root"
     _reroot(case, h2, [], produces=root.node_id, turn=9, statement="C: no rotation")
     c = _new_root(case, h2, "C: no rotation")
-    assert root.metadata["deepened_to"] == [b.node_id, c.node_id]
+    assert root.metadata["deepened_to"] == c.node_id
+    assert b.metadata["deepened_from"] == c.metadata["deepened_from"] == [root.node_id]
     assert terminal_floor(case, b) == terminal_floor(case, c) == _ATTACH
     case.current_turn = 10
     row = _row(case, 5, "secret_id_ttl=2160h; no later secret_id issued")
@@ -251,22 +255,18 @@ def test_the_older_row_from_a_re_read_source_still_does_not_count_alone():
     assert f"Root {root.node_id} {_REFUSED}" in "\n".join(narrated(case, meta))
 
 
-def test_a_string_an_older_pod_wrote_becomes_a_list_on_the_next_deepening():
-    """A pod on the previous image, serving during the rollout after revision
-    027, writes a string; the next deepening of that root keeps it, in a list."""
-    case, root, hyp = _d6_case()
-    root.metadata["deepened_to"] = "cn_old"
-    _reroot(case, hyp, [], produces=root.node_id)
-    new = _new_root(case, hyp)
-    assert root.metadata["deepened_to"] == ["cn_old", new.node_id]
-
-
-def test_a_string_naming_the_new_root_becomes_that_one_entry():
+def test_a_deepening_recorded_by_deepened_to_alone_still_widens_the_floor():
+    """A deepening stored before ``deepened_from`` existed, or recorded by a
+    pod on the previous image mid-rollout, carries only ``deepened_to``."""
     case, root, hyp = _d6_case()
     _reroot(case, hyp, [], produces=root.node_id)
     new = _new_root(case, hyp)
-    path = list(hyp.path)
-    root.metadata["deepened_to"] = new.node_id
-    hyp.root_node_id = root.node_id
-    attach_root(case, hyp, new.node_id, path, 7)
-    assert root.metadata["deepened_to"] == [new.node_id]
+    del new.metadata["deepened_from"]
+    assert terminal_floor(case, new) == _ATTACH
+
+
+def test_deepened_to_keeps_its_stored_shape():
+    """A previous-image pod reads ``deepened_to`` as one id during a rollout."""
+    case, root, hyp = _d6_case()
+    _reroot(case, hyp, [], produces=root.node_id)
+    assert isinstance(root.metadata["deepened_to"], str)

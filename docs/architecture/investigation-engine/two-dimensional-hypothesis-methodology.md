@@ -1218,9 +1218,10 @@ records only what it can substantiate:
   move, save once on a root last attached before #2036 or never attached),
   then the problem seen gone, then seen present, up to and including the
   first attempt's execution turn. The relapse binds to the confirmation
-  roots and to every root deepened into one of them (`deepened_to`, a list,
-  transitively, written by the one attach writer for a re-root and an orphan
-  adoption alike), so deepening the cause does not re-scope window 0: the
+  roots and to every root deepened into one of them (`deepened_to` on the
+  old root, `deepened_from` on the new, transitively, both written by the one
+  attach writer for a re-root and an orphan adoption alike), so deepening
+  the cause does not re-scope window 0: the
   relapse stands until a dated fix (#2036 D2.3). Persistence with
   no such relief fails nothing, since there a causal_absence row is as likely
   a diagnosis-time exclusion ("DNS ruled out") as a fix's outcome, and window

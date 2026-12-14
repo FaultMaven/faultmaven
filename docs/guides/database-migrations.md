@@ -518,14 +518,6 @@ def upgrade() -> None:
         batch_op.alter_column("review_state", existing_type=sa.String(20), nullable=False)
 ```
 
-Pods on the previous image keep serving after a revision has run: the API
-rolls, and Alembic never runs a revision again. So a data revision must be
-safe under a writer that still writes the old shape. Either the new code
-tolerates what such a writer leaves, at the one place it would break (as
-`027_deepened_to_is_a_list`'s attach writer does), or the old write fails
-loudly and is retried (as `007`'s CHECK does). The revision's docstring states
-what that writer leaves; it does not ask for a Recreate rollout.
-
 ### 6. Back up before production migrations
 
 ```bash

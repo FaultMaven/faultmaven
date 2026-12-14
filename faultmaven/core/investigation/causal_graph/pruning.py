@@ -83,9 +83,11 @@ def attach_root(
     attached before it was recorded keeps its last attach as the first
     (#2501). Re-rooting past the old root (the new path runs through it)
     says a cause sits above that node: clause b fails for it, whatever was
-    recorded before, and ``deepened_to`` lists the roots it was deepened to,
-    in order (a list: another hypothesis may later take the old root and
-    deepen it again, #3425), so a relapse observed on it still fails window 0. A move to another
+    recorded before, and ``deepened_to`` names the root it was deepened to,
+    so a relapse observed on it still fails window 0. The new root lists the
+    old in ``deepened_from``, appended and never removed: a root one
+    hypothesis deepened past can become another's and be deepened again,
+    which overwrites ``deepened_to`` (#3425). A move to another
     chain says nothing about the old root."""
     old_root = hyp.root_node_id
     hyp.root_node_id = root_id
@@ -100,11 +102,10 @@ def attach_root(
     stale = case.causal_nodes.get(old_root) if old_root else None
     if stale is not None and stale.node_type == NodeType.ROOT and old_root in path:
         stale.record_root_terminal(False, None, turn)
-        deepened = stale.metadata.setdefault("deepened_to", [])
-        if isinstance(deepened, str):  # a pod on the previous image, mid-rollout
-            deepened = stale.metadata["deepened_to"] = [deepened]
-        if root_id not in deepened:
-            deepened.append(root_id)
+        stale.metadata["deepened_to"] = root_id
+        lineage = attached.setdefault("deepened_from", [])
+        if old_root not in lineage:
+            lineage.append(old_root)
 
 
 def _hypothesis_lacks_real_chain(hyp: "Hypothesis") -> bool:

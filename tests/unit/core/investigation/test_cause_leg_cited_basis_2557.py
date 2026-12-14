@@ -187,7 +187,7 @@ def _mirror(*, cited=True):
     for old, new in ((cert, secret), (secret, final)):
         # As the attach writer records a re-root past a root (pruning).
         old.record_root_terminal(False, None, 4)
-        old.metadata["deepened_to"] = [new.node_id]
+        old.metadata["deepened_to"] = new.node_id
     _recompute_at(case, 5)
     assert case.progress.cause_state == CauseState.IDENTIFIED, "premise"
     if not cited:

@@ -2212,21 +2212,33 @@ def fix_windows(
 
 
 def _with_deepened_from(case: "Case", roots) -> frozenset:
-    """``roots`` plus every root deepened into one of them, transitively: the
-    attach writer lists in ``deepened_to`` the roots a root was re-rooted past
-    onto (``causal_graph.pruning.attach_root``, #2036 D2.3; a list, #3425)."""
+    """``roots`` plus every root deepened into one of them, transitively. The
+    attach writer records each deepening at both ends
+    (``causal_graph.pruning.attach_root``): ``deepened_to`` on the old root
+    (#2036 D2.3), which a later deepening of it overwrites, and
+    ``deepened_from`` on the new root, which nothing overwrites (#3425); an
+    edge either end records counts."""
     nodes = getattr(case, "causal_nodes", None) or {}
+
+    def meta(node) -> dict:
+        return getattr(node, "metadata", None) or {}
+
     out, frontier = set(roots), set(roots)
     while frontier:
-        frontier = {
+        older = {
             node_id
             for node_id, node in nodes.items()
-            if node_id not in out
-            and not frontier.isdisjoint(
-                (getattr(node, "metadata", None) or {}).get("deepened_to") or ()
-            )
+            if node_id not in out and meta(node).get("deepened_to") in frontier
         }
-        out |= frontier
+        older |= {
+            node_id
+            for root in frontier
+            if root in nodes
+            for node_id in meta(nodes[root]).get("deepened_from") or ()
+            if node_id not in out and node_id in nodes
+        }
+        out |= older
+        frontier = older
     return frozenset(out)
 
 

@@ -48,7 +48,7 @@ TEST_DB = os.path.join(os.environ[TEST_DATA_ROOT_ENV], "test_migration.db")
 # assertions below reverse the whole schema with "downgrade base" and each
 # additive revision is stepped over on its own.
 #: 026_scrub_convert_receipt_bodies
-HEAD_REVISION = "3567bc1b6516"  # pragma: allowlist secret
+HEAD_REVISION = "4492ab088c62"  # pragma: allowlist secret
 #: The baseline, which every additive revision parents onto.
 BASELINE_REVISION = "a1e0c17bd001"  # 001_enterprise_baseline
 #: The first additive revision.
@@ -122,8 +122,6 @@ ADMIN_CASE_METADATA_DISPOSED_REVISION = "45970adab01d"  # pragma: allowlist secr
 #: ``026_scrub_convert_receipt_bodies``: every convert receipt's body becomes its
 #: job id only, dropping the drafts' text stored before contract 15.3.0 (#2452).
 SCRUB_CONVERT_RECEIPT_BODIES_REVISION = "4492ab088c62"  # pragma: allowlist secret
-#: ``027_deepened_to_is_a_list`` (#3425).
-DEEPENED_TO_IS_A_LIST_REVISION = "3567bc1b6516"  # pragma: allowlist secret
 #: The tables 002_llm_usage_ledger adds (#640).
 LLM_USAGE_TABLES = ["llm_turn_spend", "llm_usage_daily"]
 
@@ -4454,102 +4452,6 @@ class TestScrubConvertReceiptBodiesRevision:
         )
         assert down.returncode == 0, down.stderr
         assert "kb_request_receipts" not in down.stdout, down.stdout
-
-
-class TestDeepenedToIsAListRevision:
-    """027 rewrites a stored string ``deepened_to`` in ``causal_nodes.metadata``
-    to a one-element list, the shape the attach writer appends to since #3425;
-    a list, or a node without the key, is not touched. The downgrade leaves
-    each list's last entry."""
-
-    NODES = {
-        "cn_scalar": {"deepened_to": "cn_b", "root_first_attached_turn": 4},
-        "cn_list": {"deepened_to": ["cn_b", "cn_c"]},
-        "cn_none": {"root_first_attached_turn": 2},
-    }
-
-    def _seed(self) -> None:
-        conn = sqlite3.connect(TEST_DB)
-        try:
-            (enterprise,) = conn.execute(
-                "SELECT enterprise_id FROM enterprises LIMIT 1"
-            ).fetchone()
-            conn.execute(
-                "INSERT INTO users (user_id, enterprise_id, username, email, "
-                "display_name, created_at, updated_at) VALUES ('u1', ?, 'u1', "
-                "'u1@example.com', 'U One', datetime('now'), datetime('now'))",
-                (enterprise,),
-            )
-            conn.execute(
-                "INSERT INTO cases (case_id, enterprise_id, user_id, title, "
-                "created_at, updated_at) VALUES ('case_1', ?, 'u1', 't', "
-                "datetime('now'), datetime('now'))",
-                (enterprise,),
-            )
-            for node_id, metadata in self.NODES.items():
-                conn.execute(
-                    "INSERT INTO causal_nodes (node_id, enterprise_id, case_id, "
-                    "statement, node_type, metadata) "
-                    "VALUES (?, ?, 'case_1', 's', 'root', ?)",
-                    (node_id, enterprise, json.dumps(metadata)),
-                )
-            conn.commit()
-        finally:
-            conn.close()
-
-    @staticmethod
-    def _metadata() -> dict:
-        return {
-            node_id: json.loads(metadata)
-            for node_id, metadata in query_rows(
-                TEST_DB, "SELECT node_id, metadata FROM causal_nodes"
-            )
-        }
-
-    def test_a_string_becomes_a_one_element_list_and_back(
-        self, clean_database, database_url
-    ):
-        prepare_database(SCRUB_CONVERT_RECEIPT_BODIES_REVISION, database_url)
-        self._seed()
-        assert self._metadata() == self.NODES, "positive control"
-
-        result = run_alembic(f"upgrade {DEEPENED_TO_IS_A_LIST_REVISION}", database_url)
-        assert result.returncode == 0, result.stderr
-        assert "027: rewrote 1 node(s) to a list" in result.stderr
-        upgraded = self._metadata()
-        assert upgraded == {
-            **self.NODES,
-            "cn_scalar": {"deepened_to": ["cn_b"], "root_first_attached_turn": 4},
-        }
-
-        result = run_alembic(
-            f"downgrade {SCRUB_CONVERT_RECEIPT_BODIES_REVISION}", database_url
-        )
-        assert result.returncode == 0, result.stderr
-        assert self._metadata() == {
-            **self.NODES,
-            "cn_list": {"deepened_to": "cn_c"},
-        }
-
-        result = run_alembic(f"upgrade {DEEPENED_TO_IS_A_LIST_REVISION}", database_url)
-        assert result.returncode == 0, result.stderr
-        assert self._metadata()["cn_scalar"] == upgraded["cn_scalar"]
-
-    def test_the_postgresql_script_runs_under_row_security_off(self):
-        pg = "postgresql://offline@localhost/offline"
-        for step in (
-            f"upgrade {SCRUB_CONVERT_RECEIPT_BODIES_REVISION}:"
-            f"{DEEPENED_TO_IS_A_LIST_REVISION}",
-            f"downgrade {DEEPENED_TO_IS_A_LIST_REVISION}:"
-            f"{SCRUB_CONVERT_RECEIPT_BODIES_REVISION}",
-        ):
-            out = run_alembic(f"{step} --sql", pg)
-            assert out.returncode == 0, out.stderr
-            sql = out.stdout
-            off = sql.index("SET LOCAL row_security = off;")
-            update = sql.index("UPDATE causal_nodes SET metadata = jsonb_set(")
-            restored = sql.index("SET LOCAL row_security TO DEFAULT;")
-            assert off < update < restored, sql
 
 
 class TestRbacSeed:
