@@ -230,8 +230,10 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
 
 def relief_declined_line(case: Case) -> str:
     """RELIEF DECLINED, from the record (#3332), while a decline is on it, no
-    relief offer awaits an answer and the mitigation is not accepted; else
-    "". Names the offer declined at that turn, when one was, by its bounded
+    relief offer awaits an answer, the mitigation is not accepted and no offer
+    was answered unavailable after it (that answered a re-offer the user did
+    not decline: the later answer governs, #3425); else "". Names the offer
+    declined at that turn, when one was, by its bounded
     description, and by its turn when that is not after the decline's: a
     replay mints at the confirmation turn (#3336)."""
     turn = case.progress.relief_declined_in_turn
@@ -241,6 +243,7 @@ def relief_declined_line(case: Case) -> str:
         turn is None
         or (record is not None and record.accepted)
         or any(awaits_answer(a) for a in offers)
+        or any((a.unavailable_in_turn or 0) > turn for a in offers)
     ):
         return ""
     line = f"RELIEF DECLINED: the user declined relief at turn {turn}"
@@ -254,6 +257,50 @@ def relief_declined_line(case: Case) -> str:
         )
         line += f", the relief offered{at}: {text}"
     return line
+
+
+#: The relief answer's cue (#3425), under a displayed relief offer only: the
+#: one place the instruction renders, so turns with no relief offer pending
+#: carry none of it. RELIEF UNAVAILABLE carries its durable half.
+_IF_UNAVAILABLE = (
+    "IF_UNAVAILABLE: when the user says they cannot carry this relief out, or "
+    "cannot tell whether it is possible, set relief to unavailable. That is not "
+    "a decline, and not yet having done it is not unavailable. The offer then "
+    "no longer awaits an answer, and a different relief the user can act on "
+    "may be offered in the same response.\n"
+)
+
+
+def relief_unavailable_line(case: Case) -> str:
+    """RELIEF UNAVAILABLE, from the record (#3425): each relief offer the user
+    said they cannot carry out, by its bounded description and turn, so it is
+    not offered again; "" when there is none or the mitigation is accepted.
+    It says a different relief may still be offered only when no decline is
+    on the record after the newest of them: a later decline governs."""
+    record = case.progress.mitigation
+    offers = [
+        a
+        for a in case.proposed_actions or []
+        if is_relief_offer(a) and a.unavailable_in_turn is not None
+    ]
+    if not offers or (record is not None and record.accepted):
+        return ""
+    named = "; ".join(
+        f"said at turn {a.unavailable_in_turn}: "
+        f"{' '.join(a.description.split())[:200]}"
+        for a in offers
+    )
+    declined = case.progress.relief_declined_in_turn
+    newest = max(a.unavailable_in_turn for a in offers)
+    may = (
+        ""
+        if declined is not None and declined > newest
+        else "; a different relief the user can act on may still be offered"
+    )
+    return (
+        "RELIEF UNAVAILABLE: the user cannot carry out this relief, so do not "
+        f"offer it again{may}: {named}"
+    )
 
 
 def held_relief_line(case: Case) -> str:
@@ -1696,11 +1743,14 @@ def build_investigation_context(
                 pending_action_str += _if_carried_out(case, action, narration_fold)
             if getattr(action, "downgrade_reason", None):
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
+            if is_relief_offer(action):
+                pending_action_str += _IF_UNAVAILABLE
             pending_action_str += "</pending_action>"
     declined, held = relief_declined_line(case), held_relief_line(case)
+    unavailable = relief_unavailable_line(case)
     withdrawn = withdrawn_fixes_block(case, narration_fold)
     pending_action_str = "\n".join(
-        filter(None, [pending_action_str, declined, held, withdrawn])
+        filter(None, [pending_action_str, declined, unavailable, held, withdrawn])
     )
     changes = user_changes_block(case, narration_fold)
     if changes:

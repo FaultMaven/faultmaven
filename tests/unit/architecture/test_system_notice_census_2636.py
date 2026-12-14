@@ -111,19 +111,22 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
     ),
     (_SG, "_carry_fix"): (1, "a fix acceptance held for a revision"),
     (_SG, "decide_fix_acceptance"): (1, "a ref without solution_accepted: " + _ORDER),
-    (_SG, "_record_relief_decline"): (
+    (_SG, "_record_relief_answer"): (
         1,
-        "a relief decline refused beside a mitigation_accepted that registers "
-        "in the same response ("
+        "a relief answer refused: a decline beside a mitigation_accepted that "
+        "registers in the same response ("
         + _ORDER
         + "), or on an accepted mitigation record, as INV-24's refusal below ("
         + _EMISSION
-        + ", #3332)",
+        + ", #3332); an unavailable answer (#3425) beside the same response's "
+        "acceptance of an offer that awaited an answer, or with no relief "
+        "offer awaiting one",
     ),
     (_SG, "discards_mitigation"): (
         1,
-        "a held mitigation answer discarded after a WORKAROUND the revision's "
-        "end or its replay discarded (#3336): " + _EMISSION,
+        "a held mitigation answer, or a held relief unavailable (#3425), "
+        "discarded after a WORKAROUND the revision's end or its replay "
+        "discarded (#3336): " + _EMISSION,
     ),
     (_SG, "_apply_stage_gate_signals"): (
         3,

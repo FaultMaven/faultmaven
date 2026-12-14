@@ -369,6 +369,14 @@ class ProposedAction(BaseModel):
         description="Turn the user declined this relief offer (state='rejected').",
     )
 
+    unavailable_in_turn: Optional[int] = Field(
+        default=None,
+        description=(
+            "Turn the user said this relief offer cannot be carried out "
+            "(state='rejected'): not a decline (#3425)."
+        ),
+    )
+
     superseded_reason: Optional[
         Literal["reproposal", "license_lost", "stale_pending"]
     ] = Field(

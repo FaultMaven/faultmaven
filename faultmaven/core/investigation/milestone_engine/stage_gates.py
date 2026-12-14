@@ -1499,8 +1499,13 @@ def _what_is_named(action: Any) -> str:
             if is_workaround_downgrade(action)
             else ""
         )
+        said = (
+            "reported unavailable"
+            if getattr(action, "unavailable_in_turn", None) is not None
+            else "declined"
+        )
         return what + (
-            " (declined: to take it up, re-propose it and set "
+            f" ({said}: to take it up, re-propose it and set "
             "mitigation_accepted in the same response)"
             f"{again}"
         )
@@ -2724,34 +2729,81 @@ def _apply_stage_gate_signals(
             and p.mitigation.disposition == DECLARED_STABLE,
         )
 
-    if getattr(m, "relief", None) == "declined":
-        _record_relief_decline(case, metadata, minted=proposals)
+    relief = getattr(m, "relief", None)
+    if relief in ("declined", "unavailable"):
+        _record_relief_answer(case, metadata, relief, minted=proposals)
 
 
-def _record_relief_decline(
+def _record_relief_answer(
     case: Case,
     metadata: dict[str, Any],
+    answer: str,
     *,
     minted: Sequence[Any],
 ) -> None:
-    """The user's decline of relief, on the case's record (#3332), offered or
-    not: its one writer. Every relief offer (``is_relief_offer``) that awaited
-    an answer (``awaits_answer``) before this response is ``rejected``, never
-    one the response minted. Not a milestone. On a revision hold it is held
-    with its turn's bundle like every relief answer and applied here at the
-    replay, or by ``apply_held_relief``, in bundle order (#3336); stamped
-    with ``emission_turn``. Changes nothing, with one line, beside an
-    acceptance in the same response that registers, or on an accepted
-    mitigation."""
+    """The user's answer to relief, on the case's record: its one writer. Not
+    a milestone. On a revision hold it is held with its turn's bundle like
+    every relief answer and applied here at the replay, or by
+    ``apply_held_relief``, in bundle order (#3336), stamped with
+    ``emission_turn``; a discarded workaround takes a held ``unavailable``
+    with it, never a decline (``mitigation_answer_names``).
+
+    ``declined`` (#3332), offered or not, is case-wide:
+    ``relief_declined_in_turn``, and every relief offer (``is_relief_offer``)
+    that awaited an answer (``awaits_answer``) before this response
+    ``rejected`` with ``declined_in_turn``. It changes nothing, with one line,
+    beside an acceptance in the same response that registers, or on an
+    accepted mitigation.
+
+    ``unavailable`` (#3425): the user cannot carry out the relief offered,
+    which is not a decline and answers one offer: the newest relief offer
+    awaiting an answer that this response did not mint, a MITIGATION before a
+    downgraded workaround (the one ``<pending_action>`` displays whenever its
+    cue rendered), ``rejected`` with ``unavailable_in_turn``; the others keep
+    awaiting. Held, it is decided as the same live turns decide it (#3336): a
+    workaround held before it is minted by then. No decline is written, so a
+    different relief may be offered. It changes nothing, with one line, beside
+    an acceptance in the same response of an offer that awaited an answer, or
+    when no offer awaits one; beside
+    the acceptance of a relief this response minted, or after an earlier
+    acceptance, it applies."""
     # Local import: statement_revision imports this module.
     from .statement_revision import emission_turn
 
     p = case.progress
-    accepted = p.mitigation is not None and p.mitigation.accepted
     turn = emission_turn(case, metadata)
-    if "mitigation_accepted" in metadata["milestones_completed"]:
+    now_accepted = "mitigation_accepted" in metadata["milestones_completed"]
+    if answer == "unavailable":
+        offers = [
+            a
+            for a in case.proposed_actions
+            if awaits_answer(a)
+            and is_relief_offer(a)
+            and not any(a is new for new in minted)
+        ]
+        took_awaiting = now_accepted and any(
+            a.action_type == InvestigationActionType.MITIGATION
+            and a.state == "accepted"
+            and a.accepted_in_turn == turn
+            and a.reported_done_in_turn is None
+            and not any(a is new for new in minted)
+            for a in case.proposed_actions
+        )
+        if took_awaiting:
+            why = "the same response accepts the mitigation (mitigation_accepted)"
+        elif not offers:
+            why = "no relief offer awaits an answer"
+        else:
+            mitigations = [
+                a for a in offers if a.action_type == InvestigationActionType.MITIGATION
+            ]
+            target = (mitigations or offers)[-1]
+            target.state = "rejected"
+            target.unavailable_in_turn = turn
+            return
+    elif now_accepted:
         why = "the same response accepts the mitigation (mitigation_accepted)"
-    elif accepted:
+    elif p.mitigation is not None and p.mitigation.accepted:
         why = "the mitigation is accepted" + (
             " and settled"
             if p.mitigation.settled
@@ -2769,7 +2821,7 @@ def _record_relief_decline(
                 action.state = "rejected"
                 action.declined_in_turn = turn
         return
-    _add_system_feedback(metadata, f"SYSTEM: relief declined was not recorded: {why}.")
+    _add_system_feedback(metadata, f"SYSTEM: relief {answer} was not recorded: {why}.")
 
 
 #: The relief answers, in the order the gate decides them. While a revision is
@@ -2799,6 +2851,14 @@ def refuse_on_invalidated(case: Case, signals: Any, metadata: dict[str, Any]) ->
     return signals.model_copy(update=dict.fromkeys(off))
 
 
+def mitigation_answer_names(milestones: Any) -> tuple[str, ...]:
+    """The held answers a discarded workaround takes with it: the mitigation
+    answers, and ``relief: unavailable``, which answers one offer. A decline is
+    case-wide and stands."""
+    unavailable = (milestones or {}).get("relief") == "unavailable"
+    return RELIEF_ANSWERS if unavailable else RELIEF_ANSWERS[:3]
+
+
 def held_relief_names(milestones: Any) -> list[str]:
     """The relief answers a staged ``milestones`` dict holds, as the hold's
     notice and line name them, in ``RELIEF_ANSWERS`` order."""
@@ -2807,7 +2867,7 @@ def held_relief_names(milestones: Any) -> list[str]:
         value = (milestones or {}).get(name)
         if value not in (None, False):
             names.append(
-                "relief declined"
+                f"relief {value}"
                 if name == "relief"
                 else f"{name} {value}" if name == "mitigation_disposition" else name
             )
@@ -2828,14 +2888,16 @@ def discards_mitigation(
 ) -> bool:
     """Whether a bundle's mitigation answers are discarded, one line naming
     those ``milestones`` holds: a ``discarded`` bundle at or before it holds a
-    WORKAROUND, or an entry of unreadable type, they may name. Never a decline."""
+    WORKAROUND, or an entry of unreadable type, they may name
+    (``mitigation_answer_names``). Never a decline."""
     if not any(
         _may_be_workaround(entry)
         for held in discarded
         for entry in held.updates.get("solutions_to_add") or ()
     ):
         return False
-    dropped = held_relief_names({**(milestones or {}), "relief": None})
+    kept = set(RELIEF_ANSWERS) - set(mitigation_answer_names(milestones))
+    dropped = held_relief_names({**(milestones or {}), **dict.fromkeys(kept)})
     if dropped:
         _add_system_feedback(
             metadata,
@@ -2881,7 +2943,8 @@ def apply_held_relief(
             f"Held {', '.join(lost)} from turn {bundle.turn} could not be read"
         )
     if discards_mitigation(answers, discarded, bundle.turn, metadata):
-        answers = {"relief": answers["relief"]} if "relief" in answers else {}
+        gone = mitigation_answer_names(answers)
+        answers = {k: v for k, v in answers.items() if k not in gone}
     if not answers:
         return
     own: dict[str, Any] = {

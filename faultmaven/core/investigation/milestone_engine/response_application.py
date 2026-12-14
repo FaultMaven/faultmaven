@@ -886,7 +886,7 @@ class ResponseApplier:
                 _add_system_feedback(
                     metadata,
                     f"SYSTEM: relief {short_repr(repair.raw)} was ignored: it is "
-                    "declined; the decline was not recorded.",
+                    "declined or unavailable; the answer was not recorded.",
                 )
         # The state_updates the parse lost (#2811): a schema repair, told as
         # text on every drop, a #1442 placeholder turn included. At the head:

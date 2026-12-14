@@ -95,6 +95,7 @@ pytestmark = pytest.mark.unit
 
 _OPEN = 4  # the turn the revision is proposed on; steps run from it
 N, D, A = {}, {"relief": "declined"}, {"mitigation_accepted": True}
+U = {"relief": "unavailable"}
 V = {"mitigation_verified": True}
 _HELD = (
     "held with the revised problem statement, not recorded: decided in turn "
@@ -137,7 +138,7 @@ def _rec(case) -> dict:
         "mitigation": mit and (mit.accepted, mit.verified, mit.disposition),
         "offers": [
             (a.description, a.action_type.value, a.state, a.declined_in_turn)
-            + (a.accepted_in_turn, a.reported_done_in_turn)
+            + (a.accepted_in_turn, a.reported_done_in_turn, a.unavailable_in_turn)
             for a in case.proposed_actions
             if is_relief_offer(a)
         ],
@@ -217,6 +218,14 @@ S = {  # name: (pre, steps[, mid]); "N" first: the hold opens bare
         [((), N), ((_workaround,), A | {"mitigation_disposition": "proceed_unmitigated"}), ((), D)],
     ),
     "C6": (_offers(_m0), [((), N), ((), D), ((), {"mitigation_disposition": "proceed_unmitigated"})]),
+    # relief unavailable (#3425): one offer, decided in live order
+    "U1": (_offers(_m0), [((), N), ((_workaround,), N), ((), U)]),
+    "U2": (_offers(_m0), [((), N), ((), U)]),
+    "U3": (_offers(_m0), [((), N), ((), U), ((_workaround,), A)]),
+    "U4": (_offers(_m0), [((), N), ((), D), ((_workaround,), N), ((), U)]),
+    "U5": (_offers(_m0), [((), N), ((), U), ((), D)]),
+    "U6": (_offers(_m0), [((), N), ((_workaround,), U)]),
+    "U7": (_offers(), [((), N), ((_workaround,), N), ((), U)]),
 }  # fmt: skip
 
 
@@ -266,7 +275,8 @@ async def test_the_hold_names_held_answers_as_held_beside_the_pending_offer():
     assert _declined_line("\n".join(prompt)) == []
     end = prompt.index("</pending_action>")
     assert f"ACTION_ID: {offer.action_id}" in prompt[:end]
-    assert prompt[end - 1].startswith("MILESTONE_TO_SET: mitigation_accepted")
+    assert prompt[end - 2].startswith("MILESTONE_TO_SET: mitigation_accepted")
+    assert prompt[end - 1].startswith("IF_UNAVAILABLE: ")  # #3425
     assert prompt[end + 1] == (
         "HELD WITH THE REVISION: turn 5: relief declined; turn 6: "
         "mitigation_accepted. Not on the record. They are decided in this order "
