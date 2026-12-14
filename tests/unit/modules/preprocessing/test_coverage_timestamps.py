@@ -16,6 +16,7 @@ and ``symptom_currency`` read the columns these fields populate, so this
 test pack pins the producer side.
 """
 
+import re
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -116,9 +117,16 @@ class TestExtractTimeRangeTs:
         _, _, source = extract_time_range_ts(content)
         assert source == "syslog_bsd_noyear"
 
-        dated = content.replace("Jun 14 15:16:01", "Jun 14 15:16:01 2024", 1)
+        dated = re.sub(r"(Jun 14 \d\d:\d\d:\d\d)", r"\1 2024", content)
         _, _, dated_source = extract_time_range_ts(dated)
         assert dated_source == "syslog_bsd"
+
+        # A dated head and a yearless end make no span: its length would be
+        # the invented year's guess, so the end alone stands (#3422).
+        mixed = content.replace("Jun 14 15:16:01", "Jun 14 15:16:01 2024", 1)
+        start, end, mixed_source = extract_time_range_ts(mixed)
+        assert (start, mixed_source) == (None, "syslog_bsd_noyear")
+        assert end is not None
 
 
 # ---------------------------------------------------------------------------

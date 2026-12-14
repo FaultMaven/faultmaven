@@ -386,7 +386,7 @@ def test_every_name_the_scan_can_report_has_a_zone_and_a_year_class():
         + ("Dec  6 17:54:17 2026 GMT", "Dec  6 17:54:17 UTC x", "Dec  6 17:54:17 x")
         + ("[06/Dec/2026:17:54:17 -0800] GET", "[06/Dec/2026:17:54:17.123] fe")
     }
-    assert read <= names and len(names) == 16
+    assert read <= names and len(names) == 17
     for name in names:
         zoned = name.endswith("_zoned") or name.startswith("epoch_")
         inferred = "_noyear" in name

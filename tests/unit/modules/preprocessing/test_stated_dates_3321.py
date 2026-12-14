@@ -50,8 +50,8 @@ A, B = "2026-12-06 17:54:17", "2026-12-06 17:55:17"
 # fmt: off
 #: (shape, content, expected (start, end, source) under the rule, reason).
 ORACLE = [
-    ('glog/klog', 'I1206 17:54:17.123456       1 controller.go:123] syncing\nE1206 17:55:01.000001       1 reflector.go:138] failed', (None, None, None), 'unread as on main: no pattern takes a klog stamp'),
-    ('klog w/ ISO in msg', 'I1206 17:54:17.123456 1 cert.go:1] cert notAfter 2027-03-01T00:00:00Z\nI1206 17:55:17.1 1 x.go:1] ok', (None, None, None), 'stated: notAfter followed by blanks (#3326); the klog stamps are unread'),
+    ('glog/klog', 'I1206 17:54:17.123456       1 controller.go:123] syncing\nE1206 17:55:01.000001       1 reflector.go:138] failed', (A, '2026-12-06 17:55:01', 'klog_noyear'), 'klog header, year invented (#3422)'),
+    ('klog w/ ISO in msg', 'I1206 17:54:17.123456 1 cert.go:1] cert notAfter 2027-03-01T00:00:00Z\nI1206 17:55:17.1 1 x.go:1] ok', (A, None, 'klog_noyear'), 'the klog header is the line time, not the stated notAfter (#3326); a header with one fractional digit is not klog (#3422)'),
     ('nginx access', '127.0.0.1 - - [06/Dec/2026:17:54:17 +0000] "GET / HTTP/1.1" 200 612\n10.0.0.2 - - [06/Dec/2026:17:55:17 +0000] "GET /a HTTP/1.1" 502 0', (A, B, 'clf_zoned'), 'record stamp (#3345)'),
     ('nginx error', '2026/12/06 17:54:17 [error] 31#31: *1 upstream timed out\n2026/12/06 17:55:17 [error] 31#31: *2 connect() failed', (A, B, 'yyyy_slash_mmdd'), 'record stamp (#3328)'),
     ('apache error', '[Sun Dec 06 17:54:17.123456 2026] [core:error] [pid 1] AH00124\n[Sun Dec 06 17:55:17.123456 2026] [core:error] [pid 1] AH00125', (A, B, 'syslog_bsd_noyear'), 'record stamp'),
@@ -189,7 +189,7 @@ def _read(ts: datetime | None, source: str | None) -> str | None:
     so it is left out."""
     if ts is None:
         return None
-    return f"{ts:%m-%d %H:%M:%S}" if source == "syslog_bsd_noyear" else f"{ts:%F %T}"
+    return f"{ts:%m-%d %H:%M:%S}" if "_noyear" in (source or "") else f"{ts:%F %T}"
 
 
 @pytest.mark.parametrize(
@@ -198,7 +198,7 @@ def _read(ts: datetime | None, source: str | None) -> str | None:
 def test_the_coverage_reading_of_each_shape(content, expected):
     start, end, source = extract_time_range_ts(content, allow_stated_dates=False)
 
-    noyear = expected[2] == "syslog_bsd_noyear"
+    noyear = "_noyear" in (expected[2] or "")
     want = tuple(t[5:] if noyear and t else t for t in expected[:2])
     assert (_read(start, source), _read(end, source), source) == (*want, expected[2])
 

@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from faultmaven.core.investigation.coverage_trust import is_inferred
 from faultmaven.core.preprocessing.models import PreprocessingResult
 from faultmaven.modules.preprocessing.extractors import utils
 from faultmaven.modules.preprocessing.extractors.utils import (
@@ -50,7 +51,8 @@ def _utc(*parts: int) -> datetime:
 
 def _main_time_range(content: str, allow_bare_epoch: bool = True):
     """``extract_time_range_ts`` as it stood on ``main``: every line split off
-    the content, each read whole."""
+    the content, each read whole; since #3422 no span joins an invented year
+    to a stated one."""
     lines = content.split("\n")
     first = source = head_idx = None
     for i, line in enumerate(lines[:_HEAD_SCAN_LINES]):
@@ -67,6 +69,8 @@ def _main_time_range(content: str, allow_bare_epoch: bool = True):
             line, allow_bare_epoch=allow_bare_epoch
         )
         if last:
+            if is_inferred(source) != is_inferred(tail_source) and source:
+                first, source = None, tail_source
             source = source or tail_source
             break
     return first, last, source
