@@ -31,6 +31,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.model_context import prompt_sizing_identity
 
 from .response_synthesis import (
     is_agent_response_synthesized,
@@ -452,16 +453,9 @@ class TerminalTurnHandler:
         once by the investigation service (or by the engine on a direct call).
         """
 
-        # Pass provider/model so the whole-prompt accountant (GAP-1/2/3) can
-        # size the budget and engage the overflow backstop on the terminal-QA
-        # path too (previously this call supplied neither, so it fell back to
-        # the static char cap and was never measured against the model window).
-        provider_name = getattr(self.deps.llm_provider, "provider_name", None)
-        model_name = (
-            getattr(self.deps.llm_provider.config, "default_model", None)
-            if hasattr(self.deps.llm_provider, "config")
-            else None
-        )
+        # The same sizing identity a non-terminal turn's first build reads
+        # (``prompt_sizing_identity``; unresolved behind the router, #3418).
+        provider_name, model_name = prompt_sizing_identity(self.deps.llm_provider)
         # Attach terminal-Q&A suggestions deterministically. The
         # TERMINAL_TEMPLATE instructs the LLM to leave its own
         # suggested_follow_ups empty; the engine owns these so the rules

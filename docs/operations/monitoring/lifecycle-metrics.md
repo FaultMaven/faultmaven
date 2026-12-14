@@ -301,17 +301,42 @@ Matrix row: INV-41 in `investigation-invariants.md`; methodology §7.7 (#673 gat
 ## Outcome prose in the model's reply (#2811)
 
 - `faultmaven_narration_outcome_prose_total{provider, set}` — an INVESTIGATING model turn whose own `agent_response` states an outcome in prose, against the prompt's rule to state the problem confirmed, a root cause identified or a fix or a mitigation that worked only through the structured fields (the engine states the record under the reply). One increment per matching `set` per turn: `root_cause` ("the root cause is identified / confirmed / eliminated …"), `fix` ("the fix worked / held …"), `problem` ("the issue is resolved / fixed …"), `problem_confirmed` ("the problem is confirmed", "the symptom is verified"), `mitigation` ("the mitigation is verified / holding …"). The phrase sets are `response_synthesis.OUTCOME_PROSE_SETS` (an auxiliary may carry up to two adverbs: "has now been resolved", "has now been fully resolved"). A phrase whose clause holds a negation from a closed list before it is not counted; the clause starts after the last `.!?;:,`, line break, em dash, spaced hyphen or "but". A synthesized placeholder is never counted, nor a turn answered from the minimal fallback prompt (the budget backstop's starvation or overflow fallback, or the provider context-length retry), which carries no rule (`assembly.PromptReport`). Every series exists from import, at 0.
-- `faultmaven_investigating_model_turns_total{provider, prompt}` — its denominator: one increment per INVESTIGATING model turn whose reply is the model's own, `prompt` = `full` (the investigating template, which carries the rule) or `fallback` (the minimal fallback prompt). Every series exists from import, at 0.
+- `faultmaven_investigating_model_turns_total{provider, reason}` — its denominator: one increment per INVESTIGATING model turn whose reply is the model's own, by why the minimal fallback prompt replaced the investigating template: `none` (it did not: the full prompt, which carries the rule), `starvation`, `overflow` or `context_length` (§"Prompt budget" below). Every series exists from import, at 0.
 
-The rule line costs about 46 tokens of the cached prefix (37 before #3046 S3c added a fix that worked, 43 before #3053 S3d-4 added a mitigation), so the budget backstop's starvation boundary (template overhead + reserve + margin + `min_viable`) moved up by that much: a turn that sat within 46 tokens of it now falls back, and counts only as `prompt="fallback"` volume.
+The rule line costs about 46 tokens of the cached prefix (37 before #3046 S3c added a fix that worked, 43 before #3053 S3d-4 added a mitigation), so the budget backstop's starvation boundary (template overhead + reserve + margin + `min_viable`) moved up by that much: a turn that sat within 46 tokens of it now falls back, and counts only as fallback volume (`reason!="none"`).
 
 **What it is (and isn't).** An **upper bound**: a conditional ("once the root cause is confirmed") and an engine clause the model copied both count. It never changes a reply. No alert rule reads it: it is read on demand, per provider against that provider's turn volume, and a rate worth acting on is filed as an issue with its numbers. INV-40 does not widen to these sets ([#2811](https://github.com/FaultMaven/faultmaven/issues/2811), ruled 2026-11-28).
 
 ```promql
   sum by (provider, set) (rate(faultmaven_narration_outcome_prose_total[7d]))
 / on (provider) group_left
-  sum by (provider) (rate(faultmaven_investigating_model_turns_total{prompt="full"}[7d]))
+  sum by (provider) (rate(faultmaven_investigating_model_turns_total{reason="none"}[7d]))
 ```
+
+## Prompt budget (#3411)
+
+Whether `PROMPT_TARGET_TOKENS` is enough for real cases, read from the turns themselves. Every signal is computed where the prompt is assembled, from sizes the allocator and the evidence renderer already hold. A section is **squeezed** when its allotment is more than 8 tokens under its uncut size (`context_builder/allocation.py`). Its **cause** is `cap` when its own cap cut it (the journal's `PROMPT_JOURNAL_MAX_TOKENS`, the conversation's `CONVERSATION_HISTORY_MAX_TOKENS`) and `budget` when the target did. Only a `budget` cut argues for a larger target.
+
+- `faultmaven_investigating_model_turns_total{provider, reason}` (above) — why a turn fell back: `starvation` (the case did not fit the target), `overflow` (it exceeded the model's hard ceiling) or `context_length` (the provider refused it and the turn was retried). A starvation fallback at the default target is a defect on its own.
+- `faultmaven_prompt_allocation_turns_total{turn_band, squeezed}` — every turn whose prompt went through the allocator, any state, by `turn_band` (`1-3`, `4-6`, `7-9`, `10-14`, `15+`) and its worst cut over its builds: `none`, `cap` or `budget`.
+- `faultmaven_prompt_section_squeezed_total{section, cause}` — once per squeezed section per turn. Sections: `evidence`, `conversation_history`, `investigation_journal`, `standing_facts`, `kb_results`, `tool_results`, `entity_highlights`, `working_conclusion`, `evidence_needs`, `user_message`.
+- `faultmaven_prompt_uncut_tokens{turn_band}` — the assembled prompt plus what the budget withheld from it: the target that would have cut no section for budget, and the distance to the fallback cliff. A cap cut adds nothing, as no target removes it.
+- `faultmaven_prompt_overflow_actions_total{action}` — per event, the backstop changing a prompt short of the fallback: `trimmed` (re-assembled within the hard ceiling) or `message_gave_way` (the user's message cut in place).
+
+Each turn also logs one INFO `prompt_allocation` line and keeps the same record on its turn history (`TurnProgress.prompt_allocation`, never rendered into a prompt): the target and hard ceiling, the assembled and uncut totals, `{natural, allotted, cause}` for each section cut, the fallback reason, and the journal's entries and those left out by `entry_type`. The record is the last build's, the prompt the model answered from.
+
+**Limits.** Evidence's uncut size is a lower bound for the files uploaded this turn and the per-item character cap, which are not budget. A question on a resolved or closed case is answered through its own prompt build, which is not counted. A turn's first build is sized for no model today, so it enforces no hard ceiling and `overflow` arrives only from the tool loop's re-assembly ([#3418](https://github.com/FaultMaven/faultmaven/issues/3418)); `/admin/config/status` reports `prompt_budget` as applied.
+
+```promql
+# Share of turns the target cut, by turn band
+  sum by (turn_band) (rate(faultmaven_prompt_allocation_turns_total{squeezed="budget"}[7d]))
+/ sum by (turn_band) (rate(faultmaven_prompt_allocation_turns_total[7d]))
+
+# p90 uncut prompt, late turns
+histogram_quantile(0.9, sum by (le) (rate(faultmaven_prompt_uncut_tokens_bucket{turn_band="15+"}[7d])))
+```
+
+A target change is decided on real (non-simulator) traffic and a live A/B, with the adapter, frontend and docs changed together, never on these counts alone.
 
 ## Conventions for adding new lifecycle metrics
 
