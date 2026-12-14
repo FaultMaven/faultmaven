@@ -78,7 +78,7 @@ async def test_unavailable_takes_the_offer_out_of_awaiting_and_writes_no_decline
     assert _unavailable_line(prompt) == [
         "RELIEF UNAVAILABLE: the user cannot carry out this relief, so do not "
         "offer it again; a different relief the user can act on may still be "
-        f"offered: offered at turn 5, said at turn 6: {_OFFER}"
+        f"offered: said at turn 6: {_OFFER}"
     ]
 
 
@@ -363,9 +363,10 @@ async def test_the_replay_discards_a_held_unavailable_but_keeps_a_decline(answer
 # --- delta review of the ruling's build -----------------------------------------
 
 
-async def test_a_held_unavailable_answers_the_offer_shown_not_one_the_replay_mints():
-    """The replay mints the held workaround at the confirmation turn, after the
-    held answer's own: the answer is to the offer made by then."""
+async def test_a_held_unavailable_is_decided_as_the_same_live_turns_decide_it():
+    """The workaround held before the answer is minted by the time the answer
+    is decided, as on live turns (#3336): the answer is to it, and the line
+    names no offer turn the replay moved."""
     U = {"relief": "unavailable"}
     steps = [((), held.N), ((_workaround,), held.N), ((), U)]
     engine, case, _metas = await held._hold(held._offers(held._m0), steps)
@@ -374,8 +375,9 @@ async def test_a_held_unavailable_answers_the_offer_shown_not_one_the_replay_min
     await confirm_revision(engine.responses, case, meta, via=AnswerVia.CLICK)
     old, minted = _mitigations(case)
     assert minted.proposed_in_turn > 6, "premise: minted at the replay"
-    assert (old.state, old.unavailable_in_turn) == ("rejected", 6)
-    assert (minted.state, minted.unavailable_in_turn) == ("pending", None)
+    assert (old.state, old.unavailable_in_turn) == ("pending", None)
+    assert (minted.state, minted.unavailable_in_turn) == ("rejected", 6)
+    assert "offered at turn" not in "\n".join(_unavailable_line(_prompt(case)))
 
 
 async def test_accepting_an_offer_already_carried_out_does_not_refuse_the_answer():

@@ -286,8 +286,8 @@ def relief_unavailable_line(case: Case) -> str:
     if not offers or (record is not None and record.accepted):
         return ""
     named = "; ".join(
-        f"offered at turn {a.proposed_in_turn}, said at turn "
-        f"{a.unavailable_in_turn}: {' '.join(a.description.split())[:200]}"
+        f"said at turn {a.unavailable_in_turn}: "
+        f"{' '.join(a.description.split())[:200]}"
         for a in offers
     )
     declined = case.progress.relief_declined_in_turn
