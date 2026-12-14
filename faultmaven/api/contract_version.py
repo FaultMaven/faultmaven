@@ -151,6 +151,19 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.15.0",
+        level="MINOR",
+        title=(
+            "`GET /admin/config/status` gains `prompt_budget`: the configured "
+            "and in-effect prompt targets and the hard ceiling a turn's first "
+            "prompt build is sized to (#3411)."
+        ),
+        body=r"""`hard_ceiling_tokens` is null, and `window_known` false, when the model's
+context window is unknown: no hard ceiling is then enforced on the first
+build. Whether the target is enough is read from the `faultmaven_prompt_*`
+counters in Prometheus, not from this endpoint.""",
+    ),
+    ContractChange(
         version="16.14.0",
         level="MINOR",
         title=(

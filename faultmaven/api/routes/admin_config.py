@@ -32,6 +32,7 @@ from faultmaven.api.models import (
     LLMProviderDetail,
     LLMRoleRouting,
     PersonalTenantLimitsStatus,
+    PromptBudgetStatus,
     TurnTimingStatus,
 )
 from faultmaven.api.v1.dependencies import get_llm_provider
@@ -1469,6 +1470,24 @@ async def get_env_config_status(
             turn_response_bound_seconds=turn_ceiling.response_bound_seconds,
         )
 
+        # The budget a turn's first prompt build is sized to, resolved by the
+        # function the engine sizes with, so it never shows a ceiling the
+        # engine does not apply (#3411).
+        from faultmaven.utils.model_context import (
+            prompt_sizing_identity,
+            resolve_model_budget,
+        )
+
+        resolved = resolve_model_budget(
+            *prompt_sizing_identity(getattr(request.app.state, "llm_provider", None))
+        )
+        prompt_budget = PromptBudgetStatus(
+            configured_target_tokens=settings.model_context.prompt_target_tokens,
+            target_tokens=resolved.prompt_target,
+            hard_ceiling_tokens=resolved.prompt_budget,
+            window_known=resolved.window_known,
+        )
+
         # Storage backends: each read from the live object this process serves
         # with, never from settings — a setting is only a claim about what was
         # built, and every one of these has a path where the two differ.
@@ -1553,6 +1572,7 @@ async def get_env_config_status(
             pii_redaction_enabled=settings.protection.protection_enabled,
             rate_limit_enabled=_rate_limiting_installed(request.app),
             features=features,
+            prompt_budget=prompt_budget,
             turn_timing=turn_timing,
             personal_tenant_limits=personal_tenant_limits,
             database_timeouts=database_timeouts,

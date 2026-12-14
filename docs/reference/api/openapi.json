@@ -3333,6 +3333,10 @@
             "title": "Pii Redaction Enabled",
             "type": "boolean"
           },
+          "prompt_budget": {
+            "$ref": "#/components/schemas/PromptBudgetStatus",
+            "description": "The prompt budget a turn's first build is sized to: the configured and in-effect targets and the hard ceiling (#3411)."
+          },
           "rate_limit_enabled": {
             "description": "Rate limiting middleware is installed on this deployment. Read from the running middleware stack rather than from configuration: no rate-limit setting exists, the protection presets decide by environment name, and no environment variable turns it off. A deployment reports false here only if protection setup raised and the development carve-out let it boot anyway.",
             "title": "Rate Limit Enabled",
@@ -3384,6 +3388,7 @@
           "llm_provider",
           "pii_redaction_enabled",
           "rate_limit_enabled",
+          "prompt_budget",
           "turn_timing",
           "personal_tenant_limits",
           "database_timeouts",
@@ -5896,6 +5901,46 @@
         "title": "ProgressTransparencyInfo",
         "type": "object"
       },
+      "PromptBudgetStatus": {
+        "description": "The prompt budget a turn's first build is sized to (#3411), resolved\non every request by the function the engine sizes with. The squeeze and\nfallback counters that say whether it is enough are in Prometheus\n(``faultmaven_prompt_*``).",
+        "properties": {
+          "configured_target_tokens": {
+            "description": "PROMPT_TARGET_TOKENS, as configured.",
+            "title": "Configured Target Tokens",
+            "type": "integer"
+          },
+          "hard_ceiling_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's context window less its response reserve, the most a prompt may hold. Null when the window is unknown: no hard ceiling is enforced on a turn's first build, and the provider's context-length retry is the net.",
+            "title": "Hard Ceiling Tokens"
+          },
+          "target_tokens": {
+            "description": "The target in effect: the configured one, clamped to the hard ceiling when the model's window is known.",
+            "title": "Target Tokens",
+            "type": "integer"
+          },
+          "window_known": {
+            "description": "Whether the model's context window is known.",
+            "title": "Window Known",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured_target_tokens",
+          "target_tokens",
+          "hard_ceiling_tokens",
+          "window_known"
+        ],
+        "title": "PromptBudgetStatus",
+        "type": "object"
+      },
       "RelatedHypothesis": {
         "description": "Hypothesis linked to this evidence.",
         "properties": {
@@ -8172,7 +8217,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "16.14.0"
+    "version": "16.15.0"
   },
   "openapi": "3.1.0",
   "paths": {

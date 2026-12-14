@@ -24,6 +24,7 @@ from faultmaven.modules.case.contracts import (
     InvestigationStage,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.model_context import prompt_sizing_identity
 
 from .stage_gates import (
     _route_toolless_turn_single_shot,
@@ -74,12 +75,7 @@ async def _generate_turn_response(
 
     # Build prompt using the adaptive template system
     # Gap #6: Pass provider info for dynamic token budget calculation
-    provider_name = getattr(llm_provider, "provider_name", None)
-    model_name = (
-        getattr(llm_provider.config, "default_model", None)
-        if hasattr(llm_provider, "config")
-        else None
-    )
+    provider_name, model_name = prompt_sizing_identity(llm_provider)
 
     # Processing mode for prompt framing (structural-index role
     # tagging). Prefer the authoritative query_mode the service already

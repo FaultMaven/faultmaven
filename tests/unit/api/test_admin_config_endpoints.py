@@ -212,6 +212,8 @@ def mock_settings():
     settings.auth.sso_jit_personal_tenant_enabled = False
     settings.auth.sso_jit_personal_tenant_max_per_hour = 20
     settings.agent.tenant_daily_turn_cap = 30
+    # The prompt budget (#3411): an int on the response model, as above.
+    settings.model_context.prompt_target_tokens = 32_000
     settings.database.vector_storage_type = "chromadb"
     settings.protection.protection_enabled = False
 
