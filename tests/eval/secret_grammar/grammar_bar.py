@@ -667,14 +667,58 @@ def words(seed: int, n: int = 3000) -> List[Labelled]:
     return out
 
 
+#: #3355 step C: a bare `-p` reference with a glued tail, beside what the
+#: open command reader's walk meets (a mark, a second `-p`, a strict span, a
+#: masked-round trigger), with the shapes its rule leaves to main's reading.
+_TAIL_SHAPES = [
+    "-p$(cat /x)S3cret", "-p{{ .Values.pw }}tail", "-p${{ secrets.PW }}x",
+    "-p$(cat /x)S3;echo", "-p$(cat /x)S3|x", "-p$(cat 10.0.0.5mysql x)S3",
+    "-p$(cat -pIn)S3", "-p$(cat /x)[REDACTED]", "-p$(cat [REDACTED])S3",
+    "-p$(cat /x)<PASSWORD_ab12>", "-p$(cat /x)", "-p$(cat /x", "-p$(cat /x),",
+    '-p$(cat /x)S3"', "-p$(cat /x)S3'", "-p$(cat /x)10.0.0.5mysql",
+    "-p$(cat /x)password=abc", "-p$(echo token: abc)S3", "-p$(cat /x)S3;mysql",
+    "-p$(cat /x)$(cat /y)T4", "-p{{ a }}{{ b }}", "-p$(cat /x)-pQ1",
+    "-p$(cat\t/x)S3", "-p$(cat /x)S3[REDACTED]", "-P$(cat /x)S3",
+    "-p$(cat /x)S3\\",
+]  # fmt: skip
+_TAIL_NEAR = [
+    "-pT0p", '"-pQ1"', "-p'Q r'", "-p3306", "-p$(cat /x)", "-p[REDACTED]",
+    "[REDACTED]", "-p[REDACTED]S3cret", "<PASSWORD_ab12>", "-p<PASSWORD_ab12>",
+    "[REDACTED:password]", "10.0.0.5mysql", "x10.0.0.5", "token: x",
+    "password=y", "mysql", "mysqldump", "db", "-u", "root", '"', "'", ";", "|",
+    "&&", ")", "it's", '"x', 'x"', "-e", '"select 1"', 'mysql"<x', "<dump.sql",
+    '\\"', 'secret\\":', "-pA;mysql", "$(mysql", "db'", 'db"', "horse",
+    'cret"', "cret'", "/x)S3cret", "/x)", "}}", "-p",
+]  # fmt: skip
+_TAIL_JOINS = [" ", " ", " ", " ", " \\\n", "\\\n", " \\\r\n", "\n", ""]
+_TAIL_HEADS = [
+    "mysql ", "mysql -u root ", "10.0.0.5mysql ", 'sh -c "mysql ', "mysqldump ",
+    '{"cmd": "mysql ', "password=y mysql ",
+]  # fmt: skip
+
+
+def _tails(seed: int, n: int) -> List[str]:
+    """1-6 words near a tail and 1-2 tail shapes, in any order and join."""
+    rng, out = random.Random(f"3355-stepc-y-{seed}"), []
+    for _ in range(n):
+        words = [rng.choice(_TAIL_NEAR) for _ in range(rng.randint(1, 6))]
+        for _ in range(rng.randint(1, 2)):
+            words.insert(rng.randrange(len(words) + 1), rng.choice(_TAIL_SHAPES))
+        text = rng.choice(_TAIL_HEADS) + words[0]
+        for w in words[1:]:
+            text += rng.choice(_TAIL_JOINS) + w
+        out.append(text)
+    return out
+
+
 def fuzz(seed: int, n: int = 3000) -> dict:
     """Each family's texts, each raw and JSON-escaped once and twice:
     ``critique``, the round-134 critique's with #3212's and #3229's (#3257's
     16,575 at seed 12, unchanged by the families after it); ``lists``,
     ``vendor`` and ``judged`` (#3272), 2,250 each per seed; ``urls`` (#3303),
     3,000 per seed; ``commands`` and ``continued`` (#3355), 4,500 each per
-    seed; ``marked`` (#3355), 2,250 per seed, last so no other family's
-    texts move."""
+    seed; ``marked`` (#3355), 2,250 per seed; ``tails`` (#3355 step C),
+    4,500 per seed, each last so no other family's texts move."""
     families = {
         "critique": _critic(seed, n)
         + _swallowing(seed, n // 4)
@@ -687,6 +731,7 @@ def fuzz(seed: int, n: int = 3000) -> dict:
         "commands": _commands(seed, n // 2),
         "continued": _continued(seed, n // 2),
         "marked": _marked(seed, n // 4),
+        "tails": _tails(seed, n // 2),
     }
     return {
         family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]

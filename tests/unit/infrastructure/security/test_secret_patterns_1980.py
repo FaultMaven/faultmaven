@@ -2863,6 +2863,16 @@ _HOSTILE = {
         1,
     ),
     "mysql-exempt-step-over-escaped": (lambda n: _u_spelled_step_over(n), 32, 1),
+    # #3355 step C: references with a glued tail read by the open reading,
+    # unclosed openings, a tail to a quote, and template references.
+    "mysql-reference-tails": (lambda n: "mysql " + "-p$(cat /x)S " * n, 32, 1),
+    "mysql-unclosed-references": (lambda n: "mysql " + "-p$(cat " * n, 32, 1),
+    "mysql-reference-long-tail": (
+        lambda n: "mysql -p$(cat /x)" + "S" * n + '"',
+        512,
+        1,
+    ),
+    "mysql-template-tails": (lambda n: "mysql " + "-p{{ a }}b " * n, 32, 1),
     "mysql-exempt-step-over-escaped-unmapped": (
         lambda n: "İ " + json.dumps({"log": _u_spelled_step_over(n)}),
         32,

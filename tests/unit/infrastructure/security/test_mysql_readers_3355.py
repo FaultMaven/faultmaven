@@ -586,3 +586,72 @@ def test_a_twin_is_tried_as_its_reader_is(text, name, monkeypatch):
             assert after == (twin, scans)
             tried += 1
     assert tried
+
+
+#: #3355 step C: the open reader reads a bare `-p` value that is one spaced
+#: expression and a glued tail, where reading it cannot move its walk. Each
+#: row and the values read, the same at depth 0 in both sets.
+_TAIL_GAINS = [
+    ("mysql -p$(cat /x)S3cret db", ["$(cat /x)S3cret"]),
+    ("mysql -p{{ .Values.pw }}S3cret db", ["{{ .Values.pw }}S3cret"]),
+    ("mysql -p${{ secrets.PW }}x -pQ1 db", ["${{ secrets.PW }}x", "Q1"]),
+    ("mysql -p$(cat /x)S3 -p3306 -pQ1", ["$(cat /x)S3", "Q1"]),
+    ("mysql -p$(cat /x)S3;mysql -pQ1", ["$(cat /x)S3", "Q1"]),
+]
+#: Read as main reads them: the exemption, each condition of the rule (a
+#: quote in the tail or the expression, no word end after the tail, closing
+#: punctuation as the tail, a second opening, a client in the expression),
+#: and the named limits (a quote or `\` in the word, a quote glued after the
+#: tail, an opening's blank as a `\`-newline, a quoted value across a line).
+_TAIL_AS_MAIN = [
+    ("mysql -p$(cat /x) db", []),
+    ("mysql -p$(cat /x), db", []),
+    ("mysql -p{{ .Values.pw }} db", []),
+    ('mysql -p"$(cat /x)" db', []),
+    ("mysql -p$(cat /x)$(cat /y) db", []),
+    ('mysql -p$(cat /x)S3" a" -pQ1 "b', ["Q1"]),
+    ('mysql -p$(echo "a)S3 b" -pQ1 "c', ["Q1"]),
+    ('mysql -p$(cat /x)S3\\" \\"-pQ1 r\\"', ["Q1 r"]),
+    ("mysql -p$(mysql -pIn /x)S3 db", ["In"]),
+    ("mysql -pX$(echo 'a)b') -p'Q r'", ["X$(echo", "Q r"]),
+    ("mysql -p$(cat\\\n/x)S3cret db", []),
+    ("mysql -p$(echo 'a)b')S3cret db", []),
+    ('sh -c "mysql -p$(cat /x)S3cret"', []),
+    ('mysql -p"S3 \\\ncret" db', ['"S3']),
+    ("mysql -p'S3 \\\ncret' db", ["'S3"]),
+    ('mysql -p"S3 \\\r\ncret" db', ['"S3']),
+    ('mysql -u root -e "show \\\ntables" -pS3cret db', ["S3cret"]),
+    ('mysql -u root -e "show \\\r\ntables" -pS3cret db', ["S3cret"]),
+]
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("text, values", _TAIL_GAINS + _TAIL_AS_MAIN)
+def test_a_reference_with_a_glued_tail_is_read_where_the_walk_stays(
+    text, values, depth, name
+):
+    patterns, text = _SETS[name], _esc(text, depth)
+    read = [text[s.start : s.end] for s in find_redaction_spans(text, patterns)]
+    if depth == 0:
+        assert read == values
+    else:  # escaped, a value may be read whole, its opening quote aside
+        words = [_esc(v.lstrip("\"'"), depth) for v in values]
+        assert all(any(w in span for span in read) for w in words)
+    assert failing_shapes(text, patterns, redact_spans) == []
+
+
+def test_a_client_only_masking_shows_past_a_read_tail_is_read():
+    text = "mysql \\\n-p$(cat /x)10.0.0.5mysql \\\n-p3306 -pQ1"
+    spans = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert [text[s.start : s.end] for s in spans] == ["$(cat /x)10.0.0.5mysql", "Q1"]
+    assert failing_shapes(text, SANITIZER_PATTERNS, redact_spans) == []
+
+
+@pytest.mark.parametrize("name", sorted(_SETS))
+@pytest.mark.parametrize("depth", [1, 2])
+def test_an_opening_continued_across_a_line_is_read_decoded_only(depth, name):
+    """Named limit: raw, `-p$(cat\\⏎/x)S3cret` reads nothing (above)."""
+    text = _esc("mysql -p$(cat\\\n/x)S3cret db", depth)
+    spans = find_redaction_spans(text, _SETS[name])
+    assert [text[s.start : s.end] for s in spans] == [_esc("$(cat\\\n/x)S3cret", depth)]
