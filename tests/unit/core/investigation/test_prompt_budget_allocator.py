@@ -813,7 +813,7 @@ def test_tool_loop_messages_bounded_elides_oldest_keeps_recent():
         )
     budget = 400
     out = StructuredOutputGenerator._bound_tool_loop_messages(
-        fake, msgs, budget, "openai", tools=None, window_tokens=None
+        fake, msgs, budget, "openai", model_name=None, tools=None, window_tokens=None
     )
 
     total = sum(
@@ -837,7 +837,13 @@ def test_tool_loop_messages_bounded_elides_oldest_keeps_recent():
     under = msgs[:4]
     assert (
         StructuredOutputGenerator._bound_tool_loop_messages(
-            fake, under, 10**6, "openai", tools=None, window_tokens=None
+            fake,
+            under,
+            10**6,
+            "openai",
+            model_name=None,
+            tools=None,
+            window_tokens=None,
         )
         is under
     )
@@ -1020,7 +1026,9 @@ def test_resolve_tool_loop_budget_is_bounded():
     from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 
     b = StructuredOutputGenerator._resolve_tool_loop_budget(
-        SimpleNamespace(deps=SimpleNamespace(da_model=MODEL)), PROVIDER
+        SimpleNamespace(deps=SimpleNamespace(da_model=MODEL)),
+        PROVIDER,
+        model_name=MODEL,
     )
     # Soft cap: prompt_target (32K default, clamped to the window) + observation
     # allowance (16K default), on messages alone. Hard cap: the window, known
@@ -1098,7 +1106,7 @@ def test_tool_loop_bound_counts_reasoning_artifacts(monkeypatch):
     # policy is unchanged, only the estimate that drives it.
     budget = 4000
     out = StructuredOutputGenerator._bound_tool_loop_messages(
-        fake, msgs, budget, "openai", tools=None, window_tokens=None
+        fake, msgs, budget, "openai", model_name=None, tools=None, window_tokens=None
     )
 
     # The reasoning is visible to the estimator, so the history is over budget
@@ -1126,7 +1134,13 @@ def test_tool_loop_bound_counts_reasoning_artifacts(monkeypatch):
     ]
     assert (
         StructuredOutputGenerator._bound_tool_loop_messages(
-            fake, gemini_msgs, 1000, "openai", tools=None, window_tokens=None
+            fake,
+            gemini_msgs,
+            1000,
+            "openai",
+            model_name=None,
+            tools=None,
+            window_tokens=None,
         )
         is not gemini_msgs
     )

@@ -325,7 +325,7 @@ Whether `PROMPT_TARGET_TOKENS` is enough for real cases, read from the turns the
 
 Each turn also logs one INFO `prompt_allocation` line and keeps the same record on its turn history (`TurnProgress.prompt_allocation`, never rendered into a prompt): the target and hard ceiling, the assembled and uncut totals, `{natural, allotted, cause}` for each section cut, the fallback reason, and the journal's entries and those not shown whole by `entry_type`. The record is the last build's; on a fallback turn its sizes are the prompt assembled before the fallback replaced it. The conversation renders a fidelity, not a size, so it is judged on the fidelity it rendered against the one its own cap admits.
 
-**Limits.** Evidence's uncut size leaves out its fixed item caps (the per-item character cap, the five most recent engine inferences), which are not budget. A question on a resolved or closed case is answered through its own prompt build, which is not counted. A turn's first build is sized for no model today, so it enforces no hard ceiling and `overflow` arrives only from the tool loop's re-assembly ([#3418](https://github.com/FaultMaven/faultmaven/issues/3418)); `/admin/config/status` reports `prompt_budget` as applied.
+**Limits.** Evidence's uncut size leaves out its fixed item caps (the per-item character cap, the five most recent engine inferences), which are not budget. A question on a resolved or closed case is answered through its own prompt build, which is not counted. `overflow` needs a known window: a model nobody curated (a local server's, an unlisted one) has none, so its turns never report it; `/admin/config/status` reports `prompt_budget` as applied.
 
 ```promql
 # Share of turns the target cut, by turn band

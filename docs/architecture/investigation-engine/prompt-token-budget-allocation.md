@@ -124,6 +124,15 @@ of the same registry an operator can override. When the window is unknown
 `PROMPT_TARGET_TOKENS` and the operator owns fitting it. Throughout this document
 "the budget" means `resolved_budget`.
 
+The active provider/model is the model the prompt is sent to, resolved once by
+`model_context.prompt_sizing_identity`. The engine sends through the LLM router,
+which names no model, so it is the route the engine asks the router for
+(`investigation_capability.resolve_schema_route`): the
+`STRUCTURED_OUTPUT_PROVIDER` pin and its model, else `CHAT_PROVIDER` and its
+base model (#3418). The same pair picks the estimator every count uses. A
+health or sticky fallback can land a call on another provider; the
+context-length retry (§7.1) is the net there.
+
 A caller may lower it further with `get_prompt_for_case(target_tokens=N)`, which
 caps both the fill target and the hard ceiling the backstop (§7) enforces, so the
 result fits `N` or is the minimal fallback. The tool loop uses it to re-assemble
@@ -661,8 +670,10 @@ independent budgets. Floors are new and small.
   allocation is pressure-driven. No code change, just the number.
 - **Huge pasted chat message.** `user_message` cap + intake file-ification keep
   the reserve bounded (§6); the pasted data becomes compactable evidence.
-- **Unknown model.** Window unknown → trust the target; no hard-limit check;
-  section budgeter + starvation trigger still apply.
+- **Unknown model.** Window unknown (a model the registry does not list and no
+  override names) → trust the target; no hard-limit check; section budgeter +
+  starvation trigger still apply. A known chat model reached through the router
+  is not unknown (§3).
 
 ---
 
@@ -694,8 +705,8 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
 - Backstop events are also logged at WARNING (overflow and starvation).
 - `/admin/config/status` reports `prompt_budget`, the budget a turn's first
   build is sized to, through the function the engine sizes with
-  (`prompt_sizing_identity`); `/debug/llm-providers` surfaces the budget for
-  the fallback chain's first provider.
+  (`prompt_sizing_identity`); `/debug/llm-providers` resolves it through the
+  same function.
 - Not counted: a question on a resolved or closed case, answered through its
   own build (`terminal_turns.py`). Evidence's natural size leaves out its fixed
   item caps (the per-item character cap, the five most recent engine

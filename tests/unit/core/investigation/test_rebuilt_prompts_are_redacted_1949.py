@@ -431,8 +431,8 @@ class TestEverySendIsMinted:
         )
         engine = _engine(generate, registry=registry)
         # A soft cap every history outgrows: the loop elides the exchange.
-        engine.generator._resolve_tool_loop_budget = lambda _name: _ToolLoopBudget(
-            soft=1, window=None
+        engine.generator._resolve_tool_loop_budget = (
+            lambda _name, **_kw: _ToolLoopBudget(soft=1, window=None)
         )
         await engine.generator.generate_structured_output(
             "PROMPT",
