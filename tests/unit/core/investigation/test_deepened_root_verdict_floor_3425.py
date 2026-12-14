@@ -33,6 +33,7 @@ from faultmaven.modules.case.contracts import (
     NodeEvidenceLink,
     NodeType,
 )
+from tests.unit.core.investigation.bound_rows import upload
 from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.test_terminal_verdict_cites_data_2036 import (
     _ATTACH,
@@ -228,8 +229,22 @@ def test_a_root_deepened_twice_keeps_both_lineages():
     assert f"deepening a root posited turn {_ATTACH}" in line
 
 
-def test_the_exit_never_asks_an_older_row_to_be_recorded_again():
-    """A copy of an older row would pass the floor it exists to enforce."""
-    assert "recorded again" not in HOLD_ASK_ONCE_EXIT
-    assert "as a new row" not in HOLD_ASK_ONCE_EXIT
+def test_the_exit_routes_an_older_datum_through_a_fresh_reading_never_a_copy():
+    """A copy of an older row would pass the floor it exists to enforce; a
+    fresh reading of its source is an observation made since the root."""
+    assert "recorded again as a new row" not in HOLD_ASK_ONCE_EXIT
+    assert "its source is read again" in HOLD_ASK_ONCE_EXIT
+    assert "never copied" in HOLD_ASK_ONCE_EXIT
     assert "no such row shows either" in HOLD_ASK_ONCE_EXIT
+
+
+def test_the_older_row_from_a_re_read_source_still_does_not_count_alone():
+    """The fresh reading counts (``test_a_row_recorded_after_the_attach_from_an
+    _early_upload_qualifies``); the row read before the root was posited, from
+    the same upload, cited alone, is still refused."""
+    case, root, hyp = _d6_case()
+    early = upload(case, 1, "bundle")
+    stale = _row(case, 2, "TTL read at turn 2 from the bundle", source_file_id=early)
+    meta = _mark_terminal(case, hyp, [stale])
+    assert root.root_terminal is not True
+    assert f"Root {root.node_id} {_REFUSED}" in "\n".join(narrated(case, meta))

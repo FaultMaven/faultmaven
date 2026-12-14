@@ -536,8 +536,10 @@ HOLD_ASK_ONCE_EXIT = (
     "in the same response, citing the rows that show how it came to be. A row "
     "showing how the state came to be and none showing such a mechanism: mark "
     "it terminal, citing that row. A verdict cites only rows recorded since "
-    "this root, or a root it deepens, was posited. Proving that nothing else "
-    "renews or writes it is not asked. Only when no such row shows either, say "
+    "this root, or a root it deepens, was posited; what only an older row "
+    "shows counts once its source is read again and recorded from that "
+    "reading, never copied. Proving that nothing else renews or writes it is "
+    "not asked. Only when no such row shows either, say "
     "the cause is not established and which record would establish it"
 )
 
