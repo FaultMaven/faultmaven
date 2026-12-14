@@ -1165,10 +1165,8 @@ _OPEN_COMMAND = (
         rf"(?!-p(?!{_READ_VALUE}|\\\r?\n|(?!{_BARE_GUARD.replace(*_WORD_ENDS)}))\S)",
     ),
     (rf"""|{_N}(?:[^\s|;&"'\\]""", rf"""|{_UNPAIRED_QUOTE}|{_N}(?:[^\s|;&"'\\]"""),
-    (  # the value's judge, not the step-over guard's
-        _CLOSED_QUOTE + "))|" + _BARE_JUDGE.replace(*_WORD_ENDS),
-        _CLOSED_QUOTE + rf"))|(?={_SPACED_TAIL})|" + _BARE_JUDGE.replace(*_WORD_ENDS),
-    ),
+    # the value's judge (the step-over guard's reads `)|`), no closed list in it
+    (_CLOSED_QUOTE + "))|", _CLOSED_QUOTE + rf"))|(?={_SPACED_TAIL})|"),
     ("|" + _WORD_PART + "++)))", rf"|{_SPACED_TAIL}|" + _WORD_PART + "++)))"),
     (_N, _N_OPEN),
 )
