@@ -80,15 +80,22 @@ every turn. That residue is deliberate. An inferred need is the engine's guess
 at what was asked and the matcher is calibrated permissive, so a permanent mute
 would occasionally silence a request the user could have answered; a
 model-authored need, which is a deliberate demand, gets no sweep and stays muted
-until the model disposes of it.
+until the model disposes of it. The residue holds for an inferred need that is
+undeclared or walled with no motivator. One the model walled AND tied to a
+candidate is a deliberate disposition too: it is not swept, and asks folded into
+it stay muted until data fulfils it, the model revises it, or its motivators go
+terminal (#3413).
 
-An inferred need is deliberately thinner than an authored one: no real rationale,
-and no ``motivating_hypothesis_ids``, because the engine knows an ask was made but
-not which candidate it separates. That thinness has two consequences worth
-knowing, both handled rather than hidden — the orphan needs its own GC (see
-``_INFERRED_NEED_SILENCE_TURNS``), and it cannot satisfy
-``verification_status._candidate_unresolvable``, so declaring one UNOBTAINABLE
-stops the nagging without carrying a case to INSUFFICIENT_EVIDENCE.
+An inferred need is born thinner than an authored one: no real rationale, and
+no ``motivating_hypothesis_ids``, because the engine knows an ask was made but
+not which candidate it separates. The orphan needs its own GC (see
+``_INFERRED_NEED_SILENCE_TURNS``). The model can add motivators later through an
+``evidence_need_update`` (the update path merges them), and most inferred needs
+in stored cases carry one. Such a need is a discriminator in
+``verification_status._candidate_unresolvable``, so an UNOBTAINABLE declaration
+on it is a real wall. That is why the GC skips a declared wall that carries
+a motivator (#3413). A wall with no motivator discriminates nothing and nothing
+else ends it, so it is swept like any silent inferred need.
 """
 
 from __future__ import annotations
@@ -103,6 +110,7 @@ from faultmaven.core.investigation.narration.codes import DECISIONS_KEY, OfferCo
 from faultmaven.modules.case.contracts import (
     CaseState,
     EvidenceNeed,
+    NeedObtainability,
     NeedPriority,
     NeedPurpose,
     NeedState,
@@ -505,17 +513,13 @@ def link_evidence_suggestions_to_needs(
                 # field docstring and ``_awaiting_recent_evidence``.
                 engine_inferred=True,
             )
-            # motivating_hypothesis_ids stays empty: the engine knows an ask was
+            # motivating_hypothesis_ids starts empty: the engine knows an ask was
             # made, not which candidate it separates. Inventing a motivator
             # would let the terminal-hypothesis sweep supersede an ask still
             # being shown, and would let one refusal declare a wall on a
-            # candidate the data never spoke to. KNOWN LIMIT of that choice:
-            # ``verification_status._candidate_unresolvable`` only counts a need
-            # as a discriminator when the candidate is in its motivating list,
-            # so declaring an inferred need UNOBTAINABLE stops the nagging
-            # (surfacing) but cannot on its own carry a case to
-            # INSUFFICIENT_EVIDENCE. Reaching that arm needs a model-authored
-            # need, which is what the prompt still asks for.
+            # candidate the data never spoke to. Only the model adds one, by an
+            # ``evidence_need_update``; ``_candidate_unresolvable`` counts the
+            # need as that candidate's discriminator from then on.
             case.evidence_needs.append(target)
             created_this_turn += 1
             _count(backfilled=True)
@@ -617,6 +621,22 @@ def sweep_silent_inferred_needs(case: Case, current_turn: int) -> int:
     need is the model's deliberate demand and is not the engine's to retire; a
     FULFILLED or SUPERSEDED need is already terminal.
 
+    A declared wall (``obtainability == UNOBTAINABLE``) that carries at least
+    one motivating hypothesis is never swept (#3413). Its silence is not the
+    agent moving on: surfacing withholds a walled need
+    (``select_surfaced_causal_needs``), so the silence is guaranteed and says
+    nothing. The declaration is the model's deliberate act on this need, the
+    same reason a model-authored need gets no sweep. Sweeping it would revoke
+    the wall (``revoke_obtainability_if_terminal``), drop it from the
+    verification-status rollup and the close record, and let the next repeat of
+    the refused ask mint a fresh need that reaches the user again. Such a wall
+    ends by fulfilment, by the model's own revision or supersede, or when every
+    motivator goes terminal (``_sweep_needs_for_terminal_hypotheses``). A wall
+    with no motivator is in no candidate's rollup and has no terminator, so it
+    is swept like any silent inferred need. The close record reads any
+    outstanding UNOBTAINABLE causal need, so such a wall appears there only
+    until the sweep retires it, as before #3413.
+
     Silence, not age, is the trigger — a need still being SURFACED stays, however
     old, and one that stopped reaching the user goes, however recently created.
     Every inferred need carries its creating turn in ``surfaced_turns`` (backfill
@@ -642,6 +662,11 @@ def sweep_silent_inferred_needs(case: Case, current_turn: int) -> int:
     swept = 0
     for need in case.evidence_needs:
         if not need.engine_inferred or not need.is_outstanding:
+            continue
+        if (
+            need.obtainability == NeedObtainability.UNOBTAINABLE
+            and need.motivating_hypothesis_ids
+        ):
             continue
         last = need.last_surfaced_turn
         if last is None or current_turn - last < _INFERRED_NEED_SILENCE_TURNS:

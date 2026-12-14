@@ -357,7 +357,17 @@ def render_evidence_needs(
     # the pool stays keyed on `request_text`, so a need the model cannot see is
     # a need it re-authors, and the duplicate arrives with an empty ask history
     # — resetting the very counter the suppression is computed from.
-    exhausted = [n for n in outstanding_all if n.exhausted]
+    #
+    # A declared wall is the exception (#3413): it is already disposed, so the
+    # section's "dispose of each" would ask for a disposition the model made,
+    # and its one remaining action, supersede, revokes the wall. A wall renders
+    # nowhere in the block, exhausted or not, as the surface cap and the
+    # hidden-count below already treat it.
+    exhausted = [
+        n
+        for n in outstanding_all
+        if n.exhausted and n.obtainability != NeedObtainability.UNOBTAINABLE
+    ]
     exhausted_ids = {n.need_id for n in exhausted}
     outstanding_all = [n for n in outstanding_all if n.need_id not in exhausted_ids]
     # Surface-cap the causal asks (engine-differential + LLM-emitted causal) to the
