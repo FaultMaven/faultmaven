@@ -349,7 +349,7 @@ node: that splits one cause across duplicate roots and prevents it from validati
    row yet shows how it came to be.
    A true verdict cites in `terminal_basis_evidence_ids` the causal_evidence
    rows that show how the state came to be (how it was issued or set),
-   recorded since the root was posited; a
+   recorded since the root, or a root it deepens, was posited; a
    row showing only that the state exists is not one, and an uncited true is
    refused. Send it again on `hypotheses_to_update` when the why is answered.
 3. Attach evidence to the RUNG it tests via `node_evidence_links`

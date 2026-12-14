@@ -18,10 +18,11 @@ import pytest
 from faultmaven.core.investigation.milestone_engine.cause_state import (
     _recompute_cause_state_from_chain,
 )
-from faultmaven.core.investigation.milestone_engine.chain_emission import (
-    terminal_floor,
-)
+from faultmaven.core.investigation.cause_assurance import terminal_floor
 from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
+from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
+    _build_causal_graph_block,
+)
 from faultmaven.core.investigation.schemas import CausalNodeToAdd, HypothesisUpdate
 from faultmaven.modules.case.contracts import (
     CauseState,
@@ -43,15 +44,15 @@ pytestmark = pytest.mark.unit
 _MECHANISM = "the secret_id was issued once with a fixed 90-day TTL; nothing renews it"
 
 
-def _reroot(case, hyp, cited, *, produces):
+def _reroot(case, hyp, cited, *, produces, turn=6, statement=_MECHANISM):
     """Re-root ``hyp`` onto a new root producing ``produces``, its verdict
-    ``true`` citing ``cited``, in one response at turn 6."""
-    case.current_turn = 6
+    ``true`` citing ``cited``, in one response at ``turn``."""
+    case.current_turn = turn
     return _apply(
         case,
         causal_nodes_to_add=[
             CausalNodeToAdd(
-                statement=_MECHANISM, node_type=NodeType.ROOT, produces=produces
+                statement=statement, node_type=NodeType.ROOT, produces=produces
             )
         ],
         hypotheses_to_update=[
@@ -65,9 +66,9 @@ def _reroot(case, hyp, cited, *, produces):
     )
 
 
-def _new_root(case, hyp):
+def _new_root(case, hyp, statement=_MECHANISM):
     node = case.causal_nodes[hyp.root_node_id]
-    assert node.statement == _MECHANISM
+    assert node.statement == statement
     return node
 
 
@@ -139,3 +140,50 @@ def test_the_ask_once_exit_states_the_rows_decide():
         "say the cause is not established"
     )
     assert not exit_.endswith(".")
+
+
+def test_a_deepening_of_a_deepening_reaches_the_first_root():
+    """Transitive: A deepened onto B, B onto C; C's floor is A's first attach."""
+    case, root, hyp = _d6_case()
+    _reroot(case, hyp, [], produces=root.node_id)
+    middle = _new_root(case, hyp)
+    top = "the rotation job was never put in place for this secret_id"
+    ttl = _row(case, 5, "secret_id_ttl=2160h; no later secret_id issued")
+    _reroot(case, hyp, [ttl], produces=middle.node_id, turn=8, statement=top)
+    new = _new_root(case, hyp, top)
+    assert middle.metadata["deepened_to"] == new.node_id
+    assert terminal_floor(case, new) == _ATTACH
+    assert new.metadata["root_terminal_evidence_ids"] == [ttl]
+
+
+def test_the_graph_line_names_the_floor_of_a_deepened_root():
+    case, root, hyp = _d6_case()
+    _reroot(case, hyp, [], produces=root.node_id)
+    new = _new_root(case, hyp)
+    (line,) = [
+        ln
+        for ln in _build_causal_graph_block(case).splitlines()
+        if ln.lstrip().startswith(new.node_id)
+    ]
+    assert f"(posited turn 6, deepening a root posited turn {_ATTACH})" in line
+
+
+def test_the_held_note_ends_its_exit_before_the_next_note():
+    """A root marked non-terminal on one support is held for its why and for
+    its grounding: the exit is closed with a full stop, so the grounding note
+    after it is not read as its clause."""
+    case, root, hyp = _d6_case()
+    root.evidence_links = root.evidence_links[:1]
+    case.current_turn = 6
+    _apply(
+        case,
+        hypotheses_to_update=[
+            HypothesisUpdate(hypothesis_id=hyp.hypothesis_id, root_is_terminal=False)
+        ],
+    )
+    (line,) = [
+        ln
+        for ln in _build_causal_graph_block(case).splitlines()
+        if ln.lstrip().startswith(root.node_id)
+    ]
+    assert HOLD_ASK_ONCE_EXIT + ". — " in line, line

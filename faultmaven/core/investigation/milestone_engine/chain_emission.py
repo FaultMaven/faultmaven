@@ -15,7 +15,7 @@ from faultmaven.core.investigation.causal_graph.pruning import (
 )
 from faultmaven.core.investigation.cause_assurance import (
     ENGINE_EVIDENCE_AUTHOR,
-    _with_deepened_from,
+    terminal_floor,
 )
 from faultmaven.core.investigation.lifecycle_metrics import (
     hypothesis_root_adoption_refused_total,
@@ -462,21 +462,6 @@ def _record_verdict_on_root(
         node_id=node.node_id,
         posited_turn=terminal_floor(case, node),
         refused=refused,
-    )
-
-
-def terminal_floor(case: "Case", node: Any) -> int:
-    """The turn from which a row may qualify for ``node``'s verdict: the
-    earliest first attach of ``node`` and of the roots deepened to it,
-    transitively (#3425). A root a hypothesis is deepened onto answers the
-    why of the root it deepens, so the rows recorded since that root was
-    posited qualify for its verdict. The stored ``root_first_attached_turn``
-    does not move: the cause leg reads it."""
-    nodes = case.causal_nodes
-    return min(
-        nodes[n].root_first_attached_turn
-        for n in _with_deepened_from(case, {node.node_id})
-        if n in nodes
     )
 
 

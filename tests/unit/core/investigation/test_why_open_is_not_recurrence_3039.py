@@ -109,8 +109,11 @@ def test_a_the_why_open_cue_states_clause_b_on_the_record():
     assert cue.startswith("— its WHY is open (ROOT-CAUSE TEST, clause b)")
     assert NO_ROW_YET in cue and MECHANISM in cue
     assert ASK in cue
-    # The re-send, citing the row recorded since the root was posited (INV-48).
-    assert "causal_evidence row recorded since this root was posited" in cue
+    # The re-send, citing the row recorded since the root, or a root it deepens, was posited (INV-48).
+    assert (
+        "causal_evidence row recorded since this root, or a root it deepens, was posited"
+        in cue
+    )
     assert "root_is_terminal true, citing that row in terminal_basis_evidence_ids" in (
         cue
     )
@@ -149,7 +152,7 @@ def test_d_the_held_open_withdrawal_states_clause_b_on_the_record():
     assert "its why is open (ROOT-CAUSE TEST, clause b)" in notice
     assert NO_ROW_YET in notice and MECHANISM in notice
     assert ASK in notice
-    assert "recorded since the root was posited" in notice
+    assert "recorded since the root, or a root it deepens, was posited" in notice
     assert "root_is_terminal true, citing in terminal_basis_evidence_ids" in notice
     assert "re-root onto the mechanism a row shows" in notice
     assert not RECURRENCE.search(notice), notice

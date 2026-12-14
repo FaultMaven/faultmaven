@@ -149,6 +149,7 @@ __all__ = [
     "runbook_conversion_ready",
     "subject_index",
     "symptom_elimination_rows",
+    "terminal_floor",
     "unbound_post_fix_rows",
 ]
 
@@ -2225,6 +2226,21 @@ def _with_deepened_from(case: "Case", roots) -> frozenset:
         }
         out |= frontier
     return frozenset(out)
+
+
+def terminal_floor(case: "Case", node: "CausalNode") -> int:
+    """The turn from which a row may qualify for ``node``'s verdict: the
+    earliest first attach of ``node`` and of the roots deepened to it,
+    transitively (#3425). A root a hypothesis is deepened onto answers the
+    why of the root it deepens, so the rows recorded since that root was
+    posited qualify for its verdict. The stored ``root_first_attached_turn``
+    does not move: the cause leg reads it."""
+    nodes = case.causal_nodes
+    return min(
+        nodes[n].root_first_attached_turn
+        for n in _with_deepened_from(case, {node.node_id})
+        if n in nodes
+    )
 
 
 def _window_zero_relapse(
