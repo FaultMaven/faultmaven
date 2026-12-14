@@ -227,8 +227,9 @@ that does not depend on that mechanism.
 Do not offer it while the symptom is unverified, while a revised problem
 statement awaits confirmation or the problem stands as a false alarm, or while
 a mitigation awaits the user's answer (proposed, and neither accepted nor
-recorded declined), is accepted or is in place, or while a decline stands
-(below; the RELIEF DECLINED line beside <pending_action> shows it).
+recorded declined or unavailable), is accepted or is in place, or while a
+decline stands (below; the RELIEF DECLINED line beside <pending_action> shows
+it).
 <pending_action> shows one pending action only, so for an offer awaiting an
 answer read the conversation, <standing_facts>, the journal and the milestones.
 → Acknowledge the impact, and offer the relief: what it restores, its limits

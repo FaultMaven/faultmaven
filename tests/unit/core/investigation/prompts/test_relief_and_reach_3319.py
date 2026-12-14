@@ -182,7 +182,8 @@ def test_the_relief_rule_states_its_exceptions_and_once(given):
     # rule; one awaiting an answer, accepted or in place does.
     assert (
         "a mitigation awaits the user's answer (proposed, and neither accepted "
-        "nor recorded declined), is accepted or is in place, or while a decline "
+        "nor recorded declined or unavailable), is accepted or is in place, or while "
+        "a decline "
         "stands (below; the RELIEF DECLINED line beside <pending_action> shows "
         "it)" in rule
     )
@@ -440,8 +441,8 @@ def test_the_held_by_offer_line_holds_for_an_accepted_mitigation(build, stage):
     assert rendered_stage == stage
     assert _HELD_BY_OFFER in line
     assert (
-        "it may await the user's answer, have been declined, or be accepted or "
-        "in place" in line
+        "it may await the user's answer, have been declined or reported "
+        "unavailable, or be accepted or in place" in line
     )
     assert "may await the user's answer or have been declined, so" not in line
 

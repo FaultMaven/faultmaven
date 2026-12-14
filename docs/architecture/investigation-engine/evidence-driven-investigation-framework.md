@@ -1135,9 +1135,10 @@ class ProposedAction(BaseModel):
     proposed_at: datetime                 # When the action was proposed (auto-set)
     proposed_in_turn: int                 # Turn number when proposed
     state: str                            # "pending" | "accepted" | "rejected" | "superseded"
-                                          # "rejected": a relief offer the user declined, written only
-                                          # by the stage gate's relief decline (#3332)
+                                          # "rejected": a relief offer the user declined, or said cannot be
+                                          # carried out, written only by the stage gate's relief answer (#3332, #3425)
     declined_in_turn: Optional[int]       # the turn of that decline
+    unavailable_in_turn: Optional[int]    # the turn the user said it cannot be carried out (#3425)
 ```
 
 The `action_type` is determined by the system when creating the ProposedAction from a SolutionToAdd:

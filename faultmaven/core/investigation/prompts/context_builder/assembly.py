@@ -256,6 +256,42 @@ def relief_declined_line(case: Case) -> str:
     return line
 
 
+#: The relief answer's cue (#3425), under a displayed relief offer only: the
+#: one place the instruction renders, so turns with no relief offer pending
+#: carry none of it. RELIEF UNAVAILABLE carries its durable half.
+_IF_UNAVAILABLE = (
+    "IF_UNAVAILABLE: when the user says they cannot carry this relief out, or "
+    "cannot tell whether it is possible, set relief to unavailable. That is not "
+    "a decline, and not yet having done it is not unavailable. The offer then "
+    "no longer awaits an answer, and a different relief the user can act on "
+    "may be offered in the same response.\n"
+)
+
+
+def relief_unavailable_line(case: Case) -> str:
+    """RELIEF UNAVAILABLE, from the record (#3425): each relief offer the user
+    said they cannot carry out, by its bounded description and turn, so it is
+    not offered again; "" when there is none or the mitigation is accepted."""
+    record = case.progress.mitigation
+    offers = [
+        a
+        for a in case.proposed_actions or []
+        if is_relief_offer(a) and a.unavailable_in_turn is not None
+    ]
+    if not offers or (record is not None and record.accepted):
+        return ""
+    named = "; ".join(
+        f"offered at turn {a.proposed_in_turn}, said at turn "
+        f"{a.unavailable_in_turn}: {' '.join(a.description.split())[:200]}"
+        for a in offers
+    )
+    return (
+        "RELIEF UNAVAILABLE: the user cannot carry out this relief, so do not "
+        "offer it again; a different relief the user can act on may still be "
+        f"offered: {named}"
+    )
+
+
 def held_relief_line(case: Case) -> str:
     """The relief answers the open revision's bundles hold, in bundle order,
     as held and not on the record (#3336); else ""."""
@@ -1696,11 +1732,14 @@ def build_investigation_context(
                 pending_action_str += _if_carried_out(case, action, narration_fold)
             if getattr(action, "downgrade_reason", None):
                 pending_action_str += f"ENGINE_NOTE: {action.downgrade_reason}\n"
+            if is_relief_offer(action):
+                pending_action_str += _IF_UNAVAILABLE
             pending_action_str += "</pending_action>"
     declined, held = relief_declined_line(case), held_relief_line(case)
+    unavailable = relief_unavailable_line(case)
     withdrawn = withdrawn_fixes_block(case, narration_fold)
     pending_action_str = "\n".join(
-        filter(None, [pending_action_str, declined, held, withdrawn])
+        filter(None, [pending_action_str, declined, unavailable, held, withdrawn])
     )
     changes = user_changes_block(case, narration_fold)
     if changes:

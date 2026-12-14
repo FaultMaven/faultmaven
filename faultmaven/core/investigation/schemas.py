@@ -653,13 +653,14 @@ class MilestoneUpdates(NullTolerantModel):
             "cause without one. Never mitigation_verified."
         ),
     )
-    # The user's decline of relief (#3332): an enum, not a milestone, never
-    # justified; the stage gate records it on the case.
-    relief: Optional[Literal["declined"]] = Field(
+    # The user's answer to relief (#3332, #3425): an enum, not a milestone,
+    # never justified; the stage gate records it on the case.
+    relief: Optional[Literal["declined", "unavailable"]] = Field(
         None,
         description=(
             "declined when the user declines relief: a mitigation offered, or "
-            "relief refused before any offer. Never with mitigation_accepted."
+            "relief refused before any offer; unavailable when the user cannot "
+            "carry out the relief offered. Never with mitigation_accepted."
         ),
     )
     solution_accepted: Optional[bool] = None
@@ -739,7 +740,7 @@ class MilestoneUpdates(NullTolerantModel):
     @field_validator("relief", mode="before")
     @classmethod
     def _drop_unknown_relief(cls, v: Any, info: ValidationInfo) -> Any:
-        if v is None or v == "declined":
+        if v is None or v in ("declined", "unavailable"):
             return v
         report(
             info.context,
@@ -748,7 +749,7 @@ class MilestoneUpdates(NullTolerantModel):
                 field=info.field_name or "?",
                 action=ConfidenceAction.DROPPED,
                 raw=v,
-                detail="is not declined; field dropped",
+                detail="is not declined or unavailable; field dropped",
             ),
         )
         return None

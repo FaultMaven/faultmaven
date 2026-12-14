@@ -403,8 +403,8 @@ async def test_an_off_enum_value_costs_the_field_and_is_reported():
 
     assert _mitigations(case)[0].state == "pending"
     assert (
-        "SYSTEM: relief 'refused' was ignored: it is declined; the decline was "
-        "not recorded." in "\n".join(meta["system_notices"])
+        "SYSTEM: relief 'refused' was ignored: it is declined or unavailable; "
+        "the answer was not recorded." in "\n".join(meta["system_notices"])
     )
 
 

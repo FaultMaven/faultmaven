@@ -266,7 +266,8 @@ async def test_the_hold_names_held_answers_as_held_beside_the_pending_offer():
     assert _declined_line("\n".join(prompt)) == []
     end = prompt.index("</pending_action>")
     assert f"ACTION_ID: {offer.action_id}" in prompt[:end]
-    assert prompt[end - 1].startswith("MILESTONE_TO_SET: mitigation_accepted")
+    assert prompt[end - 2].startswith("MILESTONE_TO_SET: mitigation_accepted")
+    assert prompt[end - 1].startswith("IF_UNAVAILABLE: ")  # #3425
     assert prompt[end + 1] == (
         "HELD WITH THE REVISION: turn 5: relief declined; turn 6: "
         "mitigation_accepted. Not on the record. They are decided in this order "

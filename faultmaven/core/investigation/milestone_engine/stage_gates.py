@@ -2724,20 +2724,26 @@ def _apply_stage_gate_signals(
             and p.mitigation.disposition == DECLARED_STABLE,
         )
 
-    if getattr(m, "relief", None) == "declined":
-        _record_relief_decline(case, metadata, minted=proposals)
+    relief = getattr(m, "relief", None)
+    if relief in ("declined", "unavailable"):
+        _record_relief_answer(case, metadata, relief, minted=proposals)
 
 
-def _record_relief_decline(
+def _record_relief_answer(
     case: Case,
     metadata: dict[str, Any],
+    answer: str,
     *,
     minted: Sequence[Any],
 ) -> None:
-    """The user's decline of relief, on the case's record (#3332), offered or
-    not: its one writer. Every relief offer (``is_relief_offer``) that awaited
-    an answer (``awaits_answer``) before this response is ``rejected``, never
-    one the response minted. Not a milestone. On a revision hold it is held
+    """The user's answer to relief, on the case's record: its one writer.
+    ``declined`` (#3332), offered or not: ``relief_declined_in_turn``, and each
+    offer stamped ``declined_in_turn``. ``unavailable`` (#3425): the user
+    cannot carry out the relief offered, which is not a decline: each offer
+    stamped ``unavailable_in_turn``, and no decline written, so a different
+    relief may be offered. Every relief offer (``is_relief_offer``) that
+    awaited an answer (``awaits_answer``) before this response is
+    ``rejected``, never one the response minted. Not a milestone. On a revision hold it is held
     with its turn's bundle like every relief answer and applied here at the
     replay, or by ``apply_held_relief``, in bundle order (#3336); stamped
     with ``emission_turn``. Changes nothing, with one line, beside an
@@ -2759,7 +2765,8 @@ def _record_relief_decline(
             "proceed_unmitigated"
         )
     else:
-        p.relief_declined_in_turn = turn
+        if answer == "declined":
+            p.relief_declined_in_turn = turn
         for action in case.proposed_actions:
             if (
                 awaits_answer(action)
@@ -2767,9 +2774,9 @@ def _record_relief_decline(
                 and not any(action is new for new in minted)
             ):
                 action.state = "rejected"
-                action.declined_in_turn = turn
+                setattr(action, f"{answer}_in_turn", turn)
         return
-    _add_system_feedback(metadata, f"SYSTEM: relief declined was not recorded: {why}.")
+    _add_system_feedback(metadata, f"SYSTEM: relief {answer} was not recorded: {why}.")
 
 
 #: The relief answers, in the order the gate decides them. While a revision is
@@ -2807,7 +2814,7 @@ def held_relief_names(milestones: Any) -> list[str]:
         value = (milestones or {}).get(name)
         if value not in (None, False):
             names.append(
-                "relief declined"
+                f"relief {value}"
                 if name == "relief"
                 else f"{name} {value}" if name == "mitigation_disposition" else name
             )

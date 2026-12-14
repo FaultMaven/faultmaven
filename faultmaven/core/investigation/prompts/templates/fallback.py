@@ -791,7 +791,7 @@ def fallback_relief_line(case: Case, fold: NarrationFold) -> str:
     if outcome is None:
         return f"RELIEF: {PROGRESS_OMITTED} Do not offer relief on this reduced turn."
     if outcome.mitigation or any(map(is_relief_offer, case.proposed_actions or [])):
-        return "RELIEF: a mitigation was offered on this case; it may await the user's answer, have been declined, or be accepted or in place, so do not offer relief again on this reduced turn."
+        return "RELIEF: a mitigation was offered on this case; it may await the user's answer, have been declined or reported unavailable, or be accepted or in place, so do not offer relief again on this reduced turn."
     declined = case.progress.relief_declined_in_turn
     if declined is not None:
         return f"RELIEF: the user declined relief at turn {declined}; do not offer it again on this reduced turn."
