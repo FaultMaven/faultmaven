@@ -11,7 +11,8 @@ and name each with the one detailed type the #2361 taxonomy assigns it
   JSON that is a log event, a metrics result or a trace is not;
 - ``COMMAND_OUTPUT`` for a report or table a tool prints for people
   (``systemctl status``, ``kubectl get``, ``curl -v``);
-- ``LOGS_AND_ERRORS`` for timestamped event lines (text, logfmt, JSON lines);
+- ``LOGS_AND_ERRORS`` for timestamped event lines (text, logfmt, klog, JSON
+  lines);
 - ``SOURCE_CODE`` for a diff.
 
 Every rule here passed #2361's gate 4: switching it on made no paste wrong
@@ -30,11 +31,15 @@ extractor cannot read it has no rule. A whitespace metrics table was one until
 the metrics extractor learned to read it (#2791); a rule for it waits on
 pastes from new scenarios, since the frozen set's held-out half has been read.
 
-Every rule reads one bounded sample (``SAMPLE_CHARS``), the YAML loader
-included; the JSON rule alone reads up to ``JSON_PARSE_CHARS``, since the C
-JSON parser is cheap. The classifier runs on the event loop, so no rule may
-cost more than that. A JSON document larger than its limit does not parse
-and is left uncertain; a YAML document is judged on its first sample.
+Each rule reads its own bounded window of the paste. Most read
+``SAMPLE_CHARS``, the YAML loader included. The JSON rule reads up to
+``JSON_PARSE_CHARS``, since the C JSON parser is cheap, and the log-line rule
+up to ``LOG_LINES_CHARS``, since a line regex is cheap too and the two-thirds
+share is the paste's own: judged on the first sample, a short report above
+long log lines read as mixed (#3422). The classifier runs on the event loop,
+so no rule may cost more than that. A JSON document larger than its limit
+does not parse and is left uncertain; a YAML document is judged on its first
+sample.
 """
 
 from __future__ import annotations
@@ -44,6 +49,7 @@ import re
 from typing import Any, Callable, List, Optional, Tuple
 
 from faultmaven.models.api import DataType
+from faultmaven.modules.preprocessing.extractors.utils import KLOG_HEADER
 from faultmaven.utils.yaml_scan import SAFE_LOADER, refuse_unbounded_yaml
 
 #: The share of a paste's non-empty lines a shape must account for.
@@ -65,6 +71,10 @@ YAML_MAX_DEPTH = 32
 #: (about 10 ms per MB), unlike the YAML loader, so a JSON document
 #: (``kubectl get -o json``) is read whole up to this size.
 JSON_PARSE_CHARS = 2_000_000
+
+#: The most of a paste the log-line rule reads: its share of log lines is the
+#: paste's, not its head's (#3422), and a line regex is cheap.
+LOG_LINES_CHARS = 2_000_000
 
 _SYSTEMD_HEAD = re.compile(r"^[●×○*] \S+\.(service|socket|timer|mount|target) - ")
 _SYSTEMD_FIELD = re.compile(
@@ -205,7 +215,8 @@ def _share(lines: List[str], matches: Callable[[str], Any]) -> float:
 
 
 def _is_log_line(line: str) -> bool:
-    if _LOG_LINE.search(line):
+    # A klog header states a time and a level (its first letter, #3422).
+    if _LOG_LINE.search(line) or KLOG_HEADER.match(line):
         return True
     # logfmt, keys in any order: the line starts with a ``key=value`` token,
     # and a time and a level key are among its first tokens.
@@ -274,6 +285,10 @@ def _diff(sample: str, lines: List[str]) -> bool:
         and bool(_HUNK.search(sample))
         and _share(lines, _DIFF_LINE.search) >= 0.5
     )
+
+
+def _json_rule(sample: str, lines: List[str]) -> bool:
+    return _json_document(sample)
 
 
 def _json_document(text: str) -> bool:
@@ -424,6 +439,17 @@ def json_lines_near_miss(content: str) -> bool:
     return len(lines) >= 2 and _share(lines, stamped) >= SHAPE_SHARE
 
 
+def klog_log(content: str) -> bool:
+    """Whether an uploaded file is a klog log: klog headers on two thirds of
+    the non-empty lines of its first ``SAMPLE_CHARS`` (#3422). Only the
+    header, which no other format writes: the paste rule's ISO-and-level and
+    logfmt readings are not asked of an upload, whose verdict is accepted
+    without asking."""
+    sample = content[:SAMPLE_CHARS]
+    lines = _lines(sample)
+    return len(lines) >= 2 and _share(lines, KLOG_HEADER.match) >= SHAPE_SHARE
+
+
 def _log_lines(sample: str, lines: List[str]) -> bool:
     return len(lines) >= 2 and _share(lines, _is_log_line) >= SHAPE_SHARE
 
@@ -496,34 +522,33 @@ def _yaml_mapping(sample: str, lines: List[str]) -> bool:
     return isinstance(doc, dict) and len(doc) >= 1
 
 
-#: Checked in order; the first rule that claims the paste names it.
-_RULES: List[Tuple[str, DataType, Optional[Callable[[str, List[str]], bool]]]] = [
-    ("systemd_status", DataType.COMMAND_OUTPUT, _systemd_status),
-    ("diff", DataType.SOURCE_CODE, _diff),
-    # The JSON rule reads its own, larger slice (see ``paste_shape``).
-    ("json_document", DataType.STRUCTURED_CONFIG, None),
-    ("json_lines_log", DataType.LOGS_AND_ERRORS, _json_lines_log),
-    ("log_lines", DataType.LOGS_AND_ERRORS, _log_lines),
-    ("column_table", DataType.COMMAND_OUTPUT, _column_table),
-    ("curl_verbose", DataType.COMMAND_OUTPUT, _curl_verbose),
-    ("key_value_block", DataType.STRUCTURED_CONFIG, _key_value_block),
-    ("yaml_mapping", DataType.STRUCTURED_CONFIG, _yaml_mapping),
+_Rule = Tuple[str, DataType, int, Callable[[str, List[str]], bool]]
+
+#: Checked in order; the first rule that claims the paste names it. Each reads
+#: the paste's first ``window`` characters and their non-empty lines.
+_RULES: List[_Rule] = [
+    ("systemd_status", DataType.COMMAND_OUTPUT, SAMPLE_CHARS, _systemd_status),
+    ("diff", DataType.SOURCE_CODE, SAMPLE_CHARS, _diff),
+    ("json_document", DataType.STRUCTURED_CONFIG, JSON_PARSE_CHARS, _json_rule),
+    ("json_lines_log", DataType.LOGS_AND_ERRORS, SAMPLE_CHARS, _json_lines_log),
+    ("log_lines", DataType.LOGS_AND_ERRORS, LOG_LINES_CHARS, _log_lines),
+    ("column_table", DataType.COMMAND_OUTPUT, SAMPLE_CHARS, _column_table),
+    ("curl_verbose", DataType.COMMAND_OUTPUT, SAMPLE_CHARS, _curl_verbose),
+    ("key_value_block", DataType.STRUCTURED_CONFIG, SAMPLE_CHARS, _key_value_block),
+    ("yaml_mapping", DataType.STRUCTURED_CONFIG, SAMPLE_CHARS, _yaml_mapping),
 ]
 
 
 def paste_shape(content: str) -> Optional[Tuple[DataType, str]]:
     """The type and rule name of the shape that claims this paste, if any.
-    Its rules read at most ``SAMPLE_CHARS`` of it; the JSON rule parses up to
-    ``JSON_PARSE_CHARS``."""
-    sample = content[:SAMPLE_CHARS]
-    lines = _lines(sample)
-    if not lines:
-        return None
-    for name, data_type, matches in _RULES:
-        if matches is None:
-            claimed = _json_document(content[:JSON_PARSE_CHARS])
-        else:
-            claimed = matches(sample, lines)
-        if claimed:
+    Each rule reads the paste's first ``window`` characters (``_RULES``); a
+    window with no non-empty line claims nothing."""
+    windows: dict = {}
+    for name, data_type, window, matches in _RULES:
+        if window not in windows:
+            sample = content[:window]
+            windows[window] = (sample, _lines(sample))
+        sample, lines = windows[window]
+        if lines and matches(sample, lines):
             return data_type, name
     return None
