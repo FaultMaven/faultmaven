@@ -275,8 +275,8 @@ def relief_unavailable_line(case: Case) -> str:
     """RELIEF UNAVAILABLE, from the record (#3425): each relief offer the user
     said they cannot carry out, by its bounded description and turn, so it is
     not offered again; "" when there is none or the mitigation is accepted.
-    It says a different relief may still be offered only while no decline
-    renders: a later decline governs."""
+    It says a different relief may still be offered only when no decline is
+    on the record after the newest of them: a later decline governs."""
     record = case.progress.mitigation
     offers = [
         a
@@ -290,9 +290,11 @@ def relief_unavailable_line(case: Case) -> str:
         f"{a.unavailable_in_turn}: {' '.join(a.description.split())[:200]}"
         for a in offers
     )
+    declined = case.progress.relief_declined_in_turn
+    newest = max(a.unavailable_in_turn for a in offers)
     may = (
         ""
-        if relief_declined_line(case)
+        if declined is not None and declined > newest
         else "; a different relief the user can act on may still be offered"
     )
     return (

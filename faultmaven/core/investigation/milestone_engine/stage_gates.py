@@ -2760,9 +2760,10 @@ def _record_relief_answer(
     awaiting an answer that this response did not mint, a MITIGATION before a
     downgraded workaround (the one ``<pending_action>`` displays whenever its
     cue rendered), ``rejected`` with ``unavailable_in_turn``; the others keep
-    awaiting. No decline is written, so a different relief may be offered. It
-    changes nothing, with one line, beside an acceptance in the same response
-    of an offer that awaited an answer, or when no offer awaits one; beside
+    awaiting; under a replay, only an offer made by the answer's own turn. No
+    decline is written, so a different relief may be offered. It changes
+    nothing, with one line, beside an acceptance in the same response of an
+    offer that awaited an answer, or when no offer awaits one; beside
     the acceptance of a relief this response minted, or after an earlier
     acceptance, it applies."""
     # Local import: statement_revision imports this module.
@@ -2772,17 +2773,21 @@ def _record_relief_answer(
     turn = emission_turn(case, metadata)
     now_accepted = "mitigation_accepted" in metadata["milestones_completed"]
     if answer == "unavailable":
+        # An answer at ``turn`` answers an offer made by then: a replay mints
+        # at the confirmation turn, after the held answer's own.
         offers = [
             a
             for a in case.proposed_actions
             if awaits_answer(a)
             and is_relief_offer(a)
+            and a.proposed_in_turn <= turn
             and not any(a is new for new in minted)
         ]
         took_awaiting = now_accepted and any(
             a.action_type == InvestigationActionType.MITIGATION
             and a.state == "accepted"
             and a.accepted_in_turn == turn
+            and a.reported_done_in_turn is None
             and not any(a is new for new in minted)
             for a in case.proposed_actions
         )

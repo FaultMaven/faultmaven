@@ -358,3 +358,55 @@ async def test_the_replay_discards_a_held_unavailable_but_keeps_a_decline(answer
         assert "relief unavailable from turn 6 not recorded" in _feedback(meta)
     else:
         assert (offer.state, offer.declined_in_turn) == ("rejected", 6)
+
+
+# --- delta review of the ruling's build -----------------------------------------
+
+
+async def test_a_held_unavailable_answers_the_offer_shown_not_one_the_replay_mints():
+    """The replay mints the held workaround at the confirmation turn, after the
+    held answer's own: the answer is to the offer made by then."""
+    U = {"relief": "unavailable"}
+    steps = [((), held.N), ((_workaround,), held.N), ((), U)]
+    engine, case, _metas = await held._hold(held._offers(held._m0), steps)
+    meta: dict = {}
+    case.current_turn = 7
+    await confirm_revision(engine.responses, case, meta, via=AnswerVia.CLICK)
+    old, minted = _mitigations(case)
+    assert minted.proposed_in_turn > 6, "premise: minted at the replay"
+    assert (old.state, old.unavailable_in_turn) == ("rejected", 6)
+    assert (minted.state, minted.unavailable_in_turn) == ("pending", None)
+
+
+async def test_accepting_an_offer_already_carried_out_does_not_refuse_the_answer():
+    """The acceptance took an offer that no longer awaited an answer (INV-49:
+    reported carried out), so the answer to the displayed workaround stands."""
+    eng, (case, _shown) = _engine(), _pending()
+    (m,) = _mitigations(case)
+    m.reported_done_in_turn = 5
+    w = m.model_copy(
+        update={
+            "action_id": "act_restart",
+            "action_type": InvestigationActionType.DIAGNOSTIC,
+            "description": "restart the order pods",
+            "downgrade_reason": NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
+            "reported_done_in_turn": None,
+            "proposed_in_turn": 6,
+        }
+    )
+    case.proposed_actions.append(w)
+    meta = await _turn(eng, case, 7, mitigation_accepted=True, relief="unavailable")
+    assert m.state == "accepted", "premise: the acceptance took M"
+    assert (w.state, w.unavailable_in_turn) == ("rejected", 7)
+    assert _NOT_RECORDED not in _feedback(meta)
+
+
+async def test_a_later_decline_withholds_the_leave_while_a_re_offer_awaits():
+    eng, (case, _shown) = _engine(), _pending()
+    await _turn(eng, case, 6, relief="unavailable")
+    await _turn(eng, case, 8, relief="declined")
+    await _turn(eng, case, 9, solutions=[_workaround(_REGION)])
+    prompt = _prompt(case)
+    assert _declined_line(prompt) == [], "premise: a re-offer awaits"
+    (line,) = _unavailable_line(prompt)
+    assert _MAY not in line
