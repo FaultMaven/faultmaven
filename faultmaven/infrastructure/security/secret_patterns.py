@@ -1149,12 +1149,25 @@ _BARE_CLOSED = r"[,;)\]}]*+(?=(?:\s|\Z))"  # ``_CLOSED`` with no ``argq``
 _BARE_GUARD = (
     rf"(?!{_quoted_exempt(_BARE_CLOSED)})(?:(?={_CLOSED_QUOTE})|{_BARE_JUDGE})"
 )
+#: A bare `-p` value that is one spaced expression and a glued tail
+#: (`-p$(cat /x)S3cret`), read by the open reader where reading it cannot move
+#: its walk: no quote, `\` or second opening in it, its expression on one line,
+#: and its word ending as a value's does. The judge exempts `-p$(cat /x)` whole.
+_SPACED_TAIL = (
+    _OPENS
+    + _spaced(rf"""{_N}(?!\$\(|\{{\{{)[^\r\n"'\\]""")
+    + rf"(?!{_CLOSING}*+{_WORD_ENDS[1]})"
+    + rf"""(?:(?![;|&](?!{_N}))(?!\$\(|\{{\{{)[^\s"'\\])++(?={_WORD_ENDS[1]})"""
+)
 _OPEN_COMMAND = (
     (
         rf"(?!-p(?!{_READ_VALUE}|\\\r?\n)\S)",
         rf"(?!-p(?!{_READ_VALUE}|\\\r?\n|(?!{_BARE_GUARD.replace(*_WORD_ENDS)}))\S)",
     ),
     (rf"""|{_N}(?:[^\s|;&"'\\]""", rf"""|{_UNPAIRED_QUOTE}|{_N}(?:[^\s|;&"'\\]"""),
+    # the value's judge (the step-over guard's reads `)|`), no closed list in it
+    (_CLOSED_QUOTE + "))|", _CLOSED_QUOTE + rf"))|(?={_SPACED_TAIL})|"),
+    ("|" + _WORD_PART + "++)))", rf"|{_SPACED_TAIL}|" + _WORD_PART + "++)))"),
     (_N, _N_OPEN),
 )
 _OPEN_LIST = (
