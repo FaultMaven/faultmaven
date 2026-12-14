@@ -151,7 +151,10 @@ def _assert_held(case, root):
     "cite, reason",
     [
         ("nothing", "None cited"),
-        ("before the attach", "recorded at turn 3, before the root was posited"),
+        (
+            "before the attach",
+            "recorded at turn 3, before the root, or a root it deepens, was posited",
+        ),
         ("an engine row", "recorded by the engine"),
         ("a symptom row", "symptom_evidence, not causal_evidence"),
         ("no row", "not on record"),
@@ -247,7 +250,10 @@ def test_a_true_re_sent_on_a_cited_root_is_absorbed_or_extends_it():
     meta = _mark_terminal(case, hyp, [before])  # named, still absorbed
     feedback = "\n".join(narrated(case, meta))
     assert _REFUSED not in feedback
-    assert f"{before} (recorded at turn 3, before the root was posited)" in feedback
+    assert (
+        f"{before} (recorded at turn 3, before the root, or a root it deepens, was posited)"
+        in feedback
+    )
     assert "(the root's verdict stands on its cited rows)" in feedback
     assert root.metadata["root_terminal_evidence_ids"] == [basis]
     assert "root_terminal_refused_turn" not in root.metadata

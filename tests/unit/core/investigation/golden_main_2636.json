@@ -356,10 +356,10 @@
     "SYSTEM: Row(s) <ev:0> confirm nothing: it re-checks a row the root's verdict does not cite; name one of <ev:1> (the cited basis)."
   ],
   "cycle:unbound_on_an_uncited_pool_root": [
-    "SYSTEM: Post-fix row(s) <ev:0> confirm nothing: the root cause's terminal verdict cites no row yet; re-send root_is_terminal true citing the causal_evidence rows that show how its state came to be (RE-ROOT if a deeper cause produced it), then re-check one of them. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; say the cause is not established and which record would establish it."
+    "SYSTEM: Post-fix row(s) <ev:0> confirm nothing: the root cause's terminal verdict cites no row yet; re-send root_is_terminal true citing the causal_evidence rows that show how its state came to be (RE-ROOT if a deeper cause produced it), then re-check one of them. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide. A row showing a mechanism that produces the state again (a fixed lifetime and no renewal, a job that rewrites it): re-root onto that mechanism, and give the new root its verdict in the same response, citing the rows that show how it came to be. A row showing how the state came to be and none showing such a mechanism: mark it terminal, citing that row. Proving that nothing else renews or writes it is not asked. Only when no row shows either, say the cause is not established and which record would establish it."
   ],
   "cycle:unbound_with_no_pool": [
-    "SYSTEM: Post-fix row(s) <ev:0> name nothing they re-check that binds, so they confirm and disconfirm nothing. Set rechecks — symptom rows: one of <ev:1>; causal_absence rows: none can confirm the cause while what produced <cn:2> is open; re-send root_is_terminal true citing how its state came to be, then re-check it. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; say the cause is not established and which record would establish it."
+    "SYSTEM: Post-fix row(s) <ev:0> name nothing they re-check that binds, so they confirm and disconfirm nothing. Set rechecks — symptom rows: one of <ev:1>; causal_absence rows: none can confirm the cause while what produced <cn:2> is open; re-send root_is_terminal true citing how its state came to be, then re-check it. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide. A row showing a mechanism that produces the state again (a fixed lifetime and no renewal, a job that rewrites it): re-root onto that mechanism, and give the new root its verdict in the same response, citing the rows that show how it came to be. A row showing how the state came to be and none showing such a mechanism: mark it terminal, citing that row. Proving that nothing else renews or writes it is not asked. Only when no row shows either, say the cause is not established and which record would establish it."
   ],
   "cycle:unbound_after_a_mitigation": [
     "SYSTEM: Post-mitigation row(s) <ev:0> name nothing they re-check that binds, so they confirm and disconfirm nothing. Set rechecks — symptom rows: one of <ev:1>; causal_absence rows: no root cause is on record that a re-check can confirm."
@@ -419,13 +419,13 @@
     "STATEMENT REVISION NOT ACCEPTED: it cites no symptom evidence showing the problem as revised."
   ],
   "cycle:root_terminal_refused_with_none_cited": [
-    "Root <cn:0> was NOT marked terminal: root_is_terminal true must cite, in terminal_basis_evidence_ids, a causal_evidence row recorded since this root was posited (turn 4) showing how its state came to be (how it was issued or set), with no row on record showing a mechanism that produces it again. None cited. Its why stays open."
+    "Root <cn:0> was NOT marked terminal: root_is_terminal true must cite, in terminal_basis_evidence_ids, a causal_evidence row recorded since this root, or a root it deepens, was posited (turn 4) showing how its state came to be (how it was issued or set), with no row on record showing a mechanism that produces it again. None cited. Its why stays open."
   ],
   "cycle:root_terminal_refused_on_a_row_before_the_root": [
-    "Root <cn:0> was NOT marked terminal: root_is_terminal true must cite, in terminal_basis_evidence_ids, a causal_evidence row recorded since this root was posited (turn 4) showing how its state came to be (how it was issued or set), with no row on record showing a mechanism that produces it again. Not qualifying: <ev:1> (recorded at turn 3, before the root was posited). Its why stays open."
+    "Root <cn:0> was NOT marked terminal: root_is_terminal true must cite, in terminal_basis_evidence_ids, a causal_evidence row recorded since this root, or a root it deepens, was posited (turn 4) showing how its state came to be (how it was issued or set), with no row on record showing a mechanism that produces it again. Not qualifying: <ev:1> (recorded at turn 3, before the root, or a root it deepens, was posited). Its why stays open."
   ],
   "cycle:root_terminal_not_qualifying_beside_its_verdict": [
-    "Root <cn:0>: not qualifying: <ev:1> (recorded at turn 3, before the root was posited) (the root's verdict stands on its cited rows)."
+    "Root <cn:0>: not qualifying: <ev:1> (recorded at turn 3, before the root, or a root it deepens, was posited) (the root's verdict stands on its cited rows)."
   ],
   "cycle:pending_check_backstop_declined": [
     "RESOLUTION HELD: the check you asked for is still pending ([eneed_00000000c0c0] Prometheus targets page showing job=billing UP). Record its answer as a row and mark the need FULFILLED citing it. If the user cannot run the check, SUPERSEDE the need with the reason. The user declined the resolution. Once an answer showing the problem gone is on record, a new problem-bound row showing it lapses that decline; if that answer is on any other row, the decline still binds, and the user re-opens the resolution with 'Mark it resolved'."
@@ -460,7 +460,7 @@
     "FALSE-ALARM FINDING NOT ACCEPTED: it cites no symptom_absence evidence showing the reported symptom was not present where and when it was reported."
   ],
   "cycle:turn_chain_emission_root_terminal_refused": [
-    "Root <cn:0> was NOT marked terminal: root_is_terminal true must cite, in terminal_basis_evidence_ids, a causal_evidence row recorded since this root was posited (turn 4) showing how its state came to be (how it was issued or set), with no row on record showing a mechanism that produces it again. None cited. Its why stays open."
+    "Root <cn:0> was NOT marked terminal: root_is_terminal true must cite, in terminal_basis_evidence_ids, a causal_evidence row recorded since this root, or a root it deepens, was posited (turn 4) showing how its state came to be (how it was issued or set), with no row on record showing a mechanism that produces it again. None cited. Its why stays open."
   ],
   "cycle:turn_transitions_declined_close_reask": [
     "TRANSITION NOT PROPOSED: the user declined closing this case with the solution documented (the deferred-implementation close), and no new solution or confirmation has been recorded since. Propose that close only if the user directs it; the engine then attaches the Close action to your reply. Do not propose it unprompted."
