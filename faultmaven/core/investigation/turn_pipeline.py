@@ -54,6 +54,8 @@ def _name_in_users_voice(submitted_filename: "str | None", uf: "UploadedFile") -
 def generate_implicit_query(
     uploaded_files: List["UploadedFile"],
     submitted_filenames: "list[str | None] | None" = None,
+    *,
+    type_asked: "frozenset[str]" = frozenset(),
 ) -> str:
     """Generate a system query when data is submitted without a question.
 
@@ -69,9 +71,15 @@ def generate_implicit_query(
     ``submitted_name``. Omitted, every item falls back to its row's name,
     which is right for pastes and stale for a re-named re-upload.
 
+    ``type_asked`` holds the ``file_id`` of each upload whose type is put to
+    the user (``classification_failed`` where an extractor would read it): its
+    ``data_type`` is the classifier's guess, not a classification, so the
+    sentence names no type for it (#3422).
+
     Args:
         uploaded_files: UploadedFile rows created from preprocessing
         submitted_filenames: parallel list of the names the user submitted
+        type_asked: file ids whose type the turn asks the user for
 
     Returns:
         Implicit query string for the LLM
@@ -82,19 +90,21 @@ def generate_implicit_query(
 
     if len(uploaded_files) == 1:
         uf = uploaded_files[0]
-        data_type_label = uf.data_type or "unclassified data"
+        classified = (
+            ""
+            if uf.file_id in type_asked
+            else f" (classified as {uf.data_type or 'unclassified data'})"
+        )
         if uf.submission_phrase is not None:
             # "I've submitted the text you pasted" is not English. A paste
             # is something the user DID, so the verb carries it.
             verb = "captured a page" if uf.is_page_capture else "pasted some text"
             return (
-                f"I've {verb} "
-                f"(classified as {data_type_label}). "
+                f"I've {verb}{classified}. "
                 f"Analyze this data and tell me what you find."
             )
         return (
-            f"I've submitted {submitted_name(given[0], uf)} "
-            f"(classified as {data_type_label}). "
+            f"I've submitted {submitted_name(given[0], uf)}{classified}. "
             f"Analyze this data and tell me what you find."
         )
     names = ", ".join(

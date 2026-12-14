@@ -794,6 +794,11 @@ async def _preprocess_turn_uploads(
         query = generate_implicit_query(
             uploaded_files_this_turn,
             [a.filename for a in payload.attachments],
+            type_asked=frozenset(
+                r.uploaded_file.file_id
+                for r in preprocess_results
+                if r.classification_failed
+            ),
         )
     return (
         classification,
