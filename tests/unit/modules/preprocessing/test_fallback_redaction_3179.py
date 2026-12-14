@@ -290,6 +290,23 @@ class TestEveryConfigRouteRedacts:
         assert "ghp_" not in result.structural_index
         assert "[REDACTE" in result.structural_index
 
+    async def test_a_withheld_preview_is_not_counted_as_the_uploads_lines(
+        self, monkeypatch
+    ):
+        """A failed redaction withholds the preview; the notice is not
+        headed as the first of the upload's lines (#3422)."""
+        monkeypatch.setattr(utils, "find_redaction_spans", None)  # not callable
+        content = "".join(f"key{i}: v{i}\n" for i in range(250))
+
+        result = await _service(_Uncertain()).classify_and_extract(
+            content=content, filename="unit.cfg", principal="u1"
+        )
+
+        assert result.extraction_method == "classification_failed"
+        assert WITHHELD in result.structural_index
+        assert "Preview:" not in result.structural_index
+        assert "key0" not in result.structural_index
+
     @pytest.mark.parametrize("route", ["unparsed", "timeout", "busy", "error"])
     async def test_a_failed_redaction_withholds_the_content(self, route, monkeypatch):
         def broken(text, patterns):

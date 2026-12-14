@@ -60,6 +60,7 @@ from faultmaven.modules.preprocessing.extractors.utils import (
     MAX_STORED_EXTRACT_CHARS,
     MAX_STRUCTURAL_INDEX_CHARS,
     UNPARSED_META_KEY,
+    WITHHELD,
     a_line_dates_the_content,
     cut_to_budget,
     extract_time_range_ts,
@@ -882,8 +883,12 @@ class PreprocessingService:
                         kept_upload, content, MAX_STORED_EXTRACT_CHARS, redact=True
                     )
                 )[0]
-            preview_block = _build_content_preview(
-                filename, previewed, _line_count(content)
+            # A withheld upload has no lines to preview: the notice is said as
+            # itself, never counted as the upload's first line (#3422).
+            preview_block = (
+                WITHHELD
+                if previewed == WITHHELD
+                else _build_content_preview(filename, previewed, _line_count(content))
             )
             # This text is not internal: it lands on ``summary`` and
             # ``structural_index``, so it is rendered into <summary> and
