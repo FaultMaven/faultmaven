@@ -363,15 +363,12 @@ async def test_the_debug_route_reports_the_budget_the_engine_applies(
 ):
     import faultmaven.container as container_module
     import faultmaven.main as main
-    from faultmaven.api.route_enumeration import iter_served_routes
 
     _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
     router = LLMRouter()
-    (endpoint,) = [
-        r.dependant.call
-        for r in iter_served_routes(main.app)
-        if r.path == "/debug/llm-providers"
-    ]
+    # Defined at module level under the debug gate, which the test
+    # environment opens; absent, the attribute error says the route is unmounted.
+    endpoint = main.debug_llm_providers
     registry = MagicMock()
     registry.get_fallback_chain.return_value = ["gemini", "anthropic"]
     registry.get_available_providers.return_value = ["gemini", "anthropic"]
