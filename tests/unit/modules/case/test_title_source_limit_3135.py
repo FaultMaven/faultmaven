@@ -434,7 +434,31 @@ def _among_words(n: int) -> str:
     return f"disk is full {_run(_DOTTED, n)} on node b c d"
 
 
+class _Unredacted:
+    """A sanitizer that redacts nothing, so the growth of the title module's
+    own steps (the read, the placeholder pass, ``_sanitize_title_content``)
+    is measured without the sanitizer's fixed per-call cost (#3262). A source
+    that cannot grow past ``TITLE_SOURCE_MAX_CHARS`` through the real
+    sanitizer grows only about 11.5x to 13.7x end to end, at or just above the
+    least growth at which the growth measurement may decide. That held for
+    words around a dotted run and later for a bare run (12.3x to 13.7x on
+    2026-12-14). The sanitizer's growth on a dotted run is still measured
+    here, by the dotted-runs window tests, which use the real sanitizer and
+    whose larger window decides at about 25x."""
+
+    def apply_regex_redaction(self, text, registry):
+        return text
+
+
+_UNREDACTED = _Unredacted()
+
 _BARE = [pytest.param(shape, id=repr(shape)) for shape in (_DOTTED, *_GUARDS)]
+_TITLE_STEPS = {
+    "_scrub_title_source": lambda text: _scrub_title_source(text, _UNREDACTED),
+    "_has_problem_statement": lambda text: _has_problem_statement(
+        _case(text), _UNREDACTED
+    ),
+}
 _PATHS = {
     "_scrub_title_source": lambda text: _scrub_title_source(text, SANITIZER),
     "_has_problem_statement": lambda text: _has_problem_statement(
@@ -449,9 +473,11 @@ _PATHS = {
 def test_the_scrub_is_linear_up_to_the_limit(path, shape):
     """A run with no whitespace is read whole up to the limit; above it the
     short read drops it (one token). ``main``'s scrub is super-linear on
-    ``"a."``."""
+    ``"a."``: through ``_Unredacted`` the code before #3137 reads about 54x
+    against the 22.6x bound on both paths. Timed through ``_Unredacted``
+    because the window cannot move up past the limit (#3262)."""
     assert_linear_growth(
-        _PATHS[path],
+        _TITLE_STEPS[path],
         lambda n: _run(shape, n),
         small=LIMIT // STEP**2,
         max_escalations=0,
@@ -480,23 +506,6 @@ def test_the_scrub_is_linear_up_to_the_window(path):
 _AMONG_WORDS_SMALL = (TITLE_SOURCE_MAX_CHARS - 32) // STEP**2
 
 
-class _Unredacted:
-    """A sanitizer that redacts nothing, so the growth of the title module's
-    own steps (the read, the placeholder pass, ``_sanitize_title_content``)
-    is measured without the sanitizer's fixed per-call cost (#3262). Through
-    the real sanitizer, a source of words around a dotted run, which cannot
-    grow past ``TITLE_SOURCE_MAX_CHARS``, grew about 11.5x end to end, the
-    least growth at which the growth measurement may decide. The sanitizer's
-    growth on a dotted run is still measured here, by the bare ``"a."`` and
-    dotted-runs window tests, which use the real sanitizer."""
-
-    def apply_regex_redaction(self, text, registry):
-        return text
-
-
-_UNREDACTED = _Unredacted()
-
-
 def test_the_sanitizer_leaves_a_long_token_among_words_as_it_is():
     """So the double feeds the title module's steps the text the real
     sanitizer would."""
@@ -506,6 +515,14 @@ def test_the_sanitizer_leaves_a_long_token_among_words_as_it_is():
         _AMONG_WORDS_SMALL * STEP**2,
     ):
         assert SANITIZER.apply_regex_redaction(_among_words(n), {}) == _among_words(n)
+
+
+@pytest.mark.parametrize("shape", _BARE)
+def test_the_sanitizer_leaves_a_bare_run_as_it_is(shape):
+    """The same for the bare runs, at the sizes their growth test measures."""
+    small = LIMIT // STEP**2
+    for n in (small, small * STEP, small * STEP**2):
+        assert SANITIZER.apply_regex_redaction(_run(shape, n), {}) == _run(shape, n)
 
 
 @pytest.mark.performance
