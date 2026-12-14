@@ -43,10 +43,12 @@ from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
 
 from faultmaven.infrastructure.observability import opik_sdk
 from faultmaven.models.api import ClassificationResult, DataType
+from faultmaven.modules.preprocessing.extractors.utils import KLOG_HEADER
 from faultmaven.modules.preprocessing.paste_shapes import (
     SHAPE_CONFIDENCE,
     json_lines_log,
     json_lines_near_miss,
+    klog_log,
     paste_shape,
 )
 
@@ -720,6 +722,7 @@ class DataClassifier:
             r"\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}",  # ISO timestamp
             r'"timestamp":\s*"\d{4}-\d{2}-\d{2}',  # JSON timestamp
             r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}",  # Syslog RFC 3164
+            "(?m)" + KLOG_HEADER.pattern,  # klog header at a line's start (#3422)
         ]
         has_timestamps = any(
             re.search(p, sample, re.IGNORECASE) for p in timestamp_patterns
@@ -784,8 +787,10 @@ class DataClassifier:
         # word early, so the patterns above miss them and they would read as
         # metrics (#3251). After those patterns, so a file they type as a log
         # is typed as before. A paste took the strict reading, beside the
-        # #2361 one, in its shape rule.
-        if not is_paste and json_lines_log(content):
+        # #2361 one, in its shape rule. A klog log, whatever the extension, by
+        # its line header alone (#3422): its level is a letter, not a word, so
+        # the patterns above miss one with no error word in it.
+        if not is_paste and (json_lines_log(content) or klog_log(content)):
             return ClassificationResult(
                 data_type=DataType.LOGS_AND_ERRORS,
                 confidence=min(0.88 + confidence_boost, 0.95),
