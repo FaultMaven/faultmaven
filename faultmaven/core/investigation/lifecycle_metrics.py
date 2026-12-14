@@ -36,7 +36,13 @@ from faultmaven.core.investigation.llm_error_handler import (
     RECOVERY_REASON_UNCLASSIFIED,
 )
 from faultmaven.core.investigation.narration.codes import DECIDED_FROM
-from faultmaven.infrastructure.shims.metrics import Counter
+from faultmaven.core.investigation.prompts.context_builder.allocation import (
+    CAUSES,
+    FALLBACK_REASONS,
+    SECTIONS,
+    TURN_BANDS,
+)
+from faultmaven.infrastructure.shims.metrics import Counter, Histogram
 from faultmaven.modules.case.contracts import (
     CaseState,
     EvidenceStance,
@@ -867,7 +873,7 @@ narration_overclaim_total = Counter(
 # a synthesized placeholder never. It never changes a reply. The sets count
 # conditionals and copied engine clauses, so it is an upper bound, read on
 # demand: INV-40 does not widen to these sets (#2811, ruled 2026-11-28). Its
-# denominator is ``investigating_model_turns_total{prompt="full"}``.
+# denominator is ``investigating_model_turns_total{reason="none"}``.
 _OUTCOME_PROSE_SET_LABELS = (
     "root_cause",
     "fix",
@@ -889,17 +895,61 @@ narration_outcome_prose_total = Counter(
 
 # The per-turn volume the provider-labelled lifecycle rates divide by (#2811
 # S2c-3b): one increment per INVESTIGATING model turn whose reply is the
-# model's own (not a synthesized placeholder), by CHAT ``provider`` and by the
-# ``prompt`` it answered from: ``full`` (the investigating template, which
-# carries the outcome rule) or ``fallback`` (the minimal fallback prompt).
+# model's own (not a synthesized placeholder), by CHAT ``provider`` and by
+# why the minimal fallback prompt replaced the investigating template, which
+# carries the outcome rule (#3411): ``none`` (it did not: the full prompt),
+# ``starvation`` (the case did not fit the target), ``overflow`` (it exceeded
+# the model's hard ceiling) or ``context_length`` (the provider refused it as
+# too long and the turn was retried).
 investigating_model_turns_total = Counter(
     "faultmaven_investigating_model_turns_total",
     "INVESTIGATING model turns whose reply is the model's own, by CHAT "
-    "``provider`` and the ``prompt`` answered from (full | fallback). The "
-    "per-turn denominator of narration_outcome_prose_total (prompt=full) and "
-    "of the per-provider lifecycle rates (#2811).",
-    ["provider", "prompt"],
-    label_values={"provider": _PROVIDERS, "prompt": ("full", "fallback")},
+    "``provider`` and fallback ``reason`` (none | starvation | overflow | "
+    "context_length; none = the full prompt). The per-turn denominator of "
+    "narration_outcome_prose_total (reason=none) and of the per-provider "
+    "lifecycle rates (#2811, #3411).",
+    ["provider", "reason"],
+    label_values={"provider": _PROVIDERS, "reason": FALLBACK_REASONS},
+)
+
+# How each turn's prompt fit its budget (#3411), on every turn whose prompt
+# went through the allocator. ``squeezed`` is the turn's worst cut over its
+# builds: ``budget`` (the target withheld part of a section, the one cause a
+# larger target removes), ``cap`` (only a section's own cap cut it) or
+# ``none``. ``context_builder/allocation.py`` holds the definition.
+prompt_allocation_turns_total = Counter(
+    "faultmaven_prompt_allocation_turns_total",
+    "Turns whose prompt went through the allocator, by ``turn_band`` and "
+    "``squeezed`` (none | cap | budget): the worst cut over the turn's "
+    "builds (#3411).",
+    ["turn_band", "squeezed"],
+    label_values={"turn_band": TURN_BANDS, "squeezed": ("none", *CAUSES)},
+)
+
+prompt_section_squeezed_total = Counter(
+    "faultmaven_prompt_section_squeezed_total",
+    "Turns whose prompt squeezed ``section`` (allotted more than 8 tokens "
+    "under its uncut size), by ``cause``: cap (its own cap) or budget (the "
+    "target). Once per section per turn (#3411).",
+    ["section", "cause"],
+    label_values={"section": SECTIONS, "cause": CAUSES},
+)
+
+#: Around the default target (32,000) and the fallback cliff below it, then
+#: the larger windows.
+UNCUT_TOKEN_BUCKETS = [
+    16_000, 20_000, 24_000, 26_000, 28_000, 29_000, 30_000, 31_000, 32_000,
+    34_000, 36_000, 40_000, 48_000, 64_000, 128_000,
+]  # fmt: skip
+
+prompt_uncut_tokens = Histogram(
+    "faultmaven_prompt_uncut_tokens",
+    "A turn's prompt as assembled plus what the budget withheld from it, by "
+    "``turn_band``: its size with no section cut for budget (#3411). Not a "
+    "target that would admit it: evidence's bound is a share of the section "
+    "budget.",
+    labelnames=["turn_band"],
+    buckets=UNCUT_TOKEN_BUCKETS,
 )
 
 
@@ -985,6 +1035,21 @@ _RECOVERY_REASONS = (
     RECOVERY_REASON_INPUT_OVERFLOW,
     RECOVERY_REASON_OUTPUT_TRUNCATION,
     RECOVERY_REASON_UNCLASSIFIED,
+)
+
+#: What the backstop did to a prompt short of the fallback (#3411): the
+#: overflow arm re-assembled it within the hard ceiling (``trimmed``), or
+#: the starvation arm cut the user's message in place (``message_gave_way``).
+#: One increment per event; a turn can build its prompt more than once.
+OVERFLOW_ACTIONS = ("trimmed", "message_gave_way")
+
+prompt_overflow_actions_total = Counter(
+    "faultmaven_prompt_overflow_actions_total",
+    "Prompt builds the budget backstop changed short of the fallback, by "
+    "``action``: trimmed (re-assembled within the model's hard ceiling) or "
+    "message_gave_way (the user's message cut in place). Per event (#3411).",
+    ["action"],
+    label_values={"action": OVERFLOW_ACTIONS},
 )
 
 prompt_context_recovery_total = Counter(

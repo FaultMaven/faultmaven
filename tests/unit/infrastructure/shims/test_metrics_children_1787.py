@@ -199,7 +199,7 @@ named = {
     ),
     "model_turns": REGISTRY.get_sample_value(
         "faultmaven_investigating_model_turns_total",
-        {"provider": "unknown", "prompt": "fallback"},
+        {"provider": "unknown", "reason": "context_length"},
     ),
 }
 

@@ -237,6 +237,18 @@ def _configured_target() -> int:
         return _DEFAULT_PROMPT_TARGET
 
 
+def prompt_sizing_identity(llm_provider) -> Tuple[Optional[str], Optional[str]]:
+    """The (provider, model) a turn's first prompt build is sized for: what
+    ``llm_provider`` names itself. The engine and ``/admin/config/status``
+    both read it here, so the status reports the budget the engine applies.
+    The LLM router names neither today, so that build resolves as an unknown
+    model: the configured target, no hard ceiling (#3418)."""
+    provider_name = getattr(llm_provider, "provider_name", None)
+    config = getattr(llm_provider, "config", None)
+    model_name = getattr(config, "default_model", None) if config else None
+    return provider_name, model_name
+
+
 def resolve_model_budget(
     provider_name: Optional[str], model_name: Optional[str] = None
 ) -> ResolvedBudget:

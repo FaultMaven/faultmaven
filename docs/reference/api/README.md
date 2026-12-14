@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.14.0
+**Version:** 16.15.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5692,6 +5692,7 @@ Read-only environment configuration status for dashboard display.
 - `llm_provider` (string, required) — Primary LLM provider name
 - `personal_tenant_limits` (object, required) — Effective values of the settings that bound self-service sign-up: whether an org-less SSO identity may provision a personal tenant, how many such tenants may be provisioned per hour deployment-wide, and how many investigation turns each one gets per UTC day.
 - `pii_redaction_enabled` (boolean, required)
+- `prompt_budget` (object, required) — The prompt budget a turn's first build is sized to: the configured and in-effect targets and the hard ceiling (#3411).
 - `rate_limit_enabled` (boolean, required) — Rate limiting middleware is installed on this deployment. Read from the running middleware stack rather than from configuration: no rate-limit setting exists, the protection presets decide by environment name, and no environment variable turns it off. A deployment reports false here only if protection setup raised and the development carve-out let it boot anyway.
 - `session_storage` (string, required) — 'redis' or 'fakeredis (inmemory)' — the Redis client the session store actually uses, not the configured one; 'not initialized' before the composition root has set it
 - `session_ttl_seconds` (object, required) — The TTL the session store the process built sets on every session write: SESSION_TIMEOUT_MINUTES in seconds, read from the store rather than from settings. A session lapses this long after its last write (creation, resumption, a heartbeat, an update). Null before the composition root has built the store.
@@ -6543,6 +6544,22 @@ See: docs/architecture/investigation-engine/progress-transparency.md
 - `pending_milestone` (object, optional) — Milestone that progress is stalled on (e.g., 'root_cause_identified')
 - `repair_type` (object, optional) — Agent state repair pattern detected, if any: hypothesis_anchoring, hypothesis_deadlock, exhausted, fix_failure_cycle, action_loop
 - `verification_status` (object, optional) — Engine-derived verification status this turn — the grounding × progress join (healthy | treatment_blocked | open | not_yet_productive | insufficient_evidence | restatement_held). Lets the frontend show the honest partial outcome (e.g. insufficient_evidence) alongside the stalled-milestone surfacing.
+
+---
+
+### PromptBudgetStatus
+
+The prompt budget a turn's first build is sized to (#3411), resolved
+on every request by the function the engine sizes with. The squeeze and
+fallback counters that say whether it is enough are in Prometheus
+(``faultmaven_prompt_*``).
+
+**Properties:**
+
+- `configured_target_tokens` (integer, required) — PROMPT_TARGET_TOKENS, as configured.
+- `hard_ceiling_tokens` (object, required) — The model's context window less its response reserve, the most a prompt may hold. Null when the window is unknown: no hard ceiling is enforced on a turn's first build, and the provider's context-length retry is the net.
+- `target_tokens` (integer, required) — The target in effect: the configured one, clamped to the hard ceiling when the model's window is known.
+- `window_known` (boolean, required) — Whether the model's context window is known.
 
 ---
 

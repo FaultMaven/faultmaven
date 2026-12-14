@@ -170,14 +170,14 @@ def test_a_copied_engine_clause_counts():
 @pytest.fixture
 def counted(monkeypatch):
     """Every increment of the counter, as (provider, set), and of its
-    denominator, as ("turns", provider, prompt)."""
+    denominator, as ("turns", provider, reason)."""
     tally: Tally = Tally()
 
     def labels(*, provider, set):  # noqa: A002 — the label's name
         return SimpleNamespace(inc=lambda: tally.update([(provider, set)]))
 
-    def turn_labels(*, provider, prompt):
-        return SimpleNamespace(inc=lambda: tally.update([("turns", provider, prompt)]))
+    def turn_labels(*, provider, reason):
+        return SimpleNamespace(inc=lambda: tally.update([("turns", provider, reason)]))
 
     monkeypatch.setattr(
         turn_completion,
@@ -192,8 +192,9 @@ def counted(monkeypatch):
     return tally
 
 
-_FULL = ("turns", "test-provider", "full")
-_FALLBACK = ("turns", "test-provider", "fallback")
+_FULL = ("turns", "test-provider", "none")
+_STARVED = ("turns", "test-provider", "starvation")
+_RETRIED = ("turns", "test-provider", "context_length")
 
 
 def _engine(response) -> MilestoneEngine:
@@ -274,7 +275,7 @@ async def test_a_turn_answered_from_the_budget_fallback_is_not_counted(
     )
     (prompt,) = prompts
     assert "only through the structured fields" not in prompt
-    assert counted == {_FALLBACK: 1}
+    assert counted == {_STARVED: 1}
 
 
 async def test_a_turn_answered_from_the_context_length_retry_is_not_counted(
@@ -286,14 +287,14 @@ async def test_a_turn_answered_from_the_context_length_retry_is_not_counted(
     answer = engine.generator.generate_structured_output.return_value
 
     async def retried(*_args, prompt_report, **_kwargs):
-        prompt_report.fallback = True
+        prompt_report.fallback_reason = "context_length"
         return answer
 
     engine.generator.generate_structured_output.side_effect = retried
     await engine.process_turn(
         case=_investigating(), user_message="what now?", redaction_ctx=None
     )
-    assert counted == {_FALLBACK: 1}
+    assert counted == {_RETRIED: 1}
 
 
 @pytest.mark.parametrize("overflows", [True, False])
@@ -321,7 +322,7 @@ async def test_the_context_length_retry_marks_the_report(overflows):
             prompt_report=report,
         )
     assert result is answer
-    assert report.fallback is overflows
+    assert report.fallback_reason == ("context_length" if overflows else "none")
 
 
 async def test_an_inquiry_turn_counts_nothing(counted):

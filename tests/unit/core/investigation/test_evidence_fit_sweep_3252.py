@@ -229,7 +229,7 @@ def test_smallest_first_is_chosen_in_measured_tokens():
     files = [dense.uploaded_files[-1], cheap.uploaded_files[-1]]
     files[1].file_id = "file_60e0e0e09999"
 
-    text, left_out = _render_files_fitted(
+    text, left_out, _ = _render_files_fitted(
         files,
         0,
         None,

@@ -1489,7 +1489,6 @@ class MilestoneEngine:
                 kb_lookup=kb_lookup,
                 prompt_report=prompt_report,
             )
-
             # 4. Apply state from the final accepted response (exactly once)
             case_updated, record_inputs = await _apply_turn_response(
                 self.deps.hypothesis_manager,
@@ -1504,6 +1503,9 @@ class MilestoneEngine:
                 upload_report=upload_report,
                 user_message=user_message,
             )
+            # How the prompt fit its budget, counted once per turn and only
+            # beside the record that keeps it (#3411).
+            record_inputs.fields["prompt_allocation"] = prompt_report.observe(case)
 
             # System output the user typed into this message, offered back for
             # them to declare (#1930). Here, on the live turn only: the blocks
@@ -1561,7 +1563,7 @@ class MilestoneEngine:
                 validation_repairs=record_inputs.validation_repairs,
                 baseline=baseline,
                 prompted_state=prompted_state,
-                prompt_fallback=prompt_report.fallback,
+                prompt_fallback_reason=prompt_report.fallback_reason,
             )
 
         except Exception as e:

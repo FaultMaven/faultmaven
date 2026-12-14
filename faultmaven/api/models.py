@@ -650,6 +650,34 @@ class TurnTimingStatus(BaseModel):
     )
 
 
+class PromptBudgetStatus(BaseModel):
+    """The prompt budget a turn's first build is sized to (#3411), resolved
+    on every request by the function the engine sizes with. The squeeze and
+    fallback counters that say whether it is enough are in Prometheus
+    (``faultmaven_prompt_*``)."""
+
+    configured_target_tokens: int = Field(
+        description="PROMPT_TARGET_TOKENS, as configured."
+    )
+    target_tokens: int = Field(
+        description=(
+            "The target in effect: the configured one, clamped to the hard "
+            "ceiling when the model's window is known."
+        )
+    )
+    hard_ceiling_tokens: Optional[int] = Field(
+        description=(
+            "The model's context window less its response reserve, the most "
+            "a prompt may hold. Null when the window is unknown: no hard "
+            "ceiling is enforced on a turn's first build, and the provider's "
+            "context-length retry is the net."
+        )
+    )
+    window_known: bool = Field(
+        description="Whether the model's context window is known."
+    )
+
+
 class DatabaseTimeoutsStatus(BaseModel):
     """The bounds in force on a database that stops answering (#2280).
 
@@ -966,6 +994,12 @@ class EnvConfigStatusResponse(BaseModel):
     features: Dict[str, FeatureStatus] = Field(
         default_factory=dict,
         description="Optional features and their configuration status",
+    )
+    prompt_budget: PromptBudgetStatus = Field(
+        description=(
+            "The prompt budget a turn's first build is sized to: the "
+            "configured and in-effect targets and the hard ceiling (#3411)."
+        )
     )
     turn_timing: TurnTimingStatus = Field(
         description=(

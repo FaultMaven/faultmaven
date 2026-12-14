@@ -668,12 +668,38 @@ independent budgets. Floors are new and small.
 
 ## 11. Observability
 
-- Per-turn structured log of the section-by-section token allocation (floor
-  granted / greedy fill / cap hit / compaction level chosen) and the assembled
-  total vs the resolved budget vs the hard limit.
-- Backstop events logged at WARNING (overflow and starvation).
-- `/debug/llm-providers` surfaces the resolved budget (`prompt_target_tokens`,
-  `window_known`, hard limit).
+Built in #3411. A section is **squeezed** when its allotment is more than
+`SQUEEZE_THRESHOLD_TOKENS` (8) under its natural (uncut) size, with cause `cap`
+when its own cap bound it and `budget` when the target did
+(`context_builder/allocation.py`). Sizes are the ones the allocator, the
+evidence renderer and the backstop already hold; nothing is rendered to measure.
+
+- **Per-turn record.** One INFO `prompt_allocation` line per turn, and the same
+  record on the turn history (`TurnProgress.prompt_allocation`, never rendered
+  into a prompt): the resolved target and hard ceiling, the assembled total,
+  the uncut total (assembled plus what budget cuts withheld, each up to its own
+  cap), `{natural, allotted, cause}` for each section cut, the fallback reason,
+  and the journal's entries and those not shown whole by `entry_type`. It is
+  the last build's (on a fallback turn, the prompt assembled before the fallback
+  replaced it); the turn's `squeezed` is the worst cut over all its builds. The
+  conversation renders a fidelity, not a size: it is judged on the fidelity it
+  rendered against the one its own cap admits.
+- **Counters.** `faultmaven_investigating_model_turns_total{provider, reason}`
+  (`none | starvation | overflow | context_length`),
+  `faultmaven_prompt_allocation_turns_total{turn_band, squeezed}`,
+  `faultmaven_prompt_section_squeezed_total{section, cause}`,
+  `faultmaven_prompt_uncut_tokens{turn_band}` and
+  `faultmaven_prompt_overflow_actions_total{action}`. Reading them:
+  `docs/operations/monitoring/lifecycle-metrics.md` §"Prompt budget".
+- Backstop events are also logged at WARNING (overflow and starvation).
+- `/admin/config/status` reports `prompt_budget`, the budget a turn's first
+  build is sized to, through the function the engine sizes with
+  (`prompt_sizing_identity`); `/debug/llm-providers` surfaces the budget for
+  the fallback chain's first provider.
+- Not counted: a question on a resolved or closed case, answered through its
+  own build (`terminal_turns.py`). Evidence's natural size leaves out its fixed
+  item caps (the per-item character cap, the five most recent engine
+  inferences), which are not budget.
 
 ---
 

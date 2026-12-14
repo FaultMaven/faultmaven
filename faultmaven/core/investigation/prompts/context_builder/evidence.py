@@ -1031,6 +1031,7 @@ def _build_evidence_context(
     current_turn_head: Optional[List[int]] = None,
     head_limit: Optional[int] = None,
     measure: Optional[Callable[[str], int]] = None,
+    withheld: Optional[List[int]] = None,
 ) -> str:
     """Render ``<evidence_collected>`` behind a nonce fence (#1217, #1228).
 
@@ -1062,6 +1063,10 @@ def _build_evidence_context(
     numbers, so it never cuts the block (#3252). ``current_turn_head``, when
     given, receives the length of the block's head that holds this turn's
     files (the opening tag included): the allocator's evidence floor.
+    ``withheld``, when given, receives the tokens left out for budget: the
+    items skipped and the full renders given way to a summary, so the
+    block's natural size is its render plus their sum (#3411). The fixed
+    item caps are not budget, and are not counted.
     """
     if fence is not None:
         return _render_evidence_block(
@@ -1076,6 +1081,7 @@ def _build_evidence_context(
             current_turn_head=current_turn_head,
             head_limit=head_limit,
             measure=measure,
+            withheld=withheld,
         )
     return render_fenced(
         lambda f: _render_evidence_block(
@@ -1090,6 +1096,7 @@ def _build_evidence_context(
             current_turn_head=current_turn_head,
             head_limit=head_limit,
             measure=measure,
+            withheld=withheld,
         )
     )
 
@@ -1118,10 +1125,11 @@ def _render_files_fitted(
     measure: Callable[[str], int],
     *,
     one_in_full: bool,
-) -> Tuple[str, list]:
+) -> Tuple[str, list, int]:
     """Render *files* as ``<uploaded_file>`` elements, in their order, into
-    *room* tokens, never past *limit* (INV-EC-1b, #3252). Returns the render
-    and the files left out.
+    *room* tokens, never past *limit* (INV-EC-1b, #3252). Returns the render,
+    the files left out, and the tokens withheld: every file in full, less the
+    render (#3411).
 
     Each is in full or a summary stub. Which are in full is chosen smallest
     first, so one large file cannot crowd out several small ones: every stub
@@ -1170,7 +1178,12 @@ def _render_files_fitted(
     text = "".join(
         full if i in in_full else stub for i, (full, stub) in enumerate(renders[:kept])
     )
-    return text, files[kept:]
+    # Measured as one string, as ``text`` is: a sum of per-file measures
+    # counts each piece's seam and would report a whole render as cut.
+    whole = "".join(full for full, _ in renders)
+    if text == whole:
+        return text, [], 0
+    return text, files[kept:], max(0, measure(whole) - measure(text))
 
 
 def _fit_files_marking_omissions(
@@ -1180,25 +1193,26 @@ def _fit_files_marking_omissions(
     marker_room: Callable[[], int],
     *args,
     one_in_full: bool,
-) -> Tuple[str, list, int]:
+) -> Tuple[str, list, int, int]:
     """:func:`_render_files_fitted`, with room for the omission marker only
     when a file is left out (#3264): fitted first without it, and refitted
     within *room* and *limit* less ``marker_room()`` when one is. Returns the
-    render, the files left out, and the room set aside (0 when none is)."""
-    text, left_out = _render_files_fitted(
+    render, the files left out, the room set aside (0 when none is) and the
+    tokens withheld."""
+    text, left_out, withheld = _render_files_fitted(
         files, room, limit, *args, one_in_full=one_in_full
     )
     if not left_out:
-        return text, left_out, 0
+        return text, left_out, 0, withheld
     extra = marker_room()
-    text, left_out = _render_files_fitted(
+    text, left_out, withheld = _render_files_fitted(
         files,
         room - extra,
         None if limit is None else limit - extra,
         *args,
         one_in_full=one_in_full,
     )
-    return text, left_out, extra
+    return text, left_out, extra, withheld
 
 
 def _render_evidence_block(
@@ -1214,6 +1228,7 @@ def _render_evidence_block(
     current_turn_head: Optional[List[int]] = None,
     head_limit: Optional[int] = None,
     measure: Optional[Callable[[str], int]] = None,
+    withheld: Optional[List[int]] = None,
 ) -> str:
     """
     Build the evidence context section using a three-tier sliding window.
@@ -1241,6 +1256,11 @@ def _render_evidence_block(
     hash_first_seen = _build_hash_first_seen(case)
     measure = measure or _chars_as_tokens
     allotment = _evidence_allotment(token_budget, provider_name, model_name)
+
+    def withhold(tokens: int) -> None:
+        if withheld is not None and tokens > 0:
+            withheld.append(tokens)
+
     close = fence.close("evidence_collected")
 
     if not case.evidence:
@@ -1311,18 +1331,21 @@ def _render_evidence_block(
                             )
                         return max(0, cost - now)
 
-                    text, left_out[this_turn], extra = _fit_files_marking_omissions(
-                        group,
-                        allotment - base - now,
-                        None if limit is None else limit - base - now,
-                        marker_room,
-                        hash_first_seen,
-                        case.current_turn,
-                        fence,
-                        given_tools,
-                        measure,
-                        one_in_full=this_turn,
+                    text, left_out[this_turn], extra, cut = (
+                        _fit_files_marking_omissions(
+                            group,
+                            allotment - base - now,
+                            None if limit is None else limit - base - now,
+                            marker_room,
+                            hash_first_seen,
+                            case.current_turn,
+                            fence,
+                            given_tools,
+                            measure,
+                            one_in_full=this_turn,
+                        )
                     )
+                    withhold(cut)
                     if this_turn and left_out[True]:
                         # The room was set aside for this turn's first files;
                         # the ids named are those left out, settled within it.
@@ -1427,6 +1450,8 @@ def _render_evidence_block(
     # order, so a row downgraded out of Tier A outranks every row that was never
     # in it when summaries compete for the budget.
     rendered_full: set[int] = set()
+    # The full cost of each row given way to Tier B (#3411).
+    given_way: dict[int, int] = {}
 
     # Model-aware budget; falls back to the module-level char cap when the
     # provider is unknown (read live so test monkeypatching still drives it).
@@ -1516,7 +1541,7 @@ def _render_evidence_block(
             )
             return max(0, named - counted)
 
-        floor, left_out, extra = _fit_files_marking_omissions(
+        floor, left_out, extra, cut = _fit_files_marking_omissions(
             current_turn_orphans,
             allotment - total,
             None if head_limit is None else head_limit - total,
@@ -1528,6 +1553,7 @@ def _render_evidence_block(
             measure,
             one_in_full=True,
         )
+        withhold(cut)
         result += floor
         total += measure(floor) + extra
         marker_room_set_aside += extra
@@ -1701,6 +1727,7 @@ def _render_evidence_block(
             # does not fit — not the oldest (#1609). Skip, not break: a smaller,
             # less relevant row behind it may still fit.
             result = result[:entry_start]
+            given_way[id(ev)] = cost
             continue
         rendered_full.add(id(ev))
         total += cost
@@ -1737,8 +1764,10 @@ def _render_evidence_block(
         cost = measure(entry)
         if total + cost > allotment:
             n_omitted += 1
+            withhold(given_way.get(id(ev), cost))
             continue
         result += entry
+        withhold(given_way.get(id(ev), cost) - cost)
         total += cost
 
     # Tier C: engine inferences (never file-backed — no source file;
@@ -1793,6 +1822,7 @@ def _render_evidence_block(
         cost = measure(entry)
         if total + cost > allotment:
             n_omitted += 1
+            withhold(cost)
             continue
         result += entry
         total += cost
@@ -1849,6 +1879,7 @@ def _render_evidence_block(
             cost = measure(entry)
             if total + cost > allotment:
                 n_omitted += 1
+                withhold(cost)
                 continue
             result += entry
             total += cost
