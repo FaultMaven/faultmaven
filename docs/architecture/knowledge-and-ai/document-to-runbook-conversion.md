@@ -737,7 +737,6 @@ The splitting logic is:
 # conversion_service/pipeline.py
 async def _analyze_document(
     llm_router,
-    settings,
     text: str,
     filename: str,
     redaction: CaseRedactionContext,

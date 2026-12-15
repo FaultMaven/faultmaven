@@ -891,6 +891,9 @@ def test_given_tools_gates_on_capability():
         )
         # given_tools delegates to these methods on self.
         ns._tool_receiver = lambda: StructuredOutputGenerator._tool_receiver(ns)
+        ns._receiver_supports_tools = (
+            lambda: StructuredOutputGenerator._receiver_supports_tools(ns)
+        )
         ns._da_provider_supports_tools = (
             lambda: StructuredOutputGenerator._da_provider_supports_tools(ns)
         )

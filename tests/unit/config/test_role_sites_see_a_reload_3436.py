@@ -262,6 +262,33 @@ async def test_the_da_target_follows_a_reload(env):
     assert resolve_da_target() == (None, None)
 
 
+async def test_an_unavailable_da_provider_is_warned_again_after_it_recovers(
+    env, caplog
+):
+    """Warned once while it stays unavailable, and again when it fails after
+    a recovery: a reload that fixes the key re-arms the warning."""
+    from faultmaven.container.providers import infrastructure
+
+    env.setattr(infrastructure, "_UNAVAILABLE_DA_WARNED", set())
+    env.delenv("GROQ_API_KEY", raising=False)
+    await _reload(env, DA_PROVIDER="groq")
+
+    def warnings():
+        return [
+            r for r in caplog.records if "DA provider 'groq' not available" in r.message
+        ]
+
+    caplog.set_level("WARNING")
+    resolve_da_target()
+    resolve_da_target()
+    assert len(warnings()) == 1
+    await _reload(env, GROQ_API_KEY="q-key")
+    assert resolve_da_target()[0] is not None
+    await _reload(env, GROQ_API_KEY=None)
+    resolve_da_target()
+    assert len(warnings()) == 2
+
+
 async def test_a_turn_keeps_the_target_it_started_with(env):
     """``process_turn`` resolves the DA target once: a reload during the turn
     reaches the next turn, never the rest of this one."""
@@ -478,8 +505,9 @@ def _pinned_router(capable: dict):
 @pytest.mark.parametrize("first, then", [("anthropic", "groq"), ("groq", "anthropic")])
 async def test_a_reload_between_the_prompt_and_the_precheck(env, first, then):
     """The turn keeps the verdict its prompt was built on. Named tools: the
-    loop runs, and the receiver's refusal rebuilds the prompt for no tools.
-    Named none: the turn stays single-shot on the prompt it built."""
+    loop runs, and its refusal (``ToolCallingUnsupportedError``, stubbed) hands
+    the prompt to the no-tools rebuild. Named none: the turn stays single-shot
+    on the prompt it built."""
     from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
     from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
     from faultmaven.exceptions import ToolCallingUnsupportedError
