@@ -47,9 +47,11 @@ _WINDOW_FIELDS = {"context_window", "response_reserve"}
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-class ModelSpecError(ValueError):
+class ModelSpecError(RuntimeError):
     """A model spec file that cannot be used. The message names the file,
-    the key path and the reason, never the file's content."""
+    the key path and the reason, never the file's content. Not a
+    ``ValueError``: raised in a settings validator, pydantic would wrap one
+    into an error that echoes the settings' input, API keys included."""
 
 
 @dataclass(frozen=True)

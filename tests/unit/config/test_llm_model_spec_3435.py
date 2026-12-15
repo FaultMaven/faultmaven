@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import re
 import tomllib
+import traceback
 from datetime import date
 from importlib import resources
 from pathlib import Path
@@ -211,12 +212,16 @@ def test_unset_and_blank_models_take_the_spec_default(monkeypatch):
 
 
 def test_a_spec_that_cannot_be_used_refuses_the_settings(monkeypatch):
+    """Refused as itself, never wrapped into an error echoing the input."""
+
     def refused():
         raise ModelSpecError("spec.toml: prices: unknown provider(s) mistral")
 
     monkeypatch.setattr(llm_model_spec, "load_model_spec", refused)
-    with pytest.raises(ValueError, match="unknown provider"):
-        _settings(monkeypatch)
+    planted = "-".join(["sk", "planted", str(3435)])  # not in this source text
+    with pytest.raises(ModelSpecError, match="unknown provider") as raised:
+        _settings(monkeypatch, OPENAI_API_KEY=planted)
+    assert planted not in "".join(traceback.format_exception(raised.value))
 
 
 def test_registry_runs_the_spec_default_behind_an_empty_model(monkeypatch):
