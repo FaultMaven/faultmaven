@@ -52,8 +52,10 @@ Current-turn items are the `UploadedFile` rows this turn carried
 (`UploadedFile.arrived_on(current_turn)`): the rows minted this turn, and an
 earlier row the per-case dedup handed back for a byte-identical re-submission
 (#3431). A re-submitted row carries `identical_to_prior_upload_at_turn="N"`,
-N being its minted turn, and its `Evidence` rows, if any, leave its content to
-this render. They draw on the **whole** allotment of the evidence block,
+N being its minted turn; the rows minted this turn come first and have the
+first claim on full renders. A re-submitted row that `Evidence` rows already
+cite renders as a reference only (its content stays with those rows, which
+Tier B may drop for budget). They draw on the **whole** allotment of the evidence block,
 ahead of every historical item; no share of it is held back for history
 (#3252):
 
@@ -115,7 +117,7 @@ number advances before the prompt is built, and a file-backed `Evidence` row is
 minted *after* the model answers (`_apply_investigation_updates`). So at every
 prompt-build `ev.collected_at_turn < case.current_turn`, and the file the user
 just uploaded has no row yet — it is always an orphan here, which is exactly the
-arm above (a re-submitted file may already be cited; the floor takes it all the
+arm above (a re-submitted file may already be cited; the floor names it all the
 same). A second, row-shaped copy of this floor used to sit in the Tier-A
 selection (force `collected_at_turn == current_turn` rows into Tier A, render
 them first, exempt them from the budget downgrade) and could never fire; it was

@@ -1965,19 +1965,72 @@ class TestAReSubmittedCitedFile:
         assert 'fresh_this_turn="true"' in tag
         assert 'identical_to_prior_upload_at_turn="1"' in tag
 
-    def test_its_content_renders_once(self):
+    def test_its_content_renders_once_with_the_rows_that_cite_it(self):
+        """The floor names it; its Tier A row keeps its content (and the
+        advisory and page-capture rerank that ride on that render)."""
         case, target = self._case(1, resubmitted=0, extract="ONLY_ONCE_EXTRACT")
 
         out = _build_evidence_context(case)
 
         assert out.count("ONLY_ONCE_EXTRACT") == 1
-        evidence_tag = next(
-            line for line in out.splitlines() if "<evidence " in line and target in line
+        lines = out.splitlines()
+        ref = next(
+            i for i, l in enumerate(lines) if "<uploaded_file" in l and target in l
         )
-        # The claim stays, and says the same of its file as the file does.
-        assert 'fresh_this_turn="true"' in evidence_tag
-        assert 'identical_to_prior_upload_at_turn="1"' in evidence_tag
-        assert "claim 0" in out
+        row = next(i for i, l in enumerate(lines) if "<evidence " in l and target in l)
+        assert ref < row
+        assert 'identical_to_prior_upload_at_turn="1"' in lines[ref]
+        assert "evidence rows that cite it" in lines[ref + 1]
+        # The claim says the same of its file as the file does, and carries it.
+        assert 'fresh_this_turn="true"' in lines[row]
+        assert 'identical_to_prior_upload_at_turn="1"' in lines[row]
+        assert "ONLY_ONCE_EXTRACT" in "\n".join(lines[row:])
+
+    def test_a_file_minted_this_turn_comes_before_a_re_submission(self):
+        """One stub's room this turn: the new file keeps it, the re-paste is
+        named in the omission marker."""
+        case = _make_case_with_evidence([])
+        old = UploadedFile(
+            file_id="file_aaaaaaaaaaaa",
+            filename="old.yaml",
+            size_bytes=100,
+            content_type="text/yaml",
+            content_hash="hash_old",
+            uploaded_at_turn=2,
+            uploaded_at=datetime(2026, 1, 1, tzinfo=UTC),
+            structural_index="old config " * 20,
+        )
+        new = old.model_copy(
+            update={
+                "file_id": "file_bbbbbbbbbbbb",
+                "filename": "new.log",
+                "content_hash": "hash_new",
+                "uploaded_at_turn": 7,
+                "uploaded_at": datetime(2026, 1, 2, tzinfo=UTC),
+                "structural_index": "new log line " * 40,
+            }
+        )
+        old.mark_resubmitted(7)
+        case.uploaded_files = [old, new]
+        case.current_turn = 7
+        roomy = _build_evidence_context(case)
+        assert roomy.index("file_bbbbbbbbbbbb") < roomy.index("file_aaaaaaaaaaaa")
+
+        # The tightest head that renders a file at all renders the new one.
+        tight = next(
+            out
+            for limit in range(1, 2000)
+            if "<uploaded_file"
+            in (out := _build_evidence_context(case, head_limit=limit))
+        )
+        assert 'file_id="file_bbbbbbbbbbbb"' in tight
+        assert 'current_turn_file_ids="file_aaaaaaaaaaaa"' in tight
+
+        # Room for one full render only: the new file has it, though the
+        # re-paste is the smaller of the two.
+        starved = _build_evidence_context(case, token_budget=1)
+        assert "new log line" in starved
+        assert "old config" not in starved
 
     def test_a_copied_row_keeps_its_arrival(self):
         """In-turn reclassification replaces the row with a ``model_copy``."""
