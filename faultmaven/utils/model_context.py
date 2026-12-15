@@ -21,8 +21,8 @@ authority anyone must maintain:
   nobody has to keep it accurate.
 
 The windows are the model spec file's ``context_windows`` table and each
-provider's ``context_window_fallback`` (``faultmaven/config/llm_model_spec.toml``,
-an operator overlay merged over it); this module holds the matching rules.
+provider's ``context_window_fallback`` (``faultmaven/config/llm_model_spec.toml``);
+this module holds the matching rules.
 
 Resolution order for a (provider, model):
 

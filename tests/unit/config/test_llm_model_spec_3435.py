@@ -100,6 +100,22 @@ def test_open_catalogues_are_the_three_that_cannot_be_enumerated():
     assert spec.providers["local"].default_model is None
 
 
+def test_the_rules_provider_table_names_each_spec_default():
+    """The agent rules show each default beside the provider's notes; the
+    file owns it, so a changed default fails here until the row follows."""
+    rules = (_REPO / ".claude/rules/llm-providers.md").read_text()
+    rows = [line.split("|") for line in rules.splitlines() if line.startswith("| ")]
+    header = [cell.strip() for cell in rows[0]]
+    column = header.index("Default model")
+    for name, provider in load_model_spec().providers.items():
+        if provider.default_model is None:
+            continue
+        key = PROVIDER_SCHEMA[name]["api_key_var"]
+        row = [r for r in rows if f"`{key}`" in r[2]]
+        assert len(row) == 1, name
+        assert provider.default_model in row[0][column], (name, row[0][column])
+
+
 def test_an_inheriting_provider_own_rows_apply_over_the_inherited():
     raw = _with(
         _packaged_raw(),

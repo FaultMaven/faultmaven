@@ -502,10 +502,10 @@ class LLMSettings(BaseSettings):
         default (#3435). A spec file that cannot be used refuses the build.
         Filled with ``object.__setattr__`` so the field stays out of
         ``model_fields_set``: the value came from the file, not the operator."""
-        from faultmaven.config.llm_model_spec import load_model_spec
+        from faultmaven.config.llm_model_spec import active_model_spec
         from faultmaven.infrastructure.llm.pricing import refuse_unpriced_listed_models
 
-        spec = load_model_spec()
+        spec = active_model_spec()
         refuse_unpriced_listed_models(spec)
         for name, provider in spec.providers.items():
             field = (

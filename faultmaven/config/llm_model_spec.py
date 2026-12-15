@@ -305,7 +305,7 @@ def _check_across(spec: ModelSpec, source: str) -> None:
                 f"providers.{name}.context_window_fallback",
                 "names no context_windows key",
             )
-        if provider.open_catalogue or provider.zero_cost:
+        if provider.open_catalogue:
             continue
         if (
             provider.default_model is not None

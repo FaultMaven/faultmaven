@@ -21,8 +21,8 @@ at a premium). A model that doesn't do prompt caching simply has ``0`` for the
 cache buckets.
 
 The rates themselves are the model spec file's price tables
-(``faultmaven/config/llm_model_spec.toml``, an operator overlay merged over
-it); this module holds the matching rules and the environment override. No
+(``faultmaven/config/llm_model_spec.toml``); this module holds the matching
+rules and the environment override. No
 third-party dependencies, so it stays safe to import from the hot path.
 """
 
@@ -172,7 +172,7 @@ def refuse_unpriced_listed_models(spec: ModelSpec) -> None:
     never offers one whose spend reads $0. Raises :class:`ModelSpecError`."""
     tables = spec.rates_on(date.today())
     for name, provider in spec.providers.items():
-        if provider.open_catalogue or provider.zero_cost:
+        if provider.open_catalogue:
             continue
         table = tables.get(name, {})
         unpriced = [m for m in provider.models if rates_in(table, m) is None]

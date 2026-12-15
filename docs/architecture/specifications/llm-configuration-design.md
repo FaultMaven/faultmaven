@@ -201,8 +201,8 @@ matched; quote every key, since an unquoted `gpt-5.6-luna` is read as the key
 `gpt-5`), or breaks a rule across tables (a closed catalogue's default not in
 its `models`, a listed model with no price, a fallback naming no window, an
 inheritance chain) refuses the settings build, so startup in every mode and
-every `fm-*` entrypoint. The file is read once per process. `LLM_PRICING_OVERRIDES` and `MODEL_CONTEXT_WINDOWS` apply
-above the file.
+every `fm-*` entrypoint. The file is read once per process.
+`LLM_PRICING_OVERRIDES` and `MODEL_CONTEXT_WINDOWS` apply above the file.
 
 ## Provider Lifecycle
 
