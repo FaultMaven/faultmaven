@@ -290,19 +290,34 @@ async def test_the_operator_command_lifts_a_refused_boot(cloud, gates_on, capsys
     assert get_settings().llm.provider.value == "gemini"
 
 
-async def test_a_reset_that_leaves_a_refused_configuration_warns(cloud, capsys):
-    await llm_config_repository.set_overrides(
-        {
-            "primary_provider": "openai",
-            "openai_api_key": "stored-key",  # pragma: allowlist secret
-        }
-    )
+async def test_a_reset_does_not_break_a_configuration_that_works(cloud, capsys):
+    """Running replicas would reload the remainder at once, with no gate."""
+    works = {
+        "primary_provider": "openai",
+        "openai_api_key": "stored-key",  # pragma: allowlist secret
+    }
+    await llm_config_repository.set_overrides(works)
 
     for dry_run in (True, False):
-        assert await llm_overrides(reset=["openai_api_key"], dry_run=dry_run) == 0
+        assert await llm_overrides(reset=["openai_api_key"], dry_run=dry_run) == 1
         printed = capsys.readouterr().out
-        assert "next start is refused" in printed and "OPENAI_API_KEY" in printed
+        assert "Nothing was removed" in printed and "OPENAI_API_KEY" in printed
+    assert await llm_config_repository.get_all_overrides() == works
+    assert await cloud.get(cfg.CONFIG_VERSION_KEY) is None
 
+    # Together, what remains is the environment's gemini, which works.
+    assert await llm_overrides(reset=list(works), dry_run=False) == 0
+    assert await llm_config_repository.get_all_overrides() == {}
+
+
+async def test_a_refused_configuration_can_be_taken_apart(cloud, capsys):
+    await llm_config_repository.set_overrides(
+        {"primary_provider": "openai", "openai_model": "gpt-6-luna"}
+    )
+
+    assert await llm_overrides(reset=["openai_model"], dry_run=False) == 0
+
+    assert "still refused at startup" in capsys.readouterr().out
     assert await llm_config_repository.get_all_overrides() == {
         "primary_provider": "openai"
     }

@@ -19,7 +19,8 @@ attempt. API keys are listed as ``set``, never printed.
 Exit codes
 ----------
 | 0 | success, a dry run, or ``--show`` |
-| 1 | refused: a named key is not stored (nothing is removed), or no ``--yes`` |
+| 1 | refused, nothing removed: a named key is not stored, the stored
+      configuration works and what remains would not, or no ``--yes`` |
 | 2 | argparse usage error |
 | 3 | removed, but Redis did not answer: restart the running replicas |
 """
@@ -65,7 +66,17 @@ async def llm_overrides(*, reset: list[str] | None, dry_run: bool) -> int:
     keys = sorted(set(reset))
     refusal = startup_refusal({k: v for k, v in stored.items() if k not in keys})
     if refusal is not None:
-        print(f"\n⚠️  Without them the next start is refused: {refusal}")
+        if startup_refusal(stored) is None:
+            # Running replicas reload what remains within seconds, ungated.
+            print(
+                "\n❌ The stored configuration works, and without "
+                f"{', '.join(keys)} it would not: {refusal}\n"
+                "   Nothing was removed. Running replicas would switch to it at "
+                "once. Remove the setting that needs it in the same command, or "
+                "supply the missing value in the environment first."
+            )
+            return 1
+        print(f"\n⚠️  What remains is still refused at startup: {refusal}")
     if dry_run:
         print(f"\nDry run: would remove {', '.join(keys)}. Re-run with --yes.")
         return 0

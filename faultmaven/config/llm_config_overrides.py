@@ -232,7 +232,8 @@ async def reset_overrides(keys: list[str]) -> bool:
     """Delete stored overrides and have every running replica reload.
 
     The operator's way out of a stored configuration startup refuses
-    (``fm-llm-overrides``), so a refused remainder does not block it. Returns
+    (``fm-llm-overrides``), so this judges nothing: the command refuses to
+    break a configuration that works, and lets a refused one be taken apart. Returns
     whether the replicas were told: without Redis the rows are gone and each
     running replica keeps its settings until it restarts.
     """

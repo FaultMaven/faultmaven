@@ -55,7 +55,11 @@ fm-llm-overrides --show                              # API keys read "set"
 fm-llm-overrides --reset primary_provider --yes
 ```
 
-Both modes of `--reset` warn when what remains would still be refused. Exit 3
+`--reset` refuses (exit 1) to break a configuration that works: one that passes
+the gates now and would not without those keys, such as a key whose provider is
+still selected. Running replicas would load it within seconds. Remove both keys
+in one command instead. When the stored configuration is already refused, it
+removes what you name and warns if what remains is still refused. Exit 3
 means the rows are gone but Redis did not answer: restart the running replicas.
 
 The setting returns to its environment value. The next pod start reads it, and
