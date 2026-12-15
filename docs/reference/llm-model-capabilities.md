@@ -20,10 +20,8 @@ Provider capability matrix for FaultMaven's LLM routing system. These capabiliti
 ## Role Routing
 
 Every LLM-calling role can be pinned to its own (provider, model). The role
-provider follows `CHAT_PROVIDER` when unset — though `CLASSIFIER_PROVIDER`,
-`SYNTHESIS_PROVIDER` and `MULTIMODAL_PROVIDER` now SHIP set (to `gemini`), so
-in the default configuration only `DA_PROVIDER`, `KNOWLEDGE_PROVIDER` and
-`STRUCTURED_OUTPUT_PROVIDER` follow the anchor. The role's model resolves
+provider follows `CHAT_PROVIDER` when unset, and every role ships unset
+(#3436, R4). The role's model resolves
 `{PROVIDER}_{ROLE}_MODEL` → that provider's `{PROVIDER}_MODEL` — so two roles
 on the SAME provider can run different models (e.g. `OPENAI_MODEL` for chat,
 a cheaper `OPENAI_CLASSIFIER_MODEL` for the classifier).
@@ -33,10 +31,10 @@ a cheaper `OPENAI_CLASSIFIER_MODEL` for the classifier).
 | `CHAT_PROVIDER` | Everything by default: investigation engine turns, all conversation | `gemini` (the anchor) | A provider ships as the default; a CREDENTIAL never does — boot refuses when the resolved provider's API key is missing |
 | `DA_PROVIDER` | Directed Analysis tool loop — the evidence-gathering iterations (`search_file`, `deep_analysis`, KB lookups) inside investigation turns | `CHAT_PROVIDER` | The startup tool-calling gate validates the investigation route's (provider, model) (`resolve_role(llm, "da")`) |
 | `STRUCTURED_OUTPUT_PROVIDER` | Schema-bound engine calls (the response-schema tool / structured output) | `CHAT_PROVIDER` | The escape hatch for a best-effort chat provider: force just the schema-bound calls onto a STRICT-capable provider. Without `DA_PROVIDER` it also carries the tool loop, so it then needs tool calling |
-| `CLASSIFIER_PROVIDER` | Intent resolver (typed replies vs. offered suggestions) + document triage in knowledge preprocessing | **`gemini`** (pinned, on `gemini-3.5-flash-lite`) | Best-effort models are acceptable here (small, enum-like outputs). A static pin: it does NOT move with `CHAT_PROVIDER`, and needs `GEMINI_API_KEY` regardless of the anchor |
-| `SYNTHESIS_PROVIDER` | QA sub-agent answer synthesis — `kb_qa` (one tool, scoped by filters) / `case_evidence_search` (the case-evidence adapter) answers | **`gemini`** (pinned, on `gemini-3.5-flash-lite`) | Best-effort acceptable here too. Static pin, as above. The call declares `reasoning_intent=EXTRACTION`, which caps thinking on any Gemini tier — the shape default alone would not on a pre-3.7 model |
+| `CLASSIFIER_PROVIDER` | Intent resolver (typed replies vs. offered suggestions) + document triage in knowledge preprocessing | unset: follows `CHAT_PROVIDER` (on gemini, `gemini-3.5-flash-lite`) | Best-effort models are acceptable here (small, enum-like outputs). Set it and it stays put when `CHAT_PROVIDER` moves; startup refuses it without its provider's key |
+| `SYNTHESIS_PROVIDER` | QA sub-agent answer synthesis — `kb_qa` (one tool, scoped by filters) / `case_evidence_search` (the case-evidence adapter) answers | unset: follows `CHAT_PROVIDER` (on gemini, `gemini-3.5-flash-lite`) | Best-effort acceptable here too. The call declares `reasoning_intent=EXTRACTION`, which caps thinking on any Gemini tier — the shape default alone would not on a pre-3.7 model |
 | `KNOWLEDGE_PROVIDER` | Document→runbook conversion (failure-mode analysis + runbook drafting) | `CHAT_PROVIDER` | |
-| `MULTIMODAL_PROVIDER` | Visual extractor (image/screenshot analysis in preprocessing) | **`gemini`** (pinned; model = `GEMINI_MODEL`) | Static pin, as above. Needs no model key of its own — every shipped base model is vision-capable. Builds its own client from provider+key+model; does not go through the router. (The extractor itself is a Phase-2 placeholder making no LLM calls yet) |
+| `MULTIMODAL_PROVIDER` | Visual extractor (image/screenshot analysis in preprocessing) | unset: follows `CHAT_PROVIDER` | Needs no model key of its own — every shipped base model is vision-capable. Builds its own client from provider+key+model; does not go through the router. (The extractor itself is a Phase-2 placeholder making no LLM calls yet) |
 | `CODE_PROVIDER` | **Nothing — unwired.** The setting and per-task model fields exist and `resolve_role` resolves them, but no code path consumes the route | — | Wire it or remove it; until then it is dead config surface |
 
 Two per-role **model** keys need a caveat the table above does not carry:
@@ -58,15 +56,13 @@ Two per-role **model** keys need a caveat the table above does not carry:
   The boot enforcement-class check judges the chat role by the base
   `{PROVIDER}_MODEL` for exactly this reason.
 
-Comment a pinned key out to make that role follow `CHAT_PROVIDER` again;
-`DA_PROVIDER`, `KNOWLEDGE_PROVIDER` and `STRUCTURED_OUTPUT_PROVIDER` ship unset
-and already do. Flipping only `CHAT_PROVIDER` therefore moves the
-anchor-following roles and leaves the three pins put — which is what makes an
-A/B comparison of the anchor a controlled one.
+Unset a role's key to make it follow `CHAT_PROVIDER` again. Flipping only
+`CHAT_PROVIDER` moves every unset role and leaves the set ones put.
 
 Role routing is **static assignment**, not fallback: an explicitly-set role
 provider is routed deterministically (no fallback chain for that call) and
-needs its own `*_API_KEY` configured. Startup checks evaluate the resolved
+needs its own `*_API_KEY` configured: startup refuses it without one, and a
+call to a provider that was not built raises rather than reaching the chain. Startup checks evaluate the resolved
 per-role models: tool calling (hard gate, on the investigation route), engine-schema capacity
 (hard gate, STRUCTURED_OUTPUT→CHAT), and schema-enforcement class (warning
 when investigation/chat resolve to a BEST_EFFORT model; classifier/synthesis

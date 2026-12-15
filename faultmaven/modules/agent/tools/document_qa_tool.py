@@ -397,8 +397,7 @@ Answer:"""
         # Failure propagates for the same reason as retrieval above: a tool
         # that did not answer must not report success (#943).
         # The synthesis model, landed on SYNTHESIS_PROVIDER when one is set
-        # (it ships pinned, so a router used here must accept
-        # ``provider_override``).
+        # (a router used here must accept ``provider_override``).
         route = resolve_role(get_settings().llm, "synthesis")
         logger.debug(f"Calling synthesis LLM: {route.provider}/{route.model}")
         route_kwargs = route.route_kwargs()

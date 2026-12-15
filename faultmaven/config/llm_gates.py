@@ -68,12 +68,18 @@ def refuse_unusable_llm_configuration(settings: Any, registry: Any) -> None:
         validate_investigation_tooling,
         validate_structured_output_capacity,
     )
-    from faultmaven.config.llm_validation import validate_llm_provider_credentials
+    from faultmaven.config.llm_validation import (
+        validate_llm_provider_credentials,
+        validate_role_providers,
+    )
 
     # An LLM provider explicitly chosen, with its credential. There is no
     # default provider: a silent default would only fail later, mid-turn, with
     # an opaque error.
     validate_llm_provider_credentials(settings)
+    # Every role set to a provider of its own, with what that provider needs
+    # and built by the registry: a call to it never falls through (#3436, R4).
+    validate_role_providers(settings, registry)
 
     # The investigation route's model (resolve_role(llm, "da")) can call
     # tools: the engine

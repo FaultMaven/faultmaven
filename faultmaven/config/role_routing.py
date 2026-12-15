@@ -2,18 +2,11 @@
 
 The role fields (``CLASSIFIER_PROVIDER``, ``SYNTHESIS_PROVIDER``,
 ``MULTIMODAL_PROVIDER``, ``DA_PROVIDER``, ``KNOWLEDGE_PROVIDER``,
-``STRUCTURED_OUTPUT_PROVIDER``, ``CODE_PROVIDER``) are resolved in two
-different ways and neither is visible from the anchor alone:
-
-* three of them ship **pinned** to gemini, so they stay put when
-  ``CHAT_PROVIDER`` moves — that is what makes an A/B comparison of the anchor
-  a controlled one; and
-* the rest ship **unset**, so they follow ``CHAT_PROVIDER`` and move with it.
-
-An admin surface that lists only the anchor therefore reports a configuration
-that omits load-bearing routing, and one that listed only the explicitly-set
-roles would mislead differently — the inherited ones would simply be absent
-(#1206). This module answers the whole question for every role: the provider,
+``STRUCTURED_OUTPUT_PROVIDER``, ``CODE_PROVIDER``) ship unset, so a role
+follows ``CHAT_PROVIDER`` until it is set to a provider of its own (#3436,
+R4). An admin surface that lists only the anchor therefore omits every role
+set elsewhere, and one that listed only the explicitly-set roles would
+mislead differently — the inherited ones would simply be absent (#1206). This module answers the whole question for every role: the provider,
 the model, the environment key each came from, whether the value was set for
 that role or inherited from the anchor, and whether the provider it names is
 actually initialized.
@@ -21,12 +14,10 @@ actually initialized.
 :func:`resolve_role` is the one owner of that resolution (#3436): every call
 site, gate and report reads it, so what is reported is what is sent.
 
-That last one is not decoration. ``ProviderRegistry.route_request`` honours a
-``provider_override`` only when that provider is in ``self._providers``;
-otherwise it logs a warning and falls back to the normal routing chain. So a
-pin whose credential is missing is reported as configured everywhere while
-something else answers the calls — reporting the pin without saying it is
-inert would be a new version of the same lie.
+That last one is not decoration. ``ProviderRegistry.route_request`` refuses a
+``provider_override`` naming a provider it did not build, and startup refuses
+that configuration first (``validate_role_providers``); a row reporting
+``provider_initialized=False`` names the role whose calls cannot be sent.
 
 Pure and read-only: nothing here writes settings, and ``_ALLOWED_OVERRIDES``
 (what an admin may change from the dashboard) is untouched.
@@ -231,7 +222,7 @@ def resolve_role_routing(
         initialized_providers: the providers the registry actually built
             (``get_provider_status()`` keys). A role whose provider is not in
             it has its ``provider_initialized`` reported False — the pin is
-            inert and calls fall back to the chain. ``None`` means the caller
+            refused: its calls are not sent. ``None`` means the caller
             could not ask, and every row reports False rather than claiming a
             reachability nobody measured.
     """

@@ -4,8 +4,9 @@ Covers:
   - Settings layer: ``resolve_role(llm, "structured_output")`` names
     the explicit override when set, falls back to CHAT_PROVIDER when unset.
   - Registry layer: ``ProviderRegistry.route_request(..., provider_override=)``
-    routes exclusively through the named provider when valid, and silently
-    falls back to the normal chain when the override isn't initialized.
+    routes exclusively through the named provider when valid, and refuses
+    (``LLM_CONFIG_ERROR``) when the override isn't initialized: it never
+    falls back to the chain (#3436, R4).
 
 The end-to-end wiring (milestone_engine → router → registry) is exercised
 implicitly by the registry tests because they cover the same dispatch
@@ -87,12 +88,18 @@ class TestStructuredOutputProviderSetting:
             resolve_role(s, "classifier").provider == LLMProvider.FIREWORKS.value
         )  # unchanged
 
-    def test_shipped_classifier_synthesis_pins_survive_a_chat_flip(self):
-        """The shipped pins are static: flipping CHAT_PROVIDER moves the
-        anchor-following roles and leaves these two on gemini."""
+    def test_unset_classifier_and_synthesis_follow_a_chat_flip(self, monkeypatch):
+        """No role ships pinned (#3436, R4): with nothing set, flipping
+        CHAT_PROVIDER moves classifier and synthesis with every other role."""
+        for var in ("CLASSIFIER_PROVIDER", "SYNTHESIS_PROVIDER"):
+            monkeypatch.delenv(var, raising=False)
         s = LLMSettings(CHAT_PROVIDER="fireworks")
-        assert resolve_role(s, "classifier").provider == LLMProvider.GEMINI.value
-        assert resolve_role(s, "synthesis").provider == LLMProvider.GEMINI.value
+        for role in ("classifier", "synthesis"):
+            route = resolve_role(s, role)
+            assert (route.provider, route.provider_field) == (
+                LLMProvider.FIREWORKS.value,
+                "provider",
+            )
         assert (
             resolve_role(s, "structured_output").provider == LLMProvider.FIREWORKS.value
         )
@@ -119,8 +126,8 @@ class TestStructuredOutputProviderSetting:
 class TestRegistryProviderOverride:
     """ProviderRegistry.route_request() should:
     - Use ONLY the override provider when set AND it's initialized.
-    - Silently fall back to the normal fallback chain when the override
-      is requested but not initialized (e.g. operator forgot the API key).
+    - Refuse when the override is requested but not initialized (e.g. the
+      operator forgot the API key): never fall back to the chain (R4).
     """
 
     def _build_registry_with_providers(self, provider_names: list[str]):
@@ -193,31 +200,30 @@ class TestRegistryProviderOverride:
         assert response.provider == "fireworks"
 
     @pytest.mark.asyncio
-    async def test_override_for_uninitialized_provider_falls_back_silently(
-        self,
-    ):
+    async def test_override_for_uninitialized_provider_refuses(self):
         """provider_override='anthropic' on a registry that DOESN'T have
-        anthropic initialized → silently falls back to the normal chain
-        (with a warning log) instead of failing.
+        anthropic initialized → LLM_CONFIG_ERROR, and no provider in the
+        chain is called: a role's call is sent where it is configured or
+        nowhere (#3436, R4)."""
+        from faultmaven.exceptions import LLM_CONFIG_ERROR
+        from faultmaven.models.exceptions import LLMProviderError
 
-        Rationale: a misconfigured STRUCTURED_OUTPUT_PROVIDER (forgot
-        the API key) shouldn't break every investigation turn. The
-        warning log surfaces the misconfiguration without making
-        production fragile.
-        """
         registry = self._build_registry_with_providers(["fireworks", "gemini"])
+        called = []
+        for name in ("fireworks", "gemini"):
 
-        response = await registry.route_request(
-            prompt=vetted("test"), provider_override="anthropic"  # not in registry
-        )
+            async def _record(*args, _name=name, **kwargs):
+                called.append(_name)
 
-        # Fell back to normal chain — first provider wins
-        assert response.provider == "fireworks"
-        # Should have logged a warning about the misconfiguration
-        registry.logger.warning.assert_called()
-        warning_msg = str(registry.logger.warning.call_args)
-        assert "anthropic" in warning_msg
-        assert "not initialized" in warning_msg
+            registry._providers[name]._generate = _record
+
+        with pytest.raises(LLMProviderError, match="'anthropic'") as raised:
+            await registry.route_request(
+                prompt=vetted("test"), provider_override="anthropic"
+            )
+
+        assert raised.value.error_code == LLM_CONFIG_ERROR
+        assert called == [], "the chain answered a call meant for anthropic"
 
     @pytest.mark.asyncio
     async def test_override_skips_fallback_when_target_fails(self):
@@ -253,9 +259,8 @@ class TestPinnedRoleProviderOffTheFallbackChain:
     STRICT_PROVIDER_MODE the chain is ONE provider, so a role pinned anywhere
     else matched no state, was skipped, and the loop fell out to "All providers
     failed with no error details": a hard failure, no attempt made, nothing
-    naming the cause. Reachable straight from the shipped defaults, where
-    classifier/synthesis/multimodal are pinned to gemini and a CHAT_PROVIDER
-    flip puts every one of those calls off-chain.
+    naming the cause. Reachable whenever a role is set to a provider other
+    than CHAT_PROVIDER, which puts every one of its calls off-chain.
 
     These build NO real settings object. An earlier version constructed
     ``LLMSettings`` with explicit values and still failed in CI, because this

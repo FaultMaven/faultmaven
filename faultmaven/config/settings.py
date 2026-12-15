@@ -250,15 +250,12 @@ class LLMSettings(BaseSettings):
     provider: LLMProvider = Field(
         default=LLMProvider.GEMINI, validation_alias="CHAT_PROVIDER"
     )
-    # Roles pinned to a provider by default. Unlike DA / STRUCTURED_OUTPUT /
-    # KNOWLEDGE (left None so they follow CHAT_PROVIDER), these three are STATIC
-    # assignments: they stay on Gemini when CHAT_PROVIDER is flipped, which is
-    # what keeps them constant across an A/B comparison of the anchor. They
-    # need GEMINI_API_KEY regardless of the anchor; set them to another provider
-    # (or unset to follow CHAT) if that is not wanted.
-    multimodal_provider: Optional[LLMProvider] = Field(default=LLMProvider.GEMINI)
-    synthesis_provider: Optional[LLMProvider] = Field(default=LLMProvider.GEMINI)
-    classifier_provider: Optional[LLMProvider] = Field(default=LLMProvider.GEMINI)
+    # No role is pinned by default (#3436, R4): an unset role follows
+    # CHAT_PROVIDER. A role set to a provider that cannot run refuses startup
+    # (``validate_role_providers``); nothing falls through to the chain.
+    multimodal_provider: Optional[LLMProvider] = Field(default=None)
+    synthesis_provider: Optional[LLMProvider] = Field(default=None)
+    classifier_provider: Optional[LLMProvider] = Field(default=None)
     code_provider: Optional[LLMProvider] = Field(default=None)
     da_provider: Optional[LLMProvider] = Field(default=None)
     knowledge_provider: Optional[LLMProvider] = Field(default=None)

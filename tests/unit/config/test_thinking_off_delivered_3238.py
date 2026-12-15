@@ -191,7 +191,7 @@ class _Delivers:
 
 @pytest.fixture
 def llm(monkeypatch):
-    """Anthropic as the anchor; the shipped gemini pins stay on gemini."""
+    """Anthropic as the anchor; every role follows it unless a test sets one."""
     for var in _ROLE_ENV + _MODEL_ENV + ("CHAT_PROVIDER",):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "anthropic")
@@ -210,13 +210,16 @@ def _registry(**extra):
 
 
 def test_roles_on_an_unmeasured_model_are_reported_once_per_model(llm):
-    verdict = resolve_thinking_off(llm("claude-sonnet-5"), _registry())
+    settings = llm(
+        "claude-sonnet-5", CLASSIFIER_PROVIDER="gemini", SYNTHESIS_PROVIDER="gemini"
+    )
+    verdict = resolve_thinking_off(settings, _registry())
 
     assert verdict.unknown == ()
     (entry,) = verdict.undelivered
     assert (entry.provider, entry.model) == ("anthropic", "claude-sonnet-5")
     assert entry.roles[:2] == ("chat", "investigation")
-    # The pinned roles run on gemini, which is not reported.
+    # The roles pinned to gemini are not reported: gemini is not judged.
     assert not {"classifier", "synthesis"} & set(entry.roles)
     assert verdict.delivered is False
 

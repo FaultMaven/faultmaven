@@ -4542,7 +4542,7 @@
         "type": "object"
       },
       "LLMRoleRouting": {
-        "description": "Resolved routing for one capability role.\n\n``primary_provider`` alone does not describe what is running: three roles\nship pinned to a provider of their own and stay put when the anchor moves,\nand the rest ship unset and follow it. A page showing only the anchor\nreports a configuration that omits load-bearing routing (#1206).",
+        "description": "Resolved routing for one capability role.\n\n``primary_provider`` alone does not describe what is running: a role set to\na provider of its own stays put when the anchor moves, and an unset role\nfollows it. A page showing only the anchor reports a configuration that\nomits load-bearing routing (#1206).",
         "properties": {
           "model": {
             "description": "Model this role runs on; empty string when that provider has no model configured",
@@ -4577,7 +4577,7 @@
             "type": "string"
           },
           "provider_initialized": {
-            "description": "The named provider was built by the registry. False means its credential is missing, the routing is inert, and this role's calls fall back to fallback_chain",
+            "description": "The named provider was built by the registry. False means its credential or configuration is missing and this role's calls are refused, never sent to another provider; startup refuses it",
             "title": "Provider Initialized",
             "type": "boolean"
           },
