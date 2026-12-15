@@ -21,8 +21,8 @@ at a premium). A model that doesn't do prompt caching simply has ``0`` for the
 cache buckets.
 
 The rates themselves are the model spec file's price tables
-(``faultmaven/config/llm_model_spec.toml``); this module holds the matching
-rules and the environment override. No
+(``faultmaven/config/llm_model_spec.toml``, with an operator file merged over
+it); this module holds the matching rules and the environment override. No
 third-party dependencies, so it stays safe to import from the hot path.
 """
 
@@ -97,14 +97,18 @@ def _build_rates(today: date | None = None) -> dict[str, dict[str, TokenRates]]:
     return rates
 
 
-# Built on the first lookup, so dated changes resolve then, not at import.
+# Built on the first lookup, so dated changes resolve then, not at import, and
+# again when the active spec changes: a lookup made before the settings that
+# name an overlay are installed must not keep the packaged prices.
 _RATES: dict[str, dict[str, TokenRates]] | None = None
+_RATES_SPEC: ModelSpec | None = None
 
 
 def _rates() -> dict[str, dict[str, TokenRates]]:
-    global _RATES
-    if _RATES is None:
-        _RATES = _build_rates()
+    global _RATES, _RATES_SPEC
+    spec = active_model_spec()
+    if _RATES is None or _RATES_SPEC is not spec:
+        _RATES, _RATES_SPEC = _build_rates(), spec
     return _RATES
 
 

@@ -482,6 +482,12 @@ class LLMSettings(BaseSettings):
     # The DEPLOYMENT name on the Azure resource (AzureProvider).
     azure_model: Optional[str] = Field(default=None)
 
+    # An operator model spec file merged over the packaged one
+    # (faultmaven/config/llm_model_spec.toml). Read once per process.
+    model_spec_file: Optional[str] = Field(
+        default=None, validation_alias="LLM_MODEL_SPEC_FILE"
+    )
+
     # Local provider configuration
     local_url: Optional[str] = Field(default=None, validation_alias="LOCAL_LLM_URL")
     local_model: Optional[str] = Field(default=None, validation_alias="LOCAL_LLM_MODEL")
@@ -502,10 +508,10 @@ class LLMSettings(BaseSettings):
         default (#3435). A spec file that cannot be used refuses the build.
         Filled with ``object.__setattr__`` so the field stays out of
         ``model_fields_set``: the value came from the file, not the operator."""
-        from faultmaven.config.llm_model_spec import active_model_spec
+        from faultmaven.config.llm_model_spec import load_model_spec
         from faultmaven.infrastructure.llm.pricing import refuse_unpriced_listed_models
 
-        spec = active_model_spec()
+        spec = load_model_spec(self.model_spec_file)
         refuse_unpriced_listed_models(spec)
         for name, provider in spec.providers.items():
             field = (
@@ -4071,9 +4077,8 @@ def get_settings() -> FaultMavenSettings:
     Raises:
         ConfigurationError: If settings validation fails
     """
-    global _settings_instance
     if _settings_instance is None:
-        _settings_instance = build_settings()
+        _publish(build_settings())
     return _settings_instance
 
 
@@ -4146,10 +4151,21 @@ def build_settings() -> FaultMavenSettings:
         )
 
 
-def install_settings(settings: FaultMavenSettings) -> None:
-    """Install *settings* as the singleton in one step (see ``build_settings``)."""
+def _publish(settings: Optional[FaultMavenSettings]) -> None:
+    """The one writer of the singleton. The model spec readers that hold no
+    settings take the installed settings' spec file from here (#3435)."""
+    from faultmaven.config.llm_model_spec import set_installed_spec_file
+
     global _settings_instance
     _settings_instance = settings
+    set_installed_spec_file(
+        settings.llm.model_spec_file if settings is not None else None
+    )
+
+
+def install_settings(settings: FaultMavenSettings) -> None:
+    """Install *settings* as the singleton in one step (see ``build_settings``)."""
+    _publish(settings)
 
 
 def reset_settings() -> None:
@@ -4158,8 +4174,7 @@ def reset_settings() -> None:
 
     Forces recreation of settings on next get_settings() call.
     """
-    global _settings_instance
-    _settings_instance = None
+    _publish(None)
 
 
 # =============================================================================

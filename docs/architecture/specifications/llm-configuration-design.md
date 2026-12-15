@@ -181,7 +181,8 @@ shipped in the package and read by `faultmaven/config/llm_model_spec.py`. It hol
   enumerate), `zero_cost` (local: priced at $0, not unpriced) and
   `context_window_fallback` (the window a blank or unknown model takes).
 - `[prices.<provider>."<key>"]`: USD per 1M tokens in four buckets (`input`,
-  `output`, `cache_read`, `cache_write`; an omitted bucket is 0).
+  `output`, `cache_read`, `cache_write`; `input` and `output` are required, an
+  omitted cache bucket is 0).
   `[price_inherits]` lets a provider take another's rows (openrouter takes
   anthropic's), its own rows applying over them. `[price_changes.<provider>."<key>"."YYYY-MM-DD"]`
   applies a published change from its date, resolved when the price table is
@@ -195,14 +196,31 @@ window by exact id, then longest prefix, then the provider's fallback
 (`utils/model_context.py`). Request-shape and capability rules and provider
 wiring (key variables, class, endpoint) are code too.
 
-**Refusals.** A file that does not parse, names an unknown field,
-uses a key that is not lower-case (model ids are lower-cased before they are
+**Operator file.** `LLM_MODEL_SPEC_FILE` names a file in the same format,
+merged over the packaged one and never replacing it: tables merge key by key
+down to a row. A price row, a dated change and a context-window row are each
+replaced whole, read exactly as in the packaged file, so the operator restates
+every bucket it wants to keep. A price row in the operator file also drops the
+packaged dated changes for that row unless the file gives its own, so a
+packaged change never replaces an operator's rate. Provider fields merge one
+by one, lists as a union with no removal.
+An operator so lists an Azure deployment, prices a new model or changes a
+default without a release, and keeps every later packaged default and price.
+Setting `zero_cost` or `open_catalogue` on a provider is the operator's own
+declaration: it prices that provider at $0, or takes it out of the
+closed-catalogue rules below. The path is a setting, read when the settings
+are built: a process that builds no settings runs the packaged file, and a
+changed path or file takes a restart.
+
+**Refusals.** A file that does not parse, names an unknown provider or field,
+gives a price row or dated change without `input` or `output`, uses a key that is not lower-case (model ids are lower-cased before they are
 matched; quote every key, since an unquoted `gpt-5.6-luna` is read as the key
 `gpt-5`), or breaks a rule across tables (a closed catalogue's default not in
 its `models`, a listed model with no price, a fallback naming no window, an
 inheritance chain) refuses the settings build, so startup in every mode and
-every `fm-*` entrypoint. The file is read once per process.
-`LLM_PRICING_OVERRIDES` and `MODEL_CONTEXT_WINDOWS` apply above the file.
+every `fm-*` entrypoint. The rules are checked on the merged spec. Each file is read
+once per process. `LLM_PRICING_OVERRIDES` and `MODEL_CONTEXT_WINDOWS` apply
+above both files.
 
 ## Provider Lifecycle
 

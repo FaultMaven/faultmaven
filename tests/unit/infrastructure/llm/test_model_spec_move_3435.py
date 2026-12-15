@@ -79,6 +79,7 @@ def test_price_tables_are_the_tables_they_replaced(packaged_spec, day):
 @pytest.mark.parametrize("day", _DATES)
 def test_every_price_lookup_answers_as_before(packaged_spec, day):
     pricing._RATES = pricing._build_rates(date.fromisoformat(day))
+    pricing._RATES_SPEC = packaged_spec
     answers = {
         f"{provider}|{model}": _row(rates)
         for provider in _SNAPSHOT["providers"]

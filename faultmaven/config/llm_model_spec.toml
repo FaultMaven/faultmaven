@@ -10,7 +10,8 @@
 # QUOTE EVERY MODEL KEY. An unquoted `gpt-5.6-luna = ...` is read by TOML as
 # the key "gpt-5" holding a table "6-luna", and the file is refused.
 # Price and window keys are lower-case: model ids are lower-cased before they
-# are matched.
+# are matched. A price row or dated change states input and output; an omitted
+# cache bucket is 0.
 
 # ---------------------------------------------------------------------------
 # Providers

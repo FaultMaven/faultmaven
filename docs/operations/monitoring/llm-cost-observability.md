@@ -259,8 +259,9 @@ Rates live in the model spec file (`faultmaven/config/llm_model_spec.toml`,
 `docs/architecture/specifications/llm-configuration-design.md` §"The model spec file") as **operator-maintainable estimates** — provider prices drift, so
 treat the dollar figures as directional. Two honesty guarantees:
 
-- **Override without a code change:** set `LLM_PRICING_OVERRIDES`, which
-  applies above the file, to a JSON
+- **Override without a code change:** price a model in an operator spec file
+  (`LLM_MODEL_SPEC_FILE`, same section), or set `LLM_PRICING_OVERRIDES`, which
+  applies above both files, to a JSON
   object shaped like the table, e.g.
   `{"anthropic": {"claude-sonnet-4-6": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75}}}`.
   Rates are per 1M tokens.
