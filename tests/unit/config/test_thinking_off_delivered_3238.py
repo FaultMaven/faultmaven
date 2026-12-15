@@ -15,7 +15,7 @@ import logging
 import pytest
 
 from faultmaven.config import thinking_off
-from faultmaven.config.settings import LLM_MODEL_TASKS, LLMSettings
+from faultmaven.config.settings import LLM_ROLES, LLMSettings
 from faultmaven.config.thinking_off import (
     ThinkingOffVerdict,
     UndeliveredThinkingOff,
@@ -31,9 +31,8 @@ from faultmaven.infrastructure.llm.providers.openrouter_provider import (
 
 pytestmark = [pytest.mark.unit, pytest.mark.llm]
 
-_ROLE_ENV = tuple(f"{role.upper()}_PROVIDER" for role in LLM_MODEL_TASKS)
-_MODEL_ENV = ("ANTHROPIC_MODEL", "GEMINI_MODEL", "OPENROUTER_MODEL") + tuple(
-    f"ANTHROPIC_{role.upper()}_MODEL" for role in LLM_MODEL_TASKS
+_PAIR_ENV = tuple(
+    f"{role}_{half}".upper() for role in LLM_ROLES for half in ("provider", "model")
 )
 
 
@@ -192,12 +191,12 @@ class _Delivers:
 @pytest.fixture
 def llm(monkeypatch):
     """Anthropic as the anchor; every role follows it unless a test sets one."""
-    for var in _ROLE_ENV + _MODEL_ENV + ("CHAT_PROVIDER",):
+    for var in _PAIR_ENV:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "anthropic")
 
     def build(model: str, **env: str) -> LLMSettings:
-        monkeypatch.setenv("ANTHROPIC_MODEL", model)
+        monkeypatch.setenv("CHAT_MODEL", model)
         for key, value in env.items():
             monkeypatch.setenv(key, value)
         return LLMSettings()
@@ -231,25 +230,27 @@ def test_a_measured_model_reports_nothing(llm):
     assert verdict.delivered is True
 
 
-def test_chat_is_judged_on_the_base_model_the_registry_sends_to(llm):
-    """``ANTHROPIC_CHAT_MODEL`` is read by no call: chat sends to the base
-    model the registry built the provider with."""
-    settings = llm("claude-sonnet-5", ANTHROPIC_CHAT_MODEL="claude-sonnet-5-5")
+def test_a_role_is_judged_on_its_own_model(llm):
+    """A role's own ``<ROLE>_MODEL`` is what its calls send, so it is judged
+    there, apart from chat's."""
+    settings = llm("claude-sonnet-5-5", KNOWLEDGE_MODEL="claude-sonnet-5")
 
     (entry,) = resolve_thinking_off(settings, _registry()).undelivered
 
-    assert entry.model == "claude-sonnet-5"
-    assert "chat" in entry.roles
+    assert (entry.model, entry.roles) == ("claude-sonnet-5", ("knowledge",))
 
 
-def test_a_role_with_no_sender_is_not_judged(llm):
-    settings = llm(
-        "claude-sonnet-5-5",
-        ANTHROPIC_CODE_MODEL="claude-sonnet-5",
-        ANTHROPIC_MULTIMODAL_MODEL="claude-sonnet-5",
+def test_a_structured_output_model_alone_is_judged(llm):
+    """``STRUCTURED_OUTPUT_MODEL`` alone moves the schema-bound calls and the
+    tool loop off chat's model, on chat's provider (#3436)."""
+    settings = llm("claude-sonnet-5-5", STRUCTURED_OUTPUT_MODEL="claude-sonnet-5")
+
+    (entry,) = resolve_thinking_off(settings, _registry()).undelivered
+
+    assert (entry.model, entry.roles) == (
+        "claude-sonnet-5",
+        ("investigation", "structured_output"),
     )
-
-    assert resolve_thinking_off(settings, _registry()).undelivered == ()
 
 
 def test_investigation_follows_the_structured_output_route(llm):
@@ -258,7 +259,7 @@ def test_investigation_follows_the_structured_output_route(llm):
     settings = llm(
         "claude-sonnet-5-5",
         STRUCTURED_OUTPUT_PROVIDER="openrouter",
-        OPENROUTER_MODEL="anthropic/claude-sonnet-5-5",
+        STRUCTURED_OUTPUT_MODEL="anthropic/claude-sonnet-5-5",
     )
     registry = _registry(openrouter=_openrouter("anthropic/claude-sonnet-5-5"))
 
@@ -277,7 +278,7 @@ def test_the_structured_output_route_is_judged_beside_a_da_provider(llm):
         "claude-sonnet-5-5",
         DA_PROVIDER="anthropic",
         STRUCTURED_OUTPUT_PROVIDER="openrouter",
-        OPENROUTER_MODEL="anthropic/claude-sonnet-5-5",
+        STRUCTURED_OUTPUT_MODEL="anthropic/claude-sonnet-5-5",
     )
     registry = _registry(openrouter=_openrouter("anthropic/claude-sonnet-5-5"))
 

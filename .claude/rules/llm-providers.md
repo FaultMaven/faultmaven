@@ -38,7 +38,7 @@ code, and the quoted `TOOLLESS_INFERENCE_OUTPUT_FLOOR` value matches
 | Cohere | `COHERE_API_KEY` | command-r-plus | BEST_EFFORT | Enterprise RAG (json_object only; not schema-enforced) |
 | OpenRouter | `OPENROUTER_API_KEY` | anthropic/claude-sonnet-4-6 | depends on routed model | Multi-model gateway (STRICT for `openai/*`, else FUNCTION_CALLING) |
 | Azure (AI Foundry) | `AZURE_API_KEY` + `AZURE_API_BASE` | gpt-6-luna-1 (a deployment of gpt-6-luna) | as OpenAI, read from the deployment name | The resource's OpenAI v1 route (`https://<resource>.services.ai.azure.com/openai/v1`), which Microsoft directs every Foundry deployment to, non-OpenAI models included, in place of the Model Inference `/models` endpoint: OpenAI's wire protocol inherited whole, bearer key, no `api-version`. `AZURE_API_BASE` takes the resource URL, its `/openai/v1` route or its `/models` URL (`v1_base_url` maps each to the v1 route). No default endpoint: every reader judges the provider by its `required_env_vars` through `config/settings.unset_llm_variables` (the gate, admin status and banner via `llm_validation.missing_required_vars`), so a key alone configures nothing — startup refuses it, the registry skips it, the admin status reads `not_configured`. Name the deployment after its model, or capability detection falls back to FUNCTION_CALLING. `OPENAI_REASONING_EFFORT` does not apply; the output floor uses the byte bound (the v1 surface also serves non-OpenAI models). A deployment can refuse a non-default `temperature` the same model takes from OpenAI (gpt-5.4-mini, measured 2026-11-10): the OpenAI adapter re-sends once without it on a rejection naming `temperature` and remembers the model per instance, as #510 does for the token-cap spelling |
-| Local (Ollama/vLLM) | `LOCAL_LLM_URL` | none: `LOCAL_LLM_MODEL` names it | FUNCTION_CALLING (functionary/hermes on OpenAI-compatible transport only), else BEST_EFFORT | Private & offline. **The URL path picks the protocol** — bare host or `/v1` = OpenAI-compatible, `/api` = Ollama native — and one predicate (`resolve_local_transport`) decides both that dispatch and the capability answer, so they cannot disagree. Tool calling follows: assumed on the OpenAI-compatible path, unavailable on the `/api` (`/api/chat`) transport for any model. A call carrying `messages` is sent as a conversation on every local transport or refused before any request: Ollama native posts `/api/chat`; the raw llama.cpp `/completion` fallback takes one prompt, so it refuses a conversation with `CallShapeUnsupported` (non-retryable, naming `/v1/chat/completions`); the registry records no provider failure for it and tries the next provider (#2016). Never keyed on the hostname (#1356), so `http://ollama:11434/v1` is capable. `LOCAL_LLM_TOOL_CALLING=false` declares a stack built without tool support |
+| Local (Ollama/vLLM) | `LOCAL_LLM_URL` | none: `CHAT_MODEL` (a role on local, its `<ROLE>_MODEL`) names it | FUNCTION_CALLING (functionary/hermes on OpenAI-compatible transport only), else BEST_EFFORT | Private & offline. **The URL path picks the protocol** — bare host or `/v1` = OpenAI-compatible, `/api` = Ollama native — and one predicate (`resolve_local_transport`) decides both that dispatch and the capability answer, so they cannot disagree. Tool calling follows: assumed on the OpenAI-compatible path, unavailable on the `/api` (`/api/chat`) transport for any model. A call carrying `messages` is sent as a conversation on every local transport or refused before any request: Ollama native posts `/api/chat`; the raw llama.cpp `/completion` fallback takes one prompt, so it refuses a conversation with `CallShapeUnsupported` (non-retryable, naming `/v1/chat/completions`); the registry records no provider failure for it and tries the next provider (#2016). Never keyed on the hostname (#1356), so `http://ollama:11434/v1` is capable. `LOCAL_LLM_TOOL_CALLING=false` declares a stack built without tool support |
 
 Each provider's default model, picker list, prices and context windows are the model
 spec file's (`config/llm_model_spec.toml`; format:
@@ -49,10 +49,19 @@ The table's default-model column and `.env.example` show each default;
 
 ## Capability roles
 
-The shipped default is `CHAT_PROVIDER=gemini` with
-`GEMINI_MODEL=gemini-3.8-flash`. Every role ships unset and follows
-`CHAT_PROVIDER` (#3436, R4); on gemini the two small-output roles run
-`gemini-3.5-flash-lite`. A role set to a provider of its own stays put when the
+Each role is one `<ROLE>_PROVIDER` + `<ROLE>_MODEL` pair: chat (`CHAT_PROVIDER`,
+`CHAT_MODEL`), classifier, synthesis, knowledge, da, structured_output. The
+shipped default is `CHAT_PROVIDER=gemini` with no `CHAT_MODEL`, so chat runs the
+spec default `gemini-3.8-flash`. Every role ships unset and follows
+`CHAT_PROVIDER` (#3436, R4); a role's model defaults to the provider's spec
+`role_defaults` (on gemini, classifier and synthesis run
+`gemini-3.5-flash-lite`), else chat's model on chat's provider, else that
+provider's spec default. Structured output with neither variable set is chat's
+route; da with neither set is structured output's, and `DA_MODEL` alone runs
+the tool loop on that model. The per-provider model variables
+(`GEMINI_MODEL`, `OPENAI_DA_MODEL`, …), `LOCAL_LLM_MODEL`, `CODE_PROVIDER` and
+`MULTIMODAL_PROVIDER` are retired: `build_settings` refuses each, naming its
+replacement (`config/retired_llm_variables.py`). A role set to a provider of its own stays put when the
 anchor moves. Startup and a save refuse a sending role whose provider lacks
 what it needs or was not built (`validate_role_providers`), and a call naming an
 unbuilt provider raises `LLM_CONFIG_ERROR`: no call falls through to the chain.
@@ -61,10 +70,10 @@ Any role can be reassigned:
 
 ```bash
 CHAT_PROVIDER=anthropic      # the anchor: unset roles follow it
-CODE_PROVIDER=openai         # Code generation tasks
-MULTIMODAL_PROVIDER=gemini   # Image analysis
+CHAT_MODEL=claude-sonnet-4-6 # unset: the provider's spec default
 SYNTHESIS_PROVIDER=fireworks # Fast JSON generation
 CLASSIFIER_PROVIDER=groq     # Query routing
+DA_MODEL=claude-opus-5       # the tool loop on chat's provider, another model
 ```
 
 One function decides a role's (provider, model): `resolve_role(llm, role)` in

@@ -179,7 +179,7 @@ class TestLLMProviderRealBehavior:
                 "LOCAL_LLM_URL": "",
                 # No preset applied or detected, whatever an earlier test left
                 "CONFIG_PRESET": "none",
-                "LOCAL_LLM_MODEL": "",
+                "CHAT_MODEL": "",
             },
         ):
             # Reset singletons INSIDE patch.dict so settings load from patched env.
@@ -565,7 +565,7 @@ class TestRealProviderIntegration:
                 "LOCAL_LLM_URL": "",
                 # No preset applied or detected, whatever an earlier test left
                 "CONFIG_PRESET": "none",
-                "LOCAL_LLM_MODEL": "",
+                "CHAT_MODEL": "",
             },
         ):
             import faultmaven.config.settings as _sm
@@ -674,7 +674,7 @@ class TestRealProviderIntegration:
                 "LOCAL_LLM_URL": "",
                 # No preset applied or detected, whatever an earlier test left
                 "CONFIG_PRESET": "none",
-                "LOCAL_LLM_MODEL": "",
+                "CHAT_MODEL": "",
             },
         ):
             import faultmaven.config.settings as _sm

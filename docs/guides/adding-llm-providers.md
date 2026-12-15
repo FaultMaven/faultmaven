@@ -34,12 +34,12 @@ FaultMaven supports 7 LLM providers out of the box with automatic registration:
 ```bash
 # Environment Configuration
 FIREWORKS_API_KEY="fw_your_api_key"
-FIREWORKS_MODEL="accounts/fireworks/models/deepseek-v4-flash"
+CHAT_MODEL="accounts/fireworks/models/deepseek-v4-flash"
 CHAT_PROVIDER="fireworks"
 ```
 
 **Available Models** (the dashboard picker's list; any model id may still be
-pinned via `FIREWORKS_MODEL`, it just prices as unpriced if the table has no
+named by `CHAT_MODEL` (or a role's `<ROLE>_MODEL`), it just prices as unpriced if the table has no
 rate for it):
 - `accounts/fireworks/models/deepseek-v4-flash` (Default)
 - `accounts/fireworks/models/deepseek-v3`
@@ -55,12 +55,12 @@ primary CHAT/investigation role.
 ```bash
 # Environment Configuration
 OPENAI_API_KEY="sk-your_openai_key"
-OPENAI_MODEL="gpt-6-luna"
+CHAT_MODEL="gpt-6-luna"
 CHAT_PROVIDER="openai"
 ```
 
 **Available Models**:
-- `gpt-6-luna` (Default — `settings.openai_model`; reasons by default, see below)
+- `gpt-6-luna` (Default — the spec file's `openai` default; reasons by default, see below)
 - `gpt-5.4-mini`, `gpt-5.6-luna`, and the rest of the `gpt-5.x` family (reasoning models; see below)
 - `o1` / `o3` / `o4` series (reasoning models; see below)
 - `gpt-4o`, `gpt-4o-mini`, `gpt-4.1-mini` remain PRICED and usable if
@@ -127,7 +127,7 @@ self._merge_extra_kwargs(payload, kwargs, model=effective_model)
 ```bash
 # Environment Configuration
 ANTHROPIC_API_KEY="sk-ant-your_key"
-ANTHROPIC_MODEL="claude-sonnet-4-6"  # Default
+CHAT_MODEL="claude-sonnet-4-6"  # Default
 CHAT_PROVIDER="anthropic"
 ```
 
@@ -150,7 +150,7 @@ CHAT_PROVIDER="anthropic"
 ```bash
 # Environment Configuration
 GEMINI_API_KEY="your_google_ai_key"
-GEMINI_MODEL="gemini-3.8-flash"
+CHAT_MODEL="gemini-3.8-flash"
 CHAT_PROVIDER="gemini"
 ```
 
@@ -174,7 +174,7 @@ is what runs when a deployment sets only `GEMINI_API_KEY`.
 ```bash
 # Environment Configuration
 HUGGINGFACE_API_KEY="hf_your_token"
-HUGGINGFACE_MODEL="meta-llama/Llama-3.3-70B-Instruct"
+CHAT_MODEL="meta-llama/Llama-3.3-70B-Instruct"
 CHAT_PROVIDER="huggingface"
 ```
 
@@ -189,7 +189,7 @@ CHAT_PROVIDER="huggingface"
 ```bash
 # Environment Configuration
 OPENROUTER_API_KEY="sk-or-your_key"
-OPENROUTER_MODEL="anthropic/claude-3-sonnet"
+CHAT_MODEL="anthropic/claude-3-sonnet"
 CHAT_PROVIDER="openrouter"
 ```
 
@@ -207,7 +207,7 @@ CHAT_PROVIDER="openrouter"
 ```bash
 # Environment Configuration (no API key needed)
 LOCAL_LLM_URL="http://localhost:8080"           # Default container endpoint
-LOCAL_LLM_MODEL="unsloth-DeepSeek-R1-Distill-Qwen-1.5B-GGUF"  # Model directory name
+CHAT_MODEL="unsloth-DeepSeek-R1-Distill-Qwen-1.5B-GGUF"  # Model directory name
 CHAT_PROVIDER="local"
 ```
 
@@ -223,7 +223,7 @@ CHAT_PROVIDER="local"
 ```
 
 **Automatic Model Management**:
-- **Model Verification**: Automatically detects when running model differs from `LOCAL_LLM_MODEL` configuration
+- **Model Verification**: Automatically detects when running model differs from the configured `CHAT_MODEL`
 - **Auto-Restart**: Stops wrong model and starts correct one automatically
 - **Health Monitoring**: Continuous health checks with service discovery
 - **Resource Management**: Configurable CPU cores and memory limits
@@ -308,7 +308,6 @@ All providers are defined in a single `PROVIDER_SCHEMA` configuration:
 PROVIDER_SCHEMA = {
     "anthropic": {
         "api_key_var": "ANTHROPIC_API_KEY",
-        "model_var": "ANTHROPIC_MODEL",
         "provider_class": AnthropicProvider,  # A BaseLLMProvider
         "confidence_score": 0.85,
         "max_retries": 3,
@@ -491,7 +490,6 @@ PROVIDER_SCHEMA = {
     # Example: Adding Together AI (OpenAI-compatible)
     "together": {
         "api_key_var": "TOGETHER_API_KEY",
-        "model_var": "TOGETHER_MODEL",
         "default_base_url": "https://api.together.xyz/v1",
         "provider_class": OpenAIProvider,  # Reuse existing OpenAI class
         "max_retries": 3,
@@ -502,7 +500,6 @@ PROVIDER_SCHEMA = {
     # Example: Adding Cohere (needs custom provider class)
     "cohere": {
         "api_key_var": "COHERE_API_KEY",
-        "model_var": "COHERE_MODEL",
         "default_base_url": "https://api.cohere.ai/v1",
         "provider_class": CohereProvider,  # New custom class needed
         "max_retries": 3,
@@ -730,7 +727,6 @@ PROVIDER_SCHEMA = {
 
     "cohere": {
         "api_key_var": "COHERE_API_KEY",
-        "model_var": "COHERE_MODEL",
         "default_base_url": "https://api.cohere.ai/v1",
         "provider_class": CohereProvider,  # A BaseLLMProvider subclass
         "max_retries": 3,
@@ -786,7 +782,6 @@ prices and context-window fallback go in the model spec file,
 | Field | Required | Description | Example |
 |-------|----------|-------------|---------|
 | `api_key_var` | No | Environment variable for API key | `"ANTHROPIC_API_KEY"` |
-| `model_var` | Yes | Environment variable for model name | `"ANTHROPIC_MODEL"` |
 | `default_base_url` | Yes | Default API base URL | `"https://api.anthropic.com/v1"` |
 | `provider_class` | Yes | Python class to handle requests | `AnthropicProvider` |
 | `max_retries` | Yes | Number of retry attempts | `3` |
@@ -1052,14 +1047,14 @@ print(f'Container Health: {container.health_check()["status"]}')
 Each provider has specific model naming conventions:
 
 ```bash
-# Provider-Specific Model Formats
-FIREWORKS_MODEL="accounts/fireworks/models/deepseek-v4-flash"      # Full path required
-OPENAI_MODEL="gpt-6-luna"                                          # Simple name
-ANTHROPIC_MODEL="claude-sonnet-4-6"                                # Version-specific
-GEMINI_MODEL="gemini-3.8-flash"                                    # Product-version
-HUGGINGFACE_MODEL="meta-llama/Llama-3.3-70B-Instruct"            # org/model format
-OPENROUTER_MODEL="anthropic/claude-3-sonnet"                      # provider/model
-LOCAL_LLM_MODEL="Phi-3-mini-128k-instruct-onnx"                  # Server-dependent
+# Provider-specific model formats, as CHAT_MODEL (or a role's <ROLE>_MODEL)
+CHAT_MODEL="accounts/fireworks/models/deepseek-v4-flash"  # fireworks: full path required
+CHAT_MODEL="gpt-6-luna"                                   # openai: simple name
+CHAT_MODEL="claude-sonnet-4-6"                            # anthropic: version-specific
+CHAT_MODEL="gemini-3.8-flash"                             # gemini: product-version
+CHAT_MODEL="meta-llama/Llama-3.3-70B-Instruct"            # huggingface: org/model
+CHAT_MODEL="anthropic/claude-3-sonnet"                    # openrouter: provider/model
+CHAT_MODEL="Phi-3-mini-128k-instruct-onnx"                # local: server-dependent
 ```
 
 **Error**: `Model not found, inaccessible, and/or not deployed`

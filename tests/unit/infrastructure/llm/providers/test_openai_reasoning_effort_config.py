@@ -150,8 +150,8 @@ class TestRegistryHandoff:
             "OPENAI_REASONING_EFFORT",
             "OPENAI_API_KEY",
             "GEMINI_API_KEY",
-            "OPENAI_MODEL",
-            "GEMINI_MODEL",
+            "CHAT_PROVIDER",
+            "CHAT_MODEL",
         ):
             monkeypatch.delenv(var, raising=False)
         for key, value in env.items():

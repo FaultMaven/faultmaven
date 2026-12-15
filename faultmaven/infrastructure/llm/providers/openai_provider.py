@@ -392,7 +392,7 @@ class OpenAIProvider(BaseLLMProvider):
 
         The previous allow-list missed several modern model families
         (gpt-4.1, gpt-5.x, chatgpt-4o-latest, o1/o3 reasoning models),
-        meaning recent operator configs (e.g. ``OPENAI_MODEL=GPT-5.4``)
+        meaning recent operator configs (e.g. ``CHAT_MODEL=GPT-5.4``)
         silently downgraded to FUNCTION_CALLING instead of STRICT.
 
         Args:

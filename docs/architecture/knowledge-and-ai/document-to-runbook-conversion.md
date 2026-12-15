@@ -417,43 +417,22 @@ Add to `LLMSettings` in `faultmaven/config/settings.py`:
 
 ```python
 class LLMSettings(BaseSettings):
-    # Existing providers
-    provider: LLMProvider = Field(...)
-    multimodal_provider: Optional[LLMProvider] = Field(default=None)
-    synthesis_provider: Optional[LLMProvider] = Field(default=None)
-    classifier_provider: Optional[LLMProvider] = Field(default=None)
-    code_provider: Optional[LLMProvider] = Field(default=None)
-    da_provider: Optional[LLMProvider] = Field(default=None)
-
-    # NEW
     knowledge_provider: Optional[LLMProvider] = Field(default=None)
+    knowledge_model: Optional[str] = Field(default=None)
 ```
 
-Environment variable: `KNOWLEDGE_PROVIDER`
+Environment variables: `KNOWLEDGE_PROVIDER`, `KNOWLEDGE_MODEL` (#3436: one
+pair per role)
 
 Unset, the role follows `CHAT_PROVIDER`; `resolve_role(llm, "knowledge")`
 (`config/role_routing.py`) resolves it, as it does every role.
 
-### 3.3 Model Selection per Provider
+### 3.3 Model Selection
 
-Each provider has an **optional** per-task knowledge-model override in `LLMSettings`, all defaulting to `None`:
-
-```python
-# Knowledge transformation models — optional per-task overrides.
-# None means "inherit the provider's base model" (see resolution below).
-openai_knowledge_model: Optional[str] = Field(default=None)
-anthropic_knowledge_model: Optional[str] = Field(default=None)
-fireworks_knowledge_model: Optional[str] = Field(default=None)
-gemini_knowledge_model: Optional[str] = Field(default=None)
-groq_knowledge_model: Optional[str] = Field(default=None)
-# ...also cohere_/huggingface_/openrouter_knowledge_model, all default=None
-```
-
-Resolution (`resolve_role(llm, "knowledge")`): the
-per-task override `{PROVIDER}_KNOWLEDGE_MODEL` if set, else the provider's base
-`{PROVIDER}_MODEL`, else empty string. There are **no** hardcoded per-provider
-knowledge-model defaults — the knowledge task uses the provider's base model
-unless an operator sets an explicit override in `.env`.
+`KNOWLEDGE_MODEL` names the role's model. Unset, `resolve_role(llm,
+"knowledge")` runs chat's model when the role is on chat's provider, else that
+provider's default model from the model spec file
+(`config/llm_model_spec.toml`).
 
 ### 3.4 Routing Rationale
 
@@ -461,9 +440,8 @@ unless an operator sets an explicit override in `.env`.
 |------|----------------------------------|
 | Failure mode analysis | Not classification (CLASSIFIER) -- requires reading comprehension and domain knowledge |
 | Template-compliant generation | Not synthesis (SYNTHESIS) -- requires long-form structured writing, not fast JSON |
-| Technical content transformation | Not code (CODE) -- not generating executable code, generating technical documentation |
 
-The knowledge provider should be pointed at a model with strong instruction-following (Anthropic Claude or OpenAI GPT-class) because template compliance is the critical quality dimension. Since the knowledge task inherits the provider's base model by default, choose the base `{PROVIDER}_MODEL` (or set an explicit `{PROVIDER}_KNOWLEDGE_MODEL` override) accordingly. Cheaper models can be tested but are not recommended.
+The knowledge provider should be pointed at a model with strong instruction-following (Anthropic Claude or OpenAI GPT-class) because template compliance is the critical quality dimension. Since the knowledge role runs chat's model by default, set `KNOWLEDGE_MODEL` (and `KNOWLEDGE_PROVIDER`) when chat's is not such a model. Cheaper models can be tested but are not recommended.
 
 ### 3.5 Model Resolution in ConversionService
 

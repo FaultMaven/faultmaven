@@ -64,7 +64,7 @@ def _store(monkeypatch, read) -> None:
 
 
 def _provider() -> str:
-    return get_settings().llm.provider.value
+    return get_settings().llm.chat_provider.value
 
 
 def _blocked_read(value: dict):
@@ -100,7 +100,7 @@ async def _failed_reload(monkeypatch) -> None:
 async def test_a_reload_whose_read_fails_keeps_the_installed_overrides(
     live_settings, monkeypatch
 ):
-    _store(monkeypatch, AsyncMock(return_value={"primary_provider": "fireworks"}))
+    _store(monkeypatch, AsyncMock(return_value={"chat_provider": "fireworks"}))
     await cfg.reload_llm_config()
     installed = get_settings()
     reset = MagicMock()
@@ -117,7 +117,7 @@ async def test_a_failed_reload_does_not_cancel_an_earlier_in_flight_one(
     live_settings, monkeypatch
 ):
     """X's read is under way when Y starts and fails: X still installs."""
-    x, release_x = await _in_flight(monkeypatch, {"primary_provider": "fireworks"})
+    x, release_x = await _in_flight(monkeypatch, {"chat_provider": "fireworks"})
     await _failed_reload(monkeypatch)  # Y
     release_x.set()
     await x
@@ -130,7 +130,7 @@ async def test_two_failed_reloads_do_not_cancel_an_earlier_in_flight_one(
 ):
     """X in flight, then Y and Z fail: rolling a counter back would undo Z
     only, and X would still be skipped."""
-    x, release_x = await _in_flight(monkeypatch, {"primary_provider": "fireworks"})
+    x, release_x = await _in_flight(monkeypatch, {"chat_provider": "fireworks"})
     await _failed_reload(monkeypatch)  # Y
     await _failed_reload(monkeypatch)  # Z
     release_x.set()
@@ -142,8 +142,8 @@ async def test_two_failed_reloads_do_not_cancel_an_earlier_in_flight_one(
 async def test_an_older_read_returning_first_installs_then_the_newer_replaces_it(
     live_settings, monkeypatch
 ):
-    a, release_a = await _in_flight(monkeypatch, {"primary_provider": "fireworks"})
-    b, release_b = await _in_flight(monkeypatch, {"primary_provider": "anthropic"})
+    a, release_a = await _in_flight(monkeypatch, {"chat_provider": "fireworks"})
+    b, release_b = await _in_flight(monkeypatch, {"chat_provider": "anthropic"})
     release_a.set()
     await a
     assert _provider() == "fireworks"
@@ -156,7 +156,7 @@ async def test_an_older_read_returning_first_installs_then_the_newer_replaces_it
 async def test_an_empty_store_installs_the_environments_settings(
     live_settings, monkeypatch
 ):
-    _store(monkeypatch, AsyncMock(return_value={"primary_provider": "fireworks"}))
+    _store(monkeypatch, AsyncMock(return_value={"chat_provider": "fireworks"}))
     await cfg.reload_llm_config()
     overridden = get_settings()
 
@@ -190,7 +190,7 @@ async def test_a_save_whose_reload_fails_still_bumps_the_shared_version(
     )
 
     with pytest.raises(StoreDown):
-        await cfg.save_and_reload({"openai_model": "gpt-4o"}, user_id="u1")
+        await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
 
     assert await cfg._read_config_version(shared_redis) == 1
     assert cfg._last_applied_version == 0
@@ -201,7 +201,7 @@ async def test_a_save_whose_reload_succeeds_records_its_own_bump(
 ):
     monkeypatch.setattr(cfg, "reload_llm_config", AsyncMock())
 
-    await cfg.save_and_reload({"openai_model": "gpt-4o"}, user_id="u1")
+    await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
 
     assert await cfg._read_config_version(shared_redis) == 1
     assert cfg._last_applied_version == 1
@@ -216,7 +216,7 @@ async def test_a_save_with_an_unseeded_mark_bumps_and_records_nothing(
     monkeypatch.setattr(cfg, "reload_llm_config", AsyncMock())
     caplog.set_level(logging.WARNING, logger=cfg.__name__)
 
-    await cfg.save_and_reload({"openai_model": "gpt-4o"}, user_id="u1")
+    await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
 
     assert await cfg._read_config_version(shared_redis) == 1
     assert cfg._last_applied_version is None
@@ -235,7 +235,7 @@ async def test_a_bump_that_includes_another_replicas_write_leaves_the_mark(
 
     monkeypatch.setattr(cfg, "reload_llm_config", reload_while_another_replica_bumps)
 
-    await cfg.save_and_reload({"openai_model": "gpt-4o"}, user_id="u1")
+    await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
 
     assert await cfg._read_config_version(shared_redis) == 2
     assert cfg._last_applied_version == 0
@@ -246,7 +246,7 @@ async def test_a_save_cancelled_mid_read_still_bumps(
 ):
     """A cancel scope re-delivers its cancel at every await, the bump's
     included: the bump is shielded, so the stored write is still announced."""
-    read, reading, _release = _blocked_read({"primary_provider": "fireworks"})
+    read, reading, _release = _blocked_read({"chat_provider": "fireworks"})
     _store(monkeypatch, read)
     redis_reached, outcome, done = asyncio.Event(), [], asyncio.Event()
 
@@ -272,7 +272,7 @@ async def test_a_save_cancelled_mid_read_still_bumps(
 
     with anyio.CancelScope() as scope:
         canceller = asyncio.create_task(cancel_once_reading(scope))
-        await cfg.save_and_reload({"openai_model": "gpt-4o"}, user_id="u1")
+        await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
     await canceller
     assert scope.cancelled_caught
     redis_reached.set()
@@ -295,7 +295,7 @@ async def test_a_failed_reload_and_bump_warn_this_replica_kept_its_settings(
     caplog.set_level(logging.WARNING, logger=cfg.__name__)
 
     with pytest.raises(StoreDown):
-        await cfg.save_and_reload({"openai_model": "gpt-4o"}, user_id="u1")
+        await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
 
     assert [r.getMessage() for r in caplog.records] == [
         "Saved config but could not bump the shared config version; other "

@@ -118,14 +118,13 @@ Settings that are safe and meaningful to change at runtime without infrastructur
 
 | Category | Settings | Count |
 |----------|----------|-------|
-| **LLM Providers** | API keys (9 providers), models (9 providers), primary provider, strict mode | ~20 |
-| **Capability Overrides** | `CODE_PROVIDER`, `MULTIMODAL_PROVIDER`, `SYNTHESIS_PROVIDER`, `CLASSIFIER_PROVIDER`, `DA_PROVIDER` | 5 |
+| **LLM Providers** | API keys (9 providers), the chat provider and its model (`chat_provider`, `chat_model`), strict mode | ~12 |
 | **Feature Toggles** | `ENABLE_WEB_SEARCH`, `TAVILY_API_KEY` | 2 |
 | **Operational Tuning** | `LOG_LEVEL`, `MAX_UPLOAD_SIZE_MB` | 2 |
 | **Observability** | `OPIK_ENABLED`, `OPIK_TRACK_DISABLE` (SDK-owned), `OPIK_PROJECT_NAME`, `OPIK_USE_LOCAL`, `OPIK_LOCAL_URL`, `OPIK_API_KEY` | 6 |
 | **LLM Behavior** | `LLM_REQUEST_TIMEOUT`, `LLM_MAX_RETRIES`, `LLM_MAX_TOKENS` | 3 |
 
-**Total: ~41 settings**
+**Total: ~28 settings**
 
 ### What stays in `.env` only (never in DB)
 
@@ -175,8 +174,11 @@ The `category` column enables the dashboard to group settings logically.
 One data file owns every per-model fact (#3435): `faultmaven/config/llm_model_spec.toml`,
 shipped in the package and read by `faultmaven/config/llm_model_spec.py`. It holds:
 
-- `[providers.<name>]`: `default_model` (what the provider runs when its
-  `{PROVIDER}_MODEL` is unset or blank), `models` (the dashboard picker's list),
+- `[providers.<name>]`: `default_model` (what the provider runs when no
+  variable names a model for it), `role_defaults` (#3436: the model a role
+  runs on this provider when it names none; `classifier` and `synthesis` only,
+  each a listed model, refused on an open catalogue; gemini ships both on
+  `gemini-3.5-flash-lite`), `models` (the dashboard picker's list),
   `open_catalogue` (azure, openrouter and local serve models nobody can
   enumerate), `zero_cost` (local: priced at $0, not unpriced) and
   `context_window_fallback` (the window a blank or unknown model takes).

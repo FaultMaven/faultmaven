@@ -110,7 +110,7 @@ Full design: [Knowledge Base Architecture](knowledge-and-ai/knowledge-base-archi
 ## LLM Architecture
 
 - **Router with fallback chain** — cheaper models for classification, expensive models for reasoning
-- **Capability-based routing**: `CHAT_PROVIDER`, `CODE_PROVIDER`, `MULTIMODAL_PROVIDER`, `SYNTHESIS_PROVIDER`, `CLASSIFIER_PROVIDER`
+- **Capability-based routing**: one `<ROLE>_PROVIDER` + `<ROLE>_MODEL` pair per role (`CHAT`, `CLASSIFIER`, `SYNTHESIS`, `KNOWLEDGE`, `DA`, `STRUCTURED_OUTPUT`)
 - **Stateless adapter layer** — provider calls are pure functions; orchestration handles retries, state, and fallback (see **Principle 10** in the canonical principles doc)
 - **9 providers**: Anthropic, OpenAI, Gemini, Fireworks, Groq, HuggingFace, Cohere, OpenRouter, Local (Ollama/vLLM)
 

@@ -230,8 +230,9 @@ class LLMRoleRouting(BaseModel):
     )
     model_source: str = Field(
         description=(
-            "Where the model came from: 'env-default', 'admin-override', or "
-            "'unset' (no model configured for this provider)"
+            "Where the model came from: 'env-default' (a variable names it), "
+            "'admin-override', or 'spec-default' (no variable names it: the "
+            "model spec file's default, or none for a provider without one)"
         )
     )
     provider_key: str = Field(
@@ -240,8 +241,8 @@ class LLMRoleRouting(BaseModel):
     model_key: str = Field(
         description=(
             "Environment key carrying the model decision, e.g. "
-            "GEMINI_CLASSIFIER_MODEL or GEMINI_MODEL; empty when unset. A "
-            "per-task key does not move when the provider's model is changed"
+            "CLASSIFIER_MODEL or CHAT_MODEL; empty when no variable names it "
+            "(model_source spec-default)"
         )
     )
     provider_initialized: bool = Field(

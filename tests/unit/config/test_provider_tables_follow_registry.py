@@ -22,7 +22,7 @@ import pytest
 
 import faultmaven
 from faultmaven.config.presets import PRESETS, PresetName, preset_required_keys
-from faultmaven.config.settings import LLMProvider
+from faultmaven.config.settings import LLM_ROLES, LLMProvider
 from faultmaven.infrastructure.llm.providers.registry import (
     PROVIDER_SCHEMA,
     configuration_env_var,
@@ -55,10 +55,13 @@ def test_the_test_isolation_list_clears_every_provider_variable():
 
     needed = set()
     for schema in PROVIDER_SCHEMA.values():
-        for key in ("api_key_var", "endpoint_var", "model_var"):
+        for key in ("api_key_var", "endpoint_var"):
             if schema.get(key):
                 needed.add(schema[key])
         needed.update(schema.get("required_vars") or ())
+    needed.update(
+        f"{role}_{half}".upper() for role in LLM_ROLES for half in ("provider", "model")
+    )
 
     assert needed - set(ENV_VARS_TO_CLEAR) == set()
 
@@ -69,10 +72,12 @@ def test_admin_display_names_cover_exactly_the_registry():
     assert set(PROVIDER_DISPLAY_NAMES) == set(PROVIDER_SCHEMA)
 
 
-def test_every_keyed_provider_requires_its_api_key_and_local_requires_url_and_model():
+def test_every_keyed_provider_requires_its_api_key_and_local_requires_its_url():
+    """Local's model is a role's (CHAT_MODEL, <ROLE>_MODEL), refused per role
+    by the gates, not a provider variable (#3436)."""
     for name in PROVIDERS:
         if name == "local":
-            assert set(required_env_vars(name)) == {"LOCAL_LLM_URL", "LOCAL_LLM_MODEL"}
+            assert set(required_env_vars(name)) == {"LOCAL_LLM_URL"}
         elif name == "azure":
             # Each Azure resource has its own host: the key alone is not enough.
             assert set(required_env_vars(name)) == {
@@ -119,10 +124,10 @@ def test_get_preset_info_reports_every_registry_provider():
 
     assert set(info) == set(PROVIDER_SCHEMA)
     assert info["gemini"] == ["GEMINI_API_KEY"]
-    assert info["local"] == ["LOCAL_LLM_MODEL", "LOCAL_LLM_URL"]
+    assert info["local"] == ["LOCAL_LLM_URL"]
 
 
-def test_the_override_allow_lists_name_every_providers_key_and_model_field():
+def test_the_override_allow_lists_name_every_providers_key_and_the_chat_pair():
     from faultmaven.config.llm_config_overrides import (
         _ALLOWED_OVERRIDES,
         _API_KEY_FIELDS,
@@ -134,5 +139,5 @@ def test_the_override_allow_lists_name_every_providers_key_and_model_field():
     # it when it stores an override — so the two cannot name different fields.
     assert _API_KEY_FIELDS == {api_key_field(n)[0] for n in keyed}
     assert {f"{n}_api_key" for n in keyed} == _API_KEY_FIELDS
-    assert {f"{n}_model" for n in PROVIDER_SCHEMA} <= set(_ALLOWED_OVERRIDES)
+    assert {"chat_provider", "chat_model"} <= set(_ALLOWED_OVERRIDES)
     assert _API_KEY_FIELDS <= set(_ALLOWED_OVERRIDES)

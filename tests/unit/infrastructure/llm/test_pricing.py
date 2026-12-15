@@ -555,7 +555,7 @@ class TestGroqStrictModelPricing:
     """
 
     def test_gpt_oss_models_are_priced_through_the_openai_prefix(self):
-        # The picker and GROQ_MODEL both use the "openai/"-prefixed id; the
+        # The picker and a Groq model setting both use the "openai/"-prefixed id; the
         # keys are the bare names, matched by substring like the claude-* keys.
         rates_20b = lookup_rates("groq", "openai/gpt-oss-20b")
         rates_120b = lookup_rates("groq", "openai/gpt-oss-120b")

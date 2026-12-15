@@ -48,8 +48,12 @@ _installed_generation = 0
 
 # Maps override keys to (settings attribute path, type converter)
 # Only keys in this map are accepted — prevents arbitrary setting injection.
+# Keys equal their settings fields (#3436, R9); rows under retired keys
+# (``primary_provider``, ``<p>_model``, ``local_model``) are ignored, and
+# ``fm-llm-overrides`` lists and removes them.
 _ALLOWED_OVERRIDES = {
-    "primary_provider": "provider",
+    "chat_provider": "chat_provider",
+    "chat_model": "chat_model",
     "strict_provider_mode": "strict_provider_mode",
     "anthropic_api_key": "anthropic_api_key",
     "openai_api_key": "openai_api_key",
@@ -60,17 +64,6 @@ _ALLOWED_OVERRIDES = {
     "cohere_api_key": "cohere_api_key",
     "openrouter_api_key": "openrouter_api_key",
     "azure_api_key": "azure_api_key",
-    # Model overrides per provider
-    "anthropic_model": "anthropic_model",
-    "openai_model": "openai_model",
-    "fireworks_model": "fireworks_model",
-    "groq_model": "groq_model",
-    "gemini_model": "gemini_model",
-    "huggingface_model": "huggingface_model",
-    "cohere_model": "cohere_model",
-    "openrouter_model": "openrouter_model",
-    "azure_model": "azure_model",
-    "local_model": "local_model",
 }
 
 _API_KEY_FIELDS = {
@@ -110,6 +103,18 @@ async def get_config_source_map(is_cloud: bool) -> dict[str, str]:
     }
 
 
+async def stored_chat_provider() -> str:
+    """The chat provider the store names, its row else the environment's: what
+    a save is judged against, which a lagging replica may not hold (#3436)."""
+    from faultmaven.config.settings import LLMSettings
+    from faultmaven.infrastructure.persistence.llm_config_repository import (
+        get_all_overrides,
+    )
+
+    stored = (await get_all_overrides()).get("chat_provider")
+    return stored or LLMSettings().chat_provider.value
+
+
 async def apply_overrides_to_settings(settings) -> None:
     """Read overrides from DB and apply them to the LLM settings object.
 
@@ -140,7 +145,7 @@ def _apply_overrides(settings, overrides: dict[str, str]) -> None:
         attr_name = _ALLOWED_OVERRIDES[key]
 
         try:
-            if key == "primary_provider":
+            if key == "chat_provider":
                 from faultmaven.config.settings import LLMProvider
 
                 object.__setattr__(llm, attr_name, LLMProvider(value))

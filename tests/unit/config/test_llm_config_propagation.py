@@ -65,7 +65,7 @@ async def test_save_and_reload_bumps_shared_version(fake_redis, monkeypatch):
     monkeypatch.setattr(repo, "set_overrides", _fake_set_overrides)
     cfg._last_applied_version = 0  # the watcher's seed from the absent key
 
-    await cfg.save_and_reload({"openai_model": "gpt-4o"}, user_id="u1")
+    await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
 
     assert reloaded == [True]  # local hot-reload happened
     assert await cfg._read_config_version(fake_redis) == 1  # shared version bumped
@@ -161,7 +161,7 @@ async def test_save_and_reload_warns_and_skips_bump_when_redis_unavailable(
     cfg._last_applied_version = 0  # the watcher's seed from the absent key
 
     with caplog.at_level(logging.WARNING):
-        await cfg.save_and_reload({"openai_model": "gpt-4o"}, user_id="u1")
+        await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
 
     assert reloaded == [True]  # local apply was NOT blocked
     assert cfg._last_applied_version == 0  # bump skipped — no fake counter recorded

@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from faultmaven.config.settings import LLM_ROLES
 from faultmaven.infrastructure.llm.providers.base import LLMResponse
 from faultmaven.infrastructure.llm.providers.registry import (
     ProviderHealth,
@@ -38,13 +39,15 @@ def _no_network():
 def mock_settings():
     """Mock settings for testing"""
     settings = MagicMock()
-    settings.llm.provider = "gemini"
+    for role in LLM_ROLES:  # every role unset but chat (#3436)
+        setattr(settings.llm, f"{role}_provider", None)
+        setattr(settings.llm, f"{role}_model", None)
+    settings.llm.chat_provider = "gemini"
     settings.llm.strict_provider_mode = False  # Enable fallbacks
     settings.llm.gemini_api_key.get_secret_value.return_value = "test_key"
-    settings.llm.gemini_model = "gemini-1.5-pro"
+    settings.llm.chat_model = "gemini-1.5-pro"
     settings.llm.gemini_base_url = "https://api.test.com"
     settings.llm.fireworks_api_key.get_secret_value.return_value = "test_key"
-    settings.llm.fireworks_model = "test-model"
     settings.llm.fireworks_base_url = "https://api.test.com"
     settings.llm.max_retries = 1
     settings.llm.request_timeout = 30

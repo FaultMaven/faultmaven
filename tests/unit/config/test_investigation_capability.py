@@ -48,10 +48,10 @@ def _settings(
 ):
     prov = NS(value=provider_name)
     llm = NS(
-        provider=prov,
+        chat_provider=prov,
+        chat_model=model,
         da_provider=(prov if da_set else None),
         allow_toolless_investigation=allow,
-        **{f"{provider_name}_model": model},
     )
     return NS(llm=llm)
 
@@ -168,9 +168,9 @@ class _LegacyProvider:
 def _so_settings(provider_name="gemini", model="gemini-3.5-flash", *, so_set=False):
     prov = NS(value=provider_name)
     llm = NS(
-        provider=prov,
+        chat_provider=prov,
+        chat_model=model,
         structured_output_provider=(prov if so_set else None),
-        **{f"{provider_name}_model": model},
     )
     return NS(llm=llm)
 
@@ -245,6 +245,25 @@ def test_validate_capacity_incapable_refuses_boot_with_remedy():
     assert "STRUCTURED_OUTPUT_PROVIDER" in msg  # the other way out
 
 
+class _ByModelSchemaProvider:
+    def supports_engine_response_schemas(self, model=None):
+        return not model.startswith("gemini-2.5-flash")
+
+
+def test_validate_capacity_judges_the_tool_loop_model():
+    """DA_MODEL alone sends the stage schemas from the tool loop: a model that
+    rejects them refuses boot though the structured-output route serves them
+    (#3436)."""
+    settings = _so_settings()
+    settings.llm.da_model = "gemini-2.5-flash"
+    with pytest.raises(StructuredOutputCapacityError, match="gemini-2.5-flash"):
+        validate_structured_output_capacity(
+            settings, _Registry(_ByModelSchemaProvider())
+        )
+    settings.llm.da_model = "gemini-3.5-flash-lite"
+    validate_structured_output_capacity(settings, _Registry(_ByModelSchemaProvider()))
+
+
 @pytest.mark.parametrize(
     "registry",
     [_Registry(None), _RaisingRegistry(), _Registry(_LegacyProvider())],
@@ -309,21 +328,18 @@ def _enforcement_settings(
     prov = NS(value=provider_name)
     da_prov = NS(value=da_provider_name) if da_provider_name else prov
     so_prov = NS(value=so_provider_name) if so_provider_name else None
-    # The BASE {PROVIDER}_MODEL — what the registry builds the provider
-    # with, and what the chat row is judged by — and the fields
-    # ``resolve_role`` reads for the da and structured-output routes.
-    models = {f"{provider_name}_model": model}
-    if so_prov is not None:
-        models[f"{so_provider_name}_model"] = so_model
-    if da_set and da_model:
-        models[f"{da_prov.value}_da_model"] = da_model
-    elif da_set:
-        models.setdefault(f"{da_prov.value}_model", model)
+    # The chat pair, which the chat row is judged by, and the da and
+    # structured-output pairs ``resolve_role`` reads (#3436). A da pin with
+    # no model of its own on another provider runs ``model`` there.
+    if da_set and not da_model and da_prov is not prov:
+        da_model = model
     llm = NS(
-        provider=prov,
-        **models,
+        chat_provider=prov,
+        chat_model=model,
         da_provider=(da_prov if da_set else None),
+        da_model=(da_model if da_set else None),
         structured_output_provider=so_prov,
+        structured_output_model=(so_model if so_prov is not None else None),
     )
     return NS(llm=llm)
 
@@ -615,32 +631,6 @@ def test_unpinned_da_is_still_compensated(caplog):
     assert resolved.structured_output_enforced is True
     assert all(role.compensated for role in resolved.roles)
     assert resolved.degraded_roles == ()
-
-
-def test_chat_row_judged_by_base_model_not_the_dead_chat_task_model():
-    """``{PROVIDER}_CHAT_MODEL`` is dead config surface — nothing at runtime
-    resolves it (the registry builds the provider with the BASE model) — so a
-    STRICT value there must not clear a BEST_EFFORT base model that the engine
-    actually sends."""
-    settings = _enforcement_settings(
-        provider_name="fireworks", model="deepseek-v4-flash"
-    )
-    # A per-task "chat" model the check must ignore, reporting the opposite class.
-    settings.llm.fireworks_chat_model = "gpt-5.4-mini"
-    registry = _PerProviderRegistry(
-        {
-            "fireworks": _ByModelEnforcementProvider(
-                {"deepseek-v4-flash": "best_effort", "gpt-5.4-mini": "strict"},
-                "strict",
-            )
-        }
-    )
-
-    resolved = resolve_enforcement_classes(settings, registry)
-
-    assert [role.model for role in resolved.roles] == ["deepseek-v4-flash"]
-    assert [role.role for role in resolved.roles] == ["investigation/chat"]
-    assert resolved.degraded_roles == resolved.roles
 
 
 def test_resolver_reports_the_verdict_as_data():

@@ -481,8 +481,8 @@ HUGGINGFACE_API_KEY=hf_...
 OPENROUTER_API_KEY=sk-or-...
 
 # Optional: Separate providers for specific tasks
-MULTIMODAL_PROVIDER=gemini       # Visual evidence processing
 SYNTHESIS_PROVIDER=openai        # RAG document queries
+SYNTHESIS_MODEL=gpt-5.4-mini     # optional: the role's own model
 ```
 
 After the first startup, you can manage all LLM settings (provider, API keys, fallback chain) through the **Dashboard > LLM Settings** page. Changes are hot-reloaded — no server restart required.

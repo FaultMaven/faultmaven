@@ -699,7 +699,7 @@ def test_application_uses_configuration_defaults(unshared_app_boot):
         # Application should work with minimal configuration
         with TestClient(app) as client:
             assert (
-                get_settings().llm.provider == "openai"
+                get_settings().llm.chat_provider == "openai"
             ), "the boot did not read the minimal environment"
             assert "CONFIG_PRESET" not in os.environ, "a preset was applied"
             response = client.get("/health")
@@ -746,7 +746,7 @@ def test_health_endpoint_configuration_info(booted_app_client):
 @pytest.mark.parametrize(
     "setting, value, refusal",
     [
-        ("CHAT_PROVIDER", "invalid_provider", "CHAT_PROVIDER"),
+        ("CHAT_PROVIDER", "invalid_provider", "chat_provider"),
         ("REDIS_PORT", "not_a_number", "redis_port"),
     ],
 )
@@ -950,7 +950,7 @@ def test_capabilities_publish_the_turn_ceiling_for_the_chat_provider(
 ):
     """``limits`` carries the turn's ceiling and response bound (#1905), resolved
     per request for the chat provider in force: an operator's provider switch
-    (the dashboard override writes ``settings.llm.provider`` in place) moves
+    (the dashboard override writes ``settings.llm.chat_provider`` in place) moves
     them on the next read, on both paths."""
     from faultmaven.config.settings import LLMProvider
     from faultmaven.core.investigation.turn_budget import (
@@ -966,7 +966,7 @@ def test_capabilities_publish_the_turn_ceiling_for_the_chat_provider(
 
     seen = {}
     for provider in (LLMProvider.GROQ, LLMProvider.GEMINI):
-        monkeypatch.setattr(settings.llm, "provider", provider)
+        monkeypatch.setattr(settings.llm, "chat_provider", provider)
         for path in ("/api/v1/meta/capabilities", "/v1/meta/capabilities"):
             response = booted_app_client.get(path)
             assert response.status_code == 200

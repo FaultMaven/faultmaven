@@ -80,8 +80,8 @@ load_env_config() {
         return 1
     fi
 
-    # Read LOCAL_LLM_MODEL from .env file
-    local configured_model=$(grep -E "^LOCAL_LLM_MODEL=" "$env_file" | cut -d'=' -f2 | tr -d '"' | tr -d ' ')
+    # Read CHAT_MODEL (the model a CHAT_PROVIDER=local server serves) from .env
+    local configured_model=$(grep -E "^CHAT_MODEL=" "$env_file" | cut -d'=' -f2 | tr -d '"' | tr -d ' ')
     echo "$configured_model"
 }
 
@@ -108,7 +108,7 @@ check_model_consistency() {
     local running_model=$(get_running_model)
 
     if [ -z "$configured_model" ]; then
-        print_warning "No LOCAL_LLM_MODEL configured in .env file"
+        print_warning "No CHAT_MODEL configured in .env file"
         return 1
     fi
 
@@ -180,7 +180,7 @@ start_service() {
         if [ -n "$model_name" ]; then
             print_info "Using configured model from .env: $model_name"
         else
-            print_error "Model name is required for start command and no LOCAL_LLM_MODEL found in .env"
+            print_error "Model name is required for start command and no CHAT_MODEL found in .env"
             print_info "Usage: $0 start <model_name>"
             print_info "Available models in $LLM_MODELS_DIR:"
             ls -la "$LLM_MODELS_DIR" 2>/dev/null || print_warning "Models directory is empty or not accessible"
@@ -351,7 +351,7 @@ restart_service() {
         fi
 
         if [ -z "$model_name" ]; then
-            print_error "Model name is required for restart command and no LOCAL_LLM_MODEL found in .env"
+            print_error "Model name is required for restart command and no CHAT_MODEL found in .env"
             print_info "Usage: $0 restart <model_name>"
             exit 1
         fi
@@ -382,7 +382,7 @@ check_and_fix_service() {
             restart_service "$configured_model"
             return $?
         else
-            print_error "No LOCAL_LLM_MODEL configured in .env file"
+            print_error "No CHAT_MODEL configured in .env file"
             return 1
         fi
     fi
@@ -402,7 +402,7 @@ show_usage() {
     echo "  check                Check model consistency and restart if needed"
     echo "  help                 Show this help message"
     echo
-    echo "Note: If no model_name is provided, the script will use LOCAL_LLM_MODEL from .env file"
+    echo "Note: If no model_name is provided, the script will use CHAT_MODEL from .env file"
     echo
     echo "Configuration:"
     echo "  Container name: $CONTAINER_NAME"

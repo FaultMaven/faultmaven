@@ -139,7 +139,7 @@ async def _write_every_family(redis, monkeypatch, held: list) -> None:
     monkeypatch.setattr(llm_config, "reload_llm_config", AsyncMock())
     monkeypatch.setattr(llm_config, "_last_applied_version", None)
     monkeypatch.setattr(config_repo, "set_overrides", AsyncMock())
-    await llm_config.save_and_reload({"openai_model": "m"}, user_id="u-1")
+    await llm_config.save_and_reload({"chat_model": "m"}, user_id="u-1")
 
     # The redaction registry and the key-fingerprint agreement, through theirs.
     registry = CaseRedactionContext("case-a", _OneIpSanitizer(), redis_client=redis)

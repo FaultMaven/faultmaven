@@ -329,7 +329,7 @@ ollama pull llama2
 # Configure FaultMaven to use local LLM
 echo "CHAT_PROVIDER=local" >> .env
 echo "LOCAL_LLM_URL=http://localhost:11434" >> .env
-echo "LOCAL_LLM_MODEL=llama2" >> .env
+echo "CHAT_MODEL=llama2" >> .env
 
 # Start FaultMaven
 python -m faultmaven.server

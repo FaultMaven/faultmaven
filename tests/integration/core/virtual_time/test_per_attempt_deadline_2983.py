@@ -371,7 +371,8 @@ def _settings(provider, *, strict, overrides=None, pinned=None):
     """Settings that configure gemini and fireworks (their keys), no other."""
     return SimpleNamespace(
         llm=SimpleNamespace(
-            provider=provider,
+            chat_provider=provider,
+            chat_model=None,
             request_timeout=int(BASE),
             provider_timeout_overrides=overrides or {},
             strict_provider_mode=strict,
@@ -436,7 +437,8 @@ def test_an_operator_override_for_local_reaches_its_client():
     """And an override below the base lowers the client as it lowers the
     attempt (``test_an_override_below_the_base_lowers_the_attempt``)."""
     llm = SimpleNamespace(
-        local_model="qwen3-32b",
+        chat_provider="local",
+        chat_model="qwen3-32b",
         local_url="http://localhost:8000/v1",
         local_tool_calling=None,
         max_retries=1,

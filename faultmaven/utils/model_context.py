@@ -157,13 +157,15 @@ def _configured_target() -> int:
         return _DEFAULT_PROMPT_TARGET
 
 
-def prompt_sizing_identity(llm_provider) -> Tuple[Optional[str], Optional[str]]:
+def prompt_sizing_identity(
+    llm_provider, role: str = "structured_output"
+) -> Tuple[Optional[str], Optional[str]]:
     """The (provider, model) a turn's prompt is sized for when it is sent
     through ``llm_provider`` (#3418).
 
     A provider that names itself is its own receiver: its name and default
     model. The LLM router names nothing, so a send through it is sized for the
-    route the engine asks it for (``resolve_role(llm, "structured_output")``): the
+    route the engine asks for (``resolve_role(llm, role)``; the tool loop's da): the
     ``STRUCTURED_OUTPUT_PROVIDER`` pin and its model, else the chat provider and
     its base model. The engine's builds, ``/admin/config/status`` and
     ``/debug/llm-providers`` all read it here, so none reports a ceiling the
@@ -181,7 +183,7 @@ def prompt_sizing_identity(llm_provider) -> Tuple[Optional[str], Optional[str]]:
     from faultmaven.config.role_routing import resolve_role
     from faultmaven.config.settings import get_settings
 
-    route = resolve_role(get_settings().llm, "structured_output")
+    route = resolve_role(get_settings().llm, role)
     return route.provider, route.model
 
 

@@ -86,7 +86,7 @@ PRESETS: Dict[str, PresetDefinition] = {
             # Users can override with their preferred provider
             "CHAT_PROVIDER": "local",
             "LOCAL_LLM_URL": "http://localhost:11434/v1",  # Ollama default
-            "LOCAL_LLM_MODEL": "llama2",
+            "CHAT_MODEL": "llama2",
             # PII redaction only. Rate limiting is not configurable here (or
             # anywhere): the protection presets in config/protection.py own it.
             "PROTECTION_ENABLED": "false",
@@ -317,6 +317,10 @@ def apply_preset_defaults():
         # "Already set" is asked of the view the settings read: a value only in
         # the working directory's .env is set, and writing the preset default
         # into os.environ would make that default beat the operator's file.
+        # CHAT_MODEL names a model of the preset's CHAT_PROVIDER only: with
+        # the operator's provider it would be sent to the wrong one (#3436).
+        if key == "CHAT_MODEL" and "CHAT_PROVIDER" in environ:
+            continue
         if key not in environ:
             os.environ[key] = str(value)
             applied_count += 1

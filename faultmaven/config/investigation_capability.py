@@ -104,11 +104,11 @@ _SO_ROUTE_SOURCE = (
 
 def investigation_source(route: RoleRoute) -> str:
     """What chose the investigation tool loop's route (``resolve_role(llm,
-    "da")``): ``DA_PROVIDER`` called directly, else the router path under
-    ``STRUCTURED_OUTPUT_PROVIDER`` or the chat provider's base model (#2142)."""
-    if route.provider_field == "da_provider":
+    "da")``): the variable that named its provider or model, the da pair's,
+    else the structured-output pair's, else the chat provider's (#2142)."""
+    if {"da_provider", "da_model"} & {route.provider_field, route.model_field}:
         return "DA_PROVIDER"
-    if route.pinned:
+    if route.pinned or route.model_field == "structured_output_model":
         return _SO_ROUTE_SOURCE
     return "CHAT_PROVIDER (no DA_PROVIDER override set)"
 
@@ -194,19 +194,26 @@ class SchemaCapacity:
     reason: Optional[str] = None
 
 
-def resolve_schema_capacity(settings: "Settings", registry: Any) -> SchemaCapacity:
-    """Resolve whether the structured-output model can serve the engine's schemas.
+def resolve_schema_capacity(
+    settings: "Settings", registry: Any, role: str = "structured_output"
+) -> SchemaCapacity:
+    """Resolve whether *role*'s model can serve the engine's schemas: the
+    structured-output route, or the tool loop's (``"da"``), which sends them too.
 
     Pure (never raises): usable by both the startup gate and ``/health``.
     ``registry`` is any object exposing ``get_provider(name)``; the provider is
     consulted via ``supports_engine_response_schemas(model)``.
     """
-    route = resolve_role(settings.llm, "structured_output")
+    route = resolve_role(settings.llm, role)
     provider_name, model = route.provider, route.model
     source = (
-        "STRUCTURED_OUTPUT_PROVIDER"
-        if route.pinned
-        else "CHAT_PROVIDER (no STRUCTURED_OUTPUT_PROVIDER override set)"
+        investigation_source(route)
+        if role == "da"
+        else (
+            "STRUCTURED_OUTPUT_PROVIDER"
+            if route.pinned
+            else "CHAT_PROVIDER (no STRUCTURED_OUTPUT_PROVIDER override set)"
+        )
     )
 
     def _inconclusive(reason: str) -> SchemaCapacity:
@@ -276,7 +283,10 @@ def validate_structured_output_capacity(settings: "Settings", registry: Any) -> 
         StructuredOutputCapacityError: the model has a measured, reproducible
             incompatibility with the engine's schemas.
     """
+    # The tool loop sends the stage schemas too, to its own route (#3436).
+    da_cap = resolve_schema_capacity(settings, registry, "da")
     cap = resolve_schema_capacity(settings, registry)
+    cap = cap if da_cap.can_serve_schemas else da_cap
     if cap.inconclusive:
         logger.debug(
             "Structured-output schema capacity inconclusive for %s/%s: %s — "
@@ -296,9 +306,13 @@ def validate_structured_output_capacity(settings: "Settings", registry: Any) -> 
         f"model accepts the small INQUIRY schema and rejects the larger DIAGNOSIS "
         f"one, so a case would advance a few turns and then fail every remaining "
         f"turn. Use a model with a larger constrained-decoding budget (for "
-        f"{cap.provider}, gemini-3.5-flash is the documented default), or set "
-        f"STRUCTURED_OUTPUT_PROVIDER to route schema-bound calls to a different "
-        f"provider while keeping this one for chat."
+        f"{cap.provider}, gemini-3.5-flash is the documented default), or "
+        + (
+            "set DA_PROVIDER and DA_MODEL, the tool loop's route, to one."
+            if cap.source == "DA_PROVIDER"
+            else "set STRUCTURED_OUTPUT_PROVIDER to route schema-bound calls "
+            "to a different provider while keeping this one for chat."
+        )
     )
 
 
@@ -346,7 +360,7 @@ def validate_investigation_tooling(settings: "Settings", registry: Any) -> None:
         )
     elif cap.source == "DA_PROVIDER":
         remedy = (
-            "Use a tool-capable DA_PROVIDER model, or unset DA_PROVIDER so the "
+            "Use a tool-capable DA_MODEL, or unset DA_PROVIDER and DA_MODEL so the "
             "investigation runs on its next route (STRUCTURED_OUTPUT_PROVIDER "
             "when set, else CHAT_PROVIDER) — or set "
             "ALLOW_TOOLLESS_INVESTIGATION=true to run in degraded mode (no "
@@ -536,7 +550,7 @@ def resolve_enforcement_classes(
         so_provider_name = so_model = None
         so_enforced = so_requested_only = False
         so_route = resolve_role(llm, "structured_output")
-        if so_route.pinned:
+        if so_route.distinct:
             so_provider_name, so_model = so_route.provider, so_route.model
             so_class = _enforcement_class(registry, so_provider_name, so_model)
             so_requested_only = _forcing_requested_only(
@@ -548,10 +562,10 @@ def resolve_enforcement_classes(
                 and not so_requested_only
             )
 
-        # A pinned DA provider skips the override on the tool path (see above),
-        # so the investigation role is compensated only when DA is NOT pinned.
-        da_pinned = da_route.provider_field == "da_provider"
-        investigation_compensated = so_enforced and not da_pinned
+        # Only a tool loop sending the structured-output route is compensated.
+        investigation_compensated = so_enforced and (
+            (da_route.provider, da_route.model) == (so_provider_name, so_model)
+        )
         chat_compensated = so_enforced
 
         pairs: list[tuple[str, str, str, bool]] = []
@@ -674,8 +688,7 @@ def warn_best_effort_enforcement(settings: "Settings", registry: Any) -> None:
                     "runs on, or set DA_PROVIDER to take the tool loop."
                     if so_route and role.role.startswith("investigation")
                     else "set STRUCTURED_OUTPUT_PROVIDER to route just the "
-                    "schema-bound calls to one (note: a pinned DA_PROVIDER "
-                    "takes precedence over that override on the tool path, "
-                    "so it does not compensate a best-effort DA_PROVIDER)."
+                    "schema-bound calls to one (note: it does not reach a tool "
+                    "loop that DA_PROVIDER or DA_MODEL routes elsewhere)."
                 ),
             )

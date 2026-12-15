@@ -52,7 +52,7 @@ the API's image and environment:
 
 ```bash
 fm-llm-overrides --show                              # API keys read "set"
-fm-llm-overrides --reset primary_provider --yes
+fm-llm-overrides --reset chat_provider --yes
 ```
 
 `--reset` refuses (exit 1) to break a configuration that works: one that passes

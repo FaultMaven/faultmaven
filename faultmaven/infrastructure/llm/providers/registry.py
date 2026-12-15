@@ -211,12 +211,10 @@ def fallback_chain(
 #
 # The construction path below does not resolve configuration through these
 # keys — it reads each provider's own settings field directly
-# (``llm_settings.openai_model``, ``llm_settings.local_url``, …). Having no
-# reader is therefore the NORMAL state for most of them and is not by itself
-# grounds for deletion: ``model_var`` has no reader and is kept, because every
-# value it carries is the variable the settings layer really consumes. Two
-# keys DO have a reader: ``api_key_var`` and, for the one provider that needs
-# an endpoint instead of a key, ``endpoint_var`` answer "did the operator
+# (``llm_settings.openai_api_key``, ``llm_settings.local_url``, …), and its
+# models from ``role_routing.provider_models`` (#3436). Two keys have a
+# reader: ``api_key_var`` and, for the one provider that needs an endpoint
+# instead of a key, ``endpoint_var`` answer "did the operator
 # configure this provider?" for ``configured_provider_names`` below — the
 # question the zero-config preset asks before it decides nobody did (#1984),
 # so a provider added here is recognised there by declaring one of the two.
@@ -232,18 +230,16 @@ def fallback_chain(
 # ``*_var`` keys that remain are held to the invariant by
 # tests/unit/infrastructure/llm/test_provider_schema_invariants.py, which sets
 # each one and asserts some LLMSettings field actually moves — a check
-# ``model_var`` passes and ``base_url_var``'s ``local`` entry did not.
+# ``base_url_var``'s ``local`` entry did not pass.
 PROVIDER_SCHEMA = {
     "fireworks": {
         "api_key_var": "FIREWORKS_API_KEY",
-        "model_var": "FIREWORKS_MODEL",
         "default_base_url": "https://api.fireworks.ai/inference/v1",
         "provider_class": FireworksProvider,
         "confidence_score": 0.9,
     },
     "openai": {
         "api_key_var": "OPENAI_API_KEY",
-        "model_var": "OPENAI_MODEL",
         "default_base_url": "https://api.openai.com/v1",
         "provider_class": OpenAIProvider,
         "confidence_score": 0.85,
@@ -252,10 +248,9 @@ PROVIDER_SCHEMA = {
         "api_key_var": None,  # No API key needed
         # A local provider is configured by naming its server, not by a key.
         "endpoint_var": "LOCAL_LLM_URL",
-        "model_var": "LOCAL_LLM_MODEL",
-        # A server's model has no meaningful default, so naming the server is
-        # not enough: a deployment must also say which model it serves.
-        "required_vars": ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL"),
+        # A server's model has no meaningful default: a role on local names it
+        # (CHAT_MODEL or <ROLE>_MODEL), or startup refuses that role.
+        "required_vars": ("LOCAL_LLM_URL",),
         "default_base_url": "http://localhost:5000",
         "provider_class": LocalProvider,
         "max_retries": 1,
@@ -263,14 +258,12 @@ PROVIDER_SCHEMA = {
     },
     "gemini": {
         "api_key_var": "GEMINI_API_KEY",
-        "model_var": "GEMINI_MODEL",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
         "provider_class": GeminiProvider,
         "confidence_score": 0.8,
     },
     "huggingface": {
         "api_key_var": "HUGGINGFACE_API_KEY",
-        "model_var": "HUGGINGFACE_MODEL",
         # Hugging Face's OpenAI-compatible router (#2111).
         "default_base_url": "https://router.huggingface.co/v1",
         "provider_class": HuggingFaceProvider,
@@ -278,7 +271,6 @@ PROVIDER_SCHEMA = {
     },
     "openrouter": {
         "api_key_var": "OPENROUTER_API_KEY",
-        "model_var": "OPENROUTER_MODEL",
         "default_base_url": "https://openrouter.ai/api/v1",
         # OpenAI-compatible wire protocol, but namespace-aware capability
         # detection (vendor/model ids). See OpenRouterProvider.
@@ -287,28 +279,24 @@ PROVIDER_SCHEMA = {
     },
     "anthropic": {
         "api_key_var": "ANTHROPIC_API_KEY",
-        "model_var": "ANTHROPIC_MODEL",
         "default_base_url": "https://api.anthropic.com/v1",
         "provider_class": AnthropicProvider,
         "confidence_score": 0.85,
     },
     "groq": {
         "api_key_var": "GROQ_API_KEY",
-        "model_var": "GROQ_MODEL",
         "default_base_url": "https://api.groq.com/openai/v1",
         "provider_class": GroqProvider,
         "confidence_score": 0.88,
     },
     "cohere": {
         "api_key_var": "COHERE_API_KEY",
-        "model_var": "COHERE_MODEL",
         "default_base_url": "https://api.cohere.ai/v2",
         "provider_class": CohereProvider,
         "confidence_score": 0.82,
     },
     "azure": {
         "api_key_var": "AZURE_API_KEY",
-        "model_var": "AZURE_MODEL",
         # The endpoint is per-resource, so a key alone configures nothing: the
         # operator must also name the resource's v1 endpoint.
         "required_vars": ("AZURE_API_KEY", "AZURE_API_BASE"),
@@ -369,11 +357,11 @@ class ProviderRegistry:
         """Initialize providers based on settings configuration using schema"""
         if self.settings:
             self.logger.info(
-                f"Provider configuration: CHAT_PROVIDER={self.settings.llm.provider}"
+                f"Provider configuration: CHAT_PROVIDER={self.settings.llm.chat_provider}"
             )
 
             # Get primary provider from settings (convert enum to string)
-            primary_provider = self.settings.llm.provider
+            primary_provider = self.settings.llm.chat_provider
             if hasattr(primary_provider, "value"):
                 primary_provider = primary_provider.value
         else:
@@ -441,7 +429,6 @@ class ProviderRegistry:
         comes from the unified settings system (faultmaven.config.settings).
         """
         api_key = None
-        model = None
         base_url = None
         # Extended-thinking knobs — only the Anthropic branch sets these
         # (#1116); every other provider leaves them None (= no thinking
@@ -464,7 +451,6 @@ class ProviderRegistry:
                 if llm_settings.fireworks_api_key
                 else None
             )
-            model = llm_settings.fireworks_model
             base_url = llm_settings.fireworks_base_url or schema["default_base_url"]
         elif provider_name == "openai":
             api_key = (
@@ -472,12 +458,10 @@ class ProviderRegistry:
                 if llm_settings.openai_api_key
                 else None
             )
-            model = llm_settings.openai_model
             base_url = llm_settings.openai_base_url or schema["default_base_url"]
             reasoning_effort = getattr(llm_settings, "openai_reasoning_effort", None)
         elif provider_name == "local":
             api_key = None  # Local doesn't need API key
-            model = llm_settings.local_model
             base_url = llm_settings.local_url
             tool_calling = getattr(llm_settings, "local_tool_calling", None)
         elif provider_name == "anthropic":
@@ -486,7 +470,6 @@ class ProviderRegistry:
                 if llm_settings.anthropic_api_key
                 else None
             )
-            model = llm_settings.anthropic_model
             base_url = llm_settings.anthropic_base_url or schema["default_base_url"]
             thinking_mode = llm_settings.anthropic_thinking_mode
             thinking_budget_tokens = llm_settings.anthropic_thinking_budget_tokens
@@ -496,7 +479,6 @@ class ProviderRegistry:
                 if llm_settings.gemini_api_key
                 else None
             )
-            model = llm_settings.gemini_model
             base_url = llm_settings.gemini_base_url or schema["default_base_url"]
         elif provider_name == "huggingface":
             api_key = (
@@ -504,7 +486,6 @@ class ProviderRegistry:
                 if llm_settings.huggingface_api_key
                 else None
             )
-            model = llm_settings.huggingface_model
             base_url = llm_settings.huggingface_base_url or schema["default_base_url"]
         elif provider_name == "openrouter":
             api_key = (
@@ -512,7 +493,6 @@ class ProviderRegistry:
                 if llm_settings.openrouter_api_key
                 else None
             )
-            model = llm_settings.openrouter_model
             base_url = llm_settings.openrouter_base_url or schema["default_base_url"]
         elif provider_name == "groq":
             api_key = (
@@ -520,7 +500,6 @@ class ProviderRegistry:
                 if llm_settings.groq_api_key
                 else None
             )
-            model = llm_settings.groq_model
             base_url = llm_settings.groq_base_url or schema["default_base_url"]
 
         elif provider_name == "cohere":
@@ -529,7 +508,6 @@ class ProviderRegistry:
                 if llm_settings.cohere_api_key
                 else None
             )
-            model = llm_settings.cohere_model
             base_url = llm_settings.cohere_base_url or schema["default_base_url"]
         elif provider_name == "azure":
             api_key = (
@@ -537,15 +515,7 @@ class ProviderRegistry:
                 if llm_settings.azure_api_key
                 else None
             )
-            model = llm_settings.azure_model
             base_url = v1_base_url(llm_settings.azure_base_url)
-
-        # The spec default stands behind a value that bypassed the settings
-        # fill: a dashboard override can store an empty model.
-        if provider_name != "local" and not model:
-            from faultmaven.config.llm_model_spec import active_model_spec
-
-            model = active_model_spec().providers[provider_name].default_model
 
         if schema.get("api_key_var") and not api_key and provider_name != "local":
             self.logger.warning(
@@ -574,13 +544,21 @@ class ProviderRegistry:
                 )
                 return None
 
-        # For local provider, require model and base_url from settings
+        # The models a role can send to this provider (#3436, R5): chat's or
+        # the spec default first (``default_model`` is ``models[0]``), then
+        # each role's resolved onto it. A provider no role names a model for
+        # and the spec gives none (local) is not built.
+        from faultmaven.config.role_routing import provider_models
+
+        models = provider_models(llm_settings, provider_name)
+        if not models:
+            self.logger.warning(
+                f"❌ Provider '{provider_name}' has no model: set CHAT_MODEL, "
+                f"or the <ROLE>_MODEL of each role on it"
+            )
+            return None
+
         if provider_name == "local":
-            if not model:
-                self.logger.warning(
-                    f"❌ Local provider requires LOCAL_LLM_MODEL in settings"
-                )
-                return None
             if not base_url:
                 self.logger.warning(
                     f"❌ Local provider requires LOCAL_LLM_URL in settings"
@@ -591,29 +569,6 @@ class ProviderRegistry:
         # routed attempt on this provider runs under too (#2983).
         timeout = provider_timeout(provider_name, self.settings)
         max_retries = schema.get("max_retries", llm_settings.max_retries)
-
-        # The provider must accept every model a role can resolve to, not just
-        # the base one. `get_effective_model` honours a per-call model ONLY if
-        # it is in `config.models` — with `models=[model]` every per-task
-        # override ({PROVIDER}_DA_MODEL, {PROVIDER}_CLASSIFIER_MODEL, …) was
-        # silently replaced by the base model at call time, which is why two
-        # roles could never run different models on one provider. Base model
-        # stays first: `__post_init__` derives `default_model` from models[0],
-        # so no-override calls are unchanged.
-        #
-        # Guarded: a settings object that cannot enumerate per-task models
-        # (test doubles, duck-typed custom settings) means the provider simply
-        # gets its base model only — the pre-per-task behavior, not an init
-        # failure.
-        try:
-            task_models = list(llm_settings.configured_task_models(provider_name))
-        except Exception as exc:
-            self.logger.debug(
-                f"No per-task models resolved for '{provider_name}' "
-                f"({exception_log_name(exc)}); provider gets its base model only"
-            )
-            task_models = []
-        models = [model] + [m for m in task_models if m != model]
 
         self.logger.debug(
             f"Provider '{provider_name}': models={models}, "
@@ -1222,12 +1177,11 @@ class ProviderRegistry:
                 #
                 # Derived over EVERY model in provider.config.models, not just
                 # the selected one, and False if ANY of them is unpriced.
-                # `_create_provider_config` folds the per-task pins
-                # ({PROVIDER}_CLASSIFIER_MODEL, _SYNTHESIS_MODEL, _DA_MODEL —
-                # documented in .env.example) into models[1:] so
-                # `get_effective_model` will accept them, which means a
-                # provider really does call all of them. A per-task pin is a
-                # hand-pin in no `available_models` list, so it is exactly the
+                # `provider_models` puts every role model resolved onto this
+                # provider (<ROLE>_MODEL, a spec role default) in models[1:],
+                # so `get_effective_model` will accept them, which means a
+                # provider really does call all of them. A role model can be
+                # a hand-pin in no `available_models` list, so it is exactly the
                 # case this flag exists for; keying it off models[0] alone
                 # reported True while every classifier and synthesis call
                 # billed as $0. "Any unpriced" rather than "all priced" is the

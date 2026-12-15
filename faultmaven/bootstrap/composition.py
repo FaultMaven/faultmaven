@@ -126,7 +126,7 @@ def _check_llm_configuration(llm_provider, settings=None) -> None:
             break
 
     # Check for local LLM configuration from settings
-    chat_provider = llm_settings.provider.value.lower() if llm_settings.provider else ""
+    chat_provider = llm_settings.chat_provider.value.lower()
     if chat_provider == "local":
         # Note: LOCAL_LLM_URL would need to be added to LLMSettings if used
         # For now, checking provider setting is sufficient
@@ -158,7 +158,7 @@ def _check_llm_configuration(llm_provider, settings=None) -> None:
 ║  Option 2: Local LLM (Ollama)                                                 ║
 ║    CHAT_PROVIDER=local                                                        ║
 ║    LOCAL_LLM_URL=http://localhost:11434                                       ║
-║    LOCAL_LLM_MODEL=llama3.1                                                   ║
+║    CHAT_MODEL=llama3.1                                                        ║
 ║                                                                               ║
 ║  See: https://github.com/FaultMaven/faultmaven#quick-start                    ║
 ║                                                                               ║

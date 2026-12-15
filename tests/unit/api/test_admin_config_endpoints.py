@@ -22,7 +22,7 @@ from faultmaven.api.routes.admin_config import (
     get_llm_config,
     update_llm_config,
 )
-from faultmaven.config.settings import LLM_MODEL_TASKS, Environment, LLMProvider
+from faultmaven.config.settings import LLM_ROLES, Environment, LLMProvider
 from faultmaven.infrastructure.llm.providers.registry import ProviderRegistry
 from faultmaven.modules.auth.domain.models.auth import AuthenticatedUser
 from tests.chroma_clients import closed_at_teardown
@@ -134,7 +134,7 @@ def mock_settings():
     """Mock FaultMavenSettings for config endpoints."""
     settings = MagicMock()
     settings.llm.strict_provider_mode = False
-    settings.llm.provider = MagicMock(value="anthropic")
+    settings.llm.chat_provider = MagicMock(value="anthropic")
     settings.llm.anthropic_api_key = MagicMock()
     settings.llm.anthropic_api_key.get_secret_value.return_value = "sk-ant-test123"
     settings.llm.openai_api_key = None
@@ -218,25 +218,17 @@ def mock_settings():
     settings.protection.protection_enabled = False
 
     # Per-role routing (#1206), explicit for the same reason as every field
-    # above: the resolver reads `{provider}_{role}_model` by name, and an
-    # auto-created MagicMock attribute is a truthy object, so an unset fixture
-    # would not merely leave a gap — it would MANUFACTURE a per-task model
-    # override on every provider and every role, and then fail the response
-    # model's `str` on it. The shape modelled is an anchor plus three roles
-    # pinned to gemini (the defaults before #3436), the configuration the
-    # endpoint was reporting as one provider.
-    pins = {"multimodal": "gemini", "synthesis": "gemini", "classifier": "gemini"}
-    for role in LLM_MODEL_TASKS[1:]:
+    # above: the resolver reads `<role>_provider` and `<role>_model` by name,
+    # and an auto-created MagicMock attribute is a truthy object, so an unset
+    # fixture would MANUFACTURE a model for every role and then fail the
+    # response model's `str` on it. The shape modelled is an anchor plus two
+    # roles on gemini, the configuration the endpoint was reporting as one
+    # provider.
+    pins = {"synthesis": "gemini", "classifier": "gemini"}
+    for role in LLM_ROLES[1:]:
         setattr(settings.llm, f"{role}_provider", pins.get(role))
-    for provider_name in PROVIDER_NAMES:
-        for task in LLM_MODEL_TASKS:
-            setattr(settings.llm, f"{provider_name}_{task}_model", None)
-        setattr(settings.llm, f"{provider_name}_model", None)
-    settings.llm.anthropic_model = "claude-3-5-sonnet-20241022"
-    settings.llm.gemini_model = "gemini-3.7-flash"
-    settings.llm.gemini_classifier_model = "gemini-3.5-flash-lite"
-    settings.llm.gemini_synthesis_model = "gemini-3.5-flash-lite"
-    settings.llm.local_model = None
+        setattr(settings.llm, f"{role}_model", None)
+    settings.llm.chat_model = "claude-3-5-sonnet-20241022"
     return settings
 
 
@@ -333,7 +325,7 @@ class TestGetLLMConfig:
     ):
         """Cloud: keys present in the DB are admin-override; the rest env-default."""
         mock_settings.is_cloud = True
-        overrides = {"gemini_model": "gemini-2.5-flash", "primary_provider": "gemini"}
+        overrides = {"chat_model": "gemini-2.5-flash", "chat_provider": "gemini"}
 
         with (
             patch(SETTINGS_PATCH, return_value=mock_settings),
@@ -346,9 +338,9 @@ class TestGetLLMConfig:
                 current_user=mock_admin_user, llm_provider=mock_llm_provider
             )
 
-        assert result.config_sources["gemini_model"] == "admin-override"
-        assert result.config_sources["primary_provider"] == "admin-override"
-        assert result.config_sources["anthropic_model"] == "env-default"
+        assert result.config_sources["chat_model"] == "admin-override"
+        assert result.config_sources["chat_provider"] == "admin-override"
+        assert result.config_sources["anthropic_api_key"] == "env-default"
         assert result.config_sources["openai_api_key"] == "env-default"
 
     @pytest.mark.asyncio
@@ -456,14 +448,14 @@ class TestGetLLMConfig:
                 current_user=mock_admin_user, llm_provider=mock_llm_provider
             )
 
-        assert [row.role for row in result.role_routing] == list(LLM_MODEL_TASKS)
+        assert [row.role for row in result.role_routing] == list(LLM_ROLES)
 
     @pytest.mark.asyncio
     async def test_role_routing_separates_pins_from_the_anchor(
         self, mock_admin_user, mock_llm_provider, mock_settings
     ):
         """The reported bug, at the endpoint: `primary_provider` says one
-        thing and three roles answer somewhere else."""
+        thing and two roles answer somewhere else."""
         with patch(SETTINGS_PATCH, return_value=mock_settings):
             result = await get_llm_config(
                 current_user=mock_admin_user, llm_provider=mock_llm_provider
@@ -476,9 +468,8 @@ class TestGetLLMConfig:
             for row in result.role_routing
             if row.provider != result.primary_provider
         ] == [
-            ("multimodal", "gemini", "MULTIMODAL_PROVIDER"),
-            ("synthesis", "gemini", "SYNTHESIS_PROVIDER"),
             ("classifier", "gemini", "CLASSIFIER_PROVIDER"),
+            ("synthesis", "gemini", "SYNTHESIS_PROVIDER"),
         ]
         assert rows["classifier"].model == "gemini-3.5-flash-lite"
         # The roles that DO follow the anchor say so rather than being absent.
@@ -486,12 +477,7 @@ class TestGetLLMConfig:
             row.role
             for row in result.role_routing
             if row.provider_source == "inherited"
-        ] == [
-            "code",
-            "da",
-            "knowledge",
-            "structured_output",
-        ]
+        ] == ["knowledge", "da", "structured_output"]
 
     @pytest.mark.asyncio
     async def test_role_routing_reports_an_uninitialized_pin_as_inert(
@@ -508,7 +494,7 @@ class TestGetLLMConfig:
         rows = {row.role: row for row in result.role_routing}
         assert "gemini" not in mock_llm_provider.registry.get_provider_status()
         assert rows["chat"].provider_initialized is True
-        for role in ("multimodal", "synthesis", "classifier"):
+        for role in ("synthesis", "classifier"):
             assert rows[role].provider_initialized is False, role
 
     @pytest.mark.asyncio
@@ -519,7 +505,7 @@ class TestGetLLMConfig:
         role that resolves through it — the anchor's row and the four that
         inherit it."""
         mock_settings.is_cloud = True
-        overrides = {"anthropic_model": "claude-3-5-sonnet-20241022"}
+        overrides = {"chat_model": "claude-3-5-sonnet-20241022"}
 
         with (
             patch(SETTINGS_PATCH, return_value=mock_settings),
@@ -535,8 +521,8 @@ class TestGetLLMConfig:
         rows = {row.role: row for row in result.role_routing}
         assert rows["chat"].model_source == "admin-override"
         assert rows["da"].model_source == "admin-override"
-        # The gemini pins resolve through a key nobody overrode.
-        assert rows["classifier"].model_source == "env-default"
+        # The gemini roles run gemini's role default, which no key names.
+        assert rows["classifier"].model_source == "spec-default"
 
     @pytest.mark.asyncio
     async def test_role_routing_is_read_only_in_standalone_and_cloud_alike(
@@ -556,8 +542,8 @@ class TestGetLLMConfig:
 
         assert result.config_readonly is True
         assert result.role_routing
-        role_keys = {f"{task}_provider" for task in LLM_MODEL_TASKS} | {
-            f"{p}_{task}_model" for p in PROVIDER_NAMES for task in LLM_MODEL_TASKS
+        role_keys = {
+            f"{role}_{half}" for role in LLM_ROLES[1:] for half in ("provider", "model")
         }
         assert role_keys.isdisjoint(_ALLOWED_OVERRIDES)
 
@@ -585,7 +571,14 @@ class TestUpdateLLMConfig:
         """PUT tests require cloud mode since standalone is read-only."""
         mock_settings.auth.auth_mode = "oauth"
         mock_settings.is_cloud = True
-        with patch(SETTINGS_PATCH, return_value=mock_settings):
+        with (
+            patch(SETTINGS_PATCH, return_value=mock_settings),
+            patch(
+                "faultmaven.config.llm_config_overrides.stored_chat_provider",
+                new_callable=AsyncMock,
+                return_value=mock_settings.llm.chat_provider.value,
+            ),
+        ):
             yield
 
     @pytest.mark.asyncio
@@ -620,11 +613,15 @@ class TestUpdateLLMConfig:
                 llm_provider=mock_llm_provider,
             )
 
-        assert "primary_provider" in result.updated_keys
+        assert result.updated_keys == ["chat_provider", "chat_model"]
         assert result.message == "Configuration updated and applied"
         mock_set.assert_called_once()
-        call_args = mock_set.call_args
-        assert call_args[0][0]["primary_provider"] == "fireworks"
+        # The stored chat model is cleared: the new provider runs its default,
+        # never the old provider's CHAT_MODEL (#3436).
+        assert mock_set.call_args[0][0] == {
+            "chat_provider": "fireworks",
+            "chat_model": "",
+        }
 
     @pytest.mark.asyncio
     async def test_update_api_key(self, mock_admin_user, mock_llm_provider):
@@ -659,7 +656,7 @@ class TestUpdateLLMConfig:
         swap in a model the engine cannot drive and the deployment would only find
         out several turns into the next live investigation."""
         request = LLMConfigUpdateRequest(
-            provider_name="gemini", model="gemini-2.5-flash"
+            provider_name="anthropic", model="claude-3-haiku-20240307"
         )
         provider = MagicMock()
         provider.supports_engine_response_schemas = MagicMock(return_value=False)
@@ -678,7 +675,7 @@ class TestUpdateLLMConfig:
                 )
 
         assert exc_info.value.status_code == 422
-        assert "gemini-2.5-flash" in exc_info.value.detail
+        assert "claude-3-haiku-20240307" in exc_info.value.detail
         # Nothing persisted — the rejection happens before save_and_reload.
         mock_set.assert_not_called()
 
@@ -687,7 +684,7 @@ class TestUpdateLLMConfig:
         """The converse: a capable model still saves, so the guard cannot have
         become a blanket refusal of model changes."""
         request = LLMConfigUpdateRequest(
-            provider_name="gemini", model="gemini-3.5-flash"
+            provider_name="anthropic", model="claude-sonnet-4-6"
         )
         provider = MagicMock()
         provider.supports_engine_response_schemas = MagicMock(return_value=True)
@@ -704,8 +701,8 @@ class TestUpdateLLMConfig:
                 llm_provider=mock_llm_provider,
             )
 
-        assert "gemini_model" in result.updated_keys
-        assert mock_set.call_args[0][0]["gemini_model"] == "gemini-3.5-flash"
+        assert "chat_model" in result.updated_keys
+        assert mock_set.call_args[0][0]["chat_model"] == "claude-sonnet-4-6"
 
     @pytest.mark.asyncio
     async def test_model_change_allowed_when_capacity_unknown(
@@ -713,7 +710,9 @@ class TestUpdateLLMConfig:
     ):
         """Fails OPEN, matching the startup gate: a provider that does not report
         capacity must not have its model changes refused on speculation."""
-        request = LLMConfigUpdateRequest(provider_name="gemini", model="gemini-9.9-new")
+        request = LLMConfigUpdateRequest(
+            provider_name="anthropic", model="claude-9-9-new"
+        )
 
         # A provider object that does not report capacity at all.
         mock_llm_provider.registry.get_provider.return_value = object()
@@ -728,8 +727,55 @@ class TestUpdateLLMConfig:
                 llm_provider=mock_llm_provider,
             )
 
-        assert "gemini_model" in result.updated_keys
+        assert "chat_model" in result.updated_keys
         mock_set.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_a_model_for_another_provider_is_refused(
+        self, mock_admin_user, mock_llm_provider
+    ):
+        """A model belongs to a role: the save sets the chat provider's only,
+        and names it CHAT_MODEL (#3436). Nothing is stored."""
+        request = LLMConfigUpdateRequest(
+            provider_name="gemini", model="gemini-3.5-flash"
+        )
+        with patch(
+            "faultmaven.config.llm_config_overrides.save_and_reload",
+            new_callable=AsyncMock,
+        ) as mock_set:
+            with pytest.raises(HTTPException) as exc_info:
+                await update_llm_config(
+                    request=request,
+                    current_user=mock_admin_user,
+                    llm_provider=mock_llm_provider,
+                )
+        assert exc_info.value.status_code == 422
+        assert "a model belongs to a role" in exc_info.value.detail
+        mock_set.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_provider_switch_takes_a_model_of_the_new_provider(
+        self, mock_admin_user, mock_llm_provider
+    ):
+        """The chat provider the request leaves is what the model is judged
+        against: switching to gemini with a gemini model stores both."""
+        request = LLMConfigUpdateRequest(
+            primary_provider="gemini", provider_name="gemini", model="gemini-3.5-flash"
+        )
+        mock_llm_provider.registry.get_provider.return_value = object()
+        with patch(
+            "faultmaven.config.llm_config_overrides.save_and_reload",
+            new_callable=AsyncMock,
+        ) as mock_set:
+            await update_llm_config(
+                request=request,
+                current_user=mock_admin_user,
+                llm_provider=mock_llm_provider,
+            )
+        assert mock_set.call_args[0][0] == {
+            "chat_provider": "gemini",
+            "chat_model": "gemini-3.5-flash",
+        }
 
     @pytest.mark.asyncio
     async def test_unknown_provider_returns_422(
@@ -1703,7 +1749,7 @@ class TestGetEnvConfigStatus:
         mock_settings.agent.timeout_for_provider = lambda name: overrides.get(name, 120)
         reports = {}
         for provider in ("groq", "openai"):
-            mock_settings.llm.provider = MagicMock(value=provider)
+            mock_settings.llm.chat_provider = MagicMock(value=provider)
             with patch(SETTINGS_PATCH, return_value=mock_settings):
                 result = await get_env_config_status(
                     request=_request_for(rate_limited_app),
@@ -1734,14 +1780,14 @@ class TestGetEnvConfigStatus:
                 "router",
                 SimpleNamespace(),
                 LLMSettings.model_construct(
-                    provider=LLMProvider.ANTHROPIC, anthropic_model="claude-sonnet-4-6"
+                    chat_provider=LLMProvider.ANTHROPIC, chat_model="claude-sonnet-4-6"
                 ),
             ),
             (
                 "router_uncurated",
                 SimpleNamespace(),
                 LLMSettings.model_construct(
-                    provider=LLMProvider.LOCAL, local_model="house-model-7b"
+                    chat_provider=LLMProvider.LOCAL, chat_model="house-model-7b"
                 ),
             ),
             (
@@ -1750,7 +1796,7 @@ class TestGetEnvConfigStatus:
                     provider_name="openai",
                     config=SimpleNamespace(default_model="gpt-4o"),
                 ),
-                LLMSettings.model_construct(provider=LLMProvider.ANTHROPIC),
+                LLMSettings.model_construct(chat_provider=LLMProvider.ANTHROPIC),
             ),
         ):
             rate_limited_app.state.llm_provider = provider
@@ -2217,7 +2263,7 @@ def _pure_settings_answer(feature: str, settings) -> bool:
             AnthropicProvider,
         )
 
-        model = getattr(settings.llm, "anthropic_model", None)
+        model = getattr(settings.llm, "chat_model", None)
         return (
             isinstance(model, str)
             and AnthropicProvider._thinking_off_cell(model) is not None
@@ -2229,7 +2275,7 @@ def _pure_settings_answer(feature: str, settings) -> bool:
             AnthropicProvider,
         )
 
-        model = getattr(settings.llm, "anthropic_model", None)
+        model = getattr(settings.llm, "chat_model", None)
         return (
             isinstance(model, str)
             and AnthropicProvider._adaptive_effort(model) is not None
@@ -3015,8 +3061,8 @@ def _scenario_llm_thinking_off_delivered(settings, app, monkeypatch, reality):
     from faultmaven.infrastructure.llm.providers.anthropic import AnthropicProvider
     from faultmaven.infrastructure.llm.providers.base import ProviderConfig
 
-    settings.llm.provider = MagicMock(value="anthropic")
-    settings.llm.anthropic_model = "claude-sonnet-5-5"
+    settings.llm.chat_provider = MagicMock(value="anthropic")
+    settings.llm.chat_model = "claude-sonnet-5-5"
     registry = MagicMock()
     registry.get_provider_status.return_value = {"anthropic": {}}
     registry.get_provider.return_value = AnthropicProvider(
@@ -3043,8 +3089,8 @@ def _scenario_llm_adaptive_effort_measured(settings, app, monkeypatch, reality):
     from faultmaven.infrastructure.llm.providers.anthropic import AnthropicProvider
     from faultmaven.infrastructure.llm.providers.base import ProviderConfig
 
-    settings.llm.provider = MagicMock(value="anthropic")
-    settings.llm.anthropic_model = "claude-sonnet-5-5"
+    settings.llm.chat_provider = MagicMock(value="anthropic")
+    settings.llm.chat_model = "claude-sonnet-5-5"
     registry = MagicMock()
     registry.get_provider_status.return_value = {"anthropic": {}}
     registry.get_provider.return_value = AnthropicProvider(
@@ -3107,16 +3153,15 @@ def _scenario_llm_models_listed(settings, app, monkeypatch, reality):
     """The configured models against the model spec file's lists (#3435).
     Coherent: the shipped gemini defaults, every one listed. Incoherent: the
     anchor runs a model gemini's closed catalogue does not list."""
-    from faultmaven.config.settings import LLM_MODEL_TASKS, LLMSettings
+    from faultmaven.config.settings import LLM_ROLES, LLMSettings
 
-    for role in LLM_MODEL_TASKS:
+    for role in LLM_ROLES:
         monkeypatch.delenv(f"{role.upper()}_PROVIDER", raising=False)
-        monkeypatch.delenv(f"GEMINI_{role.upper()}_MODEL", raising=False)
+        monkeypatch.delenv(f"{role.upper()}_MODEL", raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "gemini")
-    monkeypatch.delenv("GEMINI_MODEL", raising=False)
     llm = LLMSettings()
     if not reality:
-        object.__setattr__(llm, "gemini_model", "gemini-0-unlisted")
+        object.__setattr__(llm, "chat_model", "gemini-0-unlisted")
     settings.llm = llm
 
 
@@ -3753,7 +3798,7 @@ async def test_thinking_off_undelivered_names_the_roles_and_the_model(
     _scenario_llm_thinking_off_delivered(
         mock_settings, rate_limited_app, monkeypatch, True
     )
-    mock_settings.llm.anthropic_model = "claude-sonnet-5"
+    mock_settings.llm.chat_model = "claude-sonnet-5"
 
     with patch(SETTINGS_PATCH, return_value=mock_settings):
         result = await get_env_config_status(
@@ -3795,7 +3840,7 @@ async def test_adaptive_effort_unmeasured_names_the_roles_and_the_model(
     _scenario_llm_adaptive_effort_measured(
         mock_settings, rate_limited_app, monkeypatch, True
     )
-    mock_settings.llm.anthropic_model = "claude-fable-5-1"
+    mock_settings.llm.chat_model = "claude-fable-5-1"
 
     with patch(SETTINGS_PATCH, return_value=mock_settings):
         result = await get_env_config_status(
@@ -3820,7 +3865,7 @@ async def test_adaptive_effort_measured_where_sent_or_not_adaptive(
     _scenario_llm_adaptive_effort_measured(
         mock_settings, rate_limited_app, monkeypatch, True
     )
-    mock_settings.llm.anthropic_model = model
+    mock_settings.llm.chat_model = model
     registry = rate_limited_app.state.di_container.llm_provider.registry
     registry.get_provider.return_value.config.thinking_mode = mode
 

@@ -181,7 +181,7 @@ def test_settings_with_environment_isolation(clean_env):
 
     with patch.dict(os.environ, test_config):
         settings = get_settings()
-        assert settings.llm.provider == LLMProvider.FIREWORKS
+        assert settings.llm.chat_provider == LLMProvider.FIREWORKS
         assert settings.llm.fireworks_api_key.get_secret_value() == 'test-key-123'
         assert settings.database.redis_host == 'redis.test'
 
@@ -225,7 +225,7 @@ async def test_cross_layer_integration(reset_container):
         try:
             # Step 3: Validate Settings layer
             settings = get_settings()
-            assert settings.llm.provider == LLMProvider.OPENAI
+            assert settings.llm.chat_provider == LLMProvider.OPENAI
             assert settings.server.debug is True
 
             # Step 4: Compose the container (a getter never does, #2249) and
@@ -402,7 +402,7 @@ def test_provider_configuration_pattern(provider, api_key_env, expected, clean_e
         from faultmaven.config.settings import get_settings
 
         settings = get_settings()
-        assert settings.llm.provider == expected
+        assert settings.llm.chat_provider == expected
 
         # Test provider-specific configuration (keys are SecretStr)
         if provider == "openai":

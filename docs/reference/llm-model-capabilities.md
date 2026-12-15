@@ -15,16 +15,18 @@ Provider capability matrix for FaultMaven's LLM routing system. These capabiliti
 | HuggingFace | No | BEST_EFFORT | No DA tool use, degraded investigation |
 | Local (Ollama/vLLM) | Transport-dependent | Model-dependent | Assumed on the OpenAI-compatible path; never on Ollama's native `/api/chat` transport |
 | OpenRouter | Inherited | Inherited | Depends on underlying model |
-| Azure (AI Foundry) | Yes | Inherited from OpenAI | Requests use the resource's OpenAI v1 route. `AZURE_MODEL` is a deployment name; capability is read from it, so name the deployment after its model. `AZURE_API_BASE` takes the resource URL, its `/openai/v1` route or its `/models` URL. The gpt-5.4-mini deployment takes only the default `temperature` (OpenAI's endpoint takes 0.2; measured 2026-11-10): the adapter learns that from the first refusal and omits it from then on |
+| Azure (AI Foundry) | Yes | Inherited from OpenAI | Requests use the resource's OpenAI v1 route. The model (`CHAT_MODEL` or a role's `<ROLE>_MODEL`) is a deployment name; capability is read from it, so name the deployment after its model. `AZURE_API_BASE` takes the resource URL, its `/openai/v1` route or its `/models` URL. The gpt-5.4-mini deployment takes only the default `temperature` (OpenAI's endpoint takes 0.2; measured 2026-11-10): the adapter learns that from the first refusal and omits it from then on |
 
 ## Role Routing
 
-Every LLM-calling role can be pinned to its own (provider, model). The role
-provider follows `CHAT_PROVIDER` when unset, and every role ships unset
-(#3436, R4). The role's model resolves
-`{PROVIDER}_{ROLE}_MODEL` → that provider's `{PROVIDER}_MODEL` — so two roles
-on the SAME provider can run different models (e.g. `OPENAI_MODEL` for chat,
-a cheaper `OPENAI_CLASSIFIER_MODEL` for the classifier).
+Each role is one `<ROLE>_PROVIDER` + `<ROLE>_MODEL` pair (`CHAT_PROVIDER` +
+`CHAT_MODEL` for the anchor), every one shipped unset (#3436, R3/R4). A role's
+provider is its own, else `CHAT_PROVIDER`. Its model is its own `<ROLE>_MODEL`,
+else the provider's spec `role_defaults` entry (on gemini, classifier and
+synthesis run `gemini-3.5-flash-lite`), else chat's model when on chat's
+provider, else that provider's spec default. `STRUCTURED_OUTPUT_*` with neither
+set is chat's route; `DA_*` with neither set is structured output's route.
+`resolve_role` (`config/role_routing.py`) is the one statement of the rule.
 
 | Role env key | Routes which function | Ships as | Notes |
 |---|---|---|---|
@@ -34,27 +36,12 @@ a cheaper `OPENAI_CLASSIFIER_MODEL` for the classifier).
 | `CLASSIFIER_PROVIDER` | Intent resolver (typed replies vs. offered suggestions) + document triage in knowledge preprocessing | unset: follows `CHAT_PROVIDER` (on gemini, `gemini-3.5-flash-lite`) | Best-effort models are acceptable here (small, enum-like outputs). Set it and it stays put when `CHAT_PROVIDER` moves; startup refuses it without its provider's key |
 | `SYNTHESIS_PROVIDER` | QA sub-agent answer synthesis — `kb_qa` (one tool, scoped by filters) / `case_evidence_search` (the case-evidence adapter) answers | unset: follows `CHAT_PROVIDER` (on gemini, `gemini-3.5-flash-lite`) | Best-effort acceptable here too. The call declares `reasoning_intent=EXTRACTION`, which caps thinking on any Gemini tier — the shape default alone would not on a pre-3.7 model |
 | `KNOWLEDGE_PROVIDER` | Document→runbook conversion (failure-mode analysis + runbook drafting) | `CHAT_PROVIDER` | |
-| `MULTIMODAL_PROVIDER` | Visual extractor (image/screenshot analysis in preprocessing) | unset: follows `CHAT_PROVIDER` | Needs no model key of its own — every shipped base model is vision-capable. Builds its own client from provider+key+model; does not go through the router. (The extractor itself is a Phase-2 placeholder making no LLM calls yet) |
-| `CODE_PROVIDER` | **Nothing — unwired.** The setting and per-task model fields exist and `resolve_role` resolves them, but no code path consumes the route | — | Wire it or remove it; until then it is dead config surface |
 
-Two per-role **model** keys need a caveat the table above does not carry:
-
-- `{PROVIDER}_DA_MODEL` **requires `DA_PROVIDER`.** The investigation tool loop
-  passes a per-role model only when a dedicated DA provider exists
-  (`milestone_engine.generation.StructuredOutputGenerator._tool_augmented_generate`
-  sets `model` only from the turn's DA target, which `DA_PROVIDER` alone
-  resolves), so
-  setting only `OPENAI_DA_MODEL`
-  leaves the base `OPENAI_MODEL` (or the `STRUCTURED_OUTPUT_PROVIDER` model,
-  when set) running, silently. Every other role passes its
-  model unconditionally. Set `DA_PROVIDER` alongside it — it may name the same
-  provider as `CHAT_PROVIDER`.
-- `{PROVIDER}_CHAT_MODEL` is **dead config surface**, alongside
-  `CODE_PROVIDER`. The field exists, but the registry
-  builds each provider with `default_model = {PROVIDER}_MODEL` and no call site
-  requests the per-task chat model, so a value here never reaches a provider.
-  The boot enforcement-class check judges the chat role by the base
-  `{PROVIDER}_MODEL` for exactly this reason.
+`DA_MODEL` alone runs the tool loop on that model, on the tool loop's
+provider (#2142 is closed by construction: the route names the model, and the
+router path sends it). `MULTIMODAL_PROVIDER`, `CODE_PROVIDER` and every
+per-provider model variable (`GEMINI_MODEL`, `OPENAI_DA_MODEL`, …,
+`LOCAL_LLM_MODEL`) are retired: startup refuses each, naming its replacement.
 
 Unset a role's key to make it follow `CHAT_PROVIDER` again. Flipping only
 `CHAT_PROVIDER` moves every unset role and leaves the set ones put.
@@ -607,9 +594,10 @@ on `GET /admin/config/status` as `llm_thinking_off_delivered: false`, naming
 the roles and the model (#3238). Until its control is measured, the model's
 thinking counts against the output cap and the turn budget unnoticed, as it
 did on `claude-sonnet-5-5`. The roles judged are the ones that send, on the
-model their calls send to (`config/thinking_off.py`): chat on the base
-`ANTHROPIC_MODEL`, investigation on the tool loop's route,
-`structured_output` on `STRUCTURED_OUTPUT_PROVIDER` whenever it is set (the
+model their calls send to (`config/thinking_off.py`): chat on `CHAT_MODEL`
+(else its spec default), investigation on the tool loop's route,
+`structured_output` whenever `STRUCTURED_OUTPUT_PROVIDER` or
+`STRUCTURED_OUTPUT_MODEL` is set (the
 single shot and the no-tools fallback send there even beside a
 `DA_PROVIDER`), and classifier, synthesis and knowledge. Only Claude models
 are judged; `true` makes no claim about another provider's thinking. A Claude
@@ -743,11 +731,11 @@ Provider and model selection is configured in `config/settings.py` under `LLMSet
 ```env
 # Provider selection — always set the model EXPLICITLY with the provider
 CHAT_PROVIDER=fireworks
-FIREWORKS_MODEL=accounts/fireworks/models/deepseek-v4-flash
+CHAT_MODEL=accounts/fireworks/models/deepseek-v4-flash
 
-# Per-role overrides (see Role Routing above)
+# Per-role pairs (see Role Routing above)
 # CLASSIFIER_PROVIDER=gemini
-# GEMINI_CLASSIFIER_MODEL=gemini-3.5-flash-lite
+# CLASSIFIER_MODEL=gemini-3.5-flash-lite
 
 # Timeout — global default; per-provider override below for slow models
 LLM_REQUEST_TIMEOUT=90

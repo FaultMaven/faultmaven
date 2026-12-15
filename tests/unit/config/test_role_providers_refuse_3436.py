@@ -38,7 +38,7 @@ ROLES = ("classifier", "synthesis", "knowledge", "da", "structured_output")
 def env(monkeypatch):
     """OpenAI anchor with its key and nothing else configured."""
     for var in list(os.environ):
-        if _ROLE_VARS.match(var) or _KEYS.match(var) or var == "LOCAL_LLM_MODEL":
+        if _ROLE_VARS.match(var) or _KEYS.match(var):
             monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "o-key")

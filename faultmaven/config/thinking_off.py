@@ -11,15 +11,15 @@ think. claude-sonnet-5-5 did that until its cell was measured: thinking took
 This module answers the question per role that sends, on the model its calls
 send to:
 
-* chat: the anchor's base ``{PROVIDER}_MODEL``, which the registry builds the
-  provider with, never ``{PROVIDER}_CHAT_MODEL``, which no call reads;
-* investigation: the tool loop's route (``resolve_role(llm, "da")``:
-  ``DA_PROVIDER``, else ``STRUCTURED_OUTPUT_PROVIDER``, else chat);
-* structured_output: ``STRUCTURED_OUTPUT_PROVIDER`` whenever it is set. The
-  single-shot turn and the no-tools fallback send to it even when a
-  ``DA_PROVIDER`` carries the tool loop (``milestone_engine/generation.py``);
+* chat: ``CHAT_MODEL``, else the provider's spec default, which the registry
+  builds the provider with;
+* investigation: the tool loop's route (``resolve_role(llm, "da")``);
+* structured_output: whenever ``STRUCTURED_OUTPUT_PROVIDER`` or
+  ``STRUCTURED_OUTPUT_MODEL`` is set. The single-shot turn and the no-tools
+  fallback send to it even when a ``DA_PROVIDER`` carries the tool loop
+  (``milestone_engine/generation.py``);
 * classifier, synthesis and knowledge: ``resolve_role``, which their call
-  sites read. Code and multimodal have no sender, so they are not judged.
+  sites read.
 
 The provider is asked whether thinking off reaches that model
 (``BaseLLMProvider.thinking_off_delivered``). The boot advisory logs the
@@ -91,7 +91,7 @@ def _sent_routes(llm: Any, getters: bool = True) -> List[Tuple[str, str, str]]:
         ("investigation", investigation.provider, investigation.model),
     ]
     structured = resolve_role(llm, "structured_output")
-    if structured.pinned:
+    if structured.distinct:
         routes.append(("structured_output", structured.provider, structured.model))
     for role in _GETTER_ROLES if getters else ():
         route = resolve_role(llm, role)

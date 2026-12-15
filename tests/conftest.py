@@ -33,6 +33,21 @@ ENV_VARS_TO_CLEAR = [
     "AZURE_MODEL",
     "LOCAL_LLM_URL",
     "LOCAL_LLM_MODEL",
+    # The role pairs (#3436); the retired names above stay cleared, since a
+    # developer's shell still setting one would refuse every settings build.
+    "CHAT_MODEL",
+    "CLASSIFIER_PROVIDER",
+    "CLASSIFIER_MODEL",
+    "SYNTHESIS_PROVIDER",
+    "SYNTHESIS_MODEL",
+    "KNOWLEDGE_PROVIDER",
+    "KNOWLEDGE_MODEL",
+    "DA_PROVIDER",
+    "DA_MODEL",
+    "STRUCTURED_OUTPUT_PROVIDER",
+    "STRUCTURED_OUTPUT_MODEL",
+    "MULTIMODAL_PROVIDER",
+    "CODE_PROVIDER",
     "ENABLE_WEB_SEARCH",
     "VECTOR_STORAGE_TYPE",
     "MAX_UPLOAD_SIZE_MB",
@@ -70,6 +85,15 @@ try:
         pass
 except ImportError:
     pass  # dotenv not installed, which is fine for tests
+
+# A retired LLM variable still exported in a developer's shell would refuse
+# every settings build (#3436): clear each, in any letter case.
+from faultmaven.config.retired_llm_variables import (  # noqa: E402
+    RETIRED_LLM_VARIABLES,
+)
+
+for var in [v for v in os.environ if v.upper() in RETIRED_LLM_VARIABLES]:
+    os.environ.pop(var)
 
 
 # A test process connects to nothing it did not start itself, and no test can
@@ -937,6 +961,27 @@ def clean_test_environment():
 
     # Optionally restore after tests (not needed for CI/CD, but helpful for local dev)
     # If restoration is needed, save original values before clearing
+
+
+@pytest.fixture(autouse=True)
+def _llm_role_pairs_are_per_test():
+    """Each test gets the ``<ROLE>_PROVIDER`` / ``<ROLE>_MODEL`` variables as
+    they stood before it, whatever it wrote to ``os.environ``. A model belongs
+    to a role, not to a provider (#3436), so one left behind is sent to the
+    next test's provider: the zero-config ``local`` preset writes
+    ``CHAT_MODEL=llama2``, and a later ``CHAT_PROVIDER=openai`` sent it."""
+    from faultmaven.config.settings import LLM_ROLES
+
+    names = [
+        f"{role}_{half}".upper() for role in LLM_ROLES for half in ("provider", "model")
+    ]
+    before = {name: os.environ.get(name) for name in names}
+    yield
+    for name, value in before.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
 
 
 @pytest.fixture(scope="session", autouse=True)

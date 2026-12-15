@@ -2840,6 +2840,71 @@ class TestDaProviderRouting:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+class TestRouterPathSendsTheDaRoute:
+    """No DA provider built: the tool loop sends through the router with the
+    da route's ``route_kwargs`` (#3436). ``DA_MODEL`` alone reaches the call
+    (it was never sent before, #2142); a structured-output pin, which da
+    inherits with no DA variable set, lands its provider and model."""
+
+    @pytest.fixture
+    def llm(self, monkeypatch):
+        from faultmaven.config.settings import get_settings
+
+        llm = get_settings().llm
+        for role in ("da", "structured_output"):
+            monkeypatch.setattr(llm, f"{role}_provider", None)
+            monkeypatch.setattr(llm, f"{role}_model", None)
+        return llm
+
+    async def _router_call(self, sized=None):
+        router = TestDirectDaCallCarriesNoRouterKnobs._answering_provider()
+        engine = _make_engine(
+            mock_provider=router,
+            mock_registry=_make_mock_registry(),
+            da_target=lambda: (None, None),
+        )
+        if sized is not None:
+            budget = engine.generator._resolve_tool_loop_budget
+
+            def spy(provider, *, model_name=None):
+                sized.append((provider, model_name))
+                return budget(provider, model_name=model_name)
+
+            engine.generator._resolve_tool_loop_budget = spy
+        await engine.generator._tool_augmented_generate(
+            prompt=vetted("test"),
+            schema_model=SampleResponse,
+            investigation_tools=engine.generator.build_da_tool_schemas(),
+            tool_context=MagicMock(),
+            redaction_ctx=disabled_redaction(),
+        )
+        router.route.assert_called()
+        return router.route.call_args_list[0].kwargs
+
+    async def test_da_model_alone_is_sent_and_sized(self, llm, monkeypatch):
+        monkeypatch.setattr(llm, "da_model", "da-model-x")
+        sized: list = []
+        sent = await self._router_call(sized)
+        assert sent["model"] == "da-model-x"
+        assert "provider_override" not in sent
+        assert sized == [(llm.chat_provider.value, "da-model-x")]
+
+    async def test_a_structured_output_pin_is_landed(self, llm, monkeypatch):
+        from faultmaven.config.settings import LLMProvider
+
+        monkeypatch.setattr(llm, "structured_output_provider", LLMProvider.OPENAI)
+        monkeypatch.setattr(llm, "structured_output_model", "so-model-x")
+        sent = await self._router_call()
+        assert (sent["provider_override"], sent["model"]) == ("openai", "so-model-x")
+
+    async def test_no_variable_sends_no_model(self, llm):
+        sent = await self._router_call()
+        assert not sent.get("model")
+        assert "provider_override" not in sent
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 class TestDirectDaCallCarriesNoRouterKnobs:
     """#2002: the tool loop reaches a dedicated DA provider (a concrete
     provider, not the router) through the model dispatch (``send_to_model``),

@@ -48,7 +48,7 @@ assert faultmaven.__file__.startswith(root), (faultmaven.__file__, root)
 settings = get_settings()
 print("RESULT " + json.dumps({
     "preset": os.environ.get("CONFIG_PRESET"),
-    "provider": settings.llm.provider.value,
+    "provider": settings.llm.chat_provider.value,
     "port": settings.server.port,
 }))
 """

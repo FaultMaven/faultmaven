@@ -5,8 +5,8 @@ Processes visual evidence (screenshots, diagrams, charts) using multimodal LLM.
 This is a placeholder that returns metadata - actual implementation will use
 vision-capable LLM (GPT-4V, Claude 3, Gemini Pro Vision) in Phase 3.
 
-The extractor uses the MULTIMODAL_PROVIDER setting from .env, which allows
-specifying a different LLM provider for visual processing than text chat.
+It makes no LLM call yet, so it has no role of its own; one is added with
+the call.
 """
 
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
@@ -24,9 +24,9 @@ class VisualEvidenceExtractor:
     will integrate with vision-capable LLM providers.
 
     Configuration:
-    - Uses MULTIMODAL_PROVIDER from .env (defaults to CHAT_PROVIDER if not set)
+    - Makes no LLM call yet, so it has no role of its own (#3436 retired
+      MULTIMODAL_PROVIDER); one is added with the call
     - Supported providers: openai (GPT-4V/GPT-4o), anthropic (Claude 3.5), gemini (Gemini 1.5 Pro)
-    - Access via: ``resolve_role(settings.llm, "multimodal")`` (config/role_routing.py)
     """
 
     @property
@@ -43,7 +43,7 @@ class VisualEvidenceExtractor:
         Extract information from visual evidence.
 
         Phase 2 Implementation: Returns metadata placeholder.
-        Phase 3 Implementation: Will use multimodal LLM via MULTIMODAL_PROVIDER.
+        Phase 3 Implementation: Will use a vision-capable LLM.
 
         Per the Extractor Protocol the dispatch only passes ``content``; the
         original filename and content_type live on the upstream Attachment
@@ -74,17 +74,14 @@ Content metadata:
 {content}
 
 Phase 3 Implementation:
-This extractor will use a multimodal LLM (configured via MULTIMODAL_PROVIDER) to:
+This extractor will use a vision-capable LLM to:
   1. Analyze screenshot content
   2. Extract visible text and error messages
   3. Identify UI elements and states
   4. Detect graphs/charts and extract metrics
   5. Generate natural language description
 
-Configuration (.env):
-  MULTIMODAL_PROVIDER=openai  # or anthropic, gemini
-  <PROVIDER>_API_KEY=...      # API key for chosen provider
-  <PROVIDER>_MODEL=...        # vision-capable model
+Configuration: none yet; a role is added with the first vision call.
 
 Current Status: Placeholder — requires vision-capable LLM integration.
 

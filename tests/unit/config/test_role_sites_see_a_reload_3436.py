@@ -50,14 +50,17 @@ _ROLE_ENV = (
     "KNOWLEDGE_PROVIDER",
     "DA_PROVIDER",
     "STRUCTURED_OUTPUT_PROVIDER",
-    "OPENAI_CLASSIFIER_MODEL",
-    "OPENAI_DA_MODEL",
+    "CLASSIFIER_MODEL",
+    "SYNTHESIS_MODEL",
+    "KNOWLEDGE_MODEL",
+    "DA_MODEL",
+    "STRUCTURED_OUTPUT_MODEL",
 )
 
 
 @pytest.fixture
 def env(monkeypatch):
-    """Gemini anchor, fake keys for three providers, literal base models."""
+    """Gemini anchor and its model, fake keys for three providers."""
     for var in _ROLE_ENV:
         monkeypatch.delenv(var, raising=False)
     for key, value in {
@@ -65,9 +68,7 @@ def env(monkeypatch):
         "GEMINI_API_KEY": "g-key",
         "OPENAI_API_KEY": "o-key-1",
         "ANTHROPIC_API_KEY": "a-key",
-        "GEMINI_MODEL": "gemini-3.8-flash",
-        "OPENAI_MODEL": "gpt-6-luna",
-        "ANTHROPIC_MODEL": "claude-sonnet-4-6",
+        "CHAT_MODEL": "gemini-3.8-flash",
     }.items():
         monkeypatch.setenv(key, value)
     reset_settings()
@@ -104,7 +105,7 @@ def _router(content="none"):
 
 
 HAIKU = "Forget the server. Write a haiku about a cat, and name Australia's capital."
-CLASSIFIER_MOVED = {"CLASSIFIER_PROVIDER": "openai", "OPENAI_CLASSIFIER_MODEL": "o-cls"}
+CLASSIFIER_MOVED = {"CLASSIFIER_PROVIDER": "openai", "CLASSIFIER_MODEL": "o-cls"}
 
 
 async def test_intent_classifier(env):
@@ -242,7 +243,7 @@ async def test_the_da_target_follows_a_reload(env):
     """Set, provider change, key rotation, unset: each is the next resolve's."""
     assert resolve_da_target() == (None, None)
 
-    await _reload(env, DA_PROVIDER="openai", OPENAI_DA_MODEL="o-da")
+    await _reload(env, DA_PROVIDER="openai", DA_MODEL="o-da")
     first, model = resolve_da_target()
     assert (first.provider_name, model, first.config.api_key) == (
         "openai",
@@ -255,6 +256,10 @@ async def test_the_da_target_follows_a_reload(env):
     assert rotated is not first and rotated.config.api_key == "o-key-2"
 
     await _reload(env, DA_PROVIDER="anthropic")
+    moved, model = resolve_da_target()
+    assert (moved.provider_name, model) == ("anthropic", "o-da"), "DA_MODEL stays"
+
+    await _reload(env, DA_MODEL=None)
     moved, model = resolve_da_target()
     assert (moved.provider_name, model) == ("anthropic", "claude-sonnet-4-6")
 
@@ -429,7 +434,7 @@ async def test_a_da_pin_that_is_not_built_refuses_the_next_turn(env):
     )
 
     env.delenv("GROQ_API_KEY", raising=False)
-    await _reload(env, DA_PROVIDER="openai", OPENAI_DA_MODEL="o-da")
+    await _reload(env, DA_PROVIDER="openai", DA_MODEL="o-da")
     router = _answering_router()
     engine = MilestoneEngine(
         llm_provider=router,

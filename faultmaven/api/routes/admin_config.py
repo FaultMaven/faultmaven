@@ -265,12 +265,16 @@ async def update_llm_config(
         )
 
     try:
-        from faultmaven.config.llm_config_overrides import save_and_reload
+        from faultmaven.config.llm_config_overrides import (
+            save_and_reload,
+            stored_chat_provider,
+        )
         from faultmaven.config.llm_gates import LLMConfigurationRefused
 
         registry = llm_provider.registry
         valid_names = registry.get_all_provider_names()
         overrides: dict[str, str] = {}
+        chat_now = await stored_chat_provider()
 
         # Validate and collect overrides
         if request.primary_provider is not None:
@@ -280,7 +284,12 @@ async def update_llm_config(
                     detail=f"Unknown provider: '{request.primary_provider}'. "
                     f"Valid providers: {', '.join(valid_names)}",
                 )
-            overrides["primary_provider"] = request.primary_provider
+            # A provider switch also clears the stored chat model: a blank one
+            # is the new provider's default, where CHAT_MODEL from the
+            # environment would name the old provider's model (#3436).
+            overrides["chat_provider"] = request.primary_provider
+            if request.primary_provider != chat_now:
+                overrides["chat_model"] = ""
 
         if request.api_key is not None and request.provider_name is not None:
             if request.provider_name not in valid_names:
@@ -303,7 +312,16 @@ async def update_llm_config(
                     status_code=422,
                     detail=f"Unknown provider: '{request.provider_name}'",
                 )
-            model_field = f"{request.provider_name}_model"
+            chat_after = request.primary_provider or chat_now
+            if request.provider_name != chat_after:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"A model is set for '{request.provider_name}' only as "
+                        f"the chat provider's: a model belongs to a role, set "
+                        f"by <ROLE>_PROVIDER and <ROLE>_MODEL."
+                    ),
+                )
 
             # Refuse a model that cannot serve the investigation engine's response
             # schemas. The startup gate (validate_structured_output_capacity)
@@ -343,7 +361,7 @@ async def update_llm_config(
                     ),
                 )
 
-            overrides[model_field] = request.model
+            overrides["chat_model"] = request.model
 
         if not overrides:
             return LLMConfigUpdateResponse(
@@ -1636,7 +1654,7 @@ async def get_env_config_status(
 def _routed_provider(llm_provider) -> str:
     """The provider routing tries first, as ``GET /admin/llm/config`` reports it.
 
-    Read from the registry's chain, not from ``settings.llm.provider``, which
+    Read from the registry's chain, not from ``settings.llm.chat_provider``, which
     is only a claim about what routing was built from (#3434).
     """
     registry = getattr(llm_provider, "registry", None)

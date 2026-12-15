@@ -9,10 +9,12 @@ it needs the database, not a running API.
 Usage (``fm-llm-overrides``, installed with the package)
 ---------------------------------------------------------
     fm-llm-overrides --show
-    fm-llm-overrides --reset primary_provider --dry-run
+    fm-llm-overrides --reset chat_provider --dry-run
     fm-llm-overrides --reset primary_provider fireworks_model --yes
 
-A removed setting returns to its environment value. Running replicas reload
+A removed setting returns to its environment value. Rows under a key #3436
+retired (``primary_provider``, ``<provider>_model``, ``local_model``) apply to
+nothing; ``--show`` lists them and ``--reset`` removes them. Running replicas reload
 within seconds; a pod that is refusing to start reads the change on its next
 attempt. API keys are listed as ``set``, never printed.
 
@@ -63,7 +65,8 @@ async def llm_overrides(*, reset: list[str] | None, dry_run: bool) -> int:
     if missing:
         print(f"\n❌ Not stored: {', '.join(missing)}. Nothing was removed.")
         return 1
-    keys = sorted(set(reset))
+    paired = {"chat_model"} & set(stored) if "chat_provider" in reset else set()
+    keys = sorted(set(reset) | paired)
     refusal = startup_refusal({k: v for k, v in stored.items() if k not in keys})
     if refusal is not None:
         if startup_refusal(stored) is None:

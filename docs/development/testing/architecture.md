@@ -458,7 +458,7 @@ def test_with_custom_environment(monkeypatch):
     reset_settings()  # get_settings() caches the instance it built first
     try:
         settings = get_settings()
-        assert settings.llm.provider == LLMProvider.FIREWORKS
+        assert settings.llm.chat_provider == LLMProvider.FIREWORKS
     finally:
         reset_settings()
 ```

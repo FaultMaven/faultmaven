@@ -106,7 +106,7 @@ class GeminiProvider(BaseLLMProvider):
     #
     # Entries are matched as model-id PREFIXES, so a measured base id also covers
     # its dated / aliased / tier variants (``gemini-2.5-flash-002``,
-    # ``-preview-09-2025``, ``-latest``, ``-lite``) — ``GEMINI_MODEL`` is free-form
+    # ``-preview-09-2025``, ``-latest``, ``-lite``) — a configured model is free-form
     # and those variants share the same constrained-decoding backend. The
     # asymmetry justifies the breadth: over-matching refuses boot with an
     # actionable message and the operator names another model, while under-matching
@@ -126,7 +126,7 @@ class GeminiProvider(BaseLLMProvider):
         ``get_effective_model``, which collapses anything outside
         ``config.models`` to the default. Using the latter let the gate clear a
         capable *default* while the request path went out with the denylisted model
-        actually requested (e.g. a ``GEMINI_DA_MODEL`` absent from
+        actually requested (e.g. a ``DA_MODEL`` absent from
         ``config.models``). A gate must judge the string that reaches the wire.
 
         See ``_SCHEMA_CAPACITY_DENYLIST_PREFIXES`` for the measurement behind each
@@ -565,7 +565,7 @@ class GeminiProvider(BaseLLMProvider):
         tool_choice = kwargs.pop("tool_choice", None)
 
         # Both surface gates FAIL OPEN to the legacy wire shape when the model
-        # id carries no parseable "major.minor" (GEMINI_MODEL is free-form:
+        # id carries no parseable "major.minor" (a configured model is free-form:
         # "gemini-flash-latest", "gemini-exp-NNNN", …). Harmless for plain
         # chat, but if such an alias is served by a 3.6+ backend, the legacy
         # role:"function" tool-result turn is a deterministic 400 — so a

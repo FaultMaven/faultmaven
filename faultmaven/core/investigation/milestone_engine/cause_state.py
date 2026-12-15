@@ -460,9 +460,9 @@ def _resolve_chat_provider_name(llm_provider: "Any") -> str:
 
     In the real deployment ``self.llm_provider`` is the ``LLMRouter``, which has
     no ``provider_name`` — so fall back to its configured chat provider
-    (``settings.llm.provider``, the ``CHAT_PROVIDER`` the router routes through).
+    (``settings.llm.chat_provider``, the ``CHAT_PROVIDER`` the router routes through).
     A raw provider (unit tests, non-router deployments) exposes ``provider_name``
-    directly. ``settings.llm.provider`` is an ``LLMProvider`` enum (``.value``).
+    directly. ``settings.llm.chat_provider`` is an ``LLMProvider`` enum (``.value``).
     Returns ``"unknown"`` when neither resolves — the metric labels the crossing
     rather than dropping it."""
     name = getattr(llm_provider, "provider_name", None)
@@ -470,7 +470,7 @@ def _resolve_chat_provider_name(llm_provider: "Any") -> str:
         return name
     chat = getattr(
         getattr(getattr(llm_provider, "settings", None), "llm", None),
-        "provider",
+        "chat_provider",
         None,
     )
     if chat is not None:

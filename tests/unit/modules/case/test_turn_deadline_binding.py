@@ -221,7 +221,7 @@ def _settings(provider, overrides):
     """A settings double whose two timeout maps disagree, so a resolver that
     read the wrong one is visible in the number."""
     return SimpleNamespace(
-        llm=SimpleNamespace(provider=provider),
+        llm=SimpleNamespace(chat_provider=provider),
         agent=SimpleNamespace(
             agent_request_timeout=120,
             timeout_for_provider=lambda name: overrides.get(name, 120),

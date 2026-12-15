@@ -203,7 +203,7 @@ CHAT_PROVIDER=local
 
 # Docker Model Runner configuration
 LOCAL_LLM_URL=http://localhost:8080
-LOCAL_LLM_MODEL=ai/llama-3-8b-instruct-q4
+CHAT_MODEL=ai/llama-3-8b-instruct-q4
 
 # Optional: Configure fallback providers
 FIREWORKS_API_KEY=your_fireworks_key_here
@@ -225,7 +225,7 @@ ollama pull llama3:8b-instruct
 # Configure FaultMaven for Ollama
 CHAT_PROVIDER=local
 LOCAL_LLM_URL=http://localhost:11434
-LOCAL_LLM_MODEL=llama3:8b-instruct
+CHAT_MODEL=llama3:8b-instruct
 ```
 
 `CHAT_PROVIDER=local` is required: `LOCAL_LLM_URL` alone configures the local
@@ -365,7 +365,7 @@ docker model --help
 ```bash
 # Verify environment variables
 echo $LOCAL_LLM_URL
-echo $LOCAL_LLM_MODEL
+echo $CHAT_MODEL
 
 # Test direct API call
 curl http://localhost:8080/models

@@ -175,18 +175,18 @@ class _EnumProvider:
 
 
 class _RouterLLM:
-    provider = _EnumProvider()
+    chat_provider = _EnumProvider()
 
 
 class _Router:
-    """Mimics LLMRouter: no provider_name, but a settings.llm.provider enum."""
+    """Mimics LLMRouter: no provider_name, but a settings.llm.chat_provider enum."""
 
     class settings:  # noqa: N801 - stub attribute container
         llm = _RouterLLM()
 
 
 class _RouterStrLLM:
-    provider = "openai"  # a plain string value (defensive)
+    chat_provider = "openai"  # a plain string value (defensive)
 
 
 class _RouterStr:
@@ -200,12 +200,12 @@ def test_resolve_provider_from_raw_provider():
 
 
 def test_resolve_provider_from_router_enum():
-    """The router has no provider_name; fall back to settings.llm.provider.value."""
+    """The router has no provider_name; fall back to settings.llm.chat_provider.value."""
     assert _resolve_chat_provider_name(_Router()) == "gemini"
 
 
 def test_resolve_provider_from_router_plain_string():
-    """settings.llm.provider tolerated as a plain string too."""
+    """settings.llm.chat_provider tolerated as a plain string too."""
     assert _resolve_chat_provider_name(_RouterStr()) == "openai"
 
 
@@ -227,3 +227,22 @@ def test_latch_survives_progress_blob_round_trip():
 
     restored = InvestigationProgress.model_validate(dumped)
     assert restored.work_gate_crossed is True
+
+
+def test_both_provider_labels_read_the_real_settings_shape(monkeypatch):
+    """Both label resolvers are judged on a real ``LLMSettings``, not a stub
+    naming the attribute it reads: a stub followed the field when #3436
+    renamed ``provider`` to ``chat_provider`` and every label read "unknown"."""
+    from types import SimpleNamespace
+
+    from faultmaven.config import settings as settings_module
+    from faultmaven.config.settings import LLMProvider, LLMSettings
+    from faultmaven.core.investigation.terminal_transitions import (
+        _resolve_resolution_provider,
+    )
+
+    settings = SimpleNamespace(llm=LLMSettings(chat_provider=LLMProvider.OPENAI))
+    monkeypatch.setattr(settings_module, "get_settings", lambda: settings)
+
+    assert _resolve_chat_provider_name(SimpleNamespace(settings=settings)) == "openai"
+    assert _resolve_resolution_provider() == "openai"

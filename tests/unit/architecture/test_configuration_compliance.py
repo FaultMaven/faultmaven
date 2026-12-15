@@ -421,7 +421,7 @@ class TestConfigurationArchitectureCompliance:
             assert hasattr(settings.server, "environment")
             assert hasattr(settings.server, "host")
             assert hasattr(settings.server, "port")
-            assert hasattr(settings.llm, "provider")
+            assert hasattr(settings.llm, "chat_provider")
             assert hasattr(settings.logging, "level")
             assert hasattr(settings.session, "timeout_minutes")
             assert hasattr(settings.database, "redis_host")
@@ -578,10 +578,11 @@ class TestConfigurationArchitectureCompliance:
             assert getattr(settings.llm, field).get_secret_value() == "test-key-123"
 
             # Should get correct model for provider
+            from faultmaven.config.llm_model_spec import active_model_spec
             from faultmaven.config.role_routing import resolve_role
 
             model = resolve_role(settings.llm, "chat").model
-            assert model == settings.llm.openai_model
+            assert model == active_model_spec().providers["openai"].default_model
 
             # API key should be secret (not visible in string representation)
             assert "test-key-123" not in str(settings.llm.openai_api_key)
@@ -628,7 +629,7 @@ class TestConfigurationArchitectureCompliance:
 
         # Test that each section has expected attributes
         assert hasattr(settings.server, "environment")
-        assert hasattr(settings.llm, "provider")
+        assert hasattr(settings.llm, "chat_provider")
         assert hasattr(settings.database, "redis_host")
         assert hasattr(settings.session, "timeout_minutes")
         assert hasattr(settings.security, "cors_allow_origins")
