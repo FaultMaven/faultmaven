@@ -419,10 +419,10 @@ async def test_a_da_pin_that_is_not_built_refuses_the_next_turn(env):
     ``DA_PROVIDER`` to a provider with no key, the next turn is refused with
     ``LLM_CONFIG_ERROR`` and nothing is sent: no fall-through to the router
     (#3436, R4)."""
-    from faultmaven.models.exceptions import LLMProviderError
     from faultmaven.infrastructure.llm.providers.openai_provider import (
         OpenAIProvider,
     )
+    from faultmaven.models.exceptions import LLMProviderError
     from tests.unit.core.investigation.test_milestone_engine_tool_loop import (
         _make_mock_registry,
         _make_schema_response,
