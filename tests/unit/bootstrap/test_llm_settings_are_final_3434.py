@@ -336,6 +336,23 @@ async def test_saving_the_chat_provider_in_force_keeps_its_model(cloud):
     }
 
 
+async def test_a_save_is_judged_against_the_store_not_a_lagging_replica(cloud):
+    """Another replica stored azure; this one has not reloaded and still holds
+    gemini. Its Save of azure is no switch, and a model saved for azure is the
+    chat model's (#3436)."""
+    stored = {"chat_provider": "azure", "chat_model": "gpt-6-luna-1"}
+    await llm_config_repository.set_overrides(stored)
+    assert get_settings().llm.chat_provider.value == "gemini"
+
+    await _put(primary_provider="azure")
+    assert await llm_config_repository.get_all_overrides() == stored
+
+    await _put(provider_name="azure", model="gpt-5.4-mini")
+    assert (await llm_config_repository.get_all_overrides())["chat_model"] == (
+        "gpt-5.4-mini"
+    )
+
+
 async def test_a_refused_configuration_can_be_taken_apart(cloud, capsys):
     await llm_config_repository.set_overrides(
         {"chat_provider": "openai", "chat_model": "gpt-6-luna"}

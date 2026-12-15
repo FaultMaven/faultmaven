@@ -306,9 +306,13 @@ def validate_structured_output_capacity(settings: "Settings", registry: Any) -> 
         f"model accepts the small INQUIRY schema and rejects the larger DIAGNOSIS "
         f"one, so a case would advance a few turns and then fail every remaining "
         f"turn. Use a model with a larger constrained-decoding budget (for "
-        f"{cap.provider}, gemini-3.5-flash is the documented default), or set "
-        f"STRUCTURED_OUTPUT_PROVIDER to route schema-bound calls to a different "
-        f"provider while keeping this one for chat."
+        f"{cap.provider}, gemini-3.5-flash is the documented default), or "
+        + (
+            "set DA_PROVIDER and DA_MODEL, the tool loop's route, to one."
+            if cap.source == "DA_PROVIDER"
+            else "set STRUCTURED_OUTPUT_PROVIDER to route schema-bound calls "
+            "to a different provider while keeping this one for chat."
+        )
     )
 
 
@@ -684,8 +688,7 @@ def warn_best_effort_enforcement(settings: "Settings", registry: Any) -> None:
                     "runs on, or set DA_PROVIDER to take the tool loop."
                     if so_route and role.role.startswith("investigation")
                     else "set STRUCTURED_OUTPUT_PROVIDER to route just the "
-                    "schema-bound calls to one (note: a pinned DA_PROVIDER "
-                    "takes precedence over that override on the tool path, "
-                    "so it does not compensate a best-effort DA_PROVIDER)."
+                    "schema-bound calls to one (note: it does not reach a tool "
+                    "loop that DA_PROVIDER or DA_MODEL routes elsewhere)."
                 ),
             )

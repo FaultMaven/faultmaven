@@ -103,6 +103,18 @@ async def get_config_source_map(is_cloud: bool) -> dict[str, str]:
     }
 
 
+async def stored_chat_provider() -> str:
+    """The chat provider the store names, its row else the environment's: what
+    a save is judged against, which a lagging replica may not hold (#3436)."""
+    from faultmaven.config.settings import LLMSettings
+    from faultmaven.infrastructure.persistence.llm_config_repository import (
+        get_all_overrides,
+    )
+
+    stored = (await get_all_overrides()).get("chat_provider")
+    return stored or LLMSettings().chat_provider.value
+
+
 async def apply_overrides_to_settings(settings) -> None:
     """Read overrides from DB and apply them to the LLM settings object.
 

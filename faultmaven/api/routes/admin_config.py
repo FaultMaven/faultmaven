@@ -265,12 +265,16 @@ async def update_llm_config(
         )
 
     try:
-        from faultmaven.config.llm_config_overrides import save_and_reload
+        from faultmaven.config.llm_config_overrides import (
+            save_and_reload,
+            stored_chat_provider,
+        )
         from faultmaven.config.llm_gates import LLMConfigurationRefused
 
         registry = llm_provider.registry
         valid_names = registry.get_all_provider_names()
         overrides: dict[str, str] = {}
+        chat_now = await stored_chat_provider()
 
         # Validate and collect overrides
         if request.primary_provider is not None:
@@ -284,7 +288,7 @@ async def update_llm_config(
             # is the new provider's default, where CHAT_MODEL from the
             # environment would name the old provider's model (#3436).
             overrides["chat_provider"] = request.primary_provider
-            if request.primary_provider != _settings.llm.chat_provider.value:
+            if request.primary_provider != chat_now:
                 overrides["chat_model"] = ""
 
         if request.api_key is not None and request.provider_name is not None:
@@ -308,7 +312,7 @@ async def update_llm_config(
                     status_code=422,
                     detail=f"Unknown provider: '{request.provider_name}'",
                 )
-            chat_after = request.primary_provider or _settings.llm.chat_provider.value
+            chat_after = request.primary_provider or chat_now
             if request.provider_name != chat_after:
                 raise HTTPException(
                     status_code=422,

@@ -571,7 +571,14 @@ class TestUpdateLLMConfig:
         """PUT tests require cloud mode since standalone is read-only."""
         mock_settings.auth.auth_mode = "oauth"
         mock_settings.is_cloud = True
-        with patch(SETTINGS_PATCH, return_value=mock_settings):
+        with (
+            patch(SETTINGS_PATCH, return_value=mock_settings),
+            patch(
+                "faultmaven.config.llm_config_overrides.stored_chat_provider",
+                new_callable=AsyncMock,
+                return_value=mock_settings.llm.chat_provider.value,
+            ),
+        ):
             yield
 
     @pytest.mark.asyncio
