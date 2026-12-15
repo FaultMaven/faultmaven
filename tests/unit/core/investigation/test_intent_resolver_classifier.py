@@ -134,8 +134,8 @@ class TestClassifierSettingsResolution:
         routers whose route() lacks the parameter (integration test doubles,
         custom LLM_ROUTER_CLASS implementations) must keep working.
 
-        Unset is passed explicitly: the key SHIPS pinned to gemini, and this
-        test is about the shape of the call when an operator comments it out.
+        Unset is also the shipped default (#3436, R4); it is passed
+        explicitly so the test does not depend on that.
         """
         production_shaped_settings.llm = LLMSettings(classifier_provider=None)
         router = _router_returning("none")
@@ -146,18 +146,17 @@ class TestClassifierSettingsResolution:
         assert "provider_override" not in router.route.await_args.kwargs
 
     @pytest.mark.asyncio
-    async def test_shipped_pin_sends_gemini_as_override(
+    async def test_shipped_default_follows_the_chat_provider(
         self, production_shaped_settings
     ):
-        """Conversely, the shipped default DOES route the classifier to gemini
-        even though CHAT_PROVIDER is openai here — the pin is static."""
+        """No classifier pin ships (#3436, R4): with CHAT_PROVIDER=openai and
+        nothing else set, the classifier is sent to the anchor, no override."""
         router = _router_returning("none")
         await IntentResolver(router)._classify(
             "whatever", CHOICES, redaction_ctx=disabled_redaction()
         )
 
-        assert router.route.await_args.kwargs["provider_override"] == "gemini"
-        assert router.route.await_args.kwargs["model"] == "gemini-3.5-flash-lite"
+        assert "provider_override" not in router.route.await_args.kwargs
 
     @pytest.mark.asyncio
     async def test_classifier_provider_reaches_router_as_override(

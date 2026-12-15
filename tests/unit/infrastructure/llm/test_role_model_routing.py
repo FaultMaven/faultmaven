@@ -102,27 +102,22 @@ def _pin(settings, role):
 @pytest.mark.llm
 class TestExplicitRoleProvider:
     def test_none_for_roles_that_follow_chat_by_default(self, clean_env):
-        """da / knowledge / structured_output ship UNSET, so they follow
-        CHAT_PROVIDER — ``None`` is what tells the call site not to pass a
-        provider_override."""
+        """Every role ships UNSET (#3436, R4), so it follows CHAT_PROVIDER —
+        ``None`` is what tells the call site not to pass a provider_override."""
         settings = LLMSettings()
-        assert _pin(settings, "da") is None
-        assert _pin(settings, "knowledge") is None
-        assert _pin(settings, "structured_output") is None
-
-    def test_shipped_pins_report_their_provider(self, clean_env):
-        """classifier / synthesis / multimodal ship PINNED to gemini: they are
-        static assignments that stay put when CHAT_PROVIDER is flipped, which
-        is what makes an A/B comparison of the anchor a controlled one."""
-        settings = LLMSettings()
-        assert _pin(settings, "classifier") == "gemini"
-        assert _pin(settings, "synthesis") == "gemini"
-        assert _pin(settings, "multimodal") == "gemini"
+        for role in (
+            "da",
+            "knowledge",
+            "structured_output",
+            "classifier",
+            "synthesis",
+            "multimodal",
+        ):
+            assert _pin(settings, role) is None, role
 
     def test_explicitly_unset_pin_falls_back_to_chat(self, clean_env):
-        """The fallback MECHANISM is unchanged by the shipped pins: a role
-        provider set to None follows CHAT_PROVIDER, which is what commenting
-        the key out in .env does."""
+        """A role provider set to None follows CHAT_PROVIDER, which is what
+        commenting the key out in .env does."""
         settings = LLMSettings(classifier_provider=None)
         assert _pin(settings, "classifier") is None
 

@@ -101,8 +101,8 @@ def _sent_routes(llm: Any, getters: bool = True) -> List[Tuple[str, str, str]]:
 
 def resolve_thinking_off(llm: Any, registry: Any) -> ThinkingOffVerdict:
     """Judge every sending role. Only providers the registry built are asked:
-    a role pinned to a provider that was not built is inert, and its calls go
-    to the chain instead."""
+    a role set to a provider that was not built sends nothing (its calls
+    refuse, and startup refuses it first)."""
     return _resolve(llm, registry, "thinking_off_delivered", "thinking off")
 
 

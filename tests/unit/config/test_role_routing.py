@@ -2,11 +2,11 @@
 
 `GET /admin/llm/config` published `primary_provider` and nothing about the
 other seven roles, so the page it feeds reported a configuration omitting
-load-bearing routing: `CLASSIFIER_PROVIDER`, `SYNTHESIS_PROVIDER` and
-`MULTIMODAL_PROVIDER` ship pinned to gemini and stay put when the anchor is
-flipped, while `da`/`knowledge`/`structured_output` ship unset and move with
-it (#1206). An admin who switched the anchor to openai was shown "openai" by
-a page on which three roles still called Gemini.
+load-bearing routing: a role set to a provider of its own stays put when the
+anchor is flipped, while an unset role moves with it (#1206). An admin who
+switched the anchor to openai was shown "openai" by a page on which three
+roles still called Gemini (they then shipped pinned there; since #3436 every
+role ships unset).
 
 Pins:
   1. every role is reported, in `LLM_MODEL_TASKS` order;
@@ -18,8 +18,8 @@ Pins:
   4. provenance follows the override map rather than a hardcoded "role keys
      are never overridable", so the deferred write half of #1206 cannot make
      this lie by being added to `_ALLOWED_OVERRIDES` alone;
-  5. a pin whose provider was never initialized is reported inert — that is
-     the case where routing silently falls back to the chain.
+  5. a pin whose provider was never initialized is reported so — its calls
+     are refused (#3436, R4), and startup refuses it first.
 """
 
 import pytest
@@ -77,17 +77,15 @@ class TestEveryRoleIsReported:
         rows = resolve_role_routing(LLMSettings())
         assert [row.role for row in rows] == list(LLM_MODEL_TASKS)
 
-    def test_shipped_defaults_split_pinned_from_inherited(self, clean_env):
-        """The shipped shape, which is the one the page was misreporting."""
+    def test_shipped_defaults_inherit_every_role(self, clean_env):
+        """No role ships pinned (#3436, R4): every role but the anchor reports
+        `inherited`, and the small-output roles keep gemini's lite model."""
         rows = _rows(LLMSettings(), initialized_providers=("gemini",))
 
         pinned = {r.role for r in rows.values() if r.provider_source == SOURCE_ENV}
         inherited = {r.role for r in rows.values() if r.inherited}
-        assert pinned == {"chat", "multimodal", "synthesis", "classifier"}
-        assert inherited == {"code", "da", "knowledge", "structured_output"}
-
-        # Every role on gemini, but for two different reasons — which is
-        # exactly what one anchor field could not express.
+        assert pinned == {"chat"}
+        assert inherited == set(LLM_MODEL_TASKS) - {"chat"}
         assert {r.provider for r in rows.values()} == {"gemini"}
         assert rows["classifier"].model == "gemini-3.5-flash-lite"
         assert rows["synthesis"].model == "gemini-3.5-flash-lite"
@@ -96,6 +94,8 @@ class TestEveryRoleIsReported:
     def test_flipping_the_anchor_leaves_the_pins_put(self, clean_env):
         """The bug as reported: primary_provider says openai, three roles do not."""
         clean_env.setenv("CHAT_PROVIDER", "openai")
+        for role in ("MULTIMODAL", "SYNTHESIS", "CLASSIFIER"):
+            clean_env.setenv(f"{role}_PROVIDER", "gemini")
         rows = _rows(LLMSettings(), initialized_providers=("gemini", "openai"))
 
         assert [
@@ -148,6 +148,7 @@ class TestModelProvenance:
 class TestProvenance:
     def test_each_role_names_the_key_that_decided_it(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "openai")
+        clean_env.setenv("CLASSIFIER_PROVIDER", "gemini")
         rows = _rows(LLMSettings())
         assert rows["classifier"].provider_key == "CLASSIFIER_PROVIDER"
         assert rows["structured_output"].provider_key == "CHAT_PROVIDER"
@@ -171,13 +172,14 @@ class TestProvenance:
 
     def test_overridden_base_model_is_reported_on_every_role_using_it(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "openai")
+        clean_env.setenv("CLASSIFIER_PROVIDER", "gemini")
         llm = LLMSettings()
         object.__setattr__(llm, "openai_model", "gpt-5.4-mini")
         rows = _rows(llm, config_sources={"openai_model": SOURCE_OVERRIDE})
 
         assert rows["chat"].model_source == SOURCE_OVERRIDE
         assert rows["da"].model_source == SOURCE_OVERRIDE
-        # The gemini pins are untouched by an openai override.
+        # A gemini pin is untouched by an openai override.
         assert rows["classifier"].model_source == SOURCE_ENV
 
     def test_role_provenance_follows_the_allowlist_not_a_hardcoded_answer(
@@ -191,6 +193,7 @@ class TestProvenance:
 
         assert "classifier_provider" not in _ALLOWED_OVERRIDES
 
+        clean_env.setenv("CLASSIFIER_PROVIDER", "gemini")
         rows = _rows(
             LLMSettings(),
             config_sources={"classifier_provider": SOURCE_OVERRIDE},
@@ -208,14 +211,14 @@ class TestProvenance:
 @pytest.mark.unit
 @pytest.mark.llm
 class TestInertPinsAreReportedInert:
-    """`route_request` honours a `provider_override` only when that provider
-    is in `self._providers`; otherwise it warns and falls back to the normal
-    chain. Publishing a pin without saying it is unreachable would restate
-    the issue's own failure — a configured value where the effective one
-    differs."""
+    """`route_request` refuses a `provider_override` naming a provider not in
+    `self._providers` (#3436, R4). Publishing a pin without saying it is
+    unreachable would hide why that role's calls are refused."""
 
     def test_pin_without_a_credential_is_not_initialized(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "openai")
+        for role in ("MULTIMODAL", "SYNTHESIS", "CLASSIFIER"):
+            clean_env.setenv(f"{role}_PROVIDER", "gemini")
         rows = _rows(LLMSettings(), initialized_providers=("openai",))
 
         assert rows["chat"].provider_initialized is True
@@ -229,6 +232,7 @@ class TestInertPinsAreReportedInert:
         keying this on the chain would report every shipped pin as broken in
         strict mode."""
         clean_env.setenv("CHAT_PROVIDER", "openai")
+        clean_env.setenv("CLASSIFIER_PROVIDER", "gemini")
         rows = _rows(LLMSettings(), initialized_providers=("openai", "gemini"))
         assert rows["classifier"].provider_initialized is True
 

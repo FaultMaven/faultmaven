@@ -171,9 +171,9 @@ async def get_llm_config(
         config_sources = await get_config_source_map(is_cloud)
 
         # Per-role routing (#1206). `primary_provider` above is the anchor and
-        # describes only the roles that follow it: classifier/synthesis/
-        # multimodal ship pinned elsewhere and stay put when the anchor moves,
-        # so a page carrying the anchor alone omits load-bearing routing.
+        # describes only the roles that follow it: a role set to a provider of
+        # its own stays put when the anchor moves, so a page carrying the
+        # anchor alone omits load-bearing routing.
         # `provider_status` (not the fallback chain) is the reachability
         # question, because that is the set `route_request` checks a
         # provider_override against — a pinned role is legitimately off-chain.

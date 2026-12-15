@@ -61,9 +61,9 @@ When the last turn offered choices with intent metadata and the user types a sho
 
 ### P4: Cheap and fast classifier, only when needed
 
-The classifier runs only when: (a) the last turn had DECIDE suggestions with intent metadata, (b) the user typed text instead of clicking, and (c) the message is short (under 200 characters). Long messages are almost always conversational. The classifier uses `CLASSIFIER_PROVIDER`, which ships pinned to `gemini` on
-`gemini-3.5-flash-lite` — fast and cheap, and a static pin, so it stays put
-when `CHAT_PROVIDER` changes.
+The classifier runs only when: (a) the last turn had DECIDE suggestions with intent metadata, (b) the user typed text instead of clicking, and (c) the message is short (under 200 characters). Long messages are almost always conversational. The classifier uses `CLASSIFIER_PROVIDER`, which ships unset and follows
+`CHAT_PROVIDER`; on gemini it runs `gemini-3.5-flash-lite`, fast and cheap.
+Set it to keep the classifier put when `CHAT_PROVIDER` changes.
 
 ### P5: Default to conversation
 

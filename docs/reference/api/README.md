@@ -6059,10 +6059,10 @@ Individual LLM provider status for dashboard display.
 
 Resolved routing for one capability role.
 
-``primary_provider`` alone does not describe what is running: three roles
-ship pinned to a provider of their own and stay put when the anchor moves,
-and the rest ship unset and follow it. A page showing only the anchor
-reports a configuration that omits load-bearing routing (#1206).
+``primary_provider`` alone does not describe what is running: a role set to
+a provider of its own stays put when the anchor moves, and an unset role
+follows it. A page showing only the anchor reports a configuration that
+omits load-bearing routing (#1206).
 
 **Properties:**
 
@@ -6071,7 +6071,7 @@ reports a configuration that omits load-bearing routing (#1206).
 - `model_listed` (object, required) — The model is in its provider's list in the model spec file. False: not listed on a closed catalogue. Null: no model, or an open catalogue (azure, openrouter, local) that does not list it, so nothing was checked
 - `model_source` (string, required) — Where the model came from: 'env-default', 'admin-override', or 'unset' (no model configured for this provider)
 - `provider` (string, required) — Provider this role's calls are routed to
-- `provider_initialized` (boolean, required) — The named provider was built by the registry. False means its credential is missing, the routing is inert, and this role's calls fall back to fallback_chain
+- `provider_initialized` (boolean, required) — The named provider was built by the registry. False means its credential or configuration is missing: a sending role's calls are refused, never sent to another provider, and startup refuses it
 - `provider_key` (string, required) — Environment key carrying the provider decision, e.g. CLASSIFIER_PROVIDER
 - `provider_source` (string, required) — Where the provider came from: 'env-default' (this role's own key is set), 'admin-override' (dashboard-written), or 'inherited' (no role key — follows CHAT_PROVIDER and moves with it)
 - `role` (string, required) — Capability role: chat, multimodal, synthesis, classifier, code, da, knowledge, structured_output

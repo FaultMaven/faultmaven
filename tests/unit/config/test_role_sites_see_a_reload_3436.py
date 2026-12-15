@@ -116,7 +116,7 @@ async def test_intent_classifier(env):
         await resolver._classify("x", choices, redaction_ctx=disabled_redaction())
         return _route(router.route.await_args.kwargs)
 
-    assert (await send())[0] == "gemini"
+    assert (await send())[0] is None, "an unset role follows the anchor"
     await _reload(env, **CLASSIFIER_MOVED)
     assert await send() == ("openai", "o-cls")
 
@@ -144,8 +144,8 @@ async def test_out_of_band_triage_and_answer(env):
         )
         return _route(router.route.await_args_list[-1].kwargs)
 
-    assert (await send_triage())[0] == "gemini"
-    assert (await send_answer())[0] == "gemini"
+    assert (await send_triage())[0] is None, "an unset role follows the anchor"
+    assert (await send_answer())[0] is None
     await _reload(env, SYNTHESIS_PROVIDER="anthropic", **CLASSIFIER_MOVED)
     assert await send_triage() == ("openai", "o-cls")
     assert await send_answer() == ("anthropic", "claude-sonnet-4-6")
@@ -178,7 +178,7 @@ async def test_document_synthesis(env):
         )
         return _route(router.route.await_args.kwargs)
 
-    assert (await send())[0] == "gemini"
+    assert (await send())[0] is None, "an unset role follows the anchor"
     await _reload(env, SYNTHESIS_PROVIDER="anthropic")
     assert await send() == ("anthropic", "claude-sonnet-4-6")
 
@@ -227,7 +227,7 @@ async def test_document_conversion_stages(env, tmp_path, monkeypatch):
         return dict(router.routes)
 
     before = await convert("before")
-    assert before["triage"][0] == "gemini"
+    assert before["triage"][0] is None, "an unset role follows the anchor"
     assert before["analysis"] == (None, "gemini-3.8-flash")
     await _reload(env, KNOWLEDGE_PROVIDER="openai", **CLASSIFIER_MOVED)
     after = await convert("after")
@@ -260,33 +260,6 @@ async def test_the_da_target_follows_a_reload(env):
 
     await _reload(env, DA_PROVIDER=None)
     assert resolve_da_target() == (None, None)
-
-
-async def test_an_unavailable_da_provider_is_warned_again_after_it_recovers(
-    env, caplog
-):
-    """Warned once while it stays unavailable, and again when it fails after
-    a recovery: a reload that fixes the key re-arms the warning."""
-    from faultmaven.container.providers import infrastructure
-
-    env.setattr(infrastructure, "_UNAVAILABLE_DA_WARNED", set())
-    env.delenv("GROQ_API_KEY", raising=False)
-    await _reload(env, DA_PROVIDER="groq")
-
-    def warnings():
-        return [
-            r for r in caplog.records if "DA provider 'groq' not available" in r.message
-        ]
-
-    caplog.set_level("WARNING")
-    resolve_da_target()
-    resolve_da_target()
-    assert len(warnings()) == 1
-    await _reload(env, GROQ_API_KEY="q-key")
-    assert resolve_da_target()[0] is not None
-    await _reload(env, GROQ_API_KEY=None)
-    resolve_da_target()
-    assert len(warnings()) == 2
 
 
 async def test_a_turn_keeps_the_target_it_started_with(env):
@@ -441,13 +414,15 @@ async def test_the_tool_loop_through_the_router(env):
     assert _route(router.route.call_args.kwargs) == ("anthropic", "claude-sonnet-4-6")
 
 
-async def test_a_da_pin_that_is_not_built_sends_through_the_router(env):
+async def test_a_da_pin_that_is_not_built_refuses_the_next_turn(env):
     """A turn on a built DA provider sends to it; after a reload pins
-    ``DA_PROVIDER`` to a provider with no key, the next turn sends through the
-    router (the fall-through part b removes)."""
+    ``DA_PROVIDER`` to a provider with no key, the next turn is refused with
+    ``LLM_CONFIG_ERROR`` and nothing is sent: no fall-through to the router
+    (#3436, R4)."""
     from faultmaven.infrastructure.llm.providers.openai_provider import (
         OpenAIProvider,
     )
+    from faultmaven.models.exceptions import LLMProviderError
     from tests.unit.core.investigation.test_milestone_engine_tool_loop import (
         _make_mock_registry,
         _make_schema_response,
@@ -481,9 +456,10 @@ async def test_a_da_pin_that_is_not_built_sends_through_the_router(env):
         router.route.assert_not_called()
 
         await _reload(env, DA_PROVIDER="groq")
-        await engine.process_turn(case, "hi", redaction_ctx=disabled_redaction())
+        with pytest.raises(LLMProviderError, match="DA_PROVIDER='groq'"):
+            await engine.process_turn(case, "hi", redaction_ctx=disabled_redaction())
     assert len(bodies) == 1
-    router.route.assert_called()
+    router.route.assert_not_called()
 
 
 def _pinned_router(capable: dict):

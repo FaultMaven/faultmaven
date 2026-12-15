@@ -83,8 +83,8 @@ def resolve_da_target() -> tuple[Any | None, str | None]:
     engine calls it once per turn and a reload reaches the next turn (#3436).
     Only DA_PROVIDER activates it; otherwise (None, None) — the tool loop uses
     the LLM router: the STRUCTURED_OUTPUT_PROVIDER model when that is set, else
-    the chat provider's base model. A DA provider that is not available also
-    gives (None, None), warned once per provider name.
+    the chat provider's base model. A DA provider the registry did not build
+    raises: its turns never fall through to the router (R4).
     """
     from faultmaven.config.role_routing import resolve_role
     from faultmaven.config.settings import get_settings
@@ -96,22 +96,16 @@ def resolve_da_target() -> tuple[Any | None, str | None]:
         return None, None
 
     provider = get_registry().get_provider(route.provider)
-    if provider and provider.is_available():
-        _UNAVAILABLE_DA_WARNED.discard(route.provider)  # warn again if it fails again
-        return provider, route.model
+    if provider is None:
+        from faultmaven.exceptions import LLM_CONFIG_ERROR
+        from faultmaven.models.exceptions import LLMProviderError
 
-    if route.provider not in _UNAVAILABLE_DA_WARNED:
-        _UNAVAILABLE_DA_WARNED.add(route.provider)
-        logger.warning(
-            "DA provider '%s' not available; DA turns will use default router",
-            route.provider,
+        raise LLMProviderError(
+            f"DA_PROVIDER={route.provider!r} was not built (its credential or "
+            "configuration is missing); DA turns are not sent elsewhere.",
+            error_code=LLM_CONFIG_ERROR,
         )
-    return None, None
-
-
-#: DA provider names already warned as unavailable, so a per-turn resolve
-#: warns once per name rather than every turn.
-_UNAVAILABLE_DA_WARNED: set[str] = set()
+    return provider, route.model
 
 
 def create_data_classifier() -> Any:

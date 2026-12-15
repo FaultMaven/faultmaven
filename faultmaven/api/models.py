@@ -200,10 +200,10 @@ class LLMProviderDetail(BaseModel):
 class LLMRoleRouting(BaseModel):
     """Resolved routing for one capability role.
 
-    ``primary_provider`` alone does not describe what is running: three roles
-    ship pinned to a provider of their own and stay put when the anchor moves,
-    and the rest ship unset and follow it. A page showing only the anchor
-    reports a configuration that omits load-bearing routing (#1206).
+    ``primary_provider`` alone does not describe what is running: a role set to
+    a provider of its own stays put when the anchor moves, and an unset role
+    follows it. A page showing only the anchor reports a configuration that
+    omits load-bearing routing (#1206).
     """
 
     model_config = ConfigDict(protected_namespaces=())
@@ -247,8 +247,8 @@ class LLMRoleRouting(BaseModel):
     provider_initialized: bool = Field(
         description=(
             "The named provider was built by the registry. False means its "
-            "credential is missing, the routing is inert, and this role's "
-            "calls fall back to fallback_chain"
+            "credential or configuration is missing: a sending role's calls are "
+            "refused, never sent to another provider, and startup refuses it"
         )
     )
     model_listed: Optional[bool] = Field(

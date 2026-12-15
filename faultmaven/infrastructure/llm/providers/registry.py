@@ -684,9 +684,8 @@ class ProviderRegistry:
         # strict mode the chain is one provider, so a role pinned anywhere else
         # matched no state, was skipped, and the loop fell out to "All
         # providers failed with no error details" — a hard failure with no
-        # attempt made and nothing naming the cause. Reachable from the shipped
-        # defaults the moment CHAT_PROVIDER is flipped for a comparison, since
-        # classifier/synthesis/multimodal stay pinned to gemini.
+        # attempt made and nothing naming the cause. Reachable whenever a role
+        # is set to a provider other than CHAT_PROVIDER.
         #
         # Chain membership still governs FALLBACK: _get_routing_order builds
         # from _fallback_chain, so an off-chain provider is reachable only when
@@ -915,24 +914,29 @@ class ProviderRegistry:
         # retry logic and must see the raw response to decide what to do.
         skip_confidence_check = bool(kwargs.get("tools"))
 
-        # Determine routing order. provider_override (when set AND that
-        # provider is initialized) bypasses the normal fallback chain so
-        # capability-specific calls land deterministically on the
-        # requested provider — no silent drift to CHAT_PROVIDER if the
-        # override target is healthy.
-        if provider_override and provider_override in self._providers:
+        # Determine routing order. provider_override bypasses the fallback
+        # chain so a role's calls land on its provider and nowhere else; one
+        # the registry did not build refuses rather than drifting to the
+        # chain (#3436, R4). Startup and a save refuse that configuration
+        # first (``validate_role_providers``).
+        if provider_override:
+            if provider_override not in self._providers:
+                from faultmaven.exceptions import LLM_CONFIG_ERROR
+                from faultmaven.models.exceptions import LLMProviderError
+
+                raise LLMProviderError(
+                    f"Provider '{provider_override}' was requested for this "
+                    "call but was not built (its credential or configuration "
+                    "is missing); the call is not sent to another provider.",
+                    error_code=LLM_CONFIG_ERROR,
+                    context={"provider_override": provider_override},
+                )
             routing_order = [provider_override]
             self.logger.info(
                 f"🎯 Provider override: routing this call exclusively through "
                 f"'{provider_override}' (no fallback chain)"
             )
         else:
-            if provider_override:
-                self.logger.warning(
-                    f"⚠️ Provider override '{provider_override}' requested but "
-                    f"not initialized (no API key?) — falling back to normal "
-                    f"routing chain"
-                )
             # Get health-aware routing order
             routing_order = self._get_routing_order()
 

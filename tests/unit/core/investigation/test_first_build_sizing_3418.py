@@ -307,44 +307,6 @@ async def test_the_tool_loop_without_a_da_provider_refuses_a_head_its_window_can
         await _tool_loop(monkeypatch, tool_engine, base)
 
 
-async def test_a_da_provider_that_did_not_start_is_sized_as_the_router_route(
-    monkeypatch, tool_engine
-):
-    """``DA_PROVIDER`` set but unavailable resolves no DA provider, and the
-    loop sends through the router: it is sized for the router's route, never
-    for the DA setting.
-
-    The registry is this test's own, holding no provider: the process-wide
-    one is whatever an earlier test in the worker built, and one that built
-    openai made this pass or fail by test order."""
-    from faultmaven.container.providers.infrastructure import resolve_da_target
-    from faultmaven.infrastructure.llm.providers import registry
-
-    monkeypatch.setattr(
-        registry,
-        "get_registry",
-        lambda: SimpleNamespace(get_provider=lambda name: None),
-    )
-    _route(
-        monkeypatch,
-        LLMProvider.ANTHROPIC,
-        da=LLMProvider.OPENAI,
-        anthropic_model=CLAUDE,
-    )
-    tool_engine.deps.da_target = resolve_da_target
-    assert resolve_da_target() == (None, None)
-    seen: list = []
-    real = tool_engine.generator._resolve_tool_loop_budget
-
-    def spy(provider_name, *, model_name):
-        seen.append((provider_name, model_name))
-        return real(provider_name, model_name=model_name)
-
-    monkeypatch.setattr(tool_engine.generator, "_resolve_tool_loop_budget", spy)
-    await _tool_loop(monkeypatch, tool_engine, "BASE")
-    assert seen == [("anthropic", CLAUDE)]
-
-
 # --- the terminal Q&A build ---------------------------------------------------
 
 

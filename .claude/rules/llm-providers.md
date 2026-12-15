@@ -49,12 +49,13 @@ The table's default-model column and `.env.example` show each default;
 
 ## Capability roles
 
-The shipped defaults are Gemini-anchored: `CHAT_PROVIDER=gemini` with
-`GEMINI_MODEL=gemini-3.8-flash`, and `classifier`/`synthesis`/`multimodal`
-pinned to gemini (the two small-output roles on `gemini-3.5-flash-lite`).
-`da`/`knowledge`/`structured_output` ship unset, so they follow
-`CHAT_PROVIDER` — flipping the anchor moves them and leaves the pins put,
-which is what makes an A/B comparison of the anchor a controlled one.
+The shipped default is `CHAT_PROVIDER=gemini` with
+`GEMINI_MODEL=gemini-3.8-flash`. Every role ships unset and follows
+`CHAT_PROVIDER` (#3436, R4); on gemini the two small-output roles run
+`gemini-3.5-flash-lite`. A role set to a provider of its own stays put when the
+anchor moves. Startup and a save refuse a sending role whose provider lacks
+what it needs or was not built (`validate_role_providers`), and a call naming an
+unbuilt provider raises `LLM_CONFIG_ERROR`: no call falls through to the chain.
 
 Any role can be reassigned:
 
@@ -79,7 +80,7 @@ a reload mid-turn reaches the next turn
 `GET /admin/llm/config` reports `role_routing` — the resolved (provider, model)
 for every role with its provenance (#1206): which env key decided it, whether
 the provider was set for that role or `inherited`, whether it is actually
-initialized (an uncredentialed pin is inert and falls back to the chain), and
+initialized (a role on an unbuilt provider is refused, never rerouted), and
 whether the model is in its provider's list in the model spec file
 (`model_listed`; a model a closed catalogue does not list is warned at startup
 and reported by `llm_models_listed` on `GET /admin/config/status`, never
@@ -475,7 +476,7 @@ transformations of supplied context rather than reasoning over candidates, so
 they ask for *less* and can never lift a starvation guard. `document_qa_tool`
 declares the intent specifically so its cap is tier-independent: the shape
 default caps thinking only on the 3.7+ surface, so on the shipped
-`gemini-3.5-flash-lite` synthesis pin that plain call would otherwise run
+`gemini-3.5-flash-lite` synthesis model that plain call would otherwise run
 uncapped.
 
 The `INFERENCE` site is the one call that asks for *more*, and it is a

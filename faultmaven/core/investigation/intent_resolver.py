@@ -220,8 +220,7 @@ class IntentResolver:
             from faultmaven.config.settings import get_settings
 
             # The classifier's model, landed on CLASSIFIER_PROVIDER when one is
-            # set (it ships pinned, so a router used here must accept
-            # ``provider_override``).
+            # set (a router used here must accept ``provider_override``).
             route_kwargs = resolve_role(get_settings().llm, "classifier").route_kwargs()
 
             response = await route_model_call(

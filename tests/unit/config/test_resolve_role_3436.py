@@ -56,18 +56,23 @@ LITE = "gemini-3.5-flash-lite"
 
 #: (shape, role, (provider, model, provider_field, model_field)).
 CASES = [
-    # Shipped defaults: three roles pinned to gemini, the rest follow chat.
+    # Shipped defaults: no role is pinned, every role follows chat (R4).
     ({}, "chat", ("gemini", "g-base", "provider", "gemini_model")),
     (
         {},
         "classifier",
-        ("gemini", LITE, "classifier_provider", "gemini_classifier_model"),
+        ("gemini", LITE, "provider", "gemini_classifier_model"),
     ),
     ({}, "knowledge", ("gemini", "g-base", "provider", "gemini_model")),
     ({}, "da", ("gemini", "g-base", "provider", "gemini_model")),
-    # The anchor moves the unset roles and leaves the pins put.
+    # The anchor moves the unset roles and leaves a set one put.
     (
         {"CHAT_PROVIDER": "openai"},
+        "synthesis",
+        ("openai", "o-base", "provider", "openai_model"),
+    ),
+    (
+        {"CHAT_PROVIDER": "openai", "SYNTHESIS_PROVIDER": "gemini"},
         "synthesis",
         ("gemini", LITE, "synthesis_provider", "gemini_synthesis_model"),
     ),
@@ -159,7 +164,7 @@ def test_resolve_role(env, shape, role, expected):
     "shape,role,kwargs",
     [
         ({}, "chat", {}),
-        ({}, "classifier", {"model": LITE, "provider_override": "gemini"}),
+        ({}, "classifier", {"model": LITE}),
         ({"CHAT_PROVIDER": "openai"}, "knowledge", {"model": "o-base"}),
         ({}, "structured_output", {}),
         ({}, "da", {}),
@@ -174,7 +179,7 @@ def test_resolve_role(env, shape, role, expected):
             {"provider_override": "anthropic", "model": "a-base"},
         ),
         (
-            {"CHAT_PROVIDER": "local"},
+            {"CHAT_PROVIDER": "local", "CLASSIFIER_PROVIDER": "gemini"},
             "classifier",
             {"model": LITE, "provider_override": "gemini"},
         ),

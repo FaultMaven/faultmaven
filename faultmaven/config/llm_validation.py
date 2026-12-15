@@ -123,3 +123,35 @@ def validate_llm_provider_credentials(settings: "Settings") -> None:
             "is missing or empty. See .env.example section 1."
         )
     logger.info("✅ LLM provider '%s' configured (%s set)", provider, env_name)
+
+
+#: The roles that send with a provider of their own; chat is judged above.
+_SENDING_ROLES = ("classifier", "synthesis", "knowledge", "da", "structured_output")
+
+
+def validate_role_providers(settings: "Settings", registry) -> None:
+    """Refuse a role set to a provider that cannot run (#3436, R4).
+
+    A role whose own ``<ROLE>_PROVIDER`` is set sends there and nowhere else:
+    a provider missing what it needs, or one the registry did not build, would
+    otherwise fail every call of that role. Raises ``ValueError``.
+    """
+    from faultmaven.config.role_routing import resolve_role
+
+    for role in _SENDING_ROLES:
+        route = resolve_role(settings.llm, role)
+        if route.provider_field != f"{role}_provider":
+            continue
+        variable = route.provider_field.upper()
+        missing = missing_required_vars(settings.llm, route.provider)
+        if missing:
+            raise ValueError(
+                f"{variable}={route.provider!r} requires {', '.join(missing)}, "
+                "which is missing or empty; set it, or unset "
+                f"{variable} to follow CHAT_PROVIDER."
+            )
+        if registry.get_provider(route.provider) is None:
+            raise ValueError(
+                f"{variable}={route.provider!r} names a provider that was not "
+                f"built; unset {variable} to follow CHAT_PROVIDER."
+            )

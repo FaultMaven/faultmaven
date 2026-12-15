@@ -353,6 +353,16 @@ async def _direct(target: Target, make_session, prompt, kwargs) -> list:
     return _requests_sent(session)
 
 
+def _serve_the_override(registry, provider, kwargs) -> None:
+    """Build ``provider`` under the sentinel ``provider_override`` name too: a
+    named provider the registry did not build refuses the call (#3436, R4), and
+    what is pinned here is that the name, once routed on, reaches no request."""
+    name = kwargs.get("provider_override")
+    if name:
+        registry._providers[name] = provider
+        registry._provider_states[name] = ProviderState(name=name)
+
+
 async def _routed(target: Target, make_session, kwargs) -> list:
     """A real ``LLMRouter`` -> real ``ProviderRegistry`` -> the real adapter,
     with the call's content minted."""
@@ -362,6 +372,7 @@ async def _routed(target: Target, make_session, kwargs) -> list:
     registry._providers = {target.provider: provider}
     registry._fallback_chain = [target.provider]
     registry._provider_states = {target.provider: ProviderState(name=target.provider)}
+    _serve_the_override(registry, provider, kwargs)
     registry._initialized = True  # skip environment-based lazy init
     session = _session_for(target, make_session)
     with patch(
@@ -820,6 +831,7 @@ async def test_a_routed_call_never_hands_the_provider_a_router_consumed_keyword(
     registry._providers = {"recording": provider}
     registry._fallback_chain = ["recording"]
     registry._provider_states = {"recording": ProviderState(name="recording")}
+    _serve_the_override(registry, provider, _every_route_keyword())
     registry._initialized = True
     with (
         patch(

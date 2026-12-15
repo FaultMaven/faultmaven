@@ -222,8 +222,8 @@ def mock_settings():
     # auto-created MagicMock attribute is a truthy object, so an unset fixture
     # would not merely leave a gap — it would MANUFACTURE a per-task model
     # override on every provider and every role, and then fail the response
-    # model's `str` on it. The shape modelled is the SHIPPED one: an anchor
-    # plus three roles pinned to gemini, which is the configuration the
+    # model's `str` on it. The shape modelled is an anchor plus three roles
+    # pinned to gemini (the defaults before #3436), the configuration the
     # endpoint was reporting as one provider.
     pins = {"multimodal": "gemini", "synthesis": "gemini", "classifier": "gemini"}
     for role in LLM_MODEL_TASKS[1:]:

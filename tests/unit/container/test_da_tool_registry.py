@@ -298,8 +298,14 @@ class TestCreateDaProvider:
         assert provider is None
         assert model is None
 
-    def test_returns_none_when_provider_unavailable(self):
-        """Returns (None, None) when configured provider is not available."""
+    def test_raises_when_provider_not_built(self):
+        """A DA provider the registry did not build refuses the turn with
+        LLM_CONFIG_ERROR: it never falls through to the router (#3436, R4).
+        The registry keeps only providers whose ``is_available()`` held when
+        built, so a built provider is an available one."""
+        from faultmaven.exceptions import LLM_CONFIG_ERROR
+        from faultmaven.models.exceptions import LLMProviderError
+
         mock_registry = MagicMock()
         mock_registry.get_provider.return_value = None
 
@@ -312,30 +318,8 @@ class TestCreateDaProvider:
                 "faultmaven.config.settings.get_settings",
                 return_value=_mock_settings("anthropic"),
             ),
+            pytest.raises(LLMProviderError, match="DA_PROVIDER='anthropic'") as raised,
         ):
-            provider, model = resolve_da_target()
+            resolve_da_target()
 
-        assert provider is None
-        assert model is None
-
-    def test_returns_none_when_provider_not_available(self):
-        """Returns (None, None) when provider exists but is_available() is False."""
-        anthropic = _make_mock_provider("anthropic", available=False)
-
-        mock_registry = MagicMock()
-        mock_registry.get_provider.return_value = anthropic
-
-        with (
-            patch(
-                "faultmaven.infrastructure.llm.providers.registry.get_registry",
-                return_value=mock_registry,
-            ),
-            patch(
-                "faultmaven.config.settings.get_settings",
-                return_value=_mock_settings("anthropic"),
-            ),
-        ):
-            provider, model = resolve_da_target()
-
-        assert provider is None
-        assert model is None
+        assert raised.value.error_code == LLM_CONFIG_ERROR
