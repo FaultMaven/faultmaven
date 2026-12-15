@@ -1,8 +1,8 @@
 """IntentResolver's LLM tier must resolve its settings the way production does.
 
 Regression: `_classify` called ``settings.get_classifier_model()`` on the
-top-level ``FaultMavenSettings`` — which has no such attribute (the getter
-lives on ``LLMSettings``). The resulting AttributeError was swallowed by the
+top-level ``FaultMavenSettings`` — which had no such attribute (the getter
+lived on ``LLMSettings``). The resulting AttributeError was swallowed by the
 blanket "classifier failure → safe fallback" except, so the LLM tier of the
 resolver had NEVER run in production: every typed response that missed the
 exact-match tier silently fell through to conversation. Unit tests didn't

@@ -626,7 +626,7 @@ def test_chat_row_judged_by_base_model_not_the_dead_chat_task_model():
         provider_name="fireworks", model="deepseek-v4-flash"
     )
     # A per-task "chat" model the check must ignore, reporting the opposite class.
-    settings.llm.get_model = lambda task="chat": "gpt-5.4-mini"
+    settings.llm.fireworks_chat_model = "gpt-5.4-mini"
     registry = _PerProviderRegistry(
         {
             "fireworks": _ByModelEnforcementProvider(

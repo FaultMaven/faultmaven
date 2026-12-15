@@ -89,14 +89,12 @@ history_tokens = estimate_tokens(
     model=resolve_role(settings.llm, "chat").model,
 )
 
-# Check against budget
-if history_tokens > settings.thresholds.max_conversation_tokens:
+# Check against the prompt budget
+budget = settings.model_context.prompt_target_tokens
+if history_tokens > budget:
     # Truncate or summarize
-    logger.warning(
-        f"Conversation history exceeds budget: {history_tokens} > "
-        f"{settings.thresholds.max_conversation_tokens}"
-    )
-    conversation_history = truncate_history(conversation_history, max_tokens)
+    logger.warning(f"Conversation history exceeds budget: {history_tokens} > {budget}")
+    conversation_history = truncate_history(conversation_history, budget)
 ```
 
 ### Real-World Example: Intelligent Query Processor
@@ -480,9 +478,8 @@ from faultmaven.config.settings import get_settings
 
 settings = get_settings()
 
-# Access token budgets
-max_tokens = settings.thresholds.max_conversation_tokens
-context_budget = settings.thresholds.context_token_budget
+# Access the prompt budget
+prompt_target = settings.model_context.prompt_target_tokens
 
 # Access LLM configuration
 provider = settings.llm.provider
