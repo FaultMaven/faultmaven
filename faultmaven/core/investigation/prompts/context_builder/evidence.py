@@ -807,7 +807,6 @@ def _render_orphan_file_block(
     *,
     fence: PromptFence,
     given: GivenTools,
-    cited: bool = False,
 ) -> str:
     """Render one orphan ``UploadedFile`` as an ``<uploaded_file>`` block.
 
@@ -875,27 +874,6 @@ def _render_orphan_file_block(
         f"{_file_backed_attr(uf)}",
     )
     entry += "\n"
-    if cited:
-        # A re-submitted file Evidence rows already cite (#3431): the element
-        # says this turn carried it, and its content stays with those rows.
-        entry += (
-            fence.element(
-                "file_extract",
-                (
-                    "[Its content is with the evidence rows that cite it, as "
-                    "budget allows; use search_file with the file_id above to "
-                    "read it.]"
-                    if readable
-                    else "[Its content is with the evidence rows that cite it, "
-                    "as budget allows.]"
-                ),
-                indent="    ",
-                inline=True,
-            )
-            + "\n"
-        )
-        entry += "  " + fence.close("uploaded_file") + "\n"
-        return entry
     if summary_only:
         # Degraded render: file present + addressable, full index omitted.
         entry += (
@@ -1123,7 +1101,6 @@ def _render_files_fitted(
     measure: Callable[[str], int],
     *,
     one_in_full: bool,
-    cited: frozenset = frozenset(),
 ) -> Tuple[str, list, int]:
     """Render *files* as ``<uploaded_file>`` elements, in their order, into
     *room* tokens, never past *limit* (INV-EC-1b, #3252). Returns the render,
@@ -1135,31 +1112,23 @@ def _render_files_fitted(
     is costed first, and a full render costs what it adds over its own stub.
     With *one_in_full* (this turn's files), one is in full even past *room*,
     the smallest, while it fits *limit*. A file minted this turn has the
-    first claim, ahead of a byte-identical re-submission (#3431). A file in
-    *cited* renders only as the reference saying its Evidence rows carry it. Stubs are kept in order while they
+    first claim, ahead of a byte-identical re-submission (#3431). Stubs are kept in order while they
     fit *limit*; the rest are left out, for the omission marker to name.
     *limit* None is no limit.
     """
-    renders = []
-    for uf in files:
-        if str(uf.file_id) in cited:
-            ref = _render_orphan_file_block(
-                uf, current_turn, fence=fence, given=given, cited=True
-            )
-            renders.append((ref, ref))
-            continue
-        renders.append(
-            (
-                _render_orphan_file_block(uf, current_turn, fence=fence, given=given),
-                _render_orphan_file_block(
-                    uf,
-                    current_turn,
-                    summary_only=True,
-                    fence=fence,
-                    given=given,
-                ),
-            )
+    renders = [
+        (
+            _render_orphan_file_block(uf, current_turn, fence=fence, given=given),
+            _render_orphan_file_block(
+                uf,
+                current_turn,
+                summary_only=True,
+                fence=fence,
+                given=given,
+            ),
         )
+        for uf in files
+    ]
     stubs = [measure(stub) for _, stub in renders]
     kept = len(renders)
     if limit is not None:
@@ -1200,7 +1169,6 @@ def _fit_files_marking_omissions(
     marker_room: Callable[[], int],
     *args,
     one_in_full: bool,
-    cited: frozenset = frozenset(),
 ) -> Tuple[str, list, int, int]:
     """:func:`_render_files_fitted`, with room for the omission marker only
     when a file is left out (#3264): fitted first without it, and refitted
@@ -1208,7 +1176,7 @@ def _fit_files_marking_omissions(
     render, the files left out, the room set aside (0 when none is) and the
     tokens withheld."""
     text, left_out, withheld = _render_files_fitted(
-        files, room, limit, *args, one_in_full=one_in_full, cited=cited
+        files, room, limit, *args, one_in_full=one_in_full
     )
     if not left_out:
         return text, left_out, 0, withheld
@@ -1219,7 +1187,6 @@ def _fit_files_marking_omissions(
         None if limit is None else limit - extra,
         *args,
         one_in_full=one_in_full,
-        cited=cited,
     )
     return text, left_out, extra, withheld
 
@@ -1506,9 +1473,10 @@ def _render_evidence_block(
     # Every file THIS turn carried (``UploadedFile.arrived_on``), the files
     # minted this turn first. A file minted this turn has no Evidence row yet.
     # A byte-identical re-submission is an earlier row the dedup handed back
-    # (#3431), and may be cited already: then it renders as a reference only,
-    # its content staying with the rows that cite it, because Tier B can drop
-    # those for budget and then nothing would say this turn carried it.
+    # (#3431), and may be cited already: it is here all the same, as the
+    # user's submission this turn, rendered as any is (a Tier A row citing a
+    # file renders its extract too, as several rows citing one file do), and
+    # never elided, while its rows can give way to Tier B or be elided.
     # Files uploaded THIS turn with no Evidence row yet are the exact blind spot
     # that made the agent read a stale file: they used to land in the historical
     # Tier-D fill, after older evidence had consumed the budget, and get dropped.
@@ -1564,7 +1532,6 @@ def _render_evidence_block(
             given_tools,
             measure,
             one_in_full=True,
-            cited=frozenset(referenced_file_ids),
         )
         withhold(cut)
         result += floor

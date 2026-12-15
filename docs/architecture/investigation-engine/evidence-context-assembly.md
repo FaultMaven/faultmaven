@@ -54,8 +54,8 @@ earlier row the per-case dedup handed back for a byte-identical re-submission
 (#3431). A re-submitted row carries `identical_to_prior_upload_at_turn="N"`,
 N being its minted turn; the rows minted this turn come first and have the
 first claim on full renders. A re-submitted row that `Evidence` rows already
-cite renders as a reference only (its content stays with those rows, which
-Tier B may drop for budget). They draw on the **whole** allotment of the evidence block,
+cite is rendered here all the same, because those rows can give way to Tier B
+or be elided in directed analysis. They draw on the **whole** allotment of the evidence block,
 ahead of every historical item; no share of it is held back for history
 (#3252):
 

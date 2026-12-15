@@ -1931,9 +1931,9 @@ class TestIdenticalToPriorUploadAttribute:
 
 class TestAReSubmittedCitedFile:
     """A re-submitted file may already be cited by Evidence rows, which are
-    claims about it that Tier B drops for budget. The current-turn floor takes
-    it all the same, so the turn that carried it always says so (#3431), and
-    its Tier A rows leave its content to the floor's one render."""
+    claims about it that Tier B drops for budget and directed analysis elides.
+    The current-turn floor renders it all the same, as the user's submission
+    this turn (#3431)."""
 
     def _case(self, n_files: int, resubmitted: int, extract: str = "structural index"):
         evs = [
@@ -1965,14 +1965,11 @@ class TestAReSubmittedCitedFile:
         assert 'fresh_this_turn="true"' in tag
         assert 'identical_to_prior_upload_at_turn="1"' in tag
 
-    def test_its_content_renders_once_with_the_rows_that_cite_it(self):
-        """The floor names it; its Tier A row keeps its content (and the
-        advisory and page-capture rerank that ride on that render)."""
-        case, target = self._case(1, resubmitted=0, extract="ONLY_ONCE_EXTRACT")
+    def test_the_floor_renders_it_and_its_rows_are_unchanged(self):
+        case, target = self._case(1, resubmitted=0, extract="PASTED_BYTES")
 
         out = _build_evidence_context(case)
 
-        assert out.count("ONLY_ONCE_EXTRACT") == 1
         lines = out.splitlines()
         ref = next(
             i for i, l in enumerate(lines) if "<uploaded_file" in l and target in l
@@ -1980,11 +1977,24 @@ class TestAReSubmittedCitedFile:
         row = next(i for i, l in enumerate(lines) if "<evidence " in l and target in l)
         assert ref < row
         assert 'identical_to_prior_upload_at_turn="1"' in lines[ref]
-        assert "evidence rows that cite it" in lines[ref + 1]
-        # The claim says the same of its file as the file does, and carries it.
+        assert "PASTED_BYTES" in "\n".join(lines[ref:row])
+        # The claim says the same of its file as the file does, and keeps its
+        # own render (advisory, page-capture rerank) as any Tier A row does.
         assert 'fresh_this_turn="true"' in lines[row]
         assert 'identical_to_prior_upload_at_turn="1"' in lines[row]
-        assert "ONLY_ONCE_EXTRACT" in "\n".join(lines[row:])
+        assert "PASTED_BYTES" in "\n".join(lines[row:])
+
+    def test_directed_analysis_does_not_elide_it(self):
+        """History is elided to a stub in directed analysis; the file the user
+        submitted this turn keeps its extract, re-submitted or not."""
+        case, target = self._case(1, resubmitted=0, extract="PASTED_BYTES")
+
+        out = _build_evidence_context(
+            case, processing_mode="directed_analysis", given_tools=DEFAULT_GIVEN
+        )
+
+        floor = out[: out.index("<evidence ")]
+        assert target in floor and "PASTED_BYTES" in floor
 
     def test_a_file_minted_this_turn_comes_before_a_re_submission(self):
         """One stub's room this turn: the new file keeps it, the re-paste is
