@@ -51,6 +51,9 @@ _PROVIDER_FIELDS = {
 }
 _BUCKETS = ("input", "output", "cache_read", "cache_write")
 _WINDOW_FIELDS = {"context_window", "response_reserve"}
+#: How deep the operator file merges per section: a row below this depth (a
+#: price row, a dated change, a context window) is replaced whole.
+_ROW_DEPTH = {"prices": 1, "price_changes": 2, "context_windows": 0}
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -163,7 +166,11 @@ def _number(value: Any, source: str, where: str) -> None:
 
 
 def _check_rates(row: Any, source: str, where: str) -> None:
-    for bucket, value in _table(row, source, where, set(_BUCKETS)).items():
+    row = _table(row, source, where, set(_BUCKETS))
+    missing = [bucket for bucket in ("input", "output") if bucket not in row]
+    if missing:
+        raise _fail(source, where, f"needs {' and '.join(missing)}")
+    for bucket, value in row.items():
         _number(value, source, f"{where}.{bucket}")
 
 
@@ -243,13 +250,14 @@ def _check_raw(raw: dict, source: str, known: set) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _deep_merge(base: dict, over: dict) -> dict:
-    """``over`` merged into a copy of ``base``: tables key by key, lists as a
-    union in order, any other value replaced."""
+def _deep_merge(base: dict, over: dict, depth: int = -1) -> dict:
+    """``over`` merged into a copy of ``base``: tables key by key down to
+    ``depth`` levels (-1: every level), lists as a union in order, any other
+    value replaced."""
     merged = dict(base)
     for key, value in over.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge(merged[key], value)
+        if depth and isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value, depth - 1)
         elif isinstance(value, list) and isinstance(merged.get(key), list):
             merged[key] = merged[key] + [v for v in value if v not in merged[key]]
         else:
@@ -265,7 +273,12 @@ def _merge_overlay(packaged: dict, overlay: dict) -> dict:
     for provider, rows in overlay.get("prices", {}).items():
         for key in rows:
             changes.get(provider, {}).pop(key, None)
-    return _deep_merge({**packaged, "price_changes": changes}, overlay)
+    merged = {**packaged, "price_changes": changes}
+    for section, table in overlay.items():
+        merged[section] = _deep_merge(
+            merged.get(section, {}), table, _ROW_DEPTH.get(section, -1)
+        )
+    return merged
 
 
 def _rates(row: dict) -> TokenRates:

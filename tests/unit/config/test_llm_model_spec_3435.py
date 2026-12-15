@@ -125,10 +125,10 @@ def test_the_rules_provider_table_names_each_spec_default():
 
 def test_an_inheriting_provider_own_rows_apply_over_the_inherited(overlay):
     spec = load_model_spec(
-        overlay("[prices.openrouter.'claude-opus-5-5']\ninput = 9.0\n")
+        overlay("[prices.openrouter.'claude-opus-5-5']\ninput = 9.0\noutput = 1.0\n")
     )
     table = spec.rates_on(date.today())["openrouter"]
-    assert table["claude-opus-5-5"] == TokenRates(input=9.0)
+    assert table["claude-opus-5-5"] == TokenRates(input=9.0, output=1.0)
     assert table["claude-sonnet-4-6"] == spec.prices["anthropic"]["claude-sonnet-4-6"]
 
 
@@ -154,9 +154,9 @@ def test_an_inheriting_provider_own_rows_apply_over_the_inherited(overlay):
             "unknown field(s) 6-luna",
         ),
         ("[prices.openai.'GPT-9']\ninput = 1.0\n", "lower-case"),
-        ("[prices.openai.'gpt-9']\ninput = true\n", "must be a number"),
-        ("[prices.openai.'gpt-9']\ninput = -1.0\n", "at least 0"),
-        ("[prices.openai.'gpt-9']\ninput = nan\n", "at least 0"),
+        ("[prices.openai.'gpt-9']\noutput = 1.0\ninput = true\n", "must be a number"),
+        ("[prices.openai.'gpt-9']\noutput = 1.0\ninput = -1.0\n", "at least 0"),
+        ("[prices.openai.'gpt-9']\noutput = 1.0\ninput = nan\n", "at least 0"),
         (
             "[price_changes.openai.'gpt-6-luna'.'2027-1-1']\ninput = 1.0\n",
             "YYYY-MM-DD",
@@ -167,6 +167,12 @@ def test_an_inheriting_provider_own_rows_apply_over_the_inherited(overlay):
             "below",
         ),
         ("[context_windows.'gpt-9']\ncontext_window = 1.5\n", "whole number"),
+        ("[prices.openai.'gpt-9']\ninput = 1.0\n", "needs output"),
+        (
+            "[price_changes.gemini.'gemini-3.7-flash'.'2027-02-01']\noutput = 1.0\n",
+            "needs input",
+        ),
+        ("[context_windows.'gpt-4o']\nresponse_reserve = 1_000\n", "positive"),
         ("[providers.openai]\nopen_catalogue = 'yes'\n", "true or false"),
         ("[providers.openai]\nmodels = 'gpt-9'\n", "list of non-empty strings"),
         ("[price_inherits]\nazure = 'mistral'\n", "another provider"),
@@ -221,7 +227,7 @@ def test_tables_merge_by_key_and_lists_by_union(overlay):
     spec = load_model_spec(
         overlay(
             "[providers.azure]\nmodels = ['gpt-6-luna-1', 'my-deployment']\n"
-            "[prices.azure.'my-deployment']\ninput = 1.0\n"
+            "[prices.azure.'my-deployment']\ninput = 1.0\noutput = 2.0\n"
             "[context_windows.'my-deployment']\ncontext_window = 64_000\n"
         )
     )
@@ -231,15 +237,24 @@ def test_tables_merge_by_key_and_lists_by_union(overlay):
         *(m for m in ("gpt-6-luna-1", "my-deployment") if m not in listed),
     )
     assert spec.providers["azure"].default_model == "gpt-6-luna-1"
-    assert spec.prices["azure"]["my-deployment"] == TokenRates(input=1.0)
+    assert spec.prices["azure"]["my-deployment"] == TokenRates(1.0, 2.0)
     assert spec.prices["azure"]["gpt-6-luna"] == packaged.prices["azure"]["gpt-6-luna"]
     assert spec.context_windows["my-deployment"] == ModelWindow(64_000)
     assert spec.context_windows["gpt-4o"] == packaged.context_windows["gpt-4o"]
-    # A price row is a table too: the buckets it names replace, the rest stay.
-    spec = load_model_spec(overlay("[prices.openai.'gpt-4o']\noutput = 11.0\n"))
-    assert spec.prices["openai"]["gpt-4o"] == replace(
-        packaged.prices["openai"]["gpt-4o"], output=11.0
+    # A row is replaced whole, read as in the packaged file: the packaged
+    # cache buckets do not survive.
+    spec = load_model_spec(
+        overlay("[prices.openai.'gpt-4o']\ninput = 3.0\noutput = 11.0\n")
     )
+    assert spec.prices["openai"]["gpt-4o"] == TokenRates(3.0, 11.0)
+
+
+def test_an_operator_window_row_is_read_whole(overlay):
+    """Its reserve is the default, never the packaged row's."""
+    spec = load_model_spec(
+        overlay("[context_windows.'claude']\ncontext_window = 7_000\n")
+    )
+    assert spec.context_windows["claude"] == ModelWindow(7_000)
 
 
 def test_a_blank_path_is_the_packaged_spec():
@@ -249,24 +264,35 @@ def test_a_blank_path_is_the_packaged_spec():
 def test_an_operator_price_drops_the_packaged_dated_change(overlay):
     """Else the packaged change would replace the operator's rate on its date."""
     after = date(2027, 1, 2)
-    spec = load_model_spec(overlay("[prices.gemini.'gemini-3.7-flash']\ninput = 0.5\n"))
-    own = replace(load_model_spec().prices["gemini"]["gemini-3.7-flash"], input=0.5)
-    assert spec.rates_on(after)["gemini"]["gemini-3.7-flash"] == own
+    spec = load_model_spec(
+        overlay("[prices.gemini.'gemini-3.7-flash']\ninput = 0.5\noutput = 2.0\n")
+    )
+    assert spec.rates_on(after)["gemini"]["gemini-3.7-flash"] == TokenRates(0.5, 2.0)
     packaged = load_model_spec().rates_on(after)["gemini"]["gemini-3.8-flash"]
     assert spec.rates_on(after)["gemini"]["gemini-3.8-flash"] == packaged
 
 
 def test_an_operator_dated_change_is_kept(overlay):
+    change = "[price_changes.gemini.'gemini-3.7-flash'.'2027-02-01']\n"
+    change += "input = 0.7\noutput = 2.5\n"
     spec = load_model_spec(
         overlay(
-            "[prices.gemini.'gemini-3.7-flash']\ninput = 0.5\n"
-            "[price_changes.gemini.'gemini-3.7-flash'.'2027-02-01']\ninput = 0.7\n"
+            "[prices.gemini.'gemini-3.7-flash']\ninput = 0.5\noutput = 2.0\n" + change
         )
     )
     rates = spec.rates_on(date(2027, 1, 15))["gemini"]["gemini-3.7-flash"]
-    assert rates.input == 0.5
+    assert rates == TokenRates(0.5, 2.0)
     rates = spec.rates_on(date(2027, 2, 1))["gemini"]["gemini-3.7-flash"]
-    assert rates == TokenRates(input=0.7)
+    assert rates == TokenRates(0.7, 2.5)
+    # With no operator row: the packaged row, its change, then the operator's.
+    spec, packaged = load_model_spec(overlay(change)), load_model_spec()
+    for day in (date(2026, 12, 31), date(2027, 1, 15)):
+        assert (
+            spec.rates_on(day)["gemini"]["gemini-3.7-flash"]
+            == packaged.rates_on(day)["gemini"]["gemini-3.7-flash"]
+        )
+    rates = spec.rates_on(date(2027, 2, 1))["gemini"]["gemini-3.7-flash"]
+    assert rates == TokenRates(0.7, 2.5)
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +323,7 @@ def test_unset_and_blank_models_take_the_spec_default(monkeypatch):
 
 def test_a_spec_that_cannot_be_used_refuses_the_settings(monkeypatch, overlay):
     """Refused as itself, never wrapped into an error echoing the input."""
-    path = overlay("[prices.mistral.'m']\ninput = 1.0\n")
+    path = overlay("[prices.mistral.'m']\ninput = 1.0\noutput = 1.0\n")
     planted = "-".join(["sk", "planted", str(3435)])  # not in this source text
     with pytest.raises(ModelSpecError, match="unknown provider") as raised:
         _settings(monkeypatch, OPENAI_API_KEY=planted, LLM_MODEL_SPEC_FILE=path)
@@ -339,7 +365,7 @@ def test_readers_follow_the_installed_settings(install, overlay):
     assert active_model_spec() is load_model_spec()
     assert pricing.lookup_rates("openai", "gpt-4o").input == 2.50
 
-    path = overlay("[prices.openai.'gpt-4o']\ninput = 7.0\n")
+    path = overlay("[prices.openai.'gpt-4o']\ninput = 7.0\noutput = 1.0\n")
     install(path)
     assert active_model_spec() is load_model_spec(path)
     assert pricing.lookup_rates("openai", "gpt-4o").input == 7.0
@@ -352,7 +378,7 @@ def test_readers_follow_the_installed_settings(install, overlay):
 def test_only_installing_settings_moves_the_spec(monkeypatch, install, overlay):
     """A building ``get_settings`` installs; a bare build (a hot-reload
     candidate) does not."""
-    path = overlay("[prices.openai.'gpt-4o']\ninput = 7.0\n")
+    path = overlay("[prices.openai.'gpt-4o']\ninput = 7.0\noutput = 1.0\n")
 
     class _Built:
         llm = _settings(monkeypatch, LLM_MODEL_SPEC_FILE=path)
@@ -385,7 +411,7 @@ def test_registry_runs_the_spec_default_behind_an_empty_model(monkeypatch):
 
 
 def test_pricing_env_map_wins_over_the_files(monkeypatch, install, overlay):
-    install(overlay("[prices.openai.'gpt-4o']\ninput = 5.0\n"))
+    install(overlay("[prices.openai.'gpt-4o']\ninput = 5.0\noutput = 1.0\n"))
     monkeypatch.setenv(
         "LLM_PRICING_OVERRIDES", '{"openai": {"gpt-4o": {"input": 7.0}}}'
     )
