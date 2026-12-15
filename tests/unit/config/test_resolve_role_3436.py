@@ -266,9 +266,20 @@ _ROLE_FIELD = re.compile(
 
 def _role_field_reads(source: str) -> list:
     """``(line, field)`` for each role field read off an LLM settings object
-    (``<x>.llm.<field>``, ``llm.<field>``, ``llm_settings.<field>``)."""
+    (``<x>.llm.<field>``, ``llm.<field>``, ``llm_settings.<field>``) and for
+    every ``getattr`` naming a role field literally."""
     found = []
     for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+            and _ROLE_FIELD.match(node.args[1].value)
+        ):
+            found.append((node.lineno, node.args[1].value))
         if not (isinstance(node, ast.Attribute) and _ROLE_FIELD.match(node.attr)):
             continue
         receiver = node.value
@@ -284,6 +295,9 @@ def test_the_guard_bites():
         (1, "structured_output_provider")
     ]
     assert _role_field_reads("x = llm.openai_da_model") == [(1, "openai_da_model")]
+    assert _role_field_reads('x = getattr(s, "da_provider", None)') == [
+        (1, "da_provider")
+    ]
     assert _role_field_reads("x = self.deps.da_provider") == []
 
 

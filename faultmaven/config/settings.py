@@ -210,7 +210,7 @@ ANTHROPIC_THINKING_MODES = ("off", "adaptive", "enabled")
 OPENAI_REASONING_EFFORTS = ("none", "low", "medium", "high")
 
 # The task axis of the {PROVIDER}_{TASK}_MODEL matrix — every task that
-# `_get_model_for_provider_and_task` can be asked to resolve. Module-level for
+# `resolve_role` (config/role_routing.py) can be asked to resolve. Module-level for
 # the same pydantic reason as ANTHROPIC_THINKING_MODES above. The registry uses
 # this to enumerate every model a provider instance must accept per-call
 # (`configured_task_models`): a per-task model that is not in the provider's
@@ -279,7 +279,7 @@ class LLMSettings(BaseSettings):
     # can't reach the evidence yet still emits conclusions, which risks the
     # premature/incorrect conclusion FaultMaven guarantees against. So the
     # startup gate (config/investigation_capability.py) refuses to boot when the
-    # investigation route's model (resolve_investigation_route) is tool-incapable,
+    # investigation route's model (resolve_role(llm, "da")) is tool-incapable,
     # UNLESS this is
     # explicitly set — a knowing opt-in to degraded/offline mode (e.g. a local
     # model), never an accident. The per-turn runtime fallback still applies.

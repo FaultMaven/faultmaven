@@ -1094,6 +1094,7 @@ async def test_a_conversion_draft_fails_with_the_gates_answer(
         )
     )
     settings = MagicMock()
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=router,

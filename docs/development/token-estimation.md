@@ -77,6 +77,7 @@ Check conversation history against token budget:
 
 ```python
 from faultmaven.utils.token_estimation import estimate_tokens
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import get_settings
 
 settings = get_settings()
@@ -85,7 +86,7 @@ settings = get_settings()
 history_tokens = estimate_tokens(
     conversation_history,
     provider=settings.llm.provider,
-    model=settings.llm.get_model()
+    model=resolve_role(settings.llm, "chat").model,
 )
 
 # Check against budget
@@ -474,6 +475,7 @@ ENABLE_PATTERN_TEMPLATES=true  # Use compact pattern templates
 ### Code Configuration
 
 ```python
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import get_settings
 
 settings = get_settings()
@@ -484,7 +486,7 @@ context_budget = settings.thresholds.context_token_budget
 
 # Access LLM configuration
 provider = settings.llm.provider
-model = settings.llm.get_model()
+model = resolve_role(settings.llm, "chat").model  # config/role_routing.py
 ```
 
 ## API Reference
