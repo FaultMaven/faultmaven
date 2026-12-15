@@ -312,9 +312,19 @@ async def test_a_da_provider_that_did_not_start_is_sized_as_the_router_route(
 ):
     """``DA_PROVIDER`` set but unavailable resolves no DA provider, and the
     loop sends through the router: it is sized for the router's route, never
-    for the DA setting."""
-    from faultmaven.container.providers.infrastructure import resolve_da_target
+    for the DA setting.
 
+    The registry is this test's own, holding no provider: the process-wide
+    one is whatever an earlier test in the worker built, and one that built
+    openai made this pass or fail by test order."""
+    from faultmaven.container.providers.infrastructure import resolve_da_target
+    from faultmaven.infrastructure.llm.providers import registry
+
+    monkeypatch.setattr(
+        registry,
+        "get_registry",
+        lambda: SimpleNamespace(get_provider=lambda name: None),
+    )
     _route(
         monkeypatch,
         LLMProvider.ANTHROPIC,
