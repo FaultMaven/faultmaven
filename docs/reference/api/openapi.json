@@ -4577,7 +4577,7 @@
             "type": "string"
           },
           "provider_initialized": {
-            "description": "The named provider was built by the registry. False means its credential or configuration is missing and this role's calls are refused, never sent to another provider; startup refuses it",
+            "description": "The named provider was built by the registry. False means its credential or configuration is missing: a sending role's calls are refused, never sent to another provider, and startup refuses it",
             "title": "Provider Initialized",
             "type": "boolean"
           },

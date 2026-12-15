@@ -61,7 +61,7 @@ Unset a role's key to make it follow `CHAT_PROVIDER` again. Flipping only
 
 Role routing is **static assignment**, not fallback: an explicitly-set role
 provider is routed deterministically (no fallback chain for that call) and
-needs its own `*_API_KEY` configured: startup refuses it without one, and a
+needs its own `*_API_KEY` configured: startup refuses a sending role without one, and a
 call to a provider that was not built raises rather than reaching the chain. Startup checks evaluate the resolved
 per-role models: tool calling (hard gate, on the investigation route), engine-schema capacity
 (hard gate, STRUCTURED_OUTPUT→CHAT), and schema-enforcement class (warning

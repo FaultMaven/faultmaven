@@ -247,8 +247,8 @@ class LLMRoleRouting(BaseModel):
     provider_initialized: bool = Field(
         description=(
             "The named provider was built by the registry. False means its "
-            "credential or configuration is missing and this role's calls are "
-            "refused, never sent to another provider; startup refuses it"
+            "credential or configuration is missing: a sending role's calls are "
+            "refused, never sent to another provider, and startup refuses it"
         )
     )
     model_listed: Optional[bool] = Field(

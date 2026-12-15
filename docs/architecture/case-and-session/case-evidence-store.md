@@ -64,9 +64,9 @@ Concise Answer with Citations
 ```bash
 # Synthesis provider for QA sub-agent (answer_from_case_evidence tool)
 # Used for RAG-based question answering on uploaded documents
-# SHIPS SET to gemini (with GEMINI_SYNTHESIS_MODEL=gemini-3.5-flash-lite) —
-# a static pin, so it does NOT move when CHAT_PROVIDER changes. Comment it out
-# to follow CHAT_PROVIDER instead.
+# Ships unset, so it follows CHAT_PROVIDER (on gemini it runs
+# GEMINI_SYNTHESIS_MODEL=gemini-3.5-flash-lite). Set it to keep synthesis put
+# when CHAT_PROVIDER changes; startup refuses it without that provider's key.
 # Suited to fast, cost-effective models: this role synthesises an answer from
 # retrieved chunks and needs no tool calling.
 SYNTHESIS_PROVIDER=gemini

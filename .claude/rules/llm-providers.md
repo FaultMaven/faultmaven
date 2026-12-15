@@ -53,8 +53,8 @@ The shipped default is `CHAT_PROVIDER=gemini` with
 `GEMINI_MODEL=gemini-3.8-flash`. Every role ships unset and follows
 `CHAT_PROVIDER` (#3436, R4); on gemini the two small-output roles run
 `gemini-3.5-flash-lite`. A role set to a provider of its own stays put when the
-anchor moves. Startup and a save refuse a role whose provider lacks what it
-needs or was not built (`validate_role_providers`), and a call naming an
+anchor moves. Startup and a save refuse a sending role whose provider lacks
+what it needs or was not built (`validate_role_providers`), and a call naming an
 unbuilt provider raises `LLM_CONFIG_ERROR`: no call falls through to the chain.
 
 Any role can be reassigned:
