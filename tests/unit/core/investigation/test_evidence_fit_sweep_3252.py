@@ -233,7 +233,6 @@ def test_smallest_first_is_chosen_in_measured_tokens():
         files,
         0,
         None,
-        {},
         dense.current_turn,
         PromptFence(mint_token()),
         NO_TOOLS,

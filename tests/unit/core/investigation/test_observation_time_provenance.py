@@ -284,7 +284,7 @@ def test_prompt_states_the_current_time():
 # Every assertion above is about a row this file may never become.
 def _orphan(uf, turn=3, **kw) -> str:
     return _render_orphan_file_block(
-        uf, {}, turn, fence=PromptFence(mint_token()), given=DEFAULT_GIVEN, **kw
+        uf, turn, fence=PromptFence(mint_token()), given=DEFAULT_GIVEN, **kw
     )
 
 

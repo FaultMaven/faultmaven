@@ -377,27 +377,6 @@ def _truncated_marker(remaining_chars: int, uf, lookup: str = "") -> str:
     return f"[TRUNCATED: {remaining_chars:,} more characters not shown.{held}{lookup}]"
 
 
-def _build_hash_first_seen(case) -> Dict[str, int]:
-    """Map each ``content_hash`` to the earliest turn it appeared on.
-
-    Used to detect identical re-uploads — when the same byte-equal file is
-    submitted across multiple turns, the second-and-later occurrences carry
-    an ``identical_to_prior_upload_at_turn`` attribute pointing at the first
-    occurrence. Returns an empty dict if the case has no uploaded files or
-    no hashes are populated.
-    """
-    seen: Dict[str, int] = {}
-    if not hasattr(case, "uploaded_files") or not case.uploaded_files:
-        return seen
-    for uf in case.uploaded_files:
-        if not uf.content_hash or uf.uploaded_at_turn is None:
-            continue
-        existing = seen.get(uf.content_hash)
-        if existing is None or uf.uploaded_at_turn < existing:
-            seen[uf.content_hash] = uf.uploaded_at_turn
-    return seen
-
-
 def _file_observed_attr(uf) -> str:
     r"""Observation time for an un-promoted ``UploadedFile``.
 
@@ -436,40 +415,35 @@ def _file_observed_attr(uf) -> str:
     return _observed_attr(uf)
 
 
-def _identical_to_prior_attr(uf, hash_first_seen: Dict[str, int]) -> str:
-    """XML attribute marking a re-uploaded byte-identical file.
+def _identical_to_prior_attr(uf, current_turn: int) -> str:
+    """`` identical_to_prior_upload_at_turn="N"`` on a file this turn
+    re-submitted byte for byte, N being the turn its bytes first arrived on.
 
-    Returns ``' identical_to_prior_upload_at_turn="N"'`` when this file's
-    ``content_hash`` was first seen on an earlier turn (N), empty otherwise.
-    The first occurrence of any hash never carries the marker — only
-    subsequent identical re-uploads do. Gives the LLM a precise signal
-    that the user re-submitted the same content, useful for noticing
-    e.g. "the same config has been submitted three times — the apply
-    isn't taking effect".
+    Per-case content-hash dedup gives a re-submission the existing row, so the
+    fact is the row's arrival (:meth:`UploadedFile.resubmitted_on`, written by
+    the dedup hit), not a second row sharing its hash: no such row exists
+    (#3431). Empty on every other turn and for every other file.
     """
-    if uf is None or not uf.content_hash or uf.uploaded_at_turn is None:
+    if uf is None or not uf.resubmitted_on(current_turn):
         return ""
-    first = hash_first_seen.get(uf.content_hash)
-    if first is None or first >= uf.uploaded_at_turn:
-        return ""
-    return f' identical_to_prior_upload_at_turn="{first}"'
+    return f' identical_to_prior_upload_at_turn="{uf.uploaded_at_turn}"'
 
 
-def _fresh_this_turn_attr(item_turn: Optional[int], current_turn: int) -> str:
+def _fresh_this_turn_attr(arrived: bool) -> str:
     """XML attribute marker for items whose DATA arrived this turn.
 
-    Returns ``' fresh_this_turn="true"'`` when the item's turn matches the
-    current turn, empty string otherwise. The asymmetric encoding (attribute
-    present only for fresh items) keeps the prior-context items visually
-    quieter in long evidence blocks and gives the LLM a positional signal
-    to distinguish data the user just provided from data being re-cited
-    from history.
+    Returns ``' fresh_this_turn="true"'`` when ``arrived``, empty string
+    otherwise. The asymmetric encoding (attribute present only for fresh
+    items) keeps the prior-context items visually quieter in long evidence
+    blocks and gives the LLM a positional signal to distinguish data the user
+    just provided from data being re-cited from history.
 
-    ``item_turn`` is the turn the DATA arrived on — never the turn a row
-    ABOUT it was written. The attribute is data-scoped (#512), and the two
-    readings only coincide for an ``<uploaded_file>``, where the item IS the
-    arrival (``uploaded_at_turn``). For file-backed ``<evidence>`` they come
-    apart, and the caller resolves it with :func:`_evidence_data_turn`.
+    ``arrived`` is about the DATA — never the turn a row ABOUT it was written.
+    The attribute is data-scoped (#512): for an ``<uploaded_file>`` the item IS
+    the arrival, and for file-backed ``<evidence>`` the caller resolves it with
+    :func:`_evidence_arrived_this_turn`. For a file, the turns that carried its
+    bytes are :meth:`UploadedFile.arrived_on`'s: the turn it was minted, and
+    the turn that re-submitted it byte for byte (#3431).
 
     Keying it on ``Evidence.collected_at_turn`` is what this used to be given,
     and it flipped an unchanged file from carrying no marker (rendered as
@@ -478,11 +452,7 @@ def _fresh_this_turn_attr(item_turn: Optional[int], current_turn: int) -> str:
     arrived — losing the one distinction the attribute exists to make, on the
     34-38% of file-backed evidence rows minted later than their source upload.
     """
-    if item_turn is None:
-        return ""
-    if item_turn == current_turn:
-        return ' fresh_this_turn="true"'
-    return ""
+    return ' fresh_this_turn="true"' if arrived else ""
 
 
 def _evidence_recency_key(ev) -> tuple[int, float]:
@@ -507,15 +477,15 @@ def _evidence_recency_key(ev) -> tuple[int, float]:
     return (getattr(ev, "collected_at_turn", 0) or 0, stamp)
 
 
-def _evidence_data_turn(ev, ev_file_meta) -> Optional[int]:
-    """The turn an Evidence row's DATA arrived on (#512).
+def _evidence_arrived_this_turn(ev, ev_file_meta, current_turn: int) -> bool:
+    """Whether an Evidence row's DATA arrived on ``current_turn`` (#512).
 
-    The ``item_turn`` :func:`_fresh_this_turn_attr` wants. File-backed
-    evidence is a CLAIM ABOUT a file, minted on whichever turn the model
-    cites it; the data itself arrived when the file did. So the answer is the
-    source file's ``uploaded_at_turn`` — the same value
-    :func:`_render_orphan_file_block` passes for that same file, so the two
-    renders of one file now agree on its freshness instead of disagreeing by
+    What :func:`_fresh_this_turn_attr` wants. File-backed evidence is a CLAIM
+    ABOUT a file, minted on whichever turn the model cites it; the data itself
+    arrived when the file did. So the answer is the source file's
+    :meth:`UploadedFile.arrived_on` — the same question
+    :func:`_render_orphan_file_block` asks of that same file, so the two
+    renders of one file agree on its freshness instead of disagreeing by
     which element it happens to appear as this turn.
 
     Chat-extracted evidence (``source_file_id IS NULL``) keeps
@@ -539,8 +509,8 @@ def _evidence_data_turn(ev, ev_file_meta) -> Optional[int]:
     the old behaviour left behind.
     """
     if ev_file_meta is not None:
-        return ev_file_meta.uploaded_at_turn
-    return ev.collected_at_turn
+        return ev_file_meta.arrived_on(current_turn)
+    return ev.collected_at_turn == current_turn
 
 
 def _symptom_currency_note(case, indicator: str) -> str:
@@ -831,7 +801,6 @@ def _open_evidence_collected(fence: PromptFence) -> str:
 
 def _render_orphan_file_block(
     uf,
-    hash_first_seen: dict,
     current_turn: int,
     summary_only: bool = False,
     elide_extract: bool = False,
@@ -895,9 +864,9 @@ def _render_orphan_file_block(
     file_id_attr = _attr("file_id", uf.file_id)
     name_attr = _label_attr(uf)
     data_type_attr = _attr("data_type", uf.data_type)
-    fresh_attr = _fresh_this_turn_attr(uf.uploaded_at_turn, current_turn)
+    fresh_attr = _fresh_this_turn_attr(uf.arrived_on(current_turn))
     observed_attr = _file_observed_attr(uf)
-    duplicate_attr = _identical_to_prior_attr(uf, hash_first_seen)
+    duplicate_attr = _identical_to_prior_attr(uf, current_turn)
     entry = "  " + fence.open(
         "uploaded_file",
         f"{file_id_attr}{name_attr}"
@@ -1118,7 +1087,6 @@ def _render_files_fitted(
     files: list,
     room: int,
     limit: Optional[int],
-    hash_first_seen: dict,
     current_turn: int,
     fence: PromptFence,
     given: GivenTools,
@@ -1141,12 +1109,9 @@ def _render_files_fitted(
     """
     renders = [
         (
-            _render_orphan_file_block(
-                uf, hash_first_seen, current_turn, fence=fence, given=given
-            ),
+            _render_orphan_file_block(uf, current_turn, fence=fence, given=given),
             _render_orphan_file_block(
                 uf,
-                hash_first_seen,
                 current_turn,
                 summary_only=True,
                 fence=fence,
@@ -1248,12 +1213,6 @@ def _render_evidence_block(
     Token budget: ~4000 tokens dedicated. Worst case: 3 Tier A items x 4000
     chars = 12,000 chars (~3000 tokens).
     """
-    # Build the hash → first-seen-turn map once for the whole render. Used
-    # to surface ``identical_to_prior_upload_at_turn`` on re-uploaded
-    # byte-identical files. Cheap (single pass over uploaded_files) and
-    # shared across the INQUIRY fallback, Tier A/B file-backed evidence,
-    # and Tier D orphan rendering below.
-    hash_first_seen = _build_hash_first_seen(case)
     measure = measure or _chars_as_tokens
     allotment = _evidence_allotment(token_budget, provider_name, model_name)
 
@@ -1291,7 +1250,7 @@ def _render_evidence_block(
                     group = [
                         uf
                         for uf in _in_upload_order(files_with_content)
-                        if (uf.uploaded_at_turn == case.current_turn) is this_turn
+                        if uf.arrived_on(case.current_turn) is this_turn
                     ]
                     limit = head_limit if this_turn else allotment
                     base = measure(result)
@@ -1337,7 +1296,6 @@ def _render_evidence_block(
                             allotment - base - now,
                             None if limit is None else limit - base - now,
                             marker_room,
-                            hash_first_seen,
                             case.current_turn,
                             fence,
                             given_tools,
@@ -1438,12 +1396,12 @@ def _render_evidence_block(
     )
     current_turn = getattr(case, "current_turn", 0) or 0
     # INV-EC-1's current-turn floor is the ORPHAN-FILE pass below, which keys on
-    # the FILE (``uf.uploaded_at_turn == current_turn``) and is the arm that
+    # the FILE (``uf.arrived_on(current_turn)``) and is the arm that
     # delivers the guarantee. A second, row-shaped copy of it used to sit here
     # (force any ``ev.collected_at_turn == current_turn`` row into Tier A, then
     # sort those rows first) and could never fire: an Evidence row is minted
     # after the model answers, so at prompt-build time every row is historical —
-    # see :func:`_evidence_data_turn` for why the data turn, not the row turn, is
+    # see :func:`_evidence_arrived_this_turn` for why the data turn, not the row turn, is
     # what "this turn" means here. Deleted as obsolete in #1603.
     tier_a = scored[:EVIDENCE_CONTEXT_RECENT_COUNT]
     # Filled by the Tier A loop; Tier B is then everything else, in ``scored``
@@ -1499,6 +1457,12 @@ def _render_evidence_block(
     }
 
     # === Current-turn orphan-file floor (INV-EC-1, INV-EC-1b) ===
+    # Every file THIS turn carried (``UploadedFile.arrived_on``). A file minted
+    # this turn has no Evidence row yet. A byte-identical re-submission is an
+    # earlier row the dedup handed back, and may be cited already: it is here
+    # even then, because its Evidence rows are claims about it that Tier B can
+    # drop for budget, and then nothing would say this turn carried it
+    # (#3431). Its Tier A rows leave the file's content to this render.
     # Files uploaded THIS turn with no Evidence row yet are the exact blind spot
     # that made the agent read a stale file: they used to land in the historical
     # Tier-D fill, after older evidence had consumed the budget, and get dropped.
@@ -1518,8 +1482,11 @@ def _render_evidence_block(
             uf
             for uf in _in_upload_order(case.uploaded_files)
             if uf.file_id is not None
-            and uf.uploaded_at_turn == current_turn
-            and str(uf.file_id) not in referenced_file_ids
+            and uf.arrived_on(current_turn)
+            and (
+                str(uf.file_id) not in referenced_file_ids
+                or uf.resubmitted_on(current_turn)
+            )
             and structural_index_is_searchable(uf.structural_index)
         ]
 
@@ -1546,7 +1513,6 @@ def _render_evidence_block(
             allotment - total,
             None if head_limit is None else head_limit - total,
             marker_room,
-            hash_first_seen,
             current_turn,
             fence,
             given_tools,
@@ -1599,6 +1565,10 @@ def _render_evidence_block(
         # A row whose file has nothing stored keeps its extract: the elision
         # sends the model to search_file, which cannot read it (#2375).
         suppress_extract = da_index_only and _is_stored(ev_file_meta)
+        # A file this turn re-submitted is rendered by the floor above, its
+        # content there once; this row keeps its claim, not a second copy.
+        if str(ev.source_file_id) in handled_file_ids:
+            file_extract, search_map, file_meta = "", None, {}
 
         # Per-item cap applies to file_extract (the orientation content)
         if (
@@ -1633,10 +1603,10 @@ def _render_evidence_block(
         file_backed_attr = _file_backed_attr(ev_file_meta)
         confidence_attr, confidence_advisory = _confidence_marker(ev)
         fresh_attr = _fresh_this_turn_attr(
-            _evidence_data_turn(ev, ev_file_meta), case.current_turn
+            _evidence_arrived_this_turn(ev, ev_file_meta, case.current_turn)
         )
         observed_attr = _observed_attr(ev, case)
-        duplicate_attr = _identical_to_prior_attr(ev_file_meta, hash_first_seen)
+        duplicate_attr = _identical_to_prior_attr(ev_file_meta, case.current_turn)
         result += (
             "  "
             + fence.open(
@@ -1745,10 +1715,10 @@ def _render_evidence_block(
         file_backed_attr = _file_backed_attr(ev_file_meta)
         confidence_attr, _ = _confidence_marker(ev)
         fresh_attr = _fresh_this_turn_attr(
-            _evidence_data_turn(ev, ev_file_meta), case.current_turn
+            _evidence_arrived_this_turn(ev, ev_file_meta, case.current_turn)
         )
         observed_attr = _observed_attr(ev, case)
-        duplicate_attr = _identical_to_prior_attr(ev_file_meta, hash_first_seen)
+        duplicate_attr = _identical_to_prior_attr(ev_file_meta, case.current_turn)
         entry = "  " + fence.open(
             "evidence",
             f' id="{ev.evidence_id}"{label_attr}{file_id_attr}{file_backed_attr}'
@@ -1800,7 +1770,7 @@ def _render_evidence_block(
         # than restating its answer is the point — two copies of one rule is
         # the divergence #512 exists to close (#512).
         fresh_attr = _fresh_this_turn_attr(
-            _evidence_data_turn(ev, None), case.current_turn
+            _evidence_arrived_this_turn(ev, None, case.current_turn)
         )
         observed_attr = _observed_attr(ev, case)
         quote_block = ""
@@ -1865,7 +1835,6 @@ def _render_evidence_block(
             # The renderer keeps the extract of a file with nothing stored.
             entry = _render_orphan_file_block(
                 uf,
-                hash_first_seen,
                 current_turn,
                 elide_extract=da_index_only,
                 fence=fence,

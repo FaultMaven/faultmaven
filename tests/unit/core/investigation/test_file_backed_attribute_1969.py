@@ -243,7 +243,6 @@ class TestEvidenceRows:
     def test_both_orphan_renders_carry_it(self, given, summary_only, stored):
         block = _render_orphan_file_block(
             _file(1, stored=stored),
-            {},
             1,
             summary_only=summary_only,
             fence=PromptFence(mint_token()),
@@ -323,7 +322,6 @@ class TestSearchFileIsPointedOnlyAtAStoredFile:
         orphan = [
             _render_orphan_file_block(
                 _file(2, stored=stored).model_copy(update={"structural_index": big}),
-                {},
                 1,
                 summary_only=summary_only,
                 fence=PromptFence(mint_token()),

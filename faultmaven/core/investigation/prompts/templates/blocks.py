@@ -796,10 +796,11 @@ would show whether it touched the auth path. Could you share the deployment diff
 # had every reason to win the currency judgement.
 _OBSERVATION_TIME_BLOCK = """
 TIME ATTRIBUTES — two attributes, two different questions:
-  - fresh_this_turn="true" — the item's DATA arrived this turn. For a file,
-    that is the turn it was UPLOADED, not the turn an evidence row cited it, so
-    a file you re-cite from an earlier turn does NOT carry it. Says nothing
-    about how old its content is.
+  - fresh_this_turn="true" — the item's DATA arrived this turn: for a file,
+    the turn it was UPLOADED, not the turn an evidence row cited it (a
+    re-cited file does NOT carry it); nothing about its age. With
+    identical_to_prior_upload_at_turn="N": turn N's item re-sent byte for
+    byte, this turn's submission, not new data.
   - observed_through="<instant>" age="<Nm|Nh|Nd>" — when the CONTENT was
     observed. This is what settles temporal state (ongoing / historical).
 Both can hold at once: an item received this turn can carry age="7h". That is

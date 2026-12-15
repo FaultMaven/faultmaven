@@ -460,6 +460,9 @@ async def _preprocess_attachment(
             case.case_id,
         )
         EVIDENCE_DEDUP_HITS_TOTAL.inc()
+        # The row keeps its minted turn (its name); this turn carried it too,
+        # and the turn's prompt must say so (#3431).
+        existing_file.mark_resubmitted(turn_number)
         return _PreprocessedAttachment(
             uploaded_file=existing_file,
             duplicate_of=existing_file.file_id,

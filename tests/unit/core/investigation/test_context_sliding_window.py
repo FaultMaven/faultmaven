@@ -1845,10 +1845,12 @@ class TestFreshThisTurnAttribute:
 
 
 class TestIdenticalToPriorUploadAttribute:
-    """``identical_to_prior_upload_at_turn="N"`` marks byte-equal re-uploads
-    so the LLM can notice e.g. 'the same config has been submitted three
-    times — the apply isn't taking effect'. First occurrence never carries
-    the marker."""
+    """``identical_to_prior_upload_at_turn="N"`` marks a file the CURRENT turn
+    re-submitted byte for byte, N being the turn its row was minted (#3431).
+
+    Per-case dedup gives a re-submission the existing row, so there is never a
+    second row sharing the hash: the fact is the row's own arrival, recorded by
+    the dedup hit (``UploadedFile.mark_resubmitted``)."""
 
     def _file(
         self,
@@ -1874,47 +1876,117 @@ class TestIdenticalToPriorUploadAttribute:
             **defaults,
         )
 
-    def test_re_upload_marked_with_first_turn(self):
-        """T4 first upload, T8 re-upload of same bytes → T8 carries the
-        marker pointing at T4, T4 does not."""
+    def _line(self, result: str, file_id: str) -> str:
+        return next(line for line in result.splitlines() if file_id in line)
+
+    def test_a_re_submission_is_marked_with_its_first_turn_and_fresh(self):
+        """T4 first upload, re-submitted byte for byte at T8: on T8 the one row
+        carries the marker pointing at T4, and arrived this turn."""
         case = _make_case_with_evidence([])
-        case.uploaded_files = [
-            self._file("file_aaaaaaaaaaaa", "hash_aaaa", 4),
-            self._file("file_bbbbbbbbbbbb", "hash_aaaa", 8),
-        ]
+        row = self._file("file_aaaaaaaaaaaa", "hash_aaaa", 4)
+        row.mark_resubmitted(8)
+        case.uploaded_files = [row]
         case.current_turn = 8
-        result = _build_evidence_context(case)
 
-        t4_line = next(
-            line for line in result.splitlines() if "file_aaaaaaaaaaaa" in line
-        )
-        t8_line = next(
-            line for line in result.splitlines() if "file_bbbbbbbbbbbb" in line
-        )
-        assert "identical_to_prior_upload_at_turn" not in t4_line
-        assert 'identical_to_prior_upload_at_turn="4"' in t8_line
+        line = self._line(_build_evidence_context(case), "file_aaaaaaaaaaaa")
 
-    def test_distinct_content_no_marker(self):
-        """Different content_hash → neither gets the marker."""
+        assert 'identical_to_prior_upload_at_turn="4"' in line
+        assert 'fresh_this_turn="true"' in line
+
+    def test_only_the_turn_that_carried_it_says_so(self):
+        """The arrival is this turn's fact: a later turn's render carries
+        neither marker (the conversation keeps the history)."""
         case = _make_case_with_evidence([])
-        case.uploaded_files = [
-            self._file("file_cccccccccccc", "hash_aaa", 1),
-            self._file("file_dddddddddddd", "hash_bbb", 2),
-        ]
+        row = self._file("file_aaaaaaaaaaaa", "hash_aaaa", 4)
+        row.mark_resubmitted(8)
+        case.uploaded_files = [row]
+        case.current_turn = 9
+
+        line = self._line(_build_evidence_context(case), "file_aaaaaaaaaaaa")
+
+        assert "identical_to_prior_upload_at_turn" not in line
+        assert "fresh_this_turn" not in line
+
+    def test_a_same_turn_duplicate_is_not_a_re_submission(self):
+        """Two identical attachments in one submission hit the row minted this
+        turn: it arrived now, once, and there is no prior turn to name."""
+        case = _make_case_with_evidence([])
+        row = self._file("file_aaaaaaaaaaaa", "hash_aaaa", 8)
+        row.mark_resubmitted(8)
+        case.uploaded_files = [row]
+        case.current_turn = 8
+
+        line = self._line(_build_evidence_context(case), "file_aaaaaaaaaaaa")
+
+        assert "identical_to_prior_upload_at_turn" not in line
+        assert 'fresh_this_turn="true"' in line
+
+    def test_a_first_upload_is_not_marked(self):
+        case = _make_case_with_evidence([])
+        case.uploaded_files = [self._file("file_cccccccccccc", "hash_aaa", 2)]
         case.current_turn = 2
         result = _build_evidence_context(case)
         assert "identical_to_prior_upload_at_turn" not in result
 
-    def test_no_hash_no_marker(self):
-        """Files without content_hash (e.g., streamed) never get the marker."""
-        case = _make_case_with_evidence([])
-        case.uploaded_files = [
-            self._file("file_eeeeeeeeeeee", "", 1),
-            self._file("file_ffffffffffff", "", 2),
+
+class TestAReSubmittedCitedFile:
+    """A re-submitted file may already be cited by Evidence rows, which are
+    claims about it that Tier B drops for budget. The current-turn floor takes
+    it all the same, so the turn that carried it always says so (#3431), and
+    its Tier A rows leave its content to the floor's one render."""
+
+    def _case(self, n_files: int, resubmitted: int, extract: str = "structural index"):
+        evs = [
+            _make_evidence(
+                summary=f"claim {i} " + "x" * 200,
+                extract=f"{extract} {i}",
+                source_file_id=f"file_{i:012x}",
+                collected_at_turn=1,
+            )
+            for i in range(n_files)
         ]
-        case.current_turn = 2
-        result = _build_evidence_context(case)
-        assert "identical_to_prior_upload_at_turn" not in result
+        case = _make_case_with_evidence(evs)
+        case.current_turn = 5
+        target = f"file_{resubmitted:012x}"
+        next(f for f in case.uploaded_files if f.file_id == target).mark_resubmitted(5)
+        return case, target
+
+    def test_it_survives_a_budget_that_drops_its_evidence_rows(self):
+        case, target = self._case(10, resubmitted=9)
+
+        out = _build_evidence_context(case, token_budget=150)
+
+        assert "<evidence_omitted" in out  # Tier B did drop rows
+        tag = next(
+            line
+            for line in out.splitlines()
+            if "<uploaded_file" in line and target in line
+        )
+        assert 'fresh_this_turn="true"' in tag
+        assert 'identical_to_prior_upload_at_turn="1"' in tag
+
+    def test_its_content_renders_once(self):
+        case, target = self._case(1, resubmitted=0, extract="ONLY_ONCE_EXTRACT")
+
+        out = _build_evidence_context(case)
+
+        assert out.count("ONLY_ONCE_EXTRACT") == 1
+        evidence_tag = next(
+            line for line in out.splitlines() if "<evidence " in line and target in line
+        )
+        # The claim stays, and says the same of its file as the file does.
+        assert 'fresh_this_turn="true"' in evidence_tag
+        assert 'identical_to_prior_upload_at_turn="1"' in evidence_tag
+        assert "claim 0" in out
+
+    def test_a_copied_row_keeps_its_arrival(self):
+        """In-turn reclassification replaces the row with a ``model_copy``."""
+        case, target = self._case(1, resubmitted=0)
+        row = next(f for f in case.uploaded_files if f.file_id == target)
+
+        copied = row.model_copy(update={"data_type": "logs"})
+
+        assert copied.arrived_on(5) and copied.resubmitted_on(5)
 
 
 class TestSemanticLabelForPastedContent:

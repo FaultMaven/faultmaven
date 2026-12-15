@@ -4,7 +4,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 # ============================================================
 # Evidence Models (Section 5)
@@ -697,6 +697,38 @@ class UploadedFile(BaseModel):
 
     # NOTE: ``minted_filename_phrase`` (module level) is the same wording for
     # callers holding only a name. Keep the two in step.
+
+    # ------------------------------------------------------------------
+    # Arrival (#3431)
+    #
+    # ``uploaded_at_turn`` is the turn the row was MINTED, and it never moves:
+    # it is the row's citable identity (``display_name``). Per-case dedup hands
+    # a byte-identical re-submission the existing row, so one row can ARRIVE on
+    # many turns, and "what did this turn carry" is not answered by the minted
+    # turn alone. The dedup hit records the turn here, on the loaded row the
+    # turn's prompt then reads. Not persisted: only the turn that carried the
+    # bytes asks, and the conversation keeps which turns carried which file.
+    # ------------------------------------------------------------------
+
+    _resubmitted_at_turn: Optional[int] = PrivateAttr(default=None)
+
+    def mark_resubmitted(self, turn: int) -> None:
+        """Record that ``turn`` carried this row's bytes again (the dedup hit).
+
+        A hit on the turn that minted the row (two identical attachments in one
+        submission) is not a re-submission: the row already arrived then.
+        """
+        if turn > self.uploaded_at_turn:
+            self._resubmitted_at_turn = turn
+
+    def arrived_on(self, turn: int) -> bool:
+        """True when ``turn`` carried this file's bytes: minted or re-submitted."""
+        return turn in (self.uploaded_at_turn, self._resubmitted_at_turn)
+
+    def resubmitted_on(self, turn: int) -> bool:
+        """True when ``turn`` carried bytes this row already held from an
+        earlier turn, its ``uploaded_at_turn``."""
+        return self._resubmitted_at_turn == turn
 
 
 # =============================================================================

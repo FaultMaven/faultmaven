@@ -48,8 +48,12 @@ index → summary) instead of dropping at a cliff.
 
 ### 2.1 Current-turn floor (highest priority, bounded by the allotment)
 
-Current-turn items are the orphan `UploadedFile` rows with `uploaded_at_turn ==
-current_turn`. They draw on the **whole** allotment of the evidence block,
+Current-turn items are the `UploadedFile` rows this turn carried
+(`UploadedFile.arrived_on(current_turn)`): the rows minted this turn, and an
+earlier row the per-case dedup handed back for a byte-identical re-submission
+(#3431). A re-submitted row carries `identical_to_prior_upload_at_turn="N"`,
+N being its minted turn, and its `Evidence` rows, if any, leave its content to
+this render. They draw on the **whole** allotment of the evidence block,
 ahead of every historical item; no share of it is held back for history
 (#3252):
 
@@ -111,12 +115,13 @@ number advances before the prompt is built, and a file-backed `Evidence` row is
 minted *after* the model answers (`_apply_investigation_updates`). So at every
 prompt-build `ev.collected_at_turn < case.current_turn`, and the file the user
 just uploaded has no row yet — it is always an orphan here, which is exactly the
-arm above. A second, row-shaped copy of this floor used to sit in the Tier-A
+arm above (a re-submitted file may already be cited; the floor takes it all the
+same). A second, row-shaped copy of this floor used to sit in the Tier-A
 selection (force `collected_at_turn == current_turn` rows into Tier A, render
 them first, exempt them from the budget downgrade) and could never fire; it was
 deleted as obsolete in #1603, verified by a byte-for-byte render comparison
-across all four shapes. `_evidence_data_turn` states the same invariant for the
-`fresh_this_turn` attribute (#512).
+across all four shapes. `_evidence_arrived_this_turn` states the same invariant
+for the `fresh_this_turn` attribute (#512).
 
 Scope note: the floor covers current-turn **file** items. Current-turn
 **engine-inferred** evidence (`source_file_id IS NULL`, the engine's own M6

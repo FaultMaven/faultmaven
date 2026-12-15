@@ -238,9 +238,9 @@ def _fallback_stub_block(
     for row in getattr(case, "uploaded_files", None) or []:
         if getattr(row, "file_id", None) in seen_file_ids:
             continue
-        if getattr(row, "uploaded_at_turn", None) == current_turn and getattr(
-            row, "file_id", None
-        ):
+        # Every file this turn carried, a byte-identical re-submission
+        # included (#3431).
+        if getattr(row, "file_id", None) and row.arrived_on(current_turn):
             seen_file_ids.add(row.file_id)
             # Canonical row for this id, so the name matches <evidence>.
             uf = (find(row.file_id) if find is not None else None) or row
