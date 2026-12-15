@@ -48,7 +48,7 @@ def test_a_stub_that_fits_the_head_limit_is_rendered(rows):
     fence = PromptFence(mint_token())
     (uf,) = [f for f in case.uploaded_files if f.file_id == file_id]
     stub = _render_orphan_file_block(
-        uf, {}, case.current_turn, summary_only=True, fence=fence, given=NO_TOOLS
+        uf, case.current_turn, summary_only=True, fence=fence, given=NO_TOOLS
     )
     n_items = len(case.evidence) + len(case.uploaded_files)
     counting = _omitted_marker(fence, n_items, [], NO_TOOLS) if rows else ""
@@ -92,7 +92,7 @@ def test_a_stub_beside_one_left_out_has_the_marker_reserved_once():
     fence = PromptFence(mint_token())
     first = next(f for f in case.uploaded_files if f.file_id == ids[0])
     stub = _render_orphan_file_block(
-        first, {}, case.current_turn, summary_only=True, fence=fence, given=NO_TOOLS
+        first, case.current_turn, summary_only=True, fence=fence, given=NO_TOOLS
     )
     naming = fence.close("evidence_collected") + _omitted_marker(
         fence, 0, ids, NO_TOOLS

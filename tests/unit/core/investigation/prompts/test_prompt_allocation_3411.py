@@ -379,14 +379,14 @@ def test_the_file_fit_withholds_the_files_in_full_less_its_render():
         full = COUNT(
             "".join(
                 evidence._render_orphan_file_block(
-                    uf, {}, turn, fence=fence, given=NO_TOOLS
+                    uf, turn, fence=fence, given=NO_TOOLS
                 )
                 for uf in files
             )
         )
         seen["full"] = full
         seen["fit"] = evidence._render_files_fitted(
-            files, full // 3, None, {}, turn, fence, NO_TOOLS, COUNT,
+            files, full // 3, None, turn, fence, NO_TOOLS, COUNT,
             one_in_full=False,
         )  # fmt: skip
         return seen["fit"][0]
