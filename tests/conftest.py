@@ -86,6 +86,15 @@ try:
 except ImportError:
     pass  # dotenv not installed, which is fine for tests
 
+# A retired LLM variable still exported in a developer's shell would refuse
+# every settings build (#3436): clear each, in any letter case.
+from faultmaven.config.retired_llm_variables import (  # noqa: E402
+    RETIRED_LLM_VARIABLES,
+)
+
+for var in [v for v in os.environ if v.upper() in RETIRED_LLM_VARIABLES]:
+    os.environ.pop(var)
+
 
 # A test process connects to nothing it did not start itself, and no test can
 # lift that. Installed here, at conftest import and before any test module is

@@ -1177,12 +1177,11 @@ class ProviderRegistry:
                 #
                 # Derived over EVERY model in provider.config.models, not just
                 # the selected one, and False if ANY of them is unpriced.
-                # `_create_provider_config` folds the per-task pins
-                # ({PROVIDER}_CLASSIFIER_MODEL, _SYNTHESIS_MODEL, _DA_MODEL —
-                # documented in .env.example) into models[1:] so
-                # `get_effective_model` will accept them, which means a
-                # provider really does call all of them. A per-task pin is a
-                # hand-pin in no `available_models` list, so it is exactly the
+                # `provider_models` puts every role model resolved onto this
+                # provider (<ROLE>_MODEL, a spec role default) in models[1:],
+                # so `get_effective_model` will accept them, which means a
+                # provider really does call all of them. A role model can be
+                # a hand-pin in no `available_models` list, so it is exactly the
                 # case this flag exists for; keying it off models[0] alone
                 # reported True while every classifier and synthesis call
                 # billed as $0. "Any unpriced" rather than "all priced" is the

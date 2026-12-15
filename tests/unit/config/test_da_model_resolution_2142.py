@@ -177,12 +177,44 @@ def test_a_registry_error_is_named_by_class_never_by_text(env, caplog):
     assert not [r for r in caplog.records if "zqxmarker" in r.getMessage()]
 
 
-def test_a_tool_incapable_da_provider_names_da_provider(env):
-    env.setenv("DA_PROVIDER", "fireworks")
+@pytest.mark.parametrize("da_var", ["DA_PROVIDER", "DA_MODEL"])
+def test_a_tool_incapable_da_route_names_the_da_pair(env, da_var):
+    """The remedy names the variable that chose the model, DA_MODEL set alone
+    included: CHAT_PROVIDER did not choose it (#3436)."""
+    env.setenv("CHAT_MODEL", FW_DA)
+    env.setenv(da_var, "fireworks" if da_var == "DA_PROVIDER" else FW_BASE)
+    if da_var == "DA_PROVIDER":
+        env.setenv("DA_MODEL", FW_BASE)
     with pytest.raises(InvestigationToolingError, match="minimax-m2p7") as exc:
         validate_investigation_tooling(NS(llm=LLMSettings()), _Registry())
-    assert "Use a tool-capable DA_PROVIDER model" in str(exc.value)
+    assert "Use a tool-capable DA_MODEL" in str(exc.value)
     assert "tool-capable CHAT_PROVIDER" not in str(exc.value)
+
+
+def test_a_tool_incapable_structured_output_model_names_its_pair(env):
+    env.setenv("CHAT_MODEL", FW_DA)
+    env.setenv("STRUCTURED_OUTPUT_MODEL", FW_BASE)
+    with pytest.raises(InvestigationToolingError, match="minimax-m2p7") as exc:
+        validate_investigation_tooling(NS(llm=LLMSettings()), _Registry())
+    assert "Use a tool-capable STRUCTURED_OUTPUT_PROVIDER model" in str(exc.value)
+
+
+def test_a_da_model_of_its_own_is_not_compensated(env):
+    """A strict structured-output route does not carry a tool loop sent to
+    DA_MODEL on the chat provider (#3436)."""
+    env.setenv("STRUCTURED_OUTPUT_PROVIDER", "openai")
+    env.setenv("STRUCTURED_OUTPUT_MODEL", "gpt-x")
+    providers = {
+        "fireworks": _ClassProvider("best_effort"),
+        "openai": _ClassProvider("strict"),
+    }
+    registry = NS(get_provider=providers.get)
+    assert not resolve_enforcement_classes(
+        NS(llm=LLMSettings()), registry
+    ).degraded_roles
+    env.setenv("DA_MODEL", FW_DA)
+    resolved = resolve_enforcement_classes(NS(llm=LLMSettings()), registry)
+    assert [r.role for r in resolved.degraded_roles] == ["investigation"]
 
 
 def test_the_da_remedy_names_the_next_route(env):

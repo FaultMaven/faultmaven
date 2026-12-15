@@ -310,6 +310,32 @@ async def test_a_reset_does_not_break_a_configuration_that_works(cloud, capsys):
     assert await llm_config_repository.get_all_overrides() == {}
 
 
+async def test_resetting_the_chat_provider_takes_its_model(cloud, capsys):
+    """A stored chat model is the stored provider's: left behind, a blank one
+    would mask the environment's CHAT_MODEL (#3436)."""
+    await llm_config_repository.set_overrides(
+        {"chat_provider": "azure", "chat_model": ""}
+    )
+
+    assert await llm_overrides(reset=["chat_provider"], dry_run=False) == 0
+
+    assert await llm_config_repository.get_all_overrides() == {}
+    assert "Removed chat_model, chat_provider" in capsys.readouterr().out
+
+
+async def test_saving_the_chat_provider_in_force_keeps_its_model(cloud):
+    """The dashboard's Save sends the provider in force: no switch, so the
+    stored model stays (#3436)."""
+    await llm_config_repository.set_overrides({"chat_model": "gemini-3.5-flash"})
+
+    await _put(primary_provider="gemini")
+
+    assert await llm_config_repository.get_all_overrides() == {
+        "chat_provider": "gemini",
+        "chat_model": "gemini-3.5-flash",
+    }
+
+
 async def test_a_refused_configuration_can_be_taken_apart(cloud, capsys):
     await llm_config_repository.set_overrides(
         {"chat_provider": "openai", "chat_model": "gpt-6-luna"}

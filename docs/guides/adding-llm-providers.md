@@ -60,7 +60,7 @@ CHAT_PROVIDER="openai"
 ```
 
 **Available Models**:
-- `gpt-6-luna` (Default — `settings.openai_model`; reasons by default, see below)
+- `gpt-6-luna` (Default — the spec file's `openai` default; reasons by default, see below)
 - `gpt-5.4-mini`, `gpt-5.6-luna`, and the rest of the `gpt-5.x` family (reasoning models; see below)
 - `o1` / `o3` / `o4` series (reasoning models; see below)
 - `gpt-4o`, `gpt-4o-mini`, `gpt-4.1-mini` remain PRICED and usable if

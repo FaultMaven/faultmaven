@@ -387,12 +387,13 @@ def test_registry_runs_the_spec_default_behind_an_empty_model(monkeypatch):
     """A dashboard override can store an empty model after validation."""
     from faultmaven.infrastructure.llm.providers.registry import ProviderRegistry
 
-    settings = _settings(monkeypatch, OPENAI_API_KEY="sk-test")
+    settings = _settings(
+        monkeypatch, OPENAI_API_KEY="sk-test", CHAT_PROVIDER="openai", CHAT_MODEL=""
+    )
 
     class _Settings:
         llm = settings
 
-    object.__setattr__(settings, "openai_model", "")
     registry = ProviderRegistry(settings=_Settings)
     config = registry._create_provider_config("openai", PROVIDER_SCHEMA["openai"])
     assert config.default_model == load_model_spec().providers["openai"].default_model

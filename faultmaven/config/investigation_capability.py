@@ -104,11 +104,11 @@ _SO_ROUTE_SOURCE = (
 
 def investigation_source(route: RoleRoute) -> str:
     """What chose the investigation tool loop's route (``resolve_role(llm,
-    "da")``): ``DA_PROVIDER`` called directly, else the router path under
-    ``STRUCTURED_OUTPUT_PROVIDER`` or the chat provider's base model (#2142)."""
-    if route.provider_field == "da_provider":
+    "da")``): the variable that named its provider or model, the da pair's,
+    else the structured-output pair's, else the chat provider's (#2142)."""
+    if {"da_provider", "da_model"} & {route.provider_field, route.model_field}:
         return "DA_PROVIDER"
-    if route.pinned:
+    if route.pinned or route.model_field == "structured_output_model":
         return _SO_ROUTE_SOURCE
     return "CHAT_PROVIDER (no DA_PROVIDER override set)"
 
@@ -194,19 +194,26 @@ class SchemaCapacity:
     reason: Optional[str] = None
 
 
-def resolve_schema_capacity(settings: "Settings", registry: Any) -> SchemaCapacity:
-    """Resolve whether the structured-output model can serve the engine's schemas.
+def resolve_schema_capacity(
+    settings: "Settings", registry: Any, role: str = "structured_output"
+) -> SchemaCapacity:
+    """Resolve whether *role*'s model can serve the engine's schemas: the
+    structured-output route, or the tool loop's (``"da"``), which sends them too.
 
     Pure (never raises): usable by both the startup gate and ``/health``.
     ``registry`` is any object exposing ``get_provider(name)``; the provider is
     consulted via ``supports_engine_response_schemas(model)``.
     """
-    route = resolve_role(settings.llm, "structured_output")
+    route = resolve_role(settings.llm, role)
     provider_name, model = route.provider, route.model
     source = (
-        "STRUCTURED_OUTPUT_PROVIDER"
-        if route.pinned
-        else "CHAT_PROVIDER (no STRUCTURED_OUTPUT_PROVIDER override set)"
+        investigation_source(route)
+        if role == "da"
+        else (
+            "STRUCTURED_OUTPUT_PROVIDER"
+            if route.pinned
+            else "CHAT_PROVIDER (no STRUCTURED_OUTPUT_PROVIDER override set)"
+        )
     )
 
     def _inconclusive(reason: str) -> SchemaCapacity:
@@ -276,7 +283,10 @@ def validate_structured_output_capacity(settings: "Settings", registry: Any) -> 
         StructuredOutputCapacityError: the model has a measured, reproducible
             incompatibility with the engine's schemas.
     """
+    # The tool loop sends the stage schemas too, to its own route (#3436).
+    da_cap = resolve_schema_capacity(settings, registry, "da")
     cap = resolve_schema_capacity(settings, registry)
+    cap = cap if da_cap.can_serve_schemas else da_cap
     if cap.inconclusive:
         logger.debug(
             "Structured-output schema capacity inconclusive for %s/%s: %s — "
@@ -346,7 +356,7 @@ def validate_investigation_tooling(settings: "Settings", registry: Any) -> None:
         )
     elif cap.source == "DA_PROVIDER":
         remedy = (
-            "Use a tool-capable DA_PROVIDER model, or unset DA_PROVIDER so the "
+            "Use a tool-capable DA_MODEL, or unset DA_PROVIDER and DA_MODEL so the "
             "investigation runs on its next route (STRUCTURED_OUTPUT_PROVIDER "
             "when set, else CHAT_PROVIDER) — or set "
             "ALLOW_TOOLLESS_INVESTIGATION=true to run in degraded mode (no "
@@ -548,10 +558,10 @@ def resolve_enforcement_classes(
                 and not so_requested_only
             )
 
-        # A pinned DA provider skips the override on the tool path (see above),
-        # so the investigation role is compensated only when DA is NOT pinned.
-        da_pinned = da_route.provider_field == "da_provider"
-        investigation_compensated = so_enforced and not da_pinned
+        # Only a tool loop sending the structured-output route is compensated.
+        investigation_compensated = so_enforced and (
+            (da_route.provider, da_route.model) == (so_provider_name, so_model)
+        )
         chat_compensated = so_enforced
 
         pairs: list[tuple[str, str, str, bool]] = []

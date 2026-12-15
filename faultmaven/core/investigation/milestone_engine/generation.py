@@ -739,7 +739,7 @@ class StructuredOutputGenerator:
         size_provider, size_model = (
             (provider_name, da_model)
             if da_provider is not None
-            else prompt_sizing_identity(self.deps.llm_provider)
+            else prompt_sizing_identity(self.deps.llm_provider, role="da")
         )
         # Per-call caps: messages within the soft cap (prompt_target +
         # observations), and — when the model's window is known — messages plus

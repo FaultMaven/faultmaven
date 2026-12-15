@@ -3,8 +3,8 @@
 A role is one ``<ROLE>_PROVIDER`` and ``<ROLE>_MODEL`` pair. The per-provider
 model variables that pair replaces are refused rather than ignored: ignored,
 an old ``GEMINI_MODEL`` would silently become the spec default. Checked in
-``build_settings``, so the API, the migration Job, every ``fm-*`` command and a
-reload refuse alike. Any letter case is the same variable; a blank value sets
+``build_settings``, so the API, a reload and every ``fm-*`` command that loads
+the settings (``fm-migrate`` does not) refuse alike. Any letter case is the same variable; a blank value sets
 nothing and is not refused.
 """
 

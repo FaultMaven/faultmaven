@@ -65,7 +65,8 @@ async def llm_overrides(*, reset: list[str] | None, dry_run: bool) -> int:
     if missing:
         print(f"\n❌ Not stored: {', '.join(missing)}. Nothing was removed.")
         return 1
-    keys = sorted(set(reset))
+    paired = {"chat_model"} & set(stored) if "chat_provider" in reset else set()
+    keys = sorted(set(reset) | paired)
     refusal = startup_refusal({k: v for k, v in stored.items() if k not in keys})
     if refusal is not None:
         if startup_refusal(stored) is None:

@@ -284,7 +284,8 @@ async def update_llm_config(
             # is the new provider's default, where CHAT_MODEL from the
             # environment would name the old provider's model (#3436).
             overrides["chat_provider"] = request.primary_provider
-            overrides["chat_model"] = ""
+            if request.primary_provider != _settings.llm.chat_provider.value:
+                overrides["chat_model"] = ""
 
         if request.api_key is not None and request.provider_name is not None:
             if request.provider_name not in valid_names:

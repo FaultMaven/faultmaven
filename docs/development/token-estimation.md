@@ -85,7 +85,7 @@ settings = get_settings()
 # Estimate tokens for conversation history
 history_tokens = estimate_tokens(
     conversation_history,
-    provider=settings.llm.provider,
+    provider=settings.llm.chat_provider,
     model=resolve_role(settings.llm, "chat").model,
 )
 
@@ -407,7 +407,7 @@ tokens = estimate_tokens(text2, provider="openai")
    ```python
    # Good: Match actual provider
    settings = get_settings()
-   tokens = estimate_tokens(text, provider=settings.llm.provider)
+   tokens = estimate_tokens(text, provider=settings.llm.chat_provider)
 
    # Bad: Hardcoded provider
    tokens = estimate_tokens(text, provider="openai")  # But using Anthropic!
@@ -480,7 +480,7 @@ settings = get_settings()
 prompt_target = settings.model_context.prompt_target_tokens
 
 # Access LLM configuration
-provider = settings.llm.provider
+provider = settings.llm.chat_provider
 model = resolve_role(settings.llm, "chat").model  # config/role_routing.py
 ```
 

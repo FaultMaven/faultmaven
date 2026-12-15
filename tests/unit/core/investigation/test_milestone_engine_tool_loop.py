@@ -2856,13 +2856,21 @@ class TestRouterPathSendsTheDaRoute:
             monkeypatch.setattr(llm, f"{role}_model", None)
         return llm
 
-    async def _router_call(self):
+    async def _router_call(self, sized=None):
         router = TestDirectDaCallCarriesNoRouterKnobs._answering_provider()
         engine = _make_engine(
             mock_provider=router,
             mock_registry=_make_mock_registry(),
             da_target=lambda: (None, None),
         )
+        if sized is not None:
+            budget = engine.generator._resolve_tool_loop_budget
+
+            def spy(provider, *, model_name=None):
+                sized.append((provider, model_name))
+                return budget(provider, model_name=model_name)
+
+            engine.generator._resolve_tool_loop_budget = spy
         await engine.generator._tool_augmented_generate(
             prompt=vetted("test"),
             schema_model=SampleResponse,
@@ -2873,11 +2881,13 @@ class TestRouterPathSendsTheDaRoute:
         router.route.assert_called()
         return router.route.call_args_list[0].kwargs
 
-    async def test_da_model_alone_is_sent(self, llm, monkeypatch):
+    async def test_da_model_alone_is_sent_and_sized(self, llm, monkeypatch):
         monkeypatch.setattr(llm, "da_model", "da-model-x")
-        sent = await self._router_call()
+        sized: list = []
+        sent = await self._router_call(sized)
         assert sent["model"] == "da-model-x"
         assert "provider_override" not in sent
+        assert sized == [(llm.chat_provider.value, "da-model-x")]
 
     async def test_a_structured_output_pin_is_landed(self, llm, monkeypatch):
         from faultmaven.config.settings import LLMProvider
