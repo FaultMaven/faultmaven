@@ -114,9 +114,12 @@ class CaseRepository(ABC):
         Rows equal on ``(created_at, turn_number)`` are UNORDERED: no engine
         promises an order for a tie (PostgreSQL returns one in whatever order
         its plan produces), so no reader, test or caller may rely on one. No
-        writer produces a tie: each row is stamped at its own append
-        (``append_message_row``), and the appends of one turn are separated by
-        its model call.
+        writer produces a tie in practice: each row is stamped by the wall
+        clock at its own append (``append_message_row``), and the appends of
+        one turn are separated by the turn's own processing. Only a backward
+        clock step could make two equal. The no-``message_id`` rule is enforced
+        for the SQL readers (``test_message_read_order_is_uniform.py``); for
+        this key, used by the in-memory double, it rests on this docstring.
 
         ``created_at`` is canonicalised rather than ``str()``-ed, because
         ``str(datetime)`` uses a SPACE separator that sorts before every
