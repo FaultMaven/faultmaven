@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from faultmaven.config.llm_model_spec import load_model_spec
 from faultmaven.infrastructure.llm.dispatch import send_to_model
 from faultmaven.infrastructure.llm.providers.base import LLMResponse, ProviderConfig
 from faultmaven.infrastructure.llm.providers.cohere_provider import CohereProvider
@@ -197,7 +198,7 @@ class TestCohereProviderIntegration:
 
         assert "cohere" in PROVIDER_SCHEMA
         assert PROVIDER_SCHEMA["cohere"]["provider_class"].__name__ == "CohereProvider"
-        assert PROVIDER_SCHEMA["cohere"]["default_model"] == "command-r-plus"
+        assert load_model_spec().providers["cohere"].default_model == "command-r-plus"
         assert (
             PROVIDER_SCHEMA["cohere"]["default_base_url"] == "https://api.cohere.ai/v2"
         )

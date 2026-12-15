@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from faultmaven.config.settings import LLMSettings
+from faultmaven.config.llm_model_spec import load_model_spec
 from faultmaven.infrastructure.llm.pricing import lookup_rates
 from faultmaven.infrastructure.llm.providers.groq_provider import GroqProvider
 from faultmaven.infrastructure.llm.providers.registry import PROVIDER_SCHEMA
@@ -27,7 +27,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.llm]
 
 
 def _default() -> str:
-    return LLMSettings.model_fields["groq_model"].default
+    return load_model_spec().providers["groq"].default_model
 
 
 def test_the_default_itself_is_strict_not_merely_one_of_the_options():
@@ -52,7 +52,7 @@ def test_the_default_itself_is_strict_not_merely_one_of_the_options():
             name="groq",
             api_key="test-key",
             base_url=PROVIDER_SCHEMA["groq"]["default_base_url"],
-            models=list(PROVIDER_SCHEMA["groq"]["available_models"]),
+            models=list(load_model_spec().providers["groq"].models),
             default_model=_default(),
         )
     )

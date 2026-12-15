@@ -336,9 +336,10 @@ include = ["faultmaven*"]
 exclude = ["tests*", "docs*", "scripts*", ".github*"]
 
 # The empty directory SSL_CERT_DIR names (faultmaven/config/tls_root_set.py):
-# a placeholder file so the wheel and the image carry the directory.
+# a placeholder file so the wheel and the image carry the directory. The LLM
+# model spec file (faultmaven/config/llm_model_spec.py) is read at startup.
 [tool.setuptools.package-data]
-"faultmaven.config" = ["tls_empty_capath/README"]
+"faultmaven.config" = ["tls_empty_capath/README", "llm_model_spec.toml"]
 
 # ============================================================================
 # OPERATOR CONSOLE ENTRYPOINTS

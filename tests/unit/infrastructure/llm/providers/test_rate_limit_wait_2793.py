@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 import pytest
 from multidict import CIMultiDict
 
+from faultmaven.config.llm_model_spec import load_model_spec
 from faultmaven.core.investigation.turn_budget import (
     TURN_BUDGET_RESERVE_SECONDS,
     TURN_COMMIT_RESERVE_SECONDS,
@@ -179,7 +180,12 @@ async def test_azure_waits_out_a_429_and_returns_the_200(sleep, headers, waited)
 # ---------------------------------------------------------------------------
 
 _SCHEMA_PROVIDERS = [
-    pytest.param(name, schema["provider_class"], schema["default_model"], id=name)
+    pytest.param(
+        name,
+        schema["provider_class"],
+        load_model_spec().providers[name].default_model,
+        id=name,
+    )
     for name, schema in sorted(PROVIDER_SCHEMA.items())
     if name != "local"
 ]

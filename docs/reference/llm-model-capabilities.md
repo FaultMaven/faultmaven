@@ -291,8 +291,8 @@ classic shape measured working end-to-end there).
   Multiple candidates is not enabled for this model`; pinned by test).
 
 `gemini-3.7-flash` pricing is INTRODUCTORY through 2026-12-31 ($0.75/$3.75
-per 1M in/out; standard $1.50/$7.50 from 2027-01-01) — see the dated comment
-in `infrastructure/llm/pricing.py`.
+per 1M in/out; standard $1.50/$7.50 from 2027-01-01) — a dated change in the
+model spec file (`config/llm_model_spec.toml`).
 
 ### Anthropic request shape (version-gated in the adapter)
 
@@ -689,7 +689,7 @@ Probe of an Azure deployment of `gpt-6-luna-2026-09-22`, named `gpt-6-luna-1`, r
 - **Schemas:** strict `json_schema` accepted.
 - **Default reasoning:** reasons when no effort is sent.
 
-Its context window is in `model_context` (`gpt-6-luna`: 922,000 max input tokens of a 1,050,000 total). Its rates are in `pricing.py` under `openai` and `azure` ($0.10 in, $0.50 out, $0.01 cache read, $0.125 cache write per 1M tokens, short-context tier).
+Its context window and rates are in the model spec file (`config/llm_model_spec.toml`): `gpt-6-luna` has 922,000 max input tokens of a 1,050,000 total, and its rates under `openai` and `azure` are ($0.10 in, $0.50 out, $0.01 cache read, $0.125 cache write per 1M tokens, short-context tier).
 
 ### OpenAI prompt-cache breakpoints (GPT-5.6+)
 

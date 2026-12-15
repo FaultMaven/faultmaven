@@ -468,36 +468,19 @@ class LLMSettings(BaseSettings):
     azure_da_model: Optional[str] = Field(default=None)
     azure_knowledge_model: Optional[str] = Field(default=None)
 
-    # Default chat model per provider (the effective default when the user does
-    # not pin a model). Canonical set = .claude/rules/llm-providers.md
-    # "Supported LLM Providers".
-    # Keep this, registry.py default_model, and .env.example in sync —
-    # scripts/check_env_example_sync.py enforces all three (CI + pre-commit).
-    # Defaults are performance-weighted (token-usage billing → quality drives UX),
-    # all tool-calling + large-context capable. HuggingFace is the exception: tool
-    # calling is not claimed for its routed models, so it is kept but not recommended.
-    openai_model: str = Field(default="gpt-6-luna")
-    anthropic_model: str = Field(default="claude-sonnet-4-6")
-    fireworks_model: str = Field(
-        default="accounts/fireworks/models/deepseek-v4-flash",
-    )
-    # `llama-3.3-70b-versatile` was decommissioned: Groq 404s it with
-    # `model_not_found`, and its catalogue now carries no Llama CHAT model at
-    # all (the `meta-llama/*` entries are prompt-guard classifiers). gpt-oss is
-    # the replacement the rest of the codebase already assumes — `groq_provider`
-    # reports STRICT structured output for exactly these two models, and the
-    # pricing table calls them "the only ones here fit to be CHAT_PROVIDER".
-    # 20b over 120b because Groq's documented role is cheap classification and
-    # it is half the price at the same capability.
-    groq_model: str = Field(default="openai/gpt-oss-20b")
-    cohere_model: str = Field(default="command-r-plus")
-    gemini_model: str = Field(default="gemini-3.8-flash")
-    huggingface_model: str = Field(default="meta-llama/Llama-3.3-70B-Instruct")
-    openrouter_model: str = Field(default="anthropic/claude-sonnet-4-6")
-    # The DEPLOYMENT name on the Azure resource. The default assumes the
-    # deployment is named after its model; the inherited OpenAI capability
-    # rules key on that name (AzureProvider).
-    azure_model: str = Field(default="gpt-6-luna-1")
+    # The model each provider runs. Unset (or blank), it is the provider's
+    # default_model in the model spec file, filled by
+    # _fill_models_from_spec below; the file, not this class, owns defaults.
+    openai_model: Optional[str] = Field(default=None)
+    anthropic_model: Optional[str] = Field(default=None)
+    fireworks_model: Optional[str] = Field(default=None)
+    groq_model: Optional[str] = Field(default=None)
+    cohere_model: Optional[str] = Field(default=None)
+    gemini_model: Optional[str] = Field(default=None)
+    huggingface_model: Optional[str] = Field(default=None)
+    openrouter_model: Optional[str] = Field(default=None)
+    # The DEPLOYMENT name on the Azure resource (AzureProvider).
+    azure_model: Optional[str] = Field(default=None)
 
     # Local provider configuration
     local_url: Optional[str] = Field(default=None, validation_alias="LOCAL_LLM_URL")
@@ -512,6 +495,26 @@ class LLMSettings(BaseSettings):
     local_tool_calling: Optional[bool] = Field(
         default=None, validation_alias="LOCAL_LLM_TOOL_CALLING"
     )
+
+    @model_validator(mode="after")
+    def _fill_models_from_spec(self) -> "LLMSettings":
+        """Fill each unset or blank ``{provider}_model`` from the model spec's
+        default (#3435). A spec file that cannot be used refuses the build.
+        Filled with ``object.__setattr__`` so the field stays out of
+        ``model_fields_set``: the value came from the file, not the operator."""
+        from faultmaven.config.llm_model_spec import load_model_spec
+        from faultmaven.infrastructure.llm.pricing import refuse_unpriced_listed_models
+
+        spec = load_model_spec()
+        refuse_unpriced_listed_models(spec)
+        for name, provider in spec.providers.items():
+            field = (
+                "local_model" if name == LLMProvider.LOCAL.value else f"{name}_model"
+            )
+            value = getattr(self, field)
+            if provider.default_model and not (value and value.strip()):
+                object.__setattr__(self, field, provider.default_model)
+        return self
 
     @field_validator("local_tool_calling", mode="before")
     @classmethod

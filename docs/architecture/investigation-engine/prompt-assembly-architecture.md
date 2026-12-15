@@ -388,7 +388,8 @@ lazy context-dumping.
   turn on the fallback (`prompt-token-budget-allocation.md` §7 gives the
   floors).
 
-The registry in `faultmaven/utils/model_context.py` is therefore an **optional
+The window table (the model spec file's `context_windows`, matched in
+`faultmaven/utils/model_context.py`) is therefore an **optional
 safety net**, not an authority anyone must maintain: it lists only models we are
 confident exceed 32K, so its incompleteness is harmless. The GAP-3 overflow
 backstop (step 2 above) uses `prompt_budget` only when the window is known and

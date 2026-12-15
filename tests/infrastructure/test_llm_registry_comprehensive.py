@@ -272,7 +272,6 @@ class TestProviderConfiguration:
             "api_key_var",
             "model_var",
             "default_base_url",
-            "default_model",
             "provider_class",
             "confidence_score",
         ]

@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, create_autospec, patch
 import pytest
 from pydantic import BaseModel, Field
 
+from faultmaven.config.llm_model_spec import ModelWindow
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.generation import (
@@ -2038,7 +2039,7 @@ def _da_engine(
     monkeypatch.setattr(
         model_context,
         "_get_overrides",
-        lambda: {_DA_MODEL: model_context.ModelWindow(window, reserve)},
+        lambda: {_DA_MODEL: ModelWindow(window, reserve)},
     )
     provider, calls = _recording_provider(result_after, provider_name=provider_name)
     provider.supports_tool_calling = MagicMock(return_value=True)
@@ -2413,7 +2414,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
         monkeypatch.setattr(
             model_context,
             "_get_overrides",
-            lambda: {_DA_MODEL: model_context.ModelWindow(window, 2_000)},
+            lambda: {_DA_MODEL: ModelWindow(window, 2_000)},
         )
         provider, calls = self._truncating_provider("local", result_after)
         repo = MagicMock()

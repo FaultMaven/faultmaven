@@ -201,15 +201,10 @@ def fallback_chain(
     return chain
 
 
-# Data-driven provider schema - single source of truth.
-#
-# ``available_models`` is the DASHBOARD PICKER's curated list, not a catalogue of
-# everything a provider serves: every entry must have a row in
-# infrastructure/llm/pricing.py, so an operator can never pick a model from the
-# UI whose cost silently reports as $0. Pinning an unlisted model via
-# {PROVIDER}_MODEL stays legal — it just reports as unpriced, which is the
-# module's designed, visible failure. Pinned by
-# tests/unit/infrastructure/llm/test_provider_schema_invariants.py.
+# Data-driven provider schema: each provider's wiring (key variables, class,
+# endpoint). Its models (default, picker list, open or closed catalogue) are
+# the model spec file's (faultmaven/config/llm_model_spec.toml), read through
+# config/llm_model_spec.py.
 #
 # A ``*_var`` key NAMES THE ENVIRONMENT VARIABLE THE SETTINGS LAYER ACTUALLY
 # CONSUMES for that provider, or it does not exist.
@@ -243,11 +238,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "FIREWORKS_API_KEY",
         "model_var": "FIREWORKS_MODEL",
         "default_base_url": "https://api.fireworks.ai/inference/v1",
-        "default_model": "accounts/fireworks/models/deepseek-v4-flash",
-        "available_models": [
-            "accounts/fireworks/models/deepseek-v4-flash",
-            "accounts/fireworks/models/deepseek-v3",
-        ],
         "provider_class": FireworksProvider,
         "confidence_score": 0.9,
     },
@@ -255,12 +245,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "OPENAI_API_KEY",
         "model_var": "OPENAI_MODEL",
         "default_base_url": "https://api.openai.com/v1",
-        "default_model": "gpt-6-luna",
-        "available_models": [
-            "gpt-6-luna",
-            "gpt-5.6-luna",
-            "gpt-5.4-mini",
-        ],
         "provider_class": OpenAIProvider,
         "confidence_score": 0.85,
     },
@@ -273,8 +257,6 @@ PROVIDER_SCHEMA = {
         # not enough: a deployment must also say which model it serves.
         "required_vars": ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL"),
         "default_base_url": "http://localhost:5000",
-        "default_model": "llama2-7b",
-        "available_models": [],  # Dynamic — depends on what the user has pulled
         "provider_class": LocalProvider,
         "max_retries": 1,
         "confidence_score": 0.6,
@@ -283,13 +265,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "GEMINI_API_KEY",
         "model_var": "GEMINI_MODEL",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "default_model": "gemini-3.8-flash",
-        "available_models": [
-            "gemini-3.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.7-flash",
-            "gemini-3.8-flash",
-        ],
         "provider_class": GeminiProvider,
         "confidence_score": 0.8,
     },
@@ -298,10 +273,6 @@ PROVIDER_SCHEMA = {
         "model_var": "HUGGINGFACE_MODEL",
         # Hugging Face's OpenAI-compatible router (#2111).
         "default_base_url": "https://router.huggingface.co/v1",
-        "default_model": "meta-llama/Llama-3.3-70B-Instruct",
-        "available_models": [
-            "meta-llama/Llama-3.3-70B-Instruct",
-        ],
         "provider_class": HuggingFaceProvider,
         "confidence_score": 0.75,
     },
@@ -309,8 +280,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "OPENROUTER_API_KEY",
         "model_var": "OPENROUTER_MODEL",
         "default_base_url": "https://openrouter.ai/api/v1",
-        "default_model": "anthropic/claude-sonnet-4-6",
-        "available_models": [],  # Dynamic — depends on OpenRouter's catalog
         # OpenAI-compatible wire protocol, but namespace-aware capability
         # detection (vendor/model ids). See OpenRouterProvider.
         "provider_class": OpenRouterProvider,
@@ -320,12 +289,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "ANTHROPIC_API_KEY",
         "model_var": "ANTHROPIC_MODEL",
         "default_base_url": "https://api.anthropic.com/v1",
-        "default_model": "claude-sonnet-4-6",
-        "available_models": [
-            "claude-sonnet-4-6",
-            "claude-opus-4-6",
-            "claude-haiku-4-5-20251001",
-        ],
         "provider_class": AnthropicProvider,
         "confidence_score": 0.85,
     },
@@ -333,18 +296,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "GROQ_API_KEY",
         "model_var": "GROQ_MODEL",
         "default_base_url": "https://api.groq.com/openai/v1",
-        "default_model": "openai/gpt-oss-20b",
-        # Groq's only two models with STRICT structured-output enforcement
-        # (see ``GroqProvider.get_structured_output_capability``), and since it
-        # decommissioned its Llama chat models, also the only chat models it
-        # serves — the remaining ``meta-llama/*`` ids in its catalogue are
-        # prompt-guard classifiers. A BEST_EFFORT entry here would degrade
-        # primary CHAT, because the engine drives state from schema-constrained
-        # responses.
-        "available_models": [
-            "openai/gpt-oss-20b",
-            "openai/gpt-oss-120b",
-        ],
         "provider_class": GroqProvider,
         "confidence_score": 0.88,
     },
@@ -352,11 +303,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "COHERE_API_KEY",
         "model_var": "COHERE_MODEL",
         "default_base_url": "https://api.cohere.ai/v2",
-        "default_model": "command-r-plus",
-        "available_models": [
-            "command-r-plus",
-            "command-r",
-        ],
         "provider_class": CohereProvider,
         "confidence_score": 0.82,
     },
@@ -368,12 +314,6 @@ PROVIDER_SCHEMA = {
         "required_vars": ("AZURE_API_KEY", "AZURE_API_BASE"),
         # No usable default: every Azure resource has its own host.
         "default_base_url": None,
-        # A deployment name: gpt-6-luna deployed as gpt-6-luna-1, the name the
-        # model families in openai_provider.py match by prefix.
-        "default_model": "gpt-6-luna-1",
-        # Deployments are named by the operator on their own resource, so
-        # there is no catalogue to enumerate (same as openrouter / local).
-        "available_models": [],
         # Azure AI Foundry over the resource's OpenAI v1 route; the model id
         # is a deployment name. See AzureProvider.
         "provider_class": AzureProvider,
@@ -524,7 +464,7 @@ class ProviderRegistry:
                 if llm_settings.fireworks_api_key
                 else None
             )
-            model = llm_settings.fireworks_model or schema["default_model"]
+            model = llm_settings.fireworks_model
             base_url = llm_settings.fireworks_base_url or schema["default_base_url"]
         elif provider_name == "openai":
             api_key = (
@@ -532,7 +472,7 @@ class ProviderRegistry:
                 if llm_settings.openai_api_key
                 else None
             )
-            model = llm_settings.openai_model or schema["default_model"]
+            model = llm_settings.openai_model
             base_url = llm_settings.openai_base_url or schema["default_base_url"]
             reasoning_effort = getattr(llm_settings, "openai_reasoning_effort", None)
         elif provider_name == "local":
@@ -546,7 +486,7 @@ class ProviderRegistry:
                 if llm_settings.anthropic_api_key
                 else None
             )
-            model = llm_settings.anthropic_model or schema["default_model"]
+            model = llm_settings.anthropic_model
             base_url = llm_settings.anthropic_base_url or schema["default_base_url"]
             thinking_mode = llm_settings.anthropic_thinking_mode
             thinking_budget_tokens = llm_settings.anthropic_thinking_budget_tokens
@@ -556,7 +496,7 @@ class ProviderRegistry:
                 if llm_settings.gemini_api_key
                 else None
             )
-            model = llm_settings.gemini_model or schema["default_model"]
+            model = llm_settings.gemini_model
             base_url = llm_settings.gemini_base_url or schema["default_base_url"]
         elif provider_name == "huggingface":
             api_key = (
@@ -564,7 +504,7 @@ class ProviderRegistry:
                 if llm_settings.huggingface_api_key
                 else None
             )
-            model = llm_settings.huggingface_model or schema["default_model"]
+            model = llm_settings.huggingface_model
             base_url = llm_settings.huggingface_base_url or schema["default_base_url"]
         elif provider_name == "openrouter":
             api_key = (
@@ -572,7 +512,7 @@ class ProviderRegistry:
                 if llm_settings.openrouter_api_key
                 else None
             )
-            model = llm_settings.openrouter_model or schema["default_model"]
+            model = llm_settings.openrouter_model
             base_url = llm_settings.openrouter_base_url or schema["default_base_url"]
         elif provider_name == "groq":
             api_key = (
@@ -580,7 +520,7 @@ class ProviderRegistry:
                 if llm_settings.groq_api_key
                 else None
             )
-            model = llm_settings.groq_model or schema["default_model"]
+            model = llm_settings.groq_model
             base_url = llm_settings.groq_base_url or schema["default_base_url"]
 
         elif provider_name == "cohere":
@@ -589,7 +529,7 @@ class ProviderRegistry:
                 if llm_settings.cohere_api_key
                 else None
             )
-            model = llm_settings.cohere_model or schema["default_model"]
+            model = llm_settings.cohere_model
             base_url = llm_settings.cohere_base_url or schema["default_base_url"]
         elif provider_name == "azure":
             api_key = (
@@ -597,8 +537,15 @@ class ProviderRegistry:
                 if llm_settings.azure_api_key
                 else None
             )
-            model = llm_settings.azure_model or schema["default_model"]
+            model = llm_settings.azure_model
             base_url = v1_base_url(llm_settings.azure_base_url)
+
+        # The spec default stands behind a value that bypassed the settings
+        # fill: a dashboard override can store an empty model.
+        if provider_name != "local" and not model:
+            from faultmaven.config.llm_model_spec import active_model_spec
+
+            model = active_model_spec().providers[provider_name].default_model
 
         if schema.get("api_key_var") and not api_key and provider_name != "local":
             self.logger.warning(
@@ -1236,8 +1183,7 @@ class ProviderRegistry:
         status = {}
 
         for name, provider in self._providers.items():
-            schema = PROVIDER_SCHEMA.get(name, {})
-            available = schema.get("available_models", [])
+            available = self.get_available_models_for(name)
             selected = provider.config.default_model or (
                 provider.config.models[0] if provider.config.models else None
             )
@@ -1302,9 +1248,11 @@ class ProviderRegistry:
 
     @staticmethod
     def get_available_models_for(provider_name: str) -> list[str]:
-        """Get available model choices for a provider from the schema."""
-        schema = PROVIDER_SCHEMA.get(provider_name, {})
-        return schema.get("available_models", [])
+        """The provider's picker list, from the model spec."""
+        from faultmaven.config.llm_model_spec import active_model_spec
+
+        provider = active_model_spec().providers.get(provider_name)
+        return list(provider.models) if provider else []
 
 
 # Global registry instance
@@ -1379,9 +1327,12 @@ def configured_provider_names(environ: Mapping[str, str]) -> List[str]:
 
 def print_provider_options():
     """Print all valid provider options with descriptions"""
+    from faultmaven.config.llm_model_spec import active_model_spec
+
+    spec = active_model_spec()
     print("Valid CHAT_PROVIDER options:")
     for name, schema in PROVIDER_SCHEMA.items():
         provider_class = schema["provider_class"].__name__
-        default_model = schema["default_model"]
+        default_model = spec.providers[name].default_model
         print(f'  "{name}" - {provider_class} ({default_model})')
     print(f'\nExample: CHAT_PROVIDER="fireworks"')

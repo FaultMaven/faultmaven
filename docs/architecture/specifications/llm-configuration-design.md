@@ -170,6 +170,40 @@ The `source` column tracks provenance:
 
 The `category` column enables the dashboard to group settings logically.
 
+## The model spec file
+
+One data file owns every per-model fact (#3435): `faultmaven/config/llm_model_spec.toml`,
+shipped in the package and read by `faultmaven/config/llm_model_spec.py`. It holds:
+
+- `[providers.<name>]`: `default_model` (what the provider runs when its
+  `{PROVIDER}_MODEL` is unset or blank), `models` (the dashboard picker's list),
+  `open_catalogue` (azure, openrouter and local serve models nobody can
+  enumerate), `zero_cost` (local: priced at $0, not unpriced) and
+  `context_window_fallback` (the window a blank or unknown model takes).
+- `[prices.<provider>."<key>"]`: USD per 1M tokens in four buckets (`input`,
+  `output`, `cache_read`, `cache_write`; an omitted bucket is 0).
+  `[price_inherits]` lets a provider take another's rows (openrouter takes
+  anthropic's), its own rows applying over them. `[price_changes.<provider>."<key>"."YYYY-MM-DD"]`
+  applies a published change from its date, resolved when the price table is
+  first built in a process.
+- `[context_windows."<key>"]`: `context_window` and `response_reserve`
+  (default 6000), a downward clamp on `PROMPT_TARGET_TOKENS`.
+
+The matching rules stay in code: a Claude id is priced by its parsed version,
+other price keys by longest substring (`infrastructure/llm/pricing.py`); a
+window by exact id, then longest prefix, then the provider's fallback
+(`utils/model_context.py`). Request-shape and capability rules and provider
+wiring (key variables, class, endpoint) are code too.
+
+**Refusals.** A file that does not parse, names an unknown field,
+uses a key that is not lower-case (model ids are lower-cased before they are
+matched; quote every key, since an unquoted `gpt-5.6-luna` is read as the key
+`gpt-5`), or breaks a rule across tables (a closed catalogue's default not in
+its `models`, a listed model with no price, a fallback naming no window, an
+inheritance chain) refuses the settings build, so startup in every mode and
+every `fm-*` entrypoint. The file is read once per process. `LLM_PRICING_OVERRIDES` and `MODEL_CONTEXT_WINDOWS` apply
+above the file.
+
 ## Provider Lifecycle
 
 ### Provider States
