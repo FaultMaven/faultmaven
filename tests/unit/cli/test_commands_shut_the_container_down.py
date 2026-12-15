@@ -114,6 +114,7 @@ OPENS_ONLY_THE_ENGINE = {
         f"fm-set-turn-cap --enterprise-id {ENTERPRISE_ID} "
         f"--organization-id {ORGANIZATION_ID} --show",
     ),
+    "llm_overrides": ("llm_overrides", "fm-llm-overrides --show"),
     "wipe_deployment": ("wipe_deployment", "fm-wipe-deployment"),
 }
 

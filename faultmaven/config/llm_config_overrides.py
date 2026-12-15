@@ -121,8 +121,11 @@ async def apply_overrides_to_settings(settings) -> None:
         get_all_overrides,
     )
 
-    overrides = await get_all_overrides()
+    _apply_overrides(settings, await get_all_overrides())
 
+
+def _apply_overrides(settings, overrides: dict[str, str]) -> None:
+    """Apply *overrides* to ``settings.llm`` in place."""
     if not overrides:
         return
 
@@ -155,6 +158,90 @@ async def apply_overrides_to_settings(settings) -> None:
 
     if applied:
         logger.info(f"Applied LLM config overrides: {applied}")
+
+
+async def apply_overrides_at_startup(settings) -> Optional[int]:
+    """Make *settings* final before composition reads them (cloud, #3434).
+
+    Applies the stored overrides in place, nothing being served yet, and drops
+    any registry built from the settings without them. Returns the shared
+    config version read BEFORE the overrides, for ``watch_config_version``: a
+    write landing while the rest of startup runs moves the version past it, so
+    the watcher applies that write. ``None`` when Redis did not answer.
+    """
+    from faultmaven.infrastructure.llm.providers.registry import reset_registry
+
+    version: Optional[int] = None
+    try:
+        redis = await _get_redis()
+        try:
+            version = await _read_config_version(redis)
+        finally:
+            await _aclose(redis)
+    except Exception as e:
+        logger.warning(
+            "Could not read the shared LLM config version at startup: %s",
+            exception_log_name(e),
+        )
+    await apply_overrides_to_settings(settings)
+    reset_registry()
+    return version
+
+
+def _refuse_what_startup_would(stored: dict[str, str]) -> None:
+    """Refuse *stored*, the overrides a save would leave stored, when the next
+    start would refuse them (#3434).
+
+    Stored overrides outrank the environment, so a refused configuration, once
+    stored, stops every later start, and with it the dashboard that could undo
+    it. Judged on settings and a registry of its own; nothing is installed.
+    Skipped where startup skips the gates (``SKIP_SERVICE_CHECKS``).
+
+    Raises:
+        LLMConfigurationRefused: with the gate's reason.
+    """
+    from faultmaven.config.llm_gates import (
+        LLMConfigurationRefused,
+        refuse_unusable_llm_configuration,
+    )
+    from faultmaven.config.settings import build_settings
+    from faultmaven.infrastructure.llm.providers.registry import ProviderRegistry
+
+    settings = build_settings()
+    if settings.server.skip_service_checks:
+        return
+    _apply_overrides(settings, stored)
+    try:
+        refuse_unusable_llm_configuration(settings, ProviderRegistry(settings))
+    except (ValueError, RuntimeError) as e:
+        raise LLMConfigurationRefused(str(e)) from e
+
+
+def startup_refusal(stored: dict[str, str]) -> Optional[str]:
+    """Why the next start would refuse *stored*, or ``None`` when it would not."""
+    from faultmaven.config.llm_gates import LLMConfigurationRefused
+
+    try:
+        _refuse_what_startup_would(stored)
+    except LLMConfigurationRefused as refusal:
+        return str(refusal)
+    return None
+
+
+async def reset_overrides(keys: list[str]) -> bool:
+    """Delete stored overrides and have every running replica reload.
+
+    The operator's way out of a stored configuration startup refuses
+    (``fm-llm-overrides``), so a refused remainder does not block it. Returns
+    whether the replicas were told: without Redis the rows are gone and each
+    running replica keeps its settings until it restarts.
+    """
+    from faultmaven.infrastructure.persistence.llm_config_repository import (
+        delete_overrides,
+    )
+
+    await delete_overrides(keys)
+    return await _bump_config_version(False, None)
 
 
 async def reload_llm_config() -> None:
@@ -249,6 +336,9 @@ async def save_and_reload(
     This is the single entry point for config writes — API routes should
     call this instead of importing the repository directly.
 
+    A configuration the next start would refuse raises
+    ``LLMConfigurationRefused`` and stores nothing.
+
     Once the write lands, the shared Redis config version is bumped so every
     OTHER cloud replica's watcher (``watch_config_version``) observes the change
     and reloads too, even when the local reload raises or the save is
@@ -263,7 +353,7 @@ async def save_and_reload(
     )
 
     mark = _last_applied_version
-    await set_overrides(overrides, user_id=user_id)
+    await set_overrides(overrides, user_id=user_id, check=_refuse_what_startup_would)
     reloaded = False
     try:
         await reload_llm_config()
@@ -272,8 +362,9 @@ async def save_and_reload(
         await asyncio.shield(_bump_config_version(reloaded, mark))
 
 
-async def _bump_config_version(reloaded: bool, mark: Optional[int]) -> None:
-    """Bump the shared config version so the other replicas reload.
+async def _bump_config_version(reloaded: bool, mark: Optional[int]) -> bool:
+    """Bump the shared config version so the other replicas reload. Returns
+    whether the bump landed.
 
     Records the new value locally only when this replica's reload succeeded
     and the new value is exactly one above ``mark``, the version this replica
@@ -293,6 +384,7 @@ async def _bump_config_version(reloaded: bool, mark: Optional[int]) -> None:
             await _aclose(redis)
         if reloaded and mark is not None and version == mark + 1:
             _last_applied_version = version
+        return True
     except Exception as e:
         logger.warning(
             "Saved config but could not bump the shared config version; other "
@@ -305,14 +397,19 @@ async def _bump_config_version(reloaded: bool, mark: Optional[int]) -> None:
             ),
             exception_log_name(e),
         )
+        return False
 
 
-async def watch_config_version(poll_interval: float = 10.0) -> None:
+async def watch_config_version(
+    poll_interval: float = 10.0, applied_version: Optional[int] = None
+) -> None:
     """Background task (cloud, per replica): reload when config changes elsewhere.
 
     A UI config write hot-reloads only the replica that served it. This watcher
-    closes that gap: it seeds the per-replica high-water mark from Redis at
-    startup, then polls; when the shared version exceeds what this replica has
+    closes that gap: it seeds the per-replica high-water mark with
+    ``applied_version``, the version startup read before its overrides
+    (``apply_overrides_at_startup``), then polls; without one, what this
+    replica applied is unknown, and the first poll reloads; when the shared version exceeds what this replica has
     applied, it reloads from the DB. Cancelled on shutdown.
 
     Best-effort: if Redis cannot be reached at startup the watcher exits (logged)
@@ -321,7 +418,7 @@ async def watch_config_version(poll_interval: float = 10.0) -> None:
     global _last_applied_version
     try:
         redis = await _get_redis()
-        _last_applied_version = await _read_config_version(redis)
+        _last_applied_version = applied_version
     except Exception as e:
         logger.warning(
             "LLM config watcher could not reach Redis; runtime config changes "

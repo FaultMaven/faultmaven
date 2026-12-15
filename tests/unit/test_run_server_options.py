@@ -59,7 +59,9 @@ def _launch(app=None, **server_fields):
         patch("faultmaven.bootstrap.configuration_gates.validate_configuration"),
     ):
         # No launcher migration here; that has tests of its own.
-        get.return_value = SimpleNamespace(server=server, run_startup_migrations=False)
+        get.return_value = SimpleNamespace(
+            server=server, run_startup_migrations=False, is_cloud=False
+        )
         if app is None:
             run_server()
         else:
@@ -369,7 +371,9 @@ def test_several_workers_are_validated_and_migrated_once_before_uvicorn_forks(
         patch("faultmaven.bootstrap.data_init.migrate_before_workers") as migrate,
     ):
         get.return_value = SimpleNamespace(
-            server=server, run_startup_migrations=run_startup_migrations
+            server=server,
+            run_startup_migrations=run_startup_migrations,
+            is_cloud=False,
         )
         for name, mock in [
             ("logging", logging),

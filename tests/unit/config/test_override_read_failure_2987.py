@@ -328,8 +328,8 @@ async def test_standalone_provenance_reads_nothing(monkeypatch):
 
 
 async def compose_cloud_with_a_failing_read(monkeypatch, error: Exception):
-    """``_wire_composition_root`` under cloud, every step before the override
-    arm stubbed, the override read raising ``error``. Returns the raise."""
+    """``_wire_composition_root`` under cloud, the schema check before the
+    override read stubbed, that read raising ``error``. Returns the raise."""
     monkeypatch.setenv("DEPLOYMENT_MODE", "cloud")
     monkeypatch.setenv("ENVIRONMENT", "staging")
     monkeypatch.delenv("WORKERS", raising=False)
@@ -339,10 +339,11 @@ async def compose_cloud_with_a_failing_read(monkeypatch, error: Exception):
     _store(monkeypatch, AsyncMock(side_effect=error))
     with (
         patch("faultmaven.container.container", container),
-        patch("faultmaven.bootstrap.startup.bootstrap_application", new=AsyncMock()),
+        patch("faultmaven.bootstrap.data_init.ensure_schema_current", new=AsyncMock()),
         pytest.raises(RuntimeError) as raised,
     ):
         await _wire_composition_root(FastAPI(), settings)
+    container.initialize.assert_not_awaited()
     return raised.value
 
 
@@ -352,9 +353,8 @@ async def test_a_cloud_startup_whose_read_fails_refuses(monkeypatch, caplog):
 
     raised = await compose_cloud_with_a_failing_read(monkeypatch, error)
 
-    assert "Critical bootstrap failure" in str(raised)
-    assert isinstance(raised.__cause__, RequiredServiceConstructionError)
-    assert raised.__cause__.__cause__ is error
+    assert isinstance(raised, RequiredServiceConstructionError)
+    assert raised.__cause__ is error
     warnings = [
         r.getMessage()
         for r in caplog.records

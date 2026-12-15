@@ -1,0 +1,118 @@
+"""List or remove the LLM settings stored from the dashboard.
+
+Under cloud, the values a platform admin saves are ``config_overrides`` rows
+that outrank the environment. A start judges the result, so a stored value that
+its gates refuse stops every pod, the dashboard that could change it included,
+and editing the environment does not help (#3434). This command is the way back:
+it needs the database, not a running API.
+
+Usage (``fm-llm-overrides``, installed with the package)
+---------------------------------------------------------
+    fm-llm-overrides --show
+    fm-llm-overrides --reset primary_provider --dry-run
+    fm-llm-overrides --reset primary_provider fireworks_model --yes
+
+A removed setting returns to its environment value. Running replicas reload
+within seconds; a pod that is refusing to start reads the change on its next
+attempt. API keys are listed as ``set``, never printed.
+
+Exit codes
+----------
+| 0 | success, a dry run, or ``--show`` |
+| 1 | refused: a named key is not stored (nothing is removed), or no ``--yes`` |
+| 2 | argparse usage error |
+| 3 | removed, but Redis did not answer: restart the running replicas |
+"""
+
+from __future__ import annotations
+
+# First: the process outputs go through the log chain from here on (#2888).
+from faultmaven.cli import _log_chain  # isort: skip
+
+import argparse
+import sys
+
+from faultmaven.cli._confirmation import require_confirmation
+from faultmaven.cli._container import run_command
+from faultmaven.cli._database_gate import require_persistent_database_or_exit
+from faultmaven.config.tls_root_set import apply_root_set
+
+#: argparse's ``description``: a literal, as ``python -OO`` strips ``__doc__``.
+_SUMMARY = (
+    "List or remove the LLM settings stored from the dashboard, which outrank "
+    "the environment."
+)
+
+
+async def llm_overrides(*, reset: list[str] | None, dry_run: bool) -> int:
+    """List the stored overrides, or remove ``reset``. Returns the exit code."""
+    from faultmaven.config.llm_config_overrides import reset_overrides, startup_refusal
+    from faultmaven.infrastructure.persistence.llm_config_repository import (
+        get_all_overrides,
+    )
+
+    stored = await get_all_overrides()
+    print(f"Stored LLM overrides: {len(stored)}")
+    for key in sorted(stored):
+        print(f"  {key} = {'set' if key.endswith('_api_key') else stored[key]}")
+    if reset is None:
+        return 0
+
+    missing = sorted(set(reset) - set(stored))
+    if missing:
+        print(f"\n❌ Not stored: {', '.join(missing)}. Nothing was removed.")
+        return 1
+    keys = sorted(set(reset))
+    refusal = startup_refusal({k: v for k, v in stored.items() if k not in keys})
+    if refusal is not None:
+        print(f"\n⚠️  Without them the next start is refused: {refusal}")
+    if dry_run:
+        print(f"\nDry run: would remove {', '.join(keys)}. Re-run with --yes.")
+        return 0
+    told = await reset_overrides(keys)
+    print(f"\n✅ Removed {', '.join(keys)}: the environment's values apply again.")
+    if not told:
+        print(
+            "❌ Redis did not answer, so running replicas were not told to "
+            "reload. Restart them: each keeps the old values until then."
+        )
+        return 3
+    return 0
+
+
+def main() -> None:
+    """Console entrypoint (``fm-llm-overrides``)."""
+    _log_chain.install_command_logging()
+    apply_root_set()
+    parser = argparse.ArgumentParser(prog="fm-llm-overrides", description=_SUMMARY)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--show", action="store_true", help="List the stored overrides; write nothing"
+    )
+    mode.add_argument(
+        "--reset",
+        nargs="+",
+        metavar="KEY",
+        help="Remove these overrides, so the environment's values apply again",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be removed and exit without writing",
+    )
+    parser.add_argument(
+        "--yes", action="store_true", help="Confirm the removal (required for --reset)"
+    )
+    args = parser.parse_args()
+    if not args.show:
+        require_confirmation(
+            parser, args, "This changes the LLM configuration of every replica."
+        )
+
+    require_persistent_database_or_exit()
+
+    sys.exit(run_command(llm_overrides(reset=args.reset, dry_run=args.dry_run)))
+
+
+if __name__ == "__main__":
+    main()

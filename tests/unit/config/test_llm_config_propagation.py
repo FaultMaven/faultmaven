@@ -56,7 +56,7 @@ async def test_save_and_reload_bumps_shared_version(fake_redis, monkeypatch):
         lambda: _coro(reloaded.append(True)),
     )
 
-    async def _fake_set_overrides(overrides, user_id=None):
+    async def _fake_set_overrides(overrides, user_id=None, check=None):
         return None
 
     # set_overrides is imported inside save_and_reload; patch at the source module.
@@ -79,8 +79,10 @@ async def test_watcher_reloads_when_version_advances(fake_redis, monkeypatch):
     monkeypatch.setattr(cfg, "_get_redis", lambda: _coro(fake_redis))
     monkeypatch.setattr(cfg, "reload_llm_config", lambda: _coro(reloads.append(True)))
 
-    task = asyncio.create_task(cfg.watch_config_version(poll_interval=0.01))
-    await asyncio.sleep(0.03)  # let it seed from version 0
+    task = asyncio.create_task(
+        cfg.watch_config_version(poll_interval=0.01, applied_version=0)
+    )
+    await asyncio.sleep(0.03)
     assert reloads == []  # nothing to do yet
 
     await fake_redis.incr(cfg.CONFIG_VERSION_KEY)  # another replica wrote config
@@ -152,7 +154,7 @@ async def test_save_and_reload_warns_and_skips_bump_when_redis_unavailable(
 
     import faultmaven.infrastructure.persistence.llm_config_repository as repo
 
-    async def _fake_set_overrides(overrides, user_id=None):
+    async def _fake_set_overrides(overrides, user_id=None, check=None):
         return None
 
     monkeypatch.setattr(repo, "set_overrides", _fake_set_overrides)

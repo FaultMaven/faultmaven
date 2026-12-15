@@ -364,6 +364,7 @@ fm-backfill-case-outcome = "faultmaven.cli.backfill_case_outcome:main"
 fm-set-turn-cap = "faultmaven.cli.set_turn_cap:main"
 fm-reset-kb = "faultmaven.cli.reset_kb:main"
 fm-wipe-deployment = "faultmaven.cli.wipe_deployment:main"
+fm-llm-overrides = "faultmaven.cli.llm_overrides:main"
 fm-migrate = "faultmaven.cli.migrate:main"
 fm-purge-traces = "faultmaven.cli.purge_traces:main"
 

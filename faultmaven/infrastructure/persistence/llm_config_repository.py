@@ -6,15 +6,18 @@ Overrides stored here take precedence over environment variables.
 
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Callable, Optional
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.infrastructure.persistence.db_compat import dialect_insert
 from faultmaven.infrastructure.persistence.models import ConfigOverrideModel
 
 logger = logging.getLogger(__name__)
+
+#: The PostgreSQL advisory lock a checked write holds (``set_overrides``).
+_CHECKED_WRITE_LOCK = 3434_0001
 
 
 async def get_all_overrides() -> dict[str, str]:
@@ -76,18 +79,39 @@ async def set_override(
         )
 
 
+async def _serialize_with_checked_writes(session) -> None:
+    """Hold the checked writes' lock to the end of this transaction."""
+    if session.get_bind().dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"), {"key": _CHECKED_WRITE_LOCK}
+        )
+
+
 async def set_overrides(
     overrides: dict[str, str],
     user_id: Optional[str] = None,
     categories: Optional[dict[str, str]] = None,
+    check: Optional[Callable[[dict[str, str]], None]] = None,
 ) -> None:
     """Set multiple config overrides atomically.
+
+    ``check`` is given every override the write would leave stored, and stores
+    nothing by raising. Checked writes are serialized, so two that are each
+    fine alone cannot together store what neither check saw (#3434): the lock
+    is held to the commit, and the stored rows are read under it.
 
     ``categories`` optionally maps each key to its category (default 'llm').
     All writes here are explicit admin actions, so ``source='admin'``.
     """
     categories = categories or {}
     async with get_db_session() as session:
+        if check is not None:
+            await _serialize_with_checked_writes(session)
+            result = await session.execute(
+                select(ConfigOverrideModel.key, ConfigOverrideModel.value)
+            )
+            check({**{row.key: row.value for row in result}, **overrides})
+
         now = datetime.now(timezone.utc)
 
         for key, value in overrides.items():
@@ -119,11 +143,15 @@ async def set_overrides(
         )
 
 
-async def delete_override(key: str) -> None:
-    """Remove a config override (reverts to env var default)."""
+async def delete_overrides(keys: list[str]) -> None:
+    """Remove config overrides together (each reverts to its env var default).
+
+    Serialized with the checked writes, so none is judged over a row going away.
+    """
     async with get_db_session() as session:
+        await _serialize_with_checked_writes(session)
         await session.execute(
-            delete(ConfigOverrideModel).where(ConfigOverrideModel.key == key)
+            delete(ConfigOverrideModel).where(ConfigOverrideModel.key.in_(keys))
         )
         await session.commit()
-        logger.info(f"LLM config override deleted: {key}")
+        logger.info(f"LLM config overrides deleted: {keys}")

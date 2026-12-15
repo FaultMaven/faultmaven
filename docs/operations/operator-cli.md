@@ -37,8 +37,31 @@ stderr and nothing on stdout.
 | `fm-wipe-deployment` | Inventory every wipe surface (resolved targets, writes nothing) | [Deployment wipe](./deployment-wipe.md) |
 | `fm-wipe-deployment --verify` | Positively verify a clean slate; exit 5 on residue (#819) | same |
 | `fm-wipe-deployment --wipe --confirm-target faultmaven --yes` | Wipe vectors + object storage + Redis | same |
+| `fm-llm-overrides --show` / `--reset KEY... --yes` | List, or remove, the LLM settings stored from the dashboard (cloud), which outrank the environment. The way back when startup refuses a stored value (#3434) | [A stored LLM setting stops startup](#a-stored-llm-setting-stops-startup) |
 | `fm-migrate` | Upgrade the database to head (`alembic upgrade head`) through the log chain: a failure is its class and frames on stderr, exit 1, never alembic's `FAILED:` text (#2888). It refuses a non-persistent `DATABASE_URL`, read alone as alembic reads it. The startup migration runs it; `--config` names another `alembic.ini` | [Database migrations](../guides/database-migrations.md) |
 | `fm-purge-traces --before <time>` / `--delete --confirm-project <project>` | Count, then delete, the traces and spans that started before a cutoff in the configured trace project: the content written before #2698 (#2700). Exit 3: run it again; 4: the cutoff is too early | [Case deletion](./case-deletion.md#purging-the-traces-written-before-2698) |
+
+## A stored LLM setting stops startup
+
+Under cloud the LLM gates judge the environment with the stored overrides
+applied. A stored value they refuse (a provider whose key is gone, a model that
+cannot call tools) stops every new pod, and changing the environment does not
+help, because the stored value outranks it. The log names the gate's error and
+this command. No API pod is up to `exec` into, so run it in a one-off pod with
+the API's image and environment:
+
+```bash
+fm-llm-overrides --show                              # API keys read "set"
+fm-llm-overrides --reset primary_provider --yes
+```
+
+Both modes of `--reset` warn when what remains would still be refused. Exit 3
+means the rows are gone but Redis did not answer: restart the running replicas.
+
+The setting returns to its environment value. The next pod start reads it, and
+any replica still running reloads. A save from the dashboard cannot store such
+a value: it answers 422. One stored before that check, or made bad by a later
+environment change, can.
 
 ## Backfilling the case outcome record
 

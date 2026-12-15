@@ -118,13 +118,15 @@ ARMS: dict[tuple[str, str], tuple[tuple[str | None, str], ...]] = {
             "function's only output (`_check_llm_configuration`)",
         ),
     ),
-    ("composition.py", "_wire_composition_root"): (
+    ("composition.py", "_finalize_llm_settings"): (
         (
             MUST_NOT_DEGRADE,
             "the LLM config overrides, which outrank the environment "
             "(DEPLOYMENT_MODE=cloud): refused where the deployment must not "
             "degrade (#3003)",
         ),
+    ),
+    ("composition.py", "_wire_composition_root"): (
         (DECLARED, "the conversion service's tables, optional by §7's declaration"),
         (DECLARED, "the query classification engine, optional by §7's declaration"),
     ),

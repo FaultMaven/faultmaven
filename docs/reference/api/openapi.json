@@ -3321,7 +3321,7 @@
             "description": "The KB indexing request window, and this process's indexing slot: how many encodes it holds and how long the running one has run."
           },
           "llm_provider": {
-            "description": "Primary LLM provider name",
+            "description": "The provider routing tries first: the head of the provider registry's fallback chain, the same value GET /admin/llm/config reports as primary_provider. `not_set` when the chain is empty.",
             "title": "Llm Provider",
             "type": "string"
           },
@@ -9017,7 +9017,7 @@
         ]
       },
       "put": {
-        "description": "Update LLM provider configuration.\n\nPersists configuration changes to the database as overrides that take\nprecedence over environment variables. After saving, the settings\nsingleton and provider registry are reset so changes take effect\nimmediately without a restart.\n\nAccepts partial updates \u2014 only provided fields are changed.\n\nReturns:\n    LLMConfigUpdateResponse with list of updated keys\n\nRaises:\n    401 Unauthorized: No valid JWT token\n    403 Forbidden: Standalone deployment (config is read-only)\n    422 Unprocessable Entity: Invalid provider name\n    503 Service Unavailable: LLM provider not initialized",
+        "description": "Update LLM provider configuration.\n\nPersists configuration changes to the database as overrides that take\nprecedence over environment variables. After saving, the settings\nsingleton and provider registry are reset so changes take effect\nimmediately without a restart.\n\nAccepts partial updates \u2014 only provided fields are changed.\n\nReturns:\n    LLMConfigUpdateResponse with list of updated keys\n\nRaises:\n    401 Unauthorized: No valid JWT token\n    403 Forbidden: Standalone deployment (config is read-only)\n    422 Unprocessable Entity: Invalid provider name, or a configuration\n        the server would refuse to start with\n    503 Service Unavailable: LLM provider not initialized",
         "operationId": "update_llm_config_api_v1_admin_llm_config_put",
         "requestBody": {
           "content": {

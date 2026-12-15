@@ -979,7 +979,13 @@ class EnvConfigStatusResponse(BaseModel):
             "they differ"
         )
     )
-    llm_provider: str = Field(description="Primary LLM provider name")
+    llm_provider: str = Field(
+        description=(
+            "The provider routing tries first: the head of the provider "
+            "registry's fallback chain, the same value GET /admin/llm/config "
+            "reports as primary_provider. `not_set` when the chain is empty."
+        )
+    )
     pii_redaction_enabled: bool
     rate_limit_enabled: bool = Field(
         description=(
