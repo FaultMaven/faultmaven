@@ -621,7 +621,7 @@ async def register_infrastructure(container: BaseDIContainer) -> None:
 
     # Log configuration
     logger.info("🔍 Infrastructure: Registering services...")
-    logger.info(f"🔍 CHAT_PROVIDER = {settings.llm.provider}")
+    logger.info(f"🔍 CHAT_PROVIDER = {settings.llm.chat_provider}")
     logger.info(f"🔍 SKIP_SERVICE_CHECKS = {settings.server.skip_service_checks}")
 
     # What the composition opens, it owns (``container.own``), on the line that

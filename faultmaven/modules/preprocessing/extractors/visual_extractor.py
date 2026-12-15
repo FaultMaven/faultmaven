@@ -24,9 +24,9 @@ class VisualEvidenceExtractor:
     will integrate with vision-capable LLM providers.
 
     Configuration:
-    - Uses MULTIMODAL_PROVIDER from .env (defaults to CHAT_PROVIDER if not set)
+    - Makes no LLM call yet, so it has no role of its own (#3436 retired
+      MULTIMODAL_PROVIDER); one is added with the call
     - Supported providers: openai (GPT-4V/GPT-4o), anthropic (Claude 3.5), gemini (Gemini 1.5 Pro)
-    - Access via: ``resolve_role(settings.llm, "multimodal")`` (config/role_routing.py)
     """
 
     @property
@@ -81,10 +81,7 @@ This extractor will use a multimodal LLM (configured via MULTIMODAL_PROVIDER) to
   4. Detect graphs/charts and extract metrics
   5. Generate natural language description
 
-Configuration (.env):
-  MULTIMODAL_PROVIDER=openai  # or anthropic, gemini
-  <PROVIDER>_API_KEY=...      # API key for chosen provider
-  <PROVIDER>_MODEL=...        # vision-capable model
+Configuration: none yet; a role is added with the first vision call.
 
 Current Status: Placeholder — requires vision-capable LLM integration.
 

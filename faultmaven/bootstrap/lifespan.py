@@ -235,15 +235,13 @@ async def _start_serving(app: FastAPI, settings: "FaultMavenSettings") -> None:
         # Check if we're configured to use local LLM providers
         # Use settings (deployment-agnostic) instead of os.getenv()
         llm_settings = settings.llm
-        chat_provider = (
-            llm_settings.provider.value.lower() if llm_settings.provider else ""
-        )
+        chat_provider = llm_settings.chat_provider.value.lower()
         from faultmaven.config.role_routing import resolve_role
 
         classifier = resolve_role(llm_settings, "classifier")
         classifier_provider = classifier.provider if classifier.pinned else ""
 
-        # Note: LOCAL_LLM_MODEL and LOCAL_LLM_URL would need to be added to LLMSettings
+        # Note: the model and URL would need to be read from LLMSettings
         # For now, using defaults (these are rarely used in local deployment)
         local_llm_model = "llama2-7b"  # Default fallback
         local_llm_base_url = "http://localhost:8080"  # Default fallback

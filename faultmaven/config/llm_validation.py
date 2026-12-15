@@ -75,7 +75,7 @@ def _secret_present(value) -> bool:
 def validate_llm_provider_credentials(settings: "Settings") -> None:
     """Fail fast unless the active provider has a usable credential.
 
-    Validates the **resolved** provider (``settings.llm.provider``, which honors
+    Validates the **resolved** provider (``settings.llm.chat_provider``, which honors
     a literal ``CHAT_PROVIDER`` env var AND a preset/container-injected value) —
     not ``os.getenv("CHAT_PROVIDER")``, which would false-positive on
     preset-configured deployments. There is still no usable default: an
@@ -84,7 +84,7 @@ def validate_llm_provider_credentials(settings: "Settings") -> None:
     lifespan gate, which aborts startup) with an actionable message; no-op on
     success.
     """
-    provider = settings.llm.provider.value.lower()
+    provider = settings.llm.chat_provider.value.lower()
 
     # Local: needs a URL, not a key.
     if provider == "local":
@@ -93,6 +93,11 @@ def validate_llm_provider_credentials(settings: "Settings") -> None:
                 "CHAT_PROVIDER=local requires LOCAL_LLM_URL to point at your "
                 "Ollama/vLLM server (e.g. http://host.docker.internal:11434). "
                 "See .env.example section 1."
+            )
+        if not settings.llm.chat_model:
+            raise ValueError(
+                "CHAT_PROVIDER=local requires CHAT_MODEL, the model the server "
+                "serves: a local server has no default model."
             )
         logger.info("✅ LLM provider 'local' configured (LOCAL_LLM_URL set)")
         return
@@ -149,6 +154,11 @@ def validate_role_providers(settings: "Settings", registry) -> None:
                 f"{variable}={route.provider!r} requires {', '.join(missing)}, "
                 "which is missing or empty; set it, or unset "
                 f"{variable} to follow CHAT_PROVIDER."
+            )
+        if not route.model:
+            raise ValueError(
+                f"{variable}={route.provider!r} has no model: set "
+                f"{role.upper()}_MODEL to the model that server serves."
             )
         if registry.get_provider(route.provider) is None:
             raise ValueError(

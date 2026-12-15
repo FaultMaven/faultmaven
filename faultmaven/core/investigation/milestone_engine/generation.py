@@ -235,7 +235,7 @@ def _reissue_budget(da_provider: Any) -> Optional[float]:
         from faultmaven.infrastructure.llm.router import resolve_chat_provider_name
 
         settings = get_settings()
-        route = resolve_role(settings.llm, "structured_output")
+        route = resolve_role(settings.llm, "da")
         receiver = (
             route.provider if route.pinned else resolve_chat_provider_name(settings)
         )
@@ -980,10 +980,10 @@ class StructuredOutputGenerator:
                     from faultmaven.config.role_routing import resolve_role
                     from faultmaven.config.settings import get_settings
 
+                    # The tool loop's route is da's: structured output's
+                    # whole when neither DA variable is set (#2142, #3436).
                     generate_kwargs.update(
-                        resolve_role(
-                            get_settings().llm, "structured_output"
-                        ).route_kwargs()
+                        resolve_role(get_settings().llm, "da").route_kwargs()
                     )
                 except RawModelContentRefused:
                     # A refusal is a programming error, never a fallback (#1998).
@@ -1562,9 +1562,9 @@ class StructuredOutputGenerator:
 
     def _tool_receiver(self) -> tuple[Any, Optional[str]]:
         """The provider and model the tool loop sends to this turn: the DA
-        provider; else a ``STRUCTURED_OUTPUT_PROVIDER`` pin the router built,
-        on its model (the loop lands its sends there); else the router, which
-        answers for its chain (an unbuilt pin falls through to it)."""
+        provider; else the da route's pin the router built (structured
+        output's when no DA variable is set), on its model; else the router,
+        on ``DA_MODEL`` when that alone is set (#3436)."""
         da_provider, da_model = da_target(self.deps)
         if da_provider is not None:
             return da_provider, da_model
@@ -1573,14 +1573,14 @@ class StructuredOutputGenerator:
         from faultmaven.config.settings import get_settings
 
         try:
-            route = resolve_role(get_settings().llm, "structured_output")
+            route = resolve_role(get_settings().llm, "da")
             registry = getattr(router, "registry", None)
             pinned = registry.get_provider(route.provider) if route.pinned else None
         except Exception:  # the router's own answer, as before the pin was read
-            pinned = None
+            return router, None
         if pinned is not None:
             return pinned, route.model or None
-        return router, None
+        return router, (route.model if route.own_model else None)
 
     def _da_provider_supports_tools(self) -> bool:
         """Whether the tool loop's receiver (``_tool_receiver``) can do tool

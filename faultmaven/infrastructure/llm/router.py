@@ -309,21 +309,16 @@ LLM_CIRCUIT_BREAKER_TIMEOUT = 30
 def resolve_chat_provider_name(settings) -> Optional[str]:
     """The provider name the primary (CHAT) role resolves to, or ``None``.
 
-    ``provider`` is the field; ``CHAT_PROVIDER`` is only its env alias, and
-    there has never been a ``chat_provider`` attribute — a ``getattr`` for it
-    always missed, leaving the env var as the sole source. That was survivable
-    while an unset ``CHAT_PROVIDER`` could not boot; now that the field carries
-    a usable default, a deployment that never exports the var resolved to
-    ``None`` and silently lost its per-provider timeout override. Read the
-    resolved field, keeping the env var as the fallback for settings doubles
-    that lack it.
+    Read the resolved ``chat_provider`` field (env ``CHAT_PROVIDER``), keeping
+    the env var as the fallback for settings doubles that lack it: a
+    deployment that never exports the var still has the field's default.
 
     Shared rather than repeated: the per-provider timeout maps are looked up by
     this name on BOTH sides of the turn budget (``LLMSettings`` here,
     ``AgentSettings`` at the route), and a copy that resolved the name
     differently would silently compare two different providers' timeouts.
     """
-    provider_name = getattr(settings.llm, "provider", None) or os.getenv(
+    provider_name = getattr(settings.llm, "chat_provider", None) or os.getenv(
         "CHAT_PROVIDER"
     )
     # str enums need .value; raw strings pass through unchanged.

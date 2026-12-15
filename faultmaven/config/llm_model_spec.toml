@@ -16,7 +16,8 @@
 # ---------------------------------------------------------------------------
 # Providers
 #
-# default_model: what the provider runs when its {PROVIDER}_MODEL is unset.
+# default_model: what the provider runs as chat when CHAT_MODEL is unset, and
+#   as a fallback; a role names its own model in <ROLE>_MODEL (#3436).
 # models: the dashboard picker's list, and what "listed" means. Every model
 #   of a closed catalogue, and its default, must have a price.
 # open_catalogue: the provider serves models nobody can enumerate here
@@ -25,6 +26,8 @@
 # zero_cost: known free (self-hosted): priced at $0, not reported unpriced.
 # context_window_fallback: the window key a blank or unknown model of this
 #   provider takes.
+# role_defaults: the model classifier or synthesis runs on this provider when
+#   its <ROLE>_MODEL is unset; must be in `models` (closed catalogue only).
 # ---------------------------------------------------------------------------
 
 [providers.fireworks]
@@ -41,7 +44,8 @@ models = ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.4-mini"]
 context_window_fallback = "gpt-6-luna"
 
 # A local server's model has no meaningful default: a deployment names it in
-# LOCAL_LLM_MODEL.
+# CHAT_MODEL when local is CHAT_PROVIDER, or in the <ROLE>_MODEL of each role
+# on local.
 [providers.local]
 open_catalogue = true
 zero_cost = true
@@ -55,6 +59,8 @@ models = [
     "gemini-3.8-flash",
 ]
 context_window_fallback = "gemini"
+# The two small-output roles run the lite tier when they name no model.
+role_defaults = { classifier = "gemini-3.5-flash-lite", synthesis = "gemini-3.5-flash-lite" }
 
 [providers.huggingface]
 default_model = "meta-llama/Llama-3.3-70B-Instruct"

@@ -5,9 +5,7 @@ Standalone config contract (agreed design):
   - settings.py Field(default=...) is the RUNTIME source of truth.
   - .env.example is its human-facing MIRROR: every variable it documents (as
     `KEY=value` or a commented `# KEY=value`) must show the SAME default.
-  - A provider's {PROVIDER}_MODEL default is the model spec file's
-    default_model (faultmaven/config/llm_model_spec.toml), and .env.example
-    must show it.
+  - No line names an LLM variable #3436 retired (startup refuses them).
   - This check fails CI / the commit on any divergence, so a default can be
     re-defined in one place without silent drift.
 
@@ -197,36 +195,13 @@ def run_checks(
         else:
             checked += 1
 
-    # Third leg: each provider's {PROVIDER}_MODEL line shows the model spec
-    # file's default_model, the one owner of model defaults (#3435). The
-    # settings field defaults to None (filled from the spec), so the first leg
-    # skips these keys; a missing line fails here too.
-    from faultmaven.config.llm_model_spec import load_model_spec
+    # Third leg: no line names a variable #3436 retired; startup refuses
+    # each one, through the same function (R9).
+    from faultmaven.config.retired_llm_variables import retired_llm_variables
 
-    reg_checked = 0
-    expected_models = {
-        f"{name}_model".upper(): provider.default_model
-        for name, provider in load_model_spec().providers.items()
-        if provider.default_model
-    }
-    for key, model in expected_models.items():
-        if key not in defaults:
-            errors.append(f"model spec provider key {key} is not a settings field")
-        elif key not in seen:
-            errors.append(
-                f"{key} is missing from .env.example (spec default {model!r})"
-            )
-        elif seen[key] != model:
-            errors.append(
-                f"{key} drift — .env.example={seen[key]!r} but the model spec "
-                f"default_model={model!r}"
-            )
-        else:
-            reg_checked += 1
-    if not errors and reg_checked != len(expected_models):
-        errors.append(
-            f"checked {reg_checked} model default(s) of {len(expected_models)}"
-        )
+    retired = retired_llm_variables({key: "x" for key in seen})
+    errors.extend(f"{key} is retired: use {fix}" for key, fix in retired)
+    reg_checked = len(seen) - len(retired)
 
     return errors, checked, reg_checked, skipped
 
@@ -234,7 +209,8 @@ def run_checks(
 def main() -> int:
     errors, checked, reg_checked, skipped = run_checks()
     print(
-        f"checked {checked} scalar default(s) + {reg_checked} model spec default(s); "
+        f"checked {checked} scalar default(s) + {reg_checked} line(s) for retired "
+        f"variables; "
         f"skipped {len(skipped)} (secret/None/complex); {len(errors)} problem(s)"
     )
     if errors:

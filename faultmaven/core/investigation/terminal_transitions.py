@@ -258,7 +258,7 @@ def _resolve_resolution_provider() -> str:
     surfaces and has no engine handle. This is **label-equivalent** to
     ``milestone_engine._resolve_chat_provider_name(self.llm_provider)``: in the
     real deployment ``self.llm_provider`` is the ``LLMRouter`` (no ``provider_name``),
-    so that helper already falls back to ``settings.llm.provider`` — the same value
+    so that helper already falls back to ``settings.llm.chat_provider`` — the same value
     read here. Returns ``"unknown"`` when it cannot resolve, mirroring INV-39.
     """
     try:

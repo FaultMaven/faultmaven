@@ -209,25 +209,13 @@ ANTHROPIC_THINKING_MODES = ("off", "adaptive", "enabled")
 # reason as ANTHROPIC_THINKING_MODES above.
 OPENAI_REASONING_EFFORTS = ("none", "low", "medium", "high")
 
-# The task axis of the {PROVIDER}_{TASK}_MODEL matrix — every task that
-# `resolve_role` (config/role_routing.py) can be asked to resolve. Module-level for
-# the same pydantic reason as ANTHROPIC_THINKING_MODES above. The registry uses
-# this to enumerate every model a provider instance must accept per-call
-# (`configured_task_models`): a per-task model that is not in the provider's
-# ``config.models`` is silently replaced by the base model at call time
-# (``BaseLLMProvider.get_effective_model``), which is exactly how the per-task
-# matrix went unhonoured. `structured_output` is listed even though no
-# per-provider field exists for it yet — `getattr(..., None)` makes it a no-op
-# until one is added, and forgetting to extend this tuple then would
-# reintroduce the silent swallow for just that task.
-LLM_MODEL_TASKS = (
+#: The roles that carry a (provider, model) pair of settings fields.
+LLM_ROLES = (
     "chat",
-    "multimodal",
-    "synthesis",
     "classifier",
-    "code",
-    "da",
+    "synthesis",
     "knowledge",
+    "da",
     "structured_output",
 )
 
@@ -241,24 +229,23 @@ class LLMSettings(BaseSettings):
         default=None, validation_alias="LLM_ROUTER_CLASS"
     )
 
-    # Task-specific provider selection.
-    # NOTE: startup still requires CHAT_PROVIDER to be set explicitly AND its
-    # credential present, and hard-fails otherwise (see config/llm_validation.py)
-    # — a deployment that names no provider refuses to boot rather than silently
-    # picking one it has no key for. This value is therefore the DOCUMENTED
-    # RECOMMENDATION (mirrored in .env.example), not a silent fallback.
-    provider: LLMProvider = Field(
-        default=LLMProvider.GEMINI, validation_alias="CHAT_PROVIDER"
-    )
-    # No role is pinned by default (#3436, R4): an unset role follows
-    # CHAT_PROVIDER. A role set to a provider that cannot run refuses startup
-    # (``validate_role_providers``); nothing falls through to the chain.
-    multimodal_provider: Optional[LLMProvider] = Field(default=None)
-    synthesis_provider: Optional[LLMProvider] = Field(default=None)
+    # One (provider, model) pair per role (#3436, R3): CHAT_PROVIDER and
+    # CHAT_MODEL, then <ROLE>_PROVIDER and <ROLE>_MODEL. An unset provider
+    # follows CHAT_PROVIDER; an unset model is resolved by
+    # ``config.role_routing.resolve_role`` (the role's own, the provider's
+    # spec role default, chat's on chat's provider, else the spec default).
+    # Startup refuses a sending role whose provider cannot run, and every
+    # retired per-provider model variable (``retired_llm_variables``).
+    chat_provider: LLMProvider = Field(default=LLMProvider.GEMINI)
+    chat_model: Optional[str] = Field(default=None)
     classifier_provider: Optional[LLMProvider] = Field(default=None)
-    code_provider: Optional[LLMProvider] = Field(default=None)
-    da_provider: Optional[LLMProvider] = Field(default=None)
+    classifier_model: Optional[str] = Field(default=None)
+    synthesis_provider: Optional[LLMProvider] = Field(default=None)
+    synthesis_model: Optional[str] = Field(default=None)
     knowledge_provider: Optional[LLMProvider] = Field(default=None)
+    knowledge_model: Optional[str] = Field(default=None)
+    da_provider: Optional[LLMProvider] = Field(default=None)
+    da_model: Optional[str] = Field(default=None)
     # Force structured-output investigation calls (Pydantic-schema generation
     # in milestone_engine) through a known-STRICT-capable provider regardless
     # of CHAT_PROVIDER. Companion to the capability-routing fix
@@ -269,6 +256,7 @@ class LLMSettings(BaseSettings):
     # still handle synthesis / chat / classification where strict schema
     # enforcement isn't needed.
     structured_output_provider: Optional[LLMProvider] = Field(default=None)
+    structured_output_model: Optional[str] = Field(default=None)
 
     # Allow the investigation engine to run on a model that does NOT support
     # tool calling. Tool calling powers Directed Analysis (search_file,
@@ -314,29 +302,6 @@ class LLMSettings(BaseSettings):
     azure_api_key: Optional[SecretStr] = Field(
         default=None, validation_alias="AZURE_API_KEY"
     )
-
-    # Flexible model configuration per provider and task
-    # Per-task model overrides (all Optional — fall back to {provider}_model)
-    # Only set these in .env if you want a DIFFERENT model for a specific task.
-    # e.g., OPENAI_CODE_MODEL=gpt-4o for code, while OPENAI_MODEL=gpt-4o-mini for everything else.
-
-    # OpenAI
-    openai_chat_model: Optional[str] = Field(default=None)
-    openai_multimodal_model: Optional[str] = Field(default=None)
-    openai_synthesis_model: Optional[str] = Field(default=None)
-    openai_classifier_model: Optional[str] = Field(default=None)
-    openai_code_model: Optional[str] = Field(default=None)
-    openai_da_model: Optional[str] = Field(default=None)
-    openai_knowledge_model: Optional[str] = Field(default=None)
-
-    # Anthropic
-    anthropic_chat_model: Optional[str] = Field(default=None)
-    anthropic_multimodal_model: Optional[str] = Field(default=None)
-    anthropic_synthesis_model: Optional[str] = Field(default=None)
-    anthropic_classifier_model: Optional[str] = Field(default=None)
-    anthropic_code_model: Optional[str] = Field(default=None)
-    anthropic_da_model: Optional[str] = Field(default=None)
-    anthropic_knowledge_model: Optional[str] = Field(default=None)
 
     # Anthropic extended thinking on structured-output (tool-calling) calls
     # (#1116). DEFAULT OFF — "off" sends every request the model's measured
@@ -402,83 +367,6 @@ class LLMSettings(BaseSettings):
         default=None, validation_alias="OPENAI_REASONING_EFFORT"
     )
 
-    # Fireworks
-    fireworks_chat_model: Optional[str] = Field(default=None)
-    fireworks_multimodal_model: Optional[str] = Field(default=None)
-    fireworks_synthesis_model: Optional[str] = Field(default=None)
-    fireworks_classifier_model: Optional[str] = Field(default=None)
-    fireworks_code_model: Optional[str] = Field(default=None)
-    fireworks_da_model: Optional[str] = Field(default=None)
-    fireworks_knowledge_model: Optional[str] = Field(default=None)
-
-    # Google Gemini
-    gemini_chat_model: Optional[str] = Field(default=None)
-    gemini_multimodal_model: Optional[str] = Field(default=None)
-    # classifier/synthesis run on the cheap lite tier by default; measured
-    # serving the engine's largest stage schema, so no capability is lost.
-    gemini_synthesis_model: Optional[str] = Field(default="gemini-3.5-flash-lite")
-    gemini_classifier_model: Optional[str] = Field(default="gemini-3.5-flash-lite")
-    gemini_code_model: Optional[str] = Field(default=None)
-    gemini_da_model: Optional[str] = Field(default=None)
-    gemini_knowledge_model: Optional[str] = Field(default=None)
-
-    # Cohere
-    cohere_multimodal_model: Optional[str] = Field(default=None)
-    cohere_synthesis_model: Optional[str] = Field(default=None)
-    cohere_classifier_model: Optional[str] = Field(default=None)
-    cohere_code_model: Optional[str] = Field(default=None)
-    cohere_da_model: Optional[str] = Field(default=None)
-    cohere_knowledge_model: Optional[str] = Field(default=None)
-
-    # HuggingFace
-    huggingface_chat_model: Optional[str] = Field(default=None)
-    huggingface_multimodal_model: Optional[str] = Field(default=None)
-    huggingface_synthesis_model: Optional[str] = Field(default=None)
-    huggingface_classifier_model: Optional[str] = Field(default=None)
-    huggingface_code_model: Optional[str] = Field(default=None)
-    huggingface_da_model: Optional[str] = Field(default=None)
-    huggingface_knowledge_model: Optional[str] = Field(default=None)
-
-    # OpenRouter
-    openrouter_chat_model: Optional[str] = Field(default=None)
-    openrouter_multimodal_model: Optional[str] = Field(default=None)
-    openrouter_synthesis_model: Optional[str] = Field(default=None)
-    openrouter_classifier_model: Optional[str] = Field(default=None)
-    openrouter_code_model: Optional[str] = Field(default=None)
-    openrouter_da_model: Optional[str] = Field(default=None)
-    openrouter_knowledge_model: Optional[str] = Field(default=None)
-
-    # Groq
-    groq_multimodal_model: Optional[str] = Field(default=None)
-    groq_synthesis_model: Optional[str] = Field(default=None)
-    groq_classifier_model: Optional[str] = Field(default=None)
-    groq_code_model: Optional[str] = Field(default=None)
-    groq_da_model: Optional[str] = Field(default=None)
-    groq_knowledge_model: Optional[str] = Field(default=None)
-
-    # Azure (each value is a DEPLOYMENT name on the Foundry resource)
-    azure_chat_model: Optional[str] = Field(default=None)
-    azure_multimodal_model: Optional[str] = Field(default=None)
-    azure_synthesis_model: Optional[str] = Field(default=None)
-    azure_classifier_model: Optional[str] = Field(default=None)
-    azure_code_model: Optional[str] = Field(default=None)
-    azure_da_model: Optional[str] = Field(default=None)
-    azure_knowledge_model: Optional[str] = Field(default=None)
-
-    # The model each provider runs. Unset (or blank), it is the provider's
-    # default_model in the model spec file, filled by
-    # _fill_models_from_spec below; the file, not this class, owns defaults.
-    openai_model: Optional[str] = Field(default=None)
-    anthropic_model: Optional[str] = Field(default=None)
-    fireworks_model: Optional[str] = Field(default=None)
-    groq_model: Optional[str] = Field(default=None)
-    cohere_model: Optional[str] = Field(default=None)
-    gemini_model: Optional[str] = Field(default=None)
-    huggingface_model: Optional[str] = Field(default=None)
-    openrouter_model: Optional[str] = Field(default=None)
-    # The DEPLOYMENT name on the Azure resource (AzureProvider).
-    azure_model: Optional[str] = Field(default=None)
-
     # An operator model spec file merged over the packaged one
     # (faultmaven/config/llm_model_spec.toml). Read once per process.
     model_spec_file: Optional[str] = Field(
@@ -487,7 +375,6 @@ class LLMSettings(BaseSettings):
 
     # Local provider configuration
     local_url: Optional[str] = Field(default=None, validation_alias="LOCAL_LLM_URL")
-    local_model: Optional[str] = Field(default=None, validation_alias="LOCAL_LLM_MODEL")
     # Operator declaration of the endpoint's tool-calling support (#1356).
     # Unset = derive it from the transport: the OpenAI-compatible
     # /v1/chat/completions path is assumed capable, Ollama's native /api/chat
@@ -500,24 +387,26 @@ class LLMSettings(BaseSettings):
     )
 
     @model_validator(mode="after")
-    def _fill_models_from_spec(self) -> "LLMSettings":
-        """Fill each unset or blank ``{provider}_model`` from the model spec's
-        default (#3435). A spec file that cannot be used refuses the build.
-        Filled with ``object.__setattr__`` so the field stays out of
-        ``model_fields_set``: the value came from the file, not the operator."""
+    def _load_model_spec(self) -> "LLMSettings":
+        """Load the model spec file once settings are built (#3435): one that
+        cannot be used, or that lists an unpriced model, refuses the build."""
         from faultmaven.config.llm_model_spec import load_model_spec
         from faultmaven.infrastructure.llm.pricing import refuse_unpriced_listed_models
 
-        spec = load_model_spec(self.model_spec_file)
-        refuse_unpriced_listed_models(spec)
-        for name, provider in spec.providers.items():
-            field = (
-                "local_model" if name == LLMProvider.LOCAL.value else f"{name}_model"
-            )
-            value = getattr(self, field)
-            if provider.default_model and not (value and value.strip()):
-                object.__setattr__(self, field, provider.default_model)
+        refuse_unpriced_listed_models(load_model_spec(self.model_spec_file))
         return self
+
+    @field_validator(
+        *(f"{role}_{half}" for role in LLM_ROLES for half in ("provider", "model")),
+        mode="before",
+    )
+    @classmethod
+    def _blank_pair_field_is_unset(cls, value, info):
+        """A bare ``<ROLE>_PROVIDER=`` or ``<ROLE>_MODEL=`` means unset; a
+        blank ``CHAT_PROVIDER`` is the shipped default."""
+        if isinstance(value, str) and not value.strip():
+            return LLMProvider.GEMINI if info.field_name == "chat_provider" else None
+        return value
 
     @field_validator("local_tool_calling", mode="before")
     @classmethod
@@ -702,28 +591,6 @@ class LLMSettings(BaseSettings):
                 f"LLM_MAX_TOKENS ({v}) cannot exceed LLM_CONTEXT_WINDOW ({context_window})"
             )
         return v
-
-    def configured_task_models(self, provider: "LLMProvider | str") -> List[str]:
-        """Every distinct per-task model configured for *provider*.
-
-        The registry folds these into the provider's ``config.models`` so a
-        per-call model override (``OPENAI_DA_MODEL``, ``GEMINI_CLASSIFIER_MODEL``,
-        …) survives ``BaseLLMProvider.get_effective_model`` — which only honours
-        a requested model it can find in that list. Without this, every
-        per-task override was silently replaced by the base model at call time.
-
-        Returns de-duplicated values in ``LLM_MODEL_TASKS`` order; excludes the
-        base ``{PROVIDER}_MODEL`` (the registry already leads with it, keeping
-        it ``models[0]``/``default_model``). ``local`` has no per-task fields
-        and returns [].
-        """
-        provider_name = provider.value if hasattr(provider, "value") else str(provider)
-        seen: List[str] = []
-        for task in LLM_MODEL_TASKS:
-            value = getattr(self, f"{provider_name}_{task}_model", None)
-            if value and value not in seen:
-                seen.append(value)
-        return seen
 
     # No ``env_file``: built by ``FaultMavenSettings``' default_factory, which
     # ``_env_file=None`` never reaches, so a file here escaped the skip flag.
@@ -3786,7 +3653,7 @@ class FaultMavenSettings(BaseSettings):
             # DATABASE_URL, and sessions in the Redis the container resolves;
             # GET /admin/config/status reports what was actually built.
             "storage": {"vector": self.database.vector_storage_type},
-            "llm_provider": self.llm.provider.value if self.llm.provider else "not_set",
+            "llm_provider": self.llm.chat_provider.value,
             # ``protection_enabled`` here is PII redaction (ProtectionSettings
             # in config/settings.py), not the request-path protections. Rate
             # limiting is absent on purpose: no setting governs it, so a
@@ -3926,6 +3793,11 @@ def build_settings() -> FaultMavenSettings:
         )
 
         ensure_preset_applied()
+
+        # A retired LLM variable refuses every build alike (#3436, R9).
+        from .retired_llm_variables import refuse_retired_llm_variables
+
+        refuse_retired_llm_variables(os.environ)
 
         # Validate preset requirements (e.g., API keys for selected provider)
         preset_errors = validate_preset_requirements()

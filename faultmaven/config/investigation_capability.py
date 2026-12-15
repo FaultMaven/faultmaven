@@ -536,7 +536,7 @@ def resolve_enforcement_classes(
         so_provider_name = so_model = None
         so_enforced = so_requested_only = False
         so_route = resolve_role(llm, "structured_output")
-        if so_route.pinned:
+        if so_route.distinct:
             so_provider_name, so_model = so_route.provider, so_route.model
             so_class = _enforcement_class(registry, so_provider_name, so_model)
             so_requested_only = _forcing_requested_only(

@@ -791,8 +791,8 @@ class BaseLLMProvider(ABC):
         """Get the model to use, with fallback logic.
 
         A requested model is honoured only when it is in ``config.models`` —
-        the registry populates that list with the provider's base model plus
-        every configured per-task override (``configured_task_models``), so
+        the registry populates that list with every model a role resolves to
+        on this provider (``role_routing.provider_models``), so
         anything else here is a model this provider was never configured to
         run (typically another provider's model name arriving through the
         fallback chain). The fallback to the default is the safe behavior,

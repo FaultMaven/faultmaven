@@ -1146,7 +1146,7 @@ class IConfiguration(ABC):
 
         Args:
             key: Configuration key using dot notation for nested access.
-                 Examples: 'redis.host', 'llm.provider', 'logging.level'
+                 Examples: 'redis.host', 'llm.chat_provider', 'logging.level'
             default: Default value returned if key is not found.
                      Type should match expected configuration value type.
 

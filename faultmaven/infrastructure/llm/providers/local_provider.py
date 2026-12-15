@@ -314,7 +314,8 @@ class LocalProvider(BaseLLMProvider):
                     f"and has only /completion, which takes a single prompt; "
                     f"this call carries a conversation (messages). Point "
                     f"LOCAL_LLM_URL at an endpoint that serves "
-                    f"/v1/chat/completions, or set LOCAL_LLM_MODEL to a model "
+                    f"/v1/chat/completions, or set the role's model (CHAT_MODEL or "
+                    f"<ROLE>_MODEL) to a model "
                     f"it serves."
                 ) from openai_error
             try:

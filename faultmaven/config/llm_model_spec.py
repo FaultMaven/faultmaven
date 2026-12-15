@@ -24,7 +24,7 @@ import functools
 import math
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from importlib import resources
 from pathlib import Path
@@ -48,7 +48,10 @@ _PROVIDER_FIELDS = {
     "open_catalogue",
     "zero_cost",
     "context_window_fallback",
+    "role_defaults",
 }
+#: The roles a provider may name a default model for (#3436, R3).
+_ROLE_DEFAULT_ROLES = {"classifier", "synthesis"}
 _BUCKETS = ("input", "output", "cache_read", "cache_write")
 _WINDOW_FIELDS = {"context_window", "response_reserve"}
 #: How deep the operator file merges per section: a row below this depth (a
@@ -91,6 +94,8 @@ class ProviderModels:
     open_catalogue: bool
     zero_cost: bool
     context_window_fallback: Optional[str]
+    #: The model a role runs on this provider when it names none (#3436, R3).
+    role_defaults: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -202,6 +207,17 @@ def _check_provider(row: Any, source: str, where: str) -> None:
         isinstance(m, str) and m.strip() for m in models
     ):
         raise _fail(source, f"{where}.models", "must be a list of non-empty strings")
+    defaults = _table(
+        row.get("role_defaults", {}),
+        source,
+        f"{where}.role_defaults",
+        _ROLE_DEFAULT_ROLES,
+    )
+    for role, model in defaults.items():
+        if not isinstance(model, str) or not model.strip():
+            raise _fail(
+                source, f"{where}.role_defaults.{role}", "must be a non-empty string"
+            )
 
 
 def _check_raw(raw: dict, source: str, known: set) -> None:
@@ -293,6 +309,7 @@ def _build(raw: dict, source: str) -> ModelSpec:
             open_catalogue=row.get("open_catalogue", False),
             zero_cost=row.get("zero_cost", False),
             context_window_fallback=row.get("context_window_fallback"),
+            role_defaults=row.get("role_defaults", {}),
         )
         for name, row in raw.get("providers", {}).items()
     }
@@ -351,7 +368,20 @@ def _check_across(spec: ModelSpec, source: str) -> None:
                 "names no context_windows key",
             )
         if provider.open_catalogue:
+            if provider.role_defaults:
+                raise _fail(
+                    source,
+                    f"providers.{name}.role_defaults",
+                    "an open catalogue names no role default",
+                )
             continue
+        for role, model in provider.role_defaults.items():
+            if model not in provider.models:
+                raise _fail(
+                    source,
+                    f"providers.{name}.role_defaults.{role}",
+                    "a role default must be in the provider's models",
+                )
         if (
             provider.default_model is not None
             and provider.default_model not in provider.models
