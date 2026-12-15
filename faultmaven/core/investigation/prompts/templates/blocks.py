@@ -798,9 +798,9 @@ _OBSERVATION_TIME_BLOCK = """
 TIME ATTRIBUTES — two attributes, two different questions:
   - fresh_this_turn="true" — the item's DATA arrived this turn: for a file,
     the turn it was UPLOADED, not the turn an evidence row cited it (a
-    re-cited file does NOT carry it); nothing about its age. With
-    identical_to_prior_upload_at_turn="N": turn N's item re-sent byte for
-    byte, this turn's submission, not new data.
+    re-cited file does NOT carry it). With identical_to_prior_upload_at_turn="N":
+    turn N's item re-sent byte for byte, not a new reading: say so, and file
+    no new evidence from it.
   - observed_through="<instant>" age="<Nm|Nh|Nd>" — when the CONTENT was
     observed. This is what settles temporal state (ongoing / historical).
 Both can hold at once: an item received this turn can carry age="7h". That is

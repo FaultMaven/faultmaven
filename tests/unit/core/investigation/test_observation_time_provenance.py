@@ -210,6 +210,7 @@ def test_the_prompt_says_which_turn_fresh_this_turn_names():
     for block in (INQUIRY_TEMPLATE, evidence_grounding_block(DEFAULT_GIVEN)):
         assert "the turn it was UPLOADED" in block
         assert "not the turn an evidence row cited it" in block
+        assert "not a new reading" in block
 
 
 @pytest.mark.parametrize(
@@ -258,6 +259,11 @@ def test_every_mode_that_states_the_rule_also_states_the_definition(processing_m
     assert 'no attachment with fresh_this_turn="true"' in prompt
     assert "the turn it was UPLOADED" in prompt
     assert "not the turn an evidence row cited it" in prompt
+    # A byte-identical re-submission carries fresh_this_turn too (#3431): it
+    # neither satisfies "the user implies new data" nor is filed again.
+    assert "and no identical_to_prior_upload_at_turn\n" in prompt
+    assert "not a new reading" in prompt
+    assert "no new evidence from it" in prompt
 
 
 # -- the clock that makes all of the above interpretable ----------------------
