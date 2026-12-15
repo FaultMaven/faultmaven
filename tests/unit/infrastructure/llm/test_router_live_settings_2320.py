@@ -12,15 +12,15 @@ figure, the CHAT provider's ``T``) is always
 ``resolve_request_timeout(get_settings())``. Each routed attempt reads its own
 provider's ``T`` from the live settings too (``provider_timeout``, #2983).
 
-``_ALLOWED_OVERRIDES`` has no timeout key, so a reload moves the ceiling only
+``STORABLE_KEYS`` has no timeout key, so a reload moves the ceiling only
 by switching the provider whose per-provider override applies; the base
 (``LLMSettings.request_timeout``) moves with the live settings object itself.
 
 Read live, the router also sees whatever the reload installs while it runs, so
 the reload builds the next settings off the singleton and installs them in one
 step: a call during its override read keeps the previous ceiling, a build that
-raises keeps the previous settings, and of overlapping reloads an older read
-that returns last never overwrites a newer one.
+fails is refused and keeps the previous settings, and of overlapping reloads an
+older read that returns last never overwrites a newer one.
 """
 
 import asyncio
@@ -34,7 +34,6 @@ from faultmaven.config.settings import get_settings, reset_settings
 from faultmaven.infrastructure.llm.providers.registry import reset_registry
 from faultmaven.infrastructure.llm.router import LLMRouter, resolve_request_timeout
 from faultmaven.infrastructure.persistence import llm_config_repository
-from faultmaven.models.exceptions import ConfigurationError
 
 pytestmark = pytest.mark.unit
 
@@ -44,8 +43,10 @@ OVERRIDES = {"openai": 45, "fireworks": 300}
 
 @pytest.fixture
 def live_settings(monkeypatch):
-    """Settings built from a known env: openai primary, both overrides set."""
+    """Settings built from a known env: openai primary, both overrides set,
+    the LLM gates off (these pin the ceiling, not the gates' verdicts)."""
     monkeypatch.setenv("CHAT_PROVIDER", "openai")
+    monkeypatch.setenv("SKIP_SERVICE_CHECKS", "true")
     monkeypatch.setenv("LLM_REQUEST_TIMEOUT", str(BASE_SECONDS))
     monkeypatch.setenv("LLM_PROVIDER_TIMEOUT_OVERRIDES", json.dumps(OVERRIDES))
     reset_settings()
@@ -56,12 +57,12 @@ def live_settings(monkeypatch):
     reset_registry()
 
 
-async def _reload_with(monkeypatch, overrides: dict) -> None:
+async def _reload_with(monkeypatch, overrides: dict):
     """``reload_llm_config`` through its real path, the override store stubbed."""
     monkeypatch.setattr(
         llm_config_repository, "get_all_overrides", AsyncMock(return_value=overrides)
     )
-    await llm_config_overrides.reload_llm_config()
+    return await llm_config_overrides.reload_llm_config()
 
 
 async def test_a_reload_that_switches_the_provider_moves_the_routers_timeout(
@@ -159,15 +160,14 @@ async def test_a_call_during_the_override_read_keeps_the_previous_ceiling(
 async def test_a_rebuild_that_raises_keeps_the_previous_settings(
     live_settings, monkeypatch
 ):
-    """A reload whose settings no longer validate raises, and the settings it
-    would have replaced stay installed, so routed calls keep their ceiling."""
+    """A reload whose settings no longer validate is refused, and the settings
+    it would have replaced stay installed, so routed calls keep their ceiling."""
     router = LLMRouter()
     await _reload_with(monkeypatch, {"chat_provider": "fireworks"})
     previous = get_settings()
     monkeypatch.setenv("LLM_PROVIDER_TIMEOUT_OVERRIDES", "not json")
 
-    with pytest.raises(ConfigurationError):
-        await _reload_with(monkeypatch, {"chat_provider": "anthropic"})
+    assert await _reload_with(monkeypatch, {"chat_provider": "anthropic"})
 
     assert get_settings() is previous
     assert router.request_timeout == pytest.approx(OVERRIDES["fireworks"])

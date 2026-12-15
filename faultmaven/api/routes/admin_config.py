@@ -127,6 +127,7 @@ async def get_llm_config(
             else:
                 state = "configured"
 
+            choices = registry.get_model_choices_for(name)
             # Get runtime info if provider is initialized
             if name in provider_status:
                 ps = provider_status[name]
@@ -144,6 +145,7 @@ async def get_llm_config(
                     selected_model_priced=ps.get("selected_model_priced"),
                     health=hs.get("health", "unknown"),
                     avg_latency_ms=hs.get("avg_latency_ms", 0.0),
+                    **choices,
                 )
             else:
                 # Provider exists in schema but not initialized — still show available models
@@ -158,6 +160,7 @@ async def get_llm_config(
                     selected_model=None,
                     available_models=registry.get_available_models_for(name),
                     health="not_initialized",
+                    **choices,
                 )
 
         primary = fallback_chain[0] if fallback_chain else "none"
@@ -168,7 +171,7 @@ async def get_llm_config(
         # stays free of infrastructure imports (architecture boundary).
         from faultmaven.config.llm_config_overrides import get_config_source_map
 
-        config_sources = await get_config_source_map(is_cloud)
+        config_sources, retired_keys = await get_config_source_map(is_cloud)
 
         # Per-role routing (#1206). `primary_provider` above is the anchor and
         # describes only the roles that follow it: a role set to a provider of
@@ -210,6 +213,7 @@ async def get_llm_config(
             providers=providers,
             role_routing=role_routing,
             config_sources=config_sources,
+            retired_stored_keys=retired_keys,
             timestamp=datetime.now(timezone.utc),
         )
 
@@ -373,7 +377,7 @@ async def update_llm_config(
         # Persist to DB and hot-reload. What the next start would refuse is not
         # stored (#3434).
         try:
-            await save_and_reload(overrides, user_id=current_user.user_id)
+            not_applied = await save_and_reload(overrides, user_id=current_user.user_id)
         except LLMConfigurationRefused as refusal:
             raise HTTPException(status_code=422, detail=str(refusal)) from refusal
 
@@ -389,7 +393,12 @@ async def update_llm_config(
 
         return LLMConfigUpdateResponse(
             updated_keys=safe_keys,
-            message="Configuration updated and applied",
+            message=(
+                "Configuration updated and applied"
+                if not_applied is None
+                else f"Configuration stored; this replica did not apply it: "
+                f"{not_applied}"
+            ),
             timestamp=datetime.now(timezone.utc),
         )
 
@@ -1363,6 +1372,29 @@ async def get_env_config_status(
                 "False names the roles and models. List the model in an "
                 "operator spec file (LLM_MODEL_SPEC_FILE), or choose a listed "
                 "model."
+            ),
+        )
+
+        # Whether this replica serves the stored LLM configuration: a reload
+        # it refused keeps the previous one (#3436, R11, #3054).
+        from faultmaven.config.llm_config_overrides import reload_refusal
+
+        refused = reload_refusal()
+        features["llm_config_reload_applied"] = FeatureStatus(
+            enabled=refused is None,
+            description=(
+                "This replica serves the stored LLM configuration."
+                if refused is None
+                else f"This replica refused to reload the LLM configuration at "
+                f"{refused.at.isoformat()} and still serves the previous one: "
+                f"{refused.reason}"
+            ),
+            config_hint=(
+                "Answered by the replica that served this request. Fix a named "
+                "stored setting from the dashboard, or remove it with "
+                "`fm-llm-overrides --reset KEY --yes`. A reason naming the "
+                "environment is fixed in the environment, then the replica "
+                "restarted."
             ),
         )
 

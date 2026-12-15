@@ -10,11 +10,10 @@ file.
 """
 
 import os
-from types import SimpleNamespace
 
 import pytest
 
-from faultmaven.config.llm_config_overrides import apply_overrides_to_settings
+from faultmaven.config.llm_config_overrides import apply_stored_rows
 from faultmaven.config.llm_model_spec import active_model_spec
 from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import LLMSettings
@@ -68,9 +67,9 @@ async def test_a_blank_stored_chat_model_is_the_new_providers_default(
         "chat_model": "",
     }
 
-    settings = SimpleNamespace(llm=LLMSettings())
-    await apply_overrides_to_settings(settings)
-    chat = resolve_role(settings.llm, "chat")
+    llm = LLMSettings()
+    apply_stored_rows(llm, stored)
+    chat = resolve_role(llm, "chat")
     assert (chat.provider, chat.model, chat.model_field) == (
         "openai",
         active_model_spec().providers["openai"].default_model,

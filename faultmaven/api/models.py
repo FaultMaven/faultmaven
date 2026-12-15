@@ -190,6 +190,19 @@ class LLMProviderDetail(BaseModel):
             "resolved yet (provider not initialized)."
         ),
     )
+    open_catalogue: bool = Field(
+        False,
+        description="Any model name may be set for this provider, not only "
+        "available_models (the model spec file, #3436)",
+    )
+    default_model: Optional[str] = Field(
+        None, description="The model a role on this provider runs with none set"
+    )
+    role_defaults: Dict[str, str] = Field(
+        default_factory=dict,
+        description="Per role, the model a role on this provider runs with none "
+        "set, where it differs from default_model",
+    )
     error_message: Optional[str] = None
     health: str = Field(
         default="unknown", description="HEALTHY, DEGRADED, UNHEALTHY, or UNKNOWN"
@@ -210,8 +223,8 @@ class LLMRoleRouting(BaseModel):
 
     role: str = Field(
         description=(
-            "Capability role: chat, multimodal, synthesis, classifier, code, "
-            "da, knowledge, structured_output"
+            "Capability role: chat, classifier, synthesis, knowledge, da, "
+            "structured_output"
         )
     )
     provider: str = Field(description="Provider this role's calls are routed to")
@@ -277,16 +290,25 @@ class LLMConfigResponse(BaseModel):
         default_factory=list,
         description=(
             "Resolved (provider, model) per capability role, with provenance. "
-            "Read-only: role routing is set in the environment and is not in "
-            "the dashboard's override allowlist."
+            "A stored blank provider follows chat: its row reads 'inherited' "
+            "while config_sources reports the key 'admin-override'."
         ),
     )
     config_sources: Dict[str, str] = Field(
         default_factory=dict,
         description=(
-            "Provenance per overridable setting key: 'admin-override' (set via "
-            "the dashboard, stored in the DB) or 'env-default' (.env / seed). "
-            "Always 'env-default' in standalone (no DB overrides)."
+            "Provenance per storable setting key (each role's provider and "
+            "model, strict_provider_mode, each provider's API key): "
+            "'admin-override' (a row is stored, a blank one included) or "
+            "'env-default' (.env / seed). Always 'env-default' in standalone "
+            "(no DB overrides)."
+        ),
+    )
+    retired_stored_keys: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Stored keys nothing applies (retired names, #3436): removable with "
+            "fm-llm-overrides. Names only, never values; empty in standalone."
         ),
     )
     timestamp: datetime

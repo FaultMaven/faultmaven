@@ -1,7 +1,7 @@
 """A failed override read never installs env-only settings over the operator's
 (#2987).
 
-``apply_overrides_to_settings`` and ``get_config_source_map`` used to read a
+The override reads (now ``reload_llm_config``'s and ``get_config_source_map``'s) used to read a
 raising override store as an empty one: a reload then installed settings built
 from the environment alone, a cloud startup served them, and
 ``GET /admin/llm/config`` reported every key ``env-default``. The read now
@@ -49,8 +49,10 @@ class StoreDown(Exception):
 
 @pytest.fixture
 def live_settings(monkeypatch):
-    """Settings built from a known env: openai primary."""
+    """Settings built from a known env: openai primary, the LLM gates off
+    (these pin the reads' interleavings, not the gates' verdicts)."""
     monkeypatch.setenv("CHAT_PROVIDER", "openai")
+    monkeypatch.setenv("SKIP_SERVICE_CHECKS", "true")
     reset_settings()
     registry.reset_registry()
     yield
@@ -199,7 +201,7 @@ async def test_a_save_whose_reload_fails_still_bumps_the_shared_version(
 async def test_a_save_whose_reload_succeeds_records_its_own_bump(
     shared_redis, monkeypatch
 ):
-    monkeypatch.setattr(cfg, "reload_llm_config", AsyncMock())
+    monkeypatch.setattr(cfg, "reload_llm_config", AsyncMock(return_value=None))
 
     await cfg.save_and_reload({"chat_model": "gpt-4o"}, user_id="u1")
 
@@ -319,9 +321,10 @@ async def test_standalone_provenance_reads_nothing(monkeypatch):
     read = AsyncMock(side_effect=StoreDown("db down"))
     _store(monkeypatch, read)
 
-    sources = await cfg.get_config_source_map(False)
+    sources, retired = await cfg.get_config_source_map(False)
 
     assert set(sources.values()) == {"env-default"}
+    assert retired == []
     read.assert_not_awaited()
 
 

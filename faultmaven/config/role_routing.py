@@ -19,8 +19,7 @@ That last one is not decoration. ``ProviderRegistry.route_request`` refuses a
 that configuration first (``validate_role_providers``); a row reporting
 ``provider_initialized=False`` names the role whose calls cannot be sent.
 
-Pure and read-only: nothing here writes settings, and ``_ALLOWED_OVERRIDES``
-(what an admin may change from the dashboard) is untouched.
+Pure and read-only: nothing here writes settings.
 """
 
 from __future__ import annotations
@@ -245,15 +244,11 @@ def resolve_role_routing(
     """Resolve every capability role, in :data:`LLM_ROLES` order.
 
     Args:
-        llm: the ``LLMSettings`` instance to read, with any admin overrides
-            already applied to it (``apply_overrides_to_settings`` mutates it
-            in place, so this sees effective values, not ``.env`` values).
-        config_sources: provenance per overridable key, as
+        llm: the ``LLMSettings`` instance to read, its stored rows applied
+            (``apply_stored_rows``), so this sees effective values.
+        config_sources: provenance per storable key, as
             ``get_config_source_map`` returns it. A key absent from the map is
-            reported as :data:`SOURCE_ENV`. Passing the map rather than
-            hardcoding "role keys are never overridable" is deliberate: if the
-            write half of #1206 ever adds a role key to ``_ALLOWED_OVERRIDES``,
-            this reports it as an override without being edited.
+            reported as :data:`SOURCE_ENV`.
         initialized_providers: the providers the registry actually built
             (``get_provider_status()`` keys). A role whose provider is not in
             it has its ``provider_initialized`` reported False — the pin is

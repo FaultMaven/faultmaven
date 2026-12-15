@@ -45,7 +45,8 @@ stderr and nothing on stdout.
 
 Under cloud the LLM gates judge the environment with the stored overrides
 applied. A stored value they refuse (a provider whose key is gone, a model that
-cannot call tools) stops every new pod, and changing the environment does not
+cannot call tools), or one the settings refuse outright (a provider name that
+does not exist), stops every new pod, and changing the environment does not
 help, because the stored value outranks it. The log names the gate's error and
 this command. No API pod is up to `exec` into, so run it in a one-off pod with
 the API's image and environment:
@@ -55,6 +56,11 @@ fm-llm-overrides --show                              # API keys read "set"
 fm-llm-overrides --reset chat_provider --yes
 ```
 
+`--show` also says whether a start refuses what is stored, and marks a row
+under a retired name (such as `primary_provider` or `openai_model`) as applying
+to nothing: remove it at leisure. Resetting a role's provider
+(`<role>_provider`) removes that role's stored model with it.
+
 `--reset` refuses (exit 1) to break a configuration that works: one that passes
 the gates now and would not without those keys, such as a key whose provider is
 still selected. Running replicas would load it within seconds. Remove both keys
@@ -63,8 +69,11 @@ removes what you name and warns if what remains is still refused. Exit 3
 means the rows are gone but Redis did not answer: restart the running replicas.
 
 The setting returns to its environment value. The next pod start reads it, and
-any replica still running reloads. A save from the dashboard cannot store such
-a value: it answers 422. One stored before that check, or made bad by a later
+any replica still running reloads. A running replica never installs a stored
+configuration its gates refuse: it keeps serving the one it has, and
+`GET /admin/config/status` reports `features.llm_config_reload_applied` false
+with the reason. A save from the dashboard cannot store such a value: it
+answers 422. One stored before that check, or made bad by a later
 environment change, can.
 
 ## Backfilling the case outcome record
