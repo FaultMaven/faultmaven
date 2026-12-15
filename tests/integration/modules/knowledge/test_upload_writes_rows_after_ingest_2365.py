@@ -217,7 +217,6 @@ async def _drafts(factory, owner=OWNER) -> list[dict]:
     return await ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=AsyncMock(),
-        settings=MagicMock(),
         db_session_factory=factory,
     ).list_all_drafts(owner)
 

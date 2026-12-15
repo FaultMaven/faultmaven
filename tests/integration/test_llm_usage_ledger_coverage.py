@@ -301,7 +301,7 @@ def _engine(router, *, da_provider=None) -> MilestoneEngine:
         llm_provider=router,
         repository=MagicMock(),
         investigation_tools=MagicMock(),
-        da_provider=da_provider,
+        da_target=lambda: (da_provider, None),
     )
 
 

@@ -90,7 +90,6 @@ async def _source_sent(request: CaseConversionRequest) -> str:
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=settings,
         db_session_factory=None,
         knowledge_service=None,
     )
@@ -276,7 +275,6 @@ async def test_a_case_whose_uncut_parts_pass_the_limit_is_refused_before_redacti
         await ConversionService(
             sanitizer=regex_only_sanitizer(),
             llm_router=MagicMock(),
-            settings=settings,
             db_session_factory=None,
             knowledge_service=None,
         )._convert_from_case_impl(request, user_id="u1", enterprise_id=None)

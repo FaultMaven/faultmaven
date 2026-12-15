@@ -329,9 +329,8 @@ def _triage_confidence(raw: Any) -> float:
 class DocumentPreprocessor:
     """Orchestrates the preprocessing pipeline."""
 
-    def __init__(self, llm_router=None, settings=None, sanitizer=None):
+    def __init__(self, llm_router=None, sanitizer=None):
         self._llm_router = llm_router
-        self._settings = settings
         # The DI sanitizer the conversion service is handed: what the triage
         # call sends is redacted with it at this layer (#1901), not left to
         # whichever router is configured.
@@ -418,11 +417,13 @@ class DocumentPreprocessor:
         ``RedactionUnavailableError`` stops the conversion with nothing sent
         (#1901), as it stops an investigation turn.
         """
-        if not self._llm_router or not self._settings:
+        if not self._llm_router:
             return None
 
         try:
-            route = resolve_role(self._settings.llm, "classifier")
+            from faultmaven.config.settings import get_settings
+
+            route = resolve_role(get_settings().llm, "classifier")
         except RawModelContentRefused:
             # A refusal is a programming error, never a fallback (#1998).
             raise

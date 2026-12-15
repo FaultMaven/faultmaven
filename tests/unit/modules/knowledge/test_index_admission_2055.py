@@ -190,7 +190,6 @@ def _knowledge(session_factory) -> KnowledgeService:
 def _conversion(session_factory, knowledge) -> ConversionService:
     return ConversionService(
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=session_factory,
         knowledge_service=knowledge,
         sanitizer=regex_only_sanitizer(),

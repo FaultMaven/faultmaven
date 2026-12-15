@@ -122,7 +122,6 @@ async def _convert(tmp_path, produced: str):
     settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     service = ConversionService(
         llm_router=router,
-        settings=settings,
         db_session_factory=None,
         knowledge_service=None,
         sanitizer=regex_only_sanitizer(),

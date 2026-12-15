@@ -181,7 +181,6 @@ def app(session_factory):
     app.state.team_service = None
     app.state.conversion_service = ConversionService(
         llm_router=None,
-        settings=None,
         db_session_factory=session_factory,
         knowledge_service=knowledge,
         sanitizer=regex_only_sanitizer(),
@@ -1098,7 +1097,6 @@ async def test_a_conversion_draft_fails_with_the_gates_answer(
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=router,
-        settings=settings,
         db_session_factory=None,
     )
 
@@ -1210,7 +1208,7 @@ async def test_bulk_update_never_takes_the_principal_from_its_body():
 
 @pytest.mark.parametrize("refusal", _UNAVAILABLE, ids=lambda r: r.__name__)
 async def test_a_check_that_cannot_run_defers_the_rest_of_a_batch(refusal):
-    service = ConversionService(llm_router=None, settings=None, db_session_factory=None)
+    service = ConversionService(llm_router=None, db_session_factory=None)
     service.verify_draft = AsyncMock(side_effect=refusal())
 
     result = await service.verify_batch([("c", "d1"), ("c", "d2")], user_id=USER)
@@ -1224,7 +1222,7 @@ async def test_a_check_that_cannot_run_defers_the_rest_of_a_batch(refusal):
 
 @pytest.mark.parametrize("refusal", _REFUSALS, ids=lambda r: r.reason)
 async def test_a_refused_draft_fails_in_a_batch_and_the_rest_go_on(refusal):
-    service = ConversionService(llm_router=None, settings=None, db_session_factory=None)
+    service = ConversionService(llm_router=None, db_session_factory=None)
     service.verify_draft = AsyncMock(side_effect=[refusal(), None])
 
     result = await service.verify_batch([("c", "d1"), ("c", "d2")], user_id=USER)
@@ -1234,7 +1232,7 @@ async def test_a_refused_draft_fails_in_a_batch_and_the_rest_go_on(refusal):
 
 
 async def test_a_draft_whose_check_raised_fails_in_a_batch_and_the_rest_go_on():
-    service = ConversionService(llm_router=None, settings=None, db_session_factory=None)
+    service = ConversionService(llm_router=None, db_session_factory=None)
     service.verify_draft = AsyncMock(side_effect=[GateFailed(), None])
 
     result = await service.verify_batch([("c", "d1"), ("c", "d2")], user_id=USER)

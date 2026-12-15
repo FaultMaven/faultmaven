@@ -88,7 +88,7 @@ async def test_the_handlers_auth_line_names_class_and_code(lines):
 
 async def test_a_failed_tool_loop_reissue_is_named_by_class(lines):
     engine = _engine()
-    engine.deps.da_provider._generate, _ = _raising_queue(
+    engine.deps.da_target()[0]._generate, _ = _raising_queue(
         [REFUSED, LLMException(f"upstream {MARKER} rejected the call")]
     )
     with pytest.raises(MilestoneEngineError):

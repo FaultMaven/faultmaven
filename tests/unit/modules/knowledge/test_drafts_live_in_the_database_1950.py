@@ -144,7 +144,6 @@ class _Replica:
         self.service = ConversionService(
             sanitizer=regex_only_sanitizer(),
             llm_router=MagicMock(),
-            settings=settings,
             db_session_factory=session_factory,
             knowledge_service=knowledge_service,
         )

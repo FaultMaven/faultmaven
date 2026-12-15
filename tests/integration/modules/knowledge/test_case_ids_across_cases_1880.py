@@ -116,7 +116,6 @@ def _service(session_factory, produced: str) -> ConversionService:
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=router,
-        settings=settings,
         db_session_factory=session_factory,
         knowledge_service=None,
     )

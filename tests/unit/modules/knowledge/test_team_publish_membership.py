@@ -23,6 +23,9 @@ import pytest
 
 from faultmaven.exceptions import AuthorizationError, ValidationException
 from faultmaven.modules.auth.contracts import is_team_member
+from faultmaven.modules.knowledge.domain.services.conversion_service import (
+    service as conversion_service_module,
+)
 from faultmaven.modules.knowledge.domain.services.conversion_service.service import (
     ConversionService,
 )
@@ -49,16 +52,20 @@ def _team_service(teams):
     return svc
 
 
+@pytest.fixture(autouse=True)
+def _no_knowledge_model(monkeypatch):
+    """Sentinel: the LLM-availability check right after the membership guard
+    fails with LLM_UNAVAILABLE, proving the guard PASSED without running the
+    real pipeline."""
+    monkeypatch.setattr(
+        conversion_service_module, "knowledge_route", lambda: SimpleNamespace(model="")
+    )
+
+
 def _conversion_service(team_service=None) -> ConversionService:
-    settings = MagicMock()
-    # Sentinel: the LLM-availability check right after the membership guard
-    # fails with LLM_UNAVAILABLE, proving the guard PASSED without running
-    # the real pipeline.
-    settings.llm = SimpleNamespace(provider="openai", openai_model="")
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=settings,
         db_session_factory=None,
         knowledge_service=None,
         team_service=team_service,
@@ -273,7 +280,6 @@ def _verify_ready_service(*, team_service, job_team="team_a"):
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=_Factory(),
         knowledge_service=knowledge_service,
         share_repository=share_repo,

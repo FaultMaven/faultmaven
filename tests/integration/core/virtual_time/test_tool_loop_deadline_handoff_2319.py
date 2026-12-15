@@ -307,8 +307,7 @@ async def run_turn(
         llm_provider=router,
         repository=MagicMock(),
         investigation_tools=tools or _Tools(),
-        da_provider=da,
-        da_model=da_model,
+        da_target=lambda: (da, da_model),
     )
     engine.deps.llm_error_handler = LLMErrorHandler(RetryConfig())
     kwargs = (

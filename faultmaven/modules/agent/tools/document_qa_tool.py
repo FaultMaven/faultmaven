@@ -148,7 +148,6 @@ class DocumentQATool:
         """
         self._vector_store = vector_store
         self._llm_router = llm_router
-        self._settings = get_settings()
         self._kb_config = kb_config  # Inject strategy
 
         logger.debug(f"Initialized DocumentQATool with {kb_config.__class__.__name__}")
@@ -400,7 +399,7 @@ Answer:"""
         # The synthesis model, landed on SYNTHESIS_PROVIDER when one is set
         # (it ships pinned, so a router used here must accept
         # ``provider_override``).
-        route = resolve_role(self._settings.llm, "synthesis")
+        route = resolve_role(get_settings().llm, "synthesis")
         logger.debug(f"Calling synthesis LLM: {route.provider}/{route.model}")
         route_kwargs = route.route_kwargs()
 

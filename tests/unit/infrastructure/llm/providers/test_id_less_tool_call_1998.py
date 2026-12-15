@@ -117,8 +117,7 @@ async def test_an_id_less_tool_call_completes_the_tool_loop():
         llm_provider=MagicMock(),
         repository=repository,
         investigation_tools=tools,
-        da_provider=local,
-        da_model="local-model",
+        da_target=lambda: (local, "local-model"),
     )
 
     with patch("aiohttp.ClientSession", return_value=session):

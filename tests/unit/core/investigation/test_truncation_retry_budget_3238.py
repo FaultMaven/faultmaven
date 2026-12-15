@@ -364,8 +364,7 @@ async def test_a_dedicated_da_providers_cost_does_not_refuse_the_routers_fallbac
     )
     route = AsyncMock(return_value=_schema_answer("complete", StopReason.TOOL_CALLS))
     engine = _engine(route)
-    engine.deps.da_provider = da_provider
-    engine.deps.da_model = "claude-sonnet-5-5"
+    engine.deps.da_target = lambda: (da_provider, "claude-sonnet-5-5")
 
     with turn_budget.bind_turn_deadline(RESERVES + 55.0):
         result = await engine.generator.generate_structured_output(

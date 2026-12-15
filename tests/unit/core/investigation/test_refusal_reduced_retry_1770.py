@@ -112,7 +112,7 @@ def _engine(capability=StructuredOutputCapability.FUNCTION_CALLING):
         llm_provider=AsyncMock(),
         repository=repo,
         investigation_tools=registry,
-        da_provider=da,
+        da_target=lambda: (da, None),
     )
     engine.deps.llm_error_handler = LLMErrorHandler(
         RetryConfig(max_retries=3, base_delay_seconds=0.0, max_delay_seconds=0.0)
@@ -174,7 +174,7 @@ def _names(call):
 @pytest.mark.parametrize("schema", SCHEMAS)
 async def test_a_refused_iteration_is_reissued_once_on_the_da_provider(schema):
     engine = _engine(StructuredOutputCapability.STRICT)  # the strict schema tool
-    engine.deps.da_provider._generate, sent = _queue([REFUSED, _answer(schema)])
+    engine.deps.da_target()[0]._generate, sent = _queue([REFUSED, _answer(schema)])
     engine.deps.llm_provider.route = AsyncMock()
 
     result = await _turn(engine, schema)
@@ -194,7 +194,7 @@ async def test_a_refused_iteration_is_reissued_once_on_the_da_provider(schema):
 async def test_a_refusal_after_a_tool_call_keeps_the_tool_result():
     engine = _engine()
     replies = [SEARCHED, SEARCHED, REFUSED, _answer()]
-    engine.deps.da_provider._generate, sent = _queue(replies)
+    engine.deps.da_target()[0]._generate, sent = _queue(replies)
 
     assert (await _turn(engine)).agent_response == "disk"
     assert len(sent) == 4
@@ -206,7 +206,7 @@ async def test_a_refusal_after_a_tool_call_keeps_the_tool_result():
 async def test_a_refusal_on_the_final_iteration_is_still_reissued():
     engine = _engine()
     replies = [SEARCHED] * LAST + [REFUSED, _answer()]
-    engine.deps.da_provider._generate, sent = _queue(replies)
+    engine.deps.da_target()[0]._generate, sent = _queue(replies)
     engine.deps.llm_provider.route = AsyncMock()
 
     assert (await _turn(engine)).agent_response == "disk"
@@ -221,7 +221,7 @@ async def test_a_refusal_on_the_final_iteration_is_still_reissued():
 async def test_a_refusal_on_a_forced_schema_iteration_is_still_reissued():
     prose = _reply("The kubelet is out of disk.")
     engine = _engine()
-    engine.deps.da_provider._generate, sent = _queue([prose, REFUSED, _answer()])
+    engine.deps.da_target()[0]._generate, sent = _queue([prose, REFUSED, _answer()])
     engine.deps.llm_provider.route = AsyncMock()
 
     assert (await _turn(engine)).agent_response == "disk"
@@ -236,7 +236,7 @@ async def test_refused_twice_fails_after_two_calls(tools):
     engine = _engine()
     send, sent = _queue([REFUSED] * 6)
     if tools:
-        engine.deps.da_provider._generate = send
+        engine.deps.da_target()[0]._generate = send
         engine.deps.llm_provider.route = AsyncMock()
     else:
         engine.deps.llm_provider.route = send
@@ -311,7 +311,7 @@ async def test_a_reissue_the_budget_cannot_afford_is_not_made(tools):
     engine = _engine()
     send, sent = _queue([REFUSED, _answer()])
     if tools:
-        engine.deps.da_provider._generate = send
+        engine.deps.da_target()[0]._generate = send
     else:
         engine.deps.llm_provider.route = send
 
@@ -406,7 +406,7 @@ async def test_a_tool_loop_reissue_that_fails_never_takes_the_fallback(
 ):
     engine = _engine()
     replies = [SEARCHED] * refused_at + [REFUSED, reissue]
-    engine.deps.da_provider._generate, sent = _raising_queue(replies)
+    engine.deps.da_target()[0]._generate, sent = _raising_queue(replies)
     engine.deps.llm_provider.route = AsyncMock()
     degrade = MagicMock()
     with (
@@ -424,7 +424,7 @@ async def test_a_tool_loop_reissue_that_fails_never_takes_the_fallback(
 async def test_a_refusal_carrying_an_investigation_tool_call_runs_no_tool():
     refused = _reply(tool="search_file", stop=StopReason.CONTENT_FILTER)
     engine = _engine()
-    engine.deps.da_provider._generate, sent = _queue([refused, _answer()])
+    engine.deps.da_target()[0]._generate, sent = _queue([refused, _answer()])
 
     assert (await _turn(engine)).agent_response == "disk"
     engine.deps.investigation_tools.execute_tool.assert_not_awaited()
@@ -446,7 +446,7 @@ async def test_the_reissue_is_the_refused_request_even_over_the_token_ceiling(
     metered = _reply("", stop=StopReason.CONTENT_FILTER)
     metered.input_tokens = 10  # the refused call alone crosses the ceiling
     engine = _engine()
-    engine.deps.da_provider._generate, sent = _queue([metered, _answer()])
+    engine.deps.da_target()[0]._generate, sent = _queue([metered, _answer()])
     token = active_token_tracker.set(TurnTokenTracker())
     try:
         assert (await _turn(engine)).agent_response == "disk"
@@ -513,8 +513,8 @@ async def test_the_budget_is_the_receiving_providers_timeout():
 
     chat_t = resolve_request_timeout(get_settings())
     engine = _engine()
-    engine.deps.da_provider.config = SimpleNamespace(timeout=chat_t * 4)
-    engine.deps.da_provider._generate, sent = _queue([REFUSED, _answer()])
+    engine.deps.da_target()[0].config = SimpleNamespace(timeout=chat_t * 4)
+    engine.deps.da_target()[0]._generate, sent = _queue([REFUSED, _answer()])
     reserves = turn_budget.TURN_BUDGET_RESERVE_SECONDS + (
         turn_budget.TURN_COMMIT_RESERVE_SECONDS
     )
@@ -539,7 +539,7 @@ async def test_the_reissue_is_held_to_the_turn_token_ceiling(monkeypatch):
     searched = _reply(tool="search_file", stop=StopReason.TOOL_CALLS)
     searched.input_tokens = 100000  # the re-issue crosses the ceiling
     engine = _engine()
-    engine.deps.da_provider._generate, sent = _queue([REFUSED, searched, _answer()])
+    engine.deps.da_target()[0]._generate, sent = _queue([REFUSED, searched, _answer()])
     token = active_token_tracker.set(TurnTokenTracker())
     try:
         assert (await _turn(engine)).agent_response == "disk"
@@ -551,7 +551,7 @@ async def test_the_reissue_is_held_to_the_turn_token_ceiling(monkeypatch):
 
 async def test_the_reissue_runs_at_the_refused_calls_own_cap():
     engine = _engine()
-    engine.deps.da_provider._generate, sent = _queue([CUT, REFUSED, _answer()])
+    engine.deps.da_target()[0]._generate, sent = _queue([CUT, REFUSED, _answer()])
 
     assert (await _turn(engine)).agent_response == "disk"
     assert [call["max_tokens"] for call in sent] == [8000, 16000, 16000]
@@ -565,7 +565,7 @@ async def test_the_reissues_own_failure_is_named_and_logged(tools, caplog):
     engine = _engine()
     send, _ = _raising_queue([REFUSED, failure])
     if tools:
-        engine.deps.da_provider._generate = send
+        engine.deps.da_target()[0]._generate = send
     else:
         engine.deps.llm_provider.route = send
 
@@ -602,8 +602,8 @@ async def test_a_da_reissue_that_never_returns_is_bounded_to_its_timeout():
         return reply
 
     engine = _engine()
-    engine.deps.da_provider.config = SimpleNamespace(timeout=0.2)
-    engine.deps.da_provider._generate = AsyncMock(side_effect=_send)
+    engine.deps.da_target()[0].config = SimpleNamespace(timeout=0.2)
+    engine.deps.da_target()[0]._generate = AsyncMock(side_effect=_send)
     reserves = turn_budget.TURN_BUDGET_RESERVE_SECONDS + (
         turn_budget.TURN_COMMIT_RESERVE_SECONDS
     )

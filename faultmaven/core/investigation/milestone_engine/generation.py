@@ -21,6 +21,7 @@ from faultmaven.core.investigation.llm_error_handler import (
     is_output_truncation_error,
     is_truncated_json_error,
 )
+from faultmaven.core.investigation.milestone_engine.dependencies import da_target
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     case_retrieval_scope,
@@ -721,9 +722,10 @@ class StructuredOutputGenerator:
         # Use dedicated DA provider (DA_PROVIDER from .env) if available,
         # otherwise fall back to the default router
         refusal = refusal or RefusalState()
-        provider = self.deps.da_provider or self.deps.llm_provider
+        da_provider, da_model = da_target(self.deps)
+        provider = da_provider or self.deps.llm_provider
         provider_name = getattr(provider, "provider_name", type(provider).__name__)
-        model_info = f", model: {self.deps.da_model}" if self.deps.da_model else ""
+        model_info = f", model: {da_model}" if da_model else ""
         logger.info(
             f"Tool-augmented generate using provider: {provider_name}{model_info}"
         )
@@ -732,8 +734,8 @@ class StructuredOutputGenerator:
         # engine asks the router for, the identity the base was built for.
         # ``provider_name`` above stays the log label.
         size_provider, size_model = (
-            (provider_name, self.deps.da_model)
-            if self.deps.da_provider is not None
+            (provider_name, da_model)
+            if da_provider is not None
             else prompt_sizing_identity(self.deps.llm_provider)
         )
         # Per-call caps: messages within the soft cap (prompt_target +
@@ -936,7 +938,7 @@ class StructuredOutputGenerator:
             # otherwise land in its request body (#2002), so they are set on
             # the router path only. ``cache_prompt`` stays on both: Anthropic,
             # OpenAI GPT-5.6+ and llama.cpp act on it; the rest discard it.
-            direct_provider = self.deps.da_provider is not None
+            direct_provider = da_provider is not None
             # No ``prompt``: the loop sends ``messages`` alone. (The router
             # dropped the ``prompt=""`` this used to pass, and the model
             # boundary would read it as raw text, #1998.)
@@ -957,8 +959,8 @@ class StructuredOutputGenerator:
                 cache_prompt=True,
             )
             if direct_provider:
-                if self.deps.da_model:
-                    generate_kwargs["model"] = self.deps.da_model
+                if da_model:
+                    generate_kwargs["model"] = da_model
             else:
                 generate_kwargs["case_id"] = case.case_id if case is not None else None
 
@@ -1030,7 +1032,7 @@ class StructuredOutputGenerator:
                     position="first" if iteration == 0 else "later",
                     model=call_kwargs.get("model"),
                 )
-                if self.deps.da_provider is not None:
+                if da_provider is not None:
                     # A dedicated DA provider is a concrete provider instance,
                     # so this call bypassed the registry metering chokepoint.
                     # Meter it here so DA-turn spend is still counted. (When no
@@ -1117,7 +1119,7 @@ class StructuredOutputGenerator:
                         f"Falling back to non-tool path."
                     ),
                     provider=provider_name,
-                    model=self.deps.da_model,
+                    model=da_model,
                     deadlines_spent=failed_send,
                     unaffordable_seconds=(
                         e.attempt_seconds
@@ -1139,7 +1141,7 @@ class StructuredOutputGenerator:
                 answer = _schema_answer(response, schema_tool_name, schema_model)
                 if answer is not None:
                     return _synthesize_agent_response(answer, StopReason.CONTENT_FILTER)
-                seconds = _reissue_budget(self.deps.da_provider)
+                seconds = _reissue_budget(da_provider)
                 if refusal.seen or seconds is None:
                     raise _refused(f"tool-loop iteration {iteration}")
                 refusal.seen = True
@@ -1217,7 +1219,7 @@ class StructuredOutputGenerator:
                             f"as the only option. Falling back to non-tool path."
                         ),
                         provider=provider_name,
-                        model=self.deps.da_model,
+                        model=da_model,
                         gathered=await self._carried_results(gathered, redaction_ctx),
                     )
 
@@ -1555,8 +1557,31 @@ class StructuredOutputGenerator:
             "Tool loop exhausted without producing structured output"
         )
 
+    def _tool_receiver(self) -> tuple[Any, Optional[str]]:
+        """The provider and model the tool loop sends to this turn: the DA
+        provider; else a ``STRUCTURED_OUTPUT_PROVIDER`` pin the router built,
+        on its model (the loop lands its sends there); else the router, which
+        answers for its chain (an unbuilt pin falls through to it)."""
+        da_provider, da_model = da_target(self.deps)
+        if da_provider is not None:
+            return da_provider, da_model
+        router = self.deps.llm_provider
+        from faultmaven.config.role_routing import resolve_role
+        from faultmaven.config.settings import get_settings
+
+        try:
+            route = resolve_role(get_settings().llm, "structured_output")
+            registry = getattr(router, "registry", None)
+            pinned = registry.get_provider(route.provider) if route.pinned else None
+        except Exception:  # the router's own answer, as before the pin was read
+            pinned = None
+        if pinned is not None:
+            return pinned, route.model or None
+        return router, None
+
     def _da_provider_supports_tools(self) -> bool:
-        """Whether the resolved DA/chat provider+model can do tool calling.
+        """Whether the tool loop's receiver (``_tool_receiver``) can do tool
+        calling.
 
         Single source of truth for the tool-calling capability check, shared by
         ``given_tools`` (the set every prompt names tools from) and
@@ -1564,8 +1589,7 @@ class StructuredOutputGenerator:
         cannot drift. Absent capability info → assume capable (the runtime path
         then catches an actual failure and falls back).
         """
-        provider = self.deps.da_provider or self.deps.llm_provider
-        model = self.deps.da_model if self.deps.da_provider else None
+        provider, model = self._tool_receiver()
         supports = getattr(provider, "supports_tool_calling", None)
         if supports is None:
             return True
@@ -2083,6 +2107,7 @@ class StructuredOutputGenerator:
         # The cost of a cut tool-loop call whose retry did not fit (#3238), and
         # the failure that carried it: the fallback's first attempt must fit it
         # too, and a refusal names it.
+        da_provider, _ = da_target(self.deps)
         tool_loop_unaffordable: Optional[float] = None
         tool_loop_failure: Optional[BaseException] = None
         if investigation_tools and tool_context:
@@ -2092,8 +2117,7 @@ class StructuredOutputGenerator:
             # (shared capability check with the elision gate — see
             # _da_provider_supports_tools).
             if not self._da_provider_supports_tools():
-                provider = self.deps.da_provider or self.deps.llm_provider
-                model = self.deps.da_model if self.deps.da_provider else None
+                provider, model = self._tool_receiver()
                 logger.warning(
                     "Provider %s (model: %s) does not support tool calling. "
                     "Falling back to non-tool structured output path.",
@@ -2138,7 +2162,7 @@ class StructuredOutputGenerator:
                     # loop's send went through the router, as the fallback's
                     # does. A dedicated DA provider's cost says nothing about
                     # the router's chat or structured-output model.
-                    if self.deps.da_provider is None:
+                    if da_provider is None:
                         tool_loop_unaffordable = e.unaffordable_seconds
                         tool_loop_failure = e
                     # The prompt names the tools the turn gave and may have

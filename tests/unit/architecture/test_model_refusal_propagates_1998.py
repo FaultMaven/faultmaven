@@ -1071,12 +1071,12 @@ async def _turn(
     tools.register(DeepAnalysisTool(LocalTier2Service(router, storage)))
     case = _investigating_case(suggestions=suggestions, material=material)
     repository = _Repository(case)
+    da = (_DAProvider(model), "da-model") if dedicated else (None, None)
     engine = MilestoneEngine(
         llm_provider=router,
         repository=repository,
         investigation_tools=tools,
-        da_provider=_DAProvider(model) if dedicated else None,
-        da_model="da-model" if dedicated else None,
+        da_target=lambda: da,
     )
     service = InvestigationService(engine, repository)
     loader = AsyncMock(return_value=disabled_redaction(case.case_id))

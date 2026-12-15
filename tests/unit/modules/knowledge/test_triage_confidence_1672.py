@@ -82,11 +82,6 @@ class _ClassifierStub:
         )
 
 
-_SETTINGS = SimpleNamespace(
-    llm=SimpleNamespace(provider="openai", openai_model="classifier")
-)
-
-
 async def _triage(tmp_path: Path, confidence_json: str | None):
     """Run ``preprocess`` with the classifier saying "not actionable".
 
@@ -101,7 +96,7 @@ async def _triage(tmp_path: Path, confidence_json: str | None):
     path = tmp_path / "doc.md"
     path.write_text(_DOCUMENT)
     with patch.object(reliability_metrics, "schema_field_repairs_total") as counter:
-        result = await DocumentPreprocessor(stub, _SETTINGS).preprocess(
+        result = await DocumentPreprocessor(stub).preprocess(
             path, "text/markdown", conversion_id="conv_test", principal="u1"
         )
     assert stub.calls == 1, "the triage stage never ran"

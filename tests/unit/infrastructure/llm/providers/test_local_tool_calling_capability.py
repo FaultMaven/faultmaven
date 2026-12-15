@@ -414,7 +414,7 @@ def _settings(model: str, *, allow_toolless: bool = False):
     return NS(
         llm=NS(
             provider=prov,
-            da_provider=None,
+            da_target=lambda: (None, None),
             allow_toolless_investigation=allow_toolless,
             local_model=model,
         )
@@ -502,7 +502,7 @@ def test_non_local_remedy_is_unchanged():
     settings = NS(
         llm=NS(
             provider=NS(value="huggingface"),
-            da_provider=None,
+            da_target=lambda: (None, None),
             allow_toolless_investigation=False,
             huggingface_model="meta-llama/Llama-3.3-70B-Instruct",
         )

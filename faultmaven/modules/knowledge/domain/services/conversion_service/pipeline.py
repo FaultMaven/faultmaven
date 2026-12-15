@@ -3,7 +3,7 @@ the route helper it and the conversion pass share."""
 
 import logging
 
-from faultmaven.config.role_routing import resolve_role
+from faultmaven.config.role_routing import RoleRoute, resolve_role
 from faultmaven.exceptions import RawModelContentRefused
 from faultmaven.infrastructure.llm.dispatch import route_model_call
 from faultmaven.infrastructure.llm.json_response import loads_llm_json
@@ -27,14 +27,16 @@ from faultmaven.modules.knowledge.domain.services.conversion_service.prompts imp
 logger = logging.getLogger(__name__)
 
 
-def _knowledge_route_kwargs(settings) -> dict:
-    """The knowledge role's model, landed on KNOWLEDGE_PROVIDER when set."""
-    return resolve_role(settings.llm, "knowledge").route_kwargs()
+def knowledge_route() -> RoleRoute:
+    """The knowledge role's route, read from the installed settings on each
+    call so a reload reaches the next conversion (#3436)."""
+    from faultmaven.config.settings import get_settings
+
+    return resolve_role(get_settings().llm, "knowledge")
 
 
 async def _analyze_document(
     llm_router,
-    settings,
     text: str,
     filename: str,
     *,
@@ -69,7 +71,7 @@ async def _analyze_document(
             max_tokens=cap,
             temperature=0.2,
             response_format={"type": "json_object"},
-            **_knowledge_route_kwargs(settings),
+            **knowledge_route().route_kwargs(),
         )
 
     # A document with many failure modes can genuinely outgrow the budget.

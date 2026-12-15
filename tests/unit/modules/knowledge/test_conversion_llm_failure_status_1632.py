@@ -253,7 +253,7 @@ async def _mode_error(failure):
     router.route.side_effect = failure
     settings = MagicMock()
     settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
-    service = ConversionService(llm_router=router, settings=settings)
+    service = ConversionService(llm_router=router)
     fields = dict(title="OOM", domain="k8s", service="", symptom_class=[])
     mode = FailureModeAnalysis(
         id="case-c1",

@@ -258,7 +258,6 @@ def service(session_factory, tmp_path):
     conversion = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=session_factory,
         knowledge_service=knowledge,
     )

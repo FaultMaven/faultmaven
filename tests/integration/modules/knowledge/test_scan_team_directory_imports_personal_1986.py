@@ -104,7 +104,6 @@ def conversion(session_factory, knowledge, knowledge_dir):
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=session_factory,
         knowledge_service=knowledge,
     )

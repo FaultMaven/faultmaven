@@ -707,7 +707,7 @@ def _locking_engine(sanitizer, redis, script):
     engine = MilestoneEngine.__new__(MilestoneEngine)
     engine._case_locks = defaultdict(asyncio.Lock)
     engine.deps = SimpleNamespace(
-        llm_provider=None, sanitizer=sanitizer, redis_client=redis
+        llm_provider=None, sanitizer=sanitizer, redis_client=redis, da_target=None
     )
     engine.sent = []
 

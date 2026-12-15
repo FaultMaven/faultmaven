@@ -120,7 +120,6 @@ def _conversion(factory) -> ConversionService:
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=settings,
         db_session_factory=factory,
     )
     service._preprocessor.preprocess = AsyncMock(

@@ -72,7 +72,7 @@ async def test_a_failed_tool_loop_reissue_carries_its_frames(lines):
     """The tool loop's call is refused and its re-issue raises: the refusal,
     and the re-issue line with the failure's frames."""
     engine = _engine()
-    engine.deps.da_provider._generate, _ = _raising_queue([REFUSED, _failure()])
+    engine.deps.da_target()[0]._generate, _ = _raising_queue([REFUSED, _failure()])
 
     await _refused(engine, tools=True)
 
@@ -96,7 +96,7 @@ async def test_a_failed_generate_after_a_refusal_carries_its_frames(lines):
     fallback, so the turn ends in the refusal, and the generate line carries
     the failure's frames."""
     engine = _engine()
-    engine.deps.da_provider._generate, sent = _raising_queue(
+    engine.deps.da_target()[0]._generate, sent = _raising_queue(
         [REFUSED, SEARCHED, _failure()]
     )
 

@@ -245,8 +245,7 @@ def create_milestone_engine(
     llm_provider: Any,
     case_repository: Any | None,
     investigation_tools: IAgentToolRegistry | None,
-    da_provider: Any | None = None,
-    da_model: str | None = None,
+    da_target: Any | None = None,
     sanitizer: Any | None = None,
     redis_client: Any | None = None,
     runbook_kb: Any | None = None,
@@ -269,9 +268,8 @@ def create_milestone_engine(
         case_repository: Case persistence layer (required)
         investigation_tools: The investigation tool registry, or None when no
             tool is available (``_create_investigation_tools``)
-        da_provider: Dedicated provider for DA (directed analysis) turns
-            (configured via DA_PROVIDER). Falls back to llm_provider when None.
-        da_model: Model to use with da_provider (e.g., claude-sonnet-4-5).
+        da_target: Resolves the dedicated DA provider and model once per
+            turn (``resolve_da_target``); None sends through llm_provider.
         sanitizer: DataSanitizer for case-scoped PII redaction at LLM boundary.
         redis_client: Async Redis client for persisting redaction registries.
         runbook_kb: RunbookKnowledgeBase for terminal-turn runbook dedup
@@ -291,8 +289,7 @@ def create_milestone_engine(
             llm_provider=llm_provider,
             repository=case_repository,
             investigation_tools=investigation_tools,
-            da_provider=da_provider,
-            da_model=da_model,
+            da_target=da_target,
             sanitizer=sanitizer,
             redis_client=redis_client,
             runbook_kb=runbook_kb,
@@ -1755,7 +1752,6 @@ def register_services(container: BaseDIContainer) -> None:
 
         conversion_service = ConversionService(
             llm_router=container.get_service("llm_provider"),
-            settings=settings,
             db_session_factory=get_db_session,
             knowledge_service=knowledge_service,
             share_repository=share_repository,
@@ -1792,10 +1788,9 @@ def register_services(container: BaseDIContainer) -> None:
         container, knowledge_service=knowledge_service
     )
 
-    # Dedicated DA provider for directed analysis tool loop (DA_PROVIDER in .env)
-    from faultmaven.container.providers.infrastructure import create_da_provider
-
-    da_provider, da_model = create_da_provider()
+    # Dedicated DA provider for the directed-analysis tool loop (DA_PROVIDER),
+    # resolved by the engine once per turn, never held across a reload.
+    from faultmaven.container.providers.infrastructure import resolve_da_target
 
     # Sanitizer + Redis for case-scoped PII redaction at LLM boundary
     sanitizer = container.get_service("sanitizer", required=False)
@@ -1820,8 +1815,7 @@ def register_services(container: BaseDIContainer) -> None:
         llm_provider,
         case_repository,
         investigation_tools=investigation_tools,
-        da_provider=da_provider,
-        da_model=da_model,
+        da_target=resolve_da_target,
         sanitizer=sanitizer,
         redis_client=redis_client,
         runbook_kb=runbook_kb,

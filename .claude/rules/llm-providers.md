@@ -70,6 +70,10 @@ One function decides a role's (provider, model): `resolve_role(llm, role)` in
 `config/role_routing.py` (#3436). Every call site, gate and report reads it,
 and `route_kwargs()` is what a routed call passes; reading a role field
 anywhere else fails `tests/unit/config/test_resolve_role_3436.py`.
+A call site resolves at its call, never at construction, so a reload
+(`reload_llm_config`) reaches the next call; the DA target is resolved once per
+turn (`turn_da_target`), so a reload mid-turn reaches the next turn
+(`test_role_sites_see_a_reload_3436.py`).
 
 `GET /admin/llm/config` reports `role_routing` — the resolved (provider, model)
 for every role with its provenance (#1206): which env key decided it, whether

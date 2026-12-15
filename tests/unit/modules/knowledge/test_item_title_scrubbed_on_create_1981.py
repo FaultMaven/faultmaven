@@ -201,7 +201,6 @@ def _knowledge(session_factory, sanitizer=None) -> KnowledgeService:
 def _conversion(session_factory, knowledge=None, sanitizer=None) -> ConversionService:
     return ConversionService(
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=session_factory,
         knowledge_service=knowledge,
         sanitizer=sanitizer if sanitizer is not None else regex_only_sanitizer(),
@@ -707,7 +706,6 @@ class TestDraftsAreNotAuthorOnly:
         monkeypatch.chdir(tmp_path)
         conversion = ConversionService(
             llm_router=MagicMock(),
-            settings=MagicMock(),
             db_session_factory=session_factory,
             sanitizer=make_sanitizer(),
         )
@@ -955,7 +953,6 @@ class TestEveryTextDerivedFromATitleIsScrubbed:
         ]
         conversion = ConversionService(
             llm_router=router,
-            settings=_settings(),
             db_session_factory=session_factory,
             sanitizer=regex_only_sanitizer(),
         )
@@ -1007,7 +1004,6 @@ class TestEveryTextDerivedFromATitleIsScrubbed:
         router.route.return_value = _model_response(_runbook_titled(title))
         conversion = ConversionService(
             llm_router=router,
-            settings=_settings(),
             db_session_factory=session_factory,
             sanitizer=regex_only_sanitizer(),
         )
@@ -1055,7 +1051,6 @@ class TestEveryTextDerivedFromATitleIsScrubbed:
         )
         conversion = ConversionService(
             llm_router=router,
-            settings=_settings(),
             db_session_factory=session_factory,
             sanitizer=regex_only_sanitizer(),
         )
@@ -1100,7 +1095,6 @@ class TestEveryTextDerivedFromATitleIsScrubbed:
         router.route.return_value = _model_response(_runbook_titled(title))
         conversion = ConversionService(
             llm_router=router,
-            settings=_settings(),
             db_session_factory=session_factory,
             sanitizer=regex_only_sanitizer(),
         )
@@ -1285,7 +1279,6 @@ class TestEveryFailureModeIsScrubbedNotJustTheFirst:
         router = _StagedRouter(_modes_json(self.MODES[:count]))
         conversion = ConversionService(
             llm_router=router,
-            settings=_settings(),
             db_session_factory=session_factory,
             sanitizer=regex_only_sanitizer(),
         )
@@ -1393,7 +1386,6 @@ class TestAMalformedAnalysisLogsNoTitle:
         router = _StagedRouter(self._malformed())
         conversion = ConversionService(
             llm_router=router,
-            settings=_settings(),
             db_session_factory=None,
             sanitizer=regex_only_sanitizer(),
         )
