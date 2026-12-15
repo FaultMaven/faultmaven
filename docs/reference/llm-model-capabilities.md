@@ -31,7 +31,7 @@ a cheaper `OPENAI_CLASSIFIER_MODEL` for the classifier).
 | Role env key | Routes which function | Ships as | Notes |
 |---|---|---|---|
 | `CHAT_PROVIDER` | Everything by default: investigation engine turns, all conversation | `gemini` (the anchor) | A provider ships as the default; a CREDENTIAL never does — boot refuses when the resolved provider's API key is missing |
-| `DA_PROVIDER` | Directed Analysis tool loop — the evidence-gathering iterations (`search_file`, `deep_analysis`, KB lookups) inside investigation turns | `CHAT_PROVIDER` | The startup tool-calling gate validates the investigation route's (provider, model) (`resolve_investigation_route`) |
+| `DA_PROVIDER` | Directed Analysis tool loop — the evidence-gathering iterations (`search_file`, `deep_analysis`, KB lookups) inside investigation turns | `CHAT_PROVIDER` | The startup tool-calling gate validates the investigation route's (provider, model) (`resolve_role(llm, "da")`) |
 | `STRUCTURED_OUTPUT_PROVIDER` | Schema-bound engine calls (the response-schema tool / structured output) | `CHAT_PROVIDER` | The escape hatch for a best-effort chat provider: force just the schema-bound calls onto a STRICT-capable provider. Without `DA_PROVIDER` it also carries the tool loop, so it then needs tool calling |
 | `CLASSIFIER_PROVIDER` | Intent resolver (typed replies vs. offered suggestions) + document triage in knowledge preprocessing | **`gemini`** (pinned, on `gemini-3.5-flash-lite`) | Best-effort models are acceptable here (small, enum-like outputs). A static pin: it does NOT move with `CHAT_PROVIDER`, and needs `GEMINI_API_KEY` regardless of the anchor |
 | `SYNTHESIS_PROVIDER` | QA sub-agent answer synthesis — `kb_qa` (one tool, scoped by filters) / `case_evidence_search` (the case-evidence adapter) answers | **`gemini`** (pinned, on `gemini-3.5-flash-lite`) | Best-effort acceptable here too. Static pin, as above. The call declares `reasoning_intent=EXTRACTION`, which caps thinking on any Gemini tier — the shape default alone would not on a pre-3.7 model |
@@ -51,7 +51,7 @@ Two per-role **model** keys need a caveat the table above does not carry:
   model unconditionally. Set `DA_PROVIDER` alongside it — it may name the same
   provider as `CHAT_PROVIDER`.
 - `{PROVIDER}_CHAT_MODEL` is **dead config surface**, alongside
-  `CODE_PROVIDER`. The field and `get_model("chat")` exist, but the registry
+  `CODE_PROVIDER`. The field exists, but the registry
   builds each provider with `default_model = {PROVIDER}_MODEL` and no call site
   requests the per-task chat model, so a value here never reaches a provider.
   The boot enforcement-class check judges the chat role by the base

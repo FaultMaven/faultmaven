@@ -578,7 +578,9 @@ class TestConfigurationArchitectureCompliance:
             assert getattr(settings.llm, field).get_secret_value() == "test-key-123"
 
             # Should get correct model for provider
-            model = settings.llm.get_model()
+            from faultmaven.config.role_routing import resolve_role
+
+            model = resolve_role(settings.llm, "chat").model
             assert model == settings.llm.openai_model
 
             # API key should be secret (not visible in string representation)

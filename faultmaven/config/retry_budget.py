@@ -121,6 +121,7 @@ def routed_attempt_seconds(settings) -> float:
     that one provider, so the price is the larger of the two. A provider that
     fails fast costs a fraction of this.
     """
+    from faultmaven.config.role_routing import resolve_role
     from faultmaven.config.settings import unset_llm_variables
     from faultmaven.infrastructure.llm.provider_timeout import provider_timeout
     from faultmaven.infrastructure.llm.providers.registry import (
@@ -140,9 +141,9 @@ def routed_attempt_seconds(settings) -> float:
         ]
         chain = fallback_chain(chat, configured, strict=False) or chain
     seconds = sum(provider_timeout(name, settings) for name in chain)
-    pinned = settings.llm.structured_output_provider
-    if pinned is not None:
-        seconds = max(seconds, provider_timeout(pinned.value, settings))
+    structured = resolve_role(settings.llm, "structured_output")
+    if structured.pinned:
+        seconds = max(seconds, provider_timeout(structured.provider, settings))
     return seconds
 
 

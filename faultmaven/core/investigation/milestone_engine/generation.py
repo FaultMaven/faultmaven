@@ -225,13 +225,16 @@ def _reissue_budget(da_provider: Any) -> Optional[float]:
     a refusal makes short."""
     seconds = getattr(getattr(da_provider, "config", None), "timeout", None)
     if not isinstance(seconds, (int, float)):
+        from faultmaven.config.role_routing import resolve_role
         from faultmaven.config.settings import get_settings
         from faultmaven.infrastructure.llm.provider_timeout import provider_timeout
         from faultmaven.infrastructure.llm.router import resolve_chat_provider_name
 
         settings = get_settings()
-        pinned = settings.llm.structured_output_provider
-        receiver = pinned.value if pinned else resolve_chat_provider_name(settings)
+        route = resolve_role(settings.llm, "structured_output")
+        receiver = (
+            route.provider if route.pinned else resolve_chat_provider_name(settings)
+        )
         seconds = provider_timeout(receiver, settings)
     affords = can_afford_next_attempt(spendable_turn_budget(), 0.0, float(seconds))
     return float(seconds) if affords else None
@@ -969,15 +972,14 @@ class StructuredOutputGenerator:
             # dibs, and ``provider_override`` is a router knob in any case.
             if not direct_provider:
                 try:
+                    from faultmaven.config.role_routing import resolve_role
                     from faultmaven.config.settings import get_settings
 
-                    _settings = get_settings()
-                    _override_provider = _settings.llm.structured_output_provider
-                    if _override_provider is not None:
-                        generate_kwargs["provider_override"] = _override_provider.value
-                        _override_model = _settings.llm.get_structured_output_model()
-                        if _override_model:
-                            generate_kwargs["model"] = _override_model
+                    generate_kwargs.update(
+                        resolve_role(
+                            get_settings().llm, "structured_output"
+                        ).route_kwargs()
+                    )
                 except RawModelContentRefused:
                     # A refusal is a programming error, never a fallback (#1998).
                     raise
@@ -2304,18 +2306,12 @@ class StructuredOutputGenerator:
             # capability detection only helps if the call also LANDS on the
             # provider that has the capability.
             try:
+                from faultmaven.config.role_routing import resolve_role
                 from faultmaven.config.settings import get_settings
 
-                _settings = get_settings()
-                _override_provider = _settings.llm.structured_output_provider
-                if _override_provider is not None:
-                    generate_params["provider_override"] = _override_provider.value
-                    # When override is set, also resolve the override
-                    # provider's preferred model so we don't accidentally
-                    # send CHAT_PROVIDER's model name to a different provider.
-                    _override_model = _settings.llm.get_structured_output_model()
-                    if _override_model:
-                        generate_params["model"] = _override_model
+                generate_params.update(
+                    resolve_role(get_settings().llm, "structured_output").route_kwargs()
+                )
             except RawModelContentRefused:
                 # A refusal is a programming error, never a fallback (#1998).
                 raise

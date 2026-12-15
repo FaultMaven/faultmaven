@@ -238,11 +238,10 @@ async def _start_serving(app: FastAPI, settings: "FaultMavenSettings") -> None:
         chat_provider = (
             llm_settings.provider.value.lower() if llm_settings.provider else ""
         )
-        classifier_provider = (
-            llm_settings.classifier_provider.value.lower()
-            if llm_settings.classifier_provider
-            else ""
-        )
+        from faultmaven.config.role_routing import resolve_role
+
+        classifier = resolve_role(llm_settings, "classifier")
+        classifier_provider = classifier.provider if classifier.pinned else ""
 
         # Note: LOCAL_LLM_MODEL and LOCAL_LLM_URL would need to be added to LLMSettings
         # For now, using defaults (these are rarely used in local deployment)

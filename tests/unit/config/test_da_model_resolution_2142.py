@@ -1,7 +1,7 @@
 """The investigation model the startup checks judge is the model the turn sends (#2142).
 
 `create_da_provider` returns `(None, None)` unless `DA_PROVIDER` is set, and
-the tool loop then takes the router path (`resolve_investigation_route`).
+the tool loop then takes the router path (`resolve_role(llm, "da")`).
 `get_da_model()` resolved `{PROVIDER}_DA_MODEL`
 regardless, so the tool-calling gate and the enforcement resolver judged a
 model no turn ever sent: a deployment whose base model cannot call tools
@@ -21,7 +21,7 @@ from faultmaven.config.investigation_capability import (
     validate_investigation_tooling,
     warn_best_effort_enforcement,
 )
-from faultmaven.config.role_routing import resolve_role_routing
+from faultmaven.config.role_routing import resolve_role, resolve_role_routing
 from faultmaven.config.settings import LLMSettings
 from faultmaven.container.providers.infrastructure import create_da_provider
 from faultmaven.infrastructure.llm.providers.fireworks_provider import (
@@ -73,7 +73,7 @@ def test_issue_reproduction_judges_the_base_model_the_turn_sends(env):
     env.setenv("FIREWORKS_DA_MODEL", FW_DA)
     llm = LLMSettings()
 
-    assert llm.get_da_model() == FW_BASE
+    assert resolve_role(llm, "da").model == FW_BASE
 
     capability = resolve_investigation_capability(NS(llm=llm), _Registry())
     assert capability.model == FW_BASE
@@ -109,8 +109,7 @@ def test_every_da_combination_judges_the_sent_model(
         env.setenv("ANTHROPIC_DA_MODEL", AN_DA)
     llm = LLMSettings()
 
-    assert llm.get_da_model() == expected
-    assert llm.get_model("da") == expected
+    assert resolve_role(llm, "da").model == expected
     assert resolve_investigation_capability(NS(llm=llm), _Registry()).model == expected
     assert _investigation_row(llm).model == expected
 
@@ -118,7 +117,7 @@ def test_every_da_combination_judges_the_sent_model(
 def test_local_without_da_provider_judges_local_model(env):
     env.setenv("CHAT_PROVIDER", "local")
     env.setenv("LOCAL_LLM_MODEL", "qwen3:32b")
-    assert LLMSettings().get_da_model() == "qwen3:32b"
+    assert resolve_role(LLMSettings(), "da").model == "qwen3:32b"
 
 
 def test_structured_output_provider_carries_the_tool_loop(env):

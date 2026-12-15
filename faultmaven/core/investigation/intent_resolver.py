@@ -216,36 +216,17 @@ class IntentResolver:
             messages = await case_redacted_messages(
                 [{"role": "user", "content": prompt}], redaction_ctx
             )
+            from faultmaven.config.role_routing import resolve_role
             from faultmaven.config.settings import get_settings
 
-            settings = get_settings()
-            # ``settings.llm``, not ``settings`` — the getter lives on
-            # LLMSettings. The previous ``settings.get_classifier_model()``
-            # raised AttributeError on every call, and the blanket
-            # except-below turned that into "classifier failed, default to
-            # conversation": the LLM path of this resolver had never actually
-            # run (tests passed because they mock settings, and a Mock
-            # auto-creates the missing attribute).
-            classifier_model = settings.llm.get_classifier_model()
-
-            # Land on CLASSIFIER_PROVIDER when one is set — without the
-            # override the role model name arrives at CHAT_PROVIDER, which
-            # won't be configured for it. The kwarg is added ONLY when a role
-            # provider is set; that is the SHIPPED case since the classifier
-            # now defaults to gemini, so a router used here must accept
-            # ``provider_override``. (It was previously absent by default,
-            # which let duck-typed routers omit the parameter — no longer
-            # true, and a double that omits it now fails loudly rather than
-            # silently testing a path production does not take.)
-            route_kwargs = {}
-            override = settings.llm.explicit_role_provider("classifier")
-            if override:
-                route_kwargs["provider_override"] = override
+            # The classifier's model, landed on CLASSIFIER_PROVIDER when one is
+            # set (it ships pinned, so a router used here must accept
+            # ``provider_override``).
+            route_kwargs = resolve_role(get_settings().llm, "classifier").route_kwargs()
 
             response = await route_model_call(
                 self.llm_router,
                 messages=messages,
-                model=classifier_model,
                 case_id=redaction_ctx.case_id,
                 # See CLASSIFIER_MAX_TOKENS / CLASSIFIER_MIN_OUTPUT_TOKENS:
                 # EXTRACTION asks each provider for its verified MINIMUM

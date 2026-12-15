@@ -75,7 +75,7 @@ def refuse_unusable_llm_configuration(settings: Any, registry: Any) -> None:
     # an opaque error.
     validate_llm_provider_credentials(settings)
 
-    # The investigation route's model (resolve_investigation_route) can call
+    # The investigation route's model (resolve_role(llm, "da")) can call
     # tools: the engine
     # needs them to gather evidence (search_file, deep_analysis), and
     # concluding without reaching the evidence is the premature-conclusion

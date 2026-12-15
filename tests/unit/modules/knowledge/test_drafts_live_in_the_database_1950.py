@@ -18,6 +18,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import frontmatter
@@ -139,7 +140,7 @@ class _Replica:
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         settings = MagicMock()
-        settings.llm.get_knowledge_model.return_value = "test-model"
+        settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
         self.service = ConversionService(
             sanitizer=regex_only_sanitizer(),
             llm_router=MagicMock(),
@@ -532,7 +533,6 @@ class TestTheEditBound:
 
         pod = _Replica(tmp_path, session_factory)
         pod.service._llm_router.route = AsyncMock(side_effect=route)
-        pod.service._settings.llm.explicit_role_provider.return_value = None
         pod.service._preprocessor.preprocess = AsyncMock(
             return_value=PreprocessingResult(
                 extracted_text="source material", source_metadata={}

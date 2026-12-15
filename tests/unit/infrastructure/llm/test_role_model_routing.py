@@ -15,8 +15,8 @@ brief's §1 problem — while the configuration surface claimed they could.
 Pins:
   1. `configured_task_models` enumerates a provider's per-task values
      (deduplicated, base model excluded, [] where nothing is configured);
-  2. `explicit_role_provider` is a name ONLY when the operator explicitly set
-     the role provider (None = follow CHAT_PROVIDER, today's routing);
+  2. a role is pinned (``resolve_role(...).pinned``) ONLY when the operator
+     explicitly set the role provider (unpinned = follow CHAT_PROVIDER);
   3. the registry folds per-task models into ``config.models`` with the base
      model still first (``default_model`` derives from models[0], so
      no-override calls are unchanged);
@@ -28,6 +28,7 @@ import logging
 
 import pytest
 
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import LLMProvider, LLMSettings
 from faultmaven.infrastructure.llm.providers.base import ProviderConfig
 from faultmaven.infrastructure.llm.providers.openai_provider import OpenAIProvider
@@ -91,6 +92,12 @@ class TestConfiguredTaskModels:
         assert settings.configured_task_models("gemini") == ["gemini-3.5-flash-lite"]
 
 
+def _pin(settings, role):
+    """The provider a role is landed on with ``provider_override``, or None."""
+    route = resolve_role(settings, role)
+    return route.provider if route.pinned else None
+
+
 @pytest.mark.unit
 @pytest.mark.llm
 class TestExplicitRoleProvider:
@@ -99,39 +106,39 @@ class TestExplicitRoleProvider:
         CHAT_PROVIDER — ``None`` is what tells the call site not to pass a
         provider_override."""
         settings = LLMSettings()
-        assert settings.explicit_role_provider("da") is None
-        assert settings.explicit_role_provider("knowledge") is None
-        assert settings.explicit_role_provider("structured_output") is None
+        assert _pin(settings, "da") is None
+        assert _pin(settings, "knowledge") is None
+        assert _pin(settings, "structured_output") is None
 
     def test_shipped_pins_report_their_provider(self, clean_env):
         """classifier / synthesis / multimodal ship PINNED to gemini: they are
         static assignments that stay put when CHAT_PROVIDER is flipped, which
         is what makes an A/B comparison of the anchor a controlled one."""
         settings = LLMSettings()
-        assert settings.explicit_role_provider("classifier") == "gemini"
-        assert settings.explicit_role_provider("synthesis") == "gemini"
-        assert settings.explicit_role_provider("multimodal") == "gemini"
+        assert _pin(settings, "classifier") == "gemini"
+        assert _pin(settings, "synthesis") == "gemini"
+        assert _pin(settings, "multimodal") == "gemini"
 
     def test_explicitly_unset_pin_falls_back_to_chat(self, clean_env):
         """The fallback MECHANISM is unchanged by the shipped pins: a role
         provider set to None follows CHAT_PROVIDER, which is what commenting
         the key out in .env does."""
         settings = LLMSettings(classifier_provider=None)
-        assert settings.explicit_role_provider("classifier") is None
+        assert _pin(settings, "classifier") is None
 
     def test_name_when_role_provider_set(self, clean_env):
         clean_env.setenv("CLASSIFIER_PROVIDER", "groq")
         settings = LLMSettings()
-        assert settings.explicit_role_provider("classifier") == "groq"
+        assert _pin(settings, "classifier") == "groq"
 
-    def test_chat_maps_to_primary_provider_field(self, clean_env):
+    def test_chat_is_the_primary_provider_field(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "gemini")
         settings = LLMSettings()
-        assert settings.explicit_role_provider("chat") == "gemini"
+        assert resolve_role(settings, "chat").provider == "gemini"
 
     def test_unknown_role_is_none(self, clean_env):
-        # getattr fallback — an unknown role must not raise in a call site.
-        assert LLMSettings().explicit_role_provider("nonexistent") is None
+        # An unknown role follows chat; it must not raise in a call site.
+        assert _pin(LLMSettings(), "nonexistent") is None
 
 
 @pytest.mark.unit

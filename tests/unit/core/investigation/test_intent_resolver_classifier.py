@@ -1,8 +1,8 @@
 """IntentResolver's LLM tier must resolve its settings the way production does.
 
 Regression: `_classify` called ``settings.get_classifier_model()`` on the
-top-level ``FaultMavenSettings`` — which has no such attribute (the getter
-lives on ``LLMSettings``). The resulting AttributeError was swallowed by the
+top-level ``FaultMavenSettings`` — which had no such attribute (the getter
+lived on ``LLMSettings``). The resulting AttributeError was swallowed by the
 blanket "classifier failure → safe fallback" except, so the LLM tier of the
 resolver had NEVER run in production: every typed response that missed the
 exact-match tier silently fell through to conversation. Unit tests didn't
@@ -11,7 +11,7 @@ attribute.
 
 These tests pin:
   1. the settings object used is shaped like production (an object whose
-     classifier getter exists ONLY at ``.llm``) — the old code fails this;
+     role fields exist ONLY at ``.llm``) — the old code fails this;
   2. the resolved classifier model reaches the router call;
   3. ``CLASSIFIER_PROVIDER`` reaches the router as ``provider_override`` when
      explicitly set, and stays ``None`` (chain routing, today's behavior)
@@ -68,9 +68,9 @@ _ENV_VARS = (
 
 @pytest.fixture
 def production_shaped_settings(monkeypatch):
-    """A settings object with the getter available ONLY at ``.llm`` — exactly
-    the production shape. Deliberately NOT a Mock: a Mock would auto-create
-    ``get_classifier_model`` at top level and mask the regression."""
+    """A settings object with the role fields available ONLY at ``.llm`` —
+    exactly the production shape. Deliberately NOT a Mock: a Mock would
+    auto-create whatever attribute is read and mask the regression."""
     for var in _ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "openai")

@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import os
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -196,7 +197,7 @@ async def _convert(factory, case_id: str = CASE_KEY) -> ConversionResponse:
         stop_reason=StopReason.STOP,
     )
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     converter = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=router,

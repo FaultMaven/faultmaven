@@ -51,9 +51,7 @@ def _settings(
         provider=prov,
         da_provider=(prov if da_set else None),
         allow_toolless_investigation=allow,
-        get_da_provider=lambda: prov,
-        get_da_model=lambda: model,
-        get_base_model=lambda: model,
+        **{f"{provider_name}_model": model},
     )
     return NS(llm=llm)
 
@@ -170,9 +168,9 @@ class _LegacyProvider:
 def _so_settings(provider_name="gemini", model="gemini-3.5-flash", *, so_set=False):
     prov = NS(value=provider_name)
     llm = NS(
+        provider=prov,
         structured_output_provider=(prov if so_set else None),
-        get_structured_output_provider=lambda: prov,
-        get_structured_output_model=lambda: model,
+        **{f"{provider_name}_model": model},
     )
     return NS(llm=llm)
 
@@ -311,20 +309,21 @@ def _enforcement_settings(
     prov = NS(value=provider_name)
     da_prov = NS(value=da_provider_name) if da_provider_name else prov
     so_prov = NS(value=so_provider_name) if so_provider_name else None
+    # The BASE {PROVIDER}_MODEL — what the registry builds the provider
+    # with, and what the chat row is judged by — and the fields
+    # ``resolve_role`` reads for the da and structured-output routes.
+    models = {f"{provider_name}_model": model}
+    if so_prov is not None:
+        models[f"{so_provider_name}_model"] = so_model
+    if da_set and da_model:
+        models[f"{da_prov.value}_da_model"] = da_model
+    elif da_set:
+        models.setdefault(f"{da_prov.value}_model", model)
     llm = NS(
         provider=prov,
-        # The BASE {PROVIDER}_MODEL — what the registry builds the provider
-        # with, and what the chat row is judged by. Real LLMSettings always
-        # carries this field per provider.
-        **{f"{provider_name}_model": model},
+        **models,
         da_provider=(da_prov if da_set else None),
         structured_output_provider=so_prov,
-        get_da_provider=lambda: (da_prov if da_set else prov),
-        get_da_model=lambda: (da_model if da_set and da_model else model),
-        get_base_model=lambda: model,
-        get_model=lambda task="chat": model,
-        get_structured_output_provider=lambda: so_prov,
-        get_structured_output_model=lambda: so_model,
     )
     return NS(llm=llm)
 
@@ -627,7 +626,7 @@ def test_chat_row_judged_by_base_model_not_the_dead_chat_task_model():
         provider_name="fireworks", model="deepseek-v4-flash"
     )
     # A per-task "chat" model the check must ignore, reporting the opposite class.
-    settings.llm.get_model = lambda task="chat": "gpt-5.4-mini"
+    settings.llm.fireworks_chat_model = "gpt-5.4-mini"
     registry = _PerProviderRegistry(
         {
             "fireworks": _ByModelEnforcementProvider(

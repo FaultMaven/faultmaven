@@ -116,8 +116,7 @@ ANALYSIS = AnalysisResult(
 
 def _conversion(factory) -> ConversionService:
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
-    settings.llm.explicit_role_provider.return_value = None
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),

@@ -210,7 +210,7 @@ ANTHROPIC_THINKING_MODES = ("off", "adaptive", "enabled")
 OPENAI_REASONING_EFFORTS = ("none", "low", "medium", "high")
 
 # The task axis of the {PROVIDER}_{TASK}_MODEL matrix — every task that
-# `_get_model_for_provider_and_task` can be asked to resolve. Module-level for
+# `resolve_role` (config/role_routing.py) can be asked to resolve. Module-level for
 # the same pydantic reason as ANTHROPIC_THINKING_MODES above. The registry uses
 # this to enumerate every model a provider instance must accept per-call
 # (`configured_task_models`): a per-task model that is not in the provider's
@@ -279,7 +279,7 @@ class LLMSettings(BaseSettings):
     # can't reach the evidence yet still emits conclusions, which risks the
     # premature/incorrect conclusion FaultMaven guarantees against. So the
     # startup gate (config/investigation_capability.py) refuses to boot when the
-    # investigation route's model (resolve_investigation_route) is tool-incapable,
+    # investigation route's model (resolve_role(llm, "da")) is tool-incapable,
     # UNLESS this is
     # explicitly set — a knowing opt-in to degraded/offline mode (e.g. a local
     # model), never an accident. The per-turn runtime fallback still applies.
@@ -706,37 +706,6 @@ class LLMSettings(BaseSettings):
             )
         return v
 
-    def get_model(self, task: str = "chat") -> str:
-        """Get model for current provider and specific task ('da': ``get_da_model``)
-
-        Args:
-            task: Task type ('chat', 'multimodal', 'synthesis', 'classifier', 'code', 'da', 'knowledge')
-        """
-        if task == "da":
-            return self.get_da_model()
-        return self._get_model_for_provider_and_task(self.provider, task)
-
-    def explicit_role_provider(self, role: str) -> Optional[str]:
-        """The provider NAME a role was explicitly routed to, or ``None``.
-
-        ``None`` means "the operator did not set {ROLE}_PROVIDER" — the role
-        follows CHAT_PROVIDER through the normal routing chain, exactly as
-        before. A name means the call site must pass it as
-        ``provider_override`` so the router lands the call on that provider
-        deterministically (no fallback chain — role routing is static
-        assignment, not fallback). One helper instead of an inline
-        ``x.value if x is not None else None`` at every role call site, so the
-        "explicit only" semantics cannot drift between them.
-
-        ``role`` uses the task vocabulary of :data:`LLM_MODEL_TASKS`
-        ("classifier", "synthesis", "da", …).
-        """
-        field = "provider" if role == "chat" else f"{role}_provider"
-        value = getattr(self, field, None)
-        if value is None:
-            return None
-        return value.value if hasattr(value, "value") else str(value)
-
     def configured_task_models(self, provider: "LLMProvider | str") -> List[str]:
         """Every distinct per-task model configured for *provider*.
 
@@ -758,155 +727,6 @@ class LLMSettings(BaseSettings):
             if value and value not in seen:
                 seen.append(value)
         return seen
-
-    def get_multimodal_provider(self) -> LLMProvider:
-        """Get multimodal provider (falls back to chat provider if not set)"""
-        return self.multimodal_provider or self.provider
-
-    def get_multimodal_model(self) -> str:
-        """Get model for multimodal provider using task-specific configuration"""
-        provider = self.get_multimodal_provider()
-        return self._get_model_for_provider_and_task(provider, "multimodal")
-
-    def get_synthesis_provider(self) -> LLMProvider:
-        """Get synthesis provider for QA sub-agent (falls back to chat provider if not set)"""
-        return self.synthesis_provider or self.provider
-
-    def get_synthesis_model(self) -> str:
-        """Get model for synthesis provider using task-specific configuration"""
-        provider = self.get_synthesis_provider()
-        return self._get_model_for_provider_and_task(provider, "synthesis")
-
-    def get_classifier_provider(self) -> LLMProvider:
-        """Get classifier provider (falls back to chat provider if not set)"""
-        return self.classifier_provider or self.provider
-
-    def get_classifier_model(self) -> str:
-        """Get model for classifier provider using task-specific configuration"""
-        provider = self.get_classifier_provider()
-        return self._get_model_for_provider_and_task(provider, "classifier")
-
-    def get_code_provider(self) -> LLMProvider:
-        """Get code analysis provider (falls back to chat provider if not set)"""
-        return self.code_provider or self.provider
-
-    def get_code_model(self) -> str:
-        """Get model for code analysis provider using task-specific configuration"""
-        provider = self.get_code_provider()
-        return self._get_model_for_provider_and_task(provider, "code")
-
-    def get_da_provider(self) -> LLMProvider:
-        """Get DA (directed analysis) provider (falls back to chat provider if not set)"""
-        return self.da_provider or self.provider
-
-    def get_base_model(self) -> str:
-        """The chat provider's base model (``{PROVIDER}_MODEL``): the model the
-        registry builds it with, so the one that answers a routed call that
-        names no model. ``{PROVIDER}_CHAT_MODEL`` is not read on that path."""
-        return self._get_base_model_for_provider(self.provider)
-
-    def get_da_model(self) -> str:
-        """The DA role's model: ``{PROVIDER}_DA_MODEL`` applies only with
-        ``DA_PROVIDER`` set, else the chat provider's base model (#2142). The
-        model a turn sends is ``investigation_capability``'s route, which also
-        honours ``STRUCTURED_OUTPUT_PROVIDER``."""
-        if self.da_provider is None:
-            return self.get_base_model()
-        return self._get_model_for_provider_and_task(self.da_provider, "da")
-
-    def get_knowledge_provider(self) -> LLMProvider:
-        """Get knowledge provider for document conversion (falls back to chat provider if not set)"""
-        return self.knowledge_provider or self.provider
-
-    def get_knowledge_model(self) -> str:
-        """Get model for knowledge provider using task-specific configuration"""
-        provider = self.get_knowledge_provider()
-        return self._get_model_for_provider_and_task(provider, "knowledge")
-
-    def get_structured_output_provider(self) -> LLMProvider:
-        """Get provider for schema-bound investigation calls.
-
-        Returns the explicit ``STRUCTURED_OUTPUT_PROVIDER`` override if set
-        (lets operators route schema-bound calls to a known-STRICT-capable
-        provider while keeping a cheaper CHAT_PROVIDER for everything else),
-        otherwise falls back to the chat provider — preserving current
-        behavior when the override is unset.
-        """
-        return self.structured_output_provider or self.provider
-
-    def get_structured_output_model(self) -> str:
-        """Get model for the structured-output provider using task-specific configuration."""
-        provider = self.get_structured_output_provider()
-        return self._get_model_for_provider_and_task(provider, "structured_output")
-
-    def _get_model_for_provider_and_task(self, provider: LLMProvider, task: str) -> str:
-        """Get model for a provider and task.
-
-        Resolution order:
-        1. Per-task override: {PROVIDER}_{TASK}_MODEL (e.g., GEMINI_CLASSIFIER_MODEL)
-        2. Base provider model: {PROVIDER}_MODEL (e.g., GEMINI_MODEL)
-        3. Empty string (no model configured)
-
-        Per-task overrides are Optional[str] = None. When not set in .env,
-        the base model is used for all tasks. Set a per-task override only
-        when you need a different model for that specific capability.
-        """
-        if provider == LLMProvider.LOCAL:
-            return self._get_base_model_for_provider(provider)
-
-        # Per-task override: {provider_name}_{task}_model attribute
-        task_field = f"{provider.value}_{task}_model"
-        per_task = getattr(self, task_field, None)
-
-        return per_task or self._get_base_model_for_provider(provider)
-
-    def _get_base_model_for_provider(self, provider: LLMProvider) -> str:
-        """The provider's base ``{PROVIDER}_MODEL`` (``LOCAL_LLM_MODEL`` for
-        local), or ``""``: the model the registry builds the provider with."""
-        if provider == LLMProvider.LOCAL:
-            return self.local_model or ""
-
-        # Base model per provider (the single source of truth from .env)
-        base_models: Dict[LLMProvider, str] = {
-            LLMProvider.OPENAI: self.openai_model,
-            LLMProvider.ANTHROPIC: self.anthropic_model,
-            LLMProvider.FIREWORKS: self.fireworks_model,
-            LLMProvider.COHERE: self.cohere_model,
-            LLMProvider.GEMINI: self.gemini_model,
-            LLMProvider.HUGGINGFACE: self.huggingface_model,
-            LLMProvider.OPENROUTER: self.openrouter_model,
-            LLMProvider.GROQ: self.groq_model,
-            LLMProvider.AZURE: self.azure_model,
-        }
-        return base_models.get(provider, "") or ""
-
-    def get_multimodal_base_url(self) -> str:
-        """Get base URL for multimodal provider"""
-        provider = self.get_multimodal_provider()
-        url_map = {
-            LLMProvider.OPENAI: self.openai_base_url,
-            LLMProvider.ANTHROPIC: self.anthropic_base_url,
-            LLMProvider.FIREWORKS: self.fireworks_base_url,
-            LLMProvider.COHERE: self.cohere_base_url,
-            LLMProvider.LOCAL: self.local_url,
-        }
-        return url_map.get(provider, "")
-
-    def get_synthesis_base_url(self) -> str:
-        """Get base URL for synthesis provider"""
-        provider = self.get_synthesis_provider()
-        url_map = {
-            LLMProvider.OPENAI: self.openai_base_url,
-            LLMProvider.ANTHROPIC: self.anthropic_base_url,
-            LLMProvider.FIREWORKS: self.fireworks_base_url,
-            LLMProvider.COHERE: self.cohere_base_url,
-            LLMProvider.GEMINI: self.gemini_base_url,
-            LLMProvider.HUGGINGFACE: self.huggingface_base_url,
-            LLMProvider.OPENROUTER: self.openrouter_base_url,
-            LLMProvider.GROQ: self.groq_base_url,
-            LLMProvider.LOCAL: self.local_url,
-        }
-        return url_map.get(provider, "")
 
     # No ``env_file``: built by ``FaultMavenSettings``' default_factory, which
     # ``_env_file=None`` never reaches, so a file here escaped the skip flag.

@@ -257,9 +257,9 @@ def sanitizer():
 
 _SETTINGS = SimpleNamespace(
     llm=SimpleNamespace(
-        get_knowledge_model=lambda: "test-model",
-        get_classifier_model=lambda: "classifier",
-        explicit_role_provider=lambda role: None,
+        provider="openai",
+        openai_model="test-model",
+        openai_classifier_model="classifier",
     )
 )
 

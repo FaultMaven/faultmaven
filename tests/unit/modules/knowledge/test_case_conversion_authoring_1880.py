@@ -119,7 +119,7 @@ async def _convert(tmp_path, produced: str):
     router = AsyncMock()
     router.route.return_value = _response(produced)
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     service = ConversionService(
         llm_router=router,
         settings=settings,

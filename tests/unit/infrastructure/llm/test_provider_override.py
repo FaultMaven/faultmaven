@@ -1,7 +1,7 @@
 """Tests for STRUCTURED_OUTPUT_PROVIDER capability override (Tier 2).
 
 Covers:
-  - Settings layer: ``LLMSettings.get_structured_output_provider()`` returns
+  - Settings layer: ``resolve_role(llm, "structured_output")`` names
     the explicit override when set, falls back to CHAT_PROVIDER when unset.
   - Registry layer: ``ProviderRegistry.route_request(..., provider_override=)``
     routes exclusively through the named provider when valid, and silently
@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import LLMProvider, LLMSettings
 from faultmaven.infrastructure.llm.providers.registry import ProviderRegistry
 from tests.model_content import vetted
@@ -37,7 +38,7 @@ def _no_network():
 
 
 class TestStructuredOutputProviderSetting:
-    """LLMSettings.get_structured_output_provider() honors the override
+    """``resolve_role(llm, "structured_output")`` honors the override
     when set; falls back to CHAT_PROVIDER otherwise."""
 
     def test_unset_falls_back_to_chat_provider(self):
@@ -47,7 +48,9 @@ class TestStructuredOutputProviderSetting:
         opt in to the override.
         """
         s = LLMSettings(CHAT_PROVIDER="anthropic")
-        assert s.get_structured_output_provider() == LLMProvider.ANTHROPIC
+        assert (
+            resolve_role(s, "structured_output").provider == LLMProvider.ANTHROPIC.value
+        )
 
     def test_explicit_override_takes_precedence(self):
         """When STRUCTURED_OUTPUT_PROVIDER is set, it wins over CHAT_PROVIDER.
@@ -60,7 +63,7 @@ class TestStructuredOutputProviderSetting:
             CHAT_PROVIDER="fireworks",
             structured_output_provider=LLMProvider.GEMINI,
         )
-        assert s.get_structured_output_provider() == LLMProvider.GEMINI
+        assert resolve_role(s, "structured_output").provider == LLMProvider.GEMINI.value
 
     def test_override_independent_of_other_capability_overrides(self):
         """Setting STRUCTURED_OUTPUT_PROVIDER doesn't affect synthesis /
@@ -76,20 +79,26 @@ class TestStructuredOutputProviderSetting:
             synthesis_provider=None,
             classifier_provider=None,
         )
-        assert s.get_structured_output_provider() == LLMProvider.GEMINI
-        assert s.get_synthesis_provider() == LLMProvider.FIREWORKS  # unchanged
-        assert s.get_classifier_provider() == LLMProvider.FIREWORKS  # unchanged
+        assert resolve_role(s, "structured_output").provider == LLMProvider.GEMINI.value
+        assert (
+            resolve_role(s, "synthesis").provider == LLMProvider.FIREWORKS.value
+        )  # unchanged
+        assert (
+            resolve_role(s, "classifier").provider == LLMProvider.FIREWORKS.value
+        )  # unchanged
 
     def test_shipped_classifier_synthesis_pins_survive_a_chat_flip(self):
         """The shipped pins are static: flipping CHAT_PROVIDER moves the
         anchor-following roles and leaves these two on gemini."""
         s = LLMSettings(CHAT_PROVIDER="fireworks")
-        assert s.get_classifier_provider() == LLMProvider.GEMINI
-        assert s.get_synthesis_provider() == LLMProvider.GEMINI
-        assert s.get_structured_output_provider() == LLMProvider.FIREWORKS
+        assert resolve_role(s, "classifier").provider == LLMProvider.GEMINI.value
+        assert resolve_role(s, "synthesis").provider == LLMProvider.GEMINI.value
+        assert (
+            resolve_role(s, "structured_output").provider == LLMProvider.FIREWORKS.value
+        )
 
-    def test_get_structured_output_model_resolves_via_provider(self):
-        """get_structured_output_model() looks up the *override* provider's
+    def test_structured_output_model_resolves_via_provider(self):
+        """The structured-output route's model is the *override* provider's
         base model — not CHAT_PROVIDER's model. This is what prevents
         sending the wrong model name to the override provider's API.
         """
@@ -99,7 +108,7 @@ class TestStructuredOutputProviderSetting:
             gemini_model="gemini-2.5-pro",
             fireworks_model="accounts/fireworks/models/something-cheap",
         )
-        assert s.get_structured_output_model() == "gemini-2.5-pro"
+        assert resolve_role(s, "structured_output").model == "gemini-2.5-pro"
 
 
 # ============================================================

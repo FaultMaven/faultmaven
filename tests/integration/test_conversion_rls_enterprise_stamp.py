@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -211,7 +212,7 @@ def _service(session_factory) -> ConversionService:
     from unittest.mock import AsyncMock, MagicMock
 
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     return ConversionService(
         llm_router=AsyncMock(),
         settings=settings,

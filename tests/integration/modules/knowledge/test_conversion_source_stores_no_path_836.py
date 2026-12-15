@@ -33,6 +33,7 @@ import tempfile
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -139,8 +140,7 @@ def kb_root(tmp_path, monkeypatch) -> Path:
 @pytest.fixture
 def conversion_service(session_factory, kb_root):
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
-    settings.llm.explicit_role_provider.return_value = None
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=AsyncMock(),

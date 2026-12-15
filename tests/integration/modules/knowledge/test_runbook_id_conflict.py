@@ -132,7 +132,7 @@ def service(session_factory, tmp_path, monkeypatch):
     """
     monkeypatch.chdir(tmp_path)
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     svc = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),

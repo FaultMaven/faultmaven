@@ -28,6 +28,7 @@ from typing import Any, Optional
 
 from pypdf import get_configuration
 
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.core.investigation.confidence_repair import (
     ConfidenceAction,
     ConfidenceRepair,
@@ -421,7 +422,7 @@ class DocumentPreprocessor:
             return None
 
         try:
-            classifier_model = self._settings.llm.get_classifier_model()
+            route = resolve_role(self._settings.llm, "classifier")
         except RawModelContentRefused:
             # A refusal is a programming error, never a fallback (#1998).
             raise
@@ -448,24 +449,13 @@ class DocumentPreprocessor:
             response = await route_model_call(
                 self._llm_router,
                 messages=messages,
-                model=classifier_model,
                 conversion_id=conversion_id,
                 max_tokens=256,
                 temperature=0.1,
                 response_format={"type": "json_object"},
-                # Land on CLASSIFIER_PROVIDER when one is set — the model
-                # alone doesn't route; see intent_resolver for the same
-                # pattern. The classifier ships PINNED, so this kwarg is
-                # normally present and a router used here must accept it.
-                **(
-                    {"provider_override": override}
-                    if (
-                        override := self._settings.llm.explicit_role_provider(
-                            "classifier"
-                        )
-                    )
-                    else {}
-                ),
+                # The classifier ships PINNED, so a router used here must
+                # accept ``provider_override``.
+                **route.route_kwargs(),
             )
 
             if response.is_truncated:

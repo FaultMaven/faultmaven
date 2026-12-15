@@ -16,6 +16,7 @@ membership through the shared fail-closed predicate
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -53,7 +54,7 @@ def _conversion_service(team_service=None) -> ConversionService:
     # Sentinel: the LLM-availability check right after the membership guard
     # fails with LLM_UNAVAILABLE, proving the guard PASSED without running
     # the real pipeline.
-    settings.llm.get_knowledge_model.return_value = None
+    settings.llm = SimpleNamespace(provider="openai", openai_model="")
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
