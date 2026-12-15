@@ -35,7 +35,12 @@ from faultmaven.modules.agent.domain.services.investigation_service.service impo
     InvestigationService,
 )
 from faultmaven.modules.case.api.routes.dependencies import resolve_paste_source_meta
-from faultmaven.modules.case.domain.models.evidence import UploadedFile
+from faultmaven.modules.case.domain.models.evidence import (
+    Evidence,
+    EvidenceCategory,
+    EvidenceSourceType,
+    UploadedFile,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -124,7 +129,7 @@ def seen(mock_milestone_engine):
     return captured
 
 
-async def _run(mock_milestone_engine, repo, case, user_id, payload):
+async def _run(mock_milestone_engine, repo, case, user_id, payload, *, cited=False):
     service = InvestigationService(
         milestone_engine=mock_milestone_engine, case_repository=repo
     )
@@ -135,6 +140,21 @@ async def _run(mock_milestone_engine, repo, case, user_id, payload):
         _paste_row(PASTE_ID, PASTE_TURN, PASTE),
         _paste_row(LATER_ID, LATER_TURN, "a different paste\nwith other lines\n"),
     ]
+    if cited:
+        # The reported cases were INVESTIGATING, the paste already cited.
+        case.evidence = [
+            Evidence(
+                evidence_id="ev_aaaaaaaaaaaa",
+                source_file_id=PASTE_ID,
+                summary="order-processing pod is Running",
+                category=EvidenceCategory.SYMPTOM_EVIDENCE,
+                source_type=EvidenceSourceType.LOGS,
+                collected_at=datetime.now(timezone.utc),
+                collected_by="user_123",
+                collected_at_turn=PASTE_TURN,
+                primary_purpose="pod state",
+            )
+        ]
     await repo.save(case)
     return await service.process_turn(
         case_id=case.case_id, user_id=user_id, payload=payload
@@ -176,6 +196,31 @@ async def test_the_re_paste_is_named_as_this_turns_submission(
     assert "identical_to_prior_upload_at_turn" not in later
     # This turn's item leads; the newer upload is history behind it.
     assert block.index(f'file_id="{PASTE_ID}"') < block.index(f'file_id="{LATER_ID}"')
+
+
+async def test_a_cited_re_paste_is_named_and_rendered_in_the_floor(
+    mock_milestone_engine, mock_case_repository, sample_case, sample_user_id, seen
+):
+    """The re-pasted item already backs an Evidence row: the floor still names
+    it as this turn's submission, with its content, ahead of the rows."""
+    await _run(
+        mock_milestone_engine,
+        mock_case_repository,
+        sample_case,
+        sample_user_id,
+        _re_paste(),
+        cited=True,
+    )
+
+    block = seen["block"]
+    floor = block[: block.index("<evidence ")]
+    repasted = _tag(floor, PASTE_ID)
+    assert repasted.lstrip().startswith("<uploaded_file")
+    assert 'fresh_this_turn="true"' in repasted
+    assert f'identical_to_prior_upload_at_turn="{PASTE_TURN}"' in repasted
+    assert "order-processing-7d9 1/1 Running" in floor
+    row = next(l for l in block.splitlines() if "<evidence " in l and PASTE_ID in l)
+    assert 'fresh_this_turn="true"' in row
 
 
 async def test_the_fallback_stub_names_the_re_paste(

@@ -1573,9 +1573,10 @@ def _render_evidence_block(
         truncated = False
 
         # In DA index-only mode, evidence drops its file_extract body (stub +
-        # search_map only). Every row reaching this loop IS historical — a
-        # current-turn upload has no Evidence row yet and renders through the
-        # orphan floor above — so there is no current-turn row to exempt (#1603).
+        # search_map only). No row here needs exempting: a file minted this
+        # turn has no Evidence row yet, and a file re-submitted this turn
+        # (#3431) keeps its extract in the floor above, whatever its rows do
+        # here (#1603).
         # A row whose file has nothing stored keeps its extract: the elision
         # sends the model to search_file, which cannot read it (#2375).
         suppress_extract = da_index_only and _is_stored(ev_file_meta)
@@ -1590,10 +1591,10 @@ def _render_evidence_block(
             truncated = True
 
         # Total budget cap. A suppressed extract contributes no extract bytes to
-        # the estimate. No item here is exempt: the orphan floor above is the
-        # only place a current-turn item renders, so the carve-out this loop
-        # used to carry ("skip the downgrade while the reserve has room")
-        # guarded a row that cannot exist (#1603).
+        # the estimate. No item here is exempt: the floor above is what
+        # guarantees this turn's files, so the carve-out this loop used to
+        # carry ("skip the downgrade while the reserve has room") guarded
+        # nothing the floor does not (#1603).
         # Rendered, then measured: a row that does not fit is taken back out.
         entry_start = len(result)
 
