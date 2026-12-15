@@ -30,6 +30,7 @@ from fastapi import FastAPI
 
 from faultmaven.bootstrap.composition import _wire_composition_root
 from faultmaven.config import llm_config_overrides as cfg
+from faultmaven.config import settings as settings_module
 from faultmaven.config.settings import (
     FaultMavenSettings,
     get_settings,
@@ -334,6 +335,9 @@ async def compose_cloud_with_a_failing_read(monkeypatch, error: Exception):
     monkeypatch.setenv("ENVIRONMENT", "staging")
     monkeypatch.delenv("WORKERS", raising=False)
     settings = FaultMavenSettings(_env_file=None)
+    # The installed settings, as at startup; undone with the env, or the next
+    # test on this worker reads a cached cloud.
+    monkeypatch.setattr(settings_module, "_settings_instance", settings)
     container = MagicMock()
     container.initialize = AsyncMock()
     _store(monkeypatch, AsyncMock(side_effect=error))

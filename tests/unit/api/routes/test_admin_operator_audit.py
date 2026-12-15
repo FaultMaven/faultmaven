@@ -112,10 +112,10 @@ class TestListAccessIsRecorded:
         others. The str path alone would pass even with a bare `str()`, so pin
         the enum path explicitly — that is where the wrong text comes from.
         """
-        from faultmaven.api.routes import admin_cases
+        from faultmaven.api import operator_grants
         from faultmaven.config.settings import DeploymentMode
 
-        real_settings = admin_cases.get_settings()
+        real_settings = operator_grants.get_settings()
 
         class _EnumModeSettings:
             deployment_mode = DeploymentMode.STANDALONE
@@ -124,7 +124,7 @@ class TestListAccessIsRecorded:
             def __getattr__(self, name):
                 return getattr(real_settings, name)
 
-        monkeypatch.setattr(admin_cases, "get_settings", _EnumModeSettings)
+        monkeypatch.setattr(operator_grants, "get_settings", _EnumModeSettings)
 
         client.get("/api/v1/admin/cases")
 
