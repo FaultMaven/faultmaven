@@ -17,7 +17,7 @@ The one owner of two numbers every reader of the turn's timing needs:
   covers those.
 
 Resolved per call, never cached: the chat provider is a dashboard override
-(``llm_config_overrides``' ``primary_provider``) that an operator can switch on
+(``llm_config_overrides``' ``chat_provider``) that an operator can switch on
 a running deployment, and the switch changes which override applies. Readers:
 the turn route (deadline and in-flight claim), ``GET /api/v1/meta/capabilities``
 (``limits.turnCeilingSeconds`` / ``limits.turnResponseBoundSeconds``),

@@ -151,6 +151,33 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="17.0.0",
+        level="MAJOR",
+        title=(
+            "`GET /admin/llm/config` reports each LLM role as one provider and "
+            "model pair, and `PUT /admin/llm/config` saves a model for the chat "
+            "provider only (#3436)."
+        ),
+        body=r"""MAJOR: published values were removed and an accepted request is now
+refused. `GET /admin/llm/config` `role_routing` no longer carries the
+`multimodal` and `code` rows (six remain: chat, classifier, synthesis,
+knowledge, da, structured_output); a row's `model_key` is now `CHAT_MODEL`,
+`<ROLE>_MODEL` or `""` where it was a per-provider variable name, and
+`model_source` gains `spec-default` and loses `unset`. `config_sources` loses
+`primary_provider` and the per-provider `<provider>_model` / `local_model` keys
+and gains `chat_provider` and `chat_model`. `PUT /admin/llm/config` keeps its
+request schema, but a model belongs to a role, not to a provider:
+`{provider_name, model}` is stored as the chat model only when `provider_name`
+is the chat provider after the request, and is otherwise a 422 ("A model is set
+for '<provider>' only as the chat provider's: a model belongs to a role, set by
+<ROLE>_PROVIDER and <ROLE>_MODEL."); `updated_keys` reports `chat_provider` /
+`chat_model`, and a `primary_provider` switch also clears the stored chat
+model. One first-party client is affected: the dashboard's LLM Settings page
+reads `config_sources["<provider>_model"]` for its override badge (now absent)
+and offers a model save on every provider card (now a 422 on any card but the
+chat provider's). Copilot and the Slack agent do not call these routes.""",
+    ),
+    ContractChange(
         version="16.16.0",
         level="MINOR",
         title=(

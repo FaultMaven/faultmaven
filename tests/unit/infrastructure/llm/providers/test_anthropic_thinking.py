@@ -516,6 +516,18 @@ class TestThinkingRoundTrip:
 # =========================================================================
 
 
+def _llm(chat_provider: str, chat_model: str) -> MagicMock:
+    """LLM settings naming the chat pair, every other role unset (#3436)."""
+    from faultmaven.config.settings import LLM_ROLES
+
+    llm = MagicMock()
+    for role in LLM_ROLES:
+        setattr(llm, f"{role}_provider", None)
+        setattr(llm, f"{role}_model", None)
+    llm.chat_provider, llm.chat_model = chat_provider, chat_model
+    return llm
+
+
 @pytest.mark.unit
 class TestRegistryWiring:
     def test_anthropic_config_carries_thinking_settings(self):
@@ -524,9 +536,8 @@ class TestRegistryWiring:
             ProviderRegistry,
         )
 
-        llm = MagicMock()
+        llm = _llm("anthropic", "claude-sonnet-4-6")
         llm.anthropic_api_key.get_secret_value.return_value = "k"
-        llm.anthropic_model = "claude-sonnet-4-6"
         llm.anthropic_base_url = "https://api.anthropic.com/v1"
         llm.anthropic_thinking_mode = "adaptive"
         llm.anthropic_thinking_budget_tokens = 2048
@@ -553,9 +564,8 @@ class TestRegistryWiring:
             ProviderRegistry,
         )
 
-        llm = MagicMock()
+        llm = _llm("gemini", "gemini-3.5-flash")
         llm.gemini_api_key.get_secret_value.return_value = "k"
-        llm.gemini_model = "gemini-3.5-flash"
         llm.gemini_base_url = "https://generativelanguage.googleapis.com/v1beta"
         llm.request_timeout = 30
         llm.provider_timeout_overrides = {}

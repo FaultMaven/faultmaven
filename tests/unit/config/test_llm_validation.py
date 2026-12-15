@@ -18,7 +18,7 @@ from faultmaven.config.llm_validation import (
 
 def _settings(provider: str, *, local_url=None, **api_keys):
     """Minimal settings stub with the fields the gate reads."""
-    llm = NS(provider=NS(value=provider), local_url=local_url)
+    llm = NS(chat_provider=NS(value=provider), chat_model="m", local_url=local_url)
     # Default every known key field to None, then apply overrides.
     for field in (
         "openai_api_key",

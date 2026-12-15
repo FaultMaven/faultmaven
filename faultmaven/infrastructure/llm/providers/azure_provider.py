@@ -15,7 +15,7 @@ What is Azure's own:
 
 - **The endpoint is per resource.** There is no default host;
   ``AZURE_API_BASE`` names it, in any spelling :func:`v1_base_url` accepts.
-- **The model id is a deployment name.** ``AZURE_MODEL`` names the deployment,
+- **The model id is a deployment name.** The role's model (``CHAT_MODEL`` or ``<ROLE>_MODEL``) names the deployment,
   chosen by the operator. The inherited capability and reasoning rules key off
   OpenAI model names (``gpt-5.6``, ``o3``, …), so they apply when the
   deployment is named after an OpenAI model; any other name is classified as

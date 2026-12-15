@@ -48,10 +48,10 @@ def _settings(
 ):
     prov = NS(value=provider_name)
     llm = NS(
-        provider=prov,
+        chat_provider=prov,
+        chat_model=model,
         da_provider=(prov if da_set else None),
         allow_toolless_investigation=allow,
-        **{f"{provider_name}_model": model},
     )
     return NS(llm=llm)
 
@@ -168,9 +168,9 @@ class _LegacyProvider:
 def _so_settings(provider_name="gemini", model="gemini-3.5-flash", *, so_set=False):
     prov = NS(value=provider_name)
     llm = NS(
-        provider=prov,
+        chat_provider=prov,
+        chat_model=model,
         structured_output_provider=(prov if so_set else None),
-        **{f"{provider_name}_model": model},
     )
     return NS(llm=llm)
 
@@ -309,21 +309,18 @@ def _enforcement_settings(
     prov = NS(value=provider_name)
     da_prov = NS(value=da_provider_name) if da_provider_name else prov
     so_prov = NS(value=so_provider_name) if so_provider_name else None
-    # The BASE {PROVIDER}_MODEL — what the registry builds the provider
-    # with, and what the chat row is judged by — and the fields
-    # ``resolve_role`` reads for the da and structured-output routes.
-    models = {f"{provider_name}_model": model}
-    if so_prov is not None:
-        models[f"{so_provider_name}_model"] = so_model
-    if da_set and da_model:
-        models[f"{da_prov.value}_da_model"] = da_model
-    elif da_set:
-        models.setdefault(f"{da_prov.value}_model", model)
+    # The chat pair, which the chat row is judged by, and the da and
+    # structured-output pairs ``resolve_role`` reads (#3436). A da pin with
+    # no model of its own on another provider runs ``model`` there.
+    if da_set and not da_model and da_prov is not prov:
+        da_model = model
     llm = NS(
-        provider=prov,
-        **models,
+        chat_provider=prov,
+        chat_model=model,
         da_provider=(da_prov if da_set else None),
+        da_model=(da_model if da_set else None),
         structured_output_provider=so_prov,
+        structured_output_model=(so_model if so_prov is not None else None),
     )
     return NS(llm=llm)
 

@@ -5,8 +5,8 @@ Processes visual evidence (screenshots, diagrams, charts) using multimodal LLM.
 This is a placeholder that returns metadata - actual implementation will use
 vision-capable LLM (GPT-4V, Claude 3, Gemini Pro Vision) in Phase 3.
 
-The extractor uses the MULTIMODAL_PROVIDER setting from .env, which allows
-specifying a different LLM provider for visual processing than text chat.
+It makes no LLM call yet, so it has no role of its own; one is added with
+the call.
 """
 
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
@@ -43,7 +43,7 @@ class VisualEvidenceExtractor:
         Extract information from visual evidence.
 
         Phase 2 Implementation: Returns metadata placeholder.
-        Phase 3 Implementation: Will use multimodal LLM via MULTIMODAL_PROVIDER.
+        Phase 3 Implementation: Will use a vision-capable LLM.
 
         Per the Extractor Protocol the dispatch only passes ``content``; the
         original filename and content_type live on the upstream Attachment
@@ -74,7 +74,7 @@ Content metadata:
 {content}
 
 Phase 3 Implementation:
-This extractor will use a multimodal LLM (configured via MULTIMODAL_PROVIDER) to:
+This extractor will use a vision-capable LLM to:
   1. Analyze screenshot content
   2. Extract visible text and error messages
   3. Identify UI elements and states

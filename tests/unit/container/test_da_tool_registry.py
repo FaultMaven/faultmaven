@@ -247,9 +247,10 @@ def _mock_settings(da_provider_value: str, da_model: str = "test-model"):
 
     return SimpleNamespace(
         llm=SimpleNamespace(
-            provider=LLMProvider.GEMINI,
+            chat_provider=LLMProvider.GEMINI,
+            chat_model=None,
             da_provider=LLMProvider(da_provider_value),
-            **{f"{da_provider_value}_model": da_model},
+            da_model=da_model,
         )
     )
 
@@ -285,7 +286,7 @@ class TestCreateDaProvider:
         """When DA_PROVIDER not set, returns (None, None) to use default router."""
         mock_settings = SimpleNamespace(
             llm=SimpleNamespace(
-                provider="gemini", da_provider=None, gemini_model="g-base"
+                chat_provider="gemini", chat_model="g-base", da_provider=None
             )
         )
 

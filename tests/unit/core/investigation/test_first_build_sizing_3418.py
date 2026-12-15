@@ -51,14 +51,17 @@ def _route(
     *,
     so: LLMProvider | None = None,
     da: LLMProvider | None = None,
-    **models: str,
+    chat_model: str | None = None,
+    so_model: str | None = None,
 ) -> None:
+    """Set the chat, structured-output and da pairs (#3436)."""
     llm = get_settings().llm
-    monkeypatch.setattr(llm, "provider", provider)
+    monkeypatch.setattr(llm, "chat_provider", provider)
+    monkeypatch.setattr(llm, "chat_model", chat_model)
     monkeypatch.setattr(llm, "structured_output_provider", so)
+    monkeypatch.setattr(llm, "structured_output_model", so_model)
     monkeypatch.setattr(llm, "da_provider", da)
-    for field, value in models.items():
-        monkeypatch.setattr(llm, field, value)
+    monkeypatch.setattr(llm, "da_model", None)
 
 
 def _windows(monkeypatch, overrides: dict) -> None:
@@ -109,7 +112,7 @@ async def _turn(engine, case=None):
 async def test_the_first_build_behind_the_router_is_sized_for_the_chat_model(
     monkeypatch, builds
 ):
-    _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
+    _route(monkeypatch, LLMProvider.ANTHROPIC, chat_model=CLAUDE)
     await _turn(_engine())
 
     first = builds[0]
@@ -126,7 +129,7 @@ async def test_an_uncurated_chat_model_keeps_the_target_and_no_ceiling(
 ):
     """The other side of the same resolution: a model nobody curated is still
     an unknown window, as §10 says, and counts by ``len // 4``."""
-    _route(monkeypatch, LLMProvider.LOCAL, local_model="house-model-7b")
+    _route(monkeypatch, LLMProvider.LOCAL, chat_model="house-model-7b")
     await _turn(_engine())
 
     first = builds[0]
@@ -146,7 +149,7 @@ async def test_a_window_under_the_target_clamps_the_first_build(monkeypatch):
         _case as _evidence_case,
     )
 
-    _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
+    _route(monkeypatch, LLMProvider.ANTHROPIC, chat_model=CLAUDE)
     case, _ids = _evidence_case(HEADS["prose"], 1, HISTORIES["plain"], 12, rows=20)
     full = (
         (await _turn(_engine(), case.model_copy(deep=True)))["case_updated"]
@@ -178,7 +181,7 @@ async def test_a_ceiling_under_the_template_takes_the_minimal_prompt(monkeypatch
     template sends the minimal fallback prompt. With the target clamped to the
     ceiling the arm that fires is starvation (§7); before #3418 the same model
     behind the router got the full 32K prompt and the provider's rejection."""
-    _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
+    _route(monkeypatch, LLMProvider.ANTHROPIC, chat_model=CLAUDE)
     _windows(
         monkeypatch, {CLAUDE: {"context_window": 4_000, "response_reserve": 1_000}}
     )
@@ -221,8 +224,8 @@ async def test_a_pinned_route_is_what_the_send_asks_for_and_what_is_sized(
         monkeypatch,
         LLMProvider.ANTHROPIC,
         so=LLMProvider.OPENAI,
-        anthropic_model=CLAUDE,
-        openai_model="gpt-4o",
+        chat_model=CLAUDE,
+        so_model="gpt-4o",
     )
     engine = _engine()
     sent = await _single_shot_send(monkeypatch, engine)
@@ -240,7 +243,7 @@ async def test_an_unpinned_route_asks_for_the_chat_provider_and_is_sized_for_it(
     """No pin: the send names no provider and no model, so the chain's first
     provider, the chat provider, answers with the base model the registry
     built it with: the pair the build is sized for."""
-    _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
+    _route(monkeypatch, LLMProvider.ANTHROPIC, chat_model=CLAUDE)
     engine = _engine()
     sent = await _single_shot_send(monkeypatch, engine)
 
@@ -250,7 +253,7 @@ async def test_an_unpinned_route_asks_for_the_chat_provider_and_is_sized_for_it(
 
 
 def test_a_provider_that_names_itself_is_its_own_receiver(monkeypatch):
-    _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
+    _route(monkeypatch, LLMProvider.ANTHROPIC, chat_model=CLAUDE)
     raw = SimpleNamespace(
         provider_name="openai", config=SimpleNamespace(default_model="gpt-4o")
     )
@@ -294,7 +297,7 @@ def tool_engine():
 async def test_the_tool_loop_without_a_da_provider_refuses_a_head_its_window_cannot_hold(
     monkeypatch, tool_engine
 ):
-    _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
+    _route(monkeypatch, LLMProvider.ANTHROPIC, chat_model=CLAUDE)
     base = "B" * 60_000  # ~15,000 tokens by either count
     # Positive control: the registry's window holds it, and it is sent.
     assert await _tool_loop(monkeypatch, tool_engine, base)
@@ -315,7 +318,7 @@ async def test_the_terminal_question_build_is_sized_for_the_chat_model(
 ):
     from faultmaven.modules.case.contracts import CaseState
 
-    _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
+    _route(monkeypatch, LLMProvider.ANTHROPIC, chat_model=CLAUDE)
     engine = _engine()
     engine.generator.generate_structured_output = AsyncMock(
         return_value=TerminalResponse.model_validate(
@@ -340,7 +343,7 @@ async def test_the_debug_route_reports_the_budget_the_engine_applies(
     import faultmaven.container as container_module
     import faultmaven.main as main
 
-    _route(monkeypatch, LLMProvider.ANTHROPIC, anthropic_model=CLAUDE)
+    _route(monkeypatch, LLMProvider.ANTHROPIC, chat_model=CLAUDE)
     router = LLMRouter()
     # Defined at module level under the debug gate, which the test
     # environment opens; absent, the attribute error says the route is unmounted.

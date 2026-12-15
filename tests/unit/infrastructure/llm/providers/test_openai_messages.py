@@ -480,7 +480,7 @@ def test_reasoning_effort_classifier_matches_reasoning_families_only():
 @pytest.mark.unit
 def test_token_param_classifier_is_pure_and_case_insensitive():
     uses = OpenAIProvider._uses_completion_tokens_param
-    # Uppercase operator config (the exact OPENAI_MODEL=GPT-5.4 shape).
+    # Uppercase operator config (the exact CHAT_MODEL=GPT-5.4 shape).
     assert uses("GPT-5.4") is True
     assert uses("o4-mini") is True
     assert uses("openai/o3-mini") is True  # vendor-prefixed id still matches

@@ -9,7 +9,6 @@ invents whatever attribute it is asked for.
 
 import ast
 import os
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,30 +18,28 @@ from faultmaven.config.investigation_capability import (
     resolve_investigation_capability,
     resolve_schema_capacity,
 )
-from faultmaven.config.role_routing import resolve_role, resolve_role_routing
-from faultmaven.config.settings import LLM_MODEL_TASKS, LLMProvider, LLMSettings
+from faultmaven.config.llm_model_spec import active_model_spec
+from faultmaven.config.role_routing import (
+    provider_models,
+    resolve_role,
+    resolve_role_routing,
+)
+from faultmaven.config.settings import LLM_ROLES, LLMSettings
 from faultmaven.config.thinking_off import _sent_routes
 
 pytestmark = [pytest.mark.unit, pytest.mark.llm]
 
-_ROLE_VARS = re.compile(r"^([A-Z]+_)?(PROVIDER|MODEL|[A-Z_]+_MODEL|[A-Z_]+_PROVIDER)$")
+_PAIR_VARS = {
+    f"{role}_{half}".upper() for role in LLM_ROLES for half in ("provider", "model")
+}
 
 
 @pytest.fixture
 def env(monkeypatch):
-    """A clean role environment, with literal base models for the providers
-    the shapes use, so no expectation depends on the spec file's defaults."""
+    """A clean role environment: every pair variable unset."""
     for var in list(os.environ):
-        if _ROLE_VARS.match(var) or var == "LOCAL_LLM_MODEL":
+        if var.upper() in _PAIR_VARS:
             monkeypatch.delenv(var, raising=False)
-    for key, value in {
-        "GEMINI_MODEL": "g-base",
-        "OPENAI_MODEL": "o-base",
-        "ANTHROPIC_MODEL": "a-base",
-        "GROQ_MODEL": "q-base",
-        "COHERE_MODEL": "c-base",
-    }.items():
-        monkeypatch.setenv(key, value)
 
     def build(**shape) -> LLMSettings:
         for key, value in shape.items():
@@ -52,73 +49,115 @@ def env(monkeypatch):
     return build
 
 
+def D(provider: str) -> str:
+    """The provider's spec default model."""
+    return active_model_spec().providers[provider].default_model or ""
+
+
 LITE = "gemini-3.5-flash-lite"
 
-#: (shape, role, (provider, model, provider_field, model_field)).
+#: (shape, role, (provider, model, provider_field, model_field)) — R3.
 CASES = [
-    # Shipped defaults: no role is pinned, every role follows chat (R4).
-    ({}, "chat", ("gemini", "g-base", "provider", "gemini_model")),
+    # chat: CHAT_MODEL, else the spec default (no variable names it).
+    ({}, "chat", ("gemini", D("gemini"), "chat_provider", "")),
     (
-        {},
-        "classifier",
-        ("gemini", LITE, "provider", "gemini_classifier_model"),
+        {"CHAT_MODEL": "g-chat"},
+        "chat",
+        ("gemini", "g-chat", "chat_provider", "chat_model"),
     ),
-    ({}, "knowledge", ("gemini", "g-base", "provider", "gemini_model")),
-    ({}, "da", ("gemini", "g-base", "provider", "gemini_model")),
-    # The anchor moves the unset roles and leaves a set one put.
+    ({"CHAT_PROVIDER": "local"}, "chat", ("local", "", "chat_provider", "")),
+    ({"CHAT_MODEL": "  "}, "chat", ("gemini", D("gemini"), "chat_provider", "")),
+    # Unset roles follow chat (R4); the used provider's role default first.
+    ({}, "classifier", ("gemini", LITE, "chat_provider", "")),
+    ({"CHAT_MODEL": "g-chat"}, "synthesis", ("gemini", LITE, "chat_provider", "")),
+    ({}, "knowledge", ("gemini", D("gemini"), "chat_provider", "")),
     (
-        {"CHAT_PROVIDER": "openai"},
+        {"CHAT_MODEL": "g-chat"},
+        "knowledge",
+        ("gemini", "g-chat", "chat_provider", "chat_model"),
+    ),
+    (
+        {"CHAT_PROVIDER": "openai", "CHAT_MODEL": "o-chat"},
         "synthesis",
-        ("openai", "o-base", "provider", "openai_model"),
+        ("openai", "o-chat", "chat_provider", "chat_model"),
     ),
+    # A role's own provider stays put when the anchor moves.
     (
         {"CHAT_PROVIDER": "openai", "SYNTHESIS_PROVIDER": "gemini"},
         "synthesis",
-        ("gemini", LITE, "synthesis_provider", "gemini_synthesis_model"),
+        ("gemini", LITE, "synthesis_provider", ""),
     ),
-    (
-        {"CHAT_PROVIDER": "openai"},
-        "knowledge",
-        ("openai", "o-base", "provider", "openai_model"),
-    ),
-    # A per-task model on a pinned role.
     (
         {
-            "CHAT_PROVIDER": "anthropic",
-            "DA_PROVIDER": "openai",
-            "OPENAI_DA_MODEL": "o-da",
+            "CHAT_PROVIDER": "openai",
+            "CHAT_MODEL": "o-chat",
+            "KNOWLEDGE_PROVIDER": "anthropic",
         },
-        "da",
-        ("openai", "o-da", "da_provider", "openai_da_model"),
-    ),
-    # A per-task model on an unpinned role follows the provider used.
-    (
-        {"CHAT_PROVIDER": "openai", "OPENAI_KNOWLEDGE_MODEL": "o-kn"},
         "knowledge",
-        ("openai", "o-kn", "provider", "openai_knowledge_model"),
+        ("anthropic", D("anthropic"), "knowledge_provider", ""),
     ),
-    # {P}_DA_MODEL without DA_PROVIDER never reaches the wire (#2142).
+    # A role's own model wins over every default.
     (
-        {"CHAT_PROVIDER": "openai", "OPENAI_DA_MODEL": "o-da"},
-        "da",
-        ("openai", "o-base", "provider", "openai_model"),
+        {"KNOWLEDGE_MODEL": "g-kn"},
+        "knowledge",
+        ("gemini", "g-kn", "chat_provider", "knowledge_model"),
     ),
-    # {P}_CHAT_MODEL is never sent: the chat provider is built on its base.
     (
-        {"GEMINI_CHAT_MODEL": "g-old"},
-        "chat",
-        ("gemini", "g-base", "provider", "gemini_model"),
+        {"CLASSIFIER_MODEL": "g-cl"},
+        "classifier",
+        ("gemini", "g-cl", "chat_provider", "classifier_model"),
     ),
-    # A structured-output pin carries schema calls, and da without DA_PROVIDER.
+    # structured_output with neither variable is chat's route whole.
+    (
+        {"CHAT_PROVIDER": "openai", "CHAT_MODEL": "o-chat"},
+        "structured_output",
+        ("openai", "o-chat", "chat_provider", "chat_model"),
+    ),
     (
         {"CHAT_PROVIDER": "openai", "STRUCTURED_OUTPUT_PROVIDER": "anthropic"},
         "structured_output",
-        ("anthropic", "a-base", "structured_output_provider", "anthropic_model"),
+        ("anthropic", D("anthropic"), "structured_output_provider", ""),
+    ),
+    (
+        {"CHAT_PROVIDER": "openai", "STRUCTURED_OUTPUT_MODEL": "o-so"},
+        "structured_output",
+        ("openai", "o-so", "chat_provider", "structured_output_model"),
+    ),
+    # da with neither variable is structured_output's route whole (#2142).
+    (
+        {"CHAT_PROVIDER": "openai", "CHAT_MODEL": "o-chat"},
+        "da",
+        ("openai", "o-chat", "chat_provider", "chat_model"),
     ),
     (
         {"CHAT_PROVIDER": "openai", "STRUCTURED_OUTPUT_PROVIDER": "anthropic"},
         "da",
-        ("anthropic", "a-base", "structured_output_provider", "anthropic_model"),
+        ("anthropic", D("anthropic"), "structured_output_provider", ""),
+    ),
+    (
+        {"CHAT_PROVIDER": "openai", "STRUCTURED_OUTPUT_MODEL": "o-so"},
+        "da",
+        ("openai", "o-so", "chat_provider", "structured_output_model"),
+    ),
+    # DA_MODEL alone runs the tool loop on chat's provider: it is sent.
+    (
+        {"CHAT_PROVIDER": "openai", "DA_MODEL": "o-da"},
+        "da",
+        ("openai", "o-da", "chat_provider", "da_model"),
+    ),
+    (
+        {
+            "CHAT_PROVIDER": "openai",
+            "STRUCTURED_OUTPUT_MODEL": "o-so",
+            "DA_MODEL": "o-da",
+        },
+        "da",
+        ("openai", "o-da", "chat_provider", "da_model"),
+    ),
+    (
+        {"CHAT_PROVIDER": "anthropic", "DA_PROVIDER": "openai", "DA_MODEL": "o-da"},
+        "da",
+        ("openai", "o-da", "da_provider", "da_model"),
     ),
     (
         {
@@ -127,25 +166,25 @@ CASES = [
             "DA_PROVIDER": "groq",
         },
         "da",
-        ("groq", "q-base", "da_provider", "groq_model"),
+        ("groq", D("groq"), "da_provider", ""),
     ),
-    # Local has one model and ignores per-task keys.
+    # A chain role's own provider set to chat's runs chat's model.
     (
-        {"CHAT_PROVIDER": "local", "LOCAL_LLM_MODEL": "llama"},
+        {"CHAT_PROVIDER": "openai", "CHAT_MODEL": "o-chat", "DA_PROVIDER": "openai"},
+        "da",
+        ("openai", "o-chat", "da_provider", "chat_model"),
+    ),
+    # Local has no default model.
+    (
+        {"CHAT_PROVIDER": "local", "CHAT_MODEL": "llama"},
         "knowledge",
-        ("local", "llama", "provider", "local_model"),
+        ("local", "llama", "chat_provider", "chat_model"),
     ),
     (
-        {
-            "CHAT_PROVIDER": "cohere",
-            "MULTIMODAL_PROVIDER": "local",
-            "LOCAL_LLM_MODEL": "llama",
-        },
-        "multimodal",
-        ("local", "llama", "multimodal_provider", "local_model"),
+        {"CHAT_PROVIDER": "cohere", "CLASSIFIER_PROVIDER": "local"},
+        "classifier",
+        ("local", "", "classifier_provider", ""),
     ),
-    # Nothing configures a model.
-    ({"CHAT_PROVIDER": "local"}, "chat", ("local", "", "provider", "")),
 ]
 
 
@@ -163,20 +202,23 @@ def test_resolve_role(env, shape, role, expected):
 @pytest.mark.parametrize(
     "shape,role,kwargs",
     [
-        ({}, "chat", {}),
+        ({"CHAT_MODEL": "g-chat"}, "chat", {}),
         ({}, "classifier", {"model": LITE}),
-        ({"CHAT_PROVIDER": "openai"}, "knowledge", {"model": "o-base"}),
-        ({}, "structured_output", {}),
-        ({}, "da", {}),
+        ({"CHAT_PROVIDER": "openai"}, "knowledge", {"model": D("openai")}),
+        ({"CHAT_MODEL": "g-chat"}, "structured_output", {}),
+        ({"CHAT_MODEL": "g-chat"}, "da", {}),
+        ({"STRUCTURED_OUTPUT_MODEL": "g-so"}, "structured_output", {"model": "g-so"}),
+        ({"STRUCTURED_OUTPUT_MODEL": "g-so"}, "da", {"model": "g-so"}),
+        ({"DA_MODEL": "g-da"}, "da", {"model": "g-da"}),
         (
             {"STRUCTURED_OUTPUT_PROVIDER": "anthropic"},
             "structured_output",
-            {"provider_override": "anthropic", "model": "a-base"},
+            {"provider_override": "anthropic", "model": D("anthropic")},
         ),
         (
             {"STRUCTURED_OUTPUT_PROVIDER": "anthropic"},
             "da",
-            {"provider_override": "anthropic", "model": "a-base"},
+            {"provider_override": "anthropic", "model": D("anthropic")},
         ),
         (
             {"CHAT_PROVIDER": "local", "CLASSIFIER_PROVIDER": "gemini"},
@@ -186,9 +228,45 @@ def test_resolve_role(env, shape, role, expected):
     ],
 )
 def test_route_kwargs(env, shape, role, kwargs):
-    """What a routed call passes: unpinned structured output and da name no
-    model, so the chat chain answers with its own; a pin is landed."""
+    """What a routed call passes: structured output and da name no model
+    unless their own variable does, so the chat chain answers with its own;
+    a pin is landed."""
     assert resolve_role(env(**shape), role).route_kwargs() == kwargs
+
+
+@pytest.mark.parametrize(
+    "shape,name,models",
+    [
+        ({}, "gemini", [D("gemini"), LITE]),
+        (
+            {"CHAT_MODEL": "g-chat", "KNOWLEDGE_MODEL": "g-kn"},
+            "gemini",
+            ["g-chat", LITE, "g-kn"],
+        ),
+        ({}, "openai", [D("openai")]),
+        (
+            {"CHAT_PROVIDER": "openai", "DA_PROVIDER": "anthropic", "DA_MODEL": "a-da"},
+            "anthropic",
+            [D("anthropic"), "a-da"],
+        ),
+        ({"CHAT_PROVIDER": "openai"}, "local", []),
+        ({"CHAT_PROVIDER": "local", "CHAT_MODEL": "llama"}, "local", ["llama"]),
+        (
+            {
+                "CHAT_PROVIDER": "openai",
+                "CLASSIFIER_PROVIDER": "local",
+                "CLASSIFIER_MODEL": "small",
+            },
+            "local",
+            ["small"],
+        ),
+    ],
+)
+def test_provider_models(env, shape, name, models):
+    """The registry builds a provider with the chat model (or its spec
+    default) first, then each role's model resolved onto it (R5); a provider
+    with none is not built."""
+    assert provider_models(env(**shape), name) == models
 
 
 class _Recorder:
@@ -215,14 +293,11 @@ class _Recorder:
 
 AGREEMENT_SHAPES = [
     {},
-    {"CHAT_PROVIDER": "openai", "OPENAI_DA_MODEL": "o-da"},
+    {"CHAT_PROVIDER": "openai", "DA_MODEL": "o-da"},
     {"CHAT_PROVIDER": "openai", "STRUCTURED_OUTPUT_PROVIDER": "anthropic"},
-    {"CHAT_PROVIDER": "anthropic", "DA_PROVIDER": "openai", "OPENAI_DA_MODEL": "o-da"},
-    {
-        "CHAT_PROVIDER": "local",
-        "LOCAL_LLM_MODEL": "llama",
-        "GEMINI_CHAT_MODEL": "g-old",
-    },
+    {"CHAT_PROVIDER": "openai", "STRUCTURED_OUTPUT_MODEL": "o-so"},
+    {"CHAT_PROVIDER": "anthropic", "DA_PROVIDER": "openai", "DA_MODEL": "o-da"},
+    {"CHAT_PROVIDER": "local", "CHAT_MODEL": "llama", "SYNTHESIS_MODEL": "s"},
 ]
 
 
@@ -235,7 +310,7 @@ def test_every_reader_names_the_resolved_pair(env, shape):
     llm = env(**shape)
     pair = {
         role: (resolve_role(llm, role).provider, resolve_role(llm, role).model)
-        for role in LLM_MODEL_TASKS
+        for role in LLM_ROLES
     }
 
     rows = {row.role: (row.provider, row.model) for row in resolve_role_routing(llm)}
@@ -262,11 +337,9 @@ _ALLOWED = {
     "faultmaven/config/role_routing.py",
     "faultmaven/config/llm_config_overrides.py",
 }
-_ROLES = "|".join(t for t in LLM_MODEL_TASKS if t != "chat")
-_PROVIDERS = "|".join(p.value for p in LLMProvider)
-_ROLE_FIELD = re.compile(
-    rf"^(({_ROLES})_provider|({_PROVIDERS})_({'|'.join(LLM_MODEL_TASKS)})_model)$"
-)
+_ROLE_FIELDS = {
+    f"{role}_{half}" for role in LLM_ROLES[1:] for half in ("provider", "model")
+}
 
 
 def _role_field_reads(source: str) -> list:
@@ -282,10 +355,10 @@ def _role_field_reads(source: str) -> list:
             and len(node.args) >= 2
             and isinstance(node.args[1], ast.Constant)
             and isinstance(node.args[1].value, str)
-            and _ROLE_FIELD.match(node.args[1].value)
+            and node.args[1].value in _ROLE_FIELDS
         ):
             found.append((node.lineno, node.args[1].value))
-        if not (isinstance(node, ast.Attribute) and _ROLE_FIELD.match(node.attr)):
+        if not (isinstance(node, ast.Attribute) and node.attr in _ROLE_FIELDS):
             continue
         receiver = node.value
         if (isinstance(receiver, ast.Attribute) and receiver.attr == "llm") or (
@@ -299,7 +372,7 @@ def test_the_guard_bites():
     assert _role_field_reads("x = settings.llm.structured_output_provider") == [
         (1, "structured_output_provider")
     ]
-    assert _role_field_reads("x = llm.openai_da_model") == [(1, "openai_da_model")]
+    assert _role_field_reads("x = llm.da_model") == [(1, "da_model")]
     assert _role_field_reads('x = getattr(s, "da_provider", None)') == [
         (1, "da_provider")
     ]

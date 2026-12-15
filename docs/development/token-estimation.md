@@ -455,9 +455,7 @@ When tokenizer not available:
 CHAT_PROVIDER=fireworks        # openai, anthropic, fireworks, local, cohere
 
 # Model Selection (affects tokenization)
-FIREWORKS_MODEL=accounts/fireworks/models/llama-v3p1-405b-instruct
-OPENAI_MODEL=gpt-4o
-ANTHROPIC_MODEL=claude-3-sonnet-20240229
+CHAT_MODEL=accounts/fireworks/models/llama-v3p1-405b-instruct
 
 # Token Budgets
 MAX_CONVERSATION_TOKENS=4000

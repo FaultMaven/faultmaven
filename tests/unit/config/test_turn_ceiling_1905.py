@@ -37,7 +37,7 @@ def _agent(monkeypatch, *, base: int, overrides: dict) -> AgentSettings:
 
 def _settings(monkeypatch, provider, *, base=120, overrides=None):
     return SimpleNamespace(
-        llm=SimpleNamespace(provider=provider),
+        llm=SimpleNamespace(chat_provider=provider),
         agent=_agent(monkeypatch, base=base, overrides=overrides or {}),
     )
 
@@ -64,14 +64,14 @@ class TestTheCeiling:
         assert resolve_turn_ceiling(settings).ceiling_seconds == 120.0
 
     def test_a_provider_switch_changes_it(self, monkeypatch):
-        """The dashboard override writes ``settings.llm.provider`` in place
+        """The dashboard override writes ``settings.llm.chat_provider`` in place
         (``llm_config_overrides``); the next resolution must see it."""
         settings = _settings(
             monkeypatch, LLMProvider.GROQ, overrides={"groq": 300, "gemini": 200}
         )
         before = resolve_turn_ceiling(settings)
 
-        settings.llm.provider = LLMProvider.GEMINI
+        settings.llm.chat_provider = LLMProvider.GEMINI
         after = resolve_turn_ceiling(settings)
 
         assert (before.ceiling_seconds, after.ceiling_seconds) == (300.0, 200.0)
@@ -100,7 +100,7 @@ class TestTheResponseBound:
         settings = _settings(monkeypatch, LLMProvider.GROQ, overrides={"groq": 300})
         groq = resolve_turn_ceiling(settings).response_bound_seconds
 
-        settings.llm.provider = LLMProvider.OPENAI
+        settings.llm.chat_provider = LLMProvider.OPENAI
         openai = resolve_turn_ceiling(settings).response_bound_seconds
 
         assert groq - openai == 300.0 - 120.0
@@ -130,7 +130,8 @@ class TestTheOtherReadersReadIt:
         )
         settings = SimpleNamespace(
             llm=SimpleNamespace(
-                provider="groq",
+                chat_provider="groq",
+                chat_model=None,
                 request_timeout=30,
                 provider_timeout_overrides={},
                 strict_provider_mode=True,

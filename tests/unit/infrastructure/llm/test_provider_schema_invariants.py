@@ -46,7 +46,7 @@ def test_every_env_var_key_names_a_variable_settings_consumes(monkeypatch) -> No
     exist. It is asserted BEHAVIOURALLY rather than by grepping settings.py,
     because a field reaches its env var two different ways — an explicit
     ``validation_alias`` (``local_url`` <- ``LOCAL_LLM_URL``) or the pydantic
-    default of the field's own name (``openai_model`` <- ``OPENAI_MODEL``) —
+    default of the field's own name (``chat_model`` <- ``CHAT_MODEL``) —
     and only one of those is greppable.
 
     Method: snapshot every LLMSettings field, set the advertised variable to a
@@ -162,7 +162,7 @@ def test_groq_picker_offers_a_strict_model() -> None:
     until #1359 the picker listed the two Llama models and nothing else, so
     every Groq configuration an operator could pick from the UI degraded
     primary CHAT, and the one usable pair could only be reached by setting
-    GROQ_MODEL by hand.
+    the model by hand.
 
     Asserted against the provider's own capability method rather than a
     hardcoded model list, so it tracks the provider if the STRICT set moves.

@@ -313,7 +313,7 @@ class TestSchemaCapacity:
         ],
     )
     def test_denylist_covers_variant_ids_of_a_measured_family(self, variant):
-        """GEMINI_MODEL is free-form and dated/aliased/tier variants share the
+        """A Gemini model id is free-form and dated/aliased/tier variants share the
         constrained-decoding backend, so an exact-id match would let
         `gemini-2.5-flash-002` walk straight past the gate."""
         p = self._provider(variant, models=[variant])

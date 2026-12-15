@@ -45,8 +45,8 @@ print("RESULT " + json.dumps({
     "name_before": name_before,
     "errors": errors,
     "preset_after": os.environ.get("CONFIG_PRESET"),
-    "local_model": settings.llm.local_model,
-    "environ_local_model": os.environ.get("LOCAL_LLM_MODEL"),
+    "chat_model": settings.llm.chat_model,
+    "environ_chat_model": os.environ.get("CHAT_MODEL"),
     "port": settings.server.port,
 }))
 """
@@ -92,29 +92,27 @@ def test_a_preset_named_only_in_the_working_directory_dotenv_is_applied(tmp_path
 
 
 def test_a_value_only_in_the_dotenv_beats_the_preset_default(tmp_path):
-    """The ``local`` preset defaults LOCAL_LLM_MODEL to llama2; the file says otherwise.
+    """The ``local`` preset defaults CHAT_MODEL to llama2; the file says otherwise.
 
     ``get_settings()`` loads the file into the environment before the preset is
     applied, and ``LLMSettings`` reads the environment.
     """
-    answer = _run(
-        tmp_path, {"CONFIG_PRESET": "local"}, "LOCAL_LLM_MODEL=from-the-file\n"
-    )
+    answer = _run(tmp_path, {"CONFIG_PRESET": "local"}, "CHAT_MODEL=from-the-file\n")
 
-    assert answer["local_model"] == "from-the-file"
+    assert answer["chat_model"] == "from-the-file"
     # The preset did not write its own default over the operator's file.
-    assert answer["environ_local_model"] == "from-the-file"
+    assert answer["environ_chat_model"] == "from-the-file"
 
 
 def test_skip_dotenv_ignores_the_file_for_the_preset_too(tmp_path):
     answer = _run(
         tmp_path,
         {"CONFIG_PRESET": "local", "FAULTMAVEN_SKIP_DOTENV": "1"},
-        "LOCAL_LLM_MODEL=from-the-file\nCONFIG_PRESET=standard\n",
+        "CHAT_MODEL=from-the-file\nCONFIG_PRESET=standard\n",
     )
 
     assert answer["name_before"] == "local"
-    assert answer["local_model"] == "llama2"  # the preset's default; the file is out
+    assert answer["chat_model"] == "llama2"  # the preset's default; the file is out
 
 
 def test_skip_dotenv_hides_a_preset_named_only_in_the_file(tmp_path):

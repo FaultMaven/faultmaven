@@ -210,7 +210,9 @@ async def test_a_raising_override_read_is_named_by_class(lines, monkeypatch):
 
 def _capacity_settings():
     llm = SimpleNamespace(
-        provider="gemini", structured_output_provider=None, gemini_model="gemini-test"
+        chat_provider="gemini",
+        chat_model="gemini-test",
+        structured_output_provider=None,
     )
     return SimpleNamespace(llm=llm)
 

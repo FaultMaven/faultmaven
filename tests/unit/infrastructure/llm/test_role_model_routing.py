@@ -1,8 +1,7 @@
 """Per-role (provider, model) routing must actually reach the provider.
 
-The `{PROVIDER}_{TASK}_MODEL` matrix and the role provider fields
-(`DA_PROVIDER`, `CLASSIFIER_PROVIDER`, `SYNTHESIS_PROVIDER`, …) have existed at
-the settings layer for a long time, and were silently unhonoured downstream:
+Per-role models (once a `{PROVIDER}_{TASK}_MODEL` matrix, since #3436 the
+`<ROLE>_PROVIDER` / `<ROLE>_MODEL` pairs) were silently unhonoured downstream:
 
   - the registry built every provider with ``models=[<base model>]``, and
   - ``BaseLLMProvider.get_effective_model`` honours a requested model ONLY if
@@ -12,12 +11,11 @@ so every per-task model override was quietly replaced by the base model at
 call time. Two roles could never run different models on one provider — the
 brief's §1 problem — while the configuration surface claimed they could.
 
-Pins:
-  1. `configured_task_models` enumerates a provider's per-task values
-     (deduplicated, base model excluded, [] where nothing is configured);
+Pins (the models a provider is built with, `provider_models`, are pinned in
+`tests/unit/config/test_resolve_role_3436.py`):
   2. a role is pinned (``resolve_role(...).pinned``) ONLY when the operator
      explicitly set the role provider (unpinned = follow CHAT_PROVIDER);
-  3. the registry folds per-task models into ``config.models`` with the base
+  3. the registry folds role models into ``config.models`` with the chat
      model still first (``default_model`` derives from models[0], so
      no-override calls are unchanged);
   4. `get_effective_model` honours a configured per-task model, and a model it
@@ -36,18 +34,16 @@ from faultmaven.infrastructure.llm.providers.openai_provider import OpenAIProvid
 # Every env var these tests touch, cleared up front. `LLMSettings` reads the
 # process environment only (it has no `env_file`, #2140), so clearing it
 # isolates each construction, which exact-list assertions like
-# `configured_task_models(...) == []` depend on.
+# `config.models == [...]` depend on.
 _ENV_VARS = (
     "CHAT_PROVIDER",
+    "CHAT_MODEL",
     "DA_PROVIDER",
+    "DA_MODEL",
     "CLASSIFIER_PROVIDER",
+    "CLASSIFIER_MODEL",
     "SYNTHESIS_PROVIDER",
-    "OPENAI_MODEL",
-    "OPENAI_DA_MODEL",
-    "OPENAI_CLASSIFIER_MODEL",
-    "OPENAI_SYNTHESIS_MODEL",
-    "GEMINI_MODEL",
-    "GEMINI_CLASSIFIER_MODEL",
+    "SYNTHESIS_MODEL",
     "OPENAI_API_KEY",
 )
 
@@ -57,39 +53,6 @@ def clean_env(monkeypatch):
     for var in _ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     return monkeypatch
-
-
-@pytest.mark.unit
-@pytest.mark.llm
-class TestConfiguredTaskModels:
-    def test_returns_per_task_values_for_provider(self, clean_env):
-        clean_env.setenv("OPENAI_DA_MODEL", "gpt-5.6-luna")
-        clean_env.setenv("OPENAI_CLASSIFIER_MODEL", "gpt-5.4-mini")
-        settings = LLMSettings()
-        assert settings.configured_task_models(LLMProvider.OPENAI) == [
-            "gpt-5.4-mini",  # classifier precedes da in LLM_MODEL_TASKS order
-            "gpt-5.6-luna",
-        ]
-
-    def test_deduplicates_repeated_values(self, clean_env):
-        clean_env.setenv("OPENAI_DA_MODEL", "gpt-5.6-luna")
-        clean_env.setenv("OPENAI_SYNTHESIS_MODEL", "gpt-5.6-luna")
-        settings = LLMSettings()
-        assert settings.configured_task_models("openai") == ["gpt-5.6-luna"]
-
-    def test_empty_when_nothing_configured(self, clean_env):
-        assert LLMSettings().configured_task_models("openai") == []
-
-    def test_local_has_no_per_task_fields(self, clean_env):
-        assert LLMSettings().configured_task_models(LLMProvider.LOCAL) == []
-
-    def test_accepts_enum_and_string(self, clean_env):
-        clean_env.setenv("GEMINI_CLASSIFIER_MODEL", "gemini-3.5-flash-lite")
-        settings = LLMSettings()
-        assert settings.configured_task_models(LLMProvider.GEMINI) == [
-            "gemini-3.5-flash-lite"
-        ]
-        assert settings.configured_task_models("gemini") == ["gemini-3.5-flash-lite"]
 
 
 def _pin(settings, role):
@@ -111,7 +74,6 @@ class TestExplicitRoleProvider:
             "structured_output",
             "classifier",
             "synthesis",
-            "multimodal",
         ):
             assert _pin(settings, role) is None, role
 
@@ -156,23 +118,23 @@ class TestRegistryFoldsTaskModelsIntoProviderConfig:
         registry = ProviderRegistry(settings=SimpleNamespace(llm=LLMSettings()))
         return registry._create_provider_config("openai", PROVIDER_SCHEMA["openai"])
 
-    def test_models_list_carries_base_plus_task_models(self, clean_env):
+    def test_models_list_carries_chat_plus_role_models(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "openai")
         clean_env.setenv("OPENAI_API_KEY", "sk-test")
-        clean_env.setenv("OPENAI_MODEL", "gpt-5.6-luna")
-        clean_env.setenv("OPENAI_CLASSIFIER_MODEL", "gpt-5.4-mini")
+        clean_env.setenv("CHAT_MODEL", "gpt-5.6-luna")
+        clean_env.setenv("CLASSIFIER_MODEL", "gpt-5.4-mini")
         config = self._create_config(clean_env)
         assert config is not None
         assert config.models == ["gpt-5.6-luna", "gpt-5.4-mini"]
-        # Base model stays models[0] → default_model → no-override calls
+        # The chat model stays models[0] → default_model → no-override calls
         # are byte-identical to before.
         assert config.default_model == "gpt-5.6-luna"
 
-    def test_task_model_equal_to_base_not_duplicated(self, clean_env):
+    def test_role_model_equal_to_chat_not_duplicated(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "openai")
         clean_env.setenv("OPENAI_API_KEY", "sk-test")
-        clean_env.setenv("OPENAI_MODEL", "gpt-5.6-luna")
-        clean_env.setenv("OPENAI_DA_MODEL", "gpt-5.6-luna")
+        clean_env.setenv("CHAT_MODEL", "gpt-5.6-luna")
+        clean_env.setenv("DA_MODEL", "gpt-5.6-luna")
         config = self._create_config(clean_env)
         assert config.models == ["gpt-5.6-luna"]
 

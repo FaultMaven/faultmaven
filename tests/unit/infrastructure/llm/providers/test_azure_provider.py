@@ -38,7 +38,7 @@ _OK = {
     ],
     "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
 }
-_AZURE_ENV = ("AZURE_API_KEY", "AZURE_API_BASE", "AZURE_MODEL")
+_AZURE_ENV = ("AZURE_API_KEY", "AZURE_API_BASE", "CHAT_PROVIDER", "CHAT_MODEL")
 
 
 def _provider(model: str = "gpt-5.6-luna") -> AzureProvider:
@@ -229,7 +229,8 @@ class TestConfiguration:
             monkeypatch,
             AZURE_API_KEY="k",
             AZURE_API_BASE=ENDPOINT + "/",
-            AZURE_MODEL="my-deployment",
+            CHAT_PROVIDER="azure",
+            CHAT_MODEL="my-deployment",
         )
         config = registry._create_provider_config("azure", PROVIDER_SCHEMA["azure"])
         assert config is not None
@@ -251,7 +252,9 @@ class TestConfiguration:
 
 
 def _gate_settings(**llm):
-    return NS(llm=NS(provider=NS(value="azure"), local_url=None, **llm))
+    return NS(
+        llm=NS(chat_provider=NS(value="azure"), chat_model=None, local_url=None, **llm)
+    )
 
 
 @pytest.mark.unit

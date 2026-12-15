@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.16.0",
+  "contractVersion": "17.0.0",
   "entries": [
+    {
+      "body": "MAJOR: published values were removed and an accepted request is now\nrefused. `GET /admin/llm/config` `role_routing` no longer carries the\n`multimodal` and `code` rows (six remain: chat, classifier, synthesis,\nknowledge, da, structured_output); a row's `model_key` is now `CHAT_MODEL`,\n`<ROLE>_MODEL` or `\"\"` where it was a per-provider variable name, and\n`model_source` gains `spec-default` and loses `unset`. `config_sources` loses\n`primary_provider` and the per-provider `<provider>_model` / `local_model` keys\nand gains `chat_provider` and `chat_model`. `PUT /admin/llm/config` keeps its\nrequest schema, but a model belongs to a role, not to a provider:\n`{provider_name, model}` is stored as the chat model only when `provider_name`\nis the chat provider after the request, and is otherwise a 422 (\"A model is set\nfor '<provider>' only as the chat provider's: a model belongs to a role, set by\n<ROLE>_PROVIDER and <ROLE>_MODEL.\"); `updated_keys` reports `chat_provider` /\n`chat_model`, and a `primary_provider` switch also clears the stored chat\nmodel. One first-party client is affected: the dashboard's LLM Settings page\nreads `config_sources[\"<provider>_model\"]` for its override badge (now absent)\nand offers a model save on every provider card (now a 422 on any card but the\nchat provider's). Copilot and the Slack agent do not call these routes.",
+      "level": "MAJOR",
+      "title": "`GET /admin/llm/config` reports each LLM role as one provider and model pair, and `PUT /admin/llm/config` saves a model for the chat provider only (#3436).",
+      "version": "17.0.0"
+    },
     {
       "body": "`model_listed` is a required, nullable boolean on `LLMRoleRouting`: true\nwhen the role's model is in its provider's list in the model spec file (the\npackaged file with any operator file over it), false when it is not and the\nprovider's catalogue is closed, null when the role has no model or the\nprovider is an open catalogue (azure, openrouter, local) that does not list\nit, so nothing was checked. The match is the exact id.\n\n`features.llm_models_listed` is one more key in the existing\n`Dict[str, FeatureStatus]`: true when no role reads false; its description\nnames each unlisted role, provider and model. MINOR because every client\nsurvives an added field and key.",
       "level": "MINOR",

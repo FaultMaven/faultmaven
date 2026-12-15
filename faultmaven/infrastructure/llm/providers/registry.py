@@ -212,8 +212,9 @@ def fallback_chain(
 # The construction path below does not resolve configuration through these
 # keys — it reads each provider's own settings field directly
 # (``llm_settings.openai_api_key``, ``llm_settings.local_url``, …), and its
-# models from ``role_routing.provider_models`` (#3436). Two keys have a reader: ``api_key_var`` and, for the one provider that needs
-# an endpoint instead of a key, ``endpoint_var`` answer "did the operator
+# models from ``role_routing.provider_models`` (#3436). Two keys have a
+# reader: ``api_key_var`` and, for the one provider that needs an endpoint
+# instead of a key, ``endpoint_var`` answer "did the operator
 # configure this provider?" for ``configured_provider_names`` below — the
 # question the zero-config preset asks before it decides nobody did (#1984),
 # so a provider added here is recognised there by declaring one of the two.

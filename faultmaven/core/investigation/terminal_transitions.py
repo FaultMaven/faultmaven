@@ -264,7 +264,7 @@ def _resolve_resolution_provider() -> str:
     try:
         from faultmaven.config.settings import get_settings
 
-        provider = getattr(getattr(get_settings(), "llm", None), "provider", None)
+        provider = getattr(getattr(get_settings(), "llm", None), "chat_provider", None)
         if provider is not None:
             return getattr(provider, "value", None) or str(provider)
     except Exception:

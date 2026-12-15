@@ -1,7 +1,7 @@
 """Every capability role reports the provider and model it actually runs on.
 
 `GET /admin/llm/config` published `primary_provider` and nothing about the
-other seven roles, so the page it feeds reported a configuration omitting
+other roles, so the page it feeds reported a configuration omitting
 load-bearing routing: a role set to a provider of its own stays put when the
 anchor is flipped, while an unset role moves with it (#1206). An admin who
 switched the anchor to openai was shown "openai" by a page on which three
@@ -9,7 +9,7 @@ roles still called Gemini (they then shipped pinned there; since #3436 every
 role ships unset).
 
 Pins:
-  1. every role is reported, in `LLM_MODEL_TASKS` order;
+  1. every role is reported, in `LLM_ROLES` order;
   2. the reported (provider, model) is ``resolve_role``'s — this module
      reports resolution, it does not re-derive it
      (``test_resolve_role_3436.py`` holds the pairs and the agreement);
@@ -28,32 +28,16 @@ from faultmaven.config.role_routing import (
     SOURCE_ENV,
     SOURCE_INHERITED,
     SOURCE_OVERRIDE,
-    SOURCE_UNSET,
+    SOURCE_SPEC_DEFAULT,
     resolve_role_routing,
 )
-from faultmaven.config.settings import LLM_MODEL_TASKS, LLMProvider, LLMSettings
+from faultmaven.config.settings import LLM_ROLES, LLMProvider, LLMSettings
 
 # Every env var these tests touch, cleared up front. `LLMSettings` reads the
 # process environment only (it has no `env_file`, #2140), so clearing it
 # isolates each construction.
-_ENV_VARS = (
-    "CHAT_PROVIDER",
-    "CLASSIFIER_PROVIDER",
-    "SYNTHESIS_PROVIDER",
-    "MULTIMODAL_PROVIDER",
-    "CODE_PROVIDER",
-    "DA_PROVIDER",
-    "KNOWLEDGE_PROVIDER",
-    "STRUCTURED_OUTPUT_PROVIDER",
-    "GEMINI_MODEL",
-    "GEMINI_CHAT_MODEL",
-    "GEMINI_CLASSIFIER_MODEL",
-    "GEMINI_SYNTHESIS_MODEL",
-    "OPENAI_MODEL",
-    "OPENAI_DA_MODEL",
-    "GROQ_MODEL",
-    "ANTHROPIC_MODEL",
-    "LOCAL_LLM_MODEL",
+_ENV_VARS = tuple(
+    f"{role}_{half}".upper() for role in LLM_ROLES for half in ("provider", "model")
 )
 
 _ALL_PROVIDERS = tuple(p.value for p in LLMProvider)
@@ -75,7 +59,7 @@ def _rows(llm, **kwargs):
 class TestEveryRoleIsReported:
     def test_reports_every_role_in_task_order(self, clean_env):
         rows = resolve_role_routing(LLMSettings())
-        assert [row.role for row in rows] == list(LLM_MODEL_TASKS)
+        assert [row.role for row in rows] == list(LLM_ROLES)
 
     def test_shipped_defaults_inherit_every_role(self, clean_env):
         """No role ships pinned (#3436, R4): every role but the anchor reports
@@ -85,7 +69,7 @@ class TestEveryRoleIsReported:
         pinned = {r.role for r in rows.values() if r.provider_source == SOURCE_ENV}
         inherited = {r.role for r in rows.values() if r.inherited}
         assert pinned == {"chat"}
-        assert inherited == set(LLM_MODEL_TASKS) - {"chat"}
+        assert inherited == set(LLM_ROLES) - {"chat"}
         assert {r.provider for r in rows.values()} == {"gemini"}
         assert rows["classifier"].model == "gemini-3.5-flash-lite"
         assert rows["synthesis"].model == "gemini-3.5-flash-lite"
@@ -94,7 +78,7 @@ class TestEveryRoleIsReported:
     def test_flipping_the_anchor_leaves_the_pins_put(self, clean_env):
         """The bug as reported: primary_provider says openai, three roles do not."""
         clean_env.setenv("CHAT_PROVIDER", "openai")
-        for role in ("MULTIMODAL", "SYNTHESIS", "CLASSIFIER"):
+        for role in ("SYNTHESIS", "CLASSIFIER"):
             clean_env.setenv(f"{role}_PROVIDER", "gemini")
         rows = _rows(LLMSettings(), initialized_providers=("gemini", "openai"))
 
@@ -103,44 +87,50 @@ class TestEveryRoleIsReported:
             for r in rows.values()
             if r.provider != "openai"
         ] == [
-            ("multimodal", "gemini", SOURCE_ENV),
-            ("synthesis", "gemini", SOURCE_ENV),
             ("classifier", "gemini", SOURCE_ENV),
+            ("synthesis", "gemini", SOURCE_ENV),
         ]
         assert all(
-            rows[role].inherited
-            for role in ("code", "da", "knowledge", "structured_output")
+            rows[role].inherited for role in ("da", "knowledge", "structured_output")
         )
 
 
 @pytest.mark.unit
 @pytest.mark.llm
 class TestModelProvenance:
-    def test_per_task_model_names_its_own_key(self, clean_env):
-        """`GEMINI_CLASSIFIER_MODEL` answered, so changing `GEMINI_MODEL`
-        from the dashboard would not move this role — which is why the key
-        that actually answered is published."""
+    def test_a_role_model_names_its_own_key(self, clean_env):
+        """The variable that named the model is published, so an admin can
+        tell which one to change."""
+        clean_env.setenv("CHAT_MODEL", "gemini-3.7-flash")
+        clean_env.setenv("CLASSIFIER_MODEL", "gemini-3.5-flash")
         rows = _rows(LLMSettings())
-        assert rows["classifier"].model_key == "GEMINI_CLASSIFIER_MODEL"
-        assert rows["chat"].model_key == "GEMINI_MODEL"
+        assert rows["classifier"].model_key == "CLASSIFIER_MODEL"
+        assert rows["chat"].model_key == "CHAT_MODEL"
+        assert rows["knowledge"].model_key == "CHAT_MODEL"
 
-    def test_local_reports_its_own_model_key(self, clean_env):
+    def test_a_spec_default_names_no_key(self, clean_env):
+        """No variable named the model: the spec file's default did."""
+        rows = _rows(LLMSettings())
+        for role in ("chat", "classifier", "knowledge"):
+            assert rows[role].model_key == "", role
+            assert rows[role].model_source == SOURCE_SPEC_DEFAULT, role
+
+    def test_local_reports_the_chat_model_key(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "local")
-        clean_env.setenv("LOCAL_LLM_MODEL", "llama3.2")
+        clean_env.setenv("CHAT_MODEL", "llama3.2")
         rows = _rows(LLMSettings())
         assert (rows["chat"].model, rows["chat"].model_key) == (
             "llama3.2",
-            "LOCAL_LLM_MODEL",
+            "CHAT_MODEL",
         )
 
-    def test_no_model_configured_is_reported_unset_not_guessed(self, clean_env):
-        """A provider with no model reports '' and `unset`, rather than
-        inheriting some other provider's model."""
-        clean_env.setenv("CHAT_PROVIDER", "local")  # LOCAL_LLM_MODEL not set
+    def test_no_model_configured_is_reported_empty_not_guessed(self, clean_env):
+        """Local has no spec default: '' rather than some other provider's
+        model (startup refuses this configuration)."""
+        clean_env.setenv("CHAT_PROVIDER", "local")
         rows = _rows(LLMSettings())
         assert rows["chat"].model == ""
         assert rows["chat"].model_key == ""
-        assert rows["chat"].model_source == SOURCE_UNSET
 
 
 @pytest.mark.unit
@@ -156,11 +146,11 @@ class TestProvenance:
 
     def test_anchor_override_is_reported_on_the_chat_row(self, clean_env):
         """`apply_overrides_to_settings` writes the dashboard's
-        `primary_provider` onto `settings.llm.provider`, so the effective
+        `chat_provider` onto `settings.llm.chat_provider`, so the effective
         anchor is what resolves — and its provenance is published."""
         llm = LLMSettings()
-        object.__setattr__(llm, "provider", LLMProvider.OPENAI)
-        rows = _rows(llm, config_sources={"primary_provider": SOURCE_OVERRIDE})
+        object.__setattr__(llm, "chat_provider", LLMProvider.OPENAI)
+        rows = _rows(llm, config_sources={"chat_provider": SOURCE_OVERRIDE})
 
         assert rows["chat"].provider == "openai"
         assert rows["chat"].provider_source == SOURCE_OVERRIDE
@@ -170,17 +160,17 @@ class TestProvenance:
         assert rows["da"].provider == "openai"
         assert rows["da"].provider_source == SOURCE_INHERITED
 
-    def test_overridden_base_model_is_reported_on_every_role_using_it(self, clean_env):
+    def test_overridden_chat_model_is_reported_on_every_role_using_it(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "openai")
         clean_env.setenv("CLASSIFIER_PROVIDER", "gemini")
         llm = LLMSettings()
-        object.__setattr__(llm, "openai_model", "gpt-5.4-mini")
-        rows = _rows(llm, config_sources={"openai_model": SOURCE_OVERRIDE})
+        object.__setattr__(llm, "chat_model", "gpt-5.4-mini")
+        rows = _rows(llm, config_sources={"chat_model": SOURCE_OVERRIDE})
 
         assert rows["chat"].model_source == SOURCE_OVERRIDE
         assert rows["da"].model_source == SOURCE_OVERRIDE
-        # A gemini pin is untouched by an openai override.
-        assert rows["classifier"].model_source == SOURCE_ENV
+        # A gemini pin is untouched by the chat model's override.
+        assert rows["classifier"].model_source == SOURCE_SPEC_DEFAULT
 
     def test_role_provenance_follows_the_allowlist_not_a_hardcoded_answer(
         self, clean_env
@@ -217,12 +207,12 @@ class TestInertPinsAreReportedInert:
 
     def test_pin_without_a_credential_is_not_initialized(self, clean_env):
         clean_env.setenv("CHAT_PROVIDER", "openai")
-        for role in ("MULTIMODAL", "SYNTHESIS", "CLASSIFIER"):
+        for role in ("SYNTHESIS", "CLASSIFIER"):
             clean_env.setenv(f"{role}_PROVIDER", "gemini")
         rows = _rows(LLMSettings(), initialized_providers=("openai",))
 
         assert rows["chat"].provider_initialized is True
-        for role in ("multimodal", "synthesis", "classifier"):
+        for role in ("synthesis", "classifier"):
             assert rows[role].provider == "gemini"
             assert rows[role].provider_initialized is False, role
 
@@ -247,11 +237,10 @@ class TestInertPinsAreReportedInert:
 @pytest.mark.llm
 class TestNoRoleIsSilentlyMissed:
     def test_every_provider_and_role_pair_resolves_without_raising(self, clean_env):
-        """The resolver reads attributes by name (`{provider}_{role}_model`),
-        so a provider whose per-task fields do not exist must still resolve
-        rather than raise on a surface an admin loads."""
+        """Every provider, local and NOT_SET included, resolves rather than
+        raising on a surface an admin loads."""
         for provider in _ALL_PROVIDERS:
             clean_env.setenv("CHAT_PROVIDER", provider)
             rows = resolve_role_routing(LLMSettings())
-            assert len(rows) == len(LLM_MODEL_TASKS), provider
+            assert len(rows) == len(LLM_ROLES), provider
             assert all(isinstance(r.model, str) for r in rows), provider

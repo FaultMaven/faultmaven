@@ -20,19 +20,18 @@ from faultmaven.config.role_routing import (
     unlisted_models,
     warn_unlisted_models,
 )
-from faultmaven.config.settings import LLM_MODEL_TASKS, LLMSettings
+from faultmaven.config.settings import LLM_ROLES, LLMSettings
 
 pytestmark = [pytest.mark.unit, pytest.mark.llm]
 
 
 @pytest.fixture
 def llm(monkeypatch):
-    """Settings on the shipped defaults: the gemini anchor and its pins."""
-    for role in LLM_MODEL_TASKS:
+    """Settings on the shipped defaults: the gemini anchor."""
+    for role in LLM_ROLES:
         monkeypatch.delenv(f"{role.upper()}_PROVIDER", raising=False)
-        monkeypatch.delenv(f"GEMINI_{role.upper()}_MODEL", raising=False)
-    for name in ("GEMINI_MODEL", "OPENAI_MODEL", "LLM_MODEL_SPEC_FILE"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(f"{role.upper()}_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL_SPEC_FILE", raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "gemini")
     return LLMSettings()
 
@@ -79,37 +78,25 @@ def test_an_operator_file_lists_a_deployment(tmp_path):
 def test_every_shipped_default_role_is_listed(llm):
     rows = resolve_role_routing(llm)
     assert {row.role: row.model_listed for row in rows} == {
-        role: True for role in LLM_MODEL_TASKS
+        role: True for role in LLM_ROLES
     }
     assert unlisted_models(llm) == {}
 
 
 def test_unlisted_models_name_each_pair_once_with_its_roles(llm):
-    object.__setattr__(llm, "gemini_model", "gemini-0-unlisted")
+    object.__setattr__(llm, "chat_model", "gemini-0-unlisted")
     unlisted = unlisted_models(llm)
     [(pair, roles)] = unlisted.items()
     assert pair == ("gemini", "gemini-0-unlisted")
-    # The pinned roles keep their own listed models; the ones following the
-    # anchor take its base model.
+    # Classifier keeps gemini's role default; the roles following chat's
+    # model take it.
     assert "chat" in roles and "classifier" not in roles
     rows = {row.role: row for row in resolve_role_routing(llm)}
     assert all(rows[role].model_listed is False for role in roles)
 
 
-def test_chat_is_judged_on_the_model_it_sends(monkeypatch):
-    """The registry builds the chat provider with its base model; a leftover
-    ``{PROVIDER}_CHAT_MODEL`` is never sent, so it is never judged."""
-    monkeypatch.setenv("CHAT_PROVIDER", "gemini")
-    monkeypatch.delenv("GEMINI_MODEL", raising=False)
-    monkeypatch.setenv("GEMINI_CHAT_MODEL", "gemini-0-old")
-    llm = LLMSettings()
-    chat = {row.role: row for row in resolve_role_routing(llm)}["chat"]
-    assert (chat.model, chat.model_listed) == (llm.gemini_model, True)
-    assert ("gemini", "gemini-0-old") not in unlisted_models(llm)
-
-
 def test_the_boot_advisory_warns_once_per_pair(llm, caplog):
-    object.__setattr__(llm, "gemini_model", "gemini-0-unlisted")
+    object.__setattr__(llm, "chat_model", "gemini-0-unlisted")
     with caplog.at_level(logging.WARNING, logger="faultmaven.config.role_routing"):
         warn_unlisted_models(llm)
     [record] = caplog.records

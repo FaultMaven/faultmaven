@@ -413,10 +413,10 @@ def _settings(model: str, *, allow_toolless: bool = False):
     prov = NS(value="local")
     return NS(
         llm=NS(
-            provider=prov,
+            chat_provider=prov,
+            chat_model=model,
             da_target=lambda: (None, None),
             allow_toolless_investigation=allow_toolless,
-            local_model=model,
         )
     )
 
@@ -501,10 +501,10 @@ def test_non_local_remedy_is_unchanged():
 
     settings = NS(
         llm=NS(
-            provider=NS(value="huggingface"),
+            chat_provider=NS(value="huggingface"),
+            chat_model="meta-llama/Llama-3.3-70B-Instruct",
             da_target=lambda: (None, None),
             allow_toolless_investigation=False,
-            huggingface_model="meta-llama/Llama-3.3-70B-Instruct",
         )
     )
     with pytest.raises(InvestigationToolingError) as exc:
@@ -527,7 +527,8 @@ def test_registry_wires_local_llm_tool_calling_onto_provider_config(declared):
     )
 
     llm_settings = NS(
-        local_model="qwen3-32b",
+        chat_provider=NS(value="local"),
+        chat_model="qwen3-32b",
         local_url=OPENAI_COMPATIBLE_URL,
         local_tool_calling=declared,
         max_retries=1,

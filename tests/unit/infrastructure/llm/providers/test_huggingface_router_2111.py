@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from faultmaven.config.llm_model_spec import load_model_spec
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import LLMSettings
 from faultmaven.exceptions import CallShapeUnsupported, LLMException
 from faultmaven.infrastructure.llm.dispatch import send_to_model
@@ -83,7 +84,8 @@ def test_the_default_declarations_agree():
     fields = LLMSettings.model_fields
     assert fields["huggingface_base_url"].default == schema["default_base_url"]
     spec = load_model_spec().providers["huggingface"]
-    assert LLMSettings().huggingface_model == spec.default_model
+    chat = resolve_role(LLMSettings(chat_provider="huggingface", chat_model=""), "chat")
+    assert chat.model == spec.default_model
     assert spec.default_model in spec.models
 
 

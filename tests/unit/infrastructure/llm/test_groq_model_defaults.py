@@ -83,8 +83,13 @@ def test_every_shipped_source_names_the_current_default():
     root = Path(__file__).resolve().parents[4]
     default = _default()
 
-    env_example = (root / ".env.example").read_text()
-    assert f"GROQ_MODEL={default}" in env_example
+    # The CHAT model block lists each spec default as "<provider> <model>",
+    # wrapped across comment lines.
+    env_example = " ".join(
+        line.lstrip("#").strip()
+        for line in (root / ".env.example").read_text().splitlines()
+    )
+    assert f"groq {default}" in " ".join(env_example.split())
 
     rules_md = (root / ".claude/rules/llm-providers.md").read_text()
     groq_rows = [

@@ -116,7 +116,7 @@ def gates_on(monkeypatch):
 
 
 async def test_settings_routing_and_both_endpoints_name_the_stored_provider(cloud):
-    await llm_config_repository.set_overrides({"primary_provider": "azure"})
+    await llm_config_repository.set_overrides({"chat_provider": "azure"})
     app = FastAPI()
     container = _container()
 
@@ -124,7 +124,7 @@ async def test_settings_routing_and_both_endpoints_name_the_stored_provider(clou
         await _compose(app, container)
 
         router = app.state.llm_provider
-        assert get_settings().llm.provider.value == "azure"
+        assert get_settings().llm.chat_provider.value == "azure"
         assert router.registry.get_fallback_chain() == ["azure"]
         config = await get_llm_config(current_user=_ADMIN, llm_provider=router)
         status = await get_env_config_status(
@@ -140,7 +140,7 @@ async def test_the_gates_judge_the_stored_provider_not_the_environments(
     cloud, gates_on, monkeypatch
 ):
     """The environment's gemini has its key; the stored openai has none."""
-    await llm_config_repository.set_overrides({"primary_provider": "openai"})
+    await llm_config_repository.set_overrides({"chat_provider": "openai"})
     container = _container()
 
     with pytest.raises(ValueError, match="OPENAI_API_KEY is missing"):
@@ -247,7 +247,7 @@ async def test_the_launcher_judges_the_stored_configuration_once(
     refusing worker forever. Run off this loop, as the launcher has none."""
     from faultmaven.server import _prepare_workers
 
-    await llm_config_repository.set_overrides({"primary_provider": stored})
+    await llm_config_repository.set_overrides({"chat_provider": stored})
     await database.close_database()
     settings = get_settings()
 
@@ -268,7 +268,7 @@ async def test_the_launcher_judges_the_stored_configuration_once(
 async def test_the_operator_command_lifts_a_refused_boot(cloud, gates_on, capsys):
     await llm_config_repository.set_overrides(
         {
-            "primary_provider": "openai",
+            "chat_provider": "openai",
             "azure_api_key": "stored-key",  # pragma: allowlist secret
         }
     )
@@ -276,24 +276,24 @@ async def test_the_operator_command_lifts_a_refused_boot(cloud, gates_on, capsys
         await composition._finalize_llm_settings(get_settings())
 
     assert await llm_overrides(reset=None, dry_run=False) == 0
-    assert await llm_overrides(reset=["primary_provider"], dry_run=True) == 0
-    assert await llm_overrides(reset=["primary_provider", "nope"], dry_run=False) == 1
+    assert await llm_overrides(reset=["chat_provider"], dry_run=True) == 0
+    assert await llm_overrides(reset=["chat_provider", "nope"], dry_run=False) == 1
     assert len(await llm_config_repository.get_all_overrides()) == 2
-    assert await llm_overrides(reset=["primary_provider"], dry_run=False) == 0
+    assert await llm_overrides(reset=["chat_provider"], dry_run=False) == 0
 
     printed = capsys.readouterr().out
-    assert "primary_provider = openai" in printed
+    assert "chat_provider = openai" in printed
     assert "azure_api_key = set" in printed and "stored-key" not in printed
     assert await cloud.get(cfg.CONFIG_VERSION_KEY) == "1"
     reset_settings()
     await composition._finalize_llm_settings(get_settings())
-    assert get_settings().llm.provider.value == "gemini"
+    assert get_settings().llm.chat_provider.value == "gemini"
 
 
 async def test_a_reset_does_not_break_a_configuration_that_works(cloud, capsys):
     """Running replicas would reload the remainder at once, with no gate."""
     works = {
-        "primary_provider": "openai",
+        "chat_provider": "openai",
         "openai_api_key": "stored-key",  # pragma: allowlist secret
     }
     await llm_config_repository.set_overrides(works)
@@ -312,22 +312,22 @@ async def test_a_reset_does_not_break_a_configuration_that_works(cloud, capsys):
 
 async def test_a_refused_configuration_can_be_taken_apart(cloud, capsys):
     await llm_config_repository.set_overrides(
-        {"primary_provider": "openai", "openai_model": "gpt-6-luna"}
+        {"chat_provider": "openai", "chat_model": "gpt-6-luna"}
     )
 
-    assert await llm_overrides(reset=["openai_model"], dry_run=False) == 0
+    assert await llm_overrides(reset=["chat_model"], dry_run=False) == 0
 
     assert "still refused at startup" in capsys.readouterr().out
     assert await llm_config_repository.get_all_overrides() == {
-        "primary_provider": "openai"
+        "chat_provider": "openai"
     }
 
 
 async def test_a_reset_redis_did_not_hear_says_to_restart(cloud, capsys, monkeypatch):
-    await llm_config_repository.set_overrides({"primary_provider": "azure"})
+    await llm_config_repository.set_overrides({"chat_provider": "azure"})
     monkeypatch.setattr(cfg, "_get_redis", AsyncMock(side_effect=ConnectionError))
 
-    assert await llm_overrides(reset=["primary_provider"], dry_run=False) == 3
+    assert await llm_overrides(reset=["chat_provider"], dry_run=False) == 3
 
     assert "Restart them" in capsys.readouterr().out
     assert await llm_config_repository.get_all_overrides() == {}
@@ -356,6 +356,29 @@ async def test_a_save_the_next_start_would_refuse_stores_nothing(cloud):
     assert get_settings() is installed
 
 
+async def test_a_local_chat_provider_is_saved_with_its_model_or_refused(
+    cloud, monkeypatch
+):
+    """A local server has no default model (#3436): the switch alone is what
+    the next start would refuse; the switch with the model it serves is the
+    pair stored."""
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://127.0.0.1:9/v1")
+
+    with pytest.raises(HTTPException) as refused:
+        await _put(primary_provider="local")
+    assert refused.value.status_code == 422
+    assert "CHAT_PROVIDER=local requires CHAT_MODEL" in refused.value.detail
+    assert await llm_config_repository.get_all_overrides() == {}
+
+    await _put(primary_provider="local", provider_name="local", model="llama3.2")
+    assert await llm_config_repository.get_all_overrides() == {
+        "chat_provider": "local",
+        "chat_model": "llama3.2",
+    }
+    llm = get_settings().llm
+    assert (llm.chat_provider.value, llm.chat_model) == ("local", "llama3.2")
+
+
 async def test_a_save_is_judged_over_the_overrides_already_stored(cloud):
     """The key was stored by an earlier save; the switch alone is complete."""
     await llm_config_repository.set_overrides(
@@ -364,7 +387,7 @@ async def test_a_save_is_judged_over_the_overrides_already_stored(cloud):
 
     await _put(primary_provider="openai")
 
-    assert get_settings().llm.provider.value == "openai"
+    assert get_settings().llm.chat_provider.value == "openai"
 
 
 async def test_a_tool_incapable_model_is_refused_at_the_save(cloud, monkeypatch):
@@ -392,5 +415,6 @@ async def test_a_save_is_not_judged_where_startup_skips_the_gates(cloud, monkeyp
     await _put(primary_provider="openai")
 
     assert await llm_config_repository.get_all_overrides() == {
-        "primary_provider": "openai"
+        "chat_provider": "openai",
+        "chat_model": "",
     }

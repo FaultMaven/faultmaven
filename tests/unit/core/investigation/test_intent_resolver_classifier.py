@@ -53,15 +53,13 @@ CHOICES = [
 ]
 
 # Everything that can steer classifier resolution — cleared so env leaked by
-# neighboring test files (CHAT_PROVIDER=local + LOCAL_LLM_MODEL have been seen
+# neighboring test files (CHAT_PROVIDER=local + CHAT_MODEL have been seen
 # escaping other suites) cannot redirect the assertions.
 _ENV_VARS = (
     "CHAT_PROVIDER",
+    "CHAT_MODEL",
     "CLASSIFIER_PROVIDER",
-    "GROQ_CLASSIFIER_MODEL",
-    "OPENAI_MODEL",
-    "OPENAI_CLASSIFIER_MODEL",
-    "LOCAL_LLM_MODEL",
+    "CLASSIFIER_MODEL",
     "LOCAL_LLM_URL",
 )
 
@@ -74,7 +72,7 @@ def production_shaped_settings(monkeypatch):
     for var in _ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "openai")
-    monkeypatch.setenv("OPENAI_MODEL", "gpt-5.6-luna")
+    monkeypatch.setenv("CHAT_MODEL", "gpt-5.6-luna")
 
     settings = SimpleNamespace(llm=LLMSettings())
     monkeypatch.setattr(settings_module, "get_settings", lambda: settings)
@@ -114,7 +112,7 @@ class TestClassifierSettingsResolution:
         self, production_shaped_settings, monkeypatch
     ):
         monkeypatch.setenv("CLASSIFIER_PROVIDER", "openai")
-        monkeypatch.setenv("OPENAI_CLASSIFIER_MODEL", "gpt-5.4-mini")
+        monkeypatch.setenv("CLASSIFIER_MODEL", "gpt-5.4-mini")
         production_shaped_settings.llm = LLMSettings()
 
         router = _router_returning("none")
@@ -163,7 +161,7 @@ class TestClassifierSettingsResolution:
         self, production_shaped_settings, monkeypatch
     ):
         monkeypatch.setenv("CLASSIFIER_PROVIDER", "groq")
-        monkeypatch.setenv("GROQ_CLASSIFIER_MODEL", "llama-3.3-70b-versatile")
+        monkeypatch.setenv("CLASSIFIER_MODEL", "llama-3.3-70b-versatile")
         production_shaped_settings.llm = LLMSettings()
 
         router = _router_returning("2")

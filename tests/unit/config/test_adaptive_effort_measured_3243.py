@@ -111,9 +111,9 @@ def test_the_getter_roles_are_not_judged(llm):
         CLASSIFIER_PROVIDER="anthropic",
         SYNTHESIS_PROVIDER="anthropic",
         KNOWLEDGE_PROVIDER="anthropic",
-        ANTHROPIC_CLASSIFIER_MODEL="claude-fable-5-1",
-        ANTHROPIC_SYNTHESIS_MODEL="claude-fable-5-1",
-        ANTHROPIC_KNOWLEDGE_MODEL="claude-fable-5-1",
+        CLASSIFIER_MODEL="claude-fable-5-1",
+        SYNTHESIS_MODEL="claude-fable-5-1",
+        KNOWLEDGE_MODEL="claude-fable-5-1",
     )
     registry = _Registry({"anthropic": _provider("adaptive")})
 

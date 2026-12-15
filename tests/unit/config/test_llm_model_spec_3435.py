@@ -22,6 +22,7 @@ from faultmaven.config.llm_model_spec import (
     active_model_spec,
     load_model_spec,
 )
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import LLMProvider, LLMSettings
 from faultmaven.infrastructure.llm import pricing
 from faultmaven.infrastructure.llm.pricing import rates_in
@@ -301,8 +302,7 @@ def test_an_operator_dated_change_is_kept(overlay):
 
 
 def _settings(monkeypatch, **env):
-    names = [f.upper() for f in LLMSettings.model_fields if f.endswith("_model")]
-    for name in names + ["LOCAL_LLM_MODEL"]:
+    for name in [f.upper() for f in LLMSettings.model_fields if f.endswith("_model")]:
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -311,14 +311,17 @@ def _settings(monkeypatch, **env):
 
 def test_unset_and_blank_models_take_the_spec_default(monkeypatch):
     spec = load_model_spec()
-    settings = _settings(monkeypatch, GEMINI_MODEL="", OPENAI_MODEL="gpt-5.4-mini")
-    assert settings.gemini_model == spec.providers["gemini"].default_model
-    assert settings.anthropic_model == spec.providers["anthropic"].default_model
-    assert settings.openai_model == "gpt-5.4-mini"
-    assert settings.local_model is None
-    # Filled from the file, not set by the operator.
-    assert "anthropic_model" not in settings.model_fields_set
-    assert "openai_model" in settings.model_fields_set
+    for chat_model, expected in (
+        ("", spec.providers["openai"].default_model),
+        ("gpt-5.4-mini", "gpt-5.4-mini"),
+    ):
+        llm = _settings(monkeypatch, CHAT_PROVIDER="openai", CHAT_MODEL=chat_model)
+        assert resolve_role(llm, "chat").model == expected
+    # A role with a spec role default takes it, not the chat model.
+    llm = _settings(monkeypatch, CHAT_PROVIDER="gemini", CHAT_MODEL="")
+    assert resolve_role(llm, "classifier").model == (
+        spec.providers["gemini"].role_defaults["classifier"]
+    )
 
 
 def test_a_spec_that_cannot_be_used_refuses_the_settings(monkeypatch, overlay):
@@ -328,16 +331,6 @@ def test_a_spec_that_cannot_be_used_refuses_the_settings(monkeypatch, overlay):
     with pytest.raises(ModelSpecError, match="unknown provider") as raised:
         _settings(monkeypatch, OPENAI_API_KEY=planted, LLM_MODEL_SPEC_FILE=path)
     assert planted not in "".join(traceback.format_exception(raised.value))
-
-
-def test_an_operator_default_fills_the_settings(monkeypatch, overlay):
-    path = overlay(
-        "[providers.local]\ndefault_model = 'llama3.2'\n"
-        "[providers.openai]\ndefault_model = 'gpt-5.4-mini'\n"
-    )
-    settings = _settings(monkeypatch, LLM_MODEL_SPEC_FILE=path)
-    assert (settings.local_model, settings.openai_model) == ("llama3.2", "gpt-5.4-mini")
-    assert "openai_model" not in settings.model_fields_set
 
 
 @pytest.fixture
@@ -433,3 +426,15 @@ def test_window_env_map_wins_over_the_files(monkeypatch, install, overlay):
     )
     budget = model_context.resolve_model_budget("openai", "gpt-4o")
     assert (budget.context_window, budget.prompt_target) == (20_000, 18_000)
+
+
+def test_an_operator_default_is_the_route(monkeypatch, overlay, install):
+    path = overlay(
+        "[providers.local]\ndefault_model = 'llama3.2'\n"
+        "[providers.openai]\ndefault_model = 'gpt-5.4-mini'\n"
+    )
+    for provider, model in (("local", "llama3.2"), ("openai", "gpt-5.4-mini")):
+        monkeypatch.setenv("CHAT_PROVIDER", provider)
+        llm = install(path).llm
+        assert resolve_role(llm, "chat").model == model
+        assert "chat_model" not in llm.model_fields_set

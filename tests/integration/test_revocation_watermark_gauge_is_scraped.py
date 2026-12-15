@@ -144,8 +144,6 @@ def _boot(root: Path) -> dict:
         "GEMINI_API_KEY": "dummy-key-for-watermark-probe",
         "CLASSIFIER_PROVIDER": "gemini",
         "SYNTHESIS_PROVIDER": "gemini",
-        "MULTIMODAL_PROVIDER": "gemini",
-        "CODE_PROVIDER": "gemini",
         "DA_PROVIDER": "gemini",
         "KNOWLEDGE_PROVIDER": "gemini",
         "STRUCTURED_OUTPUT_PROVIDER": "gemini",

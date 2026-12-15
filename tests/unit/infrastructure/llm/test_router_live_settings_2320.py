@@ -72,9 +72,9 @@ async def test_a_reload_that_switches_the_provider_moves_the_routers_timeout(
     router = LLMRouter()
     assert router.request_timeout == pytest.approx(OVERRIDES["openai"])
 
-    await _reload_with(monkeypatch, {"primary_provider": "fireworks"})
+    await _reload_with(monkeypatch, {"chat_provider": "fireworks"})
 
-    assert get_settings().llm.provider.value == "fireworks"  # the reload took
+    assert get_settings().llm.chat_provider.value == "fireworks"  # the reload took
     assert router.request_timeout == pytest.approx(OVERRIDES["fireworks"])
     assert router.request_timeout == pytest.approx(
         resolve_request_timeout(get_settings())
@@ -89,7 +89,7 @@ async def test_a_provider_with_no_override_falls_back_to_the_live_base(
     """A switch to a provider with no override lands on the base, not on the
     previous provider's override."""
     router = LLMRouter()
-    await _reload_with(monkeypatch, {"primary_provider": "anthropic"})
+    await _reload_with(monkeypatch, {"chat_provider": "anthropic"})
 
     assert router.request_timeout == pytest.approx(BASE_SECONDS)
 
@@ -131,13 +131,13 @@ async def test_a_call_during_the_override_read_keeps_the_previous_ceiling(
     settings being built (openai's 45 s); the reloaded one (anthropic, the
     30 s base) applies once the reload returns."""
     router = LLMRouter()
-    await _reload_with(monkeypatch, {"primary_provider": "fireworks"})
+    await _reload_with(monkeypatch, {"chat_provider": "fireworks"})
     reading, release = asyncio.Event(), asyncio.Event()
 
     async def store_that_yields_mid_read():
         reading.set()
         await release.wait()
-        return {"primary_provider": "anthropic"}
+        return {"chat_provider": "anthropic"}
 
     monkeypatch.setattr(
         llm_config_repository, "get_all_overrides", store_that_yields_mid_read
@@ -162,12 +162,12 @@ async def test_a_rebuild_that_raises_keeps_the_previous_settings(
     """A reload whose settings no longer validate raises, and the settings it
     would have replaced stay installed, so routed calls keep their ceiling."""
     router = LLMRouter()
-    await _reload_with(monkeypatch, {"primary_provider": "fireworks"})
+    await _reload_with(monkeypatch, {"chat_provider": "fireworks"})
     previous = get_settings()
     monkeypatch.setenv("LLM_PROVIDER_TIMEOUT_OVERRIDES", "not json")
 
     with pytest.raises(ConfigurationError):
-        await _reload_with(monkeypatch, {"primary_provider": "anthropic"})
+        await _reload_with(monkeypatch, {"chat_provider": "anthropic"})
 
     assert get_settings() is previous
     assert router.request_timeout == pytest.approx(OVERRIDES["fireworks"])
@@ -187,8 +187,8 @@ async def test_an_older_read_finishing_last_keeps_the_newer_state(
         if calls["n"] == 1:  # reload A: its read began before the admin write
             a_reading.set()
             await a_release.wait()
-            return {"primary_provider": "fireworks"}  # the older state
-        return {"primary_provider": "anthropic"}  # the newer state (B)
+            return {"chat_provider": "fireworks"}  # the older state
+        return {"chat_provider": "anthropic"}  # the newer state (B)
 
     monkeypatch.setattr(llm_config_repository, "get_all_overrides", store)
     a = asyncio.create_task(llm_config_overrides.reload_llm_config())
@@ -197,14 +197,14 @@ async def test_an_older_read_finishing_last_keeps_the_newer_state(
     a_release.set()
     await a
 
-    assert get_settings().llm.provider.value == "anthropic"
+    assert get_settings().llm.chat_provider.value == "anthropic"
 
 
 async def test_a_later_reload_that_does_not_overlap_installs(
     live_settings, monkeypatch
 ):
     """With A finished before B starts, B's state is installed."""
-    await _reload_with(monkeypatch, {"primary_provider": "fireworks"})
-    await _reload_with(monkeypatch, {"primary_provider": "anthropic"})
+    await _reload_with(monkeypatch, {"chat_provider": "fireworks"})
+    await _reload_with(monkeypatch, {"chat_provider": "anthropic"})
 
-    assert get_settings().llm.provider.value == "anthropic"
+    assert get_settings().llm.chat_provider.value == "anthropic"

@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from faultmaven.config.llm_model_spec import active_model_spec
 from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import LLMProvider, LLMSettings
 from faultmaven.infrastructure.llm.providers.registry import ProviderRegistry
@@ -48,7 +49,7 @@ class TestStructuredOutputProviderSetting:
         Preserves existing behavior — no change for operators who don't
         opt in to the override.
         """
-        s = LLMSettings(CHAT_PROVIDER="anthropic")
+        s = LLMSettings(chat_provider="anthropic")
         assert (
             resolve_role(s, "structured_output").provider == LLMProvider.ANTHROPIC.value
         )
@@ -61,7 +62,7 @@ class TestStructuredOutputProviderSetting:
         STRICT provider (Gemini).
         """
         s = LLMSettings(
-            CHAT_PROVIDER="fireworks",
+            chat_provider="fireworks",
             structured_output_provider=LLMProvider.GEMINI,
         )
         assert resolve_role(s, "structured_output").provider == LLMProvider.GEMINI.value
@@ -75,7 +76,7 @@ class TestStructuredOutputProviderSetting:
         PINNED to gemini; None is the "unset" state whose fallback this test
         is about, and is what commenting the key out in .env produces."""
         s = LLMSettings(
-            CHAT_PROVIDER="fireworks",
+            chat_provider="fireworks",
             structured_output_provider=LLMProvider.GEMINI,
             synthesis_provider=None,
             classifier_provider=None,
@@ -93,27 +94,33 @@ class TestStructuredOutputProviderSetting:
         CHAT_PROVIDER moves classifier and synthesis with every other role."""
         for var in ("CLASSIFIER_PROVIDER", "SYNTHESIS_PROVIDER"):
             monkeypatch.delenv(var, raising=False)
-        s = LLMSettings(CHAT_PROVIDER="fireworks")
+        s = LLMSettings(chat_provider="fireworks")
         for role in ("classifier", "synthesis"):
             route = resolve_role(s, role)
             assert (route.provider, route.provider_field) == (
                 LLMProvider.FIREWORKS.value,
-                "provider",
+                "chat_provider",
             )
         assert (
             resolve_role(s, "structured_output").provider == LLMProvider.FIREWORKS.value
         )
 
     def test_structured_output_model_resolves_via_provider(self):
-        """The structured-output route's model is the *override* provider's
-        base model — not CHAT_PROVIDER's model. This is what prevents
-        sending the wrong model name to the override provider's API.
-        """
+        """The structured-output route's model is its own, else the override
+        provider's spec default — never CHAT_MODEL, which names a model of
+        another provider and would be sent to the wrong API (#3436)."""
         s = LLMSettings(
-            CHAT_PROVIDER="fireworks",
+            chat_provider="fireworks",
+            chat_model="accounts/fireworks/models/something-cheap",
             structured_output_provider=LLMProvider.GEMINI,
-            gemini_model="gemini-2.5-pro",
-            fireworks_model="accounts/fireworks/models/something-cheap",
+        )
+        assert resolve_role(s, "structured_output").model == (
+            active_model_spec().providers["gemini"].default_model
+        )
+        s = LLMSettings(
+            chat_provider="fireworks",
+            structured_output_provider=LLMProvider.GEMINI,
+            structured_output_model="gemini-2.5-pro",
         )
         assert resolve_role(s, "structured_output").model == "gemini-2.5-pro"
 

@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 
-from faultmaven.config.settings import get_settings, reset_settings
+from faultmaven.config.settings import LLM_ROLES, get_settings, reset_settings
 from faultmaven.infrastructure.llm.providers.base import (
     BaseLLMProvider,
     LLMResponse,
@@ -36,6 +36,17 @@ from faultmaven.infrastructure.llm.providers.registry import (
 )
 from tests.model_content import vetted
 from tests.utils import sockets_refused
+
+
+def _llm_mock() -> Mock:
+    """LLM settings as a Mock with every role pair unset (#3436): a bare Mock
+    would answer each ``<role>_provider`` and ``<role>_model`` with a Mock."""
+    llm = Mock()
+    for role in LLM_ROLES:
+        setattr(llm, f"{role}_provider", None)
+        setattr(llm, f"{role}_model", None)
+    llm.chat_provider = "gemini"
+    return llm
 
 
 @pytest.fixture(autouse=True)
@@ -60,31 +71,23 @@ def clean_llm_environment(monkeypatch):
     # This must be done BEFORE .env is loaded or settings are reset
     llm_keys = [
         "CHAT_PROVIDER",
+        "CHAT_MODEL",
         "FIREWORKS_API_KEY",
-        "FIREWORKS_MODEL",
         "FIREWORKS_API_BASE",
         "OPENAI_API_KEY",
-        "OPENAI_MODEL",
         "OPENAI_API_BASE",
         "ANTHROPIC_API_KEY",
-        "ANTHROPIC_MODEL",
         "ANTHROPIC_API_BASE",
         "GROQ_API_KEY",
-        "GROQ_MODEL",
         "GROQ_API_BASE",
         "GEMINI_API_KEY",
-        "GEMINI_MODEL",
         "GEMINI_API_BASE",
         "HUGGINGFACE_API_KEY",
-        "HUGGINGFACE_MODEL",
         "HUGGINGFACE_API_URL",
         "OPENROUTER_API_KEY",
-        "OPENROUTER_MODEL",
         "OPENROUTER_API_BASE",
         "LOCAL_LLM_URL",
-        "LOCAL_LLM_MODEL",
         "COHERE_API_KEY",
-        "COHERE_MODEL",
         "COHERE_API_BASE",
         "STRICT_PROVIDER_MODE",
     ]
@@ -170,13 +173,12 @@ def sample_env_vars():
     return {
         "CHAT_PROVIDER": "fireworks",
         "FIREWORKS_API_KEY": "fw-test-key-123",
-        "FIREWORKS_MODEL": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "CHAT_MODEL": "accounts/fireworks/models/llama-v3p1-8b-instruct",
         "OPENAI_API_KEY": "sk-openai-test-456",
-        "OPENAI_MODEL": "gpt-4o-mini",
         "ANTHROPIC_API_KEY": "anthropic-test-789",
-        "ANTHROPIC_MODEL": "claude-3-haiku-20240307",
         "LOCAL_LLM_URL": "http://localhost:11434",
-        "LOCAL_LLM_MODEL": "llama2:7b",
+        "KNOWLEDGE_PROVIDER": "local",  # local is built for a role on it
+        "KNOWLEDGE_MODEL": "llama2:7b",
         "GEMINI_API_KEY": "gemini-test-abc",
         "HUGGINGFACE_API_KEY": "hf-test-def",
     }
@@ -243,11 +245,11 @@ class TestProviderRegistryInitialization:
     def test_initialization_with_mock_settings(self, clean_env):
         """Test registry initialization with mock settings."""
         mock_settings = Mock()
-        mock_settings.llm = Mock()
-        mock_settings.llm.provider = "fireworks"
+        mock_settings.llm = _llm_mock()
+        mock_settings.llm.chat_provider = "fireworks"
         mock_settings.llm.fireworks_api_key = Mock()
         mock_settings.llm.fireworks_api_key.get_secret_value.return_value = "test-key"
-        mock_settings.llm.fireworks_model = "test-model"
+        mock_settings.llm.chat_model = "test-model"
         mock_settings.llm.fireworks_base_url = "http://test.com"
 
         registry = ProviderRegistry(settings=mock_settings)
@@ -270,7 +272,6 @@ class TestProviderConfiguration:
         # LOCAL_LLM_URL. "default_base_url" below is the key that IS read.
         required_fields = [
             "api_key_var",
-            "model_var",
             "default_base_url",
             "provider_class",
             "confidence_score",
@@ -303,9 +304,10 @@ class TestProviderConfiguration:
 
         # Arrange - Create mock settings with test values.
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         mock_settings.llm.fireworks_api_key = SecretStr("fw-test-123")
-        mock_settings.llm.fireworks_model = "custom-model"
+        mock_settings.llm.chat_provider = "fireworks"
+        mock_settings.llm.chat_model = "custom-model"
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
@@ -329,9 +331,10 @@ class TestProviderConfiguration:
         """Test provider config creation when API key is missing."""
         # Mock settings with NO API key for fireworks
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         mock_settings.llm.fireworks_api_key = None  # This is the key test - no API key
-        mock_settings.llm.fireworks_model = "test-model"
+        mock_settings.llm.chat_provider = "fireworks"
+        mock_settings.llm.chat_model = "test-model"
         mock_settings.llm.fireworks_base_url = "http://test.com"
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
@@ -349,9 +352,10 @@ class TestProviderConfiguration:
         """Test local provider config creation (no API key required, using dependency injection)."""
         # Arrange - Create mock settings for local provider
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         mock_settings.llm.local_url = "http://localhost:11434"
-        mock_settings.llm.local_model = "llama2:7b"
+        mock_settings.llm.chat_provider = "local"
+        mock_settings.llm.chat_model = "llama2:7b"
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
@@ -376,9 +380,10 @@ class TestProviderConfiguration:
         """Test local provider when required environment variables are missing."""
         # Mock settings with NO local LLM configuration
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         mock_settings.llm.local_url = None  # Missing required URL
-        mock_settings.llm.local_model = None  # Missing required model
+        mock_settings.llm.chat_provider = "local"
+        mock_settings.llm.chat_model = None  # Missing required model
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
@@ -407,9 +412,10 @@ class TestProviderConfiguration:
         from pydantic import SecretStr
 
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         mock_settings.llm.fireworks_api_key = SecretStr("fw-test-123")
-        mock_settings.llm.fireworks_model = "deepseek-v3"
+        mock_settings.llm.chat_provider = "fireworks"
+        mock_settings.llm.chat_model = "deepseek-v3"
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
@@ -426,9 +432,10 @@ class TestProviderConfiguration:
         """The schema no longer carries a ``local`` timeout (#2983): an
         override is the one source of its ``T``, as for every provider."""
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         mock_settings.llm.local_url = "http://localhost:11434"
-        mock_settings.llm.local_model = "llama3.2"
+        mock_settings.llm.chat_provider = "local"
+        mock_settings.llm.chat_model = "llama3.2"
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {"local": 999}
@@ -446,9 +453,10 @@ class TestProviderConfiguration:
         from pydantic import SecretStr
 
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         mock_settings.llm.openai_api_key = SecretStr("sk-test-123")
-        mock_settings.llm.openai_model = "gpt-4o"
+        mock_settings.llm.chat_provider = "openai"
+        mock_settings.llm.chat_model = "gpt-4o"
         mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 45
@@ -524,23 +532,24 @@ class TestFallbackChain:
 
         # Arrange - Create mock settings with multiple providers configured
         mock_settings = Mock()
-        mock_settings.llm = Mock()
-        mock_settings.llm.provider = "fireworks"  # Primary provider
+        mock_settings.llm = _llm_mock()
+        mock_settings.llm.chat_provider = "fireworks"  # Primary provider
         mock_settings.llm.strict_provider_mode = False  # Enable fallbacks
 
         # Configure all providers with API keys
         mock_settings.llm.fireworks_api_key = SecretStr("fw-test-key-123")
-        mock_settings.llm.fireworks_model = (
+        mock_settings.llm.chat_model = (
             "accounts/fireworks/models/llama-v3p1-8b-instruct"
         )
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
 
         mock_settings.llm.openai_api_key = SecretStr("sk-openai-test-456")
-        mock_settings.llm.openai_model = "gpt-4o-mini"
         mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
 
         mock_settings.llm.local_url = "http://localhost:11434"
-        mock_settings.llm.local_model = "llama2:7b"
+        # local is built only for a role on it (#3436)
+        mock_settings.llm.knowledge_provider = "local"
+        mock_settings.llm.knowledge_model = "llama2:7b"
 
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
@@ -586,20 +595,19 @@ class TestFallbackChain:
         from pydantic import SecretStr
 
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         # Set provider as string directly, not as Mock with .value
-        mock_settings.llm.provider = "openai"
+        mock_settings.llm.chat_provider = "openai"
         mock_settings.llm.strict_provider_mode = False  # Enable fallbacks
         mock_settings.llm.fireworks_api_key = SecretStr("fw-test-123")
-        mock_settings.llm.fireworks_model = (
-            "accounts/fireworks/models/llama-v3p1-70b-instruct"
-        )
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
         mock_settings.llm.openai_api_key = None  # Primary provider unavailable
-        mock_settings.llm.openai_model = "gpt-4o"
+        mock_settings.llm.chat_model = "gpt-4o"
         mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
         mock_settings.llm.local_url = "http://localhost:11434"
-        mock_settings.llm.local_model = "llama2:7b"
+        # local is built only for a role on it (#3436)
+        mock_settings.llm.knowledge_provider = "local"
+        mock_settings.llm.knowledge_model = "llama2:7b"
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
@@ -731,23 +739,24 @@ class TestFallbackChain:
 
         # Arrange - Create mock settings with multiple providers
         mock_settings = Mock()
-        mock_settings.llm = Mock()
-        mock_settings.llm.provider = "fireworks"
+        mock_settings.llm = _llm_mock()
+        mock_settings.llm.chat_provider = "fireworks"
         mock_settings.llm.strict_provider_mode = False
 
         # Configure providers
         mock_settings.llm.fireworks_api_key = SecretStr("fw-test-key-123")
-        mock_settings.llm.fireworks_model = (
+        mock_settings.llm.chat_model = (
             "accounts/fireworks/models/llama-v3p1-8b-instruct"
         )
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
 
         mock_settings.llm.openai_api_key = SecretStr("sk-openai-test-456")
-        mock_settings.llm.openai_model = "gpt-4o-mini"
         mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
 
         mock_settings.llm.local_url = "http://localhost:11434"
-        mock_settings.llm.local_model = "llama2:7b"
+        # local is built only for a role on it (#3436)
+        mock_settings.llm.knowledge_provider = "local"
+        mock_settings.llm.knowledge_model = "llama2:7b"
 
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
@@ -976,20 +985,21 @@ class TestProviderHealthAndStatus:
         from pydantic import SecretStr
 
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         # Set provider as string directly, not as Mock with .value
-        mock_settings.llm.provider = "fireworks"
+        mock_settings.llm.chat_provider = "fireworks"
         mock_settings.llm.strict_provider_mode = False  # Enable fallbacks
         mock_settings.llm.fireworks_api_key = SecretStr("fw-test-123")
-        mock_settings.llm.fireworks_model = (
+        mock_settings.llm.chat_model = (
             "accounts/fireworks/models/llama-v3p1-70b-instruct"
         )
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
         mock_settings.llm.openai_api_key = SecretStr("sk-test-123")
-        mock_settings.llm.openai_model = "gpt-4o"
         mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
         mock_settings.llm.local_url = "http://localhost:11434"
-        mock_settings.llm.local_model = "llama2:7b"
+        # local is built only for a role on it (#3436)
+        mock_settings.llm.knowledge_provider = "local"
+        mock_settings.llm.knowledge_model = "llama2:7b"
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
@@ -1159,12 +1169,12 @@ class TestApiKeySecurity:
         from pydantic import SecretStr
 
         mock_settings = Mock()
-        mock_settings.llm = Mock()
+        mock_settings.llm = _llm_mock()
         # Set provider as string directly, not as Mock with .value
-        mock_settings.llm.provider = "fireworks"
+        mock_settings.llm.chat_provider = "fireworks"
         mock_settings.llm.strict_provider_mode = False
         mock_settings.llm.fireworks_api_key = SecretStr("fw-test-123")
-        mock_settings.llm.fireworks_model = (
+        mock_settings.llm.chat_model = (
             "accounts/fireworks/models/llama-v3p1-70b-instruct"
         )
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
@@ -1200,7 +1210,7 @@ class TestApiKeySecurity:
         for api_key_value, expected_value, description in test_cases:
             # Arrange - Create mock settings with test API key
             mock_settings = Mock()
-            mock_settings.llm = Mock()
+            mock_settings.llm = _llm_mock()
 
             # Handle empty string case
             if api_key_value == "":
@@ -1208,7 +1218,8 @@ class TestApiKeySecurity:
             else:
                 mock_settings.llm.openai_api_key = SecretStr(api_key_value)
 
-            mock_settings.llm.openai_model = "gpt-4o"
+            mock_settings.llm.chat_provider = "openai"
+            mock_settings.llm.chat_model = "gpt-4o"
             mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
             mock_settings.llm.max_retries = 3
             mock_settings.llm.request_timeout = 30
@@ -1420,22 +1431,20 @@ class TestErrorHandlingAndEdgeCases:
         """Test registry behavior when some providers fail to initialize."""
         # Mock settings with only openai API key
         mock_settings = Mock()
-        mock_settings.llm = Mock()
-        mock_settings.llm.provider = "fireworks"  # Primary provider
+        mock_settings.llm = _llm_mock()
+        mock_settings.llm.chat_provider = "fireworks"  # Primary provider
         mock_settings.llm.strict_provider_mode = False  # Allow fallbacks
         # Fireworks has no API key (will not be initialized)
         mock_settings.llm.fireworks_api_key = None
-        mock_settings.llm.fireworks_model = "test-model"
+        mock_settings.llm.chat_model = "test-model"
         mock_settings.llm.fireworks_base_url = "http://test.com"
         # OpenAI has API key (will be initialized)
         from pydantic import SecretStr
 
         mock_settings.llm.openai_api_key = SecretStr("sk-test-456")
-        mock_settings.llm.openai_model = "gpt-4o"
         mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
         # Local not configured
         mock_settings.llm.local_url = None
-        mock_settings.llm.local_model = None
         mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}

@@ -22,16 +22,19 @@ class TestLLMRouter:
     """Test suite for LLMRouter class."""
 
     @pytest.fixture
-    def router(self):
+    def router(self, monkeypatch):
         """Create LLMRouter instance."""
         from faultmaven.config.settings import reset_settings
 
-        # Set up test environment variables BEFORE resetting singletons
-        os.environ["FIREWORKS_API_KEY"] = "test-fireworks-key"
-        os.environ["OPENAI_API_KEY"] = "test-openai-key"
-        os.environ["GROQ_API_KEY"] = ""  # Disable groq for controlled testing
-        os.environ["CHAT_PROVIDER"] = "fireworks"
-        os.environ["STRICT_PROVIDER_MODE"] = "false"
+        # Set up test environment variables BEFORE resetting singletons; the
+        # chat model is fireworks' own, never one an earlier test left (a
+        # zero-config preset writes CHAT_MODEL for local).
+        monkeypatch.setenv("FIREWORKS_API_KEY", "test-fireworks-key")
+        monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+        monkeypatch.setenv("GROQ_API_KEY", "")  # Disable groq for controlled testing
+        monkeypatch.setenv("CHAT_PROVIDER", "fireworks")
+        monkeypatch.delenv("CHAT_MODEL", raising=False)
+        monkeypatch.setenv("STRICT_PROVIDER_MODE", "false")
 
         # Reset singletons to pick up new environment
         reset_settings()

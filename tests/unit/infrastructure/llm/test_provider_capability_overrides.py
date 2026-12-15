@@ -189,7 +189,7 @@ class TestOpenAIProviderOverride:
 
         The previous allow-list missed gpt-4.1, gpt-4.5, gpt-5.x, chatgpt-4o-latest,
         and the o1/o3 reasoning models — meaning recent operator configs (e.g.
-        OPENAI_MODEL=GPT-5.4 in the .env) silently downgraded to FUNCTION_CALLING
+        an OpenAI model of GPT-5.4 in the .env) silently downgraded to FUNCTION_CALLING
         instead of STRICT. After the audit, all of these match the indicator
         list and return STRICT.
         """

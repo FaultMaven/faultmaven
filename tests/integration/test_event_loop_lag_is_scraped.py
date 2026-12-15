@@ -120,8 +120,6 @@ def _boot(root: Path, exporter: str = "prometheus_http") -> dict:
         "GEMINI_API_KEY": "dummy-key-for-loop-lag-probe",
         "CLASSIFIER_PROVIDER": "gemini",
         "SYNTHESIS_PROVIDER": "gemini",
-        "MULTIMODAL_PROVIDER": "gemini",
-        "CODE_PROVIDER": "gemini",
         "DA_PROVIDER": "gemini",
         "KNOWLEDGE_PROVIDER": "gemini",
         "STRUCTURED_OUTPUT_PROVIDER": "gemini",

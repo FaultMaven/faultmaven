@@ -270,7 +270,7 @@ def test_fallback_refuses_a_conversation_before_any_completion_request(call_kwar
     assert "/v1/chat/completions" in str(error)
     assert "no such route, or no such model" in str(error)
     assert "LOCAL_LLM_URL" in str(error)
-    assert "LOCAL_LLM_MODEL" in str(error)
+    assert "CHAT_MODEL or <ROLE>_MODEL" in str(error)
     # The refusal is itself, not the two-format composite.
     assert "failed with both API formats" not in str(error)
     assert "/completion" not in [path for path, _ in seen]

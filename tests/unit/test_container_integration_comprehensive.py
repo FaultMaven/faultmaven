@@ -208,7 +208,7 @@ class TestContainerInitialization:
 
         # LLM provider comes from .env file (not environment override)
         # Verify it's one of the supported providers
-        assert container.settings.llm.provider.value in [
+        assert container.settings.llm.chat_provider.value in [
             "fireworks",
             "openai",
             "anthropic",

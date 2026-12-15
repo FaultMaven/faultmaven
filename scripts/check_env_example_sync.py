@@ -6,6 +6,8 @@ Standalone config contract (agreed design):
   - .env.example is its human-facing MIRROR: every variable it documents (as
     `KEY=value` or a commented `# KEY=value`) must show the SAME default.
   - No line names an LLM variable #3436 retired (startup refuses them).
+  - The CHAT model block shows each provider's model spec default
+    (faultmaven/config/llm_model_spec.toml) as "<provider> <model>".
   - This check fails CI / the commit on any divergence, so a default can be
     re-defined in one place without silent drift.
 
@@ -150,7 +152,7 @@ def parse_env_example(path: Path) -> list[tuple[int, str, str]]:
 def run_checks(
     env_example_path: Path = ROOT / ".env.example",
 ) -> tuple[list[str], int, int, list[str]]:
-    """Run all sync checks; return (errors, scalar_checked, model_checked, skipped)."""
+    """Run all sync checks; return (errors, scalar_checked, defaults_shown, skipped)."""
     defaults = collect_settings_defaults()
     rows = parse_env_example(env_example_path)
 
@@ -201,16 +203,36 @@ def run_checks(
 
     retired = retired_llm_variables({key: "x" for key in seen})
     errors.extend(f"{key} is retired: use {fix}" for key, fix in retired)
-    reg_checked = len(seen) - len(retired)
 
-    return errors, checked, reg_checked, skipped
+    # Fourth leg: the CHAT model block names each provider's default model as
+    # the model spec file has it (#3435), as "<provider> <model>".
+    from faultmaven.config.llm_model_spec import load_model_spec
+
+    prose = " ".join(
+        line.lstrip("#").strip()
+        for line in env_example_path.read_text().splitlines()
+        if line.startswith("#")
+    )
+    defaults_shown = 0
+    for name, provider in load_model_spec().providers.items():
+        if not provider.default_model:
+            continue
+        if f"{name} {provider.default_model}" in " ".join(prose.split()):
+            defaults_shown += 1
+        else:
+            errors.append(
+                f"the CHAT model block does not show {name}'s spec default "
+                f"{provider.default_model!r} as '{name} {provider.default_model}'"
+            )
+
+    return errors, checked, defaults_shown, skipped
 
 
 def main() -> int:
-    errors, checked, reg_checked, skipped = run_checks()
+    errors, checked, defaults_shown, skipped = run_checks()
     print(
-        f"checked {checked} scalar default(s) + {reg_checked} line(s) for retired "
-        f"variables; "
+        f"checked {checked} scalar default(s) + {defaults_shown} model spec "
+        f"default(s); "
         f"skipped {len(skipped)} (secret/None/complex); {len(errors)} problem(s)"
     )
     if errors:

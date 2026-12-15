@@ -470,7 +470,7 @@ def _resolve_chat_provider_name(llm_provider: "Any") -> str:
         return name
     chat = getattr(
         getattr(getattr(llm_provider, "settings", None), "llm", None),
-        "provider",
+        "chat_provider",
         None,
     )
     if chat is not None:
