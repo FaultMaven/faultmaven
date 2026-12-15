@@ -28,7 +28,7 @@ from faultmaven.core.investigation.llm_error_handler import LLMErrorHandler
 from faultmaven.core.investigation.milestone_engine.dependencies import (
     EngineDeps,
     resolve_da_target,
-    turn_da_target,
+    turn_routing,
 )
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.generation import (
@@ -572,7 +572,7 @@ class MilestoneEngine:
                 tracker.attribution_failed = True
                 investigation_turn = 0
                 warn_attribution_error(exc)
-            da_token = turn_da_target.set(resolve_da_target(self.deps))
+            routing_token = turn_routing.set({"da": resolve_da_target(self.deps)})
             token = active_token_tracker.set(tracker)
             # The turn's commit plan (#1882). Every site that used to commit
             # mid-turn adds to it instead; the caller commits it with the case.
@@ -598,7 +598,7 @@ class MilestoneEngine:
                 raise
             finally:
                 active_token_tracker.reset(token)
-                turn_da_target.reset(da_token)
+                turn_routing.reset(routing_token)
                 try:
                     logger.info(
                         "turn_token_spend",

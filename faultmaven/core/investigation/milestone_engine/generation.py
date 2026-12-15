@@ -21,7 +21,10 @@ from faultmaven.core.investigation.llm_error_handler import (
     is_output_truncation_error,
     is_truncated_json_error,
 )
-from faultmaven.core.investigation.milestone_engine.dependencies import da_target
+from faultmaven.core.investigation.milestone_engine.dependencies import (
+    da_target,
+    turn_routing,
+)
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     case_retrieval_scope,
@@ -1587,8 +1590,17 @@ class StructuredOutputGenerator:
         ``given_tools`` (the set every prompt names tools from) and
         the Layer-1 pre-check in ``_generate_structured_output_inner`` so the two
         cannot drift. Absent capability info → assume capable (the runtime path
-        then catches an actual failure and falls back).
+        then catches an actual failure and falls back). Asked once per turn
+        (``turn_routing``), so a reload between the two cannot split them.
         """
+        memo = turn_routing.get()
+        if memo is None:
+            return self._receiver_supports_tools()
+        if "supports" not in memo:
+            memo["supports"] = self._receiver_supports_tools()
+        return memo["supports"]
+
+    def _receiver_supports_tools(self) -> bool:
         provider, model = self._tool_receiver()
         supports = getattr(provider, "supports_tool_calling", None)
         if supports is None:

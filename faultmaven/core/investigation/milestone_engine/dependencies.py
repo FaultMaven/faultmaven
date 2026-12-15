@@ -28,7 +28,7 @@ class EngineDeps:
     investigation_tools: IAgentToolRegistry | None = None
     #: Resolves the dedicated DA provider and model from the installed settings
     #: and the live registry, ``(None, None)`` when the tool loop sends through
-    #: the router. Called once per turn (:data:`turn_da_target`), so a reload
+    #: the router. Called once per turn (:data:`turn_routing`), so a reload
     #: is seen by the next turn and never holds a provider across it (#3436).
     da_target: Optional[Callable[[], Tuple[Any, Optional[str]]]] = None
     sanitizer: Any | None = None
@@ -44,17 +44,17 @@ class EngineDeps:
     llm_error_handler: Any = None
 
 
-#: The turn's DA target, resolved once when ``process_turn`` starts: the
-#: prompt's tools and the loop's sends then agree though a reload lands mid-turn.
-turn_da_target: ContextVar[Optional[Tuple[Any, Optional[str]]]] = ContextVar(
-    "turn_da_target", default=None
-)
+#: The turn's routing, bound when ``process_turn`` starts: its DA target
+#: (``"da"``) and, once asked, its tool-calling verdict (``"supports"``). The
+#: prompt's tools, the pre-check and the loop's sends then agree though a reload
+#: lands mid-turn.
+turn_routing: ContextVar[Optional[dict]] = ContextVar("turn_routing", default=None)
 
 
 def da_target(deps: EngineDeps) -> Tuple[Any, Optional[str]]:
     """The turn's ``(da_provider, da_model)``; resolved now outside a turn."""
-    bound = turn_da_target.get()
-    return bound if bound is not None else resolve_da_target(deps)
+    bound = turn_routing.get()
+    return bound["da"] if bound is not None else resolve_da_target(deps)
 
 
 def resolve_da_target(deps: EngineDeps) -> Tuple[Any, Optional[str]]:

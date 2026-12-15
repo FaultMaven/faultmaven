@@ -9,7 +9,7 @@ stubbed): the second send carries the new route. Fake keys, no network.
 """
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -319,3 +319,213 @@ async def test_an_unbuilt_pin_is_judged_by_the_router(env):
     )
     assert engine.generator._da_provider_supports_tools() is False
     router.supports_tool_calling.assert_called_once_with(None)
+
+
+# --- the investigation sends (rows 8, 9) and the turn's tool verdict ----------
+
+
+def _answering_router():
+    """A router double answering the single shot and the tool loop alike."""
+    from tests.unit.core.investigation.test_milestone_engine_tool_loop import (
+        _make_schema_response,
+    )
+
+    router = MagicMock()
+    router.route = AsyncMock(
+        return_value=_make_schema_response(
+            {"agent_response": "ok", "next_action": "done", "state_updates": {}}
+        )
+    )
+    return router
+
+
+def _single_shot_router():
+    router = MagicMock()
+    router.route = AsyncMock(
+        return_value=LLMResponse(
+            content='{"agent_response": "ok", "state_updates": {}}',
+            confidence=0.9,
+            provider="test",
+            model="m",
+            tokens_used=0,
+            response_time_ms=0,
+        )
+    )
+    return router
+
+
+async def test_the_single_shot(env):
+    from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+    from tests.case_builders import make_case
+
+    router = _single_shot_router()
+    engine = MilestoneEngine(
+        llm_provider=router, repository=MagicMock(), investigation_tools=None
+    )
+
+    async def send():
+        await engine.generator.generate_structured_output(
+            "prompt",
+            InvestigationResponse_Diagnosis,
+            case=make_case(description="VM will not start"),
+            user_message="hi",
+            redaction_ctx=disabled_redaction(),
+        )
+        return _route(router.route.call_args.kwargs)
+
+    assert await send() == (None, None)  # unpinned: the chat chain answers
+    await _reload(env, STRUCTURED_OUTPUT_PROVIDER="anthropic")
+    assert await send() == ("anthropic", "claude-sonnet-4-6")
+
+
+async def _tool_loop(engine):
+    from tests.model_content import vetted
+    from tests.unit.core.investigation.test_milestone_engine_tool_loop import (
+        SampleResponse,
+    )
+
+    await engine.generator._tool_augmented_generate(
+        prompt=vetted("test"),
+        schema_model=SampleResponse,
+        investigation_tools=engine.generator.build_da_tool_schemas(),
+        tool_context=MagicMock(),
+        case=MagicMock(case_id="case_3436", evidence=[]),
+        redaction_ctx=disabled_redaction(),
+    )
+
+
+async def test_the_tool_loop_through_the_router(env):
+    from tests.unit.core.investigation.test_milestone_engine_tool_loop import (
+        _make_mock_registry,
+    )
+
+    router = _answering_router()
+    engine = MilestoneEngine(
+        llm_provider=router,
+        repository=MagicMock(),
+        investigation_tools=_make_mock_registry(),
+        da_target=resolve_da_target,
+    )
+
+    await _tool_loop(engine)
+    assert _route(router.route.call_args.kwargs) == (None, None)
+    await _reload(env, STRUCTURED_OUTPUT_PROVIDER="anthropic")
+    await _tool_loop(engine)
+    assert _route(router.route.call_args.kwargs) == ("anthropic", "claude-sonnet-4-6")
+
+
+async def test_a_da_pin_that_is_not_built_sends_through_the_router(env):
+    """A turn on a built DA provider sends to it; after a reload pins
+    ``DA_PROVIDER`` to a provider with no key, the next turn sends through the
+    router (the fall-through part b removes)."""
+    from faultmaven.infrastructure.llm.providers.openai_provider import (
+        OpenAIProvider,
+    )
+    from tests.unit.core.investigation.test_milestone_engine_tool_loop import (
+        _make_mock_registry,
+        _make_schema_response,
+    )
+
+    env.delenv("GROQ_API_KEY", raising=False)
+    await _reload(env, DA_PROVIDER="openai", OPENAI_DA_MODEL="o-da")
+    router = _answering_router()
+    engine = MilestoneEngine(
+        llm_provider=router,
+        repository=MagicMock(),
+        investigation_tools=_make_mock_registry(),
+        da_target=resolve_da_target,
+    )
+
+    async def impl(*_args, **_kwargs):
+        await _tool_loop(engine)
+        return {}
+
+    engine._process_turn_impl = impl
+    bodies: list = []
+
+    async def capture(self, headers, payload, effective_model):
+        bodies.append(payload)
+        return _make_schema_response({"agent_response": "ok", "next_action": "done"})
+
+    case = MagicMock(case_id="case_3436")
+    with patch.object(OpenAIProvider, "_post_chat_completion", capture):
+        await engine.process_turn(case, "hi", redaction_ctx=disabled_redaction())
+        assert [body["model"] for body in bodies] == ["o-da"]
+        router.route.assert_not_called()
+
+        await _reload(env, DA_PROVIDER="groq")
+        await engine.process_turn(case, "hi", redaction_ctx=disabled_redaction())
+    assert len(bodies) == 1
+    router.route.assert_called()
+
+
+def _pinned_router(capable: dict):
+    """A router whose registry built each pin named in ``capable``; it answers
+    the single shot."""
+    router = _single_shot_router()
+
+    def built(name):
+        if name not in capable:
+            return None
+        pin = MagicMock()
+        pin.supports_tool_calling = MagicMock(return_value=capable[name])
+        return pin
+
+    router.registry.get_provider = MagicMock(side_effect=built)
+    return router
+
+
+@pytest.mark.parametrize("first, then", [("anthropic", "groq"), ("groq", "anthropic")])
+async def test_a_reload_between_the_prompt_and_the_precheck(env, first, then):
+    """The turn keeps the verdict its prompt was built on. Named tools: the
+    loop runs, and the receiver's refusal rebuilds the prompt for no tools.
+    Named none: the turn stays single-shot on the prompt it built."""
+    from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
+    from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+    from faultmaven.exceptions import ToolCallingUnsupportedError
+    from tests.case_builders import make_case
+    from tests.unit.core.investigation.test_milestone_engine_tool_loop import (
+        _make_mock_registry,
+    )
+
+    await _reload(env, STRUCTURED_OUTPUT_PROVIDER=first)
+    engine = MilestoneEngine(
+        llm_provider=_pinned_router({"anthropic": True, "groq": False}),
+        repository=MagicMock(),
+        investigation_tools=_make_mock_registry(),
+    )
+    loop = AsyncMock(side_effect=ToolCallingUnsupportedError("refused"))
+    engine.generator._tool_augmented_generate = loop
+    rebuilt: list = []
+    named: list = []
+
+    async def impl(*_args, **_kwargs):
+        named.append(engine.generator.given_tools())
+        await _reload(env, STRUCTURED_OUTPUT_PROVIDER=then)
+        await engine.generator.generate_structured_output(
+            "prompt",
+            InvestigationResponse_Diagnosis,
+            investigation_tools=engine.generator.build_da_tool_schemas(),
+            tool_context=MagicMock(),
+            case=make_case(description="VM will not start"),
+            user_message="hi",
+            fallback_prompt_builder=lambda gathered: rebuilt.append(1) or "REBUILT",
+            redaction_ctx=disabled_redaction(),
+        )
+        return {}
+
+    engine._process_turn_impl = impl
+    await engine.process_turn(
+        MagicMock(case_id="case_3436"), "hi", redaction_ctx=disabled_redaction()
+    )
+
+    if first == "anthropic":
+        assert named[0] != NO_TOOLS
+        loop.assert_awaited_once()
+        assert rebuilt == [1]
+    else:
+        assert named[0] == NO_TOOLS
+        loop.assert_not_awaited()
+        assert rebuilt == []
+    # Outside a turn the verdict is the live one.
+    assert engine.generator._da_provider_supports_tools() is (then == "anthropic")

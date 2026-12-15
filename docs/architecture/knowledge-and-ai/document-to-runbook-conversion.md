@@ -474,7 +474,7 @@ The `ConversionService` sends with the knowledge role's route: its model, and
 response = await route_model_call(
     self._llm_router,
     messages=messages,
-    **resolve_role(self._settings.llm, "knowledge").route_kwargs(),
+    **knowledge_route().route_kwargs(),
     max_tokens=4096,
     temperature=0.3,  # Low temperature for structured compliance
 )
@@ -765,7 +765,7 @@ async def _analyze_document(
             temperature=0.2,
             response_format={"type": "json_object"},
             # Lands on KNOWLEDGE_PROVIDER when the operator set one.
-            **_knowledge_route_kwargs(settings),
+            **knowledge_route().route_kwargs(),
         )
 
     # A document with many failure modes can outgrow the budget; raise the cap

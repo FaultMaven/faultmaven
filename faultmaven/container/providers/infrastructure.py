@@ -97,6 +97,7 @@ def resolve_da_target() -> tuple[Any | None, str | None]:
 
     provider = get_registry().get_provider(route.provider)
     if provider and provider.is_available():
+        _UNAVAILABLE_DA_WARNED.discard(route.provider)  # warn again if it fails again
         return provider, route.model
 
     if route.provider not in _UNAVAILABLE_DA_WARNED:

@@ -86,15 +86,14 @@ a CI test.
 
 Drive `_analyze_document` (`conversion_service/pipeline.py`) over `documents/`
 and compare the mode counts to the table above. Note it needs the real settings
-and router (the call passes `**_knowledge_route_kwargs()`, the knowledge role's
-route from `resolve_role`), and the model-boundary redaction every
+and router (the call passes `**knowledge_route().route_kwargs()`, the knowledge
+role's route from `resolve_role`, read when it calls), and the model-boundary redaction every
 conversion call applies (#1901) — pass the deployment's sanitizer to send what
 production sends, or `None` to send the documents as written:
 
 ```python
 analysis = await _analyze_document(
     LLMRouter(),
-    get_settings(),
     path.read_text(),
     path.name,
     sanitizer=None,  # or the deployment's sanitizer
