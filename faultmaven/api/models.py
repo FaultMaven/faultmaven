@@ -251,6 +251,14 @@ class LLMRoleRouting(BaseModel):
             "calls fall back to fallback_chain"
         )
     )
+    model_listed: Optional[bool] = Field(
+        description=(
+            "The model is in its provider's list in the model spec file. "
+            "False: not listed on a closed catalogue. Null: no model, or an "
+            "open catalogue (azure, openrouter, local) that does not list it, "
+            "so nothing was checked"
+        )
+    )
 
 
 class LLMConfigResponse(BaseModel):

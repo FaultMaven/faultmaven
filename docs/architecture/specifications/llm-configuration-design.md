@@ -212,6 +212,12 @@ closed-catalogue rules below. The path is a setting, read when the settings
 are built: a process that builds no settings runs the packaged file, and a
 changed path or file takes a restart.
 
+**Unlisted models.** A role whose model its provider's closed catalogue does
+not list is reported, never refused: `model_listed` on its `role_routing` row
+is false, `llm_models_listed` on `GET /admin/config/status` names it, and
+startup warns once per provider and model. On an open catalogue a model is
+checked only when a spec file lists it.
+
 **Refusals.** A file that does not parse, names an unknown provider or field,
 gives a price row or dated change without `input` or `output`, uses a key that is not lower-case (model ids are lower-cased before they are
 matched; quote every key, since an unquoted `gpt-5.6-luna` is read as the key

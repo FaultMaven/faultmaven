@@ -45,6 +45,7 @@ _ENV_VARS = (
     "KNOWLEDGE_PROVIDER",
     "STRUCTURED_OUTPUT_PROVIDER",
     "GEMINI_MODEL",
+    "GEMINI_CHAT_MODEL",
     "GEMINI_CLASSIFIER_MODEL",
     "GEMINI_SYNTHESIS_MODEL",
     "OPENAI_MODEL",
@@ -141,6 +142,9 @@ class TestReportedValuesMatchTheRealGetters:
         # A per-task DA model with no DA_PROVIDER never reaches the wire, so
         # the role reports the anchor's base model (#2142).
         {"CHAT_PROVIDER": "openai", "OPENAI_DA_MODEL": "gpt-5.4-mini"},
+        # A chat per-task model is never sent: the registry builds the chat
+        # provider with its base model, so the chat row reports that.
+        {"CHAT_PROVIDER": "gemini", "GEMINI_CHAT_MODEL": "gemini-0-old"},
         # A role pinned to local while the anchor is not: local resolves its
         # model from LOCAL_LLM_MODEL and ignores per-task keys entirely.
         {
@@ -162,7 +166,7 @@ class TestReportedValuesMatchTheRealGetters:
         for role in LLM_MODEL_TASKS:
             if role == "chat":
                 expected_provider = llm.provider
-                expected_model = llm.get_model("chat")
+                expected_model = llm.get_base_model()
             else:
                 expected_provider = getattr(llm, f"get_{role}_provider")()
                 expected_model = getattr(llm, f"get_{role}_model")()

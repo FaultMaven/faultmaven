@@ -50,6 +50,12 @@ def validate_llm_configuration(settings: Any, *, advisories: bool = True) -> Non
         from faultmaven.config.thinking_off import warn_undelivered_thinking_off
 
         warn_undelivered_thinking_off(settings.llm, get_registry())
+        # Fifth advisory: a role whose model its closed catalogue does not
+        # list (#3435). Also reported on GET /admin/config/status as
+        # llm_models_listed.
+        from faultmaven.config.role_routing import warn_unlisted_models
+
+        warn_unlisted_models(settings.llm)
 
 
 def refuse_unusable_llm_configuration(settings: Any, registry: Any) -> None:

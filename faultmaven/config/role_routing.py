@@ -31,10 +31,14 @@ Pure and read-only: nothing here writes settings, and ``_ALLOWED_OVERRIDES``
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
-from typing import Collection, List, Mapping, Optional
+from typing import Collection, Dict, List, Mapping, Optional, Tuple
 
+from faultmaven.config.llm_model_spec import active_model_spec
 from faultmaven.config.settings import LLM_MODEL_TASKS, LLMProvider
+
+logger = logging.getLogger(__name__)
 
 #: The value came from the environment (``.env``, or the shipped default for
 #: that key). Same spelling as ``get_config_source_map`` uses, so one response
@@ -71,6 +75,7 @@ class ResolvedRole:
     provider_key: str
     model_key: str
     provider_initialized: bool
+    model_listed: Optional[bool]
 
     @property
     def inherited(self) -> bool:
@@ -95,6 +100,9 @@ def _resolve_model(
     and cannot write ``{provider}_{task}_model``, so a role holding a per-task
     value does not move when an admin changes that provider's model.
     ``{PROVIDER}_DA_MODEL`` applies only with ``DA_PROVIDER`` set (#2142).
+    The chat role reports its base model: the registry builds the chat
+    provider with it, and nothing sends ``{PROVIDER}_CHAT_MODEL``
+    (``LLMSettings.get_base_model``).
     """
     if provider == LLMProvider.LOCAL.value:
         # Local ignores per-task keys entirely (see _get_model_for_provider_and_task).
@@ -104,7 +112,7 @@ def _resolve_model(
         return (model, "LOCAL_LLM_MODEL", sources.get("local_model", SOURCE_ENV))
 
     per_task = getattr(llm, f"{provider}_{role}_model", None)
-    if role == "da" and llm.da_provider is None:
+    if role == _ANCHOR_ROLE or (role == "da" and llm.da_provider is None):
         per_task = None
     if per_task:
         # Per-task keys are not in _ALLOWED_OVERRIDES, so environment only.
@@ -116,6 +124,47 @@ def _resolve_model(
         return (base, base_key.upper(), sources.get(base_key, SOURCE_ENV))
 
     return ("", "", SOURCE_UNSET)
+
+
+def model_listed(provider: str, model: str) -> Optional[bool]:
+    """Whether *model* is in *provider*'s list in the model spec (#3435):
+    ``True`` listed; ``False`` not listed on a closed catalogue; ``None`` when
+    there is no model, or an open catalogue does not list it, so nothing was
+    checked. The exact id, after stripping whitespace."""
+    model = (model or "").strip()
+    provider_models = active_model_spec().providers.get(provider)
+    if not model or provider_models is None:
+        return None
+    if model in provider_models.models:
+        return True
+    return None if provider_models.open_catalogue else False
+
+
+def unlisted_models(llm) -> Dict[Tuple[str, str], List[str]]:
+    """Each (provider, model) a role runs that its closed catalogue does not
+    list, with the roles running it."""
+    found: Dict[Tuple[str, str], List[str]] = {}
+    for row in resolve_role_routing(llm):
+        if row.model_listed is False:
+            found.setdefault((row.provider, row.model), []).append(row.role)
+    return found
+
+
+def describe_unlisted(provider: str, model: str, roles: List[str]) -> str:
+    return f"{model} on {provider} ({', '.join(roles)})"
+
+
+def warn_unlisted_models(llm) -> None:
+    """Advisory startup check: one WARNING per unlisted (provider, model).
+    Never a refusal: a provider can serve a model the spec does not list."""
+    for (provider, model), roles in unlisted_models(llm).items():
+        logger.warning(
+            "Model %s is not in the provider's list in the model spec file: "
+            "the dashboard picker does not offer it, and its price and context "
+            "window may be unknown. List it in an operator spec file "
+            "(LLM_MODEL_SPEC_FILE), or choose a listed model.",
+            describe_unlisted(provider, model, roles),
+        )
 
 
 def resolve_role_routing(
@@ -176,6 +225,7 @@ def resolve_role_routing(
                 provider_key=provider_key,
                 model_key=model_key,
                 provider_initialized=provider in live,
+                model_listed=model_listed(provider, model),
             )
         )
 

@@ -4554,6 +4554,18 @@
             "title": "Model Key",
             "type": "string"
           },
+          "model_listed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model is in its provider's list in the model spec file. False: not listed on a closed catalogue. Null: no model, or an open catalogue (azure, openrouter, local) that does not list it, so nothing was checked",
+            "title": "Model Listed"
+          },
           "model_source": {
             "description": "Where the model came from: 'env-default', 'admin-override', or 'unset' (no model configured for this provider)",
             "title": "Model Source",
@@ -4593,7 +4605,8 @@
           "model_source",
           "provider_key",
           "model_key",
-          "provider_initialized"
+          "provider_initialized",
+          "model_listed"
         ],
         "title": "LLMRoleRouting",
         "type": "object"
@@ -8217,7 +8230,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "16.15.0"
+    "version": "16.16.0"
   },
   "openapi": "3.1.0",
   "paths": {

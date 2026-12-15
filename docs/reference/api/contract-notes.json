@@ -1,6 +1,12 @@
 {
-  "contractVersion": "16.15.0",
+  "contractVersion": "16.16.0",
   "entries": [
+    {
+      "body": "`model_listed` is a required, nullable boolean on `LLMRoleRouting`: true\nwhen the role's model is in its provider's list in the model spec file (the\npackaged file with any operator file over it), false when it is not and the\nprovider's catalogue is closed, null when the role has no model or the\nprovider is an open catalogue (azure, openrouter, local) that does not list\nit, so nothing was checked. The match is the exact id.\n\n`features.llm_models_listed` is one more key in the existing\n`Dict[str, FeatureStatus]`: true when no role reads false; its description\nnames each unlisted role, provider and model. MINOR because every client\nsurvives an added field and key.",
+      "level": "MINOR",
+      "title": "`GET /admin/llm/config` `role_routing` rows gain `model_listed`, and `GET /admin/config/status` reports `features.llm_models_listed` (#3435).",
+      "version": "16.16.0"
+    },
     {
       "body": "`hard_ceiling_tokens` is null, and `window_known` false, when the model's\ncontext window is unknown: no hard ceiling is then enforced on the first\nbuild. Whether the target is enough is read from the `faultmaven_prompt_*`\ncounters in Prometheus, not from this endpoint.",
       "level": "MINOR",
