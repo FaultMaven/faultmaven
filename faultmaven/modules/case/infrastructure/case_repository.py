@@ -109,19 +109,14 @@ class CaseRepository(ABC):
         this made. A minted id is a uuid4: it carries no ordering information,
         so using it to break a tie picks a WINNER AT RANDOM. Measured on a
         same-turn pair sharing a timestamp, it rendered the assistant's answer
-        before the user's question, where the partial order had been returning
-        them correctly.
+        before the user's question about half the time.
 
-        What actually orders a transcript is INSERTION order, and nothing in
-        the row records it. The SQL engines fall back to storage order for a
-        tie, which is insertion order in practice; Python's ``list.sort`` is
-        STABLE, so sorting on this key leaves tied rows in the order they were
-        appended. That is why the two agree, and why the key stops where it
-        does: a partial order that defers to insertion beats a total order
-        that overrules it.
-
-        A genuinely total AND correct order needs a monotonic sequence column
-        — see the follow-up issue. Until then this does not claim to be one.
+        Rows equal on ``(created_at, turn_number)`` are UNORDERED: no engine
+        promises an order for a tie (PostgreSQL returns one in whatever order
+        its plan produces), so no reader, test or caller may rely on one. No
+        writer produces a tie: each row is stamped at its own append
+        (``append_message_row``), and the appends of one turn are separated by
+        its model call.
 
         ``created_at`` is canonicalised rather than ``str()``-ed, because
         ``str(datetime)`` uses a SPACE separator that sorts before every
@@ -1505,9 +1500,8 @@ class InMemoryCaseRepository(CaseRepository):
 
         Sorted on a COPY: ``get`` hands back the stored object by reference
         and must not be mutated by a read, so the ordering lives here rather
-        than at ``save``. ``list.sorted`` is stable, so tied rows keep their
-        insertion order — which is what the SQL engines fall back to for a
-        tie, and what a transcript actually means.
+        than at ``save``. Tied rows are unordered, as on every backend
+        (``message_sort_key``).
         """
         case = self._cases.get(case_id)
         if not case:

@@ -19,8 +19,8 @@ from pathlib import Path
 import pytest
 
 #: The order every reader uses. NOT ``message_id``-terminated: a minted id is a
-#: uuid4 and breaks ties at random, which inverted same-turn exchanges. See
-#: ``CaseRepository.message_sort_key`` for why the order defers to insertion.
+#: uuid4 and orders nothing. A tie is unordered and no writer produces one: see
+#: ``CaseRepository.message_sort_key``.
 CANONICAL = "created_at ASC, turn_number ASC"
 
 _REPOS = Path(__file__).resolve().parents[3] / "faultmaven/modules/case/infrastructure"
@@ -99,10 +99,9 @@ def test_no_reader_adds_a_tiebreaker_beyond_the_canonical_pair():
 
     The concrete regression this exists for: ``message_id`` is a uuid4, so
     using it to break a tie orders at RANDOM. It rendered a same-turn exchange
-    assistant-before-user about half the time, where the partial order had been
-    deferring to insertion order and getting it right. Any other appended
-    column is suspect for the same reason — the thing that actually orders tied
-    rows is insertion, which no column here records.
+    assistant-before-user about half the time. No column here records the
+    order a tie was written in, so any other appended column is suspect for the
+    same reason.
     """
     allowed = {"created_at", "turn_number", "asc", "case_id"}
     offenders = []
@@ -120,6 +119,5 @@ def test_no_reader_adds_a_tiebreaker_beyond_the_canonical_pair():
                 )
     assert not offenders, (
         "case_messages readers must not order on anything beyond "
-        "(created_at, turn_number); ties belong to insertion order:\n  "
-        + "\n  ".join(offenders)
+        "(created_at, turn_number); a tie is unordered:\n  " + "\n  ".join(offenders)
     )

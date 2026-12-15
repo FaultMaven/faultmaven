@@ -1794,14 +1794,12 @@ class TestMessageReadOrderAgrees:
     **Why the order stops there.** An earlier revision added ``message_id`` as
     a final tiebreaker to make the order *total*. That was worse than the bug:
     a minted id is a uuid4, so it breaks ties AT RANDOM, and a same-turn pair
-    sharing a timestamp rendered assistant-before-user about half the time —
-    where the partial order had been returning them correctly, because the
-    engines fall back to storage (insertion) order for a tie.
+    sharing a timestamp rendered assistant-before-user about half the time.
 
-    Insertion order is what a transcript actually means, and no column records
-    it. So the key defers to it rather than overruling it, and the in-memory
-    double uses a STABLE sort to match. A genuinely total *and* correct order
-    needs a monotonic sequence column; that is filed, not faked here.
+    Rows equal on both keys are unordered on every backend, so these tests
+    assert only what the order promises: turn decides between rows sharing a
+    timestamp, and the rows of one turn come back as a set. No writer produces
+    a tie (``CaseRepository.message_sort_key``).
     """
 
     def _fresh_session(self, engine):
@@ -1839,15 +1837,18 @@ class TestMessageReadOrderAgrees:
     #: One timestamp for every row, so ``created_at`` decides nothing.
     SAME = "2026-06-13T10:15:30.123456+00:00"
 
-    #: A same-turn exchange whose ids sort AGAINST the conversation: the user
-    #: asks first but its id is higher. Any id-based tiebreaker inverts this
-    #: pair, which is exactly the regression an earlier revision shipped — and
-    #: which its tests could not see, because they had picked ids that happened
-    #: to agree with the intended order.
-    EXCHANGE = [
-        ("msg_zzz_user", "user", 1, "1. user asks"),
-        ("msg_aaa_asst", "assistant", 1, "2. assistant answers"),
+    #: Rows sharing a timestamp, appended in neither turn order nor id order.
+    CROSS_TURN = [
+        ("msg_ccc", "user", 2, "turn 2 first"),
+        ("msg_aaa", "user", 1, "turn 1"),
+        ("msg_bbb", "user", 2, "turn 2 second"),
     ]
+
+    @staticmethod
+    def _assert_turn_decides(contents):
+        """Turn 1 first; turn 2's tied pair after it, in no promised order."""
+        assert contents[0] == "turn 1", f"turn did not decide: {contents}"
+        assert sorted(contents[1:]) == ["turn 2 first", "turn 2 second"]
 
     def _seed(self, case, rows):
         for mid, role, turn, content in rows:
@@ -1861,27 +1862,6 @@ class TestMessageReadOrderAgrees:
                 }
             )
 
-    async def test_a_same_turn_exchange_keeps_its_conversational_order(
-        self, sqlite_session, sqlite_engine
-    ):
-        """The regression guard: the question must precede the answer.
-
-        Both rows share a turn and a timestamp, so only the fallback decides —
-        and the fallback must be insertion order, not the ids.
-        """
-        case_id = f"case_{uuid4().hex[:12]}"
-        case = self._case(case_id)
-        self._seed(case, self.EXCHANGE)
-        await self._repo(sqlite_session).save(case)
-
-        async with self._fresh_session(sqlite_engine) as other:
-            repo = self._repo(other)
-            via_get = [m["role"] for m in (await repo.get(case_id)).messages]
-            via_get_messages = [m["role"] for m in await repo.get_messages(case_id)]
-
-        assert via_get == ["user", "assistant"], f"inverted exchange: {via_get}"
-        assert via_get_messages == ["user", "assistant"]
-
     async def test_the_two_readers_agree_on_equal_timestamps(
         self, sqlite_session, sqlite_engine
     ):
@@ -1892,14 +1872,7 @@ class TestMessageReadOrderAgrees:
         """
         case_id = f"case_{uuid4().hex[:12]}"
         case = self._case(case_id)
-        self._seed(
-            case,
-            [
-                ("msg_ccc", "user", 2, "turn 2 first"),
-                ("msg_aaa", "user", 1, "turn 1"),
-                ("msg_bbb", "user", 2, "turn 2 second"),
-            ],
-        )
+        self._seed(case, self.CROSS_TURN)
         await self._repo(sqlite_session).save(case)
 
         async with self._fresh_session(sqlite_engine) as other:
@@ -1907,12 +1880,8 @@ class TestMessageReadOrderAgrees:
             via_get = [m["content"] for m in (await repo.get(case_id)).messages]
             via_get_messages = [m["content"] for m in await repo.get_messages(case_id)]
 
-        # Turn decides across turns; insertion decides within one.
-        expected = ["turn 1", "turn 2 first", "turn 2 second"]
-        assert via_get == expected
-        assert (
-            via_get_messages == expected
-        ), f"readers disagree: get()={via_get} get_messages()={via_get_messages}"
+        self._assert_turn_decides(via_get)
+        self._assert_turn_decides(via_get_messages)
 
     async def test_time_still_dominates_the_turn_number(
         self, sqlite_session, sqlite_engine
@@ -1961,7 +1930,7 @@ class TestMessageReadOrderAgrees:
         """
         case_id = f"case_{uuid4().hex[:12]}"
         case = self._case(case_id)
-        self._seed(case, self.EXCHANGE)
+        self._seed(case, self.CROSS_TURN)
         await self._repo(sqlite_session).save(case)
 
         async with self._fresh_session(sqlite_engine) as other:
@@ -1969,7 +1938,7 @@ class TestMessageReadOrderAgrees:
 
         mine = [c for c in listed if c.case_id == case_id]
         assert mine, "the case must appear in the list"
-        assert [m["role"] for m in mine[0].messages] == ["user", "assistant"]
+        self._assert_turn_decides([m["content"] for m in mine[0].messages])
 
     async def test_the_in_memory_double_agrees_and_does_not_reorder_the_caller(self):
         """The double must match the backends AND leave its argument alone.
@@ -1985,16 +1954,15 @@ class TestMessageReadOrderAgrees:
 
         repo = InMemoryCaseRepository()
         case = self._case(f"case_{uuid4().hex[:12]}")
-        self._seed(case, self.EXCHANGE)
+        self._seed(case, self.CROSS_TURN)
         appended = list(case.messages)
 
         await repo.save(case)
 
         assert case.messages == appended, "save must not reorder the caller's list"
-        assert [m["role"] for m in await repo.get_messages(case.case_id)] == [
-            "user",
-            "assistant",
-        ]
+        self._assert_turn_decides(
+            [m["content"] for m in await repo.get_messages(case.case_id)]
+        )
 
     async def test_the_in_memory_add_message_normalises_like_the_sql_ones(self):
         """Otherwise the double accepts a row the backends reject.
