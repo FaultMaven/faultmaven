@@ -65,6 +65,7 @@ def test_neither_flag_refuses_with_the_callers_own_sentence(capsys):
         ("faultmaven.cli.remove_org_member", "fm-remove-org-member"),
         ("faultmaven.cli.reassign_cases", "fm-reassign-cases"),
         ("faultmaven.cli.set_turn_cap", "fm-set-turn-cap"),
+        ("faultmaven.cli.llm_overrides", "fm-llm-overrides"),
     ],
 )
 def test_every_writing_command_uses_the_shared_guard(module, command):

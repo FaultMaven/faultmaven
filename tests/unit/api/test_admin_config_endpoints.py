@@ -1004,6 +1004,11 @@ class TestGetEnvConfigStatus:
             evidence=live_backends.local_chroma("evidence"),
         )
 
+        # Routing disagrees with settings (anthropic): the field reads routing.
+        registry = MagicMock()
+        registry.get_fallback_chain.return_value = ["fireworks", "openai"]
+        rate_limited_app.state.llm_provider = MagicMock(registry=registry)
+
         with patch(SETTINGS_PATCH, return_value=mock_settings):
             result = await get_env_config_status(
                 request=_request_for(rate_limited_app), current_user=mock_admin_user
@@ -1014,7 +1019,7 @@ class TestGetEnvConfigStatus:
         assert result.db_backend == "sqlite"
         assert result.session_storage == "fakeredis (inmemory)"
         assert result.vector_storage == "chromadb (persistent, split: kb + evidence)"
-        assert result.llm_provider == "anthropic"
+        assert result.llm_provider == "fireworks"
         assert result.pii_redaction_enabled is False
         assert result.rate_limit_enabled is True
         assert result.timestamp is not None

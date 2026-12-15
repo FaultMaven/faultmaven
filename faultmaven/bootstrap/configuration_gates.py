@@ -16,6 +16,11 @@ Two callers run :func:`validate_configuration`:
 What only a built client or a live server can tell (a Redis that does not
 answer, an unreachable database) is refused later, in composition; with several
 workers each one retries it, as it would retry a server that is not up yet.
+Under cloud the LLM configuration needs the database too, which holds the
+overrides that decide it: composition applies them and then runs
+``config/llm_gates.validate_llm_configuration``, and ``run_server`` asks
+composition for that verdict once, before it supervises children, so there an
+unreachable database stops the launcher too (#3434).
 """
 
 from __future__ import annotations
@@ -86,50 +91,12 @@ def validate_configuration(settings: Any, *, advisories: bool = True) -> None:
     resolve_pseudonym_key(settings)
 
     # Skipped in test environments (pytest / SKIP_SERVICE_CHECKS), which boot
-    # the app without real credentials.
-    if _is_test_environment(settings):
+    # the app without real credentials. Under cloud the stored overrides outrank
+    # the environment, and only the database holds them: composition asks once
+    # it has applied them (#3434).
+    if _is_test_environment(settings) or settings.is_cloud:
         return
 
-    from faultmaven.config.investigation_capability import (
-        validate_investigation_tooling,
-        validate_structured_output_capacity,
-        warn_best_effort_enforcement,
-    )
-    from faultmaven.config.llm_validation import validate_llm_provider_credentials
-    from faultmaven.infrastructure.llm.providers.registry import get_registry
+    from faultmaven.config.llm_gates import validate_llm_configuration
 
-    # An LLM provider explicitly chosen, with its credential. There is no
-    # default provider: a silent default would only fail later, mid-turn, with
-    # an opaque error.
-    validate_llm_provider_credentials(settings)
-
-    # The investigation route's model (resolve_investigation_route) can call
-    # tools: the engine
-    # needs them to gather evidence (search_file, deep_analysis), and
-    # concluding without reaching the evidence is the premature-conclusion
-    # failure we guarantee against. Explicit opt-out:
-    # ALLOW_TOOLLESS_INVESTIGATION (degraded/offline).
-    validate_investigation_tooling(settings, get_registry())
-
-    # Second capability axis: can the resolved structured-output model SERVE
-    # the engine's response schemas? A constrained-decoding backend can reject
-    # the larger stage schemas outright, and it does so only once a case
-    # reaches that stage -- so without this gate an incompatible model runs
-    # several turns of a live investigation and then fails every remaining
-    # turn. Fails open when capacity is unmeasured; no opt-out flag, because
-    # there is no degraded mode that still records investigation state.
-    validate_structured_output_capacity(settings, get_registry())
-
-    # Third, ADVISORY axis: schema-enforcement class per resolved role. Warns
-    # (never blocks) when investigation/chat resolve to a model whose response
-    # schemas are only requested in-prompt (BEST_EFFORT) -- the degraded-state
-    # failure is otherwise silent and discovered from broken investigations,
-    # not from boot. Classifier/synthesis roles are exempt by design.
-    if advisories:
-        warn_best_effort_enforcement(settings, get_registry())
-        # Fourth advisory: a role whose model a thinking-off request may not
-        # reach, because its control is unmeasured (#3238). Also reported on
-        # GET /admin/config/status as llm_thinking_off_delivered.
-        from faultmaven.config.thinking_off import warn_undelivered_thinking_off
-
-        warn_undelivered_thinking_off(settings.llm, get_registry())
+    validate_llm_configuration(settings, advisories=advisories)

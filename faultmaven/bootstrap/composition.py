@@ -232,6 +232,64 @@ def _refuse_built_per_process_stores(
     )
 
 
+async def judge_llm_configuration_once(settings: "FaultMavenSettings") -> None:
+    """The cloud LLM verdict for a launcher, before its workers start (#3434).
+
+    Refused only in each worker's composition, a configuration would have
+    uvicorn restart them forever. Closes the database engine it opened, whose
+    pool belongs to this call's event loop.
+    """
+    try:
+        await _finalize_llm_settings(settings, advisories=False)
+    finally:
+        await close_the_database()
+
+
+async def _finalize_llm_settings(
+    settings: "FaultMavenSettings", *, advisories: bool = True
+) -> Optional[int]:
+    """Apply the stored LLM overrides, then judge the result (cloud, #3434).
+
+    First in composition: the provider registry, and whatever else the
+    container builds from ``settings.llm``, must be built from the settings
+    this process routes by, and the LLM gates must judge those settings, not
+    the environment's. Standalone stores no overrides (``.env`` is its source of
+    truth), and its gates ran in ``validate_configuration``.
+
+    Returns the config version the overrides were read at, for the watcher.
+    """
+    if not settings.is_cloud:
+        logger.debug("Config overrides skipped (local mode — .env is source of truth)")
+        return None
+
+    from faultmaven.bootstrap.data_init import ensure_schema_current
+    from faultmaven.config.llm_config_overrides import apply_overrides_at_startup
+    from faultmaven.config.llm_gates import validate_llm_configuration
+
+    await ensure_schema_current()
+    config_version = None
+    try:
+        config_version = await apply_overrides_at_startup(settings)
+        logger.debug("✅ Config overrides applied (cloud mode)")
+    except Exception as e:
+        logger.warning(f"Could not apply LLM config overrides: {exception_log_name(e)}")
+        # Overrides outrank the environment, so a pod that cannot apply them
+        # serves another configuration: refused where the deployment must not
+        # degrade (#3003).
+        unbuilt_where_must_not_degrade("LLM config overrides", e, settings)
+    if not _is_test_environment(settings):
+        try:
+            validate_llm_configuration(settings, advisories=advisories)
+        except Exception:
+            logger.error(
+                "The LLM configuration, stored overrides applied, is refused. "
+                "Those outrank the environment: `fm-llm-overrides --show` lists "
+                "them, and `fm-llm-overrides --reset KEY --yes` removes one."
+            )
+            raise
+    return config_version
+
+
 async def _wire_composition_root(app: FastAPI, settings: "FaultMavenSettings") -> None:
     """Initialize the DI container and wire every service onto ``app.state``.
 
@@ -241,6 +299,8 @@ async def _wire_composition_root(app: FastAPI, settings: "FaultMavenSettings") -
     serving an API with whole service layers missing.
     """
     from faultmaven.container import container
+
+    config_version = await _finalize_llm_settings(settings)
 
     await container.initialize()
 
@@ -305,37 +365,16 @@ async def _wire_composition_root(app: FastAPI, settings: "FaultMavenSettings") -
         await bootstrap_application(container)
         logger.debug("✅ Application bootstrap complete")
 
-        # Apply config overrides from database (cloud mode only).
-        # Standalone uses .env as the sole source of truth.
-        is_cloud = settings.is_cloud
-        if is_cloud:
-            try:
-                from faultmaven.config.llm_config_overrides import (
-                    apply_overrides_to_settings,
-                    watch_config_version,
-                )
+        # Multi-replica propagation: a UI config write hot-reloads only the
+        # serving replica; this watcher reloads the others when the shared
+        # config version changes. Cancelled on shutdown. Cloud-only, as
+        # standalone has no DB overrides. Started once the container is built,
+        # so no reload swaps the settings under its construction.
+        if settings.is_cloud:
+            from faultmaven.config.llm_config_overrides import watch_config_version
 
-                await apply_overrides_to_settings(settings)
-                logger.debug("✅ Config overrides applied (cloud mode)")
-
-                # Multi-replica propagation: a UI config write hot-reloads
-                # only the serving replica; this watcher reloads the others
-                # when the shared config version changes. Cancelled on
-                # shutdown. Cloud-only — standalone has no DB overrides.
-                app.state.llm_config_watch_task = asyncio.create_task(
-                    watch_config_version()
-                )
-            except Exception as e:
-                logger.warning(
-                    f"Could not apply LLM config overrides: {exception_log_name(e)}"
-                )
-                # Overrides outrank the environment, so a pod that cannot
-                # apply them serves another configuration: refused where the
-                # deployment must not degrade (#3003).
-                unbuilt_where_must_not_degrade("LLM config overrides", e, settings)
-        else:
-            logger.debug(
-                "Config overrides skipped (local mode — .env is source of truth)"
+            app.state.llm_config_watch_task = asyncio.create_task(
+                watch_config_version(applied_version=config_version)
             )
     except Exception as e:
         logger.critical(

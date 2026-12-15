@@ -29,7 +29,9 @@ def test_run_passes_timeout_keep_alive(workers):
         # The configuration gates and the launcher migration have tests of their own.
         patch("faultmaven.bootstrap.configuration_gates.validate_configuration"),
     ):
-        get.return_value = SimpleNamespace(server=server, run_startup_migrations=False)
+        get.return_value = SimpleNamespace(
+            server=server, run_startup_migrations=False, is_cloud=False
+        )
         run_server()
     kwargs = run.call_args.kwargs
     assert kwargs["timeout_keep_alive"] == 90

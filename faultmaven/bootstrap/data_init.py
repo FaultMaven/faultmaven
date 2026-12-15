@@ -979,7 +979,25 @@ async def initialize_data_layer(container: Any) -> None:
     # converted runbooks live in the database (conversion_drafts.content,
     # knowledge_items.content), never there (#1950).
 
-    # Step 3: Run database migrations (only when this app owns its schema).
+    # Step 3: Bring the schema to head, or refuse one behind the models.
+    await ensure_schema_current()
+
+    # Step 4: Create default admin user if needed
+    # Moved to startup.py (Step 3) to ensure it runs after the default enterprise is created
+    # otherwise it fails with a foreign key constraint violation.
+
+    logger.info("Data layer initialization complete")
+
+
+async def ensure_schema_current() -> None:
+    """Run the startup migration where this app owns its schema, then refuse a
+    database that lacks what the models declare.
+
+    Idempotent: a database at head skips the migration. A cloud start calls it
+    before it reads the stored LLM overrides, whose table a first boot has yet
+    to create (#3434), and :func:`initialize_data_layer` calls it again.
+    """
+    # Run database migrations only when this app owns its schema.
     # When an external migration Job owns schema (the K8s deployment) the app
     # connects as a non-owner, no-DDL role, so a startup `alembic upgrade` that
     # needs DDL would be permission-denied and crash-loop the pod. Gate it on
@@ -999,9 +1017,3 @@ async def initialize_data_layer(container: Any) -> None:
     # On either branch the database must hold every table and column the models
     # declare; a database behind them is refused here, not at first use (#1514).
     await verify_schema_tables()
-
-    # Step 4: Create default admin user if needed
-    # Moved to startup.py (Step 3) to ensure it runs after the default enterprise is created
-    # otherwise it fails with a foreign key constraint violation.
-
-    logger.info("Data layer initialization complete")

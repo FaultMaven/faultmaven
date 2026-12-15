@@ -31,6 +31,7 @@ the function instead, which imports this module and not the app's module::
 run_server('faultmaven_cloud.main:app')"
 """
 
+import asyncio
 import re
 import sys
 from typing import Any
@@ -159,7 +160,8 @@ def _prepare_workers(settings: Any) -> None:
     that exits during startup forever, and whose reloader outlives its child.
     Then, for several workers, the startup migration runs once, so they do not
     race on a first boot; each worker's own run then finds the schema at head.
-    The reloader's one child migrates in its lifespan. With one process and no
+    Under cloud the LLM configuration is judged last, over the overrides the
+    database holds (#3434). The reloader's one child migrates in its lifespan. With one process and no
     reloader the lifespan does both, and its refusal stops uvicorn.
     """
     from faultmaven.bootstrap.configuration_gates import validate_configuration
@@ -185,6 +187,17 @@ def _prepare_workers(settings: Any) -> None:
         from faultmaven.bootstrap.data_init import migrate_before_workers
 
         migrate_before_workers()
+    if settings.is_cloud:
+        from faultmaven.bootstrap.composition import judge_llm_configuration_once
+
+        try:
+            asyncio.run(judge_llm_configuration_once(settings))
+        except Exception as error:
+            logger.error(
+                f"Cloud startup check failed: {exception_log_name(error)}",
+                exc_info=True,
+            )
+            sys.exit(STARTUP_FAILURE)
 
 
 if __name__ == "__main__":

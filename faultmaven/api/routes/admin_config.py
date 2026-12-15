@@ -243,7 +243,8 @@ async def update_llm_config(
     Raises:
         401 Unauthorized: No valid JWT token
         403 Forbidden: Standalone deployment (config is read-only)
-        422 Unprocessable Entity: Invalid provider name
+        422 Unprocessable Entity: Invalid provider name, or a configuration
+            the server would refuse to start with
         503 Service Unavailable: LLM provider not initialized
     """
     if not llm_provider:
@@ -264,6 +265,7 @@ async def update_llm_config(
 
     try:
         from faultmaven.config.llm_config_overrides import save_and_reload
+        from faultmaven.config.llm_gates import LLMConfigurationRefused
 
         registry = llm_provider.registry
         valid_names = registry.get_all_provider_names()
@@ -349,8 +351,12 @@ async def update_llm_config(
                 timestamp=datetime.now(timezone.utc),
             )
 
-        # Persist to DB and hot-reload
-        await save_and_reload(overrides, user_id=current_user.user_id)
+        # Persist to DB and hot-reload. What the next start would refuse is not
+        # stored (#3434).
+        try:
+            await save_and_reload(overrides, user_id=current_user.user_id)
+        except LLMConfigurationRefused as refusal:
+            raise HTTPException(status_code=422, detail=str(refusal)) from refusal
 
         # Mask API key names in response (don't reveal which key was set)
         safe_keys = [
@@ -1566,8 +1572,8 @@ async def get_env_config_status(
             session_storage=session_storage,
             session_ttl_seconds=session_ttl_seconds,
             vector_storage=vector_storage,
-            llm_provider=(
-                settings.llm.provider.value if settings.llm.provider else "not_set"
+            llm_provider=_routed_provider(
+                getattr(request.app.state, "llm_provider", None)
             ),
             pii_redaction_enabled=settings.protection.protection_enabled,
             rate_limit_enabled=_rate_limiting_installed(request.app),
@@ -1590,6 +1596,17 @@ async def get_env_config_status(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get configuration status",
         )
+
+
+def _routed_provider(llm_provider) -> str:
+    """The provider routing tries first, as ``GET /admin/llm/config`` reports it.
+
+    Read from the registry's chain, not from ``settings.llm.provider``, which
+    is only a claim about what routing was built from (#3434).
+    """
+    registry = getattr(llm_provider, "registry", None)
+    chain = registry.get_fallback_chain() if registry is not None else []
+    return chain[0] if chain else "not_set"
 
 
 def _check_has_api_key(settings, provider_name: str) -> bool:

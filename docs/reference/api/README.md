@@ -400,7 +400,8 @@ Returns:
 Raises:
     401 Unauthorized: No valid JWT token
     403 Forbidden: Standalone deployment (config is read-only)
-    422 Unprocessable Entity: Invalid provider name
+    422 Unprocessable Entity: Invalid provider name, or a configuration
+        the server would refuse to start with
     503 Service Unavailable: LLM provider not initialized
 
 **Tags:** `Admin - Configuration`
@@ -5689,7 +5690,7 @@ Read-only environment configuration status for dashboard display.
 - `deployment` (string, required) — 'standalone' or 'cloud' — from DEPLOYMENT_MODE (ADR-004)
 - `features` (object, optional) — Optional features and their configuration status
 - `knowledge_indexing` (object, required) — The KB indexing request window, and this process's indexing slot: how many encodes it holds and how long the running one has run.
-- `llm_provider` (string, required) — Primary LLM provider name
+- `llm_provider` (string, required) — The provider routing tries first: the head of the provider registry's fallback chain, the same value GET /admin/llm/config reports as primary_provider. `not_set` when the chain is empty.
 - `personal_tenant_limits` (object, required) — Effective values of the settings that bound self-service sign-up: whether an org-less SSO identity may provision a personal tenant, how many such tenants may be provisioned per hour deployment-wide, and how many investigation turns each one gets per UTC day.
 - `pii_redaction_enabled` (boolean, required)
 - `prompt_budget` (object, required) — The prompt budget a turn's first build is sized to: the configured and in-effect targets and the hard ceiling (#3411).
