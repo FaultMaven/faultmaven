@@ -598,8 +598,8 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
 
                     -- Case messages via a correlated subquery with an explicit
                     -- ORDER BY. Every reader of case_messages orders by
-                    -- (created_at, turn_number) and defers ties to insertion
-                    -- order; `tests/unit/architecture/
+                    -- (created_at, turn_number); a tie is unordered and no
+                    -- writer produces one (message_sort_key); `tests/unit/architecture/
                     -- test_message_read_order_is_uniform.py` enforces that
                     -- across all five, which is the relation a comment cannot
                     -- hold on its own (#1428). Do NOT add a message_id

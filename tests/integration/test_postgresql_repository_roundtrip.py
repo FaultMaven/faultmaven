@@ -1144,9 +1144,7 @@ async def test_search_state_is_a_where_clause_not_a_post_filter(pg_repo, tenant)
 
 
 @pytest.mark.asyncio
-async def test_message_read_order_agrees_and_defers_ties_to_insertion(
-    pg_repo, tenant, pg_engine
-):
+async def test_message_readers_order_by_time_then_turn(pg_repo, tenant, pg_engine):
     """The #1428 divergence, on the backend where it was measured.
 
     PostgreSQL reads messages two ways — ``get()`` aggregates them inside the
@@ -1158,11 +1156,9 @@ async def test_message_read_order_agrees_and_defers_ties_to_insertion(
     Ordering here is a real temporal comparison (``timestamptz``), not
     SQLite's text sort, so this half needs its own test.
 
-    Ties go to INSERTION order, and the fixture is built to prove it: the
-    same-turn pair is appended second-then-first by content, and the ids sort
-    AGAINST the conversation, so an id tiebreaker — which an earlier revision
-    of this change added — would flip them. It broke ties at random, since a
-    minted id is a uuid4.
+    Rows equal on both keys are unordered: PostgreSQL returns a tie in
+    whatever order its plan produces, so the same-turn pair is asserted as a
+    set. No writer produces a tie (``CaseRepository.message_sort_key``).
     """
     session = pg_repo.db
     enterprise_id = tenant.enterprise_id
@@ -1171,11 +1167,10 @@ async def test_message_read_order_agrees_and_defers_ties_to_insertion(
     case = _make_case(enterprise_id, user_id)
 
     same = "2026-06-13T10:15:30.123456+00:00"
-    # Appended OUT of turn order, which is what makes the missing tiebreaker
-    # observable: with only ``created_at`` all three tie and the engine returns
-    # them in insertion order, putting turn 2 ahead of turn 1. And the ids
-    # (aaa < bbb < zzz) disagree with both orders, so an id tiebreaker cannot
-    # satisfy the assertion either.
+    # Appended OUT of turn order, so a reader missing the ``turn_number`` key
+    # (all three then tie) can return turn 2 ahead of turn 1. A tiebreaker past
+    # the pair is the architecture test's to refuse
+    # (``test_message_read_order_is_uniform.py``).
     for mid, turn, content in [
         ("msg_bbb", 2, "2. turn 2 appended first"),
         ("msg_zzz", 1, "1. turn 1"),
@@ -1200,16 +1195,13 @@ async def test_message_read_order_agrees_and_defers_ties_to_insertion(
             m.get("content") for m in await repo.get_messages(case.case_id)
         ]
 
-    # Turn decides across turns; insertion decides within one.
-    expected = [
-        "1. turn 1",
-        "2. turn 2 appended first",
-        "3. turn 2 appended second",
-    ]
-    assert via_get == expected
-    assert (
-        via_get_messages == expected
-    ), f"readers disagree: get()={via_get} get_messages()={via_get_messages}"
+    # Turn decides between rows sharing a timestamp; the turn-2 pair is a tie.
+    for name, got in (("get()", via_get), ("get_messages()", via_get_messages)):
+        assert got[0] == "1. turn 1", f"{name}: turn did not decide: {got}"
+        assert sorted(got[1:]) == [
+            "2. turn 2 appended first",
+            "3. turn 2 appended second",
+        ], f"{name}: {got}"
 
 
 @pytest.mark.asyncio
