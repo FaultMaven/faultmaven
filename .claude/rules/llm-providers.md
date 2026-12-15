@@ -93,7 +93,11 @@ initialized (a role on an unbuilt provider is refused, never rerouted), and
 whether the model is in its provider's list in the model spec file
 (`model_listed`; a model a closed catalogue does not list is warned at startup
 and reported by `llm_models_listed` on `GET /admin/config/status`, never
-refused).
+refused there; a dashboard save that would add one to what the roles run is
+refused). Under cloud each role's pair can also be stored from the dashboard
+(`PUT /admin/llm/config` `roles`), outranking the environment: the save and
+reload semantics are in `docs/architecture/specifications/llm-configuration-design.md`
+§"Hot-reload flow".
 
 ## Structured output
 

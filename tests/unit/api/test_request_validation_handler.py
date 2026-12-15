@@ -548,7 +548,7 @@ def test_error_log_does_not_carry_the_request_body(auth_client, logs):
     """
     response = auth_client.put(
         "/admin/llm/config",
-        json={"api_key": SECRET_API_KEY, "fallback_chain": "openai,groq"},
+        json={"api_key": SECRET_API_KEY, "reset": "openai,groq"},
     )
 
     errors = _errors(response)
@@ -559,12 +559,12 @@ def test_error_log_does_not_carry_the_request_body(auth_client, logs):
     # #1048's deliberate behaviour is intact in the response: the *offending*
     # field's own value is still echoed. The log names it by place, kind and
     # length, never the value (#2890).
-    assert errors[0]["loc"] == ["body", "fallback_chain"]
+    assert errors[0]["loc"] == ["body", "reset"]
     assert errors[0]["input"] == "openai,groq"
     assert "openai,groq" not in logs.everything()
     assert getattr(logs.records[0], "validation_errors") == [
         {
-            "loc": ["body", "fallback_chain"],
+            "loc": ["body", "reset"],
             "type": "list_type",
             "msg": "Input should be a valid list",
             "input_len": 11,

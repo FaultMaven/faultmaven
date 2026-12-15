@@ -124,18 +124,6 @@ async def get_config_source_map(is_cloud: bool) -> tuple[dict[str, str], list[st
     return sources, retired_stored_keys(db_overrides)
 
 
-async def stored_chat_provider() -> str:
-    """The chat provider the store names, its row else the environment's: what
-    a save is judged against, which a lagging replica may not hold (#3436)."""
-    from faultmaven.config.settings import LLMSettings
-    from faultmaven.infrastructure.persistence.llm_config_repository import (
-        get_all_overrides,
-    )
-
-    stored = (await get_all_overrides()).get("chat_provider")
-    return stored or LLMSettings().chat_provider.value
-
-
 def apply_stored_rows(llm, stored: Mapping[str, str]) -> None:
     """Apply the stored rows to *llm* in place, each through the settings'
     own validation (#3436, R10).
@@ -244,27 +232,12 @@ async def apply_overrides_at_startup(settings) -> Optional[int]:
     return version
 
 
-def _refuse_what_startup_would(stored: dict[str, str]) -> None:
-    """Refuse *stored*, the overrides a save would leave stored, when the next
-    start would refuse them (#3434).
-
-    Stored overrides outrank the environment, so a refused configuration, once
-    stored, stops every later start, and with it the dashboard that could undo
-    it. Judged on settings and a registry of its own; nothing is installed.
-    Skipped where startup skips the gates (``SKIP_SERVICE_CHECKS``).
-
-    Raises:
-        LLMConfigurationRefused: with the applier's or the gate's reason.
-    """
-    refuse_candidate(candidate_settings(stored))
-
-
 def startup_refusal(stored: dict[str, str]) -> Optional[str]:
     """Why the next start would refuse *stored*, or ``None`` when it would not."""
     from faultmaven.config.llm_gates import LLMConfigurationRefused
 
     try:
-        _refuse_what_startup_would(stored)
+        refuse_candidate(candidate_settings(stored))
     except LLMConfigurationRefused as refusal:
         return str(refusal)
     return None
@@ -385,17 +358,56 @@ async def _aclose(redis) -> None:
         pass
 
 
+def _refuse_what_an_api_write_would_not(reset: Iterable[str]):
+    """The API write's check: each of *reset* is stored, startup would accept
+    what the write leaves (stored rows outrank the environment, so a refused
+    configuration once stored stops every later start, and the dashboard that
+    could undo it, #3434), and the write adds no unlisted (provider, model) on
+    a closed catalogue to what the roles run (R8), judged on the settings
+    before and after it, so a chat switch that strands a following role's
+    model is refused while a running unlisted model blocks nothing."""
+    from faultmaven.config.llm_gates import LLMConfigurationRefused
+    from faultmaven.config.role_routing import describe_unlisted, unlisted_models
+
+    def check(before: dict[str, str], after: dict[str, str]) -> None:
+        missing = sorted(set(reset) - set(before))
+        if missing:
+            raise LLMConfigurationRefused(f"Not stored: {', '.join(missing)}.")
+        candidate = candidate_settings(after)
+        refuse_candidate(candidate)
+        try:
+            was = unlisted_models(candidate_settings(before).llm)
+        except LLMConfigurationRefused:
+            was = {}
+        added = {
+            k: r for k, r in unlisted_models(candidate.llm).items() if k not in was
+        }
+        if added:
+            raise LLMConfigurationRefused(
+                "Not in the provider's list in the model spec file: "
+                + "; ".join(describe_unlisted(p, m, r) for (p, m), r in added.items())
+                + ". Choose a listed model, or list it in an operator spec file "
+                "(LLM_MODEL_SPEC_FILE)."
+            )
+
+    return check
+
+
 async def save_and_reload(
-    overrides: dict[str, str], user_id: str | None = None
-) -> Optional[str]:
-    """Persist overrides to DB and hot-reload the LLM configuration. Returns
-    why this replica refused the stored configuration, ``None`` when applied.
+    overrides: dict[str, str],
+    reset: Iterable[str] = (),
+    user_id: str | None = None,
+) -> tuple[Optional[str], list[str]]:
+    """Store *overrides* and remove *reset* (each with its role's stored model,
+    ``reset_closure``) in one judged write, then hot-reload. Returns why this
+    replica refused the stored configuration (``None`` when applied) and the
+    keys removed.
 
     This is the single entry point for config writes — API routes should
     call this instead of importing the repository directly.
 
-    A configuration the next start would refuse raises
-    ``LLMConfigurationRefused`` and stores nothing.
+    A write ``_refuse_what_an_api_write_would_not`` refuses raises
+    ``LLMConfigurationRefused`` and stores and removes nothing.
 
     Once the write lands, the shared Redis config version is bumped so every
     OTHER cloud replica's watcher (``watch_config_version``) observes the change
@@ -411,7 +423,14 @@ async def save_and_reload(
     )
 
     mark = _last_applied_version
-    await set_overrides(overrides, user_id=user_id, check=_refuse_what_startup_would)
+    remove = reset_closure(reset, STORABLE_KEYS)
+    before = await set_overrides(
+        overrides,
+        user_id=user_id,
+        check=_refuse_what_an_api_write_would_not(reset),
+        remove=remove,
+    )
+    removed = sorted(set(remove) & set(before) - set(overrides))
     refusal: Optional[str] = None
     reloaded = False
     try:
@@ -419,7 +438,7 @@ async def save_and_reload(
         reloaded = refusal is None
     finally:
         await asyncio.shield(_bump_config_version(reloaded, mark))
-    return refusal
+    return refusal, removed
 
 
 async def _bump_config_version(reloaded: bool, mark: Optional[int]) -> bool:

@@ -323,34 +323,17 @@ async def test_resetting_the_chat_provider_takes_its_model(cloud, capsys):
     assert "Removed chat_model, chat_provider" in capsys.readouterr().out
 
 
-async def test_saving_the_chat_provider_in_force_keeps_its_model(cloud):
-    """The dashboard's Save sends the provider in force: no switch, so the
-    stored model stays (#3436)."""
+async def test_a_saved_provider_without_a_model_clears_the_stored_model(cloud):
+    """The write is stateless (#3436, R10): a provider given alone stores the
+    role's model blank, whatever the replica or the store held."""
     await llm_config_repository.set_overrides({"chat_model": "gemini-3.5-flash"})
 
-    await _put(primary_provider="gemini")
+    await _put(roles={"chat": {"provider": "gemini"}})
 
     assert await llm_config_repository.get_all_overrides() == {
         "chat_provider": "gemini",
-        "chat_model": "gemini-3.5-flash",
+        "chat_model": "",
     }
-
-
-async def test_a_save_is_judged_against_the_store_not_a_lagging_replica(cloud):
-    """Another replica stored azure; this one has not reloaded and still holds
-    gemini. Its Save of azure is no switch, and a model saved for azure is the
-    chat model's (#3436)."""
-    stored = {"chat_provider": "azure", "chat_model": "gpt-6-luna-1"}
-    await llm_config_repository.set_overrides(stored)
-    assert get_settings().llm.chat_provider.value == "gemini"
-
-    await _put(primary_provider="azure")
-    assert await llm_config_repository.get_all_overrides() == stored
-
-    await _put(provider_name="azure", model="gpt-5.4-mini")
-    assert (await llm_config_repository.get_all_overrides())["chat_model"] == (
-        "gpt-5.4-mini"
-    )
 
 
 async def test_a_refused_configuration_can_be_taken_apart(cloud, capsys):
@@ -391,7 +374,7 @@ async def test_a_save_the_next_start_would_refuse_stores_nothing(cloud):
     installed = get_settings()
 
     with pytest.raises(HTTPException) as refused:
-        await _put(primary_provider="openai")
+        await _put(roles={"chat": {"provider": "openai"}})
 
     assert refused.value.status_code == 422
     assert "OPENAI_API_KEY" in refused.value.detail
@@ -408,12 +391,12 @@ async def test_a_local_chat_provider_is_saved_with_its_model_or_refused(
     monkeypatch.setenv("LOCAL_LLM_URL", "http://127.0.0.1:9/v1")
 
     with pytest.raises(HTTPException) as refused:
-        await _put(primary_provider="local")
+        await _put(roles={"chat": {"provider": "local"}})
     assert refused.value.status_code == 422
     assert "CHAT_PROVIDER=local requires CHAT_MODEL" in refused.value.detail
     assert await llm_config_repository.get_all_overrides() == {}
 
-    await _put(primary_provider="local", provider_name="local", model="llama3.2")
+    await _put(roles={"chat": {"provider": "local", "model": "llama3.2"}})
     assert await llm_config_repository.get_all_overrides() == {
         "chat_provider": "local",
         "chat_model": "llama3.2",
@@ -428,7 +411,7 @@ async def test_a_save_is_judged_over_the_overrides_already_stored(cloud):
         {"openai_api_key": "stored-key"}  # pragma: allowlist secret
     )
 
-    await _put(primary_provider="openai")
+    await _put(roles={"chat": {"provider": "openai"}})
 
     assert get_settings().llm.chat_provider.value == "openai"
 
@@ -444,7 +427,7 @@ async def test_a_tool_incapable_model_is_refused_at_the_save(cloud, monkeypatch)
     )
 
     with pytest.raises(HTTPException) as refused:
-        await _put(primary_provider="azure")
+        await _put(roles={"chat": {"provider": "azure"}})
 
     assert (refused.value.status_code, refused.value.detail) == (
         422,
@@ -455,7 +438,7 @@ async def test_a_tool_incapable_model_is_refused_at_the_save(cloud, monkeypatch)
 async def test_a_save_is_not_judged_where_startup_skips_the_gates(cloud, monkeypatch):
     monkeypatch.setenv("SKIP_SERVICE_CHECKS", "true")
 
-    await _put(primary_provider="openai")
+    await _put(roles={"chat": {"provider": "openai"}})
 
     assert await llm_config_repository.get_all_overrides() == {
         "chat_provider": "openai",

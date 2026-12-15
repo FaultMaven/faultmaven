@@ -1,6 +1,7 @@
 """Two overlapping dashboard saves cannot store what neither was checked for
 (#3434), on a real PostgreSQL: the serialization is an advisory lock, which
-SQLite has no counterpart of.
+SQLite has no counterpart of. A save that also removes keys (a reset, #3436)
+removes them under the same lock and the same check.
 
 Run locally::
 
@@ -29,15 +30,15 @@ pytestmark = [
     ),
 ]
 
-_A, _B = "test_3434_a", "test_3434_b"
+_A, _B, _C = "test_3434_a", "test_3434_b", "test_3434_c"
 
 
 class _Refused(Exception):
     pass
 
 
-def _not_both(stored: dict[str, str]) -> None:
-    if _A in stored and _B in stored:
+def _not_both(before: dict[str, str], after: dict[str, str]) -> None:
+    if _A in after and _B in after:
         raise _Refused
 
 
@@ -52,17 +53,20 @@ async def test_the_second_of_two_overlapping_saves_sees_the_first(monkeypatch):
         await commit(session)
 
     try:
-        await repository.delete_overrides([_A, _B])
+        await repository.delete_overrides([_A, _B, _C])
+        await repository.set_overrides({_C: "1"})
         monkeypatch.setattr(AsyncSession, "commit", slow_commit)
         results = await asyncio.gather(
             repository.set_overrides({_A: "1"}, check=_not_both),
-            repository.set_overrides({_B: "1"}, check=_not_both),
+            repository.set_overrides({_B: "1"}, check=_not_both, remove=[_C]),
             return_exceptions=True,
         )
-        stored = {_A, _B} & set(await repository.get_all_overrides())
+        stored = set(await repository.get_all_overrides())
 
-        assert sorted(type(r).__name__ for r in results) == ["NoneType", "_Refused"]
-        assert len(stored) == 1
+        assert sorted(type(r).__name__ for r in results) == ["_Refused", "dict"]
+        assert len({_A, _B} & stored) == 1
+        # The refused write removed nothing; the one that landed removed _C.
+        assert (_C in stored) == (_B not in stored)
     finally:
-        await repository.delete_overrides([_A, _B])
+        await repository.delete_overrides([_A, _B, _C])
         await database.close_database()

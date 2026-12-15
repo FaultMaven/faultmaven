@@ -56,8 +56,8 @@ async def test_save_and_reload_bumps_shared_version(fake_redis, monkeypatch):
         lambda: _coro(reloaded.append(True)),
     )
 
-    async def _fake_set_overrides(overrides, user_id=None, check=None):
-        return None
+    async def _fake_set_overrides(overrides, user_id=None, check=None, remove=()):
+        return {}
 
     # set_overrides is imported inside save_and_reload; patch at the source module.
     import faultmaven.infrastructure.persistence.llm_config_repository as repo
@@ -154,8 +154,8 @@ async def test_save_and_reload_warns_and_skips_bump_when_redis_unavailable(
 
     import faultmaven.infrastructure.persistence.llm_config_repository as repo
 
-    async def _fake_set_overrides(overrides, user_id=None, check=None):
-        return None
+    async def _fake_set_overrides(overrides, user_id=None, check=None, remove=()):
+        return {}
 
     monkeypatch.setattr(repo, "set_overrides", _fake_set_overrides)
     cfg._last_applied_version = 0  # the watcher's seed from the absent key

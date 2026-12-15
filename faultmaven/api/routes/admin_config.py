@@ -233,23 +233,19 @@ async def update_llm_config(
     current_user: AuthenticatedUser = Depends(require_platform_admin),
     llm_provider=Depends(get_llm_provider),
 ) -> LLMConfigUpdateResponse:
-    """Update LLM provider configuration.
+    """Update the stored LLM configuration (#3436).
 
-    Persists configuration changes to the database as overrides that take
-    precedence over environment variables. After saving, the settings
-    singleton and provider registry are reset so changes take effect
-    immediately without a restart.
-
-    Accepts partial updates — only provided fields are changed.
-
-    Returns:
-        LLMConfigUpdateResponse with list of updated keys
+    Stores each role's pair, strict mode and a provider's API key, and removes
+    the stored keys ``reset`` names, in one write judged as startup would
+    judge it (``save_and_reload``); then hot-reloads. Stored values outrank
+    the environment.
 
     Raises:
         401 Unauthorized: No valid JWT token
-        403 Forbidden: Standalone deployment (config is read-only)
-        422 Unprocessable Entity: Invalid provider name, or a configuration
-            the server would refuse to start with
+        403 Forbidden: Not a platform admin, or a standalone deployment
+            (config is read-only there; the detail names the variables)
+        422 Unprocessable Entity: An unknown field, role or provider; or a
+            write the server would refuse; nothing is stored or removed
         503 Service Unavailable: LLM provider not initialized
     """
     if not llm_provider:
@@ -258,126 +254,72 @@ async def update_llm_config(
             detail="LLM provider not initialized",
         )
 
-    # Standalone: config is read-only (managed via .env). Cloud manages config in the DB.
+    from faultmaven.config.llm_validation import api_key_field
+    from faultmaven.config.settings import LLM_ROLES
     from faultmaven.config.settings import get_settings as _get_settings
 
-    _settings = _get_settings()
-    if not _settings.is_cloud:
+    overrides: dict[str, str] = {}
+    for role, pair in request.roles.items():
+        if pair.provider is not None:
+            overrides[f"{role}_provider"] = pair.provider
+            overrides[f"{role}_model"] = pair.model or ""
+        if pair.model is not None:
+            overrides[f"{role}_model"] = pair.model
+    if request.strict_mode is not None:
+        overrides["strict_provider_mode"] = str(request.strict_mode).lower()
+    if request.provider_name is not None and request.api_key is not None:
+        mapping = api_key_field(request.provider_name)
+        key_field = mapping[0] if mapping else f"{request.provider_name}_api_key"
+        overrides[key_field] = request.api_key
+
+    # Standalone: config is read-only (managed via .env). Cloud manages config in the DB.
+    if not _get_settings().is_cloud:
+        named = sorted({key.upper() for key in [*overrides, *request.reset]})
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Configuration is read-only in standalone deployment. Edit the .env file and restart the server.",
+            detail="Configuration is read-only in standalone deployment. "
+            + (f"Set {', '.join(named)} in" if named else "Edit")
+            + " the .env file and restart the server.",
         )
 
     try:
-        from faultmaven.config.llm_config_overrides import (
-            save_and_reload,
-            stored_chat_provider,
-        )
-        from faultmaven.config.llm_gates import LLMConfigurationRefused
+        valid_names = llm_provider.registry.get_all_provider_names()
+        named_providers = {p.provider for p in request.roles.values() if p.provider}
+        if request.provider_name is not None:
+            named_providers.add(request.provider_name)
+        refusals = [
+            *(
+                f"Unknown role: '{r}'."
+                for r in sorted(set(request.roles) - set(LLM_ROLES))
+            ),
+            *(
+                f"Unknown provider: '{p}'."
+                for p in sorted(named_providers - set(valid_names))
+            ),
+        ]
+        if (request.provider_name is None) != (request.api_key is None):
+            refusals.append("provider_name and api_key are set together.")
+        both = sorted(set(overrides) & set(request.reset))
+        if both:
+            refusals.append(f"Both set and reset: {', '.join(both)}.")
+        if refusals:
+            raise HTTPException(status_code=422, detail=" ".join(refusals))
 
-        registry = llm_provider.registry
-        valid_names = registry.get_all_provider_names()
-        overrides: dict[str, str] = {}
-        chat_now = await stored_chat_provider()
-
-        # Validate and collect overrides
-        if request.primary_provider is not None:
-            if request.primary_provider not in valid_names:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Unknown provider: '{request.primary_provider}'. "
-                    f"Valid providers: {', '.join(valid_names)}",
-                )
-            # A provider switch also clears the stored chat model: a blank one
-            # is the new provider's default, where CHAT_MODEL from the
-            # environment would name the old provider's model (#3436).
-            overrides["chat_provider"] = request.primary_provider
-            if request.primary_provider != chat_now:
-                overrides["chat_model"] = ""
-
-        if request.api_key is not None and request.provider_name is not None:
-            if request.provider_name not in valid_names:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Unknown provider: '{request.provider_name}'",
-                )
-            # The settings field the provider's key lives in, from the
-            # registry — the same resolution the override applier and the
-            # startup gate use (AZURE_API_KEY -> azure_api_key).
-            from faultmaven.config.llm_validation import api_key_field
-
-            mapping = api_key_field(request.provider_name)
-            key_field = mapping[0] if mapping else f"{request.provider_name}_api_key"
-            overrides[key_field] = request.api_key
-
-        if request.model is not None and request.provider_name is not None:
-            if request.provider_name not in valid_names:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Unknown provider: '{request.provider_name}'",
-                )
-            chat_after = request.primary_provider or chat_now
-            if request.provider_name != chat_after:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"A model is set for '{request.provider_name}' only as "
-                        f"the chat provider's: a model belongs to a role, set "
-                        f"by <ROLE>_PROVIDER and <ROLE>_MODEL."
-                    ),
-                )
-
-            # Refuse a model that cannot serve the investigation engine's response
-            # schemas. The startup gate (validate_structured_output_capacity)
-            # covers boot, but this endpoint hot-reloads config afterwards, so
-            # without the same check here an operator can swap in a model the
-            # engine cannot drive and the deployment only discovers it several
-            # turns into the next live investigation. 422 at the point of change
-            # is the whole difference.
-            # Reached through the injected ``llm_provider`` (same ``registry``
-            # already used for ``valid_names`` above) rather than importing the
-            # provider registry directly — the API layer must not import from
-            # infrastructure, and a direct import trips the api-layer boundary
-            # test even though it satisfies the import-linter contracts.
-            provider_obj = None
-            try:
-                provider_obj = registry.get_provider(request.provider_name)
-            except Exception as exc:  # provider unavailable — cannot judge
-                logger.debug(
-                    "Skipping schema-capacity check for %s/%s: %s",
-                    request.provider_name,
-                    request.model,
-                    exception_log_name(exc),
-                )
-            probe = getattr(provider_obj, "supports_engine_response_schemas", None)
-            # Fails OPEN when capacity is unknown, matching the startup gate: an
-            # unmeasured model is never refused on speculation.
-            if probe is not None and not probe(request.model):
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"Model '{request.model}' cannot serve the investigation "
-                        f"engine's response schemas: it accepts small schemas and "
-                        f"rejects the larger per-stage ones, so investigations "
-                        f"would advance a few turns and then fail every remaining "
-                        f"turn. Choose a model with a larger constrained-decoding "
-                        f"budget."
-                    ),
-                )
-
-            overrides["chat_model"] = request.model
-
-        if not overrides:
+        if not overrides and not request.reset:
             return LLMConfigUpdateResponse(
                 updated_keys=[],
+                applied=True,
                 message="No changes requested",
                 timestamp=datetime.now(timezone.utc),
             )
 
-        # Persist to DB and hot-reload. What the next start would refuse is not
-        # stored (#3434).
+        from faultmaven.config.llm_config_overrides import save_and_reload
+        from faultmaven.config.llm_gates import LLMConfigurationRefused
+
         try:
-            not_applied = await save_and_reload(overrides, user_id=current_user.user_id)
+            not_applied, removed = await save_and_reload(
+                overrides, reset=request.reset, user_id=current_user.user_id
+            )
         except LLMConfigurationRefused as refusal:
             raise HTTPException(status_code=422, detail=str(refusal)) from refusal
 
@@ -393,6 +335,8 @@ async def update_llm_config(
 
         return LLMConfigUpdateResponse(
             updated_keys=safe_keys,
+            reset_keys=removed,
+            applied=not_applied is None,
             message=(
                 "Configuration updated and applied"
                 if not_applied is None

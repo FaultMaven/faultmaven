@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import ValidationError
 
 from faultmaven.api.models import LLMConfigUpdateRequest, LLMConnectionTestRequest
 from faultmaven.api.routes.admin_config import (
@@ -572,283 +573,179 @@ class TestUpdateLLMConfig:
         """PUT tests require cloud mode since standalone is read-only."""
         mock_settings.auth.auth_mode = "oauth"
         mock_settings.is_cloud = True
-        with (
-            patch(SETTINGS_PATCH, return_value=mock_settings),
-            patch(
-                "faultmaven.config.llm_config_overrides.stored_chat_provider",
-                new_callable=AsyncMock,
-                return_value=mock_settings.llm.chat_provider.value,
-            ),
-        ):
+        with patch(SETTINGS_PATCH, return_value=mock_settings):
             yield
 
-    @pytest.mark.asyncio
-    async def test_local_mode_returns_403(
-        self, mock_admin_user, mock_llm_provider, mock_settings
-    ):
-        """Standalone deployment rejects config writes with 403."""
-        mock_settings.auth.auth_mode = "local"
-        mock_settings.is_cloud = False  # override the class-level cloud fixture
-        request = LLMConfigUpdateRequest(primary_provider="fireworks")
-        with patch(SETTINGS_PATCH, return_value=mock_settings):
-            with pytest.raises(HTTPException) as exc_info:
-                await update_llm_config(
-                    request=request,
-                    current_user=mock_admin_user,
-                    llm_provider=mock_llm_provider,
-                )
-            assert exc_info.value.status_code == 403
-
-    @pytest.mark.asyncio
-    async def test_update_primary_provider(self, mock_admin_user, mock_llm_provider):
-        """Updating primary provider persists override and reloads."""
-        request = LLMConfigUpdateRequest(primary_provider="fireworks")
-
+    @pytest.fixture
+    def saved(self):
+        """The judged write, answering "applied" and removing nothing."""
         with patch(
             "faultmaven.config.llm_config_overrides.save_and_reload",
             new_callable=AsyncMock,
-            return_value=None,
-        ) as mock_set:
-            result = await update_llm_config(
-                request=request,
-                current_user=mock_admin_user,
-                llm_provider=mock_llm_provider,
-            )
+            return_value=(None, []),
+        ) as save:
+            yield save
 
-        assert result.updated_keys == ["chat_provider", "chat_model"]
-        assert result.message == "Configuration updated and applied"
-        mock_set.assert_called_once()
-        # The stored chat model is cleared: the new provider runs its default,
-        # never the old provider's CHAT_MODEL (#3436).
-        assert mock_set.call_args[0][0] == {
-            "chat_provider": "fireworks",
-            "chat_model": "",
+    @staticmethod
+    async def _put(llm_provider, user, **body):
+        return await update_llm_config(
+            request=LLMConfigUpdateRequest(**body),
+            current_user=user,
+            llm_provider=llm_provider,
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "body, named",
+        [
+            (
+                {"roles": {"classifier": {"provider": "gemini"}}},
+                "Set CLASSIFIER_MODEL, CLASSIFIER_PROVIDER in",
+            ),
+            ({"reset": ["strict_provider_mode"]}, "Set STRICT_PROVIDER_MODE in"),
+            ({"provider_name": "azure", "api_key": "k"}, "Set AZURE_API_KEY in"),
+            ({}, "Edit the .env file"),
+        ],
+    )
+    async def test_standalone_refuses_naming_the_variables(
+        self, mock_admin_user, mock_llm_provider, mock_settings, saved, body, named
+    ):
+        mock_settings.is_cloud = False
+        with pytest.raises(HTTPException) as exc_info:
+            await self._put(mock_llm_provider, mock_admin_user, **body)
+
+        assert exc_info.value.status_code == 403
+        assert named in exc_info.value.detail
+        saved.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_role_pair_and_strict_mode_are_stored(
+        self, mock_admin_user, mock_llm_provider, saved
+    ):
+        """A provider given alone stores a blank model (R10); a model alone is
+        stored alone; a blank provider is stored blank (follows chat)."""
+        result = await self._put(
+            mock_llm_provider,
+            mock_admin_user,
+            roles={
+                "classifier": {"provider": "gemini"},
+                "synthesis": {"model": "gemini-3.5-flash-lite"},
+                "da": {"provider": "", "model": "x"},
+            },
+            strict_mode=False,
+        )
+
+        assert saved.call_args.args[0] == {
+            "classifier_provider": "gemini",
+            "classifier_model": "",
+            "synthesis_model": "gemini-3.5-flash-lite",
+            "da_provider": "",
+            "da_model": "x",
+            "strict_provider_mode": "false",
         }
+        assert result.applied is True
+        assert result.message == "Configuration updated and applied"
+
+    @pytest.mark.asyncio
+    async def test_a_reset_is_passed_on_and_reported(
+        self, mock_admin_user, mock_llm_provider, saved
+    ):
+        saved.return_value = (None, ["classifier_model", "classifier_provider"])
+
+        result = await self._put(
+            mock_llm_provider, mock_admin_user, reset=["classifier_provider"]
+        )
+
+        assert saved.call_args.args[0] == {}
+        assert saved.call_args.kwargs["reset"] == ["classifier_provider"]
+        assert result.reset_keys == ["classifier_model", "classifier_provider"]
 
     @pytest.mark.asyncio
     async def test_a_save_this_replica_refused_says_it_is_not_applied(
-        self, mock_admin_user, mock_llm_provider
+        self, mock_admin_user, mock_llm_provider, saved
     ):
         """Stored, then refused by this replica's reload (#3436, R11): 200,
-        and the message says what serves."""
-        with patch(
-            "faultmaven.config.llm_config_overrides.save_and_reload",
-            new_callable=AsyncMock,
-            return_value="The stored chat_model is invalid",
-        ):
-            result = await update_llm_config(
-                request=LLMConfigUpdateRequest(primary_provider="fireworks"),
-                current_user=mock_admin_user,
-                llm_provider=mock_llm_provider,
-            )
+        ``applied`` false, and the message says why."""
+        saved.return_value = ("The stored chat_model is invalid", [])
 
+        result = await self._put(
+            mock_llm_provider, mock_admin_user, roles={"chat": {"model": "m"}}
+        )
+
+        assert result.applied is False
         assert result.message == (
             "Configuration stored; this replica did not apply it: "
             "The stored chat_model is invalid"
         )
 
     @pytest.mark.asyncio
-    async def test_update_api_key(self, mock_admin_user, mock_llm_provider):
+    async def test_update_api_key(self, mock_admin_user, mock_llm_provider, saved):
         """Updating an API key persists and masks the key name in response."""
-        request = LLMConfigUpdateRequest(
+        result = await self._put(
+            mock_llm_provider,
+            mock_admin_user,
             provider_name="anthropic",
-            api_key="sk-ant-new-key-123",
+            api_key="sk-ant-new-key-123",  # pragma: allowlist secret
         )
 
-        with patch(
-            "faultmaven.config.llm_config_overrides.save_and_reload",
-            new_callable=AsyncMock,
-            return_value=None,
-        ) as mock_set:
-            result = await update_llm_config(
-                request=request,
-                current_user=mock_admin_user,
-                llm_provider=mock_llm_provider,
-            )
-
-        assert "anthropic_api_key_updated" in result.updated_keys
-        # Verify the actual key was passed to set_overrides
-        call_args = mock_set.call_args
-        assert call_args[0][0]["anthropic_api_key"] == "sk-ant-new-key-123"
-
-    @pytest.mark.asyncio
-    async def test_incapable_model_rejected_with_422(
-        self, mock_admin_user, mock_llm_provider
-    ):
-        """A model that cannot serve the engine's response schemas is refused at
-        the point of change. The startup gate only covers boot; this endpoint
-        hot-reloads config afterwards, so without this check an operator could
-        swap in a model the engine cannot drive and the deployment would only find
-        out several turns into the next live investigation."""
-        request = LLMConfigUpdateRequest(
-            provider_name="anthropic", model="claude-3-haiku-20240307"
-        )
-        provider = MagicMock()
-        provider.supports_engine_response_schemas = MagicMock(return_value=False)
-
-        mock_llm_provider.registry.get_provider.return_value = provider
-
-        with patch(
-            "faultmaven.config.llm_config_overrides.save_and_reload",
-            new_callable=AsyncMock,
-            return_value=None,
-        ) as mock_set:
-            with pytest.raises(HTTPException) as exc_info:
-                await update_llm_config(
-                    request=request,
-                    current_user=mock_admin_user,
-                    llm_provider=mock_llm_provider,
-                )
-
-        assert exc_info.value.status_code == 422
-        assert "claude-3-haiku-20240307" in exc_info.value.detail
-        # Nothing persisted — the rejection happens before save_and_reload.
-        mock_set.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_capable_model_is_accepted(self, mock_admin_user, mock_llm_provider):
-        """The converse: a capable model still saves, so the guard cannot have
-        become a blanket refusal of model changes."""
-        request = LLMConfigUpdateRequest(
-            provider_name="anthropic", model="claude-sonnet-4-6"
-        )
-        provider = MagicMock()
-        provider.supports_engine_response_schemas = MagicMock(return_value=True)
-
-        mock_llm_provider.registry.get_provider.return_value = provider
-
-        with patch(
-            "faultmaven.config.llm_config_overrides.save_and_reload",
-            new_callable=AsyncMock,
-            return_value=None,
-        ) as mock_set:
-            result = await update_llm_config(
-                request=request,
-                current_user=mock_admin_user,
-                llm_provider=mock_llm_provider,
-            )
-
-        assert "chat_model" in result.updated_keys
-        assert mock_set.call_args[0][0]["chat_model"] == "claude-sonnet-4-6"
-
-    @pytest.mark.asyncio
-    async def test_model_change_allowed_when_capacity_unknown(
-        self, mock_admin_user, mock_llm_provider
-    ):
-        """Fails OPEN, matching the startup gate: a provider that does not report
-        capacity must not have its model changes refused on speculation."""
-        request = LLMConfigUpdateRequest(
-            provider_name="anthropic", model="claude-9-9-new"
-        )
-
-        # A provider object that does not report capacity at all.
-        mock_llm_provider.registry.get_provider.return_value = object()
-
-        with patch(
-            "faultmaven.config.llm_config_overrides.save_and_reload",
-            new_callable=AsyncMock,
-            return_value=None,
-        ) as mock_set:
-            result = await update_llm_config(
-                request=request,
-                current_user=mock_admin_user,
-                llm_provider=mock_llm_provider,
-            )
-
-        assert "chat_model" in result.updated_keys
-        mock_set.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_a_model_for_another_provider_is_refused(
-        self, mock_admin_user, mock_llm_provider
-    ):
-        """A model belongs to a role: the save sets the chat provider's only,
-        and names it CHAT_MODEL (#3436). Nothing is stored."""
-        request = LLMConfigUpdateRequest(
-            provider_name="gemini", model="gemini-3.5-flash"
-        )
-        with patch(
-            "faultmaven.config.llm_config_overrides.save_and_reload",
-            new_callable=AsyncMock,
-            return_value=None,
-        ) as mock_set:
-            with pytest.raises(HTTPException) as exc_info:
-                await update_llm_config(
-                    request=request,
-                    current_user=mock_admin_user,
-                    llm_provider=mock_llm_provider,
-                )
-        assert exc_info.value.status_code == 422
-        assert "a model belongs to a role" in exc_info.value.detail
-        mock_set.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_a_provider_switch_takes_a_model_of_the_new_provider(
-        self, mock_admin_user, mock_llm_provider
-    ):
-        """The chat provider the request leaves is what the model is judged
-        against: switching to gemini with a gemini model stores both."""
-        request = LLMConfigUpdateRequest(
-            primary_provider="gemini", provider_name="gemini", model="gemini-3.5-flash"
-        )
-        mock_llm_provider.registry.get_provider.return_value = object()
-        with patch(
-            "faultmaven.config.llm_config_overrides.save_and_reload",
-            new_callable=AsyncMock,
-            return_value=None,
-        ) as mock_set:
-            await update_llm_config(
-                request=request,
-                current_user=mock_admin_user,
-                llm_provider=mock_llm_provider,
-            )
-        assert mock_set.call_args[0][0] == {
-            "chat_provider": "gemini",
-            "chat_model": "gemini-3.5-flash",
+        assert result.updated_keys == ["anthropic_api_key_updated"]
+        assert saved.call_args.args[0] == {
+            "anthropic_api_key": "sk-ant-new-key-123"  # pragma: allowlist secret
         }
 
     @pytest.mark.asyncio
-    async def test_unknown_provider_returns_422(
-        self, mock_admin_user, mock_llm_provider
+    @pytest.mark.parametrize(
+        "body, says",
+        [
+            ({"roles": {"code": {"provider": "gemini"}}}, "Unknown role: 'code'"),
+            ({"roles": {"chat": {"provider": "nope"}}}, "Unknown provider: 'nope'"),
+            ({"provider_name": "nope", "api_key": "k"}, "Unknown provider: 'nope'"),
+            ({"provider_name": "gemini"}, "set together"),
+            ({"api_key": "k"}, "set together"),
+            (
+                {"roles": {"chat": {"model": "m"}}, "reset": ["chat_model"]},
+                "Both set and reset: chat_model",
+            ),
+        ],
+    )
+    async def test_a_malformed_write_is_refused_before_any_io(
+        self, mock_admin_user, mock_llm_provider, saved, body, says
     ):
-        """Unknown primary_provider returns 422."""
-        request = LLMConfigUpdateRequest(primary_provider="nonexistent")
-
         with pytest.raises(HTTPException) as exc_info:
-            await update_llm_config(
-                request=request,
-                current_user=mock_admin_user,
-                llm_provider=mock_llm_provider,
-            )
+            await self._put(mock_llm_provider, mock_admin_user, **body)
+
         assert exc_info.value.status_code == 422
+        assert says in exc_info.value.detail
+        saved.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"primary_provider": "gemini"},
+            {"fallback_chain": ["gemini"]},
+            {"provider_name": "gemini", "model": "gemini-3.5-flash"},
+            {"roles": {"chat": {"provider": "gemini", "api_key": "k"}}},
+        ],
+    )
+    def test_an_old_shape_body_is_refused_not_a_no_op(self, body):
+        """Unknown fields are refused: pydantic's default would read an old
+        body as empty and answer "No changes requested"."""
+        with pytest.raises(ValidationError, match="extra_forbidden|Extra inputs"):
+            LLMConfigUpdateRequest(**body)
 
     @pytest.mark.asyncio
     async def test_empty_update_returns_no_changes(
-        self, mock_admin_user, mock_llm_provider
+        self, mock_admin_user, mock_llm_provider, saved
     ):
-        """Empty request returns no-op response."""
-        request = LLMConfigUpdateRequest()
+        result = await self._put(mock_llm_provider, mock_admin_user)
 
-        result = await update_llm_config(
-            request=request,
-            current_user=mock_admin_user,
-            llm_provider=mock_llm_provider,
-        )
-
-        assert result.updated_keys == []
-        assert result.message == "No changes requested"
+        assert (result.updated_keys, result.message) == ([], "No changes requested")
+        saved.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_503_when_llm_not_available(self, mock_admin_user):
-        """Returns 503 when LLM provider is not initialized."""
-        request = LLMConfigUpdateRequest(primary_provider="anthropic")
-
         with pytest.raises(HTTPException) as exc_info:
-            await update_llm_config(
-                request=request,
-                current_user=mock_admin_user,
-                llm_provider=None,
-            )
+            await self._put(None, mock_admin_user, strict_mode=True)
         assert exc_info.value.status_code == 503
 
 
