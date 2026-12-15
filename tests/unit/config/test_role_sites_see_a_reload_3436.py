@@ -60,7 +60,9 @@ _ROLE_ENV = (
 
 @pytest.fixture
 def env(monkeypatch):
-    """Gemini anchor and its model, fake keys for three providers."""
+    """Gemini anchor and its model, fake keys for three providers. The LLM
+    gates are skipped, so a reload installs a pin they would refuse: what
+    these pin is each site's own refusal of it."""
     for var in _ROLE_ENV:
         monkeypatch.delenv(var, raising=False)
     for key, value in {
@@ -69,6 +71,7 @@ def env(monkeypatch):
         "OPENAI_API_KEY": "o-key-1",
         "ANTHROPIC_API_KEY": "a-key",
         "CHAT_MODEL": "gemini-3.8-flash",
+        "SKIP_SERVICE_CHECKS": "true",
     }.items():
         monkeypatch.setenv(key, value)
     reset_settings()

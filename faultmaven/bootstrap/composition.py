@@ -46,6 +46,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+_REFUSED_OVERRIDES = (
+    "The LLM configuration, stored overrides applied, is refused. Those "
+    "outrank the environment: `fm-llm-overrides --show` lists them, and "
+    "`fm-llm-overrides --reset KEY --yes` removes one."
+)
+
+
 def _is_test_environment(settings=None) -> bool:
     """Detect if we're running in a test environment (pytest or skip_service_checks)."""
     # Check for pytest in command line arguments
@@ -264,13 +271,20 @@ async def _finalize_llm_settings(
 
     from faultmaven.bootstrap.data_init import ensure_schema_current
     from faultmaven.config.llm_config_overrides import apply_overrides_at_startup
-    from faultmaven.config.llm_gates import validate_llm_configuration
+    from faultmaven.config.llm_gates import (
+        LLMConfigurationRefused,
+        validate_llm_configuration,
+    )
 
     await ensure_schema_current()
     config_version = None
     try:
         config_version = await apply_overrides_at_startup(settings)
         logger.debug("✅ Config overrides applied (cloud mode)")
+    except LLMConfigurationRefused:
+        # An invalid stored row: refused, never served past (#3436, R10).
+        logger.error(_REFUSED_OVERRIDES)
+        raise
     except Exception as e:
         logger.warning(f"Could not apply LLM config overrides: {exception_log_name(e)}")
         # Overrides outrank the environment, so a pod that cannot apply them
@@ -281,11 +295,7 @@ async def _finalize_llm_settings(
         try:
             validate_llm_configuration(settings, advisories=advisories)
         except Exception:
-            logger.error(
-                "The LLM configuration, stored overrides applied, is refused. "
-                "Those outrank the environment: `fm-llm-overrides --show` lists "
-                "them, and `fm-llm-overrides --reset KEY --yes` removes one."
-            )
+            logger.error(_REFUSED_OVERRIDES)
             raise
     return config_version
 

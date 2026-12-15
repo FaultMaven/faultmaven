@@ -1212,6 +1212,22 @@ class ProviderRegistry:
         provider = active_model_spec().providers.get(provider_name)
         return list(provider.models) if provider else []
 
+    @staticmethod
+    def get_model_choices_for(provider_name: str) -> dict:
+        """The provider's ``open_catalogue``, ``default_model`` and
+        ``role_defaults``, from the model spec: what a role editor offers
+        beside the picker list (empty for a provider the spec lacks)."""
+        from faultmaven.config.llm_model_spec import active_model_spec
+
+        provider = active_model_spec().providers.get(provider_name)
+        if provider is None:
+            return {}
+        return {
+            "open_catalogue": provider.open_catalogue,
+            "default_model": provider.default_model,
+            "role_defaults": dict(provider.role_defaults),
+        }
+
 
 # Global registry instance
 _registry = None

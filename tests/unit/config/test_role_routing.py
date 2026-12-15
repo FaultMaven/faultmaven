@@ -15,9 +15,8 @@ Pins:
      (``test_resolve_role_3436.py`` holds the pairs and the agreement);
   3. inheritance is distinguishable from a pin: an unset role reports
      `inherited` and the anchor's key, a set one reports its own key;
-  4. provenance follows the override map rather than a hardcoded "role keys
-     are never overridable", so the deferred write half of #1206 cannot make
-     this lie by being added to `_ALLOWED_OVERRIDES` alone;
+  4. provenance follows the override map: a stored role key (#3436, R9)
+     reports `admin-override`;
   5. a pin whose provider was never initialized is reported so — its calls
      are refused (#3436, R4), and startup refuses it first.
 """
@@ -145,7 +144,7 @@ class TestProvenance:
         assert rows["chat"].provider_key == "CHAT_PROVIDER"
 
     def test_anchor_override_is_reported_on_the_chat_row(self, clean_env):
-        """`apply_overrides_to_settings` writes the dashboard's
+        """`apply_stored_rows` writes the dashboard's
         `chat_provider` onto `settings.llm.chat_provider`, so the effective
         anchor is what resolves — and its provenance is published."""
         llm = LLMSettings()
@@ -175,13 +174,11 @@ class TestProvenance:
     def test_role_provenance_follows_the_allowlist_not_a_hardcoded_answer(
         self, clean_env
     ):
-        """No role key is in `_ALLOWED_OVERRIDES` today — the write half of
-        #1206 is deliberately deferred. When it lands, adding the key must be
-        enough: this reports whatever the provenance map says rather than
-        asserting role keys are environment-only."""
-        from faultmaven.config.llm_config_overrides import _ALLOWED_OVERRIDES
+        """A role key is storable (#3436, R9), and its row reports what the
+        provenance map says."""
+        from faultmaven.config.llm_config_overrides import STORABLE_KEYS
 
-        assert "classifier_provider" not in _ALLOWED_OVERRIDES
+        assert "classifier_provider" in STORABLE_KEYS
 
         clean_env.setenv("CLASSIFIER_PROVIDER", "gemini")
         rows = _rows(

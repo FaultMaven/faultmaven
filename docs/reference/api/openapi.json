@@ -4155,7 +4155,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Provenance per overridable setting key: 'admin-override' (set via the dashboard, stored in the DB) or 'env-default' (.env / seed). Always 'env-default' in standalone (no DB overrides).",
+            "description": "Provenance per storable setting key (each role's provider and model, strict_provider_mode, each provider's API key): 'admin-override' (a row is stored, a blank one included) or 'env-default' (.env / seed). Always 'env-default' in standalone (no DB overrides).",
             "title": "Config Sources",
             "type": "object"
           },
@@ -4182,8 +4182,16 @@
             "title": "Providers",
             "type": "object"
           },
+          "retired_stored_keys": {
+            "description": "Stored keys nothing applies (retired names, #3436): removable with fm-llm-overrides. Names only, never values; empty in standalone.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Retired Stored Keys",
+            "type": "array"
+          },
           "role_routing": {
-            "description": "Resolved (provider, model) per capability role, with provenance. Read-only: role routing is set in the environment and is not in the dashboard's override allowlist.",
+            "description": "Resolved (provider, model) per capability role, with provenance. A stored blank provider follows chat: its row reads 'inherited' while config_sources reports the key 'admin-override'.",
             "items": {
               "$ref": "#/components/schemas/LLMRoleRouting"
             },
@@ -4458,6 +4466,18 @@
             "title": "Connected",
             "type": "boolean"
           },
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model a role on this provider runs with none set",
+            "title": "Default Model"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -4499,6 +4519,20 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "open_catalogue": {
+            "default": false,
+            "description": "Any model name may be set for this provider, not only available_models (the model spec file, #3436)",
+            "title": "Open Catalogue",
+            "type": "boolean"
+          },
+          "role_defaults": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Per role, the model a role on this provider runs with none set, where it differs from default_model",
+            "title": "Role Defaults",
+            "type": "object"
           },
           "selected_model": {
             "anyOf": [
@@ -4592,7 +4626,7 @@
             "type": "string"
           },
           "role": {
-            "description": "Capability role: chat, multimodal, synthesis, classifier, code, da, knowledge, structured_output",
+            "description": "Capability role: chat, classifier, synthesis, knowledge, da, structured_output",
             "title": "Role",
             "type": "string"
           }
@@ -8230,7 +8264,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "17.0.0"
+    "version": "17.1.0"
   },
   "openapi": "3.1.0",
   "paths": {

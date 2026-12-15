@@ -308,15 +308,16 @@ class TestGetLLMConfig:
     async def test_config_sources_all_env_default_in_standalone(
         self, mock_admin_user, mock_llm_provider, mock_settings
     ):
-        """Standalone has no DB overrides: every overridable key is env-default."""
-        from faultmaven.config.llm_config_overrides import _ALLOWED_OVERRIDES
+        """Standalone has no DB overrides: every storable key is env-default."""
+        from faultmaven.config.llm_config_overrides import STORABLE_KEYS
 
         with patch(SETTINGS_PATCH, return_value=mock_settings):
             result = await get_llm_config(
                 current_user=mock_admin_user, llm_provider=mock_llm_provider
             )
 
-        assert set(result.config_sources) == set(_ALLOWED_OVERRIDES)
+        assert set(result.config_sources) == STORABLE_KEYS
+        assert result.retired_stored_keys == []
         assert all(v == "env-default" for v in result.config_sources.values())
 
     @pytest.mark.asyncio
@@ -525,14 +526,13 @@ class TestGetLLMConfig:
         assert rows["classifier"].model_source == "spec-default"
 
     @pytest.mark.asyncio
-    async def test_role_routing_is_read_only_in_standalone_and_cloud_alike(
+    async def test_role_routing_and_role_keys_are_reported_in_standalone(
         self, mock_admin_user, mock_llm_provider, mock_settings
     ):
-        """#1206's write half is deliberately deferred: role keys are not in
-        the override allowlist, so nothing on this surface can change them.
-        The read is offered in both deployments — standalone edits `.env` and
-        its PUT route 403s, which this does not touch."""
-        from faultmaven.config.llm_config_overrides import _ALLOWED_OVERRIDES
+        """The read is offered in both deployments, and every role's pair is
+        a storable key (#3436, R9) — standalone edits `.env` and its PUT
+        route 403s, which this does not touch."""
+        from faultmaven.config.llm_config_overrides import STORABLE_KEYS
 
         assert mock_settings.is_cloud is False
         with patch(SETTINGS_PATCH, return_value=mock_settings):
@@ -545,7 +545,8 @@ class TestGetLLMConfig:
         role_keys = {
             f"{role}_{half}" for role in LLM_ROLES[1:] for half in ("provider", "model")
         }
-        assert role_keys.isdisjoint(_ALLOWED_OVERRIDES)
+        assert role_keys <= STORABLE_KEYS
+        assert set(result.config_sources) == STORABLE_KEYS
 
     @pytest.mark.asyncio
     async def test_503_when_llm_not_available(self, mock_admin_user):
@@ -606,6 +607,7 @@ class TestUpdateLLMConfig:
         with patch(
             "faultmaven.config.llm_config_overrides.save_and_reload",
             new_callable=AsyncMock,
+            return_value=None,
         ) as mock_set:
             result = await update_llm_config(
                 request=request,
@@ -624,6 +626,28 @@ class TestUpdateLLMConfig:
         }
 
     @pytest.mark.asyncio
+    async def test_a_save_this_replica_refused_says_it_is_not_applied(
+        self, mock_admin_user, mock_llm_provider
+    ):
+        """Stored, then refused by this replica's reload (#3436, R11): 200,
+        and the message says what serves."""
+        with patch(
+            "faultmaven.config.llm_config_overrides.save_and_reload",
+            new_callable=AsyncMock,
+            return_value="The stored chat_model is invalid",
+        ):
+            result = await update_llm_config(
+                request=LLMConfigUpdateRequest(primary_provider="fireworks"),
+                current_user=mock_admin_user,
+                llm_provider=mock_llm_provider,
+            )
+
+        assert result.message == (
+            "Configuration stored; this replica did not apply it: "
+            "The stored chat_model is invalid"
+        )
+
+    @pytest.mark.asyncio
     async def test_update_api_key(self, mock_admin_user, mock_llm_provider):
         """Updating an API key persists and masks the key name in response."""
         request = LLMConfigUpdateRequest(
@@ -634,6 +658,7 @@ class TestUpdateLLMConfig:
         with patch(
             "faultmaven.config.llm_config_overrides.save_and_reload",
             new_callable=AsyncMock,
+            return_value=None,
         ) as mock_set:
             result = await update_llm_config(
                 request=request,
@@ -666,6 +691,7 @@ class TestUpdateLLMConfig:
         with patch(
             "faultmaven.config.llm_config_overrides.save_and_reload",
             new_callable=AsyncMock,
+            return_value=None,
         ) as mock_set:
             with pytest.raises(HTTPException) as exc_info:
                 await update_llm_config(
@@ -694,6 +720,7 @@ class TestUpdateLLMConfig:
         with patch(
             "faultmaven.config.llm_config_overrides.save_and_reload",
             new_callable=AsyncMock,
+            return_value=None,
         ) as mock_set:
             result = await update_llm_config(
                 request=request,
@@ -720,6 +747,7 @@ class TestUpdateLLMConfig:
         with patch(
             "faultmaven.config.llm_config_overrides.save_and_reload",
             new_callable=AsyncMock,
+            return_value=None,
         ) as mock_set:
             result = await update_llm_config(
                 request=request,
@@ -742,6 +770,7 @@ class TestUpdateLLMConfig:
         with patch(
             "faultmaven.config.llm_config_overrides.save_and_reload",
             new_callable=AsyncMock,
+            return_value=None,
         ) as mock_set:
             with pytest.raises(HTTPException) as exc_info:
                 await update_llm_config(
@@ -766,6 +795,7 @@ class TestUpdateLLMConfig:
         with patch(
             "faultmaven.config.llm_config_overrides.save_and_reload",
             new_callable=AsyncMock,
+            return_value=None,
         ) as mock_set:
             await update_llm_config(
                 request=request,
@@ -2255,6 +2285,10 @@ def _pure_settings_answer(feature: str, settings) -> bool:
         # trust it". It reports True on a process started without a launcher
         # that applies the set, whose clients never read that file.
         return bool(os.environ.get("TLS_EXTRA_CA_FILE"))
+    if feature == "llm_config_reload_applied":
+        # The obvious version: "a cloud deployment serves what it stores". It
+        # reports True on a replica whose reload refused the stored rows.
+        return getattr(settings, "is_cloud", None) is True
     if feature == "llm_thinking_off_delivered":
         # The obvious version: "the configured anchor model is in the
         # adapter's measured table". It reports True on a process whose
@@ -3113,6 +3147,18 @@ def _scenario_llm_adaptive_effort_measured(settings, app, monkeypatch, reality):
     )
 
 
+def _scenario_llm_config_reload_applied(settings, app, monkeypatch, reality):
+    """Whether this replica's last reload installed the stored configuration
+    (#3436, R11). The runtime fact withheld: a reload it refused."""
+    from datetime import datetime, timezone
+
+    from faultmaven.config import llm_config_overrides as cfg
+
+    settings.is_cloud = True
+    refused = cfg.RefusedReload("The stored x is invalid", datetime.now(timezone.utc))
+    monkeypatch.setattr(cfg, "_reload_refusal", None if reality else refused)
+
+
 FEATURE_SCENARIOS = {
     "debug_endpoints": _scenario_debug_endpoints,
     "kb_prefetch": _scenario_kb_prefetch,
@@ -3126,6 +3172,7 @@ FEATURE_SCENARIOS = {
     "tls_root_set": _scenario_tls_root_set,
     "llm_thinking_off_delivered": _scenario_llm_thinking_off_delivered,
     "llm_adaptive_effort_measured": _scenario_llm_adaptive_effort_measured,
+    "llm_config_reload_applied": _scenario_llm_config_reload_applied,
 }
 
 

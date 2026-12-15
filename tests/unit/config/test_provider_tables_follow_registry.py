@@ -129,8 +129,8 @@ def test_get_preset_info_reports_every_registry_provider():
 
 def test_the_override_allow_lists_name_every_providers_key_and_the_chat_pair():
     from faultmaven.config.llm_config_overrides import (
-        _ALLOWED_OVERRIDES,
         _API_KEY_FIELDS,
+        STORABLE_KEYS,
     )
     from faultmaven.config.llm_validation import api_key_field
 
@@ -139,5 +139,5 @@ def test_the_override_allow_lists_name_every_providers_key_and_the_chat_pair():
     # it when it stores an override — so the two cannot name different fields.
     assert _API_KEY_FIELDS == {api_key_field(n)[0] for n in keyed}
     assert {f"{n}_api_key" for n in keyed} == _API_KEY_FIELDS
-    assert {"chat_provider", "chat_model"} <= set(_ALLOWED_OVERRIDES)
-    assert _API_KEY_FIELDS <= set(_ALLOWED_OVERRIDES)
+    assert {"chat_provider", "chat_model"} <= STORABLE_KEYS
+    assert _API_KEY_FIELDS <= STORABLE_KEYS

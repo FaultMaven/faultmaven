@@ -151,6 +151,32 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="17.1.0",
+        level="MINOR",
+        title=(
+            "`GET /admin/llm/config` reports each provider's model choices and "
+            "the retired stored keys, every role's pair is a stored key, and "
+            "`GET /admin/config/status` reports "
+            "`features.llm_config_reload_applied` (#3436)."
+        ),
+        body=r"""Added fields and keys only. `LLMProviderDetail` gains `open_catalogue`
+(any model name may be set, not only `available_models`), `default_model`
+(what a role on the provider runs with none set, null where the provider has
+none) and `role_defaults` (per role, where that differs). `LLMConfigResponse`
+gains `retired_stored_keys`: the names, never the values, of stored rows under
+a retired key, which apply to nothing (empty in standalone). `config_sources`
+now carries all 22 storable keys: each role's `<role>_provider` and
+`<role>_model`, `strict_provider_mode` and each provider's API key; a role row
+whose stored provider is blank reads `provider_source: inherited` there and
+`admin-override` in `config_sources`. `features.llm_config_reload_applied` is
+one more key in the existing `Dict[str, FeatureStatus]`: false when this
+replica refused the stored configuration on its last reload and still serves
+the previous one, the description naming when and why. A `PUT
+/admin/llm/config` that this replica's reload refuses still answers 200, with
+the message "Configuration stored; this replica did not apply it: <reason>".
+MINOR because every client survives an added field and key.""",
+    ),
+    ContractChange(
         version="17.0.0",
         level="MAJOR",
         title=(

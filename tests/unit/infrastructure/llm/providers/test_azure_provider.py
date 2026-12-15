@@ -283,28 +283,25 @@ class TestDashboardOverride:
 
     def test_the_route_field_is_one_the_applier_accepts(self):
         from faultmaven.config.llm_config_overrides import (
-            _ALLOWED_OVERRIDES,
             _API_KEY_FIELDS,
+            STORABLE_KEYS,
         )
         from faultmaven.config.llm_validation import api_key_field
 
         field, env_name = api_key_field("azure")
         assert (field, env_name) == ("azure_api_key", "AZURE_API_KEY")
-        assert field in _ALLOWED_OVERRIDES and field in _API_KEY_FIELDS
+        assert field in STORABLE_KEYS and field in _API_KEY_FIELDS
 
-    async def test_a_stored_key_override_lands_on_the_settings(self, monkeypatch):
+    def test_a_stored_key_override_lands_on_the_settings(self, monkeypatch):
         from faultmaven.config import llm_config_overrides
-        from faultmaven.infrastructure.persistence import llm_config_repository
 
-        async def stored():
-            return {"azure_api_key": "from-dashboard"}
-
-        monkeypatch.setattr(llm_config_repository, "get_all_overrides", stored)
         for var in _AZURE_ENV:
             monkeypatch.delenv(var, raising=False)
         settings = NS(llm=LLMSettings())
 
-        await llm_config_overrides.apply_overrides_to_settings(settings)
+        llm_config_overrides.apply_stored_rows(
+            settings.llm, {"azure_api_key": "from-dashboard"}
+        )
 
         assert settings.llm.azure_api_key.get_secret_value() == ("from-dashboard")
 

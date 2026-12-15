@@ -49,24 +49,34 @@ _SUMMARY = (
 
 async def llm_overrides(*, reset: list[str] | None, dry_run: bool) -> int:
     """List the stored overrides, or remove ``reset``. Returns the exit code."""
-    from faultmaven.config.llm_config_overrides import reset_overrides, startup_refusal
+    from faultmaven.config.llm_config_overrides import (
+        reset_closure,
+        reset_overrides,
+        retired_stored_keys,
+        startup_refusal,
+    )
     from faultmaven.infrastructure.persistence.llm_config_repository import (
         get_all_overrides,
     )
 
     stored = await get_all_overrides()
+    retired = retired_stored_keys(stored)
     print(f"Stored LLM overrides: {len(stored)}")
     for key in sorted(stored):
-        print(f"  {key} = {'set' if key.endswith('_api_key') else stored[key]}")
+        value = "set" if key.endswith("_api_key") else stored[key]
+        note = "  (retired, applies to nothing)" if key in retired else ""
+        print(f"  {key} = {value}{note}")
     if reset is None:
+        refusal = startup_refusal(stored)
+        if refusal is not None:
+            print(f"\n⚠️  A start refuses this configuration: {refusal}")
         return 0
 
     missing = sorted(set(reset) - set(stored))
     if missing:
         print(f"\n❌ Not stored: {', '.join(missing)}. Nothing was removed.")
         return 1
-    paired = {"chat_model"} & set(stored) if "chat_provider" in reset else set()
-    keys = sorted(set(reset) | paired)
+    keys = reset_closure(reset, stored)
     refusal = startup_refusal({k: v for k, v in stored.items() if k not in keys})
     if refusal is not None:
         if startup_refusal(stored) is None:

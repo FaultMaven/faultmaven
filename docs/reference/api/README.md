@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 17.0.0
+**Version:** 17.1.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5954,12 +5954,13 @@ LLM configuration and provider status response.
 **Properties:**
 
 - `config_readonly` (boolean, required) — True in standalone mode (config managed via .env file)
-- `config_sources` (object, optional) — Provenance per overridable setting key: 'admin-override' (set via the dashboard, stored in the DB) or 'env-default' (.env / seed). Always 'env-default' in standalone (no DB overrides).
+- `config_sources` (object, optional) — Provenance per storable setting key (each role's provider and model, strict_provider_mode, each provider's API key): 'admin-override' (a row is stored, a blank one included) or 'env-default' (.env / seed). Always 'env-default' in standalone (no DB overrides).
 - `deployment` (string, required) — Deployment mode: 'standalone' or 'cloud'
 - `fallback_chain` (array, required)
 - `primary_provider` (string, required)
 - `providers` (object, required)
-- `role_routing` (array, optional) — Resolved (provider, model) per capability role, with provenance. Read-only: role routing is set in the environment and is not in the dashboard's override allowlist.
+- `retired_stored_keys` (array, optional) — Stored keys nothing applies (retired names, #3436): removable with fm-llm-overrides. Names only, never values; empty in standalone.
+- `role_routing` (array, optional) — Resolved (provider, model) per capability role, with provenance. A stored blank provider follows chat: its row reads 'inherited' while config_sources reports the key 'admin-override'.
 - `strict_mode` (boolean, required)
 - `timestamp` (string, required)
 
@@ -6042,6 +6043,7 @@ Individual LLM provider status for dashboard display.
 - `available_models` (array, optional) — Models the user can choose from for this provider
 - `avg_latency_ms` (number, optional)
 - `connected` (boolean, required) — Provider responded to last health check
+- `default_model` (object, optional) — The model a role on this provider runs with none set
 - `display_name` (string, required)
 - `enabled` (boolean, required) — Provider is initialized and in the fallback chain
 - `error_message` (object, optional)
@@ -6049,6 +6051,8 @@ Individual LLM provider status for dashboard display.
 - `health` (string, optional) — HEALTHY, DEGRADED, UNHEALTHY, or UNKNOWN
 - `models` (array, optional)
 - `name` (string, required)
+- `open_catalogue` (boolean, optional) — Any model name may be set for this provider, not only available_models (the model spec file, #3436)
+- `role_defaults` (object, optional) — Per role, the model a role on this provider runs with none set, where it differs from default_model
 - `selected_model` (object, optional) — Currently active model for this provider
 - `selected_model_priced` (object, optional) — Whether selected_model has a rate in the cost table. False means this provider's calls report $0 spend. None when no model is resolved yet (provider not initialized).
 - `state` (string, optional) — Provider lifecycle state: not_configured, configured, or active
@@ -6074,7 +6078,7 @@ omits load-bearing routing (#1206).
 - `provider_initialized` (boolean, required) — The named provider was built by the registry. False means its credential or configuration is missing: a sending role's calls are refused, never sent to another provider, and startup refuses it
 - `provider_key` (string, required) — Environment key carrying the provider decision, e.g. CLASSIFIER_PROVIDER
 - `provider_source` (string, required) — Where the provider came from: 'env-default' (this role's own key is set), 'admin-override' (dashboard-written), or 'inherited' (no role key — follows CHAT_PROVIDER and moves with it)
-- `role` (string, required) — Capability role: chat, multimodal, synthesis, classifier, code, da, knowledge, structured_output
+- `role` (string, required) — Capability role: chat, classifier, synthesis, knowledge, da, structured_output
 
 ---
 
