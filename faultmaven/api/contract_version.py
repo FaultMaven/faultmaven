@@ -170,7 +170,7 @@ now carries all 22 storable keys: each role's `<role>_provider` and
 whose stored provider is blank reads `provider_source: inherited` there and
 `admin-override` in `config_sources`. `features.llm_config_reload_applied` is
 one more key in the existing `Dict[str, FeatureStatus]`: false when this
-replica refused the stored configuration on its last reload and still serves
+replica's last reload was refused (a stored row or the environment) and it serves
 the previous one, the description naming when and why. A `PUT
 /admin/llm/config` that this replica's reload refuses still answers 200, with
 the message "Configuration stored; this replica did not apply it: <reason>".

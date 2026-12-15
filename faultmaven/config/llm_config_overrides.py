@@ -289,7 +289,7 @@ async def reset_overrides(keys: list[str]) -> bool:
 
 async def reload_llm_config() -> Optional[str]:
     """Hot-reload the LLM settings from the stored rows. Returns why they were
-    refused, ``None`` when installed or superseded.
+    refused, ``None`` when installed; superseded, the newer reload's verdict.
 
     The candidate is the installed settings with only their LLM settings
     rebuilt (environment plus rows), judged by startup's gates (R11, #3054):
@@ -320,12 +320,13 @@ async def reload_llm_config() -> Optional[str]:
 
     if generation <= _settled_generation:
         logger.debug("LLM config reload superseded by a newer reload")
-        return None
+        # The newer one's verdict is what serves: never "applied" over a refusal.
+        return _reload_refusal.reason if _reload_refusal else None
     _settled_generation = generation
     if reason is not None:
         _reload_refusal = RefusedReload(reason, datetime.now(timezone.utc))
         logger.warning(
-            "Refused the stored LLM configuration; this replica keeps the "
+            "Refused to reload the LLM configuration; this replica keeps the "
             "installed one. GET /admin/config/status "
             "(llm_config_reload_applied) names why."
         )

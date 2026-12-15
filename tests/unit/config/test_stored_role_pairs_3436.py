@@ -321,3 +321,29 @@ async def test_the_read_offers_each_providers_choices_and_every_key(
         )
     assert config.providers["azure"].open_catalogue is True
     assert config.providers["gemini"].role_defaults
+
+
+async def test_a_reload_superseded_by_a_refusal_is_not_reported_applied(
+    cloud, monkeypatch  # noqa: F811
+):
+    """A (acceptable rows) is in flight when B refuses: A reports B's verdict,
+    so the save that ran A is not told its configuration applies."""
+    reading, release = asyncio.Event(), asyncio.Event()
+
+    async def acceptable_rows():
+        reading.set()
+        await release.wait()
+        return {}
+
+    async def refused_rows():
+        return dict(_UNKEYED)
+
+    monkeypatch.setattr(llm_config_repository, "get_all_overrides", acceptable_rows)
+    older = asyncio.create_task(cfg.reload_llm_config())
+    await reading.wait()
+    monkeypatch.setattr(llm_config_repository, "get_all_overrides", refused_rows)
+    reason = await cfg.reload_llm_config()
+
+    release.set()
+
+    assert reason and await older == reason

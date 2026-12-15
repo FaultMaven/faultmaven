@@ -1385,14 +1385,16 @@ async def get_env_config_status(
             description=(
                 "This replica serves the stored LLM configuration."
                 if refused is None
-                else f"This replica refused the stored LLM configuration at "
+                else f"This replica refused to reload the LLM configuration at "
                 f"{refused.at.isoformat()} and still serves the previous one: "
                 f"{refused.reason}"
             ),
             config_hint=(
-                "Answered by the replica that served this request. Fix the "
-                "named setting from the dashboard, or remove it with "
-                "`fm-llm-overrides --reset KEY --yes`."
+                "Answered by the replica that served this request. Fix a named "
+                "stored setting from the dashboard, or remove it with "
+                "`fm-llm-overrides --reset KEY --yes`. A reason naming the "
+                "environment is fixed in the environment, then the replica "
+                "restarted."
             ),
         )
 
