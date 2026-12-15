@@ -177,7 +177,7 @@ class TestEstimateCostUsd:
     @pytest.mark.parametrize("model", ["gemini-3.7-flash", "gemini-3.8-flash"])
     def test_gemini_3_7_flash_standard_rate_applies_from_2027(self, model):
         # The introductory→standard switch is mechanized: _build_rates
-        # resolves _SCHEDULED_RATE_CHANGES against today's date, so a process
+        # resolves the spec's dated price changes against today's date, so a process
         # started in January 2027 prices at $1.50/$7.50 with no code edit —
         # and stays priced=True either way (the unpriced counter can't catch
         # a stale-but-present entry, which is why this is date-driven).
@@ -379,15 +379,6 @@ class TestPricingOverrides:
         finally:
             monkeypatch.delenv("LLM_PRICING_OVERRIDES", raising=False)
             reload_rates()
-
-    def test_default_rates_are_pure_literals(self):
-        # Guard against a rate accidentally becoming negative or non-numeric.
-        for provider, table in pricing.DEFAULT_RATES.items():
-            for model, rates in table.items():
-                for bucket in ("input", "output", "cache_read", "cache_write"):
-                    value = getattr(rates, bucket)
-                    assert isinstance(value, int | float), (provider, model, bucket)
-                    assert value >= 0.0, (provider, model, bucket)
 
 
 @pytest.mark.unit

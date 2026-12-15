@@ -15,9 +15,11 @@ paths:
 
 # LLM providers, structured output and the turn budget
 
-Loaded when LLM-facing code is touched. Two tests pin this file:
+Loaded when LLM-facing code is touched. Three tests pin this file:
 `tests/unit/infrastructure/llm/test_groq_model_defaults.py` (the Groq row of
-the provider table names the shipped default) and
+the provider table names the shipped default),
+`tests/unit/config/test_llm_model_spec_3435.py` (every row's default-model cell
+names the model spec file's default) and
 `tests/unit/architecture/test_llm_rules_pin_reasoning_intent_call_sites.py`
 (the `| Call site | Declares |` table and every "N call sites" count match the
 code, and the quoted `TOOLLESS_INFERENCE_OUTPUT_FLOOR` value matches
@@ -25,7 +27,7 @@ code, and the quoted `TOOLLESS_INFERENCE_OUTPUT_FLOOR` value matches
 
 ## Supported LLM Providers
 
-| Provider | Environment Variable | Models | Structured output | Notes |
+| Provider | Environment Variable | Default model | Structured output | Notes |
 |----------|---------------------|--------|-------------------|-------|
 | Anthropic | `ANTHROPIC_API_KEY` | claude-sonnet-4-6 | **FUNCTION_CALLING** | Schema tool forced where the model accepts forcing, otherwise `auto` plus an instruction naming it (per-model rule: `docs/reference/llm-model-capabilities.md` §"Anthropic request shape"); recommended for logic |
 | OpenAI | `OPENAI_API_KEY` | gpt-6-luna | **STRICT** (gpt-4o+) | Reasons by default: plain calls send `reasoning_effort: "none"` and tool calls force it (hard model constraint), while structured calls keep the `low` starvation floor — so `OPENAI_REASONING_EFFORT=none` is a no-op here (and warns per structured call) — leave it unset. A HIGHER value is NOT inert: it replaces the `"none"` shape default on plain calls. `gpt-5.6-luna` and `gpt-5.4-mini` remain supported. From gpt-5.6 on, a `cache_prompt` request gets a `prompt_cache_breakpoint` at `CACHE_BOUNDARY` (a refusal is remembered per model and re-sent without it), and cache writes are read into `cache_write_tokens` |
@@ -36,12 +38,13 @@ code, and the quoted `TOOLLESS_INFERENCE_OUTPUT_FLOOR` value matches
 | Cohere | `COHERE_API_KEY` | command-r-plus | BEST_EFFORT | Enterprise RAG (json_object only; not schema-enforced) |
 | OpenRouter | `OPENROUTER_API_KEY` | anthropic/claude-sonnet-4-6 | depends on routed model | Multi-model gateway (STRICT for `openai/*`, else FUNCTION_CALLING) |
 | Azure (AI Foundry) | `AZURE_API_KEY` + `AZURE_API_BASE` | gpt-6-luna-1 (a deployment of gpt-6-luna) | as OpenAI, read from the deployment name | The resource's OpenAI v1 route (`https://<resource>.services.ai.azure.com/openai/v1`), which Microsoft directs every Foundry deployment to, non-OpenAI models included, in place of the Model Inference `/models` endpoint: OpenAI's wire protocol inherited whole, bearer key, no `api-version`. `AZURE_API_BASE` takes the resource URL, its `/openai/v1` route or its `/models` URL (`v1_base_url` maps each to the v1 route). No default endpoint: every reader judges the provider by its `required_env_vars` through `config/settings.unset_llm_variables` (the gate, admin status and banner via `llm_validation.missing_required_vars`), so a key alone configures nothing — startup refuses it, the registry skips it, the admin status reads `not_configured`. Name the deployment after its model, or capability detection falls back to FUNCTION_CALLING. `OPENAI_REASONING_EFFORT` does not apply; the output floor uses the byte bound (the v1 surface also serves non-OpenAI models). A deployment can refuse a non-default `temperature` the same model takes from OpenAI (gpt-5.4-mini, measured 2026-11-10): the OpenAI adapter re-sends once without it on a rejection naming `temperature` and remembers the model per instance, as #510 does for the token-cap spelling |
-| Local (Ollama/vLLM) | `LOCAL_LLM_URL` | llama3.2, etc. | FUNCTION_CALLING (functionary/hermes on OpenAI-compatible transport only), else BEST_EFFORT | Private & offline. **The URL path picks the protocol** — bare host or `/v1` = OpenAI-compatible, `/api` = Ollama native — and one predicate (`resolve_local_transport`) decides both that dispatch and the capability answer, so they cannot disagree. Tool calling follows: assumed on the OpenAI-compatible path, unavailable on the `/api` (`/api/chat`) transport for any model. A call carrying `messages` is sent as a conversation on every local transport or refused before any request: Ollama native posts `/api/chat`; the raw llama.cpp `/completion` fallback takes one prompt, so it refuses a conversation with `CallShapeUnsupported` (non-retryable, naming `/v1/chat/completions`); the registry records no provider failure for it and tries the next provider (#2016). Never keyed on the hostname (#1356), so `http://ollama:11434/v1` is capable. `LOCAL_LLM_TOOL_CALLING=false` declares a stack built without tool support |
+| Local (Ollama/vLLM) | `LOCAL_LLM_URL` | none: `LOCAL_LLM_MODEL` names it | FUNCTION_CALLING (functionary/hermes on OpenAI-compatible transport only), else BEST_EFFORT | Private & offline. **The URL path picks the protocol** — bare host or `/v1` = OpenAI-compatible, `/api` = Ollama native — and one predicate (`resolve_local_transport`) decides both that dispatch and the capability answer, so they cannot disagree. Tool calling follows: assumed on the OpenAI-compatible path, unavailable on the `/api` (`/api/chat`) transport for any model. A call carrying `messages` is sent as a conversation on every local transport or refused before any request: Ollama native posts `/api/chat`; the raw llama.cpp `/completion` fallback takes one prompt, so it refuses a conversation with `CallShapeUnsupported` (non-retryable, naming `/v1/chat/completions`); the registry records no provider failure for it and tries the next provider (#2016). Never keyed on the hostname (#1356), so `http://ollama:11434/v1` is capable. `LOCAL_LLM_TOOL_CALLING=false` declares a stack built without tool support |
 
-The default chat model per provider is declared three times — `config/settings.py`,
-`infrastructure/llm/providers/registry.py` `default_model`, and `.env.example` — and
-`scripts/check_env_example_sync.py` enforces that they agree. Published rates for these
-models live in `infrastructure/llm/pricing.py`. Measured per-model behaviour is in
+Each provider's default model, picker list, prices and context windows are the model
+spec file's (`config/llm_model_spec.toml`; format:
+`docs/architecture/specifications/llm-configuration-design.md` §"The model spec file").
+The table's default-model column and `.env.example` show each default;
+`test_llm_model_spec_3435.py` and `scripts/check_env_example_sync.py` hold them to the file. Measured per-model behaviour is in
 `docs/reference/llm-model-capabilities.md`.
 
 ## Capability roles
@@ -538,9 +541,9 @@ reasoning path the caller sizes `max_tokens` above the floor itself.
 2. Merge leftover kwargs into the request body with **`self._merge_extra_kwargs(payload, kwargs, model=...)`**, never a hand-rolled `payload.update(kwargs)` — the router-level knobs (`ROUTER_LEVEL_KWARGS` in `providers/base.py`: `ROUTER_CONSUMED_KWARGS` = `case_id`, `conversion_id`, `bypass_cache`, `store_in_cache`, `provider_override`, `data_type`, never forwarded on a routed call; `FORWARDED_KNOB_KWARGS` = `cache_prompt`, `reasoning_intent`, `min_output_tokens`, forwarded and translated or popped by the provider) are not API fields, and a provider that merges them raw sends them as body fields and is rejected by any OpenAI-compatible endpoint — also on the direct-call path (`DA_PROVIDER`), where nothing upstream strips them (#2002). The DA tool loop therefore builds its direct-call kwargs without `case_id` and `provider_override` (router knobs a concrete provider never needs), and the discard is the provider-side defence behind it. Consume a knob (pop it) only if the provider actually translates it. A new `LLMRouter.route` keyword must be added to one of `ROUTER_CONSUMED_KWARGS`, `FORWARDED_KNOB_KWARGS` or `PROVIDER_API_KWARGS`; `test_router_knobs_never_reach_a_provider.py` pins the three constants to `route()`'s signature. The router forwards `response_format`, `tools`, `tool_choice` and `messages` as `None` on a call that did not set them, so an adapter tests their truthiness, never their presence (`"response_format" in kwargs` put `null` in three bodies and `format: "json"` on every Ollama call).
 3. Populate `stop_reason` via `normalize_stop_reason()`, or `choice_stop_reason()` for an OpenAI-shaped `choices[]` entry (see "Stop reasons and truncation") — `UNKNOWN` is the honest default, not `STOP`, and a refusal stated in the provider's own field is `CONTENT_FILTER` (#2694).
 4. Register in `infrastructure/llm/providers/registry.py`.
-5. Add config in `config/settings.py` and document it in `.env.example` (`scripts/check_env_example_sync.py` checks the three default-model declarations agree).
+5. Add config in `config/settings.py` and document it in `.env.example` (`scripts/check_env_example_sync.py` checks it shows the spec file's default model).
 6. Add tests in `tests/unit/infrastructure/` — `tests/unit/infrastructure/llm/test_router_knobs_never_reach_a_provider.py` derives its matrix from `PROVIDER_SCHEMA` (add the provider's response double to `_RESPONSE_BY_PROVIDER`), so a newly registered provider is checked for router-knob leaks automatically; `tests/unit/infrastructure/llm/providers/test_reasoning_intent.py` does the same for the reasoning knobs.
-7. Add a row to the provider table above (and a pricing entry in `infrastructure/llm/pricing.py` if the model is billed).
+7. Add a row to the provider table above, and the provider's models and prices to `config/llm_model_spec.toml`.
 
 Long-form guide: `docs/guides/adding-llm-providers.md`. Capability detection
 design: `docs/architecture/core-architecture/structured-output-capability-system.md`.

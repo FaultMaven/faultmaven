@@ -29,6 +29,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from faultmaven.config.llm_model_spec import load_model_spec
 from faultmaven.exceptions import (
     LLMErrorCategory,
     LLMException,
@@ -279,7 +280,7 @@ _SCHEMA_PROVIDERS = [
     pytest.param(
         schema["provider_class"],
         f"https://{name}.test.invalid/v1",
-        schema["default_model"],
+        load_model_spec().providers[name].default_model,
         id=name,
     )
     for name, schema in sorted(PROVIDER_SCHEMA.items())

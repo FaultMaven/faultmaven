@@ -47,6 +47,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from faultmaven.config.llm_model_spec import load_model_spec
 from faultmaven.exceptions import RawModelContentRefused
 from faultmaven.infrastructure.llm.dispatch import (
     send_to_model,
@@ -277,7 +278,7 @@ def _config(name, model, base_url):
 
 def _provider(target: Target):
     schema = PROVIDER_SCHEMA[target.provider]
-    model = "llama3" if target.provider == "local" else schema["default_model"]
+    model = load_model_spec().providers[target.provider].default_model or "llama3"
     return schema["provider_class"](
         _config(target.provider, model, target.base_url or schema["default_base_url"])
     )

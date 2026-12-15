@@ -5,10 +5,11 @@ Standalone config contract (agreed design):
   - settings.py Field(default=...) is the RUNTIME source of truth.
   - .env.example is its human-facing MIRROR: every variable it documents (as
     `KEY=value` or a commented `# KEY=value`) must show the SAME default.
-  - registry.py PROVIDER_SCHEMA[...].default_model is the per-provider model
-    fallback and must also equal the settings.py model default.
-  - All three therefore change together; this check fails CI / the commit on any
-    divergence, so a default can be re-defined in one place without silent drift.
+  - A provider's {PROVIDER}_MODEL default is the model spec file's
+    default_model (faultmaven/config/llm_model_spec.toml), and .env.example
+    must show it.
+  - This check fails CI / the commit on any divergence, so a default can be
+    re-defined in one place without silent drift.
 
 Scope (what is value-checked):
   - Scalar defaults only: str / int / float / bool / Enum.
@@ -151,7 +152,7 @@ def parse_env_example(path: Path) -> list[tuple[int, str, str]]:
 def run_checks(
     env_example_path: Path = ROOT / ".env.example",
 ) -> tuple[list[str], int, int, list[str]]:
-    """Run all sync checks; return (errors, scalar_checked, registry_checked, skipped)."""
+    """Run all sync checks; return (errors, scalar_checked, model_checked, skipped)."""
     defaults = collect_settings_defaults()
     rows = parse_env_example(env_example_path)
 
@@ -196,38 +197,36 @@ def run_checks(
         else:
             checked += 1
 
-    # Third leg: registry default_model per provider must also equal the
-    # settings.py default for that provider's model field, so settings.py,
-    # .env.example, AND the registry are all machine-enforced (not two-of-three).
-    # Best-effort: skip if the registry's provider deps can't be imported here.
-    reg_checked = 0
-    try:
-        from faultmaven.infrastructure.llm.providers import registry as _reg
+    # Third leg: each provider's {PROVIDER}_MODEL line shows the model spec
+    # file's default_model, the one owner of model defaults (#3435). The
+    # settings field defaults to None (filled from the spec), so the first leg
+    # skips these keys; a missing line fails here too.
+    from faultmaven.config.llm_model_spec import load_model_spec
 
-        llm_fields = settings_module.LLMSettings.model_fields
-        # Derive provider -> settings field from the registry's OWN model_var
-        # (e.g. "OPENAI_MODEL" -> openai_model) rather than a hardcoded parallel
-        # map, so a renamed/added provider can't silently drop out of this check.
-        # Providers with no scalar settings default (e.g. local, model_var
-        # LOCAL_LLM_MODEL -> local_model defaults None) are skipped.
-        for prov, schema in _reg.PROVIDER_SCHEMA.items():
-            model_var = schema.get("model_var")
-            field = model_var.lower() if model_var else None
-            if not field or field not in llm_fields:
-                continue
-            settings_default = llm_fields[field].default
-            if settings_default is None:
-                continue
-            reg_default = schema.get("default_model")
-            if reg_default != settings_default:
-                errors.append(
-                    f"registry PROVIDER_SCHEMA['{prov}'].default_model="
-                    f"{reg_default!r} != settings.{field}={settings_default!r}"
-                )
-            else:
-                reg_checked += 1
-    except Exception as exc:  # registry deps unavailable (e.g. minimal hook env)
-        skipped.append(f"registry default_model cross-check skipped ({exc})")
+    reg_checked = 0
+    expected_models = {
+        f"{name}_model".upper(): provider.default_model
+        for name, provider in load_model_spec().providers.items()
+        if provider.default_model
+    }
+    for key, model in expected_models.items():
+        if key not in defaults:
+            errors.append(f"model spec provider key {key} is not a settings field")
+        elif key not in seen:
+            errors.append(
+                f"{key} is missing from .env.example (spec default {model!r})"
+            )
+        elif seen[key] != model:
+            errors.append(
+                f"{key} drift — .env.example={seen[key]!r} but the model spec "
+                f"default_model={model!r}"
+            )
+        else:
+            reg_checked += 1
+    if not errors and reg_checked != len(expected_models):
+        errors.append(
+            f"checked {reg_checked} model default(s) of {len(expected_models)}"
+        )
 
     return errors, checked, reg_checked, skipped
 
@@ -235,7 +234,7 @@ def run_checks(
 def main() -> int:
     errors, checked, reg_checked, skipped = run_checks()
     print(
-        f"checked {checked} scalar default(s) + {reg_checked} registry default_model(s); "
+        f"checked {checked} scalar default(s) + {reg_checked} model spec default(s); "
         f"skipped {len(skipped)} (secret/None/complex); {len(errors)} problem(s)"
     )
     if errors:

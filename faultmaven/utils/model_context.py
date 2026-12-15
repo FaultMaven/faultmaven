@@ -17,15 +17,19 @@ authority anyone must maintain:
   small/local model it trims the target to fit.
 - **Unknown / uncurated model → we silently trust the configured target.** No
   warning, no conservative clamp. This is the *expected* case for local/custom
-  models, not a failure — so the registry being incomplete is harmless and
+  models, not a failure — so the window table being incomplete is harmless and
   nobody has to keep it accurate.
+
+The windows are the model spec file's ``context_windows`` table and each
+provider's ``context_window_fallback`` (``faultmaven/config/llm_model_spec.toml``);
+this module holds the matching rules.
 
 Resolution order for a (provider, model):
 
 1. Operator override map (``MODEL_CONTEXT_WINDOWS`` env / settings), exact id.
-2. Built-in registry, exact id.
-3. Built-in registry, longest matching family prefix.
-4. Provider-family fallback (known provider, new/blank model id).
+2. The spec's window table, exact id.
+3. The spec's window table, longest matching family prefix.
+4. The provider's window fallback (known provider, new/blank model id).
 5. Unknown → window unknown, trust the target (``window_known=False``).
 
 Operators owning a small/local model serve it with a window that holds
@@ -38,28 +42,23 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Dict, Mapping, Optional, Tuple
 
+from faultmaven.config.llm_model_spec import (
+    DEFAULT_RESPONSE_RESERVE,
+    ModelWindow,
+    active_model_spec,
+)
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
 
 
-# Default response reserve when a registry entry doesn't specify one.
-DEFAULT_RESPONSE_RESERVE = 6_000
 # Floor so a tiny/misconfigured window can never yield a non-positive budget.
 MIN_PROMPT_BUDGET = 2_000
 # Mirrors ModelContextSettings.prompt_target_tokens so the module is usable
 # without a settings load (tests / internal callers).
 _DEFAULT_PROMPT_TARGET = 32_000
-
-
-@dataclass(frozen=True)
-class ModelWindow:
-    """A model's context window and recommended response reserve, in tokens."""
-
-    context_window: int
-    response_reserve: int = DEFAULT_RESPONSE_RESERVE
 
 
 @dataclass(frozen=True)
@@ -90,91 +89,12 @@ class ResolvedBudget:
     window_known: bool
 
 
-# =============================================================================
-# Built-in registry — the OPTIONAL overflow safety net.
-#
-# Intentionally curated, NOT exhaustive. It contains ONLY large-context models
-# we are confident comfortably exceed the default PROMPT_TARGET_TOKENS (32K), so
-# a registry hit is always "this model is big — the flat target fits." Small /
-# legacy / ambiguous models are deliberately ABSENT: they resolve to
-# window_known=False and we trust the operator's configured target (who serves
-# the model with a window that holds it). That keeps the registry free of entries whose
-# only effect would be to clamp operators down based on our guess.
-#
-# Keys match case-insensitively, exact-first then longest prefix. Operators can
-# extend/override via MODEL_CONTEXT_WINDOWS without a code change.
-# =============================================================================
-_REGISTRY: Dict[str, ModelWindow] = {
-    # --- Anthropic Claude (200K standard; 1M with the [1m] beta context) ---
-    "claude-opus-4": ModelWindow(200_000, 8_000),
-    "claude-sonnet-4": ModelWindow(200_000, 8_000),
-    "claude-haiku-4": ModelWindow(200_000, 8_000),
-    "claude-3-5-sonnet": ModelWindow(200_000, 8_000),
-    "claude-3-5-haiku": ModelWindow(200_000, 8_000),
-    "claude-3-opus": ModelWindow(200_000, 8_000),
-    "claude": ModelWindow(200_000, 8_000),  # family fallback (all ≥200K)
-    # --- OpenAI (only the ≥128K models; legacy gpt-4 8K / gpt-3.5 16K omitted) ---
-    # gpt-5.6 publishes a 1,050,000 TOTAL window but caps input at 922,000, and
-    # this number is consumed as a prompt ceiling (budget = window - reserve),
-    # so the max-INPUT bound is the correct one to record: using the total
-    # would authorise a prompt the API rejects. Listed before the "gpt-5"
-    # family entry, which would otherwise claim it by prefix and under-report
-    # its window by 2.3x.
-    "gpt-5.6": ModelWindow(922_000, 16_000),
-    # gpt-6-luna: the same 1,050,000 total / 922,000 max-input split
-    # (developers.openai.com/api/docs/models/gpt-6-luna, read 2026-11-17).
-    "gpt-6-luna": ModelWindow(922_000, 16_000),
-    "gpt-5": ModelWindow(400_000, 16_000),
-    "gpt-4.1": ModelWindow(1_000_000, 16_000),
-    "gpt-4o": ModelWindow(128_000, 8_000),
-    "gpt-4-turbo": ModelWindow(128_000, 8_000),
-    "o1": ModelWindow(200_000, 16_000),
-    "o3": ModelWindow(200_000, 16_000),
-    # --- Google Gemini (all ≥1M) ---
-    "gemini-3": ModelWindow(1_000_000, 16_000),
-    "gemini-2": ModelWindow(1_000_000, 16_000),
-    "gemini-1.5-pro": ModelWindow(2_000_000, 16_000),
-    "gemini-1.5-flash": ModelWindow(1_000_000, 8_000),
-    "gemini": ModelWindow(1_000_000, 16_000),  # family fallback
-    # --- Meta Llama (only the 128K models; generic/8K llama omitted so local
-    #     Ollama llamas fall to trust-the-operator instead of a 8K clamp) ---
-    "llama-3.3": ModelWindow(128_000, 8_000),
-    "llama-3.1": ModelWindow(128_000, 8_000),
-    # --- Fireworks (DeepSeek; OpenAI-compatible serving) ---
-    "accounts/fireworks/models/deepseek-v3": ModelWindow(128_000, 8_000),
-    "deepseek-v3": ModelWindow(128_000, 8_000),
-    # --- Cohere (only the 128K command-r line; legacy 4K command omitted) ---
-    "command-r-plus": ModelWindow(128_000, 6_000),
-    "command-r": ModelWindow(128_000, 6_000),
-}
-
-# Provider → registry-prefix hint, used ONLY when the model id is blank/new but
-# the provider is known, to map to that provider's large flagship. Providers
-# whose served model/window genuinely varies (local, groq, huggingface, and
-# azure, whose model id is an operator-chosen deployment name) are
-# deliberately ABSENT → unknown model → trust the operator's target.
-_PROVIDER_FALLBACK_KEY: Dict[str, str] = {
-    "anthropic": "claude",
-    # Each entry names the provider's own shipped default family, so a blank or
-    # brand-new model id inherits a representative window rather than a legacy
-    # one. These drifted when the defaults moved: openai pointed at gpt-4o
-    # (128K) while shipping a 922K model, and openrouter pointed at gpt-4o
-    # while defaulting to anthropic/claude-sonnet-4-6.
-    "openai": "gpt-6-luna",
-    "openrouter": "claude",
-    "google": "gemini",
-    "gemini": "gemini",
-    "fireworks": "deepseek-v3",
-    "cohere": "command-r",
-}
-
-
 def _normalize(text: Optional[str]) -> str:
     return text.lower().strip() if text else ""
 
 
 def _lookup(
-    registry: Dict[str, ModelWindow], model_lower: str
+    registry: Mapping[str, ModelWindow], model_lower: str
 ) -> Tuple[Optional[str], Optional[ModelWindow]]:
     """Exact match, then longest matching prefix. Returns (key, window)."""
     if not model_lower:
@@ -278,19 +198,22 @@ def resolve_model_budget(
     model_lower = _normalize(model_name)
     target = _configured_target()
 
-    # 1. Operator overrides (exact id), then 2/3. built-in (exact, then prefix).
+    # 1. Operator overrides (exact id), then 2/3. the spec (exact, then prefix).
+    spec = active_model_spec()
+    windows = spec.context_windows
     overrides = _get_overrides()
     key, window = _lookup(overrides, model_lower)
     if window is None:
-        key, window = _lookup(_REGISTRY, model_lower)
+        key, window = _lookup(windows, model_lower)
 
     # 4. Provider-family fallback: known provider, new/blank model id.
     if window is None:
-        fallback_key = _PROVIDER_FALLBACK_KEY.get(provider_lower)
-        if fallback_key and fallback_key in _REGISTRY:
-            key, window = fallback_key, _REGISTRY[fallback_key]
+        provider = spec.providers.get(provider_lower)
+        fallback_key = provider.context_window_fallback if provider else None
+        if fallback_key:
+            key, window = fallback_key, windows[fallback_key]
             logger.debug(
-                "Model %r not in registry for provider %r; using family "
+                "Model %r not in the window table for provider %r; using family "
                 "fallback %r (window=%d) for the overflow safety net.",
                 model_name,
                 provider_name,

@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from faultmaven.api.models import LLMHeavyTurn
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
+from faultmaven.config.llm_model_spec import TokenRates
 from faultmaven.config.tenant_context import set_current_enterprise_id
 from faultmaven.exceptions import DatabaseTimeout
 from faultmaven.infrastructure.llm import pricing, usage_report
@@ -433,8 +434,8 @@ async def test_rate_status_follows_the_running_price_table(
     await _call(
         TODAY, provider="openrouter", model="x-model-1764", unpriced=1, cost=0.0
     )
-    rates = {name: dict(models) for name, models in pricing._RATES.items()}
-    rates.setdefault("openrouter", {})["x-model-1764"] = pricing.TokenRates(1.0, 2.0)
+    rates = {name: dict(models) for name, models in pricing._rates().items()}
+    rates.setdefault("openrouter", {})["x-model-1764"] = TokenRates(1.0, 2.0)
     monkeypatch.setattr(pricing, "_RATES", rates)
 
     report = await _admin_get(as_user)

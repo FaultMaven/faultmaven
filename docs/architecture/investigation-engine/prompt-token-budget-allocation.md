@@ -116,10 +116,10 @@ resolved_budget = min(PROMPT_TARGET_TOKENS, context_window − response_reserve)
 
 `response_reserve` (room for the model's output) is held out of the window
 *before* anything else; the small/local-model clamp therefore drives allocation
-directly. `response_reserve` is a **per-model field of the model registry**
-(`faultmaven/utils/model_context.py`, e.g. 8K for Claude, 16K for the 1M-window
-models), with a default for registry entries that don't specify one; it is part
-of the same registry an operator can override. When the window is unknown
+directly. `response_reserve` is a **per-model field of the window table**
+(the model spec file's `context_windows`, e.g. 8K for Claude, 16K for the
+1M-window models), with a default for entries that don't specify one; an
+operator overrides it with the window. When the window is unknown
 (uncurated/local model) there is no clamp — the resolved budget is
 `PROMPT_TARGET_TOKENS` and the operator owns fitting it. Throughout this document
 "the budget" means `resolved_budget`.

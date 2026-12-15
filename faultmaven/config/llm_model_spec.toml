@@ -1,0 +1,293 @@
+# FaultMaven LLM model spec: each provider's default model and picker list,
+# the price table and the context-window table (#3435).
+#
+# The format and how each table is read are described in
+# docs/architecture/specifications/llm-configuration-design.md
+# §"The model spec file". The matching rules (Claude ids by version, other
+# price keys by longest substring, windows by exact id then longest prefix)
+# stay in code: infrastructure/llm/pricing.py and utils/model_context.py.
+#
+# QUOTE EVERY MODEL KEY. An unquoted `gpt-5.6-luna = ...` is read by TOML as
+# the key "gpt-5" holding a table "6-luna", and the file is refused.
+# Price and window keys are lower-case: model ids are lower-cased before they
+# are matched.
+
+# ---------------------------------------------------------------------------
+# Providers
+#
+# default_model: what the provider runs when its {PROVIDER}_MODEL is unset.
+# models: the dashboard picker's list, and what "listed" means. Every model
+#   of a closed catalogue, and its default, must have a price.
+# open_catalogue: the provider serves models nobody can enumerate here
+#   (deployment names, a gateway's catalogue, a self-hosted server), so a
+#   model outside `models` is never called unlisted.
+# zero_cost: known free (self-hosted): priced at $0, not reported unpriced.
+# context_window_fallback: the window key a blank or unknown model of this
+#   provider takes.
+# ---------------------------------------------------------------------------
+
+[providers.fireworks]
+default_model = "accounts/fireworks/models/deepseek-v4-flash"
+models = [
+    "accounts/fireworks/models/deepseek-v4-flash",
+    "accounts/fireworks/models/deepseek-v3",
+]
+context_window_fallback = "deepseek-v3"
+
+[providers.openai]
+default_model = "gpt-6-luna"
+models = ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.4-mini"]
+context_window_fallback = "gpt-6-luna"
+
+# A local server's model has no meaningful default: a deployment names it in
+# LOCAL_LLM_MODEL.
+[providers.local]
+open_catalogue = true
+zero_cost = true
+
+[providers.gemini]
+default_model = "gemini-3.8-flash"
+models = [
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
+]
+context_window_fallback = "gemini"
+
+[providers.huggingface]
+default_model = "meta-llama/Llama-3.3-70B-Instruct"
+models = ["meta-llama/Llama-3.3-70B-Instruct"]
+
+[providers.openrouter]
+default_model = "anthropic/claude-sonnet-4-6"
+open_catalogue = true
+context_window_fallback = "claude"
+
+[providers.anthropic]
+default_model = "claude-sonnet-4-6"
+models = ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5-20251001"]
+context_window_fallback = "claude"
+
+# Groq's only two models with STRICT structured-output enforcement
+# (GroqProvider.get_structured_output_capability), and since it decommissioned
+# its Llama chat models, also the only chat models it serves: the remaining
+# meta-llama/* ids in its catalogue are prompt-guard classifiers. A
+# BEST_EFFORT entry here would degrade primary CHAT, because the engine drives
+# state from schema-constrained responses. 20b is the default: Groq's role is
+# cheap classification, and it is half the price at the same capability.
+[providers.groq]
+default_model = "openai/gpt-oss-20b"
+models = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+
+[providers.cohere]
+default_model = "command-r-plus"
+models = ["command-r-plus", "command-r"]
+context_window_fallback = "command-r"
+
+# A deployment name on the operator's own resource: gpt-6-luna deployed as
+# gpt-6-luna-1, the name the OpenAI model families match by prefix. Name a
+# deployment after its model, or capability detection falls back to
+# FUNCTION_CALLING.
+[providers.azure]
+default_model = "gpt-6-luna-1"
+open_catalogue = true
+
+# ---------------------------------------------------------------------------
+# Prices: USD per 1,000,000 tokens, in four disjoint buckets (input, output,
+# cache_read, cache_write); an omitted bucket is 0. ESTIMATES, not billing
+# truth: LLM_PRICING_OVERRIDES (JSON) applies above this table, and a model
+# with no row reports unpriced rather than guessed.
+#
+# A key that names no version is a TRAP: it keeps matching the next
+# generation and bills it at the old rate while staying priced. Prefer a
+# versioned key. Known version-blind keys remaining after #1359: fireworks
+# "deepseek" (a catch-all beside the specific rows) and cohere
+# "command-r-plus"/"command-r".
+# ---------------------------------------------------------------------------
+
+# OpenRouter passes Anthropic's rates through: a Claude model routed through
+# the gateway is the same model at the same published rate. Its own rows, if
+# any, apply over the inherited ones.
+[price_inherits]
+openrouter = "anthropic"
+
+# Claude, from Anthropic's pricing page (read 2026-11-17). Cache write is
+# 1.25x input; cache read is 0.1x input up to the 5.0 generation and lower
+# after it (0.05x on Opus 5.5 / Sonnet 5.5, 0.025x on Fable / Mythos 5.1 and
+# 5.2). Keyed by VERSION: an id is parsed with the Anthropic adapter's grammar
+# and reads exactly "claude-<family>-<major>[-<minor>]", so a dated snapshot,
+# a provider prefix and OpenRouter's dotted minor resolve to their own
+# version, and a version with no row reads unpriced (#1359, #2881).
+[prices.anthropic]
+# Opus 4 and 4.1 were $15 / $75; Opus repriced to $5 / $25 at 4.5.
+"claude-opus-4" = { input = 15.0, output = 75.0, cache_read = 1.50, cache_write = 18.75 }
+"claude-opus-4-1" = { input = 15.0, output = 75.0, cache_read = 1.50, cache_write = 18.75 }
+"claude-opus-4-5" = { input = 5.0, output = 25.0, cache_read = 0.50, cache_write = 6.25 }
+"claude-opus-4-6" = { input = 5.0, output = 25.0, cache_read = 0.50, cache_write = 6.25 }
+"claude-opus-4-7" = { input = 5.0, output = 25.0, cache_read = 0.50, cache_write = 6.25 }
+"claude-opus-4-8" = { input = 5.0, output = 25.0, cache_read = 0.50, cache_write = 6.25 }
+"claude-opus-5" = { input = 5.0, output = 25.0, cache_read = 0.50, cache_write = 6.25 }
+"claude-opus-5-5" = { input = 4.0, output = 20.0, cache_read = 0.20, cache_write = 5.0 }
+"claude-sonnet-4-5" = { input = 3.0, output = 15.0, cache_read = 0.30, cache_write = 3.75 }
+"claude-sonnet-4-6" = { input = 3.0, output = 15.0, cache_read = 0.30, cache_write = 3.75 }
+"claude-sonnet-5" = { input = 2.0, output = 10.0, cache_read = 0.20, cache_write = 2.50 }
+"claude-sonnet-5-5" = { input = 2.0, output = 10.0, cache_read = 0.10, cache_write = 2.50 }
+"claude-haiku-4-5" = { input = 1.0, output = 5.0, cache_read = 0.10, cache_write = 1.25 }
+# Haiku 5.5 bills by prompt size. This is the tier for prompts of 100K tokens
+# or fewer; above 100K every bucket is 5x. Investigation prompts target 32K
+# (PROMPT_TARGET_TOKENS), but a tool-loop call at its soft cap (target +
+# observation allowance + tools) is about 62K estimated tokens, roughly 100K
+# as Claude counts them: on the tier line. A deployment that runs
+# investigations on Haiku 5.5 should override via LLM_PRICING_OVERRIDES.
+"claude-haiku-5-5" = { input = 0.10, output = 0.50, cache_read = 0.01, cache_write = 0.125 }
+"claude-fable-5" = { input = 10.0, output = 50.0, cache_read = 1.0, cache_write = 12.50 }
+"claude-fable-5-1" = { input = 10.0, output = 50.0, cache_read = 0.25, cache_write = 12.50 }
+"claude-fable-5-2" = { input = 8.0, output = 40.0, cache_read = 0.20, cache_write = 10.0 }
+"claude-mythos-5" = { input = 10.0, output = 50.0, cache_read = 1.0, cache_write = 12.50 }
+"claude-mythos-5-1" = { input = 10.0, output = 50.0, cache_read = 0.25, cache_write = 12.50 }
+"claude-mythos-5-2" = { input = 8.0, output = 40.0, cache_read = 0.20, cache_write = 10.0 }
+
+# OpenAI-family cached input is 0.1x input on the gpt-5/gpt-6 rows (0.25-0.5x
+# on gpt-4.x); a cache-write rate is set only where one is published.
+[prices.openai]
+# gpt-5.6-luna, the previous luna generation: SHORT-CONTEXT rates. OpenAI
+# bills a LONG-CONTEXT tier (2x in / 1.5x out) on requests whose input
+# exceeds 272K tokens; the flat rate is the short tier because
+# PROMPT_TARGET_TOKENS defaults to 32K. A deployment that raises the budget
+# near 272K should override via LLM_PRICING_OVERRIDES.
+"gpt-5.6-luna" = { input = 0.20, output = 1.20, cache_read = 0.02, cache_write = 0.25 }
+# gpt-6-luna, the default OpenAI and Azure model, short tier (cache write
+# 1.25x input, as gpt-5.6-luna's is). Long tier (input over 272K): $0.20 in /
+# $0.75 out. Rates as of 2026-11-15 from price trackers that agree with each
+# other and with Microsoft's Foundry announcement on the long tier. The
+# OpenAI adapter reads cache writes from prompt_tokens_details.cache_write_tokens.
+"gpt-6-luna" = { input = 0.10, output = 0.50, cache_read = 0.01, cache_write = 0.125 }
+# gpt-5.4-mini stays a supported non-default (reasoning; #644). Corrected
+# 2026-08-26 against developers.openai.com/api/docs/pricing: the entry read
+# gpt-4o-mini's row, under-reporting this model 5x on input and 7.5x on output.
+"gpt-5.4-mini" = { input = 0.75, output = 4.50, cache_read = 0.075 }
+# gpt-4.1-mini stays a supported non-default (non-reasoning) option.
+"gpt-4.1-mini" = { input = 0.40, output = 1.60, cache_read = 0.10 }
+"gpt-4o-mini" = { input = 0.15, output = 0.60, cache_read = 0.075 }
+"gpt-4o" = { input = 2.50, output = 10.0, cache_read = 1.25 }
+
+# Gemini output rates INCLUDE thinking tokens (the provider folds
+# thoughtsTokenCount into output_tokens), so uncapped thinking bills at the
+# full output rate: one more reason thinkingLevel stays at "low".
+[prices.gemini]
+# gemini-3.7-flash and gemini-3.8-flash (GA 2026-09-02): Google's
+# INTRODUCTORY rate, valid through 2026-12-31, per Google's pricing page (read
+# 2026-11-10). The standard rate from 2027-01-01 is in [price_changes].
+"gemini-3.7-flash" = { input = 0.75, output = 3.75, cache_read = 0.075 }
+"gemini-3.8-flash" = { input = 0.75, output = 3.75, cache_read = 0.075 }
+"gemini-3.5-flash-lite" = { input = 0.30, output = 2.50, cache_read = 0.03 }
+"gemini-3.5-flash" = { input = 1.50, output = 9.0, cache_read = 0.15 }
+"gemini-3.1-flash-lite" = { input = 0.25, output = 1.50, cache_read = 0.025 }
+"gemini-1.5-flash" = { input = 0.075, output = 0.30, cache_read = 0.01875 }
+"gemini-1.5-pro" = { input = 1.25, output = 5.0, cache_read = 0.3125 }
+
+[prices.fireworks]
+# The substring scan is longest-match-wins, so the specific key beats the
+# generic "deepseek" whatever the order. Standard serverless tier (Priority
+# is higher).
+"deepseek-v4-flash" = { input = 0.14, output = 0.28, cache_read = 0.03 }
+"deepseek-v3" = { input = 0.90, output = 0.90 }
+"deepseek" = { input = 0.90, output = 0.90 }
+
+[prices.groq]
+"llama-3.3-70b" = { input = 0.59, output = 0.79 }
+"llama-3.1-8b" = { input = 0.05, output = 0.08 }
+# Groq's only STRICT structured-output models. Keys are the bare model names,
+# so they also match the "openai/"-prefixed ids the picker uses. Groq bills
+# cached input at half the input rate on these models and no separate write.
+"gpt-oss-120b" = { input = 0.15, output = 0.60, cache_read = 0.075 }
+"gpt-oss-20b" = { input = 0.075, output = 0.30, cache_read = 0.0375 }
+
+[prices.cohere]
+"command-r-plus" = { input = 2.50, output = 10.0 }
+"command-r" = { input = 0.15, output = 0.60 }
+
+# The router passes the serving provider's rate through, and which provider
+# serves a call is not fixed. So the row is the HIGHEST live published rate
+# for the model (ovhcloud; novita $0.135/$0.40), read 2026-11-16 from the
+# router's /v1/models listing: an upper bound that never under-reports (#2111).
+[prices.huggingface]
+"llama-3.3-70b-instruct" = { input = 0.74, output = 0.74 }
+
+# Keyed by the model a deployment is named after. Mirrors the openai rows:
+# Azure's Global Standard deployments bill OpenAI's list rate. Regional / Data
+# Zone deployments bill a premium, and a non-OpenAI Foundry model has no row
+# (it reports unpriced): set either via LLM_PRICING_OVERRIDES.
+# Keys match by substring, so a deployment named "gpt-6-luna-1" takes the
+# gpt-6-luna row.
+[prices.azure]
+"gpt-5.6-luna" = { input = 0.20, output = 1.20, cache_read = 0.02, cache_write = 0.25 }
+"gpt-6-luna" = { input = 0.10, output = 0.50, cache_read = 0.01, cache_write = 0.125 }
+"gpt-5.4-mini" = { input = 0.75, output = 4.50, cache_read = 0.075 }
+
+# ---------------------------------------------------------------------------
+# Dated price changes: a published change applies from its date, resolved
+# when the price table is first built in a process (a process running across
+# the date keeps the earlier rate until restart). The key is the date the new
+# rate takes effect.
+# ---------------------------------------------------------------------------
+
+# Introductory pricing ends 2026-12-31; standard rate from 2027-01-01.
+[price_changes.gemini."gemini-3.7-flash"."2027-01-01"]
+input = 1.50
+output = 7.50
+cache_read = 0.15
+
+[price_changes.gemini."gemini-3.8-flash"."2027-01-01"]
+input = 1.50
+output = 7.50
+cache_read = 0.15
+
+# ---------------------------------------------------------------------------
+# Context windows: a best-effort DOWNWARD clamp on PROMPT_TARGET_TOKENS, never
+# the budget itself. Curated, not exhaustive: only large-context models that
+# comfortably exceed the 32K default target. A model not matched here trusts
+# the configured target, which is the expected case for local and custom
+# models. Keys match exact first, then longest prefix. MODEL_CONTEXT_WINDOWS
+# applies above this table.
+# response_reserve is omitted for the default (6000).
+# ---------------------------------------------------------------------------
+
+[context_windows]
+# Anthropic Claude: 200K standard (1M with the [1m] beta context).
+"claude-opus-4" = { context_window = 200_000, response_reserve = 8_000 }
+"claude-sonnet-4" = { context_window = 200_000, response_reserve = 8_000 }
+"claude-haiku-4" = { context_window = 200_000, response_reserve = 8_000 }
+"claude-3-5-sonnet" = { context_window = 200_000, response_reserve = 8_000 }
+"claude-3-5-haiku" = { context_window = 200_000, response_reserve = 8_000 }
+"claude-3-opus" = { context_window = 200_000, response_reserve = 8_000 }
+"claude" = { context_window = 200_000, response_reserve = 8_000 }  # family fallback
+# OpenAI, only the 128K+ models. gpt-5.6 and gpt-6-luna publish a 1,050,000
+# TOTAL window but cap input at 922,000; this number is a prompt ceiling, so
+# the max-INPUT bound is the one recorded (developers.openai.com, read
+# 2026-11-17). Prefix matching is longest-first, so "gpt-5.6" beats "gpt-5".
+"gpt-5.6" = { context_window = 922_000, response_reserve = 16_000 }
+"gpt-6-luna" = { context_window = 922_000, response_reserve = 16_000 }
+"gpt-5" = { context_window = 400_000, response_reserve = 16_000 }
+"gpt-4.1" = { context_window = 1_000_000, response_reserve = 16_000 }
+"gpt-4o" = { context_window = 128_000, response_reserve = 8_000 }
+"gpt-4-turbo" = { context_window = 128_000, response_reserve = 8_000 }
+"o1" = { context_window = 200_000, response_reserve = 16_000 }
+"o3" = { context_window = 200_000, response_reserve = 16_000 }
+# Google Gemini, all 1M+.
+"gemini-3" = { context_window = 1_000_000, response_reserve = 16_000 }
+"gemini-2" = { context_window = 1_000_000, response_reserve = 16_000 }
+"gemini-1.5-pro" = { context_window = 2_000_000, response_reserve = 16_000 }
+"gemini-1.5-flash" = { context_window = 1_000_000, response_reserve = 8_000 }
+"gemini" = { context_window = 1_000_000, response_reserve = 16_000 }  # family fallback
+# Meta Llama, only the 128K models: generic and 8K llamas are omitted so a
+# local Ollama llama trusts the operator instead of taking an 8K clamp.
+"llama-3.3" = { context_window = 128_000, response_reserve = 8_000 }
+"llama-3.1" = { context_window = 128_000, response_reserve = 8_000 }
+# Fireworks (DeepSeek).
+"accounts/fireworks/models/deepseek-v3" = { context_window = 128_000, response_reserve = 8_000 }
+"deepseek-v3" = { context_window = 128_000, response_reserve = 8_000 }
+# Cohere, only the 128K command-r line.
+"command-r-plus" = { context_window = 128_000, response_reserve = 6_000 }
+"command-r" = { context_window = 128_000, response_reserve = 6_000 }

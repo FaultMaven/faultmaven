@@ -309,7 +309,6 @@ PROVIDER_SCHEMA = {
     "anthropic": {
         "api_key_var": "ANTHROPIC_API_KEY",
         "model_var": "ANTHROPIC_MODEL",
-        "default_model": "claude-sonnet-4-6",
         "provider_class": AnthropicProvider,  # A BaseLLMProvider
         "confidence_score": 0.85,
         "max_retries": 3,
@@ -494,7 +493,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "TOGETHER_API_KEY",
         "model_var": "TOGETHER_MODEL",
         "default_base_url": "https://api.together.xyz/v1",
-        "default_model": "meta-llama/Llama-2-70b-chat-hf",
         "provider_class": OpenAIProvider,  # Reuse existing OpenAI class
         "max_retries": 3,
         "timeout": 30,
@@ -506,7 +504,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "COHERE_API_KEY",
         "model_var": "COHERE_MODEL",
         "default_base_url": "https://api.cohere.ai/v1",
-        "default_model": "command-r-plus",
         "provider_class": CohereProvider,  # New custom class needed
         "max_retries": 3,
         "timeout": 30,
@@ -735,7 +732,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "COHERE_API_KEY",
         "model_var": "COHERE_MODEL",
         "default_base_url": "https://api.cohere.ai/v1",
-        "default_model": "command-r-plus",
         "provider_class": CohereProvider,  # A BaseLLMProvider subclass
         "max_retries": 3,
         "timeout": 30,
@@ -782,12 +778,16 @@ __all__ = [
 
 ## Schema Configuration Options
 
+A provider's models are not schema fields: its default model, picker list,
+prices and context-window fallback go in the model spec file,
+`faultmaven/config/llm_model_spec.toml` (`docs/architecture/specifications/llm-configuration-design.md`
+§"The model spec file"). A provider added to the schema is added there too.
+
 | Field | Required | Description | Example |
 |-------|----------|-------------|---------|
 | `api_key_var` | No | Environment variable for API key | `"ANTHROPIC_API_KEY"` |
 | `model_var` | Yes | Environment variable for model name | `"ANTHROPIC_MODEL"` |
 | `default_base_url` | Yes | Default API base URL | `"https://api.anthropic.com/v1"` |
-| `default_model` | Yes | Default model if not specified | `"claude-3-opus"` |
 | `provider_class` | Yes | Python class to handle requests | `AnthropicProvider` |
 | `max_retries` | Yes | Number of retry attempts | `3` |
 | `timeout` | Yes | Request timeout in seconds | `30` |
