@@ -76,7 +76,6 @@ async def _user_message_for(severity) -> str:
     settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     service = ConversionService(
         llm_router=router,
-        settings=settings,
         db_session_factory=None,
         knowledge_service=None,
     )

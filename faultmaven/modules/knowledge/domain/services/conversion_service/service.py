@@ -19,7 +19,6 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from faultmaven.config.role_routing import resolve_role
 from faultmaven.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -108,7 +107,7 @@ from faultmaven.modules.knowledge.domain.services.conversion_service.job_persist
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service.pipeline import (
     _analyze_document,
-    _knowledge_route_kwargs,
+    knowledge_route,
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service.prompts import (
     CONVERSION_SYSTEM_PROMPT,
@@ -283,7 +282,6 @@ class ConversionService:
     def __init__(
         self,
         llm_router,
-        settings,
         db_session_factory=None,
         knowledge_service=None,
         share_repository=None,
@@ -293,7 +291,6 @@ class ConversionService:
         trace_eraser: Optional[IConversionTraceEraser] = TRACE_ERASER_NOT_WIRED,
     ):
         self._llm_router = llm_router
-        self._settings = settings
         # The SAME sanitizer instance the investigation engine is handed (the
         # container gives both one). Every model call this service makes —
         # triage, analysis, conversion — redacts what it sends with it at this
@@ -323,7 +320,7 @@ class ConversionService:
         # (#2575). None where no trace backend is configured, so nothing
         # recorded one; left out, every purge fails (TRACE_ERASER_NOT_WIRED).
         self._trace_eraser = trace_eraser
-        self._preprocessor = DocumentPreprocessor(llm_router, settings, sanitizer)
+        self._preprocessor = DocumentPreprocessor(llm_router, sanitizer=sanitizer)
         self._scan_lock = asyncio.Lock()
         # In-flight case-conversion dedup. Keyed by case_id; the value is
         # the running asyncio.Task that other concurrent callers can await.
@@ -396,7 +393,7 @@ class ConversionService:
 
         # Step 0: Verify LLM provider is available
         try:
-            knowledge_model = resolve_role(self._settings.llm, "knowledge").model
+            knowledge_model = knowledge_route().model
             if not knowledge_model:
                 raise ConversionRejectedError(
                     LLM_NOT_CONFIGURED, error_code=ConversionErrorCode.LLM_UNAVAILABLE
@@ -444,7 +441,6 @@ class ConversionService:
         # Step 3: Analyze for failure modes
         analysis = await _analyze_document(
             self._llm_router,
-            self._settings,
             preprocessing.extracted_text,
             original_filename,
             sanitizer=self._sanitizer,
@@ -604,7 +600,7 @@ class ConversionService:
 
         # Verify LLM provider is available
         try:
-            knowledge_model = resolve_role(self._settings.llm, "knowledge").model
+            knowledge_model = knowledge_route().model
             if not knowledge_model:
                 raise ConversionRejectedError(
                     "No LLM provider is configured.",
@@ -969,7 +965,7 @@ class ConversionService:
             RedactionUnavailableError: redaction is required and could not
                 run. Nothing has been sent.
         """
-        knowledge_model = resolve_role(self._settings.llm, "knowledge").model
+        knowledge_model = knowledge_route().model
         today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         if case_id is None:
@@ -1128,7 +1124,7 @@ class ConversionService:
                     max_tokens=cap,
                     temperature=0.3,
                     # Same KNOWLEDGE_PROVIDER routing as _analyze_document.
-                    **_knowledge_route_kwargs(self._settings),
+                    **knowledge_route().route_kwargs(),
                 )
 
             response = await generate_with_truncation_retry(

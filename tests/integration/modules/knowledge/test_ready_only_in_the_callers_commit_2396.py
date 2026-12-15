@@ -119,7 +119,6 @@ def _conversion(factory, knowledge) -> ConversionService:
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=AsyncMock(),
-        settings=MagicMock(),
         db_session_factory=factory,
         knowledge_service=knowledge,
     )

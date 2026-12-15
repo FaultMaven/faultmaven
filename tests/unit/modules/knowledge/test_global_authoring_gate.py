@@ -103,7 +103,6 @@ def _make_session_factory(job=None, draft=None):
 def _service(job=None, draft=None) -> ConversionService:
     return ConversionService(
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=_make_session_factory(job=job, draft=draft),
         knowledge_service=None,
     )

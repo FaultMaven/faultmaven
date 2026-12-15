@@ -162,7 +162,6 @@ async def _publish(factory, knowledge, kind: str, owner=OWNER) -> tuple[str, str
     published = await ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=AsyncMock(),
-        settings=MagicMock(),
         db_session_factory=factory,
         knowledge_service=knowledge,
     ).verify_draft("conv_2369", "d", owner)
@@ -201,7 +200,6 @@ async def _convert(factory, case_id: str = CASE_KEY) -> ConversionResponse:
     converter = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=router,
-        settings=settings,
         db_session_factory=factory,
         knowledge_service=None,
     )

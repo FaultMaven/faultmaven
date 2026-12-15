@@ -267,7 +267,6 @@ _SETTINGS = SimpleNamespace(
 def _service(router, sanitizer) -> ConversionService:
     return ConversionService(
         llm_router=router,
-        settings=_SETTINGS,
         db_session_factory=None,
         knowledge_service=None,
         sanitizer=sanitizer,

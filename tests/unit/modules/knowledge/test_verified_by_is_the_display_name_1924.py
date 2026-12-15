@@ -153,7 +153,6 @@ def _service(account_reader, draft) -> ConversionService:
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=factory,
         knowledge_service=knowledge,
         account_reader=account_reader,

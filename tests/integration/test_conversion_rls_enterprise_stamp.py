@@ -215,7 +215,6 @@ def _service(session_factory) -> ConversionService:
     settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     return ConversionService(
         llm_router=AsyncMock(),
-        settings=settings,
         db_session_factory=session_factory,
         sanitizer=regex_only_sanitizer(),
     )

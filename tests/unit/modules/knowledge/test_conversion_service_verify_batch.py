@@ -35,7 +35,6 @@ def _make_service() -> ConversionService:
     """
     return ConversionService(
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=MagicMock(),
         knowledge_service=None,
     )

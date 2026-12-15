@@ -37,14 +37,15 @@ a cheaper `OPENAI_CLASSIFIER_MODEL` for the classifier).
 | `SYNTHESIS_PROVIDER` | QA sub-agent answer synthesis — `kb_qa` (one tool, scoped by filters) / `case_evidence_search` (the case-evidence adapter) answers | **`gemini`** (pinned, on `gemini-3.5-flash-lite`) | Best-effort acceptable here too. Static pin, as above. The call declares `reasoning_intent=EXTRACTION`, which caps thinking on any Gemini tier — the shape default alone would not on a pre-3.7 model |
 | `KNOWLEDGE_PROVIDER` | Document→runbook conversion (failure-mode analysis + runbook drafting) | `CHAT_PROVIDER` | |
 | `MULTIMODAL_PROVIDER` | Visual extractor (image/screenshot analysis in preprocessing) | **`gemini`** (pinned; model = `GEMINI_MODEL`) | Static pin, as above. Needs no model key of its own — every shipped base model is vision-capable. Builds its own client from provider+key+model; does not go through the router. (The extractor itself is a Phase-2 placeholder making no LLM calls yet) |
-| `CODE_PROVIDER` | **Nothing — unwired.** The setting, getter and per-task model fields exist, but no code path consumes them | — | Wire it or remove it; until then it is dead config surface |
+| `CODE_PROVIDER` | **Nothing — unwired.** The setting and per-task model fields exist and `resolve_role` resolves them, but no code path consumes the route | — | Wire it or remove it; until then it is dead config surface |
 
 Two per-role **model** keys need a caveat the table above does not carry:
 
 - `{PROVIDER}_DA_MODEL` **requires `DA_PROVIDER`.** The investigation tool loop
   passes a per-role model only when a dedicated DA provider exists
   (`milestone_engine.generation.StructuredOutputGenerator._tool_augmented_generate`
-  sets `model` under `if self.deps.da_model and self.deps.da_provider`), so
+  sets `model` only from the turn's DA target, which `DA_PROVIDER` alone
+  resolves), so
   setting only `OPENAI_DA_MODEL`
   leaves the base `OPENAI_MODEL` (or the `STRUCTURED_OUTPUT_PROVIDER` model,
   when set) running, silently. Every other role passes its

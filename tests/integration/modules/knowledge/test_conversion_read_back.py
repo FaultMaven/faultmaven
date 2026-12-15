@@ -127,7 +127,6 @@ def service(session_factory, tmp_path, monkeypatch):
     svc = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=settings,
         db_session_factory=session_factory,
     )
     with patch.object(

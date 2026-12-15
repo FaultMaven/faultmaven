@@ -187,7 +187,6 @@ def conversion_service(seeded_session_factory, runbook_dir):
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=settings,
         db_session_factory=seeded_session_factory,
     )
 

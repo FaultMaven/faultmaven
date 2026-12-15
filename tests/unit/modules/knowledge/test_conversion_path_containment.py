@@ -81,7 +81,6 @@ def _real_service(factory) -> ConversionService:
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
-        settings=MagicMock(),
         db_session_factory=factory,
         knowledge_service=None,
     )

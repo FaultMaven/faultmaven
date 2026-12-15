@@ -266,7 +266,6 @@ def service(mock_llm_router, mock_settings):
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=mock_llm_router,
-        settings=mock_settings,
         db_session_factory=None,
         knowledge_service=None,
     )
@@ -448,7 +447,6 @@ class TestAnalysisPhase:
 
         result = await _analyze_document(
             service._llm_router,
-            service._settings,
             "sample text",
             "test.md",
             sanitizer=None,
@@ -478,7 +476,6 @@ class TestAnalysisPhase:
 
         result = await _analyze_document(
             service._llm_router,
-            service._settings,
             "sample text",
             "test.md",
             sanitizer=None,
@@ -502,7 +499,6 @@ class TestAnalysisPhase:
         ) as exc:
             await _analyze_document(
                 service._llm_router,
-                service._settings,
                 "sample text",
                 "test.md",
                 sanitizer=None,
@@ -1643,7 +1639,6 @@ def _make_live_case_service(session_factory) -> ConversionService:
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=AsyncMock(),
-        settings=settings,
         db_session_factory=session_factory,
         trace_eraser=None,
     )

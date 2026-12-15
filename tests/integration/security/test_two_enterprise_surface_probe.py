@@ -1170,7 +1170,6 @@ def _wire_services(app, chroma) -> None:
     app.state.case_metadata_reader = SessionlessCaseMetadataReader()
     app.state.conversion_service = ConversionService(
         llm_router=AsyncMock(),
-        settings=settings,
         db_session_factory=get_db_session,
         knowledge_service=knowledge_service,
         share_repository=share_repository,

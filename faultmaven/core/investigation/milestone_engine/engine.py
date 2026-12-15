@@ -25,7 +25,11 @@ from faultmaven.core.investigation.lifecycle_metrics import (
     inquiry_handshake_deferred_total,
 )
 from faultmaven.core.investigation.llm_error_handler import LLMErrorHandler
-from faultmaven.core.investigation.milestone_engine.dependencies import EngineDeps
+from faultmaven.core.investigation.milestone_engine.dependencies import (
+    EngineDeps,
+    resolve_da_target,
+    turn_routing,
+)
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.generation import (
     StructuredOutputGenerator,
@@ -304,8 +308,7 @@ class MilestoneEngine:
         repository: Any,  # Case repository abstraction (duck typing)
         investigation_tools: IAgentToolRegistry | None,
         knowledge_service: IKnowledgeService | None = None,
-        da_provider: Any | None = None,
-        da_model: str | None = None,
+        da_target: Any | None = None,
         sanitizer: Any | None = None,
         redis_client: Any | None = None,
         report_service: Any | None = None,
@@ -324,11 +327,10 @@ class MilestoneEngine:
                 with during generation. None when no tool is available: every
                 turn then takes the tool-less path.
             knowledge_service: Optional knowledge service for KB searches
-            da_provider: Dedicated provider for DA (directed analysis) turns
-                (configured via DA_PROVIDER in .env).
-                When None, falls back to llm_provider.
-            da_model: Model to use with da_provider. When None,
-                the provider's default model is used.
+            da_target: Resolves ``(da_provider, da_model)`` once per turn:
+                the dedicated DA provider (``DA_PROVIDER``) and its model, or
+                ``(None, None)`` to send through llm_provider. None: always
+                the latter.
             sanitizer: DataSanitizer for case-scoped PII redaction.
                 When None, PII redaction at the engine level is disabled.
             redis_client: Async Redis client for persisting redaction
@@ -363,8 +365,7 @@ class MilestoneEngine:
             repository=repository,
             knowledge_service=knowledge_service,
             investigation_tools=investigation_tools,
-            da_provider=da_provider,
-            da_model=da_model,
+            da_target=da_target,
             sanitizer=sanitizer,
             redis_client=redis_client,
             report_service=report_service,
@@ -571,6 +572,7 @@ class MilestoneEngine:
                 tracker.attribution_failed = True
                 investigation_turn = 0
                 warn_attribution_error(exc)
+            routing_token = turn_routing.set({"da": resolve_da_target(self.deps)})
             token = active_token_tracker.set(tracker)
             # The turn's commit plan (#1882). Every site that used to commit
             # mid-turn adds to it instead; the caller commits it with the case.
@@ -596,6 +598,7 @@ class MilestoneEngine:
                 raise
             finally:
                 active_token_tracker.reset(token)
+                turn_routing.reset(routing_token)
                 try:
                     logger.info(
                         "turn_token_spend",

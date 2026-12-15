@@ -183,7 +183,6 @@ def stack(session_factory):  # noqa: F811
         conversion = ConversionService(
             sanitizer=regex_only_sanitizer(),
             llm_router=AsyncMock(),
-            settings=MagicMock(),
             db_session_factory=sessions,
             knowledge_service=knowledge,
             trace_eraser=trace_eraser,
@@ -553,7 +552,6 @@ class TestOnlyAConversionThatMadeModelCallsIsPurged:
         source.write_text(_DOCUMENT)
         converted = await ConversionService(
             llm_router=RecordingRouter(),
-            settings=_SETTINGS,
             db_session_factory=kb.factory,
             sanitizer=regex_only_sanitizer(),
             trace_eraser=None,
@@ -635,7 +633,7 @@ async def test_a_service_given_no_eraser_fails_every_purge(stack, service):
         call = unwired.delete_document(item_id)
     else:
         unwired = ConversionService(
-            llm_router=AsyncMock(), settings=MagicMock(), db_session_factory=kb.factory
+            llm_router=AsyncMock(), db_session_factory=kb.factory
         )
         call = unwired.delete_draft("conv_a", "d_conv_a", OWNER)
 

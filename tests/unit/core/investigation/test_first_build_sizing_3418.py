@@ -310,16 +310,19 @@ async def test_the_tool_loop_without_a_da_provider_refuses_a_head_its_window_can
 async def test_a_da_provider_that_did_not_start_is_sized_as_the_router_route(
     monkeypatch, tool_engine
 ):
-    """``DA_PROVIDER`` set but unavailable leaves ``deps.da_provider`` None, and
-    the loop sends through the router: it is sized for the router's route,
-    never for the DA setting."""
+    """``DA_PROVIDER`` set but unavailable resolves no DA provider, and the
+    loop sends through the router: it is sized for the router's route, never
+    for the DA setting."""
+    from faultmaven.container.providers.infrastructure import resolve_da_target
+
     _route(
         monkeypatch,
         LLMProvider.ANTHROPIC,
         da=LLMProvider.OPENAI,
         anthropic_model=CLAUDE,
     )
-    assert tool_engine.deps.da_provider is None
+    tool_engine.deps.da_target = resolve_da_target
+    assert resolve_da_target() == (None, None)
     seen: list = []
     real = tool_engine.generator._resolve_tool_loop_budget
 

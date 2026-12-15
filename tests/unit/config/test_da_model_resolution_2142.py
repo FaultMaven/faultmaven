@@ -1,6 +1,6 @@
 """The investigation model the startup checks judge is the model the turn sends (#2142).
 
-`create_da_provider` returns `(None, None)` unless `DA_PROVIDER` is set, and
+`resolve_da_target` returns `(None, None)` unless `DA_PROVIDER` is set, and
 the tool loop then takes the router path (`resolve_role(llm, "da")`).
 `get_da_model()` resolved `{PROVIDER}_DA_MODEL`
 regardless, so the tool-calling gate and the enforcement resolver judged a
@@ -23,7 +23,7 @@ from faultmaven.config.investigation_capability import (
 )
 from faultmaven.config.role_routing import resolve_role, resolve_role_routing
 from faultmaven.config.settings import LLMSettings
-from faultmaven.container.providers.infrastructure import create_da_provider
+from faultmaven.container.providers.infrastructure import resolve_da_target
 from faultmaven.infrastructure.llm.providers.fireworks_provider import (
     FireworksProvider,
 )
@@ -87,7 +87,7 @@ def test_issue_reproduction_judges_the_base_model_the_turn_sends(env):
     # The tool loop's decider: no DA provider, so it sends no `model` and the
     # router's provider answers with the base model it was built with.
     env.setattr(settings_module, "get_settings", lambda: NS(llm=llm))
-    assert create_da_provider() == (None, None)
+    assert resolve_da_target() == (None, None)
 
 
 @pytest.mark.parametrize(

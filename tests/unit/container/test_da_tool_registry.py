@@ -1,6 +1,6 @@
 """
 Tests for _create_investigation_tools(), create_milestone_engine(), and
-create_da_provider() in container providers.
+resolve_da_target() in container providers.
 
 Validates that investigation tools are correctly wired with search_file and
 deep_analysis tools, that create_milestone_engine properly forwards
@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from faultmaven.container.providers.infrastructure import create_da_provider
+from faultmaven.container.providers.infrastructure import resolve_da_target
 from faultmaven.container.providers.services import (
     _create_investigation_tools,
     create_milestone_engine,
@@ -194,27 +194,26 @@ class TestCreateMilestoneEngine:
         assert refused.value.__cause__ is error
         assert "init failed" not in str(refused.value)
 
-    def test_forwards_da_provider_and_model(self):
-        """da_provider and da_model are forwarded to MilestoneEngine."""
+    def test_forwards_the_da_target(self):
+        """The DA target resolver is forwarded to MilestoneEngine uncalled."""
         mock_provider = MagicMock()
         mock_repo = MagicMock()
         mock_tools = MagicMock()
-        mock_tcp = MagicMock()
+        target = MagicMock()
 
         result = create_milestone_engine(
             llm_provider=mock_provider,
             case_repository=mock_repo,
             investigation_tools=mock_tools,
-            da_provider=mock_tcp,
-            da_model="claude-sonnet-4-5-20250929",
+            da_target=target,
         )
 
         assert result is not None
-        assert result.deps.da_provider is mock_tcp
-        assert result.deps.da_model == "claude-sonnet-4-5-20250929"
+        assert result.deps.da_target is target
+        target.assert_not_called()
 
-    def test_da_provider_defaults_to_none(self):
-        """da_provider is None when not provided."""
+    def test_da_target_defaults_to_none(self):
+        """No DA target when none is provided."""
         mock_provider = MagicMock()
         mock_repo = MagicMock()
         mock_tools = MagicMock()
@@ -226,12 +225,11 @@ class TestCreateMilestoneEngine:
         )
 
         assert result is not None
-        assert result.deps.da_provider is None
-        assert result.deps.da_model is None
+        assert result.deps.da_target is None
 
 
 # =========================================================================
-# create_da_provider tests
+# resolve_da_target tests
 # =========================================================================
 
 
@@ -258,7 +256,7 @@ def _mock_settings(da_provider_value: str, da_model: str = "test-model"):
 
 @pytest.mark.unit
 class TestCreateDaProvider:
-    """Tests for create_da_provider()."""
+    """Tests for resolve_da_target()."""
 
     def test_returns_configured_provider(self):
         """Returns provider matching DA_PROVIDER setting."""
@@ -277,7 +275,7 @@ class TestCreateDaProvider:
                 return_value=_mock_settings("anthropic", "claude-sonnet-4-5-20250929"),
             ),
         ):
-            provider, model = create_da_provider()
+            provider, model = resolve_da_target()
 
         assert provider is anthropic
         assert model == "claude-sonnet-4-5-20250929"
@@ -295,7 +293,7 @@ class TestCreateDaProvider:
             "faultmaven.config.settings.get_settings",
             return_value=mock_settings,
         ):
-            provider, model = create_da_provider()
+            provider, model = resolve_da_target()
 
         assert provider is None
         assert model is None
@@ -315,7 +313,7 @@ class TestCreateDaProvider:
                 return_value=_mock_settings("anthropic"),
             ),
         ):
-            provider, model = create_da_provider()
+            provider, model = resolve_da_target()
 
         assert provider is None
         assert model is None
@@ -337,7 +335,7 @@ class TestCreateDaProvider:
                 return_value=_mock_settings("anthropic"),
             ),
         ):
-            provider, model = create_da_provider()
+            provider, model = resolve_da_target()
 
         assert provider is None
         assert model is None

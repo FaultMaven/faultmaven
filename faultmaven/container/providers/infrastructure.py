@@ -76,16 +76,15 @@ def create_llm_provider(settings: FaultMavenSettings, sanitizer: Any) -> Any:
     return router
 
 
-def create_da_provider() -> tuple[Any | None, str | None]:
-    """Select a dedicated provider for DA (directed analysis) turns.
+def resolve_da_target() -> tuple[Any | None, str | None]:
+    """The dedicated provider and model for a DA (directed analysis) turn.
 
-    Only activates when DA_PROVIDER is explicitly set in .env.
-    When not set, returns (None, None) — the DA tool loop uses the default
-    LLM router: the STRUCTURED_OUTPUT_PROVIDER model when that is set, else the
-    chat provider's base model (e.g. GEMINI_MODEL).
-
-    Returns:
-        Tuple of (provider_instance, model_name) or (None, None).
+    Read from the installed settings and the live registry each time, so the
+    engine calls it once per turn and a reload reaches the next turn (#3436).
+    Only DA_PROVIDER activates it; otherwise (None, None) — the tool loop uses
+    the LLM router: the STRUCTURED_OUTPUT_PROVIDER model when that is set, else
+    the chat provider's base model. A DA provider that is not available also
+    gives (None, None), warned once per provider name.
     """
     from faultmaven.config.role_routing import resolve_role
     from faultmaven.config.settings import get_settings
@@ -93,27 +92,26 @@ def create_da_provider() -> tuple[Any | None, str | None]:
 
     route = resolve_role(get_settings().llm, "da")
 
-    # Only activate when DA_PROVIDER is explicitly set
     if route.provider_field != "da_provider":
-        logger.info("DA_PROVIDER not set; DA turns will use default LLM router")
         return None, None
 
-    provider_name, model = route.provider, route.model
-
-    registry = get_registry()
-    provider = registry.get_provider(provider_name)
-
+    provider = get_registry().get_provider(route.provider)
     if provider and provider.is_available():
-        logger.info(
-            f"DA provider for directed analysis turns: {provider_name} (model: {model})"
-        )
-        return provider, model
+        _UNAVAILABLE_DA_WARNED.discard(route.provider)  # warn again if it fails again
+        return provider, route.model
 
-    logger.warning(
-        f"DA provider '{provider_name}' not available; "
-        "DA turns will use default router"
-    )
+    if route.provider not in _UNAVAILABLE_DA_WARNED:
+        _UNAVAILABLE_DA_WARNED.add(route.provider)
+        logger.warning(
+            "DA provider '%s' not available; DA turns will use default router",
+            route.provider,
+        )
     return None, None
+
+
+#: DA provider names already warned as unavailable, so a per-turn resolve
+#: warns once per name rather than every turn.
+_UNAVAILABLE_DA_WARNED: set[str] = set()
 
 
 def create_data_classifier() -> Any:

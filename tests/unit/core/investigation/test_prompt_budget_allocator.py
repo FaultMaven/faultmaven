@@ -785,7 +785,7 @@ def test_tool_loop_messages_bounded_elides_oldest_keeps_recent():
 
     from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 
-    fake = SimpleNamespace(deps=SimpleNamespace(da_model=None))
+    fake = SimpleNamespace(deps=SimpleNamespace(da_target=lambda: (None, None)))
     msgs = [
         {"role": "system", "content": "SYS " + "s" * 200},
         {"role": "user", "content": "BASE " + "x" * 400},
@@ -885,12 +885,15 @@ def test_given_tools_gates_on_capability():
         ns = SimpleNamespace(
             deps=SimpleNamespace(
                 investigation_tools=tools,
-                da_provider=None,
+                da_target=lambda: (None, None),
                 llm_provider=provider,
-                da_model=None,
             )
         )
         # given_tools delegates to these methods on self.
+        ns._tool_receiver = lambda: StructuredOutputGenerator._tool_receiver(ns)
+        ns._receiver_supports_tools = (
+            lambda: StructuredOutputGenerator._receiver_supports_tools(ns)
+        )
         ns._da_provider_supports_tools = (
             lambda: StructuredOutputGenerator._da_provider_supports_tools(ns)
         )
@@ -1026,7 +1029,7 @@ def test_resolve_tool_loop_budget_is_bounded():
     from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 
     b = StructuredOutputGenerator._resolve_tool_loop_budget(
-        SimpleNamespace(deps=SimpleNamespace(da_model=MODEL)),
+        SimpleNamespace(deps=SimpleNamespace(da_target=lambda: (None, MODEL))),
         PROVIDER,
         model_name=MODEL,
     )
@@ -1057,7 +1060,7 @@ def test_tool_loop_bound_counts_reasoning_artifacts(monkeypatch):
 
     from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 
-    fake = SimpleNamespace(deps=SimpleNamespace(da_model=None))
+    fake = SimpleNamespace(deps=SimpleNamespace(da_target=lambda: (None, None)))
     reasoning = "step " * 2000  # thousands of tokens of hidden reasoning
 
     msgs = [

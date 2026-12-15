@@ -14,6 +14,9 @@ import pytest
 from pydantic import BaseModel, Field
 
 from faultmaven.config.llm_model_spec import ModelWindow
+from faultmaven.core.investigation.milestone_engine.dependencies import (
+    da_target as the_da_target,
+)
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.generation import (
@@ -136,8 +139,7 @@ def _make_no_tool_call_response() -> LLMResponse:
 def _make_engine(
     mock_provider=None,
     mock_registry=None,
-    da_provider=None,
-    da_model=None,
+    da_target=None,
 ):
     """Create a MilestoneEngine with mocked dependencies."""
     provider = mock_provider or AsyncMock()
@@ -148,8 +150,7 @@ def _make_engine(
         llm_provider=provider,
         repository=repo,
         investigation_tools=mock_registry,
-        da_provider=da_provider,
-        da_model=da_model,
+        da_target=da_target,
     )
     return engine
 
@@ -1328,7 +1329,7 @@ class TestToolLoopSpendBound:
             ),
         ):
             caps = engine.generator._resolve_tool_loop_budget(
-                "openai", model_name=engine.generator.deps.da_model
+                "openai", model_name=the_da_target(engine.generator.deps)[1]
             )
         assert caps.soft == 32_000 + 17_000
         assert caps.window == window
@@ -1761,8 +1762,7 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
             llm_provider=provider if da is None else AsyncMock(),
             repository=repo,
             investigation_tools=registry,
-            da_provider=provider if da else None,
-            da_model=da_model,
+            da_target=lambda: (provider if da else None, da_model),
         )
         real_bound = engine.generator._bound_tool_loop_messages
         decisions: list = []
@@ -2049,8 +2049,7 @@ def _da_engine(
         llm_provider=AsyncMock(),
         repository=repo,
         investigation_tools=_registry_returning(result_chars),
-        da_provider=provider,
-        da_model=da_model,
+        da_target=lambda: (provider, da_model),
     )
     return engine, provider, calls
 
@@ -2082,7 +2081,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
     async def test_a_smaller_da_window_gets_a_head_that_fits(self, monkeypatch):
         engine, provider, calls = _da_engine(20_000, 2_000, monkeypatch)
         caps = engine.generator._resolve_tool_loop_budget(
-            _DA_PROVIDER, model_name=engine.generator.deps.da_model
+            _DA_PROVIDER, model_name=the_da_target(engine.generator.deps)[1]
         )
         # The window less the first attempt's 8,000-token completion.
         assert caps.hard(8_000) == 12_000 < caps.soft
@@ -2188,7 +2187,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
         )
 
         budget = engine.generator._resolve_tool_loop_budget(
-            "local", model_name=engine.generator.deps.da_model
+            "local", model_name=the_da_target(engine.generator.deps)[1]
         ).hard(8_000)
         assert len(calls) == 3
         # Positive control: the room was filled, so observations were elided
@@ -2261,7 +2260,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
         )
         decisions = self._spy_on_the_bound(engine)
         caps = engine.generator._resolve_tool_loop_budget(
-            "local", model_name=engine.generator.deps.da_model
+            "local", model_name=the_da_target(engine.generator.deps)[1]
         )
         assert caps.window is None and caps.soft == 33_000
         system_tokens = _est(
@@ -2305,7 +2304,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
         )
         decisions = self._spy_on_the_bound(engine)
         caps = engine.generator._resolve_tool_loop_budget(
-            "openai", model_name=engine.generator.deps.da_model
+            "openai", model_name=the_da_target(engine.generator.deps)[1]
         )
         assert caps.window == 128_000
         base = _chat_sized_base(caps.soft + 5_000)
@@ -2346,7 +2345,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
             result_chars=6_000,
         )
         caps = engine.generator._resolve_tool_loop_budget(
-            "local", model_name=engine.generator.deps.da_model
+            "local", model_name=the_da_target(engine.generator.deps)[1]
         )
         assert (caps.window, caps.response_reserve) == (window, 6_000)
         seen: list = []
@@ -2423,8 +2422,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
             llm_provider=AsyncMock(),
             repository=repo,
             investigation_tools=_registry_returning(7_600),
-            da_provider=provider,
-            da_model=_DA_MODEL,
+            da_target=lambda: (provider, _DA_MODEL),
         )
         return engine, calls
 
@@ -2463,7 +2461,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
         engine, calls = self._truncation_engine(monkeypatch, window, result_after=0)
         # A base filling the room the window leaves beside an 8,000 completion.
         caps = engine.generator._resolve_tool_loop_budget(
-            "local", model_name=engine.generator.deps.da_model
+            "local", model_name=the_da_target(engine.generator.deps)[1]
         )
         tools = engine.generator.build_da_tool_schemas()
         fixed = (
@@ -2495,7 +2493,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
         address reads a ~20,000-token count."""
         engine, _provider, _calls = _da_engine(20_000, 2_000, monkeypatch)
         caps = engine.generator._resolve_tool_loop_budget(
-            _DA_PROVIDER, model_name=engine.generator.deps.da_model
+            _DA_PROVIDER, model_name=the_da_target(engine.generator.deps)[1]
         )
         head = [
             {"role": "system", "content": "SYS"},
@@ -2509,7 +2507,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
             _DA_PROVIDER,
             8_000,
             base_prompt_builder=lambda **kw: _sized_text("RESIZED", 2_000),
-            model_name=engine.generator.deps.da_model,
+            model_name=the_da_target(engine.generator.deps)[1],
             token_cache=cache,
             redaction_ctx=disabled_redaction(),
         )
@@ -2568,7 +2566,7 @@ class TestToolLoopBaseFitsTheReceivingModel:
         # investigation template needs before it falls to the fallback.
         engine, provider, calls = _da_engine(34_000, 4_000, monkeypatch)
         budget = engine.generator._resolve_tool_loop_budget(
-            _DA_PROVIDER, model_name=engine.generator.deps.da_model
+            _DA_PROVIDER, model_name=the_da_target(engine.generator.deps)[1]
         ).hard(8_000)
 
         def builder(**kw):
@@ -2790,7 +2788,7 @@ class TestDaProviderRouting:
         engine = _make_engine(
             mock_provider=default_provider,
             mock_registry=registry,
-            da_provider=da_prov,
+            da_target=lambda: (da_prov, None),
         )
 
         tool_defs = engine.generator.build_da_tool_schemas()
@@ -2822,7 +2820,7 @@ class TestDaProviderRouting:
         engine = _make_engine(
             mock_provider=default_provider,
             mock_registry=registry,
-            da_provider=None,
+            da_target=lambda: (None, None),
         )
 
         tool_defs = engine.generator.build_da_tool_schemas()
@@ -2869,12 +2867,11 @@ class TestDirectDaCallCarriesNoRouterKnobs:
             get_settings().llm, "structured_output_provider", LLMProvider.OPENAI
         )
 
-    async def _call_tool_loop(self, *, da_provider, da_model, llm_provider):
+    async def _call_tool_loop(self, *, da_target, llm_provider):
         engine = _make_engine(
             mock_provider=llm_provider,
             mock_registry=_make_mock_registry(),
-            da_provider=da_provider,
-            da_model=da_model,
+            da_target=da_target,
         )
         case = MagicMock()
         case.case_id = self.CASE_ID
@@ -2909,7 +2906,7 @@ class TestDirectDaCallCarriesNoRouterKnobs:
         router = self._answering_provider()
 
         await self._call_tool_loop(
-            da_provider=da_prov, da_model=da_model, llm_provider=router
+            da_target=lambda: (da_prov, da_model), llm_provider=router
         )
 
         da_prov._generate.assert_called()
@@ -2955,8 +2952,7 @@ class TestDirectDaCallCarriesNoRouterKnobs:
         da_prov._generate = AsyncMock(side_effect=[cut, answered])
 
         await self._call_tool_loop(
-            da_provider=da_prov,
-            da_model="da-model-x",
+            da_target=lambda: (da_prov, "da-model-x"),
             llm_provider=self._answering_provider(),
         )
 
@@ -3001,8 +2997,7 @@ class TestDirectDaCallCarriesNoRouterKnobs:
         )
         with patch.object(OpenAIProvider, "_post_chat_completion", capture):
             await self._call_tool_loop(
-                da_provider=da_prov,
-                da_model="gpt-4o-mini",
+                da_target=lambda: (da_prov, "gpt-4o-mini"),
                 llm_provider=self._answering_provider(),
             )
 
@@ -3016,7 +3011,7 @@ class TestDirectDaCallCarriesNoRouterKnobs:
         consumes ``case_id`` (cache key) and ``provider_override``."""
         router = self._answering_provider()
 
-        await self._call_tool_loop(da_provider=None, da_model=None, llm_provider=router)
+        await self._call_tool_loop(da_target=None, llm_provider=router)
 
         router.route.assert_called()
         sent = router.route.call_args.kwargs
@@ -3705,7 +3700,8 @@ class TestToolLoopTruncationLadder:
         da_provider.provider_name = "openai"
         da_provider._generate = AsyncMock(side_effect=[cut, whole])
         engine = _make_engine(
-            mock_registry=_make_mock_registry(), da_provider=da_provider
+            mock_registry=_make_mock_registry(),
+            da_target=lambda: (da_provider, None),
         )
 
         with patch(
