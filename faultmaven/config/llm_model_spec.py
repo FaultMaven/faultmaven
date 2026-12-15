@@ -1,11 +1,17 @@
 """The LLM model spec: one data file owns each provider's default model and
 picker list, the price table and the context-window table (#3435).
 
-The packaged ``llm_model_spec.toml`` is read once per process. A file that
-does not parse, or names an unknown field, raises :class:`ModelSpecError`,
-which refuses the settings build in every mode. Format:
+The packaged ``llm_model_spec.toml`` is always read; an operator file named by
+``LLM_MODEL_SPEC_FILE`` is merged over it and never replaces it. A file that
+does not parse, or names an unknown provider or field, raises
+:class:`ModelSpecError`, which refuses the settings build in every mode. Each
+file is read once per process. Format and merge rules:
 ``docs/architecture/specifications/llm-configuration-design.md`` §"The model
 spec file".
+
+The settings validator is the one reader that passes a path. Every other
+reader calls :func:`active_model_spec`: the path of the installed settings,
+which ``config/settings.py`` hands over each time it installs them.
 
 The matching rules stay with their readers (``infrastructure/llm/pricing.py``,
 ``utils/model_context.py``). Stdlib only at import, so both can import it
@@ -21,6 +27,7 @@ import tomllib
 from dataclasses import dataclass
 from datetime import date
 from importlib import resources
+from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 PACKAGED_SPEC = "llm_model_spec.toml"
@@ -85,7 +92,7 @@ class ProviderModels:
 
 @dataclass(frozen=True)
 class ModelSpec:
-    """The model spec, read from its file."""
+    """The model spec: the packaged file, with the operator file over it."""
 
     providers: Mapping[str, ProviderModels]
     prices: Mapping[str, Mapping[str, TokenRates]]
@@ -191,7 +198,7 @@ def _check_provider(row: Any, source: str, where: str) -> None:
 
 
 def _check_raw(raw: dict, source: str, known: set) -> None:
-    """Every key and value of the file, as read."""
+    """Every key and value of one file, before any merge."""
     _table(raw, source, "top level", _TOP_LEVEL)
 
     def provider_table(section: str) -> dict:
@@ -232,8 +239,33 @@ def _check_raw(raw: dict, source: str, known: set) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Build
+# Merge and build
 # ---------------------------------------------------------------------------
+
+
+def _deep_merge(base: dict, over: dict) -> dict:
+    """``over`` merged into a copy of ``base``: tables key by key, lists as a
+    union in order, any other value replaced."""
+    merged = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        elif isinstance(value, list) and isinstance(merged.get(key), list):
+            merged[key] = merged[key] + [v for v in value if v not in merged[key]]
+        else:
+            merged[key] = value
+    return merged
+
+
+def _merge_overlay(packaged: dict, overlay: dict) -> dict:
+    """The overlay over the packaged file. An overlay price row drops the
+    packaged dated changes for that row unless the overlay states its own:
+    otherwise a packaged change would replace the operator's rate on its date."""
+    changes = {p: dict(keys) for p, keys in packaged.get("price_changes", {}).items()}
+    for provider, rows in overlay.get("prices", {}).items():
+        for key in rows:
+            changes.get(provider, {}).pop(key, None)
+    return _deep_merge({**packaged, "price_changes": changes}, overlay)
 
 
 def _rates(row: dict) -> TokenRates:
@@ -283,9 +315,9 @@ def _build(raw: dict, source: str) -> ModelSpec:
 
 
 def _check_across(spec: ModelSpec, source: str) -> None:
-    """The rules that hold across tables. That a closed catalogue prices every
-    model it lists needs the price matcher, so pricing checks it
-    (``refuse_unpriced_listed_models``), on the settings build."""
+    """The rules that hold across tables, on the merged spec. That a closed
+    catalogue prices every model it lists needs the price matcher, so pricing
+    checks it (``refuse_unpriced_listed_models``), on the settings build."""
     for name, target in spec.price_inherits.items():
         if (
             target not in spec.providers
@@ -325,19 +357,41 @@ def _parse(text: str, source: str) -> dict:
         raise ModelSpecError(f"{source}: not valid TOML ({exc})") from None
 
 
-def _spec_from_raw(raw: dict, source: str) -> ModelSpec:
-    _check_raw(raw, source, set(raw.get("providers", {})))
-    return _build(raw, source)
+def load_model_spec(overlay_path: Optional[str] = None) -> ModelSpec:
+    """The packaged spec with the file at ``overlay_path`` merged over it; a
+    blank path is none."""
+    return _load((overlay_path or "").strip() or None)
 
 
 @functools.lru_cache(maxsize=None)
-def load_model_spec() -> ModelSpec:
-    """The packaged spec, read once per process."""
+def _load(overlay_path: Optional[str]) -> ModelSpec:
     files = resources.files("faultmaven.config")
-    text = files.joinpath(PACKAGED_SPEC).read_text("utf-8")
-    return _spec_from_raw(_parse(text, PACKAGED_SPEC), PACKAGED_SPEC)
+    raw = _parse(files.joinpath(PACKAGED_SPEC).read_text("utf-8"), PACKAGED_SPEC)
+    known = set(raw.get("providers", {}))
+    _check_raw(raw, PACKAGED_SPEC, known)
+    if overlay_path is None:
+        return _build(raw, PACKAGED_SPEC)
+    try:
+        text = Path(overlay_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ModelSpecError(
+            f"{overlay_path}: cannot be read ({type(exc).__name__})"
+        ) from None
+    overlay = _parse(text, overlay_path)
+    _check_raw(overlay, overlay_path, known)
+    return _build(_merge_overlay(raw, overlay), overlay_path)
+
+
+_installed_path: Optional[str] = None
+
+
+def set_installed_spec_file(path: Optional[str]) -> None:
+    """Called by ``config/settings.py`` only, as it installs settings."""
+    global _installed_path
+    _installed_path = path
 
 
 def active_model_spec() -> ModelSpec:
-    """The spec this process runs on."""
-    return load_model_spec()
+    """The spec the installed settings name; the packaged one before any are
+    installed."""
+    return load_model_spec(_installed_path)

@@ -703,6 +703,12 @@ FaultMaven sets `PGGSSENCMODE=disable` unless you set it, so libpq uses no
 GSSAPI encryption in place of TLS unless the URL's `gssencmode` or the
 environment names a mode.
 
+## LLM Model Spec File
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `LLM_MODEL_SPEC_FILE` | unset | An operator file merged over the packaged model spec: `docs/architecture/specifications/llm-configuration-design.md` §"The model spec file" |
+
 ## Related Documentation
 
 - [Context Management Guide](./CONTEXT_MANAGEMENT.md)

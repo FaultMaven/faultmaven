@@ -195,14 +195,29 @@ window by exact id, then longest prefix, then the provider's fallback
 (`utils/model_context.py`). Request-shape and capability rules and provider
 wiring (key variables, class, endpoint) are code too.
 
-**Refusals.** A file that does not parse, names an unknown field,
+**Operator file.** `LLM_MODEL_SPEC_FILE` names a file in the same format,
+merged over the packaged one and never replacing it: tables key by key (a
+price row bucket by bucket, so a row the file names keeps the buckets it does
+not), lists as a union with no removal, any other value replaced. A price row
+in the operator file drops the packaged dated changes for that row unless the
+file gives its own, so a packaged change never replaces an operator's rate.
+An operator so lists an Azure deployment, prices a new model or changes a
+default without a release, and keeps every later packaged default and price.
+Setting `zero_cost` or `open_catalogue` on a provider is the operator's own
+declaration: it prices that provider at $0, or takes it out of the
+closed-catalogue rules below. The path is a setting, read when the settings
+are built: a process that builds no settings runs the packaged file, and a
+changed path or file takes a restart.
+
+**Refusals.** A file that does not parse, names an unknown provider or field,
 uses a key that is not lower-case (model ids are lower-cased before they are
 matched; quote every key, since an unquoted `gpt-5.6-luna` is read as the key
 `gpt-5`), or breaks a rule across tables (a closed catalogue's default not in
 its `models`, a listed model with no price, a fallback naming no window, an
 inheritance chain) refuses the settings build, so startup in every mode and
-every `fm-*` entrypoint. The file is read once per process.
-`LLM_PRICING_OVERRIDES` and `MODEL_CONTEXT_WINDOWS` apply above the file.
+every `fm-*` entrypoint. The rules are checked on the merged spec. Each file is read
+once per process. `LLM_PRICING_OVERRIDES` and `MODEL_CONTEXT_WINDOWS` apply
+above both files.
 
 ## Provider Lifecycle
 
