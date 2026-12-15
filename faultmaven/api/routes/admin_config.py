@@ -192,6 +192,7 @@ async def get_llm_config(
                 provider_key=resolved.provider_key,
                 model_key=resolved.model_key,
                 provider_initialized=resolved.provider_initialized,
+                model_listed=resolved.model_listed,
             )
             for resolved in resolve_role_routing(
                 settings.llm,
@@ -1310,6 +1311,40 @@ async def get_env_config_status(
                 "measure one and add it to the adapter's table, or set "
                 "ANTHROPIC_THINKING_MODE=off where llm_thinking_off_delivered "
                 "is true."
+            ),
+        )
+
+        # Whether every role runs a model its provider's list in the model spec
+        # names (#3435). Open catalogues list only what a spec file adds.
+        from faultmaven.config.role_routing import describe_unlisted, unlisted_models
+
+        unlisted = unlisted_models(settings.llm)
+        parts = []
+        if unlisted:
+            parts.append(
+                "Not in the provider's list in the model spec file: "
+                + "; ".join(
+                    describe_unlisted(p, m, r) for (p, m), r in unlisted.items()
+                )
+                + ". The dashboard picker does not offer these models, and "
+                "their price and context window may be unknown."
+            )
+        else:
+            parts.append(
+                "Every role's model is in its provider's list in the model "
+                "spec file, or on an open catalogue."
+            )
+        parts.append(
+            "A model on an open catalogue (azure, openrouter, local) that no "
+            "spec file lists is not checked."
+        )
+        features["llm_models_listed"] = FeatureStatus(
+            enabled=not unlisted,
+            description=" ".join(parts),
+            config_hint=(
+                "False names the roles and models. List the model in an "
+                "operator spec file (LLM_MODEL_SPEC_FILE), or choose a listed "
+                "model."
             ),
         )
 

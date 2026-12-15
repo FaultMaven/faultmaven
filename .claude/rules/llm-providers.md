@@ -68,8 +68,12 @@ CLASSIFIER_PROVIDER=groq     # Query routing
 
 `GET /admin/llm/config` reports `role_routing` — the resolved (provider, model)
 for every role with its provenance (#1206): which env key decided it, whether
-the provider was set for that role or `inherited`, and whether it is actually
-initialized (an uncredentialed pin is inert and falls back to the chain).
+the provider was set for that role or `inherited`, whether it is actually
+initialized (an uncredentialed pin is inert and falls back to the chain), and
+whether the model is in its provider's list in the model spec file
+(`model_listed`; a model a closed catalogue does not list is warned at startup
+and reported by `llm_models_listed` on `GET /admin/config/status`, never
+refused).
 
 ## Structured output
 

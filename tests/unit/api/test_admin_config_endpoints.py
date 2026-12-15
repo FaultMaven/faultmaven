@@ -3106,6 +3106,23 @@ def _scenario_llm_retry_ladder_fits(settings, app, monkeypatch, reality):
     settings.agent.timeout_for_provider.return_value = 120 if reality else 240
 
 
+def _scenario_llm_models_listed(settings, app, monkeypatch, reality):
+    """The configured models against the model spec file's lists (#3435).
+    Coherent: the shipped gemini defaults, every one listed. Incoherent: the
+    anchor runs a model gemini's closed catalogue does not list."""
+    from faultmaven.config.settings import LLM_MODEL_TASKS, LLMSettings
+
+    for role in LLM_MODEL_TASKS:
+        monkeypatch.delenv(f"{role.upper()}_PROVIDER", raising=False)
+        monkeypatch.delenv(f"GEMINI_{role.upper()}_MODEL", raising=False)
+    monkeypatch.setenv("CHAT_PROVIDER", "gemini")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    llm = LLMSettings()
+    if not reality:
+        object.__setattr__(llm, "gemini_model", "gemini-0-unlisted")
+    settings.llm = llm
+
+
 # Members whose subject IS the configuration (see
 # ``TestEveryFeatureReportsEffectNotIntent``, category 2). They cannot register
 # in FEATURE_SCENARIOS: that registry's premise is that a settings-only
@@ -3113,6 +3130,7 @@ def _scenario_llm_retry_ladder_fits(settings, app, monkeypatch, reality):
 # precisely what these members correctly are.
 CONFIGURATION_DERIVED_SCENARIOS = {
     "llm_retry_ladder_fits_turn_budget": _scenario_llm_retry_ladder_fits,
+    "llm_models_listed": _scenario_llm_models_listed,
 }
 
 

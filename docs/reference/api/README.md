@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 16.15.0
+**Version:** 16.16.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -6068,6 +6068,7 @@ reports a configuration that omits load-bearing routing (#1206).
 
 - `model` (string, required) — Model this role runs on; empty string when that provider has no model configured
 - `model_key` (string, required) — Environment key carrying the model decision, e.g. GEMINI_CLASSIFIER_MODEL or GEMINI_MODEL; empty when unset. A per-task key does not move when the provider's model is changed
+- `model_listed` (object, required) — The model is in its provider's list in the model spec file. False: not listed on a closed catalogue. Null: no model, or an open catalogue (azure, openrouter, local) that does not list it, so nothing was checked
 - `model_source` (string, required) — Where the model came from: 'env-default', 'admin-override', or 'unset' (no model configured for this provider)
 - `provider` (string, required) — Provider this role's calls are routed to
 - `provider_initialized` (boolean, required) — The named provider was built by the registry. False means its credential is missing, the routing is inert, and this role's calls fall back to fallback_chain

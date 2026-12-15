@@ -151,6 +151,26 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="16.16.0",
+        level="MINOR",
+        title=(
+            "`GET /admin/llm/config` `role_routing` rows gain `model_listed`, "
+            "and `GET /admin/config/status` reports "
+            "`features.llm_models_listed` (#3435)."
+        ),
+        body=r"""`model_listed` is a required, nullable boolean on `LLMRoleRouting`: true
+when the role's model is in its provider's list in the model spec file (the
+packaged file with any operator file over it), false when it is not and the
+provider's catalogue is closed, null when the role has no model or the
+provider is an open catalogue (azure, openrouter, local) that does not list
+it, so nothing was checked. The match is the exact id.
+
+`features.llm_models_listed` is one more key in the existing
+`Dict[str, FeatureStatus]`: true when no role reads false; its description
+names each unlisted role, provider and model. MINOR because every client
+survives an added field and key.""",
+    ),
+    ContractChange(
         version="16.15.0",
         level="MINOR",
         title=(
