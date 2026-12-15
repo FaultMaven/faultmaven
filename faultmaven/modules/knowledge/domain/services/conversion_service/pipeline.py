@@ -3,6 +3,7 @@ the route helper it and the conversion pass share."""
 
 import logging
 
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.exceptions import RawModelContentRefused
 from faultmaven.infrastructure.llm.dispatch import route_model_call
 from faultmaven.infrastructure.llm.json_response import loads_llm_json
@@ -27,13 +28,8 @@ logger = logging.getLogger(__name__)
 
 
 def _knowledge_route_kwargs(settings) -> dict:
-    """``{"provider_override": <name>}`` when KNOWLEDGE_PROVIDER is set,
-    else ``{}`` — the kwarg is added only when the role provider is
-    explicitly configured, so the unset case is byte-identical to before
-    role routing and duck-typed routers without the parameter keep
-    working."""
-    override = settings.llm.explicit_role_provider("knowledge")
-    return {"provider_override": override} if override else {}
+    """The knowledge role's model, landed on KNOWLEDGE_PROVIDER when set."""
+    return resolve_role(settings.llm, "knowledge").route_kwargs()
 
 
 async def _analyze_document(
@@ -55,8 +51,6 @@ async def _analyze_document(
     A ``RedactionUnavailableError`` propagates: nothing is sent. The call's
     trace is tagged with ``conversion_id`` (#2575), also keyword-only.
     """
-    knowledge_model = settings.llm.get_knowledge_model()
-
     messages = await model_boundary_redacted(
         [
             {"role": "system", "content": ANALYSIS_SYSTEM_PROMPT},
@@ -71,14 +65,10 @@ async def _analyze_document(
         return await route_model_call(
             llm_router,
             messages=messages,
-            model=knowledge_model,
             conversion_id=conversion_id,
             max_tokens=cap,
             temperature=0.2,
             response_format={"type": "json_object"},
-            # Land on KNOWLEDGE_PROVIDER when the operator set one — the
-            # model alone doesn't route (kwarg only when set, so
-            # duck-typed routers keep working).
             **_knowledge_route_kwargs(settings),
         )
 

@@ -825,7 +825,7 @@ KEY_BLOCK = "a1B2c3D4"
 
 def _settings() -> MagicMock:
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     return settings
 
 

@@ -104,7 +104,7 @@ def test_chat_is_judged_on_the_model_it_sends(monkeypatch):
     monkeypatch.setenv("GEMINI_CHAT_MODEL", "gemini-0-old")
     llm = LLMSettings()
     chat = {row.role: row for row in resolve_role_routing(llm)}["chat"]
-    assert (chat.model, chat.model_listed) == (llm.get_base_model(), True)
+    assert (chat.model, chat.model_listed) == (llm.gemini_model, True)
     assert ("gemini", "gemini-0-old") not in unlisted_models(llm)
 
 

@@ -431,12 +431,8 @@ class LLMSettings(BaseSettings):
 
 Environment variable: `KNOWLEDGE_PROVIDER`
 
-Getter method (follows established pattern):
-
-```python
-def get_knowledge_provider(self) -> LLMProvider:
-    return self.knowledge_provider or self.provider
-```
+Unset, the role follows `CHAT_PROVIDER`; `resolve_role(llm, "knowledge")`
+(`config/role_routing.py`) resolves it, as it does every role.
 
 ### 3.3 Model Selection per Provider
 
@@ -453,7 +449,7 @@ groq_knowledge_model: Optional[str] = Field(default=None)
 # ...also cohere_/huggingface_/openrouter_knowledge_model, all default=None
 ```
 
-Resolution (`_get_model_for_provider_and_task(provider, "knowledge")`): the
+Resolution (`resolve_role(llm, "knowledge")`): the
 per-task override `{PROVIDER}_KNOWLEDGE_MODEL` if set, else the provider's base
 `{PROVIDER}_MODEL`, else empty string. There are **no** hardcoded per-provider
 knowledge-model defaults — the knowledge task uses the provider's base model
@@ -471,13 +467,14 @@ The knowledge provider should be pointed at a model with strong instruction-foll
 
 ### 3.5 Model Resolution in ConversionService
 
-The `ConversionService` calls `LLMRouter.route()` with the model resolved from `settings.llm.get_knowledge_model()`:
+The `ConversionService` sends with the knowledge role's route: its model, and
+`provider_override` when `KNOWLEDGE_PROVIDER` is set:
 
 ```python
-model = self._settings.llm.get_knowledge_model()
-response = await self._llm_router.route(
+response = await route_model_call(
+    self._llm_router,
     messages=messages,
-    model=model,
+    **resolve_role(self._settings.llm, "knowledge").route_kwargs(),
     max_tokens=4096,
     temperature=0.3,  # Low temperature for structured compliance
 )
@@ -753,8 +750,6 @@ async def _analyze_document(
                  with several causes, however many causes it lists (§5.1)
       - N modes: N separate runbook conversions, one per observable symptom
     """
-    knowledge_model = settings.llm.get_knowledge_model()
-
     # Redacted once at the model boundary, before the retry closure (#1901).
     messages = await redaction.asanitize_messages(
         [
@@ -766,7 +761,6 @@ async def _analyze_document(
     async def _analyze(cap: int):
         return await llm_router.route(
             messages=messages,
-            model=knowledge_model,
             max_tokens=cap,
             temperature=0.2,
             response_format={"type": "json_object"},

@@ -127,7 +127,7 @@ operator overrides it with the window. When the window is unknown
 The active provider/model is the model the prompt is sent to, resolved once by
 `model_context.prompt_sizing_identity`. The engine sends through the LLM router,
 which names no model, so it is the route the engine asks the router for
-(`investigation_capability.resolve_schema_route`): the
+(`resolve_role(llm, "structured_output")`): the
 `STRUCTURED_OUTPUT_PROVIDER` pin and its model, else `CHAT_PROVIDER` and its
 base model (#3418). The same pair picks the estimator every count uses. A
 health or sticky fallback can land a call on another provider; the

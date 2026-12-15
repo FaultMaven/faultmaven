@@ -66,6 +66,11 @@ SYNTHESIS_PROVIDER=fireworks # Fast JSON generation
 CLASSIFIER_PROVIDER=groq     # Query routing
 ```
 
+One function decides a role's (provider, model): `resolve_role(llm, role)` in
+`config/role_routing.py` (#3436). Every call site, gate and report reads it,
+and `route_kwargs()` is what a routed call passes; reading a role field
+anywhere else fails `tests/unit/config/test_resolve_role_3436.py`.
+
 `GET /admin/llm/config` reports `role_routing` — the resolved (provider, model)
 for every role with its provenance (#1206): which env key decided it, whether
 the provider was set for that role or `inherited`, whether it is actually
@@ -428,7 +433,7 @@ premature-conclusion failure FaultMaven guards against. A **startup fail-fast
 gate** (`config/investigation_capability.py`, `validate_investigation_tooling`,
 called from the lifespan beside the deployment-coherence and credential gates)
 **refuses to boot** when the investigation route's model
-(`resolve_investigation_route`) can't do tool calling — unless
+(`resolve_role(llm, "da")`) can't do tool calling — unless
 `ALLOW_TOOLLESS_INVESTIGATION=true` (knowing opt-in to degraded/offline mode;
 `/health` then reports `degraded`). The per-turn runtime fallback in
 `milestone_engine` still covers transient tool failures on an otherwise-capable

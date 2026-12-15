@@ -7,6 +7,7 @@ deep_analysis tools, that create_milestone_engine properly forwards
 these dependencies, and that the DA provider selection works correctly.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -246,10 +247,13 @@ def _mock_settings(da_provider_value: str, da_model: str = "test-model"):
     """Create a mock settings object with DA_PROVIDER configured."""
     from faultmaven.config.settings import LLMProvider
 
-    mock_settings = MagicMock()
-    mock_settings.llm.get_da_provider.return_value = LLMProvider(da_provider_value)
-    mock_settings.llm.get_da_model.return_value = da_model
-    return mock_settings
+    return SimpleNamespace(
+        llm=SimpleNamespace(
+            provider=LLMProvider.GEMINI,
+            da_provider=LLMProvider(da_provider_value),
+            **{f"{da_provider_value}_model": da_model},
+        )
+    )
 
 
 @pytest.mark.unit
@@ -281,8 +285,11 @@ class TestCreateDaProvider:
 
     def test_returns_none_when_not_explicitly_set(self):
         """When DA_PROVIDER not set, returns (None, None) to use default router."""
-        mock_settings = MagicMock()
-        mock_settings.llm.da_provider = None  # Not explicitly set
+        mock_settings = SimpleNamespace(
+            llm=SimpleNamespace(
+                provider="gemini", da_provider=None, gemini_model="g-base"
+            )
+        )
 
         with patch(
             "faultmaven.config.settings.get_settings",

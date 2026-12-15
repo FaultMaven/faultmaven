@@ -86,7 +86,7 @@ class _Sent(Exception):
 async def _source_sent(request: CaseConversionRequest) -> str:
     """The text ``_convert_from_case_impl`` hands to redaction."""
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=MagicMock(),
@@ -272,7 +272,7 @@ async def test_a_case_whose_uncut_parts_pass_the_limit_is_refused_before_redacti
         pytest.raises(ConversionRejectedError) as refused,
     ):
         settings = MagicMock()
-        settings.llm.get_knowledge_model.return_value = "test-model"
+        settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
         await ConversionService(
             sanitizer=regex_only_sanitizer(),
             llm_router=MagicMock(),

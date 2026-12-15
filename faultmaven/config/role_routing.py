@@ -18,6 +18,9 @@ the model, the environment key each came from, whether the value was set for
 that role or inherited from the anchor, and whether the provider it names is
 actually initialized.
 
+:func:`resolve_role` is the one owner of that resolution (#3436): every call
+site, gate and report reads it, so what is reported is what is sent.
+
 That last one is not decoration. ``ProviderRegistry.route_request`` honours a
 ``provider_override`` only when that provider is in ``self._providers``;
 otherwise it logs a warning and falls back to the normal routing chain. So a
@@ -32,7 +35,7 @@ Pure and read-only: nothing here writes settings, and ``_ALLOWED_OVERRIDES``
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Collection, Dict, List, Mapping, Optional, Tuple
 
 from faultmaven.config.llm_model_spec import active_model_spec
@@ -88,42 +91,83 @@ def _provider_name(value) -> str:
     return value.value if hasattr(value, "value") else str(value)
 
 
-def _resolve_model(
-    llm, role: str, provider: str, sources: Mapping[str, str]
-) -> tuple[str, str, str]:
-    """``(model, model_key, model_source)`` for *role* on *provider*.
+@dataclass(frozen=True)
+class RoleRoute:
+    """The provider and model one role sends to, and the settings fields that
+    named each (``model_field`` is ``""`` when nothing configures a model)."""
 
-    Mirrors the resolution order of
-    ``LLMSettings._get_model_for_provider_and_task`` — per-task key, then the
-    provider's base model — but reports WHICH of the two answered. Knowing
-    that matters on this surface: the dashboard can write ``{provider}_model``
-    and cannot write ``{provider}_{task}_model``, so a role holding a per-task
-    value does not move when an admin changes that provider's model.
-    ``{PROVIDER}_DA_MODEL`` applies only with ``DA_PROVIDER`` set (#2142).
-    The chat role reports its base model: the registry builds the chat
-    provider with it, and nothing sends ``{PROVIDER}_CHAT_MODEL``
-    (``LLMSettings.get_base_model``).
-    """
+    role: str
+    provider: str
+    model: str
+    provider_field: str
+    model_field: str
+
+    @property
+    def pinned(self) -> bool:
+        """A role setting named the provider, so the call is landed on it."""
+        return self.provider_field != "provider"
+
+    def route_kwargs(self) -> Dict[str, str]:
+        """What a routed call for this role passes. Structured output and da
+        pass nothing unpinned, so the chat chain answers with its own model;
+        a pin is landed with ``provider_override`` (no fallback chain)."""
+        if self.role == _ANCHOR_ROLE:
+            return {}
+        kwargs = {} if self.role in _CHAIN_ROLES else {"model": self.model}
+        if self.pinned:
+            kwargs["provider_override"] = self.provider
+            if self.model:
+                kwargs["model"] = self.model
+        return kwargs
+
+
+#: Roles whose unpinned calls name no model: the chat chain answers them.
+_CHAIN_ROLES = ("structured_output", "da")
+
+
+def _model_field(llm, role: str, provider: str) -> str:
+    """The field naming *role*'s model on *provider*: local's one model; else
+    the per-task ``{provider}_{role}_model`` (never sent for chat); else the
+    base ``{provider}_model``; ``""`` when none is set."""
     if provider == LLMProvider.LOCAL.value:
-        # Local ignores per-task keys entirely (see _get_model_for_provider_and_task).
-        model = getattr(llm, "local_model", None) or ""
-        if not model:
-            return ("", "", SOURCE_UNSET)
-        return (model, "LOCAL_LLM_MODEL", sources.get("local_model", SOURCE_ENV))
+        return "local_model" if getattr(llm, "local_model", None) else ""
+    per_task = f"{provider}_{role}_model"
+    if role != _ANCHOR_ROLE and getattr(llm, per_task, None):
+        return per_task
+    base = f"{provider}_model"
+    return base if getattr(llm, base, None) else ""
 
-    per_task = getattr(llm, f"{provider}_{role}_model", None)
-    if role == _ANCHOR_ROLE or (role == "da" and llm.da_provider is None):
-        per_task = None
-    if per_task:
-        # Per-task keys are not in _ALLOWED_OVERRIDES, so environment only.
-        return (per_task, f"{provider}_{role}_model".upper(), SOURCE_ENV)
 
-    base = getattr(llm, f"{provider}_model", None)
-    if base:
-        base_key = f"{provider}_model"
-        return (base, base_key.upper(), sources.get(base_key, SOURCE_ENV))
+def resolve_role(llm, role: str) -> RoleRoute:
+    """The provider and model *role* sends to, read from *llm*.
 
-    return ("", "", SOURCE_UNSET)
+    A role's own ``{ROLE}_PROVIDER`` names its provider, else it follows
+    ``CHAT_PROVIDER``. ``da`` with no ``DA_PROVIDER`` sends as structured
+    output, as a whole pair (the tool loop's route, #2142).
+    """
+    if role == "da" and getattr(llm, "da_provider", None) is None:
+        return replace(resolve_role(llm, "structured_output"), role="da")
+    field = "provider" if role == _ANCHOR_ROLE else f"{role}_provider"
+    value = getattr(llm, field, None)
+    if value is None:
+        field, value = "provider", llm.provider
+    provider = _provider_name(value)
+    model_field = _model_field(llm, role, provider)
+    model = (getattr(llm, model_field, None) or "") if model_field else ""
+    return RoleRoute(role, provider, model, field, model_field)
+
+
+def _model_provenance(route: RoleRoute, sources: Mapping[str, str]) -> Tuple[str, str]:
+    """``(model_key, model_source)``: the environment key that named the model
+    and whether a dashboard override wrote it. Per-task keys are not in
+    ``_ALLOWED_OVERRIDES``, so they are environment only."""
+    if not route.model_field:
+        return "", SOURCE_UNSET
+    if route.model_field == "local_model":
+        return "LOCAL_LLM_MODEL", sources.get("local_model", SOURCE_ENV)
+    if route.model_field == f"{route.provider}_model":
+        return route.model_field.upper(), sources.get(route.model_field, SOURCE_ENV)
+    return route.model_field.upper(), SOURCE_ENV
 
 
 def model_listed(provider: str, model: str) -> Optional[bool]:
@@ -194,26 +238,23 @@ def resolve_role_routing(
     sources = config_sources or {}
     live = set(initialized_providers or ())
 
-    anchor = _provider_name(getattr(llm, "provider", ""))
     rows: List[ResolvedRole] = []
 
     for role in LLM_MODEL_TASKS:
-        explicit = llm.explicit_role_provider(role)
-
+        route = resolve_role(llm, role)
+        provider, model = route.provider, route.model
         if role == _ANCHOR_ROLE:
-            provider = explicit or anchor
             provider_key = _ANCHOR_ENV_KEY
             provider_source = sources.get(_ANCHOR_OVERRIDE_KEY, SOURCE_ENV)
-        elif explicit is not None:
-            provider = explicit
-            provider_key = f"{role}_provider".upper()
-            provider_source = sources.get(f"{role}_provider", SOURCE_ENV)
+        elif route.provider_field == f"{role}_provider":
+            provider_key = route.provider_field.upper()
+            provider_source = sources.get(route.provider_field, SOURCE_ENV)
         else:
-            provider = anchor
-            provider_key = _ANCHOR_ENV_KEY
+            provider_key = (
+                _ANCHOR_ENV_KEY if not route.pinned else route.provider_field.upper()
+            )
             provider_source = SOURCE_INHERITED
-
-        model, model_key, model_source = _resolve_model(llm, role, provider, sources)
+        model_key, model_source = _model_provenance(route, sources)
 
         rows.append(
             ResolvedRole(

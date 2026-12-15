@@ -317,12 +317,6 @@ def _last_server_note(case: Any) -> Optional[str]:
     return None
 
 
-def _role_route_kwargs(settings: Any, role: str) -> dict[str, Any]:
-    """``provider_override`` for a pinned role, or nothing when it follows chat."""
-    override = settings.llm.explicit_role_provider(role)
-    return {"provider_override": override} if override else {}
-
-
 class OutOfBandTriage:
     """Decide whether a text-only message is out of band.
 
@@ -367,9 +361,10 @@ class OutOfBandTriage:
     ) -> Optional[OutOfBandKind]:
         prompt = self._build_prompt(case, message)
         try:
+            from faultmaven.config.role_routing import resolve_role
             from faultmaven.config.settings import get_settings
 
-            settings = get_settings()
+            route = resolve_role(get_settings().llm, "classifier")
             # Inside the try: a redaction failure is a triage failure — the
             # message is treated as incident work and nothing is sent.
             messages = await case_redacted_messages(
@@ -379,13 +374,12 @@ class OutOfBandTriage:
                 route_model_call(
                     self.llm_router,
                     messages=messages,
-                    model=settings.llm.get_classifier_model(),
                     case_id=redaction_ctx.case_id,
                     max_tokens=TRIAGE_MAX_TOKENS,
                     min_output_tokens=TRIAGE_MIN_OUTPUT_TOKENS,
                     reasoning_intent=ReasoningIntent.EXTRACTION,
                     temperature=0.0,
-                    **_role_route_kwargs(settings, "classifier"),
+                    **route.route_kwargs(),
                 ),
                 timeout=TRIAGE_TIMEOUT_SECONDS,
             )
@@ -677,7 +671,6 @@ def fallback_answer(case: Any, kind: OutOfBandKind) -> str:
 async def _one_answer_attempt(
     llm_router: Any,
     prompt: str,
-    model: Optional[str],
     route_kwargs: dict[str, Any],
     *,
     redaction_ctx: Any,
@@ -694,7 +687,6 @@ async def _one_answer_attempt(
     response = await route_model_call(
         llm_router,
         messages=messages,
-        model=model,
         case_id=redaction_ctx.case_id,
         max_tokens=ANSWER_MAX_TOKENS,
         temperature=0.5,
@@ -739,23 +731,19 @@ async def answer_out_of_band(
     """
     prompt = build_answer_prompt(case, message, kind)
     try:
+        from faultmaven.config.role_routing import resolve_role
         from faultmaven.config.settings import get_settings
 
-        settings = get_settings()
-        attempts: list[tuple[Optional[str], dict[str, Any]]] = [
-            (
-                settings.llm.get_synthesis_model(),
-                _role_route_kwargs(settings, "synthesis"),
-            ),
-        ]
-        if attempts[0][1]:
-            attempts.append((None, {}))  # the chat chain, only when synthesis is pinned
-        for model, route_kwargs in attempts:
+        route = resolve_role(get_settings().llm, "synthesis")
+        attempts: list[dict[str, Any]] = [route.route_kwargs()]
+        if route.pinned:
+            attempts.append({})  # the chat chain, only when synthesis is pinned
+        for route_kwargs in attempts:
+            model = route_kwargs.get("model")
             try:
                 text = await _one_answer_attempt(
                     llm_router,
                     prompt,
-                    model,
                     route_kwargs,
                     redaction_ctx=redaction_ctx,
                 )

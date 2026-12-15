@@ -112,7 +112,7 @@ def _service(session_factory, produced: str) -> ConversionService:
         stop_reason=StopReason.STOP,
     )
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=router,

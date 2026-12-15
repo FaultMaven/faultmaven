@@ -92,8 +92,11 @@ def mock_llm_router():
 def mock_settings():
     """Mock settings with LLM config."""
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
-    settings.llm.get_classifier_model.return_value = "test-classifier"
+    settings.llm = SimpleNamespace(
+        provider="openai",
+        openai_model="test-model",
+        openai_classifier_model="test-classifier",
+    )
     return settings
 
 
@@ -1636,7 +1639,7 @@ def _make_live_case_service(session_factory) -> ConversionService:
     instance with its own ``_inflight_runbook`` registry — the way two replicas
     differ."""
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     return ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=AsyncMock(),

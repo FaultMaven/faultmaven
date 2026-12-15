@@ -225,12 +225,9 @@ def mock_settings():
     # model's `str` on it. The shape modelled is the SHIPPED one: an anchor
     # plus three roles pinned to gemini, which is the configuration the
     # endpoint was reporting as one provider.
-    settings.llm.explicit_role_provider.side_effect = lambda role: {
-        "chat": "anthropic",
-        "multimodal": "gemini",
-        "synthesis": "gemini",
-        "classifier": "gemini",
-    }.get(role)
+    pins = {"multimodal": "gemini", "synthesis": "gemini", "classifier": "gemini"}
+    for role in LLM_MODEL_TASKS[1:]:
+        setattr(settings.llm, f"{role}_provider", pins.get(role))
     for provider_name in PROVIDER_NAMES:
         for task in LLM_MODEL_TASKS:
             setattr(settings.llm, f"{provider_name}_{task}_model", None)

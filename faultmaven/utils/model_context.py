@@ -163,7 +163,7 @@ def prompt_sizing_identity(llm_provider) -> Tuple[Optional[str], Optional[str]]:
 
     A provider that names itself is its own receiver: its name and default
     model. The LLM router names nothing, so a send through it is sized for the
-    route the engine asks it for (``resolve_schema_route``): the
+    route the engine asks it for (``resolve_role(llm, "structured_output")``): the
     ``STRUCTURED_OUTPUT_PROVIDER`` pin and its model, else the chat provider and
     its base model. The engine's builds, ``/admin/config/status`` and
     ``/debug/llm-providers`` all read it here, so none reports a ceiling the
@@ -178,10 +178,11 @@ def prompt_sizing_identity(llm_provider) -> Tuple[Optional[str], Optional[str]]:
         config = getattr(llm_provider, "config", None)
         model_name = getattr(config, "default_model", None) if config else None
         return provider_name, model_name if isinstance(model_name, str) else None
-    from faultmaven.config.investigation_capability import resolve_schema_route
+    from faultmaven.config.role_routing import resolve_role
     from faultmaven.config.settings import get_settings
 
-    return resolve_schema_route(get_settings().llm)
+    route = resolve_role(get_settings().llm, "structured_output")
+    return route.provider, route.model
 
 
 def resolve_model_budget(

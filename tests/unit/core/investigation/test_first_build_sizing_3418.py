@@ -3,7 +3,7 @@
 The router names no provider or model, so every prompt build behind it used to
 resolve as an unknown model: the configured target, no hard ceiling, and the
 ``len // 4`` estimator. ``prompt_sizing_identity`` now resolves the route the
-engine asks the router for (``resolve_schema_route``): the
+engine asks the router for (``resolve_role(llm, "structured_output")``): the
 ``STRUCTURED_OUTPUT_PROVIDER`` pin and its model, else the chat provider and its
 base model. The engine's first build, the tool loop without a DA provider, the
 terminal Q&A build, ``/admin/config/status`` and ``/debug/llm-providers`` all
@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from faultmaven.config.investigation_capability import resolve_schema_route
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import LLMProvider, get_settings
 from faultmaven.core.investigation.milestone_engine import generation
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
@@ -230,7 +230,8 @@ async def test_a_pinned_route_is_what_the_send_asks_for_and_what_is_sized(
     identity = prompt_sizing_identity(engine.deps.llm_provider)
     assert identity == ("openai", "gpt-4o")
     assert (sent["provider_override"], sent["model"]) == identity
-    assert identity == resolve_schema_route(get_settings().llm)
+    route = resolve_role(get_settings().llm, "structured_output")
+    assert identity == (route.provider, route.model)
 
 
 async def test_an_unpinned_route_asks_for_the_chat_provider_and_is_sized_for_it(

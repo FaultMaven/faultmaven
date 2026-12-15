@@ -10,8 +10,9 @@ a page on which three roles still called Gemini.
 
 Pins:
   1. every role is reported, in `LLM_MODEL_TASKS` order;
-  2. the reported (provider, model) EQUALS what the real getters resolve —
-     this module reports resolution, it does not re-derive it;
+  2. the reported (provider, model) is ``resolve_role``'s — this module
+     reports resolution, it does not re-derive it
+     (``test_resolve_role_3436.py`` holds the pairs and the agreement);
   3. inheritance is distinguishable from a pin: an unset role reports
      `inherited` and the anchor's key, a set one reports its own key;
   4. provenance follows the override map rather than a hardcoded "role keys
@@ -114,65 +115,7 @@ class TestEveryRoleIsReported:
 
 @pytest.mark.unit
 @pytest.mark.llm
-class TestReportedValuesMatchTheRealGetters:
-    """This module REPORTS resolution; it must never become a second copy of it.
-
-    A divergence here is the failure mode the issue is about — a field that
-    states the configured value where the effective one differs — so the
-    assertion is against `LLMSettings`'s own getters rather than against
-    literals, across shapes where the two could plausibly disagree.
-    """
-
-    SHAPES = [
-        {},
-        {"CHAT_PROVIDER": "openai"},
-        {"CHAT_PROVIDER": "local", "LOCAL_LLM_MODEL": "llama3.2"},
-        {
-            "CHAT_PROVIDER": "openai",
-            "CLASSIFIER_PROVIDER": "groq",
-            "DA_PROVIDER": "anthropic",
-        },
-        # A per-task model on a pinned role: the one place where the base
-        # model is NOT the answer.
-        {
-            "CHAT_PROVIDER": "anthropic",
-            "DA_PROVIDER": "openai",
-            "OPENAI_DA_MODEL": "gpt-5.4-mini",
-        },
-        # A per-task DA model with no DA_PROVIDER never reaches the wire, so
-        # the role reports the anchor's base model (#2142).
-        {"CHAT_PROVIDER": "openai", "OPENAI_DA_MODEL": "gpt-5.4-mini"},
-        # A chat per-task model is never sent: the registry builds the chat
-        # provider with its base model, so the chat row reports that.
-        {"CHAT_PROVIDER": "gemini", "GEMINI_CHAT_MODEL": "gemini-0-old"},
-        # A role pinned to local while the anchor is not: local resolves its
-        # model from LOCAL_LLM_MODEL and ignores per-task keys entirely.
-        {
-            "CHAT_PROVIDER": "cohere",
-            "MULTIMODAL_PROVIDER": "local",
-            "LOCAL_LLM_MODEL": "llama3.2",
-        },
-    ]
-
-    @pytest.mark.parametrize(
-        "shape", SHAPES, ids=lambda s: ",".join(s) or "shipped-defaults"
-    )
-    def test_provider_and_model_equal_the_getters(self, clean_env, shape):
-        for key, value in shape.items():
-            clean_env.setenv(key, value)
-        llm = LLMSettings()
-        rows = _rows(llm)
-
-        for role in LLM_MODEL_TASKS:
-            if role == "chat":
-                expected_provider = llm.provider
-                expected_model = llm.get_base_model()
-            else:
-                expected_provider = getattr(llm, f"get_{role}_provider")()
-                expected_model = getattr(llm, f"get_{role}_model")()
-            assert rows[role].provider == expected_provider.value, role
-            assert rows[role].model == expected_model, role
-
+class TestModelProvenance:
     def test_per_task_model_names_its_own_key(self, clean_env):
         """`GEMINI_CLASSIFIER_MODEL` answered, so changing `GEMINI_MODEL`
         from the dashboard would not move this role — which is why the key

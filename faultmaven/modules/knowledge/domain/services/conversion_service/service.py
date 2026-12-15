@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -395,7 +396,7 @@ class ConversionService:
 
         # Step 0: Verify LLM provider is available
         try:
-            knowledge_model = self._settings.llm.get_knowledge_model()
+            knowledge_model = resolve_role(self._settings.llm, "knowledge").model
             if not knowledge_model:
                 raise ConversionRejectedError(
                     LLM_NOT_CONFIGURED, error_code=ConversionErrorCode.LLM_UNAVAILABLE
@@ -603,7 +604,7 @@ class ConversionService:
 
         # Verify LLM provider is available
         try:
-            knowledge_model = self._settings.llm.get_knowledge_model()
+            knowledge_model = resolve_role(self._settings.llm, "knowledge").model
             if not knowledge_model:
                 raise ConversionRejectedError(
                     "No LLM provider is configured.",
@@ -968,7 +969,7 @@ class ConversionService:
             RedactionUnavailableError: redaction is required and could not
                 run. Nothing has been sent.
         """
-        knowledge_model = self._settings.llm.get_knowledge_model()
+        knowledge_model = resolve_role(self._settings.llm, "knowledge").model
         today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         if case_id is None:
@@ -1121,7 +1122,6 @@ class ConversionService:
                 return await route_model_call(
                     self._llm_router,
                     messages=messages,
-                    model=knowledge_model,
                     # None on the upload path, which serves no case (#2102).
                     case_id=case_id,
                     conversion_id=prepared.conversion_id,

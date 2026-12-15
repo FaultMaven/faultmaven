@@ -13,7 +13,7 @@ name the gap, never conclude early).
 
 So this gate refuses to boot when the **resolved investigation model**
 (``DA_PROVIDER``, else ``STRUCTURED_OUTPUT_PROVIDER``, else ``CHAT_PROVIDER``:
-``resolve_investigation_route``) is tool-incapable —
+``resolve_role(llm, "da")``) is tool-incapable —
 *unless* the operator explicitly opts in via ``ALLOW_TOOLLESS_INVESTIGATION``
 (a knowing choice to run degraded/offline, e.g. a local model — never an
 accident). When opted in, the gate logs a loud warning instead of failing; the
@@ -55,6 +55,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
+from faultmaven.config.role_routing import RoleRoute, resolve_role
 from faultmaven.utils.exception_name import exception_log_name
 
 if TYPE_CHECKING:
@@ -85,7 +86,7 @@ class InvestigationCapability:
     """Resolved tool-calling capability of the investigation route's model.
 
     ``tool_capable`` is the load-bearing field. ``source`` records where the
-    provider was resolved from (``resolve_investigation_route``) so messages are
+    provider was resolved from (``resolve_role(llm, "da")``) so messages are
     actionable; ``reason`` is a human-readable explanation when not capable.
     """
 
@@ -101,41 +102,15 @@ _SO_ROUTE_SOURCE = (
 )
 
 
-def resolve_investigation_route(llm: Any) -> tuple[str, str, str]:
-    """``(provider, model, source)`` the investigation tool loop sends to.
-
-    Mirrors ``milestone_engine`` (#2142): a set ``DA_PROVIDER`` is called
-    directly; without one the router path applies ``STRUCTURED_OUTPUT_PROVIDER``
-    when set, and otherwise the chat provider answers with its base model.
-    """
-    if llm.da_provider is not None:
-        return (
-            provider_label(llm.get_da_provider()),
-            llm.get_da_model(),
-            "DA_PROVIDER",
-        )
-    provider, model = resolve_schema_route(llm)
-    pinned = getattr(llm, "structured_output_provider", None) is not None
-    return (
-        provider,
-        model,
-        _SO_ROUTE_SOURCE if pinned else "CHAT_PROVIDER (no DA_PROVIDER override set)",
-    )
-
-
-def resolve_schema_route(llm: Any) -> tuple[str, str]:
-    """``(provider, model)`` a schema-bound call through the router asks for.
-
-    The engine's sends through the router (the single shot, and the tool loop
-    without a DA provider) pass ``STRUCTURED_OUTPUT_PROVIDER`` and its model
-    when that is set, and otherwise no override, so the chat provider answers
-    with its base model. A turn's prompt is sized for this pair
-    (``model_context.prompt_sizing_identity``, #3418).
-    """
-    so_provider = getattr(llm, "structured_output_provider", None)
-    if so_provider is not None:
-        return provider_label(so_provider), llm.get_structured_output_model()
-    return provider_label(llm.provider), llm.get_base_model()
+def investigation_source(route: RoleRoute) -> str:
+    """What chose the investigation tool loop's route (``resolve_role(llm,
+    "da")``): ``DA_PROVIDER`` called directly, else the router path under
+    ``STRUCTURED_OUTPUT_PROVIDER`` or the chat provider's base model (#2142)."""
+    if route.provider_field == "da_provider":
+        return "DA_PROVIDER"
+    if route.pinned:
+        return _SO_ROUTE_SOURCE
+    return "CHAT_PROVIDER (no DA_PROVIDER override set)"
 
 
 def resolve_investigation_capability(
@@ -147,7 +122,12 @@ def resolve_investigation_capability(
     ``registry`` is any object exposing ``get_provider(name)`` returning a
     provider with ``supports_tool_calling(model)`` (or ``None`` if uninitialized).
     """
-    provider_name, model, source = resolve_investigation_route(settings.llm)
+    route = resolve_role(settings.llm, "da")
+    provider_name, model, source = (
+        route.provider,
+        route.model,
+        investigation_source(route),
+    )
 
     provider = None
     try:
@@ -221,15 +201,11 @@ def resolve_schema_capacity(settings: "Settings", registry: Any) -> SchemaCapaci
     ``registry`` is any object exposing ``get_provider(name)``; the provider is
     consulted via ``supports_engine_response_schemas(model)``.
     """
-    llm = settings.llm
-    provider_enum = llm.get_structured_output_provider()
-    model = llm.get_structured_output_model()
-    provider_name = (
-        provider_enum.value if hasattr(provider_enum, "value") else str(provider_enum)
-    )
+    route = resolve_role(settings.llm, "structured_output")
+    provider_name, model = route.provider, route.model
     source = (
         "STRUCTURED_OUTPUT_PROVIDER"
-        if llm.structured_output_provider is not None
+        if route.pinned
         else "CHAT_PROVIDER (no STRUCTURED_OUTPUT_PROVIDER override set)"
     )
 
@@ -474,27 +450,6 @@ def _forcing_requested_only(registry: Any, provider_name: str, model: str) -> bo
         return False
 
 
-def base_model(llm: Any, provider_name: str) -> str:
-    """The provider's BASE ``{PROVIDER}_MODEL``, or ``""``.
-
-    Deliberately NOT ``llm.get_model("chat")``. That resolves
-    ``{PROVIDER}_CHAT_MODEL`` first, and nothing at runtime ever asks for the
-    "chat" per-task model — the registry builds the provider with
-    ``default_model = llm.{provider}_model`` and no call site passes a chat
-    model override — so judging the chat row by it would warn about a model
-    the engine never sends, and (worse) could clear the row on a STRICT
-    ``{PROVIDER}_CHAT_MODEL`` while a BEST_EFFORT base model actually runs.
-    This mirrors what the registry does instead.
-    """
-    value = getattr(llm, f"{provider_name}_model", None)
-    return value if isinstance(value, str) else ""
-
-
-def provider_label(value: Any) -> str:
-    """A provider setting's name: an enum's value, else its string."""
-    return value.value if hasattr(value, "value") else str(value)
-
-
 @dataclass(frozen=True)
 class RoleEnforcement:
     """Resolved schema-enforcement class of ONE checked role.
@@ -572,17 +527,17 @@ def resolve_enforcement_classes(
     try:
         llm = settings.llm
 
-        route_provider, route_model, _ = resolve_investigation_route(llm)
-        investigation = ("investigation", route_provider, route_model)
-        chat_provider_name = provider_label(llm.provider)
-        chat = ("chat", chat_provider_name, base_model(llm, chat_provider_name))
+        da_route = resolve_role(llm, "da")
+        investigation = ("investigation", da_route.provider, da_route.model)
+        chat_route = resolve_role(llm, "chat")
+        chat = ("chat", chat_route.provider, chat_route.model)
 
         # Does an explicitly-set structured-output route actually enforce?
         so_provider_name = so_model = None
         so_enforced = so_requested_only = False
-        if getattr(llm, "structured_output_provider", None) is not None:
-            so_provider_name = provider_label(llm.get_structured_output_provider())
-            so_model = llm.get_structured_output_model()
+        so_route = resolve_role(llm, "structured_output")
+        if so_route.pinned:
+            so_provider_name, so_model = so_route.provider, so_route.model
             so_class = _enforcement_class(registry, so_provider_name, so_model)
             so_requested_only = _forcing_requested_only(
                 registry, so_provider_name, so_model
@@ -595,7 +550,7 @@ def resolve_enforcement_classes(
 
         # A pinned DA provider skips the override on the tool path (see above),
         # so the investigation role is compensated only when DA is NOT pinned.
-        da_pinned = getattr(llm, "da_provider", None) is not None
+        da_pinned = da_route.provider_field == "da_provider"
         investigation_compensated = so_enforced and not da_pinned
         chat_compensated = so_enforced
 
@@ -654,7 +609,9 @@ def warn_best_effort_enforcement(settings: "Settings", registry: Any) -> None:
     """
     resolved = resolve_enforcement_classes(settings, registry)
     try:
-        so_route = resolve_investigation_route(settings.llm)[2] == _SO_ROUTE_SOURCE
+        so_route = (
+            investigation_source(resolve_role(settings.llm, "da")) == _SO_ROUTE_SOURCE
+        )
     except Exception:  # advisory — never raises
         so_route = False
     requested_only: dict = {}  # (provider, model) -> labels: one warning each

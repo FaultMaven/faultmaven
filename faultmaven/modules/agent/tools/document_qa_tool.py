@@ -13,6 +13,7 @@ Design: Design C (Stateless Sub-Agent + Proactive Phase Handlers)
 import logging
 from typing import Any, Dict, Optional
 
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.config.settings import get_settings
 from faultmaven.infrastructure.llm.dispatch import route_model_call
 from faultmaven.infrastructure.llm.providers.base import ReasoningIntent
@@ -396,23 +397,12 @@ Answer:"""
         # Step 5: Call synthesis LLM with config's system prompt.
         # Failure propagates for the same reason as retrieval above: a tool
         # that did not answer must not report success (#943).
-        synthesis_provider = self._settings.llm.get_synthesis_provider()
-        synthesis_model = self._settings.llm.get_synthesis_model()
-
-        logger.debug(f"Calling synthesis LLM: {synthesis_provider}/{synthesis_model}")
-
-        # Land on SYNTHESIS_PROVIDER when the operator set one — the model
-        # alone doesn't route, so without this the synthesis model name
-        # arrives at CHAT_PROVIDER, which isn't configured for it. The kwarg
-        # is added ONLY when a role provider is set, so the unset case is
-        # the SHIPPED case for synthesis, which now defaults to gemini — so a
-        # router used on this path must accept ``provider_override``. It was
-        # previously absent by default, which let duck-typed routers omit the
-        # parameter; that is no longer true.
-        route_kwargs = {}
-        synthesis_override = self._settings.llm.explicit_role_provider("synthesis")
-        if synthesis_override:
-            route_kwargs["provider_override"] = synthesis_override
+        # The synthesis model, landed on SYNTHESIS_PROVIDER when one is set
+        # (it ships pinned, so a router used here must accept
+        # ``provider_override``).
+        route = resolve_role(self._settings.llm, "synthesis")
+        logger.debug(f"Calling synthesis LLM: {route.provider}/{route.model}")
+        route_kwargs = route.route_kwargs()
 
         messages = await case_redacted_messages(
             [
@@ -425,7 +415,6 @@ Answer:"""
         async def _synthesize(cap: int):
             return await route_model_call(
                 self._llm_router,
-                model=synthesis_model,
                 messages=messages,
                 case_id=redaction_ctx.case_id,
                 max_tokens=cap,

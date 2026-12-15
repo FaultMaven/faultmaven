@@ -1,6 +1,8 @@
 """#1877 — a runbook harvested from a case carries the severity the case
 recorded, and none when it recorded none (no invented "medium")."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from faultmaven.modules.case.domain.models.case import Case
@@ -71,7 +73,7 @@ async def _user_message_for(severity) -> str:
     router = AsyncMock()
     router.route.side_effect = RuntimeError("stop after capture")
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
     service = ConversionService(
         llm_router=router,
         settings=settings,

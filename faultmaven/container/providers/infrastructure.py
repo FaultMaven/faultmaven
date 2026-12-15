@@ -87,19 +87,18 @@ def create_da_provider() -> tuple[Any | None, str | None]:
     Returns:
         Tuple of (provider_instance, model_name) or (None, None).
     """
+    from faultmaven.config.role_routing import resolve_role
     from faultmaven.config.settings import get_settings
     from faultmaven.infrastructure.llm.providers.registry import get_registry
 
-    settings = get_settings()
+    route = resolve_role(get_settings().llm, "da")
 
     # Only activate when DA_PROVIDER is explicitly set
-    if settings.llm.da_provider is None:
+    if route.provider_field != "da_provider":
         logger.info("DA_PROVIDER not set; DA turns will use default LLM router")
         return None, None
 
-    provider_enum = settings.llm.get_da_provider()
-    model = settings.llm.get_da_model()
-    provider_name = provider_enum.value
+    provider_name, model = route.provider, route.model
 
     registry = get_registry()
     provider = registry.get_provider(provider_name)

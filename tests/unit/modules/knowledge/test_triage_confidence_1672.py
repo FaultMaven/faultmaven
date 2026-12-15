@@ -83,10 +83,7 @@ class _ClassifierStub:
 
 
 _SETTINGS = SimpleNamespace(
-    llm=SimpleNamespace(
-        get_classifier_model=lambda: "classifier",
-        explicit_role_provider=lambda role: None,
-    )
+    llm=SimpleNamespace(provider="openai", openai_model="classifier")
 )
 
 

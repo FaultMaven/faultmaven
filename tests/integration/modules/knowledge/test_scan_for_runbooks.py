@@ -22,6 +22,7 @@ If any of those regress, this test fails on a real INSERT, not a mock.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import AsyncGenerator
 from unittest.mock import MagicMock, patch
 
@@ -181,7 +182,7 @@ def conversion_service(seeded_session_factory, runbook_dir):
     runbook dir. The LLM router and settings are mocked because the scan
     path doesn't invoke the LLM."""
     settings = MagicMock()
-    settings.llm.get_knowledge_model.return_value = "test-model"
+    settings.llm = SimpleNamespace(provider="openai", openai_model="test-model")
 
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),

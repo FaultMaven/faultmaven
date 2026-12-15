@@ -11,7 +11,7 @@ attribute.
 
 These tests pin:
   1. the settings object used is shaped like production (an object whose
-     classifier getter exists ONLY at ``.llm``) — the old code fails this;
+     role fields exist ONLY at ``.llm``) — the old code fails this;
   2. the resolved classifier model reaches the router call;
   3. ``CLASSIFIER_PROVIDER`` reaches the router as ``provider_override`` when
      explicitly set, and stays ``None`` (chain routing, today's behavior)
@@ -68,9 +68,9 @@ _ENV_VARS = (
 
 @pytest.fixture
 def production_shaped_settings(monkeypatch):
-    """A settings object with the getter available ONLY at ``.llm`` — exactly
-    the production shape. Deliberately NOT a Mock: a Mock would auto-create
-    ``get_classifier_model`` at top level and mask the regression."""
+    """A settings object with the role fields available ONLY at ``.llm`` —
+    exactly the production shape. Deliberately NOT a Mock: a Mock would
+    auto-create whatever attribute is read and mask the regression."""
     for var in _ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CHAT_PROVIDER", "openai")

@@ -663,7 +663,6 @@ async def test_the_converted_draft_is_stored_lf():
         )
     )
     settings = MagicMock()
-    settings.llm.explicit_role_provider.return_value = None
     service = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=router,

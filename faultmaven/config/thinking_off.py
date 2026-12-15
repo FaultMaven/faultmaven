@@ -12,15 +12,14 @@ This module answers the question per role that sends, on the model its calls
 send to:
 
 * chat: the anchor's base ``{PROVIDER}_MODEL``, which the registry builds the
-  provider with (``base_model``), never ``{PROVIDER}_CHAT_MODEL``, which no
-  call reads;
-* investigation: the tool loop's route (``resolve_investigation_route``:
+  provider with, never ``{PROVIDER}_CHAT_MODEL``, which no call reads;
+* investigation: the tool loop's route (``resolve_role(llm, "da")``:
   ``DA_PROVIDER``, else ``STRUCTURED_OUTPUT_PROVIDER``, else chat);
 * structured_output: ``STRUCTURED_OUTPUT_PROVIDER`` whenever it is set. The
   single-shot turn and the no-tools fallback send to it even when a
   ``DA_PROVIDER`` carries the tool loop (``milestone_engine/generation.py``);
-* classifier, synthesis and knowledge: their getters, which their call sites
-  read. Code and multimodal have no sender, so they are not judged.
+* classifier, synthesis and knowledge: ``resolve_role``, which their call
+  sites read. Code and multimodal have no sender, so they are not judged.
 
 The provider is asked whether thinking off reaches that model
 (``BaseLLMProvider.thinking_off_delivered``). The boot advisory logs the
@@ -46,16 +45,12 @@ import logging
 from dataclasses import dataclass
 from typing import Any, List, Tuple
 
-from faultmaven.config.investigation_capability import (
-    base_model,
-    provider_label,
-    resolve_investigation_route,
-)
+from faultmaven.config.role_routing import resolve_role
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
 
-#: Roles judged through their own provider and model getters.
+#: Roles that send only plain calls, judged on their own route.
 _GETTER_ROLES = ("classifier", "synthesis", "knowledge")
 
 
@@ -89,26 +84,18 @@ class ThinkingOffVerdict:
 def _sent_routes(llm: Any, getters: bool = True) -> List[Tuple[str, str, str]]:
     """(role, provider, model) for every role that sends; without
     *getters*, for the roles that can send a tool call."""
-    anchor = provider_label(llm.provider)
-    routes = [("chat", anchor, base_model(llm, anchor))]
-    investigation_provider, investigation_model, _ = resolve_investigation_route(llm)
-    routes.append(("investigation", investigation_provider, investigation_model))
-    if llm.structured_output_provider is not None:
-        routes.append(
-            (
-                "structured_output",
-                provider_label(llm.structured_output_provider),
-                llm.get_structured_output_model(),
-            )
-        )
+    chat = resolve_role(llm, "chat")
+    investigation = resolve_role(llm, "da")
+    routes = [
+        ("chat", chat.provider, chat.model),
+        ("investigation", investigation.provider, investigation.model),
+    ]
+    structured = resolve_role(llm, "structured_output")
+    if structured.pinned:
+        routes.append(("structured_output", structured.provider, structured.model))
     for role in _GETTER_ROLES if getters else ():
-        routes.append(
-            (
-                role,
-                provider_label(getattr(llm, f"get_{role}_provider")()),
-                getattr(llm, f"get_{role}_model")(),
-            )
-        )
+        route = resolve_role(llm, role)
+        routes.append((role, route.provider, route.model))
     return routes
 
 

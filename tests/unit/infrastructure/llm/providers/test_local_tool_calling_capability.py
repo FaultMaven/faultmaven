@@ -416,9 +416,7 @@ def _settings(model: str, *, allow_toolless: bool = False):
             provider=prov,
             da_provider=None,
             allow_toolless_investigation=allow_toolless,
-            get_da_provider=lambda: prov,
-            get_da_model=lambda: model,
-            get_base_model=lambda: model,
+            local_model=model,
         )
     )
 
@@ -506,9 +504,7 @@ def test_non_local_remedy_is_unchanged():
             provider=NS(value="huggingface"),
             da_provider=None,
             allow_toolless_investigation=False,
-            get_da_provider=lambda: NS(value="huggingface"),
-            get_da_model=lambda: "meta-llama/Llama-3.3-70B-Instruct",
-            get_base_model=lambda: "meta-llama/Llama-3.3-70B-Instruct",
+            huggingface_model="meta-llama/Llama-3.3-70B-Instruct",
         )
     )
     with pytest.raises(InvestigationToolingError) as exc:
