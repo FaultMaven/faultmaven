@@ -227,3 +227,11 @@ async def test_the_write_requires_a_platform_admin():
     with pytest.raises(HTTPException) as refused:
         await require_platform_admin(MagicMock(is_platform_admin=lambda: False))
     assert refused.value.status_code == 403
+
+
+async def test_a_key_for_a_provider_that_takes_none_is_refused(cloud):  # noqa: F811
+    """local needs a URL, not a key: no row would ever apply such a key."""
+    assert "local takes no API key." in await _refused(
+        provider_name="local", api_key="sk-not-a-local-key"
+    )
+    assert await _stored() == {}

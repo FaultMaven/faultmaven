@@ -170,7 +170,9 @@ blank (the role follows chat; a 422 for chat); a `model` stores `<role>_model`,
 empty meaning the provider's default. It gains `strict_mode` (stores
 `strict_provider_mode`) and `reset`, a list of stored keys to remove, each back
 to the environment's value, a role's provider taking its stored model with it.
-`provider_name` and `api_key` now go together: one without the other is a 422.
+`provider_name` and `api_key` now go together: one without the other is a 422,
+and so is a key for a provider that takes none (`local`), which was stored under
+a key nothing applies.
 The write is stateless: nothing is judged against the stored chat provider.
 `LLMConfigUpdateResponse` gains `reset_keys` (the keys removed) and `applied`
 (false: stored, but this replica's reload refused it; the message says why).

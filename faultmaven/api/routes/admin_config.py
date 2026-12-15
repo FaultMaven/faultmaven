@@ -269,8 +269,8 @@ async def update_llm_config(
         overrides["strict_provider_mode"] = str(request.strict_mode).lower()
     if request.provider_name is not None and request.api_key is not None:
         mapping = api_key_field(request.provider_name)
-        key_field = mapping[0] if mapping else f"{request.provider_name}_api_key"
-        overrides[key_field] = request.api_key
+        if mapping:
+            overrides[mapping[0]] = request.api_key
 
     # Standalone: config is read-only (managed via .env). Cloud manages config in the DB.
     if not _get_settings().is_cloud:
@@ -299,6 +299,11 @@ async def update_llm_config(
         ]
         if (request.provider_name is None) != (request.api_key is None):
             refusals.append("provider_name and api_key are set together.")
+        elif (
+            request.provider_name in valid_names
+            and api_key_field(request.provider_name) is None
+        ):
+            refusals.append(f"{request.provider_name} takes no API key.")
         both = sorted(set(overrides) & set(request.reset))
         if both:
             refusals.append(f"Both set and reset: {', '.join(both)}.")
