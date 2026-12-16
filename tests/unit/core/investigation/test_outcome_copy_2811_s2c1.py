@@ -337,7 +337,7 @@ async def test_2419_case_071b1ff09eb6_states_the_workaround():
 @pytest.mark.parametrize(
     "attempts, done",
     [
-        ([], "No fix was carried out in the case."),
+        ([], "No fix was recorded as carried out in the case."),
         (
             [_fix("a", 9, _window(9, _FAILED))],
             "A fix was carried out (turn 9); it was not confirmed.",
@@ -355,8 +355,8 @@ async def test_2419_case_071b1ff09eb6_states_the_workaround():
         # No turn on record: no turn clause.
         ([_workaround("a", None)], "Only a workaround was carried out."),
         # Window 0 is no accepted attempt.
-        ([AttemptOutcome(window=_window(None, _FAILED))], "No fix was carried out "
-         "in the case."),
+        ([AttemptOutcome(window=_window(None, _FAILED))], "No fix was recorded as "
+         "carried out in the case."),
     ],
     ids=["none", "fix", "unkinded", "latest", "no_turn", "window_zero"],
 )  # fmt: skip
@@ -433,7 +433,7 @@ async def test_2421_a_failed_fix_carried_out_leaves_the_first_sentence(attempts)
 )
 async def test_2421_with_no_fix_carried_out_it_says_so(attempts):
     reply = await _closed(_DEFERRED, leg="chain", attempts=attempts)
-    assert reply == f"{_ON_RECORD} It was not carried out in the case."
+    assert reply == f"{_ON_RECORD} It was not recorded as carried out in the case."
 
 
 async def test_2421_both_branches_carry_the_mitigation_sentence():

@@ -12,8 +12,14 @@ When the record holds no identification leg, a change the user reported
 carrying out, and the problem's last observation since gone with nothing at
 that turn present (``replies.changed_then_gone``), the closing line and the
 closure summary state the change, its turn and the gone re-check, and that the
-cause was not established. Copy only: the reason, the record and the API
-contract are unchanged.
+cause was not established. The API contract and the reason are unchanged.
+
+The gone check is dated by the first check at or after the report in the
+trailing run of gone observations (``ProblemOutcome.gone_run_turns``, record
+shape 10), not by the last one: the re-opened Run B (``case_5bb00e895e2a``)
+said "checked gone at turn 21" of a problem first seen gone at turn 7. The
+reason's label claims nothing a case of it contradicts ("Closed — not
+resolved").
 """
 
 import pytest
@@ -109,6 +115,9 @@ async def test_the_closure_summary_says_it_and_never_resuming_can_resolve(monkey
     # Data Boundary and the Recommendation say what happened.
     assert CLOSURE_REASON_LABELS[ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE] in summary
     assert _LINE in summary
+    # Beside the gone check, the label claims no fix outcome (Run B's
+    # "no fix was confirmed to work").
+    assert "no fix was confirmed" not in summary
     assert "can resolve this" not in summary
     assert "start from the action reported carried out" in summary
 
@@ -118,15 +127,7 @@ def test_the_problem_seen_again_keeps_the_ordinary_close():
     case.evidence.append(_row("again", _PRESENT, 7, "503s", rechecks=VERIFYING_ID))
     case.current_turn = 7
     record = _closed(case)
-    assert (
-        changed_then_gone(
-            record.closure.reason,
-            record.cause.identification_leg,
-            record.reported_change_turns,
-            record.problem,
-        )
-        is None
-    )
+    assert changed_then_gone(record.closure.reason, record) is None
     assert "reported carrying out an action" not in closure_statement(record)
 
 
@@ -173,3 +174,59 @@ def test_a_problem_never_verified_keeps_the_ordinary_close():
     case = _run_b()
     case.progress.problem_status = ProblemStatus.UNVERIFIED
     assert "reported carrying out an action" not in closure_statement(_closed(case))
+
+
+def _gone_at(case, *turns):
+    for turn in turns:
+        case.evidence.append(
+            _row(f"gone{turn}", _GONE, turn, "target health=up", rechecks=VERIFYING_ID)
+        )
+    case.current_turn = max(case.current_turn, *turns)
+    return case
+
+
+def test_later_gone_checks_keep_the_first_date():
+    """Run B re-opened: gone at 6, again at 7 and 9. The check is dated 6,
+    with the later ones stated, never "checked gone at turn 9"."""
+    record = _closed(_gone_at(_run_b(), 7, 9))
+    assert record.problem.gone_run_turns[-3:] == [6, 7, 9], "premise"
+    assert closure_statement(record) == (
+        "Case closed — not resolved. The user reported carrying out an action "
+        "at turn 5, and the problem was checked gone at turn 6 and at every "
+        "check since, through turn 9; no root cause was established."
+    )
+
+
+def test_a_present_reading_restarts_the_run():
+    """Gone at 6, present at 7, gone at 8: only 8 has nothing present since."""
+    case = _run_b()
+    case.evidence.append(_row("again", _PRESENT, 7, "503s", rechecks=VERIFYING_ID))
+    record = _closed(_gone_at(case, 8))
+    assert record.problem.gone_run_turns == [8]
+    assert "checked gone at turn 8; no root cause" in closure_statement(record)
+
+
+def test_a_run_begun_before_the_report_is_dated_from_the_report_on():
+    """Gone at 4, the report at 5, gone at 6 and 7: the check dated is the
+    first at or after the report, neither the run's first nor its last."""
+    record = _closed(_gone_at(_run_b(), 4, 7))
+    assert record.problem.gone_run_turns[-3:] == [4, 6, 7], "premise"
+    assert "checked gone at turn 6 and at every check since, through turn 7;" in (
+        closure_statement(record)
+    )
+
+
+def test_a_record_older_than_the_run_dates_by_the_last_check():
+    """A shape-9 record holds no run: its last observation dates the check,
+    with no "every check since" it cannot back."""
+    record = _closed(_gone_at(_run_b(), 9)).model_copy(update={"shape": 9})
+    assert closure_statement(record).endswith(
+        "checked gone at turn 9; no root cause was established."
+    )
+
+
+def test_the_label_claims_only_what_every_case_of_the_reason_holds():
+    assert (
+        CLOSURE_REASON_LABELS[ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE]
+        == "Closed — not resolved"
+    )

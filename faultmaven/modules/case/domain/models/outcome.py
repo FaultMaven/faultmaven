@@ -197,7 +197,7 @@ class ClosureEligibility(StrEnum):
 
 #: Raised by every change that adds or changes a ``CaseOutcome`` field: a
 #: stored record of an older shape is rewritten by the backfill (#2811).
-CURRENT_OUTCOME_SHAPE = 9
+CURRENT_OUTCOME_SHAPE = 10
 
 
 class WritePoint(StrEnum):
@@ -249,6 +249,11 @@ class ProblemOutcome(BaseModel):
     last_observed_turn: Optional[int] = None
     last_observed_gone_row_id: Optional[str] = None
     last_observed_present_row_id: Optional[str] = None
+    # The trailing run of observations showing the problem gone (shape 10,
+    # #3382): each observation turn, oldest first, after the last turn whose
+    # rows show it present, through ``last_observed_turn``; empty when that
+    # turn shows it present. Derived fresh on every fold.
+    gone_run_turns: List[int] = Field(default_factory=list)
 
 
 class CauseOutcome(BaseModel):

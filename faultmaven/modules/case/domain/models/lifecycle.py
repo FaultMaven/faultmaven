@@ -497,9 +497,9 @@ CLOSURE_REASON_LABELS: Mapping[ClosureReason, str] = closure_reason_table(
             "Closed — a cause was supported by the evidence but never stated "
             "distinctly from the problem"
         ),
-        ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE: (
-            "Closed — not resolved; no fix was confirmed to work"
-        ),
+        # Claims only what every case of the reason holds (#3382): the
+        # record-composed statement says which case it was.
+        ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE: "Closed — not resolved",
     }
 )
 

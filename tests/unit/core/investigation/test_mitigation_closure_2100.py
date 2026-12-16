@@ -449,7 +449,9 @@ def _reason_line(reason: ClosureReason) -> str:
     """The reason's line on these cases, which hold no accepted fix: the
     record's for ``solution_deferred`` (#2421), the table's otherwise."""
     if reason == ClosureReason.SOLUTION_DEFERRED:
-        return f"{_CLOSED_REPLIES[reason]} It was not carried out in the case."
+        return (
+            f"{_CLOSED_REPLIES[reason]} It was not recorded as carried out in the case."
+        )
     return _CLOSED_REPLIES[reason]
 
 
