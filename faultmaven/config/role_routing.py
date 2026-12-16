@@ -236,6 +236,40 @@ def warn_unlisted_models(llm) -> None:
         )
 
 
+#: A provider value that names no provider: ``CHAT_PROVIDER=NOT_SET``.
+_NO_PROVIDER = ("", "None", "NOT_SET")
+
+
+def describe_role_routing(llm, stored_keys: Collection[str] = ()) -> str:
+    """Every role's provider, model and their sources, as one line (#3450).
+
+    The same rows and provenance vocabulary as ``GET /admin/llm/config``
+    ``role_routing``, so a pod's log and the dashboard compare field by field.
+    ``stored_keys`` are the settings a dashboard override supplied; any other
+    is the environment's. Provider names and model ids only: no credential can
+    reach it. Reachability (``provider_initialized``) is not this line's
+    question, so no registry is asked.
+    """
+    rows = resolve_role_routing(
+        llm, config_sources={key: SOURCE_OVERRIDE for key in stored_keys}
+    )
+    parts = []
+    for row in rows:
+        provider = "unset" if row.provider in _NO_PROVIDER else row.provider
+        model = row.model or "unset"
+        parts.append(
+            f"{row.role}={provider}/{model} "
+            f"(provider {row.provider_source}, model {row.model_source})"
+        )
+    return "; ".join(parts)
+
+
+def log_role_routing(llm, stored_keys: Collection[str] = ()) -> None:
+    """Log :func:`describe_role_routing` at INFO, once per serving process at
+    startup (#3450). A hot reload folds the same text into its own line."""
+    logger.info("LLM role routing: %s", describe_role_routing(llm, stored_keys))
+
+
 def resolve_role_routing(
     llm,
     config_sources: Optional[Mapping[str, str]] = None,
