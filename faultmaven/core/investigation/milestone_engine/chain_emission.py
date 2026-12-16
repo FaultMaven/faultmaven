@@ -173,10 +173,11 @@ def _apply_chain_emission(
     These stamps are dated at the emission's turn (``emission_turn``), a
     replayed bundle's own, not its confirmation (#2537): the nodes and edges
     it ingests, the root attaches (``root_attached_turn``,
-    ``root_first_attached_turn``) and the deepening's terminal record. The
-    mirrored root links (``linked_at_turn``) and a recorded verdict's
-    ``root_terminal_turn`` / ``root_terminal_refused_turn`` keep the current
-    turn; no floor reads them.
+    ``root_first_attached_turn``), the deepening's terminal record and a
+    recorded verdict's ``root_terminal_turn``, the turn it was first given
+    (a re-send extending it keeps it), which a ``True`` lifting a cited
+    ``False`` reads (``_past_the_mechanism``). The mirrored root links
+    (``linked_at_turn``) keep the current turn; no floor reads them.
     """
     nodes = list(getattr(updates, "causal_nodes_to_add", None) or [])
     edges = list(getattr(updates, "causal_edges_to_add", None) or [])
@@ -424,29 +425,39 @@ def _apply_chain_emission(
 def _record_verdict_on_root(
     case: "Case", hyp: Any, verdict: bool, cited: list, metadata: dict[str, Any]
 ) -> None:
-    """Record ``verdict`` on ``hyp``'s root. A ``True`` verdict stands only on
-    a cited row that qualifies (``_terminal_basis``, D6); its new rows extend a
-    ``True`` that already stands, and one that adds none leaves it as it is
-    (any rows it cited that do not qualify are named).
-    One citing none on a root without a standing ``True`` is refused with a
-    feedback line, marked on the node (``root_terminal_refused_turn``, read by
-    the graph block's note), and the root's why stays open."""
+    """Record ``verdict`` on ``hyp``'s root. A verdict stands only on a cited
+    row that qualifies (D6, #3382): ``True`` on a row showing how the state
+    came to be (``_terminal_basis``, from the root's floor), ``False`` on a
+    row showing a mechanism that produces it again (``_mechanism_basis``,
+    any row on record: the mechanism need not postdate the root). Its new
+    rows extend a standing verdict of the same value, and one that adds
+    none leaves it as it is (any rows it cited that do not qualify are
+    named). One citing none on a root without a standing verdict of that
+    value is refused with a feedback line and leaves the root's verdict as
+    it was."""
     node = case.causal_nodes.get(hyp.root_node_id or "")
     if node is None or node.node_type != NodeType.ROOT:
         return
-    if not verdict:
-        node.record_root_terminal(False, None, case.current_turn)
-        return
-    kept, refused = _terminal_basis(case, node, cited)
+    basis = _terminal_basis if verdict else _mechanism_basis
+    kept, refused = basis(case, node, cited)
+    if verdict and node.re_produced:
+        kept, refused = _past_the_mechanism(node, kept, refused, case)
     standing = (
         list(node.metadata.get("root_terminal_evidence_ids") or [])
-        if node.root_terminal is True
+        if node.root_terminal is verdict
         else []
     )
     if kept or standing:
         added = [ref for ref in kept if ref not in standing]
         if added or not standing:
-            node.record_root_terminal(True, standing + added, case.current_turn)
+            # Dated when first given: an extension keeps the turn (#3382).
+            first = node.metadata.get("root_terminal_turn")
+            turn = (
+                first
+                if standing and isinstance(first, int)
+                else emission_turn(case, metadata)
+            )
+            node.record_root_terminal(verdict, standing + added, turn)
         if refused and not kept:
             record_decision(
                 metadata,
@@ -455,27 +466,48 @@ def _record_verdict_on_root(
                 refused=refused,
             )
         return
-    node.metadata["root_terminal_refused_turn"] = case.current_turn
     record_decision(
         metadata,
         NoticeCode.ROOT_TERMINAL_REFUSED,
         node_id=node.node_id,
         posited_turn=terminal_floor(case, node),
         refused=refused,
+        verdict=verdict,
     )
 
 
-def _terminal_basis(case: "Case", node: Any, cited: list) -> tuple[list, list]:
-    """The rows a ``True`` verdict on ``node`` cites, split into those that
-    qualify and why each other does not. A row qualifies when it is a
-    non-engine causal_evidence row recorded (``collected_at_turn``, not the
-    upload's date) at or after ``terminal_floor``, which a staged
-    turn replayed after its revision is confirmed dates at its own turn
-    (``emission_turn``, #2537), so the same emission counts. This is a floor:
-    it cannot judge what the row says, so a row showing only that the state
-    exists still qualifies."""
+def _past_the_mechanism(
+    node: Any, kept: list, refused: list, case: "Case"
+) -> tuple[list, list]:
+    """While a cited ``False`` stands on ``node``, a ``True`` lifts it only on
+    a row recorded after that verdict's turn that it does not cite (#3382):
+    the row showing the mechanism, or one on record beside it when the
+    verdict was given, cannot show the mechanism stopped."""
+    mechanism = set(node.metadata.get("root_terminal_evidence_ids") or ())
+    since = node.metadata.get("root_terminal_turn")
+    if not mechanism or not isinstance(since, int):
+        return kept, refused
+    turns = {e.evidence_id: e.collected_at_turn for e in case.evidence}
+    out = []
+    for ref in kept:
+        if ref in mechanism:
+            refused.append(f"{ref} (the row the not-terminal verdict cites)")
+        elif turns.get(ref, since + 1) <= since:
+            refused.append(
+                f"{ref} (recorded at turn {turns[ref]}, not after the "
+                f"not-terminal verdict at turn {since})"
+            )
+        else:
+            out.append(ref)
+    return out, refused
+
+
+def _cited_rows(case: "Case", cited: list, floor: int | None) -> tuple[list, list]:
+    """``cited`` split into the rows that qualify as a verdict's basis and why
+    each other does not: a non-engine causal_evidence row on record, and, with
+    a ``floor``, recorded (``collected_at_turn``, not the upload's date) at or
+    after it."""
     rows = {e.evidence_id: e for e in case.evidence}
-    floor = terminal_floor(case, node)
     kept, refused = [], []
     for ref in dict.fromkeys(cited):
         row = rows.get(ref)
@@ -485,7 +517,7 @@ def _terminal_basis(case: "Case", node: Any, cited: list) -> tuple[list, list]:
             refused.append(f"{ref} ({row.category.value}, not causal_evidence)")
         elif row.collected_by == ENGINE_EVIDENCE_AUTHOR:
             refused.append(f"{ref} (recorded by the engine)")
-        elif row.collected_at_turn < floor:
+        elif floor is not None and row.collected_at_turn < floor:
             refused.append(
                 f"{ref} (recorded at turn {row.collected_at_turn}, before the "
                 "root, or a root it deepens, was posited)"
@@ -493,6 +525,23 @@ def _terminal_basis(case: "Case", node: Any, cited: list) -> tuple[list, list]:
         else:
             kept.append(ref)
     return kept, refused
+
+
+def _terminal_basis(case: "Case", node: Any, cited: list) -> tuple[list, list]:
+    """The rows a ``True`` verdict on ``node`` cites, split into those that
+    qualify and why each other does not (``_cited_rows``) from
+    ``terminal_floor``, which a staged turn replayed after its revision is
+    confirmed dates at its own turn (``emission_turn``, #2537), so the same
+    emission counts. This is a floor: it cannot judge what the row says, so a
+    row showing only that the state exists still qualifies."""
+    return _cited_rows(case, cited, terminal_floor(case, node))
+
+
+def _mechanism_basis(case: "Case", node: Any, cited: list) -> tuple[list, list]:
+    """The rows a ``False`` verdict on ``node`` cites (#3382): any non-engine
+    causal_evidence row on record (``_cited_rows``, no floor). A mechanism
+    shown before the root was posited still produces its state again."""
+    return _cited_rows(case, cited, None)
 
 
 def _nudge_ambiguous_orphan_chains(case: "Case", metadata: dict[str, Any]) -> None:

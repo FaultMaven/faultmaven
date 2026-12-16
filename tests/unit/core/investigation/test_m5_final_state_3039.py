@@ -63,6 +63,7 @@ from tests.unit.core.investigation import (
     test_cause_work_requires_verified_problem as cw,
 )
 from tests.unit.core.investigation import test_solution_attempts_2105 as attempts
+from tests.unit.core.investigation.bound_rows import mechanism_row
 from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.test_m5_recovery_1679 import (
     _case,
@@ -76,6 +77,7 @@ from tests.unit.core.investigation.test_terminal_root_identification_2036 import
     _engine,
     _open_chain_case,
 )
+from tests.utils import mechanism_verdict
 
 pytestmark = pytest.mark.unit
 
@@ -694,7 +696,7 @@ def test_a_registered_fix_named_beside_its_re_judged_copy_is_absorbed(by_index):
 
 def _held_by_housekeeping():
     """A hold housekeeping can end: a hypothesis whose root its own verdict
-    marked non-terminal holds the cause open, and retiring it (as
+    marked non-terminal, citing the mechanism row (#3382), holds the cause open, and retiring it (as
     ``retire_if_aged_out`` does) leaves the working conclusion licensing."""
     case = _case(leading_likelihood=0.9, stale_wc=0.9)
     case.causal_nodes["cn_00000000000b"] = CausalNode(
@@ -706,7 +708,7 @@ def _held_by_housekeeping():
         belief=0.3,
         actionable=True,
         generated_at_turn=3,
-        metadata={"root_terminal": False},
+        metadata=mechanism_verdict(mechanism_row(case, turn=3)),
     )
     held_by = Hypothesis(
         hypothesis_id="hyp_00000000000b",

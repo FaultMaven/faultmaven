@@ -255,9 +255,10 @@ def _b3(before, *, tokens_fail: bool = True) -> dict:
 
 
 def _held_open():
-    """A validated root whose why is open: identification held open."""
+    """A validated root a cited row shows re-produced by a mechanism:
+    identification held open (#3382)."""
     case, root, _hyp = golden._m6_identified_case()
-    root.metadata = {}
+    golden._hold_by_mechanism(case, root)
     golden._recompute_at(case, 5)
     return case
 

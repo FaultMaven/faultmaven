@@ -3,8 +3,8 @@ fixture corpus (#2811 S2b-2a).
 
 The prompt-state corpus (``prompt_state_cases_2811.CASES``), plus one per
 population no fixture there shows with a working conclusion: MECE-contested
-roots (the NOTE), a held-open root, a refused verdict on a held-open root
-and on a count-held one, the three populations together, and the declared
+roots (the NOTE), a held-open root, a held-open count-held one, the
+populations together, and the declared
 difference: the stored flag is stale after a pre-prompt hypothesis intent
 (a user retire or refute releases the contest with no recompute, so the
 flag still says contested while the graph shows none). Every added fixture is
@@ -61,6 +61,19 @@ at full width, with the ids of every root carrying it. The assembly
 carries the block on INVESTIGATING turns only, so for a fixture in any other
 state the oracle records the block ``graph`` renders and the assembly's
 section is empty.
+#3382 (a validated root is held only by a cited mechanism, and a refused
+verdict leaves no mark) removed the refused population and its fixtures
+``C:refused_held_open`` and ``C:refused_count_held``, and added
+``C:count_held_held_open``: the count-held root held by a cited mechanism.
+``render_all`` on the #3382 branch regenerated six entries, the declared
+differences kept as stored: ``C:held_open``, ``C:all_three`` and
+``R:held_open`` differ in the why-open note (a cited mechanism, re-root
+onto it), and ``C:all_three``, its notes now shorter, renders within the
+cap in its full tier, each note inline; ``R:uncited_no_citation`` in its root's state (validated, which a
+root with no verdict now is, its fix unkinded so nothing binds);
+``R:uncited_no_root`` and ``T:uncited_no_root`` in the standing candidate's
+line (no support of its own, since one with a support and no verdict is now
+count-held). No other entry's render differed.
 """
 
 from __future__ import annotations
@@ -99,12 +112,9 @@ def _concluded(case, statement):
     return case
 
 
-async def _specimen(members, root_terminal="keep", refused=False):
-    """``_built``'s specimen, a ``true`` verdict refused on its first root
-    when ``refused``, concluded on that root."""
+async def _specimen(members, root_terminal="keep"):
+    """``_built``'s specimen, concluded on its first root."""
     case = _built(members, root_terminal=root_terminal)
-    if refused:
-        case.causal_nodes[members[0][0]].metadata["root_terminal_refused_turn"] = 5
     return _concluded(case, members[0][2])
 
 
@@ -126,10 +136,9 @@ async def _released(action: str):
 #: The fixtures this corpus adds.
 ADDED = {
     "C:contested": lambda: _specimen(_SPECIMEN),
-    "C:held_open": lambda: _specimen(_SPECIMEN[:1], None),
-    "C:refused_held_open": lambda: _specimen(_SPECIMEN[:1], None, True),
-    "C:refused_count_held": lambda: _specimen([_ONE_SUPPORT], None, True),
-    "C:all_three": lambda: _specimen(_SPECIMEN, None, True),
+    "C:held_open": lambda: _specimen(_SPECIMEN[:1], False),
+    "C:count_held_held_open": lambda: _specimen([_ONE_SUPPORT], False),
+    "C:all_three": lambda: _specimen(_SPECIMEN, False),
     "C:retired": lambda: _released("retire"),
     "C:refuted": lambda: _released("refute"),
 }

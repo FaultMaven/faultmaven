@@ -212,19 +212,14 @@ def exclusions_reminder(case: Case, fold: NarrationFold | None = None) -> str:
 # order (a contested VALIDATED root leads with the discrimination ask, even
 # if a future block reason ever annotates validated roots too).
 _MECE_CONTESTED = "mece_contested"
-# M1's terminal clause (#2036): a validated root whose hypothesis has not
-# marked it terminal holds identification. The S3 question for that node,
+# M1's terminal clause (#2036, #3382): a root a cited row shows re-produced
+# by a mechanism holds identification. The S3 question for that node,
 # rendered on it, is the hold's recovery.
 _WHY_OPEN = "why_open"
-# D6 (#2036): a ``true`` verdict refused for want of a cited row, on the
-# current root of a STANDING (ACTIVE or VALIDATED) hypothesis that the open-WHY
-# hold does not cover (not yet validated). Render only: the hold population is
-# unchanged.
-_VERDICT_REFUSED = "verdict_refused"
 
 # Every hold's recovery note, by reason: the §7.1 grounding reasons, the §7.1
-# restatement hold, the §7.1.2 MECE contest, M1's open WHY and a refused
-# verdict. ``_root_recovery_reasons`` decides which a root carries.
+# restatement hold, the §7.1.2 MECE contest and M1's open WHY.
+# ``_root_recovery_reasons`` decides which a root carries.
 _RECOVERY_NOTES: dict[str, str] = {
     # §7.1/INV-29 elicitation: a ROOT held from VALIDATED only by the
     # causal-grounding bar gets its REASON-SPECIFIC recovery action rendered
@@ -292,47 +287,22 @@ _RECOVERY_NOTES: dict[str, str] = {
         "the alternatives (at most one can be the real cause)"
     ),
     _WHY_OPEN: (
-        " — its WHY is open (ROOT-CAUSE TEST, clause b): no row yet shows how "
-        "the state came to be, or a row shows a mechanism producing it again. "
-        "Ask once for a record of how it was issued or set, by what act or "
-        "change. Mark this root terminal on its hypotheses_to_update entry once a "
-        "causal_evidence row recorded since this root, or a root it deepens, "
-        "was posited shows how the "
-        "state came to be and none shows a mechanism: root_is_terminal true, "
-        "citing that row in terminal_basis_evidence_ids. Or re-root this "
-        "hypothesis onto the mechanism a row shows. The cause is not identified "
-        "until one of them is done"
-    ),
-    _VERDICT_REFUSED: (
-        " — its root_is_terminal true was refused: it cited no causal_evidence "
-        "row recorded since this root, or a root it deepens, was posited. Cite in "
-        "terminal_basis_evidence_ids the row that shows how the state came to be"
+        " — its WHY is open (ROOT-CAUSE TEST, clause b): a cited row shows a "
+        "mechanism that produces its state again, so a cause sits above it and "
+        "a fix of this root only intercepts it. RE-ROOT this hypothesis onto "
+        "that mechanism, placed above this root. If a row recorded since shows "
+        "the mechanism stopped or not acting here, re-send root_is_terminal "
+        "true citing it in terminal_basis_evidence_ids. The cause is not "
+        "identified until one of them is done"
     ),
 }
 
 
-def refused_verdict_root_ids(case: Case) -> set[str]:
-    """The STANDING hypotheses' current roots whose last ``true`` verdict was
-    refused for want of a cited row (``root_terminal_refused_turn``) and that
-    stand without a ``True``. A hypothesis no longer standing takes no update,
-    so its root is never asked."""
-    nodes = case.causal_nodes or {}
-    return {
-        h.root_node_id
-        for h in standing_hypotheses(case)
-        if (node := nodes.get(h.root_node_id or "")) is not None
-        and node.node_type == NodeType.ROOT
-        and "root_terminal_refused_turn" in node.metadata
-        and node.root_terminal is not True
-        and node.node_state != NodeState.REFUTED
-    }
-
-
-#: The graph block's one line, in place of the MECE-contested, why-open and
-#: verdict-refused notes, when the record could not be read this turn
+#: The graph block's one line, in place of the MECE-contested and why-open
+#: notes, when the record could not be read this turn
 #: (#2811 S2b-2a).
 RECOVERY_OMITTED = (
-    "Root recovery notes (MECE-contested, why-open, verdict-refused) could not "
+    "Root recovery notes (MECE-contested, why-open) could not "
     "be read this turn; do not treat a validated root as the identified cause "
     "this turn."
 )
@@ -345,7 +315,6 @@ _NOTES_OMITTED = "Recovery notes omitted for space"
 # predicate that produces them.
 _MECE_POPULATION = "record:cause.contested_root_ids"
 _WHY_POPULATION = "record:cause.held_open_root_ids"
-_REFUSED_POPULATION = "refused_verdict_root_ids"
 _RESTATEMENT_POPULATION = "restatement_held_root_ids"
 _GROUNDING_POPULATION = "root_support_block_reasons"
 
@@ -371,8 +340,7 @@ def _root_recovery_reasons(
 
     Rendering only: it feeds the per-root note in
     ``_build_causal_graph_block`` and nothing else, and no decision path (a
-    gate, a transition, a disposition, a metric) may read it: it adds a
-    render-only note (``verdict_refused``) to the holds, and #1141's review
+    gate, a transition, a disposition, a metric) may read it: #1141's review
     asked that this classification never be exported where it could start
     influencing state.
 
@@ -382,25 +350,16 @@ def _root_recovery_reasons(
     1. ``mece_contested``: several validated, mutually-exclusive roots hold
        identification whatever any root's terminal verdict, so discriminating
        between them is the move that advances the case.
-    2. ``why_open``, which holds two slices of roots.
-       - A validated root without a ``True`` verdict: identification needs its
-         WHY answered too, so on a contested root this note follows the
-         contest's. The grounding and restatement holds exclude validated
-         roots.
-       - A root its hypothesis marked non-terminal: the model has said
-         something produces it, so a re-root is what identification needs. On
-         a root that is not validated the grounding or restatement hold still
-         blocks it too, so that note follows (#2059).
-    3. ``verdict_refused``: a root outside the WHY hold whose ``true`` was
-       refused for want of a cited row (D6); the note says what the verdict
-       needs. Render only: no hold reads it.
-    4. ``restates_frame``, then the grounding reasons (``count``,
+    2. ``why_open``: a root a cited row shows re-produced by a mechanism
+       (``CausalNode.re_produced``, #3382), so a re-root is what
+       identification needs. On a contested root this note follows the
+       contest's; on a root that is not validated the grounding or
+       restatement hold still blocks it too, so that note follows (#2059).
+    3. ``restates_frame``, then the grounding reasons (``count``,
        ``mirror_collapse``, ``hedged_only``). These two never meet.
 
     Pairs that can co-occur, rendering both notes: why_open with
-    mece_contested, with a grounding reason and with restates_frame, and
-    verdict_refused with a grounding reason and with restates_frame.
-    verdict_refused excludes why_open by construction. The grounding,
+    mece_contested, with a grounding reason and with restates_frame. The grounding,
     restatement and contest populations are pairwise disjoint by their
     predicates' definitions (``_DISJOINT_POPULATIONS``). A root found in one
     of them is logged at ERROR as ``recovery_note_population_collision``,
@@ -411,8 +370,8 @@ def _root_recovery_reasons(
 
     The contested and held-open roots are the record's
     (``cause.contested_root_ids``, ``cause.held_open_root_ids``, #2811
-    S2b-2a). With no record (``outcome`` None) the first three notes are not
-    rendered, since the refused population excludes the held-open one.
+    S2b-2a). With no record (``outcome`` None) the first two notes are not
+    rendered.
     """
     populations: tuple = ()
     if outcome is not None:
@@ -423,10 +382,6 @@ def _root_recovery_reasons(
                 dict.fromkeys(outcome.cause.contested_root_ids, _MECE_CONTESTED),
             ),
             (_WHY_POPULATION, dict.fromkeys(why, _WHY_OPEN)),
-            (
-                _REFUSED_POPULATION,
-                dict.fromkeys(refused_verdict_root_ids(case) - why, _VERDICT_REFUSED),
-            ),
         )
     populations += (  # in render order
         (

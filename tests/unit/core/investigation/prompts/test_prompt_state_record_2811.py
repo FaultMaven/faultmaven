@@ -18,7 +18,14 @@ zone, which now ends on the relief pointer (``_RELIEF_FOCUS``), and #3405 the
 ``focus`` of every Zone 1 fixture, which now ends on the verification
 procedure (``zone_1_procedure``) that left the cached prefix, and of every
 DIAGNOSIS problem-hold fixture, which carries it right after the hold's
-text.
+text. #3382 (a validated root is held only by a cited mechanism) moved, in
+the oracle, the ``focus`` of every fixture in the cause zone, in its
+sentence on what lets the engine mark the cause identified; and the
+``state_summary`` evidence digest of the fixtures that now record the
+mechanism row a hold cites (``R:held_open``, ``R:other_cause``,
+``T:other_cause_disconfirmation``, ``D:omitted``) or whose standing
+candidate is now the bare one (``R:uncited_no_root``, ``T:uncited_no_root``).
+The declared differences are kept out of the oracle as before.
 """
 
 from __future__ import annotations

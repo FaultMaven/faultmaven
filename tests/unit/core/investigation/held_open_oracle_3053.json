@@ -31,7 +31,7 @@
   "R:other_cause": false,
   "R:posited_later": false,
   "R:uncited_cited": false,
-  "R:uncited_no_citation": true,
+  "R:uncited_no_citation": false,
   "R:uncited_no_root": false,
   "R:window_zero_failed": false,
   "R:window_zero_failed_newer": false,

@@ -26,7 +26,8 @@ def any_chain_root_validated(case: Case) -> bool:
 
 def identified_root_ids(case: Case) -> set[str]:
     """The STANDING hypotheses' chain roots that stand as the identified root
-    cause: validated AND marked terminal (M1, #2036)."""
+    cause: validated, and no recorded mechanism re-produces it (M1, #2036,
+    #3382)."""
     return {
         h.root_node_id
         for h in standing_hypotheses(case)
@@ -42,24 +43,20 @@ def any_chain_root_identified(case: Case) -> bool:
 
 
 def held_open_root_ids(case: Case) -> set[str]:
-    """The STANDING hypotheses' chain roots whose why is open (#2036): a
-    validated root without a ``True`` verdict (the cause holds; whether
-    something produces it is unanswered), or a root its hypothesis marked
-    ``False`` (the model says something produces it) that the evidence has not
-    refuted. An INCONCLUSIVE one stays: it is a cause still in play whose why
-    is open. A refuted root is no standing cause, so it holds nothing (#2059).
-    While one stands and no root is identified, identification is held."""
+    """The STANDING hypotheses' chain roots a recorded mechanism re-produces
+    (``CausalNode.re_produced``, #2036, #3382): a cited row shows something
+    that produces the state again, so a cause sits above it. An INCONCLUSIVE
+    one stays: it is a cause still in play. A refuted root is no standing
+    cause, so it holds nothing (#2059). An origin no row shows holds nothing:
+    it is a follow-up. While one stands and no root is identified,
+    identification is held."""
     nodes = case.causal_nodes
     return {
         h.root_node_id
         for h in standing_hypotheses(case)
         if h.root_node_id in nodes
         and nodes[h.root_node_id].node_state != NodeState.REFUTED
-        and not is_chain_root_identified(h, nodes)
-        and (
-            is_chain_root_validated(h, nodes)
-            or nodes[h.root_node_id].root_terminal is False
-        )
+        and nodes[h.root_node_id].re_produced
     }
 
 

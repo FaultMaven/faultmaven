@@ -26,7 +26,10 @@ from faultmaven.core.investigation.milestone_engine.terminal_replies import (
     resolution_confirmation_params,
     resolution_content,
 )
-from faultmaven.core.investigation.narration.notices import unbound_lines
+from faultmaven.core.investigation.narration.notices import (
+    HOLD_ASK_ONCE_EXIT,
+    unbound_lines,
+)
 from faultmaven.core.investigation.narration.rechecks import no_window_text
 from faultmaven.core.investigation.outcome import narration_outcome
 from faultmaven.modules.case.contracts import (
@@ -210,8 +213,12 @@ _FIVE = "cn_1, cn_2, cn_3, cn_4, cn_5"
 _BY_REASON = {
     PoolEmptyReason.HELD_OPEN: (
         {"held_open_root_ids": _IDS},
-        f"none can confirm the cause while what produced {_FIVE} is open; "
-        "re-send root_is_terminal true citing how its state came to be, then re-check it. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide. A row showing a mechanism that produces the state again (a fixed lifetime and no renewal, a job that rewrites it): re-root onto that mechanism, placed above this root, and give the new root its verdict in the same response, citing the rows that show how it came to be. A row showing how the state came to be and none showing such a mechanism: mark it terminal, citing that row. A verdict cites only rows recorded since this root, or a root it deepens, was posited; what only an older row shows counts once its source is read again and recorded from that reading, never copied. Proving that nothing else renews or writes it is not asked. Only when no such row shows either, say the cause is not established and which record would establish it.",
+        # #3382: a root is held only while a cited row shows a mechanism
+        # producing it again, so the line names that and its route.
+        "none can confirm the cause while a cited row shows a mechanism "
+        f"producing {_FIVE} again; re-root onto that mechanism. "
+        + HOLD_ASK_ONCE_EXIT
+        + ".",
     ),
     PoolEmptyReason.IDENTIFICATION_CONTESTED: (
         {"contested_root_ids": ["cn_a", "cn_b"]},

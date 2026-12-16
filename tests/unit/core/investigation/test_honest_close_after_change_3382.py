@@ -36,6 +36,7 @@ from faultmaven.modules.case.contracts import (
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
 )
+from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
     VERIFYING_ID,
     _identified_case,
@@ -59,7 +60,7 @@ def _run_b(*, held=True, reported=True):
     case, root, _hyp = _identified_case()
     if held:
         root.metadata.clear()
-        root.record_root_terminal(False, None, 3)
+        hold_by_mechanism(case, root, turn=3)
     _recompute_at(case, 5)
     assert (case.progress.cause_state == CauseState.IDENTIFIED) != held, "premise"
     case.proposed_actions.append(

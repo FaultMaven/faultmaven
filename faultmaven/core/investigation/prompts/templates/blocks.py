@@ -465,9 +465,11 @@ WHEN THE USER QUESTIONS A CONCLUSION OR AN EXCLUSION:
 """
 
 # The root-cause test, both clauses (methodology §2 "Root cause", R7, §7.5;
-# #2036). The prompt used to state only clause (a), so the model concluded at
-# the first cause whose removal stops the symptom (an expired credential) and
-# proposed resolving on a renewal. One copy, in the investigation base: the
+# #2036, #3382). The prompt used to state only clause (a), so the model
+# concluded at the first cause whose removal stops the symptom (an expired
+# credential) and proposed resolving on a renewal. Clause (b) fails only on a
+# cited mechanism: holding a cause for an origin no row shows kept fixed
+# cases from resolving (#3382). One copy, in the investigation base: the
 # sites that decide a node is the root (chain emission and re-rooting, runbook
 # Cause attribution, proposing the remediation, recording causal absence) name
 # it as "the ROOT-CAUSE TEST" rather than restating it; the name is the
@@ -480,16 +482,14 @@ A cause is the ROOT CAUSE only when it passes BOTH clauses:
     can ask included) would eliminate the problem PERMANENTLY, not until the
     next expiry, restart, refill or recurrence; and
 (b) it is not the consequence of a cause above it that the user's side can
-    control. The record decides (b): a causal_evidence row shows how the state
-    came to be (a single act such as a person's edit or a one-off change, a
-    defect, or a control never put in place), and no row on record shows a
-    mechanism that produces it again. A mechanism found later reopens the
-    verdict. A cause sits above a state when a row shows such a mechanism: a
-    fixed lifetime with no renewal, a job that keeps writing the value, a leak
-    that refills the disk. A state set once by a person or by a one-off event
-    passes (b): correcting it is the remediation, and what might have
-    prevented it is advice, not a rung. Proving that no other writer exists is
-    not asked.
+    control. The record decides (b): it fails only when a causal_evidence row
+    shows a mechanism that produces the state again — a fixed lifetime with no
+    renewal, a job that keeps writing the value, a leak that refills the disk.
+    A mechanism found later reopens the verdict. A state set once by a person,
+    a one-off change or a defect passes (b): correcting it is the remediation,
+    and what might have prevented it is advice, not a rung. An origin no row
+    shows is a follow-up, not a reason to hold the cause. Proving that no
+    other writer exists is not asked.
 Expiries, exhausted quotas and pools, full disks, crashed processes and
 drifted configs are states that MAY have a cause above them. Before treating
 one as the root, ask once how it was issued or set, its lifetime or limit, and
@@ -497,9 +497,11 @@ what renews, rotates, bounds or reconciles it. When the user cannot obtain
 that, nothing more is asked; (b) is decided, as always, on the rows on record.
 Whether a corrected state holds over time is not asked. When a row shows such
 a mechanism, RE-ROOT the hypothesis onto the cause above the state; the state
-stays on the chain as a rung. Record the verdict as root_is_terminal on the hypothesis rooted there: the engine
-identifies the cause only at a validated root marked true that cites, in
-terminal_basis_evidence_ids, the causal_evidence row showing how it came to be.
+stays on the chain as a rung. Record the verdict as root_is_terminal on the
+hypothesis rooted there, citing its causal_evidence rows in
+terminal_basis_evidence_ids: false on the row showing the mechanism, true on
+the row showing how the state came to be; an uncited verdict is refused. The
+engine identifies the cause at a validated root no cited false holds.
 A fix that only renews, regenerates, restarts or refills such a state
 INTERCEPTS it. It removes the symptom, not the cause: a mitigation, or a
 defensive fix if it is kept, never the remediation.

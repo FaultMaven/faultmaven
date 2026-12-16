@@ -22,6 +22,11 @@ The spec: the ruling of 2026-11-26 on #2615 (items 1-4), the pin-3 ruling of
   (``engine.py:770``); an INQUIRY case holds no hypotheses.
   ``test_turn_reorder_2636``'s stale CYCLE write is a fixture of the fold
   alone.
+
+One oracle entry differs from ``main``, declared: ``R:uncited_no_citation``
+stored ``true`` there and reads ``false`` on the #3382 branch. Its root's
+verdict cites no row, and only a cited row showing a mechanism that produces
+the state again holds a validated root (#3382).
 """
 
 from __future__ import annotations

@@ -86,7 +86,12 @@ from faultmaven.modules.case.contracts import (
     WritePoint,
 )
 from tests.case_builders import investigating_case
-from tests.unit.core.investigation.bound_rows import VERIFYING_ID, _row
+from tests.unit.core.investigation.bound_rows import (
+    VERIFYING_ID,
+    _row,
+    hold_by_mechanism,
+    mechanism_row,
+)
 from tests.unit.core.investigation.test_declined_resolution_binds_the_model_1895 import (
     _engine as _turn_engine,
 )
@@ -108,7 +113,7 @@ from tests.unit.core.investigation.test_pending_check_holds_the_offer_1906 impor
 from tests.unit.core.investigation.test_resolution_backstop_turn import (
     _confirmed_case,
 )
-from tests.utils import terminal_verdict
+from tests.utils import mechanism_verdict, terminal_verdict
 
 pytestmark = pytest.mark.unit
 
@@ -665,19 +670,21 @@ def _bare_case():
 
 def _verdict_withdrawn_case():
     """The identified root recorded as the cause, its terminal verdict then
-    withdrawn: still validated, so its why is open (``held_open_root_ids``)
-    and identification is held open (#2036), which the fold derives fresh
-    (#3053 S3d-5)."""
+    reversed by a cited mechanism row: still validated, so its why is open
+    (``held_open_root_ids``) and identification is held open (#2036, #3382),
+    which the fold derives fresh (#3053 S3d-5)."""
     case, root, _hyp = _identified_case()
     root.metadata = {}
+    hold_by_mechanism(case, root, turn=4)
     return case, root
 
 
 def _fallen_case():
-    """The identified root recorded as the cause, then fallen: no longer
-    validated, with no other cause standing. Not validated, it holds no why
-    open, so nothing holds identification open."""
-    case, root = _verdict_withdrawn_case()
+    """The identified root recorded as the cause, its verdict withdrawn, then
+    fallen: no longer validated, with no other cause standing. No mechanism
+    is cited, so nothing holds identification open."""
+    case, root, _hyp = _identified_case()
+    root.metadata = {}
     root.node_state = NodeState.INCONCLUSIVE
     return case, root
 
@@ -704,7 +711,7 @@ def _other_hypothesis(case):
 
 def _held_open(case):
     """A standing root its hypothesis marked not terminal (``root_terminal``
-    False: something will produce it again), refuted by nothing: its why is
+    False, citing the row that shows what produces it again), refuted by nothing: its why is
     open, so identification is held open while no root is identified
     (#2036). The fold derives it fresh (#3053 S3d-5), so the stored flag is
     not set: a recompute here would re-derive the case's other roots too."""
@@ -713,7 +720,7 @@ def _held_open(case):
         statement="a nightly job resets max_connections",
         node_type=NodeType.ROOT,
         generated_at_turn=3,
-        metadata={"root_terminal": False},
+        metadata=mechanism_verdict(mechanism_row(case, turn=3)),
     )
     case.causal_nodes[node.node_id] = node
     case.hypotheses["hyp_00000000a11e"] = Hypothesis(
@@ -727,6 +734,15 @@ def _held_open(case):
         generated_at_turn=3,
     )
     assert identification_is_held_open(case), "premise: held open"
+
+
+def _held_contest(case):
+    """``_contested``, each root held by a cited mechanism (#3382): with no
+    verdict a validated root is identified and joins the pool."""
+    _contested(case)
+    for i in (1, 2):
+        node = case.causal_nodes[f"cn_00000000c0{i:02d}"]
+        hold_by_mechanism(case, node, turn=3, label=f"contest mechanism {i}")
 
 
 def _contested(case):
@@ -780,7 +796,7 @@ def _rootless(case):
         # held-open root, and over the fallen leg's refusal of a root whose
         # terminal verdict was withdrawn (#3053 S3d-5).
         (
-            lambda: (c := _bare_case(), _held_open(c), _contested(c))[0],
+            lambda: (c := _bare_case(), _held_open(c), _held_contest(c))[0],
             PoolEmptyReason.HELD_OPEN,
         ),
         (

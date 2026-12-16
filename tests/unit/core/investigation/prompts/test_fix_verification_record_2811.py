@@ -11,7 +11,13 @@ rendered (``fix_verification_oracle_2811.json``, captured through
 adds at 92e98cdbf), but on the one fixture per declared difference, where it
 differs exactly as declared. The fifth, the readiness line (#3140 S4c-4), is
 shown wherever the legs print: every other comparison takes it out
-(``_as_main``) after checking where it printed.
+(``_as_main``) after checking where it printed. #3382 re-rendered three
+entries on its branch: ``R:uncited_cited`` and ``T:gone_outside_window`` say
+the re-checked row "does not bind to the root cause" in place of "the root's
+verdict does not cite"; ``R:uncited_no_citation``, whose fix is now unkinded
+(a root with no verdict is identified, so only an unkinded fix leaves it no
+row to bind), names no target on its attempt line and gives the no-citation
+reason as what a re-check would bind to.
 """
 
 from __future__ import annotations

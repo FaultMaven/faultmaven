@@ -267,9 +267,9 @@ def _recompute_cause_state_from_chain(
     own (``derive_node_states`` locks it), so no re-assertion is needed to keep it.
 
     ``IDENTIFIED`` iff some live hypothesis's chain ROOT is VALIDATED from real
-    rung evidence (``derive_node_states``) and marked terminal by its
-    hypothesis's why-stopping verdict (``identified_root_ids``, M1, #2036;
-    a validated root whose why is open holds at CANDIDATES) **AND
+    rung evidence (``derive_node_states``) and no cited row shows a mechanism
+    re-producing it (``identified_root_ids``, M1, #2036, #3382; a validated
+    root such a row holds stays at CANDIDATES) **AND
     the symptom is verified** (the cause-identification anchor) **AND the
     validated root is UNCONTESTED** (§7.1.2 MECE arbitration: >1 simultaneously-
     validated distinct roots is a coherence violation — hold at CANDIDATES
@@ -381,9 +381,10 @@ def _recompute_cause_state_from_chain(
             },
         )
     p.cause_identification_contested = contested
-    # M1's terminal clause (#2036): a validated root is the identified root
-    # cause only once its hypothesis marks it terminal. A validated root whose
-    # why is open holds identification at CANDIDATES, like the MECE contest.
+    # M1's terminal clause (#2036, #3382): a validated root is the identified
+    # root cause unless a cited row shows a mechanism producing its state
+    # again; such a root holds identification at CANDIDATES, like the MECE
+    # contest.
     identified = identified_root_ids(case)
     root_identified = bool(identified)
     p.cause_identification_held_open = identification_is_held_open(case)

@@ -247,9 +247,9 @@ def is_chain_root_identified(
     hypothesis: Hypothesis, nodes: dict[str, CausalNode]
 ) -> bool:
     """The chain's root is the identified ROOT CAUSE: VALIDATED (the cause
-    holds and produces D, §7.1) AND marked terminal by the hypothesis's
-    why-stopping verdict (M1, R7 clause b). A validated root whose why is still
-    open is a validated cause on the chain, not yet its root cause (#2036)."""
+    holds and produces D, §7.1) AND no cited row shows a mechanism that
+    re-produces it (M1, R7 clause b). A validated root such a row holds is a
+    validated cause on the chain, not yet its root cause (#2036, #3382)."""
     root = nodes.get(hypothesis.root_node_id or "")
     return root is not None and root.is_identified_root
 

@@ -701,25 +701,27 @@ async def _uncited(cited: bool):
     )
 
     case, final, relief, _login, ttl = _mirror(cited=cited)
-    _fixed(case, final)
-    _recheck(case, (relief if cited else ttl).evidence_id)
+    fix = _fixed(case, final)
     if not cited:
-        # The recorded cause, its verdict citing nothing, no longer validated:
-        # validated, its open why would hold identification, which every
-        # re-check then reads first (#3053 S3d-5: the fold derives it fresh).
-        final.node_state = NodeState.INCONCLUSIVE
+        # The recorded cause, its verdict citing nothing (#3382: no verdict,
+        # so identified), its fix unkinded: no cited basis, and its state
+        # rows bind only in a remediation of it, so nothing binds.
+        fix.fix_kind = None
+    _recheck(case, (relief if cited else ttl).evidence_id)
     return case
 
 
 async def _uncited_with_no_root():
-    """#2557 F2: the cause fell, a candidate stands that is not identified."""
+    """#2557 F2: the cause fell, a candidate stands that is not identified:
+    no support of its own, its verdict citing a row it does not link (with a
+    support and no verdict it would be count-held, #3382)."""
     from tests.unit.core.investigation.test_fix_verification_subjects_1906 import (
         _SUPPORT,
         _a_fell_then_b,
         _fix_b_and_recheck,
     )
 
-    eng, case, _a, _b, _b_support = await _a_fell_then_b(1, False)
+    eng, case, _a, _b, _b_support = await _a_fell_then_b(0, True)
     await _fix_b_and_recheck(eng, case, _SUPPORT)
     return case
 

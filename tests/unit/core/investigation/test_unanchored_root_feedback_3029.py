@@ -29,6 +29,7 @@ from tests.unit.core.investigation.test_terminal_root_identification_2036 import
     _CAUSE,
     _basis_row,
     _engine,
+    _no_verdict_chain_case,
     _open_chain_case,
 )
 
@@ -216,7 +217,7 @@ def _adopt_owned_root(with_verdict: bool):
     (fm#1091 refuses it). With a verdict, the owner also sends one citing
     nothing, refused as a code whose token the verdict loop adds after the
     refusal."""
-    case, root, owner = _open_chain_case()
+    case, root, owner = _no_verdict_chain_case()
     adopter = _second_hyp()
     case.hypotheses[adopter.hypothesis_id] = adopter
     updates = [
@@ -352,7 +353,7 @@ def test_a_re_root_that_attaches_is_not_told(with_verdict):
 def test_a_hand_off_is_not_told():
     """The owner deepens onto a new root in the same batch, freeing its old
     root, which the other hypothesis's ref names: both attach, no line."""
-    case, root, owner = _open_chain_case()
+    case, root, owner = _no_verdict_chain_case()
     adopter = _second_hyp()
     case.hypotheses[adopter.hypothesis_id] = adopter
     notices = _turn(

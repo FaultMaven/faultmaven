@@ -488,8 +488,8 @@ class InvestigationProgress(BaseModel):
         default_factory=list,
         description=(
             "The chain roots the last recompute identified the cause on: each "
-            "standing hypothesis's root that is VALIDATED and marked terminal "
-            "(#2038), recorded only while cause_state is IDENTIFIED. M6 reads "
+            "standing hypothesis's root that is VALIDATED and that no cited row "
+            "shows re-produced by a mechanism (#2038), recorded only while cause_state is IDENTIFIED. M6 reads "
             "its representative cause off them at the next recompute, before "
             "that turn's derive and verdicts move the graph (#2042)."
         ),

@@ -82,9 +82,12 @@ def attach_root(
     The stored ``root_first_attached_turn`` never moves once written; a node
     attached before it was recorded keeps its last attach as the first
     (#2501). Re-rooting past the old root (the new path runs through it)
-    says a cause sits above that node: clause b fails for it, whatever was
-    recorded before, and ``deepened_to`` names the root it was deepened to,
-    so a relapse observed on it still fails window 0. The new root lists the
+    says a cause sits above that node: a verdict recorded before is cleared
+    (the stored ``False`` cites nothing, so it reads ``None``), save a cited
+    ``False``, whose row still shows the mechanism (#3382); the rung is
+    positional while the chain stands and no standing hypothesis heads the
+    node (``deepened_past_root_ids``), and ``deepened_to`` names the root it
+    was deepened to, so a relapse observed on it still fails window 0. The new root lists the
     old in ``deepened_from``, appended and never removed: a root one
     hypothesis deepened past can become another's and be deepened again,
     which overwrites ``deepened_to`` (#3425). A move to another
@@ -101,7 +104,8 @@ def attach_root(
     attached["root_attached_turn"] = turn
     stale = case.causal_nodes.get(old_root) if old_root else None
     if stale is not None and stale.node_type == NodeType.ROOT and old_root in path:
-        stale.record_root_terminal(False, None, turn)
+        if not stale.re_produced:
+            stale.record_root_terminal(False, None, turn)
         stale.metadata["deepened_to"] = root_id
         lineage = attached.setdefault("deepened_from", [])
         if old_root not in lineage:

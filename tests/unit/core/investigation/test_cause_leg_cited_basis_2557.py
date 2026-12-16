@@ -69,6 +69,7 @@ from faultmaven.modules.case.contracts import (
     ProposedAction,
     ValidationMethod,
 )
+from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.narrated import narrated, recheck_texts
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
     _ROOT_ID,
@@ -95,8 +96,11 @@ _FINAL_ID = "cn_00000000255c"
 _FINAL = "nothing rotates the fixed-life AppRole secret_id the issuer logs in with"
 _RELIEF = "write a new secret_id to the vault-approle secret"
 _FIX = "switch the issuer to Vault Kubernetes auth"
-_UNCITED = "re-checks a row the root's verdict does not cite"
-_NO_CITATION = "the root cause's terminal verdict cites no row yet"
+_UNCITED = "re-checks a row that does not bind to the root cause"
+_NO_CITATION = (
+    "the root cause has no row a re-check binds to yet: one its terminal "
+    "verdict cites, or one showing its state once a fix of it is registered"
+)
 
 
 def _root(node_id, statement, supports, *, validated, cites=()) -> CausalNode:
@@ -148,8 +152,8 @@ def _mirror(*, cited=True):
     secret_id root and the final root), the consequence (the Vault login
     failure, linked to both too) and the final root's own datum (the TTL,
     linked to it alone), which its verdict cites. ``cited=False`` leaves the
-    final root with a verdict citing nothing, as a case identified before D6
-    stores it, standing as the recorded cause."""
+    final root with a verdict citing nothing, which reads as no verdict
+    (#3382), standing as the recorded cause."""
     case, cert, hyp = _identified_case()
     cert.statement = "the api-gateway client certificate expired"
     problem = next(
@@ -363,33 +367,31 @@ def test_a_row_cited_by_one_member_of_a_cluster_binds_for_the_cluster():
 # ---------------------------------------------------------------------------
 
 
-def test_an_uncited_pool_root_binds_nothing_until_the_verdict_is_re_sent():
-    """The root was identified before D6 (a verdict citing no row), standing as
-    the recorded cause. Nothing confirms it: a re-check of its own support is
-    unbound, the case cannot resolve, and the model is asked to re-send the
-    verdict citing the rows that show why the root arose."""
+def test_an_uncited_pool_root_binds_its_state_rows_in_its_remediation():
+    """The root's verdict cites no row, so it reads as none (#3382) and the
+    validated root is the identified cause, with no cited basis. A re-check
+    of its own state row (the TTL, linked to it alone) binds in the window of
+    its remediation, and the case can resolve."""
     case, final, _relief, _login, ttl = _mirror(cited=False)
+    assert final.root_terminal is None, "premise: no verdict"
     _fixed(case, final)
     row = _recheck(case, ttl.evidence_id)
 
     subjects = subject_index(case)
-    assert subjects.subject(row) == SUBJECT_UNBOUND
-    assert subjects.bindable_rows()[1] == []
-    assert _latest(case).state != FIX_SUCCEEDED
-    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
-    assert recheck_texts(case) == [(row, _NO_CITATION)]
-    feedback = _feedback(case)
-    assert f"Post-fix row(s) {row.evidence_id} confirm nothing" in feedback
-    assert _NO_CITATION in feedback
-    assert "re-send root_is_terminal true citing the causal_evidence rows" in feedback
-    assert "RE-ROOT" in feedback
+    assert subjects.subject(row) == SUBJECT_CAUSE
+    assert _latest(case).state == FIX_SUCCEEDED
+    assert [why for _e, why in recheck_texts(case)] == [None]
+    assert _feedback(case) == ""
+    assert _verdict(case) == ResolutionReadiness.READY
 
 
 def test_with_no_cause_in_the_pool_the_feedback_says_why_it_is_empty():
-    """No pool (the root has no verdict, nothing recorded): the unnamed row's
-    line says why, as the record holds it (#2496): the root's why is open."""
+    """No pool (a cited row shows a mechanism producing the root's state
+    again): the unnamed row's line says why, as the record holds it (#2496):
+    the root is held."""
     case, root, _hyp = _identified_case()
     root.metadata = {}
+    hold_by_mechanism(case, root, turn=4)
     _recompute_at(case, 5)
     assert subject_index(case).pool_roots == frozenset(), "premise: no pool"
     _fix(case, 6, None, [], "raise max_connections to 100")
@@ -399,9 +401,8 @@ def test_with_no_cause_in_the_pool_the_feedback_says_why_it_is_empty():
     feedback = _feedback(case)
     assert f"Post-fix row(s) {row.evidence_id} name nothing" in feedback
     assert (
-        f"none can confirm the cause while what produced {root.node_id} is "
-        "open; re-send root_is_terminal true citing how its state came to be, then "
-        "re-check it."
+        "none can confirm the cause while a cited row shows a mechanism "
+        f"producing {root.node_id} again; re-root onto that mechanism."
     ) in feedback
     assert "none supports the root cause alone yet." not in feedback
     assert _NO_CITATION not in feedback
@@ -644,6 +645,7 @@ def test_window_zero_with_no_recheck_named_keeps_its_ask_and_no_feedback():
 def test_a_named_recheck_with_no_dated_fix_and_no_pool_stays_silent():
     case, root, _hyp = _identified_case()
     root.metadata = {}
+    hold_by_mechanism(case, root, turn=4)
     _recompute_at(case, 5)
     assert subject_index(case).pool_roots == frozenset(), "premise: no pool"
     _recheck(case, _eid("pool_log"), turn=6)
@@ -1063,6 +1065,7 @@ def test_a_row_window_zero_does_not_bind_is_silent_and_keeps_mains_ask(names):
 
 def _no_root_identified(case, root, hyp) -> None:
     root.metadata = {}
+    hold_by_mechanism(case, root, turn=4)
     case.progress.identified_cause_root_ids = []
     _recompute_at(case, 5)
 
@@ -1101,6 +1104,7 @@ def test_a_window_bound_row_with_an_empty_pool_keeps_mains_ask():
     re-check, and no root cause is identified to ask about."""
     case, root, _hyp = _identified_case()
     root.metadata = {}
+    hold_by_mechanism(case, root, turn=4)
     case.progress.identified_cause_root_ids = [root.node_id]
     case.causal_nodes["cn_00000000256e"] = _root(
         "cn_00000000256e", "a standing candidate", [], validated=False

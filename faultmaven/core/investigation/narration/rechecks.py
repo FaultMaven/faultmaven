@@ -106,12 +106,18 @@ def uncited_text(uncited: UncitedRecheck) -> str:
             else ""
         )
         return (
-            "it re-checks a row the root's verdict does not cite; name one of "
+            "it re-checks a row that does not bind to the root cause; name one of "
             f"{', '.join(uncited.state_row_ids)} (the root's state){basis}"
         )
     if uncited.kind == UncitedKind.CITED:
         return (
-            "it re-checks a row the root's verdict does not cite; name one of "
+            "it re-checks a row that does not bind to the root cause; name one of "
             f"{', '.join(uncited.cited_row_ids)} (the cited basis)"
         )
-    return "the root cause's terminal verdict cites no row yet"
+    # #3382: a root is identified without a cited row, so what it lacks is
+    # a row a re-check binds to, not a verdict.
+    return (
+        "the root cause has no row a re-check binds to yet: one its "
+        "terminal verdict cites, or one showing its state once a fix of it "
+        "is registered"
+    )

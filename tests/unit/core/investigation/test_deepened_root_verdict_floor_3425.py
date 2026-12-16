@@ -134,18 +134,16 @@ def test_a_move_to_another_chain_keeps_its_own_floor():
 
 
 def test_the_ask_once_exit_states_the_rows_decide():
-    """The exit never ends on "not established" while a row decides it: it
-    names re-rooting onto a mechanism a row shows, with the verdict in the
-    same response, and marking terminal on a row showing how it came to be."""
+    """The exit never ends on "not established" while a row decides it: the
+    rows on record decide, and once re-rooted, a validated mechanism no cited
+    row shows re-produced is the identified cause (#3382)."""
     exit_ = HOLD_ASK_ONCE_EXIT
     assert "nothing more is asked" in exit_
     assert "the rows on record decide" in exit_
-    assert "re-root onto that mechanism" in exit_
-    assert "in the same response" in exit_
+    assert "once re-rooted" in exit_
+    assert "is the identified cause" in exit_
     assert "Proving that nothing else renews or writes it is not asked" in exit_
-    assert exit_.index("Only when no such row shows either") < exit_.index(
-        "say the cause is not established"
-    )
+    assert "not established" not in exit_
     assert not exit_.endswith(".")
 
 
@@ -234,13 +232,18 @@ def test_a_root_deepened_twice_keeps_both_lineages():
     assert f"deepening a root posited turn {_ATTACH}" in line
 
 
-def test_the_exit_routes_an_older_datum_through_a_fresh_reading_never_a_copy():
+def test_a_refused_row_routes_an_older_datum_through_a_fresh_reading_never_a_copy():
     """A copy of an older row would pass the floor it exists to enforce; a
-    fresh reading of its source is an observation made since the root."""
-    assert "recorded again as a new row" not in HOLD_ASK_ONCE_EXIT
-    assert "its source is read again" in HOLD_ASK_ONCE_EXIT
-    assert "never copied" in HOLD_ASK_ONCE_EXIT
-    assert "no such row shows either" in HOLD_ASK_ONCE_EXIT
+    fresh reading of its source is an observation made since the root. The
+    refusal of a row read before the root says so (#3382 moved it there from
+    the hold's exit, which no longer asks for a true verdict)."""
+    case, root, hyp = _d6_case()
+    stale = _row(case, 2, "TTL read at turn 2")
+    meta = _mark_terminal(case, hyp, [stale])
+    text = "\n".join(narrated(case, meta))
+    assert "its source is read again" in text
+    assert "never copied" in text
+    assert "recorded again as a new row" not in text
 
 
 def test_the_older_row_from_a_re_read_source_still_does_not_count_alone():

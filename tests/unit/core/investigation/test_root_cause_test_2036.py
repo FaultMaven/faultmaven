@@ -103,8 +103,8 @@ def test_a_cause_above_is_one_that_recreates_the_state():
     text = _flat(_ROOT_CAUSE_TEST_BLOCK)
     assert "a row shows such a mechanism" in text
     assert (
-        "A state set once by a person or by a one-off event passes (b): "
-        "correcting it is the remediation" in text
+        "A state set once by a person, a one-off change or a defect passes "
+        "(b): correcting it is the remediation" in text
     )
     # Listed states MAY have a cause above them; the list is not a verdict.
     assert "drifted configs are states that MAY have a cause above them" in text

@@ -31,8 +31,8 @@ PRs #487–#507. What is built versus still design-intent:
   the LLM *extends* a chain rather than re-emitting a cause as a duplicate node;
   chain-derived `cause_state` (§9.2), never asserted (M4); engine-deterministic
   failed-fix demotion (M6, §9.3); M1, both clauses: root-actionability, and
-  terminality as the hypothesis's why-stopping verdict the engine requires
-  (#2036); AND-proof (M7); the
+  terminality, held open only by a cited mechanism the hypothesis's
+  why-stopping verdict names (#2036, #3382); AND-proof (M7); the
   deductive-exclusion primitive (§7.1.1); and **M5 solution-gating** — a SOLUTION
   is registered only once the cause is *established*, using the **same predicate
   as the resolution gate** (`_cause_identified`: `cause_state == IDENTIFIED`, a
@@ -129,7 +129,7 @@ LLM-owned gate milestone on the LLM's behalf.
 
 | ID | Invariant (must always hold) | Graceful denial (Gate-2 exit) | Planned enforcement |
 |----|------------------------------|-------------------------------|---------------------|
-| **M1** | A node is a **candidate root cause** only if it is the *terminal* node of its chain (no controllable upstream node in scope, R7) **and** *actionable* (a performable, independent remediation can be named). | Unmet → node stays an intermediate / candidate state; search continues. | Actionability: engine, **built** (a VALIDATED root is marked `actionable`). Terminality: **built** (#2036) as the model's why-stopping verdict and an engine veto. Whether a controllable cause sits above a node is a fact about the user's system that the graph does not hold, so the hypothesis rooted there gives it (`root_is_terminal`, kept on the root node). A `true` verdict cites its basis: the causal_evidence rows recorded since the root, or a root it deepens, was posited that show how the state came to be (`terminal_basis_evidence_ids`, #2036 D6; an uncited `true` is refused, INV-48; #3425). The engine identifies, concludes, confirms and resolves only at a validated root marked terminal. A validated root whose why is open holds identification (`cause_identification_held_open`), the conclusion and likelihood backstops stand down, and no causal_absence row counts as the cause removed while it holds, or from before the cause was posited (§9.2). The ROOT-CAUSE TEST in the investigation base is the one statement of the rule |
+| **M1** | A node is a **candidate root cause** only if it is the *terminal* node of its chain (no controllable upstream node in scope, R7) **and** *actionable* (a performable, independent remediation can be named). | Unmet → node stays an intermediate / candidate state; search continues. | Actionability: engine, **built** (a VALIDATED root is marked `actionable`). Terminality: **built** (#2036, #3382) as the model's why-stopping verdict and an engine veto. Whether a controllable cause sits above a node is a fact about the user's system that the graph does not hold, so the hypothesis rooted there gives it (`root_is_terminal`, kept on the root node), and either value cites rows in `terminal_basis_evidence_ids`. A `false` cites the causal_evidence row showing a mechanism that produces the state again; a `true` cites the rows recorded since the root, or a root it deepens, was posited that show how the state came to be (#2036 D6; #3425). An uncited verdict of either value is refused and records nothing (INV-48). A validated root is the identified cause unless a cited `false` shows it re-produced (`CausalNode.re_produced`); with no verdict it is identified, since an origin no row shows is a follow-up, not a fact that holds the cause (#3382: holding on it kept verified fixes from resolving). The cause pool and the resolution confirm-stamp admit only a root something names as the case's cause: a standing hypothesis headed at it, or its cited `true` (`cause_assurance._names_the_cause`); a validated root a retired or refuted hypothesis left behind needs the cited `true`, as before. A root one observation short of VALIDATED (count-held, INV-29) is named by a cited `true`, or by being the sole root any standing hypothesis heads. A validated root a cited mechanism re-produces holds identification (`cause_identification_held_open`), the conclusion and likelihood backstops stand down, and no causal_absence row counts as the cause removed while it holds, or from before the cause was posited (§9.2). The ROOT-CAUSE TEST in the investigation base is the one statement of the rule |
 | **M2** | A root cause is marked **confirmed** ("verified") only with **counterfactual** evidence — removing it removed `D` — two observations, two rows: the cause seen gone (`causal_absence_evidence`) and `D` seen gone at or after it (`symptom_absence_evidence`). *Gone ⇒ problem gone.* | Counterfactual unreachable → **CLOSE** on `symptom_absence`, never hang. | Engine-guard, **built**: resolution gate + the §9.5 assurance grades (`CONFIRMED` requires a root-linked counterfactual; the engine mirror caps at `CONFIDENT`/0.8 without one) |
 | **M3** | Every **hypothesis is a causal chain** terminating in a (possibly-candidate) **root-cause node** proposing a mechanism — distinct from `D` and from its intermediate states. A bare intermediate state / symptom-restatement is not a hypothesis. *(Successor to retired INV-17.)* | Enforced at the **validation / solution-attach checkpoint**, not at creation — a partial chain may exist with no root yet (lazy expansion, §8.2). | Schema (checkpoint) |
 | **M4** | A node transitions to **validated** only via empirical evidence (§7.1) **or** deduction over a *certified-exhaustive* set (§7.1.1) — never by assertion, inference, or correlation. | Unobservable + non-exhaustive → node stays candidate; keep searching or escalate. | Engine-guard (extends INV-23) |
@@ -165,7 +165,7 @@ agent has been observed to drift.
 |------|------------|--------------------|
 | **Active problem (`D`)** | The observed top-level failure under investigation. Identical across every hypothesis chain. | — |
 | **Intermediate state** | An observed (or observable) effect on the causal path between a cause and `D`. Each is itself an effect of the node below it. | Never a root cause. A restated symptom is an intermediate state, not a hypothesis. |
-| **Root cause** | A node satisfying **both**: (a) a specific, independent, performable action permanently eliminates `D`; **and** (b) it is not itself the consequence of a controllable upstream node within scope (the *why-stopping rule*, [§7.5](#75-the-why-stopping-rule-and-its-identity-with-the-mitigation-insert)), decided on the record: a causal_evidence row shows how the state came to be (a single act, a defect, or a control never put in place), and no row on record shows a mechanism that produces it again. A mechanism found later reopens the verdict (the cited basis, M1). | A node that merely *correlates* with `D`; a node where a fix exists but a controllable cause sits above it (that's an intermediate state — see the defensive-fix quadrant in [§7.4](#74-intervention-quadrants)). |
+| **Root cause** | A node satisfying **both**: (a) a specific, independent, performable action permanently eliminates `D`; **and** (b) it is not itself the consequence of a controllable upstream node within scope (the *why-stopping rule*, [§7.5](#75-the-why-stopping-rule-and-its-identity-with-the-mitigation-insert)), decided on the record: it fails only when a causal_evidence row shows a mechanism that produces the state again (a fixed lifetime with no renewal, a job that rewrites the value); a state set once (a single act, a defect, or a control never put in place) passes. An origin no row shows is a follow-up the user may pursue, not a reason to hold the cause. A mechanism found later reopens the verdict (M1). | A node that merely *correlates* with `D`; a node where a fix exists but a controllable cause sits above it (that's an intermediate state — see the defensive-fix quadrant in [§7.4](#74-intervention-quadrants)). |
 | **Hypothesis** | A **causal chain**: an ordered path `root → [intermediate states…] → D`, optionally with AND-sets of co-necessary conditions. | Not a single sentence. Not a symptom restatement. |
 | **Test (diagnostic step)** | An action whose output is *evidence that discriminates between hypotheses*. | Never a fix. |
 | **Solution** | An action that removes a **confirmed** root cause. Exists only after confirmation. | — |
@@ -476,8 +476,8 @@ These readers keep the stored type by design:
 - chain emission's root refs: a ref naming the node is how a hypothesis
   re-roots onto it;
 - a conclusion's licence leg naming the node (`licence_leg_ids`): once its
-  chain stops standing the node is an orphan root, and a conclusion naming an
-  orphan licenses no remediation of it (#2485);
+  chain stops standing the node is an orphan root, licensed only when the
+  cause pool holds it, which takes its cited `true` (#2485, #3382);
 - the problem statement's revision refusal: a statement that is a cause stays
   one when the chain above it stops standing;
 - `confirmation_stamp_rows`: only the resolution finalizer stamps, and a
@@ -1805,26 +1805,29 @@ variables, milestones, and confidence stay consistent.
 `cause_state` derivation aligns to chain / node states:
 
 - **IDENTIFIED** — some chain's **root node is validated**, mechanistically (§7.1)
-  or deductively (§7.1.1), **its hypothesis has marked it terminal** (M1, R7
-  clause b: `root_is_terminal`, citing its basis, #2036), **and the validated root is
-  uncontested** (§7.1.2 — several simultaneously-validated distinct roots hold
-  at CANDIDATES pending discrimination). This is mechanistic grade; it unlocks
-  solution work. A validated root whose why is still open, or a root its
-  hypothesis marked not terminal that the evidence has not refuted, holds at
-  CANDIDATES (`cause_identification_held_open`): the conclusion mirror and the
-  conclusion/likelihood backstops stand down, the `<causal_graph>` asks that
-  node's why (S3), and no causal_absence row confirms a resolution until a
-  root is identified, so a renewal of the state cannot resolve the case. A
+  or deductively (§7.1.1), **no cited row shows a mechanism re-producing its
+  state** (M1, R7 clause b: `root_is_terminal` false citing that row, #2036,
+  #3382), **and the validated root is uncontested** (§7.1.2 — several
+  simultaneously-validated distinct roots hold at CANDIDATES pending
+  discrimination). This is mechanistic grade; it unlocks solution work. A
+  root a cited mechanism re-produces that the evidence has not refuted holds
+  at CANDIDATES (`cause_identification_held_open`): the conclusion mirror and
+  the conclusion/likelihood backstops stand down, the `<causal_graph>` routes
+  the hypothesis onto that mechanism (S3), and no causal_absence row confirms
+  a resolution until a root is identified, so a renewal of the state cannot
+  resolve the case. A
   causal_absence row also confirms only a cause posited at or before it (the
   turn its hypothesis attached to that root: the identified root, else the
   one the root-cause conclusion names, else the latest-attached), the twin of
   "a cause cannot be shown removed before the problem is verified". A
-  hypothesis that deepens past a root marks that root not terminal; a root no
-  hypothesis judged is never confirmed (nor harvested).
+  root a standing hypothesis deepens past is a rung while that chain stands
+  and no standing hypothesis heads it (positional, `deepened_past_root_ids`,
+  #2060; the deepening clears a verdict on it, save a cited `false`, #3382);
+  a root a cited mechanism re-produces is never confirmed (nor harvested).
 - **CANDIDATES** — ≥2 ACTIVE chains (preserves the existing ≥2-active derivation,
   [§2.5 decision 4](./investigation-lifecycle-logic.md#25-design-decisions-and-open-follow-ons),
   now counting chains), a live INCONCLUSIVE root, a validated root awaiting
-  symptom verification or a why-stopping verdict, or the §7.1.2
+  symptom verification or held by a cited mechanism, or the §7.1.2
   MECE-contested hold.
 - **UNKNOWN** — otherwise.
 - **AND gate:** a chain's root cannot be validated until *every* AND-member on its

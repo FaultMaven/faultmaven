@@ -175,19 +175,17 @@ from .terminal_proposals import (
 logger = logging.getLogger(__name__)
 
 
-#: M5's recovery when the cause holds but its why is open (#2036), chosen
-#: when the turn the fix was proposed in ends held open (#3039 R1). The
-#: conclusion backstop does not license a fix then, so the generic recovery
-#: would send the model round a loop. At most 500 characters
-#: (``ProposedAction.downgrade_reason``).
+#: M5's recovery when the cause holds but a cited row shows a mechanism
+#: re-producing its state (#2036, #3382), chosen when the turn the fix was
+#: proposed in ends held open (#3039 R1). The conclusion backstop does not
+#: license a fix then, so the generic recovery would send the model round a
+#: loop. At most 500 characters (``ProposedAction.downgrade_reason``).
 WHY_OPEN_DOWNGRADE_REASON = (
-    "Downgraded from SOLUTION: the cause validated but its why was open "
-    "(ROOT-CAUSE TEST, clause b: no row yet showed how the state came to be, or "
-    "one showed a mechanism producing it again). Ask once for a record of how "
-    "it was issued or set, by what act or change; mark the root terminal citing "
-    "that causal_evidence row, or re-root onto the mechanism; then re-propose. "
-    "If the user has not run it, a WORKAROUND proposal restores service; if they "
-    "have, report it as IF_CARRIED_OUT says."
+    "Downgraded from SOLUTION: the cause validated but a cited row showed a "
+    "mechanism producing its state again (ROOT-CAUSE TEST, clause b), so the "
+    "fix only intercepts it. Re-root onto that mechanism and propose the fix "
+    "of it. If the user has not run it, a WORKAROUND proposal restores "
+    "service; if they have, report it as IF_CARRIED_OUT says."
 )
 #: M5's recovery when that turn ends with no cause established. At most 500
 #: characters.

@@ -106,12 +106,13 @@ def _representative_cause_hypothesis(case: Case) -> Hypothesis | None:
     When the conclusion names one (``validated_hypothesis_id``) that is
     authoritative. Otherwise it is a hypothesis on a root the LAST recompute
     identified the cause on (``InvestigationProgress.identified_cause_root_ids``:
-    a standing hypothesis's validated root marked terminal, #2038) — the same
+    a standing hypothesis's validated root no recorded mechanism
+    re-produces, #2038, #3382) — the same
     recompute whose ``cause_state=IDENTIFIED`` gates M6. Read off that record,
     not the live graph: this turn's verdicts are applied before M6 runs (a
     ``root_is_terminal: false`` on the cause's own hypothesis would hide a cause
     whose fix just failed), and a root whose only hypothesis was refuted long ago
-    can still read VALIDATED and terminal. A standing one first (the cause stands
+    can still read VALIDATED and unheld. A standing one first (the cause stands
     while its standing hypothesis does), else the strongest by
     ``initial_likelihood``: a believed cause refuted THIS turn is no longer
     standing, but its root is on the record, so it is picked and M6 demotes it.

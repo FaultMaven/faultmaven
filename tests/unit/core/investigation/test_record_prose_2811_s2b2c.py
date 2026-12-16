@@ -605,7 +605,7 @@ def test_a_non_switched_code_reads_the_record_beside_a_disagreement():
         if n.startswith("SYSTEM: Your pending SOLUTION proposal was withdrawn")
     ]
     assert len(withdrawn) == 1
-    assert "its why is open" in withdrawn[0]
+    assert "a cited row shows a mechanism" in withdrawn[0]
 
 
 def test_a_lapsed_offer_is_not_compared(monkeypatch):

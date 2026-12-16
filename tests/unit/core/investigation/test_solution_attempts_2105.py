@@ -81,6 +81,7 @@ from faultmaven.modules.case.contracts import (
     EvidenceStance,
     HypothesisState,
     InvestigationActionType,
+    NodeType,
     Offer,
     OfferRecord,
     PendingRevision,
@@ -102,6 +103,7 @@ from faultmaven.modules.case.infrastructure.sqlite_case_repository.repository im
     SQLiteCaseRepository,
 )
 from tests.case_builders import with_open_offer
+from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.fix_turns_2039 import (
     _CAUSE_GONE,
     _GONE,
@@ -1252,12 +1254,14 @@ def _license_down(case):
 
 def _license_down_at_turn_end(case):
     """The license down on the turn's final state too (#3039 R1: M5 reads
-    it): ``_license_down``, and each root's why reopened, so the recompute
-    holds identification open."""
+    it): ``_license_down``, and each root held by a cited mechanism row
+    (#3382), so the recompute holds identification open."""
     _license_down(case)
-    for node in case.causal_nodes.values():
-        node.metadata.pop("root_terminal", None)
-        node.metadata.pop("root_terminal_evidence_ids", None)
+    for i, node in enumerate(list(case.causal_nodes.values())):
+        if node.node_type == NodeType.ROOT:
+            hold_by_mechanism(
+                case, node, turn=case.current_turn, label=f"mechanism {i}"
+            )
 
 
 async def test_a_downgraded_re_send_of_a_failed_fix_gets_the_license_line():

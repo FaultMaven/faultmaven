@@ -59,7 +59,11 @@ from faultmaven.modules.case.contracts import (
     ValidationMethod,
 )
 from tests.case_builders import inquiry_case, with_declined_offer
-from tests.unit.core.investigation.bound_rows import VERIFYING_ID, bound_row
+from tests.unit.core.investigation.bound_rows import (
+    VERIFYING_ID,
+    bound_row,
+    mechanism_row,
+)
 from tests.unit.core.investigation.fix_turns_2039 import _engine_rows
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.narrated import recheck_texts
@@ -89,7 +93,7 @@ from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 impo
 )
 from tests.unit.core.investigation.test_refutation_needs_data_1911 import _engine
 from tests.unit.core.investigation.test_resolution_backstop_turn import _make_repo
-from tests.utils import terminal_verdict
+from tests.utils import mechanism_verdict, terminal_verdict
 
 pytestmark = pytest.mark.unit
 
@@ -331,7 +335,7 @@ async def test_1_a_relapse_on_a_row_the_deeper_cause_shares_stands():
     _emit_roots(case, 8, {owner.hypothesis_id: deeper.node_id})
     _recompute_at(case, 8)
     assert owner.root_node_id == deeper.node_id, "premise: deepened"
-    assert root.root_terminal is False, "premise: the old root deepened past"
+    assert root.metadata["deepened_to"] == deeper.node_id, "premise: deepened past"
 
     await _record(
         eng,
@@ -377,7 +381,7 @@ def _cluster_case():
         node_state=NodeState.INCONCLUSIVE,
         validation_method=ValidationMethod.NONE,
         belief=0.5,
-        metadata={"root_terminal": False},
+        metadata=mechanism_verdict(mechanism_row(case, turn=1)),
         generated_at_turn=1,
     )
     case.causal_nodes[upper.node_id] = upper

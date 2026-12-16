@@ -367,8 +367,8 @@ def licence_leg_ids(
       cause pool holds it (#2485), an intermediate as named; none and
       ``in_words`` when it names no node. The stored type decides here, so a
       root a chain was deepened past is never licensed as a named rung: once
-      its chain stops standing it is an orphan root, and a conclusion naming
-      an orphan licenses no remediation of it (#2485, #2060);
+      its chain stops standing it is an orphan root, licensed only when the
+      cause pool holds it (#2485, #2060, #3382);
     - ``"working_conclusion"``: the hypothesis's root, none when unrooted."""
     from faultmaven.core.investigation.cause_assurance import (
         _cause_pool,
@@ -905,7 +905,7 @@ def _flag_unbound_post_fix_rows(
     Such a row confirms and disconfirms nothing, so the model is told which
     ids WOULD bind — the list the re-verification checklist renders
     (``SubjectIndex.bindable_rows``). A causal_absence row its window binds but
-    the verdict does not cite can fail the fix and confirms nothing: its own
+    that does not bind to the root cause can fail the fix and confirms nothing: its own
     line (``uncited_recheck_why``), silent with no pool.
 
     Post-fix means after a RECORDED fix, by the data's turn: an absence row
