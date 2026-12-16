@@ -173,9 +173,11 @@ def _apply_chain_emission(
     These stamps are dated at the emission's turn (``emission_turn``), a
     replayed bundle's own, not its confirmation (#2537): the nodes and edges
     it ingests, the root attaches (``root_attached_turn``,
-    ``root_first_attached_turn``) and the deepening's terminal record. The
-    mirrored root links (``linked_at_turn``) and a recorded verdict's
-    ``root_terminal_turn`` keep the current turn; no floor reads them.
+    ``root_first_attached_turn``), the deepening's terminal record and a
+    recorded verdict's ``root_terminal_turn``, the turn it was first given
+    (a re-send extending it keeps it), which a ``True`` lifting a cited
+    ``False`` reads (``_past_the_mechanism``). The mirrored root links
+    (``linked_at_turn``) keep the current turn; no floor reads them.
     """
     nodes = list(getattr(updates, "causal_nodes_to_add", None) or [])
     edges = list(getattr(updates, "causal_edges_to_add", None) or [])
@@ -448,7 +450,14 @@ def _record_verdict_on_root(
     if kept or standing:
         added = [ref for ref in kept if ref not in standing]
         if added or not standing:
-            node.record_root_terminal(verdict, standing + added, case.current_turn)
+            # Dated when first given: an extension keeps the turn (#3382).
+            first = node.metadata.get("root_terminal_turn")
+            turn = (
+                first
+                if standing and isinstance(first, int)
+                else emission_turn(case, metadata)
+            )
+            node.record_root_terminal(verdict, standing + added, turn)
         if refused and not kept:
             record_decision(
                 metadata,

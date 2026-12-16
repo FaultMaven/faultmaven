@@ -396,6 +396,24 @@ def test_a_true_lifts_a_cited_hold_only_on_a_row_recorded_since(which):
     )
 
 
+def test_an_extended_hold_keeps_the_turn_it_was_first_given():
+    """Extending a cited ``false`` with a new row keeps the turn it was first
+    given (#3382): a row recorded between the hold and its extension still
+    lifts it."""
+    case, root, hyp = _no_verdict_chain_case()
+    root.metadata["root_first_attached_turn"] = _ATTACH
+    case.current_turn = 5
+    _mark_not_terminal(case, hyp, [_row(case, 5, "secret_id_ttl=720h; no rotation")])
+    case.current_turn = 6
+    fixed = _row(case, 6, "a CronJob now rotates the secret_id every 24h")
+    case.current_turn = 7
+    _mark_not_terminal(case, hyp, [_row(case, 7, "the issuer log shows one issue")])
+    assert root.metadata["root_terminal_turn"] == 5
+    case.current_turn = 8
+    _mark_terminal(case, hyp, [fixed])
+    assert root.root_terminal is True
+
+
 def _deepen(case, hyp, root, turn):
     case.current_turn = turn
     _apply(

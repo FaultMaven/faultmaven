@@ -1015,12 +1015,12 @@ def _cause_pool(case: "Case") -> tuple[frozenset, frozenset, frozenset]:
     The CONFIRMATION pool is the first non-empty leg, in the ruled order
     (2026-10-27, ``_cause_posited_turn``'s):
 
-    1. the identified roots (``CausalNode.is_identified_root``);
-    2. the count-held roots whose hypothesis marked them terminal, citing
-       how the state came to be (``support_count_held_root_ids``, as the
-       confirm-stamp admits them): one observation short of VALIDATED, the
-       cited true is what names the root (#3382 drops that need only at a
-       VALIDATED root);
+    1. the identified roots (``CausalNode.is_identified_root``) something
+       names as the cause: a standing hypothesis headed at it, or its cited
+       true (``_names_the_cause``, #3382);
+    2. the count-held roots (``support_count_held_root_ids``, as the
+       confirm-stamp admits them) named by a cited true, or the sole root
+       any standing hypothesis heads, and no cited mechanism re-produces;
     3. the case's own FALLEN cause — the roots the last recompute recorded as
        identified (``progress.identified_cause_root_ids``) and the roots
        carrying the engine's failed-fix disconfirmation (only M6 mints one,
@@ -1117,6 +1117,30 @@ def cause_pool_empty_reason(
     return PoolEmptyReason.NO_CAUSE
 
 
+def _standing_heads(case: "Case") -> set:
+    """The roots the STANDING hypotheses are headed at."""
+    return {
+        h.root_node_id
+        for h in (getattr(case, "hypotheses", None) or {}).values()
+        if h is not None and h.state in STANDING_HYP_STATES and h.root_node_id
+    }
+
+
+def _names_the_cause(node_id: str, node, heads: set, *, count_held: bool) -> bool:
+    """Something on record names ``node`` as the case's cause (#3382): a
+    standing hypothesis headed at it, or its cited ``true``. A validated
+    root a retired or refuted hypothesis left behind is named by neither, so
+    neither pool leg nor the confirm-stamp admits it without a cited
+    ``true``, as on main. A count-held root (one observation short of
+    VALIDATED, INV-29) is named by a cited ``true``, or by being the sole
+    root any standing hypothesis heads; a re-produced one never."""
+    if getattr(node, "root_terminal", None) is True:
+        return True
+    if count_held:
+        return not node.re_produced and heads == {node_id}
+    return node_id in heads
+
+
 def _pool_legs(case: "Case") -> tuple[set, set, set]:
     """``(identified, count-held terminal, fallen)`` roots, as ``_cause_pool``
     reads them; the count-held leg only when nothing is identified. A root a
@@ -1130,10 +1154,13 @@ def _pool_legs(case: "Case") -> tuple[set, set, set]:
         getattr(getattr(case, "progress", None), "identified_cause_root_ids", None)
         or ()
     )
+    heads = _standing_heads(case)
     identified = {
         node_id
         for node_id, node in nodes.items()
-        if getattr(node, "is_identified_root", False) and node_id not in deepened
+        if getattr(node, "is_identified_root", False)
+        and node_id not in deepened
+        and _names_the_cause(node_id, node, heads, count_held=False)
     }
     fallen = {
         node_id
@@ -1153,7 +1180,8 @@ def _pool_legs(case: "Case") -> tuple[set, set, set]:
         held = {
             node_id
             for node_id in (count_held_fn(case) if count_held_fn is not None else ())
-            if node_id in nodes and nodes[node_id].root_terminal is True
+            if node_id in nodes
+            and _names_the_cause(node_id, nodes[node_id], heads, count_held=True)
         }
     return identified, held, fallen
 
@@ -3482,9 +3510,16 @@ def confirm_root_from_resolution_absence(case: "Case") -> bool:
     """
     # A root a recorded mechanism re-produces is never confirmed as the root
     # cause (M1, #2036, #3382) — on both arms: it would be graded CONFIRMED
-    # and harvested as the cause of a state something re-creates. A
-    # count-held root, one observation short, also needs its cited true.
-    candidate_roots = [n for n in _validated_roots(case) if n.is_identified_root]
+    # and harvested as the cause of a state something re-creates. On both,
+    # only a root something names as the cause, as the pool admits it
+    # (``_names_the_cause``): never one a retired hypothesis left behind.
+    heads = _standing_heads(case)
+    candidate_roots = [
+        n
+        for n in _validated_roots(case)
+        if n.is_identified_root
+        and _names_the_cause(n.node_id, n, heads, count_held=False)
+    ]
     count_held_ids: set = set()
     if not candidate_roots:
         # §7.1 independent-support bar (INV-29): a sole root held from
@@ -3501,7 +3536,8 @@ def confirm_root_from_resolution_absence(case: "Case") -> bool:
         candidate_roots = [
             case.causal_nodes[nid]
             for nid in count_held_ids
-            if nid in case.causal_nodes and case.causal_nodes[nid].root_terminal is True
+            if nid in case.causal_nodes
+            and _names_the_cause(nid, case.causal_nodes[nid], heads, count_held=True)
         ]
     if not candidate_roots:
         return False
