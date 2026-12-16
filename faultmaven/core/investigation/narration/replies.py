@@ -243,9 +243,9 @@ _GONE_RUN_SHAPE = 10
 
 @dataclass(frozen=True)
 class ChangedThenGone:
-    """``changed_then_gone``'s turns: the change reported, the first check
-    at or after it that found the problem gone, and the last check, when a
-    later check found it gone too (else None)."""
+    """``changed_then_gone``'s turns: the change reported, the first check of
+    the trailing gone run, and the last check, when a later check found the
+    problem gone too (else None)."""
 
     reported: int
     gone: int
@@ -258,13 +258,15 @@ def changed_then_gone(
     """#3382's shape: a ``closed_insufficient_evidence`` close with no
     identification leg, after a change the user reported carrying out, whose
     problem's last observation since shows it gone and nothing at that turn
-    shows it present. The report is the latest at or before that observation;
-    the gone check, the first at or after the report in the trailing run of
-    gone observations (``gone_run_turns``), so a run that began before the
-    report is dated from the report on. A record older than that field dates
-    it by the last observation. None when the shape does not hold. The
-    closed reply and the closure summary state both facts and that no root
-    cause was established, in place of the reason's generic line."""
+    shows it present. The gone check is the first of the trailing run of
+    gone observations (``gone_run_turns``), which any symptom reading ends;
+    the shape does not hold when that run is empty. The report is the latest
+    at or before that check, else the latest at or before the last
+    observation, which the sentence then states as after the check. A
+    record older than that field dates the check by the last observation.
+    None when the shape does not hold. The closed reply and the closure
+    summary state these facts and that no root cause was established, in
+    place of the reason's generic line."""
     problem: Optional[ProblemOutcome] = record.problem
     reported = record.reported_change_turns
     if (
@@ -286,11 +288,12 @@ def changed_then_gone(
     before = [t for t in reported if t <= turn]
     if not before:
         return None
-    # The latest report before the gone reading: the one nearest it.
-    report = max(before)
     if record.shape < _GONE_RUN_SHAPE:
-        return ChangedThenGone(report, turn)
-    gone = min((t for t in problem.gone_run_turns if t >= report), default=turn)
+        return ChangedThenGone(max(before), turn)
+    if not problem.gone_run_turns:
+        return None
+    gone = problem.gone_run_turns[0]
+    report = max((t for t in before if t <= gone), default=max(before))
     return ChangedThenGone(report, gone, turn if turn > gone else None)
 
 
@@ -298,7 +301,15 @@ def changed_then_gone_text(turns: ChangedThenGone) -> str:
     """The shape's one sentence (``changed_then_gone``): the closing line's
     and the closure summary's. It states the recorded facts and claims no
     causation: the record knows an action was reported carried out, not
-    that it was a fix or that it made the problem go."""
+    that it was a fix or that it made the problem go. Where the check falls
+    against the report is stated when it is not after it: before it, or in
+    its turn, whose order the record does not hold."""
+    if turns.gone < turns.reported:
+        where = ", before that report,"
+    elif turns.gone == turns.reported:
+        where = ", the turn of that report" + ("," if turns.through else "")
+    else:
+        where = ""
     since = (
         ""
         if turns.through is None
@@ -306,8 +317,8 @@ def changed_then_gone_text(turns: ChangedThenGone) -> str:
     )
     return (
         f"The user reported carrying out an action at turn {turns.reported}, "
-        f"and the problem was checked gone at turn {turns.gone}{since}; no "
-        "root cause was established."
+        f"and the problem was checked gone at turn {turns.gone}{where}{since}; "
+        "no root cause was established."
     )
 
 
