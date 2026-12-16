@@ -6,7 +6,7 @@ Overrides stored here take precedence over environment variables.
 
 import logging
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Callable, Collection, Optional
 
 from sqlalchemy import delete, select, text
 
@@ -91,26 +91,36 @@ async def set_overrides(
     overrides: dict[str, str],
     user_id: Optional[str] = None,
     categories: Optional[dict[str, str]] = None,
-    check: Optional[Callable[[dict[str, str]], None]] = None,
-) -> None:
-    """Set multiple config overrides atomically.
+    check: Optional[Callable[[dict[str, str], dict[str, str]], None]] = None,
+    remove: Collection[str] = (),
+) -> dict[str, str]:
+    """Remove ``remove`` and set ``overrides``, in one transaction. Returns the
+    rows stored before it (read only for a checked write; else empty).
 
-    ``check`` is given every override the write would leave stored, and stores
-    nothing by raising. Checked writes are serialized, so two that are each
-    fine alone cannot together store what neither check saw (#3434): the lock
-    is held to the commit, and the stored rows are read under it.
+    ``check(before, after)`` is given the stored rows and those the write would
+    leave stored, and stores and removes nothing by raising. Checked writes are
+    serialized, so two that are each fine alone cannot together store what
+    neither check saw (#3434): the lock is held to the commit, and the stored
+    rows are read under it.
 
     ``categories`` optionally maps each key to its category (default 'llm').
     All writes here are explicit admin actions, so ``source='admin'``.
     """
     categories = categories or {}
+    before: dict[str, str] = {}
     async with get_db_session() as session:
         if check is not None:
             await _serialize_with_checked_writes(session)
             result = await session.execute(
                 select(ConfigOverrideModel.key, ConfigOverrideModel.value)
             )
-            check({**{row.key: row.value for row in result}, **overrides})
+            before = {row.key: row.value for row in result}
+            kept = {k: v for k, v in before.items() if k not in remove}
+            check(before, {**kept, **overrides})
+        if remove:
+            await session.execute(
+                delete(ConfigOverrideModel).where(ConfigOverrideModel.key.in_(remove))
+            )
 
         now = datetime.now(timezone.utc)
 
@@ -138,13 +148,16 @@ async def set_overrides(
 
         await session.commit()
         logger.info(
-            f"LLM config overrides set: {list(overrides.keys())} "
-            f"(by {user_id or 'system'})"
+            f"LLM config overrides set: {list(overrides.keys())}, removed: "
+            f"{sorted(remove)} (by {user_id or 'system'})"
         )
+    return before
 
 
 async def delete_overrides(keys: list[str]) -> None:
-    """Remove config overrides together (each reverts to its env var default).
+    """Remove config overrides together (each reverts to its env var default),
+    unjudged: ``fm-llm-overrides``' way out of a refused store. The API never
+    calls it; its resets are judged writes (``set_overrides``' ``remove``).
 
     Serialized with the checked writes, so none is judged over a row going away.
     """

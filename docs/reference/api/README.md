@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 17.1.0
+**Version:** 18.0.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -385,23 +385,19 @@ Raises:
 
 **Update Llm Config**
 
-Update LLM provider configuration.
+Update the stored LLM configuration (#3436).
 
-Persists configuration changes to the database as overrides that take
-precedence over environment variables. After saving, the settings
-singleton and provider registry are reset so changes take effect
-immediately without a restart.
-
-Accepts partial updates — only provided fields are changed.
-
-Returns:
-    LLMConfigUpdateResponse with list of updated keys
+Stores each role's pair, strict mode and a provider's API key, and removes
+the stored keys ``reset`` names, in one write judged as startup would
+judge it (``save_and_reload``); then hot-reloads. Stored values outrank
+the environment.
 
 Raises:
     401 Unauthorized: No valid JWT token
-    403 Forbidden: Standalone deployment (config is read-only)
-    422 Unprocessable Entity: Invalid provider name, or a configuration
-        the server would refuse to start with
+    403 Forbidden: Not a platform admin, or a standalone deployment
+        (config is read-only there; the detail names the variables)
+    422 Unprocessable Entity: An unknown field, role or provider; or a
+        write the server would refuse; nothing is stored or removed
     503 Service Unavailable: LLM provider not initialized
 
 **Tags:** `Admin - Configuration`
@@ -5968,15 +5964,17 @@ LLM configuration and provider status response.
 
 ### LLMConfigUpdateRequest
 
-Request to update LLM configuration.
+Request to update the stored LLM configuration (#3436). Unknown fields
+are refused (422), the retired primary_provider, fallback_chain and model
+included.
 
 **Properties:**
 
-- `api_key` (object, optional) — New API key value for the specified provider
-- `fallback_chain` (object, optional) — New fallback chain order
-- `model` (object, optional) — Model to use for the specified provider (requires provider_name)
-- `primary_provider` (object, optional) — New primary provider name
-- `provider_name` (object, optional) — Provider to update API key or model for
+- `api_key` (object, optional) — New API key value for provider_name (with it)
+- `provider_name` (object, optional) — The provider whose API key is set (with api_key)
+- `reset` (array, optional) — Stored keys to remove, each back to the environment's value; a role's provider takes its stored model with it
+- `roles` (object, optional) — Per role (chat, classifier, synthesis, knowledge, da, structured_output), the pair to store
+- `strict_mode` (object, optional) — Store strict_provider_mode
 
 ---
 
@@ -5986,7 +5984,9 @@ Response after updating LLM configuration.
 
 **Properties:**
 
+- `applied` (boolean, required) — This replica serves the stored configuration. False: stored, but its reload refused it; the message says why
 - `message` (string, required)
+- `reset_keys` (array, optional) — Stored keys that were removed
 - `timestamp` (string, required)
 - `updated_keys` (array, required) — Config keys that were updated
 
@@ -6056,6 +6056,17 @@ Individual LLM provider status for dashboard display.
 - `selected_model` (object, optional) — Currently active model for this provider
 - `selected_model_priced` (object, optional) — Whether selected_model has a rate in the cost table. False means this provider's calls report $0 spend. None when no model is resolved yet (provider not initialized).
 - `state` (string, optional) — Provider lifecycle state: not_configured, configured, or active
+
+---
+
+### LLMRolePairUpdate
+
+One role's stored pair to set. An absent field is left as stored.
+
+**Properties:**
+
+- `model` (object, optional) — Store <role>_model. An empty string stores it blank: the provider's default for the role.
+- `provider` (object, optional) — Store <role>_provider. An empty string stores it blank: the role follows chat, outranking the environment (refused for chat). Given without a model, the role's stored model is stored blank too.
 
 ---
 

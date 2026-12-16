@@ -151,6 +151,43 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="18.0.0",
+        level="MAJOR",
+        title=(
+            "`PUT /admin/llm/config` takes each role's provider and model, "
+            "strict mode and a reset list, and refuses unknown fields (#3436)."
+        ),
+        body=r"""MAJOR: request fields were removed and a body that was accepted is now
+refused. `LLMConfigUpdateRequest` loses `primary_provider` (now
+`roles.chat.provider`), `fallback_chain` (never read) and `model` (now
+`roles.<role>.model`), and refuses any field it does not declare (422
+`extra_forbidden`), so a body of the old shape is a 422, never a 200 "No changes
+requested". It gains `roles`, an object keyed by role (chat, classifier,
+synthesis, knowledge, da, structured_output) of `{provider?, model?}`, which
+also refuses unknown fields: a `provider` stores `<role>_provider` and, given
+without a `model`, stores `<role>_model` blank; an empty `provider` stores it
+blank (the role follows chat; a 422 for chat); a `model` stores `<role>_model`,
+empty meaning the provider's default. It gains `strict_mode` (stores
+`strict_provider_mode`) and `reset`, a list of stored keys to remove, each back
+to the environment's value, a role's provider taking its stored model with it.
+`provider_name` and `api_key` now go together: one without the other is a 422,
+and so is a key for a provider that takes none (`local`), which was stored under
+a key nothing applies.
+The write is stateless: nothing is judged against the stored chat provider.
+`LLMConfigUpdateResponse` gains `reset_keys` (the keys removed) and `applied`
+(false: stored, but this replica's reload refused it; the message says why).
+Every refusal is a 422 and stores and removes nothing: an unknown role or
+provider; a key both set and reset; a reset key that is not stored; a
+configuration the next start would refuse; and a write that would add an
+unlisted model on a closed catalogue to what the roles run, judged against the
+settings before it (so a chat-provider switch that strands a following role's
+model is refused, and a model already running unlisted blocks no other save).
+The standalone 403's text names the variables the body asked for; it is not
+structure. One first-party client is affected: the dashboard's LLM Settings
+page, both its saves (the provider switch and the per-card model and key
+saves). Copilot and the Slack agent do not call this route.""",
+    ),
+    ContractChange(
         version="17.1.0",
         level="MINOR",
         title=(

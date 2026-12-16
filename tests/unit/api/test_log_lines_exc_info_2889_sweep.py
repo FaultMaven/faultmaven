@@ -226,7 +226,7 @@ async def test_a_failed_llm_config_update_carries_its_frames(lines):
             "PUT",
             "/api/v1/admin/llm/config",
             llm_provider=provider,
-            json={"primary_provider": "openai"},
+            json={"roles": {"chat": {"provider": "openai"}}},
         )
 
     assert answer.status_code == 500

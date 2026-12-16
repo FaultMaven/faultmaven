@@ -335,24 +335,47 @@ class LLMConnectionTestResponse(BaseModel):
     timestamp: datetime
 
 
-class LLMConfigUpdateRequest(BaseModel):
-    """Request to update LLM configuration."""
+class LLMRolePairUpdate(BaseModel):
+    """One role's stored pair to set. An absent field is left as stored."""
 
-    primary_provider: Optional[str] = Field(
-        None, description="New primary provider name"
-    )
-    fallback_chain: Optional[List[str]] = Field(
-        None, description="New fallback chain order"
-    )
-    provider_name: Optional[str] = Field(
-        None, description="Provider to update API key or model for"
-    )
-    api_key: Optional[str] = Field(
-        None, description="New API key value for the specified provider"
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    provider: Optional[str] = Field(
+        None,
+        description="Store <role>_provider. An empty string stores it blank: "
+        "the role follows chat, outranking the environment (refused for chat). "
+        "Given without a model, the role's stored model is stored blank too.",
     )
     model: Optional[str] = Field(
         None,
-        description="Model to use for the specified provider (requires provider_name)",
+        description="Store <role>_model. An empty string stores it blank: the "
+        "provider's default for the role.",
+    )
+
+
+class LLMConfigUpdateRequest(BaseModel):
+    """Request to update the stored LLM configuration (#3436). Unknown fields
+    are refused (422), the retired primary_provider, fallback_chain and model
+    included."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roles: Dict[str, LLMRolePairUpdate] = Field(
+        default_factory=dict,
+        description="Per role (chat, classifier, synthesis, knowledge, da, "
+        "structured_output), the pair to store",
+    )
+    strict_mode: Optional[bool] = Field(None, description="Store strict_provider_mode")
+    reset: List[str] = Field(
+        default_factory=list,
+        description="Stored keys to remove, each back to the environment's "
+        "value; a role's provider takes its stored model with it",
+    )
+    provider_name: Optional[str] = Field(
+        None, description="The provider whose API key is set (with api_key)"
+    )
+    api_key: Optional[str] = Field(
+        None, description="New API key value for provider_name (with it)"
     )
 
 
@@ -360,6 +383,13 @@ class LLMConfigUpdateResponse(BaseModel):
     """Response after updating LLM configuration."""
 
     updated_keys: List[str] = Field(description="Config keys that were updated")
+    reset_keys: List[str] = Field(
+        default_factory=list, description="Stored keys that were removed"
+    )
+    applied: bool = Field(
+        description="This replica serves the stored configuration. False: "
+        "stored, but its reload refused it; the message says why"
+    )
     message: str
     timestamp: datetime
 

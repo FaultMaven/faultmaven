@@ -75,7 +75,7 @@ settings.is_standalone  # not is_cloud
 | Aspect | Behavior |
 |--------|----------|
 | Config source | `.env` file only |
-| Config DB | Not used (skip `apply_overrides_to_settings()`) |
+| Config DB | Not used: no stored row is read or written |
 | Dashboard | Read-only status view |
 | Config changes | User edits `.env`, restarts server |
 | Hot-reload | Not available |
@@ -87,26 +87,21 @@ settings.is_standalone  # not is_cloud
 | Aspect | Behavior |
 |--------|----------|
 | Config source | Config DB (authoritative) |
-| `.env` role | Seed values for first boot + fallback for keys not in DB |
+| `.env` role | The value of every key no row is stored for |
 | Dashboard | Full admin control |
 | Config changes | Dashboard → DB → hot-reload |
 | Hot-reload | Yes, via `save_and_reload()` |
 
-**First boot flow:**
-1. Server reads `.env` via pydantic-settings
-2. DB is empty → `.env` values are seeded into DB for all DB-managed settings
-3. `apply_overrides_to_settings()` applies DB values (same as `.env` on first boot)
-
-**Subsequent boot flow:**
-1. Server reads `.env` via pydantic-settings (provides defaults)
-2. `apply_overrides_to_settings()` applies DB values, overriding `.env`
-3. DB values are authoritative for all DB-managed settings
-4. The LLM gates judge the result, and the container and provider registry are built from it (#3434): a stored override that fails a gate refuses the boot, and a key held only in the DB satisfies one. With several workers or the reloader, the launcher asks first and exits, because uvicorn restarts a refusing worker forever (`judge_llm_configuration_once`). `fm-llm-overrides --reset KEY --yes` removes a stored override that stops startup
+**Boot flow:**
+1. Server reads `.env` via pydantic-settings (provides defaults). Nothing is copied into the DB: a row exists only where an admin stored one
+2. `apply_stored_rows` applies the stored rows (see [Stored rows](#stored-rows)) over them, each through the settings' own validation; an invalid row refuses the boot
+3. The LLM gates judge the result, and the container and provider registry are built from it (#3434): a stored override that fails a gate refuses the boot, and a key held only in the DB satisfies one. With several workers or the reloader, the launcher asks first and exits, because uvicorn restarts a refusing worker forever (`judge_llm_configuration_once`). `fm-llm-overrides --reset KEY --yes` removes a stored override that stops startup
 
 **Hot-reload flow (dashboard save):**
-1. Dashboard writes to DB via PUT endpoint
-2. `save_and_reload()`: judge the overrides the write would leave stored by the same gates, on settings and a registry of their own, then write them, in one transaction that serializes such writes. A configuration the next boot would refuse answers 422 with the gate's reason and stores nothing: once stored, it would stop every later boot, and with it the dashboard that could undo it. Then: build settings from the environment → apply DB overrides → install them and reset the registry, unless a reload that started later has already installed. An override read that raises installs nothing: the previous settings stay. Then, even when the reload raised or the save was cancelled, the shared config version is bumped (shielded), so the other replicas reload the stored value; the reload's error is re-raised, so the PUT answers 500 although the write is durable. This replica records the bump only after its own reload succeeded and when the bump is the next version after the one it held, so its watcher retries a failed reload
-3. New registry initializes with updated config
+1. The dashboard sends `PUT /admin/llm/config`: `roles` (per role, a `provider` and/or `model` to store; a provider given without a model stores the model blank), `strict_mode`, `reset` (stored keys to remove; a role's provider takes its stored model with it) and `provider_name` with `api_key`. An unknown field is a 422, so a body of an older shape is refused rather than read as empty
+2. `save_and_reload()` sets and removes in one transaction that serializes such writes and reads the stored rows under its lock, judging what the write would leave stored: every reset key must be stored; the LLM gates run on settings and a registry of their own; and the write may not ADD an unlisted (provider, model) on a closed catalogue to what the roles run, judged against the settings before it (R8). So a chat switch that would carry a following role's model to a provider that does not list it is refused, an already-running unlisted model blocks no other save, and an API reset that would return a role to an unlisted model of the environment's is refused (`fm-llm-overrides` is not judged so). A refused write answers 422 with the reason and stores and removes nothing: once stored, a configuration the next boot refuses would stop every later boot, and with it the dashboard that could undo it
+3. `reload_llm_config()` rebuilds only the LLM settings (environment plus stored rows) onto the installed settings, so an environment edited since the boot reaches nothing else (#3054), and installs them and resets the registry only when the LLM gates accept them and no reload that started later has settled. A refused reload keeps the installed settings: the PUT answers 200 with `applied: false` and the reason, and `GET /admin/config/status` reports `features.llm_config_reload_applied` false on that replica. An override read that raises installs nothing
+4. Even when the reload raised or the save was cancelled, the shared config version is bumped (shielded), so the other replicas reload the stored value; a read error is re-raised, so the PUT answers 500 although the write is durable. This replica records the bump only after its own reload installed and when the bump is the next version after the one it held, so its watcher retries a failed read; a refusal is that version's verdict and is not retried
 
 **Key change from current behavior**: In cloud mode, if an admin wants to change a value, they use the dashboard. Editing `.env` on the server and restarting will NOT take effect for any key that exists in the DB. The dashboard should show the config source (`env-default` vs `admin-override`) for transparency.
 
@@ -118,13 +113,17 @@ Settings that are safe and meaningful to change at runtime without infrastructur
 
 | Category | Settings | Count |
 |----------|----------|-------|
-| **LLM Providers** | API keys (9 providers), the chat provider and its model (`chat_provider`, `chat_model`), strict mode | ~12 |
+| **LLM Providers** | Each role's provider and model, strict mode, API keys (9 providers): [Stored rows](#stored-rows) | 22 |
 | **Feature Toggles** | `ENABLE_WEB_SEARCH`, `TAVILY_API_KEY` | 2 |
 | **Operational Tuning** | `LOG_LEVEL`, `MAX_UPLOAD_SIZE_MB` | 2 |
 | **Observability** | `OPIK_ENABLED`, `OPIK_TRACK_DISABLE` (SDK-owned), `OPIK_PROJECT_NAME`, `OPIK_USE_LOCAL`, `OPIK_LOCAL_URL`, `OPIK_API_KEY` | 6 |
 | **LLM Behavior** | `LLM_REQUEST_TIMEOUT`, `LLM_MAX_RETRIES`, `LLM_MAX_TOKENS` | 3 |
 
 **Total: ~28 settings**
+
+### Stored rows
+
+The LLM keys a row is stored under are `STORABLE_KEYS` (`faultmaven/config/llm_config_overrides.py`): `<role>_provider` and `<role>_model` for each of the six roles, `strict_provider_mode` and each provider's `<provider>_api_key`. A stored pair key has three states: absent (the environment's value applies), blank (unset, outranking the environment: a blank provider follows chat, a blank model is the provider's default for the role) and a value. A blank `chat_provider` is invalid. A row under any other key is retired: it applies to nothing, `GET /admin/llm/config` lists it in `retired_stored_keys`, and a reset or `fm-llm-overrides --reset` removes it. API keys are stored as plain text in `config_overrides` (R13): the table is as sensitive as the secret store, and no response returns a key's value.
 
 ### What stays in `.env` only (never in DB)
 
@@ -157,15 +156,13 @@ CREATE TABLE config_overrides (
     key         VARCHAR(100) PRIMARY KEY,
     value       TEXT NOT NULL,
     category    VARCHAR(50) NOT NULL,   -- 'llm', 'feature', 'operational', 'observability'
-    source      VARCHAR(20) NOT NULL DEFAULT 'admin',  -- 'env-seed', 'admin'
+    source      VARCHAR(20) NOT NULL DEFAULT 'admin',
     updated_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     updated_by  VARCHAR(255)            -- user_id of admin who changed it
 );
 ```
 
-The `source` column tracks provenance:
-- `env-seed`: Value was seeded from `.env` on first boot. Admin hasn't touched it.
-- `admin`: Value was explicitly set by an admin via the dashboard.
+Every row is written by an admin action (`source = 'admin'`); nothing seeds rows from `.env`.
 
 The `category` column enables the dashboard to group settings logically.
 
@@ -406,7 +403,7 @@ This maps naturally to the existing RBAC system (`Role.ADMIN`, `Role.MEMBER`, `R
 
 **Goal**: Clean separation of local vs cloud mode. No new features, just correct behavior.
 
-1. **Local mode**: Skip `apply_overrides_to_settings()` when `AUTH_MODE=local`. Dashboard LLM page becomes read-only.
+1. **Local mode**: Apply no stored rows in standalone. Dashboard LLM page becomes read-only.
 2. **Strict mode fix**: Initialize all keyed providers regardless of strict mode. Strict mode only affects routing.
 3. **Router fix**: `registry` as property (already done).
 4. **Test endpoint fix**: `create_provider_for_test()` fallback (already done).
@@ -417,9 +414,8 @@ This maps naturally to the existing RBAC system (`Role.ADMIN`, `Role.MEMBER`, `R
 
 1. **Rename table**: `llm_config_overrides` → `config_overrides` with `category` and `source` columns.
 2. **Expand allowed overrides**: Add feature toggles, operational tuning, observability settings.
-3. **First-boot seeding**: On first startup in cloud mode, seed DB from `.env` values.
-4. **Admin dashboard UI**: Provider cards with "Active" badge, config source indicators, capability overrides section.
-5. **API changes**: GET endpoint returns `source` per setting. PUT endpoint accepts broader setting categories.
+3. **Admin dashboard UI**: Provider cards with "Active" badge, config source indicators, capability overrides section.
+4. **API changes**: GET endpoint returns `source` per setting. PUT endpoint accepts broader setting categories.
 
 ### Phase 3: User View + Preferences Foundation
 
@@ -563,9 +559,8 @@ Accept settings beyond LLM:
 1. **Rename table**: `llm_config_overrides` → `config_overrides` (Alembic migration).
 2. **Add columns**: `category`, `source` to existing rows.
 3. **Backfill**: Existing rows get `category='llm'`, `source='admin'`.
-4. **Update `_ALLOWED_OVERRIDES`**: Expand whitelist to include new categories.
-5. **Conditional DB usage**: `apply_overrides_to_settings()` checks deployment mode before reading DB.
-6. **First-boot seeding**: New function `seed_config_from_env()` runs once when DB table is empty in cloud mode.
+4. **Update `STORABLE_KEYS`**: Expand it to include new categories.
+5. **Conditional DB usage**: stored rows are read under cloud only.
 
 ## Case Archival Lifecycle
 
@@ -639,7 +634,6 @@ and eventually moving data to cheaper storage. It is not a case state.
 | Risk | Mitigation |
 |------|------------|
 | Stale DB overrides after `.env` changes in cloud mode | Dashboard shows `source` column. Admin can "reset to env default" per setting. |
-| First-boot seeding misses new settings added later | Seeding runs per-key: only seeds keys not already in DB. New settings get `.env` default until admin changes them. |
 | Per-user preferences increase LLM costs | Admin controls the allowed model list. Tier system (Phase 5) adds cost boundaries. |
 | Migration breaks existing overrides | Alembic migration preserves existing data, only adds columns with defaults. |
 
@@ -656,7 +650,7 @@ Summary of changes implemented during the design session (2026-03-20):
 - **Case Model**: Added `is_archived` and `archived_at` fields
 - **Case Service**: Filters by `is_archived` instead of `status != CLOSED`
 - **Case Routes**: New `POST /cases/{id}/archive` and `/unarchive` endpoints
-- **Startup**: `apply_overrides_to_settings()` skipped in local mode
+- **Startup**: stored overrides skipped in local mode
 - **Deep Analysis**: Default changed from `disabled` to `local`
 - **HTTP 422**: Fixed `HTTP_422_UNPROCESSABLE_CONTENT` → `HTTP_422_UNPROCESSABLE_ENTITY` in 13 files
 - **Test Connection**: Increased `max_tokens` from 10 to 50 to fix Gemini truncation error
