@@ -527,6 +527,12 @@ def _shape_9(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome
     return prior
 
 
+def _shape_10(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
+    """Shape 9 -> 10 (#3382): the identity. Shape 10 adds the problem's
+    trailing gone run, not a carried verdict, so every fold derives it."""
+    return prior
+
+
 #: Each shape's step from the shape below it, in order; a record is moved one
 #: step at a time to ``CURRENT_OUTCOME_SHAPE``, each step run only on a record
 #: of exactly the shape below its own. A shape change adds its step here.
@@ -539,6 +545,7 @@ SHAPE_STEPS = {
     7: _shape_7,
     8: _shape_8,
     9: _shape_9,
+    10: _shape_10,
 }
 
 
@@ -565,7 +572,12 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
     bound to the problem and its verifying rows (a verifying row is a present
     reading), the latest turn of the data, and what that turn's rows show —
     gone, present, or both. It credits no action, so no window's exclusion
-    applies and no turn bounds it, the verifying turn included."
+    applies and no turn bounds it, the verifying turn included." With it,
+    the turns of the observations since the last one showing it present
+    (``gone_run_turns``, #3382), which date when the problem was first seen
+    gone after a change. A symptom reading not bound to the problem ends the
+    run too: the closing line says the problem was checked gone "at every
+    check since", which such a reading would contradict.
     """
     verifying = set(subjects.verifying)
     rows = [
@@ -573,20 +585,42 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
         for e in subjects.rows.values()
         if e.evidence_id in verifying or subjects.subject(e) == SUBJECT_PROBLEM
     ]
+
+    def shows_present(e) -> bool:
+        return (
+            e.evidence_id in verifying
+            or e.category != EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+        )
+
     turn = gone = present = None
+    run: list[int] = []
     if rows:
         turn = max(subjects.observed(e) for e in rows)
         at = [e for e in rows if subjects.observed(e) == turn]
-        shown = [
-            e
-            for e in at
-            if e.evidence_id in verifying
-            or e.category != EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
-        ]
+        shown = [e for e in at if shows_present(e)]
         latest = max(shown, key=lambda e: reading_order(e, case), default=None)
         present = getattr(latest, "evidence_id", None)
         if len(shown) < len(at):
             gone = _relief_row(subjects, turn).evidence_id
+        # A turn showing it present, gone rows beside it or not, ends a run;
+        # so does any symptom reading of the user's data, bound to the
+        # problem or not, so "every check since" holds of every reading.
+        last_present = max(
+            (
+                subjects.observed(e)
+                for e in subjects.rows.values()
+                if (e in rows and shows_present(e))
+                or e.category == EvidenceCategory.SYMPTOM_EVIDENCE
+            ),
+            default=None,
+        )
+        run = sorted(
+            {
+                subjects.observed(e)
+                for e in rows
+                if last_present is None or subjects.observed(e) > last_present
+            }
+        )
     return ProblemOutcome(
         status=case.progress.problem_status,
         verifying_row_ids=list(subjects.verifying),
@@ -594,6 +628,7 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
         last_observed_turn=turn,
         last_observed_gone_row_id=gone,
         last_observed_present_row_id=present,
+        gone_run_turns=run,
     )
 
 

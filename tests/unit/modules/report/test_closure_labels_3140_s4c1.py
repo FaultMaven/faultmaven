@@ -50,7 +50,7 @@ _INSUFFICIENT = ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
 _DEFERRED = ClosureReason.SOLUTION_DEFERRED
 #: The copy ruled by consensus on #3140 (S4c-1).
 _DEFERRED_LABEL = "Closed — cause identified and a fix documented; not resolved"
-_INSUFFICIENT_LABEL = "Closed — not resolved; no fix was confirmed to work"
+_INSUFFICIENT_LABEL = "Closed — not resolved"
 _BOUNDARY = "A root cause was identified; no fix of it was confirmed to work."
 _FOLLOW_UP = (
     "A follow-up should start from the identified cause: apply a fix for it "
@@ -346,7 +346,7 @@ def test_2419_the_api_publishes_the_closure_of_an_identified_cause():
             "short_label": "Insufficient Evidence",
             "statement": (
                 "Case closed — a root cause was identified; no fix of it was "
-                "confirmed. No fix was carried out in the case. The problem was "
+                "confirmed. No fix was recorded as carried out in the case. The problem was "
                 "observed relieved after the mitigation (turn 7); the problem was "
                 "seen again at turn 9."
             ),

@@ -118,7 +118,7 @@ def test_the_statement_is_null_below_shape_7_and_set_at_it():
     case = _set(case, shape=7)
     assert _statement(case) == (
         "Case closed — cause identified and a fix is on record. It was not "
-        "carried out in the case."
+        "recorded as carried out in the case."
     )
 
 
@@ -148,7 +148,7 @@ _BARE = {
     ),
     ClosureReason.SOLUTION_DEFERRED: (
         "Case closed — cause identified and a fix is on record. It was not "
-        "carried out in the case."
+        "recorded as carried out in the case."
     ),
     ClosureReason.CLOSED_RCA_INFEASIBLE: (
         "Case closed — the root cause is not reachable for this problem."
@@ -326,7 +326,7 @@ def test_the_shape_7_step_is_the_identity_and_the_fold_fills_the_turns():
     assert old.reported_change_turns == [], "premise: loads with the default"
     assert outcome_module._shape_7(old, case, None, []) is old
     folded = compute_case_outcome(old, case, at=WritePoint.BACKFILL)
-    assert (folded.shape, folded.reported_change_turns) == (9, [5])
+    assert (folded.shape, folded.reported_change_turns) == (10, [5])
 
 
 # ---------------------------------------------------------------------------

@@ -101,8 +101,9 @@ _IDENTIFIED_FOLLOW_UP = (
 )
 
 #: #3382's shape (``_changed_then_gone``): its Recommendation. The label
-#: stays the reason's table entry, the one the API's label states; the Data
-#: Boundary is the shape's sentence (``replies.changed_then_gone_text``).
+#: stays the reason's table entry, the one the API's label states, which
+#: claims nothing a reason's case can contradict; the Data Boundary is the
+#: shape's sentence (``replies.changed_then_gone_text``).
 _CHANGED_THEN_GONE_FOLLOW_UP = (
     "If the problem recurs, a follow-up should start from the action reported "
     "carried out and what it touched."
@@ -598,8 +599,9 @@ class ReportGenerationService:
     @staticmethod
     def _changed_then_gone(
         record: Optional[CaseOutcome], reason: Optional[ClosureReason]
-    ) -> Optional[tuple[int, int]]:
-        """#3382's shape on the record (``replies.changed_then_gone``)."""
+    ) -> Optional[Any]:
+        """#3382's shape on the record (``replies.changed_then_gone``), its
+        ``ChangedThenGone``: typed loosely, as the import is function-local."""
         # Function-local import: the _mitigation_status precedent.
         from faultmaven.core.investigation.narration.replies import (
             changed_then_gone,
@@ -607,12 +609,7 @@ class ReportGenerationService:
 
         if record is None:
             return None
-        return changed_then_gone(
-            reason,
-            record.cause.identification_leg,
-            record.reported_change_turns,
-            record.problem,
-        )
+        return changed_then_gone(reason, record)
 
     @staticmethod
     def _identified_unconfirmed(
@@ -1576,8 +1573,8 @@ class ReportGenerationService:
         if reason == ClosureReason.CLOSED_FALSE_ALARM:
             parts.extend(self._false_alarm_finding_block(case))
         elif reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE and gone:
-            # #3382: an action was reported carried out and the problem went; neither
-            # "no fix was confirmed to work" nor "resuming can resolve this".
+            # #3382: an action was reported carried out and the problem went;
+            # not "resuming can resolve this".
             from faultmaven.core.investigation.narration.replies import (
                 changed_then_gone_text,
             )

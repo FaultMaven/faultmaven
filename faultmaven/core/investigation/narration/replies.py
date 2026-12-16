@@ -236,22 +236,42 @@ def identified_unconfirmed(
     )
 
 
+#: The record shape from which a record holds ``ProblemOutcome.gone_run_turns``
+#: (#3382): fixed, so a later shape raise keeps the dating.
+_GONE_RUN_SHAPE = 10
+
+
+@dataclass(frozen=True)
+class ChangedThenGone:
+    """``changed_then_gone``'s turns: the change reported, the first check of
+    the trailing gone run, and the last check, when a later check found the
+    problem gone too (else None)."""
+
+    reported: int
+    gone: int
+    through: Optional[int] = None
+
+
 def changed_then_gone(
-    reason: Optional[ClosureReason],
-    leg: Optional[str],
-    reported: Sequence[int],
-    problem: Optional[ProblemOutcome],
-) -> Optional[tuple[int, int]]:
+    reason: Optional[ClosureReason], record: CaseOutcome
+) -> Optional[ChangedThenGone]:
     """#3382's shape: a ``closed_insufficient_evidence`` close with no
     identification leg, after a change the user reported carrying out, whose
     problem's last observation since shows it gone and nothing at that turn
-    shows it present. ``(report turn, gone turn)``, the report the latest at
-    or before the gone reading, else None. The closed reply and the closure
-    summary state both facts and that no root cause was established, in
+    shows it present. The gone check is the first of the trailing run of
+    gone observations (``gone_run_turns``), which any symptom reading ends;
+    the shape does not hold when that run is empty. The report is the latest
+    at or before that check, else the latest at or before the last
+    observation, which the sentence then states as after the check. A
+    record older than that field dates the check by the last observation.
+    None when the shape does not hold. The closed reply and the closure
+    summary state these facts and that no root cause was established, in
     place of the reason's generic line."""
+    problem: Optional[ProblemOutcome] = record.problem
+    reported = record.reported_change_turns
     if (
         reason != ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
-        or leg is not None
+        or record.cause.identification_leg is not None
         or not reported
         or problem is None
         # "Checked gone" presumes a problem the record established.
@@ -266,20 +286,39 @@ def changed_then_gone(
     ):
         return None
     before = [t for t in reported if t <= turn]
-    # The latest report before the gone reading: the one nearest it.
-    return (max(before), turn) if before else None
+    if not before:
+        return None
+    if record.shape < _GONE_RUN_SHAPE:
+        return ChangedThenGone(max(before), turn)
+    if not problem.gone_run_turns:
+        return None
+    gone = problem.gone_run_turns[0]
+    report = max((t for t in before if t <= gone), default=max(before))
+    return ChangedThenGone(report, gone, turn if turn > gone else None)
 
 
-def changed_then_gone_text(turns: tuple[int, int]) -> str:
+def changed_then_gone_text(turns: ChangedThenGone) -> str:
     """The shape's one sentence (``changed_then_gone``): the closing line's
-    and the closure summary's. It states the two recorded facts and claims
-    no causation: the record knows an action was reported carried out, not
-    that it was a fix or that it made the problem go."""
-    reported, gone = turns
+    and the closure summary's. It states the recorded facts and claims no
+    causation: the record knows an action was reported carried out, not
+    that it was a fix or that it made the problem go. Where the check falls
+    against the report is stated when it is not after it: before it, or in
+    its turn, whose order the record does not hold."""
+    if turns.gone < turns.reported:
+        where = ", before that report,"
+    elif turns.gone == turns.reported:
+        where = ", the turn of that report" + ("," if turns.through else "")
+    else:
+        where = ""
+    since = (
+        ""
+        if turns.through is None
+        else f" and at every check since, through turn {turns.through}"
+    )
     return (
-        f"The user reported carrying out an action at turn {reported}, and "
-        f"the problem was checked gone at turn {gone}; no root cause was "
-        "established."
+        f"The user reported carrying out an action at turn {turns.reported}, "
+        f"and the problem was checked gone at turn {turns.gone}{where}{since}; "
+        "no root cause was established."
     )
 
 
@@ -288,7 +327,7 @@ def closed_line(
     leg: Optional[str],
     attempts: Sequence[AttemptOutcome],
     reported: Sequence[int] = (),
-    gone: Optional[tuple[int, int]] = None,
+    gone: Optional[ChangedThenGone] = None,
 ) -> str:
     """The closure reason's line, composed from the record where the reason
     alone says more than it holds (#2419, #2421). An accepted attempt has an
@@ -304,7 +343,8 @@ def closed_line(
     ``reported``: the turns of changes the user reported carrying out that
     registered as no fix (``ProposedAction.reported_done_in_turn``, INV-49).
     Where the line would say nothing was carried out, it says that instead
-    (#3039): the record holds the report, so "not carried out" is false.
+    (#3039). With none, it says nothing was recorded carried out: the record
+    holds only the reports a turn bound, so it states no absence (#3382).
 
     ``gone``: ``changed_then_gone``'s turns; with them the close states the
     change and the problem gone after it, and that the cause was not
@@ -322,12 +362,16 @@ def closed_line(
         done = (
             f"It was carried out{_turn_clause(fixes)}."
             if fixes
-            else _reported_or(reported, "It was not carried out in the case.")
+            else _reported_or(
+                reported, "It was not recorded as carried out in the case."
+            )
         )
         return f"{_CLOSED_REPLIES[reason]} {done}"
     if identified_unconfirmed(reason, leg, attempts):
         if not accepted:
-            done = _reported_or(reported, "No fix was carried out in the case.")
+            done = _reported_or(
+                reported, "No fix was recorded as carried out in the case."
+            )
         elif not fixes:
             done = f"Only a workaround was carried out{_turn_clause(accepted)}."
         else:
@@ -347,7 +391,7 @@ def terminal_status_line(
     leg: Optional[str],
     attempts: Sequence[AttemptOutcome],
     reported: Sequence[int] = (),
-    gone: Optional[tuple[int, int]] = None,
+    gone: Optional[ChangedThenGone] = None,
 ) -> str:
     """The status line after a transition is confirmed: "Case resolved.", or
     the closure reason's line (``closed_line``, from the record's
@@ -384,10 +428,5 @@ def closure_statement(record: CaseOutcome) -> Optional[str]:
         leg=record.cause.identification_leg,
         attempts=record.attempts,
         reported=record.reported_change_turns,
-        gone=changed_then_gone(
-            reason,
-            record.cause.identification_leg,
-            record.reported_change_turns,
-            record.problem,
-        ),
+        gone=changed_then_gone(reason, record),
     )

@@ -10,7 +10,10 @@ again only when that write failed. The texts the confirmation names besides
 are ``ResolutionContent`` (ruling of 2026-11-21). On every fixture of the
 corpus (``reply_cases_2811``) the replies are byte for byte what ``main``
 returned (``reply_oracle_2811.json``); the one declared difference is the
-closed reply's double failure, the reason's line alone.
+closed reply's double failure, the reason's line alone. Re-rendered entry
+(#3382): a close with no fix and no report recorded says "It was not
+recorded as carried out" / "No fix was recorded as carried out", where it
+asserted an absence the record cannot hold.
 """
 
 from __future__ import annotations
@@ -298,7 +301,7 @@ def test_every_closure_reason_renders_with_and_without_a_line(reason):
     bare = terminal_status_line(CaseState.CLOSED, reason, None, leg=None, attempts=())
     table = _CLOSED_REPLIES[reason]
     if reason == ClosureReason.SOLUTION_DEFERRED:
-        assert bare == f"{table} It was not carried out in the case."
+        assert bare == f"{table} It was not recorded as carried out in the case."
     else:
         assert bare == table
     assert bare.startswith("Case closed")

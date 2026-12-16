@@ -637,8 +637,8 @@
   "terminal": "Case resolved."
  },
  "T:solution_deferred:bare:copied": {
-  "composed": "Case closed — cause identified and a fix is on record. It was not carried out in the case.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — cause identified and a fix is on record. It was not carried out in the case.",
+  "composed": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -648,11 +648,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — cause identified and a fix is on record. It was not carried out in the case."
+  "terminal": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case."
  },
  "T:solution_deferred:bare:written": {
-  "composed": "Case closed — cause identified and a fix is on record. It was not carried out in the case.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — cause identified and a fix is on record. It was not carried out in the case.",
+  "composed": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -662,11 +662,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — cause identified and a fix is on record. It was not carried out in the case."
+  "terminal": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case."
  },
  "T:solution_deferred:line:copied": {
-  "composed": "Case closed — cause identified and a fix is on record. It was not carried out in the case. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — cause identified and a fix is on record. It was not carried out in the case. The problem was observed relieved after the mitigation (turn 7).",
+  "composed": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case. The problem was observed relieved after the mitigation (turn 7).",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -676,11 +676,11 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — cause identified and a fix is on record. It was not carried out in the case. The problem was observed relieved after the mitigation (turn 7)."
+  "terminal": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case. The problem was observed relieved after the mitigation (turn 7)."
  },
  "T:solution_deferred:line:written": {
-  "composed": "Case closed — cause identified and a fix is on record. It was not carried out in the case. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — cause identified and a fix is on record. It was not carried out in the case. The problem was observed relieved after the mitigation (turn 7).",
+  "composed": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case. The problem was observed relieved after the mitigation (turn 7).\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case. The problem was observed relieved after the mitigation (turn 7).",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": null,
@@ -690,7 +690,7 @@
    "root": "no root cause on record",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — cause identified and a fix is on record. It was not carried out in the case. The problem was observed relieved after the mitigation (turn 7)."
+  "terminal": "Case closed — cause identified and a fix is on record. It was not recorded as carried out in the case. The problem was observed relieved after the mitigation (turn 7)."
  },
  "gate_one": {
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: no root cause on record\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- diagnostic evidence (logs, metrics, error messages)\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
@@ -770,8 +770,8 @@
   }
  },
  "terminal_qa": {
-  "composed": "Case closed — a root cause was identified; no fix of it was confirmed. No fix was carried out in the case.\n\n## Closure summary\n\nThe pool was resized.",
-  "composed_bare": "Case closed — a root cause was identified; no fix of it was confirmed. No fix was carried out in the case.",
+  "composed": "Case closed — a root cause was identified; no fix of it was confirmed. No fix was recorded as carried out in the case.\n\n## Closure summary\n\nThe pool was resized.",
+  "composed_bare": "Case closed — a root cause was identified; no fix of it was confirmed. No fix was recorded as carried out in the case.",
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: max_connections is set to 20, below the checkout pool size\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": "chain",
@@ -781,7 +781,7 @@
    "root": "max_connections is set to 20, below the checkout pool size",
    "solution": "Not yet documented"
   },
-  "terminal": "Case closed — a root cause was identified; no fix of it was confirmed. No fix was carried out in the case."
+  "terminal": "Case closed — a root cause was identified; no fix of it was confirmed. No fix was recorded as carried out in the case."
  },
  "told_then_committed": {
   "confirmation": "Here's what I have on record:\n\n- **Root cause**: max_connections is set to 20, below the checkout pool size\n- **Solution**: Not yet documented\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",

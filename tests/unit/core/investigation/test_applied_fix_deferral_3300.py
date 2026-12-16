@@ -670,10 +670,14 @@ def _relapse(case):
 
 #: Each cell the close line tells apart, with the sentence it states there.
 _LINE_CELLS = [
-    (_deferral_case, None, "It was not carried out in the case."),
+    (_deferral_case, None, "It was not recorded as carried out in the case."),
     (_registered_case, None, "It was carried out (turn 7)."),
     (_registered_case, _relapse, "It was carried out (turn 7)."),
-    (_deferral_case, _mitigation_only, "It was not carried out in the case."),
+    (
+        _deferral_case,
+        _mitigation_only,
+        "It was not recorded as carried out in the case.",
+    ),
     (_deferral_case, _mitigation_and_fix_report, "(turn 5); it was not registered"),
     (_deferral_case, _workaround_report, "(turn 5); it was not registered"),
     (_deferral_case, _diagnostic_report, "(turn 5); it was not registered"),

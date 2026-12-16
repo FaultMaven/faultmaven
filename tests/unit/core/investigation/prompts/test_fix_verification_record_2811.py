@@ -789,6 +789,8 @@ _ADDED_BY_SHAPE = {
     ),
     # #3039 R2: on every attempt.
     9: (("attempts", "reported_in_turn"),),
+    # #3382.
+    10: (("problem", "gone_run_turns"),),
 }
 
 

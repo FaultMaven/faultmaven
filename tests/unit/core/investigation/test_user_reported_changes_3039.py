@@ -528,11 +528,11 @@ class TestTheClosureLine:
 
     def test_with_no_report_the_line_is_unchanged(self):
         line = closed_line(ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE, "chain", ())
-        assert line.endswith("No fix was carried out in the case.")
+        assert line.endswith("No fix was recorded as carried out in the case.")
 
     def test_a_deferred_fix_with_a_report(self):
         line = closed_line(ClosureReason.SOLUTION_DEFERRED, "chain", (), reported=[4])
-        assert "It was not carried out in the case." not in line
+        assert "It was not recorded as carried out in the case." not in line
         assert "(turn 4)" in line
 
     def test_the_turns_come_from_the_unregistered_reports(self):
