@@ -171,6 +171,71 @@ async def test_a_degraded_cloud_start_names_the_environments_routing(env, caplog
     assert _lines(caplog) == [_PREFIX + _EXPECTED]
 
 
+# ── the launcher: silent when it passes, named when it refuses ─────────────
+
+
+def _refuse(*_args, **_kwargs):
+    raise RuntimeError("refused by an LLM gate")
+
+
+@pytest.mark.parametrize("refused, logged", [(False, 0), (True, 1)])
+def test_the_standalone_launcher_names_the_routing_it_refuses(
+    env, caplog, refused, logged
+):
+    """Several workers: the launcher's refusal exits before any worker could
+    log the line, so the launcher names it, and only then."""
+    gate = _refuse if refused else (lambda *a, **k: None)
+    with (
+        patch("faultmaven.config.deployment_coherence.validate_deployment_coherence"),
+        patch("faultmaven.config.persistent_database.require_persistent_database"),
+        patch("faultmaven.config.worker_stores.refuse_configured_per_process_stores"),
+        patch("faultmaven.config.protection.refuse_wildcard_cors_on_a_deployed_box"),
+        patch(
+            "faultmaven.infrastructure.observability.opik_sdk.refuse_content_capture"
+        ),
+        patch("faultmaven.infrastructure.security.pseudonym_key.resolve_pseudonym_key"),
+        patch("faultmaven.config.llm_gates.validate_llm_configuration", gate),
+        patch.object(composition, "_is_test_environment", lambda *a, **k: False),
+        caplog.at_level(logging.INFO),
+    ):
+        if refused:
+            with pytest.raises(RuntimeError):
+                configuration_gates.validate_configuration(
+                    get_settings(), advisories=False
+                )
+        else:
+            configuration_gates.validate_configuration(get_settings(), advisories=False)
+
+    assert _lines(caplog) == [_PREFIX + _EXPECTED] * logged
+
+
+@pytest.mark.parametrize("refused, logged", [(False, 0), (True, 1)])
+async def test_the_cloud_launcher_names_the_routing_it_refuses(
+    env, caplog, refused, logged
+):
+    applied = AsyncMock(return_value=(None, frozenset({"chat_model"})))
+    env.setattr(cfg, "apply_overrides_at_startup", applied)
+    env.setattr("faultmaven.bootstrap.data_init.ensure_schema_current", AsyncMock())
+    env.setattr(composition, "_is_test_environment", lambda *a, **k: False)
+    gate = _refuse if refused else (lambda *a, **k: None)
+    env.setattr("faultmaven.config.llm_gates.validate_llm_configuration", gate)
+    settings = SimpleNamespace(is_cloud=True, llm=get_settings().llm)
+
+    with caplog.at_level(logging.INFO):
+        if refused:
+            with pytest.raises(RuntimeError):
+                await composition._finalize_llm_settings(settings, advisories=False)
+        else:
+            await composition._finalize_llm_settings(settings, advisories=False)
+
+    assert len(_lines(caplog)) == logged
+    if logged:
+        assert (
+            "chat=azure/gpt-6-luna-1 (provider env-default, model admin-override)"
+            in (_lines(caplog)[0])
+        )
+
+
 # ── hot reload: the same line, only when a configuration is installed ──────
 
 

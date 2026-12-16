@@ -303,6 +303,10 @@ async def _finalize_llm_settings(
         try:
             validate_llm_configuration(settings, advisories=advisories)
         except Exception:
+            if not advisories:
+                # The launcher's refusal ends the start before any worker
+                # logs the routing, so it names what it refused (#3450).
+                log_role_routing(settings.llm, stored_keys)
             logger.error(_REFUSED_OVERRIDES)
             raise
     return config_version
