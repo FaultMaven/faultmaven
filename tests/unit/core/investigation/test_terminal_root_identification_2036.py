@@ -409,7 +409,9 @@ def test_a_verdict_lands_on_the_root_its_entry_named():
     root = case.causal_nodes[hyp.root_node_id]
     assert root.root_terminal is False
 
-    # A verdict-only update applies to the hypothesis's current root.
+    # A verdict-only update applies to the hypothesis's current root, on a
+    # later turn: a true lifts a cited false only on a row recorded after it.
+    case.current_turn += 1
     basis = _basis_row(case, case.current_turn)
     _emit(
         case,
@@ -576,7 +578,7 @@ def test_a_verdict_only_update_lands_on_the_hypothesis_root():
 
 def test_a_re_root_update_carries_its_verdict_to_the_new_root():
     """The deepen turn: the verdict lands on the new root, the root deepened
-    past is a rung while the chain stands (its verdict cleared, #3382), and
+    past is a rung while the chain stands (its cited hold kept, #3382), and
     the new root is dated from this turn."""
     case, old_root, hyp = _open_chain_case()
     case.current_turn = 7
@@ -603,7 +605,7 @@ def test_a_re_root_update_carries_its_verdict_to_the_new_root():
     assert new_root.node_id != old_root.node_id
     assert new_root.root_terminal is True
     assert new_root.root_attached_turn == 7
-    assert old_root.root_terminal is None
+    assert old_root.re_produced, "the row it cites still shows the mechanism"
     assert old_root.node_id in deepened_past_root_ids(case)
 
 

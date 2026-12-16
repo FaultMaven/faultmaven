@@ -283,10 +283,11 @@ class CausalNode(BaseModel):
         how the state came to be and none a mechanism producing it again,
         ``False`` a cited row shows such a mechanism, ``None`` no verdict
         stands. A verdict stored without a cited row reads ``None``: that
-        of a deepening too, whose record is positional (``deepened_to``,
+        of a deepening too, whose record is positional (``deepened_to``, and
         ``cause_assurance.deepened_past_root_ids`` while a chain stands past
-        the root), so a root a hypothesis heads again is held only by a row
-        it cites (#3382)."""
+        the root and no standing hypothesis heads it, #2060), so a root a
+        hypothesis heads is held only by a row it cites (#3382). A cited
+        ``False`` survives a deepening."""
         verdict = self.metadata.get("root_terminal")
         if not isinstance(verdict, bool):
             return None

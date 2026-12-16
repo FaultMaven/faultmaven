@@ -471,10 +471,9 @@ def _past_the_mechanism(
     node: Any, kept: list, refused: list, case: "Case"
 ) -> tuple[list, list]:
     """While a cited ``False`` stands on ``node``, a ``True`` lifts it only on
-    a row recorded since that verdict that it does not cite (#3382): the row
-    showing the mechanism, or one the verdict was given beside, cannot show
-    the mechanism stopped. A deepening's ``False`` cites none and keeps the
-    root's floor alone."""
+    a row recorded after that verdict's turn that it does not cite (#3382):
+    the row showing the mechanism, or one on record beside it when the
+    verdict was given, cannot show the mechanism stopped."""
     mechanism = set(node.metadata.get("root_terminal_evidence_ids") or ())
     since = node.metadata.get("root_terminal_turn")
     if not mechanism or not isinstance(since, int):
@@ -484,10 +483,10 @@ def _past_the_mechanism(
     for ref in kept:
         if ref in mechanism:
             refused.append(f"{ref} (the row the not-terminal verdict cites)")
-        elif turns.get(ref, since) < since:
+        elif turns.get(ref, since + 1) <= since:
             refused.append(
-                f"{ref} (recorded at turn {turns[ref]}, before the not-terminal "
-                f"verdict at turn {since})"
+                f"{ref} (recorded at turn {turns[ref]}, not after the "
+                f"not-terminal verdict at turn {since})"
             )
         else:
             out.append(ref)

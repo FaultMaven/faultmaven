@@ -1822,9 +1822,9 @@ variables, milestones, and confidence stay consistent.
   one the root-cause conclusion names, else the latest-attached), the twin of
   "a cause cannot be shown removed before the problem is verified". A
   root a standing hypothesis deepens past is a rung while that chain stands
-  (positional, `deepened_past_root_ids`; the deepening clears any verdict
-  on it, #3382); a root a cited mechanism re-produces is never confirmed
-  (nor harvested).
+  and no standing hypothesis heads it (positional, `deepened_past_root_ids`,
+  #2060; the deepening clears a verdict on it, save a cited `false`, #3382);
+  a root a cited mechanism re-produces is never confirmed (nor harvested).
 - **CANDIDATES** — ≥2 ACTIVE chains (preserves the existing ≥2-active derivation,
   [§2.5 decision 4](./investigation-lifecycle-logic.md#25-design-decisions-and-open-follow-ons),
   now counting chains), a live INCONCLUSIVE root, a validated root awaiting
