@@ -142,6 +142,27 @@ def _row(case, category, *, turn, evidence_id, summary, rechecks=None, **overrid
     return row
 
 
+def mechanism_row(case, *, turn: int, label: str = "mechanism") -> str:
+    """A causal_evidence row on ``case`` showing a mechanism that produces a
+    root's state again, recorded at ``turn``, linked to nothing; its id. A
+    held verdict cites it (``tests.utils.mechanism_verdict``, #3382)."""
+    return _row(
+        case,
+        EvidenceCategory.CAUSAL_EVIDENCE,
+        turn=turn,
+        evidence_id=_id("ev_", label),
+        summary="a job writes the value again on a schedule",
+    ).evidence_id
+
+
+def hold_by_mechanism(case, root, *, turn: int, label: str = "mechanism") -> str:
+    """Hold ``root`` open (#3382): record a mechanism row at ``turn`` and give
+    ``root`` the not-terminal verdict citing it, at ``turn``; the row's id."""
+    row = mechanism_row(case, turn=turn, label=label)
+    root.record_root_terminal(False, [row], turn)
+    return row
+
+
 def ensure_subjects(case, *, turn: int = 1) -> tuple[str, str | None]:
     """Give ``case`` what a post-fix row binds to, keeping what it has: a
     verifying symptom row recorded as such, and, when no row binds to a cause

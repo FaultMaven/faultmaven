@@ -1,347 +1,27 @@
 {
- "2582_cited_failure_re_rooted": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: active)\n    cn_0000000a2a2a [root/inconclusive] pgbouncer caps the pool at 20 connections (posited turn 10, deepening a root posited turn 1) \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "2595_unkinded_failure_rebound": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: active)\n    cn_0000000a2a2a [root/inconclusive] pgbouncer caps the pool at 20 connections (posited turn 10, deepening a root posited turn 1) \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "2609_relapsed_mitigation": {
-  "conclusion": "",
-  "graph": ""
- },
- "C:all_three": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\nNOTE: this is ONE of several simultaneously-validated mutually-exclusive candidate causes (see the causal graph) \u2014 cause identification is HELD; gather DISCRIMINATING evidence before treating this statement as the cause.\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: validated)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion [notes: mece_contested+why_open]\n- [hyp_0000000000bb] connection pool max size undersized for current checkout load (Confidence: 50%, State: validated)\n    cn_00000000000b [root/validated] connection pool max size undersized for current checkout load [notes: mece_contested+why_open]\n- [hyp_0000000000cc] transient traffic spike exhausted available database connections (Confidence: 50%, State: validated)\n    cn_00000000000c [root/validated] transient traffic spike exhausted available database connections [notes: mece_contested+why_open]\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n  Recovery notes, each for the ids it lists:\n    [notes: mece_contested] cn_00000000000a, cn_00000000000b, cn_00000000000c \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n    [notes: why_open] cn_00000000000a, cn_00000000000b, cn_00000000000c \u2014 its WHY is open (ROOT-CAUSE TEST, clause b): no row yet shows how the state came to be, or a row shows a mechanism producing it again. Ask once for a record of how it was issued or set, by what act or change. Mark this root terminal on its hypotheses_to_update entry once a causal_evidence row recorded since this root, or a root it deepens, was posited shows how the state came to be and none shows a mechanism: root_is_terminal true, citing that row in terminal_basis_evidence_ids. Or re-root this hypothesis onto the mechanism a row shows. The cause is not identified until one of them is done. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide. A row showing a mechanism that produces the state again (a fixed lifetime and no renewal, a job that rewrites it): re-root onto that mechanism, placed above this root, and give the new root its verdict in the same response, citing the rows that show how it came to be. A row showing how the state came to be and none showing such a mechanism: mark it terminal, citing that row. A verdict cites only rows recorded since this root, or a root it deepens, was posited; what only an older row shows counts once its source is read again and recorded from that reading, never copied. Proving that nothing else renews or writes it is not asked. Only when no such row shows either, say the cause is not established and which record would establish it.\n</causal_graph>"
- },
- "C:contested": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\nNOTE: this is ONE of several simultaneously-validated mutually-exclusive candidate causes (see the causal graph) \u2014 cause identification is HELD; gather DISCRIMINATING evidence before treating this statement as the cause.\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: validated)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_0000000000bb] connection pool max size undersized for current checkout load (Confidence: 50%, State: validated)\n    cn_00000000000b [root/validated] connection pool max size undersized for current checkout load \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_0000000000cc] transient traffic spike exhausted available database connections (Confidence: 50%, State: validated)\n    cn_00000000000c [root/validated] transient traffic spike exhausted available database connections \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "C:held_open": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: validated)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion \u2014 its WHY is open (ROOT-CAUSE TEST, clause b): no row yet shows how the state came to be, or a row shows a mechanism producing it again. Ask once for a record of how it was issued or set, by what act or change. Mark this root terminal on its hypotheses_to_update entry once a causal_evidence row recorded since this root, or a root it deepens, was posited shows how the state came to be and none shows a mechanism: root_is_terminal true, citing that row in terminal_basis_evidence_ids. Or re-root this hypothesis onto the mechanism a row shows. The cause is not identified until one of them is done. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide. A row showing a mechanism that produces the state again (a fixed lifetime and no renewal, a job that rewrites it): re-root onto that mechanism, placed above this root, and give the new root its verdict in the same response, citing the rows that show how it came to be. A row showing how the state came to be and none showing such a mechanism: mark it terminal, citing that row. A verdict cites only rows recorded since this root, or a root it deepens, was posited; what only an older row shows counts once its source is read again and recorded from that reading, never copied. Proving that nothing else renews or writes it is not asked. Only when no such row shows either, say the cause is not established and which record would establish it.\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "C:refused_count_held": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: active)\n    cn_00000000000a [root/inconclusive] the deploy removed the connection release call so pool connections leak until exhaustion \u2014 its root_is_terminal true was refused: it cited no causal_evidence row recorded since this root, or a root it deepens, was posited. Cite in terminal_basis_evidence_ids the row that shows how the state came to be \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "C:refused_held_open": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: validated)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion \u2014 its WHY is open (ROOT-CAUSE TEST, clause b): no row yet shows how the state came to be, or a row shows a mechanism producing it again. Ask once for a record of how it was issued or set, by what act or change. Mark this root terminal on its hypotheses_to_update entry once a causal_evidence row recorded since this root, or a root it deepens, was posited shows how the state came to be and none shows a mechanism: root_is_terminal true, citing that row in terminal_basis_evidence_ids. Or re-root this hypothesis onto the mechanism a row shows. The cause is not identified until one of them is done. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide. A row showing a mechanism that produces the state again (a fixed lifetime and no renewal, a job that rewrites it): re-root onto that mechanism, placed above this root, and give the new root its verdict in the same response, citing the rows that show how it came to be. A row showing how the state came to be and none showing such a mechanism: mark it terminal, citing that row. A verdict cites only rows recorded since this root, or a root it deepens, was posited; what only an older row shows counts once its source is read again and recorded from that reading, never copied. Proving that nothing else renews or writes it is not asked. Only when no such row shows either, say the cause is not established and which record would establish it.\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "C:refuted": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: connection pool max size undersized for current checkout load\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\nNOTE: this is ONE of several simultaneously-validated mutually-exclusive candidate causes (see the causal graph) \u2014 cause identification is HELD; gather DISCRIMINATING evidence before treating this statement as the cause.\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 0%, State: refuted)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion\n    Refuted because: not it\n- [hyp_0000000000bb] connection pool max size undersized for current checkout load (Confidence: 50%, State: validated)\n    cn_00000000000b [root/validated] connection pool max size undersized for current checkout load\n  Ruled out on record: hyp_0000000000aa (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
- },
- "C:retired": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: connection pool max size undersized for current checkout load\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\nNOTE: this is ONE of several simultaneously-validated mutually-exclusive candidate causes (see the causal graph) \u2014 cause identification is HELD; gather DISCRIMINATING evidence before treating this statement as the cause.\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000bb] connection pool max size undersized for current checkout load (Confidence: 50%, State: validated)\n    cn_00000000000b [root/validated] connection pool max size undersized for current checkout load\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n  Unattached causes already in the graph \u2014 reference these ids, do not re-emit:\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion\n</causal_graph>"
- },
- "D:carried_turn": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: active)\n    cn_0000000a2a2a [root/inconclusive] pgbouncer caps the pool at 20 connections (posited turn 10, deepening a root posited turn 1) \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "D:closure": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "D:gone_action": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "D:omitted": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_00000000b0b0] the pgbouncer pool starves checkout (Confidence: 50%, State: validated)\n    cn_00000000b0b0 [root/validated] pgbouncer's pool for checkout is sized at 20 \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "E:checklist_overflow": {
-  "conclusion": "",
-  "graph": ""
- },
- "E:diagnosis": {
-  "conclusion": "",
-  "graph": ""
- },
- "E:exhausted_only": {
-  "conclusion": "",
-  "graph": ""
- },
- "E:exhausted_overflow": {
-  "conclusion": "",
-  "graph": ""
- },
- "E:fallback": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n  Unattached causes already in the graph \u2014 reference these ids, do not re-emit:\n    cn_00000000c0de [root/validated] the identified root cause\n</causal_graph>"
- },
- "E:only_carried": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "E:only_gone": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "E:render_cap": {
-  "conclusion": "",
-  "graph": ""
- },
- "E:row_text": {
-  "conclusion": "",
-  "graph": ""
- },
- "E:surface_rotation": {
-  "conclusion": "",
-  "graph": ""
- },
- "E:verifying_names_no_row": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n  Unattached causes already in the graph \u2014 reference these ids, do not re-emit:\n    cn_00000000c0de [root/validated] the identified root cause\n</causal_graph>"
- },
- "M:no_rows": {
-  "conclusion": "",
-  "graph": ""
- },
- "M:not_rechecked": {
-  "conclusion": "",
-  "graph": ""
- },
- "M:refused": {
-  "conclusion": "",
-  "graph": ""
- },
- "M:relieved": {
-  "conclusion": "",
-  "graph": ""
- },
- "M:seen_again": {
-  "conclusion": "",
-  "graph": ""
- },
- "M:with_fix": {
-  "conclusion": "",
-  "graph": ""
- },
- "N:held_exhausted": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "N:held_fulfilled": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "N:held_fulfilled_declined": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "N:held_pending": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "N:held_pending_declined": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "N:invalidated": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "N:long_request": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "N:more_than_five": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "N:none_stopped": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:closed_closed_false_alarm": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:closed_closed_insufficient_evidence": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:closed_closed_rca_infeasible": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:closed_closed_restatement_held": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:closed_inquiry_only": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:closed_mitigation_sufficient": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:closed_resolution_declined": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:closed_solution_deferred": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:current": {
-  "conclusion": "",
-  "graph": ""
- },
- "P:declined_earlier": {
+ "offer_answered_at_0b": {
   "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the worker pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 4 on the case).\n</working_conclusion>",
   "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "P:declined_offer_open": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the worker pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 4 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "P:disposition": {
-  "conclusion": "",
-  "graph": ""
- },
- "P:false_alarm_declined": {
-  "conclusion": "",
-  "graph": ""
- },
- "P:inquiry": {
-  "conclusion": "",
-  "graph": ""
- },
- "P:resolved": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:resolved_verified": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "P:revision_hypotheses": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_aaaaaaaaaaaa] app-02's clock runs 247 s fast (Confidence: 90%, State: validated)\n    (no chain yet \u2014 emit this hypothesis's OWN root cause node and point root_node_ref at it; a root another hypothesis already owns cannot be reused)\n- [hyp_bbbbbbbbbbbb] app-02 signs with a stale signing key (Confidence: 0%, State: refuted)\n    Refuted because: the gateway rejected with a time check, after the signature verified\n  Ruled out on record: hyp_bbbbbbbbbbbb (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
- },
- "P:solution_verified": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_aaaaaaaaaaaa] app-02's clock runs 247 s fast (Confidence: 90%, State: validated)\n    (no chain yet \u2014 emit this hypothesis's OWN root cause node and point root_node_ref at it; a root another hypothesis already owns cannot be reused)\n- [hyp_bbbbbbbbbbbb] app-02 signs with a stale signing key (Confidence: 0%, State: refuted)\n    Refuted because: the gateway rejected with a time check, after the signature verified\n  Ruled out on record: hyp_bbbbbbbbbbbb (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
- },
- "P:stale": {
-  "conclusion": "",
-  "graph": ""
- },
- "P:unverified_hypotheses": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_aaaaaaaaaaaa] app-02's clock runs 247 s fast (Confidence: 90%, State: validated)\n    (no chain yet \u2014 emit this hypothesis's OWN root cause node and point root_node_ref at it; a root another hypothesis already owns cannot be reused)\n- [hyp_bbbbbbbbbbbb] app-02 signs with a stale signing key (Confidence: 0%, State: refuted)\n    Refuted because: the gateway rejected with a time check, after the signature verified\n  Ruled out on record: hyp_bbbbbbbbbbbb (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
- },
- "R:before_the_failed_fix": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "R:fix_failed": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:fix_failed_newer": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:held_open": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n- [hyp_00000000a11e] a nightly job rewrites the unit file (Confidence: 50%, State: active)\n    cn_00000000a11e [root/candidate] a nightly job rewrites the unit file \u2014 its WHY is open (ROOT-CAUSE TEST, clause b): no row yet shows how the state came to be, or a row shows a mechanism producing it again. Ask once for a record of how it was issued or set, by what act or change. Mark this root terminal on its hypotheses_to_update entry once a causal_evidence row recorded since this root, or a root it deepens, was posited shows how the state came to be and none shows a mechanism: root_is_terminal true, citing that row in terminal_basis_evidence_ids. Or re-root this hypothesis onto the mechanism a row shows. The cause is not identified until one of them is done. Once the user has been asked how its state came to be and cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide. A row showing a mechanism that produces the state again (a fixed lifetime and no renewal, a job that rewrites it): re-root onto that mechanism, placed above this root, and give the new root its verdict in the same response, citing the rows that show how it came to be. A row showing how the state came to be and none showing such a mechanism: mark it terminal, citing that row. A verdict cites only rows recorded since this root, or a root it deepens, was posited; what only an older row shows counts once its source is read again and recorded from that reading, never copied. Proving that nothing else renews or writes it is not asked. Only when no such row shows either, say the cause is not established and which record would establish it.\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:latest_failed": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_610ee10d9fec [root/validated] nothing rotates the certificate (posited turn 7, deepening a root posited turn 1)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:no_longer_identified": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 7 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_782e19e3d217 [root/validated] nothing rotates the certificate (posited turn 7, deepening a root posited turn 1)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:off_cause_attempt": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:other_cause": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_00000000b0b0] the pgbouncer pool starves checkout (Confidence: 50%, State: validated)\n    cn_00000000b0b0 [root/validated] pgbouncer's pool for checkout is sized at 20 \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:posited_later": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size (posited turn 5) \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:uncited_cited": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_00000000255c [root/validated] nothing rotates the fixed-life AppRole secret_id the issuer logs in with\n    cn_00000000255b [intermediate/validated] the AppRole secret_id is expired\n    cn_000000001927 [intermediate/validated] the api-gateway client certificate expired\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:uncited_no_citation": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_00000000255c [root/inconclusive] nothing rotates the fixed-life AppRole secret_id the issuer logs in with\n    cn_00000000255b [intermediate/validated] the AppRole secret_id is expired\n    cn_000000001927 [intermediate/validated] the api-gateway client certificate expired\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:uncited_no_root": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: a memory leak in the gunicorn worker\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 9 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 0%, State: refuted)\n    cn_000000001927 [root/refuted] max_connections is set to 20, below the checkout pool size\n    Refuted because: counterfactual disconfirmation: the cause was addressed or confirmed correct yet the problem persisted\n- [hyp_00000000eeee] a memory leak in the gunicorn worker (Confidence: 50%, State: active)\n    cn_00000000eeee [root/inconclusive] a memory leak in the gunicorn worker \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: hyp_000000001927 (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
- },
- "R:window_zero_failed": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "R:window_zero_failed_newer": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "T:four_fixes": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "T:gone_outside_window": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_00000000255c [root/validated] nothing rotates the fixed-life AppRole secret_id the issuer logs in with\n    cn_00000000255b [intermediate/validated] the AppRole secret_id is expired\n    cn_000000001927 [intermediate/validated] the api-gateway client certificate expired\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "T:interception_only": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "T:interception_seen_gone": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "T:no_dated_fix": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "T:other_cause_disconfirmation": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_00000000b0b0] the pgbouncer pool starves checkout (Confidence: 50%, State: validated)\n    cn_00000000b0b0 [root/validated] pgbouncer's pool for checkout is sized at 20 \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n  Unattached causes already in the graph \u2014 reference these ids, do not re-emit:\n    cn_d8f92929dafb [intermediate/candidate] the restart cleared the pool\n</causal_graph>"
- },
- "T:outside_window": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "T:past_the_bounds": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "T:predates_failed_fix": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
- },
- "T:repeated_why": {
-  "conclusion": "",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "T:uncited_no_root": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: a memory leak in the gunicorn worker\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 9 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 0%, State: refuted)\n    cn_000000001927 [root/refuted] max_connections is set to 20, below the checkout pool size\n    Refuted because: counterfactual disconfirmation: the cause was addressed or confirmed correct yet the problem persisted\n- [hyp_00000000eeee] a memory leak in the gunicorn worker (Confidence: 50%, State: active)\n    cn_00000000eeee [root/inconclusive] a memory leak in the gunicorn worker \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: hyp_000000001927 (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
  },
  "gate_one": {
   "conclusion": "<working_conclusion>\nSTATEMENT: Verifying symptom - problem understanding in progress\nCONFIDENCE: 0%\nREASONING: Investigation in early stage - hypotheses not yet generated\n</working_conclusion>",
   "graph": ""
+ },
+ "hypothesis_action": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 100%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 3 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 100%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "menu_close": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "terminal_qa": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "told_then_committed": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 4 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
  },
  "held_check": {
   "conclusion": "",
@@ -355,24 +35,340 @@
   "conclusion": "",
   "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
  },
- "hypothesis_action": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 100%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 3 on the case).\n</working_conclusion>",
-  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 100%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
- },
- "menu_close": {
+ "2609_relapsed_mitigation": {
   "conclusion": "",
   "graph": ""
  },
- "offer_answered_at_0b": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the worker pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 4 on the case).\n</working_conclusion>",
+ "2582_cited_failure_re_rooted": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: active)\n    cn_0000000a2a2a [root/inconclusive] pgbouncer caps the pool at 20 connections (posited turn 10, deepening a root posited turn 1) \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "2595_unkinded_failure_rebound": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: active)\n    cn_0000000a2a2a [root/inconclusive] pgbouncer caps the pool at 20 connections (posited turn 10, deepening a root posited turn 1) \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:held_open": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n- [hyp_00000000a11e] a nightly job rewrites the unit file (Confidence: 50%, State: active)\n    cn_00000000a11e [root/candidate] a nightly job rewrites the unit file \u2014 its WHY is open (ROOT-CAUSE TEST, clause b): a cited row shows a mechanism that produces its state again, so a cause sits above it and a fix of this root only intercepts it. RE-ROOT this hypothesis onto that mechanism, placed above this root. If a row recorded since shows the mechanism stopped or not acting here, re-send root_is_terminal true citing it in terminal_basis_evidence_ids. The cause is not identified until one of them is done. Ask once what drives that mechanism (what should renew, bound or stop it). When the user cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide, and once re-rooted, a validated mechanism no cited row shows re-produced is the identified cause. Proving that nothing else renews or writes it is not asked.\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:posited_later": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size (posited turn 5) \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:before_the_failed_fix": {
+  "conclusion": "",
   "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
  },
- "terminal_qa": {
+ "R:off_cause_attempt": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:window_zero_failed": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:window_zero_failed_newer": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:fix_failed_newer": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:fix_failed": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:no_longer_identified": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 7 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_782e19e3d217 [root/validated] nothing rotates the certificate (posited turn 7, deepening a root posited turn 1)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:latest_failed": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 6 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_610ee10d9fec [root/validated] nothing rotates the certificate (posited turn 7, deepening a root posited turn 1)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:uncited_cited": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_00000000255c [root/validated] nothing rotates the fixed-life AppRole secret_id the issuer logs in with\n    cn_00000000255b [intermediate/validated] the AppRole secret_id is expired\n    cn_000000001927 [intermediate/validated] the api-gateway client certificate expired\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:uncited_no_citation": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_00000000255c [root/validated] nothing rotates the fixed-life AppRole secret_id the issuer logs in with\n    cn_00000000255b [intermediate/validated] the AppRole secret_id is expired\n    cn_000000001927 [intermediate/validated] the api-gateway client certificate expired\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "R:uncited_no_root": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: a memory leak in the gunicorn worker\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 9 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 0%, State: refuted)\n    cn_000000001927 [root/refuted] max_connections is set to 20, below the checkout pool size\n    Refuted because: counterfactual disconfirmation: the cause was addressed or confirmed correct yet the problem persisted\n- [hyp_00000000eeee] a memory leak in the gunicorn worker (Confidence: 50%, State: active)\n    cn_00000000eeee [root/candidate] a memory leak in the gunicorn worker\n  Ruled out on record: hyp_000000001927 (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
+ },
+ "R:other_cause": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_00000000b0b0] the pgbouncer pool starves checkout (Confidence: 50%, State: validated)\n    cn_00000000b0b0 [root/validated] pgbouncer's pool for checkout is sized at 20 \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "M:not_rechecked": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "M:relieved": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "M:refused": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "M:seen_again": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "M:no_rows": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "M:with_fix": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "T:no_dated_fix": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "T:four_fixes": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "T:interception_seen_gone": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "T:interception_only": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "T:repeated_why": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "T:predates_failed_fix": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "T:uncited_no_root": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: a memory leak in the gunicorn worker\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 9 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 0%, State: refuted)\n    cn_000000001927 [root/refuted] max_connections is set to 20, below the checkout pool size\n    Refuted because: counterfactual disconfirmation: the cause was addressed or confirmed correct yet the problem persisted\n- [hyp_00000000eeee] a memory leak in the gunicorn worker (Confidence: 50%, State: active)\n    cn_00000000eeee [root/candidate] a memory leak in the gunicorn worker\n  Ruled out on record: hyp_000000001927 (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
+ },
+ "T:other_cause_disconfirmation": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_00000000b0b0] the pgbouncer pool starves checkout (Confidence: 50%, State: validated)\n    cn_00000000b0b0 [root/validated] pgbouncer's pool for checkout is sized at 20 \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n  Unattached causes already in the graph \u2014 reference these ids, do not re-emit:\n    cn_d8f92929dafb [intermediate/candidate] the restart cleared the pool\n</causal_graph>"
+ },
+ "T:outside_window": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "T:past_the_bounds": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "T:gone_outside_window": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_00000000255c [root/validated] nothing rotates the fixed-life AppRole secret_id the issuer logs in with\n    cn_00000000255b [intermediate/validated] the AppRole secret_id is expired\n    cn_000000001927 [intermediate/validated] the api-gateway client certificate expired\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "N:held_pending": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "N:held_pending_declined": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "N:held_fulfilled": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "N:held_fulfilled_declined": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "N:held_exhausted": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "N:more_than_five": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "N:none_stopped": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "N:long_request": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "N:invalidated": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "D:closure": {
   "conclusion": "",
   "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
  },
- "told_then_committed": {
-  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the checkout pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 4 on the case).\n</working_conclusion>",
+ "D:carried_turn": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: active)\n    cn_0000000a2a2a [root/inconclusive] pgbouncer caps the pool at 20 connections (posited turn 10, deepening a root posited turn 1) \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n    cn_000000001927 [intermediate/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "D:gone_action": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "D:omitted": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_00000000b0b0] the pgbouncer pool starves checkout (Confidence: 50%, State: validated)\n    cn_00000000b0b0 [root/validated] pgbouncer's pool for checkout is sized at 20 \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "E:diagnosis": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "E:exhausted_only": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "E:exhausted_overflow": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "E:surface_rotation": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "E:render_cap": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "E:fallback": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n  Unattached causes already in the graph \u2014 reference these ids, do not re-emit:\n    cn_00000000c0de [root/validated] the identified root cause\n</causal_graph>"
+ },
+ "E:verifying_names_no_row": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n  Unattached causes already in the graph \u2014 reference these ids, do not re-emit:\n    cn_00000000c0de [root/validated] the identified root cause\n</causal_graph>"
+ },
+ "E:row_text": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "E:checklist_overflow": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "E:only_carried": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "E:only_gone": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:inquiry": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "P:solution_verified": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_aaaaaaaaaaaa] app-02's clock runs 247 s fast (Confidence: 90%, State: validated)\n    (no chain yet \u2014 emit this hypothesis's OWN root cause node and point root_node_ref at it; a root another hypothesis already owns cannot be reused)\n- [hyp_bbbbbbbbbbbb] app-02 signs with a stale signing key (Confidence: 0%, State: refuted)\n    Refuted because: the gateway rejected with a time check, after the signature verified\n  Ruled out on record: hyp_bbbbbbbbbbbb (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
+ },
+ "P:disposition": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "P:stale": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "P:current": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "P:false_alarm_declined": {
+  "conclusion": "",
+  "graph": ""
+ },
+ "P:declined_earlier": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the worker pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 4 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "P:declined_offer_open": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the postgres connection limit starves the worker pool\nCONFIDENCE: 50%\nREASONING: Based on 0 supporting evidence items linked to this hypothesis (of 4 on the case).\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_00000000b0dd] the postgres connection limit starves the worker pool (Confidence: 50%, State: active)\n    cn_00000000b0dd [root/inconclusive] max_connections is set to 20, below the worker pool size \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record. The latest fix is confirmed (the cause and the problem observed gone after it): an unexcluded alternative was not what caused this problem, but is not shown absent.\n</causal_graph>"
+ },
+ "P:unverified_hypotheses": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_aaaaaaaaaaaa] app-02's clock runs 247 s fast (Confidence: 90%, State: validated)\n    (no chain yet \u2014 emit this hypothesis's OWN root cause node and point root_node_ref at it; a root another hypothesis already owns cannot be reused)\n- [hyp_bbbbbbbbbbbb] app-02 signs with a stale signing key (Confidence: 0%, State: refuted)\n    Refuted because: the gateway rejected with a time check, after the signature verified\n  Ruled out on record: hyp_bbbbbbbbbbbb (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
+ },
+ "P:revision_hypotheses": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_aaaaaaaaaaaa] app-02's clock runs 247 s fast (Confidence: 90%, State: validated)\n    (no chain yet \u2014 emit this hypothesis's OWN root cause node and point root_node_ref at it; a root another hypothesis already owns cannot be reused)\n- [hyp_bbbbbbbbbbbb] app-02 signs with a stale signing key (Confidence: 0%, State: refuted)\n    Refuted because: the gateway rejected with a time check, after the signature verified\n  Ruled out on record: hyp_bbbbbbbbbbbb (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
+ },
+ "P:closed_inquiry_only": {
+  "conclusion": "",
   "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:closed_closed_false_alarm": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:closed_resolution_declined": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:closed_solution_deferred": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:closed_closed_rca_infeasible": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:closed_mitigation_sufficient": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:closed_closed_restatement_held": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:closed_closed_insufficient_evidence": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:resolved": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "P:resolved_verified": {
+  "conclusion": "",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_000000001927] the postgres connection limit starves the checkout pool (Confidence: 50%, State: validated)\n    cn_000000001927 [root/validated] max_connections is set to 20, below the checkout pool size\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "C:contested": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\nNOTE: this is ONE of several simultaneously-validated mutually-exclusive candidate causes (see the causal graph) \u2014 cause identification is HELD; gather DISCRIMINATING evidence before treating this statement as the cause.\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: validated)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_0000000000bb] connection pool max size undersized for current checkout load (Confidence: 50%, State: validated)\n    cn_00000000000b [root/validated] connection pool max size undersized for current checkout load \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n- [hyp_0000000000cc] transient traffic spike exhausted available database connections (Confidence: 50%, State: validated)\n    cn_00000000000c [root/validated] transient traffic spike exhausted available database connections \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "C:held_open": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: validated)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion \u2014 its WHY is open (ROOT-CAUSE TEST, clause b): a cited row shows a mechanism that produces its state again, so a cause sits above it and a fix of this root only intercepts it. RE-ROOT this hypothesis onto that mechanism, placed above this root. If a row recorded since shows the mechanism stopped or not acting here, re-send root_is_terminal true citing it in terminal_basis_evidence_ids. The cause is not identified until one of them is done. Ask once what drives that mechanism (what should renew, bound or stop it). When the user cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide, and once re-rooted, a validated mechanism no cited row shows re-produced is the identified cause. Proving that nothing else renews or writes it is not asked.\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "C:count_held_held_open": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: active)\n    cn_00000000000a [root/inconclusive] the deploy removed the connection release call so pool connections leak until exhaustion \u2014 its WHY is open (ROOT-CAUSE TEST, clause b): a cited row shows a mechanism that produces its state again, so a cause sits above it and a fix of this root only intercepts it. RE-ROOT this hypothesis onto that mechanism, placed above this root. If a row recorded since shows the mechanism stopped or not acting here, re-send root_is_terminal true citing it in terminal_basis_evidence_ids. The cause is not identified until one of them is done. Ask once what drives that mechanism (what should renew, bound or stop it). When the user cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide, and once re-rooted, a validated mechanism no cited row shows re-produced is the identified cause. Proving that nothing else renews or writes it is not asked. \u2014 needs a SECOND INDEPENDENT causal observation to validate (re-recording the same datum does not count)\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n</causal_graph>"
+ },
+ "C:all_three": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: the deploy removed the connection release call so pool connections leak until exhaustion\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\nNOTE: this is ONE of several simultaneously-validated mutually-exclusive candidate causes (see the causal graph) \u2014 cause identification is HELD; gather DISCRIMINATING evidence before treating this statement as the cause.\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 50%, State: validated)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion [notes: mece_contested+why_open]\n- [hyp_0000000000bb] connection pool max size undersized for current checkout load (Confidence: 50%, State: validated)\n    cn_00000000000b [root/validated] connection pool max size undersized for current checkout load [notes: mece_contested+why_open]\n- [hyp_0000000000cc] transient traffic spike exhausted available database connections (Confidence: 50%, State: validated)\n    cn_00000000000c [root/validated] transient traffic spike exhausted available database connections [notes: mece_contested+why_open]\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n  Recovery notes, each for the ids it lists:\n    [notes: mece_contested] cn_00000000000a, cn_00000000000b, cn_00000000000c \u2014 one of several simultaneously-validated MUTUALLY-EXCLUSIVE roots: cause identification is HELD until discriminating evidence refutes the alternatives (at most one can be the real cause)\n    [notes: why_open] cn_00000000000a, cn_00000000000b, cn_00000000000c \u2014 its WHY is open (ROOT-CAUSE TEST, clause b): a cited row shows a mechanism that produces its state again, so a cause sits above it and a fix of this root only intercepts it. RE-ROOT this hypothesis onto that mechanism, placed above this root. If a row recorded since shows the mechanism stopped or not acting here, re-send root_is_terminal true citing it in terminal_basis_evidence_ids. The cause is not identified until one of them is done. Ask once what drives that mechanism (what should renew, bound or stop it). When the user cannot say, nothing more is asked about it: do not ask for it again; the rows on record decide, and once re-rooted, a validated mechanism no cited row shows re-produced is the identified cause. Proving that nothing else renews or writes it is not asked.\n</causal_graph>"
+ },
+ "C:retired": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: connection pool max size undersized for current checkout load\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\nNOTE: this is ONE of several simultaneously-validated mutually-exclusive candidate causes (see the causal graph) \u2014 cause identification is HELD; gather DISCRIMINATING evidence before treating this statement as the cause.\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000bb] connection pool max size undersized for current checkout load (Confidence: 50%, State: validated)\n    cn_00000000000b [root/validated] connection pool max size undersized for current checkout load\n  Ruled out on record: nothing. No alternative cause is excluded by evidence on record.\n  Unattached causes already in the graph \u2014 reference these ids, do not re-emit:\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion\n</causal_graph>"
+ },
+ "C:refuted": {
+  "conclusion": "<working_conclusion>\nSTATEMENT: connection pool max size undersized for current checkout load\nCONFIDENCE: 80%\nREASONING: the strongest standing hypothesis on its supports\nNOTE: this is ONE of several simultaneously-validated mutually-exclusive candidate causes (see the causal graph) \u2014 cause identification is HELD; gather DISCRIMINATING evidence before treating this statement as the cause.\n</working_conclusion>",
+  "graph": "<causal_graph>\nChains built so far (D = the problem). REFERENCE these cn_... ids when extending \u2014 attach evidence or new rungs to an existing node rather than re-stating a cause already present as a new node. Reference a hypothesis by its [hyp_...] id in hypothesis_evidence_links and hypotheses_to_update.\n- [hyp_0000000000aa] the deploy removed the connection release call so pool connections leak until exhaustion (Confidence: 0%, State: refuted)\n    cn_00000000000a [root/validated] the deploy removed the connection release call so pool connections leak until exhaustion\n    Refuted because: not it\n- [hyp_0000000000bb] connection pool max size undersized for current checkout load (Confidence: 50%, State: validated)\n    cn_00000000000b [root/validated] connection pool max size undersized for current checkout load\n  Ruled out on record: hyp_0000000000aa (each refuted by evidence). No other alternative is excluded on record.\n</causal_graph>"
  }
 }

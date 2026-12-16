@@ -35,7 +35,17 @@ every ``prompt:`` entry whose ``steered_text`` is Zone 1's focus or the
 zoned omission line, which now ends on the verification procedure
 (``zone_1_procedure``), and every one whose ``steered_text`` is a DIAGNOSIS
 problem hold, which carries the procedure right after the hold's text; in
-no other byte.
+no other byte. #3382 (a validated root is held only by a cited mechanism):
+every ``prompt:`` entry whose ``steered_text`` is the cause zone's focus, in
+its sentence on what lets the engine mark the cause identified; the three
+``turn:cycle:*root_terminal_refused*`` entries, in the refusal's closing
+sentences; the three ``turn:cycle:unbound_uncited*`` entries, in the uncited
+re-check's wording;
+``turn:cycle:withdrawn_held_open_beside_a_retired_validated_root`` and
+``turn:cycle:unbound_with_no_pool``, whose fixtures now hold the root by a
+cited mechanism row, in the hold's texts; and
+``turn:cycle:unbound_on_an_uncited_pool_root``, whose re-check of the
+uncited root's state row now binds, so no notice renders.
 """
 
 from __future__ import annotations

@@ -141,6 +141,23 @@ same way: it equalled its stored entry on ``main`` at ``a46c54fc0``; on the
 #3382 branch the notice drops the clause "and a withdrawn fix does not
 register by its ACTION_ID", which a withdrawn fix's registration by name
 made false. No other entry's render differed.
+
+#3382's root fix (a validated root is held only while a cited row shows a
+mechanism producing its state again; an uncited verdict is refused, either
+way) re-rendered nine entries with this module on its branch, each equal to
+its stored entry on ``main`` at ``95c9a6e4b`` first. The three
+``*root_terminal_refused*`` entries end "No verdict is recorded." in place
+of "Its why stays open." (the one naming a row read before the root also
+says what only an older row shows counts once its source is read again,
+which the hold's per-turn exit said on ``main``); the three ``unbound_uncited*`` entries say the
+re-checked row "does not bind to the root cause" in place of "the root's
+verdict does not cite"; ``withdrawn_held_open_beside_a_retired_validated_root``
+and ``unbound_with_no_pool``, whose roots are now held by a cited mechanism
+row (``_hold_by_mechanism``, ``_second_validated_root``), state the hold as
+that mechanism, re-root onto it and ask once what drives it; and
+``unbound_on_an_uncited_pool_root`` renders no notice: its root, whose
+verdict cites nothing, is identified, and the re-check of its state row binds
+in the remediation's window. No other entry's render differed.
 """
 
 import asyncio
@@ -306,6 +323,7 @@ from tests.unit.core.investigation.test_terminal_verdict_cites_data_2036 import 
 from tests.unit.core.investigation.test_terminal_verdict_cites_data_2036 import (
     _row as _d6_row,
 )
+from tests.utils import mechanism_verdict
 
 GOLDEN = Path(__file__).with_name("golden_main_2636.json")
 
@@ -591,7 +609,7 @@ def _pending_fix(case, turn=5):
 
 def _second_validated_root(case):
     """A second hypothesis whose root two causal supports validate, its why
-    open (no terminal verdict)."""
+    open: a cited row shows a deploy job writing its state again (#3382)."""
     supports = [
         _m6_row(label, EvidenceCategory.CAUSAL_EVIDENCE, turn, summary)
         for label, turn, summary in (
@@ -600,6 +618,13 @@ def _second_validated_root(case):
         )
     ]
     case.evidence += supports
+    job = _m6_row(
+        "pgb_job",
+        EvidenceCategory.CAUSAL_EVIDENCE,
+        4,
+        "deploy job log: every rollout resets the checkout pool to 20",
+    )
+    case.evidence.append(job)
     root = CausalNode(
         node_id="cn_00000000b0b0",
         statement="pgbouncer's pool for checkout is sized at 20",
@@ -618,6 +643,7 @@ def _second_validated_root(case):
             for row in supports
         ],
         generated_at_turn=1,
+        metadata=mechanism_verdict(job.evidence_id),
     )
     case.causal_nodes[root.node_id] = root
     problem = next(e.effect_node_id for e in case.causal_edges)
@@ -634,6 +660,19 @@ def _second_validated_root(case):
         root_node_id=root.node_id,
         generated_at_turn=1,
     )
+
+
+def _hold_by_mechanism(case, root, turn: int = 4) -> None:
+    """Hold ``root`` open (#3382): a causal_evidence row shows a job writing
+    its state again, and the root's verdict cites it."""
+    job = _m6_row(
+        "rewrite_job",
+        EvidenceCategory.CAUSAL_EVIDENCE,
+        turn,
+        "cron log: a nightly job writes the old value back",
+    )
+    case.evidence.append(job)
+    root.metadata = mechanism_verdict(job.evidence_id)
 
 
 def withdrawn_held_open_beside_a_retired_validated_root():
@@ -968,7 +1007,7 @@ def unbound_on_an_uncited_pool_root():
 
 def unbound_with_no_pool():
     case, root, _hyp = _m6_identified_case()
-    root.metadata = {}
+    _hold_by_mechanism(case, root)
     _recompute_at(case, 5)
     _accept(case, InvestigationActionType.SOLUTION, 6)
     _recheck(case, _UNNAMED)

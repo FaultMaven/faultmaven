@@ -1007,26 +1007,28 @@ class HypothesisToAdd(BaseModel):
         default=None,
         description=(
             "The why-stopping verdict on this hypothesis's root (clause b of the "
-            "ROOT-CAUSE TEST). true: a causal_evidence row on record shows how "
-            "the state came to be (a single act such as a person's edit or a "
-            "one-off change, a defect, or a control never put in place) and no "
-            "row on record shows a mechanism that produces it again; a mechanism "
-            "found later reopens the verdict. false: a row shows such a mechanism "
-            "(a fixed lifetime with no renewal, a job that rewrites the value), "
-            "or no row yet shows how the state came to be. Proving that no other "
-            "writer exists is not asked. The engine identifies the cause only at "
-            "a validated root marked true that cites terminal_basis_evidence_ids."
+            "ROOT-CAUSE TEST), citing its rows in terminal_basis_evidence_ids. "
+            "false: a causal_evidence row shows a mechanism that produces the "
+            "state again (a fixed lifetime with no renewal, a job that rewrites "
+            "the value); the cause is held until re-rooted onto it. true: a row "
+            "shows how the state came to be (a single act such as a person's "
+            "edit or a one-off change, a defect, or a control never put in "
+            "place) and none shows such a mechanism. A verdict citing no "
+            "qualifying row is refused. With no verdict, the validated root is "
+            "the identified cause: an origin no row shows is a follow-up and "
+            "holds nothing. A mechanism found later reopens the verdict; "
+            "proving that no other writer exists is not asked."
         ),
     )
     terminal_basis_evidence_ids: Optional[List[IdRef]] = Field(
         default=None,
         description=(
-            "With root_is_terminal true: the causal_evidence rows (ev_... or "
-            "'new_index_N' of a row in evidence_to_add) showing how this root "
-            "state came to be, such as how it was issued or set and by what "
-            "act. A row showing only that the state exists is not one. A true "
-            "verdict citing no causal_evidence row recorded since the root, or a "
-            "root it deepens, was posited is refused."
+            "The causal_evidence rows root_is_terminal cites (ev_... or "
+            "'new_index_N' of a row in evidence_to_add). For true: rows showing "
+            "how this root state came to be, such as how it was issued or set "
+            "and by what act, recorded since the root, or a root it deepens, "
+            "was posited; a row showing only that the state exists is not one. "
+            "For false: rows showing the mechanism that produces it again."
         ),
     )
 
@@ -1092,14 +1094,14 @@ class HypothesisUpdate(BaseModel):
         default=None,
         description=(
             "The why-stopping verdict on this hypothesis's root (its new root when "
-            "root_node_ref re-roots it): true or false as for hypotheses_to_add; "
-            "null leaves it unchanged. Give it once the why is answered."
+            "root_node_ref re-roots it): true or false as for hypotheses_to_add, "
+            "citing its rows; null leaves it unchanged."
         ),
     )
     terminal_basis_evidence_ids: Optional[List[IdRef]] = Field(
         default=None,
         description=(
-            "The causal_evidence rows a true root_is_terminal cites (ev_... or "
+            "The causal_evidence rows root_is_terminal cites (ev_... or "
             "'new_index_N' of a row in evidence_to_add), as for hypotheses_to_add."
         ),
     )

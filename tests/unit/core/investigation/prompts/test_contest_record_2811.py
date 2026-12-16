@@ -7,7 +7,9 @@ On every fixture of the corpus (``contest_cases_2811``) both render byte for
 byte what ``main`` rendered (``contest_oracle_2811.json``, captured through
 ``build_investigation_context`` and ``_build_causal_graph_block`` from
 ``main`` extracts at 0c4b76c6a and 507c7e6c3), but on the fixtures of the
-declared differences, where they differ exactly as declared.
+declared differences, where they differ exactly as declared. #3382
+regenerated six entries on its branch; the corpus module names each and how
+it differs.
 """
 
 from __future__ import annotations
@@ -69,7 +71,6 @@ ORACLE = json.loads(
 _NOTE = "NOTE: this is ONE of several simultaneously-validated"
 _CONTEST = cgb._RECOVERY_NOTES[cgb._MECE_CONTESTED]
 _WHY = cgb._RECOVERY_NOTES[cgb._WHY_OPEN]
-_REFUSED = cgb._RECOVERY_NOTES[cgb._VERDICT_REFUSED]
 
 
 # ---------------------------------------------------------------------------
@@ -171,16 +172,6 @@ async def test_a_record_that_contests_renders_the_contest():
     assert _WHY not in got["graph"]
 
 
-async def test_the_refused_population_excludes_the_records_held_open_roots():
-    """``refused_verdict_root_ids(case) - why`` takes ``why`` off the record:
-    a refused root the record does not hold open shows the refusal's ask."""
-    case = await build("C:refused_held_open")
-    (root,) = held_open_root_ids(case)
-    assert _REFUSED not in ORACLE["C:refused_held_open"]["graph"], "premise"
-    got = render(case, _told(case, contested=[], held_open=[]))
-    assert next(ln for ln in got["graph"].splitlines() if root in ln).endswith(_REFUSED)
-
-
 # ---------------------------------------------------------------------------
 # Fold failure: the declared lines, counted once, never raised
 # ---------------------------------------------------------------------------
@@ -203,12 +194,12 @@ def _raise(*_args, **_kwargs):
     raise RuntimeError("probe")
 
 
-@pytest.mark.parametrize("name", ["C:all_three", "C:refused_count_held"])
+@pytest.mark.parametrize("name", ["C:all_three", "C:count_held_held_open"])
 async def test_a_failed_fold_renders_each_blocks_declared_line(
     monkeypatch, failures, caplog, name
 ):
     """The NOTE gives way to ``CONTEST_OMITTED``; the graph block renders
-    ``RECOVERY_OMITTED`` once and no contested, why-open or refused note,
+    ``RECOVERY_OMITTED`` once and no contested or why-open note,
     while the grounding notes still render. Each block logs once; the
     failure is counted once per assembly."""
     case = await build(name)
@@ -220,9 +211,9 @@ async def test_a_failed_fold_renders_each_blocks_declared_line(
     lines.insert(-1, CONTEST_OMITTED)
     assert got["conclusion"] == "\n".join(lines)
     assert got["graph"].count(cgb.RECOVERY_OMITTED) == 1
-    assert not any(n in got["graph"] for n in (_CONTEST, _WHY, _REFUSED))
-    if name == "C:refused_count_held":
-        assert _REFUSED in want["graph"], "premise"
+    assert not any(n in got["graph"] for n in (_CONTEST, _WHY))
+    if name == "C:count_held_held_open":
+        assert _WHY in want["graph"], "premise"
         assert cgb._RECOVERY_NOTES[BLOCK_REASON_COUNT] in got["graph"]
     logged = [r.getMessage() for r in caplog.records if "(#2811)" in r.getMessage()]
     for block in (cgb._RECOVERY_BLOCK, "working conclusion's contest note"):

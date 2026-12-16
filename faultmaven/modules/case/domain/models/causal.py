@@ -265,27 +265,42 @@ class CausalNode(BaseModel):
             raise ValueError("a VALIDATED ROOT node must be actionable (M1).")
         return self
 
-    # M1's terminal clause (methodology §2 "Root cause" (b), R7, §7.5; #2036).
-    # Whether a controllable cause sits above a node is a fact about the user's
-    # system that the graph does not hold, so it is the model's verdict, given
-    # with the hypothesis rooted here and kept in ``metadata`` (no SQL reads it).
-    # Absent means the why-question is still open: the engine identifies a
-    # cause only at a validated root whose verdict is ``True``. A ``True``
-    # verdict cites the causal_evidence rows it rests on
-    # (``root_terminal_evidence_ids``, D6): the writer in chain emission checks
-    # them against the case's evidence, which this module cannot read.
+    # M1's terminal clause (methodology §2 "Root cause" (b), R7, §7.5; #2036,
+    # #3382). Whether a controllable cause sits above a node is a fact about
+    # the user's system that the graph does not hold, so it is the model's
+    # verdict, given with the hypothesis rooted here and kept in ``metadata``
+    # (no SQL reads it). A verdict stands only on the rows it cites
+    # (``root_terminal_evidence_ids``, D6): ``False`` on a row showing a
+    # mechanism that produces the state again, ``True`` on a row showing how
+    # it came to be. The writer in chain emission checks them against the
+    # case's evidence, which this module cannot read. Only a standing
+    # ``False`` holds the cause (``re_produced``): an origin no row shows is
+    # a follow-up, never a hold (#3382).
 
     @property
     def root_terminal(self) -> Optional[bool]:
-        """The why-stopping verdict on this root: ``True`` nothing the user's
-        side controls will produce it again once corrected, ``False``
-        something will, ``None`` not yet given. A ``True`` stored without a
-        cited row reads ``None``: the why is unanswered until data answers
-        it."""
+        """The why-stopping verdict on this root: ``True`` a cited row shows
+        how the state came to be and none a mechanism producing it again,
+        ``False`` a cited row shows such a mechanism, ``None`` no verdict
+        stands. A verdict stored without a cited row reads ``None``, except
+        the ``False`` a deepening records on the root it deepened past
+        (``deepened_to``): the chain above it is that record."""
         verdict = self.metadata.get("root_terminal")
-        if verdict is True and not self.metadata.get("root_terminal_evidence_ids"):
+        if not isinstance(verdict, bool):
             return None
-        return verdict if isinstance(verdict, bool) else None
+        if self.metadata.get("root_terminal_evidence_ids"):
+            return verdict
+        if verdict is False and self.metadata.get("deepened_to"):
+            return False
+        return None
+
+    @property
+    def re_produced(self) -> bool:
+        """THE hold of the why-stopping rule (#2036, #3382): a standing
+        ``False`` verdict, so a recorded mechanism produces this root's state
+        again and a cause sits above it. Every reader of the hold reads this
+        (or ``is_identified_root``), never the stored verdict."""
+        return self.root_terminal is False
 
     @property
     def validated_as_rung(self) -> bool:
@@ -304,30 +319,27 @@ class CausalNode(BaseModel):
 
     @property
     def is_identified_root(self) -> bool:
-        """This node is an identified ROOT CAUSE: a VALIDATED root its
-        hypothesis marked terminal, and not validated as a rung. The one
-        definition every reader uses. Node-local: a reader over the case's
+        """This node is an identified ROOT CAUSE: a VALIDATED root no
+        recorded mechanism re-produces (``re_produced``), and not validated
+        as a rung. The one definition every reader uses. Node-local: a reader over the case's
         nodes also drops a root a chain was deepened past
         (``cause_assurance.deepened_past_root_ids``)."""
         return (
             self.node_type == NodeType.ROOT
             and self.node_state == NodeState.VALIDATED
             and not self.validated_as_rung
-            and self.root_terminal is True
+            and not self.re_produced
         )
 
     def record_root_terminal(
         self, verdict: bool, evidence_ids: Optional[List[str]], turn: int
     ) -> None:
-        """Record the verdict. ``evidence_ids`` are the rows a ``True``
-        verdict cites, already checked by the caller; a ``False`` verdict
-        cites none. A recorded verdict supersedes a refused one."""
+        """Record the verdict. ``evidence_ids`` are the rows it cites,
+        already checked by the caller; a deepening's ``False`` cites none
+        (``deepened_to`` is its record)."""
         self.metadata["root_terminal"] = verdict
-        self.metadata["root_terminal_evidence_ids"] = (
-            list(evidence_ids or []) if verdict else []
-        )
+        self.metadata["root_terminal_evidence_ids"] = list(evidence_ids or [])
         self.metadata["root_terminal_turn"] = turn
-        self.metadata.pop("root_terminal_refused_turn", None)
 
     @property
     def root_attached_turn(self) -> int:

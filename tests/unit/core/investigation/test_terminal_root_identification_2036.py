@@ -86,6 +86,9 @@ from tests.unit.core.investigation.bound_rows import (
     ensure_subjects,
 )
 from tests.unit.core.investigation.narrated import narrated
+from tests.unit.core.investigation.test_cause_leg_state_rows_3382 import (
+    _fix as _state_fix,
+)
 from tests.unit.core.investigation.test_chain_cause_state import (
     _FILE_ID,
     _chain_case,
@@ -97,6 +100,15 @@ pytestmark = pytest.mark.unit
 
 
 def _open_chain_case():
+    """A root validated on two independent supports whose why is open: a row
+    shows the secret_id's fixed TTL with no rotation job, and the root's
+    verdict cites it (``root_terminal`` false, #3382)."""
+    case, root, hyp = _no_verdict_chain_case()
+    root.record_root_terminal(False, [_basis_row(case, 1, "mechanism")], 3)
+    return case, root, hyp
+
+
+def _no_verdict_chain_case():
     """A root validated on two independent supports whose hypothesis has given
     no why-stopping verdict."""
     case, root, hyp = _chain_case()
@@ -175,6 +187,42 @@ def test_a_validated_root_whose_why_is_open_is_held():
     assert hyp.state == HypothesisState.VALIDATED
 
 
+def test_a_validated_root_with_no_verdict_is_identified():
+    """#3382: an origin no row shows is a follow-up, never a hold. Only a
+    cited mechanism holds a validated root."""
+    case, root, _hyp = _no_verdict_chain_case()
+    _recompute_cause_state_from_chain(case)
+    assert root.root_terminal is None
+    assert case.progress.cause_state == CauseState.IDENTIFIED
+    assert case.progress.cause_identification_held_open is False
+    assert case.root_cause_conclusion is not None
+
+
+def test_an_uncited_not_terminal_holds_nothing():
+    """A ``false`` stored with no cited row reads as no verdict: a hold is a
+    claim about the user's system, so it rests on a row (#3382)."""
+    case, root, _hyp = _no_verdict_chain_case()
+    root.metadata["root_terminal"] = False
+    assert root.root_terminal is None and not root.re_produced
+    _recompute_cause_state_from_chain(case)
+    assert case.progress.cause_state == CauseState.IDENTIFIED
+
+
+def test_the_same_rows_resolve_a_root_with_no_verdict():
+    """#3382: the renewal rows that a held root refuses confirm a root no
+    mechanism holds, once its fix is registered: with no cited basis, a
+    re-check binds through the root's own state rows, in the window of a
+    remediation of it (#3383)."""
+    case, root, _hyp = _no_verdict_chain_case()
+    _recompute_cause_state_from_chain(case)
+    fix_turn = case.current_turn + 1
+    _state_fix(case, fix_turn, "remediation", [root.node_id])
+    _renewal_rows(case, turn=fix_turn + 1)
+    case.current_turn = fix_turn + 1
+    assert cause_elimination_rows(case)
+    assert assess_resolution_readiness(case).verdict == ResolutionReadiness.READY
+
+
 def test_marking_the_root_terminal_identifies_it():
     case, root, _hyp = _open_chain_case()
     root.record_root_terminal(True, [_eid("ev_root_support")], case.current_turn)
@@ -196,14 +244,16 @@ def test_the_mirror_names_only_a_terminal_root():
     # verdict is withdrawn.
     root.record_root_terminal(True, [_eid("ev_root_support")], case.current_turn)
     assert synthesize_rcc_from_validated_root(case) is True
-    root.record_root_terminal(False, None, case.current_turn)
+    root.record_root_terminal(
+        False, [_basis_row(case, case.current_turn, "job")], case.current_turn
+    )
     assert retract_stale_engine_rcc(case) is True
     assert case.root_cause_conclusion is None
 
 
 def test_a_root_marked_not_terminal_stays_held():
-    case, root, _hyp = _open_chain_case()
-    root.record_root_terminal(False, None, 5)
+    case, root, _hyp = _no_verdict_chain_case()
+    root.record_root_terminal(False, [_basis_row(case, 5, "job")], 5)
     _recompute_cause_state_from_chain(case)
     assert case.progress.cause_state == CauseState.CANDIDATES
     assert case.progress.cause_identification_held_open is True
@@ -349,7 +399,10 @@ def test_a_verdict_lands_on_the_root_its_entry_named():
         hyp,
         nodes=[_node("the AppRole secret_id expired", "D")],
         ref="new_index_0",
-        entry=SimpleNamespace(root_is_terminal=False),
+        entry=SimpleNamespace(
+            root_is_terminal=False,
+            terminal_basis_evidence_ids=[_basis_row(case, 1, "mechanism")],
+        ),
         created=True,
     )
     root = case.causal_nodes[hyp.root_node_id]
@@ -440,7 +493,7 @@ def test_the_graph_asks_the_why_on_a_held_root():
         if root.node_id in line
     )
     assert "its WHY is open (ROOT-CAUSE TEST, clause b)" in line
-    assert "root_is_terminal true" in line
+    assert "RE-ROOT this hypothesis onto that mechanism" in line
 
 
 def test_m5_recovery_names_the_why_when_the_cause_is_held():
@@ -468,7 +521,9 @@ def test_m5_recovery_names_the_why_when_the_cause_is_held():
     )
     metadata: dict = {}
     assert _withdraw_unlicensed_solution_offers(case, metadata=metadata) == 1
-    assert "its why is open (ROOT-CAUSE TEST" in "\n".join(narrated(case, metadata))
+    assert "a mechanism that produces its state again (ROOT-CAUSE TEST" in (
+        "\n".join(narrated(case, metadata))
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -556,7 +611,7 @@ def test_a_verdict_is_refused_with_the_rest_of_the_cause_work(status):
     """Before the problem is verified, or while a revision awaits the user, a
     verdict-only update on an already-rooted hypothesis records nothing, even
     one citing a qualifying row."""
-    case, root, hyp = _open_chain_case()
+    case, root, hyp = _no_verdict_chain_case()
     case.progress.problem_status = status
     _turn(
         case,
@@ -577,7 +632,7 @@ def test_an_explicit_not_terminal_holds_a_root_with_one_support():
     whatever the root's evidence: one support is the #2036 shape too."""
     case, root, _hyp = _open_chain_case()
     root.evidence_links = root.evidence_links[:1]
-    root.record_root_terminal(False, None, 5)
+    root.record_root_terminal(False, [_basis_row(case, 5, "job")], 5)
     _recompute_cause_state_from_chain(case)
     assert root.node_state.value != "validated"
     assert case.progress.cause_identification_held_open is True

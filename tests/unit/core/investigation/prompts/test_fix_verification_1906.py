@@ -66,9 +66,11 @@ from tests.unit.core.investigation.bound_rows import (
     SUPPORT_ID,
     bound_row,
     ensure_subjects,
+    mechanism_row,
     mitigated,
 )
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
+from tests.utils import mechanism_verdict
 
 pytestmark = pytest.mark.unit
 
@@ -121,7 +123,8 @@ def _case(stage: str = "treatment", *, cause=True, problem=False, persists=False
 
 def hold_open(case):
     """A second standing root its hypothesis marked not terminal
-    (``root_terminal`` False: something will produce it again) beside the
+    (``root_terminal`` False, citing the row that shows something will
+    produce it again, #3382) beside the
     case's count-held cause, so identification is held open (#2036) while
     the cause re-check stays bound; the cause recompute then stores it, as a
     cycle does (#3053 S3d-5)."""
@@ -130,7 +133,7 @@ def hold_open(case):
         statement="a nightly job rewrites the unit file",
         node_type=NodeType.ROOT,
         generated_at_turn=2,
-        metadata={"root_terminal": False},
+        metadata=mechanism_verdict(mechanism_row(case, turn=2)),
     )
     case.causal_nodes[node.node_id] = node
     case.hypotheses["hyp_00000000a11e"] = Hypothesis(

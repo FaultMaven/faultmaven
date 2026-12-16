@@ -655,8 +655,10 @@ async def test_an_orphan_adoption_through_the_old_root_records_the_deepening():
     # The renewal's own window still sees its target re-checked: the problem
     # existed, whatever cause stands now.
     assert fix_windows(case)[-1].cause_rows == (cause_row,)
+    # The adopted root, validated on two supports with no verdict, is the
+    # identified cause (#3382), so the finding is refused at that bar first.
     assert invalidation_refusal(case, [gone.evidence_id], "nothing failed") == (
-        "a cause was observed removed, so the problem existed"
+        "the root cause is already identified against the current statement"
     )
 
 

@@ -17,7 +17,6 @@ from faultmaven.core.investigation.narration.prompt_state import (
 from faultmaven.core.investigation.progress_monitor import ProgressMonitor
 from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
     _RECOVERY_NOTES,
-    _VERDICT_REFUSED,
     _WHY_OPEN,
 )
 from faultmaven.core.investigation.prompts.templates.assembly import (
@@ -59,7 +58,7 @@ from tests.unit.core.investigation.prompt_state_reads import selections
 
 pytestmark = pytest.mark.unit
 
-KEY = "how the state came to be"
+KEY = "a mechanism that produces"
 OLD = (
     "nothing renews",
     "re-creates it",
@@ -86,8 +85,9 @@ def _field(model, name: str) -> str:
 def test_the_investigation_base_states_the_bar_as_the_record():
     text = _flat(_ROOT_CAUSE_TEST_BLOCK)
     assert "The record decides (b)" in text
-    assert "came to be" in text
-    assert "no row on record shows a mechanism that produces it again" in text
+    assert "it fails only when a causal_evidence row shows a mechanism" in text
+    # #3382: an origin no row shows is a follow-up, never a hold.
+    assert "An origin no row shows is a follow-up, not a reason to hold" in text
 
 
 def test_the_schema_descriptions_state_the_bar_as_the_record():
@@ -96,13 +96,15 @@ def test_the_schema_descriptions_state_the_bar_as_the_record():
             text = _field(model, name)
             assert not any(old in text for old in OLD)
     add = _field(HypothesisToAdd, "root_is_terminal")
+    assert KEY in add
     assert "how the state came to be" in add
-    assert "no row on record shows a mechanism that produces it again" in add
+    assert "A verdict citing no qualifying row is refused" in add
+    assert "With no verdict, the validated root is the identified cause" in add
     assert "reopens the verdict" in add
-    assert "Proving that no other writer exists is not asked" in add
-    assert "how this root state came to be" in _field(
-        HypothesisToAdd, "terminal_basis_evidence_ids"
-    )
+    assert "proving that no other writer exists is not asked" in add
+    basis = _field(HypothesisToAdd, "terminal_basis_evidence_ids")
+    assert "how this root state came to be" in basis
+    assert "For false: rows showing the mechanism" in basis
 
 
 def test_the_diagnosis_prompt_states_the_bar_as_the_record():
@@ -113,26 +115,28 @@ def test_the_diagnosis_prompt_states_the_bar_as_the_record():
         assert not any(old in text for old in OLD)
     text = _flat(_CHAIN_EMISSION_BLOCK)
     assert KEY in text
-    assert "no row on record shows a mechanism that produces it again" in text
     assert "no row shows a mechanism that repeats it" in text
 
 
-def test_the_causal_graph_cues_state_the_bar_as_the_record():
-    for cue in (_RECOVERY_NOTES[_WHY_OPEN], _RECOVERY_NOTES[_VERDICT_REFUSED]):
-        assert KEY in _flat(cue)
-        assert not any(old in cue for old in OLD)
+def test_the_causal_graph_cue_states_the_bar_as_the_record():
+    cue = _RECOVERY_NOTES[_WHY_OPEN]
+    assert KEY in _flat(cue)
+    assert not any(old in cue for old in OLD)
 
 
-def test_the_refused_notice_states_the_bar_as_the_record():
+@pytest.mark.parametrize("verdict", [True, False])
+def test_the_refused_notice_states_the_bar_as_the_record(verdict):
     notice = " ".join(
         render_notice(
             NoticeCode.ROOT_TERMINAL_REFUSED,
-            {"node_id": "cn_1", "posited_turn": 2, "refused": []},
+            {"node_id": "cn_1", "posited_turn": 2, "refused": [], "verdict": verdict},
             None,
             [],
         )
     )
-    assert "showing how its state came to be" in notice
+    assert KEY in notice
+    if verdict:
+        assert "showing how its state came to be" in notice
     assert not any(old in notice for old in OLD)
 
 
@@ -153,10 +157,14 @@ def test_the_rendered_prompt_carries_no_old_wording():
 # ---------------------------------------------------------------------------
 
 
+_ROW = "ev_00000000c1ed"
+
+
 def _stalled_case(
     *, held_open: bool, root: NodeState | None = None, verdict: bool | None = None
 ):
-    """``root``: the state of the root of a standing hypothesis's chain."""
+    """``root``: the state of the root of a standing hypothesis's chain;
+    ``verdict``: its why-stopping verdict, citing a row."""
     case = investigating_case(
         statement="Gateway calls fail",
         symptom="503s",
@@ -179,7 +187,11 @@ def _stalled_case(
             belief=0.5,
             actionable=True,
             generated_at_turn=1,
-            metadata={} if verdict is None else {"root_terminal": verdict},
+            metadata=(
+                {}
+                if verdict is None
+                else {"root_terminal": verdict, "root_terminal_evidence_ids": [_ROW]}
+            ),
         )
         hyp.root_node_id = node.node_id
         case.causal_nodes = {node.node_id: node}
@@ -201,62 +213,43 @@ def _injection(case) -> str:
     )
 
 
-def test_a_held_open_validated_root_is_told_its_verdict_is_pending():
+def test_a_validated_root_with_no_verdict_is_not_held():
+    """#3382: with no verdict a validated root is identified, so the stored
+    flag holds nothing it can name and the generic text stands."""
     text = _injection(_stalled_case(held_open=True, root=NodeState.VALIDATED))
-    assert "why-stopping verdict is pending" in text
-    assert "root_is_terminal true" in text
-    assert "recorded since the root, or a root it deepens, was posited" in text
+    assert "Validate a hypothesis with supporting causal evidence" in text
+    assert "clause b" not in text
+
+
+def test_a_validated_root_a_cited_mechanism_holds_is_told_to_re_root():
+    case = _stalled_case(held_open=True, root=NodeState.VALIDATED, verdict=False)
+    text = _injection(case)
+    assert "a cited row shows a mechanism that produces its state again" in text
+    assert "re-root the hypothesis onto that mechanism" in text
+    assert "re-send root_is_terminal true citing it" in text
     assert "Validate a hypothesis" not in text
-
-
-def test_a_validated_root_marked_false_is_told_to_re_root():
-    case = _stalled_case(held_open=True, root=NodeState.VALIDATED, verdict=False)
-    text = _injection(case)
-    # #3039: false has two meanings, so both routes are offered.
-    assert "re-root the hypothesis onto a mechanism a row shows" in text
-    assert "re-send root_is_terminal true" in text
-    assert "recorded since the root, or a root it deepens, was posited" in text
-    assert "a mechanism produces its state" not in text
-    assert "verdict is pending" not in text
-
-
-def test_a_mixed_set_names_both_the_false_and_the_pending_root():
-    """One validated root marked False, another with no verdict: each is
-    asked for what it needs, neither misstated."""
-    case = _stalled_case(held_open=True, root=NodeState.VALIDATED, verdict=False)
-    (node,) = case.causal_nodes.values()
-    other = node.model_copy(
-        update={"node_id": "cn_0000000000bb", "metadata": {}}, deep=True
-    )
-    hyp = _hyp()
-    hyp = hyp.model_copy(
-        update={"hypothesis_id": "hyp_0000000000bb", "root_node_id": other.node_id}
-    )
-    case.causal_nodes[other.node_id] = other
-    case.hypotheses[hyp.hypothesis_id] = hyp
-    text = _injection(case)
-    assert "why-stopping verdict is false" in text
-    assert "why-stopping verdict is pending" in text
 
 
 def test_an_unvalidated_held_root_keeps_the_generic_notice():
     """The flag also holds for an active root the model marked False."""
-    case = _stalled_case(held_open=True, root=NodeState.CANDIDATE)
+    case = _stalled_case(held_open=True, root=NodeState.CANDIDATE, verdict=False)
     assert case.progress.cause_identification_held_open
     text = _injection(case)
-    assert "verdict is pending" not in text
+    assert "clause b" not in text
     assert "Validate a hypothesis with supporting causal evidence" in text
 
 
 def test_a_case_without_a_held_root_keeps_the_generic_notice():
-    text = _injection(_stalled_case(held_open=False, root=NodeState.VALIDATED))
+    text = _injection(
+        _stalled_case(held_open=False, root=NodeState.VALIDATED, verdict=False)
+    )
     assert "Validate a hypothesis with supporting causal evidence" in text
-    assert "verdict is pending" not in text
+    assert "clause b" not in text
 
 
 def test_the_pending_text_is_for_root_cause_identified_only():
     monitor = ProgressMonitor()
-    case = _stalled_case(held_open=True, root=NodeState.VALIDATED)
+    case = _stalled_case(held_open=True, root=NodeState.VALIDATED, verdict=False)
     assert monitor._held_open_pending_text(case, "solution_proposed") is None
 
 

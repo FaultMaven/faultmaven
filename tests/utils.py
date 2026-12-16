@@ -869,6 +869,17 @@ def terminal_verdict(*evidence_ids: str) -> Dict[str, Any]:
     return {"root_terminal": True, "root_terminal_evidence_ids": list(evidence_ids)}
 
 
+def mechanism_verdict(*evidence_ids: str) -> Dict[str, Any]:
+    """Root-node metadata for a verdict that a mechanism produces the root's
+    state again (``root_terminal`` false), citing the causal_evidence rows
+    that show it: the one thing that holds a validated root from being the
+    identified cause (#2036, #3382). An uncited false is refused, so a
+    fixture cites real rows."""
+    if not evidence_ids:
+        raise ValueError("a held verdict cites the rows that show the mechanism")
+    return {"root_terminal": False, "root_terminal_evidence_ids": list(evidence_ids)}
+
+
 def bridge_flat_hypotheses_to_graph(case) -> None:
     """Test helper: project a case's flat hypotheses into degenerate root->D
     chains (the retired Option-1 bridge, removed from production in PR B2c).

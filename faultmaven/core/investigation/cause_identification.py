@@ -110,9 +110,10 @@ def cause_identification_leg(
     # While identification is MECE-contested, NO backstop proxy counts.
     if getattr(case.progress, "cause_identification_contested", False):
         return None
-    # Nor while it is held on an open root (#2036): the chain has validated a
-    # cause whose why is unanswered, so a conclusion or a likelihood naming that
-    # cause would assert as the root what the chain says is not yet the root.
+    # Nor while it is held (#2036, #3382): a cited row shows a mechanism that
+    # produces the validated cause's state again, so a conclusion or a
+    # likelihood naming that cause would assert as the root what the chain
+    # says is not yet the root.
     # Inside a computation of the outcome, as that computation folds it; outside
     # one, the cause recompute's stored flag (#3053 S3d-5).
     held_open = seeded_identification_held_open(case)

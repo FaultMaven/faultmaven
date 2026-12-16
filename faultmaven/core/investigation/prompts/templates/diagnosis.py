@@ -273,10 +273,9 @@ When evidence reveals a cause, follow this exact sequence — all in ONE turn if
 You do NOT declare the cause identified — the engine does, from the causal
 structure you build. It marks the cause identified when the hypothesis's chain
 ROOT validates on TWO INDEPENDENT causal observations — distinct findings from
-different data, not the same fact re-worded — the hypothesis marks that root
-terminal (root_is_terminal true, ROOT-CAUSE TEST clause b, citing its
-terminal_basis_evidence_ids), the symptom is
-verified, and no rival cause is equally validated. So after the first causal_evidence row, seek a
+different data, not the same fact re-worded — no cited row shows a mechanism
+re-producing its state (root_is_terminal false, ROOT-CAUSE TEST clause b), the
+symptom is verified, and no rival cause is equally validated. So after the first causal_evidence row, seek a
 second independent confirmation; one datum, however strong, holds the cause as a
 candidate, not identified. root_cause_likelihood is your stated confidence — it
 does not by itself advance identification.
@@ -329,8 +328,8 @@ node: that splits one cause across duplicate roots and prevents it from validati
    - `statement`: the condition that holds,
    - `node_type`: `root` (the deepest cause you can currently posit for this
      hypothesis. Positing it does not make it the ROOT CAUSE: that takes both
-     clauses of the ROOT-CAUSE TEST, and while its why is still open it is a
-     candidate to keep descending from) or `intermediate` (a state on the way
+     clauses of the ROOT-CAUSE TEST, and while a row shows a mechanism that
+     produces it again it is a candidate to keep descending from) or `intermediate` (a state on the way
      from a root to D),
    - `produces`: the node it DIRECTLY causes — an existing node id, `"D"` for the
      problem, or `"new_index_N"` for another node you emit this turn.
@@ -343,16 +342,14 @@ node: that splits one cause across duplicate roots and prevents it from validati
    find one), RE-ROOT the hypothesis — emit the new root with `produces` set to the
    old root's `cn_...` id, and set `root_node_ref` on its `hypotheses_to_update`
    entry to the new root — rather than branch.
-   With every root_node_ref give the root's why-stopping verdict:
-   `root_is_terminal` true once a causal_evidence row shows how the state came
-   to be and no row on record shows a mechanism that produces it again
-   (ROOT-CAUSE TEST clause b), false while a row shows such a mechanism or no
-   row yet shows how it came to be.
-   A true verdict cites in `terminal_basis_evidence_ids` the causal_evidence
-   rows that show how the state came to be (how it was issued or set),
-   recorded since the root, or a root it deepens, was posited; a
-   row showing only that the state exists is not one, and an uncited true is
-   refused. Send it again on `hypotheses_to_update` when the why is answered.
+   When a row answers the root's why-stopping verdict (ROOT-CAUSE TEST clause
+   b), give it, citing that row in `terminal_basis_evidence_ids`:
+   `root_is_terminal` false when a causal_evidence row shows a mechanism that
+   produces the state again (an expiry's own row shows its fixed lifetime);
+   true when a row, recorded since the root, or a root it deepens, was
+   posited, shows how the state came to be and none shows such a mechanism.
+   A verdict citing no qualifying row is refused; with none, a validated root
+   is the identified cause.
 3. Attach evidence to the RUNG it tests via `node_evidence_links`
    (node_ref, evidence_id_ref, stance, reasoning): the SAME causal_evidence you
    record for the hypothesis ALSO names the node it bears on, so a
@@ -376,11 +373,12 @@ cause you can posit:
     [0] {statement:"the API's TLS cert expired at 02:00", node_type:"root", produces:"new_index_1"}
     [1] {statement:"clients reject the handshake",        node_type:"intermediate", produces:"D"}
   hypotheses_to_add:   [{statement:"expired cert breaks TLS", root_node_ref:"new_index_0",
-                         root_is_terminal:false}]
+                         root_is_terminal:false, terminal_basis_evidence_ids:["ev_openssl"]}]
   node_evidence_links: [{node_ref:"new_index_0", evidence_id_ref:"ev_openssl",
                          stance:"supports", reasoning:"openssl shows notAfter=02:00 today"}]
-A certificate is meant to be renewed, so the expiry fails clause (b) of the
-ROOT-CAUSE TEST: ask what renews it before proposing the remediation. With
+A certificate is meant to be renewed: the openssl row shows its fixed lifetime,
+so the expiry fails clause (b) of the ROOT-CAUSE TEST and the verdict cites
+that row; ask what renews it before proposing the remediation. With
 clients failing now, offer renewing it by hand as the mitigation in the same
 turn (URGENCY RECOGNITION: a solutions_to_add entry with
 solution_type: workaround). The turn the renewal config shows why it did not,

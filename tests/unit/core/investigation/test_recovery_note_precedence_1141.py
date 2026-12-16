@@ -42,11 +42,12 @@ from faultmaven.core.investigation.outcome import narration_outcome
 from faultmaven.core.investigation.prompts.context_builder import (
     causal_graph_block as cgb,
 )
+from tests.unit.core.investigation.bound_rows import mechanism_row
 from tests.unit.core.investigation.test_mece_arbitration import (
     _SPECIMEN,
     _specimen_case,
 )
-from tests.utils import terminal_verdict
+from tests.utils import mechanism_verdict, terminal_verdict
 
 pytestmark = pytest.mark.unit
 
@@ -76,19 +77,19 @@ _ONE_SUPPORT_B = (
 
 
 def _built(members, *, root_terminal="keep"):
-    """A specimen case with every root's terminal verdict set (or popped),
-    its derived state recomputed as the engine does."""
+    """A specimen case with every root's terminal verdict set, its derived
+    state recomputed as the engine does: true cites the root's supports,
+    false a row showing a mechanism that produces its state again (#3382)."""
     case = _specimen_case(members=members)
     for member in members:
         node = case.causal_nodes[member[0]]
-        if root_terminal is None:
-            node.metadata.pop("root_terminal", None)
-        elif root_terminal is True:
+        if root_terminal is True:
             node.metadata.update(
                 terminal_verdict(*(link.evidence_id for link in node.evidence_links))
             )
-        elif root_terminal != "keep":
-            node.metadata["root_terminal"] = root_terminal
+        elif root_terminal is False:
+            row = mechanism_row(case, turn=1, label=f"{node.node_id} mechanism")
+            node.metadata.update(mechanism_verdict(row))
     _recompute_cause_state_from_chain(case)
     return case
 
@@ -107,7 +108,7 @@ def _old_merge(case):
 # Builders, not cases: collection must run no engine code.
 _CASES = {
     "C+D: contested roots, none terminal": lambda: _built(
-        _SPECIMEN, root_terminal=None
+        _SPECIMEN, root_terminal=False
     ),
     "C+A: counted root, non-terminal": lambda: _built(
         [_ONE_SUPPORT], root_terminal=False
@@ -118,7 +119,7 @@ _CASES = {
     "A only": lambda: _built([_ONE_SUPPORT], root_terminal=True),
     "B only": lambda: _built([_RESTATING], root_terminal=True),
     "D only": lambda: _built(_SPECIMEN),
-    "C only": lambda: _built([_SPECIMEN[0]], root_terminal=None),
+    "C only": lambda: _built([_SPECIMEN[0]], root_terminal=False),
     "A+B: a count-held root beside a restatement-held root": lambda: _built(
         [_ONE_SUPPORT_B, _RESTATING]
     ),
@@ -228,30 +229,24 @@ def test_the_leading_note_is_the_old_merge_choice_and_logs_no_collision(name, ca
 _POPULATIONS = [
     (cgb._MECE_POPULATION, cgb._MECE_CONTESTED),
     (cgb._WHY_POPULATION, cgb._WHY_OPEN),
-    ("refused_verdict_root_ids", cgb._VERDICT_REFUSED),
     ("restatement_held_root_ids", BLOCK_REASON_RESTATEMENT),
     ("root_support_block_reasons", BLOCK_REASON_COUNT),
 ]
 # Pairs that co-occur, as the indices whose notes render: why_open with
-# mece_contested, restates_frame and a grounding reason, and verdict_refused
-# with restates_frame and a grounding reason (both notes); verdict_refused with
-# why_open renders the WHY note alone (it excludes the WHY hold).
+# mece_contested, restates_frame and a grounding reason (both notes).
 _DECLARED_PAIRS = {
     (0, 1): (0, 1),
+    (1, 2): (1, 2),
     (1, 3): (1, 3),
-    (1, 4): (1, 4),
-    (2, 3): (2, 3),
-    (2, 4): (2, 4),
-    (1, 2): (1,),
 }
 # disjoint by the predicates' definitions
-_IMPOSSIBLE_PAIRS = [(0, 3), (0, 4), (3, 4)]
+_IMPOSSIBLE_PAIRS = [(0, 2), (0, 3), (2, 3)]
 
 
 def _patch_populations(monkeypatch, memberships):
-    """Point the five populations at the given root ids: ``memberships``
+    """Point the four populations at the given root ids: ``memberships``
     maps each root id to the population indices it sits in. The first two
-    are the record's (#2811 S2b-2a), returned as one; the other three are
+    are the record's (#2811 S2b-2a), returned as one; the other two are
     predicates in the selector's namespace."""
     ids = [
         sorted(root_id for root_id, ks in memberships.items() if k in ks)
@@ -315,18 +310,13 @@ def test_a_root_in_every_hold_leads_with_the_contest_note_and_logs_once(
 ):
     caplog.set_level(logging.ERROR, logger=cgb.logger.name)
     everywhere = "cn_in_every_hold"
-    outcome = _patch_populations(monkeypatch, {everywhere: {0, 1, 2, 3, 4}})
+    outcome = _patch_populations(monkeypatch, {everywhere: {0, 1, 2, 3}})
     reasons = cgb._root_recovery_reasons(None, outcome)
-    # verdict_refused excludes the WHY hold, so its note is not rendered
-    assert reasons == {
-        everywhere: [_POPULATIONS[k][1] for k in (0, 1, 3, 4)],
-    }
+    assert reasons == {everywhere: [reason for _name, reason in _POPULATIONS]}
     records = _collisions(caplog)
     assert len(records) == 1
     assert records[0].root_id == everywhere
-    assert records[0].populations == [
-        name for k, (name, _) in enumerate(_POPULATIONS) if k != 2
-    ]
+    assert records[0].populations == [name for name, _ in _POPULATIONS]
 
 
 # 7. every reason has a note: every BLOCK_REASON_* the support module defines,
@@ -350,7 +340,7 @@ def test_the_block_reason_scan_finds_the_known_reasons():
 
 @pytest.mark.parametrize(
     "reason",
-    [*_BLOCK_REASONS, cgb._MECE_CONTESTED, cgb._WHY_OPEN, cgb._VERDICT_REFUSED],
+    [*_BLOCK_REASONS, cgb._MECE_CONTESTED, cgb._WHY_OPEN],
 )
 def test_every_reason_the_choice_can_return_has_a_note(reason):
     assert reason in cgb._RECOVERY_NOTES

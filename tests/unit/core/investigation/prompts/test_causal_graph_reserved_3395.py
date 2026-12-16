@@ -400,6 +400,9 @@ def test_each_reasons_note_is_stated_once_whatever_it_is_combined_with(
         roots[0]: [cgb._WHY_OPEN],
         roots[1]: [cgb._MECE_CONTESTED, cgb._WHY_OPEN],
         roots[2]: [cgb._WHY_OPEN, cgb.BLOCK_REASON_RESTATEMENT],
+        # #3382 shortened the open WHY's note; a fourth carrier keeps the
+        # inline block past the cap, so the grouped one is what renders.
+        roots[3]: [cgb._WHY_OPEN],
     }
     monkeypatch.setattr(cgb, "_root_recovery_reasons", lambda *_a: mixes)
 
@@ -407,7 +410,7 @@ def test_each_reasons_note_is_stated_once_whatever_it_is_combined_with(
 
     assert _COUNT(block) <= CAUSAL_GRAPH_MAX_TOKENS
     assert block.count(cgb._RECOVERY_NOTES[cgb._WHY_OPEN]) == 1
-    assert f"[notes: {cgb._WHY_OPEN}] {', '.join(roots[:3])}" in block
+    assert f"[notes: {cgb._WHY_OPEN}] {', '.join(roots[:4])}" in block
     for oid in _ids(case):
         assert oid in block, oid
 

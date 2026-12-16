@@ -72,7 +72,11 @@ from faultmaven.modules.case.contracts import (
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
 )
-from tests.unit.core.investigation.bound_rows import VERIFYING_ID, upload
+from tests.unit.core.investigation.bound_rows import (
+    VERIFYING_ID,
+    hold_by_mechanism,
+    upload,
+)
 from tests.unit.core.investigation.fix_turns_2039 import _TSU, _engine_rows
 from tests.unit.core.investigation.narrated import recheck_texts
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
@@ -746,7 +750,8 @@ async def _a_fell_then_b(supports: int, terminal: bool = True):
     the problem still there — so M6 demotes A. Then B, another candidate,
     gets its own supports: two (validated, identified), one (count-held) or
     none; its verdict cites them, or a row it does not link when it has none,
-    and ``terminal=False`` leaves B with no why-stopping verdict."""
+    and ``terminal=False`` holds B by a cited mechanism row (#3382): with no
+    verdict, B would be identified or count-held."""
     eng, case, root_a, hyp_a = _fixed(8)
     await _record(
         eng,
@@ -780,6 +785,8 @@ async def _a_fell_then_b(supports: int, terminal: bool = True):
             if rows
             else terminal_verdict(_support(case, "gunicorn pins no worker limit", 10))
         )
+    else:
+        hold_by_mechanism(case, b, turn=10, label="B mechanism")
     await _record(eng, case, 10)
     return eng, case, root_a, b, (rows[0] if rows else None)
 
@@ -807,7 +814,7 @@ async def test_p1_a_refuted_causes_recheck_never_confirms_another_cause():
     # The window still sees it; the model is told it re-checks a row the
     # standing cause's verdict does not cite, and which rows it cites (#2557).
     feedback = "\n".join(meta.get("system_notices") or [])
-    assert "re-checks a row the root's verdict does not cite" in feedback
+    assert "re-checks a row that does not bind to the root cause" in feedback
     assert _b_support in feedback
     assert "name nothing they re-check" not in feedback
 
@@ -1023,7 +1030,7 @@ def test_the_stamp_never_cites_data_from_before_a_refutation_of_its_root():
 async def test_a_count_held_root_with_no_terminal_verdict_is_no_cause():
     case, root, _hyp = _identified_case()
     root.evidence_links = root.evidence_links[:1]  # count-held
-    root.record_root_terminal(False, None, 4)
+    hold_by_mechanism(case, root, turn=4)
     case.progress.identified_cause_root_ids = []
     (row,), _ = await _record(
         _engine(), case, 7, _obs(_CAUSE_GONE, "reads 100", _SUPPORT)
@@ -1125,7 +1132,7 @@ async def test_the_window_pool_keeps_a_cause_that_lost_its_verdict_this_turn():
     )
     await _record(eng, case, 8)
     assert root_a.is_identified_root and b.node_state == NodeState.INCONCLUSIVE
-    root_a.record_root_terminal(False, None, 9)
+    hold_by_mechanism(case, root_a, turn=9)
     await _record(
         eng,
         case,
@@ -1182,9 +1189,10 @@ _NO_ROOT = "no root cause is identified to confirm"
 @pytest.mark.parametrize(
     "supports, terminal, why",
     [
-        (1, False, _NO_ROOT),
+        # A root a cited mechanism re-produces holds identification open,
+        # count-held or validated (#2059, #3382).
+        (1, False, "the cause's identification is held open"),
         (0, True, _NO_ROOT),
-        # A validated root with no verdict holds identification open.
         (2, False, "the cause's identification is held open"),
     ],
     ids=["non-terminal-b", "bare-b", "validated-non-terminal-b"],
@@ -1215,11 +1223,11 @@ async def test_f2_the_fallen_causes_own_hypothesis_is_not_another_candidate():
     A loses its verdict, before the recompute re-records the identified roots,
     A is fallen (recorded) while its own hypothesis still stands: A still
     serves confirmation (the pool holds it), though its reversed verdict cites
-    no row, so no re-check target is offered until a verdict citing A's rows
-    is re-sent (#2557)."""
+    a mechanism, no basis, so no re-check target is offered until a verdict
+    citing A's rows is re-sent (#2557)."""
     eng, case, root_a, hyp_a = _fixed(8)
     await _record(eng, case, 8)
-    root_a.record_root_terminal(False, None, 9)
+    hold_by_mechanism(case, root_a, turn=9)
     assert not root_a.is_identified_root and hyp_a.state == HypothesisState.VALIDATED
     assert _cause_pool(case)[0] == {root_a.node_id}
     _problem, cause = subject_index(case).bindable_rows()

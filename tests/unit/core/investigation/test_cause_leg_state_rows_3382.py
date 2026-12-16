@@ -251,7 +251,7 @@ def test_the_uncited_why_under_an_unkinded_fix_names_the_cited_basis_alone():
     assert recheck_texts(case) == [
         (
             row,
-            "it re-checks a row the root's verdict does not cite; name one of "
+            "it re-checks a row that does not bind to the root cause; name one of "
             f"{ticket.evidence_id} (the cited basis)",
         )
     ]

@@ -905,7 +905,7 @@ def _flag_unbound_post_fix_rows(
     Such a row confirms and disconfirms nothing, so the model is told which
     ids WOULD bind — the list the re-verification checklist renders
     (``SubjectIndex.bindable_rows``). A causal_absence row its window binds but
-    the verdict does not cite can fail the fix and confirms nothing: its own
+    that does not bind to the root cause can fail the fix and confirms nothing: its own
     line (``uncited_recheck_why``), silent with no pool.
 
     Post-fix means after a RECORDED fix, by the data's turn: an absence row

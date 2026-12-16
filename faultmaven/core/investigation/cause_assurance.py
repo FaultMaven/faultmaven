@@ -1016,8 +1016,11 @@ def _cause_pool(case: "Case") -> tuple[frozenset, frozenset, frozenset]:
     (2026-10-27, ``_cause_posited_turn``'s):
 
     1. the identified roots (``CausalNode.is_identified_root``);
-    2. the count-held roots whose hypothesis marked them terminal
-       (``support_count_held_root_ids``, as the confirm-stamp admits them);
+    2. the count-held roots whose hypothesis marked them terminal, citing
+       how the state came to be (``support_count_held_root_ids``, as the
+       confirm-stamp admits them): one observation short of VALIDATED, the
+       cited true is what names the root (#3382 drops that need only at a
+       VALIDATED root);
     3. the case's own FALLEN cause — the roots the last recompute recorded as
        identified (``progress.identified_cause_root_ids``) and the roots
        carrying the engine's failed-fix disconfirmation (only M6 mints one,
@@ -1208,10 +1211,14 @@ def subject_index(case: "Case") -> SubjectIndex:
                     hyp.hypothesis_id
                 )
     pool_roots, window_roots, pool_hypotheses = _cause_pool(case)
+    # The cited basis is what a TRUE verdict cites; a false one cites the
+    # mechanism that re-produces the state, no basis of the cause (#3382).
     citations = {
         node_id: frozenset(
             (getattr(node, "metadata", None) or {}).get("root_terminal_evidence_ids")
             or ()
+            if getattr(node, "root_terminal", None) is True
+            else ()
         )
         for node_id, node in (getattr(case, "causal_nodes", None) or {}).items()
     }
@@ -1253,7 +1260,7 @@ def subject_index(case: "Case") -> SubjectIndex:
 
 
 def _state_rows(case: "Case", subjects: SubjectIndex) -> dict:
-    """Each citing pool root's own STATE rows (#3382): what a fix of the root
+    """Each pool root's own STATE rows (#3382): what a fix of the root
     changes, so a re-check of one can show the cause gone where the cited
     basis records a past act (a ticket, a person's edit) no check sees gone.
 
@@ -1273,14 +1280,12 @@ def _state_rows(case: "Case", subjects: SubjectIndex) -> dict:
     read-back and the consequence of its stored case are each linked to a
     deepened-past root). Its data was observed before the FIRST fix of the
     root, remediation or interception (S3): a read-back of any fix, an
-    earlier one included, is no state a fix changed. Only a root whose
-    verdict cites a row has any: an uncited pool root binds nothing
-    (#2557)."""
+    earlier one included, is no state a fix changed. A pool root whose
+    verdict cites no row has them too: it is identified without one
+    (#3382), and its state rows are all a re-check can bind to."""
     targets = subjects.state_spans.keys()
     nodes = getattr(case, "causal_nodes", None) or {}
-    roots = [
-        n for n in subjects.pool_roots if subjects.citations.get(n) and n in targets
-    ]
+    roots = [n for n in subjects.pool_roots if n in targets]
     if not roots:
         return {}
     deepened = deepened_past_root_ids(case)
@@ -1544,8 +1549,8 @@ def cause_recheck_status(
             and subjects.binds_by_state_only(e)
         ):
             # A state row confirms only in a remediation of its root, from
-            # data before the fix (#3382): elsewhere it is a row the verdict
-            # does not cite. Against fresh windows ``recheck_targets`` binds
+            # data before the fix (#3382): elsewhere it is a row that does not
+            # bind to the root cause. Against fresh windows ``recheck_targets`` binds
             # one only inside that window, so this is reached only where a
             # carried window lags the fresh binding.
             why = RecheckWhy(RecheckReason.UNCITED, uncited=uncited)
@@ -3172,8 +3177,8 @@ def _select_bearing_row(case: "Case", root: "CausalNode", candidates: list):
 
     The candidates are already bound to this cause through the row they name
     (#1906 D1), so tokens decide nothing about WHAT a row observes: they
-    rank bound rows and guard the citation. A row naming what the root's
-    verdict does not cite never gets here (``SubjectIndex.recheck_targets``); a
+    rank bound rows and guard the citation. A row naming what does not bind
+    to the root cause never gets here (``SubjectIndex.recheck_targets``); a
     row WORDED about the rung, naming the cited basis, does, and is cited. Newest by
     ``collected_at_turn``: the row recorded closest to the handshake.
 
@@ -3469,9 +3474,10 @@ def confirm_root_from_resolution_absence(case: "Case") -> bool:
     link; the caller re-persists grade, over-claim flag, and verification
     status so the terminal blob reflects the confirmation.
     """
-    # Only a root its hypothesis marked terminal can be confirmed as the root
-    # cause (M1, #2036) — on both arms: a confirmed open root would be graded
-    # CONFIRMED and harvested as the cause of a state something re-creates.
+    # A root a recorded mechanism re-produces is never confirmed as the root
+    # cause (M1, #2036, #3382) — on both arms: it would be graded CONFIRMED
+    # and harvested as the cause of a state something re-creates. A
+    # count-held root, one observation short, also needs its cited true.
     candidate_roots = [n for n in _validated_roots(case) if n.is_identified_root]
     count_held_ids: set = set()
     if not candidate_roots:

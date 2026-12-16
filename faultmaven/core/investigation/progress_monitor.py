@@ -430,48 +430,32 @@ class ProgressMonitor:
     @staticmethod
     def _held_open_pending_text(case: Case, milestone_name: str) -> Optional[str]:
         """What ``root_cause_identified`` is waiting on while a validated root
-        is held open (#3048), not another validation: a validated root marked
-        ``False`` (a row shows a mechanism, or none yet shows how its state
-        came to be: clause b) is offered both routes, a validated root with no
-        verdict is asked for one, and a set holding both gets both lines. None for every other case (an unvalidated held
+        is held open (#3048), not another validation: a validated root a
+        cited row shows re-produced by a mechanism (clause b, #3382) is
+        offered its routes. None for every other case (an unvalidated held
         root included), so the generic description stands."""
         if milestone_name != "root_cause_identified":
             return None
         if not getattr(case.progress, "cause_identification_held_open", False):
             return None
-        # The flag also holds for an unvalidated root the model marked
-        # ``False``: that case keeps the generic text.
-        validated = [
-            case.causal_nodes[h.root_node_id]
+        # The flag also holds for an unvalidated re-produced root: that case
+        # keeps the generic text.
+        if not any(
+            is_chain_root_validated(h, case.causal_nodes)
+            and case.causal_nodes[h.root_node_id].re_produced
             for h in standing_hypotheses(case)
-            if is_chain_root_validated(h, case.causal_nodes)
-        ]
-        if not validated:
+        ):
             return None
-        lines = []
-        if any(node.root_terminal is False for node in validated):
-            # False has two meanings: a row shows a mechanism, or none yet
-            # shows how the state came to be.
-            lines.append(
-                "A validated root stands and its why-stopping verdict is "
-                "false (ROOT-CAUSE TEST, clause b): re-root the hypothesis onto "
-                "a mechanism a row shows, or re-send root_is_terminal true "
-                "citing the causal_evidence row, recorded since the root, or a "
-                "root it deepens, was posited, that shows how its state came to be"
-            )
-        if any(node.root_terminal is not False for node in validated):
-            lines.append(
-                "A validated root stands and its why-stopping verdict is "
-                "pending: set root_is_terminal true citing the causal_evidence "
-                "row, recorded since the root, or a root it deepens, was posited, "
-                "that shows how its "
-                "state came to be, or re-root the hypothesis onto the mechanism "
-                "above it"
-            )
         # The hold's ask-once exit (#3382 Run B): no surface asks without end.
-        text = "; ".join(lines) + ". " + HOLD_ASK_ONCE_EXIT
+        text = (
+            "A validated root stands and a cited row shows a mechanism that "
+            "produces its state again (ROOT-CAUSE TEST, clause b): re-root the "
+            "hypothesis onto that mechanism, or, if a row recorded since shows "
+            "it stopped or not acting here, re-send root_is_terminal true "
+            "citing it. " + HOLD_ASK_ONCE_EXIT
+        )
         if getattr(case.progress, "cause_identification_contested", False):
-            # The provenance exit is not the contest's: the evidence that
+            # The hold's exit is not the contest's: the evidence that
             # discriminates between the contesting roots is still asked for.
             text += (
                 ". Mutually exclusive roots also contest the cause: name the "

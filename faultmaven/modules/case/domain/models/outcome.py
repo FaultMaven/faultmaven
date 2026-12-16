@@ -40,7 +40,8 @@ class PoolEmptyReason(StrEnum):
     the first that holds in this order (``cause_pool_empty_reason``)."""
 
     HELD_OPEN = "held_open"
-    """A validated root's why is open, so no root is identified."""
+    """A cited row shows a mechanism re-producing a validated root's state,
+    so no root is identified (#3382)."""
     IDENTIFICATION_CONTESTED = "identification_contested"
     """The MECE contest holds identification."""
     FALLEN_WITH_OTHER_STANDING = "fallen_with_other_standing"
@@ -255,7 +256,8 @@ class CauseOutcome(BaseModel):
 
     identified_root_ids: List[str] = Field(default_factory=list)
     held_root_ids: List[str] = Field(
-        default_factory=list, description="Count-held roots marked terminal"
+        default_factory=list,
+        description="Count-held roots no recorded mechanism re-produces",
     )
     fallen_root_ids: List[str] = Field(default_factory=list)
     held_open_root_ids: List[str] = Field(default_factory=list)

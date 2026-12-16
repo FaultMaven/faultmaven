@@ -251,22 +251,15 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
         else params["held_open"]
     )
     if held_open:
-        # #2036: the cause holds but its why is open (clause b, decided on
-        # the rows on record).
+        # #2036, #3382: a cited row shows a mechanism re-producing the
+        # cause's state (clause b, decided on the rows on record).
         return [
             "SYSTEM: Your pending SOLUTION proposal was withdrawn: the cause "
-            "it targets validated, but its why is open (ROOT-CAUSE TEST, "
-            "clause b): no row yet shows how the state came to be, or a row "
-            "shows a mechanism producing it again. Ask once for a record of "
-            "how it was issued or set, by what act or change. Mark the root "
-            "terminal (root_is_terminal true, citing in "
-            "terminal_basis_evidence_ids "
-            "the causal_evidence row, recorded since the root, or a root it "
-            "deepens, was posited, "
-            "that shows how it came to be) or re-root onto the mechanism a "
-            "row shows; then re-propose. If the user has not run it, a "
-            "WORKAROUND proposal restores service; if they have, report it as "
-            "IF_CARRIED_OUT says."
+            "it targets validated, but a cited row shows a mechanism that "
+            "produces its state again (ROOT-CAUSE TEST, clause b), so the "
+            "fix only intercepts it. Re-root onto that mechanism and propose "
+            "the fix of it. If the user has not run it, a WORKAROUND proposal "
+            "restores service; if they have, report it as IF_CARRIED_OUT says."
         ]
     return [
         "SYSTEM: Your pending SOLUTION proposal was withdrawn because "
@@ -520,27 +513,18 @@ def _absence_in_failed(params: dict, outcome, log) -> list:
 
 
 #: The exit every per-turn surface of the identification hold carries where
-#: it names the provenance route (#3382 Run B): the static doctrine's "When
-#: the user cannot obtain that, nothing more is asked; (b) is decided, as
-#: always, on the rows on record" (``blocks.py``), so no surface asks without
-#: end, and none ends on "not established" while a row decides it (#3425). A
-#: re-root's verdict may cite the rows already on record (``terminal_floor``).
-#: It offers no close: an insufficient-evidence close is capture-on-close only
+#: it names its route (#3382): the hold stands only on a cited row showing a
+#: mechanism that produces the root's state again, so its route is the cause
+#: above, asked once like any data the user may not hold (the static
+#: doctrine, ``blocks.py``), so no surface asks without end. It offers no
+#: close: an insufficient-evidence close is capture-on-close only
 #: (insufficient-evidence-handling.md §5.4).
 HOLD_ASK_ONCE_EXIT = (
-    "Once the user has been asked how its state came to be and cannot say, "
-    "nothing more is asked about it: do not ask for it again; the rows on "
-    "record decide. A row showing a mechanism that produces the state again "
-    "(a fixed lifetime and no renewal, a job that rewrites it): re-root onto "
-    "that mechanism, placed above this root, and give the new root its verdict "
-    "in the same response, citing the rows that show how it came to be. A row "
-    "showing how the state came to be and none showing such a mechanism: mark "
-    "it terminal, citing that row. A verdict cites only rows recorded since "
-    "this root, or a root it deepens, was posited; what only an older row "
-    "shows counts once its source is read again and recorded from that "
-    "reading, never copied. Proving that nothing else renews or writes it is "
-    "not asked. Only when no such row shows either, say "
-    "the cause is not established and which record would establish it"
+    "Ask once what drives that mechanism (what should renew, bound or stop "
+    "it). When the user cannot say, nothing more is asked about it: do not "
+    "ask for it again; the rows on record decide, and once re-rooted, a "
+    "validated mechanism no cited row shows re-produced is the identified "
+    "cause. Proving that nothing else renews or writes it is not asked"
 )
 
 
@@ -549,8 +533,8 @@ HOLD_ASK_ONCE_EXIT = (
 _EMPTY_POOL_BY_IDS = {
     PoolEmptyReason.HELD_OPEN: (
         "held_open_root_ids",
-        "none can confirm the cause while what produced {ids} is open; re-send "
-        "root_is_terminal true citing how its state came to be, then re-check it. "
+        "none can confirm the cause while a cited row shows a mechanism "
+        "producing {ids} again; re-root onto that mechanism. "
         + HOLD_ASK_ONCE_EXIT
         + ".",
     ),
@@ -605,7 +589,7 @@ def unbound_lines(
     and whether the confirmation pool has roots are the decider's params, as
     it read them (decide-time, A4); with no pool, why it is empty is the
     record's (``empty_pool_text``). One line for the rows their window binds
-    but the verdict does not cite, then one for the rows that name nothing
+    but that do not bind to the root cause, then one for the rows that name nothing
     that binds; five ids each, so a row not named stays to be told."""
     if outcome is None or outcome.problem.status != ProblemStatus.VERIFIED:
         return []
@@ -631,12 +615,13 @@ def unbound_lines(
     elif cause_ids:
         cause_text = f"one of {cause_ids} (the cited basis of the root cause)."
     elif params["pool_roots"]:
-        # The provenance route: under the hold it carries the exit (#3382).
+        # No row to re-check yet: a root's state rows bind inside a
+        # registered fix of it (#3382). Under the hold the route carries the
+        # exit.
         held_route = outcome.cause.identification_held_open
         cause_text = (
-            f"{why}; re-send root_is_terminal true citing the causal_evidence "
-            "rows that show how its state came to be (RE-ROOT if a deeper "
-            "cause produced it), then re-check one of them."
+            f"{why}; once a fix of the root cause is registered, re-check a "
+            "row that showed its state."
         )
     else:
         cause_text = (
@@ -808,6 +793,19 @@ def _root_not_qualifying(params: dict, outcome, log) -> list:
 @_renders(NoticeCode.ROOT_TERMINAL_REFUSED)
 def _root_refused(params: dict, outcome, log) -> list:
     refused = params["refused"]
+    not_qualifying = (
+        f"Not qualifying: {'; '.join(refused)}. " if refused else "None cited. "
+    )
+    if params.get("verdict", True) is False:
+        # #3382: a hold is a claim about the user's system, so it cites rows.
+        return [
+            f"Root {params['node_id']} was NOT held: root_is_terminal false "
+            "must cite, in terminal_basis_evidence_ids, the causal_evidence "
+            "row showing a mechanism that produces its state again (a fixed "
+            "lifetime with no renewal, a job that rewrites the value). "
+            + not_qualifying
+            + "An origin no row shows is a follow-up, not a hold."
+        ]
     return [
         f"Root {params['node_id']} was NOT marked terminal: root_is_terminal true "
         "must cite, in terminal_basis_evidence_ids, a causal_evidence row "
@@ -815,8 +813,16 @@ def _root_refused(params: dict, outcome, log) -> list:
         f"{params['posited_turn']}) showing how its state came to be (how it "
         "was issued or set), with no row on record showing a mechanism that "
         "produces it again. "
-        + (f"Not qualifying: {'; '.join(refused)}. " if refused else "None cited. ")
-        + "Its why stays open."
+        + not_qualifying
+        + (
+            # #3425: what only an older row shows counts once re-read; a
+            # copy would pass the floor it exists to enforce.
+            "What only an older row shows counts once its source is read "
+            "again and recorded from that reading, never copied. "
+            if refused
+            else ""
+        )
+        + "No verdict is recorded."
     ]
 
 

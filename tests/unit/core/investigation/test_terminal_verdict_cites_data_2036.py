@@ -6,8 +6,14 @@ free-text basis nothing read: a run marked its root terminal because renewing
 the credential "resolves the authentication error". Now a ``true`` stands only
 on a cited non-engine causal_evidence row recorded at or after the root's first
 attach (the same turn, and on a staged replay the same emission, count). One
-citing none is refused at write time, with feedback, and the root's why stays
-open. This is a floor: it cannot judge what the row says.
+citing none is refused at write time, with feedback, and the root's verdict
+is unchanged. This is a floor: it cannot judge what the row says.
+
+#3382 made the rule symmetric: a ``false`` (a mechanism produces the root's
+state again) stands only on a cited non-engine causal_evidence row too, with
+no turn floor, since a mechanism on record is a fact about the system
+whenever it was recorded. A validated root with no verdict is identified, so
+the hold is a cited ``false`` and nothing else.
 
 The open-WHY hold admitted a root its hypothesis marked ``false`` whatever its
 evidence, a REFUTED one included, and rendered recovery advice for it.
@@ -71,8 +77,10 @@ from faultmaven.modules.case.contracts import (
 from tests.unit.core.investigation.bound_rows import bound_evidence, upload
 from tests.unit.core.investigation.narrated import narrated, recheck_texts
 from tests.unit.core.investigation.test_terminal_root_identification_2036 import (
+    _no_verdict_chain_case,
     _open_chain_case,
 )
+from tests.utils import mechanism_verdict
 
 pytestmark = pytest.mark.unit
 
@@ -97,8 +105,8 @@ def _row(case, turn, label, *, category=EvidenceCategory.CAUSAL_EVIDENCE, **kw):
 
 
 def _d6_case():
-    """A root validated on two supports, first posited at turn 4, with no
-    verdict yet; the turn is 5."""
+    """A root validated on two supports, first posited at turn 4, held open by
+    a cited mechanism row; the turn is 5."""
     case, root, hyp = _open_chain_case()
     root.metadata["root_first_attached_turn"] = _ATTACH
     case.current_turn = 5
@@ -136,7 +144,7 @@ def _mark_terminal(case, hyp, cited, **fields) -> dict:
 
 
 def _assert_held(case, root):
-    assert root.root_terminal is None
+    assert root.root_terminal is False
     assert root.node_id in held_open_root_ids(case)
     assert case.progress.cause_identification_held_open is True
     assert case.progress.cause_state == CauseState.CANDIDATES
@@ -230,12 +238,17 @@ def test_a_row_recorded_after_the_attach_from_an_early_upload_qualifies():
     assert case.progress.cause_state == CauseState.IDENTIFIED
 
 
-def test_a_stored_true_without_a_citation_reads_none_and_is_held():
-    case, root, _hyp = _d6_case()
-    root.metadata["root_terminal"] = True
+@pytest.mark.parametrize("verdict", [True, False])
+def test_a_stored_verdict_without_a_citation_reads_none(verdict):
+    """Neither verdict stands on a bare flag (#3382): the root reads as
+    having none, so a validated one is identified."""
+    case, root, _hyp = _no_verdict_chain_case()
+    root.metadata["root_terminal"] = verdict
     _recompute_cause_state_from_chain(case)
-    assert root.is_identified_root is False
-    _assert_held(case, root)
+    assert root.root_terminal is None
+    assert root.is_identified_root is True
+    assert held_open_root_ids(case) == set()
+    assert case.progress.cause_state == CauseState.IDENTIFIED
 
 
 def test_a_true_re_sent_on_a_cited_root_is_absorbed_or_extends_it():
@@ -256,7 +269,6 @@ def test_a_true_re_sent_on_a_cited_root_is_absorbed_or_extends_it():
     )
     assert "(the root's verdict stands on its cited rows)" in feedback
     assert root.metadata["root_terminal_evidence_ids"] == [basis]
-    assert "root_terminal_refused_turn" not in root.metadata
     assert case.progress.cause_state == CauseState.IDENTIFIED
     more = _row(case, 6, "the issuer role pins secret_id_ttl")
     _mark_terminal(case, hyp, [more])
@@ -267,83 +279,107 @@ def _root_line(block, node_id):
     return next(ln for ln in block.splitlines() if ln.strip().startswith(node_id))
 
 
-def test_a_refused_true_on_a_root_outside_the_hold_still_renders_the_ask():
-    """Render only (#2036 review): the root is not validated, so not held open,
-    and the refusal moves no hold."""
+def test_a_refused_true_leaves_the_verdict_and_no_mark():
+    """A refusal records nothing (#3382): the prior verdict stands, and the
+    graph block asks on what that verdict means, not on a refusal mark."""
     case, root, hyp = _d6_case()
-    root.evidence_links = root.evidence_links[:1]  # count-held, not validated
-    _recompute_cause_state_from_chain(case)
-    assert root.node_state == NodeState.INCONCLUSIVE
-    held = (held_open_root_ids(case), case.progress.cause_identification_held_open)
+    before = dict(root.metadata)
     _mark_terminal(case, hyp, [])
-    assert root.metadata["root_terminal_refused_turn"] == 5
-    assert (
-        held_open_root_ids(case),
-        case.progress.cause_identification_held_open,
-    ) == held
-    line = _root_line(_build_causal_graph_block(case), root.node_id)
-    assert cgb._RECOVERY_NOTES[cgb._VERDICT_REFUSED] in line
-    assert "terminal_basis_evidence_ids" in line
-    # A recorded verdict clears the mark.
-    _mark_terminal(case, hyp, [_row(case, 5, "TTL fixed at issue")])
-    assert "root_terminal_refused_turn" not in root.metadata
-
-
-def _refused_count_held():
-    """A count-held (INCONCLUSIVE) root whose ``true`` was refused."""
-    case, root, hyp = _d6_case()
-    root.evidence_links = root.evidence_links[:1]
-    _recompute_cause_state_from_chain(case)
+    assert root.metadata == before
+    case, root, hyp = _no_verdict_chain_case()
+    before = dict(root.metadata)
     _mark_terminal(case, hyp, [])
-    assert "root_terminal_refused_turn" in root.metadata
-    return case, root, hyp
+    assert root.metadata == before
+    assert case.progress.cause_state == CauseState.IDENTIFIED
 
 
-@pytest.mark.parametrize("change", ["refuted", "retired", "moved off the root"])
-def test_the_ask_renders_only_on_a_standing_hypothesis_current_root(change):
-    case, root, hyp = _refused_count_held()
-    assert cgb._RECOVERY_NOTES[cgb._VERDICT_REFUSED] in _build_causal_graph_block(case)
-    if change == "refuted":
-        hyp.state = HypothesisState.REFUTED
-        hyp.refutation_reason = "the fix of it failed"
-    elif change == "retired":
-        hyp.state = HypothesisState.RETIRED
-    else:
-        other = root.model_copy(update={"node_id": "cn_0000000000b2", "metadata": {}})
-        case.causal_nodes[other.node_id] = other
-        hyp.root_node_id = other.node_id
-    assert cgb._RECOVERY_NOTES[cgb._VERDICT_REFUSED] not in (
-        _build_causal_graph_block(case)
+def _mark_not_terminal(case, hyp, cited) -> dict:
+    return _apply(
+        case,
+        hypotheses_to_update=[
+            HypothesisUpdate(
+                hypothesis_id=hyp.hypothesis_id,
+                root_is_terminal=False,
+                terminal_basis_evidence_ids=cited,
+            )
+        ],
     )
 
 
-@pytest.mark.parametrize("how", ["a false verdict", "a deepening"])
-def test_a_false_verdict_clears_the_refused_mark(how):
-    case, root, hyp = _refused_count_held()
-    if how == "a false verdict":
-        update = HypothesisUpdate(
-            hypothesis_id=hyp.hypothesis_id, root_is_terminal=False
-        )
-        _apply(case, hypotheses_to_update=[update])
-    else:  # the deepening writer marks the root deepened past not terminal
-        _apply(
-            case,
-            causal_nodes_to_add=[
-                CausalNodeToAdd(
-                    statement="nothing rotates the secret_id",
-                    node_type="root",
-                    produces=root.node_id,
-                )
-            ],
-            hypotheses_to_update=[
-                HypothesisUpdate(
-                    hypothesis_id=hyp.hypothesis_id, root_node_ref="new_index_0"
-                )
-            ],
-        )
-        assert hyp.root_node_id != root.node_id
+@pytest.mark.parametrize(
+    "cite, reason",
+    [
+        ("nothing", "None cited"),
+        ("an engine row", "recorded by the engine"),
+        ("a symptom row", "symptom_evidence, not causal_evidence"),
+        ("no row", "not on record"),
+    ],
+)
+def test_an_uncited_false_is_refused_and_holds_nothing(cite, reason):
+    """#3382: ``false`` without a cited mechanism row is refused, symmetric
+    with ``true``; the validated root stays identified."""
+    case, root, hyp = _no_verdict_chain_case()
+    root.metadata["root_first_attached_turn"] = _ATTACH
+    case.current_turn = 5
+    cited = {
+        "nothing": [],
+        "an engine row": [
+            _row(case, 5, "engine note", collected_by=ENGINE_EVIDENCE_AUTHOR)
+        ],
+        "a symptom row": [
+            _row(case, 5, "401s", category=EvidenceCategory.SYMPTOM_EVIDENCE)
+        ],
+        "no row": ["ev_00000000dead"],
+    }[cite]
+    meta = _mark_not_terminal(case, hyp, cited)
+    assert root.root_terminal is None
+    assert held_open_root_ids(case) == set()
+    assert case.progress.cause_state == CauseState.IDENTIFIED
+    feedback = "\n".join(narrated(case, meta))
+    assert f"Root {root.node_id} was NOT held" in feedback
+    assert reason in feedback
+
+
+def test_a_false_citing_a_mechanism_row_holds_whenever_it_was_recorded():
+    """A mechanism row needs no turn floor (#3382): one recorded before the
+    root was posited holds it; a later ``true`` citing a row recorded since
+    lifts the hold."""
+    case, root, hyp = _no_verdict_chain_case()
+    root.metadata["root_first_attached_turn"] = _ATTACH
+    case.current_turn = 5
+    ttl = _row(case, 3, "secret_id_ttl=720h, issued by hand; no rotation job")
+    _mark_not_terminal(case, hyp, [ttl])
+    assert root.metadata["root_terminal_evidence_ids"] == [ttl]
+    _assert_held(case, root)
+    case.current_turn = 6
+    _mark_terminal(case, hyp, [_row(case, 6, "a CronJob now rotates the secret_id")])
+    assert root.root_terminal is True
+    assert case.progress.cause_state == CauseState.IDENTIFIED
+
+
+def test_deepening_past_a_root_marks_it_not_terminal():
+    """The deepening writer's ``false`` needs no citation: the root is a rung
+    now (``deepened_to``), and the new root carries the hypothesis."""
+    case, root, hyp = _no_verdict_chain_case()
+    root.metadata["root_first_attached_turn"] = _ATTACH
+    case.current_turn = 5
+    _apply(
+        case,
+        causal_nodes_to_add=[
+            CausalNodeToAdd(
+                statement="nothing rotates the secret_id",
+                node_type="root",
+                produces=root.node_id,
+            )
+        ],
+        hypotheses_to_update=[
+            HypothesisUpdate(
+                hypothesis_id=hyp.hypothesis_id, root_node_ref="new_index_0"
+            )
+        ],
+    )
+    assert hyp.root_node_id != root.node_id
     assert root.root_terminal is False
-    assert "root_terminal_refused_turn" not in root.metadata
 
 
 def test_an_attached_root_line_shows_the_turn_it_was_posited():
@@ -371,7 +407,8 @@ def test_the_prompt_example_basis_row_is_a_valid_evidence_to_add():
     import json
     import re
 
-    block = _CHAIN_EMISSION_BLOCK.split("terminal_basis_evidence_ids:[")[0]
+    # The example's last citation is the true verdict on the row it records.
+    block = _CHAIN_EMISSION_BLOCK.rsplit("terminal_basis_evidence_ids:[", 1)[0]
     body = block.rsplit("evidence_to_add:", 1)[1].split("causal_nodes_to_add:")[0]
     raw = re.sub(r"\s+", " ", body.strip().removeprefix("[0]").strip())
     row = EvidenceToAdd.model_validate(json.loads(re.sub(r"(\w+):\"", r'"\1":"', raw)))
@@ -415,8 +452,10 @@ async def test_a_row_from_before_the_staged_turn_is_still_refused_on_replay():
     case, root = await _staged_then_confirmed(
         lambda case: _row(case, case.current_turn - 1, "pool size is 20")
     )
+    # The refused true records nothing; with no mechanism cited, the
+    # validated root is identified (#3382).
     assert root.root_terminal is None
-    assert case.progress.cause_state == CauseState.CANDIDATES
+    assert "root_terminal_evidence_ids" not in root.metadata
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +465,8 @@ async def test_a_row_from_before_the_staged_turn_is_still_refused_on_replay():
 
 def _marked_false(refutes: int):
     """#2059's repro: a root with one SUPPORTS link and ``refutes`` REFUTES
-    links, marked not terminal, under an ACTIVE hypothesis."""
+    links, marked not terminal on a cited mechanism row (#3382), under an
+    ACTIVE hypothesis."""
     from tests.unit.core.investigation.test_mece_arbitration import (
         _case,
         _evidence,
@@ -441,8 +481,9 @@ def _marked_false(refutes: int):
         "the deploy removed the release call",
         support_labels=["ev_s1"],
     )
-    root.metadata = {"root_terminal": False}
-    evidence = [_evidence("ev_s1")]
+    mechanism = _evidence("ev_job")
+    root.metadata = mechanism_verdict(mechanism.evidence_id)
+    evidence = [_evidence("ev_s1"), mechanism]
     for i in range(refutes):
         row = _evidence(f"ev_r{i}")
         evidence.append(row)
@@ -499,7 +540,8 @@ def test_no_consumer_reads_a_refuted_root_as_held():
     # Not "held open": the fallen cause's reversed verdict cites no row, so
     # the window-bound re-check confirms nothing (#2557).
     assert [why for _e, why in recheck_texts(case)] == [
-        "the root cause's terminal verdict cites no row yet"
+        "the root cause has no row a re-check binds to yet: one its terminal "
+        "verdict cites, or one showing its state once a fix of it is registered"
     ]
     # terminal_transitions: the conclusion backstop is not stood down.
     case.root_cause_conclusion = RootCauseConclusion(

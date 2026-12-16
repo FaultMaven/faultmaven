@@ -14,11 +14,12 @@ surfaces named the provenance route with no exit:
 So the model asked for provenance until the reply limit, although the static
 doctrine says "When the user cannot obtain that, nothing more is asked".
 
-Each of those surfaces now carries one constant, ``HOLD_ASK_ONCE_EXIT``: ask
-once, and when the user cannot supply it, say the cause is not established
-and which record would establish it. No surface offers a close: an
-insufficient-evidence close is capture-on-close only (§5.4), and #3386 words
-the user's own close.
+Since #3382's root fix, provenance holds nothing: a validated root is held
+only while a cited row shows a mechanism producing its state again. Every
+held surface carries one constant, ``HOLD_ASK_ONCE_EXIT``: ask once what
+drives that mechanism, and when the user cannot say, ask nothing more. No
+surface offers a close: an insufficient-evidence close is capture-on-close
+only (§5.4), and #3386 words the user's own close.
 """
 
 from types import SimpleNamespace
@@ -44,6 +45,7 @@ from faultmaven.modules.case.contracts import (
     PoolEmptyReason,
     ProblemStatus,
 )
+from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
     _identified_case,
     _recompute_at,
@@ -51,17 +53,15 @@ from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 impo
 
 pytestmark = pytest.mark.unit
 
-_PROVENANCE = "state came to be"
 
-
-def _held(verdict):
-    """The root validated, its why-stopping verdict ``verdict``:
-    identification held open."""
+def _held():
+    """The root validated, a cited row showing a mechanism that produces its
+    state again: identification held open."""
     case, root, _hyp = _identified_case()
     root.metadata.clear()
-    root.record_root_terminal(verdict, None, 3)
+    hold_by_mechanism(case, root, turn=3)
     _recompute_at(case, 5)
-    case.progress.cause_identification_held_open = True
+    assert case.progress.cause_identification_held_open is True, "premise"
     return case, root
 
 
@@ -72,7 +72,7 @@ def _stall(case):
 _PARAMS = {
     "problem_row_ids": ["ev_symptom"],
     "cause_row_ids": [],
-    "why": "none can confirm the cause while its why is open",
+    "why": "the root cause has no row a re-check binds to yet",
     "pool_roots": True,
     "fix_dated": True,
 }
@@ -103,7 +103,7 @@ def _root_line(case, root_id) -> str:
 
 
 def _surfaces(case, root_id) -> dict:
-    """Every held surface that names the provenance route, as it renders."""
+    """Every held surface, as it renders."""
     params, outcome = _unbound()
     held = SimpleNamespace(
         pool_empty_reason=PoolEmptyReason.HELD_OPEN,
@@ -118,19 +118,28 @@ def _surfaces(case, root_id) -> dict:
     }
 
 
-@pytest.mark.parametrize("verdict", [False, None], ids=["false", "pending"])
-def test_every_surface_naming_provenance_carries_the_exit(verdict):
-    case, root = _held(verdict)
+def test_every_held_surface_carries_the_exit():
+    case, root = _held()
     for name, text in _surfaces(case, root.node_id).items():
-        assert text and _PROVENANCE in text, f"premise: {name} names provenance"
+        assert text, f"premise: {name} renders"
         assert HOLD_ASK_ONCE_EXIT in text, name
 
 
-def test_the_stall_text_carries_the_exit_once_with_both_verdicts():
-    case, root = _held(False)
+def test_no_held_surface_asks_for_provenance():
+    """#3382: how the state came to be is a follow-up, never what the hold
+    waits on."""
+    case, root = _held()
+    for name, text in _surfaces(case, root.node_id).items():
+        assert "came to be" not in text, name
+        assert "how it was issued or set" not in text, name
+
+
+def test_the_stall_text_carries_the_exit_once_with_two_held_roots():
+    case, root = _held()
     twin = root.model_copy(deep=True)
     twin.node_id = "cn_00000000twin"
     twin.metadata.clear()
+    hold_by_mechanism(case, twin, turn=3, label="twin mechanism")
     case.causal_nodes[twin.node_id] = twin
     for hyp in list(case.hypotheses.values()):
         other = hyp.model_copy(deep=True)
@@ -138,15 +147,14 @@ def test_the_stall_text_carries_the_exit_once_with_both_verdicts():
         other.root_node_id = twin.node_id
         case.hypotheses[other.hypothesis_id] = other
         break
+    _recompute_at(case, 5)
     text = _stall(case)
-    assert "is false" in text and "is pending" in text, "premise: both lines"
     assert text.count(HOLD_ASK_ONCE_EXIT) == 1
 
 
-@pytest.mark.parametrize("verdict", [False, None], ids=["false", "pending"])
-def test_no_held_surface_offers_a_close(verdict):
+def test_no_held_surface_offers_a_close():
     """§5.4: the engine never nudges toward an insufficient-evidence close."""
-    case, root = _held(verdict)
+    case, root = _held()
     for name, text in _surfaces(case, root.node_id).items():
         assert "close" not in text.lower(), name
 
@@ -157,7 +165,7 @@ def test_the_exit_is_the_static_doctrine_s():
 
 
 def test_a_held_injection_has_no_generic_evidence_ask():
-    case, _root = _held(False)
+    case, _root = _held()
     injection = ProgressMonitor()._build_prompt_injection(
         stage=InvestigationStage.DIAGNOSIS,
         milestone_name="root_cause_identified",
@@ -179,7 +187,7 @@ def test_a_held_injection_has_no_generic_evidence_ask():
 
 
 def test_the_pool_roots_route_carries_no_exit_outside_the_hold():
-    """An identified root whose verdict cites nothing bindable is not held:
+    """An identified root with no row to re-check yet is not held:
     "say the cause is not established" would deny the record."""
     lines = unbound_lines(*_unbound(held=False))
     assert lines and not any(HOLD_ASK_ONCE_EXIT in line for line, _ids in lines)
@@ -200,7 +208,7 @@ def test_the_exit_is_once_per_notice(pool_roots):
 
 
 def test_a_contested_hold_still_asks_for_discriminating_evidence():
-    case, _root = _held(False)
+    case, _root = _held()
     assert "discriminate" not in _stall(case)
     case.progress.cause_identification_contested = True
     text = _stall(case)
@@ -217,7 +225,7 @@ def test_a_why_open_root_beside_an_identified_cause_carries_no_exit():
     other = root.model_copy(deep=True)
     other.node_id = "cn_00000000other"
     other.metadata.clear()
-    other.record_root_terminal(False, None, 4)
+    hold_by_mechanism(case, other, turn=4, label="other mechanism")
     case.causal_nodes[other.node_id] = other
     second = hyp.model_copy(deep=True)
     second.hypothesis_id = "hyp_00000000other"

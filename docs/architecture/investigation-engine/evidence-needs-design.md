@@ -1436,7 +1436,7 @@ authoritative**.
   (`narration.evidence_needs.recheck_checklist` over `bindable`, which
   `cause_assurance.SubjectIndex.bindable_rows` writes: the verifying rows, and
   for the cause pool's roots their own state rows (#3382, INV-48), then their
-  cited basis — the rows their terminal verdicts cite, #2557; while no verifying row is recorded, every symptom row, read
+  cited basis — the rows their `true` verdicts cite, #2557; while no verifying row is recorded, every symptom row, read
   fresh at the call site as `EvidenceNeedsFresh`, #2811).
   `narration.evidence_needs.render_evidence_needs` (re-verification
   section) + `templates.diagnosis._EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM` + the

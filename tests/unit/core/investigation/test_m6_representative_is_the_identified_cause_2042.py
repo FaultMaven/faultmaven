@@ -36,6 +36,7 @@ from faultmaven.modules.case.contracts import (
     RootCauseConclusion,
     ValidationMethod,
 )
+from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
     _assert_demoted,
     _engine_rows,
@@ -205,7 +206,7 @@ def test_a_same_turn_not_terminal_verdict_does_not_hide_a_failed_fix():
     _unlinked_conclusion(case)
     case.root_cause_conclusion.root_cause = "a pool the server starves"
     _failed_fix(case, fix_turn=8, outcome_turn=9)
-    root.record_root_terminal(False, None, 9)
+    hold_by_mechanism(case, root, turn=9)
 
     assert _representative_cause_hypothesis(case) is hyp
     _recompute_at(case, 9)
