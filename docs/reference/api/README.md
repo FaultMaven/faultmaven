@@ -5955,7 +5955,7 @@ LLM configuration and provider status response.
 - `fallback_chain` (array, required)
 - `primary_provider` (string, required)
 - `providers` (object, required)
-- `retired_stored_keys` (array, optional) — Stored keys nothing applies (retired names, #3436): removable with fm-llm-overrides. Names only, never values; empty in standalone.
+- `retired_stored_keys` (array, optional) — Stored keys nothing applies (retired names, #3436): removable by PUT's reset or fm-llm-overrides. Names only, never values; empty in standalone.
 - `role_routing` (array, optional) — Resolved (provider, model) per capability role, with provenance. A stored blank provider follows chat: its row reads 'inherited' while config_sources reports the key 'admin-override'.
 - `strict_mode` (boolean, required)
 - `timestamp` (string, required)

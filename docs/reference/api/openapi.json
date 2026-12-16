@@ -4183,7 +4183,7 @@
             "type": "object"
           },
           "retired_stored_keys": {
-            "description": "Stored keys nothing applies (retired names, #3436): removable with fm-llm-overrides. Names only, never values; empty in standalone.",
+            "description": "Stored keys nothing applies (retired names, #3436): removable by PUT's reset or fm-llm-overrides. Names only, never values; empty in standalone.",
             "items": {
               "type": "string"
             },
