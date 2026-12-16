@@ -1118,11 +1118,13 @@ def cause_pool_empty_reason(
 
 
 def _standing_heads(case: "Case") -> set:
-    """The roots the STANDING hypotheses are headed at."""
+    """What each STANDING hypothesis is headed at: its root, else its path's
+    first node, as ``deepened_past_root_ids`` reads a head; ``None`` for one
+    with neither, a rival cause still open, so no root is the sole head."""
     return {
-        h.root_node_id
+        h.root_node_id or (h.path or [None])[0]
         for h in (getattr(case, "hypotheses", None) or {}).values()
-        if h is not None and h.state in STANDING_HYP_STATES and h.root_node_id
+        if h is not None and h.state in STANDING_HYP_STATES
     }
 
 

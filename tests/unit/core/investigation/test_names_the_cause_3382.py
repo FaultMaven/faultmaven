@@ -159,3 +159,15 @@ def test_two_standing_count_held_roots_with_no_cited_true_hold_nothing():
     chain._recompute_cause_state_from_chain(case)
     assert {root_a.node_state, root_b.node_state} == {NodeState.INCONCLUSIVE}
     assert _pool_legs(case)[1] == set()
+
+
+@pytest.mark.parametrize("path", [[], ["cn_0000000000c9"]])
+def test_a_rival_standing_hypothesis_with_no_root_leaves_no_sole_head(path):
+    """A rival cause still open, unrooted (headed by its path's first node,
+    or by nothing yet), means the count-held root is not the sole head."""
+    case, root = _remediated_count_held(held=False)
+    rival = chain._hyp(None, hypothesis_id="hyp_000000000002")
+    rival.path = list(path)
+    case.hypotheses[rival.hypothesis_id] = rival
+    assert _pool_legs(case)[1] == set()
+    assert confirm_root_from_resolution_absence(case) is False
