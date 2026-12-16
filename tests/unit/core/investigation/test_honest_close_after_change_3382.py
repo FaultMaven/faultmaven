@@ -24,6 +24,10 @@ resolved").
 
 import pytest
 
+from faultmaven.core.investigation.cause_assurance import (
+    SUBJECT_UNBOUND,
+    subject_index,
+)
 from faultmaven.core.investigation.narration.replies import (
     changed_then_gone,
     closure_statement,
@@ -44,6 +48,7 @@ from faultmaven.modules.report.domain.services.report_generation_service import 
 )
 from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
+    _UNNAMED,
     VERIFYING_ID,
     _identified_case,
     _recompute_at,
@@ -229,4 +234,21 @@ def test_the_label_claims_only_what_every_case_of_the_reason_holds():
     assert (
         CLOSURE_REASON_LABELS[ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE]
         == "Closed — not resolved"
+    )
+
+
+def test_an_unbound_symptom_reading_ends_the_run_too():
+    """Gone at 6, a symptom row at 7 bound to nothing, gone at 8: the case
+    holds a reading of the problem present at 7, so the check is dated 8 and
+    no "every check since" spans it."""
+    case = _run_b()
+    unbound = _row("unbound", _PRESENT, 7, "503s", rechecks=_UNNAMED)
+    case.evidence.append(unbound)
+    assert subject_index(case).subject(unbound) == SUBJECT_UNBOUND, "premise"
+    record = _closed(_gone_at(case, 8))
+    assert record.problem.gone_run_turns == [8]
+    assert closure_statement(record) == (
+        "Case closed — not resolved. The user reported carrying out an action "
+        "at turn 5, and the problem was checked gone at turn 8; no root cause "
+        "was established."
     )

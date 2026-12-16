@@ -575,7 +575,9 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
     applies and no turn bounds it, the verifying turn included." With it,
     the turns of the observations since the last one showing it present
     (``gone_run_turns``, #3382), which date when the problem was first seen
-    gone after a change.
+    gone after a change. A symptom reading not bound to the problem ends the
+    run too: the closing line says the problem was checked gone "at every
+    check since", which such a reading would contradict.
     """
     verifying = set(subjects.verifying)
     rows = [
@@ -600,9 +602,17 @@ def _problem(case: "Case", subjects: "SubjectIndex", statement: str) -> ProblemO
         present = getattr(latest, "evidence_id", None)
         if len(shown) < len(at):
             gone = _relief_row(subjects, turn).evidence_id
-        # A turn showing it present, gone rows beside it or not, ends a run.
+        # A turn showing it present, gone rows beside it or not, ends a run;
+        # so does any symptom reading of the user's data, bound to the
+        # problem or not, so "every check since" holds of every reading.
         last_present = max(
-            (subjects.observed(e) for e in rows if shows_present(e)), default=None
+            (
+                subjects.observed(e)
+                for e in subjects.rows.values()
+                if (e in rows and shows_present(e))
+                or e.category == EvidenceCategory.SYMPTOM_EVIDENCE
+            ),
+            default=None,
         )
         run = sorted(
             {
