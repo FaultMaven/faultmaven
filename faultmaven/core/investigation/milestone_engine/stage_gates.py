@@ -367,8 +367,8 @@ def licence_leg_ids(
       cause pool holds it (#2485), an intermediate as named; none and
       ``in_words`` when it names no node. The stored type decides here, so a
       root a chain was deepened past is never licensed as a named rung: once
-      its chain stops standing it is an orphan root, and a conclusion naming
-      an orphan licenses no remediation of it (#2485, #2060);
+      its chain stops standing it is an orphan root, licensed only when the
+      cause pool holds it (#2485, #2060, #3382);
     - ``"working_conclusion"``: the hypothesis's root, none when unrooted."""
     from faultmaven.core.investigation.cause_assurance import (
         _cause_pool,

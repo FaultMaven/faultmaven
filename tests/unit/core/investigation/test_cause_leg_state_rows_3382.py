@@ -59,6 +59,7 @@ from faultmaven.modules.case.contracts import (
     ValidationMethod,
     cause_row_shortlist,
 )
+from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.narrated import narrated, recheck_texts
 from tests.unit.core.investigation.test_cause_leg_cited_basis_2557 import (
     _mirror as _approle_mirror,
@@ -338,6 +339,23 @@ def test_an_interception_never_confirms_through_a_state_row():
     _fix(case, 6, "interception", [])
     _gone(case)
     _recheck(case, _eid("pool_log"))
+    assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
+
+
+def test_a_fallen_root_a_cited_mechanism_re_produces_has_no_state_rows():
+    """The fallen leg carries the root the case recorded as identified, so it
+    can serve a root that fell (here REFUTED) whose standing ``false`` cites a
+    mechanism. A state shown gone from such a root comes back: a re-check of
+    its state row in a remediation of it confirms nothing (M1, #3382)."""
+    case, root, _ticket = _stored_case()
+    hold_by_mechanism(case, root, turn=5)
+    root.node_state = NodeState.REFUTED
+    assert subject_index(case).pool_roots == {root.node_id}, "premise: fallen"
+    _remediated(case, root)
+    row = _recheck(case, _eid("pool_log"))
+
+    assert subject_index(case).subject(row) == SUBJECT_UNBOUND
+    assert row not in fix_windows(case)[-1].confirmed_cause_rows
     assert _verdict(case) == ResolutionReadiness.NEEDS_INFO
 
 

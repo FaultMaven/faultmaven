@@ -30,6 +30,7 @@ import pytest
 from faultmaven.core.investigation.causal_graph.projection import held_open_root_ids
 from faultmaven.core.investigation.cause_assurance import (
     ENGINE_EVIDENCE_AUTHOR,
+    deepened_past_root_ids,
 )
 from faultmaven.core.investigation.cause_identification import (
     cause_identification_leg,
@@ -357,12 +358,38 @@ def test_a_false_citing_a_mechanism_row_holds_whenever_it_was_recorded():
     assert case.progress.cause_state == CauseState.IDENTIFIED
 
 
-def test_deepening_past_a_root_marks_it_not_terminal():
-    """The deepening writer's ``false`` needs no citation: the root is a rung
-    now (``deepened_to``), and the new root carries the hypothesis."""
+@pytest.mark.parametrize("which", ["the mechanism row", "a row before the hold"])
+def test_a_true_lifts_a_cited_hold_only_on_a_row_recorded_since(which):
+    """A ``true`` citing the row the standing ``false`` cites, or a row
+    recorded before that verdict, cannot show the mechanism stopped (#3382):
+    it is refused, naming why, and the hold stands."""
     case, root, hyp = _no_verdict_chain_case()
     root.metadata["root_first_attached_turn"] = _ATTACH
+    case.current_turn = 4
+    earlier = _row(case, 4, "secret_id issued by hand by the platform team")
     case.current_turn = 5
+    ttl = _row(case, 5, "secret_id_ttl=720h; no rotation job")
+    _mark_not_terminal(case, hyp, [ttl])
+    _assert_held(case, root)
+    case.current_turn = 6
+    cited = ttl if which == "the mechanism row" else earlier
+    meta = _mark_terminal(case, hyp, [cited])
+
+    _assert_held(case, root)
+    assert root.metadata["root_terminal_evidence_ids"] == [ttl]
+    why = (
+        "the row the not-terminal verdict cites"
+        if which == "the mechanism row"
+        else "before the not-terminal verdict at turn 5"
+    )
+    assert any(
+        _REFUSED in line and cited in line and why in line
+        for line in narrated(case, meta)
+    )
+
+
+def _deepen(case, hyp, root, turn):
+    case.current_turn = turn
     _apply(
         case,
         causal_nodes_to_add=[
@@ -379,7 +406,52 @@ def test_deepening_past_a_root_marks_it_not_terminal():
         ],
     )
     assert hyp.root_node_id != root.node_id
-    assert root.root_terminal is False
+    return case.causal_nodes[hyp.root_node_id]
+
+
+def test_deepening_past_a_root_clears_its_verdict_and_makes_it_a_rung():
+    """A deepening is positional (#2060, #3382): the root's verdict, a held
+    one included, is cleared, and the root is a rung while the chain stands."""
+    case, root, hyp = _no_verdict_chain_case()
+    root.metadata["root_first_attached_turn"] = _ATTACH
+    case.current_turn = 4
+    _mark_not_terminal(case, hyp, [_row(case, 4, "a job writes the value back")])
+    _assert_held(case, root)
+    _deepen(case, hyp, root, 5)
+    assert root.root_terminal is None
+    assert root.node_id in deepened_past_root_ids(case)
+
+
+def test_a_root_headed_again_after_its_deepening_falls_is_held_only_by_a_row():
+    """The review's case (#3382): the deeper root is refuted and the
+    hypothesis re-rooted back. Nothing cited holds the root, so it is the
+    identified cause; an uncited ``false`` is refused and holds nothing, and
+    a cited one holds it."""
+    case, root, hyp = _no_verdict_chain_case()
+    root.metadata["root_first_attached_turn"] = _ATTACH
+    deeper = _deepen(case, hyp, root, 5)
+    deeper.node_state = NodeState.REFUTED
+    case.current_turn = 6
+    _apply(
+        case,
+        hypotheses_to_update=[
+            HypothesisUpdate(
+                hypothesis_id=hyp.hypothesis_id, root_node_ref=root.node_id
+            )
+        ],
+    )
+    assert hyp.root_node_id == root.node_id, "premise: headed again"
+    assert root.is_identified_root and not root.re_produced
+    assert case.progress.cause_state == CauseState.IDENTIFIED
+
+    meta = _mark_not_terminal(case, hyp, [])
+    assert any("was NOT held" in line for line in narrated(case, meta))
+    assert not root.re_produced
+    assert case.progress.cause_state == CauseState.IDENTIFIED
+
+    case.current_turn = 7
+    _mark_not_terminal(case, hyp, [_row(case, 7, "a job writes the value back")])
+    _assert_held(case, root)
 
 
 def test_an_attached_root_line_shows_the_turn_it_was_posited():

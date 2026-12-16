@@ -611,7 +611,7 @@ async def test_window_zero_relapse_stays_failed_after_a_deepening():
     await _record(eng, case, 7, _obs(_PRESENT, "checkout 503 again", VERIFYING_ID))
     assert fix_windows(case)[0].state == FIX_FAILED
     r2 = await _deepen(eng, case, hyp, 8)
-    assert a.metadata["deepened_to"] == r2.node_id and a.root_terminal is False
+    assert a.metadata["deepened_to"] == r2.node_id and a.root_terminal is None
     await _recheck(eng, case, 9, r2)
     assert fix_windows(case)[0].state == FIX_FAILED
     assert _readiness(case).verdict != _READY
@@ -648,7 +648,7 @@ async def test_an_orphan_adoption_through_the_old_root_records_the_deepening():
     )
     adopted = hyp.root_node_id
     assert adopted != a.node_id
-    assert a.root_terminal is False and a.metadata["deepened_to"] == adopted
+    assert a.root_terminal is None and a.metadata["deepened_to"] == adopted
     assert fix_windows(case)[-1].off_cause
     (cause_row, gone), _meta = await _recheck(eng, case, 8, a)
     assert _readiness(case).verdict != _READY

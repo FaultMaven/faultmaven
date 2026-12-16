@@ -476,8 +476,9 @@ These readers keep the stored type by design:
 - chain emission's root refs: a ref naming the node is how a hypothesis
   re-roots onto it;
 - a conclusion's licence leg naming the node (`licence_leg_ids`): once its
-  chain stops standing the node is an orphan root, and a conclusion naming an
-  orphan licenses no remediation of it (#2485);
+  chain stops standing the node is an orphan root, licensed only when the
+  cause pool holds it (#2485; a validated orphan no cited mechanism
+  re-produces is an identified pool root, #3382);
 - the problem statement's revision refusal: a statement that is a cause stays
   one when the chain above it stops standing;
 - `confirmation_stamp_rows`: only the resolution finalizer stamps, and a
@@ -1820,8 +1821,10 @@ variables, milestones, and confidence stay consistent.
   turn its hypothesis attached to that root: the identified root, else the
   one the root-cause conclusion names, else the latest-attached), the twin of
   "a cause cannot be shown removed before the problem is verified". A
-  hypothesis that deepens past a root marks that root not terminal; a root a
-  cited mechanism re-produces is never confirmed (nor harvested).
+  root a standing hypothesis deepens past is a rung while that chain stands
+  (positional, `deepened_past_root_ids`; the deepening clears any verdict
+  on it, #3382); a root a cited mechanism re-produces is never confirmed
+  (nor harvested).
 - **CANDIDATES** — ≥2 ACTIVE chains (preserves the existing ≥2-active derivation,
   [§2.5 decision 4](./investigation-lifecycle-logic.md#25-design-decisions-and-open-follow-ons),
   now counting chains), a live INCONCLUSIVE root, a validated root awaiting

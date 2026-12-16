@@ -1180,8 +1180,8 @@ def conclusion_node(
 def licensed_roots(case: "Case") -> frozenset:
     """The causes a fix's licence (M5) can name when no root is identified or
     count-held: the root of every standing rooted hypothesis. A conclusion
-    naming an orphan or a ruled-out root licenses no remediation of it
-    (#2485)."""
+    naming an orphan the pool does not hold, or a ruled-out root, licenses
+    no remediation of it (#2485)."""
     nodes = getattr(case, "causal_nodes", None) or {}
     return frozenset(
         h.root_node_id
@@ -1282,10 +1282,16 @@ def _state_rows(case: "Case", subjects: SubjectIndex) -> dict:
     root, remediation or interception (S3): a read-back of any fix, an
     earlier one included, is no state a fix changed. A pool root whose
     verdict cites no row has them too: it is identified without one
-    (#3382), and its state rows are all a re-check can bind to."""
+    (#3382), and its state rows are all a re-check can bind to. A root a
+    cited mechanism re-produces has none: the fallen leg can carry one, and
+    a state it is shown gone from comes back (M1, #3382)."""
     targets = subjects.state_spans.keys()
     nodes = getattr(case, "causal_nodes", None) or {}
-    roots = [n for n in subjects.pool_roots if n in targets]
+    roots = [
+        n
+        for n in subjects.pool_roots
+        if n in targets and not (n in nodes and nodes[n].re_produced)
+    ]
     if not roots:
         return {}
     deepened = deepened_past_root_ids(case)

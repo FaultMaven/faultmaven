@@ -335,7 +335,7 @@ async def test_1_a_relapse_on_a_row_the_deeper_cause_shares_stands():
     _emit_roots(case, 8, {owner.hypothesis_id: deeper.node_id})
     _recompute_at(case, 8)
     assert owner.root_node_id == deeper.node_id, "premise: deepened"
-    assert root.root_terminal is False, "premise: the old root deepened past"
+    assert root.metadata["deepened_to"] == deeper.node_id, "premise: deepened past"
 
     await _record(
         eng,

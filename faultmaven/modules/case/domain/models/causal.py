@@ -282,16 +282,16 @@ class CausalNode(BaseModel):
         """The why-stopping verdict on this root: ``True`` a cited row shows
         how the state came to be and none a mechanism producing it again,
         ``False`` a cited row shows such a mechanism, ``None`` no verdict
-        stands. A verdict stored without a cited row reads ``None``, except
-        the ``False`` a deepening records on the root it deepened past
-        (``deepened_to``): the chain above it is that record."""
+        stands. A verdict stored without a cited row reads ``None``: that
+        of a deepening too, whose record is positional (``deepened_to``,
+        ``cause_assurance.deepened_past_root_ids`` while a chain stands past
+        the root), so a root a hypothesis heads again is held only by a row
+        it cites (#3382)."""
         verdict = self.metadata.get("root_terminal")
         if not isinstance(verdict, bool):
             return None
         if self.metadata.get("root_terminal_evidence_ids"):
             return verdict
-        if verdict is False and self.metadata.get("deepened_to"):
-            return False
         return None
 
     @property
@@ -335,8 +335,8 @@ class CausalNode(BaseModel):
         self, verdict: bool, evidence_ids: Optional[List[str]], turn: int
     ) -> None:
         """Record the verdict. ``evidence_ids`` are the rows it cites,
-        already checked by the caller; a deepening's ``False`` cites none
-        (``deepened_to`` is its record)."""
+        already checked by the caller; a deepening's ``False`` cites none,
+        which clears the verdict (``deepened_to`` is its record)."""
         self.metadata["root_terminal"] = verdict
         self.metadata["root_terminal_evidence_ids"] = list(evidence_ids or [])
         self.metadata["root_terminal_turn"] = turn

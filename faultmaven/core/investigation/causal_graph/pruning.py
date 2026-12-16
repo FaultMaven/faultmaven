@@ -82,8 +82,10 @@ def attach_root(
     The stored ``root_first_attached_turn`` never moves once written; a node
     attached before it was recorded keeps its last attach as the first
     (#2501). Re-rooting past the old root (the new path runs through it)
-    says a cause sits above that node: clause b fails for it, whatever was
-    recorded before, and ``deepened_to`` names the root it was deepened to,
+    says a cause sits above that node: any verdict recorded before is
+    cleared (the stored ``False`` cites nothing, so it reads ``None``), the
+    hold is positional while the chain stands (``deepened_past_root_ids``,
+    #3382), and ``deepened_to`` names the root it was deepened to,
     so a relapse observed on it still fails window 0. The new root lists the
     old in ``deepened_from``, appended and never removed: a root one
     hypothesis deepened past can become another's and be deepened again,

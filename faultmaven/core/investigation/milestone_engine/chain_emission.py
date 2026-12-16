@@ -438,6 +438,8 @@ def _record_verdict_on_root(
         return
     basis = _terminal_basis if verdict else _mechanism_basis
     kept, refused = basis(case, node, cited)
+    if verdict and node.re_produced:
+        kept, refused = _past_the_mechanism(node, kept, refused, case)
     standing = (
         list(node.metadata.get("root_terminal_evidence_ids") or [])
         if node.root_terminal is verdict
@@ -463,6 +465,33 @@ def _record_verdict_on_root(
         refused=refused,
         verdict=verdict,
     )
+
+
+def _past_the_mechanism(
+    node: Any, kept: list, refused: list, case: "Case"
+) -> tuple[list, list]:
+    """While a cited ``False`` stands on ``node``, a ``True`` lifts it only on
+    a row recorded since that verdict that it does not cite (#3382): the row
+    showing the mechanism, or one the verdict was given beside, cannot show
+    the mechanism stopped. A deepening's ``False`` cites none and keeps the
+    root's floor alone."""
+    mechanism = set(node.metadata.get("root_terminal_evidence_ids") or ())
+    since = node.metadata.get("root_terminal_turn")
+    if not mechanism or not isinstance(since, int):
+        return kept, refused
+    turns = {e.evidence_id: e.collected_at_turn for e in case.evidence}
+    out = []
+    for ref in kept:
+        if ref in mechanism:
+            refused.append(f"{ref} (the row the not-terminal verdict cites)")
+        elif turns.get(ref, since) < since:
+            refused.append(
+                f"{ref} (recorded at turn {turns[ref]}, before the not-terminal "
+                f"verdict at turn {since})"
+            )
+        else:
+            out.append(ref)
+    return out, refused
 
 
 def _cited_rows(case: "Case", cited: list, floor: int | None) -> tuple[list, list]:

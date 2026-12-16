@@ -734,13 +734,23 @@ def test_a_refuted_hypothesis_root_a_standing_chain_runs_through_is_a_rung():
 
 
 @pytest.mark.parametrize("end", [HypothesisState.RETIRED, HypothesisState.REFUTED])
-def test_a_conclusion_naming_a_deepened_past_root_licenses_no_remediation_of_it(end):
-    """A conclusion names X while a chain is deepened past it; the fix is
-    licensed then. The deepening hypothesis then stops standing, so X is an
-    orphan root, and a fix run at it is an interception: a conclusion naming
-    an orphan root licenses no remediation of it (#2485)."""
+@pytest.mark.parametrize(
+    "supports, kind",
+    [(("x1", "x2"), FIX_REMEDIATION), (("x1",), FIX_INTERCEPTION)],
+    ids=["validated-in-the-pool", "inconclusive-out-of-it"],
+)
+def test_a_fix_of_a_deepened_past_root_is_a_remediation_only_where_the_pool_holds_it(
+    end, supports, kind
+):
+    """A conclusion names X while a chain is deepened past it. The deeper root
+    is ruled out and the deepening hypothesis stops standing, so X is an
+    orphan root. The deepening was positional, so nothing cited holds X
+    (#3382): validated, it is an identified pool root and a fix run at it is
+    a remediation; short of VALIDATED, the pool does not hold it and the fix
+    is an interception, since a conclusion naming an orphan the pool does not
+    hold licenses no remediation of it (#2485)."""
     case, x, hyp = _case()
-    _supports(x, case, "x1", "x2")
+    _supports(x, case, *supports)
     _settle(case)
     _deepen_to_y(case, hyp)
     _settle(case)
@@ -765,7 +775,7 @@ def test_a_conclusion_naming_a_deepened_past_root_licenses_no_remediation_of_it(
         case,
         {FIX_CAUSE_AT_START_KEY: fix_cause(case), FIXES_ACCEPTED_KEY: [fix.action_id]},
     )
-    assert (fix.fix_kind, fix.target_ids) == (FIX_INTERCEPTION, [_X])
+    assert (fix.fix_kind, fix.target_ids) == (kind, [_X])
 
 
 # ---------------------------------------------------------------------------

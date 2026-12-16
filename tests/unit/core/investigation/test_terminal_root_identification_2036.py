@@ -34,6 +34,7 @@ from faultmaven.core.investigation.causal_graph.rcc import (
 from faultmaven.core.investigation.cause_assurance import (
     cause_elimination_rows,
     confirm_root_from_resolution_absence,
+    deepened_past_root_ids,
 )
 from faultmaven.core.investigation.cause_identification import (
     cause_identification_leg,
@@ -556,7 +557,7 @@ def _turn(case, **fields):
 def test_a_verdict_only_update_lands_on_the_hypothesis_root():
     """D6 is a floor: the root's own support, recorded since it was posited,
     qualifies as the cited basis."""
-    case, root, hyp = _open_chain_case()
+    case, root, hyp = _no_verdict_chain_case()
     support = _eid("ev_root_support")
     _turn(
         case,
@@ -575,7 +576,8 @@ def test_a_verdict_only_update_lands_on_the_hypothesis_root():
 
 def test_a_re_root_update_carries_its_verdict_to_the_new_root():
     """The deepen turn: the verdict lands on the new root, the root deepened
-    past is marked not terminal, and the new root is dated from this turn."""
+    past is a rung while the chain stands (its verdict cleared, #3382), and
+    the new root is dated from this turn."""
     case, old_root, hyp = _open_chain_case()
     case.current_turn = 7
     basis = _basis_row(case, 7)
@@ -601,7 +603,8 @@ def test_a_re_root_update_carries_its_verdict_to_the_new_root():
     assert new_root.node_id != old_root.node_id
     assert new_root.root_terminal is True
     assert new_root.root_attached_turn == 7
-    assert old_root.root_terminal is False
+    assert old_root.root_terminal is None
+    assert old_root.node_id in deepened_past_root_ids(case)
 
 
 @pytest.mark.parametrize(
