@@ -171,3 +171,14 @@ def test_a_rival_standing_hypothesis_with_no_root_leaves_no_sole_head(path):
     case.hypotheses[rival.hypothesis_id] = rival
     assert _pool_legs(case)[1] == set()
     assert confirm_root_from_resolution_absence(case) is False
+
+
+def test_an_unrooted_hypothesis_headed_by_its_path_names_no_count_held_root():
+    """Only a rooted hypothesis names its root (its verdict lands there): one
+    whose path merely starts at the root is a rival, not a name."""
+    case, root = _remediated_count_held(held=False)
+    (hyp,) = case.hypotheses.values()
+    hyp.root_node_id = None
+    hyp.path = [root.node_id]
+    assert _pool_legs(case)[1] == set()
+    assert confirm_root_from_resolution_absence(case) is False
