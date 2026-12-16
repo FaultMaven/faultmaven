@@ -102,6 +102,9 @@ Read as rates, never the numerator alone:
   ``xml_recovered`` (the model's leaked single-parameter form,
   ``<parameter name="K">VALUE`` with no closer, recovered into the object, with
   any state field that leaked to the top level lifted back in),
+  ``json_recovered`` (a JSON object holding a state field, with the response's
+  other fields leaked after it inside the string, recovered with those fields
+  lifted back where the arguments lack them, #3249),
   ``non_object_dropped`` (a non-empty list, coerced to ``{}``: state LOST, and
   the turn no longer fails validation),
   ``string_dropped`` (any other non-blank string, or any string in a response
@@ -111,8 +114,8 @@ Read as rates, never the numerator alone:
   could not have carried a state field — missing, null, a blank string in a
   response that was not cut, ``[]``, a number or a bool — defaulted, nothing
   lost). A dict is not counted.
-  ``xml_recovered`` counts a recovery, not a validated body: the recovered
-  body is validated afterwards and counted on
+  ``xml_recovered`` and ``json_recovered`` count a recovery, not a validated
+  body: the recovered body is validated afterwards and counted on
   ``faultmaven_schema_validation_total`` like any other (fm#1753).
 """
 
@@ -186,6 +189,7 @@ schema_field_repairs_total = Counter(
 # Pinned by tests, for the same reason as SCHEMA_VALIDATION_OUTCOMES.
 STATE_UPDATES_REPAIRS = (
     "xml_recovered",
+    "json_recovered",
     "string_dropped",
     "non_object_dropped",
     "absent_defaulted",
@@ -194,9 +198,9 @@ STATE_UPDATES_REPAIRS = (
 schema_state_updates_repairs_total = Counter(
     "faultmaven_schema_state_updates_repairs_total",
     "state_updates settled before validation, labeled by ``schema`` and "
-    "``repair`` (xml_recovered | string_dropped | non_object_dropped | "
-    "absent_defaulted). string_dropped and non_object_dropped are lost "
-    "state: the body still validates clean.",
+    "``repair`` (xml_recovered | json_recovered | string_dropped | "
+    "non_object_dropped | absent_defaulted). string_dropped and "
+    "non_object_dropped are lost state: the body still validates clean.",
     ["schema", "repair"],
     lazy_labels=_LAZY_SCHEMA,
 )
