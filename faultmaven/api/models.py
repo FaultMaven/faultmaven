@@ -307,8 +307,9 @@ class LLMConfigResponse(BaseModel):
     retired_stored_keys: List[str] = Field(
         default_factory=list,
         description=(
-            "Stored keys nothing applies (retired names, #3436): removable with "
-            "fm-llm-overrides. Names only, never values; empty in standalone."
+            "Stored keys nothing applies (retired names, #3436): removable by "
+            "PUT's reset or fm-llm-overrides. Names only, never values; empty "
+            "in standalone."
         ),
     )
     timestamp: datetime
