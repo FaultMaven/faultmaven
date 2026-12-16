@@ -90,6 +90,15 @@ def validate_configuration(settings: Any, *, advisories: bool = True) -> None:
     # 500s rather than a refusal to start (#971).
     resolve_pseudonym_key(settings)
 
+    from faultmaven.config.role_routing import log_role_routing
+
+    # What each LLM role runs, before the gates so a refused start still names
+    # it. Under cloud the stored overrides change it, so composition logs it
+    # once it has applied them; the launcher's pass (no advisories) logs it
+    # only when the gates refuse, below (#3450).
+    if advisories and not settings.is_cloud:
+        log_role_routing(settings.llm)
+
     # Skipped in test environments (pytest / SKIP_SERVICE_CHECKS), which boot
     # the app without real credentials. Under cloud the stored overrides outrank
     # the environment, and only the database holds them: composition asks once
@@ -99,4 +108,11 @@ def validate_configuration(settings: Any, *, advisories: bool = True) -> None:
 
     from faultmaven.config.llm_gates import validate_llm_configuration
 
-    validate_llm_configuration(settings, advisories=advisories)
+    try:
+        validate_llm_configuration(settings, advisories=advisories)
+    except Exception:
+        if not advisories:
+            # The launcher's refusal ends the start before any worker logs the
+            # routing, so it names what it refused (#3450).
+            log_role_routing(settings.llm)
+        raise

@@ -275,11 +275,13 @@ async def _finalize_llm_settings(
         LLMConfigurationRefused,
         validate_llm_configuration,
     )
+    from faultmaven.config.role_routing import log_role_routing
 
     await ensure_schema_current()
     config_version = None
+    stored_keys: frozenset[str] = frozenset()
     try:
-        config_version = await apply_overrides_at_startup(settings)
+        config_version, stored_keys = await apply_overrides_at_startup(settings)
         logger.debug("✅ Config overrides applied (cloud mode)")
     except LLMConfigurationRefused:
         # An invalid stored row: refused, never served past (#3436, R10).
@@ -291,10 +293,20 @@ async def _finalize_llm_settings(
         # serves another configuration: refused where the deployment must not
         # degrade (#3003).
         unbuilt_where_must_not_degrade("LLM config overrides", e, settings)
+    if advisories:
+        # Before the gates, so a refused start still names what it resolved;
+        # a degraded pod applied no stored key and reports the environment's.
+        # Once per serving process: the launcher's judgment passes no
+        # advisories (#3450).
+        log_role_routing(settings.llm, stored_keys)
     if not _is_test_environment(settings):
         try:
             validate_llm_configuration(settings, advisories=advisories)
         except Exception:
+            if not advisories:
+                # The launcher's refusal ends the start before any worker
+                # logs the routing, so it names what it refused (#3450).
+                log_role_routing(settings.llm, stored_keys)
             logger.error(_REFUSED_OVERRIDES)
             raise
     return config_version

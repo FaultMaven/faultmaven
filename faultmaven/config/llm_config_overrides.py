@@ -20,7 +20,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Iterable, Mapping, Optional
+from typing import FrozenSet, Iterable, Mapping, Optional, Tuple
 
 from faultmaven.config.settings import LLM_ROLES
 from faultmaven.utils.exception_name import exception_log_name
@@ -201,14 +201,17 @@ def refuse_candidate(settings) -> None:
         raise LLMConfigurationRefused(str(e)) from e
 
 
-async def apply_overrides_at_startup(settings) -> Optional[int]:
+async def apply_overrides_at_startup(
+    settings,
+) -> Tuple[Optional[int], FrozenSet[str]]:
     """Make *settings* final before composition reads them (cloud, #3434).
 
     Applies the stored overrides in place, nothing being served yet, and drops
     any registry built from the settings without them. Returns the shared
     config version read BEFORE the overrides, for ``watch_config_version``: a
     write landing while the rest of startup runs moves the version past it, so
-    the watcher applies that write. ``None`` when Redis did not answer.
+    the watcher applies that write (``None`` when Redis did not answer); and
+    the keys whose stored values were applied, for the routing line (#3450).
     """
     from faultmaven.infrastructure.llm.providers.registry import reset_registry
     from faultmaven.infrastructure.persistence.llm_config_repository import (
@@ -227,9 +230,10 @@ async def apply_overrides_at_startup(settings) -> Optional[int]:
             "Could not read the shared LLM config version at startup: %s",
             exception_log_name(e),
         )
-    apply_stored_rows(settings.llm, await get_all_overrides())
+    stored = await get_all_overrides()
+    apply_stored_rows(settings.llm, stored)
     reset_registry()
-    return version
+    return version, frozenset(STORABLE_KEYS & set(stored))
 
 
 def startup_refusal(stored: dict[str, str]) -> Optional[str]:
@@ -307,7 +311,14 @@ async def reload_llm_config() -> Optional[str]:
     _reload_refusal = None
     install_settings(candidate)
     reset_registry()
-    logger.info("LLM configuration reloaded from overrides")
+    # After the install: the model spec a role default comes from is the
+    # installed settings' (#3450).
+    from faultmaven.config.role_routing import describe_role_routing
+
+    logger.info(
+        "LLM configuration reloaded from overrides. LLM role routing: %s",
+        describe_role_routing(candidate.llm, STORABLE_KEYS & set(rows)),
+    )
     return None
 
 
