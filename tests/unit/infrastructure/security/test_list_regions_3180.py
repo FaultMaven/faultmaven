@@ -86,7 +86,8 @@ POSITIVES = [
     ("- mysql\n- -pS3cret\n- x\n  continued", ["S3cret"]),
     ("- mysql\n- -h\xa0db\n- -pS3cret", ["S3cret"]),
     ("- mysql\n- -pS3cret\r", ["S3cret"]),
-    # The text's end, past any blanks, is no deeper line.
+    # The text's end, past spaces, tabs and line feeds and the `\r`s directly
+    # before it, is no deeper line.
     ("- mysql\n- -pS3cret\n    ", ["S3cret"]),
     ("command:\n  - mysqladmin\n  - -pS3cret\n    ", ["S3cret"]),
     ("- mysql\n- -pS3cret\n\n    ", ["S3cret"]),
@@ -112,6 +113,10 @@ COSTS = [
     ('- mysql\n- "-pS3\n  cret"', []),
     ("command:\r  - mysql\r  - -pS3cret\r", []),
     ('x\n["mysql",\r"-pS3cret"]', []),
+    # A tail line holding any other lone `\r` cannot be placed: the run ends
+    # before the item.
+    ("- mysql\n- -pS3cret\n \r ", []),
+    ("- mysql\n- -pS3cret\n\r \n", []),
     ("- mysql\n- -press enter", ["ress enter"]),
     ("- mysqldump\n- -pretty print the output", ["retty print the output"]),
     ("- run mysql\n- -pS3cret is wrong", ["S3cret is wrong"]),
