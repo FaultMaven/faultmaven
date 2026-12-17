@@ -171,7 +171,7 @@ repo:
 
 ```bash
 R=FaultMaven/faultmaven; lanes="<the lead issue of each lane and each **Next** item you pick>"; xl="<the lanes this round gives a main red, a flake's fix and the P1 exposure lane>"; held="<the ready P0–P2 items no lane can take this round (on an open PR's or a root-candidate's seam) and those sharing a picked lane>"; now=$(date -u +%s)
-# gathered data reaches jq through files in $tmp (--slurpfile), never as an argument: Linux caps one argument at 128 KiB
+# gathered data that can grow reaches jq through files in $tmp (--slurpfile), never as an argument: Linux caps one argument at 128 KiB
 tmp=$(mktemp -d)
 ago() { date -u -d "@$((now - $1 * 86400))" +%FT%TZ; }; lines() { gh api "repos/$R/issues/$1/comments" --paginate --jq '.[] | "\(.created_at) \(.body | split("\n")[0])"'; }
 # the newest two Queues, oldest first, so a rotated Queue still reads the round, the last proposal and the earlier counts
@@ -204,7 +204,7 @@ echo "design checks due, not run: ${due:-none} · run since the last proposal: $
 # ready P0-P2 work a lane can take (hq): those defects, the ready P0-P2 chores, and one per root with a ready P0-P2
 # stage (its own label, else its root's) and no stage PR open; less what this round's lanes pick and what it holds (hl). While hl
 # is above 0, no P3 item leads a lane (Pick)
-read -r hp hq hl <<<"$(jq -r --slurpfile prs "$tmp/prs" --arg lanes "$lanes" --arg held "$held" '$prs[0] as $prs | '"$cls"'. as $o | def p02: IN("P0", "P1", "P2");
+read -r hp hq hl <<<"$(jq -r --slurpfile prs "$tmp/prs" --arg lanes "$lanes" --arg held "$held" '($prs[0] // error("prs unread")) as $prs | '"$cls"'. as $o | def p02: IN("P0", "P1", "P2");
   def rk: . as $s | (pk | select(. != "")) // ([$o[] | select((.number | tostring) == ($s | stage)) | pk | select(. != "")][0] // "P3");
   ($lanes + " " + $held | [scan("[0-9]+")]) as $l
   | [.[] | select(free and ready and has(["class:defect", "class:chore"]) and (pk | p02) and (refs(.number) | not))] as $d
@@ -229,7 +229,7 @@ ow=$(jq -r 'map(select(.p)) | last.b // "" | test("(?m)^[-*• ]*P3 batch owed\\
 bt=false; [ -n "$rn" ] && [ "$hl" -eq 0 ] && { [ $((rn % 3)) -eq 0 ] || { [ $((rn % 3)) -eq 1 ] && [ "$ow" = true ]; }; } && bt=true
 # the lanes ahead of design: a main red, a flake's fix, the P1 exposure lane; anything but a count reads 0
 case "$xl" in 0|1|2|3|4) ;; *) xl=0;; esac
-dl=$(jq -r --slurpfile prs "$tmp/prs" --arg lanes "$lanes" --argjson hp "$hp" --argjson hl "$hl" --argjson bt "$bt" --argjson xl "$xl" --argjson lim "$([ "$na" -gt 7 ] || [ "$np" -gt 3 ] && echo true || echo false)" '$prs[0] as $prs | '"$cls"'
+dl=$(jq -r --slurpfile prs "$tmp/prs" --arg lanes "$lanes" --argjson hp "$hp" --argjson hl "$hl" --argjson bt "$bt" --argjson xl "$xl" --argjson lim "$([ "$na" -gt 7 ] || [ "$np" -gt 3 ] && echo true || echo false)" '($prs[0] // error("prs unread")) as $prs | '"$cls"'
   . as $o | [.[] | select(has(["design-stage"]) and ready) | . as $s | {n: .number, r: stage, c: .createdAt,
     k: ((pk | select(. != "")) // ([$o[] | select((.number | tostring) == ($s | stage)) | pk | select(. != "")][0] // "P3"))}]
   | sort_by(.k, .c) as $all
@@ -247,7 +247,7 @@ dl=$(jq -r --slurpfile prs "$tmp/prs" --arg lanes "$lanes" --argjson hp "$hp" --
   + " (actionable, by priority: \($a | map("#\(.n) of #\(.r) (\(.k))") | join(", ") | if . == "" then "none" end))"' <<<"$open")
 echo "$dl"
 if [ -z "$rn" ]; then echo "slot: round unknown"; else b=; $bt && b="P3 batch (round $rn); then: "
-jq -r --arg b "$b" --slurpfile prs "$tmp/prs" --argjson hp "$hp" --argjson hl "$hl" '$prs[0] as $prs | '"$cls"'[.[] | select(free and ready and (refs(.number) | not)
+jq -r --arg b "$b" --slurpfile prs "$tmp/prs" --argjson hp "$hp" --argjson hl "$hl" '($prs[0] // error("prs unread")) as $prs | '"$cls"'[.[] | select(free and ready and (refs(.number) | not)
   and (has(["class:chore", "class:design", "design-stage"]) | not))
   | . + {k: (pk | if . == "" then "P3" else . end)}
   | . + {r: (if .k == "P0" then 0 elif .k == "P1" then 1 elif .k == "P2" and (now - (.createdAt | fromdate)) > 1814400 then 2
@@ -267,7 +267,7 @@ o=$(gh issue list -R $R --state all --search "created:>=$(ago 14 | cut -c1-10)" 
 c=$(gh issue list -R $R --state closed --search "closed:>=$(ago 14 | cut -c1-10)" --limit 1000 --json labels | tee "$tmp/c")
 jq -rn --slurpfile o "$tmp/o" --slurpfile c "$tmp/c" '$o[0] as $o | $c[0] as $c | '"$cls"'"14 days: opened \($o | length) (\($o | by("unlabelled"))) · closed \($c | length) (\($c | by("unlabelled")))
   · ratio \(if ($c | length) > 0 then ($o | length) / ($c | length) * 100 | round / 100 else "n/a" end)"' | tr -s '\n ' ' '; echo
-jq -r --slurpfile prs "$tmp/prs" '$prs[0] as $prs | '"$cls"'[.[] | select(free and ready and has(["class:defect"]) and has(["P2"]) and (refs(.number) | not)
+jq -r --slurpfile prs "$tmp/prs" '($prs[0] // error("prs unread")) as $prs | '"$cls"'[.[] | select(free and ready and has(["class:defect"]) and has(["P2"]) and (refs(.number) | not)
   and (now - (.createdAt | fromdate)) > 1814400)] | "aged ready P2 defects (over 21 days): \(length) (target 0)\(if length > 0 then ": " + (map("#\(.number)") | join(" ")) else "" end)"' <<<"$open"
 jq -rn --slurpfile o "$tmp/o" --slurpfile c "$tmp/c" '[$o[0], $c[0]] | map([.[] | select(any(.labels[]; .name == "P3"))] | length)
   | "P3 14 days: opened \(.[0]) · closed \(.[1]) · net \(.[0] - .[1]) (target 0 or below)"'
@@ -276,7 +276,7 @@ jq -r 'map(select(.p) | .b) | "open at the last four: \(
 jq -r "$cls"'def med: sort | if length == 0 then "none" else .[length / 2 | floor] end; [.[] | select(free)
   | {p: ([.labels[].name | select(IN("P0", "P1", "P2"))] | first // "" | sub("P0"; "P1")), d: ((now - (.createdAt | fromdate)) / 86400 | floor)}]
   | "median age in days: P1 \(map(select(.p == "P1") | .d) | med) · P2 \(map(select(.p == "P2") | .d) | med)"' <<<"$open"
-jq -r --slurpfile prs "$tmp/prs" --arg due "$due" '$prs[0] as $prs | '"$cls"'"roots: candidates \(map(select(has(["root-candidate"]))) | length) (check due \($due
+jq -r --slurpfile prs "$tmp/prs" --arg due "$due" '($prs[0] // error("prs unread")) as $prs | '"$cls"'"roots: candidates \(map(select(has(["root-candidate"]))) | length) (check due \($due
   | [scan("[0-9]+")] | length)) · ruled \([.[] | select(has(["root-issue"])) | .number] | "\(length) (stage PR open \(map(select(refs(.))) | length))")"' <<<"$open"
 echo "in flight: open PRs by this account in faultmaven, or naming a core issue, $na of 7 · pulled, awaiting a ruling $np of 3 (${u:-none})"
 jq -r --arg t "$r2" --argjson pub "$pub" '[.[] | select($t != "none" and .createdAt < $t)] | (map(select(.repository.name | IN($pub[])) | "\(.repository.name)#\(.number)"))
