@@ -9,8 +9,8 @@ the tables as it moves its readers.
 
 Stage S4 ends with #3140 S4c-3: every row this census holds for the report,
 the API and the UI adapter is a declared source with its reason, in
-``DERIVATION_SITES`` (the assurance grade, which the record does not hold,
-and ``executed_actions``), ``CLOSURE_REASON_COLUMN_READS``,
+``DERIVATION_SITES`` (the assurance grade, which the record holds from shape
+11 but no reader reads yet, #3216, and ``executed_actions``), ``CLOSURE_REASON_COLUMN_READS``,
 ``REPORT_ACTION_READS`` and ``CONTENT_ACCESSOR_CALLERS``. None awaits a stage.
 
 The census watches the derivations, fields and entries it names. A wrapper
@@ -565,10 +565,14 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # is computed for the record, and its write point.
     # #2811 S2b-2a: the held-open and contested roots, derived fresh at the
     # write.
+    # #3216 S6a: the cause's grade and its overclaim, derived fresh at the
+    # write (shape 11).
     (_OUTCOME, "_cause"): {
         "_pool_legs": 1,
         "cause_identification_leg": 1,
         "cause_pool_empty_reason": 1,
+        "conclusion_overclaims": 1,
+        "grade_cause_assurance": 1,
         "held_open_root_ids": 1,
         "mece_contested_root_ids": 1,
     },
@@ -652,11 +656,11 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # closing line and the closure summary state, read off the record it is
     # handed.
     (_INV + "narration/replies.py", "changed_then_gone"): {"reported_change_turns": 1},
-    # #3140 S4b-2: the assurance grade and its overclaim, which the record
-    # does not hold, where they are derived: the cause recompute and its log
-    # line, the per-turn response, the runbook gates (``runbook_conversion_
-    # ready``, ``assess_runbook_readiness``) and the grounded-verification
-    # check; the resolve's truth surface is above.
+    # #3140 S4b-2: the assurance grade and its overclaim, which no reader
+    # reads off the record yet (#3216 S6b), where they are derived: the cause
+    # recompute and its log line, the per-turn response, the runbook gates
+    # (``runbook_conversion_ready``, ``assess_runbook_readiness``) and the
+    # grounded-verification check; the resolve's truth surface is above.
     (_ME + "cause_state.py", "_recompute_assessment_state"): {
         "conclusion_overclaims": 1,
         "grade_cause_assurance": 1,

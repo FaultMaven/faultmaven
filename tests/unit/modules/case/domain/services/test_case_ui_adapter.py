@@ -512,7 +512,7 @@ class TestTransformInvestigating:
     def test_progress_transparency_carries_cause_assurance(self):
         from datetime import datetime, timezone
 
-        from faultmaven.modules.case.domain.models.progress import CauseAssuranceGrade
+        from faultmaven.modules.case.contracts import CauseAssuranceGrade
         from faultmaven.modules.case.domain.models.turn import TurnOutcome, TurnProgress
 
         case = _make_investigating_case()

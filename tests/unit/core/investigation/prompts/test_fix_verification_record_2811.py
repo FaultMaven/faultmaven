@@ -791,6 +791,12 @@ _ADDED_BY_SHAPE = {
     9: (("attempts", "reported_in_turn"),),
     # #3382.
     10: (("problem", "gone_run_turns"),),
+    # #3216 S6a.
+    11: (
+        ("cause", "grade"),
+        ("cause", "overclaims"),
+        (None, "accepted_mitigation_ids"),
+    ),
 }
 
 

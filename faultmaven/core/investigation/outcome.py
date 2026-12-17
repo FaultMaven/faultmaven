@@ -90,8 +90,10 @@ from faultmaven.core.investigation.cause_assurance import (
     carry_verdicts,
     cause_pool_empty_reason,
     cause_recheck_status,
+    conclusion_overclaims,
     confirmation_stamp_rows,
     fix_windows,
+    grade_cause_assurance,
     held_check_reason,
     interception_relief,
     latest_disconfirmation_turn,
@@ -419,6 +421,7 @@ def compute_case_outcome(
             unbound_rechecks=unbound,
             bindable=_bindable(subjects),
             mitigation=_mitigation(case, subjects),
+            accepted_mitigation_ids=_accepted_mitigation_ids(case),
             milestones_shown=shown_milestones(case),
             closure=_closure(prior, case, closure, seen),
             disagreements=seen.read,
@@ -533,6 +536,13 @@ def _shape_10(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcom
     return prior
 
 
+def _shape_11(prior: CaseOutcome, case: "Case", subjects, windows) -> CaseOutcome:
+    """Shape 10 -> 11 (#3216): the identity. Shape 11 adds the cause's grade
+    and overclaim and the accepted mitigations' ids, not carried verdicts, so
+    every fold derives them."""
+    return prior
+
+
 #: Each shape's step from the shape below it, in order; a record is moved one
 #: step at a time to ``CURRENT_OUTCOME_SHAPE``, each step run only on a record
 #: of exactly the shape below its own. A shape change adds its step here.
@@ -546,6 +556,7 @@ SHAPE_STEPS = {
     8: _shape_8,
     9: _shape_9,
     10: _shape_10,
+    11: _shape_11,
 }
 
 
@@ -640,6 +651,8 @@ def _cause(
     # One derivation of the MECE contest (#3053 S3d-3): the roots and
     # ``pool_empty_reason``'s IDENTIFICATION_CONTESTED verdict.
     contested = mece_contested_root_ids(case)
+    # Derived fresh at the write, never carried (shape 11, #3216).
+    grade = grade_cause_assurance(case)
     return CauseOutcome(
         identified_root_ids=sorted(identified),
         held_root_ids=sorted(held),
@@ -681,7 +694,21 @@ def _cause(
         other_cause_fix_turn=next(
             (w.turn for w in whys if w.reason == RecheckReason.OTHER_CAUSE), None
         ),
+        grade=grade,
+        overclaims=conclusion_overclaims(case.root_cause_conclusion, grade),
     )
+
+
+def _accepted_mitigation_ids(case: "Case") -> list[str]:
+    """The accepted MITIGATION actions' ids, in ``proposed_actions`` order
+    (shape 11, #3216): what ran that no attempt holds."""
+    return [
+        action.action_id
+        for action in getattr(case, "proposed_actions", None) or []
+        if action.state == "accepted"
+        and getattr(action.action_type, "value", action.action_type)
+        == InvestigationActionType.MITIGATION
+    ]
 
 
 def _window_record(

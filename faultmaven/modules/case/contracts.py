@@ -619,6 +619,7 @@ from faultmaven.modules.case.domain.models.outcome import (
     AttemptOutcome,
     BindableRows,
     CaseOutcome,
+    CauseAssuranceGrade,
     CauseOutcome,
     ClosureEligibility,
     ClosureOutcome,
@@ -664,7 +665,6 @@ from faultmaven.modules.case.domain.models.problem import (
 from faultmaven.modules.case.domain.models.progress import (
     DECLARED_STABLE,
     PROCEED_UNMITIGATED,
-    CauseAssuranceGrade,
     CauseState,
     InvestigationProgress,
     MitigationDisposition,

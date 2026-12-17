@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import ValidationError
 
-from faultmaven.core.investigation.cause_assurance import CauseAssuranceGrade
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.milestone_engine.response_application import (
     ResponseApplier,
@@ -29,7 +28,12 @@ from faultmaven.core.investigation.terminal_transitions import (
     _execute_resolved_transition,
     confirm_open_offer,
 )
-from faultmaven.modules.case.contracts import AnswerKind, AnswerVia, ProblemStatus
+from faultmaven.modules.case.contracts import (
+    AnswerKind,
+    AnswerVia,
+    CauseAssuranceGrade,
+    ProblemStatus,
+)
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.lifecycle import (
     LEGAL_TRANSITIONS,

@@ -100,7 +100,14 @@ publishes a closed case's `outcome.closure.statement` as null. Shape 8
 summary states no status at close, logged and counted the same way. Shape 9
 (#3039) adds the turn the user reported carrying out a fix registered later
 (`attempts[].reported_in_turn`): until the backfill runs, the closing line
-dates such a fix at its registration.
+dates such a fix at its registration. Shape 10 (#3382) adds the problem's
+trailing run of observations showing it gone (`problem.gone_run_turns`),
+derived at every fold. Shape 11 (#3216) adds the cause's grade and its
+overclaim (`cause.grade`, `cause.overclaims`) and the accepted mitigations
+(`accepted_mitigation_ids`). No reader reads them until the release that
+switches the readers onto them, and the backfill runs, complete, before that
+release. A shape-11 record without a grade, which a pod of an older release
+saved, is rewritten too.
 
 - It computes each record from the case as stored, a fold over no prior
   (ruled on #2636). A verdict the case overwrote in place before the record

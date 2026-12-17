@@ -1260,7 +1260,10 @@ written*, as amended by #2811, ruled 2026-11-15):
   8 the report states no status at close; 8 -> 9, which adds an attempt's
   earlier report turn, `attempts[].reported_in_turn`, is the identity,
   #3039 R2: below shape 9 the closing line dates a fix registered by name at
-  its registration), and
+  its registration; 10 -> 11, which adds the cause's grade and overclaim,
+  `cause.grade` and `cause.overclaims`, and the accepted MITIGATION ids,
+  `accepted_mitigation_ids`, None until a shape-11 fold writes them, is the
+  identity, #3216: no reader reads them yet), and
   `fm-backfill-case-outcome` rewrites it, so the backfill runs after each
   shape change, not once (amending #2615 Q6). A re-shape mints nothing.
 - **The narrators read by id.** The record holds codes and ids, never display

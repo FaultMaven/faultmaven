@@ -18,8 +18,8 @@ cause clears the top bar.
 
 The ``CauseAssuranceGrade`` enum lives in the domain layer
 (``modules.case.contracts``) so it can be a persisted field on
-``InvestigationProgress`` (the ``VerificationStatus`` precedent); this module
-imports and re-exports it.
+``InvestigationProgress`` and the outcome record (the ``VerificationStatus``
+precedent); this module imports it.
 """
 
 from __future__ import annotations
@@ -99,7 +99,6 @@ __all__ = [
     "SUBJECT_PROBLEM",
     "SUBJECT_UNBOUND",
     "BearingFrame",
-    "CauseAssuranceGrade",
     "FixWindow",
     "MitigationObservation",
     "SubjectIndex",

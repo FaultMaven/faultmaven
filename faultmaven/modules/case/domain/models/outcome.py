@@ -18,13 +18,45 @@ member renamed or removed would fail every load of that case. The members are
 pinned by ``tests/unit/modules/case/test_case_outcome_record_2636.py``.
 """
 
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Dict, List, Literal, NamedTuple, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
 from .lifecycle import CaseState, ClosureReason
 from .problem import ProblemStatus
+
+
+class CauseAssuranceGrade(str, Enum):
+    """The assurance behind a case's identified cause, as one of three mutually
+    exclusive grades — the M2 confirmation ladder (two-dimensional-hypothesis-
+    methodology §0/§7.2) read off the causal graph.
+
+    Computed by ``core.investigation.cause_assurance.grade_cause_assurance``
+    (which imports this enum from contracts, the same direction as
+    ``VerificationStatus``) and persisted on ``InvestigationProgress`` each turn
+    and on the record's ``CauseOutcome.grade`` at each fold (shape 11, #3216).
+    ``CONFIRMED`` is the §7 bar for auto-seeding reusable knowledge and the only
+    grade whose conclusion may read "verified"; the other two are held back, for
+    different user-facing reasons.
+    """
+
+    NO_ROOT = "no_root"
+    """No VALIDATED root at all — e.g. a pure LLM-authored RootCauseConclusion
+    with zero causal graph (#590 A1). Not graph-identified; ask the user to
+    identify a cause."""
+
+    MECHANISTIC = "mechanistic"
+    """≥1 VALIDATED root (empirical rung evidence or a deductive derivation),
+    but none counterfactually confirmed. Mechanistic grade per M2/M4: the cause
+    is established enough to treat, but "verified" is withheld until the cause's
+    removal is observed to remove the problem. Ask the user to confirm it."""
+
+    CONFIRMED = "confirmed"
+    """≥1 VALIDATED root borne out by a counterfactual confirmation — a SUPPORTS
+    evidence link backed by a ``causal_absence_evidence`` row (the cause was
+    removed and the problem went with it, M2 gone⇒gone). The only grade that may
+    auto-seed reusable knowledge, and the only one that reads "verified"."""
 
 
 class FixWindowState(StrEnum):
@@ -197,7 +229,7 @@ class ClosureEligibility(StrEnum):
 
 #: Raised by every change that adds or changes a ``CaseOutcome`` field: a
 #: stored record of an older shape is rewritten by the backfill (#2811).
-CURRENT_OUTCOME_SHAPE = 10
+CURRENT_OUTCOME_SHAPE = 11
 
 
 class WritePoint(StrEnum):
@@ -326,6 +358,19 @@ class CauseOutcome(BaseModel):
     )
     other_cause_fix_turn: Optional[int] = Field(
         default=None, description="Set with any ``other_cause`` row"
+    )
+    # The cause's assurance grade and its overclaim (shape 11, #3216),
+    # derived fresh at every fold like ``held_open_root_ids``.
+    grade: Optional[CauseAssuranceGrade] = Field(
+        default=None,
+        description=(
+            "``grade_cause_assurance`` at the write; None when no shape-11 "
+            "fold wrote it"
+        ),
+    )
+    overclaims: Optional[bool] = Field(
+        default=None,
+        description="``conclusion_overclaims`` under ``grade``; None with it",
     )
 
     @model_validator(mode="after")
@@ -600,6 +645,14 @@ class CaseOutcome(BaseModel):
         default=None, description="Always set from shape 2; None before"
     )
     mitigation: Optional[MitigationOutcome] = None
+    accepted_mitigation_ids: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "The accepted MITIGATION actions' ids, in ``proposed_actions`` "
+            "order, derived on every fold (shape 11, #3216); None, never "
+            "read as none accepted, when no shape-11 fold wrote it"
+        ),
+    )
     milestones_shown: List[str] = Field(default_factory=list)
     closure: ClosureOutcome
     disagreements: Dict[str, int] = Field(

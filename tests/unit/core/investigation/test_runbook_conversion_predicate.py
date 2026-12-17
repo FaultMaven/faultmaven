@@ -23,7 +23,6 @@ import pytest
 
 from faultmaven.core.investigation import cause_assurance, terminal_transitions
 from faultmaven.core.investigation.cause_assurance import (
-    CauseAssuranceGrade,
     has_actionable_solution,
     has_problem_definition,
     has_root_cause_record,
@@ -36,6 +35,7 @@ from faultmaven.core.investigation.terminal_transitions import (
     RunbookReadiness,
     assess_runbook_readiness,
 )
+from faultmaven.modules.case.contracts import CauseAssuranceGrade
 
 
 def _solution(*, actionable: bool):
