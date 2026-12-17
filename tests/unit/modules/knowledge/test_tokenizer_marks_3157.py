@@ -40,7 +40,8 @@ def _main_tokens(text: str) -> list[str]:
     ],
 )
 def test_each_word_of_the_issues_table_is_one_token(text):
-    assert ks._tokenize(text) == text.lower().split()
+    # One token, folded to NFC (#3160): the other rows are NFC already.
+    assert ks._tokenize(text) == unicodedata.normalize("NFC", text).lower().split()
 
 
 @pytest.mark.parametrize(

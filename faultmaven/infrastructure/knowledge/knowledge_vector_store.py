@@ -48,6 +48,7 @@ import logging
 import math
 import re
 import threading
+import unicodedata
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
@@ -73,6 +74,7 @@ from faultmaven.models.interfaces import (
 from faultmaven.models.vector_metadata import VectorMetadata
 from faultmaven.modules.knowledge.taxonomy import RunbookStatus
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.text_fold import fold_text
 
 logger = logging.getLogger(__name__)
 
@@ -259,8 +261,8 @@ _TOKEN_SEPARATORS = re.compile(r"[\s,;:!?.()\[\]{}<>\"'`|/\\=+*#]+")
 
 
 def _tokenize(text: str) -> List[str]:
-    """Split text into lowercased tokens, stripping punctuation."""
-    return [t for t in _TOKEN_SEPARATORS.split(text.lower()) if t and len(t) >= 2]
+    """Split text into folded (``fold_text``) tokens, stripping punctuation."""
+    return [t for t in _TOKEN_SEPARATORS.split(fold_text(text)) if t and len(t) >= 2]
 
 
 def _group_chunk_ids_by_parent(chunk_ids: Iterable[Any]) -> Dict[str, List[str]]:
@@ -1212,7 +1214,7 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         if stats is not None:
 
             def rank(token: str) -> tuple:
-                term = token.lower()
+                term = fold_text(token)
                 seen = stats.document_frequency(term) > 0
                 # Certain yield before speculative yield; rarest first within each.
                 return (0 if seen else 1, -stats.idf(term))
@@ -1241,11 +1243,18 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
 
         Expressed as an ``$or`` over the case variants rather than a regex: the
         keyword is user input, and a regex would make its punctuation meaningful.
+        The variants are the cases of the keyword's NFC form, each in NFC and
+        NFD, the stored text's two usual forms, so ``résumé`` gates in a chunk
+        that spells it either way (#3160). The cases are taken in NFC because
+        ``title()`` capitalizes the letter after an NFD mark.
         """
         variants: List[str] = []
-        for variant in (keyword, keyword.lower(), keyword.upper(), keyword.title()):
-            if variant not in variants:
-                variants.append(variant)
+        word = unicodedata.normalize("NFC", keyword)
+        for case in (word, word.lower(), word.upper(), word.title()):
+            for form in ("NFC", "NFD"):
+                variant = unicodedata.normalize(form, case)
+                if variant not in variants:
+                    variants.append(variant)
         if len(variants) == 1:
             return {"$contains": variants[0]}
         return {"$or": [{"$contains": v} for v in variants]}
@@ -1438,7 +1447,7 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         difference between a relevance signal and a language model of the
         corpus.
 
-        Terms are tested as case-insensitive substrings of the chunk text, which
+        Terms are tested as substrings of the folded (``fold_text``) chunk text, which
         is what this signal has always done: a per-candidate RANKING signal,
         where a substring hit on a longer word costs a little accuracy in an
         ordering and nothing more.
@@ -1456,7 +1465,7 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         if not query_terms:
             return 0.0
 
-        content_lower = content.lower()
+        content_lower = fold_text(content)
         if stats is None:
             hits = sum(1 for term in query_terms if term in content_lower)
             return hits / len(query_terms)
