@@ -86,6 +86,11 @@ POSITIVES = [
     ("- mysql\n- -pS3cret\n- x\n  continued", ["S3cret"]),
     ("- mysql\n- -h\xa0db\n- -pS3cret", ["S3cret"]),
     ("- mysql\n- -pS3cret\r", ["S3cret"]),
+    # The text's end, past any blanks, is no deeper line.
+    ("- mysql\n- -pS3cret\n    ", ["S3cret"]),
+    ("command:\n  - mysqladmin\n  - -pS3cret\n    ", ["S3cret"]),
+    ("- mysql\n- -pS3cret\n\n    ", ["S3cret"]),
+    ("- mysql\n- -pS3cret\n  \r", ["S3cret"]),
     # #3355: a line of two parses beside a list keeps its second reading.
     ('mysql "x -pS3cret\n- mysql\n- -pQq7', ["S3cret", "Qq7"]),
 ]
@@ -101,11 +106,12 @@ COSTS = [
     ("- mysql\n- *alias\n- -pS3cret", []),
     ('[\n "mysql",\n 1,\n "-pS3cret"\n]', []),
     # Named limits: lists over lines in other spellings; a `"` item going on;
-    # a text whose line breaks are lone `\r`.
+    # an array, or a text, whose only line breaks are lone `\r`.
     ("['mysql',\n '-pS3cret']", []),
     ("command: [mysqladmin, ping,\n  -pS3cret]", []),
     ('- mysql\n- "-pS3\n  cret"', []),
     ("command:\r  - mysql\r  - -pS3cret\r", []),
+    ('x\n["mysql",\r"-pS3cret"]', []),
     ("- mysql\n- -press enter", ["ress enter"]),
     ("- mysqldump\n- -pretty print the output", ["retty print the output"]),
     ("- run mysql\n- -pS3cret is wrong", ["S3cret is wrong"]),
