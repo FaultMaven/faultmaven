@@ -965,15 +965,12 @@ def clean_test_environment():
     # If restoration is needed, save original values before clearing
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _preset_variables_are_per_module():
-    """Each module gets the variables building the settings writes
-    (``tests/preset_environment.py``) as they stood before it. A model belongs
-    to a role, not to a provider (#3436), so one left behind is sent to a later
-    test's provider: the ``local`` preset writes ``CHAT_MODEL=llama2``, and a
-    later ``CHAT_PROVIDER=openai`` sent it. A module-scoped fixture that builds
-    the settings runs before any per-test snapshot, so only a restore of this
-    scope, set up before it and torn down after it, puts those writes back."""
+def _preset_variables_restored():
+    """Put the variables building the settings writes
+    (``tests/preset_environment.py``) back as they stood at setup. A model
+    belongs to a role, not to a provider (#3436), so one left behind is sent to
+    a later test's provider: the ``local`` preset writes ``CHAT_MODEL=llama2``,
+    and a later ``CHAT_PROVIDER=openai`` sent it."""
     before = {name: os.environ.get(name) for name in preset_environment.names()}
     yield
     for name, value in before.items():
@@ -983,17 +980,38 @@ def _preset_variables_are_per_module():
             os.environ[name] = value
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _preset_variables_are_per_module():
+    """A fixture that builds the settings runs before the snapshot of any
+    narrower scope, so each scope a fixture can have restores its own:
+    autouse, this one is set up before the module's other fixtures and torn
+    down after them. No test builds the settings in a session- or
+    package-scoped fixture."""
+    yield from _preset_variables_restored()
+
+
+@pytest.fixture(scope="class", autouse=True)
+def _preset_variables_are_per_class():
+    """The same for a class-scoped fixture, whose writes would otherwise reach
+    the tests after its class in the module."""
+    yield from _preset_variables_restored()
+
+
 @pytest.fixture(autouse=True)
-def _preset_variables_are_per_test(monkeypatch):
-    """The same, per test. The snapshot is recorded through ``monkeypatch``,
-    first, so its undo puts it back last: a test that builds the settings and
-    then sets one of these with ``monkeypatch`` has the preset's value recorded
-    as the one to restore, and that undo must not run after this restore."""
-    for name in preset_environment.names():
-        value = os.environ.get(name)
-        monkeypatch.setenv(name, value or "")
-        if value is None:
-            monkeypatch.delenv(name)
+def _preset_variables_are_per_test():
+    """The same per test, torn down after ``monkeypatch`` (below)."""
+    yield from _preset_variables_restored()
+
+
+@pytest.fixture
+def monkeypatch(_preset_variables_are_per_test):
+    """pytest's own, set up after the per-test restore and so undone before it.
+    A test that builds the settings and then sets a written variable records the
+    preset's value as the one to put back, and a test may call ``undo()`` itself;
+    either way the restore runs last."""
+    mpatch = pytest.MonkeyPatch()
+    yield mpatch
+    mpatch.undo()
 
 
 @pytest.fixture(scope="session", autouse=True)

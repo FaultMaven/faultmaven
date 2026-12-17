@@ -155,9 +155,49 @@ import snapshot
 from build import build_under_the_local_preset
 
 
-def test_sets_a_written_variable_after_the_build(monkeypatch):
-    build_under_the_local_preset()
-    monkeypatch.setenv("CHAT_MODEL", "chosen-by-the-test")
+# In a class, so that only the per-test restore runs between its two tests.
+class TestOneAfterTheOther:
+    def test_sets_a_written_variable_after_the_build(self, monkeypatch):
+        build_under_the_local_preset()
+        monkeypatch.setenv("CHAT_MODEL", "chosen-by-the-test")
+
+    def test_the_next_test_finds_none_of_it(self):
+        assert {name: os.environ.get(name) for name in snapshot.NAMES} == snapshot.BEFORE
+"""
+
+_BUILD_AFTER_UNDO = """
+import os
+
+import snapshot
+from build import build_under_the_local_preset
+
+
+class TestOneAfterTheOther:
+    def test_builds_after_undoing_its_monkeypatch(self, monkeypatch):
+        monkeypatch.setenv("FM_TEST_PROBE", "set")
+        monkeypatch.undo()
+        build_under_the_local_preset()
+
+    def test_the_next_test_finds_none_of_it(self):
+        assert {name: os.environ.get(name) for name in snapshot.NAMES} == snapshot.BEFORE
+"""
+
+_CLASS_BUILD = """
+import os
+
+import pytest
+
+import snapshot
+from build import build_under_the_local_preset
+
+
+class TestBuildsOnce:
+    @pytest.fixture(scope="class", autouse=True)
+    def settings_built_once(self):
+        build_under_the_local_preset()
+
+    def test_runs_after_a_class_scoped_build(self):
+        pass
 
 
 def test_the_next_test_in_its_module_finds_none_of_it():
@@ -177,16 +217,27 @@ def test_finds_the_environment_it_started_with():
 
 @pytest.mark.parametrize(
     ("writer", "passed"),
-    [(_MODULE_BUILD, 3), (_BUILD_THEN_MONKEYPATCH, 4)],
-    ids=["a module-scoped build", "a build, then monkeypatch"],
+    [
+        (_MODULE_BUILD, 3),
+        (_CLASS_BUILD, 4),
+        (_BUILD_THEN_MONKEYPATCH, 4),
+        (_BUILD_AFTER_UNDO, 4),
+    ],
+    ids=[
+        "a module-scoped build",
+        "a class-scoped build",
+        "a build, then monkeypatch",
+        "a build after monkeypatch.undo()",
+    ],
 )
 def test_no_preset_write_outlives_its_scope(pytester, monkeypatch, writer, passed):
-    """Two ways a settings build outlived the per-test restore: a module-scoped
-    fixture runs before the snapshot is taken, so its writes reach the next
-    module; and a test that sets a written variable with ``monkeypatch`` has
-    the preset's value restored by that undo, after the restore, so it reaches
-    the next test. Run in a child process with the root conftest loaded, since
-    a test cannot watch its own teardown."""
+    """Ways a settings build outlived the per-test restore. A module- or
+    class-scoped fixture runs before the snapshot is taken, so its writes
+    reached the tests after its scope. A test that set a written variable with
+    ``monkeypatch`` had the preset's value put back by that undo, after the
+    restore. And a test that undid its ``monkeypatch`` itself had cleared a
+    snapshot recorded there. Run in a child process with the root conftest
+    loaded, since a test cannot watch its own teardown."""
     monkeypatch.setenv(
         "PYTHONPATH",
         os.pathsep.join(filter(None, [str(REPO_ROOT), os.environ.get("PYTHONPATH")])),
