@@ -16,6 +16,21 @@ preset write it again: collection's own settings build leaves the ``local``
 preset's ``CONFIG_PRESET`` and others, and CI sets ``PROTECTION_ENABLED=false``,
 the preset's own value. Removing those would make a later test depend on which
 files its worker ran first.
+
+What this does not do, because no test needs it and values carry no identity
+to tell a set from a restore:
+
+* A value set on purpose, in the same test, to the very value a preset wrote
+  there is removed with the write, whether set before it (then hidden, and
+  put back) or after. A wider fixture that saved a preset's write made earlier
+  in the same test, and puts it back at its own teardown, leaves it set.
+* A wider fixture's build lasts until the end of the test in which the write
+  happened, not until the fixture's teardown. Under ``local`` the values
+  written are what ``os.environ``'s direct readers (``main.py``,
+  ``job_runners.py``, ``composition.py``) assume when unset; a wider fixture
+  that builds under another preset sets those itself.
+* A write equal to the value the session began with stays, even inside a
+  scope whose fixture removed that variable.
 """
 
 import os
