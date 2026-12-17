@@ -2530,10 +2530,12 @@ _JSON_BLANK = r"[ \t\r\n]*+"
 _STRING = r'"(?:[^"\\\r\n]|\\[^\r\n])*+"'
 _STRINGS_LINE = re.compile(rf"(?:[ \t\r]*+(?:,|{_STRING}))*+[ \t\r]*+(?=\n|\Z)")
 #: The line after an item, past blank ones (`_goes_on`): its indentation, and
-#: group 2 where it is a comment or the text's end, past spaces, tabs and line
-#: feeds and the `\r`s directly before it. No match: it is led by another of
-#: YAML's line breaks, or a tail line holds any other lone `\r`, so YAML could
-#: go on there and the run ends before the item.
+#: group 2 where it is a comment or the text's end. After the item's line, the
+#: rest of the text counts as the text's end exactly when it holds only spaces,
+#: tabs, `\r`s and `\n`s, and no `\r` in it is directly followed by a space or
+#: a tab; then the item is read. Where a `\r` is followed by a space or a tab,
+#: the line cannot be placed and the run ends before the item. No match also
+#: where a line is led by another of YAML's line breaks: YAML could go on there.
 _AFTER_ITEM = re.compile(rf"(?:[ \t]*+\r*+\n)*+([ \t]*+)(?:(#|\r*+\Z)|[^ \t{_BREAK}])")
 _ARRAY = re.compile(
     rf"\[{_JSON_BLANK}{_STRING}(?:{_JSON_BLANK},{_JSON_BLANK}{_STRING})*+"

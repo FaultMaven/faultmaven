@@ -86,12 +86,13 @@ POSITIVES = [
     ("- mysql\n- -pS3cret\n- x\n  continued", ["S3cret"]),
     ("- mysql\n- -h\xa0db\n- -pS3cret", ["S3cret"]),
     ("- mysql\n- -pS3cret\r", ["S3cret"]),
-    # The text's end, past spaces, tabs and line feeds and the `\r`s directly
-    # before it, is no deeper line.
+    # The text's end, as the `_AFTER_ITEM` comment states it: the item is read.
     ("- mysql\n- -pS3cret\n    ", ["S3cret"]),
     ("command:\n  - mysqladmin\n  - -pS3cret\n    ", ["S3cret"]),
     ("- mysql\n- -pS3cret\n\n    ", ["S3cret"]),
     ("- mysql\n- -pS3cret\n  \r", ["S3cret"]),
+    ("command:\r\n  - mysqladmin\r\n  - -pS3cret\r\n    \r\n", ["S3cret"]),
+    ("- mysql\n- -pS3cret\n\r\r\n ", ["S3cret"]),
     # #3355: a line of two parses beside a list keeps its second reading.
     ('mysql "x -pS3cret\n- mysql\n- -pQq7', ["S3cret", "Qq7"]),
 ]
@@ -113,8 +114,8 @@ COSTS = [
     ('- mysql\n- "-pS3\n  cret"', []),
     ("command:\r  - mysql\r  - -pS3cret\r", []),
     ('x\n["mysql",\r"-pS3cret"]', []),
-    # A tail line holding any other lone `\r` cannot be placed: the run ends
-    # before the item.
+    # Where a `\r` is followed by a space or a tab, the line cannot be placed
+    # and the run ends before the item (the `_AFTER_ITEM` comment).
     ("- mysql\n- -pS3cret\n \r ", []),
     ("- mysql\n- -pS3cret\n\r \n", []),
     ("- mysql\n- -press enter", ["ress enter"]),
