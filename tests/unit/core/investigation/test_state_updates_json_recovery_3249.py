@@ -16,6 +16,7 @@ import logging
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import ValidationError
 
 from faultmaven.core.investigation.milestone_engine import structured_output as so
 from faultmaven.core.investigation.milestone_engine.response_synthesis import (
@@ -30,6 +31,7 @@ from faultmaven.core.investigation.milestone_engine.structured_output import (
 from faultmaven.core.investigation.schemas import (
     InvestigationResponse_Diagnosis,
     StateDrop,
+    SuggestedFollowUp,
 )
 from faultmaven.infrastructure.llm.providers.base import ToolCall
 
@@ -251,6 +253,49 @@ def test_every_other_string_drops_as_on_main_and_logs_only_its_form(
     logged = warning.getMessage() + json.dumps(warning.__dict__, default=str)
     assert text not in logged
     assert not any(len(part) > 3 and part in logged for part in text.split('"'))
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [',"evidence_to_add":[{"summary":"x"', ',"evidence_trail":{"evidence_analyzed":['],
+    ids=["state-field", "response-field"],
+)
+@pytest.mark.parametrize("cut", [False, True], ids=["uncut", "cut"])
+def test_a_rest_with_no_closing_brace_is_left_to_the_normalizer(repairs, rest, cut):
+    """The nested-JSON decode's repairs used to cut such a string at its last
+    ``}`` and recover STATE with no mark, no count, and in a cut response too."""
+    call = _tool_call(
+        {"agent_response": "x", "state_updates": json.dumps(STATE) + rest}
+    )
+    parsed = _parse_schema_tool_call(call, SCHEMA, cut=cut)
+    assert parsed.state_updates.model_fields_set == (set() if cut else set(STATE))
+    assert state_drop_of(parsed) is (StateDrop.WHOLE if cut else StateDrop.PARTIAL)
+    assert repairs() == ["string_dropped" if cut else "json_recovered"]
+
+
+def test_an_unapplied_only_object_drops_on_the_parse_path(repairs):
+    leaked = '{"outcome": "conversation"},"evidence_to_add":[{'
+    call = _tool_call({"agent_response": "x", "state_updates": leaked})
+    parsed = _parse_schema_tool_call(call, SCHEMA)
+    assert parsed.state_updates.model_fields_set == set()
+    assert state_drop_of(parsed) is StateDrop.WHOLE
+    assert repairs() == ["string_dropped"]
+
+
+def test_a_blank_decide_payload_never_raises_from_the_command_check():
+    assert SuggestedFollowUp(label="D", action_type="DECIDE", payload="   ")
+    with pytest.raises(ValidationError):  # the payload-scope check, not IndexError
+        SuggestedFollowUp(label="D", action_type="DECIDE", payload="")
+
+
+def test_a_lifted_blank_decide_payload_parses(repairs):
+    chip = {"label": "Decide", "action_type": "DECIDE", "payload": "   "}
+    leaked = json.dumps(STATE) + "," + json.dumps({"suggested_follow_ups": [chip]})[1:]
+    call = _tool_call({"agent_response": "x", "state_updates": leaked})
+    parsed = _parse_schema_tool_call(call, SCHEMA)
+    assert parsed.state_updates.model_fields_set == set(STATE)
+    assert [f.payload for f in parsed.suggested_follow_ups] == ["   "]
+    assert repairs() == ["json_recovered"]
 
 
 def test_the_forms_are_a_closed_set_each_reached():

@@ -1844,8 +1844,8 @@ class SuggestedFollowUp(NullTolerantModel):
         payload's first word is a known CLI tool, coerce the type to RUN so
         the click copies the command instead."""
         if self.action_type == "DECIDE" and self.payload:
-            payload_first_word = self.payload.strip().split()[0]
-            if payload_first_word in self._COMMAND_PREFIXES:
+            words = self.payload.split()
+            if words and words[0] in self._COMMAND_PREFIXES:
                 self.action_type = "RUN"
         return self
 

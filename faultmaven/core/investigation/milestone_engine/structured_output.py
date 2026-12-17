@@ -835,15 +835,12 @@ def _recover_leaked_parameter(content_obj: dict, schema_model: Any) -> Optional[
 
 
 def _recover_leaked_json(content_obj: dict, schema_model: Any) -> tuple:
-    """Recover a ``state_updates`` string that is a JSON object with the rest of
-    the response leaked after it, ``{STATE},"evidence_trail":{…},…}`` (#3249).
-
-    ``(STATE, rest_lost)`` when STATE is an object holding an applied state
-    field, else ``(None, False)``. A rest of ``,`` plus members that parse as
-    one object lifts each into *content_obj* when it is a response field the
-    arguments lack and that field takes, and into STATE when it is a state field
-    STATE lacks. *rest_lost*: a rest that does not lift could carry state.
-    """
+    """``(STATE, rest_lost)`` from a ``state_updates`` string that is a JSON object
+    holding an applied state field with the response leaked after it,
+    ``{STATE},"evidence_trail":{…},…}`` (#3249), else ``(None, False)``. A rest of
+    ``,`` plus members that parse as one object lifts each into *content_obj* (a
+    response field the arguments lack and its field takes) or STATE (a state field
+    it lacks). *rest_lost*: a rest that does not lift could carry state."""
     su = content_obj.get("state_updates")
     state_model = _state_model_of(schema_model)
     if not isinstance(su, str) or state_model is None:
@@ -858,8 +855,7 @@ def _recover_leaked_json(content_obj: dict, schema_model: Any) -> tuple:
     if not ok or not isinstance(state, dict) or not state.keys() & applied:
         return None, False
     rest = text[end:].lstrip()
-    ok, tail = _decode_whole_json("{" + rest[1:]) if rest[:1] == "," else (False, None)
-    lifts = ok and isinstance(tail, dict)
+    lifts, tail = _decode_whole_json("{" + rest[1:]) if rest[:1] == "," else (False, {})
     fields = schema_model.model_fields
     for k, v in tail.items() if lifts else ():
         if k != "state_updates" and k in fields:
@@ -996,8 +992,7 @@ STATE_UPDATES_DROP_FORMS = tuple(
 
 
 def _string_form(text: str) -> str:
-    """The structural form of a dropped ``state_updates`` string, one of
-    ``STATE_UPDATES_DROP_FORMS``: read from its shape alone."""
+    """The structural form of a dropped string, one of ``STATE_UPDATES_DROP_FORMS``."""
     match = _LEAKED_PARAMETER.match(text)
     if match is not None:
         nested = "<parameter" in match.group(2)
@@ -1212,7 +1207,10 @@ def _parse_nested_json(obj, schema_model):
     state_fields = state_model.model_fields if state_model is not None else {}
     out = {}
     for k, v in obj.items():
-        if k in fields:
+        if k == "state_updates" and isinstance(v, str):  # repaired only by
+            ok, decoded = _decode_whole_json(v)  # _normalize_state_updates
+            out[k] = _decode_against(decoded, fields[k].annotation) if ok else v
+        elif k in fields:
             out[k] = _decode_against(v, fields[k].annotation)
         elif k in state_fields:
             out[k] = _decode_against(v, state_fields[k].annotation)
