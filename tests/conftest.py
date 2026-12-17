@@ -113,8 +113,10 @@ from tests import offline_tiktoken  # noqa: E402
 
 offline_tiktoken.install()
 
-# ChromaDB clients a test opened, closed at its end (``tests/chroma_clients.py``).
-from tests import chroma_clients  # noqa: E402
+# ChromaDB clients a test opened, closed at its end (``tests/chroma_clients.py``),
+# and what a preset wrote to ``os.environ``, undone after each test
+# (``tests/preset_environment.py``).
+from tests import chroma_clients, preset_environment  # noqa: E402
 
 # ``--shard=K/N`` runs one slice of the selection (``tests/ci_shard.py``): CI
 # splits Test Standalone and Test Cloud across jobs with it. Registered here,
@@ -956,6 +958,9 @@ def clean_test_environment():
     # Pinned, not cleared: unset, the zero-config preset would supply DEBUG
     # (see ``TEST_LOG_LEVEL``, #1944).
     os.environ["LOG_LEVEL"] = TEST_LOG_LEVEL
+    # From here on, what a preset writes is undone after the test that ran it
+    # (``pytest_runtest_teardown``); what collection wrote is the baseline.
+    preset_environment.journal()
 
     yield
 
@@ -1951,6 +1956,20 @@ def pytest_runtest_protocol(item, nextitem):
         root.setLevel(level)
         structlog.configure(**structlog_config)
         logging_config._logger_config = singleton
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """Undo what a preset wrote to ``os.environ`` during the test, its setup
+    included, after every fixture's teardown (``tests/preset_environment.py``).
+    A hook, not a fixture: a fixture of any scope can build the settings, and
+    one set up partway through a narrower scope would be inside any snapshot a
+    fixture took, so restoring that snapshot would also undo what such a
+    fixture set on purpose."""
+    try:
+        return (yield)
+    finally:
+        preset_environment.undo()
 
 
 @pytest.hookimpl(hookwrapper=True)

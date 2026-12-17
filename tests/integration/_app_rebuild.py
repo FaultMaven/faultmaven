@@ -30,6 +30,13 @@ back.
 So the rebuilt module is handed back as an object and the previous one is
 restored. The caller keeps the app it asked for; nobody else is affected.
 
+The build also writes to ``os.environ``: building the settings applies a preset,
+which writes its defaults there (``CHAT_MODEL=llama2``, ...;
+``tests/preset_environment.py``). The OAuth modules rebuild at import, before
+any fixture's snapshot, so ``rebuild_app`` puts those variables back as it found
+them. It restores only those: a module first imported inside the build may set
+others at import, and it stays imported.
+
 ``rebuild_app`` leaves the environment to its caller. ``rebuild_app_under`` sets
 an environment for the build and puts it back after: the OAuth integration
 modules used to set theirs at import, where pytest's collection made it every
@@ -39,9 +46,12 @@ the same environment while they run asks for the ``oauth_environment`` fixture
 module's tests only.
 """
 
+import os
 import sys
 
 import pytest
+
+from tests import preset_environment
 
 #: Every app ``rebuild_app`` handed out, so the integration conftest can end
 #: their protection middleware's service after each test (they are served
@@ -61,6 +71,7 @@ def rebuild_app():
     built under, and to have cleared the settings singleton with
     ``reset_settings()`` so the rebuild reads it.
     """
+    environment = {name: os.environ.get(name) for name in preset_environment.names()}
     previous = sys.modules.pop("faultmaven.main", None)
     try:
         import faultmaven.main
@@ -71,6 +82,11 @@ def rebuild_app():
         _REBUILT_APPS.append(faultmaven.main.app)
         return faultmaven.main.app
     finally:
+        for name, value in environment.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         # Restore whatever was published before, including "nothing" — a caller
         # that ran before anything imported the app must not leave one behind.
         #
