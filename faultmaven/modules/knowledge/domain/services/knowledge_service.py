@@ -22,7 +22,6 @@ Key Improvements over Original:
 """
 
 import asyncio
-import bisect
 import logging
 import re
 import time
@@ -125,7 +124,7 @@ from faultmaven.utils.exception_name import (
 )
 from faultmaven.utils.line_endings import normalize_line_endings
 from faultmaven.utils.serialization import decode_json_blob, to_json_compatible
-from faultmaven.utils.text_fold import fold_text
+from faultmaven.utils.text_fold import fold_text, folded_span_in
 
 logger = logging.getLogger(__name__)
 
@@ -542,7 +541,7 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     head only when no token occurs at all, which is what a title-only match
     looks like. The match is found in ``fold_text(content)`` and the excerpt
     is cut around it in ``content``, whose offsets differ when ``İ`` lowers to
-    two characters (#3154) or the content is not in NFC (#3160).
+    two characters (#3154) or the fold changes more than case (#3160).
     """
     if not content or not query_tokens:
         return ""
@@ -570,17 +569,9 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
         return f"{excerpt}..." if len(content) > _EXCERPT_RADIUS * 2 else excerpt
 
     if lowered != content.lower():
-        # Content not in NFC: map the match by the folded length of each
-        # prefix, which never decreases. The start is the first prefix that
-        # reaches it; the end the LAST prefix within it, which keeps the
-        # combining marks after its last base character.
-        def folded_len(index: int) -> int:
-            return len(fold_text(content[:index]))
-
-        indices = range(len(content) + 1)
-        match_end = position + matched_len
-        position = bisect.bisect_left(indices, position, key=folded_len)
-        end_at = bisect.bisect_right(indices, match_end, key=folded_len) - 1
+        # The fold changed more than case (content not in NFC, or lowercase
+        # that NFC composes): ``folded_span_in`` maps the match in one pass.
+        position, end_at = folded_span_in(content, position, position + matched_len)
         matched_len = end_at - position
     elif len(lowered) > len(content):
         # The match indexes ``lowered``, and can hold the U+0307 of an ``İ``'s

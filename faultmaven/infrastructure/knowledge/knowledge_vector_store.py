@@ -1198,6 +1198,10 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         would have made a personal runbook's own identifiers permanently
         unprobeable, which is the flywheel's core case.
 
+        A keyword is looked up as the index's own ``_tokenize`` reads its text,
+        which can split one the raw query did not (NFC turns U+037E into ``;``):
+        it is seen when every one of its terms is, and ranked by its rarest.
+
         Without statistics, falls back to the shape patterns as before.
         """
         tokens = _TOKEN_SEPARATORS.split(query)
@@ -1214,10 +1218,10 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         if stats is not None:
 
             def rank(token: str) -> tuple:
-                term = fold_text(token)
-                seen = stats.document_frequency(term) > 0
+                terms = _tokenize(token) or [fold_text(token)]
+                seen = all(stats.document_frequency(term) > 0 for term in terms)
                 # Certain yield before speculative yield; rarest first within each.
-                return (0 if seen else 1, -stats.idf(term))
+                return (0 if seen else 1, -max(stats.idf(term) for term in terms))
 
             keywords.sort(key=rank)
             return keywords
@@ -1243,18 +1247,23 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
 
         Expressed as an ``$or`` over the case variants rather than a regex: the
         keyword is user input, and a regex would make its punctuation meaningful.
-        The variants are the cases of the keyword's NFC form, each in NFC and
-        NFD, the stored text's two usual forms, so ``résumé`` gates in a chunk
-        that spells it either way (#3160). The cases are taken in NFC because
-        ``title()`` capitalizes the letter after an NFD mark.
+        The keyword's own case variants come first, so a chunk holding it as
+        typed always gates in. Then come the cases of its NFC form, each in NFC
+        and NFD, the stored text's two usual forms, so ``résumé`` gates in a
+        chunk that spells it either way (#3160). Those cases are taken in NFC
+        because ``title()`` capitalizes the letter after an NFD mark.
         """
-        variants: List[str] = []
         word = unicodedata.normalize("NFC", keyword)
-        for case in (word, word.lower(), word.upper(), word.title()):
-            for form in ("NFC", "NFD"):
-                variant = unicodedata.normalize(form, case)
-                if variant not in variants:
-                    variants.append(variant)
+        variants = list(
+            dict.fromkeys(
+                [keyword, keyword.lower(), keyword.upper(), keyword.title()]
+                + [
+                    unicodedata.normalize(form, case)
+                    for case in (word, word.lower(), word.upper(), word.title())
+                    for form in ("NFC", "NFD")
+                ]
+            )
+        )
         if len(variants) == 1:
             return {"$contains": variants[0]}
         return {"$or": [{"$contains": v} for v in variants]}

@@ -35,13 +35,17 @@ NFD = unicodedata.normalize("NFD", "résumé")
         "ПРИВЕТ Ελληνικά 한국어 ゔ",
     ],
 )
-def test_ascii_and_nfc_text_fold_as_lower(text):
-    # Control: ``main``'s lowercasing, so its results are unchanged.
-    assert unicodedata.is_normalized("NFC", text)
+def test_text_whose_lowercase_is_nfc_folds_as_lower(text):
+    # Control: ``main``'s lowercasing, so its results are unchanged, and an NFC
+    # ``İ`` body still takes the excerpt's #3154 walk.
+    assert unicodedata.is_normalized("NFC", text.lower())
     assert fold_text(text) == text.lower()
 
 
-@pytest.mark.parametrize("query, content", [(NFC, NFD), (NFD, NFC)])
+@pytest.mark.parametrize(
+    "query, content",
+    [(NFC, NFD), (NFD, NFC), ("J\u030cOB", "ǰob"), ("ǰob", "J\u030cOB")],
+)
 def test_a_query_matches_the_other_form_as_it_matches_its_own(query, content):
     tokens = ks._tokenize(query)
     body = f"# Steps\nUpload the {content} file."
