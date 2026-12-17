@@ -1,12 +1,27 @@
-"""The environment variables building the settings can write.
+"""What building the settings writes to ``os.environ``, and undoing it.
 
-``ensure_preset_applied`` writes the chosen preset's defaults into
-``os.environ`` (``CONFIG_PRESET``, ``CHAT_PROVIDER=local``, ``CHAT_MODEL=llama2``,
-``LOCAL_LLM_URL``, ...), and a role's ``<ROLE>_PROVIDER`` / ``<ROLE>_MODEL`` pair
-is read from there. A test that builds the settings leaves them for the next
-one unless someone puts them back: ``tests/conftest.py`` per test and per
-module, ``tests/integration/_app_rebuild.py`` per rebuild.
+Building the settings applies a preset (``ensure_preset_applied``), which writes
+each of its defaults that is unset into ``os.environ``: ``CONFIG_PRESET``,
+``CHAT_PROVIDER=local``, ``CHAT_MODEL=llama2``, ``LOCAL_LLM_URL``, ... A model
+belongs to a role, not to a provider (#3436), so one left behind is sent to a
+later test's provider: a later ``CHAT_PROVIDER=openai`` sent ``llama2``.
+
+``journal`` wraps the two functions that write, so each write is recorded, and
+``undo`` removes each one whose value is still the one the preset wrote. The
+root conftest calls ``undo`` after every test. Only the preset's own writes are
+undone: a value a test or fixture set, at any scope, is left alone, except one
+set to the very value the preset had written there. So is a value the
+environment held when the journal began, though a test that hid it let the
+preset write it again: collection's own settings build leaves the ``local``
+preset's ``CONFIG_PRESET`` and others, and CI sets ``PROTECTION_ENABLED=false``,
+the preset's own value. Removing those would make a later test depend on which
+files its worker ran first.
 """
+
+import os
+
+_writes = []
+_baseline = None
 
 
 def names():
@@ -18,3 +33,37 @@ def names():
         f"{role}_{half}".upper() for role in LLM_ROLES for half in ("provider", "model")
     }
     return roles | {"CONFIG_PRESET"}.union(*(p.defaults for p in PRESETS.values()))
+
+
+def journal():
+    """Record every variable the preset functions add to ``os.environ``. The
+    settings build imports ``ensure_preset_applied`` at call time, and it calls
+    ``apply_preset_defaults`` through the module, so both see the wrappers."""
+    global _baseline
+    from faultmaven.config import presets
+
+    if _baseline is None:  # a session run in-process inside a test keeps the outer one
+        _baseline = dict(os.environ)
+    for attribute in ("ensure_preset_applied", "apply_preset_defaults"):
+        original = getattr(presets, attribute)
+        if getattr(original, "journaled", False):
+            continue
+
+        def journaled(*args, _original=original, **kwargs):
+            before = set(os.environ)
+            try:
+                return _original(*args, **kwargs)
+            finally:
+                _writes.extend((n, os.environ[n]) for n in set(os.environ) - before)
+
+        journaled.journaled = True
+        setattr(presets, attribute, journaled)
+
+
+def undo():
+    """Remove each recorded write whose value is still the one written, unless
+    the environment held that value when the journal began."""
+    while _writes:
+        name, value = _writes.pop()
+        if os.environ.get(name) == value != _baseline.get(name):
+            del os.environ[name]

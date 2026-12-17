@@ -103,7 +103,7 @@ def test_a_rebuild_leaves_the_presets_variables_as_it_found_them(monkeypatch):
 
 
 _SNAPSHOT = """
-NAMES = ("CHAT_PROVIDER", "CHAT_MODEL", "LOCAL_LLM_URL", "CONFIG_PRESET")
+NAMES = ("CHAT_PROVIDER", "CHAT_MODEL", "LOCAL_LLM_URL", "DEPLOYMENT_MODE", "SANITIZE_PII")
 BEFORE = {}
 """
 
@@ -115,6 +115,8 @@ import snapshot
 
 def test_records_the_environment():
     snapshot.BEFORE.update({name: os.environ.get(name) for name in snapshot.NAMES})
+    assert snapshot.BEFORE["CHAT_MODEL"] is None  # so a leftover would show
+    assert snapshot.BEFORE["SANITIZE_PII"] == "false"  # the child's baseline
 """
 
 _BUILD = """
@@ -124,8 +126,7 @@ from faultmaven.config.settings import get_settings, reset_settings
 
 
 def build_under_the_local_preset():
-    os.environ.pop("CHAT_PROVIDER", None)
-    os.environ.pop("CHAT_MODEL", None)
+    # Set on purpose, so left in place: the names checked are what it writes.
     os.environ["CONFIG_PRESET"] = "local"
     reset_settings()
     get_settings()
@@ -204,6 +205,47 @@ def test_the_next_test_in_its_module_finds_none_of_it():
     assert {name: os.environ.get(name) for name in snapshot.NAMES} == snapshot.BEFORE
 """
 
+_SET_ON_PURPOSE_PARTWAY = """
+import os
+
+import pytest
+
+from build import build_under_the_local_preset
+
+
+@pytest.fixture(scope="module")
+def cloud_mode():
+    os.environ["DEPLOYMENT_MODE"] = "cloud"
+    yield
+    del os.environ["DEPLOYMENT_MODE"]
+
+
+class TestFirstAsksPartway:
+    def test_builds_without_it(self):
+        build_under_the_local_preset()
+
+    def test_sets_it_up(self, cloud_mode):
+        assert os.environ["DEPLOYMENT_MODE"] == "cloud"
+
+
+def test_after_the_class_still_has_it(cloud_mode):
+    assert os.environ["DEPLOYMENT_MODE"] == "cloud"
+"""
+
+_HIDES_A_BASELINE_VALUE = """
+import os
+from unittest.mock import patch
+
+from build import build_under_the_local_preset
+
+
+def test_builds_with_the_environment_hidden():
+    # The preset writes SANITIZE_PII=false, the value the session began with.
+    with patch.dict(os.environ, clear=True):
+        build_under_the_local_preset()
+        assert os.environ["SANITIZE_PII"] == "false"
+"""
+
 _LAST = """
 import os
 
@@ -222,26 +264,34 @@ def test_finds_the_environment_it_started_with():
         (_CLASS_BUILD, 4),
         (_BUILD_THEN_MONKEYPATCH, 4),
         (_BUILD_AFTER_UNDO, 4),
+        (_SET_ON_PURPOSE_PARTWAY, 5),
+        (_HIDES_A_BASELINE_VALUE, 3),
     ],
     ids=[
         "a module-scoped build",
         "a class-scoped build",
         "a build, then monkeypatch",
         "a build after monkeypatch.undo()",
+        "a module fixture set up partway through a class",
+        "a preset value the session began with, hidden and written again",
     ],
 )
 def test_no_preset_write_outlives_its_scope(pytester, monkeypatch, writer, passed):
-    """Ways a settings build outlived the per-test restore. A module- or
-    class-scoped fixture runs before the snapshot is taken, so its writes
-    reached the tests after its scope. A test that set a written variable with
-    ``monkeypatch`` had the preset's value put back by that undo, after the
-    restore. And a test that undid its ``monkeypatch`` itself had cleared a
-    snapshot recorded there. Run in a child process with the root conftest
-    loaded, since a test cannot watch its own teardown."""
+    """What a preset writes is undone after the test that made the build,
+    whichever way it was made: in a module- or class-scoped fixture, which
+    runs before any per-test snapshot; before a ``monkeypatch.setenv`` of a
+    written name, whose undo puts the preset's value back; or after the test's
+    own ``monkeypatch.undo()``. A value a module fixture sets on purpose, first
+    set up partway through a class, stays for the module, and so does one the
+    session began with that equals the preset's (``SANITIZE_PII=false``, as CI
+    sets it), though a test hid it and the preset wrote it again. Run in a child
+    process with the root conftest loaded, since a test cannot watch its own
+    teardown."""
     monkeypatch.setenv(
         "PYTHONPATH",
         os.pathsep.join(filter(None, [str(REPO_ROOT), os.environ.get("PYTHONPATH")])),
     )
+    monkeypatch.setenv("SANITIZE_PII", "false")  # the child's baseline
     pytester.makepyfile(
         snapshot=_SNAPSHOT,
         build=_BUILD,
