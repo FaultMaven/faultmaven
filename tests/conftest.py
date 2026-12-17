@@ -113,8 +113,10 @@ from tests import offline_tiktoken  # noqa: E402
 
 offline_tiktoken.install()
 
-# ChromaDB clients a test opened, closed at its end (``tests/chroma_clients.py``).
-from tests import chroma_clients  # noqa: E402
+# ChromaDB clients a test opened, closed at its end (``tests/chroma_clients.py``),
+# and what building the settings writes to ``os.environ``, put back per module and
+# per test (``tests/preset_environment.py``).
+from tests import chroma_clients, preset_environment  # noqa: E402
 
 # ``--shard=K/N`` runs one slice of the selection (``tests/ci_shard.py``): CI
 # splits Test Standalone and Test Cloud across jobs with it. Registered here,
@@ -963,25 +965,35 @@ def clean_test_environment():
     # If restoration is needed, save original values before clearing
 
 
-@pytest.fixture(autouse=True)
-def _llm_role_pairs_are_per_test():
-    """Each test gets the ``<ROLE>_PROVIDER`` / ``<ROLE>_MODEL`` variables as
-    they stood before it, whatever it wrote to ``os.environ``. A model belongs
-    to a role, not to a provider (#3436), so one left behind is sent to the
-    next test's provider: the zero-config ``local`` preset writes
-    ``CHAT_MODEL=llama2``, and a later ``CHAT_PROVIDER=openai`` sent it."""
-    from faultmaven.config.settings import LLM_ROLES
-
-    names = [
-        f"{role}_{half}".upper() for role in LLM_ROLES for half in ("provider", "model")
-    ]
-    before = {name: os.environ.get(name) for name in names}
+@pytest.fixture(scope="module", autouse=True)
+def _preset_variables_are_per_module():
+    """Each module gets the variables building the settings writes
+    (``tests/preset_environment.py``) as they stood before it. A model belongs
+    to a role, not to a provider (#3436), so one left behind is sent to a later
+    test's provider: the ``local`` preset writes ``CHAT_MODEL=llama2``, and a
+    later ``CHAT_PROVIDER=openai`` sent it. A module-scoped fixture that builds
+    the settings runs before any per-test snapshot, so only a restore of this
+    scope, set up before it and torn down after it, puts those writes back."""
+    before = {name: os.environ.get(name) for name in preset_environment.names()}
     yield
     for name, value in before.items():
         if value is None:
             os.environ.pop(name, None)
         else:
             os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
+def _preset_variables_are_per_test(monkeypatch):
+    """The same, per test. The snapshot is recorded through ``monkeypatch``,
+    first, so its undo puts it back last: a test that builds the settings and
+    then sets one of these with ``monkeypatch`` has the preset's value recorded
+    as the one to restore, and that undo must not run after this restore."""
+    for name in preset_environment.names():
+        value = os.environ.get(name)
+        monkeypatch.setenv(name, value or "")
+        if value is None:
+            monkeypatch.delenv(name)
 
 
 @pytest.fixture(scope="session", autouse=True)

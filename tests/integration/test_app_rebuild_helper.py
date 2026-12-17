@@ -82,6 +82,130 @@ def test_rebuild_under_an_environment_builds_with_it_and_puts_it_back(monkeypatc
     assert get_settings().auth.oauth_enabled is False
 
 
+def test_a_rebuild_leaves_the_presets_variables_as_it_found_them(monkeypatch):
+    """Building the app applies a preset, which writes its defaults into
+    ``os.environ``: with no provider configured, ``CHAT_PROVIDER=local`` and
+    ``CHAT_MODEL=llama2``. A rebuild left them for every later test on its
+    worker, and a later ``CHAT_PROVIDER=openai`` test resolved ``llama2``. The
+    rebuild now puts them back."""
+    from tests import preset_environment
+    from tests.integration._app_rebuild import rebuild_app_under
+
+    for name in ("CHAT_PROVIDER", "CHAT_MODEL"):
+        monkeypatch.setenv(name, "")  # recorded, so the delete is undone
+        monkeypatch.delenv(name)
+    names = preset_environment.names()
+    before = {name: os.environ.get(name) for name in names}
+
+    rebuild_app_under({"SKIP_SERVICE_CHECKS": "true", "CONFIG_PRESET": "local"})
+
+    assert {name: os.environ.get(name) for name in names} == before
+
+
+_SNAPSHOT = """
+NAMES = ("CHAT_PROVIDER", "CHAT_MODEL", "LOCAL_LLM_URL", "CONFIG_PRESET")
+BEFORE = {}
+"""
+
+_FIRST = """
+import os
+
+import snapshot
+
+
+def test_records_the_environment():
+    snapshot.BEFORE.update({name: os.environ.get(name) for name in snapshot.NAMES})
+"""
+
+_BUILD = """
+import os
+
+from faultmaven.config.settings import get_settings, reset_settings
+
+
+def build_under_the_local_preset():
+    os.environ.pop("CHAT_PROVIDER", None)
+    os.environ.pop("CHAT_MODEL", None)
+    os.environ["CONFIG_PRESET"] = "local"
+    reset_settings()
+    get_settings()
+    reset_settings()
+    assert os.environ["CHAT_MODEL"] == "llama2"  # the preset wrote it
+"""
+
+_MODULE_BUILD = """
+import pytest
+
+from build import build_under_the_local_preset
+
+
+@pytest.fixture(scope="module", autouse=True)
+def settings_built_once():
+    build_under_the_local_preset()
+
+
+def test_runs_after_a_module_scoped_build():
+    pass
+"""
+
+_BUILD_THEN_MONKEYPATCH = """
+import os
+
+import snapshot
+from build import build_under_the_local_preset
+
+
+def test_sets_a_written_variable_after_the_build(monkeypatch):
+    build_under_the_local_preset()
+    monkeypatch.setenv("CHAT_MODEL", "chosen-by-the-test")
+
+
+def test_the_next_test_in_its_module_finds_none_of_it():
+    assert {name: os.environ.get(name) for name in snapshot.NAMES} == snapshot.BEFORE
+"""
+
+_LAST = """
+import os
+
+import snapshot
+
+
+def test_finds_the_environment_it_started_with():
+    assert {name: os.environ.get(name) for name in snapshot.NAMES} == snapshot.BEFORE
+"""
+
+
+@pytest.mark.parametrize(
+    ("writer", "passed"),
+    [(_MODULE_BUILD, 3), (_BUILD_THEN_MONKEYPATCH, 4)],
+    ids=["a module-scoped build", "a build, then monkeypatch"],
+)
+def test_no_preset_write_outlives_its_scope(pytester, monkeypatch, writer, passed):
+    """Two ways a settings build outlived the per-test restore: a module-scoped
+    fixture runs before the snapshot is taken, so its writes reach the next
+    module; and a test that sets a written variable with ``monkeypatch`` has
+    the preset's value restored by that undo, after the restore, so it reaches
+    the next test. Run in a child process with the root conftest loaded, since
+    a test cannot watch its own teardown."""
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        os.pathsep.join(filter(None, [str(REPO_ROOT), os.environ.get("PYTHONPATH")])),
+    )
+    pytester.makepyfile(
+        snapshot=_SNAPSHOT,
+        build=_BUILD,
+        test_a_first=_FIRST,
+        test_b_writer=writer,
+        test_c_last=_LAST,
+    )
+
+    result = pytester.runpytest_subprocess(
+        "-p", "no:cacheprovider", "-p", "tests.conftest", timeout=600
+    )
+
+    result.assert_outcomes(passed=passed)
+
+
 _OPTED_IN = """
 import os
 
