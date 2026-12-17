@@ -255,7 +255,7 @@ A command-line flag (`--password value`) is a key only when the word holding the
 
 - In a JSON or single-quoted array or a YAML flow sequence (`["CMD", "mysqladmin", "-pS3cret"]`), a client element, then elements joined by `,`, then each `-p<password>` element is read (#3180): the element's content after `-p`, blanks included; its exemptions (a port, a status word, a reference, exactly one unnested spaced expression) end at the element's end.
 - Over-redaction, accepted: prose such as `mysql, -pfoo`; a nested spaced expression.
-- **Named limits:** a list written one element per line and a YAML block list (`- mysqladmin` / `- -pS3cret`); `kubectl get -o yaml`, `-o json` and `docker inspect` write these, so their passwords stay in clear (#3180). A list inside a JSON string is read by the decoded levels.
+- A list written one element per line and a YAML block list (`- mysqladmin` / `- -pS3cret`), #3180: the rows of `test_list_regions_3180.py` are the specification (`test_a_list_over_lines_is_read_whole_once`, `test_a_negative_reads_as_main_reads_it`). A one-line list inside a JSON string is read by the decoded levels.
 - **Pinned by:** `test_a_list_or_quoted_value_is_read_to_its_end`, `test_a_list_reads_what_its_shell_form_reads`.
 
 #### The decoded levels

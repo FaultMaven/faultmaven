@@ -1,0 +1,266 @@
+"""#3180 PR 2a: a MySQL client's `-p` password in a list written one element
+per line, a YAML block list or a JSON array of strings over lines, is read by
+the argument-list rule (``_listed``). These rows are the specification
+``case-scoped-pii-redaction.md`` points to: negatives first, then the
+positives, then the costs, each pinned so a change is a decision."""
+
+from __future__ import annotations
+
+import json
+import random
+
+import pytest
+import yaml
+
+from faultmaven.infrastructure.security import secret_patterns
+from faultmaven.infrastructure.security.secret_patterns import (
+    ARGUMENT_LIST_PATTERNS,
+    SANITIZER_PATTERNS,
+    SECRET_PATTERNS,
+    find_redaction_spans,
+    redact_spans,
+)
+from faultmaven.modules.preprocessing.extractors import config_extractor
+from tests.unit.infrastructure.security.grammar_corpus import covered, failing_shapes
+from tests.unit.infrastructure.security.test_secret_patterns_1980 import _UNGATED
+
+pytestmark = [pytest.mark.unit, pytest.mark.security]
+
+SETS = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}
+
+#: Each read as main reads it: no other item or line break taken.
+NEGATIVES = [
+    ("steps:\n- mysql -uroot -pS3cret\n- echo done", ["S3cret"]),
+    ("- run `kubectl logs mysql -previous`\n- next", ["revious`"]),
+    ("- echo mysql, -pS3cret\n- x", ["S3cret"]),  # a client inside an item
+    ("- [mysql, -pS3cret]\n- x", ["S3cret"]),
+    ("- mysql\n- -p3306", []),
+    ("- grep\n- -pS3cret", []),
+    ('[\n "ls",\n "-pS3cret"\n]', []),
+    ("- mysql\n  - -pS3cret", []),  # another indentation
+    ("- mysql\n\n- -pS3cret", []),  # a blank line between
+    ("- mysql is the client\n- -pfoo is a flag", []),
+    ("- mysql\n- -p[REDACTED]", []),
+]
+POSITIVES = [
+    ("command:\n  - mysqladmin\n  - -uroot\n  - -pS3cret", ["S3cret"]),
+    ('[\n  "mysqladmin",\n  "-uroot",\n  "-pS3cret"\n]', ["S3cret"]),
+    ('"Cmd": ["mysql",\n "-uroot",\n "-pS3cret"],', ["S3cret"]),
+    ("args:\n  - mysql\n  - -h\n  - db\n  - -pS3cret\n", ["S3cret"]),
+    ("command:\r\n  - mysqladmin\r\n  - -uroot\r\n  - -pS3cret\r\n", ["S3cret"]),
+    ("- mysql\n- -pa,b", ["a,b"]),
+    ("- mysql\n- -pa]b", ["a]b"]),
+    ("- mysql\n- -pS3c}ret", ["S3c}ret"]),
+    ("- mysql\n- -pS3cret # pw", ["S3cret"]),
+    ("- mysql\n- '-pS3 cret'", ["S3 cret"]),
+    ('- mysql\n- "-pS3 #cret"', ["S3 #cret"]),
+    ("- mysql\n- a]b\n- -pQq7", ["Qq7"]),
+    ("- mysql\n- select a from t where b = '[1]'\n- -pQq7", ["Qq7"]),
+    ("- mysql\n- --init-command=SET x={a}\n- -pQq7", ["Qq7"]),
+    ("- mysql\n- -p3306,S3cret", ["3306,S3cret"]),
+    ("- mysql\n- -p<X>,S3cret", ["<X>,S3cret"]),
+    ("- mysql\n- -p${PW}]S3cret", ["${PW}]S3cret"]),
+    ("- MYSQL.EXE\n- -pS3cret", ["S3cret"]),
+    ("- mysql\n- 10.0.0.5\n- -pS3cret", ["S3cret"]),
+    # #3355: a line of two parses beside a list keeps its second reading.
+    ('mysql "x -pS3cret\n- mysql\n- -pQq7', ["S3cret", "Qq7"]),
+]
+#: Unread, as on main, or read as the one-line rule reads the same list.
+COSTS = [
+    ("command:\n- mysql\nargs:\n- -pS3cret", []),
+    ("- - mysql\n  - -pS3cret", []),
+    ("- mysql\n# c\n- -pS3cret", []),
+    ('{"x": "- mysql\\n- -pS3cret"}', []),
+    ("-\tmysql\n-\t-pS3cret", []),
+    ("- mysql\n- &pw -pS3cret", []),
+    ("- mysql\n- !!str -pS3cret", []),
+    ("- mysql\n- *alias\n- -pS3cret", []),
+    ('[\n "mysql",\n 1,\n "-pS3cret"\n]', []),
+    ("- mysql\n- -press enter", ["ress enter"]),
+    ("- mysqldump\n- -pretty print the output", ["retty print the output"]),
+    ("- run mysql\n- -pS3cret is wrong", ["S3cret is wrong"]),
+]
+
+
+def _main(text: str, patterns, monkeypatch) -> list:
+    with monkeypatch.context() as patched:
+        patched.setattr(secret_patterns, "_list_regions", lambda *_: [])
+        return find_redaction_spans(text, patterns)
+
+
+@pytest.mark.parametrize("text, values", NEGATIVES + POSITIVES + COSTS)
+@pytest.mark.parametrize("name", sorted(SETS))
+def test_a_list_over_lines_is_read_whole_once(text, values, name):
+    patterns = SETS[name]
+    spans = find_redaction_spans(text, patterns)
+    assert [
+        text[s.start : s.end] for s in spans if s.entity_type == "PASSWORD"
+    ] == values
+    assert failing_shapes(text, patterns, redact_spans) == []
+    if name == "sanitizer":
+        assert find_redaction_spans(text, _UNGATED) == spans
+
+
+@pytest.mark.parametrize("text, values", NEGATIVES)
+def test_a_negative_reads_as_main_reads_it(text, values, monkeypatch):
+    for patterns in SETS.values():
+        assert find_redaction_spans(text, patterns) == _main(
+            text, patterns, monkeypatch
+        )
+
+
+def test_a_client_glued_to_an_address_is_read_in_the_first_pass():
+    """The address masked, the client is a command word (#1980): the region
+    read reads the masked text too, so a second pass finds nothing more."""
+    text = "- 10.0.0.5mysql\n- -pS3cret"
+    spans = find_redaction_spans(text, SANITIZER_PATTERNS)
+    assert [text[s.start : s.end] for s in spans] == ["10.0.0.5", "S3cret"]
+    assert failing_shapes(text, SANITIZER_PATTERNS, redact_spans) == []
+
+
+# --- a seeded fuzz -------------------------------------------------------------
+
+_WORDS = [
+    "mysql", "mysqladmin", "/usr/bin/mysqldump", "MYSQL.EXE", "mariadb", "-uroot",
+    "-h", "db", "-p3306", "-p<X>", "-p[REDACTED]", "-pS3cret", "-pa,b", "-pa]b",
+    "-p${PW}", "-p", "--password=hunter2", "10.0.0.5", "10.0.0.5mysql", "token: x",
+    "password=a b", "AKIAIOSFODNN7EXAMPLE", "-pS3 cret", "it's", 'say "hi"', "a\\b",
+    "İ", "-p$(cat /x)", "x, -pA", "mysql, -pZ", "-p10.0.0.5", "a #b", "-pQ #r",
+]  # fmt: skip
+_AROUND = ["", "host: 10.0.0.5\n", "password: hunter2\n", "mysql -pW1x\n", "- x\n"]
+
+
+_SPELLINGS = (
+    lambda word: word,
+    lambda word: "'" + word.replace("'", "''") + "'",
+    lambda word: json.dumps(word, ensure_ascii=False),
+)
+
+
+def _block(rng: random.Random, words: list) -> str:
+    """``words`` as a block list, each item plain, `'` or `"` quoted."""
+    indent, end = rng.choice(["", "  ", "    "]), rng.choice(["\n", "\r\n"])
+    items = [
+        f"{indent}- {rng.choice(_SPELLINGS)(word)}{rng.choice(['', '', ' # note'])}"
+        for word in words
+    ]
+    return rng.choice(["", "command:" + end]) + end.join(items)
+
+
+def _array(rng: random.Random, words: list) -> str:
+    """``words`` as a JSON array, a line break before or after any comma."""
+    elements = [json.dumps(w, ensure_ascii=False) for w in words]
+    breaks = [rng.choice([", ", ",\n  ", "\n  , ", ",\n\n  "]) for _ in words]
+    body = "".join(e + b for e, b in zip(elements, breaks))[: -len(breaks[-1])]
+    return rng.choice(["", '"Cmd": ']) + "[" + rng.choice(["\n  ", ""]) + body + "\n]"
+
+
+def _fuzzed(seed: str, count: int) -> list:
+    rng = random.Random(seed)
+    texts = []
+    for _ in range(count):
+        words = [rng.choice(_WORDS) for _ in range(rng.randint(2, 6))]
+        lists = rng.choice([_block, _array])(rng, words)
+        texts.append(rng.choice(_AROUND) + lists + "\n" + rng.choice(_AROUND))
+    return texts
+
+
+def test_lists_over_lines_are_idempotent_gated_alike_and_never_part(monkeypatch):
+    """Each fuzzed list: idempotent in every replace shape, the gated scan
+    equal to the ungated one, every span main reads standing, no line break
+    added, and the region read never parting (no second reading asked)."""
+    parted, real = [], secret_patterns.find_redaction_spans
+
+    def asking(text, patterns, twice=None):
+        if patterns is ARGUMENT_LIST_PATTERNS:
+            twice = lambda: parted.append(text) or True  # noqa: E731
+        return real(text, patterns, twice)
+
+    monkeypatch.setattr(secret_patterns, "find_redaction_spans", asking)
+    faults, read = [], 0
+    for text in _fuzzed("3180-lists", 400):
+        for patterns in SETS.values():
+            spans = real(text, patterns)
+            main = _main(text, patterns, monkeypatch)
+            added = covered(spans) - covered(main)
+            read += bool(added)
+            if (
+                failing_shapes(text, patterns, redact_spans)
+                or not all(
+                    any(s.start <= m.start and m.end <= s.end for s in spans)
+                    for m in main
+                )
+                or any(text[i] in "\r\n" for i in added)
+            ):
+                faults.append(text)
+        if real(text, _UNGATED) != real(text, SANITIZER_PATTERNS):
+            faults.append(("gated", text))
+    assert faults == [] and parted == [], (faults[:3], parted[:3])
+    assert read > 50  # it reads lists, so agreeing is not agreeing on nothing
+
+
+# --- one pass, at any length ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- mysql\n" + "- -uroot\n" * 1998 + "- -pS3cret",
+        "[\n" + '"mysql",\n' + '"-uroot",\n' * 1998 + '"-pS3cret"\n]',
+        "- mysql\n- -pS3cret\n\n" * 2000,
+    ],
+)
+def test_two_thousand_items_are_read_in_one_pass(text, monkeypatch):
+    reads, real = [], secret_patterns.find_redaction_spans
+
+    def counted(text, patterns, twice=None):
+        reads.append(patterns is ARGUMENT_LIST_PATTERNS)
+        return real(text, patterns, twice)
+
+    monkeypatch.setattr(secret_patterns, "find_redaction_spans", counted)
+    spans = real(text, SECRET_PATTERNS)
+    assert [text[s.start : s.end] for s in spans] == ["S3cret"] * text.count("S3cret")
+    assert reads.count(True) == 1  # the raw read: nothing masked in an item
+
+
+# --- parity with the config extractor --------------------------------------------
+
+
+def _parity_texts() -> list:
+    rows = [t for t, _ in NEGATIVES + POSITIVES + COSTS]
+    rng = random.Random("3180-parity")
+    return rows + [
+        _block(rng, rng.choices(_WORDS, k=rng.randint(2, 6))) for _ in range(300)
+    ]
+
+
+def test_each_block_list_reads_as_the_config_extractor_reads_it():
+    """``ConfigExtractor._list_spans`` reads a parsed list as one JSON list
+    (the oracle): each block list region, parsed, gives the spans the region
+    read gives its `-p` items, item for item. An item that is no `-p` value
+    is the raw reading's (``_list_reads``)."""
+    extractor, compared, differ = config_extractor.StructuredConfigExtractor(), 0, []
+    for text in _parity_texts():
+        for region in secret_patterns._list_regions(text, SECRET_PATTERNS):
+            first, last = region[0][0], text.find("\n", region[-1][1])
+            lines = text[text.rfind("\n", 0, first) + 1 : last % (len(text) + 1)]
+            try:
+                items = yaml.safe_load(lines)
+            except yaml.YAMLError:
+                continue
+            if not isinstance(items, list) or any(
+                text[a:b] != item for (a, b), item in zip(region, items)
+            ):
+                continue  # a JSON array, or an item YAML decodes
+            spans = extractor._list_spans(items, config_extractor._Grammar(), {})
+            oracle = {k: v for k, v in spans.items() if items[k].startswith("-p")}
+            got: dict = {}
+            for s in secret_patterns._list_reads(text, text, [region]):
+                k = next(k for k, (a, b) in enumerate(region) if a <= s.start < b)
+                got[k] = got.get(k, ()) + (
+                    (s.start - region[k][0], s.end - region[k][0]),
+                )
+            compared += bool(oracle)
+            if got != oracle:
+                differ.append((text, got, oracle))
+    assert differ == [] and compared > 30, (differ[:3], compared)

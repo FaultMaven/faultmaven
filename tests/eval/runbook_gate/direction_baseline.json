@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "817a3be6194d68bca8464297046e285caf782957 fix(investigation): the silence sweep keeps a declared wall (#3413 follow-up) (#3415)",
+ "base": "2c65c1553d56e41516ada560fa5cfc525019043b fix(investigation): the closing line dates the gone check by the first one and claims no absence (#3382 PR-2) (#3453)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "56e923dcfec6f623d2a1af4ac3ee69cd019bad2c572e763a610a96e5b70e484e",
+ "gate_source": "5e17635dd85f0c84a3f1530dcec5c54b186131b0138a1ca33585985468ce5ab1",
  "per_context": {
   "atslash": {
    "16": 255,

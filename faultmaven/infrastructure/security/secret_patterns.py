@@ -6,6 +6,7 @@ import bisect
 import contextlib
 import dataclasses
 import itertools
+import json
 import re
 import string
 import threading
@@ -2471,6 +2472,10 @@ def find_redaction_spans(
     joined to the strict one, settled with both readers: the values of both
     parses are read, and every character the strict reading covers stays
     covered.
+
+    Last, a list written one element per line (#3180, ``_listed``) is read
+    by the argument-list rule alone, outside the two readings, and joined
+    over ``patterns``, so it only adds.
     """
     with decoding_kept():
         sets = _open_sets(patterns)
@@ -2480,10 +2485,11 @@ def find_redaction_spans(
         finally:
             parted, _KEPT.parted = _KEPT.parted, None
         if not parted:
-            return spans
+            return _listed(text, patterns, spans)
         if twice is not None and not twice():
             return None
-        return _joined(text, sets[1], spans, _reading(text, sets[0]))
+        spans = _joined(text, sets[1], spans, _reading(text, sets[0]))
+        return _listed(text, patterns, spans)
 
 
 #: Each pattern set's open sets (#3355), by the set's identity: the set with
@@ -2502,6 +2508,147 @@ def _open_sets(patterns: Sequence[RedactionPattern]) -> Any:
             sets = (opened, tuple(patterns) + tuple(t for t in twins if t))
         cached = _OPEN_SETS[id(patterns)] = (patterns, sets)
     return cached[1]
+
+
+#: A list written one element per line (#3180): a YAML block sequence's item,
+#: a scalar on one line, its content in group 2 (`"`), 3 (`'`) or 4 (plain,
+#: to a blank before `#`); and a JSON array of strings, its line breaks
+#: anywhere. Every item is read as a string of its content, as written.
+_ITEM_END = r"(?:[ \t]++(?:#[^\r\n]*+)?)?(?=\r?\n|\Z)"
+_BLOCK_ITEM = re.compile(
+    r"""([ \t]*+)-[ ]++(?:"((?:[^"\\\r\n]|\\[^\r\n])*+)"|'((?:[^'\r\n]|'')*+)'"""
+    r"""|((?![-?:](?:\s|\Z))[^\s"'\[\]{}#&*!|>%@`](?:\S|[ \t]++(?=[^\s#]))*+))"""
+    + _ITEM_END
+)
+_STRING = r'"(?:[^"\\\r\n]|\\[^\r\n])*+"'
+_STRINGS_LINE = re.compile(rf"(?:[ \t]*+(?:,|{_STRING}))*+[ \t]*+(?=\r?\n|\Z)")
+_ARRAY = re.compile(rf"\[\s*+{_STRING}(?:\s*+,\s*+{_STRING})*+\s*+,?\s*+\]")
+_ELEMENT = re.compile(_STRING)
+_LIST_SETS: Dict[int, Tuple[Sequence[RedactionPattern], Any]] = {}
+
+
+def _block_items(text: str, start: int) -> Tuple[List[Tuple[int, int]], int]:
+    """The run of block items at one indentation holding the line at
+    ``start``: each item's content, and where the run ends."""
+    first = _BLOCK_ITEM.match(text, start)
+    if first is None:
+        return [], start
+    above, below, at = [], [first], start
+    while at and (m := _BLOCK_ITEM.match(text, text.rfind("\n", 0, at - 1) + 1)):
+        if m.group(1) != first.group(1):
+            break
+        above.append(m)
+        at = m.start()
+    while (at := text.find("\n", below[-1].end()) + 1) and (
+        m := _BLOCK_ITEM.match(text, at)
+    ):
+        if m.group(1) != first.group(1):
+            break
+        below.append(m)
+    return [m.span(m.lastindex) for m in above[::-1] + below], below[-1].end()
+
+
+def _array_items(text: str, start: int) -> Tuple[List[Tuple[int, int]], int]:
+    """The JSON array of strings over lines holding the line at ``start``:
+    each element's content, and where it (or its run of lines) ends."""
+    top = start
+    while top and _STRINGS_LINE.match(text, above := text.rfind("\n", 0, top - 1) + 1):
+        top = above
+    for line in (top, text.rfind("\n", 0, max(top - 1, 0)) + 1):
+        end = text.find("\n", line) % (len(text) + 1)
+        at = text.find("[", line, end)
+        while at >= 0:
+            m = _ARRAY.match(text, at)
+            if m and m.end() > start and text.find("\n", at, m.end()) >= 0:
+                spans = [
+                    (e.start() + 1, e.end() - 1)
+                    for e in _ELEMENT.finditer(text, at + 1, m.end())
+                ]
+                return spans, m.end()
+            at = text.find("[", at + 1, end)
+    end = start
+    while m := _STRINGS_LINE.match(text, end):
+        end = text.find("\n", m.end()) + 1 or m.end()
+        if end == m.end():
+            break
+    return [], end
+
+
+def _list_regions(text: str, patterns: Sequence[RedactionPattern]) -> List[Any]:
+    """Each list over lines (``_BLOCK_ITEM``, ``_ARRAY``) holding a line where
+    ``patterns``' argument-list rule may match (its triggers on the trigger
+    view; every line where it has none), as its items' ``(start, end)``. A
+    line inside a list or run already built starts nothing: linear."""
+    cached = _LIST_SETS.get(id(patterns))
+    if cached is None or cached[0] is not patterns:
+        lists = [p for p in patterns if p.then and p.then.pattern == _LIST_NEXT_FLAG]
+        cached = _LIST_SETS[id(patterns)] = (patterns, lists)
+    if not cached[1] or "\n" not in text:
+        return []
+    if not all(p.triggers or p.hint for p in cached[1]):
+        hits: Iterable[int] = (m.end() for m in re.finditer("^", text, re.M))
+    else:
+        view = text.lower() if text.isascii() else _trigger_view(text)
+        hits = sorted(
+            {
+                m.start()
+                for p in cached[1]
+                for t in p.triggers
+                for m in re.finditer(re.escape(t), view)
+            }
+            | {m.start() for p in cached[1] if p.hint for m in p.hint.finditer(view)}
+        )
+    regions, done = [], 0
+    for hit in hits:
+        if hit < done:
+            continue
+        start = text.rfind("\n", 0, hit) + 1
+        block, block_end = _block_items(text, start)
+        array, array_end = _array_items(text, start)
+        regions += [items for items in (block, array) if len(items) > 1]
+        done = max(text.find("\n", hit) % (len(text) + 1) + 1, block_end, array_end)
+    return regions
+
+
+def _list_reads(text: str, source: str, regions: List[Any]) -> List[RedactionSpan]:
+    """What the argument-list rule reads in ``regions``, each written as one
+    JSON list of its items' content in ``source`` (``text``, or it masked),
+    all in one pass, joined by ``_BETWEEN``. The rule reads an element from
+    its `-p` to its end, so a read is its item's content after `-p`; one in
+    an item that is no `-p` value is the raw reading's to make."""
+    lines, starts, at = [], [], 0
+    for region in regions:
+        pieces = [json.dumps(source[a:b], ensure_ascii=False) for a, b in region]
+        for piece in pieces:  # ``at``: the character before it
+            starts.append(at + 1)
+            at += len(piece) + 2
+        lines.append("[" + ", ".join(pieces) + "]")
+        at += len(_BETWEEN)
+    items = [item for region in regions for item in region]
+    found = []
+    for span in (
+        find_redaction_spans(_BETWEEN.join(lines), ARGUMENT_LIST_PATTERNS) or ()
+    ):
+        a, b = items[bisect.bisect_right(starts, span.start) - 1]
+        if text.startswith("-p", a) and a + 2 < b:
+            found.append(RedactionSpan(a + 2, b, span.entity_type))
+    return found
+
+
+def _listed(
+    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
+) -> List[RedactionSpan]:
+    """``spans`` joined with what the argument-list rule reads in the lists
+    over lines (``_list_regions``), on ``text`` and, where it changes an
+    item, on ``text`` masked by ``spans``."""
+    regions = _list_regions(text, patterns)
+    if not regions:
+        return spans
+    found = _list_reads(text, text, regions)
+    masked = _masked(text, spans) if spans else text
+    if any(masked[a:b] != text[a:b] for region in regions for a, b in region):
+        found += _list_reads(text, masked, regions)  # a second pass's items
+    return _joined(text, patterns, spans, found) if found else spans
 
 
 def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionSpan]:
@@ -3235,8 +3382,13 @@ def read_units(text: str) -> int:
     the worst before the second view, over the shapes the linear-time test
     holds (``_HOSTILE`` in ``test_secret_patterns_1980.py``), each also read
     under a private key's header and with a reopened key on every line, and
-    over one span of many headers (#3212, #3229, #3272, #3311, #3276)."""
+    over one span of many headers (#3212, #3229, #3272, #3311, #3276, and
+    #3180 with its list shapes). A list over lines (``_listed``, #3180)
+    counts its items twice more, with their quotes and separators: read raw
+    and masked."""
     units = len(text) * (3 if _may_swallow(text) else 1)
+    regions = _list_regions(text, ARGUMENT_LIST_PATTERNS)
+    units += 2 * sum(b - a + 4 for region in regions for a, b in region)
     if '\\"' not in text:
         return units
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1
