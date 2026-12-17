@@ -67,7 +67,8 @@ Read as rates, never the numerator alone:
   can then still validate ``clean`` (fm#1753), so no outcome here shows it.
   It is approximate both ways: a filler ``string_dropped`` string (``"none"``)
   carried no update, and a missing or ``null`` value in a cut tool-input
-  response, which can have lost state, is counted ``absent_defaulted`` (#2811). An
+  response, which can have lost state, is counted ``absent_defaulted`` (#2811), as
+  is a ``json_recovered`` object whose lost rest marks it ``PARTIAL`` (#3249). An
   undecodable leaked value is not in that term (fm#1823): a leaked parameter
   whose VALUE its field neither takes as text nor can decode is still
   recovered, counted ``xml_recovered``, and the ladder resets that one field,
@@ -102,9 +103,9 @@ Read as rates, never the numerator alone:
   ``xml_recovered`` (the model's leaked single-parameter form,
   ``<parameter name="K">VALUE`` with no closer, recovered into the object, with
   any state field that leaked to the top level lifted back in),
-  ``json_recovered`` (a JSON object holding a state field, with the response's
-  other fields leaked after it inside the string, recovered with those fields
-  lifted back where the arguments lack them, #3249),
+  ``json_recovered`` (a JSON object holding an applied state field, with the
+  response's fields leaked after it, recovered with each lifted back where the
+  arguments lack it and its field takes it; a lost rest marks PARTIAL, #3249),
   ``non_object_dropped`` (a non-empty list, coerced to ``{}``: state LOST, and
   the turn no longer fails validation),
   ``string_dropped`` (any other non-blank string, or any string in a response

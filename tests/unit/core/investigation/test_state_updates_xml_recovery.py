@@ -942,12 +942,11 @@ _TEXT_FIRST_ROWS = [
         _su(final_summary_update=_DEEP),
         {"final_summary_update": _DEEP},
     ),
-    # #3249: the closed state object leads and the stray brace is a rest that
-    # does not parse, so the object is recovered and nothing is lifted.
+    # Out of scope, pinned unchanged: Pass 2 truncates at the stray brace itself.
     (
         "stray-brace-at-the-end",
         {"agent_response": "x", "state_updates": '{"final_summary_update":"S"}}'},
-        {"final_summary_update": "S"},
+        {"final_summary_update": None},
     ),
 ]
 

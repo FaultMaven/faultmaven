@@ -243,7 +243,7 @@ def _validate_with_degradation(content_obj, schema_model, *, pre_drop=None):
     at step 3, at the blanked-answer rung that drops them, and when
     *pre_drop* (``_normalize_state_updates``' marker) says they were lost
     before validation; ``PARTIAL`` when step 2 pruned a path under an applied
-    state field (not ``_UNAPPLIED_STATE_FIELDS``). ``WHOLE`` wins.
+    state field (not ``_UNAPPLIED_STATE_FIELDS``) or *pre_drop* is ``PARTIAL``. ``WHOLE`` wins.
     """
 
     def _record(outcome: str):
@@ -251,8 +251,8 @@ def _validate_with_degradation(content_obj, schema_model, *, pre_drop=None):
 
     def _exit(parsed, repairs, original_error, drop=None):
         parsed = _account_confidence(parsed, repairs, original_error)
-        if pre_drop is StateDrop.WHOLE:
-            drop = StateDrop.WHOLE
+        if pre_drop is StateDrop.WHOLE or drop is None:
+            drop = pre_drop or drop
         if drop is not None and "_state_drop" in getattr(
             type(parsed), "__private_attributes__", {}
         ):
@@ -834,46 +834,48 @@ def _recover_leaked_parameter(content_obj: dict, schema_model: Any) -> Optional[
     return result
 
 
-_JSON_DECODER = json.JSONDecoder(strict=False)
-
-
-def _recover_leaked_json(content_obj: dict, schema_model: Any) -> Optional[dict]:
+def _recover_leaked_json(content_obj: dict, schema_model: Any) -> tuple:
     """Recover a ``state_updates`` string that is a JSON object with the rest of
-    the response leaked after it (#3249).
+    the response leaked after it, ``{STATE},"evidence_trail":{…},…}`` (#3249).
 
-    ``claude-sonnet-5-5`` can write ``{STATE},"evidence_trail":{…},…}`` into
-    the string: the state object, closed, then the response's other top-level
-    fields. Returns STATE when it is an object holding a field of the
-    state-update model, else ``None`` (and leaves *content_obj* untouched). A
-    rest of ``,`` plus members that parse as one object lifts each member into
-    *content_obj* when it is a response field the arguments lack, and into
-    STATE when it is a state field STATE lacks; a key already present is never
-    overwritten. A rest that does not parse lifts nothing.
+    ``(STATE, rest_lost)`` when STATE is an object holding an applied state
+    field, else ``(None, False)``. A rest of ``,`` plus members that parse as
+    one object lifts each into *content_obj* when it is a response field the
+    arguments lack and that field takes, and into STATE when it is a state field
+    STATE lacks. *rest_lost*: a rest that does not lift could carry state.
     """
     su = content_obj.get("state_updates")
     state_model = _state_model_of(schema_model)
     if not isinstance(su, str) or state_model is None:
-        return None
+        return None, False
     text = su.strip()
     try:
-        state, end = _JSON_DECODER.raw_decode(text)
+        state, end = json.JSONDecoder(strict=False).raw_decode(text)
     except (json.JSONDecodeError, RecursionError):
-        return None
+        return None, False
     ok, state = _bounded(state)
-    if not ok or not isinstance(state, dict):
-        return None
-    if not state.keys() & state_model.model_fields.keys():
-        return None
+    applied = state_model.model_fields.keys() - _UNAPPLIED_STATE_FIELDS
+    if not ok or not isinstance(state, dict) or not state.keys() & applied:
+        return None, False
     rest = text[end:].lstrip()
     ok, tail = _decode_whole_json("{" + rest[1:]) if rest[:1] == "," else (False, None)
+    lifts = ok and isinstance(tail, dict)
     fields = schema_model.model_fields
-    for k, v in (tail.items() if ok and isinstance(tail, dict) else ()):
+    for k, v in tail.items() if lifts else ():
         if k != "state_updates" and k in fields:
-            if k not in content_obj:
-                content_obj[k] = _decode_against(v, fields[k].annotation)
+            v = _decode_against(v, fields[k].annotation)
+            try:  # lifted only where its field takes it, so it cannot fail the turn
+                schema_model.model_validate_json(json.dumps({**_TAKES, k: v}))
+            except ValidationError:
+                continue
+            content_obj.setdefault(k, v)
         elif k in state_model.model_fields and k not in state:
             state[k] = v
-    return _decode_against(state, state_model)
+    lost = not lifts and _could_carry_state(rest, schema_model)
+    return _decode_against(state, state_model), lost
+
+
+_TAKES = {"agent_response": "x", "state_updates": {}}
 
 
 def _normalize_state_updates(
@@ -886,15 +888,13 @@ def _normalize_state_updates(
     """Settle ``state_updates`` before validation; count every repair.
 
     A string that is the leaked parameter form (:func:`_recover_leaked_parameter`)
-    is recovered, with its leaked siblings lifted back in, and so is a JSON
-    object with the response's fields leaked after it
-    (:func:`_recover_leaked_json`), unless the provider reported the response
-    *cut* at ``max_tokens``: a cut value looks exactly like the real unclosed
-    form, so it is never recovered. Any other non-blank string, and any string
-    in a cut response (a blank one included), becomes ``{}`` so the schema
-    defaults apply, counted as ``string_dropped``, its warning naming the
-    string's structural ``form`` (:func:`_string_form`); a blank one is lost
-    state, and marked, only when *cut_may_truncate*. A non-empty
+    is recovered, with its leaked siblings lifted back in, as is a JSON object
+    with fields leaked after it (:func:`_recover_leaked_json`), unless the provider
+    reported the response *cut* at ``max_tokens``: a cut value looks exactly
+    like the real unclosed form, so it is never recovered. Any other non-blank
+    string, and any string in a cut response (a blank one included), becomes
+    ``{}`` so the schema defaults apply, counted as ``string_dropped`` (warned with its ``form``); a blank
+    one is lost state, and marked, only when *cut_may_truncate*. A non-empty
     list (including a string that decoded to one) becomes ``{}`` too, counted
     as ``non_object_dropped``, so it can never fail the turn. Both warn. A list is lost state, and so is
     a string that could have carried a state field: one holding ``{`` or an
@@ -913,12 +913,12 @@ def _normalize_state_updates(
     strictly is never partial, so its callers leave it false whatever *cut*
     says.
 
-    ``xml_recovered`` and ``json_recovered`` count a recovery, not a validated
-    body: validation comes after this and is counted on
-    ``faultmaven_schema_validation_total``.
+    ``xml_recovered`` and ``json_recovered`` count a recovery, not a validated body: validation comes
+    after this and is counted on ``faultmaven_schema_validation_total``.
 
     Returns the object with ``StateDrop.WHOLE`` when the value it replaced was
-    lost state, else ``None``; the caller passes it to the ladder (#2811).
+    lost state, ``PARTIAL`` when a recovered JSON object lost a rest that could
+    carry state (warned), else ``None``; the caller passes it to the ladder (#2811).
     """
     if not isinstance(content_obj, dict):
         return content_obj, None
@@ -926,32 +926,35 @@ def _normalize_state_updates(
     schema_name = getattr(schema_model, "__name__", str(schema_model))
     if isinstance(su, dict):
         return content_obj, None
+    rest_lost = False
     if isinstance(su, str) and (cut or su.strip()):
         recovered = None
         if not cut:
             recovered = _recover_leaked_parameter(content_obj, schema_model)
             repair = "xml_recovered"
             if recovered is None:
-                recovered = _recover_leaked_json(content_obj, schema_model)
+                recovered, rest_lost = _recover_leaked_json(content_obj, schema_model)
                 repair = "json_recovered"
-        if recovered is not None:
-            content_obj["state_updates"] = recovered
-            lost = False
-        else:
-            lost = cut_may_truncate or _could_carry_state(su, schema_model)
-            form = _string_form(su)
+        lost = recovered is None and (
+            cut_may_truncate or _could_carry_state(su, schema_model)
+        )
+        if recovered is None or rest_lost:
+            note = "coerced to {}, " + ("state lost" if lost else "no state field")
             logger.warning(
                 "structured_output_state_updates_dropped: state_updates for %s "
-                "arrived as a string in no recoverable form; coerced to {} (%s)",
+                "arrived as a string in no wholly recoverable form; %s",
                 schema_name,
-                "state lost" if lost else "no state field in it",
+                "object kept, state partly lost" if rest_lost else note,
                 extra={
                     "schema": schema_name,
                     "length": len(su),
                     "cut": cut,
-                    "form": form,
+                    "form": _string_form(su),
                 },
             )
+        if recovered is not None:
+            content_obj["state_updates"] = recovered
+        else:
             content_obj["state_updates"] = {}
             repair = "string_dropped"
     elif isinstance(su, list) and su:
@@ -973,7 +976,8 @@ def _normalize_state_updates(
         repair = "absent_defaulted"
         lost = cut_may_truncate and su is None
     schema_state_updates_repairs_total.labels(schema=schema_name, repair=repair).inc()
-    return content_obj, (StateDrop.WHOLE if lost else None)
+    drop = StateDrop.PARTIAL if rest_lost else None
+    return content_obj, (StateDrop.WHOLE if lost else drop)
 
 
 def _could_carry_state(text: str, schema_model: Any) -> bool:
@@ -984,16 +988,10 @@ def _could_carry_state(text: str, schema_model: Any) -> bool:
     return "{" in text or any(n in text for n in names - _UNAPPLIED_STATE_FIELDS)
 
 
-#: The structural forms a dropped ``state_updates`` string is logged as (#3249):
-#: never its content.
-STATE_UPDATES_DROP_FORMS = (
-    "leaked_parameter_nested",
-    "leaked_parameter_other",
-    "json_object_trailing_unparsed",
-    "json_non_object",
-    "json_unclosed",
-    "fenced",
-    "text",
+#: The structural forms a dropped ``state_updates`` string is logged as (#3249).
+STATE_UPDATES_DROP_FORMS = tuple(
+    "leaked_parameter_nested leaked_parameter_other json_object_trailing_unparsed"
+    " json_non_object json_unclosed fenced text".split()
 )
 
 
@@ -1010,7 +1008,7 @@ def _string_form(text: str) -> str:
     if stripped[:1] not in ("{", "[", '"'):
         return "text"
     try:
-        value, _ = _JSON_DECODER.raw_decode(stripped)
+        value, _ = json.JSONDecoder(strict=False).raw_decode(stripped)
     except (json.JSONDecodeError, RecursionError):
         return "json_unclosed"
     if isinstance(value, dict):

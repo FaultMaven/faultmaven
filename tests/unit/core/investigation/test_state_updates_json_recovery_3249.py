@@ -6,8 +6,9 @@ object, closed, then the response's other top-level fields, while the tool
 input itself holds only ``agent_response`` and ``state_updates``. The engine
 dropped the string as ``string_dropped`` and marked the turn's state lost. It
 is now recovered, counted ``json_recovered``, with those fields lifted back
-where the arguments lack them. Every other string drops as before, and the drop
-warning names its structural ``form``, never its content.
+where the arguments lack them and their field takes them. Every other string
+drops as before, and the drop warning names its structural ``form``, never its
+content; a rest it cannot lift that could carry state marks ``PARTIAL``.
 """
 
 import json
@@ -118,22 +119,76 @@ def test_a_key_already_present_is_never_overwritten():
         "suggested_follow_ups": FOLLOW_UPS,
         "state_updates": json.dumps(STATE) + "," + json.dumps(rest)[1:],
     }
-    state = _recover_leaked_json(body, SCHEMA)
+    state, rest_lost = _recover_leaked_json(body, SCHEMA)
     assert state == {**STATE, "missing_critical_data": ["gateway cert status"]}
+    assert rest_lost is False
     assert body["agent_response"] == "kept"
     assert body["suggested_follow_ups"] == FOLLOW_UPS
     assert "not_a_field" not in body
 
 
 @pytest.mark.parametrize(
-    "rest",
-    ["", "  ", ',"evidence_trail":{', " trailing prose", '}"x"'],
-    ids=["blank", "whitespace", "rest-unparsed", "prose-after", "stray-closer"],
+    "rest, rest_lost",
+    [
+        ("", False),
+        ("  ", False),
+        ("}", False),
+        (" trailing prose", False),
+        ('}"x"', False),
+        (',"evidence_trail":{', True),
+        (',"evidence_to_add":[{"summary":"x"}', True),
+        (FORM_A[len(json.dumps(STATE)) :] + "}", True),  # closed twice
+    ],
+    ids=[
+        "blank",
+        "whitespace",
+        "stray-brace",
+        "prose-after",
+        "stray-closer",
+        "rest-unparsed",
+        "state-field-unparsed",
+        "double-close",
+    ],
 )
-def test_a_rest_that_does_not_parse_keeps_the_state_and_lifts_nothing(rest):
+def test_a_rest_that_does_not_lift_keeps_the_state_marked_if_it_could_carry_one(
+    rest, rest_lost
+):
     body = {"agent_response": "x", "state_updates": json.dumps(STATE) + rest}
-    assert _recover_leaked_json(body, SCHEMA) == STATE
+    assert _recover_leaked_json(body, SCHEMA) == (STATE, rest_lost)
     assert set(body) == {"agent_response", "state_updates"}
+
+
+def test_a_lost_rest_marks_the_parse_partial_and_warns_its_form(repairs, caplog):
+    leaked = json.dumps(STATE) + ',"evidence_to_add":[{"summary":"x"}'
+    call = _tool_call({"agent_response": "Found it.", "state_updates": leaked})
+    with caplog.at_level(logging.WARNING, logger=so.logger.name):
+        parsed = _parse_schema_tool_call(call, SCHEMA)
+    assert parsed.state_updates.model_fields_set == set(STATE)
+    assert state_drop_of(parsed) is StateDrop.PARTIAL
+    assert repairs() == ["json_recovered"]
+    (warning,) = _drop_warnings(caplog)
+    assert warning.form == "json_object_trailing_unparsed"
+    assert "summary" not in warning.getMessage()
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("suggested_follow_ups", 5),
+        ("suggested_follow_ups", True),
+        ("suggested_follow_ups", {"a": 1}),
+        ("chat_data_blocks", 5),
+        ("chat_data_blocks", "x"),
+    ],
+)
+def test_a_leaked_field_its_field_rejects_is_left_out(repairs, field, value):
+    leaked = json.dumps(STATE) + "," + json.dumps({field: value})[1:]
+    call = _tool_call({"agent_response": "Found it.", "state_updates": leaked})
+    parsed = _parse_schema_tool_call(call, SCHEMA)
+    assert parsed.state_updates.model_fields_set == set(STATE)
+    assert getattr(parsed, field) is None
+    assert repairs() == ["json_recovered"]
+    assert state_drop_of(parsed) is None
 
 
 def test_a_cut_response_is_never_recovered(repairs, caplog):
@@ -170,6 +225,12 @@ NEGATIVES = [
         StateDrop.WHOLE,
     ),
     ('<parameter name="no_such_field">x', "leaked_parameter_other", None),
+    # An object with only unapplied state fields delivered nothing to recover.
+    (
+        '{"outcome": "conversation"},"evidence_to_add":[{',
+        "json_object_trailing_unparsed",
+        StateDrop.WHOLE,
+    ),
     ("none", "text", None),
 ]
 
