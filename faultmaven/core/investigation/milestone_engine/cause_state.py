@@ -24,7 +24,6 @@ from faultmaven.core.investigation.causal_graph.rcc import (
     synthesize_rcc_from_validated_root,
 )
 from faultmaven.core.investigation.cause_assurance import (
-    CauseAssuranceGrade,
     conclusion_overclaims,
     grade_cause_assurance,
 )
@@ -43,7 +42,7 @@ from faultmaven.core.investigation.verification_status import (
 from faultmaven.core.investigation.working_conclusion_generator import (
     is_early_stage_conclusion,
 )
-from faultmaven.modules.case.contracts import Case, CauseState
+from faultmaven.modules.case.contracts import Case, CauseAssuranceGrade, CauseState
 
 from .stage_gates import (
     _add_system_feedback,

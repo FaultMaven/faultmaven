@@ -1223,7 +1223,7 @@ class TestBuildProgressTransparencyVerificationStatus:
     def test_cause_assurance_carried_alongside_status(self):
         # #572: the persisted assurance grade rides the same surfacing object so
         # the frontend can label a lower-assurance conclusion.
-        from faultmaven.modules.case.domain.models.progress import CauseAssuranceGrade
+        from faultmaven.modules.case.contracts import CauseAssuranceGrade
 
         case = self._case("INSUFFICIENT_EVIDENCE")
         case.progress.cause_assurance = CauseAssuranceGrade.MECHANISTIC

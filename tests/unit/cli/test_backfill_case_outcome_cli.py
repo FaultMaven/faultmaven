@@ -497,14 +497,19 @@ async def test_2811_a_first_record_mints_its_finals(repository):
     assert _window(record, fix.action_id).final_at.at == "backfill"
 
 
+@pytest.mark.parametrize("shape, stamped", [(4, 4), (10, 10), (10, 11)])
 async def test_2811_a_shape_4_record_is_rewritten_at_the_current_shape(
-    repository, capsys
+    repository, capsys, shape, stamped
 ):
     """S2b-2a: a stored shape-4 record has no ``cause.contested_root_ids``;
-    the backfill's write folds it to shape 5 with the contested roots."""
+    the backfill's write folds it to shape 5 with the contested roots. #3216:
+    a shape-10 record, and a shape-11 record a shape-10 pod saved without
+    folding (it keeps the shape and drops the keys it does not know), have
+    no grade; the backfill writes it, and a re-run writes nothing."""
     from faultmaven.core.investigation.causal_graph.clusters import (
         mece_contested_root_ids,
     )
+    from faultmaven.core.investigation.cause_assurance import grade_cause_assurance
     from faultmaven.modules.case.contracts import CURRENT_OUTCOME_SHAPE
     from tests.unit.core.investigation.prompts.test_fix_verification_record_2811 import (
         _stored,
@@ -517,16 +522,24 @@ async def test_2811_a_shape_4_record_is_rewritten_at_the_current_shape(
     case = _built(_SPECIMEN)
     contested = sorted(mece_contested_root_ids(case))
     assert len(contested) == 3, "premise: a contest"
-    case.progress.outcome = _stored(case, 4)
+    record = _stored(case, shape)
+    case.progress.outcome = record.model_copy(update={"shape": stamped})
     await repository.save(case)
     stored = (await repository.get(case.case_id)).progress.outcome
-    assert (stored.shape, stored.cause.contested_root_ids) == (4, []), "premise"
+    assert (stored.shape, stored.cause.grade) == (stamped, None), "premise"
+    if shape == 4:
+        assert stored.cause.contested_root_ids == [], "premise"
 
     assert await _run(repository) == 0
     rewritten = (await repository.get(case.case_id)).progress.outcome
-    assert CURRENT_OUTCOME_SHAPE == 10
-    assert rewritten.shape == 10
+    assert CURRENT_OUTCOME_SHAPE == 11
+    assert rewritten.shape == 11
     assert rewritten.cause.contested_root_ids == contested
+    assert rewritten.cause.grade == grade_cause_assurance(case)
+    assert rewritten.accepted_mitigation_ids == []
+    capsys.readouterr()
+    assert await _run(repository) == 0
+    assert "Have one:     1 (left alone)" in capsys.readouterr().out
 
 
 async def test_3140_a_shape_6_record_takes_its_reported_turns(repository, capsys):
@@ -552,7 +565,7 @@ async def test_3140_a_shape_6_record_takes_its_reported_turns(repository, capsys
     assert (
         saved.progress.outcome.shape,
         saved.progress.outcome.reported_change_turns,
-    ) == (10, [5])
+    ) == (11, [5])
     capsys.readouterr()
     assert await _run(repository) == 0
     assert "Have one:     1 (left alone)" in capsys.readouterr().out
@@ -592,4 +605,4 @@ async def test_3039_a_shape_8_record_takes_its_attempts_reported_turn(
 
     assert await _run(repository) == 0
     saved = (await repository.get(case.case_id)).progress.outcome
-    assert (saved.shape, saved.attempts[-1].reported_in_turn) == (10, 4)
+    assert (saved.shape, saved.attempts[-1].reported_in_turn) == (11, 4)

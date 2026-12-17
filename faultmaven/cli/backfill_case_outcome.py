@@ -68,9 +68,10 @@ left alone, and its lease is not read. Under standalone the lease store lives
 in the API's own process, which this command cannot see: run it with the API
 idle there.
 
-A case needs a record when it has none, when its record is of an older shape,
-or when it is terminal and no terminal write folded the record it has
-(``needs_record``). Only such a case is written
+A case needs a record when it has none, when its record is of an older shape
+or holds no grade (a pod of an older release saved it), or when it is terminal
+and no terminal write folded the record it has (``needs_record``). Only such a
+case is written
 and every other case is left alone, so the command is idempotent: a run straight
 after a writing run (not ``--dry-run``) that exited 0 writes nothing. A run that
 skipped or failed cases leaves them for the next.
@@ -113,7 +114,7 @@ _SUMMARY = (
     "Compute the case outcome record once for every stored case that needs "
     "one, from the case as stored (#2615): a case without a record, a "
     "terminal case whose record no terminal write folded, or a record of an "
-    "older shape."
+    "older shape or that holds no grade (a pod of an older release saved it)."
 )
 
 #: The exit status of a run that skipped a case for work in flight.
@@ -133,11 +134,18 @@ class _Leave(Exception):
 
 def needs_record(case: Any) -> bool:
     """Whether the case needs its record computed: it has none, it is of an
-    older shape, or the case is terminal and no terminal write folded it."""
+    older shape or holds no grade (a current-shape record an older pod saved
+    without folding, which drops the fields it does not know, #3216), or the
+    case is terminal and no terminal write folded it."""
     from faultmaven.modules.case.contracts import CURRENT_OUTCOME_SHAPE
 
     record = case.progress.outcome
-    return record is None or record.shape < CURRENT_OUTCOME_SHAPE or _repairs(case)
+    return (
+        record is None
+        or record.shape < CURRENT_OUTCOME_SHAPE
+        or record.cause.grade is None
+        or _repairs(case)
+    )
 
 
 def _repairs(case: Any) -> bool:

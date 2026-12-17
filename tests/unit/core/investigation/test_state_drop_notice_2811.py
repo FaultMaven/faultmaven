@@ -692,6 +692,33 @@ def test_whole_wins_over_partial():
     assert parsed._state_drop is StateDrop.WHOLE
 
 
+def test_the_ladders_whole_wins_over_a_partial_pre_drop():
+    """#3249: a recovered JSON state that lost its rest arrives ``PARTIAL``; a
+    ladder that then drops the whole state reports ``WHOLE``."""
+    from faultmaven.core.investigation.schemas import StateDrop
+
+    class RejectingState(InvestigationResponse_Diagnosis.DiagnosisStateUpdate):
+        @model_validator(mode="after")
+        def _reject(self):
+            if any(j.content == "unplaceable" for j in self.journal_entries):
+                raise ValueError("rejected at state_updates")
+            return self
+
+    class Rejecting(InvestigationResponse_Diagnosis):
+        state_updates: RejectingState = Field(default_factory=RejectingState)
+
+    unplaceable = [{"entry_type": "finding", "content": "unplaceable"}]
+    parsed = so._validate_with_degradation(
+        {
+            "agent_response": MODEL_TEXT,
+            "state_updates": {"journal_entries": unplaceable},
+        },
+        Rejecting,
+        pre_drop=StateDrop.PARTIAL,
+    )
+    assert parsed._state_drop is StateDrop.WHOLE
+
+
 # ---------------------------------------------------------------------------
 # The record: the telemetry handoff.
 # ---------------------------------------------------------------------------

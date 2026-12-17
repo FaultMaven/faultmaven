@@ -533,10 +533,8 @@ def test_grounding_trace_silent_above_debug(caplog):
 
 
 def test_validated_root_without_verified_symptom_is_not_grounded():
-    from faultmaven.core.investigation.cause_assurance import (
-        CauseAssuranceGrade,
-        grade_cause_assurance,
-    )
+    from faultmaven.core.investigation.cause_assurance import grade_cause_assurance
+    from faultmaven.modules.case.contracts import CauseAssuranceGrade
 
     # The run-2 pathology: validated root, 0 hypotheses, symptom NOT verified.
     case = _case(
@@ -580,10 +578,8 @@ def test_grounded_but_symptom_unverified_stalled_is_insufficient_not_treatment_b
     # INSUFFICIENT_EVIDENCE and the handoff surfaces the real gap (verify the
     # symptom). This is the deliberate disposition shift the anchor introduces vs.
     # the pre-fix TREATMENT_BLOCKED/HEALTHY masking; pinned so it stays intentional.
-    from faultmaven.core.investigation.cause_assurance import (
-        CauseAssuranceGrade,
-        grade_cause_assurance,
-    )
+    from faultmaven.core.investigation.cause_assurance import grade_cause_assurance
+    from faultmaven.modules.case.contracts import CauseAssuranceGrade
 
     case = _case(
         grounded=True,
@@ -649,10 +645,8 @@ def test_mechanistic_root_is_grounded_in_flight():
     be grounded" over a case holding a validated root, to consumers that take the
     claim at face value.
     """
-    from faultmaven.core.investigation.cause_assurance import (
-        CauseAssuranceGrade,
-        grade_cause_assurance,
-    )
+    from faultmaven.core.investigation.cause_assurance import grade_cause_assurance
+    from faultmaven.modules.case.contracts import CauseAssuranceGrade
 
     case = _mechanistic_case(current_turn=15, turns_without_progress=7)
     assert grade_cause_assurance(case) == CauseAssuranceGrade.MECHANISTIC
@@ -747,7 +741,7 @@ def test_the_assurance_ladder_membership_is_pinned():
     The ladder has three rungs today and this pins that, so adding one forces a
     decision in ``_is_grounded`` rather than silently inheriting the default.
     """
-    from faultmaven.core.investigation.cause_assurance import CauseAssuranceGrade
+    from faultmaven.modules.case.contracts import CauseAssuranceGrade
 
     assert {g.name for g in CauseAssuranceGrade} == {
         "NO_ROOT",
