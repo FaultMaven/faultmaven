@@ -984,7 +984,6 @@ def _could_carry_state(text: str, schema_model: Any) -> bool:
     return "{" in text or any(n in text for n in names - _UNAPPLIED_STATE_FIELDS)
 
 
-#: The structural forms a dropped ``state_updates`` string is logged as (#3249).
 STATE_UPDATES_DROP_FORMS = tuple(
     "leaked_parameter_nested leaked_parameter_other json_object_trailing_unparsed"
     " json_non_object json_unclosed fenced text".split()
@@ -1194,7 +1193,7 @@ def _parse_nested_json(obj, schema_model):
     decoded (repairs included) and then parsed as an object. Each top-level key
     is decoded against the response field's annotation, else against the
     state-update model's field of that name (a leaked sibling, lifted
-    afterwards by :func:`_recover_leaked_parameter`), else left as is.
+    afterwards by :func:`_recover_leaked_parameter`), else left as is; but a ``state_updates`` string is decoded only when it parses whole, at any depth, and every other one is left to :func:`_normalize_state_updates`.
     """
     if isinstance(obj, str):
         ok, decoded = _decode_json_text(obj)
@@ -1207,9 +1206,9 @@ def _parse_nested_json(obj, schema_model):
     state_fields = state_model.model_fields if state_model is not None else {}
     out = {}
     for k, v in obj.items():
-        if k == "state_updates" and isinstance(v, str):  # repaired only by
-            ok, decoded = _decode_whole_json(v)  # _normalize_state_updates
-            out[k] = _decode_against(decoded, fields[k].annotation) if ok else v
+        if k == "state_updates" and isinstance(v, str):
+            ok, decoded = _decode_whole_json(v)
+            out[k] = _parse_nested_json({k: decoded}, schema_model)[k] if ok else v
         elif k in fields:
             out[k] = _decode_against(v, fields[k].annotation)
         elif k in state_fields:

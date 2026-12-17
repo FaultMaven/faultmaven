@@ -300,3 +300,35 @@ def test_a_lifted_blank_decide_payload_parses(repairs):
 
 def test_the_forms_are_a_closed_set_each_reached():
     assert {row[1] for row in NEGATIVES} == set(STATE_UPDATES_DROP_FORMS)
+
+
+ENCODED_TWICE = json.dumps(json.dumps(STATE) + ',"hypotheses_to_add":[{"statement":"h"')
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["uncut", "cut"])
+def test_no_repair_reaches_a_state_updates_string_encoded_twice(repairs, cut):
+    call = _tool_call({"agent_response": "x", "state_updates": ENCODED_TWICE})
+    parsed = _parse_schema_tool_call(call, SCHEMA, cut=cut)
+    assert parsed.state_updates.model_fields_set == (set() if cut else set(STATE))
+    assert state_drop_of(parsed) is (StateDrop.WHOLE if cut else StateDrop.PARTIAL)
+    assert repairs() == ["string_dropped" if cut else "json_recovered"]
+
+
+def test_a_cut_state_with_a_trailing_xml_closer_encoded_twice_drops(repairs):
+    leaked = json.dumps(
+        json.dumps({"milestones": STATE["milestones"]}) + "</parameter>"
+    )
+    call = _tool_call({"agent_response": "x", "state_updates": leaked})
+    parsed = _parse_schema_tool_call(call, SCHEMA, cut=True)
+    assert parsed.state_updates.model_fields_set == set()
+    assert state_drop_of(parsed) is StateDrop.WHOLE
+
+
+def test_a_whole_object_encoded_twice_is_still_decoded(repairs):
+    call = _tool_call(
+        {"agent_response": "x", "state_updates": json.dumps(json.dumps(STATE))}
+    )
+    parsed = _parse_schema_tool_call(call, SCHEMA)
+    assert parsed.state_updates.model_fields_set == set(STATE)
+    assert state_drop_of(parsed) is None
+    assert repairs() == []
