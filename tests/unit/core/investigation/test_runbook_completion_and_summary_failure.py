@@ -36,7 +36,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from faultmaven.core.investigation.cause_assurance import CauseAssuranceGrade
 from faultmaven.core.investigation.milestone_engine import runbook_creation
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.milestone_engine.regeneration import (
@@ -51,6 +50,7 @@ from faultmaven.modules.case.contracts import (
     Case,
     CaseState,
     CausalNode,
+    CauseAssuranceGrade,
     Evidence,
     EvidenceCategory,
     EvidenceSourceType,

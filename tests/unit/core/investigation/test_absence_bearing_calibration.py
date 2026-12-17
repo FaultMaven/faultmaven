@@ -41,7 +41,6 @@ from unittest.mock import patch
 import pytest
 
 from faultmaven.core.investigation.cause_assurance import (
-    CauseAssuranceGrade,
     cause_elimination_rows,
     confirm_root_from_resolution_absence,
     grade_cause_assurance,
@@ -53,6 +52,7 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     CausalEdge,
     CausalNode,
+    CauseAssuranceGrade,
     Evidence,
     EvidenceCategory,
     EvidenceSourceType,

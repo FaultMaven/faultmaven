@@ -13,14 +13,12 @@ import pytest
 
 from faultmaven.core.investigation.causal_graph.derivation import derive_node_states
 from faultmaven.core.investigation.causal_graph.queries import is_chain_root_validated
-from faultmaven.core.investigation.cause_assurance import (
-    CauseAssuranceGrade,
-    grade_cause_assurance,
-)
+from faultmaven.core.investigation.cause_assurance import grade_cause_assurance
 from faultmaven.modules.case.contracts import (
     Case,
     CausalEdge,
     CausalNode,
+    CauseAssuranceGrade,
     Evidence,
     EvidenceCategory,
     EvidenceSourceType,

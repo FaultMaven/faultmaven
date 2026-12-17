@@ -21,7 +21,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from faultmaven.core.investigation.cause_assurance import (
-    CauseAssuranceGrade,
     _graph_hooks,
     evidence_datum_key,
     grade_cause_assurance,
@@ -41,6 +40,7 @@ from faultmaven.core.investigation.exhaustion_thresholds import (
     WORK_GATE_MIN_HYPOTHESES,
 )
 from faultmaven.modules.case.contracts import (
+    CauseAssuranceGrade,
     NeedObtainability,
     NeedPurpose,
     ProblemStatus,

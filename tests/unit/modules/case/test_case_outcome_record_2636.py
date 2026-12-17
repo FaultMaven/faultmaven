@@ -32,6 +32,7 @@ from faultmaven.modules.case.contracts import (
     BindableRows,
     CaseOutcome,
     CaseState,
+    CauseAssuranceGrade,
     CauseOutcome,
     ClosureEligibility,
     ClosureOutcome,
@@ -125,6 +126,7 @@ PINNED: dict = {
         "latest_failed",
     ],
     UncitedKind: ["no_root", "cited", "no_citation"],
+    CauseAssuranceGrade: ["no_root", "mechanistic", "confirmed"],
     WritePoint: [
         "cycle",
         "replay",

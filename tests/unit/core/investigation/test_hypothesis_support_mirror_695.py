@@ -22,10 +22,7 @@ from faultmaven.core.investigation.causal_graph.ingestion import (
     mirror_hypothesis_support_to_root_nodes,
 )
 from faultmaven.core.investigation.causal_graph.rcc import link_llm_rcc_to_cause
-from faultmaven.core.investigation.cause_assurance import (
-    CauseAssuranceGrade,
-    grade_cause_assurance,
-)
+from faultmaven.core.investigation.cause_assurance import grade_cause_assurance
 from faultmaven.core.investigation.milestone_engine.chain_emission import (
     _apply_chain_emission,
 )
@@ -33,6 +30,7 @@ from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngin
 from faultmaven.modules.case.contracts import (
     Case,
     CausalNode,
+    CauseAssuranceGrade,
     ConfidenceLevel,
     Evidence,
     EvidenceCategory,

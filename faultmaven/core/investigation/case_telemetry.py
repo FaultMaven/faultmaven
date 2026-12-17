@@ -544,11 +544,11 @@ def _assessment(case: "Case") -> dict[str, Any]:
     0.067 ms/turn together on a 12-hypothesis / 40-evidence case, so the
     recompute is not worth a cache that could go stale.
     """
-    from faultmaven.core.investigation.cause_assurance import CauseAssuranceGrade
     from faultmaven.core.investigation.verification_status import (
         is_progress_stalled,
         work_gate_passed,
     )
+    from faultmaven.modules.case.contracts import CauseAssuranceGrade
     from faultmaven.modules.case.domain.models.progress import CauseState
 
     p = case.progress
