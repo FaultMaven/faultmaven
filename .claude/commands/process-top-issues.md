@@ -172,7 +172,7 @@ repo:
 ```bash
 R=FaultMaven/faultmaven; lanes="<the lead issue of each lane and each **Next** item you pick>"; xl="<the lanes this round gives a main red, a flake's fix and the P1 exposure lane>"; held="<the ready P0–P2 items no lane can take this round (on an open PR's or a root-candidate's seam) and those sharing a picked lane>"; now=$(date -u +%s)
 # gathered data that can grow reaches jq through files in $tmp (--slurpfile), never as an argument: Linux caps one argument at 128 KiB
-tmp=$(mktemp -d)
+tmp=$(mktemp -d) || { echo "health: no temp dir (a stop)"; exit 1; }; trap 'rm -rf "$tmp"' EXIT
 ago() { date -u -d "@$((now - $1 * 86400))" +%FT%TZ; }; lines() { gh api "repos/$R/issues/$1/comments" --paginate --jq '.[] | "\(.created_at) \(.body | split("\n")[0])"'; }
 # the newest two Queues, oldest first, so a rotated Queue still reads the round, the last proposal and the earlier counts
 q=$(gh issue list -R $R --label tracking --state all --search 'Queue in:title' --limit 100 --json number,title \
@@ -285,7 +285,6 @@ mp=$(gh pr list -R $R --state merged --search "merged:>=$since" --limit 300 --js
 jq -r --slurpfile mp "$tmp/mp" '$mp[0] as $mp | '"$cls"'[$mp[].body | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+#([0-9]+)")[0] | tonumber] as $m
   | [.[] | select(free and (.number | IN($m[]))) | "#\(.number)"] | "closable, closed by a PR merged since the last proposal: \(join(" ") | if . == "" then "none" end)"' <<<"$open"
 echo "since the last proposal: merged $(jq length <<<"$mp") · PRs opened $(gh pr list -R $R --state all --search "created:>=$since" --limit 300 --json number --jq length)"
-rm -r "$tmp"
 ```
 
 1. **Sort.**
