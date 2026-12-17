@@ -577,8 +577,9 @@ def reported_change_turns(case: "Case") -> list[int]:
 def executed_actions(record: Optional["CaseOutcome"], actions: list) -> list:
     """The actions that ran (#3140 S4c-2b): each accepted one whose
     ``action_id`` the record's attempts hold (every accepted SOLUTION), and
-    each accepted MITIGATION, which the record does not hold. With no
-    record, none: nothing records which fix ran."""
+    each accepted MITIGATION, read off ``actions``: the record holds their
+    ids from shape 11 (``accepted_mitigation_ids``), which this reads only
+    from #3216 S6b. With no record, none: nothing records which fix ran."""
     if record is None:
         return []
     tried = {a.action_id for a in record.attempts if a.action_id is not None}

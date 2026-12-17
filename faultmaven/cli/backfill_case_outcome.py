@@ -114,7 +114,7 @@ _SUMMARY = (
     "Compute the case outcome record once for every stored case that needs "
     "one, from the case as stored (#2615): a case without a record, a "
     "terminal case whose record no terminal write folded, or a record of an "
-    "older shape."
+    "older shape or that holds no grade (a pod of an older release saved it)."
 )
 
 #: The exit status of a run that skipped a case for work in flight.

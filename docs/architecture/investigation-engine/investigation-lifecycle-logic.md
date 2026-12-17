@@ -1260,7 +1260,9 @@ written*, as amended by #2811, ruled 2026-11-15):
   8 the report states no status at close; 8 -> 9, which adds an attempt's
   earlier report turn, `attempts[].reported_in_turn`, is the identity,
   #3039 R2: below shape 9 the closing line dates a fix registered by name at
-  its registration; 10 -> 11, which adds the cause's grade and overclaim,
+  its registration; 9 -> 10, which adds the problem's trailing run of
+  observations showing it gone, `problem.gone_run_turns`, derived at every
+  fold, is the identity, #3382; 10 -> 11, which adds the cause's grade and overclaim,
   `cause.grade` and `cause.overclaims`, and the accepted MITIGATION ids,
   `accepted_mitigation_ids`, None until a shape-11 fold writes them, is the
   identity, #3216: no reader reads them yet), and

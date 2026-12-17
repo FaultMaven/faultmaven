@@ -3,8 +3,8 @@ report and the names its two ignored imports carry.
 
 Contract 17 in ``.importlinter`` forbids the report's domain, directly or
 through other modules, the modules that derive a case's outcome, but for two
-declared sources of the assurance grade, which the record does not hold
-(ruling D4): the report's own import of ``cause_assurance`` (the
+declared sources of the assurance grade, which no reader reads off the
+record yet (ruling D4; #3216 S6b): the report's own import of ``cause_assurance`` (the
 ``_assurance_note``) and ``causal_map``'s (the causal map the report
 renders). ``lint-imports`` holds the contract KEPT; an ignored import hides
 every name it carries from it, so this test pins those names, and

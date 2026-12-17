@@ -257,8 +257,8 @@ DERIVATIONS: dict[str, str] = {
     "_cause_identified": _TT,
     "solution_licence_leg": _SG,
     # #3140 S4b-2: the cause's assurance grade and the overclaim beside it,
-    # which the record does not hold; the report and the UI adapter
-    # recompute them, declared sources (ruling of 2026-11-29).
+    # which no reader reads off the record yet (#3216 S6b); the report and
+    # the UI adapter recompute them, declared sources (ruling of 2026-11-29).
     "grade_cause_assurance": _CA,
     "conclusion_overclaims": _CA,
 }
