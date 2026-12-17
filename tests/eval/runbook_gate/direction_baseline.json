@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "2c65c1553d56e41516ada560fa5cfc525019043b fix(investigation): the closing line dates the gone check by the first one and claims no absence (#3382 PR-2) (#3453)",
+ "base": "2d2d63f290180f9ddbfbcf24f7b2d102cb64e5c4 fix(engine): recover a state_updates JSON object with the response fields leaked after it (#3456)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "5e17635dd85f0c84a3f1530dcec5c54b186131b0138a1ca33585985468ce5ab1",
+ "gate_source": "ccb0c27289e86c49d604b650b0c7ea8141da1db0822721eb8c570eebdc577594",
  "per_context": {
   "atslash": {
    "16": 255,

@@ -41,6 +41,9 @@ NEGATIVES = [
     ("- mysql\n\n- -pS3cret", []),  # a blank line between
     ("- mysql is the client\n- -pfoo is a flag", []),
     ("- mysql\n- -p[REDACTED]", []),
+    # A `-p` item going on to a deeper line is never read in part.
+    ("- mysql\n- -pS3cret\n  continued", []),
+    ("- mysql\n- -pS3cret\n\n  - continued", []),
 ]
 POSITIVES = [
     ("command:\n  - mysqladmin\n  - -uroot\n  - -pS3cret", ["S3cret"]),
@@ -62,6 +65,18 @@ POSITIVES = [
     ("- mysql\n- -p${PW}]S3cret", ["${PW}]S3cret"]),
     ("- MYSQL.EXE\n- -pS3cret", ["S3cret"]),
     ("- mysql\n- 10.0.0.5\n- -pS3cret", ["S3cret"]),
+    # An array's `[` under a blank or a list line; two arrays; an item that
+    # goes on, after the `-p` one; a no-break space; `\r` before a line end.
+    ('\n["mysql",\n "-pS3cret"]', ["S3cret"]),
+    (
+        'healthcheck:\n\n  test: ["CMD", "mysqladmin", "ping",\n  "-pS3cret"]',
+        ["S3cret"],
+    ),
+    ('["mysql",\n "-pA1"]\n\n["mysql",\n "-pB2"]', ["A1", "B2"]),
+    ('[\n "a",\r\r\n "mysql",\n "-pS3cret"\n]', ["S3cret"]),
+    ("- mysql\n- -pS3cret\n- x\n  continued", ["S3cret"]),
+    ("- mysql\n- -h\xa0db\n- -pS3cret", ["S3cret"]),
+    ("- mysql\n- -pS3cret\r", ["S3cret"]),
     # #3355: a line of two parses beside a list keeps its second reading.
     ('mysql "x -pS3cret\n- mysql\n- -pQq7', ["S3cret", "Qq7"]),
 ]
@@ -76,6 +91,12 @@ COSTS = [
     ("- mysql\n- !!str -pS3cret", []),
     ("- mysql\n- *alias\n- -pS3cret", []),
     ('[\n "mysql",\n 1,\n "-pS3cret"\n]', []),
+    # Named limits: lists over lines in other spellings; a `"` item going on;
+    # a text whose line breaks are lone `\r`.
+    ("['mysql',\n '-pS3cret']", []),
+    ("command: [mysqladmin, ping,\n  -pS3cret]", []),
+    ('- mysql\n- "-pS3\n  cret"', []),
+    ("command:\r  - mysql\r  - -pS3cret\r", []),
     ("- mysql\n- -press enter", ["ress enter"]),
     ("- mysqldump\n- -pretty print the output", ["retty print the output"]),
     ("- run mysql\n- -pS3cret is wrong", ["S3cret is wrong"]),
@@ -126,6 +147,7 @@ _WORDS = [
     "-p${PW}", "-p", "--password=hunter2", "10.0.0.5", "10.0.0.5mysql", "token: x",
     "password=a b", "AKIAIOSFODNN7EXAMPLE", "-pS3 cret", "it's", 'say "hi"', "a\\b",
     "İ", "-p$(cat /x)", "x, -pA", "mysql, -pZ", "-p10.0.0.5", "a #b", "-pQ #r",
+    "mysql,'x",
 ]  # fmt: skip
 _AROUND = ["", "host: 10.0.0.5\n", "password: hunter2\n", "mysql -pW1x\n", "- x\n"]
 
@@ -138,12 +160,15 @@ _SPELLINGS = (
 
 
 def _block(rng: random.Random, words: list) -> str:
-    """``words`` as a block list, each item plain, `'` or `"` quoted."""
-    indent, end = rng.choice(["", "  ", "    "]), rng.choice(["\n", "\r\n"])
+    """``words`` as a block list, each item plain, `'` or `"` quoted, and
+    one item at times going on to a deeper line."""
+    indent, end = rng.choice(["", "  ", "    "]), rng.choice(["\n", "\r\n", "\r\r\n"])
     items = [
         f"{indent}- {rng.choice(_SPELLINGS)(word)}{rng.choice(['', '', ' # note'])}"
         for word in words
     ]
+    if rng.random() < 0.2:
+        items.insert(rng.randrange(1, len(items) + 1), indent + "  goes on")
     return rng.choice(["", "command:" + end]) + end.join(items)
 
 
@@ -152,7 +177,14 @@ def _array(rng: random.Random, words: list) -> str:
     elements = [json.dumps(w, ensure_ascii=False) for w in words]
     breaks = [rng.choice([", ", ",\n  ", "\n  , ", ",\n\n  "]) for _ in words]
     body = "".join(e + b for e, b in zip(elements, breaks))[: -len(breaks[-1])]
-    return rng.choice(["", '"Cmd": ']) + "[" + rng.choice(["\n  ", ""]) + body + "\n]"
+    return (
+        rng.choice(["", "\n"])
+        + rng.choice(["", '"Cmd": '])
+        + "["
+        + rng.choice(["\n  ", ""])
+        + body
+        + "\n]"
+    )
 
 
 def _fuzzed(seed: str, count: int) -> list:
@@ -160,30 +192,38 @@ def _fuzzed(seed: str, count: int) -> list:
     texts = []
     for _ in range(count):
         words = [rng.choice(_WORDS) for _ in range(rng.randint(2, 6))]
-        lists = rng.choice([_block, _array])(rng, words)
+        lists = "\n\n".join(
+            rng.choice([_block, _array])(rng, words[: len(words) - n])
+            for n in range(rng.choice([1, 1, 2]))
+        )
         texts.append(rng.choice(_AROUND) + lists + "\n" + rng.choice(_AROUND))
     return texts
 
 
-def test_lists_over_lines_are_idempotent_gated_alike_and_never_part(monkeypatch):
+def test_lists_over_lines_are_idempotent_gated_alike_and_ask_twice(monkeypatch):
     """Each fuzzed list: idempotent in every replace shape, the gated scan
     equal to the ungated one, every span main reads standing, no line break
-    added, and the region read never parting (no second reading asked)."""
-    parted, real = [], secret_patterns.find_redaction_spans
+    added. Every region read is given the caller's ``twice``: a call asks it
+    at most once, reads as it would unasked where it is granted, and is None
+    exactly where it was asked and refused."""
+    given, real = [], secret_patterns.find_redaction_spans
 
     def asking(text, patterns, twice=None):
         if patterns is ARGUMENT_LIST_PATTERNS:
-            twice = lambda: parted.append(text) or True  # noqa: E731
+            given.append(twice is not None)
         return real(text, patterns, twice)
 
     monkeypatch.setattr(secret_patterns, "find_redaction_spans", asking)
-    faults, read = [], 0
+    faults, read, parted = [], 0, 0
     for text in _fuzzed("3180-lists", 400):
         for patterns in SETS.values():
-            spans = real(text, patterns)
+            spans, asked = real(text, patterns), []
             main = _main(text, patterns, monkeypatch)
             added = covered(spans) - covered(main)
             read += bool(added)
+            granted = real(text, patterns, lambda: asked.append(1) or True)
+            refused = real(text, patterns, lambda: False)
+            parted += bool(asked)
             if (
                 failing_shapes(text, patterns, redact_spans)
                 or not all(
@@ -191,12 +231,52 @@ def test_lists_over_lines_are_idempotent_gated_alike_and_never_part(monkeypatch)
                     for m in main
                 )
                 or any(text[i] in "\r\n" for i in added)
+                or granted != spans
+                or len(asked) > 1
+                or (refused is None) != bool(asked)
             ):
                 faults.append(text)
         if real(text, _UNGATED) != real(text, SANITIZER_PATTERNS):
             faults.append(("gated", text))
-    assert faults == [] and parted == [], (faults[:3], parted[:3])
-    assert read > 50  # it reads lists, so agreeing is not agreeing on nothing
+    assert faults == [] and all(given), faults[:3]
+    assert read > 50 and parted > 5  # it reads lists, and some part
+
+
+def test_the_region_reads_second_reading_asks_the_callers_twice():
+    """A list item opening a quote it never closes has two parses: the
+    region read's second reading is asked of ``twice`` as a direct one's is,
+    once a call in all, and a refusal leaves the text unread (None)."""
+    for text in ("- mysql,'x\n- -pS3cret", "mysql \"x -pA1\n- mysql,'x\n- -pS3cret"):
+        for grant in (False, True):
+            asked: list = []
+            spans = find_redaction_spans(
+                text, SECRET_PATTERNS, lambda: asked.append(1) or grant
+            )
+            assert asked == [1]
+            assert (
+                spans is None
+                if not grant
+                else "S3cret" in [text[s.start : s.end] for s in spans]
+            )
+
+
+@pytest.mark.parametrize(
+    "forced, values", [((0, None), ["A1", "B2"]), ((0, 1), []), ((9, 22), ["A1", "B2"])]
+)
+def test_a_nested_read_maps_only_to_the_items_it_touches(forced, values, monkeypatch):
+    """A nested span maps to the item holding its start, never through
+    index -1; one not inside one item closes every `-p` item it touches."""
+    text, real = "- mysql\n- -pA1\n- -pB2", secret_patterns.find_redaction_spans
+
+    def forcing(line, patterns, twice=None):
+        if patterns is not ARGUMENT_LIST_PATTERNS:
+            return real(line, patterns, twice)
+        return [
+            secret_patterns.RedactionSpan(forced[0], forced[1] or len(line), "PASSWORD")
+        ]
+
+    monkeypatch.setattr(secret_patterns, "find_redaction_spans", forcing)
+    assert [text[s.start : s.end] for s in real(text, SECRET_PATTERNS)] == values
 
 
 # --- one pass, at any length ------------------------------------------------------
@@ -255,7 +335,7 @@ def test_each_block_list_reads_as_the_config_extractor_reads_it():
             spans = extractor._list_spans(items, config_extractor._Grammar(), {})
             oracle = {k: v for k, v in spans.items() if items[k].startswith("-p")}
             got: dict = {}
-            for s in secret_patterns._list_reads(text, text, [region]):
+            for s in secret_patterns._list_reads(text, text, [region], lambda: True):
                 k = next(k for k, (a, b) in enumerate(region) if a <= s.start < b)
                 got[k] = got.get(k, ()) + (
                     (s.start - region[k][0], s.end - region[k][0]),

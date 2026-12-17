@@ -1,7 +1,7 @@
 {
  "accepted_losses": {},
  "accepted_not_idempotent": {},
- "base": "2c65c1553d56e41516ada560fa5cfc525019043b fix(investigation): the closing line dates the gone check by the first one and claims no absence (#3382 PR-2) (#3453)",
+ "base": "2d2d63f290180f9ddbfbcf24f7b2d102cb64e5c4 fix(engine): recover a state_updates JSON object with the response fields leaked after it (#3456)",
  "not_idempotent": {"sanitizer": {"0a145b87": ["marker"]}, "secret": {"0a145b87": ["marker"]}},
  "removed_rows": {},
  "spans": {
