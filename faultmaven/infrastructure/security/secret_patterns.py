@@ -2513,37 +2513,49 @@ def _open_sets(patterns: Sequence[RedactionPattern]) -> Any:
 
 #: A list written one element per line (#3180): a YAML block sequence's item,
 #: a scalar on one line, its content in group 2 (`"`), 3 (`'`) or 4 (plain,
-#: to a blank before `#`; a blank is a space or a tab, as YAML counts one);
-#: and a JSON array of strings, its line breaks anywhere. Every item is read
-#: as a string of its content, as written. A line ends before its `\r`s.
+#: to a blank before `#`; a blank is a space or a tab, as YAML counts one),
+#: holding none of YAML's other line breaks (`_BREAK`); and a JSON array of
+#: strings, its blanks JSON's own (`_JSON_BLANK`), so line breaks anywhere.
+#: Every item is read as a string of its content, as written. A line ends
+#: before its `\r`s.
+_BREAK = "\r\n\x85\u2028\u2029"
 _LINE_END = r"(?=\r*+(?:\n|\Z))"
-_ITEM_END = rf"(?:[ \t]++(?:#[^\r\n]*+)?)?{_LINE_END}"
+_ITEM_END = rf"(?:[ \t]++(?:#[^{_BREAK}]*+)?)?{_LINE_END}"
 _BLOCK_ITEM = re.compile(
-    r"""([ \t]*+)-[ ]++(?:"((?:[^"\\\r\n]|\\[^\r\n])*+)"|'((?:[^'\r\n]|'')*+)'"""
-    r"""|((?![-?:](?:[ \t\r\n]|\Z))[^ \t\r\n"'\[\]{}#&*!|>%@`]"""
-    r"""(?:[^ \t\r\n]|[ \t]++(?=[^ \t\r\n#]))*+))""" + _ITEM_END
+    rf"""([ \t]*+)-[ ]++(?:"((?:[^"\\{_BREAK}]|\\[^{_BREAK}])*+)"|'((?:[^'{_BREAK}]|'')*+)'"""
+    rf"""|((?![-?:](?:[ \t{_BREAK}]|\Z))[^ \t{_BREAK}"'\[\]{{}}#&*!|>%@`]"""
+    rf"""(?:[^ \t{_BREAK}]|[ \t]++(?=[^ \t{_BREAK}#]))*+))""" + _ITEM_END
 )
+_JSON_BLANK = r"[ \t\r\n]*+"
 _STRING = r'"(?:[^"\\\r\n]|\\[^\r\n])*+"'
-_STRINGS_LINE = re.compile(rf"(?:[ \t]*+(?:,|{_STRING}))*+[ \t]*+{_LINE_END}")
-#: The next line, past blank ones, that is no comment: an item's scalar goes
-#: on to it where it is deeper than the item's `-` (YAML reads `- x` there too).
-_GOES_ON = re.compile(r"(?:[ \t]*+\r*+\n)*+([ \t]*+)[^ \t\r\n#]")
-_ARRAY = re.compile(rf"\[\s*+{_STRING}(?:\s*+,\s*+{_STRING})*+\s*+,?\s*+\]")
+_STRINGS_LINE = re.compile(rf"(?:[ \t\r]*+(?:,|{_STRING}))*+[ \t\r]*+(?=\n|\Z)")
+#: The line after an item, past blank ones (`_goes_on`): its indentation, and
+#: group 2 where it is a comment or the end. No match: it is led by another of
+#: YAML's line breaks, so YAML could go on there.
+_AFTER_ITEM = re.compile(rf"(?:[ \t]*+\r*+\n)*+([ \t]*+)(?:(#|\Z)|[^ \t{_BREAK}])")
+_ARRAY = re.compile(
+    rf"\[{_JSON_BLANK}{_STRING}(?:{_JSON_BLANK},{_JSON_BLANK}{_STRING})*+"
+    rf"{_JSON_BLANK},?{_JSON_BLANK}\]"
+)
 _ELEMENT = re.compile(_STRING)
 _LIST_SETS: Dict[int, Tuple[Sequence[RedactionPattern], Any]] = {}
 
 
 def _goes_on(text: str, item: "re.Match[str]") -> bool:
-    """Whether ``item``'s next line is one its plain scalar goes on to."""
+    """Whether ``item`` is followed, past blank lines, by a deeper line that
+    is no comment, or by a line led by another of YAML's line breaks: YAML
+    could continue its scalar there, so the run ends before it."""
     at = text.find("\n", item.end()) + 1
-    line = at and _GOES_ON.match(text, at)
-    return bool(line) and len(line.group(1)) > len(item.group(1))
+    line = _AFTER_ITEM.match(text, at) if at else None
+    return bool(at) and (line is None or not line[2] and len(line[1]) > len(item[1]))
 
 
 def _block_items(text: str, start: int) -> Tuple[List[Tuple[int, int]], int]:
     """The run of block items at one indentation holding the line at
-    ``start``: each item's content, and where the run ends. An item that goes
-    on to a deeper line is never read in part: the run ends before it."""
+    ``start``: each item's content, and where the run ends. An item
+    followed, past blank lines, by a deeper line that is no comment, or one
+    led by another of YAML's line breaks, ends the run before it: an item is
+    never read in part."""
     first = _BLOCK_ITEM.match(text, start)
     if first is None or _goes_on(text, first):
         return [], start
@@ -2566,7 +2578,8 @@ def _array_items(text: str, start: int) -> Tuple[List[Tuple[int, int]], int]:
     """The JSON array of strings over lines holding the line at ``start``:
     each element's content, and where it (or its run of lines) ends. Its
     `[` is on that line or on the nearest line above it that is no line of
-    strings, commas and blanks."""
+    strings, commas and blanks; its blanks, and the climb's, are JSON's own
+    (space, tab, CR, LF)."""
     top = start
     while top and _STRINGS_LINE.match(text, above := text.rfind("\n", 0, top - 1) + 1):
         top = above

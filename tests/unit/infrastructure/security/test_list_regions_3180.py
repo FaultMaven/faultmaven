@@ -6,6 +6,7 @@ positives, then the costs, each pinned so a change is a decision."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 
@@ -41,9 +42,16 @@ NEGATIVES = [
     ("- mysql\n\n- -pS3cret", []),  # a blank line between
     ("- mysql is the client\n- -pfoo is a flag", []),
     ("- mysql\n- -p[REDACTED]", []),
-    # A `-p` item going on to a deeper line is never read in part.
+    # An item followed, past blank lines, by a deeper line that is no comment,
+    # or by a line led by another YAML line break, is never read in part.
     ("- mysql\n- -pS3cret\n  continued", []),
     ("- mysql\n- -pS3cret\n\n  - continued", []),
+    ("- mysql\n- -pS3cret\n\r  continued", []),
+    ("- mysql\n- -pS3cret\n \r \n  continued", []),
+    ("- mysql\n- -pS3cret\n\x85  continued", []),
+    ("- mysql\n- -pS3cret\n\u2028  continued", []),
+    ("- mysql\n- -pS3cret\n\u2029  continued", []),
+    ("- mysql\n- -pS3\u2028cret", []),
 ]
 POSITIVES = [
     ("command:\n  - mysqladmin\n  - -uroot\n  - -pS3cret", ["S3cret"]),
@@ -65,8 +73,9 @@ POSITIVES = [
     ("- mysql\n- -p${PW}]S3cret", ["${PW}]S3cret"]),
     ("- MYSQL.EXE\n- -pS3cret", ["S3cret"]),
     ("- mysql\n- 10.0.0.5\n- -pS3cret", ["S3cret"]),
-    # An array's `[` under a blank or a list line; two arrays; an item that
-    # goes on, after the `-p` one; a no-break space; `\r` before a line end.
+    # An array's `[` under a blank or a list line; two arrays; an item with a
+    # deeper line after it, after the `-p` one; a no-break space in a plain
+    # item; `\r` before a line end.
     ('\n["mysql",\n "-pS3cret"]', ["S3cret"]),
     (
         'healthcheck:\n\n  test: ["CMD", "mysqladmin", "ping",\n  "-pS3cret"]',
@@ -130,6 +139,35 @@ def test_a_negative_reads_as_main_reads_it(text, values, monkeypatch):
         )
 
 
+_UNGATED_SECRET = tuple(
+    dataclasses.replace(p, triggers=(), scope="text", hint=None)
+    for p in SECRET_PATTERNS
+)
+
+
+@pytest.mark.parametrize(
+    "blank", ["\xa0", "\x0c", "\x0b", "\u3000", "\x1c", "\x85", "\u2028", "\r", "\t"]
+)
+def test_an_array_and_the_climb_to_its_opener_take_the_same_blanks(blank):
+    """Any blank between an array's `[` and the trigger's line: the array
+    read takes JSON's own blanks, as the climb to its `[` does, so the gated
+    scan reads it as the ungated one does, in both sets."""
+    for text in (
+        f'[\n{blank}"a",\n "mysql",\n "-pS3cret"]',
+        f'[{blank}\n "mysql",\n "-pS3cret"]',
+        f'["a",{blank}"b",\n "mysql",\n "-pS3cret"]',
+        f'test: ["CMD",\n "x",{blank}\n "mysqladmin",\n "-pS3cret"]',
+        f'[\n "a"{blank},\n "mysql", "-pS3cret"\n]',
+    ):
+        for gated, ungated in (
+            (SANITIZER_PATTERNS, _UNGATED),
+            (SECRET_PATTERNS, _UNGATED_SECRET),
+        ):
+            assert find_redaction_spans(text, gated) == find_redaction_spans(
+                text, ungated
+            ), text
+
+
 def test_a_client_glued_to_an_address_is_read_in_the_first_pass():
     """The address masked, the client is a command word (#1980): the region
     read reads the masked text too, so a second pass finds nothing more."""
@@ -161,7 +199,7 @@ _SPELLINGS = (
 
 def _block(rng: random.Random, words: list) -> str:
     """``words`` as a block list, each item plain, `'` or `"` quoted, and
-    one item at times going on to a deeper line."""
+    at times a deeper line after one item."""
     indent, end = rng.choice(["", "  ", "    "]), rng.choice(["\n", "\r\n", "\r\r\n"])
     items = [
         f"{indent}- {rng.choice(_SPELLINGS)(word)}{rng.choice(['', '', ' # note'])}"
