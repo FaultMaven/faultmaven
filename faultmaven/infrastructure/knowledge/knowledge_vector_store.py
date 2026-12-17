@@ -1254,16 +1254,10 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         because ``title()`` capitalizes the letter after an NFD mark.
         """
         word = unicodedata.normalize("NFC", keyword)
-        variants = list(
-            dict.fromkeys(
-                [keyword, keyword.lower(), keyword.upper(), keyword.title()]
-                + [
-                    unicodedata.normalize(form, case)
-                    for case in (word, word.lower(), word.upper(), word.title())
-                    for form in ("NFC", "NFD")
-                ]
-            )
-        )
+        cases = [keyword, keyword.lower(), keyword.upper(), keyword.title()]
+        nfc_cases = (word, word.lower(), word.upper(), word.title())
+        forms = [unicodedata.normalize(f, c) for c in nfc_cases for f in ("NFC", "NFD")]
+        variants = list(dict.fromkeys(cases + forms))
         if len(variants) == 1:
             return {"$contains": variants[0]}
         return {"$or": [{"$contains": v} for v in variants]}

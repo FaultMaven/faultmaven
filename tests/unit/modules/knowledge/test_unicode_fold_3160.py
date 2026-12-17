@@ -107,3 +107,17 @@ async def test_the_snippet_line_test_matches_an_nfd_word():
 
     assert (result["line_start"], result["line_end"]) == (3, 5)
     assert result["relevance_score"] == 1.0
+
+
+@pytest.mark.parametrize("query", [NFC, NFD])
+def test_a_document_holding_a_long_mark_run_still_matches_both_forms(query):
+    # 40 non-starters pass through the fold as typed; the rest is folded. NFD
+    # matching NFD is the control a whole-document fallback to lowercase fails.
+    content = f"Upload the {NFD} file. Noise x" + "\u0301\u0316" * 20 + " end."
+
+    score = ks._score_text_match(ks._tokenize(query), "Upload guide", content)
+
+    assert score == ks._score_text_match(
+        ks._tokenize(query), "Upload guide", f"Upload the {NFC} file."
+    )
+    assert score > 0
