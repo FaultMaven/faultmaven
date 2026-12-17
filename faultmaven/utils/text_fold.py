@@ -26,16 +26,16 @@ def fold_text(text: str) -> str:
 
 @functools.cache
 def _blocks() -> "re.Pattern[str]":
-    """Runs of at least 64 characters, each ending before a
-    character the fold never joins to what precedes it, so a text folds as its
-    runs do. A character joins when its decomposition, or that of its folded
-    lowercase, starts with a combining mark or a character NFC composes onto the
-    one before it (the Hangul vowel and final jamo, some Indic vowel signs)."""
+    """Runs of at least 64 characters but the last, each ending before a
+    character the fold never joins to what precedes it, so the fold's length is
+    the sum of its runs'. A character joins when its decomposition, or that of
+    its folded lowercase, starts with a combining mark or a canonical (untagged)
+    composition second: the Hangul vowel and final jamo, some Indic vowel signs."""
     seconds = {chr(c) for c in [*range(0x1161, 0x1176), *range(0x11A8, 0x11C3)]}
     for char in map(chr, range(0x30000)):
-        parts = unicodedata.decomposition(char).split()
-        if len(parts) == 2 and unicodedata.normalize("NFC", char) == char:
-            if not unicodedata.combining(second := chr(int(parts[1], 16))):
+        pair = re.fullmatch(r"(\w+) (\w+)", unicodedata.decomposition(char))
+        if pair and unicodedata.normalize("NFC", char) == char:
+            if not unicodedata.combining(second := chr(int(pair[2], 16))):
                 seconds.add(second)
 
     def joins(text: str) -> bool:
@@ -70,7 +70,8 @@ def folded_span_in(text: str, start: int, end: int) -> Tuple[int, int]:
     characters, its end the LAST whose prefix folds to at most ``end``, which
     keeps the combining marks after the span's last base character. One pass
     folds the text run by run; only a run holding an end is searched by prefix,
-    and a run is short unless the text repeats combining marks."""
+    and a run is long only where the text repeats combining marks or Hangul
+    vowel and final jamo."""
     folded_at, span_start = 0, -1
     for run in _blocks().finditer(text):
         piece = run.group()

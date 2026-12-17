@@ -73,10 +73,19 @@ def test_the_span_mapping_agrees_with_the_prefix_search():
             )
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        unicodedata.normalize("NFD", "é") * 20000 + " résumé",
+        # Precomposed letters and kana are no composition's second (#3459).
+        unicodedata.normalize("NFD", "my résumé ") + "é" * 40000,
+        unicodedata.normalize("NFD", "my résumé ") + "ア" * 40000,
+    ],
+    ids=["nfd-run-before", "nfc-letters-after", "kana-after"],
+)
 def test_the_span_mapping_folds_each_character_a_bounded_number_of_times(
-    monkeypatch,
+    monkeypatch, text
 ):
-    text = unicodedata.normalize("NFD", "é") * 20000 + " résumé"
     start = fold_text(text).index("résumé")
     folded: list[int] = []
 
@@ -86,5 +95,5 @@ def test_the_span_mapping_folds_each_character_a_bounded_number_of_times(
 
     monkeypatch.setattr(text_fold, "fold_text", counting_fold)
 
-    assert folded_span_in(text, start, start + 6) == (len(text) - 6, len(text))
+    assert folded_span_in(text, start, start + 6) == _oracle(text, start, start + 6)
     assert sum(folded) < 3 * len(text)
