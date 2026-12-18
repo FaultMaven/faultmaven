@@ -330,9 +330,9 @@ def test_a_kinded_windows_pair_ignores_an_unrelated_fallen_roots_row():
 
 
 def test_a_recheck_of_a_row_the_target_cites_forms_its_pair():
-    """Amendment 4: the targets' lineage reaches the pair through
-    ``cited_by(own)``: B's verdict cites a row nothing links, re-checked gone
-    at 11 with the problem present at 12."""
+    """Amendment 4: a row the target cites reaches the pair through
+    ``cited_by(own)``, linked to nothing: B's verdict cites a row nothing
+    links, re-checked gone at 11 with the problem present at 12."""
     why = cited._row("why_b", cited._CAUSAL, 9, "the worker pool was never recycled")
     case, b, hyp_b, _rows = cited._kinded_a_fell_older_b_stands(b_cites=[why])
     case.evidence.append(why)
