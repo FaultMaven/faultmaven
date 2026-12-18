@@ -4,9 +4,9 @@ INV-28, §3.5 frontend read-time labeling).
 ``RootCauseSummary`` exposes ``cause_assurance`` and ``cause_overclaim`` so a
 frontend can label a lower-assurance conclusion instead of presenting every
 resolved cause at equal certainty. Like the report's ``_assurance_note``, the
-adapter RECOMPUTES the grade from the causal graph — terminal cases never
-recompute the persisted progress field, and a blob persisted before the field
-existed defaults to NO_ROOT — so these fixtures build the graph shape per grade.
+adapter reads the grade off the terminal outcome record (``cause.grade``,
+#3216 S6b), not the persisted progress field, so these fixtures build the graph
+shape per grade and fold the record over it, as the RESOLVED write does.
 
 Mechanical / LLM-agnostic: the grade is decided by graph state, asserted directly.
 """
@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from faultmaven.core.investigation.outcome import record_case_outcome
+from faultmaven.modules.case.contracts import WritePoint
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.causal import (
     CausalNode,
@@ -128,6 +130,7 @@ def _resolved_case(
     object.__setattr__(case, "resolved_at", terminal_at)
     object.__setattr__(case, "closed_at", terminal_at)
     object.__setattr__(case, "closure_reason", "closed_insufficient_evidence")
+    assert record_case_outcome(case, at=WritePoint.RESOLVED), "the terminal fold"
     return case
 
 
@@ -163,9 +166,9 @@ def test_verified_claim_over_unconfirmed_root_flags_overclaim():
     assert response.root_cause.cause_overclaim is True
 
 
-def test_grade_recomputed_ignoring_stale_persisted_no_root_default():
-    # Blob predates the persisted grade (NO_ROOT default) but the graph carries a
-    # confirmed root: the payload must follow the graph, not the stale field.
+def test_grade_read_from_the_record_ignoring_stale_persisted_no_root_default():
+    # The progress field holds its NO_ROOT default but the record holds the
+    # confirmed root's grade: the payload follows the record, not the field.
     case = _resolved_case(with_root=True, confirmed=True)
     assert case.progress.cause_assurance.value == "no_root"
     response = transform_case_for_ui(case)

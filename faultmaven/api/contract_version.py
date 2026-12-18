@@ -151,6 +151,21 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="18.1.0",
+        level="MINOR",
+        title=(
+            "`RootCauseSummary.cause_assurance` is read from the case's outcome "
+            "record and gains the value `unrecorded` (#3216)."
+        ),
+        body=r"""A resolved or closed case's `root_cause.cause_assurance` on the `/ui`
+response is now the grade the case's outcome record holds, no longer graded
+again from the causal graph on each read. When the record holds no grade, or no
+record was folded under the case's state, the field reads `unrecorded`, a new
+value of this string field, and `cause_overclaim` is false. Nothing else moves:
+on a record that holds its grade the value is the one served before. No
+first-party client reads the field.""",
+    ),
+    ContractChange(
         version="18.0.0",
         level="MAJOR",
         title=(

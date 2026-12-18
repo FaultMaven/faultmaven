@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
-from faultmaven.core.investigation.cause_assurance import STANDING_HYP_STATES
+from faultmaven.core.investigation.root_position import STANDING_HYP_STATES
 from faultmaven.modules.case.contracts import HypothesisState, NodeState
 
 from .queries import is_chain_root_identified, is_chain_root_validated

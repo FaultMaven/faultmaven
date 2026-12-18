@@ -90,6 +90,11 @@ _NO_MITIGATION_ACTION_NOTE = (
     "it was is not stated here._\n"
 )
 
+#: The assurance note of a cause whose grade no terminal record holds (#3216
+#: S6b, ruled): neither the NO_ROOT note, which would discredit a validated
+#: cause, nor silence, which #572 forbids.
+_NO_GRADE_NOTE = "_Assurance: not recorded for this case._\n"
+
 #: #2419's shape (``_identified_unconfirmed``): its Data Boundary and its
 #: Recommendation (ruled by consensus on #3140, S4c-1).
 _IDENTIFIED_UNCONFIRMED = (
@@ -839,12 +844,12 @@ class ReportGenerationService:
         ``proposed_actions``, a declared source.
 
         ``applied`` holds one ``(action, solution)`` per fix: the actions
-        that ran (``executed_actions``: the record's attempts and the accepted
-        MITIGATION actions), ordered by acceptance (an undated one last), the
-        first of each content (``action_content_key``) kept. Its ``solution``
-        is the first content-matched ``Solution`` (``solution_content_key``),
-        else None. One executed fix is one entry, however many rows or actions
-        restate it.
+        that ran (``executed_actions``: the record's attempts and its accepted
+        mitigations, ``accepted_mitigation_ids``), ordered by acceptance (an
+        undated one last), the first of each content (``action_content_key``)
+        kept. Its ``solution`` is the first content-matched ``Solution``
+        (``solution_content_key``), else None. One executed fix is one entry,
+        however many rows or actions restate it.
 
         ``proposed`` holds, in ``case.solutions`` order, the first matched
         ``Solution`` of each pending SOLUTION's content, unless an applied
@@ -861,11 +866,15 @@ class ReportGenerationService:
         de-duplication (it may restate an applied mitigation), so a pending
         proposal restates the executed fix rather than the one still
         outstanding beside an executed stop-gap (fm#1091). ``mitigated``: an
-        accepted MITIGATION ran, counted the same way.
+        accepted MITIGATION ran, counted the same way. A record that holds no
+        mitigation ids (None: no shape-11 fold wrote them) lists the attempts
+        alone, logged and counted (``_unread``).
         """
         actions = list(case.proposed_actions or []) if record is not None else []
         if not actions:
             return None
+        if record.accepted_mitigation_ids is None:
+            ReportGenerationService._unread(case, "no accepted mitigation ids")
         solutions = list(case.solutions or [])
         ran = in_acceptance_order(executed_actions(record, actions))
         seen: set = set()
@@ -966,26 +975,21 @@ class ReportGenerationService:
         return lines
 
     @staticmethod
-    def _assurance_note(case: Case) -> Optional[str]:
+    def _assurance_note(case: Case, record: Optional[CaseOutcome]) -> Optional[str]:
         """A lower-assurance qualifier under the Root Cause heading, from the
-        engine's assurance grade (M2 confirmation ladder). A counterfactually
-        CONFIRMED cause needs no note; anything less is labeled so the report
-        never presents an unconfirmed conclusion at full certainty (#572).
-
-        The grade is RECOMPUTED from the persisted causal graph (a pure
-        function), not read from the persisted progress field: terminal cases
-        never recompute, so a case resolved before the field existed would
-        read the NO_ROOT default forever and a regenerated report would
-        falsely discredit a validated conclusion. The persisted field remains
-        the per-turn observability signal; the report reads the graph truth.
-        The record holds no grade, so this is a declared source (#3140 S4b-2):
-        import contract 17 ignores this one import.
+        cause's assurance grade (M2 confirmation ladder) on the terminal record
+        (``cause.grade``, #3216 S6b). A counterfactually CONFIRMED cause needs
+        no note; anything less is labeled so the report never presents an
+        unconfirmed conclusion at full certainty (#572). With no terminal
+        record (``_terminal_record`` counts it), or a record that holds no
+        grade (logged and counted here), the note says the grade was not
+        recorded: neither discredits the cause nor states it at full certainty.
         """
-        from faultmaven.core.investigation.cause_assurance import (
-            grade_cause_assurance,
-        )
-
-        grade = grade_cause_assurance(case)
+        grade = None if record is None else record.cause.grade
+        if grade is None:
+            if record is not None:
+                ReportGenerationService._unread(case, "no cause grade")
+            return _NO_GRADE_NOTE
         if grade == CauseAssuranceGrade.MECHANISTIC:
             return (
                 "_Assurance: identified from the investigation's evidence, but "
@@ -999,11 +1003,12 @@ class ReportGenerationService:
             )
         return None
 
-    def _causal_map_block(self, case: Case) -> List[str]:
+    def _causal_map_block(self, case: Case, record: Optional[CaseOutcome]) -> List[str]:
         """The engine-derived causal map section, or nothing.
 
         Rendering, gating, and the legend are owned by
-        ``core.investigation.causal_map`` (see its docstrings). Fail-closed
+        ``core.investigation.causal_map`` (see its docstrings), gated on the
+        record's grade (none without one). Fail-closed
         here: any error — the import included — omits the section rather
         than blocking report generation.
         """
@@ -1013,7 +1018,9 @@ class ReportGenerationService:
                 render_causal_map,
             )
 
-            fenced = render_causal_map(case)
+            fenced = render_causal_map(
+                case, None if record is None else record.cause.grade
+            )
         except Exception:
             logger.warning(
                 "Causal map rendering failed; omitting section",
@@ -1072,7 +1079,7 @@ class ReportGenerationService:
             root_cause_stated = True
             parts.append("## Root Cause\n")
             parts.append(f"{rcc.root_cause}\n")
-            assurance_note = self._assurance_note(case)
+            assurance_note = self._assurance_note(case, record)
             if assurance_note:
                 parts.append(assurance_note)
             # Provenance (#987): when the engine PROMOTED this cause from the
@@ -1086,8 +1093,7 @@ class ReportGenerationService:
             # id-bearing audit line in this field. Both normalizers come from
             # the case contracts at module scope — they live beside the model
             # whose fields they describe, so this carries no import-cycle
-            # constraint (unlike _assurance_note's deferred core.investigation
-            # read, which does).
+            # constraint.
             established_by = established_by_for_display(
                 getattr(rcc, "established_by", None)
             )
@@ -1149,7 +1155,7 @@ class ReportGenerationService:
         # validated Hypothesis row), and a map with no named cause above it
         # would be an unexplained picture.
         if root_cause_stated:
-            parts.extend(self._causal_map_block(case))
+            parts.extend(self._causal_map_block(case, record))
 
         # A closed case can be rendered as this summary too: a declined
         # close's record still takes the older-shape guard.
@@ -1343,8 +1349,8 @@ class ReportGenerationService:
         (``_unattributed``). A resolution_declined close rendered its fixes
         above. ``reason``: the summary's closure reason
         (``_bound_closure_reason``)."""
-        # Function-local import: the _assurance_note precedent for report →
-        # core.investigation reads.
+        # Function-local import, as the report's other core.investigation
+        # reads (``_unread``'s metrics) are.
         from faultmaven.core.investigation.narration.offers import (
             mitigation_line,
             mitigation_sentence,

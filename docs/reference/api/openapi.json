@@ -6502,14 +6502,14 @@
             "type": "string"
           },
           "cause_assurance": {
-            "description": "Engine-derived assurance grade behind this cause (no_root | mechanistic | confirmed), recomputed from the causal graph. The read-time label #572/INV-28 requires beside the cause text: only 'confirmed' is counterfactually verified; 'mechanistic' is identified but unconfirmed; 'no_root' was stated by the assistant without graph validation.",
+            "description": "Engine-derived assurance grade behind this cause (no_root | mechanistic | confirmed | unrecorded), read from the case's outcome record. The read-time label #572/INV-28 requires beside the cause text: only 'confirmed' is counterfactually verified; 'mechanistic' is identified but unconfirmed; 'no_root' was stated by the assistant without graph validation; 'unrecorded': the case's record holds no grade.",
             "maxLength": 50,
             "title": "Cause Assurance",
             "type": "string"
           },
           "cause_overclaim": {
             "default": false,
-            "description": "True when the conclusion claims 'verified' certainty while the assurance grade is below 'confirmed' (conclusion_overclaims seam). The frontend should surface a caution affordance when set.",
+            "description": "True when the conclusion claims 'verified' certainty while the assurance grade is below 'confirmed' (conclusion_overclaims seam), as the case's record holds it; false when the grade is 'unrecorded'. The frontend should surface a caution affordance when set.",
             "title": "Cause Overclaim",
             "type": "boolean"
           },
@@ -8300,7 +8300,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "18.0.0"
+    "version": "18.1.0"
   },
   "openapi": "3.1.0",
   "paths": {

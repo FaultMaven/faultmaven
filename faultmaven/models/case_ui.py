@@ -253,17 +253,20 @@ class RootCauseSummary(BaseModel):
 
     cause_assurance: str = Field(
         description="Engine-derived assurance grade behind this cause "
-        "(no_root | mechanistic | confirmed), recomputed from the causal graph. "
+        "(no_root | mechanistic | confirmed | unrecorded), read from the case's "
+        "outcome record. "
         "The read-time label #572/INV-28 requires beside the cause text: only "
         "'confirmed' is counterfactually verified; 'mechanistic' is identified but "
-        "unconfirmed; 'no_root' was stated by the assistant without graph validation.",
+        "unconfirmed; 'no_root' was stated by the assistant without graph validation; "
+        "'unrecorded': the case's record holds no grade.",
         max_length=50,
     )
 
     cause_overclaim: bool = Field(
         default=False,
         description="True when the conclusion claims 'verified' certainty while the "
-        "assurance grade is below 'confirmed' (conclusion_overclaims seam). The "
+        "assurance grade is below 'confirmed' (conclusion_overclaims seam), as the "
+        "case's record holds it; false when the grade is 'unrecorded'. The "
         "frontend should surface a caution affordance when set.",
     )
 

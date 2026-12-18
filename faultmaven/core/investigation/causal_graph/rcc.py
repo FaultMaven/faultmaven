@@ -6,7 +6,6 @@ from faultmaven.core.investigation.cause_assurance import (
     CONFIRMED_RCC_LIKELIHOOD_FLOOR,
     ENGINE_EVIDENCE_AUTHOR,
     MECHANISTIC_RCC_LIKELIHOOD,
-    STANDING_HYP_STATES,
     root_counterfactually_confirmed,
     stance_declared_confident,
 )
@@ -22,6 +21,7 @@ from faultmaven.core.investigation.lifecycle_metrics import (
     llm_rcc_retracted_disconfirmed_total,
     rcc_precedence_inversion_total,
 )
+from faultmaven.core.investigation.root_position import STANDING_HYP_STATES
 from faultmaven.modules.case.contracts import (
     ConfidenceLevel,
     EvidenceStance,

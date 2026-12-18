@@ -104,10 +104,14 @@ dates such a fix at its registration. Shape 10 (#3382) adds the problem's
 trailing run of observations showing it gone (`problem.gone_run_turns`),
 derived at every fold. Shape 11 (#3216) adds the cause's grade and its
 overclaim (`cause.grade`, `cause.overclaims`) and the accepted mitigations
-(`accepted_mitigation_ids`). No reader reads them until the release that
-switches the readers onto them, and the backfill runs, complete, before that
-release. A shape-11 record without a grade, which a pod of an older release
-saved, is rewritten too.
+(`accepted_mitigation_ids`). The release that first reads them (#3216 S6b:
+the report, its causal map, the `/ui` response and `executed_actions`) ships
+after it, so the backfill runs, complete, before that release: per
+enterprise, `fm-backfill-case-outcome --dry-run` reports 0 records to write.
+Until then a record without them reports its grade as not recorded and lists
+no accepted mitigation as run, logged and counted the same way. A shape-11
+record without a grade, which a pod of an older release saved, is rewritten
+too.
 
 - It computes each record from the case as stored, a fold over no prior
   (ruled on #2636). A verdict the case overwrote in place before the record

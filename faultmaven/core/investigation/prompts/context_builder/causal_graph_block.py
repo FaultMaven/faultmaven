@@ -14,12 +14,12 @@ from faultmaven.core.investigation.causal_graph.support import (
 )
 from faultmaven.core.investigation.cause_assurance import (
     FIX_SUCCEEDED,
-    deepened_past_root_ids,
     latest_decided_fix_window,
     terminal_floor,
 )
 from faultmaven.core.investigation.narration.notices import HOLD_ASK_ONCE_EXIT
 from faultmaven.core.investigation.narration.prompt_state import cause_work_rule
+from faultmaven.core.investigation.root_position import deepened_past_root_ids
 from faultmaven.modules.case.contracts import (
     Case,
     CaseOutcome,

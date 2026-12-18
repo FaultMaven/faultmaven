@@ -462,7 +462,7 @@ generic supports/refutes arithmetic). Links backed by weaker categories
 **Independent-support bar (ROOT-only).** A non-ROOT rung validates on ≥1
 causally-grounding link, and so does a ROOT-typed node a chain was deepened
 past: on the path of a standing hypothesis and the head (its root, else its
-path's first node) of none (`cause_assurance.deepened_past_root_ids`, #2060).
+path's first node) of none (`root_position.deepened_past_root_ids`, #2060).
 It keeps its stored type (#2036), but it is a rung to the readers that decide
 by position: the bar, the restatement guard and its hold, the block's label
 and notes, the grade, the cause pool's identified leg, the report map and the
@@ -1511,8 +1511,9 @@ reads it — a blank `and_group` names no group and normalizes to `None` at the
 READ site (`incoming_and_groups`), not only at ingest, because rows persisted
 before that guard cannot be reached by it and are exactly the rows at risk.
 Grade labeling needs nothing new and already covers the fallback — the assurance
-grade and the over-claim flag are recomputed from the graph at every surface (turn
-response, resolved payload, report note), so a fallback conclusion standing at
+grade and the over-claim flag are derived from the graph for the turn response and
+at every fold of the outcome record, which the resolved payload and the report note
+read (#3216 S6b), so a fallback conclusion standing at
 `NO_ROOT` carries its "not validated in the causal analysis" label, and a fallback
 claiming VERIFIED there still trips the INV-25 over-claim seam. The resolution
 confirm-stamp keeps its own narrow mint rule (it fills an *absent* conclusion for a

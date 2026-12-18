@@ -31,7 +31,6 @@ from faultmaven.core.investigation.causal_graph.projection import held_open_root
 from faultmaven.core.investigation.cause_assurance import (
     ENGINE_EVIDENCE_AUTHOR,
     _pool_legs,
-    deepened_past_root_ids,
 )
 from faultmaven.core.investigation.cause_identification import (
     cause_identification_leg,
@@ -54,6 +53,7 @@ from faultmaven.core.investigation.prompts.context_builder.causal_graph_block im
 from faultmaven.core.investigation.prompts.templates.diagnosis import (
     _CHAIN_EMISSION_BLOCK,
 )
+from faultmaven.core.investigation.root_position import deepened_past_root_ids
 from faultmaven.core.investigation.schemas import (
     CausalNodeToAdd,
     EvidenceToAdd,

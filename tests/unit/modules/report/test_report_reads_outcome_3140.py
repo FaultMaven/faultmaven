@@ -26,6 +26,7 @@ import inspect
 import json
 import logging
 import re
+import sys
 from functools import cache
 
 import pytest
@@ -47,6 +48,9 @@ from faultmaven.modules.case.contracts import (
     SolutionOutcome,
     WritePoint,
     solution_outcome,
+)
+from faultmaven.modules.case.domain.services.case_ui_adapter import (
+    transform_case_for_ui,
 )
 from faultmaven.modules.report.domain.services import report_generation_service
 from faultmaven.modules.report.domain.services.report_generation_service import (
@@ -197,6 +201,14 @@ def _status_rows(applied: list[int], proposed: list[int]):
     return rewrite
 
 
+def _grade_unrecorded(report: str, case) -> str:
+    """#3216 S6b (ruled): with no terminal record, the Root Cause section
+    states its grade was not recorded, where ``main`` graded the graph."""
+    cause = f"## Root Cause\n\n{case.root_cause_conclusion.root_cause}\n\n"
+    note = "_Assurance: not recorded for this case._\n\n"
+    return report.replace(cause, cause + note, 1)
+
+
 #: How each case's report differs from ``main``'s (#3140 S4b-2). Absent: the
 #: same. ``closed_mitigated_fixes`` drops row 1 (superseded) and row 4 (a
 #: pending restatement of the applied mitigation, G1).
@@ -211,6 +223,9 @@ _STATED = {
         _as_proposed(_NO_ACTION),
     ),
     **dict.fromkeys(corpus.UNREAD, _as_proposed(_NO_RECORD)),
+    "unread_resolved_no_record": lambda report, case: _grade_unrecorded(
+        _as_proposed(_NO_RECORD)(report, case), case
+    ),
     "resolved_applied": _listed_once,
     "resolved_mitigated": _applied_beside_the_proposal,
     "closed_resolution_declined_mitigated": _applied_beside_the_proposal,
@@ -631,6 +646,53 @@ def test_the_poisoned_case_raises_on_a_raw_read():
 
 
 # ---------------------------------------------------------------------------
+# Pin 4 for #3216 S6b: the grade rows read the record alone
+# ---------------------------------------------------------------------------
+
+_GRADERS = (
+    cause_assurance.grade_cause_assurance,
+    cause_assurance.conclusion_overclaims,
+)
+
+
+def _forbid_grading(monkeypatch) -> None:
+    """Each grader raises wherever a loaded module binds it: called once the
+    case is built, since building it runs them."""
+    for grader in _GRADERS:
+        for module in list(sys.modules.values()):
+            if getattr(module, "__dict__", {}).get(grader.__name__) is grader:
+                monkeypatch.setattr(module, grader.__name__, _raise)
+
+
+def _graded(case) -> tuple:
+    """The report (its Root Cause section and causal map) and the ``/ui``
+    resolved response."""
+    return corpus.render(case), transform_case_for_ui(case).model_dump(mode="json")
+
+
+@pytest.mark.parametrize("name", sorted(corpus.ALL))
+def test_the_grade_rows_render_from_the_record_alone(monkeypatch, name):
+    want = _graded(_case(name))
+    _forbid_grading(monkeypatch)
+    assert _graded(_case(name)) == want
+
+
+def test_the_graders_raise_wherever_imported(monkeypatch):
+    """A positive control: in the module that defines them and in one that
+    imports them by name (the record's fold), and the corpus renders a map."""
+    case = _case("resolved_two_roots_2500")
+    assert "## Causal Map" in corpus.render(case)["report"]
+    _forbid_grading(monkeypatch)
+    for call in (
+        lambda: cause_assurance.grade_cause_assurance(case),
+        lambda: cause_assurance.conclusion_overclaims(None, None),
+        lambda: compute_case_outcome(None, case, at=WritePoint.WRITE),
+    ):
+        with pytest.raises(AssertionError, match="a derivation was called"):
+            call()
+
+
+# ---------------------------------------------------------------------------
 # Pin 2 for S4b-2: the fix sections read the record and the declared sources
 # ---------------------------------------------------------------------------
 
@@ -748,8 +810,13 @@ def test_the_report_names_no_content_classification():
             names.add(node.attr)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             names.update(alias.name for alias in node.names)
-    assert {"solution_outcome", "SolutionOutcome"}.isdisjoint(names)
-    assert "grade_cause_assurance" in names, "a positive control"
+    assert {
+        "solution_outcome",
+        "SolutionOutcome",
+        "grade_cause_assurance",
+        "conclusion_overclaims",
+    }.isdisjoint(names)
+    assert "executed_actions" in names, "a positive control"
 
 
 # ---------------------------------------------------------------------------
