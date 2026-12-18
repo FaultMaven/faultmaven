@@ -2913,6 +2913,24 @@ _HOSTILE = {
         64,
         1,
     ),
+    # #3180: the lists over lines (``_listed``).
+    "list-block-items": (lambda n: "- mysql\n" + "- -pA\n" * n, 64, 1),
+    "list-block-masked-items": (
+        lambda n: "- mysql\n" + "- 10.0.0.5\n- -pA\n" * n,
+        32,
+        1,
+    ),
+    "list-array-items": (
+        lambda n: '"Cmd": [\n "mysql",\n' + ' "-pA",\n' * n + "]",
+        64,
+        1,
+    ),
+    "list-many-lists": (lambda n: "- mysql\n- -pA\n\n" * n, 32, 1),
+    "list-client-items": (lambda n: "- mysql\n" * n, 64, 1),
+    "list-unopened-strings": (lambda n: '"mysql",\n' * n, 64, 1),
+    "list-unclosed-arrays": (lambda n: '[\n"mysql",\n' * n, 64, 1),
+    "list-item-blank-run": (lambda n: "- mysql" + " " * n + "x\n- -pA\n", 512, 1),
+    "list-brackets-in-strings": (lambda n: '"mysql", ' + '"[", ' * n + '\n"x"]', 64, 1),
     # #3201: suffixes after a secret word. One unbroken run of keywords past
     # the cap, with a separator and without; repeated keywords in one key;
     # digit and camel runs; a run every segmentation of which ends in a
@@ -3523,11 +3541,11 @@ _MYSQL_COSTS = [
     ("mysql -uroot -p`cat pw`", ["`cat"]),
     ("mysql -uroot -pa\\ b db", ["a\\"]),
     ("MySQL -pS3cret", []),
-    # #3180: a list over several lines (PR 2 reads it); prose and an option's
-    # value read as a list; a value the shell form reads to its run's end, a
-    # JSON string's quotes included.
-    ("- mysqladmin\n- -uroot\n- -pS3cret", []),
-    ('["mysql",\n "-uroot",\n "-pS3cret"]', []),
+    # #3180: a list over several lines (``test_list_regions_3180.py``); prose
+    # and an option's value read as a list; a value the shell form reads to
+    # its run's end, a JSON string's quotes included.
+    ("- mysqladmin\n- -uroot\n- -pS3cret", ["S3cret"]),
+    ('["mysql",\n "-uroot",\n "-pS3cret"]', ["S3cret"]),
     ("mysql, -pfoo", ["foo"]),
     ('["docker","run","--name","mysql","-pS3cret"]', ["S3cret"]),
     ('test: ["CMD-SHELL", "mysqladmin ping -uroot -pS3cret"]', ['S3cret"]']),
