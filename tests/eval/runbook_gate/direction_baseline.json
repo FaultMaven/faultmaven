@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "24a0bcb3d82adf8eef96125934d50698a22069e1 fix(security): read a secret written as a sibling name/value pair as its direct spelling (#3274) (#3470)",
+ "base": "2127b8531020ba41c353da249e91ac3243a52921 fix(preprocessing): a Tier 1 worker compiles the secret grammar before it reports working (#3477)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "d8c95275e323b54e3cc088354161d703225e4c1509959c38bfb0301e0161c8f7",
+ "gate_source": "bc9ac9d81e3915594a2ec5b15850272bd7b035ede06878e2ae86d69867f7f9ca",
  "per_context": {
   "atslash": {
    "16": 255,

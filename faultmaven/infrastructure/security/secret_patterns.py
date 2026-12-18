@@ -410,23 +410,26 @@ _LIST = (
     rf"""|"(?:\\[^\r\n\[]|{_BRACKET_MARK}|[^"\\\r\n\[])*+(?:"|(?![^\r\n]))"""
     rf"""|'(?:{_BRACKET_MARK}|[^'\r\n\[])*+(?:'|(?![^\r\n]))|[^\]\["'\r\n])*+)\]"""
 )
-#: The value's extent (the extent rule): a quoted value or a list, its
-#: content the span when its tail delimits it (``delimited``), else with the
-#: rest of its run; or a run to the first blank. A block is
-#: ``_keyed_block_scalar``'s. What it reads is judged after the match
-#: (``_exempt``), never by a lookahead.
+#: The value's extent (the extent rule): a member literal first; else a
+#: quoted value or a list, its content the span when its tail delimits it
+#: (``delimited``), else with the rest of its run; or a run to the first
+#: blank. A block is ``_keyed_block_scalar``'s. What it reads is judged after
+#: the match (``_exempt``), never by a lookahead.
 #: A JSON member's literal (`true`, `false`, `null`, a number), a
 #: placeholder, or ``_masked``'s stand-in, after a quoted key's `":` and
 #: ending at the member (`,"` or a closing `}`/`]` then a blank, `,` or the
 #: end): `{"password_set":true,"token":null}` is two literals, not a run.
+#: Read before the list form, so a pass's own mark there (`[REDACTED]},<p`)
+#: is the value alone, as the literal it replaced was (#3473); a quoted key
+#: opens no string, so no quoted form starts where it does.
 _MEMBER_LITERAL = (
     r"""(?:(?<=":)|(?<=": ))(?-i:true|false|null|-?+\d++(?:\.\d++)?+(?:[eE][-+]?+\d++)?+"""
     rf"""|{_PLACEHOLDER}|<>|X)"""
     r"""(?=[ \t]*+(?:,[ \t]*+"|[}\]]++(?:[\s,]|\Z)))"""
 )
 _EXTENT = (
-    rf"(?P<secret>(?:{_ESCAPED_QUOTED}|{_QUOTED}|{_LIST})"
-    rf"(?:(?={_DELIMITING_TAIL})(?P<delimited>)|\S*+)|{_MEMBER_LITERAL}|\S++)"
+    rf"(?P<secret>{_MEMBER_LITERAL}|(?:{_ESCAPED_QUOTED}|{_QUOTED}|{_LIST})"
+    rf"(?:(?={_DELIMITING_TAIL})(?P<delimited>)|\S*+)|\S++)"
 )
 #: The exempt shapes a value is judged whole against (the exemption rule):
 #: what every key exempts (a mark or placeholder, a reference, a status word),

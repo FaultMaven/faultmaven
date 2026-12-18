@@ -1,7 +1,7 @@
 {
  "accepted_losses": {},
  "accepted_not_idempotent": {},
- "base": "24a0bcb3d82adf8eef96125934d50698a22069e1 fix(security): read a secret written as a sibling name/value pair as its direct spelling (#3274) (#3470)",
+ "base": "2127b8531020ba41c353da249e91ac3243a52921 fix(preprocessing): a Tier 1 worker compiles the secret grammar before it reports working (#3477)",
  "not_idempotent": {"sanitizer": {"0a145b87": ["marker"]}, "secret": {"0a145b87": ["marker"]}},
  "removed_rows": {},
  "spans": {
@@ -571,6 +571,7 @@
    "b3f6f87f": [],
    "b498674c": [[16, 31]],
    "b4cb80a5": [[38, 76]],
+   "b5d9c8a6": [[61, 69]],
    "b5f7eadc": [[11, 33], [34, 41]],
    "b6898120": [],
    "b745665e": [],
@@ -1379,6 +1380,7 @@
    "b3f6f87f": [],
    "b498674c": [[16, 31]],
    "b4cb80a5": [[38, 76]],
+   "b5d9c8a6": [[61, 69]],
    "b5f7eadc": [[11, 33], [34, 41]],
    "b6898120": [],
    "b745665e": [],
