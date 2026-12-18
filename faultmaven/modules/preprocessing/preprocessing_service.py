@@ -74,9 +74,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Tier 1 timeout: ``extract`` alone, in its worker (Principle 14, #2637); past
-# it the worker is killed and the answer is TEXT extraction (preview-only). The
-# steps around it have bounds of their own, so what falls back is as on a thread.
+# Tier 1 timeout: ``extract`` alone, in its worker (Principle 14, #2637), whose
+# once-a-process costs the request step pays (``TIER1_PREPARE_SECONDS``); past
+# it the worker is killed and the answer is TEXT extraction (preview-only).
 TIER1_TIMEOUT_SECONDS = 2.0
 
 #: Extractions at once, capped as indexing is; a slot frees once its worker dies.
@@ -94,14 +94,27 @@ TIER1_SLOT_WAIT_SECONDS = 2.0
 #: 3.29 s (before the image held bytecode: 5.60 s, 5.88 s). The start's
 #: allowance inside the call's bound, not a bound of its own (#3236): its CPU
 #: is fixed and its wall time is the host's load, so a slow start borrows from
-#: the transfers' allowances (9 s in all at the 10 MB limit).
+#: the other steps' allowances (14 s in all at the 10 MB limit).
 TIER1_START_SECONDS = 2.0
 
-#: Each transfer, the request in and the result out. At the 10 MB upload
-#: limit, one shape per extractor: requests 24-65 ms, the largest result 420 ms
-#: (error reports, 25.7 MiB). 0.5 s plus 0.2 s a MB: 2.5 s, about 6x the slowest.
+#: Each transfer, the request in and the result out (the request step adds
+#: ``TIER1_PREPARE_SECONDS``). At the 10 MB upload limit, one shape per
+#: extractor: requests 24-65 ms, the largest result 420 ms (error reports,
+#: 25.7 MiB). 0.5 s plus 0.2 s a MB: 2.5 s, about 6x the slowest.
 TIER1_TRANSFER_BASE_SECONDS = 0.5
 TIER1_TRANSFER_SECONDS_PER_MB = 0.2
+
+#: The request step's added allowance: the extractor's ``prepare`` (#3475), the
+#: config extractor's grammar compiles, 1.5-2.0 s of CPU. On this box, not the
+#: image (2026-12-18, 48 cores, 10 runs each), the request step at a 1 MB and a
+#: 10 MB upload: median 1.43 s and 1.85 s, at most 2.08 s and 2.25 s; on two
+#: CPUs with seven busy loops: median 5.40 s and 5.70 s, at most 5.84 s and
+#: 6.33 s. There, 20 small config uploads at each limit all answered; without
+#: it, all 10 at 1 MB passed the call bound. It holds a slot's worst case 14 s,
+#: not 9 s, at 10 MB, for every Tier 1 type; and a loaded config upload past
+#: the call bound now ends ``error_fallback`` (``TIER1_PHASE_BOUND``), where
+#: past the work bound it ended ``timeout_fallback``.
+TIER1_PREPARE_SECONDS = 5.0
 
 #: ``RLIMIT_AS``. At the 10 MB limit a worker starts at 23 MiB, and the most
 #: any reached within the deadline is 620 MiB (source code, killed while still
@@ -165,8 +178,9 @@ def tier1_limits(upload_mb: int) -> tuple[worker_process.Phases, int, int]:
     """Each step's allowance, the address-space limit and the output limit in
     bytes, for an upload limit in MB."""
     transfer = TIER1_TRANSFER_BASE_SECONDS + TIER1_TRANSFER_SECONDS_PER_MB * upload_mb
+    request = transfer + TIER1_PREPARE_SECONDS
     phases = worker_process.Phases(
-        TIER1_START_SECONDS, transfer, TIER1_TIMEOUT_SECONDS, transfer
+        TIER1_START_SECONDS, request, TIER1_TIMEOUT_SECONDS, transfer
     )
     memory = TIER1_MEMORY_BASE_MIB + TIER1_MEMORY_MIB_PER_MB * upload_mb
     output = TIER1_OUTPUT_BASE_MIB + TIER1_OUTPUT_MIB_PER_MB * upload_mb

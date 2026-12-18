@@ -28,6 +28,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     key_rule,
     key_words,
     may_match,
+    prepare,
     read_units,
 )
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
@@ -47,6 +48,10 @@ class _RepeatedKey(ValueError):
     def __init__(self, key: object) -> None:
         super().__init__(key)
         self.key = key
+
+
+#: Where ``_is_secret_key`` cuts a key path: a '.' not before a digit.
+_KEY_PATH_DOT = re.compile(r"\.(?![0-9])")
 
 
 def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -343,6 +348,12 @@ class StructuredConfigExtractor:
     ]
 
     _SECRET_VALUE_RE = re.compile("|".join(SECRET_VALUE_PATTERNS))
+
+    def prepare(self) -> None:
+        """Compile what ``extract`` would compile at its first read: the Tier 1
+        worker calls it before its work (#3475). Never from ``__init__``: the
+        API builds every extractor at startup."""
+        prepare(SECRET_PATTERNS, ARGUMENT_LIST_PATTERNS)
 
     @property
     def strategy_name(self) -> str:
@@ -824,7 +835,7 @@ class StructuredConfigExtractor:
         Also skips redaction when the value is an obvious non-secret
         (boolean, enum, small integer).
         """
-        terminal_key = re.split(r"\.(?![0-9])", key)[-1]
+        terminal_key = _KEY_PATH_DOT.split(key)[-1]
         if word:
             terminal_key = (terminal_key.split() or [""])[-1]
 
