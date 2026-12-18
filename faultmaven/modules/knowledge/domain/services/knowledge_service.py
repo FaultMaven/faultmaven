@@ -124,6 +124,7 @@ from faultmaven.utils.exception_name import (
 )
 from faultmaven.utils.line_endings import normalize_line_endings
 from faultmaven.utils.serialization import decode_json_blob, to_json_compatible
+from faultmaven.utils.text_fold import fold_text, folded_span_in
 
 logger = logging.getLogger(__name__)
 
@@ -483,9 +484,9 @@ def _may_read_document_content(user: Any) -> bool:
 
 
 def _tokenize(text: str) -> List[str]:
-    """Lowercased word tokens, the same way for queries and for fields."""
-    lowered = text.lower()
-    return _token_re(lowered).findall(lowered)
+    """Folded word tokens (``fold_text``), the same way for queries and fields."""
+    folded = fold_text(text)
+    return _token_re(folded).findall(folded)
 
 
 def _contains_phrase(field_tokens: List[str], query_tokens: List[str]) -> bool:
@@ -538,14 +539,14 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     common case (the endpoint's own documented example,
     "PostgreSQL connection timeout", never occurs verbatim). Falls back to the
     head only when no token occurs at all, which is what a title-only match
-    looks like. The match is found in ``content.lower()`` and the excerpt is
-    cut around it in ``content``, whose offsets differ when ``İ`` lowers to two
-    characters (#3154).
+    looks like. The match is found in ``fold_text(content)`` and the excerpt
+    is cut around it in ``content``, whose offsets differ when ``İ`` lowers to
+    two characters (#3154) or the fold changes more than case (#3160).
     """
     if not content or not query_tokens:
         return ""
 
-    lowered = content.lower()
+    lowered = fold_text(content)
     position = -1
     matched_len = 0
 
@@ -567,7 +568,12 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
         excerpt = content[: _EXCERPT_RADIUS * 2].strip()
         return f"{excerpt}..." if len(content) > _EXCERPT_RADIUS * 2 else excerpt
 
-    if len(lowered) > len(content):
+    if lowered != content.lower():
+        # The fold changed more than case (content not in NFC, or lowercase
+        # that NFC composes): ``folded_span_in`` maps the match in one pass.
+        position, end_at = folded_span_in(content, position, position + matched_len)
+        matched_len = end_at - position
+    elif len(lowered) > len(content):
         # The match indexes ``lowered``, and can hold the U+0307 of an ``İ``'s
         # two-character lowercase, so its length there can exceed its length in
         # ``content``: one walk over ``content``'s own characters maps its start
@@ -591,10 +597,11 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     return f"{prefix}{excerpt}{suffix}"
 
 
-def _token_position(lowered: str, token: str) -> int:
-    """Offset of the first of ``lowered``'s words that equals ``token``, or -1:
-    the words ``_tokenize`` finds, so the two agree by construction (#3157)."""
-    matches = _token_re(lowered).finditer(lowered)
+def _token_position(folded: str, token: str) -> int:
+    """Offset of the first of ``folded``'s words that equals ``token``, or -1:
+    the words ``_tokenize`` finds, so the two agree by construction (#3157).
+    ``folded`` is text already through ``fold_text``."""
+    matches = _token_re(folded).finditer(folded)
     return next((m.start() for m in matches if m.group() == token), -1)
 
 
@@ -3216,7 +3223,7 @@ class KnowledgeService:
 
             best_chunk = None
             best_score = 0.0
-            query_lower = query.lower()
+            query_lower = fold_text(query)
             # The same tokenizer the /documents/search scorer uses. Splitting on
             # whitespace made "timeout." a single token, so a query for
             # "timeout" missed the line that mentioned it — two lexical paths
@@ -3224,7 +3231,7 @@ class KnowledgeService:
             query_words = set(_tokenize(query))
 
             for chunk in chunks:
-                chunk_lower = chunk["text"].lower()
+                chunk_lower = fold_text(chunk["text"])
                 chunk_words = set(_tokenize(chunk["text"]))
 
                 # Calculate word overlap score
@@ -3259,7 +3266,7 @@ class KnowledgeService:
             best_score = 0.0
 
             for i, line in enumerate(lines):
-                if query_lower in line.lower():
+                if query_lower in fold_text(line):
                     score = 1.0
                     if best_score < score:
                         best_score = score

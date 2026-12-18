@@ -48,6 +48,7 @@ import logging
 import math
 import re
 import threading
+import unicodedata
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
@@ -73,6 +74,7 @@ from faultmaven.models.interfaces import (
 from faultmaven.models.vector_metadata import VectorMetadata
 from faultmaven.modules.knowledge.taxonomy import RunbookStatus
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.text_fold import fold_text
 
 logger = logging.getLogger(__name__)
 
@@ -259,8 +261,8 @@ _TOKEN_SEPARATORS = re.compile(r"[\s,;:!?.()\[\]{}<>\"'`|/\\=+*#]+")
 
 
 def _tokenize(text: str) -> List[str]:
-    """Split text into lowercased tokens, stripping punctuation."""
-    return [t for t in _TOKEN_SEPARATORS.split(text.lower()) if t and len(t) >= 2]
+    """Split text into folded (``fold_text``) tokens, stripping punctuation."""
+    return [t for t in _TOKEN_SEPARATORS.split(fold_text(text)) if t and len(t) >= 2]
 
 
 def _group_chunk_ids_by_parent(chunk_ids: Iterable[Any]) -> Dict[str, List[str]]:
@@ -1196,6 +1198,10 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         would have made a personal runbook's own identifiers permanently
         unprobeable, which is the flywheel's core case.
 
+        A keyword is looked up as the index's own ``_tokenize`` reads its text,
+        which can split one the raw query did not (NFC turns U+037E into ``;``):
+        it is seen when every one of its terms is, and ranked by its rarest.
+
         Without statistics, falls back to the shape patterns as before.
         """
         tokens = _TOKEN_SEPARATORS.split(query)
@@ -1212,10 +1218,10 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         if stats is not None:
 
             def rank(token: str) -> tuple:
-                term = token.lower()
-                seen = stats.document_frequency(term) > 0
+                terms = _tokenize(token) or [fold_text(token)]
+                seen = all(stats.document_frequency(term) > 0 for term in terms)
                 # Certain yield before speculative yield; rarest first within each.
-                return (0 if seen else 1, -stats.idf(term))
+                return (0 if seen else 1, -max(stats.idf(term) for term in terms))
 
             keywords.sort(key=rank)
             return keywords
@@ -1241,11 +1247,17 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
 
         Expressed as an ``$or`` over the case variants rather than a regex: the
         keyword is user input, and a regex would make its punctuation meaningful.
+        The keyword's own case variants come first, so a chunk holding it as
+        typed always gates in. Then come the cases of its NFC form, each in NFC
+        and NFD, the stored text's two usual forms, so ``résumé`` gates in a
+        chunk that spells it either way (#3160). Those cases are taken in NFC
+        because ``title()`` capitalizes the letter after an NFD mark.
         """
-        variants: List[str] = []
-        for variant in (keyword, keyword.lower(), keyword.upper(), keyword.title()):
-            if variant not in variants:
-                variants.append(variant)
+        word = unicodedata.normalize("NFC", keyword)
+        cases = [keyword, keyword.lower(), keyword.upper(), keyword.title()]
+        nfc_cases = (word, word.lower(), word.upper(), word.title())
+        forms = [unicodedata.normalize(f, c) for c in nfc_cases for f in ("NFC", "NFD")]
+        variants = list(dict.fromkeys(cases + forms))
         if len(variants) == 1:
             return {"$contains": variants[0]}
         return {"$or": [{"$contains": v} for v in variants]}
@@ -1438,7 +1450,7 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         difference between a relevance signal and a language model of the
         corpus.
 
-        Terms are tested as case-insensitive substrings of the chunk text, which
+        Terms are tested as substrings of the folded (``fold_text``) chunk text, which
         is what this signal has always done: a per-candidate RANKING signal,
         where a substring hit on a longer word costs a little accuracy in an
         ordering and nothing more.
@@ -1456,7 +1468,7 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         if not query_terms:
             return 0.0
 
-        content_lower = content.lower()
+        content_lower = fold_text(content)
         if stats is None:
             hits = sum(1 for term in query_terms if term in content_lower)
             return hits / len(query_terms)
