@@ -218,11 +218,13 @@ class TestEveryStoredExtractIsBounded:
     )
     async def test_a_confident_export_goes_to_its_extractor(self, filename, source):
         """A config parser reads the export, so it is config whether uploaded
-        or pasted (#2361), and the config extractor reads it."""
+        or pasted (#2361), and the config extractor reads it: its answer, no
+        fallback's (#3475)."""
         result = await _service().classify_and_extract(
             content=EXPORT, filename=filename, source_metadata=source, principal="u1"
         )
 
+        assert not [k for k in result.extraction_metadata if k.endswith("_fallback")]
         assert result.detailed_data_type == DataType.STRUCTURED_CONFIG
         assert result.extraction_method not in (
             "raw_passthrough",

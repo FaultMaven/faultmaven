@@ -1,7 +1,7 @@
 {
  "accepted_losses": {},
  "accepted_not_idempotent": {},
- "base": "ef487b9a487c4f6360942ed9aa02f803d1e23ca8 fix(knowledge): fold lexical comparisons to NFC so an NFD query and stored text match (#3160) (#3467)",
+ "base": "24a0bcb3d82adf8eef96125934d50698a22069e1 fix(security): read a secret written as a sibling name/value pair as its direct spelling (#3274) (#3470)",
  "not_idempotent": {"sanitizer": {"0a145b87": ["marker"]}, "secret": {"0a145b87": ["marker"]}},
  "removed_rows": {},
  "spans": {

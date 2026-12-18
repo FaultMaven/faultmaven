@@ -142,20 +142,26 @@ class RedactionPattern:
         object.__setattr__(self, "span_group", group)
 
 
+#: Every ``_Deferred``, as each is made: ``prepare`` compiles them all.
+_DEFERRED: List["_Deferred"] = []
+
+
 class _Deferred:
     """An expression compiled at its first use, standing in for its
     ``re.Pattern`` (#3201). The suffix patterns cost about as much to compile
     as the rest of the keyed families, and the runbook gate's worker imports
     this module within its start bound and never runs a keyed family
     (``_SHAPE_PATTERNS``, ``runbook_validator.py``): at import they cost it
-    that start. Once compiled, its methods are the compiled expression's."""
+    that start. Once compiled, its methods are the compiled expression's.
+    Each joins ``_DEFERRED`` as it is made, so ``prepare`` compiles it."""
 
     def __init__(self, pattern: str, flags: int) -> None:
         self.pattern, self.flags = pattern, flags
+        _DEFERRED.append(self)
 
     def __getattr__(self, name: str) -> Any:
         compiled = re.compile(self.pattern, self.flags)
-        for attr in ("match", "search", "finditer", "groupindex", "groups"):
+        for attr in ("match", "search", "finditer", "sub", "groupindex", "groups"):
             setattr(self, attr, getattr(compiled, attr))
         return getattr(compiled, name)
 
@@ -1717,16 +1723,24 @@ ARGUMENT_LIST_PATTERNS: Tuple[RedactionPattern, ...] = tuple(
 _OPEN_SWAPS = {_MYSQL_NEXT_FLAG: _OPEN_COMMAND, _LIST_NEXT_FLAG: _OPEN_LIST}
 
 
+#: Each pattern's open twin, by the pattern's identity: made once (``prepare``).
+_TWINS: Dict[int, Tuple[RedactionPattern, Optional[RedactionPattern]]] = {}
+
+
 def _open_twin(pattern: RedactionPattern) -> Optional[RedactionPattern]:
     """A strict MySQL reader's open twin, all else kept; None for another."""
-    swaps = _OPEN_SWAPS.get(pattern.then.pattern) if pattern.then else None
-    if swaps is None:
-        return None
-    return dataclasses.replace(
-        pattern,
-        regex=re.compile(_swapped(pattern.regex.pattern, swaps)),
-        then=re.compile(_swapped(pattern.then.pattern, swaps)),
-    )
+    cached = _TWINS.get(id(pattern))
+    if cached is None or cached[0] is not pattern:
+        swaps = _OPEN_SWAPS.get(pattern.then.pattern) if pattern.then else None
+        twin = None
+        if swaps is not None:
+            twin = dataclasses.replace(
+                pattern,
+                regex=re.compile(_swapped(pattern.regex.pattern, swaps)),
+                then=re.compile(_swapped(pattern.then.pattern, swaps)),
+            )
+        cached = _TWINS[id(pattern)] = (pattern, twin)
+    return cached[1]
 
 
 #: Each pattern set's scans (#3355), by the set's identity: each pattern at
@@ -1853,7 +1867,8 @@ def _may_match(text: str, patterns: Sequence[RedactionPattern], level: int) -> b
     return decodes and _may_match(_decoded(text)[0], patterns, level + 1)
 
 
-def _may_match_raw(text: str, patterns: Sequence[RedactionPattern]) -> bool:
+def _skip(patterns: Sequence[RedactionPattern]) -> Any:
+    """The skip of ``patterns`` (``_SKIPS``), made once a set."""
     skip = _SKIPS.get(id(patterns))
     if skip is None or skip[0] is not patterns:
         union = sorted({t for pattern in patterns for t in pattern.triggers})
@@ -1863,6 +1878,11 @@ def _may_match_raw(text: str, patterns: Sequence[RedactionPattern]) -> bool:
             tuple(pattern.hint for pattern in patterns if pattern.hint is not None),
             any(not (pattern.triggers or pattern.hint) for pattern in patterns),
         )
+    return skip
+
+
+def _may_match_raw(text: str, patterns: Sequence[RedactionPattern]) -> bool:
+    skip = _skip(patterns)
     view = text.lower() if text.isascii() else _trigger_view(text)
     if skip[3] or (skip[1] and skip[1].search(view)):
         return True
@@ -2495,6 +2515,21 @@ def find_redaction_spans(
         return _viewed(text, patterns, spans, twice)
 
 
+def prepare(*pattern_sets: Sequence[RedactionPattern]) -> None:
+    """Pay now what reading costs once a process, and reads no text (#3475):
+    a worker calls it before it reports ``working``, so its work compiles
+    nothing (Principle 14). Every ``_Deferred`` is compiled, the whole
+    module's whatever sets are given; for each set, its open sets (each
+    strict reader's twin, ``_open_twin``), its skip and its list triggers.
+    """
+    for deferred in _DEFERRED:
+        deferred.search  # compiles it
+    for patterns in pattern_sets:
+        _open_sets(patterns)
+        _skip(patterns)
+        _list_set(patterns)
+
+
 #: Each pattern set's open sets (#3355), by the set's identity: the set with
 #: each strict MySQL reader replaced by its open twin, and the set with both;
 #: None where it holds no strict reader.
@@ -2536,7 +2571,19 @@ _ARRAY = re.compile(
     rf"{_JSON_BLANK},?{_JSON_BLANK}\]"
 )
 _ELEMENT = re.compile(_STRING)
-_LIST_SETS: Dict[int, Tuple[Sequence[RedactionPattern], Any]] = {}
+_LIST_SETS: Dict[int, Tuple[Sequence[RedactionPattern], Any, Any]] = {}
+
+
+def _list_set(patterns: Sequence[RedactionPattern]) -> Any:
+    """The argument-list readers of ``patterns`` (``_LIST_SETS``), and one
+    expression per trigger of theirs, each searched on its own: one union
+    would drop a hit of one inside another's. Made once a set."""
+    cached = _LIST_SETS.get(id(patterns))
+    if cached is None or cached[0] is not patterns:
+        lists = [p for p in patterns if p.then and p.then.pattern == _LIST_NEXT_FLAG]
+        triggers = [re.compile(re.escape(t)) for p in lists for t in p.triggers]
+        cached = _LIST_SETS[id(patterns)] = (patterns, lists, triggers)
+    return cached
 
 
 def _goes_on(text: str, item: "re.Match[str]") -> bool:
@@ -2599,10 +2646,7 @@ def _array_items(text: str, start: int) -> Tuple[List[Tuple[int, int]], int]:
 def _list_regions(text: str, patterns: Sequence[RedactionPattern]) -> List[Any]:
     """The lists over lines read for ``patterns``, each as its items'
     content spans."""
-    cached = _LIST_SETS.get(id(patterns))
-    if cached is None or cached[0] is not patterns:
-        lists = [p for p in patterns if p.then and p.then.pattern == _LIST_NEXT_FLAG]
-        cached = _LIST_SETS[id(patterns)] = (patterns, lists)
+    cached = _list_set(patterns)
     if not cached[1] or "\n" not in text:
         return []
     if not all(p.triggers or p.hint for p in cached[1]):
@@ -2610,12 +2654,7 @@ def _list_regions(text: str, patterns: Sequence[RedactionPattern]) -> List[Any]:
     else:
         view = text.lower() if text.isascii() else _trigger_view(text)
         hits = sorted(
-            {
-                m.start()
-                for p in cached[1]
-                for t in p.triggers
-                for m in re.finditer(re.escape(t), view)
-            }
+            {m.start() for trigger in cached[2] for m in trigger.finditer(view)}
             | {m.start() for p in cached[1] if p.hint for m in p.hint.finditer(view)}
         )
     regions, done = [], 0

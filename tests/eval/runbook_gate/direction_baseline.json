@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "ef487b9a487c4f6360942ed9aa02f803d1e23ca8 fix(knowledge): fold lexical comparisons to NFC so an NFD query and stored text match (#3160) (#3467)",
+ "base": "24a0bcb3d82adf8eef96125934d50698a22069e1 fix(security): read a secret written as a sibling name/value pair as its direct spelling (#3274) (#3470)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "3f0b1113640bd2aba703ba1a27609e620db880e139095dbacdf8bb08133036a3",
+ "gate_source": "d8c95275e323b54e3cc088354161d703225e4c1509959c38bfb0301e0161c8f7",
  "per_context": {
   "atslash": {
    "16": 255,

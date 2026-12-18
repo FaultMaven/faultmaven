@@ -634,8 +634,9 @@ def _bound(parent_pid: int, memory_bytes: int, cpu_seconds: Optional[int]) -> No
 
 
 #: A job: given the request and the frame writer, it imports what the request
-#: names and returns the work, which runs once the process is bounded and
-#: whose return value is the result.
+#: names, pays what the work would pay once a process (reading no content: the
+#: process is not bounded yet, #3475), and returns the work, which runs once
+#: the process is bounded and whose return value is the result.
 Job = Callable[[Dict[str, Any], Callable[[Dict[str, Any]], None]], Callable[[], Any]]
 
 
