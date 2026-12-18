@@ -3075,12 +3075,13 @@ _KEY_TRIGGERS = sorted(
     }
 )
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
-#: The pairs' gate (``_pair_regions``): a key word holding none of these
-#: is read as a key by no set, so its pair would add nothing of its own. What
-#: a pair's reading covers outside its own value is kept wherever it lies in
-#: another gated pair's value or block, so it can depend on that pair's name,
-#: and gated and ungated can differ there (#3474): gated = ungated is claimed
-#: only for pairs inside no other pair's block.
+#: The pairs' gate (``_pair_regions``): no set reads a key word holding none of
+#: these as a key. What a pair's reading covers outside its own value is kept
+#: where it lies in another gated pair's value or block, so it can depend on
+#: that pair's name and differ from ungated there (#3474): gated = ungated is
+#: claimed only for a pair inside no other pair's value or block; a later pair
+#: on a line is inside the earlier one's value, which runs to the line's end,
+#: as is one in another's quoted one-line value.
 _PAIR_GATE = _KEY_TRIGGER
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
 _ESCAPED = _Deferred(ESCAPE_BOUNDARY, 0)

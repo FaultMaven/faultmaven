@@ -684,3 +684,25 @@ def test_gated_coverage_is_within_ungated_on_nested_texts(monkeypatch):
             with monkeypatch.context() as patched:
                 patched.setattr(secret_patterns, "_PAIR_GATE", re.compile(""))
                 assert gated <= _covered(text, patterns, 0, len(text)), text
+
+
+#: A pair after another on one line, the line a JSON string's escaped list.
+_SIBLING = json.dumps(
+    json.dumps(
+        [{"name": "LOG_LEVEL", "value": "x"}, {"name": "API_KEY", "value": "10.0.0.5,"}]
+    )
+)
+
+
+def test_a_later_sibling_on_a_line_is_inside_the_limit_3474(monkeypatch):
+    """A later pair on a line lies inside the earlier pair's value, which runs
+    to the line's end, so there gated can read less than ungated (#3474);
+    its own value is covered either way."""
+    gated = _read(_SIBLING, SANITIZER_PATTERNS)
+    with monkeypatch.context() as patched:
+        patched.setattr(secret_patterns, "_PAIR_GATE", re.compile(""))
+        ungated = _read(_SIBLING, SANITIZER_PATTERNS)
+
+    assert gated == [(_SIBLING[_SIBLING.index('\\"10.0.0.5,') :], "IP_ADDRESS")]
+    assert ungated == [(_SIBLING[_SIBLING.index('\\"x\\"') :], "IP_ADDRESS")]
+    assert failing_shapes(_SIBLING, SANITIZER_PATTERNS, redact_spans) == []
