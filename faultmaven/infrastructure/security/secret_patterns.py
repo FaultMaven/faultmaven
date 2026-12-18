@@ -2473,9 +2473,9 @@ def find_redaction_spans(
     parses are read, and every character the strict reading covers stays
     covered.
 
-    Last, ``_listed`` joins to them what the argument-list rule reads in
-    the YAML block lists and the JSON arrays of strings written over lines
-    (#3180).
+    Last, ``_viewed`` joins to them what is read in views outside this
+    reading: the argument-list rule's in the YAML block lists and the JSON
+    arrays of strings written over lines (#3180).
     """
     with decoding_kept():
         sets = _open_sets(patterns)
@@ -2489,7 +2489,7 @@ def find_redaction_spans(
                 return None
             spans = _joined(text, sets[1], spans, _reading(text, sets[0]))
             twice = None
-        return _listed(text, patterns, spans, twice)
+        return _viewed(text, patterns, spans, twice)
 
 
 #: Each pattern set's open sets (#3355), by the set's identity: the set with
@@ -2662,17 +2662,35 @@ def _list_reads(
     return found
 
 
-def _listed(
+def _view_readers(text: str, patterns: Sequence[RedactionPattern]) -> List[Any]:
+    """Each reading of views outside the main one (``_viewed``), for
+    ``text``: its regions, the characters it reads in ``text``, and its read
+    (``text``, the source it reads, the regions, ``twice``)."""
+    lists = _list_regions(text, patterns)
+    return [(lists, [item for region in lists for item in region], _list_reads)]
+
+
+def _view_units(text: str) -> int:
+    """What ``_viewed`` reads of ``text`` in one source, before the nesting
+    levels ``read_units`` multiplies it by: for each item of a list over
+    lines, its content's length and 4."""
+    lists = _list_regions(text, ARGUMENT_LIST_PATTERNS)
+    return sum(b - a + 4 for region in lists for a, b in region)
+
+
+def _viewed(
     text: str,
     patterns: Sequence[RedactionPattern],
     spans: List[RedactionSpan],
     twice: Optional[Callable[[], bool]],
 ) -> Optional[List[RedactionSpan]]:
-    """``spans`` joined with what ``_list_reads`` reads in the lists over
-    lines (``_list_regions``), on ``text`` and, where ``spans`` mask an item,
-    on ``text`` masked by them; None where ``twice`` refuses."""
-    regions = _list_regions(text, patterns)
-    if not regions:
+    """``spans`` joined with what each reading of ``_view_readers`` reads, on
+    ``text`` and, where ``spans`` mask a character it reads, on ``text``
+    masked by them; None where ``twice`` refuses. The one place that decides
+    when a view is read raw and masked, asks ``twice`` (at most once a call,
+    shared by every view), joins, and is charged (``_view_units``). A view's
+    own reading reads no view."""
+    if getattr(_KEPT, "viewing", False):
         return spans
     asked: List[bool] = []
 
@@ -2681,15 +2699,26 @@ def _listed(
             asked.append(twice is None or twice())
         return asked[0]
 
-    found = _list_reads(text, text, regions, once)
-    masked = _masked(text, spans) if spans else text
-    if found is not None and any(
-        masked[a:b] != text[a:b] for region in regions for a, b in region
-    ):
-        more = _list_reads(text, masked, regions, once)
-        found = None if more is None else found + more
-    if found is None:
-        return None
+    def read(reader: Callable[..., Any], source: str, regions: List[Any]) -> Any:
+        _KEPT.viewing = True
+        try:
+            return reader(text, source, regions, once)
+        finally:
+            _KEPT.viewing = False
+
+    found: List[RedactionSpan] = []
+    masked = None
+    for regions, reads, reader in _view_readers(text, patterns):
+        if not regions:
+            continue
+        got = read(reader, text, regions)
+        masked = masked or (_masked(text, spans) if spans else text)
+        if got is not None and any(masked[a:b] != text[a:b] for a, b in reads):
+            more = read(reader, masked, regions)
+            got = None if more is None else got + more
+        if got is None:
+            return None
+        found += got
     return _joined(text, patterns, spans, found) if found else spans
 
 
@@ -3429,8 +3458,7 @@ def read_units(text: str) -> int:
     content's length and 4 to the text's count, which the nesting levels then
     multiply."""
     units = len(text) * (3 if _may_swallow(text) else 1)
-    regions = _list_regions(text, ARGUMENT_LIST_PATTERNS)
-    units += 2 * sum(b - a + 4 for region in regions for a, b in region)
+    units += 2 * _view_units(text)
     if '\\"' not in text:
         return units
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1

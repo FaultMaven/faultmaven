@@ -2913,7 +2913,7 @@ _HOSTILE = {
         64,
         1,
     ),
-    # #3180: the lists over lines (``_listed``).
+    # #3180: the lists over lines (``_list_regions``).
     "list-block-items": (lambda n: "- mysql\n" + "- -pA\n" * n, 64, 1),
     "list-block-masked-items": (
         lambda n: "- mysql\n" + "- 10.0.0.5\n- -pA\n" * n,
