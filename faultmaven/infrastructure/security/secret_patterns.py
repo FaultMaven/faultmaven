@@ -5,6 +5,7 @@ it without the sanitizer's HTTP client and settings (#2622)."""
 import bisect
 import contextlib
 import dataclasses
+import functools
 import itertools
 import json
 import re
@@ -2475,7 +2476,9 @@ def find_redaction_spans(
 
     Last, ``_viewed`` joins to them what is read in views outside this
     reading: the argument-list rule's in the YAML block lists and the JSON
-    arrays of strings written over lines (#3180).
+    arrays of strings written over lines (#3180), and the set's own in the
+    sibling name/value pairs (#3274), each read as ``<key>: <value>`` written
+    directly is.
     """
     with decoding_kept():
         sets = _open_sets(patterns)
@@ -2662,20 +2665,149 @@ def _list_reads(
     return found
 
 
+#: The sibling name/value pairs read (#3274): a ``name`` field whose value is
+#: one key-shaped word (``k``), then directly its sibling ``value`` field
+#: (``v``, its key token), in a YAML block mapping (sibling by the columns of
+#: ``name`` and ``value``), a JSON object (its quotes plain or ``\"``), an XML
+#: tag's attributes and a YAML flow mapping. The rows of
+#: ``test_sibling_name_value_3274.py`` specify what is read.
+_PAIRS = (
+    re.compile(
+        r"""(?<![^\r\n])([ \t]*+(?:-[ ]++)?)name:[ \t]++(["']?+)(?P<k>[\w.-]++)\2"""
+        r"[ \t]*+(?:\r\n?|\n)([ \t]*+)(?P<v>value):(?![^ \t\r\n])[ \t]*+"
+    ),
+    re.compile(
+        r'(\\?+")name\1[ \t\r\n]*+:[ \t\r\n]*+\1(?P<k>[\w.-]++)\1[ \t\r\n]*+,'
+        r"[ \t\r\n]*+\1(?P<v>value)\1[ \t\r\n]*+:[ \t]*+"
+    ),
+    re.compile(
+        r"""(?<![\w.:-])name=(["'])(?P<k>[\w.-]++)\1[ \t\r\n]++(?P<v>value)=(?=["'])"""
+    ),
+    re.compile(
+        r"[{,][ \t]*+name:[ \t]++(?P<k>[\w.-]++)[ \t]*+,[ \t]*+(?P<v>value):[ \t]++"
+    ),
+)
+_LINE_REST = re.compile(r"[^\r\n]*+")
+_LINE_AFTER = re.compile(r"(?:\r\n?|\n)([ \t]*+)([^\r\n]*+)")
+
+
+_Pair = Tuple[int, int, int, int, int, int]
+
+
+def _pair_regions(text: str) -> List[_Pair]:
+    """The sibling name/value pairs of ``text`` (``_PAIRS``) whose key word
+    holds a key trigger (``_PAIR_GATE``): the key word's span, the ``value``
+    token's, and the value's characters: from its separator's end to its
+    line's end (one end for every pair of a line) and, in a YAML block, past
+    each line below deeper than ``value``, short of the next pair."""
+    if "value" not in text:
+        return []
+    found = sorted(
+        (*m.span("k"), *m.span("v"), m.end(), -1 if n else len(m[4]))
+        for n, pair in enumerate(_PAIRS)
+        for m in pair.finditer(text)
+        if n or len(m[1]) == len(m[4])
+    )
+    regions, eol = [], -1
+    for i, (k0, k1, v0, v1, a, column) in enumerate(found):
+        if not _PAIR_GATE.search(_trigger_view(text[k0:k1])):
+            continue
+        eol = eol if eol > a else _LINE_REST.match(text, a).end()
+        limit = found[i + 1][0] if i + 1 < len(found) else len(text)
+        end = at = eol
+        while column >= 0 and (line := _LINE_AFTER.match(text, at, limit)):
+            if line[2] and len(line[1]) <= column:
+                break
+            at, end = line.end(), line.end() if line[2] else end
+        regions += [(k0, k1, v0, v1, a, end)] if end > a else []
+    return regions
+
+
+def _pair_view(
+    text: str, source: str, regions: List[_Pair]
+) -> Tuple[str, List[List[int]]]:
+    """``source`` (``text``, or ``text`` masked) with each pair's ``value``
+    token written as its key word, where ``source`` holds both as written (a
+    second pass reads no pair it masked), so each value is read in place as
+    ``<key>: <value>`` is; and for each pair written, ``[key start, key end,
+    shift after it, token start, token end, value start, value end]``: the
+    key, the shift and the value in the view, the token in ``text``."""
+    pieces, marks, at, shift = [], [], 0, 0
+    for k0, k1, v0, v1, a, b in regions:
+        if v0 < at or source[k0:k1] != text[k0:k1] or source[v0:v1] != "value":
+            continue
+        pieces += [source[at:v0], text[k0:k1]]
+        key = v0 + shift
+        shift += k1 - k0 - (v1 - v0)
+        marks.append([key, v1 + shift, shift, v0, v1, a, b])
+        at = v1
+    tokens = [mark[4] for mark in marks]
+    for mark in marks:  # the value, in the view: past every token before it
+        mark[5:] = [x + marks[bisect.bisect_right(tokens, x) - 1][2] for x in mark[5:]]
+    return "".join(pieces) + source[at:], marks
+
+
+def _from_view(marks: List[List[int]], keys: List[int], x: int, start: bool) -> int:
+    """The position in ``text`` of view position ``x`` (``_pair_view``): in a
+    key word written there, its token's end for a span's start, else its
+    start, so no span takes a token's character."""
+    n = bisect.bisect_right(keys, x)
+    if n < len(marks) and marks[n][0] < x:
+        return marks[n][4 if start else 3]
+    return x - (marks[n - 1][2] if n else 0)
+
+
+def _pair_reads(
+    patterns: Sequence[RedactionPattern],
+    text: str,
+    source: str,
+    regions: List[_Pair],
+    twice: Callable[[], bool],
+) -> Optional[List[RedactionSpan]]:
+    """What ``patterns`` read in ``source``'s pair view (``_pair_view``):
+    spans of ``text``, each clipped to the value characters it touches, one
+    piece for the pairs of a line (the key word is never read); None where
+    ``twice`` refuses."""
+    view, marks = _pair_view(text, source, regions)
+    if not marks:
+        return []
+    read = find_redaction_spans(view, patterns, twice)
+    if read is None:
+        return None
+    keys, ends, found = [mark[1] for mark in marks], [mark[6] for mark in marks], []
+    for span in read:
+        n = bisect.bisect_right(ends, span.start)
+        while n < len(marks) and marks[n][5] < span.end:
+            a, b = marks[n][5:]
+            start = _from_view(marks, keys, max(span.start, a), True)
+            stop = _from_view(marks, keys, min(span.end, b), False)
+            found += (
+                [RedactionSpan(start, stop, span.entity_type)] if start < stop else []
+            )
+            n = bisect.bisect_right(ends, b, n)
+    return found
+
+
 def _view_readers(text: str, patterns: Sequence[RedactionPattern]) -> List[Any]:
     """Each reading of views outside the main one (``_viewed``), for
     ``text``: its regions, the characters it reads in ``text``, and its read
     (``text``, the source it reads, the regions, ``twice``)."""
-    lists = _list_regions(text, patterns)
-    return [(lists, [item for region in lists for item in region], _list_reads)]
+    lists, pairs = _list_regions(text, patterns), _pair_regions(text)
+    return [
+        (lists, [item for region in lists for item in region], _list_reads),
+        (pairs, [r[4:] for r in pairs], functools.partial(_pair_reads, patterns)),
+    ]
 
 
 def _view_units(text: str) -> int:
     """What ``_viewed`` reads of ``text`` in one source, before the nesting
     levels ``read_units`` multiplies it by: for each item of a list over
-    lines, its content's length and 4."""
+    lines, its content's length and 4; for the pairs, their view as
+    ``read_units`` counts a text."""
     lists = _list_regions(text, ARGUMENT_LIST_PATTERNS)
-    return sum(b - a + 4 for region in lists for a, b in region)
+    view, marks = _pair_view(text, text, _pair_regions(text))
+    pairs = len(view) * (3 if _may_swallow(view) else 1) if marks else 0
+    return pairs + sum(b - a + 4 for region in lists for a, b in region)
 
 
 def _viewed(
@@ -2689,7 +2821,7 @@ def _viewed(
     masked by them; None where ``twice`` refuses. The one place that decides
     when a view is read raw and masked, asks ``twice`` (at most once a call,
     shared by every view), joins, and is charged (``_view_units``). A view's
-    own reading reads no view."""
+    own reading reads no view, and what it reads stands whole in the join."""
     if getattr(_KEPT, "viewing", False):
         return spans
     asked: List[bool] = []
@@ -2719,7 +2851,7 @@ def _viewed(
         if got is None:
             return None
         found += got
-    return _joined(text, patterns, spans, found) if found else spans
+    return _joined(text, patterns, spans, found, True) if found else spans
 
 
 def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionSpan]:
@@ -2904,6 +3036,9 @@ _KEY_TRIGGERS = sorted(
     }
 )
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
+#: The pairs' gate (``_pair_regions``): a key word holding none of these
+#: is read as a key by no set, so its pair would add nothing.
+_PAIR_GATE = _KEY_TRIGGER
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
 _ESCAPED = _Deferred(ESCAPE_BOUNDARY, 0)
 
@@ -3153,13 +3288,15 @@ def _joined(
     patterns: Sequence[RedactionPattern],
     spans: List[RedactionSpan],
     found: List[RedactionSpan],
+    whole: bool = False,
 ) -> List[RedactionSpan]:
     """``spans`` settled with what ``found`` adds, each naming a value: they
-    stand whole, typed as they were, so it only adds."""
+    stand whole, typed as they were, so it only adds. ``whole``: each of
+    ``found`` stands whole too, as a token does in ``_merge``."""
     ends = [span.end for span in spans]
     stops, starts = set(ends), {span.start for span in spans}  # 0 can be both
     added = [  # one glued to a span joins it: two placeholders read as one
-        (a - (a in stops), -b - (b in starts), len(patterns), f.entity_type, True)
+        (a - (a in stops), -b - (b in starts), len(patterns), f.entity_type, not whole)
         for f in found
         for a, b in [(f.start, f.end)]
         if not _within_a_span(spans, ends, a, b)
@@ -3455,8 +3592,9 @@ def read_units(text: str) -> int:
     under a private key's header and with a reopened key on every line, and
     over one span of many headers (#3212, #3229, #3272, #3311, #3276). Each
     item of a list over lines (``_list_regions``) adds twice the sum of its
-    content's length and 4 to the text's count, which the nesting levels then
-    multiply."""
+    content's length and 4 to the text's count, and a text holding a sibling
+    name/value pair (``_pair_regions``) twice its pair view's count, which the
+    nesting levels then multiply."""
     units = len(text) * (3 if _may_swallow(text) else 1)
     units += 2 * _view_units(text)
     if '\\"' not in text:

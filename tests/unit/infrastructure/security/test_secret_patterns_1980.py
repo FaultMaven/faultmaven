@@ -2913,6 +2913,37 @@ _HOSTILE = {
         64,
         1,
     ),
+    # #3274: the sibling name/value pairs: a long env list; `name:` lines and
+    # `"name"` members with no `value` after them; many pairs on one line; a
+    # JSON-escaped value holding triggers; a long block value.
+    "pairs-env-list": (
+        lambda n: "env:\n" + "- name: DB_PASSWORD\n  value: x\n" * n,
+        64,
+        1,
+    ),
+    "pairs-names-only": (lambda n: "- name: password\n" * n + "value: x", 64, 1),
+    "pairs-json-names-only": (
+        lambda n: '{"name": "password", ' * n + '"value": 1}',
+        64,
+        1,
+    ),
+    "pairs-one-line": (
+        lambda n: "[" + '{"name": "password", "value": "x y"}, ' * n,
+        64,
+        1,
+    ),
+    "pairs-escaped-triggers": (
+        lambda n: json.dumps(
+            {"log": '{"name": "API_KEY", "value": "token=a pwd: b"} ' * n}
+        ),
+        16,
+        1,
+    ),
+    "pairs-block-value": (
+        lambda n: "- name: password\n  value: |\n" + "    a b\n" * n,
+        64,
+        1,
+    ),
     # #3180: the lists over lines (``_list_regions``).
     "list-block-items": (lambda n: "- mysql\n" + "- -pA\n" * n, 64, 1),
     "list-block-masked-items": (
