@@ -460,9 +460,9 @@ OUTCOME_ORACLE = Path(__file__).with_name("solution_outcome_oracle_3140.json")
 
 def _cell(state: str, kind, record: str, sibling: bool):
     """One Solution and its action (``state``, ``kind``), with a superseded
-    sibling of its content or not; its record holds the action's attempt
-    (``held``: an accepted SOLUTION's, as the fold writes one), holds none
-    (``stale``) or is None (``absent``)."""
+    sibling of its content or not; its record holds the action (``held``: an
+    accepted SOLUTION's attempt, or an accepted MITIGATION's id, as the fold
+    writes them), holds neither (``stale``) or is None (``absent``)."""
     action = ProposedAction(
         case_id="case_m", action_type=kind, description=FIX, proposed_in_turn=2
     )
@@ -479,10 +479,16 @@ def _cell(state: str, kind, record: str, sibling: bool):
                 state="superseded",
             ),
         )
-    fold = record == "held" and state == "accepted" and kind == _SOLUTION
+    fold = record == "held" and state == "accepted"
     attempts = [AttemptOutcome(action_id=action.action_id)] if fold else []
+    mitigations = [action.action_id] if fold and kind == _MITIGATION else []
     held = (
-        None if record == "absent" else CaseOutcome.model_construct(attempts=attempts)
+        None
+        if record == "absent"
+        else CaseOutcome.model_construct(
+            attempts=attempts if kind == _SOLUTION else [],
+            accepted_mitigation_ids=mitigations,
+        )
     )
     solution = Solution(
         solution_type=SolutionType.CONFIG_CHANGE, title="Fix", immediate_action=FIX

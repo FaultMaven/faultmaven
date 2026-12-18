@@ -5,10 +5,8 @@ from typing import TYPE_CHECKING, NamedTuple
 from faultmaven.core.investigation.cause_assurance import (
     CAUSAL_STANCE_CONFIDENCE_MIN,
     counterfactual_link_decisive,
-    deepened_past_root_ids,
     root_counterfactually_confirmed,
     stance_declared_confident,
-    stands_as_validated_root,
 )
 from faultmaven.core.investigation.cause_assurance import (
     cached_content_tokens as _cached_content_tokens,
@@ -21,6 +19,10 @@ from faultmaven.core.investigation.cause_assurance import (
 )
 from faultmaven.core.investigation.cause_assurance import (
     problem_anchor_statements as _problem_anchor_statements,
+)
+from faultmaven.core.investigation.root_position import (
+    deepened_past_root_ids,
+    stands_as_validated_root,
 )
 from faultmaven.modules.case.contracts import (
     CausalNode,

@@ -3,12 +3,11 @@
 
 Every fold writes ``cause.grade`` (``grade_cause_assurance``),
 ``cause.overclaims`` (``conclusion_overclaims`` under it) and
-``accepted_mitigation_ids`` at shape 11, fresh, never carried. No reader reads
-them yet (S6b): the report, its causal map and the ``/ui`` response recompute,
-so each renders the same for a record below shape 11, or one an older pod saved
-without them, as for the full record (the round condition's S6a half). The
-cases are the report corpus (``report_outcome_cases_3140``), built through the
-real write paths. No live LLM.
+``accepted_mitigation_ids`` at shape 11, fresh, never carried. Their readers
+(S6b) and what each returns without them are pinned in
+``tests/unit/modules/report/test_readers_read_the_record_3216.py``. The cases
+are the report corpus (``report_outcome_cases_3140``), built through the real
+write paths. No live LLM.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from __future__ import annotations
 import pytest
 
 from faultmaven.cli.backfill_case_outcome import needs_record
-from faultmaven.core.investigation.causal_map import render_causal_map
 from faultmaven.core.investigation.cause_assurance import (
     conclusion_overclaims,
     grade_cause_assurance,
@@ -30,9 +28,6 @@ from faultmaven.modules.case.contracts import (
     ProposedAction,
     RootCauseConclusion,
     WritePoint,
-)
-from faultmaven.modules.case.domain.services.case_ui_adapter import (
-    transform_case_for_ui,
 )
 from tests.unit.core.investigation.prompts.test_fix_verification_record_2811 import (
     _ADDED_BY_SHAPE,
@@ -143,29 +138,6 @@ def test_a_record_without_the_fields_is_selected_and_the_next_fold_restores_them
         assert folded.accepted_mitigation_ids == full.accepted_mitigation_ids
     case.progress.outcome = folded
     assert not needs_record(case)
-
-
-@pytest.mark.parametrize("name", sorted(corpus.CASES))
-def test_the_readers_render_the_same_for_a_record_without_the_fields(name):
-    """The round condition, S6a's half: the report (with its causal map), the
-    causal map and the ``/ui`` response for a shape-10 record and a stripped
-    shape-11 record equal the full record's, which the oracle test pins to
-    ``main``'s."""
-    full = _case(name)
-    want = (
-        corpus.render(full),
-        render_causal_map(full),
-        transform_case_for_ui(full).model_dump(mode="json"),
-    )
-    for shape in (10, 11):
-        case = _case(name)
-        case.progress.outcome = _stripped(case.progress.outcome, shape)
-        got = (
-            corpus.render(case),
-            render_causal_map(case),
-            transform_case_for_ui(case).model_dump(mode="json"),
-        )
-        assert got == want, shape
 
 
 def test_the_accepted_mitigations_are_listed_in_proposal_order():

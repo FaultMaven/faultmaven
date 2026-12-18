@@ -86,7 +86,7 @@ def _failed_attempts(windows) -> int:
 # REFUTED, so a spent theory that used to be counted here as REFUTED now lands
 # RETIRED. Counting RETIRED keeps the exhaustion/anchoring tallies whole.
 # Single-sourced here so every consumer shares one definition, as the standing
-# states are in ``cause_assurance.STANDING_HYP_STATES``. NOT the deadlock
+# states are in ``root_position.STANDING_HYP_STATES``. NOT the deadlock
 # signal, which is specifically "all still INCONCLUSIVE" (untouched).
 _SPENT_HYP_STATES = (
     HypothesisState.REFUTED,

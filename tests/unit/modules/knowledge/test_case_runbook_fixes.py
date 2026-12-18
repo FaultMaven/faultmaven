@@ -203,7 +203,7 @@ def _action(desc, commands, state, *, action_type="solution", turn=1):
 def _case_with(solutions, proposed_actions):
     """With the record the fold writes: an attempt per accepted SOLUTION,
     and none for another type (``outcome._attempts``; #3140 S4c-2b: the
-    harvest reads which ran off it)."""
+    harvest reads which ran off it), and the accepted MITIGATIONs' ids."""
     from types import SimpleNamespace
 
     case = _StubCase("c1", "Title")
@@ -216,7 +216,14 @@ def _case_with(solutions, proposed_actions):
         for a in proposed_actions
         if a.state == "accepted" and a.action_type == "solution"
     ]
-    case.progress = SimpleNamespace(outcome=SimpleNamespace(attempts=attempts))
+    mitigations = [
+        a.action_id
+        for a in proposed_actions
+        if a.state == "accepted" and a.action_type == "mitigation"
+    ]
+    case.progress = SimpleNamespace(
+        outcome=SimpleNamespace(attempts=attempts, accepted_mitigation_ids=mitigations)
+    )
     return case
 
 
