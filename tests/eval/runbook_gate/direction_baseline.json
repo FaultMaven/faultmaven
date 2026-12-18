@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "4608aa1a9533c2b899ddd4a5c84e8192b104c960 docs: offer self-hosting and Cloud as a choice, without lock-in framing (#3462)",
+ "base": "ef487b9a487c4f6360942ed9aa02f803d1e23ca8 fix(knowledge): fold lexical comparisons to NFC so an NFD query and stored text match (#3160) (#3467)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "628b88569e76a2a18854ca645447946c2647a172e86539e9fc9443cba221c59a",
+ "gate_source": "3f0b1113640bd2aba703ba1a27609e620db880e139095dbacdf8bb08133036a3",
  "per_context": {
   "atslash": {
    "16": 255,

@@ -618,12 +618,15 @@ class StructuredConfigExtractor:
         path: tuple,
         context: tuple,
         extra: tuple = (),
+        borrowed: bool = False,
     ) -> tuple[Any, Any]:
         """One mapping entry or list item as it prints, its key and value.
         In the key=value reading the content's spans are the grammar's;
         ``extra`` are the spans its list's reading found in it. An
         ``!!omap``/``!!pairs`` pair is walked as a mapping entry and a
-        ``!!set``'s items as a list's, which main never read or counted."""
+        ``!!set``'s items as a list's, which main never read or counted. A
+        ``borrowed`` key (a ``value``'s sibling ``name``) is read, never
+        printed: its own spans are not redacted or counted here."""
         located, spans, ends, tally, cache, grammar = context
         inner = type(value) in (tuple, set, frozenset)
         if inner:
@@ -650,6 +653,7 @@ class StructuredConfigExtractor:
             tally["touched"].update(i for i, _, _ in hits + value_hits)
             key_spans = key_spans + tuple(hit[1:] for hit in hits)
             value_spans = value_spans + tuple(hit[1:] for hit in value_hits)
+        key_spans = () if borrowed else key_spans
         if isinstance(value, list):
             found_in = self._list_spans(value, grammar, cache) if len(value) > 1 else {}
             fast = None  # decided at the first number
@@ -671,15 +675,22 @@ class StructuredConfigExtractor:
             ]
         elif nested:
             value, mapping, suffix = {}, value, None
+            named = mapping.get("name") if "value" in mapping else None
             for child, item in mapping.items():
                 shown = child if type(child) is str else _text(child)
+                # a ``value`` beside a string ``name`` is read under it (#3274)
+                under = named if child == "value" and type(named) is str else None
                 if type(item) in _NUMBERS and (
-                    cache.get(shown) or self._numbers_clear(shown, False, cache)
+                    cache.get(under or shown)
+                    or self._numbers_clear(under or shown, False, cache)
                 ):
                     item = self._number(item, tally)
                 else:
                     sub = path + (child,) if located is not None else path
-                    shown, item = self._entry(child, item, False, sub, context)
+                    printed, item = self._entry(
+                        under or child, item, False, sub, context, (), bool(under)
+                    )
+                    shown = shown if under else printed
                 unique = shown
                 if unique in value:  # two keys masked alike both print
                     suffix = {} if suffix is None else suffix

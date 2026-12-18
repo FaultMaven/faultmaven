@@ -1626,3 +1626,68 @@ def test_a_renamed_section_a_key_took_back_is_renamed_again():
     result = _extract(content)
 
     assert _counts(result.file_meta) == (5, 1)
+
+
+# --- #3274: a value judged under its sibling name ------------------------------
+
+_POD_ENV = [
+    {"name": "DB_PASSWORD", "value": "fake-db-pass-02"},
+    {"name": "LOG_LEVEL", "value": "debug"},
+    {"name": "PASSWORD_LENGTH", "value": 12},
+    {"name": "TOKEN_TTL", "value": 3600},
+    {"name": "API_KEY", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}},
+    {"value": "vb-secret-3", "name": "CLIENT_SECRET"},  # a mapping has no order
+]
+
+
+@pytest.mark.parametrize("dump", [yaml.safe_dump, json.dumps], ids=["yaml", "json"])
+def test_a_pod_env_value_is_read_under_its_name(dump):
+    pod = {"kind": "Pod", "spec": {"containers": [{"name": "a", "env": _POD_ENV}]}}
+    result = _extract(dump(pod))
+
+    for secret in ("fake-db-pass-02", "vb-secret-3"):
+        assert secret not in _every_field(result)
+    lines = [line.strip() for line in result.file_extract.split("\n")]
+    for shown in ("name: DB_PASSWORD", "value: [REDACTED]", "value: debug"):
+        assert shown in lines
+    for shown in ("value: 12", "value: 3600", "name: s", "key: k"):
+        assert shown in lines
+    assert result.file_meta["secrets_redacted"] == 2
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DB_PASSWORD", "hunter2"),
+        ("GITHUB_TOKEN", "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"),
+        ("LOG_LEVEL", "debug"),
+        ("PASSWORD_LENGTH", 12),
+        ("DB_PASSWORD", 98765432),  # judged before the numbers fast path
+        ("password", True),
+        ("Authorization", "Bearer abc.def.ghi"),
+    ],
+)
+def test_a_value_prints_as_under_its_name_directly(name, value):
+    """The ``value`` entry beside a string ``name`` prints as ``{name: value}``
+    prints its value, under ``value``, the name unchanged."""
+    pair = _extract(json.dumps({"env": [{"name": name, "value": value}]}))
+    direct = _extract(json.dumps({"env": [{name: value}]}))
+
+    shown = direct.file_extract.split("\n")[-1].split(": ", 1)[1]
+    assert pair.file_extract.split("\n")[-2:] == [
+        f"    name: {name}",
+        f"    value: {shown}",
+    ]
+    assert pair.file_meta["secrets_redacted"] == direct.file_meta["secrets_redacted"]
+
+
+def test_a_value_is_never_counted_for_its_borrowed_name():
+    """A secret-shaped ``name`` is redacted and counted once, where it
+    prints; the ``value`` read under it counts only when it changes."""
+    token = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
+    pair = _extract(json.dumps({"env": [{"name": token, "value": "debug"}]}))
+    direct = _extract(json.dumps({"env": [{token: "debug"}]}))
+
+    assert pair.file_extract.split("\n")[-1] == "    value: debug"
+    assert pair.file_meta["secrets_redacted"] == 1
+    assert direct.file_meta["secrets_redacted"] == 1

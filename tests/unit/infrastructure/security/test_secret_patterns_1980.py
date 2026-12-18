@@ -2743,15 +2743,14 @@ def _u_spelled_step_over(n: int) -> str:
 
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
-#: escalation, if those cannot decide). Every payload stays under ~256 KB.
-#: So a shape's last window cannot move up, and a call refused on one
-#: undecided reading of it has no other window to go to. An undecided window is
-#: therefore measured again at the same sizes, twice at most, before the call
-#: moves up or is refused (``undecided_repeats``; the helper repeats at every
-#: window, the first included, so a call takes up to six readings where it
-#: took two). A repeat turns only an undecided reading into a verdict. A runner
-#: whose fixed cost is higher than a development box's sends the shapes nearest
-#: the gate to the last window every time (#3327).
+#: escalation, if those cannot decide). A shape's last window cannot move up,
+#: and a call refused on one undecided reading of it has no other window to go
+#: to. An undecided window is therefore measured again at the same sizes, twice
+#: at most, before the call moves up or is refused (``undecided_repeats``; the
+#: helper repeats at every window, the first included, so a call takes up to
+#: six readings where it took two). A repeat turns only an undecided reading
+#: into a verdict. A runner whose fixed cost is higher than a development box's
+#: sends the shapes nearest the gate to the last window every time (#3327).
 _HOSTILE = {
     # R2: a BEGIN line, then one long line of spaces: the old body split the
     # spaces between two `[ \t]*`.
@@ -2913,7 +2912,47 @@ _HOSTILE = {
         64,
         1,
     ),
-    # #3180: the lists over lines (``_listed``).
+    # #3274: the sibling name/value pairs: a long env list; `name:` lines and
+    # `"name"` members with no `value` after them; many pairs on one line; a
+    # JSON-escaped value holding triggers; a long block value.
+    "pairs-env-list": (
+        lambda n: "env:\n" + "- name: DB_PASSWORD\n  value: x\n" * n,
+        64,
+        1,
+    ),
+    "pairs-names-only": (lambda n: "- name: password\n" * n + "value: x", 64, 1),
+    "pairs-json-names-only": (
+        lambda n: '{"name": "password", ' * n + '"value": 1}',
+        64,
+        1,
+    ),
+    "pairs-one-line": (
+        lambda n: "[" + '{"name": "password", "value": "x y"}, ' * n,
+        64,
+        1,
+    ),
+    "pairs-escaped-triggers": (
+        lambda n: json.dumps(
+            {"log": '{"name": "API_KEY", "value": "token=a pwd: b"} ' * n}
+        ),
+        16,
+        1,
+    ),
+    "pairs-block-value": (
+        lambda n: "- name: password\n  value: |\n" + "    a b\n" * n,
+        64,
+        1,
+    ),
+    # A line of pairs whose values the main reading does not read: the touch
+    # check reads each character once. A slice compare per pair (6882aff40)
+    # passes below ~0.5 MB, where its quadratic term is still small, so this
+    # row starts at 17 KB and reaches ~1.1 MB, and its window does not move up.
+    "pairs-compact-empty-values": (
+        lambda n: "[" + '{"name":"DB_PASSWORD","value":""},' * n + "]",
+        512,
+        0,
+    ),
+    # #3180: the lists over lines (``_list_regions``).
     "list-block-items": (lambda n: "- mysql\n" + "- -pA\n" * n, 64, 1),
     "list-block-masked-items": (
         lambda n: "- mysql\n" + "- 10.0.0.5\n- -pA\n" * n,

@@ -1,7 +1,7 @@
 """#3180: the YAML block lists and JSON arrays of strings over lines
-(``_listed``). The rows here are the specification
+(``_list_regions``, ``_list_reads``). The rows here are the specification
 ``case-scoped-pii-redaction.md`` points to, and ``item_stands`` owns whether
-``_listed`` may read a block item. Each named limit's rows are in ``COSTS``,
+``_list_regions`` may read a block item. Each named limit's rows are in ``COSTS``,
 under its name."""
 
 from __future__ import annotations
