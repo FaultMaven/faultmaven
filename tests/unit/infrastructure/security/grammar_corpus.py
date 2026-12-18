@@ -188,6 +188,14 @@ NEGATIVES = [
     Row("java.sql.SQLException: Access denied for user 'root'@'10.0.0.5' "
         "(using password: YES)", (), _JV),
     Row("password: none", (), _HELM, known="(unplaced)"),
+    # #3180: lists over lines, no MySQL client among their items.
+    Row("        command:\n        - /bin/sh\n        - -c\n        - pg_isready -U app -p 5432\n",
+        (), _K),
+    Row("        args:\n        - --port=8080\n        - -p\n        - " + Q + "9090" + Q + "\n", (), _K),
+    Row('        "args": [\n            "--port=8080",\n            "-p",\n'
+        '            "9090"\n        ],', (), _KJ),
+    Row('            "Cmd": [\n                "nginx",\n                "-g",\n'
+        '                "daemon off;"\n            ],', (), _DI),
     Row("password: ********", (), _K),
     Row("failed_password_attempts: 3", (), _LOG),
     Row("token_file: /var/run/secrets/kubernetes.io/serviceaccount/token", (), _HELM),
@@ -288,6 +296,16 @@ POSITIVES = [
     Row("mysql -h 10.0.0.5 -u root -pFakeRootPw25", ("FakeRootPw25",), _SH),
     Row("mysql -h10.0.0.5 -uroot -pFakeRootPw26 orders", ("FakeRootPw26",), _SH),
     Row("psql postgres://app:" + "fake-pw-27@db.internal:5432/orders", ("fake-pw-27",), _SH),
+    # #3180: a MySQL client's list over lines, in the _K, _KJ and _DI sources.
+    Row("    livenessProbe:\n      exec:\n        command:\n        - mysqladmin\n        - ping\n"
+        "        - -uroot\n        - -pFakeRootPw43\n", ("FakeRootPw43",), _K),
+    Row('            "command": [\n                "mysqladmin",\n                "ping",\n'
+        '                "-uroot",\n                "-pFakeRootPw44"\n            ],',
+        ("FakeRootPw44",), _KJ),
+    Row('            "Healthcheck": {\n                "Test": [\n                    "CMD",\n'
+        '                    "mysqladmin",\n                    "ping",\n                    "-h",\n'
+        '                    "localhost",\n                    "-pFakeRootPw45"\n                ],',
+        ("FakeRootPw45",), _DI),
     Row("curl -u admin:fake-pass-28 https://api.example.com/v1/items",
         ("fake-pass-28",), _SH, known="#3275"),
     Row("curl -H " + Q + "Authorization: Bearer " + JWT + Q + " https://api.example.com",
