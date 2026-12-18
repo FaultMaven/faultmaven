@@ -29,6 +29,7 @@ from faultmaven.core.investigation.causal_graph.disconfirmation import failed_fi
 from faultmaven.core.investigation.cause_assurance import (
     FIX_FAILED,
     FIX_SUCCEEDED,
+    FIX_UNKNOWN,
     SUBJECT_CAUSE,
     SUBJECT_UNBOUND,
     fix_windows,
@@ -72,6 +73,7 @@ from faultmaven.modules.case.contracts import (
 from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.narrated import narrated, recheck_texts
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
+    _HYP_ID,
     _ROOT_ID,
     _UNNAMED,
     VERIFYING_ID,
@@ -1369,3 +1371,56 @@ def test_a_kinded_window_is_failed_by_its_target_and_a_fallen_cause_alike(named)
         assert b.node_state == NodeState.VALIDATED and len(_engine_rows(case)) == 1
     else:
         assert hyp_b.state == HypothesisState.REFUTED and len(_engine_rows(case)) == 2
+
+
+# ---------------------------------------------------------------------------
+# 18. A kinded window reads its targets' rows, never a rung's (#3469, ruling B)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "first, recovery, failed",
+    [
+        ("rung", False, None),
+        ("rung", True, (11, (10, 11))),
+        ("target", False, (9, (8, 9))),
+        ("both", False, (9, (8, 9))),
+    ],
+    ids=["pin", "recovery", "target-only", "linked-to-both"],
+)
+def test_a_kinded_window_binds_no_recheck_of_a_rung_only_row(first, recovery, failed):
+    """The final root's remediation at 6. The original root was deepened into it
+    and has not fallen: a rung, so a re-check of the row only it supports binds
+    nothing. The problem present at 9 leaves the window UNKNOWN with no pair,
+    the hypothesis VALIDATED, the case not READY. The target's own row
+    re-checked at 10, the problem present at 11, fails it at 11; a re-check of
+    the target-only row, or of one linked to both, fails it at 9."""
+    case, final, _relief, login, ttl = _mirror()
+    _fix(case, 6, "remediation", [final.node_id], _FIX)
+    names = {"rung": _eid("pool_log"), "target": ttl.evidence_id}
+    _recheck(case, names.get(first, login.evidence_id))
+    _turns(case, (9, _row("back", _PRESENT, 9, "503s at the gateway again")))
+    hyp = case.hypotheses[_HYP_ID]
+
+    if first == "rung":
+        window = _latest(case)
+        assert (window.state, window.cause_rows, window.disconfirmation) == (
+            FIX_UNKNOWN,
+            (),
+            None,
+        )
+        assert hyp.state == HypothesisState.VALIDATED
+        assert _verdict(case) != ResolutionReadiness.READY
+    if recovery:
+        _turns(
+            case,
+            (10, _rc("recheck_10", 10, ttl.evidence_id)),
+            (11, _row("back_11", _PRESENT, 11, "503s at the gateway again")),
+        )
+    if failed:
+        window = _latest(case)
+        assert (window.state, window.failure_turn, window.disconfirmation) == (
+            FIX_FAILED,
+            *failed,
+        )
+        assert hyp.state == HypothesisState.REFUTED

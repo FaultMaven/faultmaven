@@ -2098,9 +2098,11 @@ def fix_windows(
         # The counterfactual disconfirmation (``FixWindow.pair_through``); one
         # problem-gone row in the next fix's turn belongs to that window.
         # Window 0 has none (no ``after_fix``: its relapse is read apart,
-        # ``_window_zero_relapse``). A kinded window's pair reads its targets'
-        # rows (their deepened-from lineage, its confirmed rows, the rows its
-        # targets cite), never an unrelated fallen root's (#2586).
+        # ``_window_zero_relapse``). A kinded window's pair reads, of its cause
+        # rows, those bound to its targets or to a fallen root deepened into
+        # one, its confirmed rows and the rows its targets cite, never an
+        # unrelated fallen root's (#2586). A deepened-from root that has not
+        # fallen is a rung and binds nothing (#2036, #3469).
         pair_rows = cause_rows
         if kinded:
             lineage = _with_deepened_from(case, own)
