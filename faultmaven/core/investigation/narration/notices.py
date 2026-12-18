@@ -855,13 +855,18 @@ def _withdrawal_refused(params: dict, outcome: Optional[CaseOutcome], log) -> li
 @_renders(NoticeCode.HYPOTHESIS_ACTION_HELD)
 def _hypothesis_action_held(params: dict, outcome: Optional[CaseOutcome], log) -> list:
     """Held at turn start under a false alarm, which the same response can
-    withdraw or carry under a revision: the record's status picks the text."""
+    withdraw or carry under a revision: the record's status picks the text,
+    and under a revision so does whether a decline restores the finding
+    (``restores_to``, the open revision's prior status, from the narration)."""
     held = "The user's hypothesis action was not applied: the reported problem "
     status = outcome.problem.status if outcome is not None else None
     if status == ProblemStatus.INVALIDATED:
         return [held + "was found not present."]
     began = held + "stood as not present when the turn began"
-    if status == ProblemStatus.REVISION_PENDING:
+    if (
+        status == ProblemStatus.REVISION_PENDING
+        and params["restores_to"] == ProblemStatus.INVALIDATED
+    ):
         return [
             began + ", and that finding is held while the revised statement "
             "awaits the user's answer."

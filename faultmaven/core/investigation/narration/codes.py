@@ -14,7 +14,9 @@ facts it was decided on, as the decider read them (A4); the narration takes
 the facts its prose states from the record (``narration.offers.RECORD_PROSE``,
 #3053 S3d-3), per decision, but in the four ruled cases
 (``narration.offers.RULED_CASES``). #3468's two refusals read the problem's
-status from the record, their decide-time facts their fallback.
+status from the record, their decide-time facts their fallback; the held
+hypothesis action, under a revision, also whether the open revision holds the
+finding (``restores_to``, added by the narration).
 
 The log is turn-local metadata and never stored (a turn record holds rendered
 text), so member order has no runtime meaning. ``NoticeCode`` is APPEND-ONLY
@@ -87,7 +89,8 @@ class NoticeCode(StrEnum):
     # #3468: two refusals the same response's step 2c can overtake, each
     # rendered from the record: a false-alarm withdrawal refused, whether a
     # finding stood when it was read; and the user's hypothesis action held
-    # under a false alarm standing when the turn began.
+    # under a false alarm standing when the turn began, and under a revision
+    # whether that revision holds the finding (its prior status).
     WITHDRAWAL_REFUSED = "withdrawal_refused"
     HYPOTHESIS_ACTION_HELD = "hypothesis_action_held"
 

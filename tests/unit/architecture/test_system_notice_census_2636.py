@@ -180,7 +180,8 @@ DECISIONS: dict[tuple[str, str], dict[str, int]] = {
         "NoticeCode.REVISION_REFUSED": 1,
         "NoticeCode.WITHDRAWAL_REFUSED": 1,
     },
-    # #3468: held at turn start, rendered from the record step 2c ends with.
+    # #3468: held at turn start, rendered from the record step 2c ends with
+    # and, under a revision, whether that revision holds the finding.
     (_ME + "engine.py", "MilestoneEngine._process_turn_impl"): {
         "NoticeCode.HYPOTHESIS_ACTION_HELD": 1
     },

@@ -189,6 +189,27 @@ class TestHypothesisActionHeld:
         ]
         assert "send it again" not in held[0]
 
+    async def test_a_revision_after_the_withdrawal_holds_no_finding(self):
+        """(h) Kills a held variant read off REVISION_PENDING alone: the same
+        response withdrew the finding, then revised the statement, so a
+        decline restores UNVERIFIED and no finding is held."""
+        revision = _revision_update("new_index_0")
+        case, held = await _hypothesis_action(
+            _withdrawn(
+                "the user has tickets",
+                revised_problem_statement=revision.revised_problem_statement,
+                revision_evidence_ids=revision.revision_evidence_ids,
+                revision_basis=revision.revision_basis,
+            ),
+            _row(EvidenceCategory.SYMPTOM_EVIDENCE, "s1"),
+        )
+        assert case.progress.outcome.problem.status == ProblemStatus.REVISION_PENDING
+        assert case.problem_verification.invalidation is None
+        assert held == [
+            _BEGAN + ". That finding no longer stands; if the user still wants "
+            "the action, ask them to send it again."
+        ]
+
 
 class TestNoOutcomeFallbacks:
     """With no record to read, each states only what held when it was
