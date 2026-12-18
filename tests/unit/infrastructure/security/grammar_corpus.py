@@ -265,6 +265,10 @@ POSITIVES = [
     Row('{"msg":"login","password":' + Q + "${X} rest" + Q + "}", ("${X} rest",), _LOG),
     Row('{"log": "password: ' + "'no way out'" + Q + "}", ("no way out",), _LOG),
     Row('msg="password: ' + "'no way out'" + Q, ("no way out",), _LF),
+    # #3473: a member literal glued to its member's end; a pass's mark there
+    # is the value alone, so a second pass leaves `},status=401` in clear.
+    Row('level=warn msg="auth rejected" body={"user":"bob","password":84726193},status=401',
+        ("84726193",), _LF, clear=("status=401",)),
     Row("password: " + Q + "no way out" + Q + ".", ("no way out",), _TXT),
     # Main's span starts at `$'` / `“`, so a head that reads the value alone
     # loses those characters and names them with `--accept-loss`.
