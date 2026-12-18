@@ -51,6 +51,7 @@ from tests.unit.core.investigation import test_cause_leg_cited_basis_2557 as cit
 from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.test_case_outcome_fold_2636 import _deepen
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
+    _HYP_ID,
     _accept,
     _eid,
     _engine_rows,
@@ -330,9 +331,10 @@ def test_a_kinded_windows_pair_ignores_an_unrelated_fallen_roots_row():
 
 
 def test_a_recheck_of_a_row_the_target_cites_forms_its_pair():
-    """Amendment 4: a row the target cites reaches the pair through
-    ``cited_by(own)``, linked to nothing: B's verdict cites a row nothing
-    links, re-checked gone at 11 with the problem present at 12."""
+    """Amendment 4: a row the target cites, linked to nothing, reaches the
+    pair through its confirmed rows and ``cited_by(own)``: B's verdict cites
+    a row nothing links, re-checked gone at 11 with the problem present at
+    12."""
     why = cited._row("why_b", cited._CAUSAL, 9, "the worker pool was never recycled")
     case, b, hyp_b, _rows = cited._kinded_a_fell_older_b_stands(b_cites=[why])
     case.evidence.append(why)
@@ -353,6 +355,51 @@ def test_a_recheck_of_a_row_the_target_cites_forms_its_pair():
     assert hyp_b.state == HypothesisState.REFUTED
     (demotion,) = case.progress.outcome.demotions
     assert demotion.cause_row_id == _eid("rc_why")
+
+
+def test_a_row_a_target_out_of_the_pool_cites_forms_its_pair():
+    """``cited_by(own)`` alone carries the pair: the final root's verdict cites
+    a row nothing links; its remediation at 6, that row re-checked gone at 7,
+    the problem present at 8, and M6 refutes it. B is identified at 9, so the
+    target has left the pool and none of its window's rows is confirmed. The
+    window still reads the pair (7, 8) through the row its target cites, the
+    record's demotion names that row, and B stands."""
+    case, final, _relief, _login, ttl = cited._mirror()
+    why = cited._cites_unlinked(case, final, ttl)
+    record_case_outcome(case, at=WritePoint.CYCLE)
+    fix = cited._fix(case, 6, "remediation", [final.node_id], cited._FIX)
+    rc = cited._recheck(case, why.evidence_id, turn=7, label="rc_why")
+    _present(case, 8, "back7")
+    _cycle(case, 8)
+    assert case.hypotheses[_HYP_ID].state == HypothesisState.REFUTED, "premise"
+    b, hyp_b, _rows = cited._stands(
+        case,
+        "cn_00000000256a",
+        "a memory leak in the gunicorn worker",
+        cites=None,
+        turn=9,
+    )
+    _cycle(case, 9)
+
+    window = fix_windows(case)[-1]
+    assert subject_index(case).pool_roots == {b.node_id}, "premise: out of the pool"
+    assert window.targets == (final.node_id,) and rc in window.cause_rows
+    assert rc not in window.confirmed_cause_rows, "premise: only cited_by(own)"
+    assert (window.state, window.failure_turn, window.disconfirmation) == (
+        FIX_FAILED,
+        8,
+        (7, 8),
+    )
+    assert window.pair_cause_row_id == rc.evidence_id
+    assert [e.collected_at_turn for e in _engine_rows(case)] == [8]
+    (demotion,) = case.progress.outcome.demotions
+    assert (demotion.action_id, demotion.turn, demotion.cause_row_id) == (
+        fix.action_id,
+        8,
+        rc.evidence_id,
+    )
+    assert hyp_b.state == HypothesisState.VALIDATED
+    assert failed_fix_of(case, hyp_b) is None
 
 
 def test_the_report_dating_guard_reads_a_kinded_windows_own_pair():
