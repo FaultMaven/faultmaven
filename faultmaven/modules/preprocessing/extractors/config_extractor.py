@@ -671,15 +671,22 @@ class StructuredConfigExtractor:
             ]
         elif nested:
             value, mapping, suffix = {}, value, None
+            named = mapping.get("name") if "value" in mapping else None
             for child, item in mapping.items():
                 shown = child if type(child) is str else _text(child)
+                # a ``value`` beside a string ``name`` is read under it (#3274)
+                under = named if child == "value" and type(named) is str else None
                 if type(item) in _NUMBERS and (
-                    cache.get(shown) or self._numbers_clear(shown, False, cache)
+                    cache.get(under or shown)
+                    or self._numbers_clear(under or shown, False, cache)
                 ):
                     item = self._number(item, tally)
                 else:
                     sub = path + (child,) if located is not None else path
-                    shown, item = self._entry(child, item, False, sub, context)
+                    printed, item = self._entry(
+                        under or child, item, False, sub, context
+                    )
+                    shown = shown if under else printed
                 unique = shown
                 if unique in value:  # two keys masked alike both print
                     suffix = {} if suffix is None else suffix

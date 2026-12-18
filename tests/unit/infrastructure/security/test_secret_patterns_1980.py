@@ -2944,6 +2944,11 @@ _HOSTILE = {
         64,
         1,
     ),
+    "pairs-compact-empty-values": (  # one touch check for a line of pairs
+        lambda n: "[" + '{"name":"DB_PASSWORD","value":""},' * n + "]",
+        64,
+        1,
+    ),
     # #3180: the lists over lines (``_list_regions``).
     "list-block-items": (lambda n: "- mysql\n" + "- -pA\n" * n, 64, 1),
     "list-block-masked-items": (

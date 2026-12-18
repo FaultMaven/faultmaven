@@ -2667,24 +2667,30 @@ def _list_reads(
 
 #: The sibling name/value pairs read (#3274): a ``name`` field whose value is
 #: one key-shaped word (``k``), then directly its sibling ``value`` field
-#: (``v``, its key token), in a YAML block mapping (sibling by the columns of
-#: ``name`` and ``value``), a JSON object (its quotes plain or ``\"``), an XML
-#: tag's attributes and a YAML flow mapping. The rows of
-#: ``test_sibling_name_value_3274.py`` specify what is read.
+#: (``v``, its key token), white space being the format's own: in a YAML block
+#: mapping (sibling by the columns of ``name`` and ``value``, only blank or
+#: comment lines between), a ``:`` mapping (JSON, its ``\"`` form, a YAML flow
+#: mapping, a Python or Node repr: each quote ``"``, ``\"``, ``'`` or none, an
+#: unquoted ``name`` only after the mapping's ``{`` or ``,``) and ``=``
+#: attributes (XML, HCL). The rows of ``test_sibling_name_value_3274.py``
+#: specify what is read.
+_NL = r"(?:\r\n?|\n)"
+_BL = r"[ \t\r\n]*+"
+_PQ = r"""(?:\\?+"|'|)"""
 _PAIRS = (
     re.compile(
-        r"""(?<![^\r\n])([ \t]*+(?:-[ ]++)?)name:[ \t]++(["']?+)(?P<k>[\w.-]++)\2"""
-        r"[ \t]*+(?:\r\n?|\n)([ \t]*+)(?P<v>value):(?![^ \t\r\n])[ \t]*+"
+        rf"""(?<![^\r\n])([ \t]*+(?:-[ ]++)?)name:[ \t]++(["']?+)(?P<k>[\w.-]++)\2"""
+        rf"(?:[ \t]++#[^\r\n]*+|[ \t]*+)(?:{_NL}[ \t]*+(?:#[^\r\n]*+)?(?={_NL}))*+"
+        rf"{_NL}([ \t]*+)(?P<v>value):(?![^ \t\r\n])[ \t]*+"
     ),
     re.compile(
-        r'(\\?+")name\1[ \t\r\n]*+:[ \t\r\n]*+\1(?P<k>[\w.-]++)\1[ \t\r\n]*+,'
-        r"[ \t\r\n]*+\1(?P<v>value)\1[ \t\r\n]*+:[ \t]*+"
+        rf"(?P<lead>[{{,]{_BL})?(?<![\w.\\-])(?P<q>{_PQ})name(?P=q){_BL}:{_BL}"
+        rf"(?P<kq>{_PQ})(?P<k>[\w.-]++)(?P=kq){_BL},{_BL}(?P=q)(?P<v>value)(?P=q)"
+        rf"{_BL}:{_BL}"
     ),
     re.compile(
-        r"""(?<![\w.:-])name=(["'])(?P<k>[\w.-]++)\1[ \t\r\n]++(?P<v>value)=(?=["'])"""
-    ),
-    re.compile(
-        r"[{,][ \t]*+name:[ \t]++(?P<k>[\w.-]++)[ \t]*+,[ \t]*+(?P<v>value):[ \t]++"
+        rf"""(?<![\w.:-])name{_BL}={_BL}(["'])(?P<k>[\w.-]++)\1[ \t\r\n]++"""
+        rf"""(?P<v>value){_BL}={_BL}(?=["'])"""
     ),
 )
 _LINE_REST = re.compile(r"[^\r\n]*+")
@@ -2698,28 +2704,31 @@ def _pair_regions(text: str) -> List[_Pair]:
     """The sibling name/value pairs of ``text`` (``_PAIRS``) whose key word
     holds a key trigger (``_PAIR_GATE``): the key word's span, the ``value``
     token's, and the value's characters: from its separator's end to its
-    line's end (one end for every pair of a line) and, in a YAML block, past
-    each line below deeper than ``value``, short of the next pair."""
+    line's end (one end for every pair of a line) and, in a YAML block, on
+    to the first non-blank line no deeper than ``value``. A pair inside the
+    block of a pair whose key word holds a key trigger is that value's
+    content, not a pair (so the gate only skips work)."""
     if "value" not in text:
         return []
     found = sorted(
-        (*m.span("k"), *m.span("v"), m.end(), -1 if n else len(m[4]))
+        (*m.span("k"), *m.span("v"), m.end(), len(m[4]) if n == 0 else -1)
         for n, pair in enumerate(_PAIRS)
         for m in pair.finditer(text)
-        if n or len(m[1]) == len(m[4])
+        if (len(m[1]) == len(m[4]) if n == 0 else n == 2 or m["q"] or m["lead"])
     )
-    regions, eol = [], -1
-    for i, (k0, k1, v0, v1, a, column) in enumerate(found):
-        if not _PAIR_GATE.search(_trigger_view(text[k0:k1])):
+    regions, eol, done = [], -1, 0
+    for k0, k1, v0, v1, a, column in found:
+        keyed = _KEY_TRIGGER.search(word := _trigger_view(text[k0:k1]))
+        if k0 < done or not (keyed or _PAIR_GATE.search(word)):
             continue
         eol = eol if eol > a else _LINE_REST.match(text, a).end()
-        limit = found[i + 1][0] if i + 1 < len(found) else len(text)
         end = at = eol
-        while column >= 0 and (line := _LINE_AFTER.match(text, at, limit)):
+        while column >= 0 and (line := _LINE_AFTER.match(text, at)):
             if line[2] and len(line[1]) <= column:
                 break
             at, end = line.end(), line.end() if line[2] else end
         regions += [(k0, k1, v0, v1, a, end)] if end > a else []
+        done = end if column >= 0 and keyed else done
     return regions
 
 
@@ -2749,10 +2758,10 @@ def _pair_view(
 
 def _from_view(marks: List[List[int]], keys: List[int], x: int, start: bool) -> int:
     """The position in ``text`` of view position ``x`` (``_pair_view``): in a
-    key word written there, its token's end for a span's start, else its
-    start, so no span takes a token's character."""
-    n = bisect.bisect_right(keys, x)
-    if n < len(marks) and marks[n][0] < x:
+    key word written there (its edges included), its token's end for a
+    span's start, else its start, so no span takes a token's character."""
+    n = (bisect.bisect_right if start else bisect.bisect_left)(keys, x)
+    if n < len(marks) and marks[n][0] < x + start:
         return marks[n][4 if start else 3]
     return x - (marks[n - 1][2] if n else 0)
 
@@ -2792,10 +2801,15 @@ def _view_readers(text: str, patterns: Sequence[RedactionPattern]) -> List[Any]:
     """Each reading of views outside the main one (``_viewed``), for
     ``text``: its regions, the characters it reads in ``text``, and its read
     (``text``, the source it reads, the regions, ``twice``)."""
-    lists, pairs = _list_regions(text, patterns), _pair_regions(text)
+    lists, pairs, reads = _list_regions(text, patterns), _pair_regions(text), []
+    for *_, a, b in pairs:  # one read of a line's values, however many pairs
+        if reads and a < reads[-1][1]:
+            reads[-1][1] = max(b, reads[-1][1])
+        else:
+            reads.append([a, b])
     return [
         (lists, [item for region in lists for item in region], _list_reads),
-        (pairs, [r[4:] for r in pairs], functools.partial(_pair_reads, patterns)),
+        (pairs, reads, functools.partial(_pair_reads, patterns)),
     ]
 
 

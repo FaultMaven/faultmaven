@@ -60,8 +60,16 @@ SPELLINGS = {
     "pretty": '{{\n  "name": "{k}",\n  "{vk}": {v}\n}}',
     "xml": '<property name="{k}" {vk}={v}/>',
     "flow": "- {{name: {k}, {vk}: {v}}}",
+    "hcl": 'env {{\n  name  = "{k}"\n  {vk} = {v}\n}}',
+    "repr": "[{{'name': '{k}', '{vk}': {v}, 'value_from': None}}]",
 }
-QUOTED = ("json", "pretty", "xml")  # spellings whose value is a JSON string
+QUOTED = (
+    "json",
+    "pretty",
+    "xml",
+    "hcl",
+    "repr",
+)  # spellings whose value is a JSON string
 
 # --- the rows ------------------------------------------------------------------
 
@@ -74,6 +82,7 @@ NEGATIVES = [
     "kind: ConfigMap\nmetadata:\n  name: app-password-config\ndata:\n  value: plain-cm\n",
     "- name: password\n  value: true\n",
     "- name: web\n  value: nginx-web\n",
+    "note: name: DB_PASSWORD, value: bare-1\n",  # an unquoted name opens no mapping
 ]
 
 #: Each named limit: its text and the secret it leaves in clear.
@@ -95,10 +104,18 @@ LIMITS = {
     "diff-prefixed lines": [
         ("+    - name: DB_PASSWORD\n+      value: x9y8z7-diff\n", "x9y8z7-diff")
     ],
-    "Name/Value, key/value and HCL spellings": [
+    "Name/Value and key/value spellings, a comma between = fields": [
         ("- Name: DB_PASSWORD\n  Value: s3cr3t-cap\n", "s3cr3t-cap"),
         ("- key: DB_PASSWORD\n  value: s3cr3t-key\n", "s3cr3t-key"),
-        ('env {\n  name  = "DB_PASSWORD"\n  value = "s3cr3t-hcl"\n}', "s3cr3t-hcl"),
+        ('E(name="DB_PASSWORD", value="s3cr3t-kw")', "s3cr3t-kw"),
+    ],
+    "a pair inside an encoded string whose line breaks are escapes (#3471)": [
+        (
+            json.dumps(
+                {"data": {"values.yaml": "env:\n- name: DB_PASSWORD\n  value: yj-8\n"}}
+            ),
+            "yj-8",
+        )
     ],
     'deeper escape levels than \\"': [
         (
@@ -152,6 +169,44 @@ POSITIVES = [
         "- name: DB_PASSWORD\r\n  value: crlf-9\r\n- name: DB_PASSWORD\r  value: cr-10\r",
         [("crlf-9", "PASSWORD"), ("cr-10", "PASSWORD")],
     ),
+    (  # a block ends by indentation alone; a pair in it is its content
+        '- name: TLS_PASSWORD\n  value: |\n    line-one-secret\n    {"name": "x",'
+        ' "value": "y"}\n    secret-line-3\n',
+        [
+            (
+                'line-one-secret\n    {"name": "x", "value": "y"}\n    secret-line-3',
+                "PASSWORD",
+            )
+        ],
+    ),
+    (  # a pair inside a block the gate does not read is read
+        "- name: LOG_LEVEL\n  value: |\n    - name: DB_PASSWORD\n      value: inner-9\n",
+        [("inner-9", "PASSWORD")],
+    ),
+    (
+        "- name: DB_PASSWORD # from vault\n\n  # set below\n  value: cmt-1\n",
+        [("cmt-1", "PASSWORD")],
+    ),
+    ('{name: "DB_PASSWORD", value: "q-1"}', [("q-1", "PASSWORD")]),
+    ("{ name: 'DB_PASSWORD', value: 'node-2' }", [("node-2", "PASSWORD")]),
+    ("- {name: DB_PASSWORD,\n   value: flow-3}", [("flow-3}", "PASSWORD")]),
+    ('<property name = "DB_PASSWORD" value = "xml-4"/>', [('"xml-4"/>', "PASSWORD")]),
+    ('{"name": "API_KEY", "value":\n "abc123xyz"}', [("abc123xyz", "API_KEY")]),
+    (
+        "{'name': 'DB_PASSWORD', 'value': 'pyrepr-1', 'value_from': None}",
+        [("pyrepr-1", "PASSWORD")],
+    ),
+    ('env {\n  name  = "DB_PASSWORD"\n  value = "hcl-5"\n}', [("hcl-5", "PASSWORD")]),
+]
+
+#: #3472's rows: a value its set's reading takes up to its closing quote is
+#: read past it on its line, and such a glued line may take a second pass.
+#: Each is covered in the first pass; no parity is claimed of them.
+GLUED = [
+    '[{"name": "DB_PASSWORD", "value": "user=a password=x9"},'
+    ' {"name": "LOG_LEVEL", "value": "debug"}]',
+    '[{"name": "PASSWORD_LENGTH", "value": "postgres://u:pw@h/d mysql -pS3cret"},'
+    'E(name="LOG_LEVEL", value="postgres://u:pw@h/d x"),{"name": "web", "value": null}]',
 ]
 
 #: The plan's probe, each row ``<K>: <V>``; the last three are over-redaction
@@ -210,6 +265,14 @@ def test_the_kubectl_pair_reads_as_its_direct_spelling(k, v, name):
     assert read == [
         (a - len(k) - 2, b - len(k) - 2) for a, b in _spans(direct, SETS[name])
     ]
+
+
+@pytest.mark.parametrize("name", sorted(SETS))
+def test_a_glued_pair_line_is_covered_past_its_value_3472(name):
+    over, passes = GLUED
+    assert _read(over, SETS[name])[0][0].startswith('"user=a password=x9"},')
+    assert "mysql -pS3cret" in _read(passes, SETS[name])[0][0]
+    assert failing_shapes(passes, SETS[name], redact_spans) != []
 
 
 def _spans(text: str, patterns) -> list:
@@ -373,7 +436,28 @@ def _fuzzed(seed: str, count: int) -> list:
             )[0]
         )
         texts.append("log: " + json.dumps(texts[-1]))
+        parts = [  # a line of pairs of mixed spellings, compact or not
+            rng.choice(_MIXED).format(
+                k=rng.choice(keys),
+                v=rng.choice(
+                    [json.dumps(v), json.dumps(v), repr(v), v, "3600", "null"]
+                ),
+            )
+            for _ in range(rng.randint(1, 3))
+        ]
+        texts.append("[" + rng.choice([",", ", "]).join(parts) + "]")
     return texts
+
+
+_MIXED = [
+    '{{"name":"{k}","value":{v}}}',
+    '{{"name": "{k}", "value": {v}}}',
+    "{{name: {k}, value: {v}}}",
+    "{{'name': '{k}', 'value': {v}}}",
+    '<p name="{k}" value={v}/>',
+    '{{ name: "{k}", value: {v} }}',
+    'E(name="{k}", value={v})',
+]
 
 
 _SINGLE = next(
@@ -387,9 +471,20 @@ _GATED_SETS = (
 )
 
 
+def _unsettled(text: str, patterns) -> bool:
+    """Not idempotent, where its direct spelling (the pair view) is: #3472's
+    glued line (``GLUED``); the fuzz draws none, and excuses none."""
+    view = secret_patterns._pair_view(text, text, secret_patterns._pair_regions(text))
+    return bool(failing_shapes(text, patterns, redact_spans)) and not failing_shapes(
+        view[0], patterns, redact_spans
+    )
+
+
 def test_pairs_are_idempotent_only_add_and_read_gated_as_ungated(monkeypatch):
+    """Over single pairs, and lines of pairs of mixed spellings, compact or
+    not; idempotent where the direct spelling is (main's own is not always)."""
     faults, read = [], 0
-    for text in _fuzzed("3274-pairs", 250):
+    for text in _fuzzed("3274-pairs", 250) + [text for text, _ in POSITIVES]:
         for patterns in _GATED_SETS:
             spans, main = find_redaction_spans(text, patterns), _main(
                 text, patterns, monkeypatch
@@ -405,7 +500,7 @@ def test_pairs_are_idempotent_only_add_and_read_gated_as_ungated(monkeypatch):
                     any(s.start <= m.start and m.end <= s.end for s in spans)
                     for m in main
                 )
-                or (len(patterns) > 9 and failing_shapes(text, patterns, redact_spans))
+                or (len(patterns) > 9 and _unsettled(text, patterns))
             ):
                 faults.append(text)
     assert faults == [] and read > 100, faults[:3]
