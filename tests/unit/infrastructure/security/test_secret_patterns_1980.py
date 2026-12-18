@@ -2912,6 +2912,15 @@ _HOSTILE = {
         64,
         1,
     ),
+    # #3484: the open reading's join, its spans whole: a value both readings
+    # read on each line; on one line, n + 1 values it settles apart (main
+    # merged them two by two).
+    "join-tails-lines": (lambda n: 'mysql -p3306 [mysql, "-pS3cret"]"\n' * n, 32, 1),
+    "join-values-one-line": (
+        lambda n: "mysql -p3306 " + '[mysql, -px"]" ' * n + '[mysql, "-pTwo9"]"',
+        32,
+        1,
+    ),
     # #3274: the sibling name/value pairs: a long env list; `name:` lines and
     # `"name"` members with no `value` after them; many pairs on one line; a
     # JSON-escaped value holding triggers; a long block value.

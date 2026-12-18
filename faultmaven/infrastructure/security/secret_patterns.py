@@ -2493,7 +2493,10 @@ def find_redaction_spans(
     with the twins in the readers' place reads as this one does. Once they
     do, that set reads the text too (``twice``, if given, is asked first, and
     the result is None, the text unread, if it refuses), and its reading is
-    joined to the strict one, settled with both readers: the values of both
+    joined to the strict one, settled with both readers, each of its spans
+    standing whole as a view's does (#3484): where both read one value, its
+    span runs to the further end of the two, so a second pass reads no
+    further, a provider-token value excepted (#3287). The values of both
     parses are read, and every character the strict reading covers stays
     covered.
 
@@ -2513,7 +2516,7 @@ def find_redaction_spans(
         if parted:
             if twice is not None and not twice():
                 return None
-            spans = _joined(text, sets[1], spans, _reading(text, sets[0]))
+            spans = _joined(text, sets[1], spans, _reading(text, sets[0]), True)
             twice = None
         return _viewed(text, patterns, spans, twice)
 
