@@ -26,9 +26,12 @@ import re
 import pytest
 
 from faultmaven.core.investigation.causal_graph.disconfirmation import failed_fix_of
+from faultmaven.core.investigation.causal_graph.ingestion import chain_path_to_problem
+from faultmaven.core.investigation.causal_graph.pruning import attach_root
 from faultmaven.core.investigation.cause_assurance import (
     FIX_FAILED,
     FIX_SUCCEEDED,
+    FIX_UNKNOWN,
     SUBJECT_CAUSE,
     SUBJECT_UNBOUND,
     fix_windows,
@@ -72,6 +75,7 @@ from faultmaven.modules.case.contracts import (
 from tests.unit.core.investigation.bound_rows import hold_by_mechanism
 from tests.unit.core.investigation.narrated import narrated, recheck_texts
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
+    _HYP_ID,
     _ROOT_ID,
     _UNNAMED,
     VERIFYING_ID,
@@ -1369,3 +1373,150 @@ def test_a_kinded_window_is_failed_by_its_target_and_a_fallen_cause_alike(named)
         assert b.node_state == NodeState.VALIDATED and len(_engine_rows(case)) == 1
     else:
         assert hyp_b.state == HypothesisState.REFUTED and len(_engine_rows(case)) == 2
+
+
+# ---------------------------------------------------------------------------
+# 18. A kinded window reads its targets' rows, never a rung's (#3469, ruling B)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "first, recovery, failed",
+    [
+        ("rung", False, None),
+        ("rung", True, (11, (10, 11))),
+        ("target", False, (9, (8, 9))),
+        ("both", False, (9, (8, 9))),
+    ],
+    ids=["pin", "recovery", "target-only", "linked-to-both"],
+)
+def test_a_kinded_window_binds_no_recheck_of_a_rung_only_row(first, recovery, failed):
+    """The final root's remediation at 6. The original root was deepened into it
+    and has not fallen: a rung, so a re-check of the row only it supports binds
+    nothing. The problem present at 9 leaves the window UNKNOWN with no pair,
+    the hypothesis VALIDATED, the case not READY. The target's own row
+    re-checked at 10, the problem present at 11, fails it at 11; a re-check of
+    the target-only row, or of one linked to both, fails it at 9."""
+    case, final, _relief, login, ttl = _mirror()
+    _fix(case, 6, "remediation", [final.node_id], _FIX)
+    names = {"rung": _eid("pool_log"), "target": ttl.evidence_id}
+    _recheck(case, names.get(first, login.evidence_id))
+    _turns(case, (9, _row("back", _PRESENT, 9, "503s at the gateway again")))
+    hyp = case.hypotheses[_HYP_ID]
+
+    if first == "rung":
+        window = _latest(case)
+        assert (window.state, window.cause_rows, window.disconfirmation) == (
+            FIX_UNKNOWN,
+            (),
+            None,
+        )
+        assert hyp.state == HypothesisState.VALIDATED
+        assert _verdict(case) != ResolutionReadiness.READY
+    if recovery:
+        _turns(
+            case,
+            (10, _rc("recheck_10", 10, ttl.evidence_id)),
+            (11, _row("back_11", _PRESENT, 11, "503s at the gateway again")),
+        )
+    if failed:
+        window = _latest(case)
+        assert (window.state, window.failure_turn, window.disconfirmation) == (
+            FIX_FAILED,
+            *failed,
+        )
+        assert hyp.state == HypothesisState.REFUTED
+
+
+def _link(row, stance=EvidenceStance.SUPPORTS) -> NodeEvidenceLink:
+    return NodeEvidenceLink(
+        evidence_id=row.evidence_id, stance=stance, reasoning="it", linked_at_turn=5
+    )
+
+
+def test_a_fallen_root_deepened_into_the_target_forms_no_pair():
+    """The hand-off batch (5), through the attach writer: hyp_a deepens past A
+    onto B, a new candidate, and hyp_n takes A. A's kinded fix seen failing
+    (6-8): M6 refutes hyp_n and A falls; hyp_a stands at B. B grounded (9), its
+    remediation at 10, A's row re-checked gone at 11, the problem present at
+    12: A's row fails B's window and forms no pair, so the window, the record
+    and M6 agree (#3469). An unrelated fallen root's row forms none either
+    (``test_a_kinded_windows_pair_ignores_an_unrelated_fallen_roots_row``)."""
+    case, a, hyp_a = _identified_case()
+    b = _root(
+        "cn_000000003469", "the pool size comes from a stale chart", [], validated=False
+    )
+    case.causal_nodes[b.node_id] = b
+    case.causal_edges.append(
+        CausalEdge(cause_node_id=b.node_id, effect_node_id=a.node_id)
+    )
+    hyp_n = Hypothesis(
+        hypothesis_id="hyp_000000003469",
+        statement=a.statement,
+        category=HypothesisCategory.DATABASE,
+        state=HypothesisState.ACTIVE,
+        generation_mode=HypothesisGenerationMode.OPPORTUNISTIC,
+        rationale="handed A",
+        generated_at_turn=5,
+    )
+    case.hypotheses[hyp_n.hypothesis_id] = hyp_n
+    attach_root(case, hyp_a, b.node_id, chain_path_to_problem(b.node_id, case), 5)
+    attach_root(case, hyp_n, a.node_id, chain_path_to_problem(a.node_id, case), 5)
+    _recompute_at(case, 5)
+    _fix(case, 6, "remediation", [a.node_id], _FIX)
+    _recheck(case, _eid("pool_log"), turn=7, label="rc_a")
+    _turns(case, (8, _row("back", _PRESENT, 8, "503s at the gateway again")))
+    assert (hyp_n.state, a.node_state) == (HypothesisState.REFUTED, NodeState.REFUTED)
+    assert (a.metadata["deepened_to"], b.metadata["deepened_from"]) == (
+        b.node_id,
+        [a.node_id],
+    ), "premise: the writer recorded the deepening"
+    grounds = [_row(label, _CAUSAL, 9, f"{label} reading") for label in ("b1", "b2")]
+    case.evidence += grounds
+    b.evidence_links = [_link(row) for row in grounds]
+    b.metadata.update(terminal_verdict(grounds[0].evidence_id))
+    _recompute_at(case, 9)
+    assert b.is_identified_root, "premise: B is identified"
+    _fix(case, 10, "remediation", [b.node_id], _FIX)
+    _recheck(case, _eid("pool_log"), turn=11, label="rc_a2")
+    _turns(case, (12, _row("back2", _PRESENT, 12, "503s at the gateway again")))
+
+    window = _latest(case)
+    assert _eid("rc_a2") in {e.evidence_id for e in window.cause_rows}
+    assert (window.state, window.failure_turn, window.disconfirmation) == (
+        FIX_FAILED,
+        12,
+        None,
+    )
+    assert window.pair_cause_row_id is None and failed_fix_of(case, hyp_a) is None
+    assert hyp_a.state == HypothesisState.VALIDATED
+
+
+def test_a_row_linked_to_a_rung_and_a_fallen_duplicate_forms_no_pair():
+    """Review F1 on #3469: a ROOT restating the cert rung, hand-built with an
+    engine row REFUTES-linked to it, so it fell; a row X SUPPORTS-linked to
+    the rung and the duplicate. X re-checked after the final root's
+    remediation, the problem present: the window fails on it, forms no pair
+    and refutes no correct root."""
+    case, final, _relief, _login, _ttl = _mirror()
+    cert = case.causal_nodes[_ROOT_ID]
+    x = _row("x", _CAUSAL, 4, "the client certificate's notAfter has passed")
+    marker = _row(
+        "dup_gone", _CAUSE_GONE, 5, "a fix of it failed", collected_by="engine"
+    )
+    case.evidence += [x, marker]
+    dup = _root("cn_00000000d001", cert.statement, [], validated=False)
+    dup.evidence_links = [_link(x), _link(marker, EvidenceStance.REFUTES)]
+    case.causal_nodes[dup.node_id] = dup
+    cert.evidence_links.append(_link(x))
+    _fix(case, 6, "remediation", [final.node_id], _FIX)
+    _recheck(case, x.evidence_id)
+    _turns(case, (9, _row("back", _PRESENT, 9, "503s at the gateway again")))
+
+    window = _latest(case)
+    assert (window.state, window.failure_turn, window.disconfirmation) == (
+        FIX_FAILED,
+        9,
+        None,
+    )
+    assert case.hypotheses[_HYP_ID].state == HypothesisState.VALIDATED
