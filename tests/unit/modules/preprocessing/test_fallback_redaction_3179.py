@@ -210,6 +210,7 @@ class TestEveryConfigRouteRedacts:
         )
 
         text, metadata = _stored(extraction)
+        assert not [k for k in metadata if k.endswith("_fallback")]  # #3475
         reason = metadata["unparsed"]
         assert text == unparsed_preview(_redacted(content), reason, redacted=True)
         assert text.startswith(
