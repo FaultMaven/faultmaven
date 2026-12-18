@@ -23,6 +23,7 @@ import pytest
 from faultmaven.infrastructure.observability import evidence_metrics
 from faultmaven.infrastructure.shims.metrics import is_real
 from faultmaven.models.api import DataType, SourceMetadata
+from faultmaven.modules.preprocessing import preprocessing_service
 from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors import (
     LogsAndErrorsExtractor,
@@ -216,9 +217,15 @@ class TestEveryStoredExtractIsBounded:
         [("pods.json", None), (MINTED_PASTE, PASTE)],
         ids=["file", "paste"],
     )
-    async def test_a_confident_export_goes_to_its_extractor(self, filename, source):
+    async def test_a_confident_export_goes_to_its_extractor(
+        self, filename, source, monkeypatch
+    ):
         """A config parser reads the export, so it is config whether uploaded
-        or pasted (#2361), and the config extractor reads it."""
+        or pasted (#2361), and the config extractor reads it. The deadline is
+        not this test's subject (``test_tier1_runs_in_a_killable_worker_2637``
+        owns it), so it and the slot wait get headroom (#3475)."""
+        monkeypatch.setattr(preprocessing_service, "TIER1_TIMEOUT_SECONDS", 60.0)
+        monkeypatch.setattr(preprocessing_service, "TIER1_SLOT_WAIT_SECONDS", 60.0)
         result = await _service().classify_and_extract(
             content=EXPORT, filename=filename, source_metadata=source, principal="u1"
         )
@@ -228,6 +235,8 @@ class TestEveryStoredExtractIsBounded:
             "raw_passthrough",
             "classification_failed",
         )
+        metadata = result.extraction_metadata or {}
+        assert not [key for key in metadata if key.endswith("_fallback")], metadata
         assert len(result.structural_index) < len(EXPORT) / 2
 
     @pytest.mark.asyncio
