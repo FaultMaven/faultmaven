@@ -1424,3 +1424,31 @@ def test_a_kinded_window_binds_no_recheck_of_a_rung_only_row(first, recovery, fa
             *failed,
         )
         assert hyp.state == HypothesisState.REFUTED
+
+
+def test_a_kinded_windows_pair_reads_a_fallen_root_deepened_into_its_target():
+    """The lineage clause: A's kinded fix seen failing, M6 demotes A (8); B is
+    identified and the chain deepened past A onto it; B's remediation at 10.
+    A's row re-checked gone at 11, the problem present at 12: A fell and was
+    deepened into B, so its row forms B's pair. An unrelated fallen root's row
+    does not (``test_a_kinded_windows_pair_ignores_an_unrelated_fallen_roots_row``,
+    #2586)."""
+    case, b, _hyp_b, _rows = _kinded_a_fell_older_b_stands()
+    a = case.causal_nodes[_ROOT_ID]
+    case.causal_edges.append(
+        CausalEdge(cause_node_id=b.node_id, effect_node_id=a.node_id)
+    )
+    # As the attach writer records a deepening (``attach_root``).
+    a.metadata["deepened_to"] = b.node_id
+    b.metadata["deepened_from"] = [a.node_id]
+    _recompute_at(case, 9)
+    _fix(case, 10, "remediation", [b.node_id], _FIX)
+    _recheck(case, _eid("pool_log"), turn=11, label="rc_a2")
+    _turns(case, (12, _row("back2", _PRESENT, 12, "503s at the gateway again")))
+
+    window = _latest(case)
+    assert (window.state, window.failure_turn, window.disconfirmation) == (
+        FIX_FAILED,
+        12,
+        (11, 12),
+    )
