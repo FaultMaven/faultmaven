@@ -87,6 +87,7 @@ from faultmaven.core.investigation.milestone_engine.turn_records import (
 from faultmaven.core.investigation.milestone_engine.vectorization import (
     EvidenceVectorizer,
 )
+from faultmaven.core.investigation.narration.codes import NoticeCode
 from faultmaven.core.investigation.offers import answer_offer, open_terminal_offer
 from faultmaven.core.investigation.problem_status import (
     cancel_revision,
@@ -129,7 +130,7 @@ from faultmaven.modules.knowledge.contracts import IKnowledgeService
 from faultmaven.utils.exception_name import exception_log_name
 
 from .affordances import _gate1_is_pending, gate1_statement_is_confirmable
-from .stage_gates import _add_system_feedback, apply_held_relief_all
+from .stage_gates import _add_system_feedback, apply_held_relief_all, record_decision
 from .statement_revision import (
     confirm_revision,
     declined_workarounds,
@@ -1379,12 +1380,10 @@ class MilestoneEngine:
                 and case.progress.problem_status == ProblemStatus.INVALIDATED
             ):
                 # A false alarm holds the hypotheses where they stand: there is
-                # no problem to refute or validate a cause against.
-                _add_system_feedback(
-                    metadata,
-                    "The user's hypothesis action was not applied: the reported "
-                    "problem was found not present.",
-                )
+                # no problem to refute or validate a cause against. Rendered
+                # after the record: this response can withdraw the finding or
+                # revise the statement in step 2c (#3468).
+                record_decision(metadata, NoticeCode.HYPOTHESIS_ACTION_HELD)
             elif intent_type == "hypothesis_action" and intent_data:
                 _apply_hypothesis_action_intent(
                     self.deps.hypothesis_manager,

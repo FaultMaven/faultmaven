@@ -9,10 +9,10 @@ repairs) stay as text, declared in a census"). Most report an ordering or
 schema error in the response; the problem-status sites stay text because they
 run after step 2c, the response's last write to ``problem.status`` (whose one
 writer is ``problem_status.py``), so the status they state is the one the turn
-ends with. Two outcome-bearing sites are still text: the false-alarm
-withdrawal's refusal, which states or presumes the problem's status; and the
-hypothesis-action refusal under a false alarm, which runs before the model
-call. Both convert in a later B1 sub-stage. B1d converted the engine's offer
+ends with. #3468 converted the last two outcome-bearing text sites, the
+false-alarm withdrawal's refusal and the hypothesis-action refusal under a
+false alarm (``WITHDRAWAL_REFUSED``, ``HYPOTHESIS_ACTION_HELD``), which the
+response's step 2c can overtake. B1d converted the engine's offer
 standing (``ENGINE_OFFER_STANDS``) and every offer's prose: the six writers and
 the step-0 and model offers' summaries record an ``OfferCode``.
 
@@ -64,14 +64,10 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
         "the orphan pass gave no root (#3029): " + _ORDER,
     ),
     (_ME + "engine.py", "MilestoneEngine._process_turn_impl"): (
-        3,
+        2,
         "the user's decline of a revision (step 0b') and its withdrawal by the "
         "menu close (#3343): each reports the user's own answer, which no later "
-        "step of the turn reverses; and the user's "
-        "hypothesis action refused under a false alarm, outcome-bearing (it runs "
-        "before the model call, so this response can withdraw the false-alarm "
-        "finding in step 2c or propose a revision): converts in a later B1 "
-        "sub-stage",
+        "step of the turn reverses",
     ),
     (_ME + "cause_state.py", "_recompute_assessment_state"): (
         1,
@@ -90,11 +86,8 @@ TEXT: dict[tuple[str, str], tuple[int, str]] = {
         "parse lost (#2811): a schema repair, which #2636 keeps as text",
     ),
     (_RA, "ResponseApplier._apply_verification_updates"): (
-        2,
-        "a false-alarm withdrawal refused, outcome-bearing (it states or presumes "
-        "the problem's status, which this response can change in step 2c): "
-        "converts in a later B1 sub-stage; and a revision beside a false alarm "
-        "(" + _ORDER + ")",
+        1,
+        "a revision beside a false alarm (" + _ORDER + ")",
     ),
     (_RA, "ResponseApplier._apply_investigation_updates"): (
         6,
@@ -185,6 +178,11 @@ DECISIONS: dict[tuple[str, str], dict[str, int]] = {
     (_RA, "ResponseApplier._apply_verification_updates"): {
         "NoticeCode.FALSE_ALARM_REFUSED": 1,
         "NoticeCode.REVISION_REFUSED": 1,
+        "NoticeCode.WITHDRAWAL_REFUSED": 1,
+    },
+    # #3468: held at turn start, rendered from the record step 2c ends with.
+    (_ME + "engine.py", "MilestoneEngine._process_turn_impl"): {
+        "NoticeCode.HYPOTHESIS_ACTION_HELD": 1
     },
     (_TP, "_maybe_propose_confirmed_resolution"): {
         "NoticeCode.PENDING_CHECK": 1,

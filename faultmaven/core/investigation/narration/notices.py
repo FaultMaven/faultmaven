@@ -201,8 +201,9 @@ def license_notice(subject: str) -> str:
 Renderer = Callable[[dict, Optional[CaseOutcome], list], list[str]]
 _RENDERERS: dict[str, Renderer] = {}
 
-#: The notice codes whose renderers read the cycle's record: B1b's and the
-#: held check (#2811 S2b-2c). Every other renderer reads only its params and
+#: The notice codes whose renderers read the cycle's record: B1b's, the held
+#: check (#2811 S2b-2c), the deferral refusal (#3300) and the two refusals
+#: step 2c can overtake (#3468). Every other renderer reads only its params and
 #: the log, so a cycle whose log holds none of these, and no offer in
 #: ``offers.RECORD_PROSE``, is narrated with no outcome computed (#2636).
 READS_THE_RECORD = frozenset(
@@ -212,6 +213,8 @@ READS_THE_RECORD = frozenset(
         NoticeCode.MITIGATION_DISPOSITION_REFUSED,
         NoticeCode.PENDING_CHECK,
         NoticeCode.DEFERRAL_REFUSED,
+        NoticeCode.WITHDRAWAL_REFUSED,
+        NoticeCode.HYPOTHESIS_ACTION_HELD,
     }
 )
 
@@ -829,6 +832,46 @@ def _root_refused(params: dict, outcome, log) -> list:
 @_renders(NoticeCode.FALSE_ALARM_REFUSED)
 def _false_alarm_refused(params: dict, outcome, log) -> list:
     return [f"FALSE-ALARM FINDING NOT ACCEPTED: {params['reason']}."]
+
+
+@_renders(NoticeCode.WITHDRAWAL_REFUSED)
+def _withdrawal_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list:
+    """A finding that stood lacked its basis, whatever the record says; with
+    none standing, the record tells whether the same response stated one."""
+    if params["stood"]:
+        why = "say what the user said that disputes the finding (withdrawal_basis)."
+    elif outcome is None:
+        why = "no false-alarm finding stood when the withdrawal was read."
+    elif outcome.problem.status == ProblemStatus.INVALIDATED:
+        why = (
+            "the same response also stated a false-alarm finding, which stands; "
+            "withdraw it only on what the user says disputes it (withdrawal_basis)."
+        )
+    else:
+        why = "no false-alarm finding stands."
+    return ["FALSE-ALARM WITHDRAWAL NOT ACCEPTED: " + why]
+
+
+@_renders(NoticeCode.HYPOTHESIS_ACTION_HELD)
+def _hypothesis_action_held(params: dict, outcome: Optional[CaseOutcome], log) -> list:
+    """Held at turn start under a false alarm, which the same response can
+    withdraw or carry under a revision: the record's status picks the text."""
+    held = "The user's hypothesis action was not applied: the reported problem "
+    status = outcome.problem.status if outcome is not None else None
+    if status == ProblemStatus.INVALIDATED:
+        return [held + "was found not present."]
+    began = held + "stood as not present when the turn began"
+    if status == ProblemStatus.REVISION_PENDING:
+        return [
+            began + ", and that finding is held while the revised statement "
+            "awaits the user's answer."
+        ]
+    if status is None:
+        return [began + "."]
+    return [
+        began + ". That finding no longer stands; if the user still wants the "
+        "action, ask them to send it again."
+    ]
 
 
 @_renders(NoticeCode.REVISION_REFUSED)

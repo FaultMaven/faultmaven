@@ -581,8 +581,8 @@ def test_a_token_left_unrendered_is_stripped_in_production(caplog, monkeypatch):
 
 
 def test_the_codes_are_append_only():
-    """B1c appended its fourteen after B1b's seven, B1d, B1e and #3039 one each;
-    ``OfferCode`` (B1d) is append-only from its nine."""
+    """B1c appended its fourteen after B1b's seven, B1d, B1e and #3039 one each,
+    #3468 two; ``OfferCode`` (B1d) is append-only from its nine."""
     assert [m.value for m in NoticeCode] == [
         "solution_offer_withdrawn",
         "mitigation_verify_proceeded",
@@ -612,6 +612,9 @@ def test_the_codes_are_append_only():
         "offer_lapsed",
         # #3039's
         "deferral_refused",
+        # #3468's
+        "withdrawal_refused",
+        "hypothesis_action_held",
     ]
     assert [m.value for m in OfferCode] == [
         "rca_infeasible_close",

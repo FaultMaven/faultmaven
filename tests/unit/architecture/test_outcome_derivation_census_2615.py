@@ -1146,7 +1146,7 @@ CYCLE_SOURCES: dict[tuple[str, str], Source] = {
     _VERIFY: Source(
         {},
         "the apply step's statement guards: REVISION_REFUSED and "
-        "FALSE_ALARM_REFUSED, on the bar below",
+        "FALSE_ALARM_REFUSED, on the bar below, and WITHDRAWAL_REFUSED",
     ),
     (_PROBLEM, "_acted_on_bar"): Source(
         {"_mitigation_declared_stable": 1, "_mitigation_verified": 1},
@@ -1210,6 +1210,8 @@ CYCLE_NOTICES = {
     "no outcome, the problem status stays (#3053 S3d-4)",
     "false_alarm_refused": "a refusal of the model's false-alarm finding; it "
     "decides no outcome, the problem status stays (#3053 S3d-4)",
+    "withdrawal_refused": "a refusal of the model's false-alarm withdrawal; it "
+    "decides no outcome, and states the problem status the record holds (#3468)",
 }
 
 #: Functions that record a ``DECIDED_FROM`` key (an offer code or
