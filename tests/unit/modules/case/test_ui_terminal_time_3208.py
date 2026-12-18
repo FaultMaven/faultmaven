@@ -67,7 +67,12 @@ def test_a_closed_case_ends_at_its_close():
 
 
 def test_a_resolved_case_reads_as_main_did():
-    want = (Path(__file__).parent / "ui_resolved_main_3208.json").read_text()
+    """But for the grade: the case holds no record, so ``unrecorded`` where
+    ``main`` graded the graph (#3216 S6b, ruled)."""
+    main = (Path(__file__).parent / "ui_resolved_main_3208.json").read_text()
+    grade = '"cause_assurance": "{}"'
+    want = main.replace(grade.format("no_root"), grade.format("unrecorded"))
+    assert want.count(grade.format("unrecorded")) == 1, "premise: one grade"
     view = transform_case_for_ui(terminal_case(CaseState.RESOLVED))
     assert view.model_dump_json(indent=2) + "\n" == want
     assert view.resolved_at == view.solution_applied.applied_at == RESOLVED, "premise"

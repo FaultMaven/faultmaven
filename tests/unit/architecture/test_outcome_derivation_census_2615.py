@@ -9,9 +9,11 @@ the tables as it moves its readers.
 
 Stage S4 ends with #3140 S4c-3: every row this census holds for the report,
 the API and the UI adapter is a declared source with its reason, in
-``DERIVATION_SITES`` (the assurance grade, which the record holds from shape
-11 but no reader reads yet, #3216, and ``executed_actions``), ``CLOSURE_REASON_COLUMN_READS``,
+``DERIVATION_SITES`` (``executed_actions``), ``CLOSURE_REASON_COLUMN_READS``,
 ``REPORT_ACTION_READS`` and ``CONTENT_ACCESSOR_CALLERS``. None awaits a stage.
+#3216 S6b moves the assurance grade's three readers (the report's note, its
+causal map and the UI adapter's root cause) onto the record's ``cause.grade``
+and ``cause.overclaims``, field reads ``FIELDS`` does not watch.
 
 The census watches the derivations, fields and entries it names. A wrapper
 outside those lists (a function that returns one of them) is not seen. Pin 2's
@@ -257,8 +259,8 @@ DERIVATIONS: dict[str, str] = {
     "_cause_identified": _TT,
     "solution_licence_leg": _SG,
     # #3140 S4b-2: the cause's assurance grade and the overclaim beside it,
-    # which no reader reads off the record yet (#3216 S6b); the report and
-    # the UI adapter recompute them, declared sources (ruling of 2026-11-29).
+    # which the report, its causal map and the UI adapter read off the record
+    # (#3216 S6b); the live deciders below still derive them per turn.
     "grade_cause_assurance": _CA,
     "conclusion_overclaims": _CA,
 }
@@ -656,8 +658,8 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # closing line and the closure summary state, read off the record it is
     # handed.
     (_INV + "narration/replies.py", "changed_then_gone"): {"reported_change_turns": 1},
-    # #3140 S4b-2: the assurance grade and its overclaim, which no reader
-    # reads off the record yet (#3216 S6b), where they are derived: the cause
+    # #3140 S4b-2: the assurance grade and its overclaim where they are
+    # derived per turn, not read off a record (#3216 S6b): the cause
     # recompute and its log line, the per-turn response, the runbook gates
     # (``runbook_conversion_ready``, ``assess_runbook_readiness``) and the
     # grounded-verification check; the resolve's truth surface is above.
@@ -674,17 +676,6 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     (_CA, "runbook_conversion_ready"): {"grade_cause_assurance": 1},
     (_TT, "assess_runbook_readiness"): {"grade_cause_assurance": 1},
     (_INV + "verification_status.py", "_is_grounded"): {"grade_cause_assurance": 1},
-    # #3140 S4b-2, declared sources (ruling of 2026-11-29): the grade is
-    # recomputed from the graph, not read off the record, by the report's
-    # assurance note, the causal map it renders and the UI adapter's root
-    # cause; the import contract over the report (contract 17) ignores the two
-    # imports that reach it.
-    (_REPORT, "ReportGenerationService._assurance_note"): {"grade_cause_assurance": 1},
-    (_INV + "causal_map.py", "render_causal_map"): {"grade_cause_assurance": 1},
-    (_UI, "_transform_resolved"): {
-        "conclusion_overclaims": 1,
-        "grade_cause_assurance": 1,
-    },
     # The API, the knowledge harvest and the report.
     (
         "faultmaven/modules/knowledge/domain/models/conversion.py",

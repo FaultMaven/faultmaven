@@ -64,14 +64,24 @@ def _action(
 
 def _outcome(sol: Solution, actions: list) -> SolutionOutcome:
     """``sol``'s outcome under the record the fold writes: an attempt per
-    accepted SOLUTION."""
+    accepted SOLUTION, and the accepted MITIGATIONs' ids."""
+    accepted = [a for a in actions if a.state == "accepted"]
     attempts = [
         AttemptOutcome(action_id=a.action_id)
-        for a in actions
-        if a.state == "accepted" and a.action_type == InvestigationActionType.SOLUTION
+        for a in accepted
+        if a.action_type == InvestigationActionType.SOLUTION
+    ]
+    mitigations = [
+        a.action_id
+        for a in accepted
+        if a.action_type == InvestigationActionType.MITIGATION
     ]
     return solution_outcome(
-        sol, actions, CaseOutcome.model_construct(attempts=attempts)
+        sol,
+        actions,
+        CaseOutcome.model_construct(
+            attempts=attempts, accepted_mitigation_ids=mitigations
+        ),
     )
 
 
@@ -204,13 +214,11 @@ def test_the_corpus_oracle_holds_each_outcome():
 def test_each_matrix_cell_changes_only_an_applied_the_record_does_not_hold(name):
     """Amendment 1: ``main``'s FAILED rule is kept. An accepted SOLUTION on an
     absent or stale record reads PROPOSED, surfaced and never dropped (with a
-    superseded sibling too), and an accepted MITIGATION with no record."""
-    state, kind, record, _ = corpus.MATRIX[name]
+    superseded sibling too), and an accepted MITIGATION too, since the record
+    holds its id (#3216 S6b), not its type."""
+    state, _, record, _ = corpus.MATRIX[name]
     main = SolutionOutcome(_ORACLE["matrix"][name])
-    unheld = state == "accepted" and (
-        record == "absent"
-        or (record == "stale" and kind == InvestigationActionType.SOLUTION)
-    )
+    unheld = state == "accepted" and record in ("absent", "stale")
     want = SolutionOutcome.PROPOSED if unheld and main == "applied" else main
     assert solution_outcome(*corpus._cell(*corpus.MATRIX[name])) == want
     assert set(_ORACLE["matrix"]) == set(corpus.MATRIX)

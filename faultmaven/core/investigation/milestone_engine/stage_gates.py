@@ -414,9 +414,9 @@ def fix_cause(case: Case) -> FixCause:
     from faultmaven.core.investigation.cause_assurance import (
         _cause_pool,
         _pool_legs,
-        deepened_past_root_ids,
         licensed_roots,
     )
+    from faultmaven.core.investigation.root_position import deepened_past_root_ids
 
     confirmation, window, hypotheses = _cause_pool(case)
     identified, held, _fallen = _pool_legs(case)

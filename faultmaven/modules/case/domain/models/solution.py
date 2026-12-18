@@ -575,22 +575,20 @@ def reported_change_turns(case: "Case") -> list[int]:
 
 
 def executed_actions(record: Optional["CaseOutcome"], actions: list) -> list:
-    """The actions that ran (#3140 S4c-2b): each accepted one whose
-    ``action_id`` the record's attempts hold (every accepted SOLUTION), and
-    each accepted MITIGATION, read off ``actions``: the record holds their
-    ids from shape 11 (``accepted_mitigation_ids``), which this reads only
-    from #3216 S6b. With no record, none: nothing records which fix ran."""
+    """The actions that ran (#3140 S4c-2b, #3216 S6b): each accepted one
+    whose ``action_id`` the record's attempts hold (every accepted SOLUTION)
+    or its ``accepted_mitigation_ids`` hold (every accepted MITIGATION).
+    Ids None (no shape-11 fold wrote them): no mitigation ran, and the
+    attempts still do. With no record, none: nothing records which fix ran."""
     if record is None:
         return []
-    tried = {a.action_id for a in record.attempts if a.action_id is not None}
+    ran = {a.action_id for a in record.attempts if a.action_id is not None}
+    ran.update(record.accepted_mitigation_ids or ())
     return [
         a
         for a in actions or []
         if getattr(a, "state", None) == "accepted"
-        and (
-            getattr(a, "action_id", None) in tried
-            or _action_type_value(a) == InvestigationActionType.MITIGATION.value
-        )
+        and getattr(a, "action_id", None) in ran
     ]
 
 
@@ -622,7 +620,7 @@ def solution_outcome(
     lifecycle fields, which the engine never populates.
 
     - ``APPLIED``  — a matching action ran (``executed_actions``: the record's
-      attempts and the accepted mitigations). Any executed match wins, even
+      attempts and its accepted mitigations). Any executed match wins, even
       beside a superseded same-content sibling.
     - ``FAILED``   — no matching action was accepted as a fix, and one was
       superseded/rejected (never run) or accepted as an engine-downgraded

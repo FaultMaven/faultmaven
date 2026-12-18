@@ -10,8 +10,8 @@ counter on the suppression path below), so it is stable across regenerations
 and pinnable in tests.
 
 The map renders only when it would inform: the cause must be established
-(assurance at MECHANISTIC or above, the same recomputed-from-graph grade the
-resolution summary's assurance note uses), and the graph must be neither
+(assurance at MECHANISTIC or above: the grade the caller passes, which the
+report reads off the case's outcome record, #3216 S6b), and the graph must be neither
 trivial (a two-box arrow says nothing a sentence doesn't) nor too dense to
 read. Anything else returns None and the report simply has no map section.
 
@@ -24,8 +24,8 @@ AND-groups (M7 co-necessity) are not visually distinguished from OR
 alternatives in v1 — each edge is still a true causal link, so the drawing
 under-specifies rather than misstates.
 
-Lives beside ``cause_assurance`` for the same reason that module gives: it
-needs nothing from ``causal_graph``, only the case contracts.
+It needs nothing from ``causal_graph`` or ``cause_assurance``, only the case
+contracts and the graph queries of ``root_position`` (import contract 17).
 """
 
 from __future__ import annotations
@@ -33,13 +33,12 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Optional
 
-from faultmaven.core.investigation.cause_assurance import (
-    deepened_past_root_ids,
-    grade_cause_assurance,
-    stands_as_validated_root,
-)
 from faultmaven.core.investigation.lifecycle_metrics import (
     causal_map_suppressed_contradiction_total,
+)
+from faultmaven.core.investigation.root_position import (
+    deepened_past_root_ids,
+    stands_as_validated_root,
 )
 from faultmaven.modules.case.contracts import (
     CauseAssuranceGrade,
@@ -120,8 +119,13 @@ def _node_line(mermaid_id: str, node: "CausalNode") -> Optional[str]:
     return f'    {mermaid_id}["{glyph} {label}"]'
 
 
-def render_causal_map(case: "Case") -> Optional[str]:
+def render_causal_map(
+    case: "Case", grade: Optional[CauseAssuranceGrade]
+) -> Optional[str]:
     """Return a fenced ``mermaid`` block for the case's causal graph, or None.
+
+    ``grade`` is the cause's assurance grade the caller read, None when it
+    has none: no map.
 
     The map draws exactly the subgraph that explains the problem: after
     resolving edges (dedup, dangling references dropped), only nodes with a
@@ -131,14 +135,14 @@ def render_causal_map(case: "Case") -> Optional[str]:
     root must be part of it, or the map cannot show what the section claims
     (how the established cause produced the problem).
 
-    None means "no map would inform here": the cause is not established,
+    None means "no map would inform here": no grade, the cause is not established,
     the explanatory subgraph is trivially small or unreadably large, the
     validated cause's chain does not reach D, a drawn ✓ node is contradicted
     by a REFUTED hypothesis rooted there, or a node's statement sanitizes to
     an empty label. Callers treat None as "omit the section" — never as an
     error.
     """
-    if grade_cause_assurance(case) not in (
+    if grade not in (
         CauseAssuranceGrade.MECHANISTIC,
         CauseAssuranceGrade.CONFIRMED,
     ):

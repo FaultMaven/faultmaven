@@ -4,11 +4,10 @@ The Root Cause section labels a conclusion the engine grades below CONFIRMED
 (the M2 top grade), so the report never presents an unconfirmed cause at full
 certainty. A counterfactually confirmed cause renders clean — no note.
 
-The note RECOMPUTES the grade from the persisted causal graph (terminal cases
-never recompute the persisted progress field, and blobs persisted before the
-field existed default to
-NO_ROOT), so these fixtures build the graph shape for each grade rather than
-setting the persisted field.
+The note reads the grade off the terminal outcome record (``cause.grade``,
+#3216 S6b), not the persisted progress field, so the grade tests build the
+graph shape for each grade and fold the record over it (``_folded``), as the
+RESOLVED write does.
 """
 
 from datetime import UTC, datetime
@@ -126,11 +125,17 @@ def _resolved_case(*, with_root: bool, confirmed: bool) -> Case:
     return case
 
 
+def _folded(case: Case) -> Case:
+    """``case`` with its terminal record, folded as the RESOLVED write does."""
+    assert record_case_outcome(case, at=WritePoint.RESOLVED), "the terminal fold"
+    return case
+
+
 @pytest.mark.asyncio
 async def test_mechanistic_conclusion_carries_assurance_note():
     service = ReportGenerationService()
     summary = await service._generate_resolution_summary(
-        _resolved_case(with_root=True, confirmed=False), {"duration": "2h"}
+        _folded(_resolved_case(with_root=True, confirmed=False)), {"duration": "2h"}
     )
     assert "## Root Cause" in summary
     assert "not counterfactually confirmed" in summary
@@ -140,7 +145,7 @@ async def test_mechanistic_conclusion_carries_assurance_note():
 async def test_no_root_conclusion_carries_stated_by_assistant_note():
     service = ReportGenerationService()
     summary = await service._generate_resolution_summary(
-        _resolved_case(with_root=False, confirmed=False), {"duration": "2h"}
+        _folded(_resolved_case(with_root=False, confirmed=False)), {"duration": "2h"}
     )
     assert "not\nvalidated" in summary or "not validated" in summary
 
@@ -149,7 +154,7 @@ async def test_no_root_conclusion_carries_stated_by_assistant_note():
 async def test_confirmed_conclusion_renders_without_note():
     service = ReportGenerationService()
     summary = await service._generate_resolution_summary(
-        _resolved_case(with_root=True, confirmed=True), {"duration": "2h"}
+        _folded(_resolved_case(with_root=True, confirmed=True)), {"duration": "2h"}
     )
     assert "## Root Cause" in summary
     assert "Assurance:" not in summary
@@ -217,11 +222,11 @@ async def test_cited_branch_filtered_empty_falls_back_to_category_scan():
 
 
 @pytest.mark.asyncio
-async def test_note_recomputes_grade_ignoring_stale_persisted_default():
-    """A terminal case whose blob predates the persisted grade (NO_ROOT default) and whose
-    graph carries a confirmed root must render clean — the note follows the
-    graph, not the stale blob."""
-    case = _resolved_case(with_root=True, confirmed=True)
+async def test_note_reads_the_record_ignoring_stale_persisted_default():
+    """A terminal case whose progress field holds its NO_ROOT default and whose
+    record holds a confirmed root's grade renders clean: the note follows the
+    record, not the stale field."""
+    case = _folded(_resolved_case(with_root=True, confirmed=True))
     # Persisted field left at its default (NO_ROOT) — the pre-field blob shape.
     assert case.progress.cause_assurance.value == "no_root"
     service = ReportGenerationService()

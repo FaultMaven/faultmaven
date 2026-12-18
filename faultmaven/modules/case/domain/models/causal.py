@@ -284,7 +284,7 @@ class CausalNode(BaseModel):
         ``False`` a cited row shows such a mechanism, ``None`` no verdict
         stands. A verdict stored without a cited row reads ``None``: that
         of a deepening too, whose record is positional (``deepened_to``, and
-        ``cause_assurance.deepened_past_root_ids`` while a chain stands past
+        ``root_position.deepened_past_root_ids`` while a chain stands past
         the root and no standing hypothesis heads it, #2060), so a root a
         hypothesis heads is held only by a row it cites (#3382). A cited
         ``False`` survives a deepening."""
@@ -324,7 +324,7 @@ class CausalNode(BaseModel):
         recorded mechanism re-produces (``re_produced``), and not validated
         as a rung. The one definition every reader uses. Node-local: a reader over the case's
         nodes also drops a root a chain was deepened past
-        (``cause_assurance.deepened_past_root_ids``)."""
+        (``root_position.deepened_past_root_ids``)."""
         return (
             self.node_type == NodeType.ROOT
             and self.node_state == NodeState.VALIDATED

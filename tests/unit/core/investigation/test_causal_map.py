@@ -7,7 +7,8 @@ structural gates), and what it renders is deterministic, well-formed mermaid
 that never over-claims (solid arrows only from VALIDATED causes).
 
 Fixtures build the real graph shape for each grade rather than patching the
-assurance gate (the test_resolution_assurance_note pattern).
+assurance gate (the test_resolution_assurance_note pattern); ``_render`` hands
+the renderer the grade the record's fold derives from that graph (#3216 S6b).
 """
 
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from faultmaven.core.investigation.causal_map import (
     MAX_NODES,
     render_causal_map,
 )
+from faultmaven.core.investigation.cause_assurance import grade_cause_assurance
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.causal import (
     CausalEdge,
@@ -80,6 +82,11 @@ def _root_node(
         generated_at_turn=turn,
         **kwargs,
     )
+
+
+def _render(case: Case):
+    """The map under the grade the record's fold derives (``cause.grade``)."""
+    return render_causal_map(case, grade_cause_assurance(case))
 
 
 def _graded_case(
@@ -169,7 +176,7 @@ def _three_node_graph() -> tuple[list[CausalNode], list[CausalEdge]]:
 
 def test_renders_fenced_mermaid_for_established_cause():
     nodes, edges = _three_node_graph()
-    fenced = render_causal_map(_graded_case(nodes, edges))
+    fenced = _render(_graded_case(nodes, edges))
     assert fenced is not None
     assert fenced.startswith("```mermaid\nflowchart LR\n")
     assert fenced.endswith("\n```")
@@ -181,7 +188,7 @@ def test_renders_fenced_mermaid_for_established_cause():
 
 def test_solid_arrow_only_from_validated_cause():
     nodes, edges = _three_node_graph()
-    fenced = render_causal_map(_graded_case(nodes, edges))
+    fenced = _render(_graded_case(nodes, edges))
     lines = fenced.splitlines()
     solid = [ln for ln in lines if " --> " in ln]
     dotted = [ln for ln in lines if " -.-> " in ln]
@@ -208,14 +215,14 @@ def test_refuted_node_renders_struck_glyph():
             created_at_turn=3,
         )
     ]
-    fenced = render_causal_map(_graded_case(nodes + [refuted], edges))
+    fenced = _render(_graded_case(nodes + [refuted], edges))
     assert '["✗ network partition to the database"]' in fenced
 
 
 def test_output_is_deterministic_across_insertion_order():
     nodes, edges = _three_node_graph()
-    first = render_causal_map(_graded_case(nodes, edges))
-    second = render_causal_map(_graded_case(list(reversed(nodes)), edges[::-1]))
+    first = _render(_graded_case(nodes, edges))
+    second = _render(_graded_case(list(reversed(nodes)), edges[::-1]))
     assert first == second
 
 
@@ -227,7 +234,7 @@ def test_labels_are_sanitized_and_truncated():
         node_type=NodeType.INTERMEDIATE,
         generated_at_turn=2,
     )
-    fenced = render_causal_map(_graded_case(nodes, edges))
+    fenced = _render(_graded_case(nodes, edges))
     assert "&lt;depth&gt;" in fenced
     assert "'safe'" in fenced
     assert "&amp;" in fenced
@@ -248,7 +255,7 @@ def test_hash_sequences_are_neutralized():
         node_type=NodeType.INTERMEDIATE,
         generated_at_turn=2,
     )
-    fenced = render_causal_map(_graded_case(nodes, edges))
+    fenced = _render(_graded_case(nodes, edges))
     assert "#35;123;" in fenced
 
 
@@ -262,7 +269,7 @@ def test_truncation_measures_raw_text_not_escaped():
         node_type=NodeType.INTERMEDIATE,
         generated_at_turn=2,
     )
-    fenced = render_causal_map(_graded_case(nodes, edges))
+    fenced = _render(_graded_case(nodes, edges))
     assert "…" not in fenced
     assert fenced.count("&amp;") == 20
 
@@ -277,7 +284,7 @@ def test_duplicate_edges_render_once():
             created_at_turn=5,
         )
     ]
-    fenced = render_causal_map(_graded_case(nodes, edges))
+    fenced = _render(_graded_case(nodes, edges))
     arrow_lines = [ln for ln in fenced.splitlines() if "->" in ln]
     assert len(arrow_lines) == 2
 
@@ -291,18 +298,18 @@ def test_no_map_when_cause_not_established():
     nodes, edges = _three_node_graph()
     nodes[1] = _root_node(0xA, "connection pool exhausted", validated=False, turn=1)
     case = _graded_case(nodes, edges)
-    assert render_causal_map(case) is None
+    assert _render(case) is None
 
 
 def test_no_map_for_trivial_graph():
     nodes, edges = _three_node_graph()
     # Two nodes / one edge: a restated sentence, not a map.
-    assert render_causal_map(_graded_case([nodes[0], nodes[1]], [edges[0]])) is None
+    assert _render(_graded_case([nodes[0], nodes[1]], [edges[0]])) is None
 
 
 def test_no_map_without_problem_anchor():
     nodes, edges = _three_node_graph()
-    assert render_causal_map(_graded_case(nodes[1:], edges)) is None
+    assert _render(_graded_case(nodes[1:], edges)) is None
 
 
 def test_no_map_when_graph_too_dense():
@@ -321,7 +328,7 @@ def test_no_map_when_graph_too_dense():
         )
         for i, n in enumerate(extra)
     ]
-    assert render_causal_map(_graded_case(nodes + extra, edges)) is None
+    assert _render(_graded_case(nodes + extra, edges)) is None
 
 
 def test_orphan_nodes_are_pruned_not_drawn():
@@ -329,7 +336,7 @@ def test_orphan_nodes_are_pruned_not_drawn():
     # dropped from the drawing and does not count toward the size gates.
     nodes, edges = _three_node_graph()
     orphan = _root_node(0x77, "unrelated stray theory", turn=4)
-    fenced = render_causal_map(_graded_case(nodes + [orphan], edges))
+    fenced = _render(_graded_case(nodes + [orphan], edges))
     assert fenced is not None
     assert "unrelated stray theory" not in fenced
 
@@ -370,7 +377,7 @@ def test_no_map_when_validated_chain_misses_problem():
     ]
     # The D-ancestry subgraph (D, refuted root, its intermediate) passes the
     # size gates — only the validated-root-reaches-D rule can refuse it.
-    assert render_causal_map(_graded_case(nodes + [refuted, another], edges)) is None
+    assert _render(_graded_case(nodes + [refuted, another], edges)) is None
 
 
 def test_no_map_when_a_kept_label_sanitizes_empty():
@@ -383,7 +390,7 @@ def test_no_map_when_a_kept_label_sanitizes_empty():
         node_type=NodeType.INTERMEDIATE,
         generated_at_turn=2,
     )
-    assert render_causal_map(_graded_case(nodes, edges)) is None
+    assert _render(_graded_case(nodes, edges)) is None
 
 
 def test_no_map_when_problem_anchor_disconnected():
@@ -405,7 +412,7 @@ def test_no_map_when_problem_anchor_disconnected():
             created_at_turn=3,
         ),
     ]
-    assert render_causal_map(_graded_case(nodes + [stray], edges)) is None
+    assert _render(_graded_case(nodes + [stray], edges)) is None
 
 
 def test_no_map_when_edges_dangle():
@@ -419,7 +426,7 @@ def test_no_map_when_edges_dangle():
         )
         for e in edges
     ]
-    assert render_causal_map(_graded_case(nodes, dangling)) is None
+    assert _render(_graded_case(nodes, dangling)) is None
 
 
 # ------------------------------------------------- self-contradiction (fm#1091)
@@ -452,7 +459,7 @@ def test_no_map_when_a_validated_node_is_rooted_by_a_refuted_hypothesis():
     hyp = _hypothesis_rooted_at(validated_root.node_id, HypothesisState.REFUTED)
     case.hypotheses = {hyp.hypothesis_id: hyp}
 
-    assert render_causal_map(case) is None
+    assert _render(case) is None
 
 
 def test_map_still_renders_when_the_rooted_hypothesis_stands():
@@ -464,7 +471,7 @@ def test_map_still_renders_when_the_rooted_hypothesis_stands():
     hyp = _hypothesis_rooted_at(validated_root.node_id, HypothesisState.VALIDATED)
     case.hypotheses = {hyp.hypothesis_id: hyp}
 
-    fenced = render_causal_map(case)
+    fenced = _render(case)
     assert fenced is not None
     assert "✓" in fenced
 
@@ -479,4 +486,12 @@ def test_refuted_hypothesis_on_an_unvalidated_node_does_not_suppress_the_map():
     hyp = _hypothesis_rooted_at(unvalidated.node_id, HypothesisState.REFUTED)
     case.hypotheses = {hyp.hypothesis_id: hyp}
 
-    assert render_causal_map(case) is not None
+    assert _render(case) is not None
+
+
+def test_no_grade_draws_no_map():
+    """A record that holds no grade: no map, where its graph draws one."""
+    nodes, edges = _three_node_graph()
+    case = _graded_case(nodes, edges)
+    assert _render(case) is not None, "premise: the graph draws a map"
+    assert render_causal_map(case, None) is None

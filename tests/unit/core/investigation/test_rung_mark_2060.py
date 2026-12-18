@@ -345,7 +345,7 @@ def test_deepening_past_a_validated_root_drops_the_grade_until_the_new_root_vali
     assert x.node_state == NodeState.VALIDATED  # a validated rung
     assert _validated_roots(case) == []
     assert grade_cause_assurance(case) == _NO_ROOT
-    assert render_causal_map(case) is None
+    assert render_causal_map(case, grade_cause_assurance(case)) is None
 
     _supports(case.causal_nodes[_Y], case, "y1", "y2")
     _settle(case)
@@ -369,7 +369,7 @@ def test_the_report_map_draws_no_validated_rung_as_the_established_cause(deepene
     _settle(case)
     assert x.node_state == z.node_state == NodeState.VALIDATED
     assert grade_cause_assurance(case) == _MECHANISTIC
-    assert (render_causal_map(case) is None) is deepened
+    assert (render_causal_map(case, grade_cause_assurance(case)) is None) is deepened
 
 
 def test_a_root_identified_for_a_rival_is_identified_by_no_reader_once_deepened_past():

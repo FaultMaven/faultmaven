@@ -3,16 +3,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from faultmaven.core.investigation.cause_assurance import (
-    STANDING_HYP_STATES,
-    deepened_past_root_ids,
-    root_counterfactually_confirmed,
+    evidence_category_map as _evidence_category_map,
 )
 from faultmaven.core.investigation.cause_assurance import (
-    evidence_category_map as _evidence_category_map,
+    root_counterfactually_confirmed,
 )
 from faultmaven.core.investigation.lifecycle_metrics import (
     root_validation_blocked_restatement_total,
     root_validation_blocked_support_count_total,
+)
+from faultmaven.core.investigation.root_position import (
+    STANDING_HYP_STATES,
+    deepened_past_root_ids,
 )
 from faultmaven.modules.case.contracts import (
     CausalEdge,

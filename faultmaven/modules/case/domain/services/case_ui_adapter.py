@@ -464,6 +464,10 @@ def _executed_fix(case: Case, record: Optional[CaseOutcome]) -> str:
     return fixes[-1].description if fixes else "No fix was recorded as executed."
 
 
+#: ``RootCauseSummary.cause_assurance`` when no record holds the grade.
+_UNRECORDED = "unrecorded"
+
+
 def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
     """Transform a RESOLVED or CLOSED case into its UI response."""
 
@@ -506,7 +510,7 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
                     # label the resolved root cause. A named hypothesis since
                     # REFUTED, RETIRED or INCONCLUSIVE is not a standing cause
                     # and must not supply the UI category.
-                    from faultmaven.core.investigation.cause_assurance import (
+                    from faultmaven.core.investigation.root_position import (
                         STANDING_HYP_STATES,
                     )
 
@@ -516,25 +520,17 @@ def _transform_resolved(case: Case) -> CaseUIResponse_Resolved:
             root_cause_id = cause_hyp.hypothesis_id
             root_cause_category = cause_hyp.category.value
 
-    # Assurance grade for read-time labeling (#572/INV-28): recomputed from the
-    # causal graph, NOT read from the persisted progress.cause_assurance field —
-    # terminal cases never recompute, so the persisted field can read a stale
-    # ``no_root`` default and would falsely discredit a validated conclusion. This
-    # mirrors the report service's ``_assurance_note`` for the same reason.
-    from faultmaven.core.investigation.cause_assurance import (
-        conclusion_overclaims,
-        grade_cause_assurance,
-    )
-
-    cause_grade = grade_cause_assurance(case)
-    cause_overclaim = conclusion_overclaims(case.root_cause_conclusion, cause_grade)
-
+    # Assurance grade for read-time labeling (#572/INV-28): the record's
+    # (``cause.grade`` and ``cause.overclaims``, #3216 S6b). With no record
+    # folded under the case's state, or one that holds no grade: ``unrecorded``
+    # (ruled), never a grade the record does not hold.
+    grade = None if record is None else record.cause.grade
     root_cause = RootCauseSummary(
         description=root_cause_desc,
         root_cause_id=root_cause_id,
         category=root_cause_category,
-        cause_assurance=cause_grade.value,
-        cause_overclaim=cause_overclaim,
+        cause_assurance=_UNRECORDED if grade is None else grade.value,
+        cause_overclaim=grade is not None and bool(record.cause.overclaims),
     )
 
     # ``applied_at`` is the terminal time, and ``applied_by`` the case's

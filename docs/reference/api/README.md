@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 18.0.0
+**Version:** 18.1.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -6786,8 +6786,8 @@ Root cause information for a RESOLVED or CLOSED case.
 **Properties:**
 
 - `category` (string, required) — The category of the hypothesis `root_cause_id` names, else 'other': code | config | environment | network | data | database | hardware | security | external | human | other
-- `cause_assurance` (string, required) — Engine-derived assurance grade behind this cause (no_root | mechanistic | confirmed), recomputed from the causal graph. The read-time label #572/INV-28 requires beside the cause text: only 'confirmed' is counterfactually verified; 'mechanistic' is identified but unconfirmed; 'no_root' was stated by the assistant without graph validation.
-- `cause_overclaim` (boolean, optional) — True when the conclusion claims 'verified' certainty while the assurance grade is below 'confirmed' (conclusion_overclaims seam). The frontend should surface a caution affordance when set.
+- `cause_assurance` (string, required) — Engine-derived assurance grade behind this cause (no_root | mechanistic | confirmed | unrecorded), read from the case's outcome record. The read-time label #572/INV-28 requires beside the cause text: only 'confirmed' is counterfactually verified; 'mechanistic' is identified but unconfirmed; 'no_root' was stated by the assistant without graph validation; 'unrecorded': the case's record holds no grade.
+- `cause_overclaim` (boolean, optional) — True when the conclusion claims 'verified' certainty while the assurance grade is below 'confirmed' (conclusion_overclaims seam), as the case's record holds it; false when the grade is 'unrecorded'. The frontend should surface a caution affordance when set.
 - `description` (string, required) — The root cause the case concluded, or 'No root cause was recorded.' when it concluded none
 - `root_cause_id` (string, required) — When the case concluded a cause, the id of its first VALIDATED hypothesis, else of the standing hypothesis the conclusion named; otherwise 'unknown'
 

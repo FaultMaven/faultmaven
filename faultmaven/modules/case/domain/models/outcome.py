@@ -649,8 +649,9 @@ class CaseOutcome(BaseModel):
         default=None,
         description=(
             "The accepted MITIGATION actions' ids, in ``proposed_actions`` "
-            "order, derived on every fold (shape 11, #3216); None, never "
-            "read as none accepted, when no shape-11 fold wrote it"
+            "order, derived on every fold (shape 11, #3216); None when no "
+            "shape-11 fold wrote it, which ``executed_actions`` reads as no "
+            "mitigation run and the report counts as unread (S6b)"
         ),
     )
     milestones_shown: List[str] = Field(default_factory=list)

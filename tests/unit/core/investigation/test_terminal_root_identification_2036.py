@@ -34,7 +34,6 @@ from faultmaven.core.investigation.causal_graph.rcc import (
 from faultmaven.core.investigation.cause_assurance import (
     cause_elimination_rows,
     confirm_root_from_resolution_absence,
-    deepened_past_root_ids,
 )
 from faultmaven.core.investigation.cause_identification import (
     cause_identification_leg,
@@ -55,6 +54,7 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
 from faultmaven.core.investigation.prompts.context_builder.causal_graph_block import (
     _build_causal_graph_block,
 )
+from faultmaven.core.investigation.root_position import deepened_past_root_ids
 from faultmaven.core.investigation.schemas import (
     CausalNodeToAdd,
     HypothesisToAdd,

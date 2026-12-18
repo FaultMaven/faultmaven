@@ -7,14 +7,17 @@ an established cause), only when the cause is established over a non-trivial
 graph, and a rendering failure omits the section rather than failing the
 report.
 
-Fixtures build the real graph shape for each grade rather than patching the
-assurance gate (the test_resolution_assurance_note pattern).
+Fixtures build the real graph shape for each grade and fold the terminal
+record over it, whose grade gates the map (#3216 S6b), rather than patching
+the assurance gate (the test_resolution_assurance_note pattern).
 """
 
 from datetime import UTC, datetime
 
 import pytest
 
+from faultmaven.core.investigation.outcome import record_case_outcome
+from faultmaven.modules.case.contracts import WritePoint
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.causal import (
     CausalEdge,
@@ -128,6 +131,8 @@ def _terminal_case(*, resolved: bool, with_graph: bool = True) -> Case:
         object.__setattr__(case, "state", CaseState.CLOSED)
         object.__setattr__(case, "closed_at", terminal_at)
         object.__setattr__(case, "closure_reason", "solution_deferred")
+    at = WritePoint.RESOLVED if resolved else WritePoint.CLOSED
+    assert record_case_outcome(case, at=at), "the terminal fold"
     return case
 
 
@@ -192,7 +197,7 @@ async def test_no_map_without_a_stated_root_cause_section():
 
 @pytest.mark.asyncio
 async def test_rendering_failure_omits_section_not_report(monkeypatch):
-    def _boom(case):
+    def _boom(case, grade):
         raise RuntimeError("serializer bug")
 
     monkeypatch.setattr(
