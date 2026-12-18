@@ -22,7 +22,7 @@ Traditional observability tools tell you **what** broke. Generic LLMs guess **wh
 
 ## Get started
 
-This repository is the engine. There are two ways to run it, and it is the same engine either way — so whichever you choose, you are never locked in.
+This repository is the engine. There are two ways to run it, and it is the same engine either way: host it yourself, or use FaultMaven Cloud.
 
 | | |
 |---|---|
@@ -324,7 +324,7 @@ Follow the [Quick Start](#quick-start) guide above to get up and running.
 
 **Best for:** Individuals and teams who would rather use FaultMaven than operate it.
 
-Cloud is FaultMaven run for you: the same engine as Standalone, with nothing to install or operate, plus team knowledge sharing. In beta it is free, with a daily limit on investigation turns; pricing will be announced before general availability. Because the engine is fair source, you are never locked in — you can run the same engine yourself at any time.
+Cloud is FaultMaven run for you: the same engine as Standalone, with nothing to install or operate, plus team knowledge sharing. In beta it is free, with a daily limit on investigation turns; pricing will be announced before general availability. If you would rather run it on your own hardware, Standalone is free.
 
 > **"Cloud" describes the architecture, not the location.** The same cloud-native deployment can run in public cloud (AWS/GCP/Azure) or on-prem as a private cloud.
 

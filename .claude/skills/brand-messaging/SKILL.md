@@ -51,7 +51,7 @@ Both deployments are first-class, and neither is described as a step toward the 
 
 **The canonical Cloud explanation** — every surface that describes Cloud must agree with it in substance (each phrases it in its own voice):
 
-> FaultMaven Cloud is FaultMaven run for you: the same engine as the self-hosted version, with nothing to install or operate, plus team knowledge sharing. It is in beta — free to use, with a daily limit on investigation turns — and pricing will be announced before general availability. Because the engine is fair source and self-hostable, you are never locked in: you can run the same engine yourself, free, at any time.
+> FaultMaven Cloud is FaultMaven run for you: the same engine as the self-hosted version, with nothing to install or operate, plus team knowledge sharing. It is in beta — free to use, with a daily limit on investigation turns — and pricing will be announced before general availability. If you would rather run it on your own hardware, the self-hosted version is free.
 
 Rules for describing the deployments:
 
@@ -64,7 +64,7 @@ Rules for describing the deployments:
 - **Do not sell Cloud as the better home for sensitive data.** Where data handling is mentioned, be precise, and link a privacy policy that actually covers the surface being described.
 - **"Same engine", never "same version".** Cloud is deployed on its own schedule and can run an older build than the current self-hosted image.
 - **Team sharing is Cloud-only while Standalone is single-user.** Say so wherever "teams" come up.
-- **"Never locked in" refers to the engine.** Do not promise data portability beyond the export path that exists (today: a case exports to Markdown; knowledge base documents are re-uploaded).
+- **Offer the two as a choice, not as an exit.** Say the reader can self-host FaultMaven or use FaultMaven Cloud. Do not raise lock-in in any form ("never locked in", "no lock-in", "Am I locked in?"): it implies one of the deployments is the one that locks you in. Do not promise data portability or migration between them.
 - **Describe Cloud on its own terms.** A Cloud surface (sign-in, sign-up) says what Cloud is; comparing plan terms belongs on the pricing page.
 
 **Local-model and air-gapped claims are gated.** "Runs on local open-weights models" and "runs air-gapped" (which implies a local model — an air-gapped host cannot reach a hosted provider) may be published only once a full investigation has been verified end to end on a named open-weights model, with the tested configuration linked. While no such run exists, surfaces say that the local provider exists and is not yet verified, and recommend a hosted provider with strict structured output. What *is* true without a local model: FaultMaven's store — cases, evidence and knowledge base — stays on the operator's hardware, and retrieval needs no network (the embedding model is baked into the image); prompts go to whichever model provider the operator configures.
