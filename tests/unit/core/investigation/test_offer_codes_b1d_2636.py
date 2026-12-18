@@ -520,11 +520,14 @@ def test_pin_6_every_code_has_a_renderer_or_a_composer_and_a_fixture(monkeypatch
     # A19's context code is logged by the step after the scenarios' cycles
     # (``_record_hypotheses_closed_later``), and B1e's lapse by a lapse no
     # turn on ``main`` made: their fixtures below. #3039's refusal has no
-    # ``main`` text: its fixtures are in ``test_user_reported_changes_3039.py``.
+    # ``main`` text: its fixtures are in ``test_user_reported_changes_3039.py``;
+    # #3468's two no golden scenario holds: ``test_refusals_after_record_3468.py``.
     later = {
         NoticeCode.HYPOTHESIS_RETIRED,
         NoticeCode.OFFER_LAPSED,
         NoticeCode.DEFERRAL_REFUSED,
+        NoticeCode.WITHDRAWAL_REFUSED,
+        NoticeCode.HYPOTHESIS_ACTION_HELD,
     }
     assert (set(NoticeCode) | set(OfferCode)) - later <= logged
     case, metadata = golden._deferred(confirmed=False)

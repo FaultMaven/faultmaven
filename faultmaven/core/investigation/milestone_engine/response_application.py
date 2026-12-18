@@ -1268,15 +1268,12 @@ class ResponseApplier:
                 self._withdraw_false_alarm_close(case, metadata)
                 metadata["problem_status_changed"] = True
             else:
-                _add_system_feedback(
+                # Rendered after the record (#3468): the same response can
+                # still state a finding below.
+                record_decision(
                     metadata,
-                    "FALSE-ALARM WITHDRAWAL NOT ACCEPTED: "
-                    + (
-                        "no false-alarm finding stands."
-                        if case.progress.problem_status.value != "invalidated"
-                        else "say what the user said that disputes the finding "
-                        "(withdrawal_basis)."
-                    ),
+                    NoticeCode.WITHDRAWAL_REFUSED,
+                    stood=case.progress.problem_status == ProblemStatus.INVALIDATED,
                 )
 
         if revision and invalidated:

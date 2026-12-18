@@ -15,7 +15,8 @@ cases (``offers.RULED_CASES``). The request text of the need the record
 holds the resolution for is read once, through the narrators' text accessor
 (``content_by_id``), and the content the confirmation and the closure
 proposal name once (``resolution_content``); both are handed to the renderers
-that state them. The record it rendered from goes to the reply
+that state them, and the held hypothesis action whether the open revision holds
+the false-alarm finding (``restores_to``, #3468). The record it rendered from goes to the reply
 (``NARRATED_RECORD_KEY``). It runs once per
 turn, before the turn record copies the notices: in ``_finalize_turn``, and
 at the menu close, a step-0 exit whose held relief answers record codes
@@ -59,7 +60,7 @@ from faultmaven.core.investigation.narration.statement import OutcomeBaseline
 from faultmaven.core.investigation.offers import offer_view, summarize_offer
 from faultmaven.core.investigation.outcome import narration_outcome
 from faultmaven.core.investigation.problem_status import restores_to
-from faultmaven.modules.case.contracts import AnswerKind, CaseOutcome
+from faultmaven.modules.case.contracts import AnswerKind, CaseOutcome, ProblemStatus
 
 from .stage_gates import _NOTICES_HEAD_KEY
 from .terminal_replies import resolution_content
@@ -368,6 +369,10 @@ def narrate_turn(case: Any, metadata: dict) -> None:
             params = {**params, "record_request_text": request_text}
         if code == NoticeCode.MITIGATION_VERIFY_REFUSED:
             params = {**params, "stored_disposition": _disposition_before(case, log)}
+        if code == NoticeCode.HYPOTHESIS_ACTION_HELD:
+            # Whether the open revision holds the false-alarm finding (#3468).
+            held = restores_to(case, ProblemStatus.REVISION_PENDING)
+            params = {**params, "restores_to": held}
         if code == NoticeCode.ENGINE_OFFER_STANDS:
             params = _engine_offer_stands(case, metadata, params)
         if code == NoticeCode.UNBOUND_RECHECKS:
