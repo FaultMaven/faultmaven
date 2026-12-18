@@ -111,18 +111,18 @@ TIER1_TRANSFER_SECONDS_PER_MB = 0.2
 #: The request step's added allowance: the extractor's ``prepare`` (#3475), the
 #: config extractor's grammar compiles. It reads no content, so every config
 #: upload pays it, about 1.4-2.0 s of CPU: a trigger-free config's worker, which
-#: compiled nothing, goes from about 1.2 s to 2.5 s, one with a trigger from
-#: about 2.1 s to 2.3 s. Content-free, as a gate on the content is not exact
-#: (``p\x61ssword`` passes ``may_match`` and still compiles in work) and the
-#: process is not bounded yet. On this box, not the image (2026-12-18, 48 cores,
-#: 10 runs each), the request step at a 1 MB and a 10 MB upload: median 1.43 s
-#: and 1.85 s, at most 2.08 s and 2.25 s; on two CPUs with seven busy loops:
-#: median 5.40 s and 5.70 s, at most 5.84 s and 6.33 s. There, 20 small config
-#: uploads at each limit all answered; without it, all 10 at 1 MB passed the
-#: call bound. It holds a slot's worst case 14 s, not 9 s, at 10 MB, for every
-#: Tier 1 type; and a loaded config upload past the call bound now ends
-#: ``error_fallback`` (``TIER1_PHASE_BOUND``), where past the work bound it
-#: ended ``timeout_fallback``.
+#: compiled two small expressions (about 0.002 s), goes from about 1.2 s to
+#: 2.5 s, one with a trigger from about 2.1 s to 2.3 s. Content-free, as a gate
+#: on the content is not exact (``may_match`` is false on ``p\x61ssword``, yet
+#: its work compiles) and the process is not bounded yet. On this box, not the
+#: image (2026-12-18, 48 cores, 10 runs each), the request step at a 1 MB and a
+#: 10 MB upload: median 1.43 s and 1.85 s, at most 2.08 s and 2.25 s; on two
+#: CPUs with seven busy loops: median 5.40 s and 5.70 s, at most 5.84 s and
+#: 6.33 s. There, 20 small config uploads at each limit all answered; without
+#: it, all 10 at 1 MB passed the call bound. It holds a slot's worst case 14 s,
+#: not 9 s, at 10 MB, for every Tier 1 type; and a loaded config upload past the
+#: call bound now ends ``error_fallback`` (``TIER1_PHASE_BOUND``), where past
+#: the work bound it ended ``timeout_fallback``.
 TIER1_PREPARE_SECONDS = 5.0
 
 #: ``RLIMIT_AS``. At the 10 MB limit a worker starts at 23 MiB, and the most

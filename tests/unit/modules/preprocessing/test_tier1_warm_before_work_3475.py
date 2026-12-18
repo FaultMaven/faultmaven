@@ -108,7 +108,7 @@ print(json.dumps([built, compiled, sorted(reached), result.file_extract, len(cou
 
 
 def test_the_work_step_compiles_nothing_after_working():
-    """Each row in a cold worker of its own, all at once."""
+    """Each row in a cold worker of its own, the six started at once."""
     runs = {
         row: subprocess.Popen(
             [sys.executable, "-c", _SCRIPT],
