@@ -1156,10 +1156,11 @@ written*, as amended by #2811, ruled 2026-11-15):
   record agrees with itself.
 - **A failed fix disconfirms a cause only through that cause's own pair**
   (#2586, #3046 S3b). A kinded window's pair reads, of the window's cause
-  rows, those bound to its targets or to a fallen root deepened into one,
-  its confirmed rows and the rows its targets cite, never an unrelated
-  fallen root's; a deepened-from root that has not fallen is a rung and
-  binds nothing (#2036, #3469). Its state still reads every cause row.
+  rows, those bound to its targets, its confirmed rows and the rows its
+  targets cite, never another root's: a fallen root's row forms no pair,
+  also when that root was deepened into a target, and a deepened-from root
+  that has not fallen is a rung and binds nothing (#2036, #3469). Its state
+  still reads every cause row.
   A pair names the row it was read through
   (`FixWindow.pair_cause_row_id`): one of the cause now when its turn holds
   one, which M6 names too; the record writes it, or the row a demotion on
