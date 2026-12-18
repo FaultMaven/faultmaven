@@ -28,6 +28,9 @@ WHOLE = {0: ((0, 5),), 1: ((0, 4),), 2: ((0, 4),)}
 EMPTY = ["mysql", "", "-pB2"]
 # '["mysql", "-p\\"q", "x"]': element 1's quotes at 10 and 16; x's at 19, 21
 ESCAPED = ["mysql", '-p"q', "x"]
+# a number is not written: NUMBERS' line is ITEMS'; LEADING's '["mysql", "-pA1"]'
+NUMBERS = ["mysql", 3306, "-pA1", "-pB2"]
+LEADING = [3306, "mysql", "-pA1"]
 
 ROWS = [
     ("whole line", ITEMS, (0, 25), WHOLE),
@@ -39,6 +42,13 @@ ROWS = [
     ("to element 1's text end", ITEMS, (13, 15), {1: ((2, 4),)}),
     ("onto element 1's closing quote", ITEMS, (13, 16), {1: ((2, 4),)}),
     ("element 1's closing quote", ITEMS, (15, 16), {1: ((4, 4),)}),
+    ("from inside element 1 past its quote", ITEMS, (13, 17), {1: ((0, 4),)}),
+    (
+        "from element 1's closing quote on",
+        ITEMS,
+        (15, 24),
+        {1: ((0, 4),), 2: ((0, 4),)},
+    ),
     ("a separator", ITEMS, (16, 18), {}),
     ("a zero-width separator", ITEMS, (16, 16), {}),
     ("a zero-width space", ITEMS, (17, 17), {}),
@@ -53,6 +63,19 @@ ROWS = [
     ),
     ("inside an escaped element", ESCAPED, (13, 15), {1: ((0, 4),)}),
     ("out of an escaped element", ESCAPED, (13, 20), {1: ((0, 4),), 2: ((0, 1),)}),
+    (
+        "a whole line with a number",
+        NUMBERS,
+        (0, 25),
+        {0: ((0, 5),), 2: ((0, 4),), 3: ((0, 4),)},
+    ),
+    (
+        "a number, then a quote to the bracket",
+        NUMBERS,
+        (10, 24),
+        {2: ((0, 4),), 3: ((0, 4),)},
+    ),
+    ("a leading number", LEADING, (10, 16), {2: ((0, 4),)}),
 ]
 
 
