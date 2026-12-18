@@ -579,3 +579,108 @@ def test_read_units_charges_the_pair_view_twice(monkeypatch):
         assert read_units(text) * base == without * (base + pairs), text
         charged += pairs > 0 and '\\"' in text
     assert charged > 0
+
+
+def _nest(depth: int, value: str, tail: str = "") -> str:
+    """``depth`` YAML pairs, each a level deeper, untriggered names mixed in."""
+    keys = ("DB_PASSWORD", "LOG_LEVEL", "API_KEY", "web")
+    return (
+        "".join(
+            f"{' ' * i}name: {keys[i % 4]}\n{' ' * i}value: {value}\n"
+            for i in range(depth)
+        )
+        + tail
+    )
+
+
+#: Nested blocks, nested plain values, a blank tail, and siblings in a block.
+_DEEP = {
+    "nested-blocks": lambda d: _nest(d, "|", " " * d + "x\n"),
+    "nested-plain": lambda d: _nest(d, "x"),
+    "blank-tail": lambda d: _nest(d, "|", "\n" * (4 * d)),
+    "siblings": lambda d: "name: DB_PASSWORD\nvalue: |\n"
+    + "".join(
+        f" name: {('API_KEY', 'web')[i % 2]}\n value: |\n  x\n" for i in range(d)
+    ),
+}
+
+
+class _Counting:
+    def __init__(self, pattern):
+        self.pattern, self.calls = pattern, 0
+
+    def match(self, *args):
+        self.calls += 1
+        return self.pattern.match(*args)
+
+
+@pytest.mark.parametrize("shape", sorted(_DEEP))
+def test_finding_block_ends_reads_each_line_at_most_once(shape, monkeypatch):
+    """However deep the nesting, ``_pair_regions`` reads each line at most
+    once to find where the blocks end (a re-read block costs depth x lines)."""
+    text = _DEEP[shape](200)
+    counting = _Counting(secret_patterns._LINE_AFTER)
+    monkeypatch.setattr(secret_patterns, "_LINE_AFTER", counting)
+    assert secret_patterns._pair_regions(text)
+    assert counting.calls <= text.count("\n") + 1
+
+
+_DEEP_JSON = (
+    '- name: {k}\n  value: |\n    {{"name": "API_KEY", "value": |\n'
+    "      secret-deep-1\n      secret-deep-2\n"
+)
+_ESCAPED = (
+    '- name: {k}\n  value: |\n    log: "{{\\"env\\": [{{\\"name\\": \\"API_KEY\\",'
+    ' \\"value\\": \\"10.0.0.5,\\"}}]}}"'
+)
+_DEEP_READ = [("secret-deep-1\n      secret-deep-2", "API_KEY")]
+
+#: #3474: what a pair's reading covers outside its own value is kept where it
+#: lies in another gated pair's value or block, so it can depend on that
+#: pair's name. Each row's reading, by set.
+ENCLOSED = [
+    (_DEEP_JSON.format(k="LOG_LEVEL"), {"secret": [], "sanitizer": []}),
+    (_DEEP_JSON.format(k="TOKEN_TTL"), {"secret": _DEEP_READ, "sanitizer": _DEEP_READ}),
+    (
+        _ESCAPED.format(k="TOKEN_TTL"),
+        {
+            "secret": [("10.0.0.5,", "API_KEY")],
+            "sanitizer": [(_ESCAPED.format(k="").split("|\n")[1], "IP_ADDRESS")],
+        },
+    ),
+    (
+        _ESCAPED.format(k="LOG_LEVEL"),
+        {
+            "secret": [("10.0.0.5,", "API_KEY")],
+            "sanitizer": [('\\"10.0.0.5,\\"}]}"', "IP_ADDRESS")],
+        },
+    ),
+    (  # a later attribution by position would leave the second line clear
+        '- name: DB_PASSWORD\n  value: | # {"name": "TOKEN_TTL", "value":\n'
+        "    line-one-secret\n    line-two-secret",
+        {name: [("line-one-secret\n    line-two-secret", "PASSWORD")] for name in SETS},
+    ),
+]
+
+
+@pytest.mark.parametrize("text, reads", ENCLOSED)
+@pytest.mark.parametrize("name", sorted(SETS))
+def test_a_read_outside_its_value_is_kept_in_an_enclosing_value_3474(text, reads, name):
+    assert _read(text, SETS[name]) == reads[name]
+    assert failing_shapes(text, SETS[name], redact_spans) == []
+
+
+def test_gated_coverage_is_within_ungated_on_nested_texts(monkeypatch):
+    """The gate can narrow what an enclosing value keeps (#3474), never widen
+    it."""
+    texts = [text for text, _ in ENCLOSED] + [
+        template.format(**{f"v{i}": "value" for i in range(len(keys))})
+        for template, keys in NESTED
+    ]
+    texts += [build(6) for build in _DEEP.values()]
+    for text in texts:
+        for patterns in SETS.values():
+            gated = _covered(text, patterns, 0, len(text))
+            with monkeypatch.context() as patched:
+                patched.setattr(secret_patterns, "_PAIR_GATE", re.compile(""))
+                assert gated <= _covered(text, patterns, 0, len(text)), text

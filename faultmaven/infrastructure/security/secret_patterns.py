@@ -2707,7 +2707,7 @@ def _pair_regions(text: str) -> List[_Pair]:
     line's end (one end for every pair of a line) and, in a YAML block, on
     to the first non-blank line no deeper than ``value``; in token order. No
     pair removes or limits another: one inside another's value is read where
-    it stands."""
+    it stands. One pass over the open blocks reads each line at most once."""
     if "value" not in text:
         return []
     found = sorted(
@@ -2716,19 +2716,31 @@ def _pair_regions(text: str) -> List[_Pair]:
         for m in pair.finditer(text)
         if (len(m[1]) == len(m[4]) if n == 0 else n == 2 or m["q"] or m["lead"])
     )
-    regions, bol, eol = [], -1, -1
+    regions, opened, bol, eol, at, last = [], [], -1, -1, 0, 0
+
+    def close(upto: int) -> None:  # each line read once: no block is re-read
+        nonlocal at, last
+        while opened and at < upto and (line := _LINE_AFTER.match(text, at)):
+            while line[2] and opened and opened[-1][5] >= len(line[1]):
+                opened.pop()[5] = last
+            at = line.end()
+            last = at if line[2] else last
+
     for k0, k1, v0, v1, a, column in found:
         if not _PAIR_GATE.search(_trigger_view(text[k0:k1])):
             continue
         if not bol <= a < eol:  # a line's pairs share its end
             bol, eol = a, _LINE_REST.match(text, a).end()
-        end = at = eol
-        while column >= 0 and (line := _LINE_AFTER.match(text, at)):
-            if line[2] and len(line[1]) <= column:
-                break
-            at, end = line.end(), line.end() if line[2] else end
-        regions += [(k0, k1, v0, v1, a, end)] if end > a else []
-    return sorted(regions, key=lambda region: region[2])
+        regions.append([k0, k1, v0, v1, a, eol])
+        if column >= 0:  # a block: open until a line no deeper than `value`
+            close(eol)
+            at = last = eol
+            regions[-1][5] = column
+            opened.append(regions[-1])
+    close(len(text) + 1)
+    for region in opened:
+        region[5] = last
+    return sorted((tuple(r) for r in regions if r[5] > r[4]), key=lambda r: r[2])
 
 
 def _pair_view(
@@ -2758,7 +2770,8 @@ def _pair_view(
 def _from_view(marks: List[List[int]], keys: List[int], x: int, start: bool) -> int:
     """The position in ``text`` of view position ``x`` (``_pair_view``): in a
     key word written there (its edges included), its token's end for a
-    span's start, else its start, so no span takes a token's character."""
+    span's start, else its start: no span starts or ends inside a token, and
+    one that runs over a key word covers its token."""
     n = (bisect.bisect_right if start else bisect.bisect_left)(keys, x)
     if n < len(marks) and marks[n][0] < x + start:
         return marks[n][4 if start else 3]
@@ -2774,8 +2787,13 @@ def _pair_reads(
 ) -> Optional[List[RedactionSpan]]:
     """What ``patterns`` read in ``source``'s pair view (``_pair_view``):
     spans of ``text``, each clipped to the value characters it touches, one
-    piece for overlapping values (a line's, or one nested in another's; the
-    key word is never read); None where ``twice`` refuses."""
+    piece for overlapping values (a line's, or one nested in another's); a
+    key word never starts or ends a span, and one a span runs over (a pair
+    nested in a value read whole) is covered as its token. A read outside its
+    own pair's value is kept where it lies in another gated pair's value, so
+    it can depend on that pair's name (#3474); no character of a pair's own
+    value is lost, and the read only adds to main's. None where ``twice``
+    refuses."""
     view, marks = _pair_view(text, source, regions)
     if not marks:
         return []
@@ -3058,7 +3076,11 @@ _KEY_TRIGGERS = sorted(
 )
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
 #: The pairs' gate (``_pair_regions``): a key word holding none of these
-#: is read as a key by no set, so its pair would add nothing.
+#: is read as a key by no set, so its pair would add nothing of its own. What
+#: a pair's reading covers outside its own value is kept wherever it lies in
+#: another gated pair's value or block, so it can depend on that pair's name,
+#: and gated and ungated can differ there (#3474): gated = ungated is claimed
+#: only for pairs inside no other pair's block.
 _PAIR_GATE = _KEY_TRIGGER
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
 _ESCAPED = _Deferred(ESCAPE_BOUNDARY, 0)
