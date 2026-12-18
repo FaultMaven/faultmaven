@@ -127,8 +127,8 @@ def test_a_provider_token_value_is_still_redacted_further_by_a_second_pass_3287(
     patterns,
 ):
     """Known failure, #3287: within each reading, the merge's provider-token
-    rule keeps the token's span with the closing punctuation after it, so a
-    second pass reads further. The one-parse `mysql "-p<JWT>"]"` fails too;
+    rule keeps the token's span when only closing punctuation follows it, so
+    a second pass reads further. The one-parse `mysql "-p<JWT>"]"` fails too;
     the join is not its cause. When #3287 lands, this pin moves to []."""
     text = f'mysql -p3306 [mysql, "-p{_JWT}"]"'
     assert _read(text, patterns) == [_JWT]
