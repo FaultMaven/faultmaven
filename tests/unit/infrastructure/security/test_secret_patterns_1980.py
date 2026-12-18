@@ -2743,7 +2743,8 @@ def _u_spelled_step_over(n: int) -> str:
 
 #: Each shape, the smallest size tried, and how many times the helper may move
 #: its window up (it reads 1x, 8x and 64x the size, then 8x more per
-#: escalation, if those cannot decide). Every payload stays under ~256 KB.
+#: escalation, if those cannot decide). Every payload stays under ~256 KB, but
+#: ``pairs-compact-empty-values``' (its comment says why).
 #: So a shape's last window cannot move up, and a call refused on one
 #: undecided reading of it has no other window to go to. An undecided window is
 #: therefore measured again at the same sizes, twice at most, before the call
@@ -2944,10 +2945,14 @@ _HOSTILE = {
         64,
         1,
     ),
-    "pairs-compact-empty-values": (  # one touch check for a line of pairs
+    # A line of pairs whose values the main reading does not read: the touch
+    # check reads each character once. A slice compare per pair (6882aff40)
+    # passes below ~0.5 MB, where its quadratic term is still small, so this
+    # row starts at 17 KB and reaches ~1.1 MB, and its window does not move up.
+    "pairs-compact-empty-values": (
         lambda n: "[" + '{"name":"DB_PASSWORD","value":""},' * n + "]",
-        64,
-        1,
+        512,
+        0,
     ),
     # #3180: the lists over lines (``_list_regions``).
     "list-block-items": (lambda n: "- mysql\n" + "- -pA\n" * n, 64, 1),

@@ -1679,3 +1679,15 @@ def test_a_value_prints_as_under_its_name_directly(name, value):
         f"    value: {shown}",
     ]
     assert pair.file_meta["secrets_redacted"] == direct.file_meta["secrets_redacted"]
+
+
+def test_a_value_is_never_counted_for_its_borrowed_name():
+    """A secret-shaped ``name`` is redacted and counted once, where it
+    prints; the ``value`` read under it counts only when it changes."""
+    token = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
+    pair = _extract(json.dumps({"env": [{"name": token, "value": "debug"}]}))
+    direct = _extract(json.dumps({"env": [{token: "debug"}]}))
+
+    assert pair.file_extract.split("\n")[-1] == "    value: debug"
+    assert pair.file_meta["secrets_redacted"] == 1
+    assert direct.file_meta["secrets_redacted"] == 1

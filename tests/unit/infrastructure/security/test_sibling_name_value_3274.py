@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import string
 
 import pytest
 
@@ -169,7 +170,7 @@ POSITIVES = [
         "- name: DB_PASSWORD\r\n  value: crlf-9\r\n- name: DB_PASSWORD\r  value: cr-10\r",
         [("crlf-9", "PASSWORD"), ("cr-10", "PASSWORD")],
     ),
-    (  # a block ends by indentation alone; a pair in it is its content
+    (  # a block ends by indentation alone; a pair in it adds nothing to it
         '- name: TLS_PASSWORD\n  value: |\n    line-one-secret\n    {"name": "x",'
         ' "value": "y"}\n    secret-line-3\n',
         [
@@ -179,7 +180,7 @@ POSITIVES = [
             )
         ],
     ),
-    (  # a pair inside a block the gate does not read is read
+    (  # a pair inside another's block is read where it stands
         "- name: LOG_LEVEL\n  value: |\n    - name: DB_PASSWORD\n      value: inner-9\n",
         [("inner-9", "PASSWORD")],
     ),
@@ -273,6 +274,56 @@ def test_a_glued_pair_line_is_covered_past_its_value_3472(name):
     assert _read(over, SETS[name])[0][0].startswith('"user=a password=x9"},')
     assert "mysql -pS3cret" in _read(passes, SETS[name])[0][0]
     assert failing_shapes(passes, SETS[name], redact_spans) != []
+
+
+#: Pairs inside another pair's value or block, each ``{vN}`` a ``value``
+#: token and its key: no pair removes or limits another.
+NESTED = [
+    (
+        '- name: SECRET_REF\n  {v0}: \'{{"name":"API_KEY","{v1}":"abc123xyz"}}\'\n',
+        ["SECRET_REF", "API_KEY"],
+    ),
+    (
+        "- name: TOKEN_TTL\n  {v0}: |\n    - name: DB_PASSWORD\n      {v1}: inner-9\n",
+        ["TOKEN_TTL", "DB_PASSWORD"],
+    ),
+    (
+        "- name: PASSWORD_LENGTH\n  {v0}:\n    - name: DB_PASSWORD\n      {v1}: inner-9\n",
+        ["PASSWORD_LENGTH", "DB_PASSWORD"],
+    ),
+    (
+        "- name: DB_PASSWORD\n  {v0}: x\n    - name: API_KEY\n      {v1}: wrapped-y\n",
+        ["DB_PASSWORD", "API_KEY"],
+    ),
+    (
+        '- name: DB_PASSWORD\n  {v0}: x {{"name": "API_KEY", "{v1}": "y-secret"}}\n',
+        ["DB_PASSWORD", "API_KEY"],
+    ),
+    (
+        '- name: DB_PASSWORD\n  # {{"name": "API_KEY", "{v1}": "c-secret"}}\n  {v0}: x9\n',
+        ["DB_PASSWORD", "API_KEY"],
+    ),
+]
+
+
+def _literal_masks(template: str, tokens: list, patterns) -> tuple:
+    """``template`` with ``tokens`` written in, and, for each literal piece
+    of it, which of its characters the set covers."""
+    text = template.format(**{f"v{i}": token for i, token in enumerate(tokens)})
+    covered = _covered(text, patterns, 0, len(text))
+    pieces, at = [], 0
+    for literal, field, _, _ in string.Formatter().parse(template):
+        pieces.append({i - at for i in covered if at <= i < at + len(literal)})
+        at += len(literal) + (len(tokens[int(field[1:])]) if field else 0)
+    return text, pieces
+
+
+@pytest.mark.parametrize("template, keys", NESTED)
+@pytest.mark.parametrize("name", sorted(SETS))
+def test_a_pair_inside_another_is_read_where_it_stands(template, keys, name):
+    text, got = _literal_masks(template, ["value"] * len(keys), SETS[name])
+    assert got == _literal_masks(template, keys, SETS[name])[1]
+    assert any(got) and failing_shapes(text, SETS[name], redact_spans) == []
 
 
 def _spans(text: str, patterns) -> list:

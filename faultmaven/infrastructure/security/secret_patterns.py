@@ -2705,9 +2705,9 @@ def _pair_regions(text: str) -> List[_Pair]:
     holds a key trigger (``_PAIR_GATE``): the key word's span, the ``value``
     token's, and the value's characters: from its separator's end to its
     line's end (one end for every pair of a line) and, in a YAML block, on
-    to the first non-blank line no deeper than ``value``. A pair inside the
-    block of a pair whose key word holds a key trigger is that value's
-    content, not a pair (so the gate only skips work)."""
+    to the first non-blank line no deeper than ``value``; in token order. No
+    pair removes or limits another: one inside another's value is read where
+    it stands."""
     if "value" not in text:
         return []
     found = sorted(
@@ -2716,20 +2716,19 @@ def _pair_regions(text: str) -> List[_Pair]:
         for m in pair.finditer(text)
         if (len(m[1]) == len(m[4]) if n == 0 else n == 2 or m["q"] or m["lead"])
     )
-    regions, eol, done = [], -1, 0
+    regions, bol, eol = [], -1, -1
     for k0, k1, v0, v1, a, column in found:
-        keyed = _KEY_TRIGGER.search(word := _trigger_view(text[k0:k1]))
-        if k0 < done or not (keyed or _PAIR_GATE.search(word)):
+        if not _PAIR_GATE.search(_trigger_view(text[k0:k1])):
             continue
-        eol = eol if eol > a else _LINE_REST.match(text, a).end()
+        if not bol <= a < eol:  # a line's pairs share its end
+            bol, eol = a, _LINE_REST.match(text, a).end()
         end = at = eol
         while column >= 0 and (line := _LINE_AFTER.match(text, at)):
             if line[2] and len(line[1]) <= column:
                 break
             at, end = line.end(), line.end() if line[2] else end
         regions += [(k0, k1, v0, v1, a, end)] if end > a else []
-        done = end if column >= 0 and keyed else done
-    return regions
+    return sorted(regions, key=lambda region: region[2])
 
 
 def _pair_view(
@@ -2775,41 +2774,49 @@ def _pair_reads(
 ) -> Optional[List[RedactionSpan]]:
     """What ``patterns`` read in ``source``'s pair view (``_pair_view``):
     spans of ``text``, each clipped to the value characters it touches, one
-    piece for the pairs of a line (the key word is never read); None where
-    ``twice`` refuses."""
+    piece for overlapping values (a line's, or one nested in another's; the
+    key word is never read); None where ``twice`` refuses."""
     view, marks = _pair_view(text, source, regions)
     if not marks:
         return []
     read = find_redaction_spans(view, patterns, twice)
     if read is None:
         return None
-    keys, ends, found = [mark[1] for mark in marks], [mark[6] for mark in marks], []
+    keys, values, found = [mark[1] for mark in marks], _merged(marks, 5), []
+    ends = [b for _, b in values]
     for span in read:
         n = bisect.bisect_right(ends, span.start)
-        while n < len(marks) and marks[n][5] < span.end:
-            a, b = marks[n][5:]
+        while n < len(values) and values[n][0] < span.end:
+            a, b = values[n]
             start = _from_view(marks, keys, max(span.start, a), True)
             stop = _from_view(marks, keys, min(span.end, b), False)
             found += (
                 [RedactionSpan(start, stop, span.entity_type)] if start < stop else []
             )
-            n = bisect.bisect_right(ends, b, n)
+            n += 1
     return found
+
+
+def _merged(regions: List[Any], at: int) -> List[List[int]]:
+    """The ranges ``region[at:at + 2]`` of ``regions``, sorted, overlapping
+    ones merged: a value nested in another's, or a line's shared end."""
+    merged: List[List[int]] = []
+    for a, b in sorted(region[at : at + 2] for region in regions):
+        if merged and a < merged[-1][1]:
+            merged[-1][1] = max(b, merged[-1][1])
+        else:
+            merged.append([a, b])
+    return merged
 
 
 def _view_readers(text: str, patterns: Sequence[RedactionPattern]) -> List[Any]:
     """Each reading of views outside the main one (``_viewed``), for
     ``text``: its regions, the characters it reads in ``text``, and its read
     (``text``, the source it reads, the regions, ``twice``)."""
-    lists, pairs, reads = _list_regions(text, patterns), _pair_regions(text), []
-    for *_, a, b in pairs:  # one read of a line's values, however many pairs
-        if reads and a < reads[-1][1]:
-            reads[-1][1] = max(b, reads[-1][1])
-        else:
-            reads.append([a, b])
-    return [
+    lists, pairs = _list_regions(text, patterns), _pair_regions(text)
+    return [  # each value character read once, however many pairs share it
         (lists, [item for region in lists for item in region], _list_reads),
-        (pairs, reads, functools.partial(_pair_reads, patterns)),
+        (pairs, _merged(pairs, 4), functools.partial(_pair_reads, patterns)),
     ]
 
 

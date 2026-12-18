@@ -618,12 +618,15 @@ class StructuredConfigExtractor:
         path: tuple,
         context: tuple,
         extra: tuple = (),
+        borrowed: bool = False,
     ) -> tuple[Any, Any]:
         """One mapping entry or list item as it prints, its key and value.
         In the key=value reading the content's spans are the grammar's;
         ``extra`` are the spans its list's reading found in it. An
         ``!!omap``/``!!pairs`` pair is walked as a mapping entry and a
-        ``!!set``'s items as a list's, which main never read or counted."""
+        ``!!set``'s items as a list's, which main never read or counted. A
+        ``borrowed`` key (a ``value``'s sibling ``name``) is read, never
+        printed: its own spans are not redacted or counted here."""
         located, spans, ends, tally, cache, grammar = context
         inner = type(value) in (tuple, set, frozenset)
         if inner:
@@ -650,6 +653,7 @@ class StructuredConfigExtractor:
             tally["touched"].update(i for i, _, _ in hits + value_hits)
             key_spans = key_spans + tuple(hit[1:] for hit in hits)
             value_spans = value_spans + tuple(hit[1:] for hit in value_hits)
+        key_spans = () if borrowed else key_spans
         if isinstance(value, list):
             found_in = self._list_spans(value, grammar, cache) if len(value) > 1 else {}
             fast = None  # decided at the first number
@@ -684,7 +688,7 @@ class StructuredConfigExtractor:
                 else:
                     sub = path + (child,) if located is not None else path
                     printed, item = self._entry(
-                        under or child, item, False, sub, context
+                        under or child, item, False, sub, context, (), bool(under)
                     )
                     shown = shown if under else printed
                 unique = shown
