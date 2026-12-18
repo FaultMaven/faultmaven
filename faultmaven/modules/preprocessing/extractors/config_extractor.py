@@ -726,8 +726,10 @@ class StructuredConfigExtractor:
         """By item index, the spans the argument-list rule (#3180) finds with
         ``items``' strings written as one JSON list (a number holds neither a
         client nor a password), built once its charge fits the budget; an
-        item written escaped is covered whole. Only a list of scalars holding
-        a string is read so. A list whose strings hold the rule's trigger word anywhere
+        item written escaped is covered whole, and so is each item a span
+        overlaps that does not start in one item's text and end by its
+        closing quote. Only a list of scalars holding a string is read so.
+        A list whose strings hold the rule's trigger word anywhere
         (``["mysql.internal", "localhost", "appuser"]`` too) is written; past
         the budget, each of its strings is redacted whole. A repeated string
         is written, and charged, at every position (its encoding is reused);
@@ -761,11 +763,23 @@ class StructuredConfigExtractor:
         found = {}
         for span in spans:
             n = bisect.bisect_right(starts, span.start) - 1
-            text = items[at[n]]
-            start, end = span.start - starts[n], span.end - starts[n]
-            if pieces[n][1:-1] != text:  # escaped: offsets do not map
-                start, end = 0, len(text)
-            found[at[n]] = found.get(at[n], ()) + ((start, min(end, len(text))),)
+            # element n's closing quote; a start before element 0's is in none
+            closing = starts[n] + len(pieces[n]) - 2 if n >= 0 else -1
+            if span.start <= closing and span.end <= closing + 1:
+                # in element n's content, up to its closing quote: its offsets
+                text = items[at[n]]
+                start, end = span.start - starts[n], span.end - starts[n]
+                if pieces[n][1:-1] != text:  # escaped: offsets do not map
+                    start, end = 0, len(text)
+                hits = [(n, (start, min(end, len(text))))]
+            else:  # whole, each element whose piece (quotes too) it overlaps:
+                # piece m is [starts[m] - 1, starts[m + 1] - 3), so the bracket
+                # or a ", " alone overlaps none (#3466)
+                first = bisect.bisect_right(starts, span.start + 3) - 1
+                last = bisect.bisect_right(starts, span.end)
+                hits = [(m, (0, len(items[at[m]]))) for m in range(first, last)]
+            for m, pair in hits:
+                found[at[m]] = found.get(at[m], ()) + (pair,)
         cache[slot] = found
         return found
 
