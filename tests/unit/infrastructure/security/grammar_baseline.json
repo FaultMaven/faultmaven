@@ -1,7 +1,7 @@
 {
  "accepted_losses": {},
  "accepted_not_idempotent": {},
- "base": "2d2d63f290180f9ddbfbcf24f7b2d102cb64e5c4 fix(engine): recover a state_updates JSON object with the response fields leaked after it (#3456)",
+ "base": "4608aa1a9533c2b899ddd4a5c84e8192b104c960 docs: offer self-hosting and Cloud as a choice, without lock-in framing (#3462)",
  "not_idempotent": {"sanitizer": {"0a145b87": ["marker"]}, "secret": {"0a145b87": ["marker"]}},
  "removed_rows": {},
  "spans": {

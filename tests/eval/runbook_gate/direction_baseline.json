@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "2d2d63f290180f9ddbfbcf24f7b2d102cb64e5c4 fix(engine): recover a state_updates JSON object with the response fields leaked after it (#3456)",
+ "base": "4608aa1a9533c2b899ddd4a5c84e8192b104c960 docs: offer self-hosting and Cloud as a choice, without lock-in framing (#3462)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "0dc34e9dfb271afdac768200e540e3e55be71376b48107065a17f08b0db93670",
+ "gate_source": "628b88569e76a2a18854ca645447946c2647a172e86539e9fc9443cba221c59a",
  "per_context": {
   "atslash": {
    "16": 255,

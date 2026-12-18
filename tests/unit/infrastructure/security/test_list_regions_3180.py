@@ -1,7 +1,8 @@
-"""#3180: the lists written one element per line (``_listed``). The rows here
-are the specification ``case-scoped-pii-redaction.md`` points to, and
-``item_stands`` owns whether ``_listed`` may read a block item. Each named limit's rows are
-in ``COSTS``, under its name."""
+"""#3180: the YAML block lists and JSON arrays of strings over lines
+(``_listed``). The rows here are the specification
+``case-scoped-pii-redaction.md`` points to, and ``item_stands`` owns whether
+``_listed`` may read a block item. Each named limit's rows are in ``COSTS``,
+under its name."""
 
 from __future__ import annotations
 
@@ -99,8 +100,22 @@ COSTS = [
     ("- mysql\n\n- -pS3cret", []),
     # Limit: a block-scalar or flow item, or a bare dash, between
     ("- mysql\n- [x]\n- -pS3cret", []),
-    # Limit: a block list inside a JSON string
+    # Limit: a list over lines inside a JSON string
     ('{"x": "- mysql\\n- -pS3cret"}', []),
+    (
+        '{"config.json": "{\\n  \\"cmd\\": [\\n    \\"mysql\\",\\n    \\"-pS3cret\\"\\n  ]\\n}"}',
+        [],
+    ),
+    # Limit: bare argument lines, one to a line
+    ("    Command:\n      mysql\n      -uroot\n      -pS3cret\n", []),
+    # Limit: an item behind a prefix, such as a diff's or a plan's `+`
+    (
+        '      + command = [\n          + "mysql",\n          + "-pS3cret",\n        ]\n',
+        [],
+    ),
+    ("         command:\n         - mysqladmin\n+        - -pS3cret\n", []),
+    # Limit: an array continued with a backslash
+    ('HEALTHCHECK CMD ["mysqladmin", "ping", \\\n     "-pS3cret"]\n', []),
     # Limit: a tab after an item's dash
     ("-\tmysql\n-\t-pS3cret", []),
     # Limit: an anchored, tagged or alias item
@@ -118,6 +133,10 @@ COSTS = [
     ('- mysql\n- "-pS3\n  cret"', []),
     # Limit: a block list with a lone `\r` between two items
     ("command:\r  - mysql\r  - -pS3cret\r", []),
+    # Limit: a block list whose first item follows another line break on its line
+    ("x\r- mysql\n- -pS3cret\n", []),
+    ("x\u2028- mysql\n- -pS3cret\n", []),
+    ("x\x85- mysql\n- -pS3cret\n", []),
     # Limit: an array with no `\n` between its brackets
     ('x\n["mysql",\r"-pS3cret"]', []),
     # Limit: an item after which `item_stands` is false
@@ -214,6 +233,25 @@ def test_a_list_over_lines_is_read_whole_once(text, values, name):
     assert failing_shapes(text, patterns, redact_spans) == []
     if name == "sanitizer":
         assert find_redaction_spans(text, _UNGATED) == spans
+
+
+def test_read_units_charges_each_item_of_a_list_over_lines(monkeypatch):
+    """The charge ``read_units``' docstring states for each list over lines,
+    over every row here, plain and under a nesting level."""
+    texts = [text for text, _ in NEGATIVES + POSITIVES + COSTS]
+    texts += [text + ' x=\\"y\\"' for text in texts]
+    charged = 0
+    for text in texts:
+        regions = secret_patterns._list_regions(text, ARGUMENT_LIST_PATTERNS)
+        items = 2 * sum(b - a + 4 for region in regions for a, b in region)
+        base = len(text) * (3 if secret_patterns._may_swallow(text) else 1)
+        with_lists = secret_patterns.read_units(text)
+        with monkeypatch.context() as patched:
+            patched.setattr(secret_patterns, "_list_regions", lambda *_: [])
+            without = secret_patterns.read_units(text)
+        assert with_lists * base == without * (base + items), text
+        charged += items > 0 and '\\"' in text
+    assert charged > 0
 
 
 @pytest.mark.parametrize("text, values", NEGATIVES)

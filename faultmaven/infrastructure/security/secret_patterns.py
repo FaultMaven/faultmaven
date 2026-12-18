@@ -2474,7 +2474,8 @@ def find_redaction_spans(
     covered.
 
     Last, ``_listed`` joins to them what the argument-list rule reads in
-    the lists written one element per line (#3180).
+    the YAML block lists and the JSON arrays of strings written over lines
+    (#3180).
     """
     with decoding_kept():
         sets = _open_sets(patterns)
@@ -2509,9 +2510,9 @@ def _open_sets(patterns: Sequence[RedactionPattern]) -> Any:
     return cached[1]
 
 
-#: The lists written one element per line (#3180): a YAML block list, an
-#: item of which ``_BLOCK_ITEM`` matches, and a JSON array of strings over
-#: lines, which ``_ARRAY`` matches. The rows of ``test_list_regions_3180.py``
+#: The lists over lines read (#3180): a YAML block list, an item of which
+#: ``_BLOCK_ITEM`` matches, and a JSON array of strings over lines, which
+#: ``_ARRAY`` matches. The rows of ``test_list_regions_3180.py``
 #: specify what is read.
 _BREAK = "\r\n\x85\u2028\u2029"
 _LINE_END = r"(?=\r*+(?:\n|\Z))"
