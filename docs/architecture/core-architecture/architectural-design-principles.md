@@ -554,6 +554,11 @@ into the lenient path without weakening the mode gate.
 `ENVIRONMENT=staging`, so that gate reads "not production" and serves a partial
 API exactly where the guarantee is needed.
 
+The same rule holds for input: **a detector over user text states its domain
+and its behaviour outside it**, so a reading of text no format accepts is a
+stated degradation, not an acceptance bar (the secret grammar's:
+`case-scoped-pii-redaction.md` §"Domain").
+
 ---
 
 ## 6. Errors as Domain Concepts
