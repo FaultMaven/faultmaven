@@ -2504,7 +2504,10 @@ def find_redaction_spans(
     reading: the argument-list rule's in the YAML block lists and the JSON
     arrays of strings written over lines (#3180), and the set's own in the
     sibling name/value pairs (#3274), each read as ``<key>: <value>`` written
-    directly is.
+    directly is, mapped back whole and read again on the text the joined
+    result masks while that adds (#3472, #3474); a span that runs past a
+    view's read by one closing quote and closing punctuation only ends with
+    it, the one place a character the strict reading covers is left clear.
     """
     with decoding_kept():
         sets = _open_sets(patterns)
@@ -2795,20 +2798,17 @@ def _pair_view(
     token written as its key word, where ``source`` holds both as written (a
     second pass reads no pair it masked), so each value is read in place as
     ``<key>: <value>`` is; and for each pair written, ``[key start, key end,
-    shift after it, token start, token end, value start, value end]``: the
-    key, the shift and the value in the view, the token in ``text``."""
+    shift after it, token start, token end]``: the key and the shift in the
+    view, the token in ``text``."""
     pieces, marks, at, shift = [], [], 0, 0
-    for k0, k1, v0, v1, a, b in regions:
+    for k0, k1, v0, v1, *_ in regions:
         if v0 < at or source[k0:k1] != text[k0:k1] or source[v0:v1] != "value":
             continue
         pieces += [source[at:v0], text[k0:k1]]
         key = v0 + shift
         shift += k1 - k0 - (v1 - v0)
-        marks.append([key, v1 + shift, shift, v0, v1, a, b])
+        marks.append([key, v1 + shift, shift, v0, v1])
         at = v1
-    tokens = [mark[4] for mark in marks]
-    for mark in marks:  # the value, in the view: past every token before it
-        mark[5:] = [x + marks[bisect.bisect_right(tokens, x) - 1][2] for x in mark[5:]]
     return "".join(pieces) + source[at:], marks
 
 
@@ -2831,32 +2831,21 @@ def _pair_reads(
     twice: Callable[[], bool],
 ) -> Optional[List[RedactionSpan]]:
     """What ``patterns`` read in ``source``'s pair view (``_pair_view``):
-    spans of ``text``, each clipped to the value characters it touches, one
-    piece for overlapping values (a line's, or one nested in another's); a
-    key word never starts or ends a span, and one a span runs over (a pair
-    nested in a value read whole) is covered as its token. A read outside its
-    own pair's value is kept where it lies in another gated pair's value, so
-    it can depend on that pair's name (#3474); no character of a pair's own
-    value is lost, and the read only adds to main's. None where ``twice``
-    refuses."""
+    spans of ``text``, each mapped back whole, as the view reads it, wherever
+    it lies (#3474): a key word never starts or ends a span, and one a span
+    runs over (a pair nested in a value read whole) is covered as its token.
+    None where ``twice`` refuses."""
     view, marks = _pair_view(text, source, regions)
     if not marks:
         return []
     read = find_redaction_spans(view, patterns, twice)
     if read is None:
         return None
-    keys, values, found = [mark[1] for mark in marks], _merged(marks, 5), []
-    ends = [b for _, b in values]
+    keys, found = [mark[1] for mark in marks], []
     for span in read:
-        n = bisect.bisect_right(ends, span.start)
-        while n < len(values) and values[n][0] < span.end:
-            a, b = values[n]
-            start = _from_view(marks, keys, max(span.start, a), True)
-            stop = _from_view(marks, keys, min(span.end, b), False)
-            found += (
-                [RedactionSpan(start, stop, span.entity_type)] if start < stop else []
-            )
-            n += 1
+        start = _from_view(marks, keys, span.start, True)
+        stop = _from_view(marks, keys, span.end, False)
+        found += [RedactionSpan(start, stop, span.entity_type)] if start < stop else []
     return found
 
 
@@ -2894,18 +2883,54 @@ def _view_units(text: str) -> int:
     return pairs + sum(b - a + 4 for region in lists for a, b in region)
 
 
+#: How many times ``_viewed`` reads the views at most: raw, then masked by
+#: the joined result while that adds. In a 7,200-read mixed-shape fuzz over
+#: both sets the third reading never added (an observation, not a bound);
+#: past it, the lines still growing are redacted whole, as ``_settle``'s are.
+_VIEW_READINGS = 3
+#: What ``_released`` lets end with a view's read: one closing quote, then
+#: closers that are not quotes. Narrower than ``_TRAILING_PUNCTUATION``, so a
+#: quote doubled inside a value (YAML's ``''``) and what follows it stay.
+_RELEASED = re.compile(r"""["']?[,;.)\]}]*""")
+
+
+def _released(
+    text: str, spans: List[RedactionSpan], reads: List[RedactionSpan]
+) -> List[RedactionSpan]:
+    """``spans``, in order, each that starts strictly inside one of ``reads``
+    (by start) and runs past its end by one closing quote and closing
+    punctuation only (``_RELEASED``) ending there, as the direct spelling's
+    does (#3472): a bare run through a value's closing quote does not carry
+    the view's read of it on."""
+    released, n, reach = [], 0, -1  # the furthest end of a read before span
+    for span in spans:
+        while n < len(reads) and reads[n].start < span.start:
+            reach, n = max(reach, reads[n].end), n + 1
+        if span.start < reach < span.end and _RELEASED.fullmatch(text, reach, span.end):
+            span = RedactionSpan(span.start, reach, span.entity_type)
+        released.append(span)
+    return released
+
+
 def _viewed(
     text: str,
     patterns: Sequence[RedactionPattern],
     spans: List[RedactionSpan],
     twice: Optional[Callable[[], bool]],
 ) -> Optional[List[RedactionSpan]]:
-    """``spans`` joined with what each reading of ``_view_readers`` reads, on
-    ``text`` and, where ``spans`` mask a character it reads, on ``text``
-    masked by them; None where ``twice`` refuses. The one place that decides
-    when a view is read raw and masked, asks ``twice`` (at most once a call,
-    shared by every view), joins, and is charged (``_view_units``). A view's
-    own reading reads no view, and what it reads stands whole in the join."""
+    """``spans`` joined with what each reading of ``_view_readers`` reads, to
+    a fixed point (#3472): on ``text``, then on ``text`` masked by the joined
+    result, as a second pass reads it, until a masked round adds nothing or
+    the mask changes no character a view reads; past ``_VIEW_READINGS`` the
+    lines still growing are redacted whole. That early stop is a fixed point
+    by measurement, not by construction: in the fuzz, a raised cap and no
+    early stop change no result. A span that runs past a round's view read by
+    one closing quote and closing punctuation only ends with it
+    (``_released``), so the views add to ``spans`` all but those. None where
+    ``twice`` refuses. The one place that decides when a view is read, asks
+    ``twice`` (at most once a call, shared by every view), joins, and is
+    charged (``_view_units``, each reading). A view's own reading reads no
+    view, and what it reads stands whole in the join."""
     if getattr(_KEPT, "viewing", False):
         return spans
     asked: List[bool] = []
@@ -2922,20 +2947,31 @@ def _viewed(
         finally:
             _KEPT.viewing = False
 
-    found: List[RedactionSpan] = []
-    masked = None
-    for regions, reads, reader in _view_readers(text, patterns):
-        if not regions:
-            continue
-        got = read(reader, text, regions)
-        masked = masked or (_masked(text, spans) if spans else text)
-        if got is not None and any(masked[a:b] != text[a:b] for a, b in reads):
-            more = read(reader, masked, regions)
-            got = None if more is None else got + more
-        if got is None:
-            return None
-        found += got
-    return _joined(text, patterns, spans, found, True) if found else spans
+    readers = [reader for reader in _view_readers(text, patterns) if reader[0]]
+    if not readers:
+        return spans
+    source, grew = text, spans
+    for _round in range(_VIEW_READINGS):
+        found: List[RedactionSpan] = []
+        for regions, _reads, reader in readers:
+            got = read(reader, source, regions)
+            if got is None:
+                return None
+            found += got
+        found.sort(key=lambda span: (span.start, span.end))
+        found = _released(text, found, found)
+        spans = _released(text, spans, found)
+        grown = _joined(text, patterns, spans, found, True) if found else spans
+        if grown == spans and source is not text:
+            return spans
+        masked = _masked(text, grown) if grown else text
+        before, spans = set(spans), grown
+        grew = [span for span in grown if span not in before]
+        if all(masked[a:b] == source[a:b] for _, reads, _ in readers for a, b in reads):
+            return spans
+        source = masked
+    own = [(span.start, -span.end, -1, span.entity_type, False) for span in spans]
+    return _whole_lines(text, spans, grew, own)
 
 
 def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionSpan]:
@@ -3121,12 +3157,8 @@ _KEY_TRIGGERS = sorted(
 )
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
 #: The pairs' gate (``_pair_regions``): no set reads a key word holding none of
-#: these as a key. What a pair's reading covers outside its own value is kept
-#: where it lies in another gated pair's value or block, so it can depend on
-#: that pair's name and differ from ungated there (#3474): gated = ungated is
-#: claimed only for a pair inside no other pair's value or block; a later pair
-#: on a line is inside the earlier one's value, which runs to the line's end,
-#: as is one in another's quoted one-line value.
+#: these as a key, so a pair it skips adds nothing: a pair's reading maps back
+#: whole wherever it lies (#3474), and gated reads as ungated.
 _PAIR_GATE = _KEY_TRIGGER
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
 _ESCAPED = _Deferred(ESCAPE_BOUNDARY, 0)
@@ -3680,12 +3712,13 @@ def read_units(text: str) -> int:
     holds (``_HOSTILE`` in ``test_secret_patterns_1980.py``), each also read
     under a private key's header and with a reopened key on every line, and
     over one span of many headers (#3212, #3229, #3272, #3311, #3276). Each
-    item of a list over lines (``_list_regions``) adds twice the sum of its
+    item of a list over lines (``_list_regions``) adds the sum of its
     content's length and 4 to the text's count, and a text holding a sibling
-    name/value pair (``_pair_regions``) twice its pair view's count, which the
-    nesting levels then multiply."""
+    name/value pair (``_pair_regions``) its pair view's count, each
+    ``_VIEW_READINGS`` times (``_viewed``'s rounds), which the nesting levels
+    then multiply."""
     units = len(text) * (3 if _may_swallow(text) else 1)
-    units += 2 * _view_units(text)
+    units += _VIEW_READINGS * _view_units(text)
     if '\\"' not in text:
         return units
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1
