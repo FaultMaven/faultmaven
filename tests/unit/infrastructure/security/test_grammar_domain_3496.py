@@ -287,8 +287,17 @@ def test_the_rows_out_are_the_rows_the_first_head_put_out():
     assert out == set(OUT_VALUES)
 
 
+#: Glued shut past a bare brace, which ends the list's walk on main and since
+#: #3480 alike, so the grammar reads `S3cret` in each.
+_BRACED_OUT = [
+    """[mysql, -p${PW}, "-pA9', mysql, "-pS3cret'] "x\"""",
+    """[mysql, -p${PW}, '-pab, "mysqldump",'-pS3cret']""",
+]
+
+
 def test_an_escaped_double_quote_row_is_a_loss_with_no_out_proof(monkeypatch):
-    v = Variant(_esc(OUT_VALUES[3], 1), OUT_VALUES[3], 1)  # \" opens no string
+    source = _BRACED_OUT[0]
+    v = Variant(_esc(source, 1), source, 1)  # \" opens no string
     spans = sp.find_redaction_spans(v.text, SAN)
     lost = corpus.covered(spans) & _chars(v.text, "S3cret")
     kind, line = grammar_bar._placed(v, spans, lost)
@@ -320,7 +329,7 @@ def test_every_pack_runbook_span_is_in_domain():
 
 # --- grammar_bar diff: two groups, exit codes unchanged --------------------------
 
-_OUT = """["mysql", "-p3306", '-pab, "mysqldump",'-pS3cret']"""
+_OUT = _BRACED_OUT[1]
 _IN, _IDEM = "mysql -uroot -pS3cretPw9 db", "x=1"
 
 
