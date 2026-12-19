@@ -1,17 +1,10 @@
-"""The secret grammar's input domain (#3496 G1a): the one implementation of
-``case-scoped-pii-redaction.md`` §"Domain", which states the rule. ``judge``
-places each character ``main`` covered that a reading lost: out of domain or
-an over-read only on a proof, which it returns for the printout, else a loss.
-``in_domain(text, region)`` asks whether no character of ``region`` is
-proven out. ``grammar_bar diff`` and the tests read it.
-
-A reading is a list of well-formed tokens and, for a quote reading, the
-damaged zones it cannot tokenize. A YAML plain scalar takes malformed text
-whole (``cmd: mysql , "x , '-p …``), so such a line is in domain: the safe
-direction, and why the fuzz's in-domain group is never an exit code.
-
-The class is the two MySQL readers' own (``_glued_shut``): a ``-p`` value
-whose word opens on the quote closing an earlier ``-p`` word's string.
+"""The secret grammar's input domain (#3496 G1a), the one implementation of
+``case-scoped-pii-redaction.md`` §"Domain": ``judge`` places each character
+``main`` covered that a reading lost (out of domain or an over-read only on a
+proof it returns, else a loss); ``in_domain`` asks whether none of a region is
+proven out. A reading is its well-formed tokens and, for a quote reading, the
+zones it cannot tokenize; a YAML plain scalar takes malformed text whole (the
+safe direction). The class is ``_glued_shut``'s.
 """
 
 from __future__ import annotations
@@ -23,7 +16,7 @@ from typing import Iterable, List, NamedTuple, Optional, Set, Tuple
 
 import yaml
 
-from faultmaven.infrastructure.security.secret_patterns import _MYSQL_CLIENT
+from faultmaven.infrastructure.security.secret_patterns import _MYSQL_CLIENT, _keys_in
 
 Token = Tuple[int, int]
 
@@ -72,10 +65,7 @@ def json_prefix(line: str) -> List[Token]:
     """The strings a JSON tokenizer completes from each ``{`` or ``[`` of
     ``line`` before it stops (a cut log line, behind a prefix or not)."""
     out: List[Token] = []
-    for start, c in enumerate(line):
-        if c not in "{[":
-            continue
-        i = start
+    for i in (k for k, c in enumerate(line) if c in "{["):
         while (m := _JSON_TOKEN.match(line, i)) is not None:
             if m.group("s"):
                 out.append(m.span("s"))
@@ -94,12 +84,9 @@ def _a_letter(text: str, i: int, apostrophe: str) -> bool:
     if apostrophe == "prose":
         return 0 < i < len(text) - 1 and bool(_WORDS.match(text[i - 1] + text[i + 1]))
     if apostrophe == "contraction" and i > 0:
-        return bool(text[i - 1].isalpha() and _CONTRACTION.match(text, i + 1)) or (
-            text[i - 1] in "sSzx"
-            and bool(_BLANK_OR_END.match(text, i + 1))
-            and i > 1
-            and text[i - 2].isalpha()
-        )
+        possessive = i > 1 and text[i - 2].isalpha() and text[i - 1] in "sSzx"
+        contracted = text[i - 1].isalpha() and _CONTRACTION.match(text, i + 1)
+        return bool(contracted or possessive and _BLANK_OR_END.match(text, i + 1))
     return False
 
 
@@ -218,9 +205,9 @@ _FLAG = re.compile(r"""(?<![^\s,\[])(?:\\*["'])*-p""")
 #: that is a list element (the list reader's trigger).
 _OWN_QUOTE = re.compile(r"""(?:\\*["'])?""")
 _ELEMENT = re.compile(rf"""{_OWN_QUOTE.pattern}[ \t]*,""")
-#: Between a ``-p`` and ``main``'s span: quotes, blanks; a run: nothing blank.
+#: Between a ``-p`` and ``main``'s span: quotes, blanks; a run: its own word.
 _QUOTES = re.compile(r"""[\\"' \t]*""")
-_GLUED = re.compile(rf"""\S*|{_QUOTES.pattern}""")
+_GLUED = re.compile(rf"""[^\s,]*|{_QUOTES.pattern}""")
 #: (letters: ``'`` after a letter/digit, ``"`` after a digit; source: ``\\``).
 _REGION_READINGS = list(itertools.product((False, True), repeat=2))
 
@@ -259,11 +246,8 @@ def _starts(text: str, a: int, e: int) -> List[int]:
     for client in _CLIENT.finditer(text, a, e):
         end = client.end()
         bracket = text.rfind("[", a, client.start())
-        if (
-            _ELEMENT.match(text, end)
-            and bracket >= 0
-            and "]" not in text[bracket : client.start()]
-        ):
+        inside = bracket >= 0 and "]" not in text[bracket : client.start()]
+        if inside and _ELEMENT.match(text, end):
             out.append(bracket + 1)
         else:
             out.append(_OWN_QUOTE.match(text, end).end())
@@ -318,6 +302,21 @@ def out_of_domain(text: str, chars: Iterable[int], spans=()) -> Set[int]:
 
 _P_VALUE = re.compile(r"""[\["']*-p""")
 _EXPRESSION = re.compile(r"\$[({]|`|\{\{")
+_KEY_WORD = re.compile(r"""(?<=--)|[\w.-]*["']?[ \t]*[:=]""")  # --flag, or key[:=]
+
+
+def _stop(text: str, start: int, at: int) -> int:
+    """Where a later password starts: a ``-p`` flag from ``start`` or a word
+    holding a key trigger from ``at`` that is a key (escapes read as blanks)."""
+    plain = re.sub(r"\\+[tnr]", lambda m: " " * len(m[0]), text)
+    keys, view = _keys_in(plain)  # the grammar's own key words
+    later = [m.start() for m in _FLAG.finditer(plain, start)]
+    for k in (m.start() for m in keys.finditer(view, at)):
+        w = k
+        while w > at and (plain[w - 1].isalnum() or plain[w - 1] in "_.-"):
+            w -= 1
+        later += [k] if w > at and _KEY_WORD.match(plain, k) else []
+    return min(later, default=len(text))
 
 
 def judge(text: str, spans: list, lost: Iterable[int]) -> Judged:
@@ -339,13 +338,11 @@ def judge(text: str, spans: list, lost: Iterable[int]) -> Judged:
                 continue
             if _EXPRESSION.search(text, *first):
                 continue  # a shell word runs to its expression's end
-            later = [a for a, _ in tokens if a >= first[1] and _P_VALUE.match(text, a)]
-            later += [m.start() for m in _FLAG.finditer(text, first[1])]  # its text
-            stop = min(later, default=len(text))
+            stop = _stop(text, first[1], _P_VALUE.match(text, first[0]).end())
             anchor, before = max(span.start, first[0]), len(over)
             for i in lost - out:
                 if not span.start <= i < min(span.end, stop) or i < first[1]:
-                    continue  # a later -p word's value is never an over-read
+                    continue  # a later password is never an over-read
                 if _in(i, reading.damaged) or "\t" in text[first[1] : i + 1]:
                     continue
                 if any(a <= anchor < b and a <= i < b for a, b in every):

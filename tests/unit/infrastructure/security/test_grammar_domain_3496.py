@@ -75,13 +75,16 @@ IN_VALUES = [
     ("command: mysql -uroot -p'correct horse' db", "horse"),
     ("{{- if .Values.x }}\nargs:\n  - mysql\n  - -ptab\there\n{{- end }}\n", "\there"),
     ("mysql '-pOldPw1 and then '-pS3cretPw9'", P),  # a look-alike main reads whole
-    # Another reader's value after a -p word glued shut; a later -p word's value.
-    ('["mysql", \'-pOld, "x",\'-pNew\',password=S3cretPw9', P),
+    ('["mysql", \'-pOld, "x",\'-pNew\',password=S3cretPw9', P),  # another reader's
     ('["mysql", \'-pOld, "x",\'-pNew\'&&PGPASSWORD=S3cretPw9 psql', P),
     ('["mysql", \'-pOld, "x",\'-pNew\',token=ghp_abcdefghijklmnopqrstuvwxyz0123456789]', 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'),
     ("mysql '-pOld'\\''Pw1' '-pS3cretPw9' db", P),
     ("mysql '-pit's -p'S3cretPw9'", P),
     ('mysqldump -uroot -p\'Old\'\\\'\'Pw1\', "x", \'-pS3cretPw9\' shop', P),
+    ("mysql '-pOld'\\''Pw1' -h 'db '-pS3cretPw9", P),  # a -p flag inside a word
+    ("mysql -p'Old'\\''Pw1' db; mysql -uroot MYSQL_PWD='S3cretPw9'", P),  # a key word
+    ('mysqldump -uroot -p\'Old\'\\\'\'Pw1\', "x", --password \'S3cretPw9\' shop', P),
+    ("['mysql', -p'Old'\\''Pw1' token: S3cretPw9zz]", "S3cretPw9zz"),
 ]
 #: The critique's texts (7862099538), then ruling 7862211589's A-C; a bare one's is P.
 REALISTIC = [
@@ -176,12 +179,12 @@ REVIEW = [
     'mysql "x password=S3cretPw9',  # a keyed value is never the class
     "mysql 5' rack '-pOld, '-pS3cretPw9",  # an inch mark under one reading only
     """["mysql", '-pOld, "x",'-pNew'] password=S3cretPw9""",
+    """["mysql", '-pOld, "x",'-pNew',redis-cli,-a,S3cretPw9]""",
     "The error was 'can't resolve host' and password=S3cretPw9 was set",
     '$ mysql -e "select 1\n> from t" --password=S3cretPw9 db\n$ git commit -m \'wip',
     '  mysql -uroot -pS3cretPw9"',
     ('mysql -u root \\"unclosed -pS3cret', 'S3cret'),
-    # The ruling's cut lines (two whole controls), a quote left open before -p.
-    'time=2026-12-19T10:01:02Z level=info bin=mysql args="-uroot -pS3cretPw9 -e select 1 from du',
+    'time=2026-12-19T10:01:02Z level=info bin=mysql args="-uroot -pS3cretPw9 -e select 1 from du',  # cut lines
     'exec: mysql argv="-h db -uroot -pS3cretPw9 --batch --exec',
     '2026-12-19 10:01:02 audit: comm="mysql" cmdline="-uroot -pS3cretPw9 shop',
     '2026-12-19T10:01:02Z INFO exec bin=mysql args="-uroot -pS3cretPw9 --exec sel',
@@ -196,8 +199,7 @@ REVIEW = [
     'mysql -uroot -h "db -pS3cretPw9',
     "mysql -uroot -h 'db -pS3cretPw9",
     "mysql 'cause -pS3cretPw9",
-    # Look-alikes: a quote before a quoted -p word that no earlier -p word opened.
-    "I ran mysqldump but tell 'em the '-pS3cretPw9' flag is wrong",
+    "I ran mysqldump but tell 'em the '-pS3cretPw9' flag is wrong",  # look-alikes: no -p word opened it
     "try mysql and tell 'em to use '-pS3cretPw9'",
     "mysql in the '90s took '-pS3cretPw9'",
     "mysql -uroot 'til it breaks '-pS3cretPw9'",
@@ -271,7 +273,7 @@ def test_a_shell_word_runs_to_its_expressions_end(text):
 
 
 def test_the_rows_out_are_the_rows_the_first_head_put_out():
-    """Narrowing: out is ``OUT_VALUES`` alone, each out at 68a8b9a6a too."""
+    """Out is ``OUT_VALUES`` alone."""
     rows = [r[0] if isinstance(r, tuple) else r for r in IN_VALUES + REALISTIC + REVIEW]
     out = set()
     for text in rows + LEFT_OPEN + OUT_VALUES:
