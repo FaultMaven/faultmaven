@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import io
 import json
 import multiprocessing
@@ -765,13 +766,13 @@ def _stored(directories: list) -> list:
     return found
 
 
-def _placed(variant: Variant, spans: list, lost: set) -> Tuple[str, str]:
+def _placed(variant: Variant, spans: list, lost: set, read=None) -> Tuple[str, str]:
     """(group, printed line) of a fuzz text's lost value characters, placed
-    by ``domain.judge`` with its proof; an escaped variant by its source's
+    by ``domain.judge`` with its proof and ``read``, ``main``'s grammar; an escaped variant by its source's
     characters (``json.dumps`` escapes each alone) and its own text, both,
     never as an over-read; a loss carries no out proof."""
     if variant.depth == 0:
-        judged = domain.judge(variant.text, spans, lost)
+        judged = domain.judge(variant.text, spans, lost, read)
     else:
         owners = [
             i for i, c in enumerate(variant.source) for _ in _esc(c, variant.depth)
@@ -822,7 +823,8 @@ def _compare(base, head, items: list, quote: bool, variants=None) -> bool:
                 elif variants is None:
                     lost.append(label)
                 else:
-                    kind, line = _placed(variants[k], a, gone - edges)
+                    read = functools.partial(base.find_redaction_spans, patterns=old)
+                    kind, line = _placed(variants[k], a, gone - edges, read)
                     placed[kind].append(line)
             elif corpus.covered(b) - corpus.covered(a):
                 added += 1

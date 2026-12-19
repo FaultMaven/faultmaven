@@ -12,11 +12,15 @@ from __future__ import annotations
 import itertools
 import json
 import re
-from typing import Iterable, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 import yaml
 
-from faultmaven.infrastructure.security.secret_patterns import _MYSQL_CLIENT, _keys_in
+from faultmaven.infrastructure.security.secret_patterns import (
+    _MYSQL_CLIENT,
+    SANITIZER_PATTERNS,
+    find_redaction_spans,
+)
 
 Token = Tuple[int, int]
 
@@ -139,17 +143,8 @@ def shell_words(
 
 def lines(text: str) -> List[Token]:
     """Logical lines: a backslash-newline continues."""
-    out, start, i = [], 0, 0
-    while i < len(text):
-        if text[i] == "\\" and text[i + 1 : i + 2] == "\n":
-            i += 2
-            continue
-        if text[i] == "\n":
-            out.append((start, i))
-            start = i + 1
-        i += 1
-    out.append((start, len(text)))
-    return out
+    ends = [m.start() for m in re.finditer(r"(?<!\\)\n", text)]
+    return list(zip([0] + [e + 1 for e in ends], ends + [len(text)]))
 
 
 #: A bare line value (dotenv, .properties, INI), opening with no quote or [.
@@ -302,25 +297,30 @@ def out_of_domain(text: str, chars: Iterable[int], spans=()) -> Set[int]:
 
 _P_VALUE = re.compile(r"""[\["']*-p""")
 _EXPRESSION = re.compile(r"\$[({]|`|\{\{")
-_KEY_WORD = re.compile(r"""(?<=--)|[\w.-]*["']?[ \t]*[:=]""")  # --flag, or key[:=]
 
 
-def _stop(text: str, start: int, at: int) -> int:
-    """Where a later password starts: a ``-p`` flag from ``start`` or a word
-    holding a key trigger from ``at`` that is a key (escapes read as blanks)."""
+_END = re.compile(r"[\s,;|]|&&|\\+[tnr]")  # a blank, a comma, an operator, \t
+
+
+def _stop(text: str, first: Token, read: Optional[Callable]) -> int:
+    """Where a later password starts: a ``-p`` flag, or the first value
+    ``main``'s grammar (``read``, else the sanitizer's) reads after the ``-p``
+    value alone, which ends at its word's end or first ``_END`` outside a
+    quote opened before the ``-p``."""
+    at = _P_VALUE.match(text, first[0]).end()
+    quote = text[max(at - 3, first[0]) : at - 2]
+    shut = text.find(quote, at) + 1 if quote in ("'", '"') else at
+    cut = _END.search(text, shut or first[1], first[1])
+    start = cut.start() if cut else first[1]
+    tail = text[start:]
+    values = read(tail) if read else find_redaction_spans(tail, SANITIZER_PATTERNS)
     plain = re.sub(r"\\+[tnr]", lambda m: " " * len(m[0]), text)
-    keys, view = _keys_in(plain)  # the grammar's own key words
     later = [m.start() for m in _FLAG.finditer(plain, start)]
-    for k in (m.start() for m in keys.finditer(view, at)):
-        w = k
-        while w > at and (plain[w - 1].isalnum() or plain[w - 1] in "_.-"):
-            w -= 1
-        later += [k] if w > at and _KEY_WORD.match(plain, k) else []
-    return min(later, default=len(text))
+    return min(later + [start + s.start for s in values or ()], default=len(text))
 
 
-def judge(text: str, spans: list, lost: Iterable[int]) -> Judged:
-    """``lost`` (characters ``main``'s ``spans`` covered) by class."""
+def judge(text: str, spans: list, lost: Iterable[int], read=None) -> Judged:
+    """``lost`` (characters ``main``'s ``spans`` covered) by class (``_stop``)."""
     lost, found = set(lost), readings(text)
     proven = _out(text, lost, found, spans)
     out = set(proven)
@@ -338,7 +338,7 @@ def judge(text: str, spans: list, lost: Iterable[int]) -> Judged:
                 continue
             if _EXPRESSION.search(text, *first):
                 continue  # a shell word runs to its expression's end
-            stop = _stop(text, first[1], _P_VALUE.match(text, first[0]).end())
+            stop = _stop(text, first, read)
             anchor, before = max(span.start, first[0]), len(over)
             for i in lost - out:
                 if not span.start <= i < min(span.end, stop) or i < first[1]:
@@ -349,8 +349,7 @@ def judge(text: str, spans: list, lost: Iterable[int]) -> Judged:
                     continue  # one token under some reading: a value character
                 over.add(i)
             if len(over) > before:
-                token = text[first[0] : first[1]]
-                proof.append(f"past {token!r} under {reading.name}")
+                proof.append(f"past {text[first[0] : first[1]]!r} under {reading.name}")
     if out:
         quote = proven[min(out)]
         proof.append(

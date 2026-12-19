@@ -48,18 +48,12 @@ LEFT_OPEN = [
     'mysql -uroot -p"S3cret',
     "run mysqldump and tell 'em the flag is -pS3cret",
 ]
-#: #3487's rows, which main already fails in a replace shape: placed out.
-OUT_REREAD = [
-    '["mysqladmin", "-pS3 mysql, -p"]"',
-    '["mysqladmin", "-u", "-pS3 mysql, -p"]"',
-    """mysql mariadb\\",-u, -p" 'passwd=9'] -""",
-]
-IN_REREAD = [
-    '["mysqladmin", "-pS3cretXYZ mysql, -p"]',
-    "mysql -uroot -pS3cret db  # it's fine",
-    "10.0.0.5password=hunter2",
-]
 # fmt: off
+#: #3487's rows, which main already fails in a replace shape: placed out.
+OUT_REREAD = ['["mysqladmin", "-pS3 mysql, -p"]"', '["mysqladmin", "-u", "-pS3 mysql, -p"]"',
+              """mysql mariadb\\",-u, -p" 'passwd=9'] -"""]
+IN_REREAD = ['["mysqladmin", "-pS3cretXYZ mysql, -p"]', "mysql -uroot -pS3cret db  # it's fine",
+             "10.0.0.5password=hunter2"]
 #: (text, value): in domain, every lost value character a loss, never an over-read.
 IN_VALUES = [
     ('["mysql", "-p3306", "-pS3cret"]', "S3cret"),  # #3480
@@ -85,6 +79,12 @@ IN_VALUES = [
     ("mysql -p'Old'\\''Pw1' db; mysql -uroot MYSQL_PWD='S3cretPw9'", P),  # a key word
     ('mysqldump -uroot -p\'Old\'\\\'\'Pw1\', "x", --password \'S3cretPw9\' shop', P),
     ("['mysql', -p'Old'\\''Pw1' token: S3cretPw9zz]", "S3cretPw9zz"),
+    ("mysql -p'Old'\\''Pw1' db; --db-password 'S3cretPw9'", P),  # any value main reads
+    ("mysql -p'Old'\\''Pw1' db; x {\\\"password\\\": \\\"S3cretPw9\\\"} 'y", P),
+    ("mysql -p'Old'\\''Pw1' db; echo 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+    ("mysqldump -uroot '-pOldPw1'&&--password 'S3cretPw9' shop", P),  # a control operator
+    ('mysql -p\\"Old Pw1\\"\\t-p\\"S3cretPw9\\" -e sel', P),  # an escaped blank
+    ("mysql '-pOld,password=S3cretPw9' db", P),  # in the -p word: never past it
 ]
 #: The critique's texts (7862099538), then ruling 7862211589's A-C; a bare one's is P.
 REALISTIC = [
