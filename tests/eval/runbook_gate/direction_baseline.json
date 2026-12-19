@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "07aec2fd60586bb2c69829b46a11c81191260440 fix(security): step a one-line list's walk over a -p element its flag exempts (#3500)",
+ "base": "eecf436298179b013372ebabf3ce6b2934407774 fix(security): read the documented *AUTH password variables as keyed secrets (#3501)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "336ff753ae579e888952fce85590e3663bd8ab303fdd50aedf50d3c9bfda2f3b",
+ "gate_source": "d1785812dd831e79b7631046fcaad2d12e83571fd7909ac5c478a77daf0d5548",
  "per_context": {
   "atslash": {
    "16": 255,

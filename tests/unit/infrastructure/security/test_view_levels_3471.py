@@ -227,13 +227,16 @@ KEPT = [
 ]
 
 #: Texts the level reads leave as the main reading reads them: no list or pair
-#: at a level, an untriggered one, a Windows path, prose.
+#: at a level, an untriggered one, a Windows path, prose, and a pair whose
+#: lines sit in two literals, which no level joins (a named limit, #3514).
 SAME = [
     json.dumps({"msg": "connect failed\nretrying in 5s\n- not a list\n"}),
     _dumped(_yaml_env(("LOG_LEVEL", "debug"), ("PORT", "8080")), 1),
     json.dumps({"path": "C:\\new\\folder\\name: API_KEY"}),
     json.dumps({"msg": "password: hunter2x\nport: 5432\n"}),
     json.dumps({"data": {"values.yaml": "env:\n  DB_PASSWORD: yaml-in-json-8\n"}}),
+    json.dumps({"a": "env:\n- name: DB_PASSWORD\n", "b": "  value: split-1\n"}),
+    json.dumps({"lines": ["- name: DB_PASSWORD\n", "  value: split-2\n"]}, indent=2),
 ]
 
 
