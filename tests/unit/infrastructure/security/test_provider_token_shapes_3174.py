@@ -325,11 +325,18 @@ def test_a_crafted_webhook_chain_is_cut_at_the_round_cap(links, patterns):
 
 
 @pytest.mark.parametrize("patterns", [SECRET_PATTERNS, SANITIZER_PATTERNS])
-def test_a_keyless_pattern_is_a_token_scope_pattern(patterns):
-    """A ``keyless`` pattern reads raw text without a key: its scope is
-    ``token``."""
-    assert all(p.scope == "token" for p in patterns if p.keyless)
-    assert any(p.keyless for p in patterns)
+def test_a_keyless_patterns_triggers_start_no_key(patterns):
+    """A ``keyless`` pattern's triggers start no key: a vendor token's
+    (scope ``token``, read on raw text without a key) and a SQL statement
+    word's (#3495, scope ``keyed``, read after its statement head). The
+    swallowed view holds such a trigger only where a pattern that is not
+    ``keyless`` declares it too."""
+    keyless = [p for p in patterns if p.keyless]
+    assert {p.scope for p in keyless} == {"token", "keyed"}
+    keyed = {t for p in SANITIZER_PATTERNS if not p.keyless for t in p.triggers}
+    for p in keyless:
+        assert not (set(p.triggers) - keyed) & set(secret_patterns._KEY_TRIGGERS)
+    assert not {"alter", "create", "grant", "set"} & set(secret_patterns._KEY_TRIGGERS)
 
 
 def test_the_extractors_numeric_shortcut_stays_on():

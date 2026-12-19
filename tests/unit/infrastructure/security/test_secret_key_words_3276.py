@@ -409,10 +409,12 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
 #: expression, flags, triggers and scope, hashed after #3272's opened string
 #: and JSON member literal (the opened string's tail and its bare key's word
 #: start included), which change the extent every keyed pattern reads,
-#: after #3355 step B's list judge reading a mark whole, and after #3473's
-#: member literal read before the list form.
-#: Moves only with a change to a pattern main reads, never with an added one.
-MAINS_DIGEST = "52c0a54806d84a0b50f78a31981c8fc034880e867ce67ae69b1e393f169bf09b"
+#: after #3355 step B's list judge reading a mark whole, after #3473's
+#: member literal read before the list form, and after #3495's two SQL
+#: statement entries.
+#: Moves only with a change to a pattern main reads or a new one among them,
+#: never with one of the added family.
+MAINS_DIGEST = "4fbd1f7f30655eadc7e53be95de4d95e1ffac1eaaa95f09665c0f000d3167296"  # pragma: allowlist secret
 
 
 def _added(patterns) -> tuple:

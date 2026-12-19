@@ -2784,6 +2784,16 @@ _HOSTILE = {
     # One line of `key: ` with the newline only at its end: the line start's
     # lazy prefix reads the line once.
     "one-line-of-colon-keys": (lambda n: "token: " * n + "\n  x", 128, 1),
+    # #3495: one line of SQL statement heads, each reaching at most
+    # `_SQL_REACH` characters for its password clause: an unbounded gap read
+    # to the line's end from each.
+    "sql-grant-heads": (lambda n: "grant " * n, 128, 1),
+    "sql-alter-user-heads": (lambda n: "ALTER USER a " * n, 64, 1),
+    "sql-json-audit-line": (
+        lambda n: '{"action":"grant","user":"u1","role":"r"},' * n,
+        32,
+        1,
+    ),
     # Glued detections across masked rounds.
     "ip-akia-chain": (
         lambda n: "".join(f"10.0.{i % 250}.1AKIAABCDEFGHIJKLMNO1" for i in range(n)),

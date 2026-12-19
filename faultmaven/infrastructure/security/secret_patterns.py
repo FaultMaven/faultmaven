@@ -113,10 +113,11 @@ class RedactionPattern:
     for a URL, ``portion`` otherwise. A span it does not read is judged
     whole. Neither changes what is found or redacted.
 
-    ``keyless`` marks a token-scope pattern, read on raw text without a key,
-    so its triggers start no key and the swallowed view does not cut a value
-    at them (``_KEY_TRIGGERS``, #3174): `sg.` sits in `dmesg.` inside a
-    value. A keyed run may still cover its match, harmlessly.
+    ``keyless`` marks a pattern whose triggers start no key, so the swallowed
+    view does not cut a value at them (``_KEY_TRIGGERS``): a vendor token's,
+    read on raw text without a key (#3174: `sg.` sits in `dmesg.` inside a
+    value), and a SQL statement word's (#3495: `set` sits in `reset`). A
+    keyed run may still cover its match, harmlessly.
     """
 
     entity_type: str
@@ -1399,6 +1400,39 @@ def _keyed_families(
             )
 
 
+#: A SQL user statement's password literal (#3495). Each word starts at a
+#: boundary (``_SQL_B``). A statement runs from its head to its password
+#: clause on one line, over at most ``_SQL_REACH`` characters or whole quoted
+#: names (``_SQL_GAP``: `'db-password'@'%'` and `'a;b'` are names, never a
+#: clause or the statement's end), so a line of heads costs its length times
+#: the reach, never its square. The literal (``_SQL_LITERAL``) is `'…'` (`''`
+#: a pair, `\'` one when a quote follows on the line; an `E` or `N` prefix)
+#: or, after `BY`, `AS`, `REPLACE` or `=`, `"…"` (MySQL, Oracle), exempt
+#: whole by the keyed judge's rule for a quoted value: a reference, a mark, a
+#: status word or one spaced expression. No port: `'12345'` is a password.
+_SQL_B = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})"
+_SQL_REACH = 400
+_SQL_NAME = r"""(?:'[^'\r\n]*+'|"[^"\r\n]*+"|`[^`\r\n]*+`)"""
+_SQL_GAP = (
+    rf"""(?![A-Za-z0-9_])(?:[^;'"`\r\n]|{_SQL_NAME}){{0,{_SQL_REACH}}}?{_SQL_B}"""
+)
+_SQL_USER_HEAD = (
+    r"(?:alter|create)[ \t]++(?:or[ \t]++replace[ \t]++)?(?:user|role|login|group)"
+)
+_SQL_ACCOUNT = rf"""(?:{_SQL_NAME}|[^\s=;'"`@]++)"""
+
+
+def _sql_exempt(quote: str, part: str) -> str:
+    return rf"(?:{_STATUS}|{_REFERENCE}|{_PLACEHOLDER}|{_spaced(part)}){quote}"
+
+
+_SQL_LITERAL = (
+    rf"""[ \t]*+(?:(?P<dq>")(?!{_sql_exempt('"', _DQ)})"""
+    rf"""|(?-i:[EN])?+'(?!{_sql_exempt("'", _SQ)}))"""
+    rf"""(?P<secret>(?(dq)(?:{_DQ})++|(?:''|\\'(?=[^'\r\n]*+')|[^'\r\n])++))"""
+    r"""(?(dq)"|')"""
+)
+
 #: The secret-detection pattern set. Order is the tie-break when two patterns
 #: claim the same span (see ``find_redaction_spans``), so the more specific
 #: come first.
@@ -1661,6 +1695,45 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         scope="keyed",
         names_a_value=True,
         then=_LIST_NEXT_FLAG,
+    ),
+    # A SQL user statement's password literal (#3495, ``_SQL_LITERAL``):
+    # `ALTER|CREATE USER|ROLE|LOGIN|GROUP … [ENCRYPTED] PASSWORD [=] '<pw>'`,
+    # `… IDENTIFIED [WITH plugin] BY [PASSWORD|VALUES] '<pw>' [REPLACE '<old>']`
+    # and `… AS '<hash>'`, `GRANT … IDENTIFIED BY '<pw>'`, and `SET PASSWORD
+    # FOR <user> = '<pw>'` or `= PASSWORD('<pw>')`; the literal's content is
+    # the span. A hash is read too (`md5…`, a SCRAM verifier, `AS '<hash>'`,
+    # `BY VALUES`, `BY PASSWORD '*…'`): each authenticates or is open to
+    # offline guessing.
+    # ``keyless``: a statement word starts no key, so the swallowed view cuts
+    # a value only where main's does (`set` sits in `reset`).
+    _pattern(
+        "PASSWORD",
+        rf"{_SQL_B}(?:{_SQL_USER_HEAD}{_SQL_GAP}"
+        r"(?:(?:(?:un)?encrypted[ \t]++)?password(?:[ \t]*+=)?(?![ \t]*+\")"
+        r"|identified(?:[ \t]++with[ \t]++[A-Za-z0-9_]++)?[ \t]++"
+        r"(?:by(?:[ \t]++(?:password|values))?|as)|replace)"
+        rf"|grant{_SQL_GAP}identified[ \t]++by(?:[ \t]++password)?"
+        rf"|set[ \t]++password[ \t]++for[ \t]++{_SQL_ACCOUNT}(?:@{_SQL_ACCOUNT})?+"
+        r"[ \t]*+=(?:[ \t]*+password[ \t]*+\()?)"
+        rf"{_SQL_LITERAL}",
+        _I,
+        ("alter", "create", "grant", "set"),
+        scope="keyed",
+        keyless=True,
+    ),
+    # Oracle's unquoted form, `ALTER|CREATE USER|ROLE <name> IDENTIFIED BY
+    # <pw>`: an identifier, so a reference or a mark (`&pw`, `:pw`,
+    # `<password>`, `[REDACTED]`) never starts one.
+    _pattern(
+        "PASSWORD",
+        rf"{_SQL_B}(?:alter|create)[ \t]++(?:user|role)[ \t]++{_SQL_ACCOUNT}[ \t]++"
+        r"identified[ \t]++by[ \t]++(?!(?:values|password)(?![A-Za-z0-9_$#]))"
+        r"(?P<secret>[A-Za-z][A-Za-z0-9_$#]*+)"
+        r"(?=[ \t]*+(?:[;\r\n]|\Z)|[ \t]++[A-Za-z])",
+        _I,
+        ("alter", "create"),
+        scope="keyed",
+        keyless=True,
     ),
     *_keyed_families("SECRET", "TOKEN"),
     *_keyed_families("PASSWORD", added=True),

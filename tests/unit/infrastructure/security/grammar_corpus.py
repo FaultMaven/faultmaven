@@ -395,6 +395,9 @@ POSITIVES = [
     Row("2026-12-19 WARN user=bob' login failed password=fake-pass-65", ("fake-pass-65",), "plain-text log"),
     Row("time=2026-12-19T10:01:02Z level=info bin=mysql args=" + Q + "-uroot -pFakeRootPw66 -e select 1 from du", ("FakeRootPw66",), _LF),
     Row("api-1  | level=info bin=mysql args=" + Q + "-uroot -pFakeRootPw67 -e sel", ("FakeRootPw67",), "docker compose logs"),
+    # #3495: a SQL user statement's literal, and a statement word in a value.
+    Row("    op.execute(\"ALTER ROLE app WITH LOGIN PASSWORD '" + "FakeAppPw68'\")", ("FakeAppPw68",), "Alembic migration"),
+    Row("db_password=fake-pass-69,password=" + Q + "setFake70 pass phrase" + Q, ("fake-pass-69", "setFake70 pass phrase"), "plain-text log"),
 ]
 
 # fmt: on
