@@ -571,6 +571,13 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      on `origin/main` or the PR head, and, for an engine conclusion, not shown by a recorded run), or it is not valid
      (as defined below), or an open issue already covers it (add the evidence there), or, on an exception delta (4.5),
      it is a mutation-survival or adversarial-edit finding against a test already shown to fail on `main`.
+     - **declined, out of the stated domain:** the finding is a detector's reading of input that the component's
+       design doc states is outside its domain, and a committed classifier puts the input there, both as they stand on
+       `origin/main` and not as this PR changes them; and no stored text, corpus row or committed test shows it. It
+       takes one line in the PR body under the class's name, with the classifier's proof, which is its record. Never
+       for a crash, a hang, a cost bound, an authorization or tenancy finding, or a finding the component's acceptance
+       bar blocks wherever it is shown. An input shown to come from a named source is not in the class: it joins the
+       component's committed corpus. A differential reports the two populations apart.
 
    Post the verdict on the PR as `## Review — <head>`, with the fix list, the `evidence` findings and the issues
    filed. A review or delta is
@@ -717,7 +724,8 @@ To **pull** an item:
 
 **Filing what you find.** Whether a finding turns up while you investigate, plan, build or review:
 - **File it** when it is **true** (reproduced, or shown at `path:line` on `origin/main`), **valid** (a real defect or
-  gap, reachable today or latent; a style preference, or a simplification that changes no outcome, is not) and **not
+  gap, reachable today or latent; a style preference, a simplification that changes no outcome, or a finding 4.4
+  declines as out of the stated domain, is not) and **not
   part of the item** (a different root). Its body carries `**Reach:**`: who hits it today and how, or, for a latent
   one, what would make it reachable, if known; for an engine conclusion or recommendation (never a deterministic
   defect), it adds the reproduction (the simulator scenario or replayed case, the runs that showed it out of those
