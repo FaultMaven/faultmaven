@@ -295,10 +295,11 @@ def test_fuzz_seeds_extend():
 
 def test_the_words_texts_are_unchanged_by_their_labels():
     """An address before a key is a value now (#3276); the texts are as
-    they were, so a seed reads what it read."""
+    they were, so a seed reads what it read. They move with the atoms only
+    (#3494's names)."""
     texts = "\x00".join(i.text for s in (12, 13) for i in grammar_bar.words(s, 300))
-    assert hashlib.sha256(texts.encode()).hexdigest() == (  # hashed before the change
-        "f43d82bb5019ae9f00145271160d78c4aa9f0020906cb107c0e0cc6ad4b98213"
+    assert hashlib.sha256(texts.encode()).hexdigest() == (  # hashed at #3494's atoms
+        "3c268c84df435eaf40c84c575155f09fc0a43cfacdfaa9b228e56d54dec0ed8b"  # pragma: allowlist secret
     )
     prefixed = [i for i in grammar_bar.words(13, 300) if i.text.startswith("10.0.0.5")]
     assert prefixed and all(i.labels[:8] == "v" * 8 for i in prefixed)
@@ -646,9 +647,16 @@ def _main_grammar() -> types.SimpleNamespace:
 
 
 def test_a_run_from_a_piece_in_value_position_is_a_tail():
-    """Seed 101's texts (the #3276 part A review): `auth_token` is mysql's
-    `-p` value, so its run's tail over the escaped `\\n` is a tail."""
-    item = grammar_bar.words(101, 854)[2560]
+    """Seed 101's text 2560 before #3494's atoms (the #3276 part A review):
+    `auth_token` is mysql's `-p` value, so its run's tail over the escaped
+    `\\n` is a tail."""
+    item = grammar_bar._labelled(
+        [("g", '{"log": "'), ("k", "PASSWORD_OLD"), ("s", "="), ("v", "q2Wn8Lr+Tz4xY7/A9b=="),
+         ("g", "mysql -p"), ("k", "auth_token"), ("s", "="),
+         ("v", "xoxb-" + "123456789012-abcdefghijkl"), ("g", '\\", \\"'), ("v", "10.0.0.5"),
+         ("k", "RABBITMQ_DEFAULT_PASS"), ("s", '\\":\\"'), ("v", "sk-" + "Ab3" * 16),
+         ("g", "\\n  "), ("g", '"}')]
+    )  # fmt: skip
     assert "mysql -pauth_token=" in item.text
     assert not grammar_bar.compare_words(_main_grammar(), secret_patterns, [item])
 

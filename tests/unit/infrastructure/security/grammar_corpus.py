@@ -251,6 +251,9 @@ POSITIVES = [
     Row("    environment:\n      - MYSQL_ROOT_PASSWORD=fake-root-pass-13",
         ("fake-root-pass-13",), _DC),
     Row("      RABBITMQ_DEFAULT_PASS: fake-rabbit-pass-14", ("fake-rabbit-pass-14",), _DC),
+    Row("    healthcheck:\n      test: [" + Q + "CMD-SHELL" + Q + ", " + Q
+        + "REDISCLI_AUTH=fake-redis-pass-46 redis-cli ping" + Q + "]",
+        ("fake-redis-pass-46",), _DC),
     Row("          password: fake-registry-pass-15", ("fake-registry-pass-15",), _GHA),
     Row("        env:\n          API_TOKEN: fake-api-token-16",
         ("fake-api-token-16",), _GHA),
