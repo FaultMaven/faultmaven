@@ -131,6 +131,14 @@ CENSUS = [
     *_rows(S, "PASSWORD", True, _KEY, "KEY_PASS ACCESS_KEY_PASS PRIVATE_KEY_PASS "
            "CREDENTIALS_PASS"),
     *_rows("/home/app", "PASSWORD", True, _PW, "OLDPWD_PASS"),
+    # #3494: the four documented `*AUTH` password variables, upper case, a
+    # prefix read; no other `*_AUTH` key and no suffix.
+    *_rows(S, "PASSWORD", True, _PW, "REDISCLI_AUTH REDIS_AUTH CONSUL_HTTP_AUTH "
+           "NOMAD_HTTP_AUTH MY_REDIS_AUTH"),
+    *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "REDISCLI_AUTH"),
+    *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "REDISCLI_AUTH"),
+    *_rows(S, None, False, None, "REDISCLI_AUTH_FILE rediscli_auth REDIS_1_AUTH SMTP_AUTH "
+           "PG_AUTH BASIC_AUTH"),
 ]  # fmt: skip
 
 
@@ -420,11 +428,12 @@ def _added(patterns) -> tuple:
 
 
 def test_every_pattern_main_reads_is_byte_identical_to_mains():
-    """The added family only adds patterns, marked ``added`` and read last;
-    each of main's is as main wrote it."""
+    """The added families (#3276's `*_PASS` and #3494's `*AUTH` variables)
+    only add patterns, three each, marked ``added`` and read last; each of
+    main's is as main wrote it."""
     added = _added(SECRET_PATTERNS)
-    assert len(added) == 3 and not any(p.suffix for p in added)
-    assert len(_added(SANITIZER_PATTERNS)) == 3
+    assert len(added) == 6 and not any(p.suffix for p in added)
+    assert len(_added(SANITIZER_PATTERNS)) == 6
     rows = [
         (p.entity_type, p.regex.pattern, p.regex.flags, p.triggers, p.scope)
         for p in SECRET_PATTERNS
@@ -434,8 +443,8 @@ def test_every_pattern_main_reads_is_byte_identical_to_mains():
 
 
 def test_the_key_triggers_are_mains():
-    """The swallowed views cut where main's do: the added family brings no
-    trigger of its own."""
+    """The swallowed views cut where main's do: no added family brings a
+    trigger of its own (#3494's are in the pairs' gate only)."""
     assert secret_patterns._KEY_TRIGGERS == [
         "://", "akia", "api", "asia", "authorization", "bearer", "eyj", "gho_",
         "ghp_", "ghr_", "ghs_", "ghu_", "github_pat_", "glpat-", "k8s", "mariadb",

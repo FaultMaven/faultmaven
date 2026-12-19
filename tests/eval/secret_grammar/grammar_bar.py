@@ -558,7 +558,8 @@ def _urls(seed: int, n: int) -> list:
 
 
 #: The words #3276's part A adds (``words``): upper-case `*_PASS` and
-#: `passcode`, each read where the key ends at it, in their spellings; their
+#: `passcode`, each read where the key ends at it, and #3494's documented
+#: `*AUTH` password variables, in their spellings; their
 #: near misses, which stay clear (``_NEAR``: suffixed, lower-case `pass`,
 #: `pw`, `pswd`); main's keys, its suffixed keys and
 #: provider shapes beside them; and values that carry a key of their own
@@ -567,9 +568,11 @@ def _urls(seed: int, n: int) -> list:
 _ADDED = ["DB_PASS", "RABBITMQ_DEFAULT_PASS", "X_PASS", "DB_PASS_", "A1_PASS",
           "MYSQL_ROOT_PASS", "SMTP_PASS-", "PROXY_PASS", "passcode", "PASSCODE",
           "Passcode", "user_passcode", "userPasscode", "user-passcode",
-          "x.passcode"]  # fmt: skip
+          "x.passcode", "REDISCLI_AUTH", "REDIS_AUTH", "CONSUL_HTTP_AUTH",
+          "NOMAD_HTTP_AUTH", "MY_REDISCLI_AUTH"]  # fmt: skip
 _NEAR = ["DB_PASS_FILE", "X_PASS_RATE", "DB_PASS2", "DB_PASS_OLD", "db_pass", "db_pw",
-         "pswd", "bypass", "PASSED", "credentials"]  # fmt: skip
+         "pswd", "bypass", "PASSED", "credentials", "REDISCLI_AUTH_FILE", "rediscli_auth",
+         "SMTP_AUTH"]  # fmt: skip
 _OLD_KEYS = ["password", "password2", "PASSWORD_OLD", "passwd", "pwd", "pwd2", "secret",
              "secret_2", "client_secret", "secret_key", "SECRET_KEY_2", "token", "token2",
              "auth_token", "api_key", "api_key_old", "apikey_old", "AccountKey",

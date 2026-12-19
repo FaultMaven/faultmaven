@@ -2082,12 +2082,13 @@ def test_a_run_of_underscores_or_dashes_before_the_separator_is_read(text):
 def test_each_family_reads_a_suffix_after_mains_patterns():
     """#3201: each keyed family is main's three patterns (its block pattern
     with #3224's exemption), then its three suffix patterns, so main's wins a
-    tie (`password_=x` is read by both, once)."""
+    tie (`password_=x` is read by both, once). The added families (#3276,
+    #3494) are read last, three patterns each."""
     families = [
         i for i, p in enumerate(SECRET_PATTERNS) if p.names_a_value and p.then is None
     ]
-    assert len(families) == 33
-    assert all(SECRET_PATTERNS[i].added for i in families[30:])  # #3276, read last
+    assert len(families) == 36
+    assert all(SECRET_PATTERNS[i].added for i in families[30:])  # read last
     for start in families[:30:6]:
         six = SECRET_PATTERNS[start : start + 6]
         assert [p.suffix for p in six] == [False] * 3 + [True] * 3

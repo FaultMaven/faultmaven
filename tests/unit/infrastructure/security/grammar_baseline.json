@@ -1,7 +1,7 @@
 {
  "accepted_losses": {},
  "accepted_not_idempotent": {},
- "base": "2127b8531020ba41c353da249e91ac3243a52921 fix(preprocessing): a Tier 1 worker compiles the secret grammar before it reports working (#3477)",
+ "base": "a3de280eeb161b2d3a1a1bd7c327e261e465a48d fix(security): let the open reading's spans stand whole in its join to the strict reading's (#3485)",
  "not_idempotent": {"sanitizer": {"0a145b87": ["marker"]}, "secret": {"0a145b87": ["marker"]}},
  "removed_rows": {},
  "spans": {
@@ -179,6 +179,7 @@
    "34a3059a": [[42, 52]],
    "34fbbd91": [],
    "3508e581": [[10, 23], [26, 33]],
+   "35105d16": [[58, 91]],
    "357476bf": [[54, 62]],
    "3587cc36": [[18, 28]],
    "36719bee": [[20, 41]],
@@ -988,6 +989,7 @@
    "34a3059a": [[42, 52]],
    "34fbbd91": [],
    "3508e581": [[10, 23]],
+   "35105d16": [[58, 91]],
    "357476bf": [],
    "3587cc36": [[18, 28]],
    "36719bee": [[20, 41]],

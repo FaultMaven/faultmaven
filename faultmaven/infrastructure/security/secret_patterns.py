@@ -1309,6 +1309,10 @@ class KeyWord(NamedTuple):
 _PW, _SEC, _TOK, _KEY = PLACEHOLDERS = (
     "[PASSWORD_REDACTED]", "[SECRET_REDACTED]", "[TOKEN_REDACTED]", "[KEY_REDACTED]"
 )  # fmt: skip
+#: The variables named `*AUTH` whose value is documented as a password
+#: (#3494): redis-cli's, Hyperf's, and Consul's and Nomad's `user:password`.
+#: A list, not the suffix: `PG_AUTH=md5` names a method.
+_AUTH_VARIABLES = ("REDISCLI_AUTH", "REDIS_AUTH", "CONSUL_HTTP_AUTH", "NOMAD_HTTP_AUTH")
 #: Every word of the keyed text families, the config extractor's key rule
 #: and the dict keys, with each reader's entry (the token shapes, `Basic`,
 #: `Bearer` and the AWS pattern read on their own). `pwd`
@@ -1324,6 +1328,9 @@ SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
             TextFamily("PASSWORD", ("pass",), ANY), ANY, _PW, ANY, ("password", "passwd")),
     KeyWord("(?-i:(?<=[A-Z0-9]_)PASS)|passcode", None,
             TextFamily("PASSWORD", ("pass",), ANY, added=True), ANY, _PW, ANY),
+    KeyWord("(?-i:" + "|".join(_AUTH_VARIABLES) + ")", None,
+            TextFamily("PASSWORD", tuple(map(str.lower, _AUTH_VARIABLES)), ANY, added=True),
+            ANY, _PW, ANY),
     KeyWord("pwd", PASSWORD_DESCRIPTIVE, TextFamily("PASSWORD", ("pwd",), NOT_A_PATH),
             NOT_A_PATH, _PW, NOT_A_PATH, ("pwd",)),
     KeyWord(r"secret(?:[_-]?key)?", SECRET_DESCRIPTIVE,
@@ -2525,15 +2532,18 @@ def prepare(*pattern_sets: Sequence[RedactionPattern]) -> None:
     """Pay now what reading costs once a process, and reads no text (#3475):
     a worker calls it before it reports ``working``, so its work compiles
     nothing (Principle 14). Every ``_Deferred`` is compiled, the whole
-    module's whatever sets are given; for each set, its open sets (each
-    strict reader's twin, ``_open_twin``), its skip and its list triggers.
+    module's whatever sets are given; for each set, and for it without its
+    added families (``_without_added``, which every reading but the last
+    scans, #3494), its open sets (each strict reader's twin,
+    ``_open_twin``), its skip and its list triggers.
     """
     for deferred in _DEFERRED:
         deferred.search  # compiles it
     for patterns in pattern_sets:
-        _open_sets(patterns)
-        _skip(patterns)
-        _list_set(patterns)
+        for read in (patterns, _without_added(patterns)[1]):
+            _open_sets(read)
+            _skip(read)
+            _list_set(read)
 
 
 #: Each pattern set's open sets (#3355), by the set's identity: the set with
@@ -2968,6 +2978,11 @@ _WITHOUT_ADDED: Dict[int, Tuple[Sequence[RedactionPattern], Any, FrozenSet[int]]
 _ADDED_WORDS = (
     re.compile(r"PASS(?<=[A-Z0-9]_PASS)(?![A-Za-z0-9])"),
     re.compile(r"passcode(?![A-Za-z0-9])", re.IGNORECASE),
+    re.compile(
+        r"_AUTH(?![A-Za-z0-9])(?:"
+        + "|".join(f"(?<={name})" for name in _AUTH_VARIABLES)
+        + ")"
+    ),
 )
 
 
@@ -3106,7 +3121,8 @@ def _within_a_span(spans: List[RedactionSpan], ends: List[int], a: int, b: int) 
 
 #: The shipped grammar's triggers, where ``_swallowed`` looks for a key a
 #: value run swallowed, whatever set it reads (#3229), but an address's (a
-#: digit first: ``10.``, which starts no key), a ``keyless`` pattern's, and one
+#: digit first: ``10.``, which starts no key), a ``keyless`` pattern's, an
+#: ``added`` family's (#3494: so the views cut where main's do), and one
 #: holding a backslash (the URL shapes' ``:\/\/``, #3291: the view's walk-back
 #: stops at an escape, so it would cut a URL's scheme from its value):
 #: in the trigger view.
@@ -3114,20 +3130,24 @@ _KEY_TRIGGERS = sorted(
     {
         t
         for p in SANITIZER_PATTERNS
-        if not p.keyless
+        if not p.keyless and not p.added
         for t in p.triggers
         if t > "9" and "\\" not in t
     }
 )
 _KEY_TRIGGER = _Deferred("|".join(map(re.escape, _KEY_TRIGGERS)), 0)
 #: The pairs' gate (``_pair_regions``): no set reads a key word holding none of
-#: these as a key. What a pair's reading covers outside its own value is kept
-#: where it lies in another gated pair's value or block, so it can depend on
+#: these, the key triggers and the added families' (#3494), as a key. What a
+#: pair's reading covers outside its own value is kept where it lies in
+#: another gated pair's value or block, so it can depend on
 #: that pair's name and differ from ungated there (#3474): gated = ungated is
 #: claimed only for a pair inside no other pair's value or block; a later pair
 #: on a line is inside the earlier one's value, which runs to the line's end,
 #: as is one in another's quoted one-line value.
-_PAIR_GATE = _KEY_TRIGGER
+_PAIR_TRIGGERS = sorted(
+    {*_KEY_TRIGGERS, *(t for p in SANITIZER_PATTERNS if p.added for t in p.triggers)}
+)
+_PAIR_GATE = _Deferred("|".join(map(re.escape, _PAIR_TRIGGERS)), 0)
 _LONGEST_TRIGGER = max(map(len, _KEY_TRIGGERS))
 _ESCAPED = _Deferred(ESCAPE_BOUNDARY, 0)
 
