@@ -9,16 +9,25 @@ A reading is a list of well-formed tokens and, for a quote reading, the
 damaged zones it cannot tokenize. A YAML plain scalar takes malformed text
 whole (``cmd: mysql , "x , '-p …``), so such a line is in domain: the safe
 direction, and why the fuzz's in-domain group is never an exit code.
-Imports the standard library and ``yaml`` only.
+
+The class is the two MySQL readers' own (``_glued_shut``): only a ``-p``
+value is ever out, and only when its ``-p`` word opens on the quote that
+closes an earlier ``-p`` word's string, read from the line's start and from
+every client word. A quote left open to the line's end is what a cut line
+holds, so it proves nothing; nor does an apostrophe, text before the client
+or text after the value.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from typing import Iterable, List, NamedTuple, Optional, Set, Tuple
 
 import yaml
+
+from faultmaven.infrastructure.security.secret_patterns import _MYSQL_CLIENT
 
 Token = Tuple[int, int]
 
@@ -206,24 +215,126 @@ def _in(i: int, tokens: Iterable[Token]) -> bool:
     return any(a <= i < b for a, b in tokens)
 
 
-def _out(text: str, chars: Iterable[int], found: List[Reading]) -> Set[int]:
+_CLIENT = re.compile(_MYSQL_CLIENT)
+#: A ``-p`` word or element, its own quotes included.
+_FLAG = re.compile(r"""(?<![^\s,\[])(?:\\*["'])*-p""")
+#: A client's own closing quote, escaped or not, and what follows a client
+#: that is a list element (the list reader's trigger).
+_OWN_QUOTE = re.compile(r"""(?:\\*["'])?""")
+_ELEMENT = re.compile(rf"""{_OWN_QUOTE.pattern}[ \t]*,""")
+#: Between a ``-p`` and the value it names: nothing blank, or quotes and blanks.
+_GLUED = re.compile(r"""\S*|[\\"' \t]*""")
+#: (an apostrophe after a letter or digit, and an inch mark after a digit, is
+#: a letter; a single-quoted string takes ``\\`` escapes).
+_REGION_READINGS = list(itertools.product((False, True), repeat=2))
+
+
+def _shut_by(
+    text: str, a: int, e: int, flag: int, b: int, opens: Set[int], reading: tuple
+) -> Optional[int]:
+    """The quote of an earlier ``-p`` word (``opens``) whose string closes on
+    a quote of the ``-p`` word at ``[e, flag)``, read from ``a``; None when
+    there is none: every quote before the word pairs before it or around it,
+    is left open, or opens no ``-p`` word."""
+    letters, source = reading
+    i = a
+    while i < e:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c in "\"'":
+            before = text[i - 1] if i > a else " "
+            if letters and (before.isalnum() if c == "'" else before.isdigit()):
+                i += 1
+                continue
+            j = i + 1
+            while j < b and text[j] != c:
+                j += 2 if text[j] == "\\" and (c == '"' or source) else 1
+            if e <= j < flag:
+                return i if i in opens else None
+            i = j if j < b else i
+        i += 1
+    return None
+
+
+def _starts(text: str, a: int, e: int) -> List[int]:
+    """Where the ``-p`` word at ``e`` is read from on the line from ``a``:
+    after each client word before it, or after the ``[`` of the list that
+    client is an element of; and, with a client, from the line's start."""
+    out = []
+    for client in _CLIENT.finditer(text, a, e):
+        end = client.end()
+        bracket = text.rfind("[", a, client.start())
+        if (
+            _ELEMENT.match(text, end)
+            and bracket >= 0
+            and "]" not in text[bracket : client.start()]
+        ):
+            out.append(bracket + 1)
+        else:
+            out.append(_OWN_QUOTE.match(text, end).end())
+    return out and out + [a]
+
+
+def _glued_shut(text: str, chars: Iterable[int], spans=()) -> dict:
+    """{character: the quote that proves it}: characters of a ``-p`` value
+    (``main``'s span holding the character, else its run in ``chars``, starts
+    glued to a ``-p`` word) whose ``-p`` word opens on the quote that closes
+    an earlier ``-p`` word's string, from every start and under every
+    reading."""
+    chars, out = set(chars), {}
+    for a, b in lines(text):
+        flags = [m.span() for m in _FLAG.finditer(text, a, b)]
+        for i in sorted(c for c in chars if a <= c < b):
+            start = min((s.start for s in spans if s.start <= i < s.end), default=None)
+            if start is None:
+                start = i
+                while start - 1 in chars and start > a:
+                    start -= 1
+            named = [f for f in flags if f[1] <= start]
+            if not named or not _GLUED.fullmatch(text, named[-1][1], start):
+                continue
+            e, flag = named[-1]
+            opens = {k for x, y in flags if y <= e for k in range(x, y - 2)}
+            found = [
+                _shut_by(text, at, e, flag, b, opens, reading)
+                for at in _starts(text, a, e)
+                for reading in _REGION_READINGS
+            ]
+            if found and None not in found:
+                out[i] = found[0]
+    return out
+
+
+def _out(text: str, chars: Iterable[int], found: List[Reading], spans=()) -> dict:
+    """{character proven out: its quote}: no reading names a token around
+    it, every quote reading's damaged zone holds it, and its ``-p`` word is
+    glued shut."""
     named = [t for r in found for t in r.tokens]
     zones = [r.damaged for r in found if r.name.startswith(_SHELLS)]
-    return {i for i in chars if not _in(i, named) and all(_in(i, z) for z in zones)}
+    shut = _glued_shut(text, chars, spans)
+    return {
+        i: quote
+        for i, quote in shut.items()
+        if not _in(i, named) and all(_in(i, z) for z in zones)
+    }
 
 
-def out_of_domain(text: str, chars: Iterable[int]) -> Set[int]:
+def out_of_domain(text: str, chars: Iterable[int], spans=()) -> Set[int]:
     """The characters of ``chars`` proven out of domain."""
-    return _out(text, chars, readings(text))
+    return set(_out(text, chars, readings(text), spans))
 
 
 _P_VALUE = re.compile(r"""[\["']*-p""")
+_EXPRESSION = re.compile(r"\$[({]|`|\{\{")
 
 
 def judge(text: str, spans: list, lost: Iterable[int]) -> Judged:
     """``lost`` (characters ``main``'s ``spans`` covered) by class."""
     lost, found = set(lost), readings(text)
-    out = _out(text, lost, found)
+    proven = _out(text, lost, found, spans)
+    out = set(proven)
     every = [t for r in found for t in r.tokens]
     over: Set[int] = set()
     proof = []
@@ -236,6 +347,8 @@ def judge(text: str, spans: list, lost: Iterable[int]) -> Judged:
             first = next(hits, None)
             if first is None or not _P_VALUE.match(text, first[0]):
                 continue
+            if _EXPRESSION.search(text, *first):
+                continue  # a shell word runs to its expression's end
             anchor, before = max(span.start, first[0]), len(over)
             for i in lost - out:
                 if not span.start <= i < span.end or i < first[1]:
@@ -249,11 +362,10 @@ def judge(text: str, spans: list, lost: Iterable[int]) -> Judged:
                 token = text[first[0] : first[1]]
                 proof.append(f"past {token!r} under {reading.name}")
     if out:
-        strict = next(r for r in found if r.name == "shell-line")
-        a, b = next(z for z in strict.damaged if _in(min(out), [z]))
+        quote = proven[min(out)]
         proof.append(
-            "no reading names a token; every quote reading's damaged zone "
-            f"holds it (strict: {text[a:b]!r})"
+            "no reading names a token, and the -p word opens on the quote "
+            f"that closes {text[quote : min(out)]!r}"
         )
     return Judged(lost - out - over, over, out, tuple(dict.fromkeys(proof)))
 
@@ -295,5 +407,5 @@ def _is_json(text: str) -> bool:
     return True
 
 
-def in_domain(text: str, region: Iterable[int]) -> bool:
-    return not (region := set(region)) or not out_of_domain(text, region)
+def in_domain(text: str, region: Iterable[int], spans=()) -> bool:
+    return not (region := set(region)) or not out_of_domain(text, region, spans)

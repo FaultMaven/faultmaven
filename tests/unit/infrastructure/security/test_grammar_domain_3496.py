@@ -1,6 +1,6 @@
-"""``tests/eval/secret_grammar/domain.py`` (#3496 G1a) on rulings 7861873339
-and 7862211589's pins, their realistic texts, the corpus, the pack's
-runbooks, and ``grammar_bar diff``'s two groups and exit codes."""
+"""``tests/eval/secret_grammar/domain.py`` (#3496 G1a) on rulings 7861873339,
+7862211589 and 7863554347's pins, their realistic texts, the corpus, the
+pack's runbooks, and ``grammar_bar diff``'s two groups and exit codes."""
 
 from __future__ import annotations
 
@@ -30,15 +30,23 @@ def _chars(text: str, part: str) -> set:
     return set(range(at, at + len(part)))
 
 
-#: A value no reading tokenizes: #3486's two rows, the #3480 critique's two
-#: loss rows, the ruling's (a) counterexample, and the doc's open-reading row.
+#: A ``-p`` word glued shut: #3486's rows, #3480's critique's, one look-alike.
 OUT_VALUES = [
     """["mysql", "-u", '-pab, "mysqldump",'-pS3cret']""",
     """[mysql, '-u', "-pA9', mysql, "-pS3cret'] "x\"""",
     """["mysql", "-p3306", '-pab, "mysqldump",'-pS3cret']""",
     """[mysql, '-ptrue', "-pA9', mysql, "-pS3cret'] "x\"""",
+    """["mysql", '-pOld, "x",'-pS3cretPw9']""",
+]
+#: A quote left open before the value, a cut line's shape: in domain.
+LEFT_OPEN = [
     """mysql , "x , '-p mysqladmin,'-p ''' S3cret'""",
     'mysql -u root "unclosed -pS3cret',
+    'api-1  | level=info bin=mysql args="-uroot -pS3cret -e sel',
+    '[audit] comm="mysql" cmdline="-uroot -pS3cret shop',
+    '{"binary": "mysql", "argv": "-uroot -pS3cret --host db --execute sel',
+    'mysql -uroot -p"S3cret',
+    "run mysqldump and tell 'em the flag is -pS3cret",
 ]
 #: #3487's rows, which main already fails in a replace shape: placed out.
 OUT_REREAD = [
@@ -67,6 +75,7 @@ IN_VALUES = [
     ("mysql -uroot -p'correct horse' db", "horse"),
     ("command: mysql -uroot -p'correct horse' db", "horse"),
     ("{{- if .Values.x }}\nargs:\n  - mysql\n  - -ptab\there\n{{- end }}\n", "\there"),
+    ("mysql '-pOldPw1 and then '-pS3cretPw9'", P),  # a look-alike main reads whole
 ]
 #: The critique's realistic texts (7862099538), then the ruling's findings A,
 #: B and C (7862211589); a bare string's secret is ``P``.
@@ -139,16 +148,69 @@ REALISTIC = [
     "| devs' db | mysql -uroot -pS3cretPw9 |",
     "Chris' creds are app / S3cretPw9, password=S3cretPw9",
 ]
+#: PR #3497's review (7862912691) and ruling (7863554347), all in domain.
+REVIEW = [
+    "5' rack unit; redis-cli -a S3cretPw9 ping; password=S3cretPw9",
+    "msg='can't connect' password=S3cretPw9 host=db",
+    "I got the 'can't connect' error so I ran mysql -uroot -pS3cretPw9 prod",
+    "tell 'em to run mysql -uroot -pS3cretPw9 prod",
+    "back in the '90s we ran mysql -uroot -pS3cretPw9 prod",
+    "I logged in as the admins', then ran mysql -h db -u app -pS3cretPw9 shop",
+    'a 27" monitor; then mysql -uroot -pS3cretPw9 prod',
+    "2026-12-19 WARN user=bob' login failed password=S3cretPw9",
+    'psql -c "select 1\nfrom t" password=S3cretPw9\ntell \'em it is fixed',
+    'mysql -uroot -pS3cretPw9" && echo done',
+    "mysql -uroot -pS3cretPw9'",
+    "\x1b[33mWARN\x1b[0m: tell 'em to rotate, password=S3cretPw9",
+    'cmd="mysql -uroot -pS3cretPw9',
+    "echo 'backup starting; mysqldump -uroot -pS3cretPw9 > x.sql",
+    "tell 'em: mysql -uroot '-pS3cretPw9'",
+    "mysql -uroot -e \"use mysql; update user set x='y'\" '-pS3cretPw9'",
+    "['mysql', '-e', 'select \\'x\\'', '-pS3cretPw9']",
+    "subprocess.run(['mysql', '-h', cfg['db']['host'], '-pS3cretPw9'])  # can't",
+    'mysql "x password=S3cretPw9',  # a keyed value is never the class
+    "The error was 'can't resolve host' and password=S3cretPw9 was set",
+    '$ mysql -e "select 1\n> from t" --password=S3cretPw9 db\n$ git commit -m \'wip',
+    '  mysql -uroot -pS3cretPw9"',
+    ('mysql -u root \\"unclosed -pS3cret', 'S3cret'),
+    # The ruling's cut lines (two whole controls), a quote left open before -p.
+    'time=2026-12-19T10:01:02Z level=info bin=mysql args="-uroot -pS3cretPw9 -e select 1 from du',
+    'exec: mysql argv="-h db -uroot -pS3cretPw9 --batch --exec',
+    '2026-12-19 10:01:02 audit: comm="mysql" cmdline="-uroot -pS3cretPw9 shop',
+    '2026-12-19T10:01:02Z INFO exec bin=mysql args="-uroot -pS3cretPw9 --exec sel',
+    '{"binary":"mysql","argv":"-uroot -pS3cretPw9 -e select 1 from dual wh',
+    'app-7d9f app {"exe": "/usr/bin/mysql", "cmdline": "-uroot -pS3cretPw9 --host db --exec',
+    'level=info msg="running mysql" args="-uroot -pS3cretPw9 -e select',
+    'level=info msg="running mysql with -uroot -pS3cretPw9 against db-prod-3 in eu-we',
+    'Dec 19 10:01:02 host app[123]: spawn mysql argv="-uroot -pS3cretPw9 --batch',
+    'time=2026-12-19T10:01:02Z level=info bin=mysql args="-uroot -pS3cretPw9 -e select 1"',
+    '{"binary":"mysql","argv":"-uroot -pS3cretPw9 -e select 1"}',
+    'mysql says "Access denied when I pass -pS3cretPw9',
+    'mysql -uroot -h "db -pS3cretPw9',
+    "mysql -uroot -h 'db -pS3cretPw9",
+    "mysql 'cause -pS3cretPw9",
+    # Look-alikes: a quote before a quoted -p word that no earlier -p word opened.
+    "I ran mysqldump but tell 'em the '-pS3cretPw9' flag is wrong",
+    "try mysql and tell 'em to use '-pS3cretPw9'",
+    "mysql in the '90s took '-pS3cretPw9'",
+    "mysql -uroot 'til it breaks '-pS3cretPw9'",
+    "argv=[tell 'em, mysql, '-pS3cretPw9']",
+    'mysql said "no, then I added "-pS3cretPw9"',
+    "mysql use '-u root and '-pS3cretPw9'",
+    'mysql -h "db -u root "-pS3cretPw9"',
+    "mysqladmin '-pOldPw1 status; mysql -uroot '-pS3cretPw9'",
+]
+EXPRESSIONS = ["mysql -uroot -p$(cat /run/pw)S3cretPw9 db", "mysql -uroot -p{{ .Values.prefix }}S3cretPw9 db",
+               "mysqldump -uroot -p$(vault kv get -field=pw secret/db)S3cretPw9 shop"]  # a -p word's expression
 # fmt: on
-#: The one realistic text still proven out: a quote opens before the value
-#: under every reading (a measurement apostrophe).
-STILL_OUT = "5' rack unit; redis-cli -a S3cretPw9 ping; password=S3cretPw9"
 
 
-@pytest.mark.parametrize("text", OUT_VALUES)
-def test_a_value_no_reading_tokenizes_is_out(text):
+@pytest.mark.parametrize("text", OUT_VALUES + LEFT_OPEN)
+def test_only_a_p_word_glued_shut_is_out(text):
     value = _chars(text, "S3cret")
-    assert domain.out_of_domain(text, value) == value
+    for spans in ([], sp.find_redaction_spans(text, SAN)):
+        out = domain.out_of_domain(text, value, spans)
+        assert out == (value if text in OUT_VALUES else set()), text
 
 
 def test_a_failure_main_already_shows_is_placed_line_wide():
@@ -186,18 +248,39 @@ def test_3488s_findings_are_over_reads():
     assert domain.judge(f2, wide, _chars(f2, "-pS3")).loss == _chars(f2, "-pS3")
 
 
-@pytest.mark.parametrize("row", REALISTIC + [STILL_OUT])
+@pytest.mark.parametrize("row", REALISTIC + REVIEW)
 def test_realistic_text_is_in_domain(row):
     text, secret = row if isinstance(row, tuple) else (row, P)
-    assert domain.in_domain(text, _chars(text, secret)) is (text != STILL_OUT)
+    for spans in ([], sp.find_redaction_spans(text, SAN)):
+        assert domain.in_domain(text, _chars(text, secret), spans), text
+
+
+@pytest.mark.parametrize("text", EXPRESSIONS)
+def test_a_shell_word_runs_to_its_expressions_end(text):
+    spans = sp.find_redaction_spans(text, SAN)
+    judged = domain.judge(text, spans, corpus.covered(spans))
+    assert judged.loss == _chars(text, text[text.index("-p") + 2 : text.rindex(" ")])
+    assert not judged.over_read
+
+
+def test_the_class_only_narrows_the_proof_it_adds_to(monkeypatch):
+    """Out is out under 68a8b9a6a's proof alone (no ``_glued_shut``) on the
+    pins, the realistic rows and the corpus; that proof puts 34 rows out."""
+    rows = [r[0] if isinstance(r, tuple) else r for r in REALISTIC + REVIEW]
+    found = {}
+    for text in OUT_VALUES + LEFT_OPEN + rows + sorted(corpus.corpus_texts()):
+        value = _chars(text, "S3cret") if "S3cret" in text else set()
+        for patterns in (sp.SECRET_PATTERNS, SAN):
+            spans = sp.find_redaction_spans(text, patterns)
+            found[text, patterns is SAN] = corpus.covered(spans) | value, spans
+    ruled = {k: domain.out_of_domain(k[0], *found[k]) for k in found}
+    monkeypatch.setattr(domain, "_glued_shut", lambda t, c, s=(): dict.fromkeys(c))
+    assert all(ruled[k] <= domain.out_of_domain(k[0], *found[k]) for k in found)
+    assert sum(bool(domain.out_of_domain(t, *found[t, True])) for t in rows) == 34
 
 
 #: Corpus texts with a covered or marked character proven out (still absolute).
-CORPUS_OUT = {
-    "password_old='apassword=\"b' c d\"",  # a floor text
-    "'cause it fails: mysql -uroot -pFakeRootPw57",  # #3496's rows
-    "connecting to postgres://app:fake-pw58'@db:5432/shop fails",
-}
+CORPUS_OUT: set = set()
 
 
 def test_every_corpus_text_is_in_domain_or_listed_by_name():
@@ -206,9 +289,9 @@ def test_every_corpus_text_is_in_domain_or_listed_by_name():
     for text in corpus.corpus_texts():
         region = corpus.occurrences(text, marks.get(text, ()))
         for patterns in (sp.SECRET_PATTERNS, SAN):
-            region |= corpus.covered(sp.find_redaction_spans(text, patterns))
-        if not domain.in_domain(text, region):
-            out.add(text)
+            spans = sp.find_redaction_spans(text, patterns)
+            if not domain.in_domain(text, region | corpus.covered(spans), spans):
+                out.add(text)
     assert out == CORPUS_OUT
 
 
@@ -219,14 +302,14 @@ def test_every_pack_runbook_span_is_in_domain():
         text = path.read_text(encoding="utf-8")
         found = sp.find_redaction_spans(text, sp.SECRET_PATTERNS)
         spans += len(found)
-        if not domain.in_domain(text, corpus.covered(found)):
+        if not domain.in_domain(text, corpus.covered(found), found):
             out.append(str(path.relative_to(root)))
     assert spans >= 10 and out == []
 
 
 # --- grammar_bar diff: two groups, exit codes unchanged --------------------------
 
-_OUT = 'mysql -u root "unclosed -pS3cret'
+_OUT = """["mysql", "-p3306", '-pab, "mysqldump",'-pS3cret']"""
 _IN, _IDEM = "mysql -uroot -pS3cretPw9 db", "x=1"
 
 
@@ -273,7 +356,7 @@ def test_diff_prints_two_groups_and_exits_0_on_fuzz_findings(monkeypatch, capsys
     assert "newly failing a replace shape against --base, blocks the PR:" in out
     assert f"        {_IDEM!r} (bare, marker, placeholder)" in out
     assert "out of domain (the class): 2 lost" in out
-    assert f"      out: {_OUT!r} (out 'S3cret'; no reading names a token" in out
+    assert f"      out: {_OUT!r} (out 'S3cret'; no reading names a token, and" in out
     assert f"      out: {_esc(_OUT, 1)!r} (out 'S3cret'; no reading" in out
 
 

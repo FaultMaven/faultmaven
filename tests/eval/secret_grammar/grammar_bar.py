@@ -768,7 +768,8 @@ def _stored(directories: list) -> list:
 def _placed(variant: Variant, spans: list, lost: set) -> Tuple[str, str]:
     """(group, printed line) of a fuzz text's lost value characters, placed
     by ``domain.judge`` with its proof; an escaped variant by its source's
-    characters (``json.dumps`` escapes each alone), never as an over-read."""
+    characters (``json.dumps`` escapes each alone) and its own text, both,
+    never as an over-read."""
     if variant.depth == 0:
         judged = domain.judge(variant.text, spans, lost)
     else:
@@ -777,7 +778,8 @@ def _placed(variant: Variant, spans: list, lost: set) -> Tuple[str, str]:
         ]
         assert len(owners) == len(variant.text), "an escape is not per character"
         source = domain.judge(variant.source, [], {owners[i] for i in lost})
-        out = {i for i in lost if owners[i] in source.out}
+        own = domain.out_of_domain(variant.text, lost, spans)
+        out = {i for i in lost if owners[i] in source.out} & own
         judged = domain.Judged(lost - out, set(), out, source.proof)
     parts = [
         f"{kind} {''.join(variant.text[i] for i in sorted(chars))!r}"

@@ -386,6 +386,15 @@ POSITIVES = [
     Row("'cause it fails: mysql -uroot -pFakeRootPw57", ("FakeRootPw57",), _TXT),
     Row("connecting to postgres://app:" + "fake-pw58'@db:5432/shop fails", ("fake-pw58'",),
         _TXT),
+    # PR #3497's review and ruling: quotes no reader's region pairs, a cut line.
+    Row("I got the 'can't connect' error so I ran mysql -uroot -pFakeRootPw60 prod", ("FakeRootPw60",), _TXT),
+    Row("tell 'em to run mysql -uroot -pFakeRootPw61 prod first", ("FakeRootPw61",), _TXT),
+    Row('mysql -uroot -pFakeRootPw62" && echo done', ("FakeRootPw62",), _SH),
+    Row("\x1b[33mWARN\x1b[0m: tell 'em to rotate, password=fake-pass-63", ("fake-pass-63",), "terminal capture"),
+    Row('$ mysql -e "select 1\n> from t" --password=FakeRootPw64 db\n' "$ git commit -m 'wip", ("FakeRootPw64",), "terminal capture"),
+    Row("2026-12-19 WARN user=bob' login failed password=fake-pass-65", ("fake-pass-65",), "plain-text log"),
+    Row("time=2026-12-19T10:01:02Z level=info bin=mysql args=" + Q + "-uroot -pFakeRootPw66 -e select 1 from du", ("FakeRootPw66",), _LF),
+    Row("api-1  | level=info bin=mysql args=" + Q + "-uroot -pFakeRootPw67 -e sel", ("FakeRootPw67",), "docker compose logs"),
 ]
 
 # fmt: on
