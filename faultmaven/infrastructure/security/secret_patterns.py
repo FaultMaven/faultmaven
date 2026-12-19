@@ -2507,7 +2507,8 @@ def find_redaction_spans(
     An added key that only a view would reopen is not read. A join that grew
     the spans, the added families' or the views', is read to its fixed point
     (``_settled``, #3494): what the rest and each added family read in the
-    text masked by the spans is joined, until the spans stop changing.
+    text masked by the spans is joined, read until the spans stop changing,
+    at most eight rounds (``_MAX_MASKED_ROUNDS``).
 
     A command line with an unpaired quote has two parses (#3355). The
     reading above tries each strict reader's open twin (``_open_twin``) where
