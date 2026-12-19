@@ -2527,7 +2527,8 @@ def find_redaction_spans(
     reading: the argument-list rule's in the YAML block lists and the JSON
     arrays of strings written over lines (#3180), and the set's own in the
     sibling name/value pairs (#3274), each read as ``<key>: <value>`` written
-    directly is.
+    directly is, in the raw text and at each decoded level of a wider finder,
+    which opens a literal on an escaped line break too (``_levels``, #3471).
     """
     with decoding_kept():
         sets = _open_sets(patterns)
@@ -2899,22 +2900,103 @@ def _merged(regions: List[Any], at: int) -> List[List[int]]:
 
 
 def _view_readers(
-    text: str, patterns: Sequence[RedactionPattern], masked: str
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    masked: str,
+    spans: Optional[List[RedactionSpan]] = None,
 ) -> List[Any]:
     """Each reading of views outside the main one (``_viewed``), for
     ``text``: its regions, the characters it reads in ``text``, and its read
     (``text``, the source it reads, the regions, ``twice``). The pairs
     ``masked`` (``text`` masked by the reading's spans) opens and ``text``
     does not are read too, as a second pass finds them (#3494): a mark
-    standing for the span a ``name`` is glued to."""
+    standing for the span a ``name`` is glued to. Given the ``spans``, the
+    views of each decoded level are one more reading (``_levels``, #3471),
+    whose characters are its first level's literals."""
     lists, pairs = _list_regions(text, patterns), _pair_regions(text)
     opened = _opened_pairs(masked, pairs) if masked != text else []
     reads = functools.partial(_pair_reads, patterns)
+    levels = _levels(text, patterns, spans) if spans is not None else []
     return [  # each value character read once, however many pairs share it
         (lists, [item for region in lists for item in region], _list_reads),
         (pairs, _merged(pairs, 4), reads),
         (opened, _merged(opened, 4), reads),
+        (levels, [p[1:3] for p in levels[0][2]] if levels else [], _level_reads),
     ]
+
+
+def _view_levels(text: str) -> Iterator[Tuple[str, List[int], List["_Piece"]]]:
+    """``text``'s decodings for the views (``_decoded`` on ``_VIEW_OPENS``),
+    each of the one before, ``_DECODED_LEVELS`` deep at most: a list or a
+    pair needs lines, and a serializer writes a string's line breaks as
+    ``\\n``, so a level opens on an escaped quote or an escaped line break."""
+    for _level in range(_DECODED_LEVELS):
+        if '\\"' not in text and "\\n" not in text:
+            return
+        decoding = _decoded(text, _VIEW_OPENS)
+        yield decoding
+        text = decoding[0]
+
+
+def _levels(
+    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
+) -> List[Any]:
+    """Each decoded level of ``text`` (``_view_levels``) down to the last
+    one holding a view: its decoding, its text masked by ``spans`` in its own
+    coordinates (``_into``) as a second pass decodes it, and its views read
+    as the raw text's are (``_view_readers``)."""
+    levels: List[Any] = []
+    for decoded, starts, pieces in _view_levels(text):
+        spans = _into(spans, starts, pieces)
+        masked = _masked(decoded, spans)
+        readers = _view_readers(decoded, patterns, masked)
+        levels.append((decoded, starts, pieces, masked, readers))
+    while levels and not any(regions for regions, _, _ in levels[-1][4]):
+        levels.pop()
+    return levels
+
+
+def _into(
+    spans: List[RedactionSpan], starts: List[int], pieces: List["_Piece"]
+) -> List[RedactionSpan]:
+    """Each of ``spans`` (raw, in order) in the decoded text of ``pieces``,
+    split where literals join: the inverse of ``_mapped``, an escape a span
+    touches decoded whole; two touching one escape become one."""
+    ends, found = [piece[2] for piece in pieces], []
+    for n, span in enumerate(spans):
+        index = bisect.bisect_right(ends, span.start)
+        while index < len(pieces) and pieces[index][1] < span.end:
+            body, first, last, plain = pieces[index]
+            a = starts[index] + (max(span.start - first, 0) if plain else 0)
+            b = starts[index] + (min(span.end, last) - first if plain else len(body))
+            index += 1
+            if plain is not None and found and a <= found[-1][1] - (found[-1][2] != n):
+                found[-1][1] = max(b, found[-1][1])
+            elif plain is not None:
+                found.append([a, b, n])
+    return [RedactionSpan(a, b, spans[n].entity_type) for a, b, n in found]
+
+
+def _level_reads(
+    text: str, source: str, levels: List[Any], twice: Callable[[], bool]
+) -> Optional[List[RedactionSpan]]:
+    """What the views of each of ``levels`` (``_levels``) read in it, and,
+    where ``source`` is ``text`` masked, in its masked text where that masks
+    what a view reads, as ``_viewed`` reads the raw text: spans of ``text``,
+    each level's mapped to the one above it (``_mapped``), deepest first;
+    None where ``twice`` refuses."""
+    carried: List[RedactionSpan] = []
+    for decoded, starts, pieces, masked, readers in levels[::-1]:
+        found: List[RedactionSpan] = []
+        for regions, reads, reader in readers:
+            raw = source is text
+            if regions and (raw or any(masked[a:b] != decoded[a:b] for a, b in reads)):
+                got = reader(decoded, decoded if raw else masked, regions, twice)
+                if got is None:
+                    return None
+                found += got
+        carried = _mapped(found + carried, starts, pieces)
+    return carried
 
 
 def _opened_pairs(source: str, pairs: List[_Pair]) -> List[_Pair]:
@@ -2975,7 +3057,7 @@ def _viewed(
 
     found: List[RedactionSpan] = []
     masked = _masked(text, spans) if spans else text
-    for regions, reads, reader in _view_readers(text, patterns, masked):
+    for regions, reads, reader in _view_readers(text, patterns, masked, spans):
         if not regions:
             continue
         got = read(reader, text, regions)
@@ -3614,6 +3696,8 @@ def _whole_lines(
 #: How many levels of JSON string literals the decoded reading opens: a log
 #: line holding JSON that holds JSON is two. Past them a text is read raw.
 _DECODED_LEVELS = 4
+#: The escaped letters that open a literal for the views (``_view_levels``).
+_VIEW_OPENS = '"n'
 #: What the literal scanner stops at: a quote, a backslash, a newline.
 _LITERAL_MARK = _Deferred(r'["\\\n]', 0)
 #: A JSON ``\\u`` escape: a surrogate pair, or one code unit.
@@ -3636,13 +3720,15 @@ _BETWEEN = "\n\n-----\n\n"
 _Piece = Tuple[str, int, int, Optional[bool]]
 
 
-def _literals(text: str) -> List[Tuple[int, int]]:
-    """``(start, end)`` of each run between quotes holding an escaped quote:
-    the body of a JSON string literal holding JSON, in one phase or the
-    other. A run with only other escapes (sed's ``\\/``, ``\\n``, a Windows
-    path) holds no JSON, and is left to the raw reading. A window can start
-    inside a literal, so a line is read in both: starting outside a
-    literal, its bodies are every other run, and starting inside, the rest.
+def _literals(text: str, opens: str = '"') -> List[Tuple[int, int]]:
+    """``(start, end)`` of each run between quotes holding an escape of a
+    letter of ``opens``, by default an escaped quote: the body of a JSON
+    string literal holding JSON, in one phase or the other. A run with only
+    other escapes (sed's ``\\/``, ``\\n``, a Windows path) holds no JSON, and
+    is left to the raw reading; the views open one holding ``\\n`` too
+    (``_VIEW_OPENS``). A window can start inside a literal, so a line is
+    read in both: starting outside a literal, its bodies are every other
+    run, and starting inside, the rest.
     A backslash escapes what follows it, and a newline ends a literal, as
     none holds one; a ``\\`` before a newline is no part of it. One
     non-backtracking character-class scan (``_LITERAL_MARK``), so an
@@ -3655,7 +3741,7 @@ def _literals(text: str) -> List[Tuple[int, int]]:
             continue
         after = text[at + 1 : at + 2]
         if text[at] == "\\" and after != "\n":
-            quoted, skip = quoted or after == '"', at + 2
+            quoted, skip = quoted or after != "" and after in opens, at + 2
             continue
         if quoted:  # a quote, a newline, or `\` before one ends the run
             found.append((begin, at))
@@ -3680,21 +3766,21 @@ def decoding_kept() -> Iterator[None]:
         _KEPT.texts = outer
 
 
-def _decoded(text: str) -> Tuple[str, List[int], List[_Piece]]:
-    """``_decoding(text)``, once per text within ``decoding_kept``."""
+def _decoded(text: str, opens: str = '"') -> Tuple[str, List[int], List[_Piece]]:
+    """``_decoding(text, opens)``, once per text within ``decoding_kept``."""
     kept = getattr(_KEPT, "texts", None)
     if kept is None:
-        return _decoding(text)
-    if text not in kept:
-        kept[text] = _decoding(text)
-    return kept[text]
+        return _decoding(text, opens)
+    if (opens, text) not in kept:
+        kept[opens, text] = _decoding(text, opens)
+    return kept[opens, text]
 
 
-def _decoding(text: str) -> Tuple[str, List[int], List[_Piece]]:
+def _decoding(text: str, opens: str = '"') -> Tuple[str, List[int], List[_Piece]]:
     """The literals ``_literals`` finds, each decoded (``_decode``), joined by
     ``_BETWEEN``; the decoded start of each piece; and the pieces."""
     pieces: List[_Piece] = []
-    for start, end in _literals(text):
+    for start, end in _literals(text, opens):
         if pieces:
             pieces.append((_BETWEEN, start, start, None))
         _decode(text, start, end, pieces)
@@ -3771,12 +3857,14 @@ def read_units(text: str) -> int:
     item of a list over lines (``_list_regions``) adds twice the sum of its
     content's length and 4 to the text's count, and a text holding a sibling
     name/value pair (``_pair_regions``) twice its pair view's count, and so
-    for the pairs a mark could open (``_view_units``, #3494); the masked
+    for the pairs a mark could open (``_view_units``, #3494), and so for each
+    decoded level the views read (``_view_levels``, #3471), under the raw
+    text's multiplier, which bounds each level's own; the masked
     rounds that read a join to its fixed point (``_settled``, #3494) are
     charged nothing more, as ``_settle``'s are. The nesting levels then
     multiply it all."""
     units = len(text) * (3 if _may_swallow(text) else 1)
-    units += 2 * _view_units(text)
+    units += 2 * sum(map(_view_units, [text, *(d[0] for d in _view_levels(text))]))
     if '\\"' not in text:
         return units
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1

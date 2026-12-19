@@ -408,7 +408,7 @@ def test_decoding_kept_keeps_an_open_cache(monkeypatch):
     text, decoded = _wrap(_SWALLOWED, 3), []
     decoding = secret_patterns._decoding
     monkeypatch.setattr(
-        secret_patterns, "_decoding", lambda t: decoded.append(t) or decoding(t)
+        secret_patterns, "_decoding", lambda *a: decoded.append(a) or decoding(*a)
     )
     with secret_patterns.decoding_kept():
         find_redaction_spans(text, SECRET_PATTERNS)

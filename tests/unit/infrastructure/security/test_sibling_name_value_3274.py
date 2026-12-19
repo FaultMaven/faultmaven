@@ -110,19 +110,30 @@ LIMITS = {
         ("- key: DB_PASSWORD\n  value: s3cr3t-key\n", "s3cr3t-key"),
         ('E(name="DB_PASSWORD", value="s3cr3t-kw")', "s3cr3t-kw"),
     ],
-    "a pair inside an encoded string whose line breaks are escapes (#3471)": [
+    "a decoded level deeper than four (_DECODED_LEVELS)": [
         (
-            json.dumps(
-                {"data": {"values.yaml": "env:\n- name: DB_PASSWORD\n  value: yj-8\n"}}
+            "log: "
+            + json.dumps(
+                json.dumps(
+                    json.dumps(json.dumps(json.dumps('name="API_KEY"\nvalue="d5"')))
+                )
             ),
-            "yj-8",
+            "d5",
         )
     ],
-    'deeper escape levels than \\"': [
+    "split across log records or behind a per-line prefix (#3514)": [
         (
-            "log: " + json.dumps(json.dumps('{"name": "API_KEY", "value": "deep-9"}')),
-            "deep-9",
-        )
+            json.dumps({"a": "- name: DB_PASSWORD\n", "b": "  value: split-1\n"}),
+            "split-1",
+        ),
+        (
+            '{"log":"    - name: DB_PASSWORD\\n"}\n{"log":"      value: rec-2\\n"}\n',
+            "rec-2",
+        ),
+        (
+            "2026-12-19T10:00:00Z - name: DB_PASSWORD\n2026-12-19T10:00:01Z   value: pfx-3\n",
+            "pfx-3",
+        ),
     ],
 }
 
@@ -560,18 +571,17 @@ def test_pairs_are_idempotent_only_add_and_read_gated_as_ungated(monkeypatch):
 def test_read_units_charges_the_pair_view_twice(monkeypatch):
     """The charge ``read_units``' docstring states for the pairs: their view,
     counted as a text is, for the raw and the masked reading, at the text's
-    nesting levels."""
+    nesting levels, and so at each decoded level the views read (#3471)."""
     texts = [text for text, _ in POSITIVES]
     charged = 0
     for text in texts:
-        view, marks = secret_patterns._pair_view(
-            text, text, secret_patterns._pair_regions(text)
-        )
-        pairs = (
-            2 * len(view) * (3 if secret_patterns._may_swallow(view) else 1)
-            if marks
-            else 0
-        )
+        pairs = 0
+        for level in [text, *(d[0] for d in secret_patterns._view_levels(text))]:
+            view, marks = secret_patterns._pair_view(
+                level, level, secret_patterns._pair_regions(level)
+            )
+            swallow = secret_patterns._may_swallow(view)
+            pairs += 2 * len(view) * (3 if swallow else 1) if marks else 0
         base = len(text) * (3 if secret_patterns._may_swallow(text) else 1)
         with monkeypatch.context() as patched:
             patched.setattr(secret_patterns, "_pair_regions", lambda *_: [])

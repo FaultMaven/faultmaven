@@ -93,6 +93,12 @@ POSITIVES = [
     ('args:\n  - mysql\n  - "-p3306"\n  - "-pS3cret"', ["S3cret"]),
     ('[\n  "mysql",\n  "-p3306",\n  "-pS3cret"\n]', ["S3cret"]),
     ('[\n  "mysql",\n  "-p${PW}",\n  "-pS3cret"\n]', ["S3cret"]),
+    # Inside a JSON string, at a decoded level (#3471)
+    ('{"x": "- mysql\\n- -pS3cret"}', ["S3cret"]),
+    (
+        '{"config.json": "{\\n  \\"cmd\\": [\\n    \\"mysql\\",\\n    \\"-pS3cret\\"\\n  ]\\n}"}',
+        ["S3cret"],
+    ),
 ]
 COSTS = [
     # Limit: a command split over `command:` and `args:`
@@ -105,12 +111,9 @@ COSTS = [
     ("- mysql\n\n- -pS3cret", []),
     # Limit: a block-scalar or flow item, or a bare dash, between
     ("- mysql\n- [x]\n- -pS3cret", []),
-    # Limit: a list over lines inside a JSON string
-    ('{"x": "- mysql\\n- -pS3cret"}', []),
-    (
-        '{"config.json": "{\\n  \\"cmd\\": [\\n    \\"mysql\\",\\n    \\"-pS3cret\\"\\n  ]\\n}"}',
-        [],
-    ),
+    # Limit: a list split across log records or behind a per-line prefix (#3514)
+    ('{"log":"- mysql\\n"}\n{"log":"- -pS3cret\\n"}\n', []),
+    ("2026-12-19T10:00:00Z - mysql\n2026-12-19T10:00:01Z - -pS3cret\n", []),
     # Limit: bare argument lines, one to a line
     ("    Command:\n      mysql\n      -uroot\n      -pS3cret\n", []),
     # Limit: an item behind a prefix, such as a diff's or a plan's `+`
@@ -247,7 +250,12 @@ def test_read_units_charges_each_item_of_a_list_over_lines(monkeypatch):
     texts += [text + ' x=\\"y\\"' for text in texts]
     charged = 0
     for text in texts:
-        regions = secret_patterns._list_regions(text, ARGUMENT_LIST_PATTERNS)
+        levels = [text, *(d[0] for d in secret_patterns._view_levels(text))]
+        regions = [
+            region
+            for level in levels
+            for region in secret_patterns._list_regions(level, ARGUMENT_LIST_PATTERNS)
+        ]
         items = 2 * sum(b - a + 4 for region in regions for a, b in region)
         base = len(text) * (3 if secret_patterns._may_swallow(text) else 1)
         with_lists = secret_patterns.read_units(text)

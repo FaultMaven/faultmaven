@@ -57,7 +57,7 @@ READ = [
     ('REDISCLI_AUTH="x9 Secret" redis-cli ping', "x9 Secret", 3),  # pragma: allowlist secret
     ('test: ["CMD-SHELL", "REDISCLI_AUTH=x9Secret redis-cli ping"]', "x9Secret", 3),  # pragma: allowlist secret
     ("MY_REDISCLI_AUTH=x9Secret", "x9Secret", 3),  # pragma: allowlist secret
-    ("- name: REDISCLI_AUTH\n  value: x9Secret", "x9Secret", 1),  # pragma: allowlist secret
+    ("- name: REDISCLI_AUTH\n  value: x9Secret", "x9Secret", 2),  # pragma: allowlist secret
     ('{"name": "REDISCLI_AUTH", "value": "x9Secret"}', "x9Secret", 2),  # pragma: allowlist secret
     ("export REDIS_AUTH=x9Secret", "x9Secret", 3),  # pragma: allowlist secret
     ("REDIS_AUTH: x9Secret", "x9Secret", 3),  # pragma: allowlist secret
@@ -119,7 +119,7 @@ def test_a_key_ending_in_auth_off_the_list_stays_clear(text, depth, patterns):
 #: The family's limits, as they read: the key is read as a `PASSWORD` key
 #: is, so each stays clear as its `DB_PASSWORD` twin does.
 LIMITS = [
-    ("- name: REDISCLI_AUTH\n  value: x9Secret", (1, 2)),  # pragma: allowlist secret
+    ("- name: REDISCLI_AUTH\n  value: x9Secret", (2,)),  # pragma: allowlist secret
     ("ENV REDISCLI_AUTH x9Secret", (0, 1, 2)),  # pragma: allowlist secret
     ("setenv REDISCLI_AUTH x9Secret", (0, 1, 2)),  # pragma: allowlist secret
 ]
