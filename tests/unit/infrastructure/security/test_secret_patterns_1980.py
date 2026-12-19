@@ -2961,6 +2961,20 @@ _HOSTILE = {
         512,
         0,
     ),
+    # #3472: a pair-and-list line that takes all three of the views'
+    # readings (``_VIEW_READINGS``), over lines.
+    "pairs-three-readings": (
+        lambda n: "\n".join(
+            [
+                "({name: API_KEY, value: 'password=k.e.y. user=a password=(x)'},"
+                '{"MYSQL_PWD": "mysql -pq\'z\' user=a password=z}}"},'
+                'f(name="DB_PASSWORD" value="Bearer hunter2)")"})'
+            ]
+            * n
+        ),
+        16,
+        1,
+    ),
     # #3180: the lists over lines (``_list_regions``).
     "list-block-items": (lambda n: "- mysql\n" + "- -pA\n" * n, 64, 1),
     "list-block-masked-items": (

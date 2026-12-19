@@ -243,7 +243,9 @@ def test_read_units_charges_each_item_of_a_list_over_lines(monkeypatch):
     charged = 0
     for text in texts:
         regions = secret_patterns._list_regions(text, ARGUMENT_LIST_PATTERNS)
-        items = 2 * sum(b - a + 4 for region in regions for a, b in region)
+        items = secret_patterns._VIEW_READINGS * sum(
+            b - a + 4 for region in regions for a, b in region
+        )
         base = len(text) * (3 if secret_patterns._may_swallow(text) else 1)
         with_lists = secret_patterns.read_units(text)
         with monkeypatch.context() as patched:
@@ -422,7 +424,7 @@ def test_a_nested_read_maps_only_to_the_items_it_touches(forced, values, monkeyp
     assert [text[s.start : s.end] for s in real(text, SECRET_PATTERNS)] == values
 
 
-# --- one pass, at any length ------------------------------------------------------
+# --- at most _VIEW_READINGS readings, at any length -----------------------------
 
 
 @pytest.mark.parametrize(
@@ -433,7 +435,9 @@ def test_a_nested_read_maps_only_to_the_items_it_touches(forced, values, monkeyp
         "- mysql\n- -pS3cret\n\n" * 2000,
     ],
 )
-def test_two_thousand_items_are_read_in_one_pass(text, monkeypatch):
+def test_two_thousand_items_are_read_in_at_most_the_view_readings(text, monkeypatch):
+    """The list view is read whole each time ``_viewed`` reads, at most
+    ``_VIEW_READINGS`` times, never once per item."""
     reads, real = [], secret_patterns.find_redaction_spans
 
     def counted(text, patterns, twice=None):
@@ -443,7 +447,7 @@ def test_two_thousand_items_are_read_in_one_pass(text, monkeypatch):
     monkeypatch.setattr(secret_patterns, "find_redaction_spans", counted)
     spans = real(text, SECRET_PATTERNS)
     assert [text[s.start : s.end] for s in spans] == ["S3cret"] * text.count("S3cret")
-    assert reads.count(True) == 1
+    assert 1 <= reads.count(True) <= secret_patterns._VIEW_READINGS
 
 
 # --- parity with the config extractor --------------------------------------------

@@ -24,7 +24,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     redact_spans,
 )
 from faultmaven.modules.knowledge.domain.services import runbook_validator
-from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
+from tests.unit.infrastructure.security.grammar_corpus import covered, failing_shapes
 
 SETS = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}
 GHP = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"  # assembled for the scanners
@@ -209,6 +209,12 @@ GLUED = [
     '[{"name": "PASSWORD_LENGTH", "value": "postgres://u:pw@h/d mysql -pS3cret"},'
     'E(name="LOG_LEVEL", value="postgres://u:pw@h/d x"),{"name": "web", "value": null}]',
 ]
+#: Each ``GLUED`` row with its pairs written directly, as the pair view reads.
+GLUED_DIRECT = [
+    '[{"DB_PASSWORD": "user=a password=x9"}, {"name": "LOG_LEVEL", "value": "debug"}]',
+    '[{"PASSWORD_LENGTH": "postgres://u:pw@h/d mysql -pS3cret"},'
+    'E(LOG_LEVEL="postgres://u:pw@h/d x"),{"name": "web", "value": null}]',
+]
 
 #: The plan's probe, each row ``<K>: <V>``; the last three are over-redaction
 #: equal to the direct spelling, never special-cased.
@@ -269,11 +275,23 @@ def test_the_kubectl_pair_reads_as_its_direct_spelling(k, v, name):
 
 
 @pytest.mark.parametrize("name", sorted(SETS))
-def test_a_glued_pair_line_is_covered_past_its_value_3472(name):
-    over, passes = GLUED
-    assert _read(over, SETS[name])[0][0].startswith('"user=a password=x9"},')
-    assert "mysql -pS3cret" in _read(passes, SETS[name])[0][0]
-    assert failing_shapes(passes, SETS[name], redact_spans) != []
+def test_a_glued_pair_line_reads_as_its_direct_spelling_3472(name):
+    """A bare run through a value's closing quote no longer carries the
+    view's read on (``_released``), and the views read to a fixed point, so
+    one pass settles the glued line; depths 1 and 2 are in
+    ``test_view_fixed_point_3472.py``."""
+    over, glued = GLUED
+    for text in (over, GLUED_DIRECT[0]):
+        assert [read for read, _ in _read(text, SETS[name])] == ["user=a password=x9"]
+    assert [read for read, _ in _read(glued, SETS[name])] == [
+        '"postgres://u:pw@h/d mysql -pS3cret"},E(name="LOG_LEVEL", value="'
+        "postgres://u:pw@h/d"
+    ]
+    assert [read for read, _ in _read(GLUED_DIRECT[1], SETS[name])] == [
+        '"postgres://u:pw@h/d mysql -pS3cret"},E(LOG_LEVEL="postgres://u:pw@h/d'
+    ]
+    for text in GLUED:
+        assert failing_shapes(text, SETS[name], redact_spans) == []
 
 
 #: Pairs inside another pair's value or block, each ``{vN}`` a ``value``
@@ -413,9 +431,10 @@ def test_a_list_read_stands_whole_where_a_raw_span_starts_with_it():
         assert failing_shapes(text, patterns, redact_spans) == []
 
 
-def test_a_span_touching_a_value_is_clipped_to_it(monkeypatch):
-    """A view's span from the key word to the end of the text is read as the
-    value characters it touches, the key and the next line never."""
+def test_a_view_span_maps_back_whole(monkeypatch):
+    """A view's span from the key word to the end of the text maps back whole
+    (#3474), past the value and onto the next line; the key word never starts
+    it."""
     text, real = (
         '{"name": "API_KEY", "value": "abc"}, x\nnext: line',
         find_redaction_spans,
@@ -427,7 +446,7 @@ def test_a_span_touching_a_value_is_clipped_to_it(monkeypatch):
         return [RedactionSpan(view.index("API_KEY", 12), len(view), "API_KEY")]
 
     monkeypatch.setattr(secret_patterns, "find_redaction_spans", forcing)
-    assert _read(text, SECRET_PATTERNS) == [('"abc"}, x', "API_KEY")]
+    assert _read(text, SECRET_PATTERNS) == [('": "abc"}, x\nnext: line', "API_KEY")]
 
 
 @pytest.mark.parametrize("grant", [True, False])
@@ -522,18 +541,15 @@ _GATED_SETS = (
 )
 
 
-def _unsettled(text: str, patterns) -> bool:
-    """Not idempotent, where its direct spelling (the pair view) is: #3472's
-    glued line (``GLUED``); the fuzz draws none, and excuses none."""
-    view = secret_patterns._pair_view(text, text, secret_patterns._pair_regions(text))
-    return bool(failing_shapes(text, patterns, redact_spans)) and not failing_shapes(
-        view[0], patterns, redact_spans
-    )
+#: What the views may leave clear of main's reading: one closing quote and
+#: closing punctuation past a view's read of a value (``_released``, #3472).
+_CLOSERS = set("\"',;.)]}")
 
 
 def test_pairs_are_idempotent_only_add_and_read_gated_as_ungated(monkeypatch):
     """Over single pairs, and lines of pairs of mixed spellings, compact or
-    not; idempotent where the direct spelling is (main's own is not always)."""
+    not: every character main covers stays covered, but closers past a view
+    read."""
     faults, read = [], 0
     for text in _fuzzed("3274-pairs", 250) + [text for text, _ in POSITIVES]:
         for patterns in _GATED_SETS:
@@ -547,20 +563,17 @@ def test_pairs_are_idempotent_only_add_and_read_gated_as_ungated(monkeypatch):
             if (
                 ungated != spans
                 or (spans and not may_match(text, patterns))
-                or not all(
-                    any(s.start <= m.start and m.end <= s.end for s in spans)
-                    for m in main
-                )
-                or (len(patterns) > 9 and _unsettled(text, patterns))
+                or not {text[i] for i in covered(main) - covered(spans)} <= _CLOSERS
+                or (len(patterns) > 9 and failing_shapes(text, patterns, redact_spans))
             ):
                 faults.append(text)
     assert faults == [] and read > 100, faults[:3]
 
 
-def test_read_units_charges_the_pair_view_twice(monkeypatch):
+def test_read_units_charges_the_pair_view_each_reading(monkeypatch):
     """The charge ``read_units``' docstring states for the pairs: their view,
-    counted as a text is, for the raw and the masked reading, at the text's
-    nesting levels."""
+    counted as a text is, for each of ``_viewed``'s ``_VIEW_READINGS``
+    readings, at the text's nesting levels."""
     texts = [text for text, _ in POSITIVES]
     charged = 0
     for text in texts:
@@ -568,7 +581,9 @@ def test_read_units_charges_the_pair_view_twice(monkeypatch):
             text, text, secret_patterns._pair_regions(text)
         )
         pairs = (
-            2 * len(view) * (3 if secret_patterns._may_swallow(view) else 1)
+            secret_patterns._VIEW_READINGS
+            * len(view)
+            * (3 if secret_patterns._may_swallow(view) else 1)
             if marks
             else 0
         )
@@ -635,45 +650,46 @@ _ESCAPED = (
 )
 _DEEP_READ = [("secret-deep-1\n      secret-deep-2", "API_KEY")]
 
-#: #3474: what a pair's reading covers outside its own value is kept where it
-#: lies in another gated pair's value or block, so it can depend on that
-#: pair's name. Each row's reading, by set.
+#: #3474: a pair's reading maps back whole wherever it lies, so what it covers
+#: is the same under any enclosing pair's name (``{k}``), and gated reads as
+#: ungated. Each row's template, and its reading by set.
 ENCLOSED = [
-    (_DEEP_JSON.format(k="LOG_LEVEL"), {"secret": [], "sanitizer": []}),
-    (_DEEP_JSON.format(k="TOKEN_TTL"), {"secret": _DEEP_READ, "sanitizer": _DEEP_READ}),
+    (_DEEP_JSON, {"secret": _DEEP_READ, "sanitizer": _DEEP_READ}),
     (
-        _ESCAPED.format(k="TOKEN_TTL"),
+        _ESCAPED,
         {
             "secret": [("10.0.0.5,", "API_KEY")],
             "sanitizer": [(_ESCAPED.format(k="").split("|\n")[1], "IP_ADDRESS")],
         },
     ),
-    (
-        _ESCAPED.format(k="LOG_LEVEL"),
-        {
-            "secret": [("10.0.0.5,", "API_KEY")],
-            "sanitizer": [('\\"10.0.0.5,\\"}]}"', "IP_ADDRESS")],
-        },
-    ),
     (  # a later attribution by position would leave the second line clear
-        '- name: DB_PASSWORD\n  value: | # {"name": "TOKEN_TTL", "value":\n'
+        '- name: DB_PASSWORD\n  value: | # {{"name": "TOKEN_TTL", "value":\n'
         "    line-one-secret\n    line-two-secret",
         {name: [("line-one-secret\n    line-two-secret", "PASSWORD")] for name in SETS},
     ),
 ]
+_ENCLOSING = ("LOG_LEVEL", "TOKEN_TTL")
 
 
-@pytest.mark.parametrize("text, reads", ENCLOSED)
+@pytest.mark.parametrize("template, reads", ENCLOSED)
 @pytest.mark.parametrize("name", sorted(SETS))
-def test_a_read_outside_its_value_is_kept_in_an_enclosing_value_3474(text, reads, name):
-    assert _read(text, SETS[name]) == reads[name]
-    assert failing_shapes(text, SETS[name], redact_spans) == []
+def test_a_read_is_the_same_under_any_enclosing_name_3474(
+    template, reads, name, monkeypatch
+):
+    for k in _ENCLOSING:
+        text = template.format(k=k)
+        assert _read(text, SETS[name]) == reads[name], k
+        with monkeypatch.context() as patched:
+            patched.setattr(secret_patterns, "_PAIR_GATE", re.compile(""))
+            assert _read(text, SETS[name]) == reads[name], k
+        assert failing_shapes(text, SETS[name], redact_spans) == []
 
 
-def test_gated_coverage_is_within_ungated_on_nested_texts(monkeypatch):
-    """The gate can narrow what an enclosing value keeps (#3474), never widen
-    it."""
-    texts = [text for text, _ in ENCLOSED] + [
+def test_gated_coverage_is_ungated_on_nested_texts(monkeypatch):
+    """A pair's reading maps back whole, so the gate never changes what an
+    enclosing value holds (#3474)."""
+    texts = [template.format(k=k) for template, _ in ENCLOSED for k in _ENCLOSING]
+    texts += [
         template.format(**{f"v{i}": "value" for i in range(len(keys))})
         for template, keys in NESTED
     ]
@@ -683,7 +699,7 @@ def test_gated_coverage_is_within_ungated_on_nested_texts(monkeypatch):
             gated = _covered(text, patterns, 0, len(text))
             with monkeypatch.context() as patched:
                 patched.setattr(secret_patterns, "_PAIR_GATE", re.compile(""))
-                assert gated <= _covered(text, patterns, 0, len(text)), text
+                assert gated == _covered(text, patterns, 0, len(text)), text
 
 
 #: A pair after another on one line, the line a JSON string's escaped list.
@@ -694,15 +710,14 @@ _SIBLING = json.dumps(
 )
 
 
-def test_a_later_sibling_on_a_line_is_inside_the_limit_3474(monkeypatch):
+def test_a_later_sibling_on_a_line_reads_gated_as_ungated_3474(monkeypatch):
     """A later pair on a line lies inside the earlier pair's value, which runs
-    to the line's end, so there gated can read less than ungated (#3474);
-    its own value is covered either way."""
+    to the line's end; mapped back whole, its reading is the same gated or
+    not (#3474)."""
     gated = _read(_SIBLING, SANITIZER_PATTERNS)
     with monkeypatch.context() as patched:
         patched.setattr(secret_patterns, "_PAIR_GATE", re.compile(""))
         ungated = _read(_SIBLING, SANITIZER_PATTERNS)
 
-    assert gated == [(_SIBLING[_SIBLING.index('\\"10.0.0.5,') :], "IP_ADDRESS")]
-    assert ungated == [(_SIBLING[_SIBLING.index('\\"x\\"') :], "IP_ADDRESS")]
+    assert gated == ungated == [(_SIBLING, "IP_ADDRESS")]
     assert failing_shapes(_SIBLING, SANITIZER_PATTERNS, redact_spans) == []
