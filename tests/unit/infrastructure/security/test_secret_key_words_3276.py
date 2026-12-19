@@ -331,23 +331,23 @@ def _families(table) -> dict:
 
 def _rebuilt_sets(full: dict, cut: dict) -> list:
     """Both text sets with each family's six patterns swapped for its
-    rebuild in place, a dropped family removed and a new one appended."""
+    rebuild in place, a dropped family removed and a new one appended. An
+    added family is marked with its place in its table (#3494)."""
+    place = {id(t): {at: n for n, at in enumerate(t, 1)} for t in (full, cut)}
 
-    def keyed(entry):
-        (family, descriptive), words = entry
+    def keyed(table, at):
+        (family, descriptive), words = table[at]
         return secret_patterns._keyed(
             family.entity_type, "|".join(words), family.triggers,
             secret_patterns._TEXT_GUARDS[family.guard],
-            descriptive, family.added,
+            descriptive, place[id(table)][at] if family.added else 0,
         )  # fmt: skip
 
     swap: dict = {}
-    for at, entry in full.items():
-        old = keyed(entry)
-        swap.update(zip(old, keyed(cut[at]) if at in cut else (None,) * len(old)))
-    added = tuple(
-        p for at, entry in cut.items() if at not in full for p in keyed(entry)
-    )
+    for at in full:
+        old = keyed(full, at)
+        swap.update(zip(old, keyed(cut, at) if at in cut else (None,) * len(old)))
+    added = tuple(p for at in cut if at not in full for p in keyed(cut, at))
     return [
         tuple(q for q in (swap.get(p, p) for p in patterns) if q is not None) + added
         for patterns in (SECRET_PATTERNS, SANITIZER_PATTERNS)

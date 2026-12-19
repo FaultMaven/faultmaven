@@ -103,6 +103,8 @@ class RedactionPattern:
     ``added`` marks a family the word table adds (``TextFamily.added``,
     #3276): no reading of the rest scans it, and ``find_redaction_spans``
     joins what it reads last (``_added``). Compiled at its first use too.
+    It is the family's place in the table (``text_families``, from 1; 0 for
+    none), so each added family is joined in turn, in table order (#3494).
 
     ``prefix`` and ``parts`` state where a shape's credential lies in its
     span, for the runbook gate (#3296 G2a), which judges only that part:
@@ -128,7 +130,7 @@ class RedactionPattern:
     then: Optional["re.Pattern[str]"] = None
     suffix: bool = False
     keyless: bool = False
-    added: bool = False
+    added: int = 0
     prefix: Optional[str] = None
     parts: Optional["re.Pattern[str]"] = None
 
@@ -1210,7 +1212,7 @@ def _pattern(
     then: Optional[str] = None,
     suffix: bool = False,
     keyless: bool = False,
-    added: bool = False,
+    added: int = 0,
     prefix: Optional[str] = None,
     parts: Optional[str] = None,
 ) -> RedactionPattern:
@@ -1236,7 +1238,7 @@ def _keyed(
     triggers: Tuple[str, ...],
     value_guard: str = "",
     descriptive: Optional[str] = "(?!)",
-    added: bool = False,
+    added: int = 0,
 ) -> Tuple[RedactionPattern, ...]:
     """A family of secret-naming keys, case-insensitive: its value on the
     key's line (``_keyed_secret``), its value on the next line after ``key:``
@@ -1249,8 +1251,8 @@ def _keyed(
     segment is one of ``descriptive``: separate patterns, after main's (which
     win a tie), so what main's read is never narrowed (``suffix``,
     ``find_redaction_spans``). With ``descriptive`` None the key ends at its
-    word: no suffix is read. An ``added`` family's patterns are marked so
-    (``RedactionPattern.added``)."""
+    word: no suffix is read. An ``added`` family's patterns are marked with
+    its place in the table (``RedactionPattern.added``)."""
     return tuple(
         _pattern(
             entity_type,
@@ -1393,7 +1395,7 @@ def _keyed_families(
 ) -> Iterator[RedactionPattern]:
     """The keyed families of ``entity_types`` the table ``added`` or not, in
     table order (``_keyed``)."""
-    for (family, descriptive), words in text_families().items():
+    for n, ((family, descriptive), words) in enumerate(text_families().items(), 1):
         if family.entity_type in entity_types and family.added == added:
             _EMITTED.append((family, descriptive))
             yield from _keyed(
@@ -1402,7 +1404,7 @@ def _keyed_families(
                 family.triggers,
                 _TEXT_GUARDS[family.guard],
                 descriptive,
-                family.added,
+                n if family.added else 0,
             )
 
 
@@ -2489,10 +2491,13 @@ def find_redaction_spans(
     without them. Those are read last, only where a line holds one of their
     words (``_ADDED_WORDS``): on the raw text and on the text masked by every
     span, raw and at each decoded level (``_added``), and joined after the
-    header reading, so they only add coverage: a span the rest reads keeps
-    its type unless the join merges it with one on its left, whose type the
-    merged span takes (``_joined``). An added key that only a view would
-    reopen is not read.
+    header reading, each family in turn, in table order (#3494), so they only
+    add coverage: a span the rest reads keeps its type unless the join merges
+    it with one on its left, whose type the merged span takes (``_joined``).
+    An added key that only a view would reopen is not read. A join that grew
+    the spans, the added families' or the views', is read to its fixed point
+    (``_settled``, #3494): what the rest and each added family read in the
+    text masked by the spans is joined, until the spans stop changing.
 
     A command line with an unpaired quote has two parses (#3355). The
     reading above tries each strict reader's open twin (``_open_twin``) where
@@ -2882,26 +2887,50 @@ def _merged(regions: List[Any], at: int) -> List[List[int]]:
     return merged
 
 
-def _view_readers(text: str, patterns: Sequence[RedactionPattern]) -> List[Any]:
+def _view_readers(
+    text: str, patterns: Sequence[RedactionPattern], masked: str
+) -> List[Any]:
     """Each reading of views outside the main one (``_viewed``), for
     ``text``: its regions, the characters it reads in ``text``, and its read
-    (``text``, the source it reads, the regions, ``twice``)."""
+    (``text``, the source it reads, the regions, ``twice``). The pairs
+    ``masked`` (``text`` masked by the reading's spans) opens and ``text``
+    does not are read too, as a second pass finds them (#3494): a mark
+    standing for the span a ``name`` is glued to."""
     lists, pairs = _list_regions(text, patterns), _pair_regions(text)
+    opened = _opened_pairs(masked, pairs) if masked != text else []
+    reads = functools.partial(_pair_reads, patterns)
     return [  # each value character read once, however many pairs share it
         (lists, [item for region in lists for item in region], _list_reads),
-        (pairs, _merged(pairs, 4), functools.partial(_pair_reads, patterns)),
+        (pairs, _merged(pairs, 4), reads),
+        (opened, _merged(opened, 4), reads),
     ]
+
+
+def _opened_pairs(source: str, pairs: List[_Pair]) -> List[_Pair]:
+    """The pairs of ``source`` whose key and token are none of ``pairs``'."""
+    known = {pair[:4] for pair in pairs}
+    return [pair for pair in _pair_regions(source) if pair[:4] not in known]
+
+
+#: A character a mark stands in for where it glues a pair's ``name`` to a
+#: span (``_PAIRS``' look-behinds): the pairs a second pass would open.
+_GLUED_NAME = re.compile(r"""[\w.:\\-](?=(?:\\?+["'])?name)""")
 
 
 def _view_units(text: str) -> int:
     """What ``_viewed`` reads of ``text`` in one source, before the nesting
     levels ``read_units`` multiplies it by: for each item of a list over
     lines, its content's length and 4; for the pairs, their view as
-    ``read_units`` counts a text."""
+    ``read_units`` counts a text, and so for the pairs a mark could open,
+    each ``name`` glued to a span (``_GLUED_NAME``, #3494)."""
     lists = _list_regions(text, ARGUMENT_LIST_PATTERNS)
-    view, marks = _pair_view(text, text, _pair_regions(text))
-    pairs = len(view) * (3 if _may_swallow(view) else 1) if marks else 0
-    return pairs + sum(b - a + 4 for region in lists for a, b in region)
+    pairs = _pair_regions(text)
+    glued = _GLUED_NAME.sub(">", text) if "name" in text else text
+    units = 0
+    for regions in (pairs, _opened_pairs(glued, pairs) if glued != text else []):
+        view, marks = _pair_view(text, text, regions)
+        units += len(view) * (3 if _may_swallow(view) else 1) if marks else 0
+    return units + sum(b - a + 4 for region in lists for a, b in region)
 
 
 def _viewed(
@@ -2915,7 +2944,8 @@ def _viewed(
     masked by them; None where ``twice`` refuses. The one place that decides
     when a view is read raw and masked, asks ``twice`` (at most once a call,
     shared by every view), joins, and is charged (``_view_units``). A view's
-    own reading reads no view, and what it reads stands whole in the join."""
+    own reading reads no view, and what it reads stands whole in the join,
+    which is then read to its fixed point (``_settled``, #3494)."""
     if getattr(_KEPT, "viewing", False):
         return spans
     asked: List[bool] = []
@@ -2933,19 +2963,20 @@ def _viewed(
             _KEPT.viewing = False
 
     found: List[RedactionSpan] = []
-    masked = None
-    for regions, reads, reader in _view_readers(text, patterns):
+    masked = _masked(text, spans) if spans else text
+    for regions, reads, reader in _view_readers(text, patterns, masked):
         if not regions:
             continue
         got = read(reader, text, regions)
-        masked = masked or (_masked(text, spans) if spans else text)
         if got is not None and any(masked[a:b] != text[a:b] for a, b in reads):
             more = read(reader, masked, regions)
             got = None if more is None else got + more
         if got is None:
             return None
         found += got
-    return _joined(text, patterns, spans, found, True) if found else spans
+    if not found:
+        return spans
+    return _settled(text, patterns, _joined(text, patterns, spans, found, True))
 
 
 def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionSpan]:
@@ -2959,16 +2990,39 @@ def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionS
             spans = _joined(text, rest, spans, second)
         if unkeyed or header:
             spans = _joined(text, rest, spans, unkeyed + header)
-        if added:
-            found = _added(text, every, rest, added, spans, 0)
+        joined = False
+        for family in added:  # each in turn, in table order (#3494)
+            found = _added(text, every, rest, family, spans, 0)
             if found:
-                spans = _joined(text, every, spans, found)
-        return spans
+                spans, joined = _joined(text, every, spans, found), True
+        return _settled(text, patterns, spans) if joined else spans
+
+
+def _settled(
+    text: str, patterns: Sequence[RedactionPattern], spans: List[RedactionSpan]
+) -> List[RedactionSpan]:
+    """``spans``, which a join grew (the added families', or the views'),
+    joined with what the rest of ``patterns`` and each added family read in
+    ``text`` masked by them, as a second pass reads it, while that grows
+    them (#3494), at most ``_MAX_MASKED_ROUNDS`` times: a join is read to
+    its fixed point."""
+    _, rest, added = _without_added(patterns)
+    for _round in range(_MAX_MASKED_ROUNDS):
+        masked = _masked(text, spans)
+        found = _find(masked, rest, 0)
+        for family in added:
+            found += _added(masked, patterns, rest, family, [], 0)
+        grown = _joined(text, patterns, spans, found) if found else spans
+        if [(g.start, g.end) for g in grown] == [(g.start, g.end) for g in spans]:
+            break
+        spans = grown
+    return spans
 
 
 #: Each pattern set's added families (``RedactionPattern.added``), by the
-#: set's identity: the set, the set without them, and their priorities in it.
-_WITHOUT_ADDED: Dict[int, Tuple[Sequence[RedactionPattern], Any, FrozenSet[int]]] = {}
+#: set's identity: the set, the set without them, and each family's
+#: priorities in it, in table order.
+_WITHOUT_ADDED: Dict[int, Tuple[Sequence[RedactionPattern], Any, Any]] = {}
 
 #: The words of the families the table adds, as their patterns read them,
 #: each where a key can end at it (not `PASS` in `DB_PASSWORD`): a line
@@ -2986,14 +3040,17 @@ _ADDED_WORDS = (
 )
 
 
-def _without_added(
-    patterns: Sequence[RedactionPattern],
-) -> Tuple[Sequence[RedactionPattern], Sequence[RedactionPattern], FrozenSet[int]]:
+def _without_added(patterns: Sequence[RedactionPattern]) -> Tuple[Any, Any, Any]:
     """``patterns``, ``patterns`` without the added families (the same tuple
-    per set, so the caches by identity hold) and their priorities."""
+    per set, so the caches by identity hold) and each family's priorities,
+    in table order."""
     cached = _WITHOUT_ADDED.get(id(patterns))
     if cached is None or cached[0] is not patterns:
-        added = frozenset(i for i, p in enumerate(patterns) if p.added)
+        marks = sorted({p.added for p in patterns if p.added})
+        added = tuple(
+            frozenset(i for i, p in enumerate(patterns) if p.added == mark)
+            for mark in marks
+        )
         rest = tuple(p for p in patterns if not p.added) if added else patterns
         cached = _WITHOUT_ADDED[id(patterns)] = (patterns, rest, added)
     return cached
@@ -3702,8 +3759,11 @@ def read_units(text: str) -> int:
     over one span of many headers (#3212, #3229, #3272, #3311, #3276). Each
     item of a list over lines (``_list_regions``) adds twice the sum of its
     content's length and 4 to the text's count, and a text holding a sibling
-    name/value pair (``_pair_regions``) twice its pair view's count, which the
-    nesting levels then multiply."""
+    name/value pair (``_pair_regions``) twice its pair view's count, and so
+    for the pairs a mark could open (``_view_units``, #3494); the masked
+    rounds that read a join to its fixed point (``_settled``, #3494) are
+    charged nothing more, as ``_settle``'s are. The nesting levels then
+    multiply it all."""
     units = len(text) * (3 if _may_swallow(text) else 1)
     units += 2 * _view_units(text)
     if '\\"' not in text:

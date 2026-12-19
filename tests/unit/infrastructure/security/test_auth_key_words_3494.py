@@ -154,3 +154,71 @@ def test_the_runbook_gate_is_unchanged():
     runbook body is published as `DB_PASS="..."` is."""
     for key in ("REDISCLI_AUTH", "REDIS_AUTH", "CONSUL_HTTP_AUTH", "DB_PASS"):
         assert find_security_hazards(f'export {key}="x9Secret"') == ([], [])
+
+
+# --- the review of f717861d0 -------------------------------------------------------
+
+#: Finding 1: a ConfigMap's file holding both added families' keys. Main
+#: covers `\n  hunter2…x9Secret\n`; one join of both families lost `hunter2`.
+_CONFIGMAP = (
+    '{"data": {"config.yaml": "RABBITMQ_DEFAULT_PASS:\\n  hunter2\\nother: 1\\n'
+    'REDISCLI_AUTH: x9Secret\\n"}}'  # pragma: allowlist secret
+)
+
+
+@pytest.mark.parametrize("patterns", _SETS, ids=["secret", "sanitizer"])
+def test_each_added_family_is_joined_in_turn_so_mains_reading_stands(patterns):
+    mains = "\\n  hunter2\\nother: 1\\nREDISCLI_AUTH: x9Secret\\n"
+    start = _CONFIGMAP.index(mains)
+    spans = find_redaction_spans(_CONFIGMAP, patterns)
+    assert covered(spans) >= set(range(start, start + len(mains)))
+
+
+#: Each a second pass read further on (#3494's review): an added family's
+#: value reread once its escape is a mark (root A); a pair whose `name` is
+#: glued to a span, which its mark opens (root B); a join over a value's
+#: closing quote, whose opening quote a second pass then reads (the added
+#: join's and the views'). Each `main` twin (`DB_PASS`, `X_PASS`,
+#: `DB_PASSWORD`, `php_password`) failed on main too.
+SETTLED = [
+    '{"log": "{\\"REDISCLI_AUTH\\":\\tredis://:pw9x@10.0.0.5:6379}"}',  # pragma: allowlist secret
+    '{"log": "{\\"DB_PASS\\":\\tredis://:pw9x@10.0.0.5:6379}"}',  # pragma: allowlist secret
+    'AKIAIOSFODNN7EXAMPLEname="REDISCLI_AUTH" value="x9Secret"',  # pragma: allowlist secret
+    'AKIAIOSFODNN7EXAMPLEname="DB_PASS" value="x9Secret"',  # pragma: allowlist secret
+    'AKIAIOSFODNN7EXAMPLEname="DB_PASSWORD" value="x9Secret"',  # pragma: allowlist secret
+    '{"log": "export DB_PASSWORD\\": \\"a b c;- CONSUL_HTTP_AUTH: \'[REDACTED]\\" '
+    '--NOMAD_HTTP_AUTH\\": \\"10.0.0.510.0.0.5"}',
+    '{"log": "export DB_PASSWORD\\": \\"a b c;- X_PASS: \'[REDACTED]\\" --Y_PASS\\": '
+    '\\"10.0.0.510.0.0.5"}',
+    '{"log": "DB_PASS\\": \\"none@{name: PHPREDIS_AUTH, value: -pS3cret}\\", \\"-e '
+    'PHPREDIS_AUTH:\\n  12"}',  # pragma: allowlist secret
+    '{"log": "DB_PASS\\": \\"none@{name: php_password, value: -pS3cret}\\", \\"-e '
+    'php_password:\\n  12"}',  # pragma: allowlist secret
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("patterns", _SETS, ids=["secret", "sanitizer"])
+@pytest.mark.parametrize("text", SETTLED)
+def test_a_join_is_read_to_its_fixed_point(text, patterns):
+    assert failing_shapes(text, patterns, redact_spans) == []
+
+
+@pytest.mark.parametrize("patterns", _SETS, ids=["secret", "sanitizer"])
+@pytest.mark.parametrize("text", [t for t in SETTLED if t.startswith("AKIA")])
+def test_a_pair_a_mark_opens_is_read_by_the_first_pass(text, patterns):
+    start = text.index("x9Secret")
+    assert covered(find_redaction_spans(text, patterns)) >= set(range(start, start + 8))
+
+
+def test_read_units_charges_the_pairs_a_mark_opens():
+    """`read_units` (#3494): the pairs a mark could open, counted as a text's
+    pairs are, for the raw and the masked reading."""
+    sp, glued = secret_patterns, SETTLED[2]
+    opened = sp._pair_regions(glued.replace("Ename", " name"))  # as a mark opens it
+    view, _ = sp._pair_view(glued, glued, opened)
+    assert sp._pair_regions(glued) == [] and opened
+
+    def count(text: str) -> int:
+        return len(text) * (3 if sp._may_swallow(text) else 1)
+
+    assert sp.read_units(glued) == count(glued) + 2 * count(view)
