@@ -2043,11 +2043,12 @@ def _hidden_links(
     that holds them (#3486): each starts its own attempt, and its links that
     end after that value are kept, so a value running over a client's name
     hides no password of its list. The scan's own matches and its resume
-    point are untouched: nothing it reads is displaced. A hidden attempt reads
-    on as ``_chained`` does, crossing at most one newline from its head.
-    ``seen`` holds every link end and head of the scan: a chain reads on from
-    a link's end by the text alone, so one that reaches a seen end has nothing
-    new, and no head is tried twice."""
+    point are untouched: nothing it reads is displaced. A list link holds no
+    line break (``_LIST_SEPARATOR``, ``_DQ``, ``_SQ``, a bare part), so a
+    hidden attempt stays within ``_chained``'s two lines. ``seen`` holds every
+    link end and head of the scan: a chain reads on from a link's end by the
+    text alone, so one that reaches a seen end has nothing new, and no head is
+    tried twice."""
     resume = chain[-1].end()
     seen.update(link.end() for link in chain)
     links: List["re.Match[str]"] = []
@@ -2061,11 +2062,7 @@ def _hidden_links(
                 continue
             seen.add(-head.start() - 1)
             link = pattern.regex.match(text, head.start(), end)
-            crossed = 0
             while link is not None and link.end() not in seen:
-                crossed += text.find("\n", link.start(), link.end()) != -1
-                if crossed > 1:
-                    break
                 seen.add(link.end())
                 if link.end() > floor:
                     links.append(link)

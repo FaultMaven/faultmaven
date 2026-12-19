@@ -111,8 +111,9 @@ COMPLETE = [
     # Only the open twin reads this list.
     ("[mysql, -u, '-pab, mysqldump, x' z, \"y, -pTwo9]", "Two9"),
 ]
-#: A hidden attempt reads on as ``_chained`` does: never past the line.
-NEWLINE = '["mysql", "-u", \'-pab, "mysqldump",\'-pS3cret\',\n\'-pTwo9\']'
+#: A hidden attempt does not read past its line: no list link holds a line
+#: break, so this pins behaviour, not a bound in the code.
+NEXT_LINE = '["mysql", "-u", \'-pab, "mysqldump",\'-pS3cret\',\n\'-pTwo9\']'
 #: (iv) Read as main reads them (captured on main a3de280ee): a short value;
 #: a well-formed value holding a client's name; the unpaired-quote limit, its
 #: quote paired by a later element's (``case-scoped-pii-redaction.md``).
@@ -123,7 +124,7 @@ CONTROLS = [
     ('["mysql", \'-pab, "x",\'-pS3cret\']', ['ab, "x",']),
 ]
 EVERY = [row[0] for row in LOSS + PORT_FIRST + NO_LOSS + COMPLETE + CONTROLS] + [
-    NEWLINE
+    NEXT_LINE
 ]
 
 
@@ -149,8 +150,8 @@ def test_every_hidden_client_starts_its_attempt(text, value, patterns, monkeypat
 
 
 @SETS
-def test_a_hidden_attempt_stops_at_the_line(patterns):
-    assert _read(NEWLINE, patterns) == ['ab, "mysqldump",', "S3cret"]
+def test_a_hidden_attempt_does_not_read_past_its_line(patterns):
+    assert _read(NEXT_LINE, patterns) == ['ab, "mysqldump",', "S3cret"]
 
 
 @SETS
