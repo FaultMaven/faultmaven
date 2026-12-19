@@ -1979,6 +1979,7 @@ def _finditer(
         return pattern.regex.finditer(text, pos, end)
     matches = []
     walked = [-1, -1]
+    seen = _list_memo(pattern)
     while pos <= end:
         match = pattern.regex.search(text, pos, end)
         if match is None:
@@ -1988,8 +1989,11 @@ def _finditer(
         ):
             pos = match.start() + 1
             continue
-        matches.extend(_chained(pattern, text, match))
-        pos = max(matches[-1].end(), match.start() + 1)
+        chain = _chained(pattern, text, match)
+        matches.extend(chain)
+        pos = max(chain[-1].end(), match.start() + 1)
+        if seen is not None:
+            matches.extend(_hidden_links(pattern, text, chain, end, seen))
     return matches
 
 
@@ -2015,6 +2019,61 @@ def _chained(
     return links
 
 
+#: A client's name where the list reader can start: before a separator.
+_LIST_HEAD_RE = _Deferred(_MYSQL_CLIENT + rf"""(?=["']?+{_LIST_SEPARATOR})""", 0)
+#: The open twin's ``then`` (``_open_twin``): the list reader's, swapped.
+_OPEN_LIST_NEXT_FLAG = _swapped(_LIST_NEXT_FLAG, _OPEN_LIST)
+
+
+def _list_memo(pattern: RedactionPattern) -> Optional[Set[int]]:
+    """A scan's memo for ``_hidden_links``, for the list reader and its open
+    twin (whose ``then`` is the reader's with ``_OPEN_LIST``'s swaps)."""
+    then = pattern.then.pattern if pattern.then is not None else None
+    return set() if then in (_LIST_NEXT_FLAG, _OPEN_LIST_NEXT_FLAG) else None
+
+
+def _hidden_links(
+    pattern: RedactionPattern,
+    text: str,
+    chain: List["re.Match[str]"],
+    end: int,
+    seen: Set[int],
+) -> List["re.Match[str]"]:
+    """What the clients named inside ``chain``'s values read past the value
+    that holds them (#3486): each starts its own attempt, and its links that
+    end after that value are kept, so a value running over a client's name
+    hides no password of its list. The scan's own matches and its resume
+    point are untouched: nothing it reads is displaced. A hidden attempt reads
+    on as ``_chained`` does, crossing at most one newline from its head.
+    ``seen`` holds every link end and head of the scan: a chain reads on from
+    a link's end by the text alone, so one that reaches a seen end has nothing
+    new, and no head is tried twice."""
+    resume = chain[-1].end()
+    seen.update(link.end() for link in chain)
+    links: List["re.Match[str]"] = []
+    hiding = list(chain)
+    while hiding:
+        value = hiding.pop()
+        floor = value.end()
+        stop = min(value.end("secret"), resume)
+        for head in _LIST_HEAD_RE.finditer(text, value.start("secret"), stop):
+            if -head.start() - 1 in seen:
+                continue
+            seen.add(-head.start() - 1)
+            link = pattern.regex.match(text, head.start(), end)
+            crossed = 0
+            while link is not None and link.end() not in seen:
+                crossed += text.find("\n", link.start(), link.end()) != -1
+                if crossed > 1:
+                    break
+                seen.add(link.end())
+                if link.end() > floor:
+                    links.append(link)
+                    hiding.append(link)
+                link = pattern.then.match(text, link.end())
+    return links
+
+
 def _keyed_matches(
     pattern: RedactionPattern, text: str, hits: List[int]
 ) -> List["re.Match[str]"]:
@@ -2023,13 +2082,16 @@ def _keyed_matches(
     the last match ended, as ``finditer`` does — a chain's last (``_chained``),
     so no hit inside a value a chain read starts another over the same text.
     A match ``_flag_in_a_word`` drops, or whose value the judge exempts
-    (``_exempt``), is no match: the next hit is tried, even inside it."""
+    (``_exempt``), is no match: the next hit is tried, even inside it. The
+    clients inside a list chain's values start their own attempts, added
+    after the chain (``_hidden_links``, #3486)."""
     matches = []
     resume = 0
     flagged = "flag" in pattern.regex.groupindex
     judged = _judge_index(pattern.regex)
     walked = [-1, -1]
     dead = _walk_memo(pattern, text, hits)
+    seen = _list_memo(pattern)
     for start in hits:
         if start >= resume:
             if dead is not None:
@@ -2040,8 +2102,11 @@ def _keyed_matches(
             if match and judged is not None and _exempt(match, judged):
                 match = None
             if match and not (flagged and _flag_in_a_word(match, text, walked)):
-                matches.extend(_chained(pattern, text, match, dead))
-                resume = matches[-1].end()
+                chain = _chained(pattern, text, match, dead)
+                matches.extend(chain)
+                resume = chain[-1].end()
+                if seen is not None:
+                    matches.extend(_hidden_links(pattern, text, chain, len(text), seen))
     return matches
 
 

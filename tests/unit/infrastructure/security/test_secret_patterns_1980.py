@@ -2912,6 +2912,21 @@ _HOSTILE = {
         64,
         1,
     ),
+    # #3486: clients inside a list's values, each starting its own attempt
+    # (``_hidden_links``): one value naming a client per element, after the
+    # chain's end and after a chain that read a hidden client.
+    "list-hidden-chain": (
+        lambda n: '["mysql", ' + '"-pab, mysql, -u", ' * n + '"-pS"]',
+        16,
+        1,
+    ),
+    "list-hidden-chains-read": (
+        lambda n: '["mysql", "-u", \'-pab, "mysqldump",\'-pX\', '
+        + '"-pab, mysql, -u", ' * n
+        + '"-pS"]',
+        16,
+        1,
+    ),
     # #3484: the open reading's join, its spans whole: a value both readings
     # read on each line; on one line, n + 1 values it settles apart (main
     # merged them two by two).
