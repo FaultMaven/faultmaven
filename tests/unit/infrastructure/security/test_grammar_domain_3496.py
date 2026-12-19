@@ -3,6 +3,7 @@ texts, the corpus, the pack, and ``grammar_bar diff``'s groups and exit codes.""
 
 from __future__ import annotations
 
+import functools
 import pathlib
 import re
 import types
@@ -21,13 +22,11 @@ SAN, P = sp.SANITIZER_PATTERNS, "S3cretPw9"
 
 
 def _at(text: str, part: str) -> RedactionSpan:
-    at = text.index(part)
-    return RedactionSpan(at, at + len(part), "PASSWORD")
+    return RedactionSpan(text.index(part), text.index(part) + len(part), "PASSWORD")
 
 
 def _chars(text: str, part: str) -> set:
-    at = text.rindex(part)
-    return set(range(at, at + len(part)))
+    return set(range(text.rindex(part), text.rindex(part) + len(part)))
 
 
 #: A ``-p`` word glued shut: #3486's rows, #3480's critique's, one look-alike.
@@ -71,20 +70,21 @@ IN_VALUES = [
     ("mysql '-pOldPw1 and then '-pS3cretPw9'", P),  # a look-alike main reads whole
     ('["mysql", \'-pOld, "x",\'-pNew\',password=S3cretPw9', P),  # another reader's
     ('["mysql", \'-pOld, "x",\'-pNew\'&&PGPASSWORD=S3cretPw9 psql', P),
-    ('["mysql", \'-pOld, "x",\'-pNew\',token=ghp_abcdefghijklmnopqrstuvwxyz0123456789]', 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'),
+    ('["mysql", \'-pOld, "x",\'-pNew\',token=ghp_abcdefghijklmnopqrstuvwxyz0123456789]', 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'),  # pragma: allowlist secret
     ("mysql '-pOld'\\''Pw1' '-pS3cretPw9' db", P),
     ("mysql '-pit's -p'S3cretPw9'", P),
     ('mysqldump -uroot -p\'Old\'\\\'\'Pw1\', "x", \'-pS3cretPw9\' shop', P),
     ("mysql '-pOld'\\''Pw1' -h 'db '-pS3cretPw9", P),  # a -p flag inside a word
-    ("mysql -p'Old'\\''Pw1' db; mysql -uroot MYSQL_PWD='S3cretPw9'", P),  # a key word
+    ("mysql -p'Old'\\''Pw1' db; mysql -uroot MYSQL_PWD='S3cretPw9'", P),  # a key word  # pragma: allowlist secret
     ('mysqldump -uroot -p\'Old\'\\\'\'Pw1\', "x", --password \'S3cretPw9\' shop', P),
     ("['mysql', -p'Old'\\''Pw1' token: S3cretPw9zz]", "S3cretPw9zz"),
     ("mysql -p'Old'\\''Pw1' db; --db-password 'S3cretPw9'", P),  # any value main reads
     ("mysql -p'Old'\\''Pw1' db; x {\\\"password\\\": \\\"S3cretPw9\\\"} 'y", P),
-    ("mysql -p'Old'\\''Pw1' db; echo 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+    ("mysql -p'Old'\\''Pw1' db; echo 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"),  # pragma: allowlist secret
     ("mysqldump -uroot '-pOldPw1'&&--password 'S3cretPw9' shop", P),  # a control operator
     ('mysql -p\\"Old Pw1\\"\\t-p\\"S3cretPw9\\" -e sel', P),  # an escaped blank
     ("mysql '-pOld,password=S3cretPw9' db", P),  # in the -p word: never past it
+    ("[mysql, -p3306\\ttoken: S3cretPw9zz]", "S3cretPw9zz"),  # an escaped blank ends it
 ]
 #: The critique's texts (7862099538), then ruling 7862211589's A-C; a bare one's is P.
 REALISTIC = [
@@ -232,8 +232,7 @@ def test_a_failure_main_already_shows_is_placed_line_wide():
 def test_an_in_domain_value_is_a_loss(text, value):
     spans = sp.find_redaction_spans(text, SAN) or [_at(text, value)]
     judged = domain.judge(text, spans, _chars(text, value))
-    assert not judged.out and not judged.over_read
-    assert judged.loss == _chars(text, value)
+    assert judged[:3] == (_chars(text, value), set(), set())
 
 
 def test_a_bare_multi_word_value_is_in_domain_and_main_covers_its_first_word():
@@ -255,6 +254,11 @@ def test_3488s_findings_are_over_reads():
     judged = domain.judge(f2, wide, _chars(f2, "cret"))
     assert judged.over_read == _chars(f2, "cret") and not judged.loss | judged.out
     assert domain.judge(f2, wide, _chars(f2, "-pS3")).loss == _chars(f2, "-pS3")
+    f3 = f1.replace("S3cret", "10.0.0.5")  # an address only the sanitizer's set reads
+    spans, ip = sp.find_redaction_spans(f3, sp.SECRET_PATTERNS), _chars(f3, "10.0.0.5")
+    for patterns, kind in ((sp.SECRET_PATTERNS, "over-read"), (SAN, "loss")):
+        read = functools.partial(sp.find_redaction_spans, patterns=patterns)
+        assert grammar_bar._placed(Variant(f3, f3, 0), spans, ip, read)[0] == kind
 
 
 @pytest.mark.parametrize("row", REALISTIC + REVIEW)
@@ -295,14 +299,11 @@ def test_an_escaped_double_quote_row_is_a_loss_with_no_out_proof(monkeypatch):
 
 def test_every_corpus_text_is_in_domain():
     marks = {r.text: r.secrets for r in corpus.ROWS}
-    out = set()
     for text in corpus.corpus_texts():
         region = corpus.occurrences(text, marks.get(text, ()))
         for patterns in (sp.SECRET_PATTERNS, SAN):
             spans = sp.find_redaction_spans(text, patterns)
-            if not domain.in_domain(text, region | corpus.covered(spans), spans):
-                out.add(text)
-    assert out == set()
+            assert domain.in_domain(text, region | corpus.covered(spans), spans), text
 
 
 def test_every_pack_runbook_span_is_in_domain():

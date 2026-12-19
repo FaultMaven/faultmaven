@@ -303,10 +303,9 @@ _END = re.compile(r"[\s,;|]|&&|\\+[tnr]")  # a blank, a comma, an operator, \t
 
 
 def _stop(text: str, first: Token, read: Optional[Callable]) -> int:
-    """Where a later password starts: a ``-p`` flag, or the first value
-    ``main``'s grammar (``read``, else the sanitizer's) reads after the ``-p``
-    value alone, which ends at its word's end or first ``_END`` outside a
-    quote opened before the ``-p``."""
+    """Where a later password starts: a ``-p`` flag, or the first value ``main``'s
+    grammar (``read``, else the sanitizer's) reads alone after the ``-p`` value: its
+    word's end or first ``_END`` outside a quote opened before the ``-p``."""
     at = _P_VALUE.match(text, first[0]).end()
     quote = text[max(at - 3, first[0]) : at - 2]
     shut = text.find(quote, at) + 1 if quote in ("'", '"') else at
