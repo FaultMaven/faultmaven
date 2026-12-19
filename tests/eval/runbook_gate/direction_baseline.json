@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "2bdc94a73523eb2dd7a07a9e049c2d164f6c93f3 fix(security): read a member literal before the list form so a pass's own mark ends its member (#3483)",
+ "base": "a3de280eeb161b2d3a1a1bd7c327e261e465a48d fix(security): let the open reading's spans stand whole in its join to the strict reading's (#3485)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "cc5ef180ef6f29dd1396722d628be5aaf2ce2adeec51397909df1254b237be57",
+ "gate_source": "1ff026cdcdcdd803ce157cbb0cd20ecbb0c52245f73a4eaaf5e6900e504ad8a6",
  "per_context": {
   "atslash": {
    "16": 255,
