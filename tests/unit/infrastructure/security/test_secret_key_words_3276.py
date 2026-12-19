@@ -420,10 +420,10 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
 #: after #3355 step B's list judge reading a mark whole, after #3473's
 #: member literal read before the list form, after #3480's list walk
 #: stepping over an exempt `-p` element, and after #3495's two SQL
-#: statement entries.
+#: statement entries (read last since #3510's review).
 #: Moves only with a change to a pattern main reads or a new one among them,
 #: never with one of the added family.
-MAINS_DIGEST = "f2c387e81cde54603fe0c80e1ec2703b0004f03e457918f82aadeeb3df51e7b2"  # pragma: allowlist secret
+MAINS_DIGEST = "738d43f0e06c021493e4b842da338f29c42838715cc82ab57418c87ba2832309"  # pragma: allowlist secret
 
 
 def _added(patterns) -> tuple:

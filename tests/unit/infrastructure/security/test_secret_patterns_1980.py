@@ -2215,6 +2215,12 @@ def test_the_suffix_read_never_narrows_mains(patterns):
     ] == _UNION_LOSSES[: 1 if patterns is SANITIZER_PATTERNS else 0]
 
 
+def _read_set(patterns):
+    """What the main reading scans: ``patterns`` without their ``last``
+    patterns (#3495) and without their added families (#3494)."""
+    return secret_patterns._without_added(secret_patterns._without_last(patterns)[0])[1]
+
+
 def test_each_pattern_set_gets_its_own_phases():
     """The #3219 re-entry: the suffix/rest partition is cached by the set's
     identity (``_PHASES``), so two distinct set objects, with suffix
@@ -2222,12 +2228,12 @@ def test_each_pattern_set_gets_its_own_phases():
     sets = [SANITIZER_PATTERNS, list(SANITIZER_PATTERNS), _mains(SECRET_PATTERNS)]
     for patterns in sets:
         spans = find_redaction_spans("password2=hunter2 token: abc", patterns)
-        patterns = secret_patterns._without_added(patterns)[1]  # what is read
+        patterns = _read_set(patterns)  # what is read
         cached = secret_patterns._PHASES[id(patterns)]
         assert cached[0] is patterns
         assert cached[1] == {i for i, p in enumerate(patterns) if p.suffix}
         assert spans == find_redaction_spans("password2=hunter2 token: abc", patterns)
-    read = [secret_patterns._without_added(p)[1] for p in sets]
+    read = [_read_set(p) for p in sets]
     assert secret_patterns._PHASES[id(read[2])][2] is None
     assert len({id(secret_patterns._PHASES[id(p)][1]) for p in read[:2]}) == 2
 

@@ -78,7 +78,10 @@ from faultmaven.infrastructure.persistence.models import (
     KnowledgeItemModel,
     UploadedFileModel,
 )
-from faultmaven.infrastructure.security.secret_patterns import SECRET_PATTERNS
+from faultmaven.infrastructure.security.secret_patterns import (
+    SECRET_PATTERNS,
+    statement_ended,
+)
 from faultmaven.modules.knowledge.api import routes
 from faultmaven.modules.knowledge.api.routes import (
     RUNBOOK_SECURITY_HELP,
@@ -927,9 +930,10 @@ class TestShippedPack:
         assert warned == ["terraform-plan-failures.md", "mysql-replication-broken.md"]
 
     def test_the_shape_set_is_every_pattern_that_names_no_value(self):
-        """Selected by the attribute, so a pattern added later is covered."""
+        """Selected by the attribute, so a pattern added later is covered;
+        a SQL statement's password as the gate reads it (#3495)."""
         assert _SHAPE_PATTERNS == tuple(
-            p for p in SECRET_PATTERNS if not p.names_a_value
+            statement_ended(p) for p in SECRET_PATTERNS if not p.names_a_value
         )
         assert _SHAPE_PATTERNS and all(not p.names_a_value for p in _SHAPE_PATTERNS)
 

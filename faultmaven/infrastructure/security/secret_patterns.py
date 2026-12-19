@@ -120,6 +120,10 @@ class RedactionPattern:
     read on raw text without a key (#3174: `sg.` sits in `dmesg.` inside a
     value), and a SQL statement word's (#3495: `set` sits in `reset`). A
     keyed run may still cover its match, harmlessly.
+
+    ``last`` marks a pattern no other reading sees (#3495): no main reading,
+    view or masked round scans it or is shown its spans. It is read on its
+    own, after every other reading, and its spans are joined last.
     """
 
     entity_type: str
@@ -134,6 +138,7 @@ class RedactionPattern:
     added: int = 0
     prefix: Optional[str] = None
     parts: Optional["re.Pattern[str]"] = None
+    last: bool = False
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``'s source, once, so a deferred
@@ -1226,6 +1231,7 @@ def _pattern(
     added: int = 0,
     prefix: Optional[str] = None,
     parts: Optional[str] = None,
+    last: bool = False,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
@@ -1240,6 +1246,7 @@ def _pattern(
         added,
         prefix,
         re.compile(parts, re.DOTALL) if parts else None,
+        last,
     )
 
 
@@ -1425,10 +1432,13 @@ def _keyed_families(
 #: names (``_SQL_GAP``: `'db-password'@'%'` and `'a;b'` are names, never a
 #: clause or the statement's end), so a line of heads costs its length times
 #: the reach, never its square. The literal (``_SQL_LITERAL``) is `'…'` (`''`
-#: a pair, `\'` one when a quote follows on the line; an `E` or `N` prefix)
-#: or, after `BY`, `AS`, `REPLACE` or `=`, `"…"` (MySQL, Oracle), exempt
-#: whole by the keyed judge's rule for a quoted value: a reference, a mark, a
-#: status word or one spaced expression. No port: `'12345'` is a password.
+#: a pair, `\'` one when a quote follows on the line; an `E` or `N` prefix,
+#: either case), `$tag$…$tag$` holding no `$` (``_SQL_DOLLAR``: the next
+#: head's `$` ends a body, so an unclosed one never scans past it), or, after
+#: `BY`, `AS`, `REPLACE` or `=`, `"…"` (MySQL, Oracle), exempt whole by the
+#: keyed judge's rule for a quoted value: a reference, a mark, a status word
+#: or one spaced expression whose opening is a reference's (``_OPENS``). No
+#: port: `'12345'` is a password.
 _SQL_B = rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})"
 _SQL_REACH = 400
 _SQL_NAME = r"""(?:'[^'\r\n]*+'|"[^"\r\n]*+"|`[^`\r\n]*+`)"""
@@ -1439,18 +1449,95 @@ _SQL_USER_HEAD = (
     r"(?:alter|create)[ \t]++(?:or[ \t]++replace[ \t]++)?(?:user|role|login|group)"
 )
 _SQL_ACCOUNT = rf"""(?:{_SQL_NAME}|[^\s=;'"`@]++)"""
+#: `IDENTIFIED [WITH <plugin>] BY [PASSWORD|VALUES]` or `AS`, a plugin named
+#: bare or quoted, and MariaDB's `IDENTIFIED VIA <plugin> USING [PASSWORD(]`.
+_SQL_IDENTIFIED = (
+    r"""identified(?:(?:[ \t]++with[ \t]++(?:\w++|'\w++'|"\w++"|`\w++`))?[ \t]++"""
+    r"(?:by(?:[ \t]++(?:password|values))?|as)"
+    r"|[ \t]++via[ \t]++\w++[ \t]++using(?:[ \t]++password[ \t]*+\()?)"
+)
+#: Where the runbook gate holds a statement to end after its password: `;`,
+#: a line end, the text's end, a closing quote or an escape (`\n`, `\"`, at
+#: any depth). Prose naming an account `identified by` something goes on.
+_SQL_END = r"""(?=\)?+[ \t]*+(?:[;\r\n"']|\Z|\\++(?-i:[ntr"])))"""
+#: Where Oracle's unquoted password ends in redaction: a statement's end, or
+#: a blank before the next word or a `--` comment.
+_SQL_WORD_END = rf"(?:{_SQL_END}|(?=[ \t]++(?:[A-Za-z]|--)))"
+
+
+_SQL_TAG = r"\$(?P=tag)\$"  # a dollar-quoted literal's closing tag
+_SQL_DOLLAR = r"[^$\r\n]"  # a character of its body
 
 
 def _sql_exempt(quote: str, part: str) -> str:
-    return rf"(?:{_STATUS}|{_REFERENCE}|{_PLACEHOLDER}|{_spaced(part)}){quote}"
+    spaced = _OPENS + _spaced(part)
+    return rf"(?:{_STATUS}|{_REFERENCE}|{_PLACEHOLDER}|{spaced}){quote}"
 
 
 _SQL_LITERAL = (
     rf"""[ \t]*+(?:(?P<dq>")(?!{_sql_exempt('"', _DQ)})"""
-    rf"""|(?-i:[EN])?+'(?!{_sql_exempt("'", _SQ)}))"""
-    rf"""(?P<secret>(?(dq)(?:{_DQ})++|(?:''|\\'(?=[^'\r\n]*+')|[^'\r\n])++))"""
-    r"""(?(dq)"|')"""
+    rf"""|(?P<dl>\$(?P<tag>[A-Za-z_]*+)\$)(?!{_sql_exempt(_SQL_TAG, _SQL_DOLLAR)})"""
+    rf"""|[EeNn]?+'(?!{_sql_exempt("'", _SQ)}))"""
+    rf"""(?P<secret>(?(dq)(?:{_DQ})++|(?(dl){_SQL_DOLLAR}++"""
+    r"""|(?:''|\\'(?=[^'\r\n]*+')|[^'\r\n])++)))"""
+    rf"""(?(dq)"|(?(dl){_SQL_TAG}|'))"""
 )
+
+
+def _sql_patterns(end: str, word_end: str) -> Tuple[RedactionPattern, ...]:
+    """A SQL user statement's password, its literal or Oracle's identifier
+    followed by ``end`` or ``word_end``: read ``last`` and ``keyless``, so a
+    statement word starts no key and no other reading sees a span of it."""
+    return (
+        # `ALTER|CREATE USER|ROLE|LOGIN|GROUP … [ENCRYPTED] PASSWORD [=] '<pw>'`,
+        # `… IDENTIFIED … BY|AS '<pw>' [REPLACE '<old>']`, `GRANT …
+        # IDENTIFIED … BY '<pw>'`, and `SET PASSWORD FOR <user> = '<pw>'` or
+        # `= PASSWORD('<pw>')`; the literal's content is the span. A hash is
+        # read too (`md5…`, a SCRAM verifier, `AS '<hash>'`, `BY VALUES`, `BY
+        # PASSWORD '*…'`): each authenticates or is open to offline guessing.
+        _pattern(
+            "PASSWORD",
+            rf"{_SQL_B}(?:{_SQL_USER_HEAD}{_SQL_GAP}"
+            r"(?:(?:(?:un)?encrypted[ \t]++)?password(?:[ \t]*+=)?(?![ \t]*+\")"
+            rf"|{_SQL_IDENTIFIED}|replace)"
+            rf"|grant{_SQL_GAP}{_SQL_IDENTIFIED}"
+            rf"|set[ \t]++password[ \t]++for[ \t]++{_SQL_ACCOUNT}(?:@{_SQL_ACCOUNT})?+"
+            r"[ \t]*+=(?:[ \t]*+password[ \t]*+\()?)"
+            rf"{_SQL_LITERAL}{end}",
+            _I,
+            ("alter", "create", "grant", "set"),
+            scope="keyed",
+            keyless=True,
+            last=True,
+        ),
+        # Oracle's unquoted form, `ALTER|CREATE USER|ROLE <name> IDENTIFIED BY
+        # <pw>`: an identifier, so a reference or a mark (`&pw`, `:pw`,
+        # `<password>`, `[REDACTED]`) never starts one.
+        _pattern(
+            "PASSWORD",
+            rf"{_SQL_B}(?:alter|create)[ \t]++(?:user|role)[ \t]++{_SQL_ACCOUNT}"
+            r"[ \t]++identified[ \t]++by[ \t]++"
+            r"(?!(?:values|password)(?![A-Za-z0-9_$#]))"
+            rf"(?P<secret>[A-Za-z][A-Za-z0-9_$#]*+){word_end}",
+            _I,
+            ("alter", "create"),
+            scope="keyed",
+            keyless=True,
+            last=True,
+        ),
+    )
+
+
+_SQL_PATTERNS = _sql_patterns("", _SQL_WORD_END)
+_SQL_ENDED = dict(zip(map(id, _SQL_PATTERNS), _sql_patterns(_SQL_END, _SQL_END)))
+
+
+def statement_ended(pattern: RedactionPattern) -> RedactionPattern:
+    """``pattern`` as the runbook gate reads it: a SQL statement's password
+    only where its statement ends right after it (``_SQL_END``), so prose
+    naming accounts `identified by` something is no credential (#3495)."""
+    return _SQL_ENDED.get(id(pattern), pattern)
+
 
 #: The secret-detection pattern set. Order is the tie-break when two patterns
 #: claim the same span (see ``find_redaction_spans``), so the more specific
@@ -1715,45 +1802,7 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         names_a_value=True,
         then=_LIST_NEXT_FLAG,
     ),
-    # A SQL user statement's password literal (#3495, ``_SQL_LITERAL``):
-    # `ALTER|CREATE USER|ROLE|LOGIN|GROUP … [ENCRYPTED] PASSWORD [=] '<pw>'`,
-    # `… IDENTIFIED [WITH plugin] BY [PASSWORD|VALUES] '<pw>' [REPLACE '<old>']`
-    # and `… AS '<hash>'`, `GRANT … IDENTIFIED BY '<pw>'`, and `SET PASSWORD
-    # FOR <user> = '<pw>'` or `= PASSWORD('<pw>')`; the literal's content is
-    # the span. A hash is read too (`md5…`, a SCRAM verifier, `AS '<hash>'`,
-    # `BY VALUES`, `BY PASSWORD '*…'`): each authenticates or is open to
-    # offline guessing.
-    # ``keyless``: a statement word starts no key, so the swallowed view cuts
-    # a value only where main's does (`set` sits in `reset`).
-    _pattern(
-        "PASSWORD",
-        rf"{_SQL_B}(?:{_SQL_USER_HEAD}{_SQL_GAP}"
-        r"(?:(?:(?:un)?encrypted[ \t]++)?password(?:[ \t]*+=)?(?![ \t]*+\")"
-        r"|identified(?:[ \t]++with[ \t]++[A-Za-z0-9_]++)?[ \t]++"
-        r"(?:by(?:[ \t]++(?:password|values))?|as)|replace)"
-        rf"|grant{_SQL_GAP}identified[ \t]++by(?:[ \t]++password)?"
-        rf"|set[ \t]++password[ \t]++for[ \t]++{_SQL_ACCOUNT}(?:@{_SQL_ACCOUNT})?+"
-        r"[ \t]*+=(?:[ \t]*+password[ \t]*+\()?)"
-        rf"{_SQL_LITERAL}",
-        _I,
-        ("alter", "create", "grant", "set"),
-        scope="keyed",
-        keyless=True,
-    ),
-    # Oracle's unquoted form, `ALTER|CREATE USER|ROLE <name> IDENTIFIED BY
-    # <pw>`: an identifier, so a reference or a mark (`&pw`, `:pw`,
-    # `<password>`, `[REDACTED]`) never starts one.
-    _pattern(
-        "PASSWORD",
-        rf"{_SQL_B}(?:alter|create)[ \t]++(?:user|role)[ \t]++{_SQL_ACCOUNT}[ \t]++"
-        r"identified[ \t]++by[ \t]++(?!(?:values|password)(?![A-Za-z0-9_$#]))"
-        r"(?P<secret>[A-Za-z][A-Za-z0-9_$#]*+)"
-        r"(?=[ \t]*+(?:[;\r\n]|\Z)|[ \t]++[A-Za-z])",
-        _I,
-        ("alter", "create"),
-        scope="keyed",
-        keyless=True,
-    ),
+    *_SQL_PATTERNS,  # #3495: read last, apart from every other reading
     *_keyed_families("SECRET", "TOKEN"),
     *_keyed_families("PASSWORD", added=True),
 )
@@ -2596,17 +2645,24 @@ def find_redaction_spans(
     parses are read, and every character the strict reading covers stays
     covered.
 
-    Last, ``_viewed`` joins to them what is read in views outside this
+    Then ``_viewed`` joins to them what is read in views outside this
     reading: the argument-list rule's in the YAML block lists and the JSON
     arrays of strings written over lines (#3180), and the set's own in the
     sibling name/value pairs (#3274), each read as ``<key>: <value>`` written
     directly is.
+
+    Every reading above scans the set without its ``last`` patterns (#3495):
+    a SQL statement's password, read on its own (raw, masked and at each
+    decoded level, ``_find``) once they settle, where the text holds one of
+    their words (``may_match``), its spans joined last, each standing whole. So no reading above, view or masked round is shown one,
+    and every character they cover stays covered.
     """
+    patterns, last = _without_last(patterns)
     with decoding_kept():
-        sets = _open_sets(patterns)
+        sets = _open_sets(patterns) if patterns else None
         _KEPT.parted = False if sets else None
         try:
-            spans = _reading(text, patterns)
+            spans = _reading(text, patterns) if patterns else []
         finally:
             parted, _KEPT.parted = _KEPT.parted, None
         if parted:
@@ -2614,22 +2670,46 @@ def find_redaction_spans(
                 return None
             spans = _joined(text, sets[1], spans, _reading(text, sets[0]), True)
             twice = None
-        return _viewed(text, patterns, spans, twice)
+        if patterns:
+            spans = _viewed(text, patterns, spans, twice)
+        if spans is None or not last or not may_match(text, last):
+            return spans
+        found = _find(text, last, 0)
+        return _joined(text, patterns, spans, found, True) if spans else found
+
+
+#: Each pattern set without its ``last`` patterns, and those (#3495), by the
+#: set's identity: the same tuples per set, so the caches by identity hold.
+_WITHOUT_LAST: Dict[int, Tuple[Sequence[RedactionPattern], Any, Any]] = {}
+
+
+def _without_last(patterns: Sequence[RedactionPattern]) -> Tuple[Any, Any]:
+    cached = _WITHOUT_LAST.get(id(patterns))
+    if cached is None or cached[0] is not patterns:
+        last = tuple(p for p in patterns if p.last)
+        rest = tuple(p for p in patterns if not p.last) if last else patterns
+        cached = _WITHOUT_LAST[id(patterns)] = (patterns, rest, last)
+    return cached[1], cached[2]
 
 
 def prepare(*pattern_sets: Sequence[RedactionPattern]) -> None:
     """Pay now what reading costs once a process, and reads no text (#3475):
     a worker calls it before it reports ``working``, so its work compiles
     nothing (Principle 14). Every ``_Deferred`` is compiled, the whole
-    module's whatever sets are given; for each set, and for it without its
+    module's whatever sets are given; for each set, for it without its
+    ``last`` patterns (``_without_last``, #3495), and for that without its
     added families (``_without_added``, which every reading but the last
     scans, #3494), its open sets (each strict reader's twin,
-    ``_open_twin``), its skip and its list triggers.
+    ``_open_twin``), its skip and its list triggers; and its ``last``
+    patterns' skip.
     """
     for deferred in _DEFERRED:
         deferred.search  # compiles it
     for patterns in pattern_sets:
-        for read in (patterns, _without_added(patterns)[1]):
+        main, last = _without_last(patterns)
+        if last:
+            _skip(last)
+        for read in dict.fromkeys((patterns, main, _without_added(main)[1])):
             _open_sets(read)
             _skip(read)
             _list_set(read)
@@ -3846,8 +3926,9 @@ def read_units(text: str) -> int:
     name/value pair (``_pair_regions``) twice its pair view's count, and so
     for the pairs a mark could open (``_view_units``, #3494); the masked
     rounds that read a join to its fixed point (``_settled``, #3494) are
-    charged nothing more, as ``_settle``'s are. The nesting levels then
-    multiply it all."""
+    charged nothing more, as ``_settle``'s are, nor is the reading of the
+    ``last`` patterns (#3495), two of them, which only a text holding their
+    words takes. The nesting levels then multiply it all."""
     units = len(text) * (3 if _may_swallow(text) else 1)
     units += 2 * _view_units(text)
     if '\\"' not in text:

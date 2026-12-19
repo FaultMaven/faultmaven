@@ -126,6 +126,25 @@ READ = [
     ("mysql -uroot -pRoot9Secret -e \"ALTER USER 'app'@'%' IDENTIFIED BY 'Secret9x'\"", ["Root9Secret", "Secret9x"]),  # pragma: allowlist secret
     ("CREATE USER app WITH PASSWORD 'Secret9x'; -- password = 'Other9Secret'", ["Secret9x", "Other9Secret"]),  # pragma: allowlist secret
     ('{"alter user":"x","password":"hunter2x"}', ["hunter2x"]),  # pragma: allowlist secret
+    # The review of #3510. Finding 3: Oracle's identifier with no `;` after it.
+    ('{"sql":"ALTER USER app IDENTIFIED BY Tiger9x"}', ["Tiger9x"]),  # pragma: allowlist secret
+    ('cur.execute("ALTER USER app IDENTIFIED BY Tiger9x")', ["Tiger9x"]),  # pragma: allowlist secret
+    ("ALTER USER app IDENTIFIED BY Tiger9x\nGRANT CONNECT TO app", ["Tiger9x"]),  # pragma: allowlist secret
+    ("ALTER USER app IDENTIFIED BY Tiger9x -- rotated", ["Tiger9x"]),  # pragma: allowlist secret
+    # Nit 5: an `E` or `N` prefix in either case.
+    ("ALTER USER app WITH PASSWORD e'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    ("ALTER USER app WITH PASSWORD E'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    ("ALTER USER app WITH PASSWORD n'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    ("ALTER USER app WITH PASSWORD N'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    # Nit 8: a spaced expression is exempt only after a reference's opening.
+    ("ALTER USER app WITH PASSWORD '$(/bin/echo hunter2)';", ["$(/bin/echo hunter2)"]),  # pragma: allowlist secret
+    # Nits 6 and 7: MySQL and MariaDB plugins, and dollar quotes.
+    ("CREATE USER 'a'@'%' IDENTIFIED WITH 'caching_sha2_password' BY 'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    ("GRANT ALL ON *.* TO 'a'@'%' IDENTIFIED WITH mysql_native_password BY 'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    ("CREATE USER app IDENTIFIED VIA ed25519 USING PASSWORD('Secret9x');", ["Secret9x"]),  # pragma: allowlist secret
+    ("CREATE USER app IDENTIFIED VIA mysql_native_password USING '*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19';", ["*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19"]),  # pragma: allowlist secret
+    ("ALTER USER app PASSWORD $$Secret9x$$;", ["Secret9x"]),  # pragma: allowlist secret
+    ("ALTER USER app PASSWORD $pw$Secret9x$pw$;", ["Secret9x"]),  # pragma: allowlist secret
 ]
 
 #: Prose and statements that set no password stay clear (points 4 and 6, and
@@ -166,6 +185,11 @@ CLEAR = [
     "ALTER USER app SET search_path = 'x';",
     "CREATE ROLE r; COMMENT ON ROLE r IS 'password rotated'",
     "SET PASSWORD_LOCK_TIME = 3",
+    "ALTER USER app WITH PASSWORD '$(cat /run/pw)';",
+    "ALTER USER app PASSWORD $$<PASSWORD_0123456789abcdef>$$;",
+    "ALTER USER app PASSWORD $$${PW}$$;",
+    "ALTER USER app PASSWORD $1;",
+    "CREATE USER app IDENTIFIED VIA unix_socket;",
 ]
 
 #: Prose read as it reads ("Read in prose, accepted"): each sits where a
@@ -228,12 +252,15 @@ def test_a_named_limit_reads_as_it_reads(text, values, depth, patterns):
 def test_spacing_and_lines_are_named_limits(patterns):
     """Tab-only spacing reads raw, never in a JSON string (its `\\t` are
     text); a clause on a later line is unread raw, and read in a JSON string,
-    where the newline is `\\n` text (point 13)."""
+    where the newline is `\\n` text (point 13). A dollar-quoted literal
+    holding a `$` or written over lines is unread."""
     tabs = "ALTER\tUSER\tapp\tWITH\tPASSWORD\t'Secret9x';"  # pragma: allowlist secret
     assert _read(tabs, patterns) == ["Secret9x"]
     assert [_read(_escaped(tabs, d), patterns) for d in (1, 2)] == [[], []]
     later = "ALTER USER app\n  WITH PASSWORD 'Secret9x';"  # pragma: allowlist secret
     assert _read(later, patterns) == []
+    for dollars in ("$$Secret\n9x$$", "$$Sec$ret9x$$", "$pw$Sec$ret9x$pw$"):
+        assert _read(f"ALTER USER app PASSWORD {dollars};", patterns) == []
 
 
 # fmt: off
@@ -256,6 +283,50 @@ def test_a_statement_word_cuts_no_keyed_value(text, raw, depth, patterns):
     value = raw if depth == 0 else _escaped(raw + '"', depth)
     _holds(_escaped(text, depth), patterns, [value])
     assert not {"alter", "create", "grant", "set"} & set(secret_patterns._KEY_TRIGGERS)
+
+
+# fmt: off
+#: Findings 1 and 2 of #3510's review: a statement inside a value a view
+#: reads (``_opened``) or a masked round reads on its next line. Each span is
+#: main's, whole: the SQL span is joined last and never splits it.
+MAINS_VALUE = [
+    ('user_token: token:"hunter2 ALTER USER app PASSWORD \'pw9x\' hunter3"', 'token:"hunter2 ALTER USER app PASSWORD \'pw9x\' hunter3'),  # pragma: allowlist secret
+    ('password_old=password2="x y ALTER USER app PASSWORD \'pw9x\' z"', 'password2="x y ALTER USER app PASSWORD \'pw9x\' z'),  # pragma: allowlist secret
+]
+NEXT_LINE = [
+    "password:\n  ALTER USER app PASSWORD 'pw9x' Hunter2Secret99\n",  # pragma: allowlist secret
+    "db_password:\n  ALTER USER app IDENTIFIED BY 'pw9x' REPLACE OldSecret9;",  # pragma: allowlist secret
+]
+# fmt: on
+
+
+@SETS
+@DEPTHS
+@pytest.mark.parametrize("text, raw", MAINS_VALUE)
+def test_a_statement_inside_a_reopened_value_keeps_mains_span(
+    text, raw, depth, patterns
+):
+    value = raw if depth == 0 else _escaped(raw + '"', depth)
+    _holds(_escaped(text, depth), patterns, [value])
+
+
+@SETS
+@pytest.mark.parametrize("row", NEXT_LINE)
+def test_a_statement_on_a_next_line_value_keeps_mains_span(row, patterns):
+    """In JSON-escaped YAML, the next-line value is main's span, whole."""
+    once = json.dumps({"stdout": row})
+    twice = json.dumps({"log": once})
+    _holds(once, patterns, [once[once.index("\\n") : -2]])
+    _holds(twice, patterns, [twice[twice.index("\\\\n") :]])
+
+
+def test_no_other_reading_sees_a_sql_span():
+    """Both entries are ``last``: every reading but theirs scans the set
+    without them, and their spans are joined after it settles."""
+    for patterns in (SECRET_PATTERNS, SANITIZER_PATTERNS):
+        rest, last = secret_patterns._without_last(patterns)
+        assert len(last) == 2 and all(p.keyless for p in last)
+        assert not any(p.last for p in rest) and len(rest) == len(patterns) - 2
 
 
 @SETS
@@ -291,3 +362,32 @@ def test_the_runbook_gate_refuses_a_literal_sql_password():
     )
     assert len(errors) == 1 and "hardcoded credential" in errors[0]
     assert warnings == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "GRANT ALL ON *.* TO 'app'@'%' IDENTIFIED BY 'Secret9x';",  # pragma: allowlist secret
+        "ALTER USER app PASSWORD 'Secret9x'",  # pragma: allowlist secret
+        "ALTER USER app IDENTIFIED BY new_password;",
+    ],
+)
+def test_the_gate_refuses_a_statement_that_ends_after_its_password(line):
+    errors, _ = _gate(line)
+    assert len(errors) == 1 and "hardcoded credential" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Create user accounts identified by email address.",
+        "Alter role members identified by group name in the directory.",
+        "Grant the role to users identified by 'tag:prod' in the inventory.",
+    ],
+)
+def test_the_gate_accepts_prose_naming_accounts_identified_by_something(line):
+    """Finding 4 of #3510's review: the gate reads a SQL password only where
+    its statement ends right after it (``statement_ended``); redaction still
+    reads such prose as it did (``PROSE_READ``)."""
+    body = "# Accounts\n\n## Steps\n\n" + line + "\n"
+    assert find_security_hazards(body) == ([], [])

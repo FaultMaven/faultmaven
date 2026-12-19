@@ -39,6 +39,7 @@ from faultmaven.infrastructure.security.secret_patterns import (
     find_redaction_spans,
     is_reference,
     json_unescaped,
+    statement_ended,
 )
 from faultmaven.modules.knowledge.domain.models.validation import (
     QualityScore,
@@ -394,8 +395,13 @@ def _value_is_placeholder(value: str) -> bool:
 # a portion that is a placeholder (``_is_placeholder``) or a reference
 # (``is_reference``) is a warning, so ``postgres://user:<password>@db``,
 # ``ghp_XXXX…`` and a ``-----BEGIN PRIVATE KEY-----`` line in prose do not
-# block. A message names the line and the type, never the matched text.
-_SHAPE_PATTERNS = tuple(p for p in SECRET_PATTERNS if not p.names_a_value)
+# block. A message names the line and the type, never the matched text. A
+# SQL statement's password is read only where its statement ends right after
+# it (``statement_ended``, #3495), so prose naming accounts `identified by`
+# something is no credential.
+_SHAPE_PATTERNS = tuple(
+    statement_ended(p) for p in SECRET_PATTERNS if not p.names_a_value
+)
 #: Each shape on its own, so a detection keeps its own type, and its own
 #: portion is judged, where another shape's span overlaps it (an AWS key id as
 #: a URL's user, a token as its password).
