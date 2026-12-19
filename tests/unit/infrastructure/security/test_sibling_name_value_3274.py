@@ -198,6 +198,17 @@ POSITIVES = [
         [("pyrepr-1", "PASSWORD")],
     ),
     ('env {\n  name  = "DB_PASSWORD"\n  value = "hcl-5"\n}', [("hcl-5", "PASSWORD")]),
+    # #3508: a serializer's plain multi-word value, block and flow, read whole.
+    (
+        "env:\n- name: MYSQL_ROOT_PASSWORD\n  value: correct horse battery\n"
+        "- name: LOG_LEVEL\n  value: info\n",
+        [("correct horse battery", "PASSWORD")],
+    ),
+    (
+        "{env: [{name: MYSQL_ROOT_PASSWORD, value: correct horse battery},"
+        " {name: LOG_LEVEL, value: info}]}",
+        [("correct horse battery", "PASSWORD")],
+    ),
 ]
 
 #: #3472's rows: a value its set's reading takes up to its closing quote is
@@ -258,13 +269,15 @@ def test_a_pair_reads_its_value(text, values, name):
 @pytest.mark.parametrize("k, v", PROBE)
 @pytest.mark.parametrize("name", sorted(SETS))
 def test_the_kubectl_pair_reads_as_its_direct_spelling(k, v, name):
+    """Written directly on a block mapping line, as the pair view writes it
+    (a plain value read to its YAML end, #3508: `db_password_hint: ask ops`)."""
     pair, at = _spell(SPELLINGS["yaml"], k, v)
-    direct = f"{k}: {v}"
+    head = f"- name: {k}\n  {k}: "
     read = [
         (a - at, b - at) for a, b in _spans(pair, SETS[name]) if at <= a < at + len(v)
     ]
     assert read == [
-        (a - len(k) - 2, b - len(k) - 2) for a, b in _spans(direct, SETS[name])
+        (a - len(head), b - len(head)) for a, b in _spans(head + v, SETS[name])
     ]
 
 

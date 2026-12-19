@@ -166,14 +166,16 @@ def _texts(seed: int) -> list:
 #: texts differently (run both ways), 46 gaining characters. In 11 a
 #: character is no longer covered: a delimiter (6 texts), or what main's run
 #: read past a string's close, the next member's key or a word before it (5).
+#: #3508's YAML plain extent reads 3 texts differently (run both ways), each
+#: gaining characters and none losing one.
 _WITHOUT_THE_DECODED_VIEW = {
     "secret": (
-        "8b05662db266479c788e2694c554381311f483fda41624d8e120775db10320f4",
-        "cd4954b75fc2ec7c7518d499d96efba0f41fa519c7aed67549dfa55dd07a10ef",
+        "0872d777fd638796b0db260ff031180e5476dc64ba717d1938c2ca900b8bdbd2",
+        "44f6313196843c6f11328a1eed7981bd7bb4838dce27f2b070763f9ac1b579a1",
     ),
     "sanitizer": (
-        "19e0b4e1a5b71ae27a9e6a381e76148056464163304ebc889d12a5960a81d528",
-        "cd95648c30d43c8b1fb2b39d9fda09ba2f079044d898fb97e6a53262b4268e9d",
+        "cb8ebaa7a3f988c45b06a9c8bd83629eb0fb1d87242affd738210d80507332b4",
+        "fbc6965678033d9dfce7ea9a01328ba8bd2d17ebf7719e8f14dd029d2c879111",
     ),
 }
 

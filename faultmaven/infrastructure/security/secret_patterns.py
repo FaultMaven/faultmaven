@@ -50,7 +50,8 @@ from typing import (
 # credential. A value that is a provider token takes the token's own type, so
 # one secret has one placeholder however it is written. A keyed value is read
 # by one extent rule (a quoted value or a list, its content the span when its
-# tail delimits it, else a run to the first blank) and judged whole, after the
+# tail delimits it, else a run to the first blank, or in YAML a plain scalar's
+# further words, #3508) and judged whole, after the
 # match, by one exemption rule (#3272): a word from a closed list each of
 # whose entries a negative line needs, or a reference (`${VAR}`, a placeholder,
 # a mark a pass wrote). A value that only starts with one is a secret.
@@ -649,9 +650,13 @@ def _span_of(match: "re.Match[str]", index: Tuple[int, ...]) -> Tuple[int, int]:
 
 def _value_span(match: "re.Match[str]") -> Tuple[int, int]:
     """A keyed match's value (``_EXTENT``): a delimited quoted value's or
-    list's content, else the whole extent, delimiters and run included."""
+    list's content, else the whole extent, delimiters and run included, a
+    YAML plain scalar's further words too (``_plain_end``)."""
     index = _judge_index(match.re)
-    return _span_of(match, index) if index else match.span("secret")
+    if not index:
+        return match.span("secret")
+    start, end = _span_of(match, index)
+    return start, _plain_end(match, index, start, end, _YamlLines(match.string))
 
 
 def _exempt_content(
@@ -749,6 +754,140 @@ def _exempt_run(
         if (bare or take) and _exempt_content(bare + tail[:take], match, quoted, index):
             return True
     return _exempt_content(value, match, quoted, index)
+
+
+#: A YAML plain scalar's words after its first (#3508): blanks, then a word
+#: that starts no comment (` #`) and does not end in `:` before a blank or
+#: the line's end (the next key's); in a flow collection a word also ends at
+#: `,` `[` `]` `{` `}`. Possessive: each character is read once.
+_PLAIN_REST = re.compile(r"(?:[ \t]++(?!#)(?:[^\s:]|:(?=\S))++(?!:))*+")
+_FLOW_PLAIN_REST = re.compile(
+    r"(?:[ \t]++(?!#)(?:[^\s:,\[\]{}]|:(?=[^\s,\[\]{}]))++(?!:))*+"
+)
+_FLOW_INDICATOR = re.compile(r"[,\[\]{}]")
+#: What stands before a key that starts its line: indentation, `- ` items.
+_YAML_LEAD = r"[ \t]*+(?:-[ \t]++)*+"
+_YAML_LEAD_RE = re.compile(_YAML_LEAD)
+_YAML_KEY_LINE = re.compile(rf"""{_YAML_LEAD}["']?[\w.-]++["']?[ \t]*+:(?:[ \t]|\Z)""")
+_FLOW_EVENT = re.compile(r"""[\[\]{}"']""")
+#: What a plain scalar does not start with: a YAML indicator (`-`, `?`, `:`
+#: only alone), or `\`, a quote escaped at depth (`\"a b\"`).
+_NOT_PLAIN = frozenset("-?:,[]{}#&*!|>'\"%@`\\")
+
+
+class _YamlLines:
+    """A text's lines as ``_plain_end`` reads them, once per text and only
+    once a value asks: each line's start, and for each content line (neither
+    blank nor a comment) its depth (indentation and `- ` items) when it is a
+    key line, else -1; per line asked, the depth of `{` and `[` left open at
+    each change, quotes skipped. No read is once per match."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.starts: List[int] = []
+        self.content: List[int] = []
+        self.depths: List[int] = []
+        self.flows: Dict[int, Tuple[List[int], List[int]]] = {}
+
+    def read(self) -> None:
+        at = 0
+        for number, line in enumerate(self.text.split("\n")):
+            self.starts.append(at)
+            at += len(line) + 1
+            line = line.rstrip("\r")
+            if line.strip() and not line.lstrip().startswith("#"):
+                self.content.append(number)
+                key = _YAML_KEY_LINE.match(line)
+                self.depths.append(len(line) - len(line.lstrip(" \t-")) if key else -1)
+        self.starts.append(at)  # the end of the last line
+
+    def in_mapping(self, number: int, depth: int) -> bool:
+        """Whether the nearest content line above is a key line no deeper, or
+        the nearest below one exactly as deep."""
+        at = bisect.bisect_left(self.content, number)
+        up = self.depths[at - 1] if at else -1
+        down = self.depths[at + 1] if at + 1 < len(self.depths) else -1
+        return 0 <= up <= depth or down == depth
+
+    def open_at(self, number: int, position: int) -> bool:
+        """Whether a `{` or `[` opened on the line before ``position`` is open."""
+        if number not in self.flows:
+            changes: Tuple[List[int], List[int]] = ([], [])
+            depth, quote = 0, ""
+            ends = self.starts[number : number + 2]
+            for event in _FLOW_EVENT.finditer(self.text, *ends):
+                char = event.group()
+                if quote or char in "\"'":
+                    quote = "" if char == quote else quote or char
+                elif char in "{[" or depth:
+                    depth += 1 if char in "{[" else -1
+                    changes[0].append(event.start())
+                    changes[1].append(depth)
+            self.flows[number] = changes
+        positions, depths = self.flows[number]
+        at = bisect.bisect_left(positions, position)
+        return at > 0 and depths[at - 1] > 0
+
+
+def _plain_end(
+    match: "re.Match[str]",
+    index: Tuple[int, ...],
+    start: int,
+    end: int,
+    lines: _YamlLines,
+) -> int:
+    """Where a keyed value read as a run ends as a YAML plain scalar (#3508):
+    past the run, the scalar's further words, when its key, then `:` and a
+    blank, starts a block mapping line (after `- ` items; the nearest content
+    line above is a key line no deeper, or the nearest below one as deep), or
+    follows `{`, `[` or `,` in a flow collection open on its line and the run
+    holds no flow indicator. Else ``end``: a value quoted, a list, a flag,
+    after `=`, or starting with an indicator or `\\`; and where the extended
+    value is exempt whole, as quoted, the run's own judgement stands. The
+    match itself is untouched."""
+    text = match.string
+    if (
+        end <= start
+        or text[start - 1] not in " \t"
+        or (text[start] in _NOT_PLAIN and (text[start] not in "-?:" or end - start < 2))
+        or text[end - 1] == ":"
+        or any(group and match.start(group) != -1 for group in index[:4])
+    ):
+        return end
+    key = start
+    while key and text[key - 1] in " \t":
+        key -= 1
+    if key == start or text[key - 1 : key] != ":":
+        return end
+    key -= 1
+    while key and text[key - 1] in " \t":
+        key -= 1
+    key -= bool(key and text[key - 1] in "\"'")
+    while key and (text[key - 1].isalnum() or text[key - 1] in "_.-"):
+        key -= 1
+    if not lines.starts:
+        lines.read()
+    number = bisect.bisect_right(lines.starts, key) - 1
+    line = lines.starts[number]
+    if _YAML_LEAD_RE.fullmatch(text, line, key):
+        if not lines.in_mapping(number, key - line):
+            return end
+        rest = _PLAIN_REST
+    else:
+        before = key
+        while before > line and text[before - 1] in " \t":
+            before -= 1
+        if (
+            text[before - 1 : before] not in ("{", "[", ",")
+            or not lines.open_at(number, key)
+            or _FLOW_INDICATOR.search(text, start, end)
+        ):
+            return end
+        rest = _FLOW_PLAIN_REST
+    stop = rest.match(text, end).end()
+    if stop == end or _exempt_run(text[start:stop], match, True, index):
+        return end
+    return stop
 
 
 def _keyed_secret(
@@ -2209,6 +2348,7 @@ def _detect(
     """
     view = _trigger_view(text)
     found = _triggers_in(view, patterns)
+    plain = _YamlLines(text)
     span_starts = [span.start for span in spans] if spans is not None else None
     span_ends = [span.end for span in spans] if spans is not None else None
     if candidates is None:
@@ -2298,6 +2438,7 @@ def _detect(
             index = _judge_index(match.re)  # a chain's link has its own
             if index is not None:
                 start, end = _span_of(match, index)
+                end = _plain_end(match, index, start, end, plain)
             else:
                 start, end = match.span(group)
             if start == -1:  # the span group did not take part
