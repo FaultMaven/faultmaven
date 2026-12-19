@@ -63,7 +63,7 @@ def _texts() -> list:
     ``commands`` and ``continued``, which hold those depths too)."""
     families = fuzz(3355, 600)
     texts = [_escaped(row, depth) for row in _ROWS for depth in range(3)]
-    texts += families["commands"] + families["continued"]
+    texts += [v.text for v in families["commands"] + families["continued"]]
     return texts
 
 
