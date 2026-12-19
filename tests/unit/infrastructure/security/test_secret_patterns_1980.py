@@ -2870,6 +2870,28 @@ _HOSTILE = {
         1,
     ),
     "mysql-exempt-step-over-escaped": (lambda n: _u_spelled_step_over(n), 32, 1),
+    # #3480: the list analogues, each element stepped over, and a mixed run
+    # ending in a quote nothing pairs.
+    "mysql-list-exempt-step-over-dq": (
+        lambda n: '["mysql", ' + '"-p3306", ' * n + '"-pS"]',
+        32,
+        1,
+    ),
+    "mysql-list-exempt-step-over-sq": (
+        lambda n: "['mysql', " + "'-p3306', " * n + "'-pS']",
+        32,
+        1,
+    ),
+    "mysql-list-exempt-step-over-bare": (
+        lambda n: "[mysql, " + "-p3306, " * n + "-pS]",
+        32,
+        1,
+    ),
+    "mysql-list-exempt-step-over-mixed": (
+        lambda n: "[mysql, " + "\"-p3306\", -p3306, '-p$(cat /x)', " * n + '"-pS, -pT]',
+        32,
+        1,
+    ),
     # #3355 step C: references with a glued tail read by the open reading,
     # unclosed openings, a tail to a quote, and template references.
     "mysql-reference-tails": (lambda n: "mysql " + "-p$(cat /x)S " * n, 32, 1),

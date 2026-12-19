@@ -56,7 +56,7 @@ NEWLY_CLEAR_CONTROL = 'mysql [mysql, -px"]" [mysql, "-pTwo9"]"'
 NEWLY_CLEAR_READ = ['x"]"', 'Two9"]"']
 #: (iv) Read alike before and after #3484, each captured on main 2bdc94a73:
 #: one parse; no command reader; a tail that is not punctuation; the
-#: critique's four, which #3480's exempt elements will reach.
+#: critique's four, which #3480's exempt elements reach.
 CONTROLS = [
     ('mysql [mysql, "-pS3cret"]"', ['S3cret"]"']),
     ('[mysql, "-pS3cret"]"', ["S3cret"]),
@@ -103,15 +103,17 @@ def test_the_newly_clear_text_is_read_as_its_one_parse_control(patterns):
 def test_every_character_the_strict_reading_covers_stays_covered(
     text, depth, patterns, monkeypatch
 ):
-    """The strict reading alone is the set with no open sets; it reads none
-    of the critique's four (they are the open reading's alone), and a value
-    in every other row."""
+    """The strict reading alone is the set with no open sets; it reads a
+    value in every row. The critique's four were the open reading's alone
+    until #3480's walk stepped over their exempt `-p3306`; the strict reading
+    now reads `S3cret` in each."""
     escaped = _esc(text, depth)
     joined = covered(find_redaction_spans(escaped, patterns))
     monkeypatch.setattr(secret_patterns, "_open_sets", lambda _patterns: None)
     strict = covered(find_redaction_spans(escaped, patterns))
-    assert strict <= joined
-    assert bool(strict) == (text not in [row for row, _ in CONTROLS[3:]])
+    assert strict <= joined and strict
+    if text in [row for row, _ in CONTROLS[3:]]:
+        assert "".join(escaped[i] for i in sorted(strict)) == "S3cret"
 
 
 #: A real-shaped JWT: three base64url parts.
