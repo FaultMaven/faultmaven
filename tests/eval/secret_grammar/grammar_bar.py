@@ -857,7 +857,7 @@ def _compare(base, head, items: list, quote: bool, variants=None) -> bool:
 def _print_groups(placed: dict, idem: list) -> None:
     print(  # every finding, in its group
         f"    in domain: {len(placed['loss'])} lost, {len(placed['over-read'])} "
-        f"over-read, {len(idem)} newly failing a replace shape (listed)"
+        f"over-read, {len(idem)} newly failing a replace shape (blocks the PR)"
     )
     for kind in ("loss", "over-read"):
         for line in placed[kind]:
