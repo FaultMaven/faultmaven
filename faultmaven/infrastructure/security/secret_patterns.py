@@ -2412,7 +2412,8 @@ def find_redaction_spans(
     overlapping.
 
     Each pattern runs on the raw text, and overlapping matches merge into one
-    span, so no character any pattern detected is left in clear and no
+    span, so no character any pattern detected is left in clear (but closers
+    past a view's read, where ``_released`` ends a span: below) and no
     placeholder ever wraps another.
 
     Then again on the text with every span masked — the same text a second
@@ -2746,6 +2747,8 @@ _LINE_AFTER = re.compile(r"(?:\r\n?|\n)([ \t]*+)([^\r\n]*+)")
 
 
 _Pair = Tuple[int, int, int, int, int, int]
+#: A single-quoted value (``_pair_view``), ``''`` held as one quote.
+_SINGLE_QUOTED = re.compile(r"[ \t]*'((?:[^'\r\n]|'')*+)'")
 
 
 def _pair_regions(text: str) -> List[_Pair]:
@@ -2799,7 +2802,24 @@ def _pair_view(
     second pass reads no pair it masked), so each value is read in place as
     ``<key>: <value>`` is; and for each pair written, ``[key start, key end,
     shift after it, token start, token end]``: the key and the shift in the
-    view, the token in ``text``."""
+    view, the token in ``text``. A single-quoted value's ``''`` is one quote
+    (YAML), not its end, so the view writes it as two value characters."""
+    doubled = [
+        quoted.span(1)
+        for quoted in (_SINGLE_QUOTED.match(source, region[4]) for region in regions)
+        if quoted and "''" in quoted[1]
+    ]
+    if doubled:  # the same length: no position moves
+        doubled.sort()
+        cut, at = [], 0
+        for a, b in doubled:
+            if b > at:
+                cut += [
+                    source[at : max(a, at)],
+                    source[max(a, at) : b].replace("'", "_"),
+                ]
+                at = b
+        source = "".join(cut) + source[at:]
     pieces, marks, at, shift = [], [], 0, 0
     for k0, k1, v0, v1, *_ in regions:
         if v0 < at or source[k0:k1] != text[k0:k1] or source[v0:v1] != "value":
@@ -2930,7 +2950,8 @@ def _viewed(
     ``twice`` refuses. The one place that decides when a view is read, asks
     ``twice`` (at most once a call, shared by every view), joins, and is
     charged (``_view_units``, each reading). A view's own reading reads no
-    view, and what it reads stands whole in the join."""
+    view, and what it reads stands whole in the join, but where
+    ``_released`` ends a span at its read's end."""
     if getattr(_KEPT, "viewing", False):
         return spans
     asked: List[bool] = []

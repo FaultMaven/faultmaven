@@ -25,6 +25,10 @@ from faultmaven.infrastructure.security.secret_patterns import (
 )
 from faultmaven.modules.knowledge.domain.services import runbook_validator
 from tests.unit.infrastructure.security.grammar_corpus import covered, failing_shapes
+from tests.unit.infrastructure.security.test_view_fixed_point_3472 import (
+    unreleased,
+    viewed,
+)
 
 SETS = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}
 GHP = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"  # assembled for the scanners
@@ -98,9 +102,6 @@ LIMITS = {
             "    - name: DB_PASSWORD\n      value: tr0ub4dor&3 is\n        wrapped-tail\n",
             "wrapped-tail",
         )
-    ],
-    "a single-quoted value holding '', beyond its first blank": [
-        ("- name: DB_PASSWORD\n  value: 'it''s a secret-sq'\n", "secret-sq")
     ],
     "diff-prefixed lines": [
         ("+    - name: DB_PASSWORD\n+      value: x9y8z7-diff\n", "x9y8z7-diff")
@@ -541,29 +542,22 @@ _GATED_SETS = (
 )
 
 
-#: What the views may leave clear of main's reading: one closing quote and
-#: closing punctuation past a view's read of a value (``_released``, #3472).
-_CLOSERS = set("\"',;.)]}")
-
-
 def test_pairs_are_idempotent_only_add_and_read_gated_as_ungated(monkeypatch):
     """Over single pairs, and lines of pairs of mixed spellings, compact or
-    not: every character main covers stays covered, but closers past a view
-    read."""
+    not: every position the reading the views join covers stays covered,
+    but a release's closers past a view read (``_released``, #3472)."""
     faults, read = [], 0
     for text in _fuzzed("3274-pairs", 250) + [text for text, _ in POSITIVES]:
         for patterns in _GATED_SETS:
-            spans, main = find_redaction_spans(text, patterns), _main(
-                text, patterns, monkeypatch
-            )
+            spans, views = find_redaction_spans(text, patterns), viewed(text, patterns)
             with monkeypatch.context() as patched:
                 patched.setattr(secret_patterns, "_PAIR_GATE", re.compile(""))
                 ungated = find_redaction_spans(text, patterns)
-            read += spans != main
+            read += views.result != views.given
             if (
                 ungated != spans
                 or (spans and not may_match(text, patterns))
-                or not {text[i] for i in covered(main) - covered(spans)} <= _CLOSERS
+                or unreleased(text, views.given - views.result, views.ends)
                 or (len(patterns) > 9 and failing_shapes(text, patterns, redact_spans))
             ):
                 faults.append(text)

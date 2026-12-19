@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from typing import List, NamedTuple, Set
 
 import pytest
 
@@ -156,26 +157,34 @@ EVIDENCE = (
     " 'mysql -p3306 '-p$(cat /x)S3', <J>mysqldump -p3306 -u root '-px'\")"
 ).replace("<J>", _JWT)
 
-#: The critique's rows (point 1): a YAML `''` escape stops the keyed read at
-#: its first quote, so a release past it would leave `'')` in clear. Each
-#: reads as on main a3de280ee.
+#: A YAML single-quoted value's `''` is one quote, not its end (the review of
+#: f94e83eb4): the view reads the value whole. On f94e83eb4 the env and repr
+#: rows left ` cret` and ` cd` in clear, which main a3de280ee covered; main
+#: read the first four as `'user=a password=ab'')'},` and the like.
 DOUBLED_QUOTES = [
     (
         "{name: DB_PASSWORD, value: 'user=a password=ab'')'}, {name: X, value: 1}",
-        "'user=a password=ab'')'},",
+        "user=a password=ab'')",
     ),
     (
         "{name: DB_PASSWORD, value: 'user=a password=ab'''}, {name: X, value: 1}",
-        "'user=a password=ab'''},",
+        "user=a password=ab''",
     ),
     (
         "{name: DB_PASSWORD, value: 'user=a password=ab'']'}, {name: X, value: 1}",
-        "'user=a password=ab'']'},",
+        "user=a password=ab'']",
     ),
     (
         "{name: DB_PASSWORD, value: 'postgres://u:pw@h/d?password=ab'')'}",
-        "'postgres://u:pw@h/d?password=ab'')'}",
+        "postgres://u:pw@h/d?password=ab'')",
     ),
+    (
+        "env:\n- name: DB_PASSWORD\n  value: 'mysql -u root -p''S3 cret'' db'\n",
+        "mysql -u root -p''S3 cret'' db",
+    ),
+    ("[{'name': 'API_KEY', 'value': 'token=''ab cd'''}]", "token=''ab cd''"),
+    ("- name: DB_PASSWORD\n  value: 'it''s a secret-sq'\n", "it''s a secret-sq"),
+    ("'--password ''p w'''", "''p"),  # no pair: as main reads it
 ]
 
 #: A pair-and-list line that takes all three readings.
@@ -231,23 +240,89 @@ def test_the_deep_row_reads_both_lines_under_either_name_3474(patterns):
 
 @SETS
 @pytest.mark.parametrize("text, read", DOUBLED_QUOTES)
-def test_a_doubled_quote_is_not_released(text, read, patterns):
+def test_a_doubled_quote_is_one_quote_in_the_value(text, read, patterns):
     assert _read(text, patterns) == [read]
 
 
-_CLOSERS = set("\"',;.)]}")
+#: A neighbour's over-read (#3472): main a3de280ee covered
+#: `"user=a password=x9" /><p name="LOG_LEVEL"`, the `LOG_LEVEL` pair's own
+#: text, no secret; the views now leave it clear.
+NEIGHBOUR = (
+    '<p name="DB_PASSWORD" value="user=a password=x9" />'
+    '<p name="LOG_LEVEL" value="info" />'
+)
+
+
+@SETS
+def test_a_neighbours_over_read_is_left_clear(patterns):
+    assert _read(NEIGHBOUR, patterns) == ["user=a password=x9"]
+
+
+class Viewed(NamedTuple):
+    given: Set[int]  # what the reading the views join covers
+    result: Set[int]
+    ends: Set[int]  # where a view read ends
+
+
+def viewed(text: str, patterns) -> Viewed:
+    """``text`` read, with the spans ``_viewed`` is given for it and every
+    view read's end ``_released`` sees."""
+    given: list = []
+    ends: Set[int] = set()
+    views, releases = secret_patterns._viewed, secret_patterns._released
+
+    def giving(at, patterns, spans, twice):
+        given.extend(spans if at == text else ())
+        return views(at, patterns, spans, twice)
+
+    def releasing(at, spans, reads):
+        ends.update(read.end for read in reads if at == text)
+        return releases(at, spans, reads)
+
+    secret_patterns._viewed, secret_patterns._released = giving, releasing
+    try:
+        result = find_redaction_spans(text, patterns)
+    finally:
+        secret_patterns._viewed, secret_patterns._released = views, releases
+    return Viewed(covered(given), covered(result), ends)
+
+
+#: A release (#3472): one closing quote and closing punctuation, spelled
+#: here apart from ``_RELEASED`` so a wider release fails.
+_RELEASE = re.compile(r"""["']?[,;.)\]}]*""")
+
+
+def unreleased(text: str, lost: Set[int], ends: Set[int]) -> List[int]:
+    """Each position of ``lost`` in no closer run (``_RELEASE``) that starts
+    at a view read's end: what no release explains."""
+    return sorted(
+        i
+        for i in lost
+        if not any(e <= i and _RELEASE.fullmatch(text, e, i + 1) for e in ends)
+    )
 
 
 @SETS
 @DEPTHS
-def test_the_strict_reading_stays_covered_but_closers(depth, patterns, monkeypatch):
+@pytest.mark.parametrize("text", EVERY + [NEIGHBOUR])
+def test_the_views_lose_only_a_release(text, depth, patterns):
+    """Against the reading the views join, each position left clear lies in
+    a closer run from a view read's end (#3472)."""
+    escaped = _esc(text, depth)
+    read = viewed(escaped, patterns)
+    assert unreleased(escaped, read.given - read.result, read.ends) == []
+
+
+@SETS
+@DEPTHS
+def test_the_strict_reading_stays_covered_but_a_release(depth, patterns, monkeypatch):
     """The evidence row: the views read over the joined result, so nothing
-    the strict reading alone covers is lost but closing punctuation."""
+    the strict reading alone covers is lost but a release's closers."""
     escaped = _esc(EVIDENCE, depth)
-    joined = covered(find_redaction_spans(escaped, patterns))
+    read = viewed(escaped, patterns)
     monkeypatch.setattr(secret_patterns, "_open_sets", lambda _patterns: None)
     strict = covered(find_redaction_spans(escaped, patterns))
-    assert strict and {escaped[i] for i in strict - joined} <= _CLOSERS
+    assert strict and unreleased(escaped, strict - read.result, read.ends) == []
 
 
 # --- the fixed point and its cap ----------------------------------------------
