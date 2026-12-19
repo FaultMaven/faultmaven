@@ -184,9 +184,10 @@ def _strict_readers(patterns) -> dict:
 
 
 _COMMAND = "01337a34a57a5895"  # pragma: allowlist secret
-_LIST_READER = "3d519aafce1e14d3"  # pragma: allowlist secret
+_LIST_READER = "d78c3966da19bcc0"  # pragma: allowlist secret
 #: Main's strict readers (a46c54fc0): the command reader and the list reader,
-#: whose judge reads a mark whole since step B (``_BARE_PART``).
+#: whose judge reads a mark whole since step B (``_BARE_PART``), and whose
+#: walk judges an exempt `-p` element as its flag does (#3480).
 _MAINS_READERS = {
     "secret": {39: _COMMAND, 40: _LIST_READER},
     "sanitizer": {39: _COMMAND, 40: _LIST_READER},
@@ -659,15 +660,19 @@ def test_an_opening_continued_across_a_line_is_read_decoded_only(depth, name):
 
 #: The list reader's named limits (#3416), each read as stated in
 #: ``case-scoped-pii-redaction.md``: its walk to a later `-p` ends at a `-p`
-#: element it does not read (exempt, or opening with a quote nothing pairs),
-#: at a brace, and at a mark a pass wrote, in an element or in a value. Raw;
-#: escaped, `\"-pfoo` opens no unpaired quote and the walk reads on.
+#: element opening with a quote nothing pairs, at a brace in a bare element,
+#: and at a mark a pass wrote, in a bare element or in a value; it steps over
+#: an exempt `-p` element (#3480). A single-quoted element ends at a Python
+#: repr's `\'`, whose `b` is in clear, as on main. Raw; escaped, `\"-pfoo`
+#: opens no unpaired quote and the walk reads on.
 _LIST_LIMITS = [
-    ("[mysql, -p3306, -pS3cret]", []),
+    ("[mysql, -p3306, -pS3cret]", ["S3cret"]),
     ('[mysql, "-pfoo, -pS3cret]', []),
     ("[mysql, -p${PW}, -pS3cret]", []),
     ("[mysql, -u[REDACTED], -pS3cret]", []),
     ("[mysql, -pab[REDACTED]cd]", ["ab"]),
+    ("['mysql', '-p\"a\\'b', 'db']", ['"a\\']),
+    ("['mysql', '-p3306', '-p\"a\\'b', 'db']", ['"a\\']),
 ]
 
 

@@ -1135,15 +1135,25 @@ _BARE = r"[^\s,\[\]{}]++"
 #: A bare value's exemption reads a mark whole (#3355): a pass's mark in
 #: `-p$(mysql -p'[REDACTED]')` is not the list's bracket.
 _BARE_PART = rf"(?:{_BRACKET_MARK}|[^,\[\]\r\n])"
+#: The flag's judges of a `-p` element's value, per quote kind: the value
+#: exempt whole to its element's end (#3480).
+_LIST_EXEMPT_DQ, _LIST_EXEMPT_SQ, _LIST_EXEMPT_BARE = (
+    _exempt_to('"', _DQ),
+    _exempt_to("'(?!')", _SQ),
+    _exempt_to(_BARE_END, _BARE_PART),
+)
+#: An element the walk steps over: not a `-p` value the flag reads (#3480).
 _LIST_ELEMENT = (
-    rf"""(?!["']?+-p(?!{_PLACEHOLDER}{_LIST_END})[^\s"',\]])"""
+    rf"""(?!(?:"-p(?!{_PLACEHOLDER}{_LIST_END}|{_LIST_EXEMPT_DQ})"""
+    rf"""|'-p(?!{_PLACEHOLDER}{_LIST_END}|{_LIST_EXEMPT_SQ})"""
+    rf"""|-p(?!{_PLACEHOLDER}{_LIST_END}|{_LIST_EXEMPT_BARE}))[^\s"',\]])"""
     rf"""(?:"(?:{_LN}(?:{_DQ}))*+"|'(?:{_LN}(?:{_SQ}))*+'"""
     rf"""|{_LN}[^\s,"'\[\]{{}}](?:{_LN}[^,\[\]{{}}\r\n])*+)"""
 )
 _LIST_NEXT_FLAG = (
     rf"""(?:{_LIST_SEPARATOR}{_LIST_ELEMENT})*?{_LIST_SEPARATOR}"""
-    rf"""(?:(?P<dq>")|(?P<sq>'))?+-p(?!(?(dq){_exempt_to('"', _DQ)}"""
-    rf"""|(?(sq){_exempt_to("'(?!')", _SQ)}|{_exempt_to(_BARE_END, _BARE_PART)})))"""
+    rf"""(?:(?P<dq>")|(?P<sq>'))?+-p(?!(?(dq){_LIST_EXEMPT_DQ}"""
+    rf"""|(?(sq){_LIST_EXEMPT_SQ}|{_LIST_EXEMPT_BARE})))"""
     rf"(?P<secret>(?(dq)(?:{_DQ})++|(?(sq)(?:{_SQ})++"
     rf"""|[ \t]*+{_BARE}(?:[ \t]++{_BARE})*+)))(?(dq)"|(?(sq)'))"""
 )
