@@ -88,6 +88,11 @@ POSITIVES = [
     ("command:\r\n  - mysqladmin\r\n  - -pS3cret\r\n    \r\n", ["S3cret"]),
     ("- mysql\n- -pS3cret\n\r\r\n ", ["S3cret"]),
     ('mysql "x -pS3cret\n- mysql\n- -pQq7', ["S3cret", "Qq7"]),
+    # #3480: an exempt `-p` item before the password is stepped over.
+    ("args:\n  - mysql\n  - -p3306\n  - -pS3cret", ["S3cret"]),
+    ('args:\n  - mysql\n  - "-p3306"\n  - "-pS3cret"', ["S3cret"]),
+    ('[\n  "mysql",\n  "-p3306",\n  "-pS3cret"\n]', ["S3cret"]),
+    ('[\n  "mysql",\n  "-p${PW}",\n  "-pS3cret"\n]', ["S3cret"]),
 ]
 COSTS = [
     # Limit: a command split over `command:` and `args:`
