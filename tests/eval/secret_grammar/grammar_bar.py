@@ -39,12 +39,14 @@ committed baseline.
 seeds, 12 when it is not given, none when it is given bare): it prints the
 counts, every text that loses a character, and every text failing in a
 replace shape it did not fail in with ``--base``'s grammar, with those
-shapes. On the corpus it excuses only a marked row's edge delimiters. It
+shapes; a fuzz text's, in two groups (``_placed``, ``_print_groups``). On
+the corpus it excuses only a marked row's edge delimiters. It
 does not read ``accepted_losses``, so a loss ``capture`` accepted by name
 still makes ``diff`` exit 1, and the PR body lists it. It exits 1 on any
 other value loss in the corpus or stored text, or on a corpus or stored
 text failing in a replace shape it did not fail in with ``--base``'s
-grammar; fuzz findings are printed for the PR to list. The ``words``
+grammar; fuzz findings never fail the run, but a new idempotency failure
+there blocks the PR (``case-scoped-pii-redaction.md`` §"Domain"). The ``words``
 family (#3276) runs on its own seeds (``--words`` replaces them,
 ``WORD_SEEDS`` when it is not given), in up to four processes, and fails on
 any loss outside its accepted classes (``compare_words``), or with
@@ -64,6 +66,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import io
 import json
 import multiprocessing
@@ -78,6 +81,7 @@ from typing import List, NamedTuple, Tuple
 REPO = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
+from tests.eval.secret_grammar import domain  # noqa: E402
 from tests.unit.infrastructure.security import grammar_corpus as corpus  # noqa: E402
 from tests.unit.infrastructure.security.test_decoded_reading_3212 import (  # noqa: E402
     _corpus,
@@ -713,8 +717,16 @@ def _tails(seed: int, n: int) -> List[str]:
     return out
 
 
+class Variant(NamedTuple):
+    """A fuzz text: ``source`` JSON-escaped ``depth`` times."""
+
+    text: str
+    source: str
+    depth: int
+
+
 def fuzz(seed: int, n: int = 3000) -> dict:
-    """Each family's texts, each raw and JSON-escaped once and twice:
+    """Each family's ``Variant``s, raw and JSON-escaped once and twice:
     ``critique``, the round-134 critique's with #3212's and #3229's (#3257's
     16,575 at seed 12, unchanged by the families after it); ``lists``,
     ``vendor`` and ``judged`` (#3272), 2,250 each per seed; ``urls`` (#3303),
@@ -736,7 +748,7 @@ def fuzz(seed: int, n: int = 3000) -> dict:
         "tails": _tails(seed, n // 2),
     }
     return {
-        family: [v for t in texts for v in (t, _esc(t, 1), _esc(t, 2))]
+        family: [Variant(_esc(t, d), t, d) for t in texts for d in range(3)]
         for family, texts in families.items()
     }
 
@@ -757,7 +769,32 @@ def _stored(directories: list) -> list:
     return found
 
 
-def _compare(base, head, items: list, quote: bool) -> bool:
+def _placed(variant: Variant, spans: list, lost: set, read=None) -> Tuple[str, str]:
+    """(group, printed line) of a fuzz text's lost value characters, placed
+    by ``domain.judge`` with its proof and ``read``, ``main``'s grammar; an escaped variant by its source's
+    characters (``json.dumps`` escapes each alone) and its own text, both,
+    never as an over-read; a loss carries no out proof."""
+    if variant.depth == 0:
+        judged = domain.judge(variant.text, spans, lost, read)
+    else:
+        owners = [
+            i for i, c in enumerate(variant.source) for _ in _esc(c, variant.depth)
+        ]
+        assert len(owners) == len(variant.text), "an escape is not per character"
+        source = domain.judge(variant.source, [], {owners[i] for i in lost})
+        own = domain.out_of_domain(variant.text, lost, spans)
+        out = {i for i in lost if owners[i] in source.out} & own
+        judged = domain.Judged(lost - out, set(), out, source.proof if out else ())
+    parts = [
+        f"{kind} {''.join(variant.text[i] for i in sorted(chars))!r}"
+        for kind, chars in zip(("lost", "over-read", "out"), judged[:3])
+        if chars
+    ]
+    kind = "loss" if judged.loss else "over-read" if judged.over_read else "out"
+    return kind, f"{variant.text!r} ({'; '.join(parts + list(judged.proof))})"
+
+
+def _compare(base, head, items: list, quote: bool, variants=None) -> bool:
     """Print the counts over ``items`` (label, text, secrets), each text
     lost, and each text failing in a replace shape it did not fail in with
     ``base``'s grammar, with those shapes; whether any value character was lost
@@ -765,13 +802,14 @@ def _compare(base, head, items: list, quote: bool) -> bool:
     text, with no ground truth, whose edge-delimiter-only losses are counted
     apart for a person to read; else a corpus text, of which only a marked
     row's edge delimiters are excused (``grammar_corpus.excusable``), never a
-    loss ``accepted_losses`` names."""
+    loss ``accepted_losses`` names; with ``variants``, a loss is ``_placed``."""
     failed = False
     for name in SETS:
         old, new = _sets(base)[name], _sets(head)[name]
         same = added = 0
         lost, delimiters, idem = [], [], []
-        for label, text, secrets in items:
+        placed: dict = {"loss": [], "over-read": [], "out": []}
+        for k, (label, text, secrets) in enumerate(items):
             a = base.find_redaction_spans(text, old)
             b = head.find_redaction_spans(text, new)
             gone = corpus.covered(a) - corpus.covered(b)
@@ -783,7 +821,14 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                     | corpus.closed_value_loss(text, a, b)
                     - corpus.occurrences(text, secrets)
                 )
-                (delimiters if gone <= edges else lost).append(label)
+                if gone <= edges:
+                    delimiters.append(label)
+                elif variants is None:
+                    lost.append(label)
+                else:
+                    read = functools.partial(base.find_redaction_spans, patterns=old)
+                    kind, line = _placed(variants[k], a, gone - edges, read)
+                    placed[kind].append(line)
             elif corpus.covered(b) - corpus.covered(a):
                 added += 1
             else:
@@ -796,17 +841,37 @@ def _compare(base, head, items: list, quote: bool) -> bool:
                     idem.append((label, ", ".join(sorted(shapes))))
         print(
             f"  {name}: {len(items)} texts, {same} same, {added} added, "
-            f"{len(lost)} lost, {len(delimiters)} lost edge delimiters only, "
+            f"{len(lost) + sum(map(len, placed.values()))} lost, "
+            f"{len(delimiters)} lost edge delimiters only, "
             f"{len(idem)} newly failing a replace shape"
         )
+        if variants is not None:
+            _print_groups(placed, idem)
         for kind, labels in (("lost", lost), ("delimiters", delimiters)):
             for label in labels:
                 print(f"    {kind}: {label!r}" if quote else f"    {kind}: {label}")
-        for label, shapes in idem:
+        for label, shapes in idem if variants is None else ():
             shown = repr(label) if quote else label
             print(f"    replace shape: {shown} ({shapes})")
-        failed |= bool(lost or idem)
+        failed |= bool(lost or idem or any(placed.values()))
     return failed
+
+
+def _print_groups(placed: dict, idem: list) -> None:
+    print(  # every finding, in its group
+        f"    in domain: {len(placed['loss'])} lost, {len(placed['over-read'])} "
+        f"over-read, {len(idem)} newly failing a replace shape (blocks the PR)"
+    )
+    for kind in ("loss", "over-read"):
+        for line in placed[kind]:
+            print(f"      {kind}: {line}")
+    if idem:
+        print("      newly failing a replace shape against --base, blocks the PR:")
+    for label, shapes in idem:
+        print(f"        {label!r} ({shapes})")
+    print(f"    out of domain (the class): {len(placed['out'])} lost")
+    for line in placed["out"]:
+        print(f"      out: {line}")
 
 
 #: What a reading may leave in clear on ``words`` that main covered, besides
@@ -1127,9 +1192,10 @@ def diff(
         for family, generated in fuzz(seed).items():
             print(
                 f"fuzz seed {seed}, {family}: {len(generated)} texts "
-                "(printed, never failing)"
+                "(printed, never failing the run)"
             )
-            _compare(base, head, [(t, t, None) for t in generated], quote=True)
+            items = [(v.text, v.text, None) for v in generated]
+            _compare(base, head, items, quote=True, variants=generated)
     _PAIR[:] = [base, head]
     jobs = [(seed, strict) for seed in word_seeds]
     with multiprocessing.get_context("fork").Pool(min(4, len(jobs) or 1)) as pool:

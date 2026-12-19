@@ -362,6 +362,42 @@ POSITIVES = [
         "-git+https://deploy:" + "fake-pass-40@github.com/org/pkg.git\n"
         "+git+https://deploy:" + "fake-pass-41@github.com/org/pkg.git\n",
         ("fake-pass-40", "fake-pass-41"), _DIFF),
+    # #3496: a quote its line leaves unpaired, beside or after the value.
+    Row("mysqldump -h db.internal -u backup -pFakeBackupPw46 orders > orders.sql"
+        "  # don't run on the primary", ("FakeBackupPw46",), _SH),
+    Row("I can't log in, I ran mysql -h db -u app -pFakeAppPw47 shop and got ERROR 1045",
+        ("FakeAppPw47",), _TXT),
+    Row('{"level":"error","msg":"connect failed","password":' + Q + "fake-pass-48" + Q
+        + ',"stack":"Traceback (most recent call la', ("fake-pass-48",), _LOG),
+    Row('2026-12-19T10:01:02.123456789Z {"level":"error","db_password":' + Q
+        + "fake-db-pass-49" + Q + ',"msg":"connect fai', ("fake-db-pass-49",),
+        "kubectl logs --timestamps"),
+    Row('api-1  | {"level":"error","password":' + Q + "fake-pass-50" + Q
+        + ',"msg":"dial tcp 10.0.0.5:5432: connect: connection ref', ("fake-pass-50",),
+        "docker compose logs"),
+    Row("DB_PASSWORD=fake'db-pass-51", ("fake'db-pass-51",), _ENV),
+    Row("spring.datasource.password=fake'db-pass-52", ("fake'db-pass-52",), _SP),
+    Row("[client]\nuser = root\npassword = fake'ini-pass-59\n", ("fake'ini-pass-59",),
+        "my.cnf"),
+    Row('mysql -uroot -pFakeRootPw53 -e "select id\nfrom users"', ("FakeRootPw53",), _SH),
+    Row("I can't log in, ran mysql -uroot -p'FakeRootPw54' orders and got 1045",
+        ("FakeRootPw54",), _TXT),
+    Row("[2026-12-19 10:01:02] INFO workers' config: password=fake-pass-55",
+        ("fake-pass-55",), "plain-text log"),
+    Row("ran it on the admins' host with mysql -h db -u app -pFakeAppPw56 shop",
+        ("FakeAppPw56",), _TXT),
+    Row("'cause it fails: mysql -uroot -pFakeRootPw57", ("FakeRootPw57",), _TXT),
+    Row("connecting to postgres://app:" + "fake-pw58'@db:5432/shop fails", ("fake-pw58'",),
+        _TXT),
+    # PR #3497's review and ruling: quotes no reader's region pairs, a cut line.
+    Row("I got the 'can't connect' error so I ran mysql -uroot -pFakeRootPw60 prod", ("FakeRootPw60",), _TXT),
+    Row("tell 'em to run mysql -uroot -pFakeRootPw61 prod first", ("FakeRootPw61",), _TXT),
+    Row('mysql -uroot -pFakeRootPw62" && echo done', ("FakeRootPw62",), _SH),
+    Row("\x1b[33mWARN\x1b[0m: tell 'em to rotate, password=fake-pass-63", ("fake-pass-63",), "terminal capture"),
+    Row('$ mysql -e "select 1\n> from t" --password=FakeRootPw64 db\n' "$ git commit -m 'wip", ("FakeRootPw64",), "terminal capture"),
+    Row("2026-12-19 WARN user=bob' login failed password=fake-pass-65", ("fake-pass-65",), "plain-text log"),
+    Row("time=2026-12-19T10:01:02Z level=info bin=mysql args=" + Q + "-uroot -pFakeRootPw66 -e select 1 from du", ("FakeRootPw66",), _LF),
+    Row("api-1  | level=info bin=mysql args=" + Q + "-uroot -pFakeRootPw67 -e sel", ("FakeRootPw67",), "docker compose logs"),
 ]
 
 # fmt: on

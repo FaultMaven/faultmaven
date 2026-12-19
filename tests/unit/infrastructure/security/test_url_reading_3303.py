@@ -119,7 +119,7 @@ def test_a_second_pass_reads_nothing_new(name):
     changes nothing (a ``[REDACTED:…]`` user opens no slash password)."""
     failing = {
         text: shapes
-        for text in fuzz(12)["urls"]
+        for text in (v.text for v in fuzz(12)["urls"])
         if (shapes := failing_shapes(text, _SETS[name], redact_spans))
     }
     assert failing == {}
@@ -130,7 +130,7 @@ def _neighbours() -> list:
     a text holding one is read decoded too, and a literal the decoded reading
     opens can span both texts (#3212), which is not a URL's reading."""
     texts = rows.URL_READ_BY_THE_BUILD + rows.URL_NAMED_LIMIT + rows.URL_MUST_NOT_MATCH
-    sample = [t for t in fuzz(12)["urls"] if '\\"' not in t]
+    sample = [v.text for v in fuzz(12)["urls"] if '\\"' not in v.text]
     sample = random.Random(3303).sample(sample, 300)
     pairs = [(a, b) for a in texts for b in texts] + list(zip(sample, sample[1:]))
     return [(a, b) for a, b in pairs if '\\"' not in a + b]
