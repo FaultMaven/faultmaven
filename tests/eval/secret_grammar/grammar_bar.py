@@ -769,7 +769,7 @@ def _placed(variant: Variant, spans: list, lost: set) -> Tuple[str, str]:
     """(group, printed line) of a fuzz text's lost value characters, placed
     by ``domain.judge`` with its proof; an escaped variant by its source's
     characters (``json.dumps`` escapes each alone) and its own text, both,
-    never as an over-read."""
+    never as an over-read; a loss carries no out proof."""
     if variant.depth == 0:
         judged = domain.judge(variant.text, spans, lost)
     else:
@@ -780,7 +780,7 @@ def _placed(variant: Variant, spans: list, lost: set) -> Tuple[str, str]:
         source = domain.judge(variant.source, [], {owners[i] for i in lost})
         own = domain.out_of_domain(variant.text, lost, spans)
         out = {i for i in lost if owners[i] in source.out} & own
-        judged = domain.Judged(lost - out, set(), out, source.proof)
+        judged = domain.Judged(lost - out, set(), out, source.proof if out else ())
     parts = [
         f"{kind} {''.join(variant.text[i] for i in sorted(chars))!r}"
         for kind, chars in zip(("lost", "over-read", "out"), judged[:3])
@@ -798,8 +798,7 @@ def _compare(base, head, items: list, quote: bool, variants=None) -> bool:
     text, with no ground truth, whose edge-delimiter-only losses are counted
     apart for a person to read; else a corpus text, of which only a marked
     row's edge delimiters are excused (``grammar_corpus.excusable``), never a
-    loss ``accepted_losses`` names. ``variants``, the fuzz's ``Variant`` of
-    each item: each loss is placed (``_placed``) and printed in its group."""
+    loss ``accepted_losses`` names; with ``variants``, a loss is ``_placed``."""
     failed = False
     for name in SETS:
         old, new = _sets(base)[name], _sets(head)[name]

@@ -1,10 +1,10 @@
-"""``tests/eval/secret_grammar/domain.py`` (#3496 G1a) on rulings 7861873339,
-7862211589 and 7863554347's pins, their realistic texts, the corpus, the
-pack's runbooks, and ``grammar_bar diff``'s two groups and exit codes."""
+"""``tests/eval/secret_grammar/domain.py`` (#3496 G1a) on its rulings' pins and
+texts, the corpus, the pack, and ``grammar_bar diff``'s groups and exit codes."""
 
 from __future__ import annotations
 
 import pathlib
+import re
 import types
 
 import pytest
@@ -60,8 +60,7 @@ IN_REREAD = [
     "10.0.0.5password=hunter2",
 ]
 # fmt: off
-#: (text, value): in domain, and every lost value character is a loss, never
-#: an over-read: a value with blanks, and one holding a tab (ruling's D).
+#: (text, value): in domain, every lost value character a loss, never an over-read.
 IN_VALUES = [
     ('["mysql", "-p3306", "-pS3cret"]', "S3cret"),  # #3480
     ('["redis-cli", "-a", "x9Secret", "ping"]', "x9Secret"),  # #3490
@@ -76,9 +75,15 @@ IN_VALUES = [
     ("command: mysql -uroot -p'correct horse' db", "horse"),
     ("{{- if .Values.x }}\nargs:\n  - mysql\n  - -ptab\there\n{{- end }}\n", "\there"),
     ("mysql '-pOldPw1 and then '-pS3cretPw9'", P),  # a look-alike main reads whole
+    # Another reader's value after a -p word glued shut; a later -p word's value.
+    ('["mysql", \'-pOld, "x",\'-pNew\',password=S3cretPw9', P),
+    ('["mysql", \'-pOld, "x",\'-pNew\'&&PGPASSWORD=S3cretPw9 psql', P),
+    ('["mysql", \'-pOld, "x",\'-pNew\',token=ghp_abcdefghijklmnopqrstuvwxyz0123456789]', 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'),
+    ("mysql '-pOld'\\''Pw1' '-pS3cretPw9' db", P),
+    ("mysql '-pit's -p'S3cretPw9'", P),
+    ('mysqldump -uroot -p\'Old\'\\\'\'Pw1\', "x", \'-pS3cretPw9\' shop', P),
 ]
-#: The critique's realistic texts (7862099538), then the ruling's findings A,
-#: B and C (7862211589); a bare string's secret is ``P``.
+#: The critique's texts (7862099538), then ruling 7862211589's A-C; a bare one's is P.
 REALISTIC = [
     "mysql -uroot -pS3cretPw9 prod   # don't run on the replica",
     "it's broken again: mysql -uroot -pS3cretPw9 prod",
@@ -169,6 +174,8 @@ REVIEW = [
     "['mysql', '-e', 'select \\'x\\'', '-pS3cretPw9']",
     "subprocess.run(['mysql', '-h', cfg['db']['host'], '-pS3cretPw9'])  # can't",
     'mysql "x password=S3cretPw9',  # a keyed value is never the class
+    "mysql 5' rack '-pOld, '-pS3cretPw9",  # an inch mark under one reading only
+    """["mysql", '-pOld, "x",'-pNew'] password=S3cretPw9""",
     "The error was 'can't resolve host' and password=S3cretPw9 was set",
     '$ mysql -e "select 1\n> from t" --password=S3cretPw9 db\n$ git commit -m \'wip',
     '  mysql -uroot -pS3cretPw9"',
@@ -263,27 +270,28 @@ def test_a_shell_word_runs_to_its_expressions_end(text):
     assert not judged.over_read
 
 
-def test_the_class_only_narrows_the_proof_it_adds_to(monkeypatch):
-    """Out is out under 68a8b9a6a's proof alone (no ``_glued_shut``) on the
-    pins, the realistic rows and the corpus; that proof puts 34 rows out."""
-    rows = [r[0] if isinstance(r, tuple) else r for r in REALISTIC + REVIEW]
-    found = {}
-    for text in OUT_VALUES + LEFT_OPEN + rows + sorted(corpus.corpus_texts()):
-        value = _chars(text, "S3cret") if "S3cret" in text else set()
-        for patterns in (sp.SECRET_PATTERNS, SAN):
-            spans = sp.find_redaction_spans(text, patterns)
-            found[text, patterns is SAN] = corpus.covered(spans) | value, spans
-    ruled = {k: domain.out_of_domain(k[0], *found[k]) for k in found}
-    monkeypatch.setattr(domain, "_glued_shut", lambda t, c, s=(): dict.fromkeys(c))
-    assert all(ruled[k] <= domain.out_of_domain(k[0], *found[k]) for k in found)
-    assert sum(bool(domain.out_of_domain(t, *found[t, True])) for t in rows) == 34
+def test_the_rows_out_are_the_rows_the_first_head_put_out():
+    """Narrowing: out is ``OUT_VALUES`` alone, each out at 68a8b9a6a too."""
+    rows = [r[0] if isinstance(r, tuple) else r for r in IN_VALUES + REALISTIC + REVIEW]
+    out = set()
+    for text in rows + LEFT_OPEN + OUT_VALUES:
+        spans = sp.find_redaction_spans(text, SAN)
+        region = corpus.covered(spans) | corpus.occurrences(text, ["S3cret"])
+        out |= {text} if domain.out_of_domain(text, region, spans) else set()
+    assert out == set(OUT_VALUES)
 
 
-#: Corpus texts with a covered or marked character proven out (still absolute).
-CORPUS_OUT: set = set()
+def test_an_escaped_double_quote_row_is_a_loss_with_no_out_proof(monkeypatch):
+    v = Variant(_esc(OUT_VALUES[3], 1), OUT_VALUES[3], 1)  # \" opens no string
+    spans = sp.find_redaction_spans(v.text, SAN)
+    lost = corpus.covered(spans) & _chars(v.text, "S3cret")
+    kind, line = grammar_bar._placed(v, spans, lost)
+    assert kind == "loss" and "no reading" not in line  # the safe direction
+    monkeypatch.setattr(domain, "out_of_domain", lambda t, c, s=(): set(c))
+    assert grammar_bar._placed(v, spans, lost)[0] == "out"  # on its source alone
 
 
-def test_every_corpus_text_is_in_domain_or_listed_by_name():
+def test_every_corpus_text_is_in_domain():
     marks = {r.text: r.secrets for r in corpus.ROWS}
     out = set()
     for text in corpus.corpus_texts():
@@ -292,7 +300,7 @@ def test_every_corpus_text_is_in_domain_or_listed_by_name():
             spans = sp.find_redaction_spans(text, patterns)
             if not domain.in_domain(text, region | corpus.covered(spans), spans):
                 out.add(text)
-    assert out == CORPUS_OUT
+    assert out == set()
 
 
 def test_every_pack_runbook_span_is_in_domain():
@@ -319,7 +327,8 @@ def _grammar(lose: dict, failing=()) -> types.SimpleNamespace:
     def spans(text, patterns):
         kept = corpus.covered(sp.find_redaction_spans(text, patterns))
         kept -= _chars(text, lose[text]) if text in lose else set()
-        return [RedactionSpan(i, i + 1, "SECRET") for i in sorted(kept)]
+        runs = re.finditer(r"1+", "".join("01"[i in kept] for i in range(len(text))))
+        return [RedactionSpan(*m.span(), "SECRET") for m in runs]  # a value whole
 
     def redact(text, patterns, replace):
         once = sp.redact_spans(text, patterns, replace)
@@ -346,8 +355,7 @@ def _diff(monkeypatch, head, corpus_texts, labelled=()) -> int:
 
 
 def test_diff_prints_two_groups_and_exits_0_on_fuzz_findings(monkeypatch, capsys):
-    """An out-of-domain loss (raw and escaped), an in-domain loss and a new
-    idempotency failure on the fuzz: printed, the run exits 0."""
+    """Out-of-domain losses, an in-domain loss, a new idempotency failure: exit 0."""
     lose = {_OUT: "S3cret", _esc(_OUT, 1): "S3cret", _IN: P}
     assert _diff(monkeypatch, _grammar(lose, failing=[_IDEM]), ["db=1"]) == 0
     out = capsys.readouterr().out
