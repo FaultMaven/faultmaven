@@ -86,14 +86,6 @@ def check(
     for tier in tiers:
         if tier not in present:
             out[f"tier:{tier}"] = dict(rows=0, holds=False, why="no rows loaded")
-    loaded = set(by_id)
-    for tier, ids in rowset.held_ids().items():
-        if tier in tiers and not ids <= loaded:
-            out[f"tier:{tier}:held"] = dict(
-                rows=len(ids - loaded),
-                holds=False,
-                why="held-local rows not loaded: pass --local",
-            )
 
     fixed = [(r, x) for r, x in scored if r.tier in FIXED_TIERS]
     if fixed:

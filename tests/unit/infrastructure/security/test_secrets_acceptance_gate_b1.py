@@ -24,16 +24,37 @@ WITHIN = BUILT | {"BD", "S"}
 
 
 #: The untagged gate rows, by id: the gate is pinned, so a row re-parted or
-#: tagged out of it shows here. The rows held local (#3519) add 23 when they
-#: return.
+#: tagged out of it shows here.
 GATE = frozenset(
     {
         "3174-12",
+        "3174-13",
+        "3174-14",
         "3174-15",
         "3174-4",
         "3174-5",
         "3174-7",
         "3174-8",
+        "3178-discord-0",
+        "3178-discord-1",
+        "3178-discord-2",
+        "3178-mailchimp-0",
+        "3178-mailchimp-1",
+        "3178-mailchimp-2",
+        "3178-sendgrid-0",
+        "3178-sendgrid-1",
+        "3178-sendgrid-2",
+        "3178-square-0",
+        "3178-square-1",
+        "3178-square-2",
+        "3178-stripe-0",
+        "3178-stripe-1",
+        "3178-stripe-2",
+        "3178-telegram-0",
+        "3178-telegram-1",
+        "3178-telegram-2",
+        "3297-1",
+        "3297-2",
         "3297-3",
         "3297-4",
         "3301-1",
@@ -71,6 +92,7 @@ GATE = frozenset(
         "3303-7",
         "3303-8",
         "3303-9",
+        "I-idem-3270-14",
         "I-idem-3473-2",
         "I-idem-3473-3",
         "I-idem-3473-ctl-4",

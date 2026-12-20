@@ -45,8 +45,7 @@ def test_every_committed_tier_is_present_and_well_formed(committed):
 def test_the_blind_set_meets_its_floor_size_with_negatives_weighted(committed):
     blind = [r for r in committed if r.tier == "blind"]
     negatives = [r for r in blind if not r.secrets]
-    held = rowset.held_ids().get("blind", set())
-    assert len(blind) + len(held) >= 500  # held-local rows are still the set's
+    assert len(blind) >= 500
     assert 0.4 <= len(negatives) / len(blind) <= 0.6
 
 
@@ -295,22 +294,6 @@ def test_bounds_judge_a_reported_step_count():
         == "superlinear"
     )
     assert bounds._steps_growth(len, lambda n: "a" * n, 64)[0] == "linear"
-
-
-def test_held_local_rows_are_listed_not_committed_and_fail_closed_when_absent(
-    committed,
-):
-    """A row held out of the repository (push protection) is listed by id,
-    never also committed, and a floor run without the local directory fails
-    its tier instead of scoring a smaller set."""
-    held = rowset.held_ids()
-    ids = {r.id for r in committed}
-    assert all(not (tier_ids & ids) for tier_ids in held.values())
-    if held.get("blind"):
-        blind = [r for r in committed if r.tier == "blind"]
-        results = [dict(id=r.id, ok=True) for r in blind]
-        out = floors.check(blind, results, ("blind",))
-        assert out["tier:blind:held"]["holds"] is False
 
 
 def test_a_step_count_rising_from_zero_is_superlinear():
