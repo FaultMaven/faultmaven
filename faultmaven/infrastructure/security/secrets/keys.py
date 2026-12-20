@@ -1,0 +1,284 @@
+"""The key rule (plan 7 §3 KY): whether a key names a secret's value, and of
+what type. One procedure over one vocabulary, for every reader and consumer.
+
+    key_info(key, query=False) -> Key(type, path_guard) | None
+
+A key is read by its last dotted segment (``spring.datasource.password``
+names a password, ``auth-key-sync.service`` a unit). A trailing numeric
+segment is an index (``password.2``), and a pair may reach back over one dot
+(``tls.key``). The segment is split into words at every character that is
+not a letter or digit, at each lower-to-upper step, at the end of a capital
+run before a capitalised word (``AWSSecret``) and between letters and digits.
+
+The key names a secret when a word is a secret word (``WORDS``) or ends in
+one glued (``PGPASSWORD``, ``dbpwd``), is a glued pair (``GLUED_PAIRS``), or
+makes a pair with the word before it (``PAIRS``: ``api key``, ``secret
+key``); a pair is matched before a single word. The LAST such word decides.
+The key names something ABOUT the secret, and is not read, when:
+
+- any word after it is a descriptor (``DESCRIPTORS``: ``token_ttl``,
+  ``secretRef``, ``POSTGRES_PASSWORD_FILE``), or ``key`` after a password
+  word (``PASSWORD_DESCRIPTORS``: ``adminPasswordKey``; ``TOKEN_KEY`` is a
+  token's);
+- the word right before it makes it another thing (``NOT_BEFORE``:
+  ``existingSecret``, ``imagePullSecrets``, ``failed_password``,
+  ``NOPASSWD``, ``NextToken``), or it is ``pass`` after an nginx upstream word in a
+  lower-case key (``proxy_pass``; ``PROXY_PASS`` is a proxy's password).
+
+Any other word after it keeps the key a secret's (``DB_PASSWORD_PROD``,
+``passwordForTheProductionDatabases``, ``TOKEN_TTL_SECONDS`` excepted by its
+``ttl``). Weak words (``WEAK``: ``pass``, ``pw``) are read only whole, never
+glued (``bypass``, ``compass``). Some keys are read only as written
+(``VARIABLES``: ``REDISCLI_AUTH``, not ``PG_AUTH``) or only as a URL query
+key (``QUERY``: ``?auth=``). A bare ``pwd`` is also the working directory: it
+carries the path guard (``PATH_GUARDED``), which the value rule applies.
+Plurals are read (``passwords``, ``secrets``), except ``tokens``, an LLM
+count in this product's domain (R3 as amended by the B2 consensus).
+
+Contract: a reader calls ``key_info`` with key text holding no written mark
+(whether a key position holds an atom is the reader's question: an atom is
+never a key, plan §2.3 rule 1).
+
+Every entry of every list is load-bearing: removing it fails a row of
+``tests/eval/redaction_acceptance/rows/rules.jsonl``. Built beside
+``secret_patterns`` (D12): its ``SECRET_KEY_WORDS`` table, the dict keys'
+procedure and the config extractor's and the gate's keyed checks are
+replaced by this one at stages C-E.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from faultmaven.infrastructure.security.secrets import marks
+
+#: Secret words, each read as a whole word or glued at a word's end.
+WORDS: dict[str, str] = {
+    "password": "PASSWORD",
+    "passwd": "PASSWORD",
+    "passphrase": "PASSWORD",
+    "passcode": "PASSWORD",
+    "secret": "SECRET",
+    "secrets": "SECRET",
+    "token": "TOKEN",
+    "credential": "SECRET",
+    "credentials": "SECRET",
+    "passwords": "PASSWORD",
+    "pwd": "PASSWORD",
+}
+#: Secret words read only as a whole word: glued, each is another word's end
+#: (`bypass`, `compass`).
+WEAK: dict[str, str] = {
+    "pass": "PASSWORD",
+    "pw": "PASSWORD",
+}
+#: Two words that name a secret together, by the second; the first alone
+#: names none (`api`, `access`), and the second alone none either (`key`).
+PAIRS: dict[tuple[str, str], str] = {
+    ("api", "key"): "API_KEY",
+    ("api", "keys"): "API_KEY",
+    ("secret", "key"): "SECRET",
+    ("access", "key"): "SECRET",
+    ("private", "key"): "PRIVATE_KEY",
+    ("signing", "key"): "SECRET",
+    ("encryption", "key"): "SECRET",
+    ("tls", "key"): "PRIVATE_KEY",
+}
+#: Glued spellings of a pair, read as the pair: main's whole tokens.
+GLUED_PAIRS: dict[str, str] = {
+    "apikey": "API_KEY",
+    "apikeys": "API_KEY",
+    "secretkey": "SECRET",
+    "accesskey": "SECRET",
+    "privatekey": "PRIVATE_KEY",
+}
+#: Words after the secret word that make the key name something about the
+#: secret, not the secret.
+DESCRIPTORS = frozenset("""
+    ttl ref accessor name arn policies policy type file path id count limit
+    budget mode hint length rate expiration expires expiry header url uri
+    endpoint version filter store interval
+    """.split())
+#: Words that, right before a secret word, make the key name something else:
+#: the name of a secret object (`existingSecret`, `imagePullSecrets`), a
+#: count (`failed_password`), a sudoers tag (`NOPASSWD`, glued), or a
+#: pagination cursor (`NextToken`, `nextPageToken`, `continuation_token`).
+NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("existing", "secret"),
+        ("pull", "secret"),
+        ("pull", "secrets"),
+        ("failed", "password"),
+        ("no", "passwd"),
+        ("next", "token"),
+        ("page", "token"),
+        ("continuation", "token"),
+    }
+)
+#: nginx's upstream directives (`proxy_pass`), always written in lower case;
+#: an upper-case `PROXY_PASS` variable is a proxy's password.
+NGINX_UPSTREAMS = frozenset({"proxy", "fastcgi", "uwsgi", "scgi", "grpc"})
+#: Descriptors only after a password word (`passwordKey`: the name of the
+#: key holding it); after `token` or `secret` a key is still the secret's.
+PASSWORD_DESCRIPTORS = frozenset({"key"})
+#: Keys read only as written: the variables whose value is documented as a
+#: password (#3494), though `*_AUTH` names a method (`PG_AUTH=md5`).
+VARIABLES: dict[str, str] = {
+    "REDISCLI_AUTH": "PASSWORD",
+    "REDIS_AUTH": "PASSWORD",
+    "CONSUL_HTTP_AUTH": "PASSWORD",
+    "NOMAD_HTTP_AUTH": "PASSWORD",
+}
+#: Keys read only in a URL query (`?auth=`): elsewhere each names a setting.
+QUERY: dict[str, str] = {"auth": "PASSWORD"}
+#: The keys whose value is a path when it is the working directory, as
+#: their only word.
+PATH_GUARDED = frozenset({"pwd", "oldpwd"})
+#: The Vault AppRole secret id is a credential, though `id` is a descriptor.
+SECRET_ID = ("secret", "id")
+#: The characters of a segment read: a longer segment is read by its last
+#: ``MAX_KEY`` characters, where its secret word stands.
+MAX_KEY = 120
+#: Distinct keys whose verdict is kept, and the longest key kept: a paste
+#: repeats few keys (1.5% of calls on the stored tier are distinct).
+CACHE_KEYS = 4096
+CACHE_KEY_LENGTH = 2 * MAX_KEY
+
+_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+
+
+@dataclass(frozen=True, slots=True)
+class Key:
+    """What a key names: the ``type`` of the secret, and whether its value
+    is a working directory when it is a path (``path_guard``)."""
+
+    type: str
+    path_guard: bool = False
+
+
+def rebuild() -> None:
+    """Derive the lookups from the lists above, and empty the cache: called
+    once here, and again by anything that changes a list."""
+    global _TRIGGER, _GLUED, _PAIR_SECONDS
+    triggers = set(WORDS) | set(WEAK) | set(GLUED_PAIRS) | set(QUERY)
+    triggers |= {second for _, second in PAIRS} | {SECRET_ID[0]}
+    _TRIGGER = re.compile("|".join(sorted(map(re.escape, triggers))) or "(?!)")
+    _GLUED = {}
+    for table in (WORDS, GLUED_PAIRS):
+        for word, kind in table.items():
+            _GLUED.setdefault(len(word), {}).setdefault(word, kind)
+    _PAIR_SECONDS = {}
+    for (first, second), kind in PAIRS.items():
+        _PAIR_SECONDS.setdefault(second, []).append((first, kind))
+    _CACHE.clear()
+
+
+_CACHE: dict[tuple[str, bool], Key | None] = {}
+_TRIGGER: re.Pattern[str]
+_GLUED: dict[int, dict[str, str]]
+_PAIR_SECONDS: dict[str, list[tuple[str, str]]]
+
+
+def words(segment: str) -> list[str]:
+    """The lower-cased words of one key segment."""
+    return [w.lower() for w in _WORD.findall(segment)]
+
+
+def _secret_at(ws: list[str], i: int) -> tuple[str, str] | None:
+    """The type and secret word ending at word ``i`` of ``ws``, if any. A
+    pair's first word may end a longer word (`WEBAPI_KEY`); a secret word may
+    end one glued (`PGPASSWORD`), looked up by length."""
+    w = ws[i]
+    if i:
+        for first, kind in _PAIR_SECONDS.get(w, ()):
+            if ws[i - 1].endswith(first):
+                return kind, w
+    if w in WORDS:
+        return WORDS[w], w
+    if w in WEAK:
+        return WEAK[w], w
+    if w in GLUED_PAIRS:
+        return GLUED_PAIRS[w], w
+    for length, table in _GLUED.items():
+        if w[-length:] in table:
+            return table[w[-length:]], w[-length:]
+    return None
+
+
+def _segments(key: str) -> tuple[str, str]:
+    """The last dotted segment of ``key`` and the one before it, a trailing
+    numeric segment (an index) dropped, each cut to its last ``MAX_KEY``
+    characters."""
+    path = key.strip(".")
+    end = len(path)
+    while True:
+        dot = path.rfind(".", 0, end)
+        tail = path[dot + 1 : end]
+        if dot < 0 or not (tail.isascii() and tail.isdigit()):
+            break
+        end = dot
+    dot = path.rfind(".", 0, end)
+    last = path[dot + 1 : end][-MAX_KEY:]
+    before = path[path.rfind(".", 0, dot) + 1 : dot][-MAX_KEY:] if dot >= 0 else ""
+    return last, before
+
+
+def key_info(key: object, *, query: bool = False) -> Key | None:
+    """What ``key`` names when it names a secret's value, else None.
+    ``query``: the key is a URL query key. A key that is not a string, or is
+    wholly a written mark, names nothing (rule 1)."""
+    if not isinstance(key, str) or not key:
+        return None
+    if len(key) <= CACHE_KEY_LENGTH:
+        hit = _CACHE.get((key, query), _CACHE)
+        if hit is not _CACHE:
+            return hit  # type: ignore[return-value]
+    info = _key_info(key, query)
+    if len(key) <= CACHE_KEY_LENGTH:
+        if len(_CACHE) >= CACHE_KEYS:
+            _CACHE.clear()
+        _CACHE[key, query] = info
+    return info
+
+
+def _key_info(key: str, query: bool) -> Key | None:
+    if key in VARIABLES:
+        return Key(VARIABLES[key])
+    last, before = _segments(key)
+    if not _TRIGGER.search(last.lower()) or marks.is_written(key):
+        return None
+    ws = words(last)
+    if before:
+        # A pair may reach back over one dot (`tls.key`).
+        prev = words(before)
+        if prev and ws and (prev[-1], ws[0]) in PAIRS:
+            ws = prev[-1:] + ws
+    if not ws:
+        return None
+    if query and len(ws) == 1 and ws[0] in QUERY:
+        return Key(QUERY[ws[0]])
+    if tuple(ws[-2:]) == SECRET_ID:
+        return Key("SECRET")
+    for i in range(len(ws) - 1, -1, -1):
+        found = _secret_at(ws, i)
+        if found is None:
+            continue
+        kind, word = found
+        if i and (ws[i - 1], word) in NOT_BEFORE:
+            return None
+        if ws[i] != word and (ws[i][: -len(word)], word) in NOT_BEFORE:
+            return None  # glued: `NOPASSWD`
+        nginx = i and ws[i - 1] in NGINX_UPSTREAMS and key == key.lower()
+        if word == "pass" and nginx:
+            return None
+        after = ws[i + 1 :]
+        if any(w in DESCRIPTORS for w in after):
+            return None
+        if kind == "PASSWORD" and any(w in PASSWORD_DESCRIPTORS for w in after):
+            return None
+        return Key(kind, path_guard=len(ws) == 1 and ws[0] in PATH_GUARDED)
+    return None
+
+
+rebuild()
