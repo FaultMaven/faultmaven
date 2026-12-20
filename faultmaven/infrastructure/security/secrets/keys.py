@@ -27,7 +27,7 @@ The key names something ABOUT the secret, and is not read, when:
 
 Any other word after it keeps the key a secret's (``DB_PASSWORD_PROD``,
 ``passwordForTheProductionDatabases``, ``TOKEN_TTL_SECONDS`` excepted by its
-``ttl``). Weak words (``WEAK``: ``pass``, ``pw``, ``otp``) are read only whole, never
+``ttl``). Weak words (``WEAK``: ``pass``, ``pw``) are read only whole, never
 glued (``bypass``, ``compass``). Some keys are read only as written
 (``VARIABLES``: ``REDISCLI_AUTH``, not ``PG_AUTH``) or only as a URL query
 key (``QUERY``: ``?auth=``). A bare ``pwd`` is also the working directory: it
@@ -68,11 +68,10 @@ WORDS: dict[str, str] = {
     "pwd": "PASSWORD",
 }
 #: Secret words read only as a whole word: glued, each is another word's end
-#: (`bypass`, `compass`, `hotp`).
+#: (`bypass`, `compass`).
 WEAK: dict[str, str] = {
     "pass": "PASSWORD",
     "pw": "PASSWORD",
-    "otp": "PASSWORD",
 }
 #: Two words that name a secret together, by the second; the first alone
 #: names none (`api`, `access`), and the second alone none either (`key`).

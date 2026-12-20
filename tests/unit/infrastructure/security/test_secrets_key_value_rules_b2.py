@@ -4,8 +4,6 @@ stage (``test_secrets_acceptance_gate_b2.py``)."""
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from faultmaven.infrastructure.security.secrets import keys
@@ -139,14 +137,25 @@ def test_a_list_change_reaches_a_cached_key(monkeypatch):
     keys.rebuild()
 
 
-def test_a_key_costs_a_bounded_time():
-    """B3's per-call charge: a key of any length costs at most a constant
-    (its last MAX_KEY characters), here under 0.2 ms each uncached."""
-    long_keys = ["aB" * 5000 + str(n) for n in range(200)]
-    start = time.perf_counter()
-    for k in long_keys:
+def test_a_key_reads_at_most_its_last_max_key_characters(monkeypatch):
+    """B3's per-call charge: however long the key, the rule splits at most
+    ``MAX_KEY`` characters of each of two segments into words."""
+    seen = []
+    split = keys.words
+    monkeypatch.setattr(keys, "words", lambda seg: seen.append(len(seg)) or split(seg))
+    keys.rebuild()
+    for k in ("aB" * 5000 + "_token", "x." * 5000 + "y" * 5000 + "_password"):
         key_info(k)
-    assert (time.perf_counter() - start) / len(long_keys) < 2e-4
+    assert seen and max(seen) <= keys.MAX_KEY
+
+
+def test_the_key_rule_is_linear_in_key_length():
+    assert_linear_growth(
+        lambda k: keys._key_info(k, False),
+        lambda n: "aB" * (n // 2) + "_token",
+        small=20_000,
+        label="key_info",
+    )
 
 
 @pytest.mark.parametrize(

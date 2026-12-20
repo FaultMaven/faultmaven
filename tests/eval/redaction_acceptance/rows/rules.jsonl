@@ -288,7 +288,7 @@
 {"kind": "key", "key": "dsn", "type": null, "query": false, "source": ["fable-probe"], "why": "the value is a connection string or DSN: the credential inside is read by NW's userinfo shape (B1) or the pair reader's `Password=` (B4); reading the key would also redact the host and database", "tag": null}
 {"kind": "key", "key": "DATABASE_URL", "type": null, "query": false, "source": ["fable-probe"], "why": "the value is a connection string or DSN: the credential inside is read by NW's userinfo shape (B1) or the pair reader's `Password=` (B4); reading the key would also redact the host and database", "tag": null}
 {"kind": "key", "key": "pin", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "a whole-key `pin` also holds version pins (`pin: 1.4.2`): no closed key rule", "tag": "a whole-key `pin` also holds version pins (`pin: 1.4.2`): no closed key rule"}
-{"kind": "key", "key": "otp", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "otp", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "a whole-word `otp` also names settings (`otp_digits`, `otp_code_length`): no closed key rule, as `pin`", "tag": "a whole-word `otp` also names settings (`otp_digits`, `otp_code_length`): no closed key rule, as `pin`"}
 {"kind": "key", "key": "salt", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
 {"kind": "key", "key": "seed", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
 {"kind": "key", "key": "passwd", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:C-1980-passwd-slashes", "unit:C-1980-passwd"], "why": "names the secret", "tag": null}
@@ -399,7 +399,7 @@
 {"kind": "key", "key": "first_pass", "type": null, "query": false, "source": ["unit:3276-8"], "why": "accepted cost of R3: `*_PASS` is read (R3 names it)", "tag": "accepted cost of R3: `*_PASS` is read (R3 names it)"}
 {"kind": "key", "key": "request.credentials", "type": null, "query": false, "source": ["unit:3276-16"], "why": "accepted cost of R3: `credential(s)` and `*_PASS` are read whole; no closed descriptor fits without a second sourced row", "tag": "accepted cost of R3: `credential(s)` and `*_PASS` are read whole; no closed descriptor fits without a second sourced row"}
 {"kind": "key", "key": "this.credentials", "type": "SECRET", "query": false, "source": ["unit:3276-17"], "why": "names the secret", "tag": null}
-{"kind": "key", "key": "CHECK_PASS", "type": "PASSWORD", "query": false, "source": ["unit:3276-20"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "CHECK_PASS", "type": null, "query": false, "source": ["unit:3276-20"], "why": "accepted cost of R3: `*_PASS` is read (R3 names it); a check result", "tag": "accepted cost of R3: `*_PASS` is read (R3 names it); a check result"}
 {"kind": "key", "key": "DB_PASS_FILE", "type": null, "query": false, "source": ["unit:3276-21"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
 {"kind": "key", "key": "X_PASS_RATE", "type": null, "query": false, "source": ["unit:3276-22"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
 {"kind": "key", "key": "X_PASS", "type": "PASSWORD", "query": false, "source": ["unit:3276-29"], "why": "names the secret", "tag": null}
@@ -502,6 +502,14 @@
 {"kind": "key", "key": "[PASSWORD_REDACTED]", "type": null, "query": false, "source": ["B2 review"], "why": "review F6: a written mark is never a key (rule 1)", "tag": null}
 {"kind": "key", "key": "<PASSWORD_ab12cd34>", "type": null, "query": false, "source": ["B2 review"], "why": "review F6: a written mark is never a key (rule 1)", "tag": null}
 {"kind": "key", "key": "[REDACTED:password]", "type": null, "query": false, "source": ["B2 review"], "why": "review F6: a written mark is never a key (rule 1)", "tag": null}
+{"kind": "key", "key": "next_password", "type": "PASSWORD", "query": false, "source": ["B2 review"], "why": "leak row (P1.3) beside the pagination NOT_BEFORE entries: only `token` after them is a cursor", "tag": null}
+{"kind": "key", "key": "page_password", "type": "PASSWORD", "query": false, "source": ["B2 review"], "why": "leak row (P1.3) beside the pagination NOT_BEFORE entries: only `token` after them is a cursor", "tag": null}
+{"kind": "key", "key": "continuation_password", "type": "PASSWORD", "query": false, "source": ["B2 review"], "why": "leak row (P1.3) beside the pagination NOT_BEFORE entries: only `token` after them is a cursor", "tag": null}
+{"kind": "key", "key": "next_secret", "type": "SECRET", "query": false, "source": ["B2 review"], "why": "leak row (P1.3) beside the pagination NOT_BEFORE entries: only `token` after them is a cursor", "tag": null}
+{"kind": "key", "key": "next_page_token", "type": null, "query": false, "source": ["B2 review"], "why": "a pagination cursor (S3 `NextContinuationToken`, GCP `pageToken`)", "tag": null}
+{"kind": "key", "key": "pageToken", "type": null, "query": false, "source": ["B2 review"], "why": "a pagination cursor (S3 `NextContinuationToken`, GCP `pageToken`)", "tag": null}
+{"kind": "key", "key": "continuationToken", "type": null, "query": false, "source": ["B2 review"], "why": "a pagination cursor (S3 `NextContinuationToken`, GCP `pageToken`)", "tag": null}
+{"kind": "key", "key": "NextContinuationToken", "type": null, "query": false, "source": ["B2 review"], "why": "a pagination cursor (S3 `NextContinuationToken`, GCP `pageToken`)", "tag": null}
 {"kind": "value", "key": "password", "value": "", "sql": false, "query": false, "secret": false, "form": "empty", "why": "no value", "tag": null}
 {"kind": "value", "key": "password", "value": "\"\"", "sql": false, "query": false, "secret": false, "form": "empty", "why": "an empty quoted string", "tag": null}
 {"kind": "value", "key": "password", "value": "[]", "sql": false, "query": false, "secret": false, "form": "empty", "why": "an empty list written as text (3260-8)", "tag": null}
