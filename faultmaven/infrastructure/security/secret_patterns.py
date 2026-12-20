@@ -2943,15 +2943,18 @@ def _levels(
 ) -> List[Any]:
     """Each decoded level of ``text`` (``_view_levels``) down to the last
     one holding a view: its decoding, its text masked by ``spans`` in its own
-    coordinates (``_into``) as a second pass decodes it, and its views read
-    as the raw text's are (``_view_readers``)."""
+    coordinates (``_into``) as a second pass decodes it, its views read as
+    the raw text's are (``_view_readers``), and the views of its masked text,
+    which the masked read reads: a mark over an escaped line break joins two
+    lines, as the second pass reads them."""
     levels: List[Any] = []
     for decoded, starts, pieces in _view_levels(text):
         spans = _into(spans, starts, pieces)
         masked = _masked(decoded, spans)
         readers = _view_readers(decoded, patterns, masked)
-        levels.append((decoded, starts, pieces, masked, readers))
-    while levels and not any(regions for regions, _, _ in levels[-1][4]):
+        again = _view_readers(masked, patterns, masked) if spans else readers
+        levels.append((decoded, starts, pieces, masked, readers, again))
+    while levels and not any(entry[0] for entry in levels[-1][4] + levels[-1][5]):
         levels.pop()
     return levels
 
@@ -2981,15 +2984,15 @@ def _level_reads(
     text: str, source: str, levels: List[Any], twice: Callable[[], bool]
 ) -> Optional[List[RedactionSpan]]:
     """What the views of each of ``levels`` (``_levels``) read in it, and,
-    where ``source`` is ``text`` masked, in its masked text where that masks
-    what a view reads, as ``_viewed`` reads the raw text: spans of ``text``,
-    each level's mapped to the one above it (``_mapped``), deepest first;
-    None where ``twice`` refuses."""
+    where ``source`` is ``text`` masked, what its masked text's views read
+    in it where that masks what they read, as a second pass decodes it:
+    spans of ``text``, each level's mapped to the one above it
+    (``_mapped``), deepest first; None where ``twice`` refuses."""
     carried: List[RedactionSpan] = []
-    for decoded, starts, pieces, masked, readers in levels[::-1]:
+    raw = source is text
+    for decoded, starts, pieces, masked, readers, again in levels[::-1]:
         found: List[RedactionSpan] = []
-        for regions, reads, reader in readers:
-            raw = source is text
+        for regions, reads, reader in readers if raw else again:
             if regions and (raw or any(masked[a:b] != decoded[a:b] for a, b in reads)):
                 got = reader(decoded, decoded if raw else masked, regions, twice)
                 if got is None:
@@ -3857,19 +3860,29 @@ def read_units(text: str) -> int:
     item of a list over lines (``_list_regions``) adds twice the sum of its
     content's length and 4 to the text's count, and a text holding a sibling
     name/value pair (``_pair_regions``) twice its pair view's count, and so
-    for the pairs a mark could open (``_view_units``, #3494), and so for each
-    decoded level the views read (``_view_levels``, #3471), under the raw
-    text's multiplier, which bounds each level's own; the masked
+    for the pairs a mark could open (``_view_units``, #3494); the masked
     rounds that read a join to its fixed point (``_settled``, #3494) are
     charged nothing more, as ``_settle``'s are. The nesting levels then
-    multiply it all."""
-    units = len(text) * (3 if _may_swallow(text) else 1)
-    units += 2 * sum(map(_view_units, [text, *(d[0] for d in _view_levels(text))]))
+    multiply it all (``_nesting``). Each decoded level the views read
+    (``_view_levels``, #3471) adds its views so, under the larger of the raw
+    text's multiplier and its own: a level opened on ``\\n`` can hold
+    nesting the raw text writes with ``\\u`` escapes."""
+    nesting = _nesting(text)
+    units = len(text) * (3 if _may_swallow(text) else 1) + 2 * _view_units(text)
+    units *= nesting
+    for level in _view_levels(text):
+        units += 2 * _view_units(level[0]) * max(nesting, _nesting(level[0]))
+    return units
+
+
+def _nesting(text: str) -> int:
+    """The multiplier ``read_units`` charges ``text`` under: one, and
+    ``_UNITS_PER_LEVEL`` more for each level of nesting its longest
+    backslash run before a quote shows."""
     if '\\"' not in text:
-        return units
+        return 1
     run = max(len(match.group()) for match in _QUOTE_RUN.finditer(text)) - 1
-    levels = min(run.bit_length(), _DECODED_LEVELS)
-    return units * (1 + _UNITS_PER_LEVEL * levels)
+    return 1 + _UNITS_PER_LEVEL * min(run.bit_length(), _DECODED_LEVELS)
 
 
 def _decoded_candidates(

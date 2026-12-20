@@ -240,6 +240,47 @@ SAME = [
 ]
 
 
+_URL = "postgres://app:pw9@db/app"
+
+#: A credential URL starting the line after a list item or a pair's value: the
+#: main reading's span starts on the ``n`` of the ``\\n`` escape, so its mark
+#: joins the two lines, as the second pass decodes them. The masked read
+#: reads the masked level's own views, so one pass reads what the second does.
+JOINED = [
+    (
+        json.dumps({"data": {"values.yaml": _yaml_env(("DB_PASSWORD", "j-1")) + _URL}}),
+        "j-1",
+    ),
+    (json.dumps({"x": "command:\n- mysql\n- -pj2secret\n" + _URL + "\n"}), "j2secret"),
+    (json.dumps({"x": "- name: DB_PASSWORD\n  value: |-\n    j-3\n" + _URL}), "j-3"),
+    (
+        json.dumps({"x": _yaml_env(("DB_PASSWORD", "j-4")) + "https://u:p9@h.io/x\n"}),
+        "j-4",
+    ),
+    (
+        json.dumps({"x": _yaml_env(("REDIS_PASSWORD", "j-5")) + "redis://:p9@h:6379"}),
+        "j-5",
+    ),
+    (
+        _dumped(_yaml_env(("API_KEY", "j-6")) + "mongodb+srv://u:p9@c.io/db\n", 2),
+        "j-6",
+    ),
+]
+
+
+@pytest.mark.parametrize("text, value", JOINED)
+@pytest.mark.parametrize("name", sorted(SETS))
+def test_a_mark_joining_a_levels_lines_is_read_as_the_second_pass(
+    text, value, name, monkeypatch
+):
+    patterns = SETS[name]
+    covered = _covered(find_redaction_spans(text, patterns))
+    at = text.index(value)
+    assert set(range(at, at + len(value))) <= covered
+    assert _covered(_main(text, patterns, monkeypatch)) <= covered
+    assert failing_shapes(text, patterns, redact_spans) == []
+
+
 @pytest.mark.parametrize("text, values", READ)
 @pytest.mark.parametrize("name", sorted(SETS))
 def test_a_view_at_a_decoded_level_is_read(text, values, name, monkeypatch):
@@ -273,22 +314,36 @@ def test_a_text_with_no_view_at_a_level_reads_as_main(text, name, monkeypatch):
     assert find_redaction_spans(text, patterns) == _main(text, patterns, monkeypatch)
 
 
+def _u_written(inner: str) -> str:
+    """``inner``, JSON-encoded four deep, as a pair's value in a literal that
+    writes every backslash and quote as a ``\\u`` escape: the raw text holds
+    no ``\\"``, and its first level holds the whole nesting."""
+    body = "- name: API_KEY\n  value: " + _dumped(inner, 4) + "\n"
+    for char, escape in (("\\", "\\u005c"), ('"', "\\u0022"), ("\n", "\\n")):
+        body = body.replace(char, escape)
+    return '{"m": "' + body + '"}'
+
+
 def test_read_units_charges_each_levels_views(monkeypatch):
     """The charge ``read_units``' docstring states: each decoded level's lists
-    and pair view, as the raw text's (``_view_units``), under the raw text's
-    nesting multiplier."""
-    sp, charged = secret_patterns, 0
-    for text, _ in READ:
-        levels = [d[0] for d in sp._view_levels(text)]
-        extra = 2 * sum(map(sp._view_units, levels))
+    and pair view, as the raw text's (``_view_units``), under the larger of
+    the raw text's nesting multiplier and the level's own (``_nesting``)."""
+    sp, raised = secret_patterns, 0
+    texts = [text for text, _ in READ] + [_u_written("password: x\n- -pS3cret\n")]
+    for text in texts:
+        nesting = sp._nesting(text)
         base = len(text) * (3 if sp._may_swallow(text) else 1)
         base += 2 * sp._view_units(text)
+        levels = [d[0] for d in sp._view_levels(text)]
+        extra = sum(
+            2 * sp._view_units(d) * max(nesting, sp._nesting(d)) for d in levels
+        )
         with monkeypatch.context() as patched:
             patched.setattr(sp, "_view_levels", lambda *_: iter(()))
-            without = read_units(text)
-        assert read_units(text) * base == without * (base + extra), text
-        charged += extra > 0 and '\\"' in text
-    assert charged > 0
+            assert read_units(text) == nesting * base
+        assert read_units(text) == nesting * base + extra, text
+        raised += any(sp._nesting(d) > nesting for d in levels)
+    assert raised and sp._nesting(texts[-1]) == 1
 
 
 def test_the_level_reads_ask_the_callers_twice_once(monkeypatch):
