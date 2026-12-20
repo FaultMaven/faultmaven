@@ -380,10 +380,10 @@ def _forced_open(monkeypatch) -> None:
     """Every reading parts before it starts: the open reading always runs."""
     real = secret_patterns._reading
 
-    def parted(text, patterns):
+    def parted(text, patterns, *plain):
         if getattr(secret_patterns._KEPT, "parted", None) is False:
             secret_patterns._KEPT.parted = True
-        return real(text, patterns)
+        return real(text, patterns, *plain)
 
     monkeypatch.setattr(secret_patterns, "_reading", parted)
 
@@ -427,9 +427,9 @@ def _counted(monkeypatch) -> list:
     readings: list = []
     real = secret_patterns._reading
 
-    def counted(text, patterns):
+    def counted(text, patterns, *plain):
         readings.append(text)
-        return real(text, patterns)
+        return real(text, patterns, *plain)
 
     monkeypatch.setattr(secret_patterns, "_reading", counted)
     return readings

@@ -1321,9 +1321,9 @@ def _mapping(content: str, monkeypatch, budget: int | None = None):
     redact = StructuredConfigExtractor._redact_secrets_counted
     grammar = config_extractor._Grammar
 
-    def counted(text, patterns):
+    def counted(text, patterns, *plain):
         readings.append(text)
-        return reading(text, patterns)
+        return reading(text, patterns, *plain)
 
     def kept(self, *args):
         found = redact(self, *args)

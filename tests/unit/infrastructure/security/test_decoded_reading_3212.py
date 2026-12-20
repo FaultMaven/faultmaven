@@ -351,9 +351,9 @@ def test_the_work_is_linear_in_depth(monkeypatch):
     calls: dict = {}
     find = secret_patterns._find
 
-    def counted(text, patterns, level):
+    def counted(text, patterns, level, *plain):
         calls[level] = calls.get(level, 0) + 1
-        return find(text, patterns, level)
+        return find(text, patterns, level, *plain)
 
     monkeypatch.setattr(secret_patterns, "_find", counted)
     text = _nest({"password": "correct horse", "user": "bob"}, 4)

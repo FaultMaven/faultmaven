@@ -650,13 +650,9 @@ def _span_of(match: "re.Match[str]", index: Tuple[int, ...]) -> Tuple[int, int]:
 
 def _value_span(match: "re.Match[str]") -> Tuple[int, int]:
     """A keyed match's value (``_EXTENT``): a delimited quoted value's or
-    list's content, else the whole extent, delimiters and run included, a
-    YAML plain scalar's further words too (``_plain_end``)."""
+    list's content, else the whole extent, delimiters and run included."""
     index = _judge_index(match.re)
-    if not index:
-        return match.span("secret")
-    start, end = _span_of(match, index)
-    return start, _plain_end(match, index, start, end, _YamlLines(match.string))
+    return _span_of(match, index) if index else match.span("secret")
 
 
 def _exempt_content(
@@ -765,6 +761,10 @@ _FLOW_PLAIN_REST = re.compile(
     r"(?:[ \t]++(?!#)(?:[^\s:,\[\]{}]|:(?=[^\s,\[\]{}]))++(?!:))*+"
 )
 _FLOW_INDICATOR = re.compile(r"[,\[\]{}]")
+#: What may follow a plain scalar's end, so a second pass reads no further
+#: than its placeholder: flow closers, commas, a closing quote or a JSON
+#: escape, then a blank or the end; not `,user:` or `\nport:`.
+_CLEAN_STOP = re.compile(r'(?:[,\]}"]|\\[nrt"\\])*+(?:\s|\Z)')
 #: What stands before a key that starts its line: indentation, `- ` items.
 _YAML_LEAD = r"[ \t]*+(?:-[ \t]++)*+"
 _YAML_LEAD_RE = re.compile(_YAML_LEAD)
@@ -775,56 +775,86 @@ _FLOW_EVENT = re.compile(r"""[\[\]{}"']""")
 _NOT_PLAIN = frozenset("-?:,[]{}#&*!|>'\"%@`\\")
 
 
+def _before(text: str, at: int, blanks: str) -> int:
+    """Where the run of ``blanks`` ending at ``at`` starts."""
+    while at and text[at - 1] in blanks:
+        at -= 1
+    return at
+
+
 class _YamlLines:
-    """A text's lines as ``_plain_end`` reads them, once per text and only
-    once a value asks: each line's start, and for each content line (neither
-    blank nor a comment) its depth (indentation and `- ` items) when it is a
-    key line, else -1; per line asked, the depth of `{` and `[` left open at
-    each change, quotes skipped. No read is once per match."""
+    """A text as ``_plain_end`` reads it, once, when a value first asks: each
+    line's start; each content line's depth (indentation, `- ` items), whether
+    it is a key line, and the nearest content line above no deeper (a stack);
+    and, across lines, where the depth of open `{` `[` changes, a bracket or
+    quote opening only where a value starts (after `{` `[` `,` `:` `-` or a
+    line's start: `it's` and `\\"` open none; `''` and `\\"` stay quoted)."""
 
     def __init__(self, text: str) -> None:
         self.text = text
         self.starts: List[int] = []
         self.content: List[int] = []
         self.depths: List[int] = []
-        self.flows: Dict[int, Tuple[List[int], List[int]]] = {}
+        self.keys: List[bool] = []
+        self.parents: List[int] = []
+        self.flow: Optional[Tuple[List[int], List[int]]] = None
 
     def read(self) -> None:
-        at = 0
+        at, stack = 0, []
         for number, line in enumerate(self.text.split("\n")):
             self.starts.append(at)
             at += len(line) + 1
             line = line.rstrip("\r")
             if line.strip() and not line.lstrip().startswith("#"):
+                depth = len(line) - len(line.lstrip(" \t-"))
+                while stack and self.depths[stack[-1]] > depth:
+                    stack.pop()
+                self.parents.append(stack[-1] if stack else -1)
+                stack.append(len(self.content))
                 self.content.append(number)
-                key = _YAML_KEY_LINE.match(line)
-                self.depths.append(len(line) - len(line.lstrip(" \t-")) if key else -1)
+                self.depths.append(depth)
+                self.keys.append(_YAML_KEY_LINE.match(line) is not None)
         self.starts.append(at)  # the end of the last line
 
-    def in_mapping(self, number: int, depth: int) -> bool:
-        """Whether the nearest content line above is a key line no deeper, or
-        the nearest below one exactly as deep."""
+    def in_mapping(self, number: int) -> bool:
+        """Whether the content line above is a key line and so is the nearest
+        one no deeper (a parent or a sibling, past a child block), or the
+        nearest below is a key line exactly as deep."""
         at = bisect.bisect_left(self.content, number)
-        up = self.depths[at - 1] if at else -1
-        down = self.depths[at + 1] if at + 1 < len(self.depths) else -1
-        return 0 <= up <= depth or down == depth
+        parent = self.parents[at]
+        if at and self.keys[at - 1] and parent >= 0 and self.keys[parent]:
+            return True
+        below = at + 1 < len(self.content) and self.keys[at + 1]
+        return below and self.depths[at + 1] == self.depths[at]
 
-    def open_at(self, number: int, position: int) -> bool:
-        """Whether a `{` or `[` opened on the line before ``position`` is open."""
-        if number not in self.flows:
-            changes: Tuple[List[int], List[int]] = ([], [])
-            depth, quote = 0, ""
-            ends = self.starts[number : number + 2]
-            for event in _FLOW_EVENT.finditer(self.text, *ends):
-                char = event.group()
-                if quote or char in "\"'":
-                    quote = "" if char == quote else quote or char
-                elif char in "{[" or depth:
-                    depth += 1 if char in "{[" else -1
-                    changes[0].append(event.start())
-                    changes[1].append(depth)
-            self.flows[number] = changes
-        positions, depths = self.flows[number]
+    def in_flow(self, position: int) -> bool:
+        """Whether a `{` or `[` opened before ``position`` is still open."""
+        if self.flow is None:
+            text, depth, quote, skip = self.text, 0, "", -1
+            self.flow = ([], [])
+            for event in _FLOW_EVENT.finditer(text):
+                char, at = event.group(), event.start()
+                if quote:
+                    escaped = (at - _before(text, at, "\\")) % 2
+                    if char != quote or at == skip or escaped and char == '"':
+                        continue
+                    if char == "'" and text[at + 1 : at + 2] == "'":
+                        skip = at + 1  # `''` is a quote inside the string
+                    else:
+                        quote = ""
+                    continue
+                if char in "}]":
+                    depth -= depth > 0
+                elif text[_before(text, at, " \t") - 1 : at][:1] not in "{[,:-\n":
+                    continue
+                elif char in "\"'":
+                    quote = char
+                    continue
+                else:
+                    depth += 1
+                self.flow[0].append(at)
+                self.flow[1].append(depth)
+        positions, depths = self.flow
         at = bisect.bisect_left(positions, position)
         return at > 0 and depths[at - 1] > 0
 
@@ -836,15 +866,12 @@ def _plain_end(
     end: int,
     lines: _YamlLines,
 ) -> int:
-    """Where a keyed value read as a run ends as a YAML plain scalar (#3508):
-    past the run, the scalar's further words, when its key, then `:` and a
-    blank, starts a block mapping line (after `- ` items; the nearest content
-    line above is a key line no deeper, or the nearest below one as deep), or
-    follows `{`, `[` or `,` in a flow collection open on its line and the run
-    holds no flow indicator. Else ``end``: a value quoted, a list, a flag,
-    after `=`, or starting with an indicator or `\\`; and where the extended
-    value is exempt whole, as quoted, the run's own judgement stands. The
-    match itself is untouched."""
+    """Where a keyed run ends as a YAML plain scalar (#3508): past the run when
+    its key (bare or quoted whole), `:` and a blank follow `{` `[` or `,` in
+    an open flow collection, the run holding no indicator; or, in none, start
+    a block mapping line (``in_mapping``). Else ``end``: a value quoted, a
+    list, after `=` or starting with an indicator or `\\`, a stop that is not
+    clean (``_CLEAN_STOP``), or an extended value exempt whole."""
     text = match.string
     if (
         end <= start
@@ -854,40 +881,37 @@ def _plain_end(
         or any(group and match.start(group) != -1 for group in index[:4])
     ):
         return end
-    key = start
-    while key and text[key - 1] in " \t":
-        key -= 1
+    key = _before(text, start, " \t")
     if key == start or text[key - 1 : key] != ":":
         return end
-    key -= 1
-    while key and text[key - 1] in " \t":
-        key -= 1
-    key -= bool(key and text[key - 1] in "\"'")
+    key = _before(text, key - 1, " \t")
+    quote = text[key - 1 : key] if text[key - 1 : key] in ("'", '"') else ""
+    key -= len(quote)
     while key and (text[key - 1].isalnum() or text[key - 1] in "_.-"):
         key -= 1
+    if quote and text[key - 1 : key] != quote:
+        return end
+    key -= len(quote)
     if not lines.starts:
         lines.read()
     number = bisect.bisect_right(lines.starts, key) - 1
-    line = lines.starts[number]
-    if _YAML_LEAD_RE.fullmatch(text, line, key):
-        if not lines.in_mapping(number, key - line):
-            return end
-        rest = _PLAIN_REST
-    else:
-        before = key
-        while before > line and text[before - 1] in " \t":
-            before -= 1
-        if (
-            text[before - 1 : before] not in ("{", "[", ",")
-            or not lines.open_at(number, key)
-            or _FLOW_INDICATOR.search(text, start, end)
+    if lines.in_flow(key):
+        before = _before(text, key, " \t\r\n")
+        if text[before - 1 : before] not in "{[," or _FLOW_INDICATOR.search(
+            text, start, end
         ):
             return end
         rest = _FLOW_PLAIN_REST
-    stop = rest.match(text, end).end()
-    if stop == end or _exempt_run(text[start:stop], match, True, index):
+    elif _YAML_LEAD_RE.fullmatch(text, lines.starts[number], key):
+        if not lines.in_mapping(number):
+            return end
+        rest = _PLAIN_REST
+    else:
         return end
-    return stop
+    stop = rest.match(text, end).end()
+    if stop == end or not _CLEAN_STOP.match(text, stop):
+        return end
+    return end if _exempt_run(text[start:stop], match, True, index) else stop
 
 
 def _keyed_secret(
@@ -2324,6 +2348,7 @@ def _detect(
     only: Optional[Set[int]] = None,
     spans: Optional[List[RedactionSpan]] = None,
     held: Optional[List[_Candidate]] = None,
+    plain: Optional[List[RedactionSpan]] = None,
 ) -> Set[int]:
     """Add every match of every pattern on ``text`` to ``candidates``, as
     sortable ``(start, -end, priority, entity_type, names_a_value)`` — or,
@@ -2337,7 +2362,8 @@ def _detect(
     guards read its whole value and the next line, so it is tried on every
     touched line and the line before.) A candidate ``held`` (sorted) already
     holds is not added again. Returns the priorities that were scanned: the
-    patterns that can match ``text`` at all.
+    patterns that can match ``text`` at all. ``plain``, given only on a
+    reading's own text, gets each YAML plain scalar whole (``_plain_end``).
 
     Each pattern is scanned only where its ``triggers``/``hint`` and
     ``scope`` say a match can be (see ``RedactionPattern``), always with
@@ -2348,7 +2374,7 @@ def _detect(
     """
     view = _trigger_view(text)
     found = _triggers_in(view, patterns)
-    plain = _YamlLines(text)
+    yaml = _YamlLines(text) if plain is not None else None
     span_starts = [span.start for span in spans] if spans is not None else None
     span_ends = [span.end for span in spans] if spans is not None else None
     if candidates is None:
@@ -2438,7 +2464,10 @@ def _detect(
             index = _judge_index(match.re)  # a chain's link has its own
             if index is not None:
                 start, end = _span_of(match, index)
-                end = _plain_end(match, index, start, end, plain)
+                if yaml is not None and not twin:
+                    stop = _plain_end(match, index, start, end, yaml)
+                    if stop > end:
+                        plain.append(RedactionSpan(start, stop, entity_type))
             else:
                 start, end = match.span(group)
             if start == -1:  # the span group did not take part
@@ -2673,15 +2702,19 @@ def find_redaction_spans(
     with decoding_kept():
         sets = _open_sets(patterns)
         _KEPT.parted = False if sets else None
+        plain: List[RedactionSpan] = []
         try:
-            spans = _reading(text, patterns)
+            spans = _reading(text, patterns, plain)
         finally:
             parted, _KEPT.parted = _KEPT.parted, None
         if parted:
             if twice is not None and not twice():
                 return None
-            spans = _joined(text, sets[1], spans, _reading(text, sets[0]), True)
+            open_reading = _reading(text, sets[0], plain)
+            spans = _joined(text, sets[1], spans, open_reading, True)
             twice = None
+        if plain:  # each YAML plain scalar whole (#3508), read to its fixed point
+            spans = _settled(text, patterns, _joined(text, patterns, spans, plain))
         return _viewed(text, patterns, spans, twice)
 
 
@@ -3131,10 +3164,14 @@ def _viewed(
     return _settled(text, patterns, _joined(text, patterns, spans, found, True))
 
 
-def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionSpan]:
+def _reading(
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    plain: Optional[List[RedactionSpan]] = None,
+) -> List[RedactionSpan]:
     """One reading of ``text`` by ``patterns`` (``find_redaction_spans``)."""
     every, rest, added = _without_added(patterns)
-    spans, unkeyed = _swallowed(text, rest, _find(text, rest, 0))
+    spans, unkeyed = _swallowed(text, rest, _find(text, rest, 0, plain))
     with decoding_kept():
         first, header, second = _swallowed_decoded(text, rest, 0)
         spans = _opened(text, rest, _joined(text, rest, spans, first))
@@ -3144,7 +3181,7 @@ def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionS
             spans = _joined(text, rest, spans, unkeyed + header)
         joined = False
         for family in added:  # each in turn, in table order (#3494)
-            found = _added(text, every, rest, family, spans, 0)
+            found = _added(text, every, rest, family, spans, 0, plain)
             if found:
                 spans, joined = _joined(text, every, spans, found), True
         return _settled(text, patterns, spans) if joined else spans
@@ -3215,6 +3252,7 @@ def _added(
     added: FrozenSet[int],
     spans: List[RedactionSpan],
     level: int,
+    plain: Optional[List[RedactionSpan]] = None,
 ) -> List[RedactionSpan]:
     """What the added families read in ``text`` beside ``spans`` (``rest``'s
     reading of it), on the lines holding one of their words: raw and masked
@@ -3224,7 +3262,7 @@ def _added(
     if not lines:
         return []
     candidates: List[_Candidate] = []
-    _detect(text, patterns, lines, candidates=candidates, only=added)
+    _detect(text, patterns, lines, candidates=candidates, only=added, plain=plain)
     if spans:
         _detect(
             _masked(text, spans),
@@ -3259,14 +3297,17 @@ def _lines_holding(text: str) -> List[Tuple[int, int]]:
 
 
 def _find(
-    text: str, patterns: Sequence[RedactionPattern], level: int
+    text: str,
+    patterns: Sequence[RedactionPattern],
+    level: int,
+    plain: Optional[List[RedactionSpan]] = None,
 ) -> List[RedactionSpan]:
     """``find_redaction_spans`` on a text ``level`` decodings deep."""
     if not text:
         return []
     candidates: List[_Candidate] = []
     scanned: Set[int] = set()
-    raw = spans = _read(text, patterns, candidates, scanned)
+    raw = spans = _read(text, patterns, candidates, scanned, plain)
     if level >= _DECODED_LEVELS or not _may_decode(text, patterns):
         return spans
     # The raw text, then the masked text, as a second pass reads it: a span
@@ -3659,6 +3700,7 @@ def _read(
     patterns: Sequence[RedactionPattern],
     candidates: List[_Candidate],
     seen: Set[int],
+    plain: Optional[List[RedactionSpan]] = None,
 ) -> List[RedactionSpan]:
     """The raw reading, both phases; ``seen`` gets the patterns scanned."""
     cached = _PHASES.get(id(patterns))
@@ -3672,14 +3714,14 @@ def _read(
         twins = shared if shared <= keyed else None
         cached = _PHASES[id(patterns)] = (patterns, suffixed, rest, twins)
     _patterns, suffixed, rest, twins = cached
-    scanned = _detect(text, patterns, candidates=candidates, only=rest)
+    scanned = _detect(text, patterns, candidates=candidates, only=rest, plain=plain)
     seen |= scanned
     spans = _settle(text, patterns, candidates, scanned)
     if not suffixed:
         return spans
     if twins is not None and not any(patterns[i].triggers in twins for i in scanned):
         return spans
-    present = _detect(text, patterns, candidates=candidates, only=suffixed)
+    present = _detect(text, patterns, candidates=candidates, only=suffixed, plain=plain)
     seen |= present
     if not present:
         return spans
