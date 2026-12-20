@@ -1,0 +1,573 @@
+{"kind": "key", "key": "key", "type": null, "query": false, "source": ["106", "fable-probe", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secretRef", "type": null, "query": false, "source": ["106", "census", "unit:3201-16"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_ttl", "type": null, "query": false, "source": ["106", "census", "unit:3201-15"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secret_id_ttl", "type": null, "query": false, "source": ["106", "census", "unit:3201-12"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "TokenExpirationSeconds", "type": null, "query": false, "source": ["parity", "census", "unit:3201-18"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_policies", "type": null, "query": false, "source": ["106", "census", "unit:3201-13"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_max_ttl", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secret_id_accessor", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "AttributeKey", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "auth-key-sync.service", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "Key", "type": null, "query": false, "source": ["106", "fable-probe", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "tls.key", "type": "PRIVATE_KEY", "query": false, "source": ["106", "fable-probe", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "private-key", "type": "PRIVATE_KEY", "query": false, "source": ["106", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "TLS_KEY_FILE", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "credential", "type": "SECRET", "query": false, "source": ["106", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secretName", "type": null, "query": false, "source": ["106", "fable-probe", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "rabbitmq_pass", "type": "PASSWORD", "query": false, "source": ["parity"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SecretName", "type": null, "query": false, "source": ["106", "census", "unit:3201-17"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secretKeyRef", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "signing_key", "type": "SECRET", "query": false, "source": ["106", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "tls_key", "type": "PRIVATE_KEY", "query": false, "source": ["106", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "privateKey", "type": "PRIVATE_KEY", "query": false, "source": ["106", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secrets", "type": "SECRET", "query": false, "source": ["parity", "fable-probe", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "nextPrivateKeySecretName", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "tls_key_file", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "AWS_ACCESS_KEY_ID", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "existingSecret", "type": null, "query": false, "source": ["parity", "fable-probe", "unit:I-over-3277-10"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "SecretArn", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "credentials", "type": "SECRET", "query": false, "source": ["106", "fable-probe", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "pass", "type": "PASSWORD", "query": false, "source": ["parity", "fable-probe", "unit:3303-34"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "POSTGRES_PASSWORD_FILE", "type": null, "query": false, "source": ["parity", "unit:I-over-3277-6"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "PASSWORD_MIN_LENGTH", "type": null, "query": false, "source": ["parity", "unit:3201-23"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "KeyType", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "KeyError", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "SECRET_ID_TTL", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secretIdTtl", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password_mode", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secret_a_b_c_d_e_f_ttl", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "routing_key", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secret.", "type": "SECRET", "query": false, "source": ["106", "census"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SECRET_KEY_FILE", "type": null, "query": false, "source": ["parity", "unit:I-over-3277-5"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password_file", "type": null, "query": false, "source": ["parity", "fable-probe", "unit:I-over-3277-7"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "tokenSecretRef", "type": null, "query": false, "source": ["parity", "unit:I-over-3277-9"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "adminPasswordKey", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secret_name", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "private_key", "type": "PRIVATE_KEY", "query": false, "source": ["106", "fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "failed_password", "type": null, "query": false, "source": ["parity", "unit:3212-4", "unit:3231-16"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_count", "type": null, "query": false, "source": ["106", "unit:3201-19"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "TokenService.java", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "passwordKey", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_type", "type": null, "query": false, "source": ["106", "unit:3201-6"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "StrictHostKeyChecking", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "FOREIGN_KEY_CHECKS", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "ContextKeyName", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "ContextKeyValues", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "ContextKeyType", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "STRIPE_KEY", "type": "SECRET", "query": false, "source": ["106", "fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "token.go", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "fernet-key", "type": "SECRET", "query": false, "source": ["106"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "aws_access_key_id", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "access_key", "type": "SECRET", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "refresh_token_ttl", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "key_id", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "key_prefix", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password_policy", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "passwordSecretRef", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "TOKEN_TTL", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "Secrets", "type": "SECRET", "query": false, "source": ["parity"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secret_version", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "PasswordEncoder.java", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "failed_password_attempts", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_file", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "java.naming.security.credentials", "type": "SECRET", "query": false, "source": ["106", "unit:3276-2"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SENDGRID_KEY", "type": "SECRET", "query": false, "source": ["106"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "password_expiry_days", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_id", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "prompt_token_count", "type": null, "query": false, "source": ["106", "unit:3201-26"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_limit", "type": null, "query": false, "source": ["106", "unit:3201-27"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_budget", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secretRef.name", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "routing_key_file", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "LABEL_KEY", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "record_key", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "SECRET_NAME", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "privateKeySecretRef", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "BucketKey", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "KEY_ID", "type": null, "query": false, "source": ["106", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "X-aws-ec2-metadata-token-ttl-seconds", "type": null, "query": false, "source": ["parity", "census"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "access_key_id", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_url", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "dd_app_key", "type": "SECRET", "query": false, "source": ["106"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "publishable_key", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "incident_key", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "dedup_key", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "routeKey", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "Idempotency-Key", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "cacheKey", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "NEW_RELIC_LICENSE_KEY", "type": "SECRET", "query": false, "source": ["106"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "AccessKey", "type": "SECRET", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "accessKey", "type": "SECRET", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "pgbackrest_repo1_s3_key", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "pgbackrest_repo1_cipher_pass", "type": "PASSWORD", "query": false, "source": ["parity"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "signing-key", "type": "SECRET", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "keyId", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "APP_KEY", "type": "SECRET", "query": false, "source": ["106"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "GITHUB_APP_PRIVATE_KEY", "type": "PRIVATE_KEY", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "N8N_ENCRYPTION_KEY", "type": "SECRET", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "TF_VAR_datadog_app_key", "type": "SECRET", "query": false, "source": ["106"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "AIRFLOW__CORE__FERNET_KEY", "type": "SECRET", "query": false, "source": ["106"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "Credentials", "type": "SECRET", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "AccessKeyId", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "private_key_id", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_uri", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "app_key", "type": "SECRET", "query": false, "source": ["106", "fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "TokenFilter.java", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "c.acme.auth.TokenFilter", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "SecretStore", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "remoteRef.key", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password_min_length", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "db_password_file", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "jwt_key_file", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "JWT_PUBLIC_KEY_FILE", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "userPasswordKey", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "replicationPasswordKey", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secretStoreRef", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "userKey", "type": "SECRET", "query": false, "source": ["106"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "smtp_auth_password_file", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "DB_PASSWORD_FILE", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "JWT_PUBLIC_KEY_PATH", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "TOKEN_TTL_SECONDS", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "API_KEY_HEADER", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "SECRET_STORE", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "AUTH_TOKEN_EXPIRY", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "LoadCredential", "type": "SECRET", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "cache_credentials", "type": "SECRET", "query": false, "source": ["106"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "validate_password.length", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "validate_password.policy", "type": null, "query": false, "source": ["106"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "client_secret_file", "type": null, "query": false, "source": ["parity"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "NOPASSWD", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "PasswordAuthentication", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "PermitEmptyPasswords", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "requirepass", "type": "PASSWORD", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "masterauth", "type": "PASSWORD", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "proxy_pass", "type": null, "query": false, "source": ["fable-probe", "fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "fastcgi_pass", "type": null, "query": false, "source": ["fable-probe", "fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "PROXY_PASS", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "dbpass", "type": "PASSWORD", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "DBPASS", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "userpass", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "sshpass", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "dbpwd", "type": "PASSWORD", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "sapwd", "type": "PASSWORD", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "DB_PWD", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "MYSQL_PWD", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PWD", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "OLDPWD", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "pwd", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:1980-2", "unit:3231-17"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "Pwd", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:C-1980-pwd-odbc"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "bypass", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "compass", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "passed", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:I-3503-30", "unit:I-over-3278-12"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "Password", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:1980-8"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PASSWORD", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:3174-3", "unit:3231-5"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PGPASSWORD", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:C-1980-pgpassword"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "passwordless", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password_hash", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password_changed_at", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "password_reset_url", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password_required", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "passwordPolicy", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "tokens", "type": "TOKEN", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "R3 amended by the B2 consensus: plurals are read except `tokens` (an LLM count in this domain); a credential list under `tokens:` is the cost", "tag": "R3 amended by the B2 consensus: plurals are read except `tokens` (an LLM count in this domain); a credential list under `tokens:` is the cost"}
+{"kind": "key", "key": "max_tokens", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "maxTokens", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "prompt_tokens", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "total_tokens", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token", "type": "TOKEN", "query": false, "source": ["fable-probe", "unit:1980-4", "unit:3212-17"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "NextToken", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "nextPageToken", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "continuation_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "csrf_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "token_endpoint_auth_method", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "tokenizer", "type": null, "query": false, "source": ["fable-probe", "unit:3201-21"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "tokenizer_config", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "detokenize", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_exp", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "token_expires_in", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "access_token_lifetime", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "secret_refresh_interval", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token_refresh_interval", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "SECRET_KEY_BASE", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secret_key_base", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "JWT_SECRET", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "jwt_secret_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "TOKEN_KEY", "type": "TOKEN", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "token_key", "type": "TOKEN", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "api_key", "type": "API_KEY", "query": false, "source": ["fable-probe", "unit:1980-6", "unit:pr3518-d1-D-2"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "apiKey", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "APIKEY", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "api-key", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "x-api-key", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "X-Api-Key", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "openai-api-key", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "--api-key", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "api_keys", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "apikeys", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "api_key_id", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "API_KEY_FILE", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "client_secret", "type": "SECRET", "query": false, "source": ["fable-probe", "unit:C-1980-client-secret"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "clientSecret", "type": "SECRET", "query": false, "source": ["fable-probe", "unit:C-1980-client-secret-camel"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "ClientSecret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "client_id", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secret_id", "type": "SECRET", "query": false, "source": ["fable-probe", "unit:3201-11"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SecretID", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secretId", "type": "SECRET", "query": false, "source": ["fable-probe", "unit:3201-9", "unit:C-1980-suffix-line-secretId"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SECRET_ID_FILE", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "role_id", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "AccessorID", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "Secret", "type": "SECRET", "query": false, "source": ["fable-probe", "unit:C-1980neg-212"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secretary", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "imagePullSecrets", "type": null, "query": false, "source": ["fable-probe", "unit:3201-20"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "image_pull_secret", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "existing_secret_name", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "aws_credentials", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "GOOGLE_APPLICATION_CREDENTIALS", "type": "SECRET", "query": false, "source": ["fable-probe", "unit:3276-11"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "credentialsFile", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "credentials_path", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "credentialsSecret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "credential_process", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "credential_source", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "private_key_file", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "private_key_path", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "privateKeyPassphrase", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "ssh_private_key", "type": "PRIVATE_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "tls.crt", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "ssl_key", "type": "PRIVATE_KEY", "query": false, "source": ["fable-probe"], "why": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape", "tag": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape"}
+{"kind": "key", "key": "ssl_certificate_key", "type": "PRIVATE_KEY", "query": false, "source": ["fable-probe"], "why": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape", "tag": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape"}
+{"kind": "key", "key": "ssl.key", "type": "PRIVATE_KEY", "query": false, "source": ["fable-probe"], "why": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape", "tag": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape"}
+{"kind": "key", "key": "server.key", "type": "PRIVATE_KEY", "query": false, "source": ["fable-probe"], "why": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape", "tag": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape"}
+{"kind": "key", "key": "client-key", "type": "PRIVATE_KEY", "query": false, "source": ["fable-probe"], "why": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape", "tag": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape"}
+{"kind": "key", "key": "client-key-data", "type": "PRIVATE_KEY", "query": false, "source": ["fable-probe", "fable-ruling"], "why": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape", "tag": "a TLS private key under a name other than `tls_key`/`private_key`; owner: ST's k8s/kubeconfig data reading (B3) and the PEM shape"}
+{"kind": "key", "key": "client-certificate-data", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "certificate-authority-data", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "keys", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "public_key", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "publicKey", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "ssh_public_key", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "authorized_keys", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "encryption_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "ENCRYPTION_KEY", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "master_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "MASTER_KEY", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "RAILS_MASTER_KEY", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "session_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "cookie_secret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "session_secret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "signing_secret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "webhook_secret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "hmac_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "shared_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "sharedKey", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "account_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "AccountKey", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "storage_account_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "AZURE_STORAGE_KEY", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "connection_string", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "connectionString", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "auth", "type": null, "query": false, "source": ["fable-probe", "unit:3303-36"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "AUTH", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "auth_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "authToken", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "authorization", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)", "tag": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)"}
+{"kind": "key", "key": "Authorization", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)", "tag": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)"}
+{"kind": "key", "key": "cookie", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)", "tag": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)"}
+{"kind": "key", "key": "Cookie", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)", "tag": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)"}
+{"kind": "key", "key": "set-cookie", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)", "tag": "a credential header: the header table lands with its first consumer (P8, stage D or earlier)"}
+{"kind": "key", "key": "bearer", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "bearer_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "sas_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SharedAccessSignature", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "an Azure connection-string part: read with its connection string (B4)", "tag": "an Azure connection-string part: read with its connection string (B4)"}
+{"kind": "key", "key": "sig", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "a URL query signature (Azure SAS `sig=`): a query key the URL reading owns (B4)", "tag": "a URL query signature (Azure SAS `sig=`): a query key the URL reading owns (B4)"}
+{"kind": "key", "key": "signature", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "license_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "LICENSE_KEY", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "DD_API_KEY", "type": "API_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "DD_APP_KEY", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "STRIPE_SECRET_KEY", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SENTRY_DSN", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "dsn", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "DATABASE_URL", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "pin", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "otp", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "salt", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "seed", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "passwd", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:C-1980-passwd-slashes", "unit:C-1980-passwd"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "htpasswd", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "etc_passwd", "type": null, "query": false, "source": ["fable-probe"], "why": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret", "tag": "accepted cost of R2 (fail closed): its value (a status word, number or command) is read as a secret"}
+{"kind": "key", "key": "PASSWD_FILE", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "user[password]", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:pr3520-F7-1"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "$_POST[password]", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password[0]", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:3201-4"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password.2", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:3201-4"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "passwords.0", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password2", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:3201-1", "unit:3201-28"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PASSWORD__", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "spring.datasource.password", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:C-corpus-129", "unit:C-corpus-170"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "a.b.token.ttl", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "token.ttl", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "secret.name", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "my.secret.key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "aws.secret.access.key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "AWS_SECRET_ACCESS_KEY", "type": "SECRET", "query": false, "source": ["fable-probe", "unit:C-corpus-146"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "aws_session_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "kms_key_id", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "kmsKeyId", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "deploy_key", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "DEPLOY_KEY", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "consumer_key", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "consumer_secret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "oauth_token_secret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "key_secret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "keySecret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "access_secret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "user_pass", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "USER_PASS", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "smtp_pass", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "TESTS_PASS", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:3276-19"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "tests_pass", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "pw", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:3303-35"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PW", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "db_pw", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "dbpw", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "REDIS_AUTH", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:I-3494-71"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "redis_auth", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "REDISCLI_AUTH", "type": "PASSWORD", "query": false, "source": ["fable-probe", "unit:I-3494-70"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "ldap_bind_pw", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "bind_password", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "bindPassword", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "sentinelpassword", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "keystorePassword", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "keystore_pass", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "truststore.password", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "ssl.keystore.password", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "ssl.key.password", "type": "PASSWORD", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "passwordFile", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password-file", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "tokenFile", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "tokenSecret", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secretToken", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "x-auth-token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "X-Vault-Token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "vault_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "token_accessor", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "access_token", "type": "TOKEN", "query": false, "source": ["fable-probe", "unit:C-1980-access-token-json"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "refresh_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "id_token", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "idToken", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "token_type_hint", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password_hint", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "db_password_hint", "type": null, "query": false, "source": ["fable-probe"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "SecretString", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SecretBinary", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secretValue", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secret_value", "type": "SECRET", "query": false, "source": ["fable-probe", "unit:3201-11"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SecretAccessKey", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SessionToken", "type": "TOKEN", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PrivateKey", "type": "PRIVATE_KEY", "query": false, "source": ["fable-probe"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "KeyMaterial", "type": "SECRET", "query": false, "source": ["fable-probe"], "why": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E", "tag": "vendor `*_KEY`: no closed key rule separates it from `routing_key`; owner: the shared opaque-value-shape rule (plan §3 VL), with the extractor at stage E"}
+{"kind": "key", "key": "DB_PASSWORD", "type": "PASSWORD", "query": false, "source": ["unit:I-3503-31", "unit:I-3511-45", "unit:I-3513-49"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "spring.mail.password", "type": "PASSWORD", "query": false, "source": ["unit:I-3511-46"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "app[1]", "type": null, "query": false, "source": ["unit:I-3514-con-56"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "AUTH_TOKEN", "type": "TOKEN", "query": false, "source": ["unit:I-3494-ctl-72"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "REDIS_PASSWORD", "type": "PASSWORD", "query": false, "source": ["unit:I-over-3278-11"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secret", "type": "SECRET", "query": false, "source": ["unit:1980-3", "unit:C-1980neg-70", "unit:C-1980neg-181"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "TOKEN", "type": "TOKEN", "query": false, "source": ["unit:3174-1"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "API_KEY", "type": "API_KEY", "query": false, "source": ["unit:3174-2", "unit:C-corpus-90"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password_2", "type": "PASSWORD", "query": false, "source": ["unit:3201-1"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password-2", "type": "PASSWORD", "query": false, "source": ["unit:3201-1"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PASSWORD2", "type": "PASSWORD", "query": false, "source": ["unit:3201-1"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "db_password2", "type": "PASSWORD", "query": false, "source": ["unit:3201-1", "unit:3201-29"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secret2", "type": "SECRET", "query": false, "source": ["unit:3201-2"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "token2", "type": "TOKEN", "query": false, "source": ["unit:3201-2"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "api_key2", "type": "API_KEY", "query": false, "source": ["unit:3201-2"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "apikey2", "type": "API_KEY", "query": false, "source": ["unit:3201-2"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password_old", "type": "PASSWORD", "query": false, "source": ["unit:3201-3", "unit:3201-10"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password_new", "type": "PASSWORD", "query": false, "source": ["unit:3201-3"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password_type", "type": null, "query": false, "source": ["unit:3201-6"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "DB_PASSWORD_PROD", "type": "PASSWORD", "query": false, "source": ["unit:3201-8", "unit:C-1980-suffix-line-DB_PASSWORD_PROD"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secret_access_key", "type": "SECRET", "query": false, "source": ["unit:3201-11"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "aws_secret_access_key", "type": "SECRET", "query": false, "source": ["unit:3201-11"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "clientSecretValue", "type": "SECRET", "query": false, "source": ["unit:3201-11"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "DB_PASSWORD__OLD", "type": "PASSWORD", "query": false, "source": ["unit:3201-11"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "token_pwd", "type": "PASSWORD", "query": false, "source": ["unit:3201-31"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "token_2", "type": "TOKEN", "query": false, "source": ["unit:3201-37"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "x10.0.0.5token", "type": "TOKEN", "query": false, "source": ["unit:3201-43"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "db_password", "type": "PASSWORD", "query": false, "source": ["unit:3229-4", "unit:3229-9", "unit:3231-6"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "old_password", "type": "PASSWORD", "query": false, "source": ["unit:3229-5"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "RABBITMQ_DEFAULT_PASS", "type": "PASSWORD", "query": false, "source": ["unit:3276-1"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "test_pass", "type": "PASSWORD", "query": false, "source": ["unit:3276-6"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "first_pass", "type": "PASSWORD", "query": false, "source": ["unit:3276-8"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "request.credentials", "type": "SECRET", "query": false, "source": ["unit:3276-16"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "this.credentials", "type": "SECRET", "query": false, "source": ["unit:3276-17"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "CHECK_PASS", "type": "PASSWORD", "query": false, "source": ["unit:3276-20"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "DB_PASS_FILE", "type": null, "query": false, "source": ["unit:3276-21"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "X_PASS_RATE", "type": null, "query": false, "source": ["unit:3276-22"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "X_PASS", "type": "PASSWORD", "query": false, "source": ["unit:3276-29"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "AccountName", "type": null, "query": false, "source": ["unit:3178-azure-0"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "EndpointSuffix", "type": null, "query": false, "source": ["unit:3178-azure-0"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "job", "type": null, "query": false, "source": ["unit:pr3517-d2-1-3"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "caller", "type": null, "query": false, "source": ["unit:pr3517-d2-1-4"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "stream", "type": null, "query": false, "source": ["unit:pr3517-d2-4-1"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "name", "type": null, "query": false, "source": ["unit:pr3499-ruling-d1-1", "unit:pr3499-d2-F2-1"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "API_TOKEN", "type": "TOKEN", "query": false, "source": ["unit:C-corpus-79", "unit:C-corpus-108"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "sentinelPassword", "type": "PASSWORD", "query": false, "source": ["unit:C-corpus-87"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "adminPassword", "type": "PASSWORD", "query": false, "source": ["unit:C-corpus-88"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SECRET_KEY", "type": "SECRET", "query": false, "source": ["unit:C-corpus-91", "unit:C-1980-django-secret-key"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "POSTGRES_PASSWORD", "type": "PASSWORD", "query": false, "source": ["unit:C-corpus-92", "unit:C-corpus-103"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "REDIS_PASSWORD_2", "type": "PASSWORD", "query": false, "source": ["unit:C-corpus-96"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "DB_PASSWORD_OLD", "type": "PASSWORD", "query": false, "source": ["unit:C-corpus-97"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "MYSQL_ROOT_PASSWORD", "type": "PASSWORD", "query": false, "source": ["unit:C-corpus-104"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "jwt.secret", "type": "SECRET", "query": false, "source": ["unit:C-corpus-131"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "admin", "type": null, "query": false, "source": ["unit:C-corpus-134", "unit:C-corpus-141"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "admin_password", "type": "PASSWORD", "query": false, "source": ["unit:C-corpus-148"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "api_token", "type": "TOKEN", "query": false, "source": ["unit:C-corpus-149"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "X-Auth-Token", "type": "TOKEN", "query": false, "source": ["unit:C-1980-x-auth-token-header"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "apikey", "type": "API_KEY", "query": false, "source": ["unit:C-1980-apikey-colon-tight", "unit:C-1980-apikey-colon-credential", "unit:C-1980-apikey-yaml-line"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password_a_b_c_d_e_f_g", "type": "PASSWORD", "query": false, "source": ["unit:C-1980-suffix-line-password_a_b_c_d_e_f_g"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "SECRET__VALUE", "type": "SECRET", "query": false, "source": ["unit:C-1980-suffix-line-SECRET__VALUE"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "Jwt__Secret__Current", "type": "SECRET", "query": false, "source": ["unit:C-1980-suffix-line-Jwt__Secret__Current"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password--old", "type": "PASSWORD", "query": false, "source": ["unit:C-1980-suffix-line-password--old"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password-[0]", "type": "PASSWORD", "query": false, "source": ["unit:C-1980-suffix-line-password-[0]"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "passwordForTheProductionDatabases", "type": "PASSWORD", "query": false, "source": ["unit:C-1980-suffix-line-passwordForTheProductionDatabases"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secretValueForProductionDatabase", "type": "SECRET", "query": false, "source": ["unit:C-1980-suffix-line-secretValueForProductionDatabase"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "tokenForServiceAccountAuthentication", "type": "TOKEN", "query": false, "source": ["unit:C-1980-suffix-line-tokenForServiceAccountAuthentication"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "password_ab12cd34ef56gh78ij90kl12mn", "type": "PASSWORD", "query": false, "source": ["unit:C-1980-suffix-line-password_ab12cd34ef56gh78ij90kl12mn"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PWD_2", "type": "PASSWORD", "query": false, "source": ["unit:C-1980-suffix-line-PWD_2"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "user_passwd", "type": "PASSWORD", "query": false, "source": ["unit:C-1980neg-60"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "Token", "type": "TOKEN", "query": false, "source": ["unit:C-1980neg-213"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "image_registry_password", "type": "PASSWORD", "query": false, "source": ["fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "IMAGE_PULL_PASSWORD", "type": "PASSWORD", "query": false, "source": ["fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "image_repo_token", "type": "TOKEN", "query": false, "source": ["fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "existingPassword", "type": "PASSWORD", "query": false, "source": ["fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "existing_password", "type": "PASSWORD", "query": false, "source": ["fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "failed_token", "type": "TOKEN", "query": false, "source": ["fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "newpwd", "type": "PASSWORD", "query": false, "source": ["fable-ruling"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "uwsgi_pass", "type": null, "query": false, "source": ["fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "scgi_pass", "type": null, "query": false, "source": ["fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "grpc_pass", "type": null, "query": false, "source": ["fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "_auth", "type": "PASSWORD", "query": false, "source": ["fable-ruling"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "db.password.value", "type": "PASSWORD", "query": false, "source": ["fable-ruling"], "why": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling", "tag": "a form neither engine reads (Fable B2 ruling): a glued or bespoke spelling"}
+{"kind": "key", "key": "auth", "type": "PASSWORD", "query": true, "source": ["3303-36"], "why": "a URL query `auth=`: the password", "tag": null}
+{"kind": "key", "key": "pw", "type": "PASSWORD", "query": true, "source": ["3303-35"], "why": "a URL query `pw=`", "tag": null}
+{"kind": "key", "key": "pass", "type": "PASSWORD", "query": true, "source": ["3303-34"], "why": "a URL query `pass=`", "tag": null}
+{"kind": "key", "key": "passcode", "type": "PASSWORD", "query": false, "source": ["main SECRET_KEY_WORDS"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "CONSUL_HTTP_AUTH", "type": "PASSWORD", "query": false, "source": ["#3494"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "NOMAD_HTTP_AUTH", "type": "PASSWORD", "query": false, "source": ["#3494"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "secretkey", "type": "SECRET", "query": false, "source": ["main dict tokens"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "accesskey", "type": "SECRET", "query": false, "source": ["main dict tokens"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "privatekey", "type": "PRIVATE_KEY", "query": false, "source": ["main dict tokens"], "why": "names the secret", "tag": null}
+{"kind": "key", "key": "PG_AUTH", "type": null, "query": false, "source": ["#3494: `*_AUTH` names a method"], "why": "names a method", "tag": null}
+{"kind": "key", "key": "password_reuse_interval", "type": null, "query": false, "source": ["parity (3,861-key set)"], "why": "main reads it; it names a setting about the password (descriptor)", "tag": null}
+{"kind": "key", "key": "accessor_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "arn_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "budget_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "count_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "endpoint_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "expiration_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "expires_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "expiry_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "file_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "filter_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "header_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "hint_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "id_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "interval_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "length_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "limit_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "mode_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "name_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "path_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "policies_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "policy_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "rate_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "ref_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "store_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "ttl_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "type_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "uri_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "url_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "version_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "dbpasswd", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "proxy_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "pull_token", "type": "TOKEN", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "existing_token", "type": "TOKEN", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "failed_secret", "type": "SECRET", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "secret_key_id_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "value", "key": "password", "value": "", "sql": false, "query": false, "secret": false, "form": "empty", "why": "no value", "tag": null}
+{"kind": "value", "key": "password", "value": "\"\"", "sql": false, "query": false, "secret": false, "form": "empty", "why": "an empty quoted string", "tag": null}
+{"kind": "value", "key": "password", "value": "[]", "sql": false, "query": false, "secret": false, "form": "empty", "why": "an empty list written as text (3260-8)", "tag": null}
+{"kind": "value", "key": "password", "value": "{}", "sql": false, "query": false, "secret": false, "form": "empty", "why": "an empty mapping written as text", "tag": null}
+{"kind": "value", "key": "password", "value": "[x]", "sql": false, "query": false, "secret": true, "form": "empty", "why": "a one-element list written as text is its element's secret (3260-12)", "tag": null}
+{"kind": "value", "key": "password", "value": "<PASSWORD_0123456789abcdef>", "sql": false, "query": false, "secret": false, "form": "written", "why": "a pass's own mark", "tag": null}
+{"kind": "value", "key": "password", "value": "[REDACTED]", "sql": false, "query": false, "secret": false, "form": "written", "why": "a pass's own mark", "tag": null}
+{"kind": "value", "key": "password", "value": "[REDACTED]hunter2", "sql": false, "query": false, "secret": true, "form": "written", "why": "a mark with text glued after it is not a whole mark (R13 governs extent, not this judge)", "tag": null}
+{"kind": "value", "key": "password", "value": "********", "sql": false, "query": false, "secret": false, "form": "stars", "why": "mark-like text, the whole value", "tag": null}
+{"kind": "value", "key": "password", "value": "***hunter2", "sql": false, "query": false, "secret": true, "form": "stars", "why": "mark-like text with more after it", "tag": null}
+{"kind": "value", "key": "password", "value": "xxxx", "sql": false, "query": false, "secret": false, "form": "xs", "why": "mark-like text, the whole value", "tag": null}
+{"kind": "value", "key": "password", "value": "xxxxhunter2", "sql": false, "query": false, "secret": true, "form": "xs", "why": "mark-like text with more after it", "tag": null}
+{"kind": "value", "key": "password", "value": "WITHHELD", "sql": false, "query": false, "secret": false, "form": "withheld", "why": "mark-like text, the whole value", "tag": null}
+{"kind": "value", "key": "password", "value": "WITHHELDhunter2", "sql": false, "query": false, "secret": true, "form": "withheld", "why": "mark-like text with more after it", "tag": null}
+{"kind": "value", "key": "password", "value": "[FILTERED]", "sql": false, "query": false, "secret": false, "form": "filtered", "why": "mark-like text, the whole value", "tag": null}
+{"kind": "value", "key": "password", "value": "[FILTERED]x", "sql": false, "query": false, "secret": true, "form": "filtered", "why": "mark-like text with more after it", "tag": null}
+{"kind": "value", "key": "password", "value": "[prod]", "sql": false, "query": false, "secret": true, "form": null, "why": "a bracketed word other than the closed set is a value (B1 ruling 6)", "tag": null}
+{"kind": "value", "key": "password", "value": "{{ .Values.db.password }}", "sql": false, "query": false, "secret": false, "form": "template", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "{{ a }}-{{ b }}", "sql": false, "query": false, "secret": true, "form": "template", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "${{ secrets.DB_PASSWORD }}", "sql": false, "query": false, "secret": false, "form": "template", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "${{ a }}x", "sql": false, "query": false, "secret": true, "form": "template", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "${DB_PASSWORD}", "sql": false, "query": false, "secret": false, "form": "braced", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "${X} rest", "sql": false, "query": false, "secret": true, "form": "braced", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "${DB_PASSWORD:-}", "sql": false, "query": false, "secret": false, "form": "braced", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "${POSTGRES_PASSWORD:-s3cretDefault9}", "sql": false, "query": false, "secret": true, "form": "braced", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "${DB_PASSWORD:?must be set}", "sql": false, "query": false, "secret": false, "form": "braced", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "${X:+s3cretAlt9}", "sql": false, "query": false, "secret": true, "form": "braced", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "${A:-${B}}", "sql": false, "query": false, "secret": false, "form": "braced", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "${X:=s3cretAssign9}", "sql": false, "query": false, "secret": true, "form": "braced", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "${env:DB_PASSWORD}", "sql": false, "query": false, "secret": false, "form": "braced", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "${X-s3cretDefault9}", "sql": false, "query": false, "secret": true, "form": "braced", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "$(cat /run/secrets/db_password)", "sql": false, "query": false, "secret": false, "form": "command", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "$(cat /x) s3cret9", "sql": false, "query": false, "secret": true, "form": "command", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "$(vault kv get -field=pw $(path))", "sql": false, "query": false, "secret": false, "form": "command", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "$(a))b", "sql": false, "query": false, "secret": true, "form": "command", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "%(db_password)s", "sql": false, "query": false, "secret": false, "form": "printf", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "%(x)sHunter2", "sql": false, "query": false, "secret": true, "form": "printf", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "$DB_PASSWORD", "sql": false, "query": false, "secret": false, "form": "variable", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "$db_password9x", "sql": false, "query": false, "secret": true, "form": "variable", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "$1", "sql": false, "query": false, "secret": false, "form": "positional", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "$1abc", "sql": false, "query": false, "secret": true, "form": "positional", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "<your-password>", "sql": false, "query": false, "secret": false, "form": "placeholder", "why": "a whole reference (R10)", "tag": null}
+{"kind": "value", "key": "password", "value": "<your password>", "sql": false, "query": false, "secret": true, "form": "placeholder", "why": "not one whole reference", "tag": null}
+{"kind": "value", "key": "password", "value": "null", "sql": false, "query": false, "secret": false, "form": "literal", "why": "a type literal (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "~", "sql": false, "query": false, "secret": false, "form": "literal", "why": "a type literal (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "true", "sql": false, "query": false, "secret": false, "form": "literal", "why": "a type literal (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "false", "sql": false, "query": false, "secret": false, "form": "literal", "why": "a type literal (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "True", "sql": false, "query": false, "secret": false, "form": "literal", "why": "a type literal (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "NULL", "sql": false, "query": false, "secret": false, "form": "literal", "why": "a type literal (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "none", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "yes", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "no", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "YES)", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "\"true\".", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "'${X}'", "sql": false, "query": false, "secret": false, "form": "quotes", "why": "one pair of whole-value quotes is not part of the value", "tag": null}
+{"kind": "value", "key": "password", "value": "`${DB_PASS}`", "sql": false, "query": false, "secret": false, "form": "quotes", "why": "a back-quoted reference is a reference (3212-34)", "tag": null}
+{"kind": "value", "key": "password", "value": "\"null'", "sql": false, "query": false, "secret": true, "form": "quotes", "why": "mismatched quotes enclose nothing: the value is read as written", "tag": null}
+{"kind": "value", "key": "password", "value": "`s3cretDefault9`", "sql": false, "query": false, "secret": true, "form": "quotes", "why": "a back-quote pair is a quote: the value inside is judged (Fable B2)", "tag": null}
+{"kind": "value", "key": "password", "value": "?", "sql": true, "query": false, "secret": false, "form": "question", "why": "a bind parameter inside a SQL statement (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "?", "sql": false, "query": false, "secret": true, "form": "question", "why": "outside a SQL statement a bind form is a value (R2: `password=:Summer2024`)", "tag": null}
+{"kind": "value", "key": "password", "value": ":pw", "sql": true, "query": false, "secret": false, "form": "named", "why": "a bind parameter inside a SQL statement (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": ":pw", "sql": false, "query": false, "secret": true, "form": "named", "why": "outside a SQL statement a bind form is a value (R2: `password=:Summer2024`)", "tag": null}
+{"kind": "value", "key": "password", "value": "%s", "sql": true, "query": false, "secret": false, "form": "percent", "why": "a bind parameter inside a SQL statement (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "%s", "sql": false, "query": false, "secret": true, "form": "percent", "why": "outside a SQL statement a bind form is a value (R2: `password=:Summer2024`)", "tag": null}
+{"kind": "value", "key": "password", "value": ":Summer2024", "sql": false, "query": false, "secret": true, "form": "named", "why": "outside a SQL statement", "tag": null}
+{"kind": "value", "key": "pwd", "value": "/home/app", "sql": false, "query": false, "secret": false, "form": "path_guard", "why": "the working directory (3231-17)", "tag": null}
+{"kind": "value", "key": "OLDPWD", "value": "~/work", "sql": false, "query": false, "secret": false, "form": "path_guard", "why": "the working directory", "tag": null}
+{"kind": "value", "key": "token_pwd", "value": "/home/app", "sql": false, "query": false, "secret": true, "form": "path_guard", "why": "the guard is for a bare pwd only (3201-31)", "tag": null}
+{"kind": "value", "key": "GOOGLE_APPLICATION_CREDENTIALS", "value": "/path/key.json", "sql": false, "query": false, "secret": true, "form": "path_guard", "why": "no path guard on other keys (R3, 3276-11)", "tag": null}
+{"kind": "value", "key": "pwd", "value": "Hunter2x9", "sql": false, "query": false, "secret": true, "form": "path_guard", "why": "a non-path under pwd is its password (1980-2)", "tag": null}
+{"kind": "value", "key": "password", "value": "3306", "sql": false, "query": false, "secret": true, "form": null, "why": "a number is a value (R2; R4 `-p3306`)", "tag": null}
+{"kind": "value", "key": "password", "value": "16 bytes", "sql": false, "query": false, "secret": true, "form": null, "why": "R2", "tag": null}
+{"kind": "value", "key": "password", "value": "Optional[str] = None", "sql": false, "query": false, "secret": true, "form": null, "why": "code is a value (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "var.db_password", "sql": false, "query": false, "secret": true, "form": null, "why": "a Terraform reference is a value (R2)", "tag": null}
+{"kind": "value", "key": "password", "value": "$P4SSW0RD", "sql": false, "query": false, "secret": false, "form": "variable", "why": "accepted cost of R10: an all-caps `$WORD` reads as a variable", "tag": null}
+{"kind": "value", "key": "password", "value": "<Hunter2>", "sql": false, "query": false, "secret": false, "form": "placeholder", "why": "accepted cost of R10: an angle-bracketed word reads as a placeholder", "tag": null}
+{"kind": "value", "key": "password", "value": "$(echo literal)", "sql": false, "query": false, "secret": false, "form": "command", "why": "accepted cost of R10: a command substitution is a reference", "tag": null}
