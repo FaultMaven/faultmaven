@@ -16,7 +16,7 @@ from faultmaven.infrastructure.security.secrets import engine, marks
 from faultmaven.infrastructure.security.secrets.engine import Span, find_secrets
 from tests.eval.redaction_acceptance import large
 from tests.eval.redaction_acceptance.styles import STYLES, apply
-from tests.wallclock.growth import LINEAR, measure_growth
+from tests.wallclock import assert_linear_growth
 
 pytestmark = pytest.mark.unit
 
@@ -470,8 +470,12 @@ def test_an_unsettled_record_keeps_the_spans_reaching_past_it(tail, value):
 
 def test_the_trigger_search_is_linear_in_hits():
     # A hit per run, each run between marks: one set insert per hit.
-    growth = measure_growth(find_secrets, lambda n: "[ip]10." * n, small=512)
-    assert growth.verdict == LINEAR, growth
+    assert_linear_growth(
+        find_secrets,
+        lambda n: "[ip]10." * n,
+        small=512,
+        label="trigger hits between marks",
+    )
 
 
 @pytest.mark.parametrize("shift", [-9, -1, 0, 1, 9])
