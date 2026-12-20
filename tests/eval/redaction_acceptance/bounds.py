@@ -98,6 +98,26 @@ PLAN7: dict[str, Shape] = {
         lambda n: "".join(f"K{i}=v{i}\n" for i in range(n)) + "PASSWORD=x\n",
         32,
     ),
+    # Stage B3's structure readers: libyaml past the guard, error splits,
+    # JSON false starts, string descent.
+    "yaml-deep-flow": (lambda n: "a: " + "[" * n + "x" + "]" * n + "\n", 64),
+    "yaml-error-every-line": (lambda n: "k: v\nbad: @x\n" * n, 32),
+    "yaml-error-then-blocks": (lambda n: "a:\n  b: @x\n" + "c:\n  d: e\n" * n, 32),
+    "yaml-unclosed-flow": (lambda n: "a: {\n" + "  k: v,\n" * n, 64),
+    "yaml-quoted-lines": (lambda n: 'note: "' + "line\n  " * n + '"\n', 64),
+    "yaml-block-descent": (lambda n: "a: |\n" + '  {"password": "x"}\n' * n, 32),
+    "json-false-starts": (lambda n: '["x", ' * n, 64),
+    "json-key-false-starts": (lambda n: '{"a": [' * n + "\n", 64),
+    "json-descent-run": (
+        lambda n: "".join(
+            f'{{"k{i}": "{{\\"password\\": \\"x\\"}}"}}\n' for i in range(n)
+        ),
+        32,
+    ),
+    "json-descent-in-one": (
+        lambda n: '{"a": "' + '{\\"b\\": 1, ' * n + '\\"password\\": \\"x\\"}"}',
+        64,
+    ),
     "marks-run": (lambda n: "password: " + "[REDACTED]" * n + "x\n", 64),
     # The cap's per-step cost (B1 review F4): many spans on one line, each
     # making a gap; short records; marks alone, which are charged nothing.

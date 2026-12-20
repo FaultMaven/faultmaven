@@ -50,7 +50,7 @@ import re
 from dataclasses import dataclass
 from itertools import accumulate
 
-from faultmaven.infrastructure.security.secrets import marks
+from faultmaven.infrastructure.security.secrets import marks, structure
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 
@@ -72,13 +72,15 @@ RECORD_STEPS = 1024
 ROUND_STEPS = 1024
 GAP_STEPS = 128
 WINDOW_STEPS = 128
-#: Steps an atom-free character costs the trigger searches.
-TRIGGER_STEPS = len(READERS)
+#: Steps an atom-free character costs the region search (the line's YAML
+#: test and the JSON start search), and the trigger searches beside it.
+SCAN_STEPS = 2
+TRIGGER_STEPS = len(READERS) + SCAN_STEPS
 #: The whole-call cap, in steps: four times the steps of the largest
 #: realistic text in the acceptance set (``large.py``, 1 MB), re-derived at
 #: each build stage as readers are added and fixed at B5 (plan 7 §3 BD).
 #: ``test_secrets_single_pass_b1.py`` recomputes it.
-CAP = 218_119_632
+CAP = 1_302_996_780
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,25 +97,6 @@ def _records(text: str) -> list[tuple[int, int]]:
     if len(ends) > 1 and ends[-1] == ends[-2]:
         ends.pop()  # nor a line after a final line break
     return list(zip([0] + ends[:-1], ends))
-
-
-def _runs(
-    text: str, atoms: list[tuple[int, int]], start: int, end: int
-) -> list[tuple[int, int]]:
-    """The atom-free runs of ``text[start:end]``, in order."""
-    out, at = [], start
-    i = bisect.bisect_right(atoms, (start, len(text) + 1)) - 1
-    i = max(i, 0)
-    while i < len(atoms) and atoms[i][0] < end:
-        a, b = atoms[i]
-        if b > at:
-            if a > at:
-                out.append((at, a))
-            at = max(at, b)
-        i += 1
-    if at < end:
-        out.append((at, end))
-    return out
 
 
 #: The non-ASCII letters `re.IGNORECASE` folds onto an ASCII one that
@@ -178,28 +161,39 @@ def _free(runs: list[tuple[int, int]]) -> int:
 class _Pass:
     """One call: the text read once, records in order, under the cap."""
 
-    def __init__(self, text: str, cap: int) -> None:
+    def __init__(
+        self, text: str, cap: int, depth: int = 0, shapes: bool = True
+    ) -> None:
         self.text = text
+        self.depth = depth
+        # A string's content read again (``structure``) skips the shapes and
+        # network identifiers when it is the raw text they already read.
+        self.readers = READERS if shapes else ()
         self.atoms = marks.atoms(text)
-        self.atom_starts = [a for a, _ in self.atoms]
+        self.index = marks.AtomIndex(self.atoms)
         self.records = _records(text)
         self.starts = [a for a, _ in self.records]
         self.used = 0
         self.found: list[tuple[int, int, int, str]] = []
         self.stopped = len(self.records)
         self.unsettled: list[int] = []  # records withheld for not settling
+        self.regional: list[tuple[int, int, int, str]] = []  # region spans
+        self.region_records: list[int] = []  # the record each region starts in
+        # Each parse attempt's record and how far it read (``_pull_back``).
+        self.extents: list[tuple[int, int]] = []
         self._read(cap)
+        self._pull_back()
 
     def _read(self, cap: int) -> None:
         text, records, atoms = self.text, self.records, self.atoms
-        if atoms:
-            free = [_free(_runs(text, atoms, a, b)) for a, b in records]
-        else:
-            free = [b - a for a, b in records]
+        free = [self.index.free(a, b) for a, b in records]
         # What the trigger searches charge up to and including each record:
         # a record no trigger hit costs only that, so the walk visits only
         # the records a hit opened a window in.
-        searches = list(accumulate(n * TRIGGER_STEPS for n in free))
+        steps = len(self.readers) + SCAN_STEPS
+        searches = list(accumulate(n * steps for n in free))
+        searched = bisect.bisect_right(searches, cap)
+        searches = self._structure(searches, searched, cap)
         searched = bisect.bisect_right(searches, cap)
         self.low = _lower(
             text[: records[searched][0] if searched < len(records) else len(text)]
@@ -207,6 +201,7 @@ class _Pass:
         block_end: dict[int, int] = {}
         carry: list[tuple[int, int, int, str]] = []  # spans reaching on
         extra, after = 0, 0  # the windows' and settles' charge; next record
+        regional, k, active = self.regional, 0, []
         for r, hits in self._hit_records(searched):
             # The first record before ``r`` the trigger searches overrun.
             over = bisect.bisect_right(searches, cap - extra, after, r)
@@ -218,8 +213,14 @@ class _Pass:
             start, end = records[r]
             charge, spans = RECORD_STEPS, []
             here = searches[r] + extra
+            # The region spans this record holds part of: they bound gaps the
+            # settle reads, as any span does.
+            while k < len(regional) and regional[k][0] < end:
+                active.append(regional[k])
+                k += 1
+            active = [c for c in active if -c[1] > start]
             for priority, windows in hits:
-                reader = READERS[priority]
+                reader = self.readers[priority]
                 if reader.window == "block":
                     since = max(start, block_end.get(priority, 0))
                     if since >= end:
@@ -237,9 +238,9 @@ class _Pass:
                     break
             carry = [c for c in carry if -c[1] > start]
             settled = True
-            if (spans or carry) and here + charge <= cap:
+            if (spans or carry or active) and here + charge <= cap:
                 cost, settled = self._settle(
-                    start, end, hits, carry, spans, cap - here - charge
+                    start, end, hits, carry + active, spans, cap - here - charge
                 )
                 charge += cost
             if here + charge > cap:
@@ -260,11 +261,78 @@ class _Pass:
         self.stopped = r
         self.used = (searches[r - 1] if r else 0) + extra
 
+    def _pull_back(self) -> None:
+        """Withhold from the record a parse attempt starts in when it read on
+        into the withheld records: there a second pass reads atoms where
+        this one read text, and would parse that attempt otherwise. Repeated
+        until no attempt reads past the stop."""
+        records = self.records
+        while self.stopped < len(records):
+            limit = records[self.stopped][0]
+            back = min(
+                (r for r, reach in self.extents if r < self.stopped and reach > limit),
+                default=self.stopped,
+            )
+            if back == self.stopped:
+                return
+            self.stopped = back
+
+    def _structure(self, searches: list[int], searched: int, cap: int) -> list[int]:
+        """Find and read the regions (``structure``) in the records the
+        trigger searches leave within the cap, each region's steps charged
+        to the record it starts in; ``searches`` with those charges added.
+        Where a region could not be afforded, that record passes the cap."""
+        text, records, starts = self.text, self.records, self.starts
+        # Every record the structure readers reach is classified.
+        searches = [s + structure.LINE_STEPS * (i + 1) for i, s in enumerate(searches)]
+        searched = bisect.bisect_right(searches, cap)
+        if not records or not searched:
+            return searches
+
+        def budget(pos: int) -> int:
+            return cap - searches[bisect.bisect_right(starts, pos) - 1]
+
+        regions = structure.Regions(
+            text,
+            marks.stand_in(text, self.atoms),
+            self.index,
+            self.depth,
+            self._descend,
+            budget,
+        )
+        upto = records[searched][0] if searched < len(records) else len(text)
+        regions.read(upto)
+        charges = [0] * len(records)
+        found = []
+        for start, reach, spans, cost in regions.found:
+            r = bisect.bisect_right(starts, start) - 1
+            charges[r] += cost
+            self.extents.append((r, reach))
+            found.extend((a, -b, len(self.readers), kind, r) for a, b, kind in spans)
+        if regions.spent:
+            charges[bisect.bisect_right(starts, regions.spent_at) - 1] += cap + 1
+        found.sort()
+        self.regional = [f[:4] for f in found]
+        self.region_records = [f[4] for f in found]
+        return [s + c for s, c in zip(searches, accumulate(charges))]
+
+    def _descend(self, content: str, shapes: bool, budget: int):
+        """The whole pass over a string's content, one level deeper."""
+        one = _Pass(content, max(budget, 0), self.depth + 1, shapes)
+        spans = [(a, -nb, kind) for a, nb, _p, kind in one.found + one.regions()]
+        spans += [(s.start, s.end, s.type) for s in one.withheld()]
+        return spans, one.used
+
+    def regions(self) -> list[tuple[int, int, int, str]]:
+        """The region spans of the regions starting before the record the
+        cap stopped at."""
+        return [
+            c for c, r in zip(self.regional, self.region_records) if r < self.stopped
+        ]
+
     def _free_in(self, start: int, end: int) -> int:
         """The atom-free characters of ``text[start:end]``."""
-        if not self.atoms:
-            return end - start
-        return _free(_runs(self.text, self.atoms, start, end))
+        return self.index.free(start, end)
 
     def _two(self, r: int, start: int, end: int) -> int:
         """Where a window that may cross line breaks ends: its run, every
@@ -276,7 +344,7 @@ class _Pass:
                 end = records[j][1]
                 if text[records[j][0] : end].strip():
                     break
-        i = bisect.bisect_right(self.atom_starts, start)
+        i = bisect.bisect_right(self.index.starts, start)
         if i < len(self.atoms):
             end = min(end, self.atoms[i][0])
         return end
@@ -293,10 +361,10 @@ class _Pass:
         steps it cost (it stops once they pass ``budget``) and whether a
         round found nothing within ``SETTLE_ROUNDS``."""
         text = self.text
-        runs = _runs(text, self.atoms, start, end) if self.atoms else [(start, end)]
+        runs = marks.runs(self.atoms, start, end) if self.atoms else [(start, end)]
         by_run: dict[tuple[int, int], list[int]] = {}
         for priority, windows in hits:
-            if READERS[priority].window != "block":
+            if self.readers[priority].window != "block":
                 for window in windows:
                     by_run.setdefault(window, []).append(priority)
         if not by_run:
@@ -319,7 +387,7 @@ class _Pass:
                 run = runs[bisect.bisect_right(run_starts, a) - 1]
                 piece = None
                 for priority in sorted(by_run.get(run, ())):
-                    reader = READERS[priority]
+                    reader = self.readers[priority]
                     piece = text[a:b] if piece is None else piece
                     cost += b - a
                     group = "secret" if reader.span == "secret" else 0
@@ -364,7 +432,7 @@ class _Pass:
         so each search goes on from the end of the run it hit."""
         records, atoms, low = self.records, self.atoms, self.low
         starts = self.starts
-        atom_starts = self.atom_starts
+        atom_starts = self.index.starts
 
         def run_at(at: int) -> tuple[int, int, int]:
             """The record and the atom-free run holding ``at``; ``(-1, end,
@@ -381,7 +449,7 @@ class _Pass:
             return r, a, b
 
         triggered: dict[int, list] = {}
-        for priority, reader in enumerate(READERS):
+        for priority, reader in enumerate(self.readers):
             hit: dict[int, set[tuple[int, int]]] = {}
             if isinstance(reader.trigger, tuple):
                 for literal in reader.trigger:
@@ -432,7 +500,7 @@ class _Pass:
             read_to = max(read_to, m.end())
             out.extend(
                 (a, -b, priority, reader.type)
-                for a, b in _runs(self.text, self.atoms, m.start(), m.end())
+                for a, b in marks.runs(self.atoms, m.start(), m.end())
                 if self.text[a:b].strip()
             )
         return read_to, out
@@ -453,7 +521,7 @@ class _Pass:
         for start, end in withheld + tail:
             runs = [
                 (a, b)
-                for a, b in _runs(self.text, self.atoms, start, end)
+                for a, b in marks.runs(self.atoms, start, end)
                 if self.text[a:b].strip()
             ]
             if runs:
@@ -487,8 +555,8 @@ def _union(found: list[tuple[int, int, int, str]]) -> list[Span]:
 def find_secrets(text: str, cap: int = CAP) -> list[Span]:
     """Every credential and network-identifier span in ``text``, in order."""
     one = _Pass(text, cap)
-    withheld = [(s.start, -s.end, len(READERS), s.type) for s in one.withheld()]
-    return _union(one.found + withheld)
+    withheld = [(s.start, -s.end, len(READERS) + 1, s.type) for s in one.withheld()]
+    return _union(one.found + one.regions() + withheld)
 
 
 def steps(text: str) -> int:

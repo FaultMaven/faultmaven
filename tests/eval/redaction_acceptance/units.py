@@ -65,9 +65,16 @@ _VALUE_END = frozenset(" \t\r\n\"',;)}]&")
 
 
 def _shape_covered(text: str, start: int, end: int) -> bool:
-    from faultmaven.infrastructure.security.secrets.engine import find_secrets
+    """Whether a token shape alone (no reader of keys) covers the value."""
+    from faultmaven.infrastructure.security.secrets.engine import READERS
 
-    return any(s.start <= start and end <= s.end for s in find_secrets(text))
+    for shape in READERS:
+        group = "secret" if shape.span == "secret" else 0
+        for m in shape.regex.finditer(text):
+            a, b = m.span(group)
+            if a <= start and end <= b:
+                return True
+    return False
 
 
 def cut(rows: list[rowset.Row] | None = None) -> list[dict[str, Any]]:

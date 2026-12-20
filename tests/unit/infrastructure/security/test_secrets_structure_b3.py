@@ -1,0 +1,351 @@
+"""The single-pass secret finder, stage B3: the structure readers (plan 7
+§3 ST): JSON and YAML regions, the tree walker and string descent.
+
+The acceptance rows gate the stage (``test_secrets_acceptance_gate_b3.py``);
+these pin the rules each part states, each with a positive control, and
+make every closed-list entry load-bearing by knock-out.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from faultmaven.infrastructure.security.secrets import engine, structure
+from faultmaven.infrastructure.security.secrets.engine import find_secrets
+from faultmaven.utils.yaml_scan import guarded_events
+from tests.eval.redaction_acceptance.bounds import PLAN7
+from tests.eval.redaction_acceptance.styles import STYLES, apply
+from tests.wallclock import assert_linear_growth
+
+pytestmark = pytest.mark.unit
+
+
+def _spans(text: str) -> list[tuple[str, str]]:
+    return [(text[s.start : s.end], s.type) for s in find_secrets(text)]
+
+
+def _values(text: str) -> list[str]:
+    return [v for v, _ in _spans(text)]
+
+
+def _composes(monkeypatch) -> list[str]:
+    """Every chunk handed to libyaml, in order."""
+    seen: list[str] = []
+    real = structure._yaml_tree
+
+    def spy(chunk, *rest):
+        seen.append(chunk)
+        return real(chunk, *rest)
+
+    monkeypatch.setattr(structure, "_yaml_tree", spy)
+    return seen
+
+
+# ------------------------------------------------------------------ the walker
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("db:\n  host: x\n  password: hunter2\n", ["hunter2"]),
+        ('{"user": "bob", "password": "hunter2"}', ["hunter2"]),
+        ('{"auth": {"token": "t0k3nv4lue"}}', ["t0k3nv4lue"]),
+        ("password: 'hunter2'\nb: 1\n", ["hunter2"]),
+        ("password: |\n  line one\n  line two\nb: 1\n", ["line one\n  line two"]),
+        ("passwords:\n  - alpha1\n  - beta2\n", ["alpha1", "beta2"]),
+        ('{"passwords": ["alpha1", "beta2"]}', ["alpha1", "beta2"]),
+    ],
+)
+def test_a_value_under_a_secret_key_is_read(text, want):
+    assert _values(text) == want
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "db:\n  host: x\n  user: bob\n",
+        '{"user": "bob", "token_ttl": "3600"}',
+        "password: ${DB_PASSWORD}\nb: 1\n",
+        "password: [FILTERED]\nb: 1\n",
+        '{"password": ""}',
+    ],
+)
+def test_a_value_the_rules_exempt_is_not_read(text):
+    assert _values(text) == []
+
+
+def test_a_list_of_words_under_a_secret_key_is_read_beside_its_exemption():
+    # The collection's whole text is judged first: a mark-like list is
+    # exempt, a list of values is not.
+    assert _values("password: [FILTERED]\nb: 1\n") == []
+    assert _values("password: [hunter2]\nb: 1\n") == ["hunter2"]
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ('"automountServiceAccountToken": false,', []),
+        ('"Secrets": null,', []),
+        ('"password": hunter2,', ["hunter2"]),
+        ("password: hunter2,", ["hunter2,"]),  # a YAML plain value keeps it
+        ('db_password: \\"<DB_PASS>\\"', []),
+        ('db_password: \\"hunter2\\"', ["hunter2"]),
+    ],
+)
+def test_a_separator_or_escaped_quotes_around_a_value_are_not_the_value(text, want):
+    assert _values(text) == want
+
+
+def test_a_test_runner_s_verdict_is_no_key():
+    assert _values("PASS: tests/x.sh\nok: 1\n") == []
+    assert _values("pass: hunter2\nok: 1\n") == ["hunter2"]
+
+
+def test_a_key_holding_a_written_mark_names_nothing():
+    # Rule 1: an atom is never a key.
+    assert _values("password[REDACTED]: hunter2\nb: 1\n") == []
+    assert _values("password: hunter2\nb: 1\n") == ["hunter2"]
+
+
+def test_a_value_starting_with_a_mark_is_that_mark():
+    # R13: the text after it is the line reader's (B4).
+    assert _values("password: [REDACTED]hunter2\nb: 1\n") == []
+
+
+# ------------------------------------------------------------------ name/value
+_NAME_VALUE = "env:\n  - name: DB_PASSWORD\n    value: s3cretv\n  - name: HOST\n    value: dbhost\n"
+
+
+def test_a_name_value_pair_reads_its_value_under_its_name():
+    assert _values(_NAME_VALUE) == ["s3cretv"]
+
+
+def test_a_name_value_pair_is_matched_with_ascii_case_folded():
+    # `aws ssm get-parameter` prints `Name` and `Value`.
+    ssm = '{"Parameter": {"Name": "/prod/db/%s", "Type": "SecureString", "Value": "Wq8zLm2Rt5"}}'
+    assert _values(ssm % "password") == ["Wq8zLm2Rt5"]
+    assert _values(ssm % "host") == []
+
+
+@pytest.mark.parametrize("attr", ["NAME_KEYS", "VALUE_KEYS"])
+def test_the_name_value_keys_are_load_bearing(attr, monkeypatch):
+    monkeypatch.setattr(structure, attr, ())
+    assert _values(_NAME_VALUE) == []
+
+
+# ------------------------------------------------------------------ k8s Secret
+def _secret(key: str) -> str:
+    return f"kind: Secret\ndata:\n  {key}: YWJjZGVmZ2g=\n  other: YmFyYmF6cXV4\n"
+
+
+#: An exemplar key for each public last word.
+_PUBLIC = {
+    "crt": "tls.crt",
+    "namespace": "namespace",
+    "username": "username",
+    "token-id": "token-id",
+}
+
+
+def test_every_public_word_has_an_exemplar():
+    assert set(_PUBLIC) == structure.PUBLIC_IN_SECRET
+
+
+def test_a_public_word_never_overrides_the_key_rule():
+    # `secretId` names a secret: `id` is no public word inside a Secret.
+    assert _values(_secret("secretId")) == ["YWJjZGVmZ2g=", "YmFyYmF6cXV4"]
+
+
+def test_every_value_of_a_secret_s_data_is_a_secret():
+    assert _values(_secret("anything")) == ["YWJjZGVmZ2g=", "YmFyYmF6cXV4"]
+    assert _values(_secret("anything").replace("Secret", "ConfigMap")) == []
+
+
+@pytest.mark.parametrize("word", sorted(_PUBLIC))
+def test_a_public_word_spares_its_value_and_is_load_bearing(word, monkeypatch):
+    text = _secret(_PUBLIC[word])
+    assert _values(text) == ["YmFyYmF6cXV4"]
+    monkeypatch.setattr(
+        structure, "PUBLIC_IN_SECRET", structure.PUBLIC_IN_SECRET - {word}
+    )
+    assert _values(text) == ["YWJjZGVmZ2g=", "YmFyYmF6cXV4"]
+
+
+# ------------------------------------------------------------------ descent
+def _nest(levels: int) -> str:
+    """A password ``levels`` strings deep, each level a JSON string."""
+    inner: object = {"password": "q9w8e7r6"}
+    for _ in range(levels):
+        inner = {"k": json.dumps(inner)}
+    return json.dumps(inner)
+
+
+def test_a_string_holding_json_is_read_again():
+    text = _nest(1)
+    assert _values(text) == ["q9w8e7r6"]
+
+
+def test_a_one_line_block_scalar_is_read_again():
+    assert _values("app.conf: |\n    password: hunter2abc\n") == ["hunter2abc"]
+
+
+def test_a_block_scalar_holding_json_is_read_again():
+    assert _values('config: |\n  {"password": "x1y2z3"}\nother: 1\n') == ["x1y2z3"]
+
+
+def test_descent_stops_at_its_depth():
+    assert _values(_nest(structure.DESCENT)) == ["q9w8e7r6"]
+    assert _values(_nest(structure.DESCENT + 1)) == []
+
+
+def test_a_decoded_span_maps_back_to_its_escaped_source():
+    text = '{"k": "{\\"password\\": \\"a\\\\u0062c\\"}"}'
+    assert _values(text) == ["a\\\\u0062c"]
+
+
+def test_a_mark_s_bracket_opens_no_descent(monkeypatch):
+    calls: list[str] = []
+    real = engine._Pass._descend
+
+    def spy(self, content, shapes, budget):
+        calls.append(content)
+        return real(self, content, shapes, budget)
+
+    monkeypatch.setattr(engine._Pass, "_descend", spy)
+    find_secrets('{"msg": "reset for [REDACTED] done"}')
+    assert calls == []
+    find_secrets('{"msg": "reset for [a] done"}')
+    assert calls == ["reset for [a] done"]
+
+
+# ------------------------------------------------------------------ finding
+def test_libyaml_alone_composes_yaml(monkeypatch):
+    text = "db:\n  password: hunter2\n"
+    assert _values(text) == ["hunter2"]
+    monkeypatch.setattr(structure, "LIBYAML", False)
+    assert _values(text) == []
+
+
+_DEEP = "[" * (structure.MAX_DEPTH + 1) + "]" * (structure.MAX_DEPTH + 1)
+
+
+@pytest.mark.parametrize(
+    "refused, control",
+    [
+        ("a: &x 1\nb: *x\npassword: hunter2\n", "a: 1\nb: 1\npassword: hunter2\n"),
+        (f"a: {_DEEP}\npassword: hunter2\n", "a: []\npassword: hunter2\n"),
+    ],
+)
+def test_a_run_the_guard_refuses_is_left_whole(refused, control):
+    assert _values(refused) == []
+    assert _values(control) == ["hunter2"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: 1\nbad: @x\npassword: hunter2\n",
+        "password: hunter2\nbad: @x\na: 1\n",
+        "a:\n  b: 1\nbad: @x\nc:\n  password: hunter2\n",
+        # A block after the error ends at a line less indented than its first.
+        "options:\n    a: 1\n    bad: @x\n    b: 2\n  password: hunter2\n",
+    ],
+)
+def test_a_run_with_an_error_is_split_at_it(text):
+    assert _values(text) == ["hunter2"]
+
+
+def test_each_line_of_a_run_is_composed_at_most_three_times(monkeypatch):
+    seen = _composes(monkeypatch)
+    text = "k: v\nbad: @x\n" * 20 + "password: hunter2\n"
+    assert _values(text) == ["hunter2"]
+    for line in set(text.splitlines()):
+        if line.strip():
+            count = sum(chunk.splitlines().count(line) for chunk in seen)
+            assert count <= 3 * text.splitlines().count(line), line
+
+
+@pytest.mark.parametrize(
+    "text, composed",
+    [
+        ("[section.name]\nkey = value\n", False),  # a TOML section
+        ("[INFO] started\n", False),
+        ("    continuation of\n    a wrapped line\n", False),  # no key, no item
+        ("[a, 'b']\n", True),
+        ("{password: hunter2}\n", True),
+        ("a: 1\n", True),
+    ],
+)
+def test_only_a_run_that_may_hold_a_span_is_composed(text, composed, monkeypatch):
+    seen = _composes(monkeypatch)
+    find_secrets(text)
+    assert bool(seen) is composed
+
+
+def test_a_written_mark_parses_as_the_text_it_replaced():
+    text = '{"password": "hunter2", "note": "x", "token": "t0k3nv4lue"}'
+    spans = [(s.start, s.end, s.type) for s in find_secrets(text)]
+    for name, mark in STYLES.items():
+        once = apply(text, spans, mark)
+        again = [(s.start, s.end, s.type) for s in find_secrets(once)]
+        assert apply(once, again, mark) == once, name
+
+
+# ------------------------------------------------------------------ the charge
+def test_a_composed_run_is_charged_its_work(monkeypatch):
+    text = "a: 1\nb: 2\n"
+    with_yaml = engine.steps(text)
+    monkeypatch.setattr(structure, "LIBYAML", False)
+    without = engine.steps(text)
+    # One compose of the run and its parse events, then the walker's mapping
+    # and its four nodes.
+    run = len("a: 1\nb: 2")
+    events = len(list(guarded_events("a: 1\nb: 2", structure.MAX_DEPTH)))
+    assert with_yaml - without == (
+        structure.COMPOSE_STEPS
+        + structure.YAML_STEPS * run
+        + structure.EVENT_STEPS * events
+        + 5 * structure.NODE_STEPS
+    )
+
+
+def test_every_record_is_charged_its_classification():
+    # Two more records, and two more characters (their line breaks).
+    assert engine.steps("a\nb\nc") - engine.steps("abc") == 2 * (
+        structure.LINE_STEPS + engine.TRIGGER_STEPS
+    )
+
+
+def test_an_attempt_reading_into_withheld_records_withholds_its_own():
+    # A JSON value opening on line 1 and closing past the cap: a second pass
+    # sees the withheld lines as marks, so the first may not parse it.
+    text = (
+        '{"a": [\n'
+        + "".join(f'  "{i:04d}",\n' for i in range(40))
+        + '  "z"],\n "password": "hunter2"}\n'
+    )
+    whole = engine.steps(text)
+    for cap in (whole // 4, whole // 2, 3 * whole // 4):
+        spans = find_secrets(text, cap=cap)
+        assert spans and spans[0].start == 0 and spans[0].type == "WITHHELD", cap
+
+
+@pytest.mark.parametrize(
+    "shape", ["yaml-error-every-line", "json-false-starts", "json-descent-run"]
+)
+def test_the_hostile_structure_shapes_grow_linearly(shape):
+    fn, small = PLAN7[shape]
+    assert_linear_growth(find_secrets, fn, small=small, label=shape)
+
+
+@pytest.mark.parametrize("escape", ["\\n", "\\t", "\\r"])
+def test_a_url_after_a_line_escape_starts_at_its_scheme(escape):
+    # The scheme never takes the letter of a `\n`, `\t` or `\r` escape.
+    text = "x" + escape + "postgres://app:pw9@db/a"
+    assert _spans(text) == [("postgres://app:pw9@", "DATABASE_URL")]
+
+
+@pytest.mark.parametrize("escape", ["\\b", "\\e", "\\u0020"])
+def test_a_url_after_any_other_backslash_is_read(escape):
+    text = escape + "https://u:pw@h"
+    assert "https://u:pw@" in _values(text)[0]

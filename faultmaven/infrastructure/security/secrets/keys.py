@@ -98,7 +98,7 @@ GLUED_PAIRS: dict[str, str] = {
 DESCRIPTORS = frozenset("""
     ttl ref accessor name arn policies policy type file path id count limit
     budget mode hint length rate expiration expires expiry header url uri
-    endpoint version filter store interval
+    endpoint version filter store interval requests exception error
     """.split())
 #: Words that, right before a secret word, make the key name something else:
 #: the name of a secret object (`existingSecret`, `imagePullSecrets`), a

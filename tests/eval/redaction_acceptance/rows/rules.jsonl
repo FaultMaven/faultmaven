@@ -596,3 +596,10 @@
 {"kind": "value", "key": "password", "value": "$P4SSW0RD", "sql": false, "query": false, "secret": false, "form": "variable", "why": "accepted cost of R10: an all-caps `$WORD` reads as a variable", "tag": null}
 {"kind": "value", "key": "password", "value": "<Hunter2>", "sql": false, "query": false, "secret": false, "form": "placeholder", "why": "accepted cost of R10: an angle-bracketed word reads as a placeholder", "tag": null}
 {"kind": "value", "key": "password", "value": "$(echo literal)", "sql": false, "query": false, "secret": false, "form": "command", "why": "accepted cost of R10: a command substitution is a reference", "tag": null}
+{"kind": "key", "key": "BadCredentialsException", "type": null, "query": false, "source": ["fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "NoCredentialsError", "type": null, "query": false, "source": ["fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "TokenExpiredError", "type": null, "query": false, "source": ["fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "password_reset_requests", "type": null, "query": false, "source": ["fable-ruling"], "why": "names no secret, or something about one (descriptor, adjacent word, identifier)", "tag": null}
+{"kind": "key", "key": "exception_token", "type": "TOKEN", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "error_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "requests_api_token", "type": "TOKEN", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
