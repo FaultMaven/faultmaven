@@ -472,3 +472,34 @@ def test_the_trigger_search_is_linear_in_hits():
     # A hit per run, each run between marks: one set insert per hit.
     growth = measure_growth(find_secrets, lambda n: "[ip]10." * n, small=512)
     assert growth.verdict == LINEAR, growth
+
+
+@pytest.mark.parametrize("shift", [-9, -1, 0, 1, 9])
+def test_a_trigger_at_a_search_chunk_edge_is_found(shift):
+    pad = "x" * (engine._CHUNK + shift - 1) + "\n"
+    text = pad + "at 10.1.2.3 and " + _MAILCHIMP + "\n"
+    assert [s.type for s in find_secrets(text)] == ["IP_ADDRESS", "API_KEY"]
+
+
+def test_a_capped_walk_leaves_the_rest_unsearched(monkeypatch):
+    text = "a 10.1.2.3 b\n" * (4 * engine._CHUNK // 13)
+    cap = engine.steps(text) // 8
+    searched = []
+    real = engine._Pass._triggered
+    monkeypatch.setattr(
+        engine._Pass,
+        "_triggered",
+        lambda self, lo, hi: searched.append(hi - lo) or real(self, lo, hi),
+    )
+    find_secrets(text, cap=cap)
+    assert sum(searched) <= len(text) // 2
+
+
+def test_withheld_lines_are_trimmed_to_their_content():
+    text = "lead 10.1.2.3\n  \t x y \t\n\n \n\tz\r\n"
+    cap = engine.steps("lead 10.1.2.3\n")
+    assert find_secrets(text, cap=cap) == [
+        Span(5, 13, "IP_ADDRESS"),
+        Span(text.index("x"), text.index("y") + 1, "WITHHELD"),
+        Span(text.index("z"), text.index("z") + 1, "WITHHELD"),
+    ]

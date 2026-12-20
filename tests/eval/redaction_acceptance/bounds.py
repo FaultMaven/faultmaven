@@ -258,6 +258,16 @@ def main(argv: list[str] | None = None) -> int:
                 dict(
                     base_ns_per_step=report["base_ns_per_step"],
                     ceiling=args.per_step,
+                    # What the ratio stands for: the realistic time at the
+                    # cap, and the most a shape under the ceiling may take.
+                    cap=engine.cap,
+                    seconds_at_cap=engine.cap
+                    and round(report["base_ns_per_step"] * engine.cap / 1e9, 2),
+                    ceiling_seconds_at_cap=engine.cap
+                    and round(
+                        args.per_step * report["base_ns_per_step"] * engine.cap / 1e9,
+                        1,
+                    ),
                     over=over,
                     worst=dict(worst),
                     uncharged=uncharged,

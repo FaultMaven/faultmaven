@@ -43,6 +43,7 @@ class Engine:
     reached_cap: Optional[Callable[[str], bool]] = None
     token_prefix_re: Any = None
     shape_parts: Any = None
+    cap: Optional[int] = None  # the whole-call cap, when the module names one
 
     def credential_spans(self, text: str) -> list[Span]:
         return [s for s in self.find(text) if s[2] not in NETWORK_TYPES]
@@ -100,6 +101,7 @@ def module_engine(module: Any, name: str) -> Engine:
         getattr(module, "reached_cap", None),
         getattr(module, "TOKEN_PREFIX_RE", None),
         getattr(module, "SHAPE_PARTS", None),
+        getattr(module, "CAP", None),
     )
 
 

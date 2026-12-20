@@ -46,6 +46,7 @@ window; ``tests/eval/redaction_acceptance/bounds.py`` checks that by time.
 from __future__ import annotations
 
 import bisect
+import re
 from dataclasses import dataclass
 from itertools import accumulate
 
@@ -182,6 +183,7 @@ class _Pass:
         self.atoms = marks.atoms(text)
         self.atom_starts = [a for a, _ in self.atoms]
         self.records = _records(text)
+        self.starts = [a for a, _ in self.records]
         self.used = 0
         self.found: list[tuple[int, int, int, str]] = []
         self.stopped = len(self.records)
@@ -199,13 +201,13 @@ class _Pass:
         # the records a hit opened a window in.
         searches = list(accumulate(n * TRIGGER_STEPS for n in free))
         searched = bisect.bisect_right(searches, cap)
-        triggered = self._triggered(
-            records[searched][0] if searched < len(records) else len(text)
+        self.low = _lower(
+            text[: records[searched][0] if searched < len(records) else len(text)]
         )
         block_end: dict[int, int] = {}
         carry: list[tuple[int, int, int, str]] = []  # spans reaching on
         extra, after = 0, 0  # the windows' and settles' charge; next record
-        for r in sorted(triggered) + [len(records)]:
+        for r, hits in self._hit_records(searched):
             # The first record before ``r`` the trigger searches overrun.
             over = bisect.bisect_right(searches, cap - extra, after, r)
             if over < r:
@@ -214,7 +216,7 @@ class _Pass:
             if r == len(records):
                 break
             start, end = records[r]
-            charge, spans, hits = RECORD_STEPS, [], triggered[r]
+            charge, spans = RECORD_STEPS, []
             here = searches[r] + extra
             for priority, windows in hits:
                 reader = READERS[priority]
@@ -332,14 +334,36 @@ class _Pass:
             spans.extend(new)
         return cost, False
 
-    def _triggered(self, searched: int) -> dict[int, list]:
-        """Each record holding a reader's trigger outside an atom: the readers
-        in priority order, each with the atom-free runs of the record that
-        hold a hit (its windows). One hit per run is enough, so each search
-        goes on from the end of the run it hit."""
-        text, records, atoms = self.text, self.records, self.atoms
-        low = self.low = _lower(text[:searched])
-        starts = [a for a, _ in records]
+    def _hit_records(self, searched: int):
+        """The records before ``searched`` a trigger hit, each with its hits
+        (``_triggered``), in order, then ``(len(records), ())``. Searched a
+        chunk at a time as the walk asks, so a walk the cap stops leaves the
+        rest unsearched."""
+        records = self.records
+        r = 0
+        while r < searched:
+            # A chunk ends at a record boundary; no trigger holds a line
+            # break, so none straddles one.
+            upto = min(
+                bisect.bisect_left(
+                    records, (records[r][0] + _CHUNK, -1), r + 1, searched
+                ),
+                searched,
+            )
+            upto = max(upto, r + 1)
+            triggered = self._triggered(records[r][0], records[upto - 1][1])
+            for hit in sorted(triggered):
+                yield hit, triggered[hit]
+            r = upto
+        yield len(records), ()
+
+    def _triggered(self, lo: int, hi: int) -> dict[int, list]:
+        """Each record of ``low[lo:hi]`` holding a reader's trigger outside an
+        atom: the readers in priority order, each with the atom-free runs of
+        the record that hold a hit (its windows). One hit per run is enough,
+        so each search goes on from the end of the run it hit."""
+        records, atoms, low = self.records, self.atoms, self.low
+        starts = self.starts
         atom_starts = self.atom_starts
 
         def run_at(at: int) -> tuple[int, int, int]:
@@ -361,23 +385,23 @@ class _Pass:
             hit: dict[int, set[tuple[int, int]]] = {}
             if isinstance(reader.trigger, tuple):
                 for literal in reader.trigger:
-                    at = low.find(literal)
+                    at = low.find(literal, lo, hi)
                     while at != -1:
                         r, a, b = run_at(at)
                         if r == -1:
-                            at = low.find(literal, a)
+                            at = low.find(literal, a, hi)
                             continue
                         hit.setdefault(r, set()).add((a, b))
-                        at = low.find(literal, b)
+                        at = low.find(literal, b, hi)
             else:
-                m = reader.trigger.search(low)
+                m = reader.trigger.search(low, lo, hi)
                 while m is not None:
                     r, a, b = run_at(m.start())
                     if r == -1:
-                        m = reader.trigger.search(low, a)
+                        m = reader.trigger.search(low, a, hi)
                         continue
                     hit.setdefault(r, set()).add((a, b))
-                    m = reader.trigger.search(low, b)
+                    m = reader.trigger.search(low, b, hi)
             for r, windows in hit.items():
                 triggered.setdefault(r, []).append((priority, sorted(windows)))
         return triggered
@@ -417,8 +441,16 @@ class _Pass:
         """One span per withheld record holding anything but blanks and
         atoms: from its first to its last such character."""
         out = []
+        tail = self.records[self.stopped :]
+        if tail and not (self.atoms and self.atoms[-1][1] > tail[0][0]):
+            # No atom in the tail: each line's content, blanks trimmed.
+            out = [
+                Span(*m.span(1), "WITHHELD")
+                for m in _CONTENT.finditer(self.text, tail[0][0])
+            ]
+            tail = []
         withheld = [self.records[r] for r in self.unsettled]
-        for start, end in withheld + self.records[self.stopped :]:
+        for start, end in withheld + tail:
             runs = [
                 (a, b)
                 for a, b in _runs(self.text, self.atoms, start, end)
@@ -430,6 +462,13 @@ class _Pass:
                 b -= len(self.text[a:b]) - len(self.text[a:b].rstrip())
                 out.append(Span(a, b, "WITHHELD"))
         return out
+
+
+#: A line's content from its first to its last non-blank character (what
+#: ``str.strip`` keeps): one match per line holding any.
+_CONTENT = re.compile(r"^[^\S\n]*(\S(?:[^\n]*\S)?)[^\S\n]*$", re.MULTILINE)
+#: Characters of text the trigger searches take at a time (``_hit_records``).
+_CHUNK = 1 << 16
 
 
 def _union(found: list[tuple[int, int, int, str]]) -> list[Span]:
