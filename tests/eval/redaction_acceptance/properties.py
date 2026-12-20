@@ -24,8 +24,11 @@ none is excused. The properties:
   YAML block is read;
 - ``shape_spans``: each token shape is covered exactly, alone, keyed and in a
   URL, and the runbook gate's prefix rule names its prefix;
+- ``glued_neighbours``: two shape exemplars glued together, with or without
+  a separator, are redacted idempotently in all six styles.
 - ``cap_stable``: an engine that takes a cap (``find_secrets(text, cap=N)``)
-  writes the same fail-closed spans on its own output.
+  writes the same fail-closed spans on its own output, at caps of 64 and
+  1024 steps and of a quarter, half and three quarters of the text's own.
 """
 
 from __future__ import annotations
@@ -479,6 +482,43 @@ def shape_spans(engine: Engine) -> list[Failure]:
     return fails
 
 
+# ------------------------------------------------------------------ glued
+#: Shape exemplars beyond ``SHAPES`` for the glued-neighbour property:
+#: network identifiers, URLs, a key block and the vendor shapes with no
+#: prefix rule.
+_GLUED_EXTRA = (
+    "10.1.2.3",
+    "00:1A:2B:3C:4D:5E",
+    "https://u:" + "Pw9x@db.example.com",
+    "postgres://app:" + "pw@db",
+    "-----BEGIN "
+    + "PRIVATE KEY-----\nMIIEowIBAAKCAQEAx1\n-----END "
+    + "PRIVATE KEY-----",
+    "5123456789:AA" + _token("", 33),  # pragma: allowlist secret
+    "7bc4612476c0efecf6c2f708dfc3832c" + "-us12",  # pragma: allowlist secret
+    "Bearer " + "abc123def456",  # pragma: allowlist secret
+)
+#: What may sit between two glued neighbours.
+_GLUE = ("", "_", "-", ".", ":", "/", "=", "\n", "%3D")
+
+
+def glued_neighbours(engine: Engine) -> list[Failure]:
+    """Two shape exemplars side by side, with or without a separator, are
+    redacted idempotently in every style: a shape's boundary sees a mark's
+    edge on the second pass, so the first must read as if it already did."""
+    tokens = [t for _n, t, _p in SHAPES] + list(_GLUED_EXTRA)
+    fails = []
+    for i, a in enumerate(tokens):
+        for j, b in enumerate(tokens):
+            for glue in _GLUE:
+                text = a + glue + b
+                for name, mark in STYLES.items():
+                    once = engine.redact(text, mark)
+                    if engine.redact(once, mark) != once:
+                        fails.append(("glued_neighbours", f"{i}+{j}", name, repr(glue)))
+    return fails
+
+
 # ------------------------------------------------------------------ cap
 def cap_stable(engine: Engine, cases) -> list[Failure]:
     find = engine.find_capped
@@ -486,12 +526,17 @@ def cap_stable(engine: Engine, cases) -> list[Failure]:
         return [
             ("cap_stable", "-", "-", f"engine {engine.name} takes no cap: not checked")
         ]
+    from tests.eval.redaction_acceptance.styles import apply
+
     fails = []
     for cid, text in cases:
-        for cap in (64, 1024):
+        caps = [64, 1024]
+        if engine.steps is not None:
+            # A cut inside every multi-record text, whatever the step unit.
+            whole = engine.steps(text)
+            caps += [whole // 4, whole // 2, 3 * whole // 4]
+        for cap in caps:
             for name, mark in STYLES.items():
-                from tests.eval.redaction_acceptance.styles import apply
-
                 once = apply(text, find(text, cap), mark)
                 twice = apply(once, find(once, cap), mark)
                 if once != twice:
@@ -519,6 +564,7 @@ def run(
         ),
         "comment_in_parsed_block": lambda: comment_in_parsed_block(engine),
         "shape_spans": lambda: shape_spans(engine),
+        "glued_neighbours": lambda: glued_neighbours(engine),
         "cap_stable": lambda: cap_stable(engine, cases),
     }
     unknown = sorted((only or set()) - set(props))

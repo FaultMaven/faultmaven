@@ -18,6 +18,7 @@ one with a whole-call cap exposes ``find_secrets_capped(text, cap)``, or takes
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import importlib.util
 import inspect
@@ -42,6 +43,7 @@ class Engine:
     reached_cap: Optional[Callable[[str], bool]] = None
     token_prefix_re: Any = None
     shape_parts: Any = None
+    cap: Optional[int] = None  # the whole-call cap, when the module names one
 
     def credential_spans(self, text: str) -> list[Span]:
         return [s for s in self.find(text) if s[2] not in NETWORK_TYPES]
@@ -99,12 +101,28 @@ def module_engine(module: Any, name: str) -> Engine:
         getattr(module, "reached_cap", None),
         getattr(module, "TOKEN_PREFIX_RE", None),
         getattr(module, "SHAPE_PARTS", None),
+        getattr(module, "CAP", None),
+    )
+
+
+def secrets_engine() -> Engine:
+    """The single-pass finder (plan 7), judged by its own shape table's
+    prefix rule. It has no parts table: the runbook gate reads it from stage
+    C, so the parts half of ``shape_spans`` is not applied before then."""
+    from faultmaven.infrastructure.security.secrets import engine, shapes
+
+    return dataclasses.replace(
+        module_engine(engine, "secrets"),
+        token_prefix_re=shapes.TOKEN_PREFIX_RE,
+        shape_parts={},
     )
 
 
 def load(spec: str) -> Engine:
     if spec == "main":
         return main_engine()
+    if spec == "secrets":
+        return secrets_engine()
     path = pathlib.Path(spec)
     if path.suffix == ".py" and path.exists():
         loader = importlib.util.spec_from_file_location(path.stem, path)
