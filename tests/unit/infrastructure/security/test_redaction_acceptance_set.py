@@ -69,8 +69,11 @@ def test_no_local_tier_is_in_the_tree():
 
 #: A dotted name ending in a public top-level domain; reserved and in-cluster
 #: names (``.example``, ``.internal``, ``.local``, ``.svc.``) never need listing.
+#: ``.sh`` is left out: in these rows it names scripts, not hosts.
 _HOST = re.compile(
-    r"(?<![\w.-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ai|dev|co|cloud|app)(?![\w-]|\.[a-z])"
+    r"(?<![\w.-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ai|dev|co|cloud|app"
+    r"|eu|us|de|uk|me|xyz|tech|info|biz|so|gg|to|fr|nl|jp|in|au|ca|ch|se|no|fi|pl|es"
+    r"|it|br|ru|cn|tv|ly|site|online|systems|services|global|company)(?![\w-]|\.[a-z])"
 )
 #: The public services a committed row may name.
 _PUBLIC = re.compile(
@@ -80,7 +83,7 @@ _PUBLIC = re.compile(
     r"external-secrets\.io|medium\.com|mongodb\.net|sentry\.io|openai\.com|anthropic\.com|"
     r"sendgrid\.net|stripe\.com|npmjs\.org|pypi\.org|acme\.(?:io|com)|java\.io|javax\.net|"
     r"grafana\.com|prometheus\.io|helm\.sh|azurecr\.io|cloudflare\.com|atlassian\.net|"
-    r"herokuapp\.com|azure\.com|windows\.net|faultmaven\.ai)$"
+    r"herokuapp\.com|azure\.com|windows\.net|faultmaven\.ai|datadoghq\.eu|sqlalche\.me)$"
 )
 
 
@@ -308,3 +311,49 @@ def test_held_local_rows_are_listed_not_committed_and_fail_closed_when_absent(
         results = [dict(id=r.id, ok=True) for r in blind]
         out = floors.check(blind, results, ("blind",))
         assert out["tier:blind:held"]["holds"] is False
+
+
+def test_a_step_count_rising_from_zero_is_superlinear():
+    """A counter that reads 0 at the small size and then grows cannot pass as
+    linear by dividing by nothing."""
+    quadratic_late = lambda t: 0 if len(t) < 100 else len(t) ** 2  # noqa: E731
+    assert (
+        bounds._steps_growth(quadratic_late, lambda n: "a" * n, 64)[0] == "superlinear"
+    )
+
+
+def test_an_engine_cannot_swallow_the_row_timeout():
+    """The scorer's timeout is not an ``Exception``: an engine that catches
+    every exception around its readers still fails the row on timeout."""
+
+    def swallowing(text):
+        try:
+            raise score._Timeout()
+        except Exception:  # what a careless candidate does
+            return []
+
+    result = score.score_grammar(
+        _engine(swallowing), _row("password=hunter22", "hunter22")
+    )
+    assert result["ok"] is False and "timeout" in result["why"]
+
+
+def test_a_named_covering_test_that_does_not_exist_blocks_the_fixed_floor():
+    row = rowset.Row(
+        id="w",
+        tier="issue",
+        consumer="C1",
+        kind="wiring",
+        text="",
+        secrets=[],
+        clear=[],
+        extra={"existing_test": "tests/unit/no_such_test_file.py::test_gone"},
+    )
+    out = floors.check([row], [dict(id="w", ok=None, why="kind wiring")], ("issue",))
+    assert out["fixed_all_pass"]["holds"] is False
+
+
+def test_judges_refuse_unknown_properties_and_incomplete_sets():
+    with pytest.raises(ValueError):
+        properties.run(_engine(lambda t: []), [("c", "x")], {"cap_stabel"})
+    assert "tier 'issue' loaded no rows" in rowset.incomplete([], ("issue",))

@@ -117,9 +117,16 @@ def main(argv: list[str] | None = None) -> int:
     stored = rowset.load(("stored",), args.local)
     cost_rows = [
         r
-        for r in rowset.load(floors.FIXED_TIERS)
+        for r in rowset.load(floors.FIXED_TIERS, args.local)
         if r.kind == "cost" and r.consumer == "grammar" and r.text
     ]
+    missing = rowset.incomplete(
+        stored + rowset.load(floors.FIXED_TIERS, args.local),
+        ("stored", *floors.FIXED_TIERS),
+    )
+    if missing:
+        print(json.dumps(dict(incomplete=missing), indent=1))
+        return 1
     out = run(load(args.engine), stored, args.reps, cost_rows)
     out["load_before"] = round(load1, 2)
     out["forced"] = load1 > IDLE_LOAD

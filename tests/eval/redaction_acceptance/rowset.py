@@ -144,6 +144,20 @@ def load(
 HELD_LIST = ROWS_DIR / "held_local.txt"
 
 
+def incomplete(rows: list[Row], tiers: Iterable[str]) -> list[str]:
+    """Why these rows are not the whole of the requested tiers: a tier that
+    loaded nothing, or held-local rows not loaded (no ``--local``). Every
+    judge refuses a verdict on an incomplete set."""
+    tiers = tuple(tiers)
+    present = {r.tier for r in rows}
+    loaded = {r.id for r in rows}
+    out = [f"tier {t!r} loaded no rows" for t in tiers if t not in present]
+    for tier, ids in held_ids().items():
+        if tier in tiers and not ids <= loaded:
+            out.append(f"tier {tier!r}: {len(ids - loaded)} held-local rows not loaded")
+    return out
+
+
 def held_ids() -> dict[str, set[str]]:
     """The committed tiers' held-local row ids, by tier."""
     out: dict[str, set[str]] = {}

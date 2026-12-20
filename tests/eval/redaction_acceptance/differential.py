@@ -174,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=pathlib.Path)
     args = ap.parse_args(argv)
     rows = rowset.load(args.tiers.split(","), args.local)
+    missing = rowset.incomplete(rows, args.tiers.split(","))
+    if missing:
+        print(json.dumps(dict(incomplete=missing), indent=1))
+        return 1
     out = run(
         load(args.baseline), load(args.candidate), rows, read_reasons(args.reasons)
     )

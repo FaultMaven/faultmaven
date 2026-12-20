@@ -520,6 +520,9 @@ def run(
         "shape_spans": lambda: shape_spans(engine),
         "cap_stable": lambda: cap_stable(engine, cases),
     }
+    unknown = sorted((only or set()) - set(props))
+    if unknown:
+        raise ValueError(f"no such property: {', '.join(unknown)}")
     out: list[Failure] = []
     for name, fn in props.items():
         if only is None or name in only:
@@ -533,14 +536,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tiers", default=",".join(rowset.COMMITTED_TIERS))
     ap.add_argument("--local", type=pathlib.Path)
     ap.add_argument("--only")
+    ap.add_argument(
+        "--excuse",
+        default="",
+        help="properties whose 'not checked' does not fail the run "
+        "(main has no whole-call cap: --excuse cap_stable)",
+    )
     ap.add_argument("--out", type=pathlib.Path)
     args = ap.parse_args(argv)
-    rows = [r for r in rowset.load(args.tiers.split(","), args.local) if r.text]
+    loaded = rowset.load(args.tiers.split(","), args.local)
+    missing = rowset.incomplete(loaded, args.tiers.split(","))
+    rows = [r for r in loaded if r.text]
+    if missing or not rows:
+        print(json.dumps(dict(incomplete=missing or ["no cases"]), indent=1))
+        return 1
     cases = [(r.id, r.text) for r in rows]
     failures = run(
         load(args.engine), cases, set(args.only.split(",")) if args.only else None
     )
-    notes = [f for f in failures if "not checked" in f[3]]
+    excused = set(filter(None, args.excuse.split(",")))
+    notes = [f for f in failures if "not checked" in f[3] and f[0] in excused]
     failures = [f for f in failures if f not in notes]
     counts: dict[str, int] = {}
     for f in failures:

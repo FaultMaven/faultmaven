@@ -37,7 +37,7 @@ IDEMPOTENT_KINDS = frozenset(
 ROW_SECONDS = 30
 
 
-class _Timeout(Exception):
+class _Timeout(BaseException):  # an engine catching Exception cannot swallow it
     pass
 
 
@@ -59,17 +59,24 @@ def idempotency_failures(engine: Engine, text: str) -> list[str]:
 
 
 def score_grammar(engine: Engine, row: rowset.Row) -> dict[str, Any]:
-    text = row.text
+    """One row's verdict; the alarm covers every engine call the row makes
+    (finding, the six styles' redactions, the cap check)."""
     signal.signal(signal.SIGALRM, _alarm)
     signal.alarm(ROW_SECONDS)
     try:
-        spans = engine.find(text)
+        return _score_grammar(engine, row)
     except _Timeout:
         return _failed(f"timeout>{ROW_SECONDS}s")
-    except Exception as exc:  # an engine that raises fails the row
-        return _failed(f"raised {type(exc).__name__}: {exc}"[:120])
     finally:
         signal.alarm(0)
+
+
+def _score_grammar(engine: Engine, row: rowset.Row) -> dict[str, Any]:
+    text = row.text
+    try:
+        spans = engine.find(text)
+    except Exception as exc:  # an engine that raises fails the row
+        return _failed(f"raised {type(exc).__name__}: {exc}"[:120])
     keep_network = row.kind == "coreference"
     spans = [s for s in spans if keep_network or s[2] not in NETWORK_TYPES]
     ambiguous = {k for a, b in row.extra.get("ambiguous", ()) for k in range(a, b)}
