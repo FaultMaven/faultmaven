@@ -131,44 +131,14 @@ def load(
         else:
             for path in tier_paths(ROWS_DIR, tier):
                 rows.extend(read(path))
-            if (
-                local_dir is not None
-                and (local_dir / "held" / f"{tier}.jsonl").exists()
-            ):
-                rows.extend(read(local_dir / "held" / f"{tier}.jsonl"))
     return rows
-
-
-#: Rows of a committed tier that GitHub push protection would refuse: their
-#: synthetic values take a live provider's format. They stay in the local
-#: directory (``held/{tier}.jsonl``) until each value is bypassed on the
-#: owner's word; this file lists them by id, one ``tier id`` pair a line.
-HELD_LIST = ROWS_DIR / "held_local.txt"
 
 
 def incomplete(rows: list[Row], tiers: Iterable[str]) -> list[str]:
     """Why these rows are not the whole of the requested tiers: a tier that
-    loaded nothing, or held-local rows not loaded (no ``--local``). Every
-    judge refuses a verdict on an incomplete set."""
-    tiers = tuple(tiers)
+    loaded nothing. Every judge refuses a verdict on an incomplete set."""
     present = {r.tier for r in rows}
-    loaded = {r.id for r in rows}
-    out = [f"tier {t!r} loaded no rows" for t in tiers if t not in present]
-    for tier, ids in held_ids().items():
-        if tier in tiers and not ids <= loaded:
-            out.append(f"tier {tier!r}: {len(ids - loaded)} held-local rows not loaded")
-    return out
-
-
-def held_ids() -> dict[str, set[str]]:
-    """The committed tiers' held-local row ids, by tier."""
-    out: dict[str, set[str]] = {}
-    if HELD_LIST.exists():
-        for line in HELD_LIST.read_text().splitlines():
-            if line.strip() and not line.startswith("#"):
-                tier, row_id = line.split(maxsplit=1)
-                out.setdefault(tier, set()).add(row_id)
-    return out
+    return [f"tier {t!r} loaded no rows" for t in tiers if t not in present]
 
 
 #: A committed tier is split into files of at most this size: the repository

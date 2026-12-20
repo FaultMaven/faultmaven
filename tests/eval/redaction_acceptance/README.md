@@ -31,9 +31,9 @@ label changed from the issue's original text, and why.
 The values are synthetic and written as they are. The pre-commit secret hooks
 know them through `.secrets.baseline` (detect-secrets keeps scanning the files
 and flags any value not recorded there) and a per-hook `exclude` for the
-grep-only hooks. A value GitHub push protection flags is either bypassed with
-the reason "used in tests" on the owner's word, or its row stays in the local
-directory, listed by id in `rows/held_local.txt`.
+grep-only hooks. A value GitHub push protection flags was bypassed, value by
+value, with the reason "used in tests" on the owner's word, after its origin
+or its form showed it is no credential (PR #NNNN).
 
 ## Commands
 
