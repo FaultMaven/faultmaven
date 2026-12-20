@@ -1,0 +1,185 @@
+"""Adversarial bounds: every hostile shape grows linearly (plan 7 §3 BD, §5.5).
+
+    python -m tests.eval.redaction_acceptance.bounds --engine main [--only SUBSTR]
+
+The shapes are main's own (every ``_HOSTILE`` table its redactor tests keep,
+146 + 30 shapes from review) plus the ones plan 7 names for the new readers:
+an alias bomb, XML blank runs, trim runs, lexer runs, an unclosed JSON scan,
+a per-line lead, nesting past 16k levels, long command lines and a long
+unparsed line of ``key=`` pairs.
+
+Growth is read serially in 4x steps. An engine that exposes ``steps(text)``
+(its whole-call cap's counter) is judged on that count, which is exact: the
+count at 4x must be under 4x * 1.5 the count at 1x, at every step, as well as
+on time. Every engine is judged on time by ``tests.wallclock.growth.measure_growth``, the
+helper main's own linear-cost tests use, at its calibrated defaults (8x steps).
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import sys
+from typing import Callable
+
+from tests.eval.redaction_acceptance.engines import Engine, load
+
+Shape = tuple[Callable[[int], str], int]
+
+#: Main's hostile tables, by module: each maps a name to ``(fn, small, esc)``
+#: or to ``fn`` alone (small 64).
+_MAIN_TABLES = (
+    "tests.unit.infrastructure.security.test_secret_patterns_1980",
+    "tests.unit.infrastructure.security.test_provider_token_shapes_3174",
+    "tests.unit.infrastructure.security.test_url_reading_3303",
+    "tests.unit.infrastructure.security.test_escaped_url_separator_3291",
+)
+
+
+def _nest(n: int) -> str:
+    return '{"a":' * n + '"password=x"' + "}" * n
+
+
+#: Plan 7's own shapes for the readers it adds (§3: ST, LN, AV, BD).
+PLAN7: dict[str, Shape] = {
+    "yaml-alias-bomb": (
+        lambda n: "a: &a [x, x]\n"
+        + "".join(
+            f"b{i}: &b{i} [*{'a' if i == 0 else f'b{i - 1}'}, *{'a' if i == 0 else f'b{i - 1}'}]\n"
+            for i in range(n)
+        )
+        + "password: x\n",
+        4,
+    ),
+    "yaml-anchor-run": (
+        lambda n: "".join(f"k{i}: &a{i} v\n" for i in range(n)) + "password: x\n",
+        64,
+    ),
+    "xml-blank-run": (
+        lambda n: "<config><password>" + " " * n + "x</password></config>",
+        512,
+    ),
+    "xml-attr-run": (lambda n: "<user " + 'a="1" ' * n + 'password="x"/>', 64),
+    "xml-unclosed-tags": (lambda n: "<a>" * n + "password=x", 64),
+    "trim-trailing-blanks": (lambda n: "password: x" + " " * n + "\n", 512),
+    "trim-leading-blanks": (lambda n: " " * n + "password: x\n", 512),
+    "trim-blank-lines": (lambda n: "password:\n" + "\n" * n + "  x\n", 512),
+    "lexer-quote-run": (lambda n: "mysql -p" + "'" * n + "x", 512),
+    "lexer-backslash-run": (lambda n: "mysql -p" + "\\" * n + "x", 512),
+    "lexer-dollar-paren": (lambda n: "export PASSWORD=" + "$(" * n + "x", 512),
+    "lexer-heredoc-run": (lambda n: "cat <<EOF\n" + "password=x\n" * n + "EOF\n", 32),
+    "json-unclosed-string": (lambda n: '{"password": "' + "a" * n, 512),
+    "json-unclosed-objects": (lambda n: '{"a": ' * n + '"x"', 64),
+    "json-many-short-docs": (lambda n: '{"password": "x"}\n' * n, 32),
+    "json-escape-run": (lambda n: '{"password": "' + "\\u0041" * n + '"}', 128),
+    "json-nesting-past-16k": (_nest, 4096),
+    "line-lead-run": (
+        lambda n: ("2026-12-20T10:00:00Z INFO " * n) + "password=x\n",
+        64,
+    ),
+    "line-many-keys": (lambda n: "password=a " * n + "\n", 64),
+    "line-key-sep-run": (lambda n: "password" + "=" * n + "x\n", 512),
+    "line-hash-run": (lambda n: "password=x" + " #" * n + "\n", 256),
+    "argv-long-command": (lambda n: "mysql " + "--host=db " * n + "-px\n", 64),
+    "argv-client-run": (lambda n: "mysql " * n + "-px\n", 64),
+    "argv-pipe-run": (lambda n: "echo x | " * n + "mysql -px\n", 64),
+    "toml-many-sections": (
+        lambda n: "".join(f"[s{i}]\nk = 1\n" for i in range(n)) + 'password = "x"\n',
+        32,
+    ),
+    "ini-many-sections": (
+        lambda n: "".join(f"[s{i}]\nk=1\n" for i in range(n)) + "password=x\n",
+        32,
+    ),
+    "dotenv-many-lines": (
+        lambda n: "".join(f"K{i}=v{i}\n" for i in range(n)) + "PASSWORD=x\n",
+        32,
+    ),
+    "marks-run": (lambda n: "password: " + "[REDACTED]" * n + "x\n", 64),
+    "marks-in-url": (
+        lambda n: "https://" + "<PASSWORD_0123456789abcdef>" * n + "@h/",
+        32,
+    ),
+}
+
+
+def main_shapes() -> dict[str, Shape]:
+    out: dict[str, Shape] = {}
+    for mod in _MAIN_TABLES:
+        table = importlib.import_module(mod)._HOSTILE
+        short = mod.rsplit("_", 1)[-1]
+        for name, v in table.items():
+            fn, small = (v[0], v[1]) if isinstance(v, tuple) else (v, 64)
+            out[f"{short}:{name}"] = (fn, small)
+    return out
+
+
+def _steps_growth(
+    steps: Callable[[str], int], fn: Callable[[int], str], small: int
+) -> tuple[str, list[int]]:
+    counts, n = [], small
+    for _ in range(4):
+        counts.append(steps(fn(n)))
+        n *= 4
+    worst = max((b / a) if a else 1.0 for a, b in zip(counts, counts[1:]))
+    return ("linear" if worst <= 6.0 else "superlinear"), counts
+
+
+def run(engine: Engine, shapes: dict[str, Shape]) -> list[dict]:
+    from tests.wallclock.growth import LINEAR, measure_growth
+
+    out = []
+    for name, (fn, small) in shapes.items():
+        try:
+            g = measure_growth(engine.find, fn, small=small)  # calibrated defaults
+            verdict = "linear" if g.verdict == LINEAR else g.verdict
+            res = dict(
+                shape=name,
+                verdict=verdict,
+                by="time",
+                ratio=round(g.ratio, 2),
+                sizes=list(g.sizes),
+            )
+            if engine.steps is not None:
+                # The counter is the engine's own report: judged as well as
+                # time, never instead of it.
+                by_steps, counts = _steps_growth(engine.steps, fn, small)
+                res.update(steps=by_steps, counts=counts, by="time+steps")
+                if by_steps != "linear":
+                    res["verdict"] = by_steps
+            out.append(res)
+        except Exception as exc:  # a crash is a finding, not a harness stop
+            out.append(
+                dict(
+                    shape=name,
+                    verdict="error",
+                    by="-",
+                    error=f"{type(exc).__name__}: {exc}"[:200],
+                )
+            )
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--engine", default="main")
+    ap.add_argument("--only", help="run only shapes whose name contains this")
+    ap.add_argument("--plan7-only", action="store_true")
+    args = ap.parse_args(argv)
+    shapes = dict(PLAN7) if args.plan7_only else {**main_shapes(), **PLAN7}
+    if args.only:
+        shapes = {k: v for k, v in shapes.items() if args.only in k}
+    results = run(load(args.engine), shapes)
+    for r in results:
+        if r["verdict"] != "linear":
+            print(json.dumps(r))
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
+    print(json.dumps(dict(shapes=len(results), verdicts=counts)))
+    return 0 if set(counts) <= {"linear"} else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
