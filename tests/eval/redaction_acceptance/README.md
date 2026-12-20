@@ -33,7 +33,7 @@ know them through `.secrets.baseline` (detect-secrets keeps scanning the files
 and flags any value not recorded there) and a per-hook `exclude` for the
 grep-only hooks. A value GitHub push protection flags was bypassed, value by
 value, with the reason "used in tests" on the owner's word, after its origin
-or its form showed it is no credential (PR #NNNN).
+or its form showed it is no credential (PR #3521).
 
 ## Commands
 
