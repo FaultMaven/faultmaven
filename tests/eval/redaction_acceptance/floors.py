@@ -58,7 +58,7 @@ def _unscored_reason(r: Row, x: dict[str, Any]) -> str:
     ``covered by`` lets the fixed floor hold."""
     why = x.get("why") or "unscored"
     named = (r.extra.get("existing_test") or "").split("::", 1)[0]
-    if named and not (rowset.ROWS_DIR.parents[2] / named).exists():
+    if named and not (rowset.REPO_ROOT / named).exists():
         return "named covering test missing"  # a false claim never excuses a row
     if r.kind in UNSCORED_KINDS:
         return "kind " + r.kind

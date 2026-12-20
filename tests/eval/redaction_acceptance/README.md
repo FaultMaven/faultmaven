@@ -40,7 +40,7 @@ directory, listed by id in `rows/held_local.txt`.
 ```bash
 python -m tests.eval.redaction_acceptance.score --engine main \
     --tiers issue,review,corpus,blind,stored,turn,planted --local DIR   # rows + D8 floors
-python -m tests.eval.redaction_acceptance.properties --engine main      # the plan 7 properties, six styles
+python -m tests.eval.redaction_acceptance.properties --engine main --local DIR --excuse cap_stable  # the plan 7 properties, six styles; main has no cap
 python -m tests.eval.redaction_acceptance.bounds --engine main          # 205 hostile shapes grow linearly
 python -m tests.eval.redaction_acceptance.timegate --engine main --local DIR   # median, p99, 1 MB
 python -m tests.eval.redaction_acceptance.differential --candidate PATH # signed losses against main

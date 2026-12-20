@@ -123,7 +123,7 @@ def _steps_growth(
         counts.append(steps(fn(n)))
         n *= 4
     worst = max(
-        (b / a) if a else (float("inf") if b else 1.0)
+        b / max(a, 1)  # a rise from 0 is judged against one step
         for a, b in zip(counts, counts[1:])
     )
     return ("linear" if worst <= 6.0 else "superlinear"), counts

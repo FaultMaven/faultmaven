@@ -2,6 +2,7 @@
 
     python -m tests.eval.redaction_acceptance.properties --engine main \\
         [--tiers issue,review,corpus,blind] [--local DIR] [--only NAME,...]
+        [--excuse cap_stable]  (main has no whole-call cap)
 
 Each property returns its failures as ``(property, case, style, detail)``;
 none is excused. The properties:

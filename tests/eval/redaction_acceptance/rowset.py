@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Iterator
 
 ROWS_DIR = pathlib.Path(__file__).resolve().parent / "rows"
+#: The repository root, which ``existing_test`` paths are relative to.
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 COMMITTED_TIERS = ("issue", "review", "corpus", "blind")
 LOCAL_TIERS = ("stored", "turn", "planted")
 #: Built on load, never stored: ``large.py``'s texts.

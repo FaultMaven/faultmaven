@@ -351,6 +351,18 @@ def test_a_named_covering_test_that_does_not_exist_blocks_the_fixed_floor():
     )
     out = floors.check([row], [dict(id="w", ok=None, why="kind wiring")], ("issue",))
     assert out["fixed_all_pass"]["holds"] is False
+    row.extra["existing_test"] = (
+        "tests/unit/infrastructure/security/test_redaction_acceptance_set.py"
+    )
+    out = floors.check([row], [dict(id="w", ok=None, why="kind wiring")], ("issue",))
+    assert out["fixed_all_pass"]["holds"] is True  # a test that exists excuses it
+
+
+def test_a_rise_from_zero_steps_to_a_constant_is_linear():
+    assert (
+        bounds._steps_growth(lambda t: int(len(t) > 64), lambda n: "a" * n, 64)[0]
+        == "linear"
+    )
 
 
 def test_judges_refuse_unknown_properties_and_incomplete_sets():
