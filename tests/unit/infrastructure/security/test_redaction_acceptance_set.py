@@ -358,6 +358,14 @@ def test_a_named_covering_test_that_does_not_exist_blocks_the_fixed_floor():
     assert out["fixed_all_pass"]["holds"] is True  # a test that exists excuses it
 
 
+def test_linear_work_after_an_idle_small_size_is_linear():
+    counts = iter([0, 40, 160, 640])
+    assert (
+        bounds._steps_growth(lambda t: next(counts), lambda n: "a" * n, 64)[0]
+        == "linear"
+    )
+
+
 def test_a_rise_from_zero_steps_to_a_constant_is_linear():
     assert (
         bounds._steps_growth(lambda t: int(len(t) > 64), lambda n: "a" * n, 64)[0]

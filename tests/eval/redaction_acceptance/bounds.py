@@ -122,10 +122,9 @@ def _steps_growth(
     for _ in range(4):
         counts.append(steps(fn(n)))
         n *= 4
-    worst = max(
-        b / max(a, 1)  # a rise from 0 is judged against one step
-        for a, b in zip(counts, counts[1:])
-    )
+    # judged from the first non-zero count: a shape may do no work at `small`
+    pairs = [(a, b) for a, b in zip(counts, counts[1:]) if a]
+    worst = max((b / a for a, b in pairs), default=1.0)
     return ("linear" if worst <= 6.0 else "superlinear"), counts
 
 
