@@ -23,6 +23,66 @@ BUILT = {"MK", "SH", "NW"}
 WITHIN = BUILT | {"BD", "S"}
 
 
+#: The untagged gate rows, by id: the gate is pinned, so a row re-parted or
+#: tagged out of it shows here. The rows held local (#3519) add 23 when they
+#: return.
+GATE = frozenset(
+    {
+        "3174-12",
+        "3174-15",
+        "3174-4",
+        "3174-5",
+        "3174-7",
+        "3174-8",
+        "3297-3",
+        "3297-4",
+        "3301-1",
+        "3301-2",
+        "3301-3",
+        "3301-4",
+        "3301-5",
+        "3303-1",
+        "3303-10",
+        "3303-11",
+        "3303-12",
+        "3303-13",
+        "3303-14",
+        "3303-15",
+        "3303-16",
+        "3303-17",
+        "3303-2",
+        "3303-21",
+        "3303-22",
+        "3303-23",
+        "3303-24",
+        "3303-25",
+        "3303-26",
+        "3303-28",
+        "3303-29",
+        "3303-3",
+        "3303-30",
+        "3303-31",
+        "3303-38",
+        "3303-4",
+        "3303-43",
+        "3303-44",
+        "3303-5",
+        "3303-6",
+        "3303-7",
+        "3303-8",
+        "3303-9",
+        "I-idem-3473-2",
+        "I-idem-3473-3",
+        "I-idem-3473-ctl-4",
+        "I-idem-3487-10",
+        "I-idem-3487-11",
+        "I-idem-3487-12",
+        "I-idem-3487-ctl-13",
+        "pr3520-F1-1",
+    }
+)
+
+
 @functools.cache
 def _engine() -> Engine:
     return load("secrets")
@@ -46,7 +106,7 @@ def _cases() -> tuple[tuple[str, str], ...]:
 
 def test_every_untagged_gate_row_passes():
     gate = [r for r in _gate() if not r.tag]
-    assert len(gate) >= 50  # 73 with the rows held local (#3519) restored
+    assert {r.id for r in gate} == GATE
     failed = [x["id"] for x in score.score(_engine(), gate) if x["ok"] is not True]
     assert failed == []
 
@@ -58,7 +118,9 @@ def test_every_tagged_gate_row_names_its_limit():
             assert r.tag.get("why"), r.id
 
 
-@pytest.mark.parametrize("prop", ["atom_never_key", "atoms_in_readers", "shape_spans"])
+@pytest.mark.parametrize(
+    "prop", ["atom_never_key", "atoms_in_readers", "shape_spans", "glued_neighbours"]
+)
 def test_the_engine_properties_hold(prop):
     assert properties.run(_engine(), [], {prop}) == []
 

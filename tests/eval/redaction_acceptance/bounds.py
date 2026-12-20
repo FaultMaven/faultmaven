@@ -20,7 +20,9 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import statistics
 import sys
+import time
 from typing import Callable
 
 from tests.eval.redaction_acceptance.engines import Engine, load
@@ -97,6 +99,13 @@ PLAN7: dict[str, Shape] = {
         32,
     ),
     "marks-run": (lambda n: "password: " + "[REDACTED]" * n + "x\n", 64),
+    # The cap's per-step cost (B1 review F4): many spans on one line, each
+    # making a gap; short records; marks alone, which are charged nothing.
+    "spans-dense-line": (lambda n: "10.1.2.3 " * n, 64),
+    "short-records-blank": (lambda n: "\n" * n, 512),
+    "short-records-letter": (lambda n: "a\n" * n, 256),
+    "atoms-only": (lambda n: "[ip]" * n, 128),
+    "trigger-hit-runs": (lambda n: "[ip]10." * n, 128),
     "marks-in-url": (
         lambda n: "https://" + "<PASSWORD_0123456789abcdef>" * n + "@h/",
         32,
@@ -163,11 +172,61 @@ def run(engine: Engine, shapes: dict[str, Shape]) -> list[dict]:
     return out
 
 
+#: The time a text the counter barely charges (mostly marks) may take, per
+#: MB: the 1 MB floor (D8).
+UNCHARGED_S_PER_MB = 2.0
+
+
+def _best(fn: Callable[[str], object], text: str, reps: int = 3) -> float:
+    best = float("inf")
+    for _ in range(reps):
+        t0 = time.perf_counter()
+        fn(text)
+        best = min(best, time.perf_counter() - t0)
+    return best
+
+
+def per_step(engine: Engine, shapes: dict[str, Shape], size: int = 1 << 18) -> dict:
+    """Each shape's time per step at about ``size`` characters, against the
+    realistic 1 MB texts' (``large.py``): the counter bounds time only as far
+    as this ratio does, so a shape's time at the cap is the cap's realistic
+    time times its ratio. A shape that costs no steps is reported by time per
+    MB (atoms are charged nothing), as is one costing under a step a
+    character."""
+    from tests.eval.redaction_acceptance import large
+
+    realistic = [r.text for r in large.rows() if len(r.text) >= 1_000_000]
+    base = statistics.median(_best(engine.find, t) / engine.steps(t) for t in realistic)
+    out = {}
+    for name, (fn, small) in shapes.items():
+        n = small
+        while len(fn(n)) < size and n < (1 << 24):
+            n *= 2
+        text = fn(n)
+        seconds, count = _best(engine.find, text), engine.steps(text)
+        # Under one step a character, the text is mostly marks, which are
+        # charged nothing: judged by time per MB, not per step.
+        out[name] = (
+            dict(ratio=round(seconds / count / base, 1))
+            if count >= len(text)
+            else dict(uncharged_s_per_mb=round(seconds / len(text) * 1e6, 2))
+        )
+    return dict(base_ns_per_step=round(base * 1e9, 1), shapes=out)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--engine", default="main")
     ap.add_argument("--only", help="run only shapes whose name contains this")
     ap.add_argument("--plan7-only", action="store_true")
+    ap.add_argument(
+        "--per-step",
+        type=float,
+        metavar="CEILING",
+        help="also judge time per step: fail a shape over CEILING times the "
+        "realistic texts' (an engine that reports steps), or a text it "
+        "charges under a step a character over UNCHARGED_S_PER_MB",
+    )
     args = ap.parse_args(argv)
     shapes = dict(PLAN7) if args.plan7_only else {**main_shapes(), **PLAN7}
     if args.only:
@@ -180,7 +239,32 @@ def main(argv: list[str] | None = None) -> int:
     for r in results:
         counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
     print(json.dumps(dict(shapes=len(results), verdicts=counts)))
-    return 0 if set(counts) <= {"linear"} else 1
+    over = []
+    if args.per_step is not None:
+        engine = load(args.engine)
+        report = per_step(engine, shapes)
+        over = [
+            k
+            for k, v in report["shapes"].items()
+            if v.get("ratio", 0) > args.per_step
+            or v.get("uncharged_s_per_mb", 0) > UNCHARGED_S_PER_MB
+        ]
+        worst = sorted(report["shapes"].items(), key=lambda kv: -kv[1].get("ratio", 0))[
+            :8
+        ]
+        uncharged = {k: v for k, v in report["shapes"].items() if "ratio" not in v}
+        print(
+            json.dumps(
+                dict(
+                    base_ns_per_step=report["base_ns_per_step"],
+                    ceiling=args.per_step,
+                    over=over,
+                    worst=dict(worst),
+                    uncharged=uncharged,
+                )
+            )
+        )
+    return 0 if set(counts) <= {"linear"} and not over else 1
 
 
 if __name__ == "__main__":

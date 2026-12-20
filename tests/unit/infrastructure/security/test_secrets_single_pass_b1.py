@@ -7,12 +7,16 @@ pin the rules each part states, with a positive control for each.
 
 from __future__ import annotations
 
+import dataclasses
+import re
+
 import pytest
 
 from faultmaven.infrastructure.security.secrets import engine, marks
 from faultmaven.infrastructure.security.secrets.engine import Span, find_secrets
 from tests.eval.redaction_acceptance import large
 from tests.eval.redaction_acceptance.styles import STYLES, apply
+from tests.wallclock.growth import LINEAR, measure_growth
 
 pytestmark = pytest.mark.unit
 
@@ -252,7 +256,219 @@ def test_the_cap_is_four_times_the_largest_realistic_text():
 
 
 def test_a_realistic_megabyte_does_not_reach_the_cap():
-    biggest = max((r.text for r in large.rows()), key=len)
-    assert len(biggest) >= 1_000_000
-    assert not engine.reached_cap(biggest)
-    assert engine.reached_cap(biggest * 5)
+    costliest = max((r.text for r in large.rows()), key=engine.steps)
+    assert len(costliest) >= 1_000_000
+    assert not engine.reached_cap(costliest)
+    assert engine.reached_cap(costliest * 5)
+
+
+# ------------------------------------------------------------------ readers
+_B64 = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0"  # pragma: allowlist secret
+
+
+def _fill(n: int) -> str:
+    return (_B64 * 8)[:n]
+
+
+#: One exemplar per reader, in the engine's priority order: knocking the
+#: reader out must change what the engine writes for it.
+_EXEMPLARS = (
+    _PEM.format(middle="b3BlbnNzaC1rZXk"),
+    "-----BEGIN " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEAx1\nAAAAB3NzaC1yc2E\n",
+    "postgres://app:" + "pw@db",
+    "https://u:" + "Pw9x@db.example.com",
+    GHP,
+    "xo" + "xb-123456789012-" + _fill(12),
+    "gl" + "pat-" + _fill(20),
+    "sk" + "_live_" + _fill(24),
+    "SG." + _fill(22) + "." + _fill(43),
+    "sq0" + "atp-" + _fill(22),
+    "AccountKey=" + _fill(86) + "==",
+    "https://discord.com/api/webhooks/123456/" + _fill(24),
+    "sk-" + _fill(32),
+    "pk-" + _fill(32),
+    _GOOGLE,
+    _HUGGING,
+    _TELEGRAM,
+    _DISCORD,
+    _MAILCHIMP,
+    "AK" + "IA" + "Q7RXZ2M4N6P8T3VW",
+    "aws_secret_access_key = " + _fill(40),
+    "eyJhbGciOiJIUzI1NiJ9."
+    + "eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+    + _fill(27),  # pragma: allowlist secret
+    "Authorization: Bearer " + "abc123def456",  # pragma: allowlist secret
+    "Authorization: Basic " + "dXNlcjpwYXNzd29yZA==",  # pragma: allowlist secret
+    "k8s_secret_" + "0a" * 16,
+    "apikey" + "0a" * 16,
+    "10.1.2.3",
+    "00:1A:2B:3C:4D:5E",
+)
+
+
+def test_every_reader_has_an_exemplar():
+    assert len(_EXEMPLARS) == len(engine.READERS)
+
+
+@pytest.mark.parametrize("index", range(len(_EXEMPLARS)))
+def test_every_reader_is_load_bearing_for_its_exemplar(index, monkeypatch):
+    text = _EXEMPLARS[index]
+    before = find_secrets(text)
+    assert before, text
+    never = re.compile(r"(?!)(?P<secret>x)")
+    readers = list(engine.READERS)
+    readers[index] = dataclasses.replace(readers[index], regex=never)
+    monkeypatch.setattr(engine, "READERS", tuple(readers))
+    assert find_secrets(text) != before, engine.READERS[index].type
+
+
+# ------------------------------------------------------------------ behaviour
+def test_a_value_after_blank_lines_is_read():
+    value = _fill(40)
+    text = "aws_secret_access_key =\n\n  " + value + "\n"
+    assert value in [t for t, _ in _spans(text)]
+
+
+def test_overlapping_spans_are_written_as_one():
+    text = "k8s_secret_" + "0a" * 16 + "-00:1A:2B:3C:4D:5E"
+    spans = find_secrets(text)
+    assert spans[0].start == 0 and spans[0].end >= text.index(":4D") + 3
+
+
+@pytest.mark.parametrize("mark", ["[REDACTED]", "[api_key]", "<redacted>"])
+def test_every_run_of_a_line_is_read(mark):
+    other = "gh" + "p_" + _fill(36)
+    text = f"{mark} {GHP} {mark} {other} {mark}"
+    assert [t for t, _ in _spans(text)] == [GHP, other]
+
+
+def test_a_key_block_is_charged_its_characters():
+    short = _PEM.format(middle="\n".join(["b3BlbnNzaC1rZXk"] * 5))
+    long = _PEM.format(middle="\n".join(["b3BlbnNzaC1rZXk"] * 10))
+    extra = len(long) - len(short)
+    assert engine.steps(long) - engine.steps(short) >= extra * (
+        engine.TRIGGER_STEPS + 1
+    )
+
+
+def test_the_trigger_searches_stop_at_the_cap(monkeypatch):
+    seen = []
+    lower = engine._lower
+    monkeypatch.setattr(engine, "_lower", lambda t: seen.append(len(t)) or lower(t))
+    text = "plain words on a line\n" * 1000
+    find_secrets(text, cap=engine.TRIGGER_STEPS * 100)
+    assert seen and max(seen) <= 100
+
+
+def test_a_trigger_after_one_inside_a_mark_still_opens_a_window():
+    key = "apikey" + "0a" * 16
+    assert _spans(f"[REDACTED:api_key] {key}") == [(key, "API_KEY")]
+
+
+@pytest.mark.parametrize(
+    "text, value, kind",
+    [
+        ("from 10.20.30.40: refused", "10.20.30.40", "IP_ADDRESS"),
+        ("peer 192.168.1.10.", "192.168.1.10", "IP_ADDRESS"),
+        ("hw 00:1a:2B:3c:4D:5e up", "00:1a:2B:3c:4D:5e", "MAC_ADDRESS"),
+        ("eth0 00-1A-2B-3C-4D-5E", "00-1A-2B-3C-4D-5E", "MAC_ADDRESS"),
+    ],
+)
+def test_a_network_identifier_is_read_exactly(text, value, kind):
+    assert _spans(text) == [(value, kind)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["build 24-01-02-03-04-05", "v10.1.2.3.4", "8.8.8.8", "110.1.2.3"],
+)
+def test_a_network_lookalike_is_not_read(text):
+    assert find_secrets(text) == []
+
+
+def test_a_key_block_starting_on_another_blocks_end_line_is_read_whole():
+    # F2: the second block's header line stops the truncated reader, so only
+    # the whole-block reader covers its body.
+    first = _PEM.format(middle="b3BlbnNzaC1rZXk")
+    second = _PEM.format(middle="X-Custom: 1\nMIIEowSECRETSECRETSECRETx1")
+    text = first + second
+    covered = {i for s in find_secrets(text) for i in range(s.start, s.end)}
+    body = text.index("MIIEowSECRET")
+    assert set(range(body, body + 25)) <= covered
+
+
+@pytest.mark.parametrize("style", sorted(STYLES))
+def test_a_chain_of_glued_shapes_is_read_whole_on_the_first_pass(style):
+    # Each shape is read only once its left neighbour is a span: the IP's
+    # `(?<!\d\.)` sees the token's last digit until the token is written.
+    token = "gh" + "p_" + _fill(35) + "9"
+    text = "AK" + "IA" + "Q7RXZ2M4N6P8T3VW" + token + ".10.1.2.3"
+    spans = find_secrets(text)
+    assert [s.type for s in spans] == ["AWS_ACCESS_KEY", "GITHUB_TOKEN", "IP_ADDRESS"]
+    mark = STYLES[style]
+    once = apply(text, [(s.start, s.end, s.type) for s in spans], mark)
+    assert (
+        find_secrets(once) == []
+        or apply(once, [(s.start, s.end, s.type) for s in find_secrets(once)], mark)
+        == once
+    )
+
+
+def _whsec_chain(links: int) -> str:
+    # Each link is read only once the link after it is written (#3174's
+    # round chain): `[+/](?!whsec_)` sees the next link until it is a mark.
+    return ("whsec" + "_" + "a" * 19 + "/") * links + "whsec" + "_" + "a" * 20
+
+
+def test_a_chain_that_settles_within_the_rounds_is_read_link_by_link():
+    text = _whsec_chain(engine.SETTLE_ROUNDS - 1)
+    assert [s.type for s in find_secrets(text)] == ["API_KEY"] * engine.SETTLE_ROUNDS
+
+
+@pytest.mark.parametrize("style", sorted(STYLES))
+def test_a_chain_that_does_not_settle_withholds_its_record(style):
+    text = "before\n" + _whsec_chain(engine.SETTLE_ROUNDS) + "\nafter\n"
+    spans = find_secrets(text)
+    line = text.index("whsec")
+    assert spans == [Span(line, text.index("\nafter"), "WITHHELD")]
+    mark = STYLES[style]
+    once = apply(text, [(s.start, s.end, s.type) for s in spans], mark)
+    assert find_secrets(once) == []
+
+
+def test_settling_a_long_chain_costs_linear_steps():
+    small, large_ = engine.steps(_whsec_chain(256)), engine.steps(_whsec_chain(1024))
+    assert large_ < 4 * small * 1.5
+
+
+def test_a_record_whose_own_windows_pass_the_cap_is_withheld():
+    text = f"plain words\nkey {GHP}\n"
+    whole = engine.steps(text)
+    assert find_secrets(text, cap=whole) == find_secrets(text)
+    assert find_secrets(text, cap=whole - 1) == [
+        Span(text.index("key"), len(text) - 1, "WITHHELD")
+    ]
+
+
+@pytest.mark.parametrize(
+    "tail, value",
+    [
+        (
+            " " + "-----BEGIN " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEAx1\n-----END "
+            "PRIVATE KEY-----\n",
+            "MIIEowIBAAKCAQEAx1",
+        ),
+        (" aws_secret_access_key =\n" + _fill(40) + "\n", _fill(40)),
+    ],
+)
+def test_an_unsettled_record_keeps_the_spans_reaching_past_it(tail, value):
+    text = _whsec_chain(12) + tail
+    covered = {i for s in find_secrets(text) for i in range(s.start, s.end)}
+    at = text.index(value)
+    assert set(range(at, at + len(value))) <= covered
+
+
+def test_the_trigger_search_is_linear_in_hits():
+    # A hit per run, each run between marks: one set insert per hit.
+    growth = measure_growth(find_secrets, lambda n: "[ip]10." * n, small=512)
+    assert growth.verdict == LINEAR, growth
