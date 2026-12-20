@@ -250,19 +250,16 @@ def test_read_units_charges_each_item_of_a_list_over_lines(monkeypatch):
     texts += [text + ' x=\\"y\\"' for text in texts]
     charged = 0
     for text in texts:
-        levels = [text, *(d[0] for d in secret_patterns._view_levels(text))]
-        regions = [
-            region
-            for level in levels
-            for region in secret_patterns._list_regions(level, ARGUMENT_LIST_PATTERNS)
-        ]
-        items = 2 * sum(b - a + 4 for region in regions for a, b in region)
-        base = len(text) * (3 if secret_patterns._may_swallow(text) else 1)
+        items = 0  # each level under its own nesting multiplier (#3471)
+        for level in [text, *(d[0] for d in secret_patterns._view_levels(text))]:
+            regions = secret_patterns._list_regions(level, ARGUMENT_LIST_PATTERNS)
+            count = 2 * sum(b - a + 4 for region in regions for a, b in region)
+            items += count * secret_patterns._nesting(level)
         with_lists = secret_patterns.read_units(text)
         with monkeypatch.context() as patched:
             patched.setattr(secret_patterns, "_list_regions", lambda *_: [])
             without = secret_patterns.read_units(text)
-        assert with_lists * base == without * (base + items), text
+        assert with_lists - without == items, text
         charged += items > 0 and '\\"' in text
     assert charged > 0
 

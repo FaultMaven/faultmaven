@@ -3041,7 +3041,10 @@ def _viewed(
     when a view is read raw and masked, asks ``twice`` (at most once a call,
     shared by every view), joins, and is charged (``_view_units``). A view's
     own reading reads no view, and what it reads stands whole in the join,
-    which is then read to its fixed point (``_settled``, #3494)."""
+    which is then read to its fixed point (``_settled``, #3494). A join that
+    covers an escaped line break no span covered joins two lines of a level
+    its views read apart, as a second pass decodes them, so the levels are
+    read again under it, ``_LEVEL_ROUNDS`` times at most (#3471)."""
     if getattr(_KEPT, "viewing", False):
         return spans
     asked: List[bool] = []
@@ -3072,7 +3075,27 @@ def _viewed(
         found += got
     if not found:
         return spans
-    return _settled(text, patterns, _joined(text, patterns, spans, found, True))
+    joined = _settled(text, patterns, _joined(text, patterns, spans, found, True))
+    seen = _breaks(text, spans + found)
+    for _round in range(_LEVEL_ROUNDS):
+        if _breaks(text, joined) <= seen:
+            return joined
+        seen = _breaks(text, joined)
+        more = read(
+            _level_reads, _masked(text, joined), _levels(text, patterns, joined)
+        )
+        if more is None:
+            return None
+        joined = _settled(text, patterns, _joined(text, patterns, joined, more, True))
+    grew = [span for span in joined if _breaks(text, [span]) - seen]  # still growing
+    own = [(span.start, -span.end, -1, span.entity_type, False) for span in joined]
+    return _whole_lines(text, joined, grew, own) if grew else joined
+
+
+def _breaks(text: str, spans: List[RedactionSpan]) -> Set[int]:
+    """Where ``spans`` cover an escaped line break (``\\n``) of ``text``."""
+    found = (_ESCAPED_BREAK.finditer(text, span.start, span.end) for span in spans)
+    return {match.start() for matches in found for match in matches}
 
 
 def _reading(text: str, patterns: Sequence[RedactionPattern]) -> List[RedactionSpan]:
@@ -3701,6 +3724,11 @@ def _whole_lines(
 _DECODED_LEVELS = 4
 #: The escaped letters that open a literal for the views (``_view_levels``).
 _VIEW_OPENS = '"n'
+#: An escaped line break, which a view's level reads as one (``_breaks``).
+_ESCAPED_BREAK = re.compile(r"\\n")
+#: How often ``_viewed`` reads every level again under a join over a new
+#: ``\\n``, below main's worst cost per unit (measured); then lines go whole.
+_LEVEL_ROUNDS = 2
 #: What the literal scanner stops at: a quote, a backslash, a newline.
 _LITERAL_MARK = _Deferred(r'["\\\n]', 0)
 #: A JSON ``\\u`` escape: a surrogate pair, or one code unit.
@@ -3864,14 +3892,14 @@ def read_units(text: str) -> int:
     rounds that read a join to its fixed point (``_settled``, #3494) are
     charged nothing more, as ``_settle``'s are. The nesting levels then
     multiply it all (``_nesting``). Each decoded level the views read
-    (``_view_levels``, #3471) adds its views so, under the larger of the raw
-    text's multiplier and its own: a level opened on ``\\n`` can hold
-    nesting the raw text writes with ``\\u`` escapes."""
+    (``_view_levels``, #3471) adds its views so, under its own multiplier,
+    not the raw text's: a level is read as its own text, and one opened on
+    ``\\n`` can hold nesting the raw text writes with ``\\u`` escapes."""
     nesting = _nesting(text)
     units = len(text) * (3 if _may_swallow(text) else 1) + 2 * _view_units(text)
     units *= nesting
     for level in _view_levels(text):
-        units += 2 * _view_units(level[0]) * max(nesting, _nesting(level[0]))
+        units += 2 * _view_units(level[0]) * _nesting(level[0])
     return units
 
 

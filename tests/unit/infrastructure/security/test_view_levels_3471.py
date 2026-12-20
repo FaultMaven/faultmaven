@@ -11,6 +11,7 @@ import json
 import re
 
 import pytest
+import yaml
 
 from faultmaven.infrastructure.security import secret_patterns
 from faultmaven.infrastructure.security.secret_patterns import (
@@ -19,6 +20,9 @@ from faultmaven.infrastructure.security.secret_patterns import (
     find_redaction_spans,
     read_units,
     redact_spans,
+)
+from faultmaven.modules.preprocessing.extractors.config_extractor import (
+    StructuredConfigExtractor,
 )
 from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
 from tests.unit.infrastructure.security.test_secret_patterns_1980 import _HOSTILE
@@ -241,6 +245,7 @@ SAME = [
 
 
 _URL = "postgres://app:pw9@db/app"
+_CMD = "- -p hunter2\n- -h\n- db\n- --ssl\n"
 
 #: A credential URL starting the line after a list item or a pair's value: the
 #: main reading's span starts on the ``n`` of the ``\\n`` escape, so its mark
@@ -265,6 +270,20 @@ JOINED = [
         _dumped(_yaml_env(("API_KEY", "j-6")) + "mongodb+srv://u:p9@c.io/db\n", 2),
         "j-6",
     ),
+    # A raw `mysql ` line before a list at a level: the main reading reads a
+    # mark glued to `-p` on over the escaped line break and the next item's
+    # dash, which joins that item to the `-p` item at the level, and the list
+    # view reads it. The levels are read again under the join, and past
+    # `_LEVEL_ROUNDS` the line still growing goes whole, as `_find`'s does, so
+    # one pass reads what every later one would (the review of #3517, A).
+    (_dumped("mysql -uroot\ncommand:\n- mysql\n" + _CMD, 1), "hunter2"),
+    (
+        _dumped("mysql -uroot\ncommand:\n- mysql\n" + _CMD.replace("p ", "p"), 1),
+        "hunter2",
+    ),
+    (_dumped("mysqldump -h db\nargs:\n- -p'j 7'\n- --quick\n- app\n", 2), "j 7"),
+    (_dumped("mysql\n- mysql\n" + _CMD, 3), "hunter2"),
+    (_dumped("mysql -uroot\n- mysql\n" + _CMD + "- --quick\n" * 9, 1), "hunter2"),
 ]
 
 
@@ -326,8 +345,8 @@ def _u_written(inner: str) -> str:
 
 def test_read_units_charges_each_levels_views(monkeypatch):
     """The charge ``read_units``' docstring states: each decoded level's lists
-    and pair view, as the raw text's (``_view_units``), under the larger of
-    the raw text's nesting multiplier and the level's own (``_nesting``)."""
+    and pair view, as the raw text's (``_view_units``), under the level's own
+    nesting multiplier (``_nesting``), not the raw text's."""
     sp, raised = secret_patterns, 0
     texts = [text for text, _ in READ] + [_u_written("password: x\n- -pS3cret\n")]
     for text in texts:
@@ -335,9 +354,7 @@ def test_read_units_charges_each_levels_views(monkeypatch):
         base = len(text) * (3 if sp._may_swallow(text) else 1)
         base += 2 * sp._view_units(text)
         levels = [d[0] for d in sp._view_levels(text)]
-        extra = sum(
-            2 * sp._view_units(d) * max(nesting, sp._nesting(d)) for d in levels
-        )
+        extra = sum(2 * sp._view_units(d) * sp._nesting(d) for d in levels)
         with monkeypatch.context() as patched:
             patched.setattr(sp, "_view_levels", lambda *_: iter(()))
             assert read_units(text) == nesting * base
@@ -392,3 +409,80 @@ def test_a_hostile_shape_in_a_literal_costs_linear_time(name, depth):
         max_escalations=escalations + 1,
         undecided_repeats=2,
     )
+
+
+def _last_applied(manifest: dict) -> str:
+    """``kubectl get -o yaml`` of ``manifest``: the manifest, with itself as
+    compact JSON in its last-applied annotation."""
+    manifest = {"metadata": {"name": "web"}, **manifest}
+    shown = json.loads(json.dumps(manifest))
+    applied = json.dumps(manifest, separators=(",", ":")) + "\n"
+    key = "kubectl.kubernetes.io/last-applied-configuration"
+    shown["metadata"]["annotations"] = {key: applied}
+    return yaml.safe_dump(shown, sort_keys=False, width=1 << 20)
+
+
+def _quoted_env(n: int) -> str:
+    """A values file's env list of ``n`` entries, some names a key, some values
+    quoted (``value: "3600"``), so the annotation's JSON writes ``\\"``."""
+    names = ("SETTING", "API_TOKEN", "DB_PASSWORD", "CACHE_TTL", "SECRET_KEY")
+    values = ('"3600"', "info", '"true"', "postgres", "8080")
+    return _yaml_env(*((f"{names[i % 5]}_{i}", values[i % 5]) for i in range(n)))
+
+
+#: kubectl output whose annotation the level views read (the review of #3517,
+#: finding B): an Argo CD Application with 135 env entries in its Helm values,
+#: and a Deployment with a quoted env value.
+KUBECTL = [
+    _last_applied(
+        {
+            "apiVersion": "argoproj.io/v1alpha1",
+            "kind": "Application",
+            "metadata": {"name": "web", "namespace": "argocd"},
+            "spec": {
+                "project": "default",
+                "source": {
+                    "repoURL": "https://git.example/apps.git",
+                    "path": "charts/web",
+                    "helm": {"values": _quoted_env(135)},
+                },
+            },
+        }
+    ),
+    _last_applied(
+        _manifest(
+            env=[
+                {"name": "TIMEOUT", "value": '"3600"'},
+                {"name": "DB_PASSWORD", "value": "s3cret-dp"},
+            ]
+        )
+    ),
+]
+
+
+@pytest.mark.parametrize("text", KUBECTL)
+def test_kubectl_output_stays_within_the_extractors_budget(text):
+    """Each level is charged under its own nesting, not the raw text's: a
+    quoted value in the annotation's JSON does not multiply the views of a
+    level that holds no ``\\"``, so the extract keeps what main's keeps."""
+    result = StructuredConfigExtractor().extract(text)
+    assert "read_budget_reached" not in result.file_meta
+
+
+#: A named limit, as on main (the review of #3517, finding C): a YAML
+#: double-quoted scalar the emitter folds over lines (``\\`` ending a line,
+#: ``\\ `` continuing it) is not joined, so what follows the fold stays clear,
+#: in a pair as written directly.
+FOLDED = [
+    yaml.safe_dump({"env": [{"name": "API_KEY", "value": "t\tx " + "y" * 75 + " f9"}]}),
+    yaml.safe_dump({"API_KEY": "t\tx " + "y" * 75 + " f9"}),
+]
+
+
+@pytest.mark.parametrize("text", FOLDED)
+@pytest.mark.parametrize("name", sorted(SETS))
+def test_a_folded_double_quoted_scalar_is_a_named_limit(text, name, monkeypatch):
+    patterns = SETS[name]
+    covered = _covered(find_redaction_spans(text, patterns))
+    assert "\\\n" in text and not covered & set(range(text.index(" f9"), len(text)))
+    assert _covered(_main(text, patterns, monkeypatch)) <= covered

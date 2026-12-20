@@ -571,7 +571,8 @@ def test_pairs_are_idempotent_only_add_and_read_gated_as_ungated(monkeypatch):
 def test_read_units_charges_the_pair_view_twice(monkeypatch):
     """The charge ``read_units``' docstring states for the pairs: their view,
     counted as a text is, for the raw and the masked reading, at the text's
-    nesting levels, and so at each decoded level the views read (#3471)."""
+    nesting levels, and so at each decoded level the views read, under that
+    level's own (#3471)."""
     texts = [text for text, _ in POSITIVES]
     charged = 0
     for text in texts:
@@ -581,12 +582,12 @@ def test_read_units_charges_the_pair_view_twice(monkeypatch):
                 level, level, secret_patterns._pair_regions(level)
             )
             swallow = secret_patterns._may_swallow(view)
-            pairs += 2 * len(view) * (3 if swallow else 1) if marks else 0
-        base = len(text) * (3 if secret_patterns._may_swallow(text) else 1)
+            count = 2 * len(view) * (3 if swallow else 1) if marks else 0
+            pairs += count * secret_patterns._nesting(level)  # its own (#3471)
         with monkeypatch.context() as patched:
             patched.setattr(secret_patterns, "_pair_regions", lambda *_: [])
             without = read_units(text)
-        assert read_units(text) * base == without * (base + pairs), text
+        assert read_units(text) - without == pairs, text
         charged += pairs > 0 and '\\"' in text
     assert charged > 0
 
