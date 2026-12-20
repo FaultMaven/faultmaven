@@ -1449,29 +1449,47 @@ _SQL_USER_HEAD = (
     r"(?:alter|create)[ \t]++(?:or[ \t]++replace[ \t]++)?(?:user|role|login|group)"
 )
 _SQL_ACCOUNT = rf"""(?:{_SQL_NAME}|[^\s=;'"`@]++)"""
-#: `IDENTIFIED [WITH <plugin>] BY [PASSWORD|VALUES]` or `AS`, a plugin named
-#: bare or quoted, and MariaDB's `IDENTIFIED VIA <plugin> USING [PASSWORD(]`.
-_SQL_IDENTIFIED = (
-    r"""identified(?:(?:[ \t]++with[ \t]++(?:\w++|'\w++'|"\w++"|`\w++`))?[ \t]++"""
-    r"(?:by(?:[ \t]++(?:password|values))?|as)"
-    r"|[ \t]++via[ \t]++\w++[ \t]++using(?:[ \t]++password[ \t]*+\()?)"
+#: A plugin whose `AS` or `USING` string is a hash, never a DN or a service.
+_SQL_HASHED = (
+    r"""['"`]?+(?:mysql_native_password|caching_sha2_password|sha256_password"""
+    r"""|ed25519)['"`]?+"""
 )
-#: Where the runbook gate holds a statement to end after its password: `;`,
-#: a line end, the text's end, a closing quote or an escape (`\n`, `\"`, at
-#: any depth). Prose naming an account `identified by` something goes on.
-_SQL_END = r"""(?=\)?+[ \t]*+(?:[;\r\n"']|\Z|\\++(?-i:[ntr"])))"""
-#: Where Oracle's unquoted password ends in redaction: a statement's end, or
-#: a blank before the next word or a `--` comment.
-_SQL_WORD_END = rf"(?:{_SQL_END}|(?=[ \t]++(?:[A-Za-z]|--)))"
+_SQL_BY = r"by(?:[ \t]++(?:password|values))?"
+#: `IDENTIFIED BY [PASSWORD|VALUES]` or `AS`; `IDENTIFIED WITH <plugin> BY`,
+#: the plugin bare or quoted; `IDENTIFIED WITH <hash plugin> AS`; and
+#: MariaDB's `IDENTIFIED VIA <hash plugin> USING` or `VIA … USING PASSWORD(`.
+_SQL_IDENTIFIED = (
+    rf"""identified[ \t]++(?:{_SQL_BY}|as|with[ \t]++(?:{_SQL_HASHED}[ \t]++as"""
+    rf"""|(?:\w++|'\w++'|"\w++"|`\w++`)[ \t]++{_SQL_BY})"""
+    rf"|via[ \t]++(?:{_SQL_HASHED}[ \t]++using"
+    r"|\w++[ \t]++using[ \t]++password[ \t]*+\())"
+)
+#: Where a statement can be: its first word and a blank, or `identified` and
+#: one (`GRANT` needs it). A stand-in holds no blank, so the raw text holds
+#: one wherever a view of it does (``_last_read``); a key such as `offset`,
+#: `dataset` or `created_at` holds none.
+_SQL_WORDS = ("alter", "create", "identified", "set")
+_SQL_TRIGGERS = tuple(word + blank for word in _SQL_WORDS for blank in " \t")
+#: Where the runbook gate reads a statement (``sql_shaped``): its head in
+#: capitals, right after a backtick or a double quote, or first on its line
+#: (up to eight blanks in) when the line ends with `;`.
+_SQL_SHAPED = (
+    r"(?=(?:alter|create|grant|set)[ \t])"
+    r'(?:(?=(?-i:ALTER|CREATE|GRANT|SET)[ \t])|(?<=[`"])|(?:(?<![^\n])'
+    + "".join(rf"|(?<=\n[ \t]{{{k}}})" for k in range(1, 9))
+    + r")(?=[^\r\n]*?;[ \t]*+(?:\r?\n|\Z)))"
+)
 
 
 _SQL_TAG = r"\$(?P=tag)\$"  # a dollar-quoted literal's closing tag
 _SQL_DOLLAR = r"[^$\r\n]"  # a character of its body
+#: A template's slot: `{name}`, `{}`, `@@NAME@@`, `%NAME%`.
+_SQL_TEMPLATE = r"(?:\{\w*+\}|@@\w++@@|%\w++%)"
 
 
 def _sql_exempt(quote: str, part: str) -> str:
     spaced = _OPENS + _spaced(part)
-    return rf"(?:{_STATUS}|{_REFERENCE}|{_PLACEHOLDER}|{spaced}){quote}"
+    return rf"(?:{_STATUS}|{_REFERENCE}|{_PLACEHOLDER}|{_SQL_TEMPLATE}|{spaced}){quote}"
 
 
 _SQL_LITERAL = (
@@ -1484,9 +1502,9 @@ _SQL_LITERAL = (
 )
 
 
-def _sql_patterns(end: str, word_end: str) -> Tuple[RedactionPattern, ...]:
-    """A SQL user statement's password, its literal or Oracle's identifier
-    followed by ``end`` or ``word_end``: read ``last`` and ``keyless``, so a
+def _sql_patterns(shaped: str) -> Tuple[RedactionPattern, ...]:
+    """A SQL user statement's password, its literal or Oracle's identifier,
+    its head where ``shaped`` holds: read ``last`` and ``keyless``, so a
     statement word starts no key and no other reading sees a span of it."""
     return (
         # `ALTER|CREATE USER|ROLE|LOGIN|GROUP … [ENCRYPTED] PASSWORD [=] '<pw>'`,
@@ -1497,46 +1515,45 @@ def _sql_patterns(end: str, word_end: str) -> Tuple[RedactionPattern, ...]:
         # PASSWORD '*…'`): each authenticates or is open to offline guessing.
         _pattern(
             "PASSWORD",
-            rf"{_SQL_B}(?:{_SQL_USER_HEAD}{_SQL_GAP}"
+            rf"{_SQL_B}{shaped}(?:{_SQL_USER_HEAD}{_SQL_GAP}"
             r"(?:(?:(?:un)?encrypted[ \t]++)?password(?:[ \t]*+=)?(?![ \t]*+\")"
             rf"|{_SQL_IDENTIFIED}|replace)"
             rf"|grant{_SQL_GAP}{_SQL_IDENTIFIED}"
             rf"|set[ \t]++password[ \t]++for[ \t]++{_SQL_ACCOUNT}(?:@{_SQL_ACCOUNT})?+"
             r"[ \t]*+=(?:[ \t]*+password[ \t]*+\()?)"
-            rf"{_SQL_LITERAL}{end}",
+            rf"{_SQL_LITERAL}",
             _I,
-            ("alter", "create", "grant", "set"),
-            scope="keyed",
+            _SQL_TRIGGERS,
+            scope="text",
             keyless=True,
             last=True,
         ),
-        # Oracle's unquoted form, `ALTER|CREATE USER|ROLE <name> IDENTIFIED BY
+        # Oracle's unquoted form, `ALTER|CREATE USER|ROLE … IDENTIFIED BY
         # <pw>`: an identifier, so a reference or a mark (`&pw`, `:pw`,
         # `<password>`, `[REDACTED]`) never starts one.
         _pattern(
             "PASSWORD",
-            rf"{_SQL_B}(?:alter|create)[ \t]++(?:user|role)[ \t]++{_SQL_ACCOUNT}"
-            r"[ \t]++identified[ \t]++by[ \t]++"
-            r"(?!(?:values|password)(?![A-Za-z0-9_$#]))"
-            rf"(?P<secret>[A-Za-z][A-Za-z0-9_$#]*+){word_end}",
+            rf"{_SQL_B}{shaped}(?:alter|create)[ \t]++(?:user|role){_SQL_GAP}"
+            r"identified[ \t]++by[ \t]++(?!(?:values|password)(?![A-Za-z0-9_$#]))"
+            r"(?P<secret>[A-Za-z][A-Za-z0-9_$#]*+)",
             _I,
-            ("alter", "create"),
-            scope="keyed",
+            _SQL_TRIGGERS,
+            scope="text",
             keyless=True,
             last=True,
         ),
     )
 
 
-_SQL_PATTERNS = _sql_patterns("", _SQL_WORD_END)
-_SQL_ENDED = dict(zip(map(id, _SQL_PATTERNS), _sql_patterns(_SQL_END, _SQL_END)))
+_SQL_PATTERNS = _sql_patterns("")
+_SQL_SHAPED_PATTERNS = dict(zip(map(id, _SQL_PATTERNS), _sql_patterns(_SQL_SHAPED)))
 
 
-def statement_ended(pattern: RedactionPattern) -> RedactionPattern:
+def sql_shaped(pattern: RedactionPattern) -> RedactionPattern:
     """``pattern`` as the runbook gate reads it: a SQL statement's password
-    only where its statement ends right after it (``_SQL_END``), so prose
+    only where its statement is written as SQL (``_SQL_SHAPED``), so prose
     naming accounts `identified by` something is no credential (#3495)."""
-    return _SQL_ENDED.get(id(pattern), pattern)
+    return _SQL_SHAPED_PATTERNS.get(id(pattern), pattern)
 
 
 #: The secret-detection pattern set. Order is the tie-break when two patterns
@@ -2652,10 +2669,11 @@ def find_redaction_spans(
     directly is.
 
     Every reading above scans the set without its ``last`` patterns (#3495):
-    a SQL statement's password, read on its own (raw, masked and at each
-    decoded level, ``_find``) once they settle, where the text holds one of
-    their words (``may_match``), its spans joined last, each standing whole. So no reading above, view or masked round is shown one,
-    and every character they cover stays covered.
+    a SQL statement's password, read once they settle, where the text holds
+    one of their words (``may_match``), on the text with each span one
+    placeholder, as a second pass reads it (``_last_read``), its spans joined
+    last, each standing whole. So no reading above, view or masked round is
+    shown one, and every character they cover stays covered.
     """
     patterns, last = _without_last(patterns)
     with decoding_kept():
@@ -2674,7 +2692,7 @@ def find_redaction_spans(
             spans = _viewed(text, patterns, spans, twice)
         if spans is None or not last or not may_match(text, last):
             return spans
-        found = _find(text, last, 0)
+        found = _last_read(text, last, spans)
         return _joined(text, patterns, spans, found, True) if spans else found
 
 
@@ -2690,6 +2708,84 @@ def _without_last(patterns: Sequence[RedactionPattern]) -> Tuple[Any, Any]:
         rest = tuple(p for p in patterns if not p.last) if last else patterns
         cached = _WITHOUT_LAST[id(patterns)] = (patterns, rest, last)
     return cached[1], cached[2]
+
+
+#: A settled span in ``_last_read``'s view: a placeholder no wider than any
+#: a pass writes, and one the SQL judge exempts (``_PLACEHOLDER``).
+_STAND_IN = "<X>"
+
+
+def _last_read(
+    text: str, last: Sequence[RedactionPattern], spans: List[RedactionSpan]
+) -> List[RedactionSpan]:
+    """What ``last`` reads in ``text`` (#3495), read as a second pass reads
+    it: each span, of ``spans`` and its own, one ``_STAND_IN`` (``_units``).
+    So a clause's reach is counted with each span one unit, a quote or a line
+    break inside one ends nothing, and a clause whose literal is one is
+    stepped past to the next. Read until it adds nothing; past
+    ``_MAX_MASKED_ROUNDS`` the lines still growing are redacted whole."""
+    found: List[RedactionSpan] = []
+    for _round in range(_MAX_MASKED_ROUNDS):
+        cover = _union(spans + found)
+        view, marks = _units(text, cover)
+        firsts, ends = [mark[0] for mark in marks], [span.end for span in cover]
+        new = [
+            RedactionSpan(a, b, span.entity_type)
+            for span in _find(view, last, 0)
+            for a, b in [
+                (
+                    _raw(marks, firsts, span.start, 0),
+                    _raw(marks, firsts, span.end - 1, 1),
+                )
+            ]
+            if not _within_a_span(cover, ends, a, b)
+        ]
+        if not new:
+            return _union(found)
+        found += new
+    lines = _lines_of(text, new)
+    whole = [
+        RedactionSpan(a, b - text.endswith("\n", a, b), "PASSWORD") for a, b in lines
+    ]
+    return _union(found + whole)
+
+
+def _union(spans: List[RedactionSpan]) -> List[RedactionSpan]:
+    """``spans`` in order, each run of overlapping ones one span, typed as
+    its first; spans that only touch stay two."""
+    union: List[RedactionSpan] = []
+    for span in sorted(spans, key=lambda span: span.start):
+        if union and span.start < union[-1].end:
+            if span.end > union[-1].end:
+                union[-1] = dataclasses.replace(union[-1], end=span.end)
+        else:
+            union.append(span)
+    return union
+
+
+def _units(text: str, cover: List[RedactionSpan]) -> Tuple[str, List[Any]]:
+    """``text`` with each of ``cover`` one ``_STAND_IN``, and each stand-in's
+    ``(view position, start, end)``."""
+    pieces, marks, at, size = [], [], 0, 0
+    for span in cover:
+        pieces += (text[at : span.start], _STAND_IN)
+        size += span.start - at
+        marks.append((size, span.start, span.end))
+        size, at = size + len(_STAND_IN), span.end
+    pieces.append(text[at:])
+    return "".join(pieces), marks
+
+
+def _raw(marks: List[Any], firsts: List[int], at: int, edge: int) -> int:
+    """The raw start (``edge`` 0) or end (1) of the view's character ``at``:
+    a stand-in's character, its span's."""
+    index = bisect.bisect_right(firsts, at) - 1
+    if index < 0:
+        return at + edge
+    first, start, end = marks[index]
+    if at < first + len(_STAND_IN):
+        return end if edge else start
+    return end + at - first - len(_STAND_IN) + edge
 
 
 def prepare(*pattern_sets: Sequence[RedactionPattern]) -> None:

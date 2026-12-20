@@ -22,10 +22,14 @@ from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
     find_redaction_spans,
+    may_match,
     redact_spans,
 )
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
     find_security_hazards,
+)
+from faultmaven.modules.preprocessing.extractors.config_extractor import (
+    StructuredConfigExtractor,
 )
 from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
 
@@ -145,6 +149,20 @@ READ = [
     ("CREATE USER app IDENTIFIED VIA mysql_native_password USING '*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19';", ["*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19"]),  # pragma: allowlist secret
     ("ALTER USER app PASSWORD $$Secret9x$$;", ["Secret9x"]),  # pragma: allowlist secret
     ("ALTER USER app PASSWORD $pw$Secret9x$pw$;", ["Secret9x"]),  # pragma: allowlist secret
+    # The delta review of #3510. B: Oracle's identifier ends at any other character.
+    ("Run `ALTER USER app IDENTIFIED BY Tiger9x` to rotate.", ["Tiger9x"]),  # pragma: allowlist secret
+    ("ALTER USER app IDENTIFIED BY Tiger9x.", ["Tiger9x"]),  # pragma: allowlist secret
+    ("<code>ALTER USER app IDENTIFIED BY Tiger9x</code>", ["Tiger9x"]),  # pragma: allowlist secret
+    ("ALTER USER app IDENTIFIED BY Tiger9x, then", ["Tiger9x"]),  # pragma: allowlist secret
+    ("ALTER USER app IDENTIFIED BY Tiger9x/*c*/", ["Tiger9x"]),  # pragma: allowlist secret
+    ("ALTER USER app IDENTIFIED BY Tiger9x # c", ["Tiger9x"]),  # pragma: allowlist secret
+    ("ALTER USER app IDENTIFIED BY Tiger9x|x", ["Tiger9x"]),  # pragma: allowlist secret
+    # J: a clause between the account and `IDENTIFIED BY`.
+    ("ALTER USER hr ACCOUNT UNLOCK IDENTIFIED BY Hr9pass;", ["Hr9pass"]),  # pragma: allowlist secret
+    ("SET  PASSWORD FOR app = 'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    ("CREATE USER IF NOT EXISTS app IDENTIFIED BY Hr9pass;", ["Hr9pass"]),  # pragma: allowlist secret
+    # F: a hash plugin's `AS` string is read.
+    ("CREATE USER app IDENTIFIED WITH caching_sha2_password AS '$A$005$abcdef';", ["$A$005$abcdef"]),  # pragma: allowlist secret
 ]
 
 #: Prose and statements that set no password stay clear (points 4 and 6, and
@@ -190,6 +208,15 @@ CLEAR = [
     "ALTER USER app PASSWORD $$${PW}$$;",
     "ALTER USER app PASSWORD $1;",
     "CREATE USER app IDENTIFIED VIA unix_socket;",
+    # The delta review of #3510. F: a plugin's service, realm or DN is no password.
+    "CREATE USER app IDENTIFIED VIA pam USING 'mariadb';",
+    "CREATE USER app IDENTIFIED VIA gssapi USING 'app@EXAMPLE.COM';",
+    "CREATE USER app IDENTIFIED WITH 'authentication_ldap_simple' AS 'cn=app,dc=example,dc=com';",
+    # G: a template's slot is a reference.
+    "f\"ALTER ROLE {role} WITH PASSWORD '{new_password}'\"",
+    "ALTER USER app PASSWORD '{}';",
+    "ALTER USER app PASSWORD '@@NEW_PASSWORD@@';",
+    "ALTER USER app PASSWORD '%NEW_PASSWORD%';",
 ]
 
 #: Prose read as it reads ("Read in prose, accepted"): each sits where a
@@ -320,6 +347,59 @@ def test_a_statement_on_a_next_line_value_keeps_mains_span(row, patterns):
     _holds(twice, patterns, [twice[twice.index("\\\\n") :]])
 
 
+_PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA"
+    + "x" * 64
+    + "\n-----END RSA PRIVATE KEY-----"
+)
+_JWT = "eyJ" + "a" * 250 + "." + "b" * 250 + ".c"
+# fmt: off
+#: Items A, C and D of #3510's delta review: what a second pass reads, the
+#: first reads (``_last_read``). A: a span over a quote, a `;` or a line
+#: break in the gap; C: a one-character first password; D: a long span in
+#: the gap. Each row and the passwords read in it.
+SECOND_PASS = [
+    ("ALTER USER app DB_PASSWORD=fake'db-pass-51 PASSWORD 'pw9x'", ["pw9x"]),  # pragma: allowlist secret
+    ("CREATE USER app password=a;b IDENTIFIED BY 'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    ("CREATE USER app COMMENT '" + _PEM + "' IDENTIFIED BY 'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+    ("ALTER USER app IDENTIFIED BY 'x' REPLACE 'Old9Secret';", ["x", "Old9Secret"]),  # pragma: allowlist secret
+    ("CREATE USER 'a'@'%' IDENTIFIED BY 'x', 'b'@'%' IDENTIFIED BY 'Other9Secret';", ["x", "Other9Secret"]),  # pragma: allowlist secret
+    ("ALTER USER app COMMENT " + _JWT + " IDENTIFIED BY 'Secret9x';", ["Secret9x"]),  # pragma: allowlist secret
+]
+# fmt: on
+
+
+@SETS
+@DEPTHS
+@pytest.mark.parametrize("text, passwords", SECOND_PASS)
+def test_the_first_pass_reads_what_a_second_would(text, passwords, depth, patterns):
+    text = _escaped(text, depth)
+    read = "".join(_read(text, patterns))
+    assert all(_escaped(p, depth) in read for p in passwords)
+    assert failing_shapes(text, patterns, redact_spans) == []
+
+
+@pytest.mark.parametrize(
+    "word", ["offset", "dataset", "created_at", "asset_path", "settings", "grant_type"]
+)
+def test_a_word_holding_a_statement_word_reads_nothing(word):
+    """Item H: a statement's triggers are its words with a blank, so a key
+    or value that only holds one (`set` in `offset`) is not read at all."""
+    assert not may_match(word, secret_patterns._SQL_PATTERNS)
+
+
+def test_the_config_extractor_reads_within_its_budget():
+    """Item H, as found: a large JSON config of such words reads within the
+    budget and redacts its one secret, as on main."""
+    record = {"offset": 1, "dataset": "d", "created_at": "c", "asset_path": "/a"}
+    record["settings"] = {"reset_on_create": True, "alter_mode": "preset"}
+    records = [dict(record, offset=i) for i in range(3200)]
+    records[7]["password"] = "hunter2x"  # pragma: allowlist secret
+    result = StructuredConfigExtractor().extract(json.dumps({"r": records}, indent=2))
+    assert "read_budget_reached" not in result.file_meta
+    assert result.file_meta["secrets_redacted"] == 1
+
+
 def test_no_other_reading_sees_a_sql_span():
     """Both entries are ``last``: every reading but theirs scans the set
     without them, and their spans are joined after it settles."""
@@ -370,10 +450,19 @@ def test_the_runbook_gate_refuses_a_literal_sql_password():
         "GRANT ALL ON *.* TO 'app'@'%' IDENTIFIED BY 'Secret9x';",  # pragma: allowlist secret
         "ALTER USER app PASSWORD 'Secret9x'",  # pragma: allowlist secret
         "ALTER USER app IDENTIFIED BY new_password;",
+        "alter user app with password 'Secret9x';",  # pragma: allowlist secret
+        "psql -c \"alter user app password 'Secret9x'\"",  # pragma: allowlist secret
+        # Item I of #3510's delta review: inline code, a comment, a clause after.
+        "Run `alter user app password 'Secret9x'` now.",  # pragma: allowlist secret
+        "ALTER USER app PASSWORD 'Secret9x' -- rotate",  # pragma: allowlist secret
+        "ALTER USER app PASSWORD 'Secret9x' VALID UNTIL '2027-01-01';",  # pragma: allowlist secret
+        "CREATE USER app IDENTIFIED BY Secret9x DEFAULT TABLESPACE users;",  # pragma: allowlist secret
     ],
 )
-def test_the_gate_refuses_a_statement_that_ends_after_its_password(line):
-    errors, _ = _gate(line)
+def test_the_gate_refuses_a_statement_written_as_sql(line):
+    """Its head in capitals, after a backtick or a double quote, or first on a
+    line ending with `;` (``sql_shaped``), outside a fence too."""
+    errors, _ = find_security_hazards("# Accounts\n\n## Steps\n\n" + line + "\n")
     assert len(errors) == 1 and "hardcoded credential" in errors[0]
 
 
@@ -383,11 +472,32 @@ def test_the_gate_refuses_a_statement_that_ends_after_its_password(line):
         "Create user accounts identified by email address.",
         "Alter role members identified by group name in the directory.",
         "Grant the role to users identified by 'tag:prod' in the inventory.",
+        # Items E, F and G of #3510's delta review.
+        "- Create user accounts identified by email",
+        "## Create user accounts identified by email",
+        "Grant the role to users identified by 'tag:prod'",
+        "Create user accounts identified by Okta's directory groups.",
+        "We create user records identified by email; each gets a welcome mail.",
+        "CREATE USER app IDENTIFIED VIA pam USING 'mariadb';",
+        "CREATE USER app IDENTIFIED VIA gssapi USING 'app@EXAMPLE.COM';",
+        "f\"ALTER ROLE {role} WITH PASSWORD '{new_password}'\"",
+        "ALTER USER app PASSWORD '{}';",
+        "ALTER USER app PASSWORD '@@NEW_PASSWORD@@';",
+        "ALTER USER app PASSWORD '%NEW_PASSWORD%';",
     ],
 )
 def test_the_gate_accepts_prose_naming_accounts_identified_by_something(line):
-    """Finding 4 of #3510's review: the gate reads a SQL password only where
-    its statement ends right after it (``statement_ended``); redaction still
-    reads such prose as it did (``PROSE_READ``)."""
+    """Finding 4 of #3510's review and item E of its delta: the gate reads a
+    SQL password only where the statement is written as SQL (``sql_shaped``);
+    redaction still reads such prose as it did (``PROSE_READ``)."""
     body = "# Accounts\n\n## Steps\n\n" + line + "\n"
     assert find_security_hazards(body) == ([], [])
+
+
+def test_a_lower_case_statement_without_its_end_is_a_named_gate_limit():
+    """Lower case, outside inline code and a double quote, on a line that
+    does not end with `;`: the gate cannot tell it from prose, so it is
+    accepted; redaction still reads it."""
+    line = "alter user app password 'Secret9x'"  # pragma: allowlist secret
+    assert _gate(line) == ([], [])
+    assert _read(line, SECRET_PATTERNS) == ["Secret9x"]

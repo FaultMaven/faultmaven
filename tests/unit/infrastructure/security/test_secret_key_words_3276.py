@@ -423,7 +423,7 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
 #: statement entries (read last since #3510's review).
 #: Moves only with a change to a pattern main reads or a new one among them,
 #: never with one of the added family.
-MAINS_DIGEST = "738d43f0e06c021493e4b842da338f29c42838715cc82ab57418c87ba2832309"  # pragma: allowlist secret
+MAINS_DIGEST = "6a5bc3c0e3e2886799dd2f26144f61aae3099f7d682ca671ecc8884572c27c72"  # pragma: allowlist secret
 
 
 def _added(patterns) -> tuple:

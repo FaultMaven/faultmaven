@@ -80,7 +80,7 @@ from faultmaven.infrastructure.persistence.models import (
 )
 from faultmaven.infrastructure.security.secret_patterns import (
     SECRET_PATTERNS,
-    statement_ended,
+    sql_shaped,
 )
 from faultmaven.modules.knowledge.api import routes
 from faultmaven.modules.knowledge.api.routes import (
@@ -933,7 +933,7 @@ class TestShippedPack:
         """Selected by the attribute, so a pattern added later is covered;
         a SQL statement's password as the gate reads it (#3495)."""
         assert _SHAPE_PATTERNS == tuple(
-            statement_ended(p) for p in SECRET_PATTERNS if not p.names_a_value
+            sql_shaped(p) for p in SECRET_PATTERNS if not p.names_a_value
         )
         assert _SHAPE_PATTERNS and all(not p.names_a_value for p in _SHAPE_PATTERNS)
 
