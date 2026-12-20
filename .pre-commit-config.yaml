@@ -54,6 +54,7 @@ repos:
             scripts/generate_oauth_keys\.py$|
             faultmaven/infrastructure/security/redaction\.py$|
             tests/unit/services/test_auth_service\.py$|
+            tests/unit/infrastructure/security/test_secrets_single_pass_b1\.py$|
             tests/eval/redaction_acceptance/(rows/.*|relabels)\.jsonl$
           )$
       - id: end-of-file-fixer
@@ -128,7 +129,8 @@ repos:
             \.pre-commit-config\.yaml$|
             scripts/generate_oauth_keys\.py$|
             faultmaven/infrastructure/security/redaction\.py$|
-            tests/unit/services/test_auth_service\.py$
+            tests/unit/services/test_auth_service\.py$|
+            tests/unit/infrastructure/security/test_secrets_single_pass_b1\.py$
           )$
 
       # The bundled KB pack must be structurally valid AND in sync with the
