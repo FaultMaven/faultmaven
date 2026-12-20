@@ -1,0 +1,372 @@
+{
+ "1340-3": {
+  "unchanged": true
+ },
+ "1967-6": {
+  "path": "description"
+ },
+ "1967-7": {
+  "path": "llm",
+  "source": "fallback"
+ },
+ "2309-1": {
+  "json": true
+ },
+ "2309-2": {
+  "json": true
+ },
+ "2391-1": {
+  "error_endswith": "Replace it with a placeholder, and rotate the credential.",
+  "errors": 1
+ },
+ "2391-2": {
+  "error_endswith": "Remove it, or replace it with a safe form.",
+  "errors": 1,
+  "gate": "refuse"
+ },
+ "2391-3": {
+  "error_endswith": "Remove it, or replace it with a safe form.",
+  "errors": 1,
+  "gate": "refuse"
+ },
+ "2391-4": {
+  "error_endswith": "Remove it, or replace it with a safe form.",
+  "errors": 1,
+  "gate": "refuse"
+ },
+ "2391-5": {
+  "errors": 0,
+  "warning_lacks": [
+   "Replace it with a placeholder",
+   "Remove it, or replace it with a safe form",
+   "rotate the credential"
+  ],
+  "warnings": 1
+ },
+ "2391-6": {
+  "error_endswith": "Remove it, or replace it with a safe form.",
+  "errors": 1,
+  "gate": "refuse"
+ },
+ "2865-13": {
+  "json": true
+ },
+ "2865-14": {
+  "json": true
+ },
+ "2865-15": {
+  "json": true
+ },
+ "2865-16": {
+  "json": true
+ },
+ "2865-17": {
+  "json": true
+ },
+ "2865-18": {
+  "json": true
+ },
+ "2865-19": {
+  "json": true
+ },
+ "2865-20": {
+  "json": true
+ },
+ "2865-21": {
+  "json": true
+ },
+ "2865-23": {
+  "no_raise": true
+ },
+ "2865-24": {
+  "unchanged": true
+ },
+ "2865-25": {
+  "unchanged": true
+ },
+ "2865-26": {
+  "unchanged": true
+ },
+ "2865-27": {
+  "unchanged": true
+ },
+ "2865-28": {
+  "unchanged": true
+ },
+ "2865-29": {
+  "unchanged": true
+ },
+ "2865-30": {
+  "unchanged": true
+ },
+ "2865-31": {
+  "unchanged": true
+ },
+ "2865-32": {
+  "changed": true,
+  "output_lacks": [
+   "none set"
+  ],
+  "output_startswith": "Cookie:"
+ },
+ "2865-33": {
+  "changed": true,
+  "output_lacks": [
+   "denied for user 42"
+  ],
+  "output_startswith": "authorization:"
+ },
+ "2865-34": {
+  "unchanged": true
+ },
+ "2865-35": {
+  "unchanged": true
+ },
+ "2885-1": {
+  "unchanged": true
+ },
+ "2885-2": {
+  "unchanged": true
+ },
+ "2891-16": {
+  "unchanged": true
+ },
+ "2891-17": {
+  "unchanged": true
+ },
+ "2891-18": {
+  "unchanged": true
+ },
+ "2891-19": {
+  "unchanged": true
+ },
+ "2891-20": {
+  "unchanged": true
+ },
+ "2891-21": {
+  "unchanged": true
+ },
+ "2891-22": {
+  "unchanged": true
+ },
+ "2891-23": {
+  "unchanged": true
+ },
+ "2891-24": {
+  "unchanged": true
+ },
+ "2891-25": {
+  "unchanged": true
+ },
+ "2891-26": {
+  "changed": true,
+  "output_startswith": "Invalid api-key:"
+ },
+ "2891-27": {
+  "output_contains": [
+   "<redacted>"
+  ],
+  "output_lacks": [
+   "S3cr3tV4l"
+  ]
+ },
+ "2891-28": {
+  "output_contains": [
+   "<redacted>"
+  ],
+  "output_lacks": [
+   "S3cr3tV4l"
+  ]
+ },
+ "3135-2": {
+  "output_equals": "[email][email]",
+  "path": "sanitize_content"
+ },
+ "3135-3": {
+  "path": "scrub"
+ },
+ "3135-4": {
+  "path": "scrub"
+ },
+ "3179-1": {
+  "output_contains": [
+   "[REDACTED]"
+  ],
+  "route": "pipeline"
+ },
+ "3179-2": {
+  "output_contains": [
+   "[REDACTED]"
+  ],
+  "route": "pipeline"
+ },
+ "3179-3": {
+  "output_contains": [
+   "[REDACTED]"
+  ],
+  "route": "pipeline"
+ },
+ "3179-4": {
+  "output_contains": [
+   "[REDACTED]"
+  ],
+  "route": "pipeline"
+ },
+ "3179-5": {
+  "max_chars": 4096,
+  "route": "kept_upload"
+ },
+ "3179-6": {
+  "max_chars": 4096,
+  "output_lacks": [
+   "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+  ],
+  "route": "kept_upload"
+ },
+ "3179-7": {
+  "max_chars": 4096,
+  "route": "kept_upload"
+ },
+ "3185-1": {
+  "output_contains": [
+   "404:"
+  ]
+ },
+ "3185-2": {
+  "output_contains_any": [
+   [
+    "yes:",
+    "True:"
+   ]
+  ]
+ },
+ "3185-3": {
+  "output_contains_any": [
+   [
+    "~:",
+    "None:"
+   ]
+  ]
+ },
+ "3185-4": {
+  "output_contains": [
+   "2024-01-01:"
+  ]
+ },
+ "3185-5": {
+  "output_contains": [
+   "1.5:"
+  ]
+ },
+ "3185-6": {
+  "output_contains_any": [
+   [
+    "on:",
+    "True:"
+   ]
+  ]
+ },
+ "3185-7": {
+  "output_contains": [
+   "200:"
+  ]
+ },
+ "3187-1": {
+  "path": "scrub"
+ },
+ "3187-2": {
+  "path": "scrub"
+ },
+ "3187-3": {
+  "path": "scrub"
+ },
+ "3193-1": {
+  "reason": "unparsed",
+  "reason_contains": "[foo]"
+ },
+ "3223-accessKey2": {
+  "mode": "dict"
+ },
+ "3223-credentials2": {
+  "mode": "dict"
+ },
+ "3223-neg-key_count": {
+  "mode": "dict"
+ },
+ "3223-neg-key_name": {
+  "mode": "dict"
+ },
+ "3223-neg-keyboard": {
+  "mode": "dict"
+ },
+ "3223-private_key2": {
+  "mode": "dict"
+ },
+ "3223-signing_key2": {
+  "mode": "dict"
+ },
+ "3279-1": {
+  "gate": "refuse"
+ },
+ "3279-10": {
+  "gate": "refuse"
+ },
+ "3279-5": {
+  "gate": "refuse"
+ },
+ "3279-6": {
+  "gate": "refuse"
+ },
+ "3279-7": {
+  "gate": "refuse"
+ },
+ "3279-8": {
+  "gate": "refuse"
+ },
+ "3279-9": {
+  "gate": "refuse"
+ },
+ "3466-1": {
+  "output_contains": [
+   "mariadb,-p[REDACTED]"
+  ]
+ },
+ "654-5": {
+  "mode": "dict"
+ },
+ "654-6": {
+  "mode": "dict"
+ },
+ "654-8": {
+  "unchanged": true
+ },
+ "pr3510-d1-H-1": {
+  "budget_not_reached": true,
+  "secrets_redacted": 1
+ },
+ "pr3510-d2-1-1": {
+  "budget_not_reached": true,
+  "secrets_redacted": 1
+ },
+ "pr3510-d2-1-2": {
+  "budget_not_reached": true,
+  "secrets_redacted": 1
+ },
+ "pr3517-d1-B-1": {
+  "budget_not_reached": true
+ },
+ "pr3517-d1-B-2": {
+  "budget_not_reached": true
+ },
+ "pr3517-d2-1-2": {
+  "output_lacks": [
+   "[REDACTED]: [REDACTED]"
+  ]
+ },
+ "pr3517-d2-6-1": {
+  "budget_not_reached": true,
+  "output_lacks": [
+   "values.yaml: [REDACTED]"
+  ]
+ }
+}

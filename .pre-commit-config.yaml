@@ -53,7 +53,8 @@ repos:
             scripts/security/.*|
             scripts/generate_oauth_keys\.py$|
             faultmaven/infrastructure/security/redaction\.py$|
-            tests/unit/services/test_auth_service\.py$
+            tests/unit/services/test_auth_service\.py$|
+            tests/eval/redaction_acceptance/(rows/.*|relabels)\.jsonl$
           )$
       - id: end-of-file-fixer
       - id: trailing-whitespace
