@@ -25,7 +25,8 @@ none is excused. The properties:
 - ``shape_spans``: each token shape is covered exactly, alone, keyed and in a
   URL, and the runbook gate's prefix rule names its prefix;
 - ``cap_stable``: an engine that takes a cap (``find_secrets(text, cap=N)``)
-  writes the same fail-closed spans on its own output.
+  writes the same fail-closed spans on its own output, at caps of 64 and
+  1024 steps and of a quarter, half and three quarters of the text's own.
 """
 
 from __future__ import annotations
@@ -486,12 +487,17 @@ def cap_stable(engine: Engine, cases) -> list[Failure]:
         return [
             ("cap_stable", "-", "-", f"engine {engine.name} takes no cap: not checked")
         ]
+    from tests.eval.redaction_acceptance.styles import apply
+
     fails = []
     for cid, text in cases:
-        for cap in (64, 1024):
+        caps = [64, 1024]
+        if engine.steps is not None:
+            # A cut inside every multi-record text, whatever the step unit.
+            whole = engine.steps(text)
+            caps += [whole // 4, whole // 2, 3 * whole // 4]
+        for cap in caps:
             for name, mark in STYLES.items():
-                from tests.eval.redaction_acceptance.styles import apply
-
                 once = apply(text, find(text, cap), mark)
                 twice = apply(once, find(once, cap), mark)
                 if once != twice:
