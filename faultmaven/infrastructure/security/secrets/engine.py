@@ -36,7 +36,6 @@ window; ``tests/eval/redaction_acceptance/bounds.py`` checks that by time.
 from __future__ import annotations
 
 import bisect
-import re
 from dataclasses import dataclass
 
 from faultmaven.infrastructure.security.secrets import marks
@@ -45,8 +44,8 @@ from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 
 #: Every reader, in priority order.
 READERS: tuple[Shape, ...] = SHAPES + NETWORK
-#: Where a key block can start, in its trigger's record.
-_BLOCK_START = re.compile(r"-----BEGIN", re.IGNORECASE)
+#: Where a key block can start, in its trigger's record (lower case).
+_BLOCK_START = "-----begin"
 #: Steps an atom-free character costs the trigger searches.
 TRIGGER_STEPS = len(READERS)
 #: The whole-call cap, in steps: four times the steps of the largest
@@ -176,7 +175,7 @@ class _Pass:
         readers in priority order. One hit per record is enough, so each
         search goes on from the end of the record it hit."""
         text, records, atoms = self.text, self.records, self.atoms
-        low = _lower(text[:searched])
+        low = self.low = _lower(text[:searched])
         starts = [a for a, _ in records]
         atom_starts = [a for a, _ in atoms]
 
@@ -228,10 +227,12 @@ class _Pass:
         from its `-----BEGIN`: how far they read, and their spans, each cut
         around the atoms it encloses."""
         read_to, out = end, []
-        for begin in _BLOCK_START.finditer(self.text, start, end):
-            if begin.start() < _end_of(out):
+        begin = self.low.find(_BLOCK_START, start, end)
+        while begin != -1:
+            at, begin = begin, self.low.find(_BLOCK_START, begin + 1, end)
+            if at < _end_of(out):
                 continue
-            m = reader.regex.match(self.text, begin.start())
+            m = reader.regex.match(self.text, at)
             if m is None:
                 continue
             read_to = max(read_to, m.end())
