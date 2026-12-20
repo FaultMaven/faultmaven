@@ -14,13 +14,14 @@ Two kinds, in ``rows/units.jsonl``:
   (``OWNED_ELSEWHERE``: an argv word, a parsed structure), when the key is a
   name/value pair's ``value`` (R9), when the value is a URL's userinfo or
   crosses a line, and when ``EXCLUDED`` names the cut with its reason;
-- ``rows/rules.jsonl``, written by hand and labelled by truth: ``key`` rows
-  (a key and the type it names, or null: the 106 keys main's three
-  procedures disagree on, the parity keys, the stored census, the ruling's
-  probes, a leak row beside each descriptor and adjacent-word exclusion) and
-  ``value`` rows (each exemption form's exemplar beside its leak row). A row
-  the rules get wrong is tagged with its named limit, never relabelled to
-  match.
+- ``rows/rules.jsonl``, labelled by truth: ``key`` rows (a key and the type
+  it names, or null: the 106 keys main's three procedures disagree on, the
+  parity keys, the stored census, the ruling's probes, a leak row beside
+  each descriptor and adjacent-word exclusion), each label written by a
+  labeller who saw neither the rule nor the rows, and overridden only by a
+  ruling whose reason the row's ``why`` holds; and ``value`` rows (each
+  exemption form's exemplar beside its leak row). A row the rules get wrong
+  is tagged with its named limit or cost, never relabelled to match.
 
 ``--write`` rewrites ``units.jsonl`` from the rows; without it the command
 prints what the cut would change and exits non-zero if anything would.

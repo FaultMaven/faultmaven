@@ -59,10 +59,10 @@ REFERENCE_FORMS: dict[str, str] = {
         rf"(?::?\?[^\n{{}}]*|:?[-=+](?:\$\{{{_NAME}\}}|\${_NAME})?)?\}}"
     ),
     "command": r"\$\((?:[^()\n]|\([^()\n]*\))*\)",  # $(cmd args), one level nested
-    "printf": r"%\([\w.]+\)s",  # %(name)s
+    "printf": r"%\(\w+\)s",  # %(name)s
     "variable": r"\$[A-Z_][A-Z0-9_]*",  # $VAR, all caps
-    "positional": r"\$[0-9]+",  # $1
-    "placeholder": r"<[A-Za-z][\w.:-]*>",  # <your-password>, no blank
+    "positional": r"\$[0-9]",  # $1; `$12345678` is a value
+    "placeholder": r"<[A-Za-z][\w-]*>",  # <your-password>, no blank
 }
 #: The type literals, in any case.
 LITERALS = ("null", "~", "true", "false")

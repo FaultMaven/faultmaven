@@ -4,9 +4,11 @@ judged on unit rows, apart from any reader.
 - ``rows/units.jsonl``: (key, value, verdict) cut from the committed
   non-blind text rows (``units.py``); the file must equal the cut, so a
   relabelled row moves its unit;
-- ``rows/rules.jsonl``: key and value rows labelled by truth by hand (the
-  106 keys main's procedures disagree on, the parity keys, a leak row beside
-  each exemption). A row the rules get wrong is tagged with its named limit.
+- ``rows/rules.jsonl``: key and value rows labelled by truth (the 106 keys
+  main's procedures disagree on, the parity keys, a leak row beside each
+  exemption); a key's label is a blind labeller's unless a ruling's reason
+  overrides it (``units.py``). A row the rules get wrong is tagged with its
+  named limit or cost.
 
 Every untagged row passes; every tagged row still fails (else its tag is
 stale) and names why. Every entry of every closed list and every exemption
@@ -59,7 +61,7 @@ def test_the_exposed_blind_rows_are_blind_rows():
 
 
 def test_every_untagged_row_passes():
-    assert len(_units()) == 255 and len(_rules()) == 573
+    assert len(_units()) == 255 and len(_rules()) == 590
     assert _failing() == []
 
 
@@ -121,12 +123,22 @@ def test_every_key_list_entry_is_load_bearing(name, entry, monkeypatch):
     else:
         less = frozenset(x for x in whole if x != entry)
     monkeypatch.setattr(keys, name, less)
+    keys.rebuild()
     assert _failing(), f"{name} {entry!r} decides no row"
 
 
 def test_the_vault_secret_id_is_load_bearing(monkeypatch):
     monkeypatch.setattr(keys, "SECRET_ID", ("no", "such"))
+    keys.rebuild()
     assert _failing()
+
+
+@pytest.fixture(autouse=True)
+def _lookups_follow_the_lists():
+    """A knock-out changes a list: the derived lookups and the verdict cache
+    are rebuilt after every test, once the list is restored."""
+    yield
+    keys.rebuild()
 
 
 _FORMS = (

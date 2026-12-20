@@ -22,12 +22,12 @@ The key names something ABOUT the secret, and is not read, when:
   token's);
 - the word right before it makes it another thing (``NOT_BEFORE``:
   ``existingSecret``, ``imagePullSecrets``, ``failed_password``,
-  ``NOPASSWD``), or it is ``pass`` after an nginx upstream word in a
+  ``NOPASSWD``, ``NextToken``), or it is ``pass`` after an nginx upstream word in a
   lower-case key (``proxy_pass``; ``PROXY_PASS`` is a proxy's password).
 
 Any other word after it keeps the key a secret's (``DB_PASSWORD_PROD``,
 ``passwordForTheProductionDatabases``, ``TOKEN_TTL_SECONDS`` excepted by its
-``ttl``). Weak words (``WEAK``: ``pass``, ``pw``) are read only whole, never
+``ttl``). Weak words (``WEAK``: ``pass``, ``pw``, ``otp``) are read only whole, never
 glued (``bypass``, ``compass``). Some keys are read only as written
 (``VARIABLES``: ``REDISCLI_AUTH``, not ``PG_AUTH``) or only as a URL query
 key (``QUERY``: ``?auth=``). A bare ``pwd`` is also the working directory: it
@@ -51,6 +51,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from faultmaven.infrastructure.security.secrets import marks
+
 #: Secret words, each read as a whole word or glued at a word's end.
 WORDS: dict[str, str] = {
     "password": "PASSWORD",
@@ -66,10 +68,11 @@ WORDS: dict[str, str] = {
     "pwd": "PASSWORD",
 }
 #: Secret words read only as a whole word: glued, each is another word's end
-#: (`bypass`, `compass`).
+#: (`bypass`, `compass`, `hotp`).
 WEAK: dict[str, str] = {
     "pass": "PASSWORD",
     "pw": "PASSWORD",
+    "otp": "PASSWORD",
 }
 #: Two words that name a secret together, by the second; the first alone
 #: names none (`api`, `access`), and the second alone none either (`key`).
@@ -100,7 +103,8 @@ DESCRIPTORS = frozenset("""
     """.split())
 #: Words that, right before a secret word, make the key name something else:
 #: the name of a secret object (`existingSecret`, `imagePullSecrets`), a
-#: count (`failed_password`), or a sudoers tag (`NOPASSWD`, glued).
+#: count (`failed_password`), a sudoers tag (`NOPASSWD`, glued), or a
+#: pagination cursor (`NextToken`, `nextPageToken`, `continuation_token`).
 NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
     {
         ("existing", "secret"),
@@ -108,6 +112,9 @@ NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
         ("pull", "secrets"),
         ("failed", "password"),
         ("no", "passwd"),
+        ("next", "token"),
+        ("page", "token"),
+        ("continuation", "token"),
     }
 )
 #: nginx's upstream directives (`proxy_pass`), always written in lower case;
@@ -131,11 +138,15 @@ QUERY: dict[str, str] = {"auth": "PASSWORD"}
 PATH_GUARDED = frozenset({"pwd", "oldpwd"})
 #: The Vault AppRole secret id is a credential, though `id` is a descriptor.
 SECRET_ID = ("secret", "id")
-#: The longest key read: a longer one is no key.
+#: The characters of a segment read: a longer segment is read by its last
+#: ``MAX_KEY`` characters, where its secret word stands.
 MAX_KEY = 120
+#: Distinct keys whose verdict is kept, and the longest key kept: a paste
+#: repeats few keys (1.5% of calls on the stored tier are distinct).
+CACHE_KEYS = 4096
+CACHE_KEY_LENGTH = 2 * MAX_KEY
 
 _WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
-_INDEX = re.compile(r"(?:\.[0-9]+)+$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,45 +158,103 @@ class Key:
     path_guard: bool = False
 
 
+def rebuild() -> None:
+    """Derive the lookups from the lists above, and empty the cache: called
+    once here, and again by anything that changes a list."""
+    global _TRIGGER, _GLUED, _PAIR_SECONDS
+    triggers = set(WORDS) | set(WEAK) | set(GLUED_PAIRS) | set(QUERY)
+    triggers |= {second for _, second in PAIRS} | {SECRET_ID[0]}
+    _TRIGGER = re.compile("|".join(sorted(map(re.escape, triggers))) or "(?!)")
+    _GLUED = {}
+    for table in (WORDS, GLUED_PAIRS):
+        for word, kind in table.items():
+            _GLUED.setdefault(len(word), {}).setdefault(word, kind)
+    _PAIR_SECONDS = {}
+    for (first, second), kind in PAIRS.items():
+        _PAIR_SECONDS.setdefault(second, []).append((first, kind))
+    _CACHE.clear()
+
+
+_CACHE: dict[tuple[str, bool], Key | None] = {}
+_TRIGGER: re.Pattern[str]
+_GLUED: dict[int, dict[str, str]]
+_PAIR_SECONDS: dict[str, list[tuple[str, str]]]
+
+
 def words(segment: str) -> list[str]:
     """The lower-cased words of one key segment."""
     return [w.lower() for w in _WORD.findall(segment)]
 
 
 def _secret_at(ws: list[str], i: int) -> tuple[str, str] | None:
-    """The type and secret word ending at word ``i`` of ``ws``, if any."""
+    """The type and secret word ending at word ``i`` of ``ws``, if any. A
+    pair's first word may end a longer word (`WEBAPI_KEY`); a secret word may
+    end one glued (`PGPASSWORD`), looked up by length."""
     w = ws[i]
-    if i and (ws[i - 1], w) in PAIRS:
-        return PAIRS[ws[i - 1], w], w
+    if i:
+        for first, kind in _PAIR_SECONDS.get(w, ()):
+            if ws[i - 1].endswith(first):
+                return kind, w
     if w in WORDS:
         return WORDS[w], w
     if w in WEAK:
         return WEAK[w], w
     if w in GLUED_PAIRS:
         return GLUED_PAIRS[w], w
-    for glued in (WORDS, GLUED_PAIRS):
-        for word, kind in glued.items():
-            if w.endswith(word):
-                return kind, word
+    for length, table in _GLUED.items():
+        if w[-length:] in table:
+            return table[w[-length:]], w[-length:]
     return None
 
 
-def key_info(key: str, *, query: bool = False) -> Key | None:
+def _segments(key: str) -> tuple[str, str]:
+    """The last dotted segment of ``key`` and the one before it, a trailing
+    numeric segment (an index) dropped, each cut to its last ``MAX_KEY``
+    characters."""
+    path = key.strip(".")
+    end = len(path)
+    while True:
+        dot = path.rfind(".", 0, end)
+        tail = path[dot + 1 : end]
+        if dot < 0 or not (tail.isascii() and tail.isdigit()):
+            break
+        end = dot
+    dot = path.rfind(".", 0, end)
+    last = path[dot + 1 : end][-MAX_KEY:]
+    before = path[path.rfind(".", 0, dot) + 1 : dot][-MAX_KEY:] if dot >= 0 else ""
+    return last, before
+
+
+def key_info(key: object, *, query: bool = False) -> Key | None:
     """What ``key`` names when it names a secret's value, else None.
-    ``query``: the key is a URL query key."""
-    if not key or len(key) > MAX_KEY:
+    ``query``: the key is a URL query key. A key that is not a string, or is
+    wholly a written mark, names nothing (rule 1)."""
+    if not isinstance(key, str) or not key:
         return None
-    bare = key
-    if bare in VARIABLES:
-        return Key(VARIABLES[bare])
-    path = _INDEX.sub("", bare.strip("."))
-    segments = path.split(".")
-    ws = words(segments[-1])
-    if len(segments) > 1:
+    if len(key) <= CACHE_KEY_LENGTH:
+        hit = _CACHE.get((key, query), _CACHE)
+        if hit is not _CACHE:
+            return hit  # type: ignore[return-value]
+    info = _key_info(key, query)
+    if len(key) <= CACHE_KEY_LENGTH:
+        if len(_CACHE) >= CACHE_KEYS:
+            _CACHE.clear()
+        _CACHE[key, query] = info
+    return info
+
+
+def _key_info(key: str, query: bool) -> Key | None:
+    if key in VARIABLES:
+        return Key(VARIABLES[key])
+    last, before = _segments(key)
+    if not _TRIGGER.search(last.lower()) or marks.is_written(key):
+        return None
+    ws = words(last)
+    if before:
         # A pair may reach back over one dot (`tls.key`).
-        before = words(segments[-2])
-        if before and ws and (before[-1], ws[0]) in PAIRS:
-            ws = before[-1:] + ws
+        prev = words(before)
+        if prev and ws and (prev[-1], ws[0]) in PAIRS:
+            ws = prev[-1:] + ws
     if not ws:
         return None
     if query and len(ws) == 1 and ws[0] in QUERY:
@@ -201,7 +270,7 @@ def key_info(key: str, *, query: bool = False) -> Key | None:
             return None
         if ws[i] != word and (ws[i][: -len(word)], word) in NOT_BEFORE:
             return None  # glued: `NOPASSWD`
-        nginx = i and ws[i - 1] in NGINX_UPSTREAMS and bare == bare.lower()
+        nginx = i and ws[i - 1] in NGINX_UPSTREAMS and key == key.lower()
         if word == "pass" and nginx:
             return None
         after = ws[i + 1 :]
@@ -211,3 +280,6 @@ def key_info(key: str, *, query: bool = False) -> Key | None:
             return None
         return Key(kind, path_guard=len(ws) == 1 and ws[0] in PATH_GUARDED)
     return None
+
+
+rebuild()

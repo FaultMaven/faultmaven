@@ -4,8 +4,11 @@ stage (``test_secrets_acceptance_gate_b2.py``)."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
+from faultmaven.infrastructure.security.secrets import keys
 from faultmaven.infrastructure.security.secrets.keys import Key, key_info, words
 from faultmaven.infrastructure.security.secrets.values import exempt, judge
 from tests.wallclock import assert_linear_growth
@@ -95,9 +98,55 @@ def test_tokens_is_not_read():
     assert key_info("passwords") == Key("PASSWORD")
 
 
-def test_a_key_past_the_longest_is_no_key():
-    assert key_info("x" * 115 + "token") == Key("TOKEN")
-    assert key_info("x" * 116 + "token") is None
+def test_a_long_key_is_read_by_its_end():
+    assert key_info("x_" * 100 + "token") == Key("TOKEN")
+    assert key_info("a." * 100 + "db_password") == Key("PASSWORD")
+    # Only the last MAX_KEY characters of a segment are read.
+    assert key_info("password_" + "x" * keys.MAX_KEY) is None
+
+
+def test_a_pair_first_word_may_end_a_longer_word():
+    assert key_info("WEBAPI_KEY") == Key("API_KEY")
+    assert key_info("monkey") is None
+
+
+@pytest.mark.parametrize(
+    "key", ["[PASSWORD_REDACTED]", "<TOKEN_ab12>", 5, None, b"password"]
+)
+def test_a_mark_or_a_non_string_is_no_key(key):
+    assert key_info(key) is None
+
+
+def test_the_verdict_cache_is_bounded():
+    keys.rebuild()
+    for n in range(keys.CACHE_KEYS + 10):
+        key_info(f"k{n}_token")
+    assert len(keys._CACHE) <= keys.CACHE_KEYS
+    assert key_info("db_password") == Key("PASSWORD")
+
+
+def test_the_cache_keeps_a_query_key_apart():
+    assert key_info("auth", query=True) == Key("PASSWORD")
+    assert key_info("auth") is None
+
+
+def test_a_list_change_reaches_a_cached_key(monkeypatch):
+    assert key_info("db_password") == Key("PASSWORD")
+    monkeypatch.setattr(keys, "WORDS", {**keys.WORDS, "password": "SECRET"})
+    keys.rebuild()
+    assert key_info("db_password") == Key("SECRET")
+    monkeypatch.undo()
+    keys.rebuild()
+
+
+def test_a_key_costs_a_bounded_time():
+    """B3's per-call charge: a key of any length costs at most a constant
+    (its last MAX_KEY characters), here under 0.2 ms each uncached."""
+    long_keys = ["aB" * 5000 + str(n) for n in range(200)]
+    start = time.perf_counter()
+    for k in long_keys:
+        key_info(k)
+    assert (time.perf_counter() - start) / len(long_keys) < 2e-4
 
 
 @pytest.mark.parametrize(
