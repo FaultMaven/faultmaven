@@ -198,15 +198,10 @@ POSITIVES = [
         [("pyrepr-1", "PASSWORD")],
     ),
     ('env {\n  name  = "DB_PASSWORD"\n  value = "hcl-5"\n}', [("hcl-5", "PASSWORD")]),
-    # #3508: a serializer's plain multi-word value, block and flow, read whole.
+    # #3508: a serializer's plain multi-word value in a block list, read whole.
     (
         "env:\n- name: MYSQL_ROOT_PASSWORD\n  value: correct horse battery\n"
         "- name: LOG_LEVEL\n  value: info\n",
-        [("correct horse battery", "PASSWORD")],
-    ),
-    (
-        "{env: [{name: MYSQL_ROOT_PASSWORD, value: correct horse battery},"
-        " {name: LOG_LEVEL, value: info}]}",
         [("correct horse battery", "PASSWORD")],
     ),
 ]

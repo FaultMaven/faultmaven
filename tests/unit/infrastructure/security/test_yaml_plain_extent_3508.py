@@ -1,9 +1,10 @@
-"""#3508: a secret-named key's bare value on a YAML block mapping line, or in
-a flow collection still open there, is read to its plain-scalar end
-(``_plain_end``, ``case-scoped-pii-redaction.md`` §"The extent rule", rule
-4); everywhere else it reads as main reads it. The extension is read on the
-reading's own text only and joined to the settled reading as its own span,
-never shorter than the run to the first blank.
+"""#3508: a secret-named key's bare value on a YAML block mapping line, below
+no line that may leave a quoted scalar or flow collection open, is read to
+its line's end (``_plain_end``, ``case-scoped-pii-redaction.md`` §"The extent
+rule", rule 4); everywhere else, a flow collection included, it reads as main
+reads it. The extension is read on the reading's own text only and joined to
+the settled reading around its other spans, never shorter than the run to
+the first blank.
 
 Every "as main" row is ``find_redaction_spans`` on origin/main eecf43629,
 captured by running it, never typed, the same in both sets."""
@@ -45,26 +46,38 @@ def _flow(depth: int) -> str:
     return text
 
 
-#: Read whole, each to its plain scalar's end: the issue's three texts, flow
-#: at JSON depths 0-2, a ` #` and a `: ` stop, `- ` items, a flow closer.
+#: Read whole, each to its line's end: the issue's two block texts, a ` #`
+#: stop, `- ` items, `\r\n` lines, and lines above whose values close on
+#: their line (a quoted value and its comment, a flow list of strings).
 WHOLE = [
     ("environment:\n  DB_PASSWORD: correct horse battery\n  LOG_LEVEL: info\n",
      [("correct horse battery", P)]),
     ("env:\n- name: MYSQL_ROOT_PASSWORD\n  value: p w\n", [("p w", P)]),
-    ("{env: [{name: MYSQL_ROOT_PASSWORD, value: p w}]}", [("p w", P)]),
-    *[(_flow(depth), [("a b c", P)]) for depth in range(3)],
     ("db:\n  password: a b # c\n  port: 1\n", [("a b", P)]),
-    ("db:\n  password: a b c: d\n  port: 1\n", [("a b", P)]),
     ("- password: a b\n- user: c\n", [("a b", P)]),
-    ("{password: a b}", [("a b", P)]),
+    ("environment:\r\n  DB_PASSWORD: correct horse battery\r\n  LOG_LEVEL: info\r\n",
+     [("correct horse battery", P)]),
+    ('a: "x" # c\nDB_PASSWORD: correct horse battery\nLOG_LEVEL: info',
+     [("correct horse battery", P)]),
+    ('db:\n  command: ["sh", "-c", "x"]\n  DB_PASSWORD: correct horse battery\n',
+     [("correct horse battery", P)]),
+    ("x: &a [b, 'c']\nDB_PASSWORD: correct horse battery\nLOG_LEVEL: info",
+     [("correct horse battery", P)]),
 ]  # fmt: skip
 
-#: As main reads them: the run, its closers and its exemption kept whole (a
-#: run holding a flow indicator is not extended; an extension whose whole
-#: value is exempt, `<your password>`, is not taken); a value escaped at depth (`\\\"a b\\\"`, change 1 of the critique); a line
-#: with no mapping line beside it; free text before the key; `=`; a value on
-#: the next line or folded onto one (#3512); a status word first (#3513).
+#: As main reads them: a flow collection (the issue's third text, at JSON
+#: depths 0-2, and prose in braces); more on the line after the value; an
+#: extension whose whole value is exempt (`<your password>`); a value escaped
+#: at depth; a line with no mapping line beside it; free text before the key;
+#: `=`; a value on the next line or folded onto one (#3512); a status word
+#: first (#3513).
 AS_MAIN = [
+    ("{env: [{name: MYSQL_ROOT_PASSWORD, value: p w}]}", [("p", P)]),
+    *[(_flow(depth), [("a", P)]) for depth in range(3)],
+    ("{password: a b}", [("a", P)]),
+    ("{user: bob, password: hunter2 was rejected}", [("hunter2", P)]),
+    ("msg: {\nuser: bob, password: bad for realm x", [("bad", P)]),
+    ("db:\n  password: a b c: d\n  port: 1\n", [("a", P)]),
     ("redis: {password: fake-redis-pass-38,sentinelPassword: fake-sentinel-pass-39}",
      [("fake-redis-pass-38,sentinelPassword:", P), ("fake-sentinel-pass-39}", P)]),
     ("{env: [{name: MYSQL_ROOT_PASSWORD, value: V}]}", [("V}]}", P)]),
@@ -87,11 +100,12 @@ AS_MAIN = [
 ]  # fmt: skip
 
 #: The review of 49e7b2a3f, each text read as main reads it (findings 1-4,
-#: 6) or as the fix reads it (5, 7, 8, 10), and finding 9 as a named limit:
-#: block YAML inside an escaped JSON string reads as main. Then the scan's
-#: own rows: a brace in prose opens nothing, `''` and `\"` stay inside their
-#: string, and an escaped quote opens none.
+#: 6) or as the fix reads it (7, 8, 10), and findings 5 (a flow collection
+#: across lines) and 9 (block YAML inside an escaped JSON string) as named
+#: limits, read as main. Then rows for the line scan (``_opens``): a brace
+#: in prose opens nothing, and `''` and `\"` stay inside their string.
 _GHP = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+_AKIA = "AKIA" + "IOSFODNN7EXAMPLE"
 REVIEW = [
     ('{password: hunter2 DB_PASSWORD: "password:"s3cr3t tail"',
      [("hunter2", P), ('"password:"s3cr3t tail', P)]),
@@ -106,8 +120,7 @@ REVIEW = [
      [("a", P)]),
     ('{"msg": "user: \\"bob\\"\\npassword: a b\\nport: 5432"}', [("a", P)]),
     ('{"msg": "user: \\"bob\\"\\npassword: a b\\n  port: 5432"}', [("a", P)]),
-    ("db: {\n  password: hunter2 battery,\n  user: bob\n}",
-     [("hunter2 battery", P)]),
+    ("db: {\n  password: hunter2 battery,\n  user: bob\n}", [("hunter2", P)]),
     ("auth {msg: it's done}, password: hunter2 was rejected for bob",
      [("hunter2", P)]),
     (f"db:\n  token: {_GHP} (prod)\n  port: 1", [(f"{_GHP} (prod)", "GITHUB_TOKEN")]),
@@ -121,8 +134,7 @@ REVIEW = [
     ('"DB_PASSWORD": correct horse battery\n"user": bob',
      [("correct horse battery", P)]),
     ("'password': correct horse battery\n'user': bob", [("correct horse battery", P)]),
-    # A bracket opens a collection only where a value starts, so these braces
-    # in log prose (over-read by 49e7b2a3f) open none.
+    # Braces in log prose (over-read by 49e7b2a3f) open nothing.
     ("ERROR auth {user: bob, password: bad for realm x} retrying", [("bad", P)]),
     ("if (a[i] { password: hunter2 was rejected", [("hunter2", P)]),
     ("ERROR auth {\nuser: bob, password: bad for realm x", [("bad", P)]),
@@ -137,23 +149,74 @@ REVIEW = [
     ('{\\"a}\\": 1}, password: a b', [("a", P)]),
 ]  # fmt: skip
 
+#: The review of 964dd6220, items A-G: a key inside a quoted string (A, as
+#: main: it does not start its line); many keys after a long lead (B); a
+#: value in a string's braces (C, as main); a later word that is a token
+#: keeps its span and type (D); a quote or bracket left open on a line above
+#: (E, G, as main); a last key after a child sequence or a continued scalar
+#: (F, read whole).
+DELTA = [
+    ('{"level":"error","msg":"login failed, password: hunter2 was rejected"}',
+     [("hunter2", P)]),
+    ('{\n  "level": "error",\n  "msg": "login failed, password: hunter2 was'
+     ' rejected"\n}', [("hunter2", P)]),
+    ('["--user=bob, password: a b", "next"]', [("a", P)]),
+    ('msg: "login failed,\n  password: hunter2 was rejected"\nuser: bob',
+     [("hunter2", P)]),
+    ('{\\"msg\\":\\"login failed, password: hunter2 was rejected\\"}',
+     [("hunter2", P)]),
+    ("- " * 8 + "x " + "password: a " * 4, [("a", P)] * 4),
+    ('{"cfg": "{password: a b}\\n"}', [("a", P)]),
+    (f"db:\n  password: hunter2 {_GHP} tail\n  port: 1",
+     [("hunter2", P), (_GHP, "GITHUB_TOKEN"), ("tail", P)]),
+    (f"aws:\n  api_key: x {_AKIA} y\n  region: r",
+     [("x", "API_KEY"), (_AKIA, "AWS_ACCESS_KEY"), ("y", "API_KEY")]),
+    ('auth: {cwd: "C:\\tmp\\"}, password: hunter2 was rejected for bob',
+     [("hunter2", P)]),
+    ("x: 'abc\ny: {\npassword: a b, user: c\n}", [("a", P)]),
+    (yaml.safe_dump({"db": {"hosts": ["a", "b"],
+                            "password": "correct horse battery"}}),
+     [("correct horse battery", P)]),
+    ("db:\n  note: a long\n    continued\n  password: correct horse battery\n",
+     [("correct horse battery", P)]),
+    ("db: {\n  url: http://x/${A},\n  password: hunter2 battery,\n  user: bob\n}",
+     [("hunter2", P)]),
+    ("x: &a [b,\n  password: hunter2 battery,\n  user: c]\n", [("hunter2", P)]),
+    ('db:\n  msg: "login failed, password: hunter2 was rejected"\n  port: 1',
+     [("hunter2", P)]),
+    ("db:\n  note: see password: hunter2 was rejected\n  port: 1", [("hunter2", P)]),
+    # ``_opens``: a quote inside an item opens none, a closer beyond the
+    # brackets and a comment leave a collection open.
+    ('x: [a"b, "c]\n  password: hunter2 battery\ny: 1"]', [("hunter2", P)]),
+    ("x: {a}} {b\n  password: hunter2 battery,\n  user: c}", [("hunter2", P)]),
+    ("x: [a, # ]\n  password: hunter2 battery,\n  b]", [("hunter2", P)]),
+]  # fmt: skip
+
 #: Named over-reads: prose that is valid YAML is read as YAML, the rest of a
 #: line whose first word main already reads.
 OVER_READS = [
     ("user: bob\npassword: hunter2 was rejected", [("hunter2 was rejected", P)]),
-    ("{user: bob, password: hunter2 was rejected}", [("hunter2 was rejected", P)]),
     ("Data\n====\npassword:  16 bytes\nusername:  5 bytes\n", [("16 bytes", P)]),
     ("- Username: admin\n- Password: the one from the vault\n",
      [("the one from the vault", P)]),
-    ("msg: {\nuser: bob, password: bad for realm x", [("bad for realm x", P)]),
 ]  # fmt: skip
 
 
 @SETS
-@pytest.mark.parametrize("text, reads", WHOLE + AS_MAIN + REVIEW + OVER_READS)
+@pytest.mark.parametrize("text, reads", WHOLE + AS_MAIN + REVIEW + DELTA + OVER_READS)
 def test_a_plain_value_is_read_as_its_row_states(text, reads, patterns):
     assert _read(text, patterns) == reads
     assert failing_shapes(text, patterns, redact_spans) == []
+
+
+def test_an_address_that_is_a_later_word_keeps_its_type():
+    """Review item D in the set that reads addresses."""
+    text = "db:\n  password: hunter2 10.0.0.5 tail\n  port: 1"
+    assert _read(text, SANITIZER_PATTERNS) == [
+        ("hunter2", P),
+        ("10.0.0.5", "IP_ADDRESS"),
+        ("tail", P),
+    ]
 
 
 @SETS
@@ -174,44 +237,32 @@ def _dump(*pairs: tuple) -> str:
     )
 
 
-#: PR #3499's F1 rows (its ruling, comment 7870413142): main covered the
-#: first only by a neighbour's broken quote, and the others not past the
-#: first blank. Each value is now covered by its own pair's reading.
+#: PR #3499's F1 rows (its ruling, comment 7870413142), flow collections:
+#: a named limit, each read as main reads it (the first covered only by a
+#: neighbour's broken quote, the others not past the first blank).
 F1 = [
     (_dump(("DB_PASSWORD", "token='z',"), ("API_KEY", "mysql -u root -pS3 cret"),
-           ("LOG_LEVEL", "'q'")), "mysql -u root -pS3 cret",
+           ("LOG_LEVEL", "'q'")),
      [("'token=''z'','}, {name: API_KEY, value: mysql -u root -pS3 cret},"
        " {name: LOG_LEVEL, value: '''q'''}]}", "TOKEN")]),
     (_dump(("AWS_SECRET_ACCESS_KEY", "user=a mysql -u root -p\\"), ("DB_HOST", "db")),
-     "user=a mysql -u root -p\\", [("user=a mysql -u root -p\\},", P)]),
-    (json.dumps(_dump(("MYSQL_ROOT_PASSWORD", "p w")))[1:-1], "p w",
-     [("p w}]}\\n", P)]),
+     [("user=a", "SECRET"), ("\\},", P)]),
+    (json.dumps(_dump(("MYSQL_ROOT_PASSWORD", "p w")))[1:-1], [("p", P)]),
 ]  # fmt: skip
 
 
 @SETS
-@pytest.mark.parametrize("text, value, reads", F1)
-def test_pr_3499s_f1_rows_are_covered_whole(text, value, reads, patterns):
+@pytest.mark.parametrize("text, reads", F1)
+def test_pr_3499s_f1_rows_read_as_main(text, reads, patterns):
     assert _read(text, patterns) == reads
-    at = text.index(value)
-    covered = {
-        i for s in find_redaction_spans(text, patterns) for i in range(s.start, s.end)
-    }
-    assert set(range(at, at + len(value))) <= covered
 
 
 def test_the_lines_are_read_once_per_text_however_many_pairs(monkeypatch):
     """Linear (the critique's change 4): ``_YamlLines`` reads a text's lines
-    at most once per ``_detect`` call, and its brackets at most once, so the
-    reads do not grow with the pairs: one flow line, then block lines."""
-    counts = {"detect": 0, "read": 0, "flow": 0}
+    at most once per ``_detect`` call, so the reads do not grow with the
+    pairs: one flow line, then block lines."""
+    counts = {"detect": 0, "read": 0}
     detect, read = secret_patterns._detect, secret_patterns._YamlLines.read
-    events = secret_patterns._FLOW_EVENT
-
-    class Counted:
-        def finditer(self, *args):
-            counts["flow"] += 1
-            return events.finditer(*args)
 
     def counted(name, wrapped):
         def call(*args, **kwargs):
@@ -222,23 +273,22 @@ def test_the_lines_are_read_once_per_text_however_many_pairs(monkeypatch):
 
     monkeypatch.setattr(secret_patterns, "_detect", counted("detect", detect))
     monkeypatch.setattr(secret_patterns._YamlLines, "read", counted("read", read))
-    monkeypatch.setattr(secret_patterns, "_FLOW_EVENT", Counted())
     for head, glue in (("{", ", "), ("x: 1\n", "\n")):
         seen = []
         for n in (2000, 4000):
-            counts.update(detect=0, read=0, flow=0)
+            counts.update(detect=0, read=0)
             text = head + glue.join(f"password: a{i} b" for i in range(n))
             assert len(find_redaction_spans(text, SECRET_PATTERNS)) == n
             assert 0 < counts["read"] <= counts["detect"]
-            assert counts["flow"] <= counts["read"]
             seen.append(dict(counts))
         assert seen[0] == seen[1]
 
 
 #: Hostile to the extension and the line reading: many pairs on one flow
 #: line or on block lines, a long plain value of words (`:` inside a word
-#: included), deep `- ` items, brackets left open before a key, quotes and
-#: escapes for the bracket scan, and nested blocks for the parent stack.
+#: included), deep `- ` items, many keys after a long lead (review item B),
+#: brackets left open before a key, a long line for ``_opens``, and nested
+#: blocks for the parent stack.
 _HOSTILE = {
     "flow-pairs": lambda n: "{" + ", ".join(f"password: a{i} b" for i in range(n)),
     "block-pairs": lambda n: "x: 1\n"
@@ -246,10 +296,11 @@ _HOSTILE = {
     "block-words": lambda n: "x: 1\npassword: " + "a:b " * n + "c\ny: 2",
     "flow-words": lambda n: "{password: " + "a:b " * n + "c}",
     "item-lead": lambda n: "x: 1\n" + "- " * n + "password: a b",
+    "lead-then-keys": lambda n: "- " * (4 * n) + "x " + "password: a " * n,
     "open-brackets": lambda n: "[{" * n + " password: a b",
-    "quotes-and-escapes": lambda n: "x: {"
-    + (", 'a''\\\\'" + ', "a\\"b"') * n
-    + ", password: a b",
+    "opener-line": lambda n: "x: ["
+    + ("'a''b', " + '"a\\"\\\\", ') * n
+    + "\npassword: a b\ny: 1",
     "nested-blocks": lambda n: "".join(f"{'  ' * (i % 9)}k{i}:\n" for i in range(n))
     + "password: a b\ny: 1",
 }

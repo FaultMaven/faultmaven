@@ -251,11 +251,10 @@ POSITIVES = [
     Row("    environment:\n      - MYSQL_ROOT_PASSWORD=fake-root-pass-13",
         ("fake-root-pass-13",), _DC),
     Row("      RABBITMQ_DEFAULT_PASS: fake-rabbit-pass-14", ("fake-rabbit-pass-14",), _DC),
-    # #3508: a YAML plain scalar is read to its end, in block and flow form.
+    # #3508: a YAML plain scalar on a block mapping line is read to its end.
     Row("environment:\n  DB_PASSWORD: correct horse battery\n  LOG_LEVEL: info\n",
         ("correct horse battery",), _DC, clear=("info",)),
     Row("env:\n- name: MYSQL_ROOT_PASSWORD\n  value: p w\n", ("p w",), _K),
-    Row("{env: [{name: MYSQL_ROOT_PASSWORD, value: p w}]}", ("p w",), _K),
     Row("    healthcheck:\n      test: [" + Q + "CMD-SHELL" + Q + ", " + Q
         + "REDISCLI_AUTH=fake-redis-pass-46 redis-cli ping" + Q + "]",
         ("fake-redis-pass-46",), _DC),

@@ -753,23 +753,15 @@ def _exempt_run(
 
 
 #: A YAML plain scalar's words after its first (#3508): blanks, then a word
-#: that starts no comment (` #`) and does not end in `:` before a blank or
-#: the line's end (the next key's); in a flow collection a word also ends at
-#: `,` `[` `]` `{` `}`. Possessive: each character is read once.
-_PLAIN_REST = re.compile(r"(?:[ \t]++(?!#)(?:[^\s:]|:(?=\S))++(?!:))*+")
-_FLOW_PLAIN_REST = re.compile(
-    r"(?:[ \t]++(?!#)(?:[^\s:,\[\]{}]|:(?=[^\s,\[\]{}]))++(?!:))*+"
-)
-_FLOW_INDICATOR = re.compile(r"[,\[\]{}]")
-#: What may follow a plain scalar's end, so a second pass reads no further
-#: than its placeholder: flow closers, commas, a closing quote or a JSON
-#: escape, then a blank or the end; not `,user:` or `\nport:`.
-_CLEAN_STOP = re.compile(r'(?:[,\]}"]|\\[nrt"\\])*+(?:\s|\Z)')
+#: that starts no comment (` #`), up to a `:` before a blank or the line's
+#: end (a key's). Possessive: each character is read once.
+_PLAIN_REST = re.compile(r"(?:[ \t]++(?!#)(?:[^\s:]|:(?=\S))++)*+")
+#: What may follow a plain scalar's end: a comment or its line's end.
+_PLAIN_STOP = re.compile(_BLOCK_LINE_REST)
 #: What stands before a key that starts its line: indentation, `- ` items.
 _YAML_LEAD = r"[ \t]*+(?:-[ \t]++)*+"
 _YAML_LEAD_RE = re.compile(_YAML_LEAD)
 _YAML_KEY_LINE = re.compile(rf"""{_YAML_LEAD}["']?[\w.-]++["']?[ \t]*+:(?:[ \t]|\Z)""")
-_FLOW_EVENT = re.compile(r"""[\[\]{}"']""")
 #: What a plain scalar does not start with: a YAML indicator (`-`, `?`, `:`
 #: only alone), or `\`, a quote escaped at depth (`\"a b\"`).
 _NOT_PLAIN = frozenset("-?:,[]{}#&*!|>'\"%@`\\")
@@ -782,27 +774,54 @@ def _before(text: str, at: int, blanks: str) -> int:
     return at
 
 
+def _opens(value: str) -> bool:
+    """Whether a value (a plain one never) may leave a quoted scalar or flow
+    collection open past its line: a string open at its end (`''`, `\\"` in
+    one), a quote not opening an item, or brackets outside strings unclosed."""
+    if not value or value[0] not in "\"'[{!&":
+        return False
+    depth, quote, at = 0, "", 0
+    while at < len(value):
+        char = value[at]
+        if quote:
+            if char == "\\" and quote == '"' or value[at : at + 2] == "''":
+                at += 1
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            if at and value[at - 1] not in "[{, ":
+                return True
+            quote = char
+        elif char == "#" and value[at - 1] in " \t":
+            break
+        else:
+            depth += (char in "[{") - (char in "]}")
+            if depth < 0:
+                return True
+        at += 1
+    return bool(quote) or depth > 0
+
+
 class _YamlLines:
-    """A text as ``_plain_end`` reads it, once, when a value first asks: each
-    line's start; each content line's depth (indentation, `- ` items), whether
-    it is a key line, and the nearest content line above no deeper (a stack);
-    and, across lines, where the depth of open `{` `[` changes, a bracket or
-    quote opening only where a value starts (after `{` `[` `,` `:` `-` or a
-    line's start: `it's` and `\\"` open none; `''` and `\\"` stay quoted)."""
+    """A text's lines, read once when a value first asks: each line's start
+    and lead end; each content line's depth, whether it is a key line and the
+    nearest content line above no deeper; the first line that ``_opens``."""
 
     def __init__(self, text: str) -> None:
         self.text = text
         self.starts: List[int] = []
+        self.leads: List[int] = []
         self.content: List[int] = []
         self.depths: List[int] = []
         self.keys: List[bool] = []
         self.parents: List[int] = []
-        self.flow: Optional[Tuple[List[int], List[int]]] = None
+        self.open = len(text) + 1
 
     def read(self) -> None:
         at, stack = 0, []
         for number, line in enumerate(self.text.split("\n")):
             self.starts.append(at)
+            self.leads.append(at + _YAML_LEAD_RE.match(line).end())
             at += len(line) + 1
             line = line.rstrip("\r")
             if line.strip() and not line.lstrip().startswith("#"):
@@ -813,50 +832,23 @@ class _YamlLines:
                 stack.append(len(self.content))
                 self.content.append(number)
                 self.depths.append(depth)
-                self.keys.append(_YAML_KEY_LINE.match(line) is not None)
+                key = _YAML_KEY_LINE.match(line)
+                self.keys.append(key is not None)
+                value = line[key.end() if key else self.leads[-1] - self.starts[-1] :]
+                value = value.lstrip(" \t")
+                if self.open > number and _opens(value):
+                    self.open = number
         self.starts.append(at)  # the end of the last line
 
     def in_mapping(self, number: int) -> bool:
-        """Whether the content line above is a key line and so is the nearest
-        one no deeper (a parent or a sibling, past a child block), or the
-        nearest below is a key line exactly as deep."""
+        """Whether the nearest content line above no deeper is a key line, or
+        the next one is a key line exactly as deep."""
         at = bisect.bisect_left(self.content, number)
         parent = self.parents[at]
-        if at and self.keys[at - 1] and parent >= 0 and self.keys[parent]:
+        if parent >= 0 and self.keys[parent]:
             return True
         below = at + 1 < len(self.content) and self.keys[at + 1]
         return below and self.depths[at + 1] == self.depths[at]
-
-    def in_flow(self, position: int) -> bool:
-        """Whether a `{` or `[` opened before ``position`` is still open."""
-        if self.flow is None:
-            text, depth, quote, skip = self.text, 0, "", -1
-            self.flow = ([], [])
-            for event in _FLOW_EVENT.finditer(text):
-                char, at = event.group(), event.start()
-                if quote:
-                    escaped = (at - _before(text, at, "\\")) % 2
-                    if char != quote or at == skip or escaped and char == '"':
-                        continue
-                    if char == "'" and text[at + 1 : at + 2] == "'":
-                        skip = at + 1  # `''` is a quote inside the string
-                    else:
-                        quote = ""
-                    continue
-                if char in "}]":
-                    depth -= depth > 0
-                elif text[_before(text, at, " \t") - 1 : at][:1] not in "{[,:-\n":
-                    continue
-                elif char in "\"'":
-                    quote = char
-                    continue
-                else:
-                    depth += 1
-                self.flow[0].append(at)
-                self.flow[1].append(depth)
-        positions, depths = self.flow
-        at = bisect.bisect_left(positions, position)
-        return at > 0 and depths[at - 1] > 0
 
 
 def _plain_end(
@@ -866,12 +858,11 @@ def _plain_end(
     end: int,
     lines: _YamlLines,
 ) -> int:
-    """Where a keyed run ends as a YAML plain scalar (#3508): past the run when
-    its key (bare or quoted whole), `:` and a blank follow `{` `[` or `,` in
-    an open flow collection, the run holding no indicator; or, in none, start
-    a block mapping line (``in_mapping``). Else ``end``: a value quoted, a
-    list, after `=` or starting with an indicator or `\\`, a stop that is not
-    clean (``_CLEAN_STOP``), or an extended value exempt whole."""
+    """Where a keyed run ends as a YAML plain scalar (#3508): its line's end
+    or ` #`, when its key (bare or quoted whole) starts a block mapping line
+    (``in_mapping``) at or above the first line that ``_opens``. Else ``end``:
+    in a flow, quoted, a list, after `=`, an indicator or `\\` first, more on
+    the line after it, or exempt whole."""
     text = match.string
     if (
         end <= start
@@ -895,23 +886,31 @@ def _plain_end(
     if not lines.starts:
         lines.read()
     number = bisect.bisect_right(lines.starts, key) - 1
-    if lines.in_flow(key):
-        before = _before(text, key, " \t\r\n")
-        if text[before - 1 : before] not in "{[," or _FLOW_INDICATOR.search(
-            text, start, end
-        ):
-            return end
-        rest = _FLOW_PLAIN_REST
-    elif _YAML_LEAD_RE.fullmatch(text, lines.starts[number], key):
-        if not lines.in_mapping(number):
-            return end
-        rest = _PLAIN_REST
-    else:
+    if key != lines.leads[number] or number > lines.open:
         return end
-    stop = rest.match(text, end).end()
-    if stop == end or not _CLEAN_STOP.match(text, stop):
+    stop = _PLAIN_REST.match(text, end).end()
+    if stop == end or not _PLAIN_STOP.match(text, stop) or not lines.in_mapping(number):
         return end
     return end if _exempt_run(text[start:stop], match, True, index) else stop
+
+
+def _around(
+    text: str, spans: List[RedactionSpan], plain: List[RedactionSpan]
+) -> List[RedactionSpan]:
+    """``plain`` in pieces around the spans starting inside each past its own
+    start: a later word's token or address keeps its span and type (#3508)."""
+    starts, pieces = [span.start for span in spans], []
+    for extension in plain:
+        at, index = extension.start, bisect.bisect_right(starts, extension.start)
+        while index < len(spans) and spans[index].start < extension.end:
+            end = _before(text, spans[index].start, " \t")
+            pieces.append(RedactionSpan(at, end, extension.entity_type))
+            at = max(at, spans[index].end)
+            while at < extension.end and text[at] in " \t":
+                at += 1
+            index += 1
+        pieces.append(RedactionSpan(at, extension.end, extension.entity_type))
+    return [piece for piece in pieces if piece.start < piece.end]
 
 
 def _keyed_secret(
@@ -2710,11 +2709,11 @@ def find_redaction_spans(
         if parted:
             if twice is not None and not twice():
                 return None
-            open_reading = _reading(text, sets[0], plain)
-            spans = _joined(text, sets[1], spans, open_reading, True)
+            spans = _joined(text, sets[1], spans, _reading(text, sets[0], plain), True)
             twice = None
         if plain:  # each YAML plain scalar whole (#3508), read to its fixed point
-            spans = _settled(text, patterns, _joined(text, patterns, spans, plain))
+            found = _around(text, spans, plain)
+            spans = _settled(text, patterns, _joined(text, patterns, spans, found))
         return _viewed(text, patterns, spans, twice)
 
 
