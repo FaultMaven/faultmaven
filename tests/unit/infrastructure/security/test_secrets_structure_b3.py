@@ -349,3 +349,65 @@ def test_a_url_after_a_line_escape_starts_at_its_scheme(escape):
 def test_a_url_after_any_other_backslash_is_read(escape):
     text = escape + "https://u:pw@h"
     assert "https://u:pw@" in _values(text)[0]
+
+
+def _regions(text: str, budget: int, one=None) -> structure.Regions:
+    one = one or engine._Pass(text, engine.CAP)
+    regions = structure.Regions(
+        text,
+        structure.marks.stand_in(text, one.atoms),
+        one.index,
+        0,
+        lambda content, shapes, allowed: ([], 0),
+        lambda pos: budget,
+    )
+    regions.read(len(text))
+    return regions
+
+
+def test_the_walk_stops_where_the_budget_does(monkeypatch):
+    # The compose is afforded; the walk of its 2,000 pairs is not, and it
+    # stops there instead of finishing and being charged after.
+    text = "a: b\n" * 2000
+    events = len(list(guarded_events(text, structure.MAX_DEPTH)))
+    compose = (
+        structure.COMPOSE_STEPS
+        + structure.YAML_STEPS * len(text)
+        + structure.EVENT_STEPS * events
+    )
+    one = engine._Pass(text, engine.CAP)
+    walked = []
+    real = structure._Walker.key
+    monkeypatch.setattr(
+        structure._Walker, "key", lambda self, k: walked.append(k) or real(self, k)
+    )
+    regions = _regions(text, compose + 10 * structure.NODE_STEPS, one)
+    assert regions.spent and regions.spent_at == 0
+    assert len(walked) <= 11
+    walked.clear()
+    assert _regions(text, 10 * compose, one).spent is False
+    assert len(walked) > 2000
+
+
+@pytest.mark.parametrize(
+    "odd",
+    ["\x1b[31mred\x1b[0m", "x\x00y", "x\x7fy", "x\x9by", "x\ud800y", "x\ufffey"],
+)
+def test_a_character_the_yaml_reader_refuses_does_not_refuse_its_run(odd):
+    # An ANSI colour code in a log line is ordinary pasted input.
+    text = f"a: 1\nb: {odd}\nc: 2\npassword: hunter2abc\nd: 4\n"
+    assert _values(text) == ["hunter2abc"]
+
+
+@pytest.mark.parametrize("brk", ["\x85", "\u2028", "\u2029", "\r"])
+def test_a_line_break_only_yaml_counts_does_not_move_the_error_line(brk):
+    text = f"a: b{brk}c: d\nbad: @x\npassword: hunter2abc\n"
+    assert _values(text) == ["hunter2abc"]
+
+
+def test_a_crlf_text_is_read():
+    assert _values("a: 1\r\npassword: hunter2abc\r\nb: 2\r\n") == ["hunter2abc"]
+
+
+def test_a_value_keeps_the_characters_the_parser_was_shown_otherwise():
+    assert _values("a: 1\npassword: hunt\x1berabc\nb: 2\n") == ["hunt\x1berabc"]

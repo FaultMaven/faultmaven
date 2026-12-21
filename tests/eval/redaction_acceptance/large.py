@@ -318,6 +318,38 @@ def access_log(size_kb: int, rng: random.Random) -> _Text:
     return t
 
 
+def json_lines_log(size_kb: int, rng: random.Random) -> _Text:
+    """A structured application log, one JSON object a line: messages hold
+    escaped stack traces, quotes and Windows paths (each string a descent
+    candidate), and some records carry a credential under a keyed field."""
+    t = _Text()
+    i = 0
+    plants = _plant_every(size_kb)
+    every = max(1, (size_kb * 1024 // 330) // plants)
+    while t.size < size_kb * 1024:
+        word = rng.choice(_WORDS)
+        line = json.dumps(
+            {
+                "ts": f"2026-12-20T10:{i // 60 % 60:02d}:{i % 60:02d}Z",
+                "level": rng.choice(("ERROR", "WARN", "INFO")),
+                "logger": f"com.acme.{word}.Service",
+                "msg": f"request {i} failed: java.lang.IllegalStateException: {word}"
+                f"\n\tat com.acme.{word}.Service.run(Service.java:{rng.randrange(900)})"
+                "\n\tat com.acme.Main.main(Main.java:12)",
+                "ctx": {"user": f"u{i}", "path": "C:\\data\\in", "q": 'a="b"'},
+            }
+        )
+        if i % every == 0:
+            head, _ = line.rsplit("}}", 1)
+            t.add(head + '}, "db_password": "')
+            t.label("secrets", _secret(rng, 24))
+            t.add('"}\n')
+        else:
+            t.add(line + "\n")
+        i += 1
+    return t
+
+
 GENERATORS: dict[str, Callable[[int, random.Random], _Text]] = {
     "kubectl-get-yaml": kubectl_get_yaml,
     "helm-values-configmap": helm_values_configmap,
@@ -326,6 +358,7 @@ GENERATORS: dict[str, Callable[[int, random.Random], _Text]] = {
     "openapi": openapi,
     "toml-sections": many_section_toml,
     "access-log": access_log,
+    "json-lines-log": json_lines_log,
 }
 
 

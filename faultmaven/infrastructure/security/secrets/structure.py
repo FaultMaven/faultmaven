@@ -460,7 +460,8 @@ class Regions:
         descend: Descend,
         budget: Callable[[int], int],
     ) -> None:
-        self.text, self.stand, self.index = text, stand, index
+        self.text, self.index = text, index
+        self.stand = _UNREADABLE.sub("_", stand)
         self.atoms = index.atoms
         self.depth, self.descend, self.budget = depth, descend, budget
         self.found: list[tuple[int, int, list[tuple[int, int, str]], int]] = []
@@ -610,7 +611,7 @@ class Regions:
             mark = getattr(err, "problem_mark", None) or getattr(
                 err, "context_mark", None
             )
-            bad = i + mark.line if mark is not None else j - 1
+            bad = _line_of(lines, a + mark.index, i) if mark is not None else j - 1
             bad = min(max(bad, i), j - 1)
             left = self._once(i, bad) if bad > i else []
             left.append(bad)
@@ -666,7 +667,7 @@ class Regions:
 
     # -- reading
     def _region(self, start: int, reach: int, nodes: list, steps: int) -> None:
-        walker = _Walker(self, start)
+        walker = _Walker(self, start, self.allow(start, steps))
         for node in nodes:
             walker.walk(node)
         self._add(start, reach, walker.spans, steps + walker.steps)
@@ -694,6 +695,27 @@ def _unwrapped(text: str, node: Scalar, member: bool) -> Scalar:
     return (
         node if (start, end) == (node.start, node.end) else Scalar(start, end, "plain")
     )
+
+
+#: What the parsers never see as written, each shown as one `_`: a character
+#: libyaml's reader refuses (a C0 or C1 control, DEL, a lone surrogate: an
+#: ANSI colour code would otherwise refuse its whole run), and a line break
+#: other than `\n` (NEL, LS, PS, a lone CR), so a parser's line is a line of
+#: ``_lines``. Values are read from the source text, so a span keeps them.
+_UNREADABLE = re.compile(
+    "[^\t\n\r\x20-\x7e\xa0-\u2027\u202a-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+    "|\r(?!\n)"
+)
+
+
+_OPENS_ANY = re.compile(rf"(?m)^{_OPENS.pattern}")
+
+
+def may_hold_region(stand: str) -> bool:
+    """Whether ``Regions`` can find a region in ``stand``: a JSON value or a
+    flow collection opens on a bracket, and a YAML run is composed only when
+    one of its lines opens a key or a list item."""
+    return _BRACKET.search(stand) is not None or _OPENS_ANY.search(stand) is not None
 
 
 def _lines(text: str) -> list[tuple[int, int]]:
@@ -733,11 +755,17 @@ def _stretches(indices: list[int]) -> list[tuple[int, int]]:
 class _Walker:
     """One region's tree, read once."""
 
-    def __init__(self, regions: Regions, start: int) -> None:
+    def __init__(self, regions: Regions, start: int, limit: int) -> None:
         self.r = regions
         self.spans: list[tuple[int, int, str]] = []
         self.steps = 0
         self.start = start
+        self.limit = limit  # past it, the budget is spent mid-walk
+
+    def charge(self, steps: int) -> None:
+        self.steps += steps
+        if self.steps > self.limit:
+            raise _Spent(self.start)
 
     def source(self, node: Scalar) -> str:
         return self.r.text[node.start : node.end]
@@ -759,7 +787,7 @@ class _Walker:
         return src
 
     def walk(self, node: Node) -> None:
-        self.steps += NODE_STEPS
+        self.charge(NODE_STEPS)
         if isinstance(node, Mapping):
             self._mapping(node)
         elif isinstance(node, Sequence):
@@ -771,6 +799,7 @@ class _Walker:
     def _mapping(self, node: Mapping) -> None:
         named: dict[str, Node] = {}
         for k, v in node.pairs:
+            self.charge(NODE_STEPS)  # the pair, charged before it is read
             name = self.key(k)
             if name is not None:
                 named.setdefault(name.lower() if name.isascii() else name, v)
@@ -798,7 +827,6 @@ class _Walker:
                 self._secret_data(v)
                 continue
             info = key_info(name) if name not in (None, VERDICT) else None
-            self.steps += NODE_STEPS
             if info is not None and not isinstance(v, Mapping):
                 self.value(v, info, isinstance(k, Scalar) and k.style == '"')
             else:
@@ -806,7 +834,7 @@ class _Walker:
 
     def _secret_data(self, node: Mapping) -> None:
         for k, v in node.pairs:
-            self.steps += NODE_STEPS
+            self.charge(NODE_STEPS)
             name = self.key(k)
             info = key_info(name) if name is not None else None
             public = (
@@ -822,12 +850,12 @@ class _Walker:
     def value(self, node: Node, info: Key, member: bool = False) -> None:
         """The value under a key naming a secret: a scalar is judged whole;
         each element of a list is a value; a mapping is walked."""
-        self.steps += NODE_STEPS
+        self.charge(NODE_STEPS)
         if not isinstance(node, Scalar):
             # A list or mapping written as a whole mark-like text (`[FILTERED]`)
             # is judged by its text, as it is unparsed (rule 3).
             src = self.r.text[node.start : node.end].strip()
-            self.steps += len(src)
+            self.charge(self.r.index.free(node.start, node.end))
             if values.exempt(src):
                 return
             if isinstance(node, Mapping):
@@ -838,7 +866,7 @@ class _Walker:
             return
         node = _unwrapped(self.r.text, node, member)
         src = self.source(node)
-        self.steps += len(src)
+        self.charge(self.r.index.free(node.start, node.end))
         lead = marks.WRITTEN_RE.match(src)
         if lead is not None or values.exempt(src, path_guard=info.path_guard):
             return  # R13: a value that starts with a written mark is that mark
@@ -874,10 +902,9 @@ class _Walker:
             and not any(c in stood for c in "{[\n")
         ):
             return
-        self.steps += DESCENT_STEPS
         allowed = self.r.allow(self.start, self.steps)
         found, steps = self.r.descend(content, offs is not None, allowed)
-        self.steps += steps
+        self.charge(steps)
         for a, b, kind in found:
             if offs is not None:
                 a, b = offs[a], offs[b]

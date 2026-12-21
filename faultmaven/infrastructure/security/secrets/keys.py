@@ -180,6 +180,12 @@ _GLUED: dict[int, dict[str, str]]
 _PAIR_SECONDS: dict[str, list[tuple[str, str]]]
 
 
+def may_name_secret(low: str) -> bool:
+    """Whether any key in the lower-cased ``low`` could name a secret: every
+    key the rule reads holds one of its words (the variables included)."""
+    return _TRIGGER.search(low) is not None
+
+
 def words(segment: str) -> list[str]:
     """The lower-cased words of one key segment."""
     return [w.lower() for w in _WORD.findall(segment)]

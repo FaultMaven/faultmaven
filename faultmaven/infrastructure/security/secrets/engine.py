@@ -50,7 +50,7 @@ import re
 from dataclasses import dataclass
 from itertools import accumulate
 
-from faultmaven.infrastructure.security.secrets import marks, structure
+from faultmaven.infrastructure.security.secrets import keys, marks, structure
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 
@@ -80,7 +80,7 @@ TRIGGER_STEPS = len(READERS) + SCAN_STEPS
 #: realistic text in the acceptance set (``large.py``, 1 MB), re-derived at
 #: each build stage as readers are added and fixed at B5 (plan 7 §3 BD).
 #: ``test_secrets_single_pass_b1.py`` recomputes it.
-CAP = 1_302_996_780
+CAP = 1_257_897_492
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +112,35 @@ def _lower(text: str) -> str:
     if "\u0131" in view or "\u017f" in view:
         view = view.translate(_IGNORECASE_ASCII_FOLDS)
     return view
+
+
+def _may_yield(stood: str, shapes: bool) -> bool:
+    """Whether a pass over a string's content (``stood``: its atoms shown as
+    ``1``) can find a span. A region needs a bracket or a line that opens a
+    key or a list item (``structure.may_hold_region``), and yields a span
+    only under a key the key rule reads (a name/value pair's name and a
+    Secret's `kind` included), which holds one of its words, or one an
+    escape decodes into (a backslash). A shape needs one of its triggers. A
+    content that can yield nothing is not read again."""
+    low = _lower(stood)
+    if structure.may_hold_region(stood) and (
+        "\\" in stood or keys.may_name_secret(low)
+    ):
+        return True
+    return shapes and _ANY_TRIGGER.search(low) is not None
+
+
+#: Every reader's trigger as one expression (each regex keeps its flags).
+_ANY_TRIGGER = re.compile(
+    "|".join(
+        (
+            "|".join(map(re.escape, r.trigger))
+            if isinstance(r.trigger, tuple)
+            else f"(?{'a' if r.trigger.flags & re.ASCII else ''}:{r.trigger.pattern})"
+        )
+        for r in READERS
+    )
+)
 
 
 def _end_of(found: list[tuple[int, int, int, str]]) -> int:
@@ -317,11 +346,19 @@ class _Pass:
         return [s + c for s, c in zip(searches, accumulate(charges))]
 
     def _descend(self, content: str, shapes: bool, budget: int):
-        """The whole pass over a string's content, one level deeper."""
-        one = _Pass(content, max(budget, 0), self.depth + 1, shapes)
+        """The whole pass over a string's content, one level deeper, when the
+        content can yield a span (``_may_yield``); the test is charged as the
+        trigger searches are, the pass its fixed work and its own steps."""
+        atoms = marks.atoms(content)
+        stood = marks.stand_in(content, atoms)
+        test = TRIGGER_STEPS * marks.AtomIndex(atoms).free(0, len(content))
+        if not _may_yield(stood, shapes):
+            return [], test
+        fixed = test + structure.DESCENT_STEPS
+        one = _Pass(content, max(budget - fixed, 0), self.depth + 1, shapes)
         spans = [(a, -nb, kind) for a, nb, _p, kind in one.found + one.regions()]
         spans += [(s.start, s.end, s.type) for s in one.withheld()]
-        return spans, one.used
+        return spans, fixed + one.used
 
     def regions(self) -> list[tuple[int, int, int, str]]:
         """The region spans of the regions starting before the record the
