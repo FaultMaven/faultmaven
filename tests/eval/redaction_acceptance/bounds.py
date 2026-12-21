@@ -134,7 +134,12 @@ PLAN7: dict[str, Shape] = {
     # Stage B4's line reader: a pair, statement, tag or reference per few
     # characters of one line; short triggered lines; rule 3a's culprits.
     "ln-sql-heads": (lambda n: "SELECT " * n + "\n", 64),
-    "ln-unclosed-units": (lambda n: "a=${" * n + "\n", 64),
+    # A secret key's unclosed reference: its close is searched each time, at
+    # most ``SPAN_MAX`` (2,048) characters, and charged; a key naming nothing
+    # never reaches the search. Measured from past that window (512 × 7).
+    "ln-unclosed-units": (lambda n: "pw=${a " * n + "\n", 512),
+    # YAML-run keys holding a pair each: one bisect a value, not a scan.
+    "ln-yaml-run-keys": (lambda n: "a=password:b: v " * n + "\n", 64),
     "ln-unclosed-lists": (lambda n: "password: [" * n + "\n", 64),
     "ln-open-tags": (lambda n: "<password>" * n + "\n", 64),
     "ln-open-quotes": (lambda n: 'password: "' * n + "\n", 64),

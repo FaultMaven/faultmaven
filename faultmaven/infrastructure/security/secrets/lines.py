@@ -144,6 +144,8 @@ VERDICT = "PASS"
 #: A reference that opens a value is read whole, as one unit.
 _UNIT_OPEN = {"$(": ")", "${": "}", "{{": "}}", "`": "`"}
 _UNIT_FIRST = frozenset(k[0] for k in _UNIT_OPEN)
+#: The characters a balanced reference's depth moves on, by its closer.
+_UNIT_BRACKET = {")": re.compile(r"[()]"), "}": re.compile(r"[{}]")}
 VALUE_KEYS = ("value",)
 
 #: XML: an element whose name the key rule reads holds its value up to the
@@ -285,6 +287,7 @@ class Lines:
         self._encl_line = -1  # ``_enclosing``'s line, and its map
         self._encl: tuple[list[int], list[Optional[int]]] = ([], [])
         self._run_ends: list[tuple[int, int]] = []  # YAML keys of this line
+        self._run_starts: list[int] = []  # their starts, for a bisect
         self._synced = 0  # the spans ``_read_here`` has merged
         self._read_starts: list[int] = []
         self._read_ends: list[int] = []
@@ -399,7 +402,7 @@ class Lines:
     def _read_line(self, a: int, b: int, limit: int) -> None:
         text = self.text
         self._line = (a, b)
-        self._run_ends = []
+        self._run_ends, self._run_starts = [], []
         self._synced, self._read_starts, self._read_ends = len(self.spans), [], []
         self.steps += LINE_STEPS
         self._charge(a, b)
@@ -526,6 +529,7 @@ class Lines:
                 value += 1
             runs.append(_Pair(m.group(1), m.start(), value, False, ":"))
             self._run_ends.append((m.start(), m.end(1)))
+            self._run_starts.append(m.start())
         if runs:
             out = sorted(out + runs, key=lambda p: (p.key_start, -len(p.key)))
         return out
@@ -543,7 +547,13 @@ class Lines:
         """Read the value of ``p``; the part of this line it holds."""
         text = self.text
         v = p.value_start
-        prop = _PROPERTY.match(text, v, b) if text[v : v + 1] in ("&", "!") else None
+        # A YAML node property (`password: !!str v`) only after a `:`: after
+        # `=` or in a query, `!Winter2026` is the value.
+        prop = (
+            _PROPERTY.match(text, v, b)
+            if p.sep == ":" and text[v : v + 1] in ("&", "!")
+            else None
+        )
         if prop is not None:
             v = prop.end()
         if v >= b or text[v] in "\r":
@@ -601,8 +611,10 @@ class Lines:
         key_start: int = -1,
     ) -> Optional[tuple[int, int]]:
         """The value starting at ``v`` on a line ending at ``b``; its key
-        starts at ``key_start``."""
+        starts at ``key_start``. None when the line ends first."""
         text = self.text
+        if v >= b:
+            return None  # `name=` at the end of the text
         if (
             key_start > 0
             and text[key_start - 1] in "\"'`"
@@ -627,13 +639,15 @@ class Lines:
             if first in "\"'" and text.find(first, v + 1, b) < 0 and v + 1 < b:
                 v += 1  # a quote never closed on the line is a delimiter
         end = b
-        for s0, e0 in self._run_ends:
-            if s0 < v < e0:
-                end = e0  # a value inside a YAML key ends with that key
-                break
+        k = bisect.bisect_left(self._run_starts, v) - 1
+        if k >= 0 and v < self._run_ends[k][1]:
+            end = self._run_ends[k][1]  # a value inside a YAML key ends with it
         # A reference opening the value is one unit: no key inside it ends
         # the value (`$(vault kv get -field=password …)`).
-        unit = _unit_end(text, v, b) if text[v] in _UNIT_FIRST else v
+        unit = v
+        if text[v] in _UNIT_FIRST:
+            unit, read = _unit_end(text, v, b)
+            self._charge(v, read)  # the search for its close
         j = bisect.bisect_right(key_starts, max(v, unit - 1), i + 1)
         if j < len(key_starts):
             end = min(end, key_starts[j])
@@ -997,30 +1011,28 @@ def _prefix(text: str, a: int, b: int) -> int:
     return m.end() - a if m is not None else 0
 
 
-def _unit_end(text: str, v: int, b: int) -> int:
+def _unit_end(text: str, v: int, b: int) -> tuple[int, int]:
     """Where a reference opening the value at ``v`` ends (``v`` if none):
     ``$(…)`` and ``${…}`` balanced, ``{{…}}`` and a back-quoted run to
-    their close."""
+    their close; and how far the search read, to be charged."""
     for opener, closer in _UNIT_OPEN.items():
         if text.startswith(opener, v):
             break
     else:
-        return v
+        return v, v
     b = min(b, v + SPAN_MAX)
     if closer in ")}" and len(opener) == 2:
-        depth, k = 0, v + 1
-        while k < b:
-            c = text[k]
-            if c == opener[1]:
-                depth += 1
-            elif c == closer:
+        depth = 0
+        for m in _UNIT_BRACKET[closer].finditer(text, v + 1, b):
+            if m.group() == closer:
                 depth -= 1
                 if depth == 0:
-                    return k + 1
-            k += 1
-        return v
+                    return m.end(), m.end()
+            else:
+                depth += 1
+        return v, b
     end = text.find(closer, v + len(opener), b)
-    return v if end < 0 else end + len(closer)
+    return (v, b) if end < 0 else (end + len(closer), end + len(closer))
 
 
 def _closing_quote(text: str, quote: str, v: int, b: int) -> int:

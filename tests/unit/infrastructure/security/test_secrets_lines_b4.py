@@ -103,6 +103,16 @@ def test_an_index_names_an_item_of_its_key():
     assert _values(text) == ["Hunter2a", "Hunter2b", "Hunter2c"]
 
 
+def test_a_name_pair_ending_the_text_has_no_value():
+    assert _values("the pw is here name=") == []
+
+
+def test_a_node_property_is_yaml_s_only():
+    # After `=` a leading `!` or `&` is the value's; after `:` it is a tag.
+    assert _values("DB_PASSWORD=!Winter2026 rotated") == ["!Winter2026 rotated"]
+    assert _values("password: !!str hunter2abc") == ["hunter2abc"]
+
+
 def test_a_kubectl_file_flag_pair_names_a_file():
     assert (
         _values("kubectl create secret generic x --from-file=password=./pw.txt") == []
@@ -275,6 +285,8 @@ _HOSTILE = [
     "x.password:" * 20_000,
     "GRANT x " * 20_000,
     "<a name='password' " * 20_000,
+    "a=password:b: v " * 20_000,
+    "pw=${a " * 5_000,
 ]
 
 
