@@ -137,6 +137,11 @@ def atoms_in_readers(engine: Engine) -> list[Failure]:
 
 # ------------------------------------------------------------------ ownership invariance
 _BREAKERS = tuple(f"{c}Brk9xQ" for c in "@%&*!|>{[\"'`") + ("Brk: 9xQ",)
+#: The breakers that open a quote they never close: a raw one turns every
+#: line after it into the string's text, which no bounded second parse
+#: undoes (B4's named limit N3).
+QUOTE_BREAKERS = tuple(b for b in _BREAKERS if b[0] in "\"'`")
+OTHER_BREAKERS = tuple(b for b in _BREAKERS if b not in QUOTE_BREAKERS)
 
 
 _OPENS_NEXT = (":", "\\", "|", ">", "|-", ">-", "|+", ">+", ",", "[", "{", "(")
@@ -239,11 +244,13 @@ def ownership_redacted_neighbour(engine: Engine, cases) -> list[Failure]:
     return _ownership(engine, cases, pairs, "ownership_redacted_neighbour")
 
 
-def ownership_breaking_neighbour(engine: Engine, cases) -> list[Failure]:
+def ownership_breaking_neighbour(
+    engine: Engine, cases, breakers: tuple[str, ...] = _BREAKERS
+) -> list[Failure]:
     def pairs(indent: str) -> list[tuple[str, str]]:
         return [
             (f"{indent}password: {b}", f"{indent}password: {mark('PASSWORD', b)}")
-            for b in _BREAKERS
+            for b in breakers
             for mark in STYLES.values()
         ]
 
@@ -545,21 +552,12 @@ def cap_stable(engine: Engine, cases) -> list[Failure]:
 
 
 # ------------------------------------------------------------------ gate
-#: The limit that excuses a row from idempotency until B4 builds rule 3a.
-RULE_3A_LIMIT = "B4: rule 3a"
-
-
 def committed_row_failures(engine: Engine, prop: str) -> list[Failure]:
-    """``prop`` over every committed row but those tagged for rule 3a (stage
-    B3's gate pins them as the only rows it excuses)."""
+    """``prop`` over every committed row (rule 3a's rows included since B4
+    built it)."""
     from tests.eval.redaction_acceptance import rowset
 
-    cases = [
-        (r.id, r.text)
-        for r in rowset.load()
-        if r.text
-        and not (r.tag and str(r.tag.get("limit", "")).startswith(RULE_3A_LIMIT))
-    ]
+    cases = [(r.id, r.text) for r in rowset.load() if r.text]
     return run(engine, cases, {prop})
 
 

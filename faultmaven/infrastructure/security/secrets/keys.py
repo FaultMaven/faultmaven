@@ -117,6 +117,7 @@ NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
         ("page", "token"),
         ("continuation", "token"),
         ("using", "password"),
+        ("reset", "password"),
         ("input", "token"),
         ("output", "token"),
     }

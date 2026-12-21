@@ -131,6 +131,30 @@ PLAN7: dict[str, Shape] = {
         64,
     ),
     "marks-run": (lambda n: "password: " + "[REDACTED]" * n + "x\n", 64),
+    # Stage B4's line reader: a pair, statement, tag or reference per few
+    # characters of one line; short triggered lines; rule 3a's culprits.
+    "ln-sql-heads": (lambda n: "SELECT " * n + "\n", 64),
+    "ln-unclosed-units": (lambda n: "a=${" * n + "\n", 64),
+    "ln-unclosed-lists": (lambda n: "password: [" * n + "\n", 64),
+    "ln-open-tags": (lambda n: "<password>" * n + "\n", 64),
+    "ln-open-quotes": (lambda n: 'password: "' * n + "\n", 64),
+    "ln-glued-keys": (lambda n: "x.password:" * n + "\n", 64),
+    "ln-grant-run": (lambda n: "GRANT x " * n + "\n", 64),
+    "ln-xml-attrs": (lambda n: "<a name='password' " * n + "\n", 64),
+    "ln-name-pairs": (lambda n: "name: DB_PASSWORD " * n + "\n", 64),
+    "ln-escaped-quotes": (lambda n: '"a=\\"' * n + "\n", 64),
+    "ln-short-triggered": (lambda n: "<password>a\n" * n, 64),
+    "ln-short-keyed": (lambda n: "pw=x\n" * n, 64),
+    "ln-next-line-values": (lambda n: "password:\n  x\n" * n, 64),
+    "ln-dml-binds": (lambda n: "UPDATE t SET password = ? WHERE id = ?\n" * n, 32),
+    "ln-rule3a-breakers": (lambda n: "a:\n" + "  password: @x\n" * n, 32),
+    "ln-json-rule3a": (
+        lambda n: "".join(
+            f'{{"u": "postgres://u:p"s@h/db", "password": "x{i}"}}\n' for i in range(n)
+        ),
+        32,
+    ),
+    "ln-comments-in-block": (lambda n: "db:\n" + "  # password: x\n  k: v\n" * n, 32),
     # The cap's per-step cost (B1 review F4): many spans on one line, each
     # making a gap; short records; marks alone, which are charged nothing.
     "spans-dense-line": (lambda n: "10.1.2.3 " * n, 64),

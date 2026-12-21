@@ -97,7 +97,7 @@ TRIGGER_STEPS = len(READERS) + 1 + SCAN_STEPS
 #: realistic text in the acceptance set (``large.py``, 1 MB), re-derived at
 #: each build stage as readers are added and fixed at B5 (plan 7 §3 BD).
 #: ``test_secrets_single_pass_b1.py`` recomputes it.
-CAP = 1_266_288_980
+CAP = 1_380_465_600
 
 
 @dataclass(frozen=True, slots=True)
@@ -381,11 +381,14 @@ class _Pass:
     def _flat(self, content: str, budget: int):
         """The shapes and the line reader over ``content``, a text of its
         own, with no structure reader: rule 3a's culprit read. Its spans
-        (withheld runs among them) and steps."""
+        (withheld runs among them) and steps: past ``budget`` when the read
+        stopped at it, so the caller fails closed (a read cut short would
+        charge a capped pass less than the read it skipped, rule 5)."""
         one = _Pass(content, max(budget, 0), self.depth + 1, True, regions=False)
         spans = [(a, -nb, kind) for a, nb, _p, kind in one.found]
         spans += [(s.start, s.end, s.type) for s in one.withheld()]
-        return spans, one.used
+        stopped = one.stopped < len(one.records)
+        return spans, (max(budget, 0) + 1 if stopped else one.used)
 
     def regions(self) -> list[tuple[int, int, int, str]]:
         """The region spans of the regions starting before the record the

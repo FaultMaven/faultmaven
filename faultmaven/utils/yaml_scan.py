@@ -21,7 +21,12 @@ class UnboundedYaml(yaml.YAMLError):
 
 
 class YamlAliasFound(UnboundedYaml):
-    """An anchor or alias."""
+    """An anchor or alias, at ``problem_mark`` (its event's start), as a
+    parse error is marked."""
+
+    def __init__(self, mark: Any = None) -> None:
+        super().__init__("an anchor or alias")
+        self.problem_mark = mark
 
 
 class YamlTooDeep(UnboundedYaml):
@@ -35,7 +40,7 @@ def guarded_events(text: str, max_depth: int) -> Iterator[yaml.Event]:
     depth = 0
     for event in yaml.parse(text, Loader=SAFE_LOADER):
         if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-            raise YamlAliasFound
+            raise YamlAliasFound(event.start_mark)
         if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
             depth += 1
             if depth > max_depth:

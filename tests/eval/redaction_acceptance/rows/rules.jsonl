@@ -605,6 +605,6 @@
 {"kind": "key", "key": "failed_login_password_attempts", "type": null, "query": false, "source": ["corpus:C-1980neg-234"], "why": "B4: `attempts` after a secret word names a count (descriptor)", "tag": null}
 {"kind": "key", "key": "input_token", "type": null, "query": false, "source": ["corpus:C-1980neg-90"], "why": "B4: `input`/`output` before `token` name an LLM count in this domain", "tag": null}
 {"kind": "key", "key": "output_token", "type": null, "query": false, "source": ["corpus:C-1980neg-90"], "why": "B4: `input`/`output` before `token` name an LLM count in this domain", "tag": null}
-{"kind": "value", "key": "password", "value": "./password.txt", "sql": false, "query": false, "secret": false, "form": "path", "why": "B4: a relative path under any key (`--from-file=password=./password.txt`, I-over-3277-8)", "tag": null}
 {"kind": "key", "key": "using password", "type": null, "query": false, "source": ["corpus:C-corpus-65", "corpus:C-1980neg-192"], "why": "B4: MySQL's `(using password: YES)` says whether a password was used", "tag": null}
+{"kind": "key", "key": "reset_password", "type": null, "query": false, "source": ["corpus:C-1980neg-92"], "why": "B4 (Fable round 2, B.4): a reset flag names an action on a password, not one", "tag": null}
 {"kind": "key", "key": "api key", "type": "API_KEY", "query": false, "source": ["b4"], "why": "B4: the line reader reads the word one blank before a key with it", "tag": null}

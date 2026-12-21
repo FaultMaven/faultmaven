@@ -142,26 +142,45 @@ def yaml_share(texts: Iterable[str]) -> dict:
     )
 
 
-#: Rows whose breaking neighbour changes what is owned, by id. A parse error
-#: leaves the rest of its run to the line reader, so the raw and the redacted
-#: neighbour split the run differently: D17's class, which B4's bounded second
-#: parse closes, and B4's gate runs the property at zero.
+#: Rows whose breaking neighbour changes what is owned, by id and named
+#: limit, one ``<limit> <id>`` a line: N3, a breaker opening a quote it never
+#: closes (``properties.QUOTE_BREAKERS``), and N6, a tag on a key's line
+#: above a block it is the node property of. Every other breaker is held to
+#: zero: rule 3a (B4) stands a breaking value in.
 BREAKING_NEIGHBOUR = (
-    pathlib.Path(__file__).parent / "rows" / "breaking_neighbour_b3.txt"
+    pathlib.Path(__file__).parent / "rows" / "breaking_neighbour_b4.txt"
 )
 #: The property takes minutes over every committed row; the gate runs it in
 #: shards, two to a test file, since CI schedules whole files to workers.
 SHARDS = 8
 
 
-def breaking_neighbour_shard(engine, shard: int) -> tuple[set[str], set[str]]:
-    """(failing ids, pinned ids) over every ``SHARDS``-th committed case."""
+def breaking_neighbour_pins() -> dict[str, set[str]]:
+    """The pinned ids, by limit."""
+    out: dict[str, set[str]] = {"N3": set(), "N6": set()}
+    for line in BREAKING_NEIGHBOUR.read_text().splitlines():
+        if line and not line.startswith("#"):
+            limit, rid = line.split()
+            out[limit].add(rid)
+    return out
+
+
+def breaking_neighbour_shard(engine, shard: int) -> dict[str, tuple[set, set]]:
+    """Over every ``SHARDS``-th committed case: for the quote breakers (N3)
+    and every other breaker (N6's pins), the failing ids and the pinned."""
     from tests.eval.redaction_acceptance import properties, rowset
 
     cases = [(r.id, r.text) for r in rowset.load() if r.text][shard::SHARDS]
-    failing = properties.run(engine, cases, {"ownership_breaking_neighbour"})
-    pinned = set(BREAKING_NEIGHBOUR.read_text().split())
-    return {f[1] for f in failing}, pinned & {c[0] for c in cases}
+    ids = {c[0] for c in cases}
+    pins = breaking_neighbour_pins()
+    out = {}
+    for limit, breakers in (
+        ("N3", properties.QUOTE_BREAKERS),
+        ("N6", properties.OTHER_BREAKERS),
+    ):
+        failing = properties.ownership_breaking_neighbour(engine, cases, breakers)
+        out[limit] = ({f[1] for f in failing}, pins[limit] & ids)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:

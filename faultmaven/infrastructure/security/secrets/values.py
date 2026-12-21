@@ -77,8 +77,6 @@ SQL_BIND_FORMS: dict[str, str] = {
 EMPTY = re.compile(r"\[\s*\]|\{\s*\}")
 #: A path: what a path-guarded key's value starts with when it is one.
 PATH_START = re.compile(r"[/~]")
-#: A relative path, a path under any key (`--from-file=password=./pw.txt`).
-RELATIVE_PATH = re.compile(r"\.\.?/[\w.\-/]++")
 #: The quotes that may enclose a whole value; a back-quote pair is a quote
 #: too (Markdown code in a chat turn), so ``\`hunter2\``` is judged inside.
 QUOTES = ('"', "'", "`")
@@ -111,8 +109,6 @@ def exempt(value: str, *, path_guard: bool = False, sql: bool = False) -> bool:
     if REFERENCE.fullmatch(v) or LITERAL.fullmatch(v):
         return True
     if sql and SQL_BIND.fullmatch(v):
-        return True
-    if RELATIVE_PATH.fullmatch(v):
         return True
     return path_guard and PATH_START.match(v) is not None
 

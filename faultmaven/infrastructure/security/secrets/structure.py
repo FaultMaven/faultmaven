@@ -9,20 +9,24 @@ find the same regions. Lines are taken in order:
   or blank line after it. A run holding a key or a list item (``_OPENS``)
   is composed: by libyaml only (D11), behind the whole
   ``refuse_unbounded_yaml`` guard (no anchor or alias, nesting at most
-  ``MAX_DEPTH``); a refused run is left whole. A run is read only where a
-  region in it can yield (q5, ``_yields``): a run whose stand-in holds no
-  word the line reader or the key rule reads, and no escape, is neither
-  composed nor searched for JSON, on every pass alike.
+  ``MAX_DEPTH``); a refused run is left whole, but for an anchor or alias,
+  which takes rule 3a as an error does (a secret key's value written
+  ``&Brk9xQ`` is stood in). A run is read only where a region in it can
+  yield (q5, ``_yields``): a run whose stand-in holds no word the line
+  reader or the key rule reads, and no escape, is neither composed nor
+  searched for JSON, on every pass alike.
 - On an error, rule 3a (D17, ``_stood_in``): every reader but these (the
   shapes and the line reader, ``flat``) reads the line holding each of the
   error's marks and the line before it, as a text of its own; each value it
   finds holding a mark (``start <= mark < end``) is stood in as a written
   mark is, and the run composed again, while each failure gives a new value
-  (``STAND_IN_ROUNDS`` at most; past that the run is withheld). Failing
-  that, at line k the lines before k are composed once more, line k is
-  left, and the lines after k are composed as blocks, each once, a block
-  ending before a line no more indented than the run's first or less
-  indented than its own first: each line is composed at most three times.
+  (``STAND_IN_ROUNDS`` at most; past that the pass is withheld from the
+  run's first line on). Failing that, on the text as stood in (the values
+  stood in stay spans), at line k the lines before k are composed once
+  more, line k is left, and the lines after k are composed as blocks, each
+  once, a block ending before a line no more indented than the run's first
+  or less indented than its own first: each line is composed at most three
+  times.
 - Every other stretch of lines, and every line no YAML region took, is
   searched for JSON: at each ``JSON_START``, one value is parsed with each
   position's result kept, so no position is parsed twice. A mapping with a
@@ -80,7 +84,12 @@ import yaml
 from faultmaven.infrastructure.security.secrets import keys, marks, values
 from faultmaven.infrastructure.security.secrets import lines as line_reader
 from faultmaven.infrastructure.security.secrets.keys import Key, key_info, words
-from faultmaven.utils.yaml_scan import UnboundedYaml, YamlTooDeep, guarded_events
+from faultmaven.utils.yaml_scan import (
+    UnboundedYaml,
+    YamlAliasFound,
+    YamlTooDeep,
+    guarded_events,
+)
 
 #: YAML regions only through libyaml (D11): without it, YAML is left to the
 #: line reader.
@@ -174,8 +183,10 @@ DESCENT_STEPS = 16_384
 #: character), and its read beyond the line reader's own charge.
 LEND_TEST_STEPS = 1
 LEND_STEPS = 512
-#: Rule 3a's compositions of one run with values stood in, at most.
+#: Rule 3a's compositions of one run with values stood in, at most, and the
+#: longest culprit lines it reads (past it, the run is split as at B3).
 STAND_IN_ROUNDS = 4
+CULPRIT_MAX = 8192
 #: The type of a span the pass withholds: never a value rule 3a stands in.
 WITHHELD = "WITHHELD"
 #: Steps an atom-free character costs the yield test (``Regions._yields``).
@@ -548,6 +559,18 @@ class Regions:
         #: The extents of the regions that stand: every byte in one is read
         #: by the tree walker, but those it lends to the line reader.
         self.owned: list[tuple[int, int]] = []
+        self._low_of: Optional[str] = None  # ``may_read``'s lower-cased stand-in
+        self._low = ""
+        #: Rule 3a's reads of line ranges, kept (``_culprits``).
+        self.culprit_reads: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
+
+    def may_read(self, a: int, b: int) -> bool:
+        """``lines.may_read`` of the stand-in's ``[a, b)``, searched in the
+        stand-in lower-cased once (the trigger words have no look-around, so
+        a bounded search is the slice's)."""
+        if self._low_of is not self.stand:
+            self._low, self._low_of = keys.lower(self.stand), self.stand
+        return _LEND_TRIGGER.search(self._low, a, b) is not None
 
     def allow(self, pos: int, extra: int = 0) -> int:
         """Steps left at ``pos`` after ``extra`` more."""
@@ -681,7 +704,9 @@ class Regions:
         search goes on."""
         lines, stand = self.lines, self.stand
         a, b = lines[k]
-        if _FLOW_WORTH.search(stand, a, b) and not self._yaml(k, k + 1):
+        # A line that cannot yield alone may still open a collection that
+        # can: it is tried over its lines.
+        if _FLOW_WORTH.search(stand, a, b) and not self._yaml(k, k + 1, idle=[k]):
             return b
         if k < self.flowed:
             return at
@@ -703,13 +728,14 @@ class Regions:
             work -= scanner.reach - start - self._free(start, scanner.reach)
         return JSON_ATTEMPT_STEPS + JSON_STEPS * max(work, 0)
 
-    def _yaml(self, i: int, j: int) -> list[int]:
+    def _yaml(self, i: int, j: int, idle: Optional[list[int]] = None) -> list[int]:
         """Compose lines ``[i, j)``; on an error at line k, the lines before
         k are composed once more, line k is left, and the lines after it are
         composed as blocks, each once, a block ending before a line no more
         indented than line ``i`` or less indented than its own first: each
         line is composed at most three times.
-        Returns the lines no region took."""
+        Returns the lines no region took; ``idle`` (none) when nothing in
+        the lines can yield."""
         if not LIBYAML:
             return list(range(i, j))
         lines, stand = self.lines, self.stand
@@ -718,35 +744,44 @@ class Regions:
             # Nothing in the run can yield: neither composed nor searched for
             # JSON, on any pass (rule 5: a pass where a shape stood in the
             # only trigger reads no more than one where it did not).
-            return []
+            return [] if idle is None else idle
         try:
             docs = self._compose(a, b)
-        except UnboundedYaml:
-            return list(range(i, j))
-        except yaml.YAMLError as err:
-            if self._stood_in(i, j, err):
-                return []
-            mark = getattr(err, "problem_mark", None) or getattr(
-                err, "context_mark", None
-            )
-            bad = _line_of(lines, a + mark.index, i) if mark is not None else j - 1
-            bad = min(max(bad, i), j - 1)
-            left = self._once(i, bad) if bad > i else []
-            left.append(bad)
-            base = _indent(stand, *lines[i])
-            k = bad + 1
-            while k < j:
-                m, own = k + 1, _indent(stand, *lines[k])
-                while m < j and (
-                    _BLANK.match(stand, *lines[m])
-                    or base < _indent(stand, *lines[m]) >= own
-                ):
-                    m += 1
-                left.extend(self._once(k, m))
-                k = m
+        except UnboundedYaml as refused:
+            # An anchor or alias is refused (an alias bomb), but one a key the
+            # line reader reads holds as its value (`password: &Brk9xQ`) is a
+            # value: rule 3a stands it in, as it does a breaking value.
+            if not isinstance(refused, YamlAliasFound):
+                return list(range(i, j))
+            first: yaml.YAMLError = refused
+        except yaml.YAMLError as broken:
+            first = broken
+        else:
+            left: list[int] = []
+            self._composed(a, b, docs, i, j, left)
             return left
-        left: list[int] = []
-        self._composed(a, b, docs, i, j, left)
+        err = self._stood_in(i, j, first)
+        if err is None:
+            return []
+        if isinstance(err, UnboundedYaml):
+            return list(range(i, j))  # refused still: the run is left whole
+        stand = self.stand  # the split reads the text as stood in
+        mark = getattr(err, "problem_mark", None) or getattr(err, "context_mark", None)
+        bad = _line_of(lines, a + mark.index, i) if mark is not None else j - 1
+        bad = min(max(bad, i), j - 1)
+        left = self._once(i, bad) if bad > i else []
+        left.append(bad)
+        base = _indent(stand, *lines[i])
+        k = bad + 1
+        while k < j:
+            m, own = k + 1, _indent(stand, *lines[k])
+            while m < j and (
+                _BLANK.match(stand, *lines[m])
+                or base < _indent(stand, *lines[m]) >= own
+            ):
+                m += 1
+            left.extend(self._once(k, m))
+            k = m
         return left
 
     def _culprits(self, lo: int, hi: int, at: list[int]) -> list[tuple[int, int, str]]:
@@ -754,15 +789,22 @@ class Regions:
         over ``text[lo:hi]`` read as a text of its own, those holding a
         position of ``at`` (``start <= p < end``) and no written mark,
         charged as the reading they are."""
-        found, steps = self.flat(self.text[lo:hi], self.allow(lo))
-        self._add(lo, lo, [], steps)
+        if hi - lo > CULPRIT_MAX:
+            return []  # rule 3a reads config-shaped lines, not a megabyte line
+        found = self.culprit_reads.get((lo, hi))
+        if found is None:  # each line range is read once, however many fail
+            allowed = self.allow(lo)
+            got, steps = self.flat(self.text[lo:hi], allowed)
+            if steps > allowed:
+                raise _Spent(lo)  # the read stopped at the budget: fail closed
+            self._add(lo, lo, [], steps)
+            found = [(lo + x, lo + y, kind) for x, y, kind in got if kind != WITHHELD]
+            self.culprit_reads[(lo, hi)] = found
         return sorted(
             {
-                (lo + x, lo + y, kind)
+                (x, y, kind)
                 for x, y, kind in found
-                if kind != WITHHELD
-                and any(lo + x <= p < lo + y for p in at)
-                and not self.index.holds(lo + x, lo + y)
+                if any(x <= p < y for p in at) and not self.index.holds(x, y)
             }
         )
 
@@ -775,18 +817,26 @@ class Regions:
         self.atoms = sorted(set(self.atoms) | {(x, y) for x, y, _ in new})
         self.index = marks.AtomIndex(self.atoms)
 
-    def _stood_in(self, i: int, j: int, err: yaml.YAMLError) -> bool:
+    def _stood_in(
+        self, i: int, j: int, err: yaml.YAMLError
+    ) -> Optional[yaml.YAMLError]:
         """Rule 3a (D17): the lines ``[i, j)`` failed to compose. Every
         reader reads the line holding each of the error's marks and the line
         before it (``_culprits``); each value it finds holding a mark is
         stood in, as a written mark is, and the lines composed again;
-        repeated while each failure gives a new value, at most
-        ``STAND_IN_ROUNDS`` times (past that the run is withheld). When a
-        composition succeeds it is the region, the stood-in values its
-        spans; else False."""
+        repeated while each failure gives a new value. When a composition
+        succeeds it is the region, the stood-in values its spans, and None
+        is returned. When a failure gives no new value, the values stood in
+        so far are spans and stay stood in, and the last error is returned:
+        the run is split there, as at B3, on the text as stood in (pass 2
+        reads it so). Past ``STAND_IN_ROUNDS`` the pass fails closed as one
+        past its budget does: from the run's first line to the text's end
+        is withheld. A last error that is a refusal (an anchor or alias no
+        value holds) leaves the run whole, so nothing stays stood in."""
         lines, a, b = self.lines, self.lines[i][0], self.lines[j - 1][1]
         saved = self.stand, self.index, self.atoms
         held: list[tuple[int, int, str]] = []
+        first = err
         try:
             for _ in range(STAND_IN_ROUNDS):
                 at = [
@@ -809,21 +859,27 @@ class Regions:
                 for lo, hi in _stretches(culprit):  # adjacent lines read together
                     new.extend(self._culprits(lines[lo][0], lines[hi - 1][1], at))
                 if not new:
-                    return False
+                    if held and not isinstance(err, UnboundedYaml):
+                        self._add(a, a, list(held), 0)
+                        saved = self.stand, self.index, self.atoms
+                    return err
                 held.extend(new)
                 self._stand(new)
                 try:
                     docs = self._compose(a, b)
+                except YamlAliasFound as again:
+                    err = again  # another anchor: its own round
+                    continue
                 except UnboundedYaml:
-                    return False
+                    return first
                 except yaml.YAMLError as again:
                     err = again
                     continue
                 if not any(not isinstance(n, Scalar) for n in docs):
-                    return False
+                    return first
                 self.owned.append((a, b))
                 self._region(a, b, docs, 0, comments=True, held=held)
-                return True
+                return None
             raise _Spent(a)  # fails closed: every round broke anew
         finally:
             self.stand, self.index, self.atoms = saved
@@ -842,7 +898,7 @@ class Regions:
             for _ in range(STAND_IN_ROUNDS):
                 k = _line_of(lines, stop, 0)
                 first = k - 1 if k and lines[k - 1][1] >= start else k
-                new = self._culprits(max(lines[first][0], start), lines[k][1], [stop])
+                new = self._culprits(lines[first][0], lines[k][1], [stop])
                 if not new:
                     return None
                 held.extend(new)
@@ -1047,6 +1103,12 @@ def _indent(text: str, a: int, b: int) -> int:
     return len(text[a:b]) - len(text[a:b].lstrip(" \t"))
 
 
+#: The line reader's trigger words (``Regions.may_read``).
+_LEND_TRIGGER = re.compile(
+    "|".join([keys.trigger_pattern(), *map(re.escape, line_reader.EXTRA_TRIGGERS)])
+)
+
+
 #: Where a YAML comment may start: `#` at a line start or after a blank.
 _HASH = re.compile(r"(?:^|(?<=[ \t]))#", re.MULTILINE)
 
@@ -1229,7 +1291,7 @@ class _Walker:
         scalar's content or a comment), when its stand-in holds a word that
         can make it find a span."""
         self.charge(LEND_TEST_STEPS * self.r.index.free(a, b))
-        if not line_reader.may_read(keys.lower(self.r.stand[a:b])):
+        if not self.r.may_read(a, b):
             return
         content = self.r.text[a:b]
         found, steps = line_reader.read_text(content, marks.atoms(content))
