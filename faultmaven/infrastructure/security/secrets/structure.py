@@ -571,8 +571,25 @@ class Regions:
         stand-in lower-cased once (the trigger words have no look-around, so
         a bounded search is the slice's)."""
         if self._low_of is not self.stand:
-            self._low, self._low_of = keys.lower(self.stand), self.stand
-        return _LEND_TRIGGER.search(self._low, a, b) is not None
+            # (e) Every trigger word's every place, found once per stand-in.
+            low = self._low = keys.lower(self.stand)
+            self._low_of = self.stand
+            occ = []
+            for w in _LEND_WORDS:
+                n, at = len(w), low.find(w)
+                while at >= 0:
+                    occ.append((at, at + n))
+                    at = low.find(w, at + 1)
+            occ.sort()
+            self._occ_starts = [x for x, _ in occ]
+            self._occ_ends = [y for _, y in occ]
+        starts = self._occ_starts
+        i = bisect.bisect_left(starts, a)
+        while i < len(starts) and starts[i] < b:
+            if self._occ_ends[i] <= b:
+                return True
+            i += 1
+        return False
 
     def allow(self, pos: int, extra: int = 0) -> int:
         """Steps left at ``pos`` after ``extra`` more."""
@@ -1121,9 +1138,7 @@ def _indent(text: str, a: int, b: int) -> int:
 
 
 #: The line reader's trigger words (``Regions.may_read``).
-_LEND_TRIGGER = re.compile(
-    "|".join([keys.trigger_pattern(), *map(re.escape, line_reader.EXTRA_TRIGGERS)])
-)
+_LEND_WORDS = keys.TRIGGER_WORDS + line_reader.EXTRA_TRIGGERS
 
 
 #: Where a YAML comment may start: `#` at a line start or after a blank.
@@ -1311,6 +1326,11 @@ class _Walker:
         if not self.r.may_read(a, b):
             return
         content = self.r.text[a:b]
+        if content and "<" not in content and "[" not in content:
+            skipped = line_reader.cannot_yield(content)
+            if skipped:
+                self.charge(LEND_STEPS + skipped)
+                return
         found, steps = line_reader.read_text(content, marks.atoms(content))
         self.charge(LEND_STEPS + steps)
         self.spans.extend((a + s, a + e, kind) for s, e, kind in found)

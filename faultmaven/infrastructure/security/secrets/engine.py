@@ -64,9 +64,7 @@ from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 LINE = Shape(
     "LINE",
     re.compile("(?!)"),
-    re.compile(
-        "|".join([keys.trigger_pattern(), *map(re.escape, lines.EXTRA_TRIGGERS)])
-    ),
+    keys.TRIGGER_WORDS + lines.EXTRA_TRIGGERS,
     window="line",
 )
 #: Every shape reader, in priority order; a pass reads a record with these,

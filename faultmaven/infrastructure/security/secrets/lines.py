@@ -106,7 +106,10 @@ _AFTER_RUN = re.compile(
     r"""(?: [\w.\-/@$]++)?(?:\[[^\]\n]{0,120}+\]|#\d{1,9}+)?"""
     r"""(?:\\?["'`\]]){0,2}+[ \t]*+[:=>]"""
 )
-_QUOTED_TAIL = re.compile(r"""[^"'\n]{0,120}+\\?["'][ \t]*+[:=>]""")
+#: A YAML key written as one run (``_YAML_RUN``) that holds the trigger's
+#: word, or follows it by one blank (a phrase key): a run ending in `:`.
+_YAML_TAIL = re.compile(r"(?:[^ \t\n]{2,}+| [^ \t\n]++)(?<=:)")
+_QUOTED_TAIL = re.compile(r"""(?:[^"\n]{0,120}+"|[^'\n]{0,120}+')[ \t]*+[:=>]""")
 #: Flags whose `key=path` value names a file holding the key (kubectl).
 _FILE_FLAGS = ("--from-file=", "--from-env-file=")
 #: A YAML key written as one non-blank run: ``_pairs``.
@@ -137,7 +140,11 @@ NAME_KEYS = ("name",)
 #: A SQL word starts a word, as every ``SQL`` and ``DML`` statement does.
 _SQL_WORD = r"(?<![\w$])(?:" + "|".join(SQL_HINTS) + ")"
 _SQL_HINT = re.compile(_SQL_WORD)
-_HINT = re.compile("|".join([_SQL_WORD, *NAME_KEYS, r"[(<]"]))
+_SETTER_WORDS = ("setenv", "putenv", "setenvironmentvariable", "setdefault")
+_HINT = re.compile("|".join([_SQL_WORD, *NAME_KEYS, *_SETTER_WORDS, "<"]))
+#: (a) A trigger's key read where it stands: the separator ``KEYSEP`` takes.
+_KEY_CHAR_EXTRA = "_.-/@$"
+_NONBLANK = re.compile(r"[^ \t\n]*+")
 #: A test runner's verdict (`--- PASS: TestLogin`), not a password key, as in
 #: a structure region (``structure.VERDICT``).
 VERDICT = "PASS"
@@ -381,6 +388,13 @@ class Lines:
         it, is a function of its text: its spans and steps are kept by text
         (``MEMO_LINES`` lines of at most ``MEMO_LENGTH``) and a repeat is
         given them, charged the same steps, without being read again."""
+        if a < b and self._block_after(a) == a:
+            # (c1) A line every byte of which is blocked (a region owns it)
+            # gives nothing: no key, head or tag on it is this reader's.
+            i = bisect.bisect_right(self.starts, a)
+            if self.blocked[i - 1][1] >= b:
+                self.steps += LINE_STEPS
+                return
         key = self.text[a:b]
         memo = len(key) <= MEMO_LENGTH and not self._blocked(a, b)
         if memo:
@@ -481,19 +495,25 @@ class Lines:
         it skips, so it moves no step."""
         text = self.text
         low = self._low()
-        for m in _HINT.finditer(low, a, b):
-            if m.group() != "<" or not self._blocked(m.start(), m.end()):
-                return True  # a `<` a mark holds opens no tag (rule 5)
-        run_end, run_ok = -1, False
-        for m in _LINE_TRIGGER.finditer(low, a, b):
-            x, y = m.start(), m.end()
-            if self._blocked(x, y):
-                continue
-            if y > run_end:
-                run_end = _KEY_RUN.match(text, y, b).end()
-                run_ok = _AFTER_RUN.match(text, run_end, b) is not None
-            if run_ok or _QUOTED_TAIL.match(text, y, b):
+        # (c1') Only the bytes no mark or region holds are searched: a word
+        # or `<` on a blocked byte starts no form of this reader's.
+        runs = ((a, b),) if self._block_after(a) >= b else self._runs(a, b)
+        for x0, y0 in runs:
+            if _HINT.search(low, x0, y0) is not None:
                 return True
+        run_end, run_ok = -1, False
+        for x0, y0 in runs:
+            for m in _LINE_TRIGGER.finditer(low, x0, y0):
+                x, y = m.start(), m.end()
+                if y > run_end:
+                    run_end = _KEY_RUN.match(text, y, b).end()
+                    run_ok = _AFTER_RUN.match(text, run_end, b) is not None
+                if _QUOTED_TAIL.match(text, y, b):
+                    return True
+                if (run_ok or _YAML_TAIL.match(text, run_end, b)) and _keyed(
+                    text, a, x, run_end, b
+                ):
+                    return True
         return False
 
     def _pairs(self, a: int, b: int) -> list[_Pair]:
@@ -785,6 +805,8 @@ class Lines:
         for i, p in enumerate(pairs):
             if p.key.lower() not in NAME_KEYS:
                 continue
+            if p.value_start >= b:
+                continue  # (crash fix) `name:` at the text's end names nothing
             got = self._extent(p.value_start, b, key_starts, i, False)
             if got is None:
                 continue
@@ -1119,3 +1141,90 @@ def read_text(text: str, blocked: list[tuple[int, int]]) -> tuple[list, int]:
     lines = Lines(text, blocked)
     lines.read(0, len(text))
     return lines.spans, lines.steps
+
+
+def cannot_yield(content: str) -> int:
+    """(b) For a text holding no written mark: 0 when a line of it may give
+    a span (``Lines._may_yield``), else the steps ``read_text`` charges for
+    reading it (every line skipped by the pre-check)."""
+    low = keys.lower(content)
+    if _HINT.search(low) is not None:
+        return 0
+    n = len(content)
+    run_end, run_ok = -1, False
+    la, lb = 0, -1  # the line holding the trigger
+    for m in _LINE_TRIGGER.finditer(low):
+        x, y = m.start(), m.end()
+        if x > lb:
+            la = content.rfind("\n", 0, x) + 1
+            lb = content.find("\n", y)
+            lb = n if lb < 0 else lb
+            run_end = -1
+        if y > run_end:
+            run_end = _KEY_RUN.match(content, y, lb).end()
+            run_ok = _AFTER_RUN.match(content, run_end, lb) is not None
+        if _QUOTED_TAIL.match(content, y, lb):
+            return 0
+        if (run_ok or _YAML_TAIL.match(content, run_end, lb)) and _keyed(
+            content, la, x, run_end, lb
+        ):
+            return 0
+    breaks = content.count("\n")
+    lines = breaks + (0 if content.endswith("\n") else 1)
+    return LINE_STEPS * lines + CHAR_STEPS * (n - breaks)
+
+
+def _keyed(text: str, a: int, x: int, run_end: int, b: int) -> bool:
+    """(a) Whether the trigger at ``x``, whose key characters run to
+    ``run_end``, may stand in a key the key rule reads, or be the word a
+    phrase key starts with. False only where every pair that could hold it
+    is known here and none names a secret: the run starts the line or
+    follows a blank; no YAML key written as one run holds it; no key
+    follows it by one blank; and the plain key at the run, with its
+    subscript or index and the word before it, names nothing or has no
+    separator."""
+    s = x
+    while s > a:
+        c = text[s - 1]
+        if c.isalnum() or c in _KEY_CHAR_EXTRA:
+            s -= 1
+        else:
+            break
+    if s > a and text[s - 1] not in " \t":
+        return True  # glued to something before it: read in full
+    nb = _NONBLANK.match(text, run_end, b).end()
+    if nb - 1 > run_end and text[nb - 1] == ":" and _INNER_SEP.search(text, s, nb - 1):
+        return True  # a YAML key written as one run holds it
+    if (
+        text.startswith(" ", run_end)
+        and run_end + 1 < b
+        and text[run_end + 1] not in " \t"
+    ):
+        at = run_end + 1  # a key one blank on: the trigger's word may make a phrase
+        if KEYSEP.match(text, at, b) is not None:
+            return True
+        nb = _NONBLANK.match(text, at, b).end()
+        if text[nb - 1] == ":" and _INNER_SEP.search(text, at, nb - 1):
+            return True
+    m = KEYSEP.match(text, s, b)
+    if m is None:
+        # No pair at the run: `key:8080`, `key ==`, `key and`. A closing
+        # quote or bracket after it may end a longer key: read in full.
+        c = text[run_end : run_end + 1]
+        return c not in " \t" and _SEP_AT.match(text, run_end, b) is None
+    key = m.group("k")
+    if m.end("k") != run_end:
+        key = _subscript_word(key)  # a subscript or an index
+        if not text.startswith(key, s):
+            return key_info(key) is not None  # a subscript word: no phrase
+    if key_info(key) is not None:
+        return True
+    if s - a >= 2 and text[s - 1] == " ":
+        w = _WORD_BEFORE.search(text, max(a, s - 64), s)
+        if w is not None and not (w.start() > a and text[w.start() - 1].isalnum()):
+            return key_info(text[w.start() : s] + key) is not None
+    return False
+
+
+#: Blanks then one separator character: the plain tail of a key.
+_SEP_AT = re.compile(r"[ \t]*+[:=>]")

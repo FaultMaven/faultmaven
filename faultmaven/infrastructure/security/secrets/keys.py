@@ -169,7 +169,25 @@ def rebuild() -> None:
     global _TRIGGER, _GLUED, _PAIR_SECONDS
     triggers = set(WORDS) | set(WEAK) | set(GLUED_PAIRS) | set(QUERY)
     triggers |= {second for _, second in PAIRS} | {SECRET_ID[0]}
-    _TRIGGER = re.compile("|".join(sorted(map(re.escape, triggers))) or "(?!)")
+    # (d) A word another trigger starts is found by that trigger at the same
+    # place (the first alternative wins, and the shorter sorts first), so
+    # only the words no other starts are searched for, by first letter.
+    global TRIGGER_WORDS
+    TRIGGER_WORDS = tuple(
+        w
+        for w in sorted(triggers)
+        if not any(w != v and w.startswith(v) for v in triggers)
+    )
+    by_first: dict[str, list[str]] = {}
+    for w in TRIGGER_WORDS:
+        by_first.setdefault(w[0], []).append(re.escape(w[1:]))
+    _TRIGGER = re.compile(
+        "|".join(
+            re.escape(c) + (f"(?:{'|'.join(r)})" if len(r) > 1 else r[0])
+            for c, r in by_first.items()
+        )
+        or "(?!)"
+    )
     _GLUED = {}
     for table in (WORDS, GLUED_PAIRS):
         for word, kind in table.items():
@@ -182,6 +200,7 @@ def rebuild() -> None:
 
 _CACHE: dict[tuple[str, bool], Key | None] = {}
 _TRIGGER: re.Pattern[str]
+TRIGGER_WORDS: tuple[str, ...] = ()
 _GLUED: dict[int, dict[str, str]]
 _PAIR_SECONDS: dict[str, list[tuple[str, str]]]
 

@@ -126,6 +126,8 @@ class AtomIndex:
 
     def free(self, start: int, end: int) -> int:
         """The characters of ``[start, end)`` outside every atom."""
+        if not self.atoms:
+            return end - start
         lo, hi = self._between(start, end)
         if lo >= hi:
             return end - start
@@ -135,6 +137,8 @@ class AtomIndex:
 
     def holds(self, start: int, end: int) -> bool:
         """Whether an atom meets ``[start, end)``."""
+        if not self.atoms:
+            return False
         lo, hi = self._between(start, end)
         return lo < hi
 
