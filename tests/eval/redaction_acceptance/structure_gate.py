@@ -141,6 +141,28 @@ def yaml_share(texts: Iterable[str]) -> dict:
     )
 
 
+#: Rows whose breaking neighbour changes what is owned, by id. A parse error
+#: leaves the rest of its run to the line reader, so the raw and the redacted
+#: neighbour split the run differently: D17's class, which B4's bounded second
+#: parse closes, and B4's gate runs the property at zero.
+BREAKING_NEIGHBOUR = (
+    pathlib.Path(__file__).parent / "rows" / "breaking_neighbour_b3.txt"
+)
+#: The property takes minutes over every committed row; the gate runs it in
+#: shards, two to a test file, since CI schedules whole files to workers.
+SHARDS = 8
+
+
+def breaking_neighbour_shard(engine, shard: int) -> tuple[set[str], set[str]]:
+    """(failing ids, pinned ids) over every ``SHARDS``-th committed case."""
+    from tests.eval.redaction_acceptance import properties, rowset
+
+    cases = [(r.id, r.text) for r in rowset.load() if r.text][shard::SHARDS]
+    failing = properties.run(engine, cases, {"ownership_breaking_neighbour"})
+    pinned = set(BREAKING_NEIGHBOUR.read_text().split())
+    return {f[1] for f in failing}, pinned & {c[0] for c in cases}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--local", required=True, type=pathlib.Path)

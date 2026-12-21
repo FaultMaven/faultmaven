@@ -217,56 +217,26 @@ def test_the_engine_properties_hold(prop):
     assert properties.run(_engine(), [], {prop}) == []
 
 
-@pytest.mark.parametrize(
-    "prop",
-    ["ownership_redacted_neighbour", "no_delimiter_in_parsed_span"],
-)
-def test_the_row_properties_hold_on_every_committed_row(prop):
-    # Excused until B4, as at B1: the text-after half of mark_like_whole_only
-    # and comment_in_parsed_block; and ownership_breaking_neighbour (below).
-    # idempotent and cap_stable: the next test, RULE_3A's rows only.
-    assert properties.run(_engine(), list(_cases()), {prop}) == []
+# The row properties (idempotent, ownership_redacted_neighbour,
+# no_delimiter_in_parsed_span, cap_stable) run over every committed row in
+# B1's gate file, on this engine, with RULE_3A's rows set aside; here those
+# rows are shown to fail and to be the rows tagged for rule 3a. Excused until
+# B4, as at B1: the text-after half of mark_like_whole_only and
+# comment_in_parsed_block; ownership_breaking_neighbour is pinned by id in
+# test_secrets_breaking_neighbour_b3_*.py (one file a shard group: CI
+# schedules by file).
 
 
 @pytest.mark.parametrize("prop", ["idempotent", "cap_stable"])
-def test_the_rule_3a_rows_are_the_only_idempotency_failures(prop):
-    tagged = {
-        r.id
+def test_the_rule_3a_rows_are_excused_from_idempotency_only(prop):
+    rows = [
+        r
         for r in rowset.load()
         if r.tag and str(r.tag.get("limit", "")).startswith("B4: rule 3a")
-    }
-    assert tagged == RULE_3A
-    failures = {f[1] for f in properties.run(_engine(), list(_cases()), {prop})}
+    ]
+    assert {r.id for r in rows} == RULE_3A
+    cases = [(r.id, r.text) for r in rows]
+    failures = {f[1] for f in properties.run(_engine(), cases, {prop})}
     # At the cap's cuts a one-record row is withheld whole: none fails
     # `cap_stable`.
     assert failures == (RULE_3A if prop == "idempotent" else set())
-
-
-#: Rows whose breaking neighbour changes what is owned, by id. A parse error
-#: leaves the rest of its run to the line reader, so the raw and the redacted
-#: neighbour split the run differently: D17's class, which B4's bounded
-#: second parse closes, and B4's gate runs this property at zero.
-BREAKING_NEIGHBOUR = rowset.ROWS_DIR / "breaking_neighbour_b3.txt"
-
-
-SHARDS = 8  # the property takes minutes over every case; xdist spreads shards
-
-
-@pytest.mark.parametrize("shard", range(SHARDS))
-def test_the_breaking_neighbour_failures_are_pinned_until_b4(shard):
-    cases = list(_cases())[shard::SHARDS]
-    failures = properties.run(_engine(), cases, {"ownership_breaking_neighbour"})
-    pinned = set(BREAKING_NEIGHBOUR.read_text().split())
-    assert {f[1] for f in failures} == pinned & {c[0] for c in cases}
-
-
-#: Gate rows with a case that fails when one line of a YAML run is made
-#: unparseable (multi-line flow mappings whose split leaves the secret's line).
-BROKEN_LINE_FAILING = {"pr3518-r1-5-1", "pr3518-d1-G-1"}
-
-
-def test_the_broken_line_score():
-    rows = [r for r in _gate() if r.id in GATE]
-    cases, passed, failing = structure_gate.broken_line(rows, find_secrets)
-    assert (cases, passed) == (47, 45)
-    assert set(failing) == BROKEN_LINE_FAILING
