@@ -742,7 +742,7 @@ def _unwrapped(text: str, node: Scalar, member: bool) -> Scalar:
 #: other than `\n` (NEL, LS, PS, a lone CR), so a parser's line is a line of
 #: ``_lines``. Values are read from the source text, so a span keeps them.
 _UNREADABLE = re.compile(
-    "[^\t\n\r\x20-\x7e\xa0-\u2027\u202a-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff\ufffe\uffff]"
     "|\r(?!\n)"
 )
 
