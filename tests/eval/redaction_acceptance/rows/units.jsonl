@@ -151,6 +151,14 @@
 {"kind": "value", "row": "pr3520-F7-1", "key": "user[password]", "value": "Hunter2x9", "query": false, "secret": true, "tag": "F7: a title-word mark spelled as a subscript key"}
 {"kind": "value", "row": "b4-design-cs-1", "key": "Password", "value": "Xk9secretQ", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b4-design-cs-1", "key": "Database", "value": "app;User", "query": false, "secret": false, "tag": null}
+{"kind": "value", "row": "b4-r4-h2-1", "key": "SECRET_KEY", "value": "aGVsbG8+d29ybGQ=", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r4-h2-2", "key": "DB_PASSWORD", "value": "Hk3!xQ:Zt9w", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r4-h2-3", "key": "password", "value": "Tr0ub4dor&3=x", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r4-h2-4", "key": "JWT_SECRET", "value": "k9+Zq/7dd+aa=", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r4-l2-1", "key": "password", "value": "Xq9z7", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r4-l3-1", "key": "REDACTED]_password", "value": "hunter2Xy9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r4-l4-1", "key": "password", "value": "#Hunter2!", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r4-l5-1", "key": "password", "value": "it's9Xq2", "query": true, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-3", "key": "password", "value": "16 bytes", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}

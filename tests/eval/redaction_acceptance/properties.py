@@ -213,8 +213,10 @@ def _ownership(
                             if not (at <= k < at + shift)
                         }
                     )
-                if spans[0] != spans[1]:
-                    diff = sorted(spans[0] ^ spans[1])
+                diff = sorted(
+                    _unexcused(text, spans[0] ^ spans[1], spans[0] & spans[1])
+                )
+                if diff:
                     k = diff[0]
                     which = "only raw" if k in spans[0] else "only redacted"
                     fails.append(
@@ -227,6 +229,30 @@ def _ownership(
                     )
                     break
     return fails
+
+
+def _unexcused(text: str, diff: set[int], both: set[int]) -> set[int]:
+    """The bytes two owners decide differently, less a value's trailing run
+    of `,` and `;`, wholly in ``diff``, after a byte ``both`` owners cover: a
+    parsed block mapping's value holds it, the line reader's does not (plan
+    rule 3; both are right)."""
+    out = set()
+    for k in diff:
+        if text[k] in ",;":
+            a = b = k
+            while a > 0 and text[a - 1] in ",;":
+                a -= 1
+            while b < len(text) and text[b] in ",;":
+                b += 1
+            if (
+                a > 0
+                and a - 1 in both
+                and (b == len(text) or text[b] in " \t\r\n")
+                and all(x in diff for x in range(a, b))
+            ):
+                continue
+        out.add(k)
+    return out
 
 
 _NEIGHBOUR_BODY = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"  # pragma: allowlist secret
@@ -541,7 +567,9 @@ def cap_stable(engine: Engine, cases) -> list[Failure]:
         if engine.steps is not None:
             # A cut inside every multi-record text, whatever the step unit.
             whole = engine.steps(text)
-            caps += [whole // 4, whole // 2, 3 * whole // 4]
+            # Pass 1's own steps too: a pass 2 charged more than pass 1
+            # (rule 5) withholds there and nowhere below it.
+            caps += [whole // 4, whole // 2, 3 * whole // 4, whole]
         for cap in caps:
             for name, mark in STYLES.items():
                 once = apply(text, find(text, cap), mark)

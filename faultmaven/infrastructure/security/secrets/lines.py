@@ -78,8 +78,17 @@ KEYSEP = re.compile(
     rf"(?P<q>\\\"[^\"\\\n]{{1,120}}+\\\"|\"[^\"\n]{{1,120}}+\"|'[^'\n]{{1,120}}+')"
     rf"|(?<![{_KEY_CHARS}\]])(?P<k>[{_KEY_CHARS}]++(?:{_SUBSCRIPT}|#\d{{1,9}}+)?)"
     r")"
-    r"[ \t]*+(?P<sep>:=|=>|=(?![=~>])|:(?=[ \t\"'`\[{]|$|[A-Za-z]))"
+    r"[ \t]*+(?P<sep>:=|=>|=(?![=~>])|:(?=[ \t]|$|[^/:\\\d\s?]))"
 )
+#: A plain key right after a written mark: a mark ends a word, whatever its
+#: last character (``KEYSEP`` refuses a key glued after a `]`).
+_KEYSEP_AFTER_MARK = re.compile(
+    KEYSEP.pattern.replace(rf"(?<![{_KEY_CHARS}\]])", "", 1)
+)
+#: A separator right after a written mark: the mark ends a key (S-L2).
+_MARK_SEP = re.compile(KEYSEP.pattern[KEYSEP.pattern.index("[ \\t]*+(?P<sep>") :])
+#: ``KEYSEP`` and the blanks after the separator: where the value starts.
+_KEYSEP_VALUE = re.compile(KEYSEP.pattern + r"[ \t]*+")
 #: A YAML node property before a value: skipped when text follows it.
 _PROPERTY = re.compile(r"[&!][^\s]*+[ \t]++(?=\S)")
 #: A quoted value, by its opening quote; ``'`` doubles to escape itself.
@@ -113,7 +122,7 @@ _QUOTED_TAIL = re.compile(r"""(?:[^"\n]{0,120}+"|[^'\n]{0,120}+')[ \t]*+[:=>]"""
 #: Flags whose `key=path` value names a file holding the key (kubectl).
 _FILE_FLAGS = ("--from-file=", "--from-env-file=")
 #: A YAML key written as one non-blank run: ``_pairs``.
-_YAML_RUN = re.compile(r"(?<![^ \t])([^ \t\n:]++(?::[^ \t\n:]++)*+):(?=[ \t]|$)")
+_YAML_RUN = re.compile(r"(?<![^ \t\n])([^ \t\n:]++(?::[^ \t\n:]++)*+):(?=[ \t]|$)")
 _INNER_SEP = re.compile(r"[=:]")
 _BRACKET_CHAR = re.compile(r"[\[\]{}]")
 #: A word a SQL head or DML statement starts with: the SQL reader runs only
@@ -125,6 +134,14 @@ _COMMENT_LINE = re.compile(r"[ \t]*+#")
 NAME_LISTS = ("secrets", "credentials")
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 _TRAIL = " \t\r,;"
+#: A YAML block scalar's header, alone on its line after the key.
+#: Its comment is not matched to the line end: a key in it is read as a
+#: key, and each header costs constant work.
+_BLOCK_HEADER = re.compile(r"[|>](?:[+-][1-9]?|[1-9][+-]?)?(?:[ \t]++#|[ \t]*+\r?$)")
+#: What follows a `'` that closes a string a URL sits in.
+_QUOTE_CLOSES = frozenset(" \t\r,;)]}>\"'`")
+#: What a key that ends the value before it follows (``Lines._value_ends``).
+_KEY_DELIMITERS = frozenset(" \t,;\"'`([{")
 #: A record's prefix: an RFC 3339 / ISO timestamp, a syslog header, or a
 #: docker compose service gutter, each with the blank after it.
 PREFIX = re.compile(
@@ -139,9 +156,36 @@ NAME_KEYS = ("name",)
 #: (``_may_yield``): a SQL word, a name/value word, a setter's `(`, a `<`.
 #: A SQL word starts a word, as every ``SQL`` and ``DML`` statement does.
 _SQL_WORD = r"(?<![\w$])(?:" + "|".join(SQL_HINTS) + ")"
-_SQL_HINT = re.compile(_SQL_WORD)
+#: A password clause's first word, on a line that may hold no statement
+#: head: its statement is looked for on the lines before (``Lines._sql``).
+_CLAUSE_WORDS = ("identified", "password")
+_CLAUSE_WORD = r"(?<![\w$])(?:identified|password[ \t]++['$])"
 _SETTER_WORDS = ("setenv", "putenv", "setenvironmentvariable", "setdefault")
-_HINT = re.compile("|".join([_SQL_WORD, *NAME_KEYS, *_SETTER_WORDS, "<"]))
+
+
+class _Hint:
+    """A search for one of ``words`` by ``regex``, which matches only where
+    one of them stands: each word is found first (a substring search is a
+    fraction of a regex's scan of a long line), the regex only after."""
+
+    __slots__ = ("words", "regex")
+
+    def __init__(self, words: tuple[str, ...], pattern: str) -> None:
+        self.words, self.regex = words, re.compile(pattern)
+
+    def search(self, low: str, a: int = 0, b: Optional[int] = None):
+        b = len(low) if b is None else b
+        for w in self.words:
+            if low.find(w, a, b) >= 0:
+                return self.regex.search(low, a, b)
+        return None
+
+
+_SQL_HINT = _Hint(SQL_HINTS + _CLAUSE_WORDS, _SQL_WORD + "|" + _CLAUSE_WORD)
+_HINT = _Hint(
+    SQL_HINTS + _CLAUSE_WORDS + NAME_KEYS + _SETTER_WORDS + ("<",),
+    "|".join([_SQL_WORD, _CLAUSE_WORD, *NAME_KEYS, *_SETTER_WORDS, "<"]),
+)
 #: (a) A trigger's key read where it stands: the separator ``KEYSEP`` takes.
 _KEY_CHAR_EXTRA = "_.-/@$"
 _NONBLANK = re.compile(r"[^ \t\n]*+")
@@ -157,8 +201,8 @@ VALUE_KEYS = ("value",)
 
 #: XML: an element whose name the key rule reads holds its value up to the
 #: matching close tag (``XML_LINES`` lines and ``XML_MAX`` characters at
-#: most: a PEM block fits); a name/value pair of
-#: elements or attributes reads the value by the name.
+#: most; a PEM key is longer, and the key-block shape covers it); a
+#: name/value pair of elements or attributes reads the value by the name.
 XML_OPEN = re.compile(r"<([A-Za-z_][\w.\-:]{0,120}+)(?:[ \t][^<>\n]*+)?>")
 XML_LINES = 16
 XML_MAX = 8192
@@ -195,10 +239,10 @@ def _quoted_literal(n: str) -> str:
 #: after `IDENTIFIED [WITH plugin] BY`, a quoted one, the quoted hash after
 #: `VALUES`, or one bare word, never `RANDOM`, `VALUES` or `PASSWORD`.
 _PASSWORD_CLAUSE = (
-    rf"(?:PASSWORD[ \t]*+=?[ \t]*+{_quoted_literal('1')}"
-    rf"|IDENTIFIED[ \t]++(?:WITH[ \t]++{_NAME}[ \t]++)?BY[ \t]++"
-    rf"(?:VALUES[ \t]++{_quoted_literal('2')}"
-    rf"|(?:PASSWORD[ \t]++)?(?:{_quoted_literal('3')}"
+    rf"(?:PASSWORD[ \t\r\n]*+=?[ \t\r\n]*+{_quoted_literal('1')}"
+    rf"|IDENTIFIED[ \t\r\n]++(?:WITH[ \t\r\n]++{_NAME}[ \t\r\n]++)?BY[ \t\r\n]++"
+    rf"(?:VALUES[ \t\r\n]++{_quoted_literal('2')}"
+    rf"|(?:PASSWORD[ \t\r\n]++)?(?:{_quoted_literal('3')}"
     r"|(?!(?:RANDOM|VALUES|PASSWORD)(?![\w$]))(?P<w>[\w$]++))))"
 )
 _LITERAL_GROUPS = tuple(f"{g}{n}" for n in "123" for g in ("s", "d", "dollar")) + ("w",)
@@ -207,12 +251,12 @@ _LITERAL_GROUPS = tuple(f"{g}{n}" for n in "123" for g in ("s", "d", "dollar")) 
 #: options) may stand between the name and the clause.
 SQL = re.compile(
     r"(?<![\w$])(?:"
-    r"(?:ALTER|CREATE)[ \t]++(?:USER|ROLE|LOGIN)[ \t]++(?:IF[ \t]++NOT[ \t]++EXISTS[ \t]++)?"
-    rf"{_USER}[ \t]++(?:(?:(?:COMMENT|ATTRIBUTE)[ \t]++(?:'[^']{{0,8192}}+'|\S++)"
-    r"|ACCOUNT[ \t]++(?:UN)?LOCK|WITH|ENCRYPTED|UNENCRYPTED|(?:NO)?LOGIN|(?:NO)?SUPERUSER"
+    r"(?:ALTER|CREATE)[ \t\r\n]++(?:USER|ROLE|LOGIN)[ \t\r\n]++(?:IF[ \t\r\n]++NOT[ \t\r\n]++EXISTS[ \t\r\n]++)?"
+    rf"{_USER}[ \t\r\n]++(?:(?:(?:COMMENT|ATTRIBUTE)[ \t\r\n]++(?:'[^']{{0,8192}}+'|\S++)"
+    r"|ACCOUNT[ \t\r\n]++(?:UN)?LOCK|WITH|ENCRYPTED|UNENCRYPTED|(?:NO)?LOGIN|(?:NO)?SUPERUSER"
     r"|(?:NO)?CREATEDB|(?:NO)?CREATEROLE|(?:NO)?INHERIT|(?:NO)?REPLICATION|(?:NO)?BYPASSRLS"
-    r")[ \t]++)*+"
-    rf"|GRANT[ \t][^;\n]{{0,{SPAN_MAX}}}?[ \t]TO[ \t]++{_USER}[ \t]++(?=IDENTIFIED)"
+    r")[ \t\r\n]++)*+"
+    rf"|GRANT[ \t][^;\n]{{0,{SPAN_MAX}}}?[ \t]TO[ \t\r\n]++{_USER}[ \t\r\n]++(?=IDENTIFIED)"
     rf"){_PASSWORD_CLAUSE}",
     re.IGNORECASE,
 )
@@ -220,12 +264,22 @@ SQL = re.compile(
 #: is searched for these, and ``SQL`` matched at each, so no scan runs past
 #: the line to find a statement that does not start on it.
 _SQL_HEAD = re.compile(r"(?<![\w$])(?:ALTER|CREATE|GRANT)[ \t]", re.IGNORECASE)
+_HEAD_WORDS = ("alter", "create", "grant")
+#: A password clause opening its line (after blanks and role words): its
+#: statement head is looked for on the lines before (``Lines._sql_before``).
+#: Only there: `password` is on most lines a trigger opens, and a line read
+#: with the lines before it is not kept by its text (``Lines.line``).
+_CLAUSE_LEAD = re.compile(
+    r"[ \t]*+(?:(?:WITH|ENCRYPTED|UNENCRYPTED|LOGIN)[ \t]++)*+"
+    r"(?:IDENTIFIED[ \t\r]|IDENTIFIED$|PASSWORD[ \t]++['$])",
+    re.IGNORECASE | re.MULTILINE,
+)
 #: What may follow a password clause in the same statement, each read in
 #: turn: MySQL's `REPLACE '<current>'`, and another account's clause after
 #: a comma (`CREATE USER a IDENTIFIED BY 'x', b IDENTIFIED BY 'y'`).
 SQL_MORE = re.compile(
-    rf"[ \t]++REPLACE[ \t]++{_quoted_literal('4')}"
-    rf"|[ \t]*+,[ \t]*+{_USER}[ \t]++{_PASSWORD_CLAUSE}",
+    rf"[ \t\r\n]++REPLACE[ \t\r\n]++{_quoted_literal('4')}"
+    rf"|[ \t\r\n]*+,[ \t\r\n]*+{_USER}[ \t\r\n]++{_PASSWORD_CLAUSE}",
     re.IGNORECASE,
 )
 _MORE_GROUPS = _LITERAL_GROUPS + tuple(f"{g}4" for g in ("s", "d", "dollar"))
@@ -248,7 +302,7 @@ SETTER = re.compile(
 #: The lines whose reading is kept by text (``Lines.line``), and their
 #: longest.
 MEMO_LINES = 4096
-MEMO_LENGTH = 512
+MEMO_LENGTH = 8192
 #: A value judged under a key is judged once a call by its text (a value
 #: repeated through a log is common), up to this long.
 EXEMPT_MEMO_LENGTH = 256
@@ -259,6 +313,17 @@ CHAR_STEPS = 6
 #: A value judged under a key (its extent, phrase and value rule): its
 #: measured cost past its characters' (bounds ``line-many-keys``).
 VALUE_STEPS = 512
+
+
+class _Pairs(list):
+    """A line's pairs, and the starts of the keys a written mark holds
+    (``marked``): no pair, but each ends the value before it."""
+
+    __slots__ = ("marked",)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.marked: list[int] = []
 
 
 @dataclass(slots=True)
@@ -279,6 +344,7 @@ class Lines:
         text: str,
         blocked: list[tuple[int, int]],
         atoms: Optional[list[tuple[int, int]]] = None,
+        memo: Optional[dict[str, tuple[list[tuple[int, int, str]], int]]] = None,
     ) -> None:
         self.text = text
         self.blocked = blocked
@@ -299,15 +365,23 @@ class Lines:
         self._read_starts: list[int] = []
         self._read_ends: list[int] = []
         self._closes_at: dict[str, tuple[int, int, int]] = {}  # ``_find_close``
-        self._memo: dict[str, tuple[list[tuple[int, int, str]], int]] = {}
+        #: A line's read by its text: shared by a pass and its flat reads.
+        self._memo = {} if memo is None else memo
         self._ahead = False  # this line's read looked past it
         self._lowered: Optional[str] = None  # ``keys.lower(text)``, once
         self._free = (0, 0)  # ``_block_after``'s last free stretch
         self._exempt: dict[tuple[str, bool], bool] = {}  # ``_judged``'s verdicts
+        self._heads = (0, 0, -1)  # ``_last_head``'s last window and answer
+        self._next_line: tuple = (-1,)  # ``_next``'s reading of a next line
         self.marks = self
+        #: The bytes a structure region owns (``blocked`` less the marks): an
+        #: unquoted value ends at one, and runs on through a mark (rule 3).
+        self.owned: list[tuple[int, int]] = []
         if atoms is not None and atoms != blocked:
             self.marks = Lines(text, atoms)
             self.marks.spans = self.spans  # one reader: its spans are ours
+            self.owned = _less(blocked, atoms)
+        self._owned_starts = [a for a, _ in self.owned]
 
     # -- blocked bytes
     def _block_after(self, at: int) -> int:
@@ -323,6 +397,13 @@ class Lines:
         hi = self.blocked[i][0] if i < len(self.blocked) else len(self.text)
         self._free = (at, hi)
         return hi
+
+    def _owned_after(self, at: int) -> int:
+        """Where the first range a region owns at or after ``at`` starts."""
+        i = bisect.bisect_right(self._owned_starts, at)
+        if i and self.owned[i - 1][1] > at:
+            return at
+        return self.owned[i][0] if i < len(self.owned) else len(self.text)
 
     def _read_here(self, at: int) -> bool:
         """Whether a value read on this line holds ``at``: to the quote test
@@ -401,7 +482,9 @@ class Lines:
             hit = self._memo.get(key)
             if hit is not None:
                 spans, steps = hit
-                self.spans.extend((a + x, a + y, kind) for x, y, kind in spans)
+                self.spans.extend(
+                    spans if not a else [(a + x, a + y, kind) for x, y, kind in spans]
+                )
                 self.steps += steps
                 return
         n, before = len(self.spans), self.steps
@@ -427,7 +510,7 @@ class Lines:
             limit = b
         statements = self._sql(a, b) if self._sql_hint(a, b) else []
         pairs = self._pairs(lo, b)
-        key_starts = [p.key_start for p in pairs]
+        key_starts = self._value_ends(pairs, lo)
         # A key inside a value already read is in that value: not read again
         # (a quoted key that is the value, `x.password:"password" = v`, is
         # read both ways: it opens before the string's content).
@@ -452,8 +535,9 @@ class Lines:
                 if p.key_start - lo >= 2 and text[p.key_start - 1] == " "
                 else p.key
             )
-            word = p.key_start - len(phrase) + len(p.key)
-            if phrase != p.key and not self._read_here(word):
+            if phrase != p.key and not self._read_here(
+                word := p.key_start - len(phrase) + len(p.key)
+            ):
                 # The word before, when no value read on this line holds it,
                 # may make a pair with the key (`api key`) or make the key
                 # another thing (``keys.NOT_BEFORE``: `using password`).
@@ -468,8 +552,8 @@ class Lines:
             if info is not None and p.value_start not in judged:
                 judged.add(p.value_start)  # a YAML key and its last pair
                 self.steps += VALUE_STEPS
-                read = self._value(p, info, key_starts, i, lo, b, limit)
-        self._name_value(pairs, lo, b, limit)
+                read = self._value(p, info, key_starts, lo, b, limit)
+        self._name_value(pairs, key_starts, b, limit)
         if text.find("<", a, b) >= 0 and any(
             text.find("<", x, y) >= 0 for x, y in self._runs(a, b)
         ):
@@ -517,10 +601,15 @@ class Lines:
         return False
 
     def _pairs(self, a: int, b: int) -> list[_Pair]:
-        text, out = self.text, []
-        for m in KEYSEP.finditer(text, a, b):
-            if self._blocked(m.start(), m.start("sep")):
-                continue  # a key holding a written mark names nothing
+        text, out = self.text, _Pairs()
+        blocked = bool(self.blocked)
+        for m in _KEYSEP_VALUE.finditer(text, a, b):
+            start = m.start()
+            if blocked and self._blocked(start, m.start("sep")):
+                # A key holding a written mark names nothing, but it ends the
+                # value before it as its text did (S-L2, plan rule 3).
+                out.marked.append(start)
+                continue
             raw, plain, sep = m.group("q", "k", "sep")
             if raw is not None:
                 key = raw[2:-2] if raw.startswith("\\") else raw[1:-1]
@@ -528,12 +617,11 @@ class Lines:
                 key = _subscript_word(plain)
             else:
                 key = plain
-            start = m.start()
             query = start > 0 and sep == "=" and text[start - 1] in "?&"
-            value = m.end()
-            while value < b and text[value] in " \t":
-                value += 1
-            out.append(_Pair(key, start, value, query, sep))
+            out.append(_Pair(key, start, m.end(), query, sep))
+        after_mark = self._after_marks(a, b, out.marked) if blocked else []
+        if after_mark:
+            out[:] = sorted(out + after_mark, key=lambda p: p.key_start)
         # A run of non-blank characters ending in `: ` that holds another
         # separator is a YAML key as a whole (`user_token=token: v`), as a
         # parser reads it: read beside the pairs inside it, whose values it
@@ -551,7 +639,61 @@ class Lines:
             self._run_ends.append((m.start(), m.end(1)))
             self._run_starts.append(m.start())
         if runs:
-            out = sorted(out + runs, key=lambda p: (p.key_start, -len(p.key)))
+            out[:] = sorted(out + runs, key=lambda p: (p.key_start, -len(p.key)))
+        return out
+
+    def _after_marks(self, a: int, b: int, marked: list[int]) -> list[_Pair]:
+        """The plain keys of ``[a, b)`` that start right after a written mark
+        ending in `]` (``[REDACTED]_password=v``), which ``KEYSEP`` refuses;
+        and, into ``marked``, the start of each key a mark ends
+        (``[REDACTED]: v``), with the key characters glued before it."""
+        text, marks_, out = self.text, self.marks, []
+        atoms, starts = marks_.blocked, marks_.starts
+        i = max(bisect.bisect_right(starts, a) - 1, 0)
+        while i < len(atoms) and starts[i] < b:
+            x, y = atoms[i]
+            i += 1
+            if a <= x and y <= b and _MARK_SEP.match(text, y, b) is not None:
+                while (
+                    x > a and _is_key_char(text[x - 1]) and not self._blocked(x - 1, x)
+                ):
+                    x -= 1
+                marked.append(x)
+            if not (a <= y < b) or text[y - 1] != "]":
+                continue
+            m = _KEYSEP_AFTER_MARK.match(text, y, b)
+            if m is None or m.group("k") is None or self._blocked(y, m.start("sep")):
+                continue
+            plain, sep = m.group("k", "sep")
+            key = (
+                _subscript_word(plain) if plain.endswith("]") or "#" in plain else plain
+            )
+            value = m.end()
+            while value < b and text[value] in " \t":
+                value += 1
+            out.append(_Pair(key, y, value, False, sep))
+        return out
+
+    def _value_ends(self, pairs: list[_Pair], lo: int) -> list[int]:
+        """The starts of the keys that end an unquoted value before them
+        (rule 4): a key at the line's first key position, after a blank, a
+        ``,`` or ``;``, a quote, an opening bracket, or a written mark. A
+        ``key<sep>`` glued to the value by any other character
+        (``aGVsbG8+d29ybGQ=``, ``Hk3!xQ:Zt9w``, ``Tr0ub4dor&3=x``) is part of
+        it."""
+        text, out = self.text, []
+        marked = pairs.marked if isinstance(pairs, _Pairs) else ()
+        for at in (
+            sorted([p.key_start for p in pairs] + marked)
+            if marked
+            else (p.key_start for p in pairs)
+        ):
+            if (
+                at <= lo
+                or text[at - 1] in _KEY_DELIMITERS
+                or self._block_after(at - 1) == at - 1
+            ):
+                out.append(at)
         return out
 
     def _value(
@@ -559,7 +701,6 @@ class Lines:
         p: _Pair,
         info: Key,
         key_starts: list[int],
-        i: int,
         lo: int,
         b: int,
         limit: int,
@@ -567,19 +708,35 @@ class Lines:
         """Read the value of ``p``; the part of this line it holds."""
         text = self.text
         v = p.value_start
+        c = text[v] if v < b else ""
         # A YAML node property (`password: !!str v`) only after a `:`: after
         # `=` or in a query, `!Winter2026` is the value.
-        prop = (
-            _PROPERTY.match(text, v, b)
-            if p.sep == ":" and text[v : v + 1] in ("&", "!")
-            else None
-        )
-        if prop is not None:
-            v = prop.end()
-        if v >= b or text[v] in "\r":
+        if c and c in "&!" and p.sep == ":":
+            prop = _PROPERTY.match(text, v, b)
+            if prop is not None:
+                v = prop.end()
+                c = text[v] if v < b else ""
+        if (
+            not c
+            or c == "\r"
+            or (
+                # S-L6b: `#` after `: ` and before a blank or the line end is a
+                # comment (YAML's), the value empty; glued, `#x9` is the value.
+                c == "#"
+                and p.sep == ":"
+                and text[v - 1] in " \t"
+                and (v + 1 >= b or text[v + 1] in " \t\r")
+            )
+        ):
             self._next(p, info, lo, b, limit)
             return b, b
-        if text[v] in "[{" and not p.query:
+        if c in "|>" and _BLOCK_HEADER.match(text, v, b) is not None:
+            self._block_below(p, info, lo, b, limit)
+            return b, b
+        if c == "#" and p.sep == ":" and text[v - 1] in " \t":
+            v += 1  # `key: #x9`: the text after YAML's comment mark is the value
+            c = text[v]
+        if c in "[{" and not p.query:
             if self._bracket_line != lo:
                 self._bracket_line, self._closes = lo, _brackets(text, lo, b)
             close = self._closes.get(v)
@@ -589,12 +746,21 @@ class Lines:
             # plain value.
             if close is not None and _FOLLOW.match(text, close, b) is not None:
                 if text[v] == "{":
-                    return v, v  # a mapping: its pairs are read as pairs
+                    inner = v + 1
+                    while inner < close and text[inner] in " \t":
+                        inner += 1
+                    if KEYSEP.match(text, inner, close) is not None:
+                        return v, v  # a mapping: its pairs are read as pairs
+                    # Else a scalar judged by its text (rule 3): `{9Xq2w}`,
+                    # its braces delimiters, as a parser reads them.
+                    if self._block_after(v) != v:
+                        self._judged(v + 1, close - 1, info)
+                    return v, close
                 # A one-line list is read item by item, as the structure
                 # reader reads a list, whoever owns its bytes.
                 self.marks._items(p.key, info, v, close)
                 return v, close
-        got = self._extent(v, b, key_starts, i, p.query, p.key_start)
+        got = self._extent(v, b, key_starts, p.query, p.key_start)
         if got is None:
             return v, v
         if self._block_after(got[0]) != got[0]:
@@ -626,12 +792,12 @@ class Lines:
         v: int,
         b: int,
         key_starts: list[int],
-        i: int,
         query: bool,
         key_start: int = -1,
     ) -> Optional[tuple[int, int]]:
         """The value starting at ``v`` on a line ending at ``b``; its key
-        starts at ``key_start``. None when the line ends first."""
+        starts at ``key_start``, and ``key_starts`` are the keys that can end
+        it (``_value_ends``). None when the line ends first."""
         text = self.text
         if v >= b:
             return None  # `name=` at the end of the text
@@ -647,8 +813,16 @@ class Lines:
             if close >= 0:
                 b = close
         if query:
+            # A query value ends at `&`, `#`, a blank, `"`, `<` or `>`, and at
+            # a `'` that closes a string the URL sits in (a blank, the line
+            # end, a closer or another quote after it): `it's9Xq2` is one.
             end = v
-            while end < b and text[end] not in "&# \t\"'<>":
+            while end < b:
+                c = text[end]
+                if c in '&# \t"<>':
+                    break
+                if c == "'" and (end + 1 >= b or text[end + 1] in _QUOTE_CLOSES):
+                    break
                 end += 1
             return v, min(end, self._block_after(v))
         first = text[v]
@@ -659,26 +833,34 @@ class Lines:
             if first in "\"'" and text.find(first, v + 1, b) < 0 and v + 1 < b:
                 v += 1  # a quote never closed on the line is a delimiter
         end = b
-        k = bisect.bisect_left(self._run_starts, v) - 1
-        if k >= 0 and v < self._run_ends[k][1]:
-            end = self._run_ends[k][1]  # a value inside a YAML key ends with it
+        if self._run_starts:
+            k = bisect.bisect_left(self._run_starts, v) - 1
+            if k >= 0 and v < self._run_ends[k][1]:
+                end = self._run_ends[k][1]  # a value inside a YAML key ends with it
         # A reference opening the value is one unit: no key inside it ends
         # the value (`$(vault kv get -field=password …)`).
         unit = v
         if text[v] in _UNIT_FIRST:
             unit, read = _unit_end(text, v, b)
             self._charge(v, read)  # the search for its close
-        j = bisect.bisect_right(key_starts, max(v, unit - 1), i + 1)
+        j = bisect.bisect_right(key_starts, v if unit == v else max(v, unit - 1))
         if j < len(key_starts):
             end = min(end, key_starts[j])
-        c = _COMMENT.search(text, v, end)
-        if c is not None:
-            end = c.start()
-        end = min(end, self._block_after(v))
+        if text.find("#", v, end) >= 0:
+            c = _COMMENT.search(text, v, end)
+            if c is not None:
+                end = c.start()
+        if self.owned:
+            end = min(end, self._owned_after(v))
         # A bracket opened before the value on the line closes it: the value
         # of `{password: x}` ends at the `}`; an unopened closer is the
         # value's (`Xy7)pQ9zz`).
-        close = self._enclosing(v)
+        if self._encl_line == self._line[0] and self._line[0] <= v < self._line[1]:
+            at, encl = self._encl  # ``_enclosing``, its map built
+            i = bisect.bisect_right(at, v - 1) - 1
+            close = encl[i] if i >= 0 else None
+        else:
+            close = self._enclosing(v)
         if close is not None and close < end:
             end = close
         while end > v and text[end - 1] in _TRAIL:
@@ -741,6 +923,13 @@ class Lines:
                 self._exempt[(value, info.path_guard)] = said
         if said:
             return
+        if not self.blocked:
+            stripped = value.strip()
+            if stripped:
+                if stripped[0] != value[0]:
+                    a += len(value) - len(value.lstrip())
+                self.spans.append((a, a + len(stripped), info.type))
+            return
         for s, e in self._runs(a, b):
             piece = text[s:e]
             stripped = piece.strip()
@@ -752,21 +941,34 @@ class Lines:
         """A value empty at the line end: the next line's content when it is
         more indented than the key after its prefix, or one bare word."""
         text = self.text
+        self._ahead = True  # at the window's end too: the reading depends on it
         if b >= limit:
             return
-        self._ahead = True
-        na = b + 1
-        nb = text.find("\n", na, limit)
-        nb = limit if nb < 0 else nb
-        nlo = na + _prefix(text, na, nb)
-        lead = _LEAD.match(text, nlo, nb).end()  # type: ignore[union-attr]
+        # The next line's reading, once a line: a line of `k: # k: # …` asks
+        # once per key (S-L6b), each in constant work.
+        if self._next_line[0] != b:
+            na = b + 1
+            nb = text.find("\n", na, limit)
+            nb = limit if nb < 0 else nb
+            nlo = na + _prefix(text, na, nb)
+            lead = _LEAD.match(text, nlo, nb).end()  # type: ignore[union-attr]
+            bare = _BARE.match(text, nlo, nb) is not None
+            pair = KEYSEP.search(text, lead, nb) if lead < nb else None
+            self._next_line = (b, na, nb, nlo, lead, bare, pair)
+        _, na, nb, nlo, lead, bare, pair = self._next_line
         if lead >= nb or text[lead] in "\r#":
             return
         key_col = p.key_start - lo
-        deeper = (lead - nlo) > key_col and text[nlo:lead].strip(" \t") == ""
-        if not deeper and _BARE.match(text, nlo, nb) is None:
+        if text[nlo:lead].strip(" \t") == "-":
+            col = text.index("-", nlo) - nlo
+            if col >= key_col:
+                said = keys.words(p.key)  # a plain name under `secrets` names one
+                names = bool(said) and said[-1] in NAME_LISTS
+                self._items_below(info, na, limit, col, names)  # `password:\n  - v`
             return
-        pair = KEYSEP.search(text, lead, nb)
+        deeper = (lead - nlo) > key_col and text[nlo:lead].strip(" \t") == ""
+        if not deeper and not bare:
+            return
         if pair is not None and not deeper:
             return  # a line of its own pairs
         if pair is not None and pair.start() == lead:
@@ -785,40 +987,104 @@ class Lines:
             end -= 1
         self._charge(na, nb)
         quoted = self._quoted(lead, nb)
-        a, e = (
-            quoted if quoted is not None else (lead, min(end, ahead._block_after(lead)))
-        )
+        a, e = quoted if quoted is not None else (lead, end)
         if e > a:
             ahead._judged(a, e, info)
 
-    def _name_value(self, pairs: list[_Pair], lo: int, b: int, limit: int) -> None:
-        """``name: K`` then ``value: V``, on this line or the next (R9)."""
+    def _below(self, na: int, limit: int):
+        """The lines from ``na`` a value's block may hold (``XML_LINES``
+        lines and ``XML_MAX`` characters at most), each as ``(start, end,
+        start after its record prefix)``."""
+        text, stop = self.text, min(limit, na + XML_MAX)
+        for _ in range(XML_LINES):
+            if na >= stop:
+                return
+            nb = text.find("\n", na, stop)
+            nb = stop if nb < 0 else nb
+            yield na, nb, na + _prefix(text, na, nb)
+            na = nb + 1
+
+    def _items_below(
+        self, info: Key, na: int, limit: int, col: int, names: bool = False
+    ) -> None:
+        """A key's block sequence (`password:` then `- v` lines): each item
+        at column ``col`` is a value; an item that is a mapping is read as
+        its own pairs; under a key naming a list of secrets (``names``) a
+        plain name is a name, as in ``_items``."""
+        text, ahead = self.text, self.marks
+        for la, lb, nlo in self._below(na, limit):
+            lead = _LEAD.match(text, nlo, lb).end()  # type: ignore[union-attr]
+            if lead >= lb or text[lead] == "\r":
+                continue  # a blank line
+            if text[nlo:lead].strip(" \t") != "-" or text.index("-", nlo) - nlo != col:
+                return
+            self._charge(la, lb)
+            if KEYSEP.match(text, lead, lb) is not None or text[lead] == "#":
+                continue
+            end = lb
+            while end > lead and text[end - 1] in _TRAIL:
+                end -= 1
+            quoted = self._quoted(lead, lb)
+            if quoted is None and names and _PLAIN_NAME.fullmatch(text, lead, end):
+                continue
+            a, e = quoted if quoted is not None else (lead, end)
+            if e > a and ahead._block_after(a) != a:
+                ahead._judged(a, e, info)
+
+    def _block_below(self, p: _Pair, info: Key, lo: int, b: int, limit: int) -> None:
+        """A block scalar's content (`password: |` then deeper lines): each
+        line more indented than the key is the value's."""
+        text, ahead = self.text, self.marks
+        self._ahead = True  # at the window's end too: the reading depends on it
+        if b >= limit:
+            return
+        key_col = p.key_start - lo
+        for la, lb, nlo in self._below(b + 1, limit):
+            lead = nlo
+            while lead < lb and text[lead] in " \t":
+                lead += 1
+            if lead >= lb or text[lead] == "\r":
+                continue  # a blank line is the block's
+            if lead - nlo <= key_col:
+                return
+            self._charge(la, lb)
+            end = lb
+            while end > lead and text[end - 1] in " \t\r":
+                end -= 1
+            if ahead._block_after(lead) != lead:
+                ahead._judged(lead, end, info)
+
+    def _name_value(
+        self, pairs: list[_Pair], key_starts: list[int], b: int, limit: int
+    ) -> None:
+        """``name: K`` then ``value: V``, on this line or the next (R9);
+        ``key_starts`` are the line's value enders (``_value_ends``)."""
         text = self.text
-        key_starts = [p.key_start for p in pairs]
+        lowered = [p.key.lower() for p in pairs]
+        names = [i for i, k in enumerate(lowered) if k in NAME_KEYS]
+        if not names:
+            return
         # The first `value` pair after each pair, found once from the right.
         after: list[int] = [-1] * len(pairs)
         nxt = -1
         for k in range(len(pairs) - 1, -1, -1):
             after[k] = nxt
-            if pairs[k].key.lower() in VALUE_KEYS:
+            if lowered[k] in VALUE_KEYS:
                 nxt = k
-        for i, p in enumerate(pairs):
-            if p.key.lower() not in NAME_KEYS:
-                continue
-            if p.value_start >= b:
-                continue  # (crash fix) `name:` at the text's end names nothing
-            got = self._extent(p.value_start, b, key_starts, i, False)
+        for i in names:
+            p = pairs[i]
+            got = self._extent(p.value_start, b, key_starts, False)
             if got is None:
                 continue
             info = key_info(text[got[0] : got[1]])
             if info is None:
                 continue
             if after[i] >= 0:
-                self._pair_value(pairs[after[i]], info, key_starts, after[i], b)
+                self._pair_value(pairs[after[i]], info, key_starts, b)
                 continue
+            self._ahead = True  # at the window's end too: the reading depends on it
             if b >= limit:
                 continue
-            self._ahead = True
             na = b + 1
             nb = text.find("\n", na, limit)
             nb = limit if nb < 0 else nb
@@ -828,20 +1094,18 @@ class Lines:
             ahead = self.marks
             nxt_pairs = ahead._pairs(nlo, nb)
             self._charge(na, nb)
-            for k, q in enumerate(nxt_pairs):
+            for q in nxt_pairs:
                 if q.key.lower() in VALUE_KEYS:
-                    ahead._pair_value(q, info, [r.key_start for r in nxt_pairs], k, nb)
+                    ahead._pair_value(q, info, ahead._value_ends(nxt_pairs, nlo), nb)
                     break
             # A later name on this line reads the same next line: once.
             return
 
-    def _pair_value(
-        self, q: _Pair, info: Key, key_starts: list[int], i: int, b: int
-    ) -> None:
+    def _pair_value(self, q: _Pair, info: Key, key_starts: list[int], b: int) -> None:
         v = q.value_start
         if v >= b or self._block_after(v) == v:
             return
-        got = self._extent(v, b, key_starts, i, False)
+        got = self._extent(v, b, key_starts, False)
         if got is not None:
             self._judged(got[0], got[1], info)
 
@@ -944,6 +1208,10 @@ class Lines:
         for head in _SQL_HEAD.finditer(text, a, b):
             if head.start() < at:
                 continue  # inside the statement just read
+            # The match may read past the line, found or not, and where the
+            # text ends decides it: the line's reading is not a function of
+            # its text (``line``'s memo).
+            self._ahead = True
             m = SQL.match(text, head.start(), reach)
             if m is None:
                 continue
@@ -954,22 +1222,78 @@ class Lines:
                 self._sql_literal(more, _MORE_GROUPS)
                 end = more.end()
                 more = SQL_MORE.match(text, end, reach)
-            if end > b:
-                self._ahead = True
             owned.append((m.start(), min(end, b), False))
+        if _CLAUSE_LEAD.match(text, a, b) is not None:
+            self._sql_before(a, b, reach, owned)
         owned.sort()
         return owned
 
-    def _sql_literal(self, m: re.Match[str], groups: tuple[str, ...]) -> None:
+    def _sql_before(self, a: int, b: int, reach: int, owned: list) -> None:
+        """A password clause on a line no statement on it holds (`CREATE USER
+        app` then `IDENTIFIED BY '…'`): the last statement head on the
+        ``XML_LINES`` lines before (``XML_MAX`` characters at most) is
+        matched, and its literals on this line read."""
+        text = self.text
+        self._ahead = True  # the reading looks at the lines before
+        since = a
+        for _ in range(XML_LINES):
+            if since <= 0 or a - since >= XML_MAX:
+                break
+            since = text.rfind("\n", max(0, a - XML_MAX), since - 1) + 1
+        since = max(since, a - XML_MAX)
+        head = self._last_head(since, a)
+        self._charge(since if head < 0 else head, a)  # what a read back reads
+        if head < 0:
+            return
+        m = SQL.match(text, head, reach)
+        if m is None or m.end() <= a:
+            return
+        found = [m]
+        end = m.end()
+        more = SQL_MORE.match(text, end, reach)
+        while more is not None and more.end() > end:
+            found.append(more)
+            end = more.end()
+            more = SQL_MORE.match(text, end, reach)
+        for k, got in enumerate(found):
+            self._sql_literal(got, _MORE_GROUPS if k else _LITERAL_GROUPS, a)
+        owned.append((a, min(end, b), False))
+
+    def _last_head(self, since: int, a: int) -> int:
+        """The last statement head in ``[since, a)`` on no blocked byte (a
+        head a mark or region holds starts nothing), or -1: found backwards
+        from ``a`` by its words, the last answer kept for the next line."""
+        low, (s0, a0, h0) = self._low(), self._heads
+        lo = since if not since >= s0 or a0 > a else max(since, a0)
+        best = -1
+        for w in _HEAD_WORDS:
+            at = a
+            while True:
+                at = low.rfind(w, lo, at)
+                if at < 0 or at <= best:
+                    break
+                if _SQL_HEAD.match(self.text, at) is not None and not self._blocked(
+                    at, at + 1
+                ):
+                    best = at
+                    break
+        if best < 0 and lo > since and h0 >= since:
+            best = h0  # the last head before ``lo``: the answer kept
+        self._heads = (since, a, best)
+        return best
+
+    def _sql_literal(
+        self, m: re.Match[str], groups: tuple[str, ...], since: int = 0
+    ) -> None:
         """The literal a password clause names, a password unless written
-        or exempt (a bind)."""
+        or exempt (a bind); none starting before ``since``."""
         for g in groups:
             if m.group(g) is not None:
                 s, e = m.span(g)
                 break
         else:
             return
-        if e <= s or self._block_after(s) == s:
+        if e <= s or s < since or self._block_after(s) == s:
             return
         if values.exempt(self.text[s:e], sql=True):
             return
@@ -1014,9 +1338,32 @@ def _phrase(text: str, lo: int, p: _Pair) -> str:
     ):
         return p.key
     m = _WORD_BEFORE.search(text, max(lo, p.key_start - 64), p.key_start)
-    if m is None or (m.start() > lo and text[m.start() - 1].isalnum()):
-        return p.key
+    if m is None or (m.start() > lo and _is_key_char(text[m.start() - 1])):
+        return p.key  # a whole word only: `proxy_pass` gives no `pass`
     return text[m.start() : p.key_start] + p.key
+
+
+def _less(ranges: list[tuple[int, int]], cut: list[tuple[int, int]]):
+    """The parts of the sorted, disjoint ``ranges`` that ``cut`` (sorted,
+    disjoint) leaves."""
+    out, i = [], 0
+    for a, b in ranges:
+        while i < len(cut) and cut[i][1] <= a:
+            i += 1
+        j, at = i, a
+        while j < len(cut) and cut[j][0] < b:
+            if cut[j][0] > at:
+                out.append((at, cut[j][0]))
+            at = max(at, cut[j][1])
+            j += 1
+        if at < b:
+            out.append((at, b))
+    return out
+
+
+def _is_key_char(c: str) -> bool:
+    """Whether ``c`` may be part of a plain key (``KEYSEP``)."""
+    return c.isalnum() or c in "_.-/@$"
 
 
 def _within(ranges: list[tuple[int, int, bool]], at: int):
@@ -1221,7 +1568,7 @@ def _keyed(text: str, a: int, x: int, run_end: int, b: int) -> bool:
         return True
     if s - a >= 2 and text[s - 1] == " ":
         w = _WORD_BEFORE.search(text, max(a, s - 64), s)
-        if w is not None and not (w.start() > a and text[w.start() - 1].isalnum()):
+        if w is not None and not (w.start() > a and _is_key_char(text[w.start() - 1])):
             return key_info(text[w.start() : s] + key) is not None
     return False
 

@@ -146,7 +146,13 @@ JSON_START = re.compile(
     r'\{(?=[ \t\r\n]*+["}])|(?<![\w\])])\[(?=[ \t\r\n]*+["{\[\]0-9tfn-])'
 )
 _BRACKET = re.compile(r"[\[{]")
+#: An empty YAML value's line going on in `#` glued to a non-blank.
+_GLUED_HASH = re.compile(r"[ \t]++#([^ \t\r\n][^\n]*?)[ \t\r]*+(?=\n|$)")
 _LEAD = re.compile(r"[ \t]*+")
+#: A k8s Secret's kind line: its `data` values are secrets by region.
+_SECRET_KIND = re.compile(r"""^[ \t]*+kind:[ \t]*+(["']?)Secret\1[ \t\r]*+$""", re.M)
+#: A YAML key at a line's start and its separator: rule 3a's quiet value.
+_KEY_VALUE = re.compile(rf"[ \t]*+(?:-[ \t]++)?({_KEY})[ \t]*+:[ \t]++(?=\S)")
 #: What a one-line flow run needs to yield a span: a key or a string.
 _FLOW_WORTH = re.compile(r"""[:"']""")
 _BLANK = re.compile(r"[ \t\r]*+$")
@@ -157,6 +163,8 @@ _STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*
 _OPEN_STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+')
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?(?:[eE][+-]?[0-9]++)?")
 _LITERAL = re.compile(r"true|false|null")
+#: The characters a number or a literal can start with.
+_SCALAR_FIRST = frozenset("-0123456789tfn")
 
 #: The charges, derived from the work (plan 7 §3 BD): each unit's measured
 #: time over the engine's time per step on texts no region holds (3.0-3.4
@@ -315,7 +323,7 @@ class _Json:
     context-free, so a position that failed (or parsed) once does so from
     any start, and no position is parsed twice."""
 
-    __slots__ = ("s", "hi", "memo", "work", "limit", "reach", "done")
+    __slots__ = ("s", "hi", "memo", "work", "limit", "reach", "done", "allowed")
 
     def __init__(self, s: str, hi: int, limit: int) -> None:
         self.s, self.hi, self.limit = s, hi, limit
@@ -323,27 +331,36 @@ class _Json:
         self.work = 0
         self.reach = 0  # the furthest character read
         self.done: list[Node] = []  # values parsed, in the order they ended
+        self.allowed = 1 << 62  # the attempt's steps past its fixed charge
 
     def value(self, i: int, depth: int) -> tuple[Node, int]:
-        hit = self.memo.get(i, self)
-        if hit is not self:
+        got = self._v(i, depth)
+        if got is None:
+            raise _No
+        return got
+
+    def _v(self, i: int, depth: int) -> Optional[tuple[Node, int]]:
+        """``value`` with a failure returned as None, not raised: a failing
+        attempt is the common case (a log's `[`), and a raise per level is
+        most of its time. The work, reach and memo are ``value``'s."""
+        memo = self.memo
+        hit = memo.get(i, memo)
+        if hit is not memo:
             self.work += 1
             if hit is None:
-                raise _No
-            self.reach = max(self.reach, hit[1])  # type: ignore[index]
+                return None
+            if hit[1] > self.reach:  # type: ignore[index]
+                self.reach = hit[1]  # type: ignore[index]
             return hit  # type: ignore[return-value]
         self.work += CALL_UNITS
         if self.work > self.limit:
             raise _Spent
         if depth > MAX_DEPTH:
             raise _Deep(i)
-        try:
-            got = self._value(i, depth)
-        except _No:
-            self.memo[i] = None
-            raise
-        self.memo[i] = got
-        self.done.append(got[0])
+        got = self._value(i, depth)
+        memo[i] = got
+        if got is not None:
+            self.done.append(got[0])
         return got
 
     def outermost(self, since: int) -> list[Node]:
@@ -356,12 +373,17 @@ class _Json:
         return out[::-1]
 
     def _ws(self, i: int) -> int:
-        end = _WS.match(self.s, i, self.hi).end()  # type: ignore[union-attr]
-        self.work += end - i
-        self.reach = max(self.reach, end + 1)
+        if i < self.hi and self.s[i] not in " \t\r\n":
+            end = i  # no blank: the common case, without the expression
+        else:
+            end = _WS.match(self.s, i, self.hi).end()  # type: ignore[union-attr]
+            self.work += end - i
+        if end >= self.reach:
+            self.reach = end + 1
         return end
 
     def _token(self, regex: "re.Pattern[str]", i: int) -> int:
+        """Where the token at ``i`` ends, or -1 when none is there."""
         m = regex.match(self.s, i, self.hi)
         if m is None:
             # Read up to the character that failed it: a string's whole
@@ -369,17 +391,20 @@ class _Json:
             m = _OPEN_STRING.match(self.s, i, self.hi) if regex is _STRING else None
             end = min((m.end() if m else i) + 1, self.hi)
             self.work += end - i
-            self.reach = max(self.reach, end)
-            raise _No
-        self.work += m.end() - i
-        self.reach = max(self.reach, m.end())
+            if end > self.reach:
+                self.reach = end
+            return -1
+        end = m.end()
+        self.work += end - i
+        if end > self.reach:
+            self.reach = end
         if self.work > self.limit:
             raise _Spent
-        return m.end()
+        return end
 
-    def _value(self, i: int, depth: int) -> tuple[Node, int]:
-        s, i = self.s, self._ws(i)
-        c = s[i : i + 1] if i < self.hi else ""
+    def _value(self, i: int, depth: int) -> Optional[tuple[Node, int]]:
+        s, hi, i = self.s, self.hi, self._ws(i)
+        c = s[i] if i < hi else ""
         if c == "{":
             node = Mapping(i, i)
             i = self._ws(i + 1)
@@ -390,11 +415,16 @@ class _Json:
             while True:
                 i = self._ws(i)
                 end = self._token(_STRING, i)
+                if end < 0:
+                    return None
                 key = Scalar(i + 1, end - 1, "json")
                 i = self._ws(end)
                 if s[i : i + 1] != ":":
-                    raise _No
-                value, i = self.value(i + 1, depth + 1)
+                    return None
+                got = self._v(i + 1, depth + 1)
+                if got is None:
+                    return None
+                value, i = got
                 node.pairs.append((key, value))
                 i = self._ws(i)
                 c = s[i : i + 1]
@@ -402,8 +432,8 @@ class _Json:
                 if c == "}":
                     node.end = i + 1
                     return node, i + 1
-                if c != "," or i >= self.hi:
-                    raise _No
+                if c != "," or i >= hi:
+                    return None
                 i += 1
         if c == "[":
             seq = Sequence(i, i)
@@ -413,7 +443,10 @@ class _Json:
                 seq.end = i + 1
                 return seq, i + 1
             while True:
-                item, i = self.value(i, depth + 1)
+                got = self._v(i, depth + 1)
+                if got is None:
+                    return None
+                item, i = got
                 seq.items.append(item)
                 i = self._ws(i)
                 c = s[i : i + 1]
@@ -421,19 +454,24 @@ class _Json:
                 if c == "]":
                     seq.end = i + 1
                     return seq, i + 1
-                if c != "," or i >= self.hi:
-                    raise _No
+                if c != "," or i >= hi:
+                    return None
                 i += 1
         if c == '"':
             end = self._token(_STRING, i)
+            if end < 0:
+                return None
             return Scalar(i + 1, end - 1, "json"), end
-        for regex in (_NUMBER, _LITERAL):
-            m = regex.match(s, i, self.hi)
-            if m is not None:
-                self.work += m.end() - i
-                self.reach = max(self.reach, m.end())
-                return Scalar(i, m.end(), "plain"), m.end()
-        raise _No
+        if c in _SCALAR_FIRST:
+            for regex in (_NUMBER, _LITERAL):
+                m = regex.match(s, i, hi)
+                if m is not None:
+                    end = m.end()
+                    self.work += end - i
+                    if end > self.reach:
+                        self.reach = end
+                    return Scalar(i, end, "plain"), end
+        return None
 
 
 def _worth(node: Node) -> bool:
@@ -559,21 +597,25 @@ class Regions:
         #: The extents of the regions that stand: every byte in one is read
         #: by the tree walker, but those it lends to the line reader.
         self.owned: list[tuple[int, int]] = []
-        self._low_of: Optional[str] = None  # ``may_read``'s lower-cased stand-in
-        self._low = ""
-        #: Rule 3a's reads of line ranges, kept (``_culprits``).
-        self.culprit_reads: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
-        #: Per read range: its spans' starts and the furthest end so far.
-        self._culprit_index: dict[tuple[int, int], tuple[list[int], list[int]]] = {}
+        self._base = self.stand  # the stand-in before rule 3a stands any in
+        self._kept: Optional[tuple] = None  # rule 3a's state kept for a split
+        self._occ: Optional[tuple[list[int], list[int]]] = None  # ``may_read``
+        #: Rule 3a's reads of line ranges, kept (``_culprits``): per range,
+        #: its spans, their starts and the furthest end so far.
+        self.culprit_reads: dict[tuple[int, int], tuple[list, list[int], list[int]]] = (
+            {}
+        )
 
     def may_read(self, a: int, b: int) -> bool:
         """``lines.may_read`` of the stand-in's ``[a, b)``, searched in the
         stand-in lower-cased once (the trigger words have no look-around, so
         a bounded search is the slice's)."""
-        if self._low_of is not self.stand:
-            # (e) Every trigger word's every place, found once per stand-in.
-            low = self._low = keys.lower(self.stand)
-            self._low_of = self.stand
+        if self._occ is None:
+            # Every trigger word's every place in the stand-in as first
+            # built, found once. A value rule 3a stands in is a run of `1`
+            # (no trigger letter), so it only removes places: one it meets
+            # is not counted while it stands in.
+            low = keys.lower(self._base)
             occ = []
             for w in _LEND_WORDS:
                 n, at = len(w), low.find(w)
@@ -581,12 +623,12 @@ class Regions:
                     occ.append((at, at + n))
                     at = low.find(w, at + 1)
             occ.sort()
-            self._occ_starts = [x for x, _ in occ]
-            self._occ_ends = [y for _, y in occ]
-        starts = self._occ_starts
+            self._occ = [x for x, _ in occ], [y for _, y in occ]
+        starts, ends = self._occ
+        stood = self.stand is not self._base
         i = bisect.bisect_left(starts, a)
         while i < len(starts) and starts[i] < b:
-            if self._occ_ends[i] <= b:
+            if ends[i] <= b and not (stood and self.index.holds(starts[i], ends[i])):
                 return True
             i += 1
         return False
@@ -663,18 +705,23 @@ class Regions:
                 while lines[k][1] < start:
                     k += 1
                 opens = _LEAD.match(stand, lines[k][0]).end() == start  # type: ignore[union-attr]
-            if not JSON_START.match(stand, start):
+            if not JSON_START.match(stand, start) or (
+                self.atoms and self._mark_opens(start)
+            ):
                 at = self._flow(k, start + 1) if opens else start + 1
                 continue
             allowed = self.allow(start, JSON_ATTEMPT_STEPS)
             if allowed <= 0:
                 raise _Spent(start)
-            scanner.limit = scanner.work + allowed // JSON_STEPS
+            if self.atoms:
+                self._limit(scanner, start, hi, allowed)
+            else:  # ``_limit`` with no atom ahead
+                scanner.limit = scanner.work + allowed // JSON_STEPS
+                scanner.allowed = allowed
             before, scanner.reach = scanner.work, start + 1
-            node: Optional[Node] = None
             at, parsed = start + 1, len(scanner.done)
             try:
-                node, end = scanner.value(start, 0)
+                got = scanner._v(start, 0)
             except _Spent:
                 raise _Spent(start) from None
             except _Deep as deep:
@@ -691,18 +738,25 @@ class Regions:
                         self._json_steps(start, scanner, before),
                     )
                     continue
-            except _No:
-                if self._yields(start, scanner.reach):
-                    self._attempt(start, scanner, before)
-                    got = self._json_stood_in(start, scanner, hi)
-                    if got is not None:
-                        at = got
+                self._attempt(start, scanner, before)
+                at = self._flow(k, at) if opens else at
+                continue
+            if got is None:
+                # The yield test and the failed attempt are one entry.
+                yields, steps = self._yield_test(start, scanner.reach)
+                self._attempt(start, scanner, before, steps)
+                new = self._stop_culprits(start, scanner.reach - 1) if yields else []
+                if new:
+                    ended = self._json_stood_in(start, scanner, hi, new)
+                    if ended is not None:
+                        at = ended
                         if at > stop:
                             return at
                         continue
-                    at = self._flow(k, at) if opens else at
-                    continue
-            if node is None or not _worth(node):
+                at = self._flow(k, at) if opens else at
+                continue
+            node, end = got
+            if not _worth(node):
                 self._attempt(start, scanner, before)
                 at = self._flow(k, at) if opens else at
                 continue
@@ -712,6 +766,15 @@ class Regions:
             at = end
             if at > stop:
                 return at
+
+    def _mark_opens(self, start: int) -> bool:
+        """S-M4: a written mark first in a `[` (its stand-in a run of `1`, a
+        number to the scanner) opens no JSON list: pass 1 and pass 2 must
+        not differ on a value a mark wrote."""
+        if self.stand[start] != "[" or not self.atoms:
+            return False
+        j = _WS.match(self.stand, start + 1).end()  # type: ignore[union-attr]
+        return j < len(self.stand) and not self.index.free(j, j + 1)
 
     def _flow(self, k: int, at: int) -> int:
         """Line ``k`` opens with a flow collection that is no JSON region:
@@ -736,16 +799,31 @@ class Regions:
                 return lines[m - 1][1]
         return at
 
-    def _attempt(self, start: int, scanner: _Json, before: int) -> None:
-        self._add(start, scanner.reach, [], self._json_steps(start, scanner, before))
+    def _attempt(self, start: int, scanner: _Json, before: int, extra: int = 0) -> None:
+        self._add(
+            start, scanner.reach, [], extra + self._json_steps(start, scanner, before)
+        )
+
+    def _limit(self, scanner: _Json, start: int, hi: int, allowed: int) -> None:
+        """Where an attempt from ``start`` stops: its charge (``_json_steps``)
+        counts no atom, so the scanner may read the atoms ahead on top of
+        what ``allowed`` buys; the charge itself is held to it after."""
+        atoms = (hi - start) - self._free(start, hi) if self.atoms else 0
+        scanner.limit = scanner.work + allowed // JSON_STEPS + atoms
+        scanner.allowed = allowed
 
     def _json_steps(self, start: int, scanner: _Json, before: int) -> int:
         """An attempt's charge: the characters the scanner read, less the
-        atoms in what it read (an atom is charged nothing, rule 5)."""
+        atoms in what it read (an atom is charged nothing, rule 5). Past
+        what the attempt was allowed, the pass is spent: a scanner limit
+        counting atoms would stop pass 2 before pass 1 (rule 5)."""
         work = scanner.work - before
         if self.atoms:
             work -= scanner.reach - start - self._free(start, scanner.reach)
-        return JSON_ATTEMPT_STEPS + JSON_STEPS * max(work, 0)
+        work = JSON_STEPS * max(work, 0)
+        if work > scanner.allowed:
+            raise _Spent(start)
+        return JSON_ATTEMPT_STEPS + work
 
     def _yaml(self, i: int, j: int, idle: Optional[list[int]] = None) -> list[int]:
         """Compose lines ``[i, j)``; on an error at line k, the lines before
@@ -803,6 +881,37 @@ class Regions:
             k = m
         return left
 
+    def _quiet(self, i: int, j: int, at: list[int]) -> list[tuple[int, int, str]]:
+        """Rule 3a by region (M5): on each line of ``[i, j)`` holding an error
+        mark, the value a YAML key the key rule does not read holds, when the
+        mark is in it and it holds no word or escape a reader needs (so no
+        read of it is lost): stood in, never a span."""
+        lines, stand, out = self.lines, self.stand, []
+        if _SECRET_KIND.search(stand, lines[i][0], lines[j - 1][1]) is None:
+            return out  # only a k8s Secret's data is secret by its region
+        for p in at:
+            k = _line_of(lines, p, i)
+            if not i <= k < j:
+                continue
+            la, lb = lines[k]
+            m = _KEY_VALUE.match(stand, la, lb)
+            if m is None or key_info(m.group(1).strip("\"'")) is not None:
+                continue  # a key the rule reads: the culprit read judged it
+            vs, ve = m.end(), lb
+            while ve > vs and stand[ve - 1] in " \t\r\n":
+                ve -= 1
+            if not vs <= p < ve or self.index.holds(vs, ve):
+                continue
+            chunk = stand[vs:ve]
+            if "\\" in chunk or line_reader.may_read(keys.lower(chunk)):
+                continue
+            steps = YIELD_STEPS * (ve - vs)
+            if self.allow(vs, steps) <= 0:
+                raise _Spent(vs)
+            self._add(vs, vs, [], steps)
+            out.append((vs, ve, ""))
+        return sorted(set(out))
+
     def _culprits(self, lo: int, hi: int, at: list[int]) -> list[tuple[int, int, str]]:
         """Rule 3a's values: every reader's spans (shapes, the line reader)
         over ``text[lo:hi]`` read as a text of its own, those holding a
@@ -810,8 +919,8 @@ class Regions:
         charged as the reading they are."""
         if hi - lo > CULPRIT_MAX:
             return []  # rule 3a reads config-shaped lines, not a megabyte line
-        found = self.culprit_reads.get((lo, hi))
-        if found is None:  # each line range is read once, however many fail
+        read = self.culprit_reads.get((lo, hi))
+        if read is None:  # each line range is read once, however many fail
             allowed = self.allow(lo)
             got, steps = self.flat(self.text[lo:hi], allowed)
             if steps > allowed:
@@ -824,11 +933,15 @@ class Regions:
             for _, y, _ in found:
                 far = max(far, y)
                 reach.append(far)
-            self.culprit_reads[(lo, hi)] = found
-            self._culprit_index[(lo, hi)] = ([x for x, _, _ in found], reach)
+            read = found, [x for x, _, _ in found], reach
+            self.culprit_reads[(lo, hi)] = read
         # The spans holding a position are found by a bisect, not a walk of
         # every span of the range per attempt.
-        starts, reach = self._culprit_index[(lo, hi)]
+        found, starts, reach = read
+        if len(at) == 1:  # a scan's stop: most hold no span
+            i = bisect.bisect_right(starts, at[0]) - 1
+            if i < 0 or reach[i] <= at[0]:
+                return []
         out = set()
         for p in at:
             i = bisect.bisect_right(starts, p) - 1
@@ -863,13 +976,26 @@ class Regions:
         reads it so). Past ``STAND_IN_ROUNDS`` the pass fails closed as one
         past its budget does: from the run's first line to the text's end
         is withheld. A last error that is a refusal (an anchor or alias no
-        value holds) leaves the run whole, so nothing stays stood in."""
+        value holds) leaves the run whole, so nothing stays stood in.
+
+        S-M5: when no reader's value holds the mark and the run holds a k8s
+        Secret's kind, the value of the key on the mark's line is stood in
+        without a span (``_quiet``), in no counted round; the walk reads it
+        as text. If the run still fails, it is undone and the run split as
+        it was before it (``_unquiet``); past the counted rounds the pass fails
+        closed as without it."""
         lines, a, b = self.lines, self.lines[i][0], self.lines[j - 1][1]
-        saved = self.stand, self.index, self.atoms
+        saved = original = self.stand, self.index, self.atoms
         held: list[tuple[int, int, str]] = []
-        first = err
+        # S-M5: values stood in without a span, the error they answered and
+        # the values held then (what the run is split with if they fail).
+        quiet: list[tuple[int, int, str]] = []
+        unanswered: tuple = ()
+        first, rounds = err, 0
         try:
-            for _ in range(STAND_IN_ROUNDS):
+            while True:
+                if rounds == STAND_IN_ROUNDS:
+                    raise _Spent(a)  # fails closed, a quiet value in or not
                 at = [
                     a + m.index
                     for m in (
@@ -889,12 +1015,21 @@ class Regions:
                 new: list[tuple[int, int, str]] = []
                 for lo, hi in _stretches(culprit):  # adjacent lines read together
                     new.extend(self._culprits(lines[lo][0], lines[hi - 1][1], at))
-                if not new:
-                    if held and not isinstance(err, UnboundedYaml):
-                        self._add(a, a, list(held), 0)
-                        saved = self.stand, self.index, self.atoms
-                    return err
-                held.extend(new)
+                if new:
+                    rounds += 1
+                    held.extend(new)
+                elif quiet:
+                    return self._unquiet(a, unanswered, original)
+                elif isinstance(err, UnboundedYaml):
+                    return self._split_at(a, err, held)  # a refusal: left whole
+                else:
+                    # No reader's value holds the mark: in a k8s Secret, the
+                    # value its key holds is stood in without a span and the
+                    # region decides; this round is not counted.
+                    new = quiet = self._quiet(i, j, at)
+                    if not quiet:
+                        return self._split_at(a, err, held)
+                    unanswered = (err, list(held))
                 self._stand(new)
                 try:
                     docs = self._compose(a, b)
@@ -902,42 +1037,70 @@ class Regions:
                     err = again  # another anchor: its own round
                     continue
                 except UnboundedYaml:
+                    if quiet:
+                        return self._unquiet(a, unanswered, original)
                     return first
                 except yaml.YAMLError as again:
                     err = again
                     continue
                 if not any(not isinstance(n, Scalar) for n in docs):
+                    if quiet:
+                        return self._unquiet(a, unanswered, original)
                     return first
                 self.owned.append((a, b))
+                if quiet:
+                    # A value stood in quietly is read as text by the walk.
+                    gone = {(x, y) for x, y, _ in quiet}
+                    self.atoms = [x for x in self.atoms if x not in gone]
+                    self.index = marks.AtomIndex(self.atoms)
                 self._region(a, b, docs, 0, comments=True, held=held)
                 return None
-            raise _Spent(a)  # fails closed: every round broke anew
         finally:
-            self.stand, self.index, self.atoms = saved
+            self.stand, self.index, self.atoms = self._kept or saved
+            self._kept = None
 
-    def _json_stood_in(self, start: int, scanner: "_Json", hi: int) -> Optional[int]:
+    def _unquiet(self, a: int, unanswered: tuple, original: tuple):
+        """The values stood in quietly did not make the run compose: undone,
+        and the run split as it was before them."""
+        err, held = unanswered
+        self.stand, self.index, self.atoms = original
+        if held:
+            self._stand(held)
+        return self._split_at(a, err, held)
+
+    def _split_at(self, a: int, err, held: list):
+        """Rule 3a gives no new value: the values stood in so far are spans
+        and stay stood in for the split, and the last error is returned. A
+        refusal leaves nothing stood in."""
+        if held and not isinstance(err, UnboundedYaml):
+            self._add(a, a, list(held), 0)
+            self._kept = self.stand, self.index, self.atoms
+        return err
+
+    def _json_stood_in(
+        self, start: int, scanner: "_Json", hi: int, new: list
+    ) -> Optional[int]:
         """Rule 3a for a JSON value that failed where the scanner stopped:
         every reader's values on that line and the line before holding the
-        stop are stood in and the value scanned again from ``start``, while
-        each failure gives a new value (``STAND_IN_ROUNDS`` at most). Where
-        the region ends, or None."""
-        lines = self.lines
+        stop (``new``, ``_stop_culprits``) are stood in and the value scanned
+        again from ``start``, while each failure gives a new value
+        (``STAND_IN_ROUNDS`` at most). Where the region ends, or None."""
+        stop = scanner.reach - 1
         saved = self.stand, self.index, self.atoms
         held: list[tuple[int, int, str]] = []
-        stop = scanner.reach - 1
         try:
-            for _ in range(STAND_IN_ROUNDS):
-                k = _line_of(lines, stop, 0)
-                first = k - 1 if k and lines[k - 1][1] >= start else k
-                new = self._culprits(lines[first][0], lines[k][1], [stop])
-                if not new:
-                    return None
+            for round_ in range(STAND_IN_ROUNDS):
+                if round_:
+                    new = self._stop_culprits(start, stop)
+                    if not new:
+                        return None
                 held.extend(new)
                 self._stand(new)
                 allowed = self.allow(start, JSON_ATTEMPT_STEPS)
                 if allowed <= 0:
                     raise _Spent(start)
-                again = _Json(self.stand, hi, allowed // JSON_STEPS)
+                again = _Json(self.stand, hi, 0)
+                self._limit(again, start, hi, allowed)
                 again.reach = start + 1
                 try:
                     node, end = again.value(start, 0)
@@ -949,6 +1112,7 @@ class Regions:
                     self._attempt(start, again, 0)
                     return None
                 if not _worth(node):
+                    self._attempt(start, again, 0)  # the re-scan is read work
                     return None
                 self.owned.append((node.start, node.end))
                 self._region(
@@ -962,6 +1126,23 @@ class Regions:
             raise _Spent(start)
         finally:
             self.stand, self.index, self.atoms = saved
+
+    def _stop_culprits(self, start: int, stop: int) -> list[tuple[int, int, str]]:
+        """Rule 3a's values holding a JSON scan's ``stop``, on its line and
+        the line before when the value started there."""
+        lines = self.lines
+        k = _line_of(lines, stop, 0) if len(lines) > 1 else 0
+        a, b = lines[k]
+        if b - a > CULPRIT_MAX:
+            return []  # as ``_culprits``: a line past its bound is not read
+        lo = lines[k - 1][0] if k and lines[k - 1][1] >= start else a
+        read = self.culprit_reads.get((lo, b))
+        if read is not None:  # read before: most stops are held by no span
+            _, starts, reach = read
+            i = bisect.bisect_right(starts, stop) - 1
+            if i < 0 or reach[i] <= stop:
+                return []
+        return self._culprits(lo, b, [stop])
 
     def _compose(self, a: int, b: int) -> list:
         """The documents of ``stand[a:b]``, charged whether or not it parses."""
@@ -1001,6 +1182,11 @@ class Regions:
         return self.index.free(a, b)
 
     def _yields(self, a: int, b: int) -> bool:
+        yields, steps = self._yield_test(a, b)
+        self._add(a, b, [], steps)
+        return yields
+
+    def _yield_test(self, a: int, b: int) -> tuple[bool, int]:
         """Whether a region in ``[a, b)`` can yield a span (q5): only under a
         key the key rule reads (a pair's name and a Secret's `kind`
         included), which holds one of its trigger words, or through an
@@ -1010,9 +1196,7 @@ class Regions:
         steps = YIELD_STEPS * self._free(a, b)
         if self.allow(a, steps) <= 0:
             raise _Spent(a)
-        self._add(a, b, [], steps)
-        chunk = self.stand[a:b]
-        return "\\" in chunk or line_reader.may_read(keys.lower(chunk))
+        return self.stand.find("\\", a, b) >= 0 or self.may_read(a, b), steps
 
     # -- reading
     def _json_region(self, start: int, reach: int, nodes: list, steps: int) -> None:
@@ -1306,6 +1490,13 @@ class _Walker:
                 self.value(item, info)
             return
         node = _unwrapped(self.r.text, node, member)
+        if node.start == node.end and node.style == "plain":
+            # S-L6b: `key: #x9`: libyaml reads a comment and an empty value;
+            # the text glued after the `#` is the value, as the line reader
+            # reads it (the `#` is the comment's mark, a delimiter).
+            glued = _GLUED_HASH.match(self.r.text, node.start)
+            if glued is not None:
+                node = Scalar(glued.start(1), glued.end(1), "plain")
         src = self.source(node)
         self.charge(self.r.index.free(node.start, node.end))
         lead = marks.WRITTEN_RE.match(src)

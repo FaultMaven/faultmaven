@@ -54,6 +54,7 @@ import bisect
 import re
 from dataclasses import dataclass
 from itertools import accumulate
+from typing import Optional
 
 from faultmaven.infrastructure.security.secrets import keys, lines, marks, structure
 from faultmaven.infrastructure.security.secrets.network import NETWORK
@@ -197,16 +198,21 @@ class _Pass:
         depth: int = 0,
         shapes: bool = True,
         regions: bool = True,
+        memo: Optional[dict] = None,
+        atoms: Optional[list[tuple[int, int]]] = None,
     ) -> None:
         self.text = text
         self.depth = depth
+        # The line reader's memo (``lines.Lines.line``), one per call: a line
+        # rule 3a's flat read read is not read again by the pass.
+        self.memo: dict = {} if memo is None else memo
         # Rule 3a's reading of the lines a parse failed on is flat: the
         # shapes and the line reader, no structure reader (``_flat``).
         self.with_regions = regions
         # A string's content read again (``structure``) skips the shapes and
         # network identifiers when it is the raw text they already read.
         self.readers = READERS + (LINE,) if shapes else (LINE,)
-        self.atoms = marks.atoms(text)
+        self.atoms = marks.atoms(text) if atoms is None else atoms
         self.index = marks.AtomIndex(self.atoms)
         self.records = _records(text)
         self.starts = [a for a, _ in self.records]
@@ -239,6 +245,8 @@ class _Pass:
         carry: list[tuple[int, int, int, str]] = []  # spans reaching on
         extra, after = 0, 0  # the windows' and settles' charge; next record
         regional, k, active = self.regional, 0, []
+        line_only = len(self.readers) - 1  # the line reader's priority
+        n_regional, found = len(regional), self.found
         for r, hits in self._hit_records(searched):
             # The first record before ``r`` the trigger searches overrun.
             over = bisect.bisect_right(searches, cap - extra, after, r)
@@ -248,6 +256,26 @@ class _Pass:
             if r == len(records):
                 break
             start, end = records[r]
+            if (
+                not carry
+                and not active
+                and len(hits) == 1
+                and hits[0][0] == line_only
+                and (k >= n_regional or regional[k][0] >= end)
+            ):
+                # Only the line reader hit, and no span bounds a gap here:
+                # nothing to settle (the settle reads token windows only).
+                got, cost = self._line(r)
+                charge = RECORD_STEPS + cost
+                if searches[r] + extra + charge > cap:
+                    self._stop(r, searches, extra)
+                    return
+                extra += charge
+                after = r + 1
+                if got:
+                    found.extend(got)
+                    carry.extend(c for c in got if -c[1] > end)
+                continue
             charge, spans = RECORD_STEPS, []
             here = searches[r] + extra
             # The region spans this record holds part of: they bound gaps the
@@ -255,7 +283,8 @@ class _Pass:
             while k < len(regional) and regional[k][0] < end:
                 active.append(regional[k])
                 k += 1
-            active = [c for c in active if -c[1] > start]
+            if active:
+                active = [c for c in active if -c[1] > start]
             for priority, windows in hits:
                 reader = self.readers[priority]
                 if reader.window == "block":
@@ -276,7 +305,8 @@ class _Pass:
                 spans.extend(got)
                 if here + charge > cap:
                     break
-            carry = [c for c in carry if -c[1] > start]
+            if carry:
+                carry = [c for c in carry if -c[1] > start]
             settled = True
             if (spans or carry or active) and here + charge <= cap:
                 cost, settled = self._settle(
@@ -290,8 +320,9 @@ class _Pass:
             after = r + 1
             # An unsettled record keeps every span it found (one may reach on
             # into later records) and is withheld whole as well.
-            self.found.extend(spans)
-            carry.extend(c for c in spans if -c[1] > end)
+            if spans:
+                self.found.extend(spans)
+                carry.extend(c for c in spans if -c[1] > end)
             if not settled:
                 self.unsettled.append(r)
         self.used = (searches[-1] if searches else 0) + extra
@@ -328,7 +359,7 @@ class _Pass:
         searched = bisect.bisect_right(searches, cap)
         if not records or not searched or not self.with_regions:
             self.blocked = self.atoms
-            self.lines = lines.Lines(text, self.blocked)
+            self.lines = lines.Lines(text, self.blocked, memo=self.memo)
             return searches
 
         def budget(pos: int) -> int:
@@ -356,7 +387,7 @@ class _Pass:
             charges[bisect.bisect_right(starts, regions.spent_at) - 1] += cap + 1
         found.sort()
         self.blocked = _merged(self.atoms + regions.owned)
-        self.lines = lines.Lines(text, self.blocked, self.atoms)
+        self.lines = lines.Lines(text, self.blocked, self.atoms, self.memo)
         self.regional = [f[:4] for f in found]
         self.region_records = [f[4] for f in found]
         return [s + c for s, c in zip(searches, accumulate(charges))]
@@ -371,7 +402,9 @@ class _Pass:
         if not _may_yield(stood, shapes):
             return [], test
         fixed = test + structure.DESCENT_STEPS
-        one = _Pass(content, max(budget - fixed, 0), self.depth + 1, shapes)
+        one = _Pass(
+            content, max(budget - fixed, 0), self.depth + 1, shapes, atoms=atoms
+        )
         spans = [(a, -nb, kind) for a, nb, _p, kind in one.found + one.regions()]
         spans += [(s.start, s.end, s.type) for s in one.withheld()]
         return spans, fixed + one.used
@@ -382,11 +415,24 @@ class _Pass:
         (withheld runs among them) and steps: past ``budget`` when the read
         stopped at it, so the caller fails closed (a read cut short would
         charge a capped pass less than the read it skipped, rule 5)."""
-        one = _Pass(content, max(budget, 0), self.depth + 1, True, regions=False)
+        atoms = marks.atoms(content)
+        test = TRIGGER_STEPS * marks.AtomIndex(atoms).free(0, len(content))
+        if not _may_yield(marks.stand_in(content, atoms), True):
+            return [], test  # as ``_descend``: a content that can yield nothing
+        fixed = test + structure.DESCENT_STEPS  # a pass's fixed work
+        one = _Pass(
+            content,
+            max(budget - fixed, 0),
+            self.depth + 1,
+            True,
+            False,
+            self.memo,
+            atoms,
+        )
         spans = [(a, -nb, kind) for a, nb, _p, kind in one.found]
         spans += [(s.start, s.end, s.type) for s in one.withheld()]
         stopped = one.stopped < len(one.records)
-        return spans, (max(budget, 0) + 1 if stopped else one.used)
+        return spans, (max(budget, 0) + 1 if stopped else fixed + one.used)
 
     def regions(self) -> list[tuple[int, int, int, str]]:
         """The region spans of the regions starting before the record the
@@ -404,7 +450,8 @@ class _Pass:
         ln = self.lines
         n, before = len(ln.spans), ln.steps
         ln.line(start, end, len(self.text))
-        got = [(a, -b, len(self.readers) - 1, kind) for a, b, kind in ln.spans[n:]]
+        last = len(self.readers) - 1
+        got = [(a, -b, last, kind) for a, b, kind in ln.spans[n:]]
         return got, ln.steps - before
 
     def _free_in(self, start: int, end: int) -> int:
@@ -438,7 +485,6 @@ class _Pass:
         steps it cost (it stops once they pass ``budget``) and whether a
         round found nothing within ``SETTLE_ROUNDS``."""
         text = self.text
-        runs = marks.runs(self.atoms, start, end) if self.atoms else [(start, end)]
         by_run: dict[tuple[int, int], list[int]] = {}
         for priority, windows in hits:
             if self.readers[priority].window not in ("block", "line"):
@@ -446,6 +492,7 @@ class _Pass:
                     by_run.setdefault(window, []).append(priority)
         if not by_run:
             return 0, True
+        runs = marks.runs(self.atoms, start, end) if self.atoms else [(start, end)]
         run_starts = [a for a, _ in runs]
         seen = set(runs)
         cost = 0

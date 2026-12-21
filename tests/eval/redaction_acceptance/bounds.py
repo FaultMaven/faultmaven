@@ -164,6 +164,23 @@ PLAN7: dict[str, Shape] = {
         32,
     ),
     "ln-comments-in-block": (lambda n: "db:\n" + "  # password: x\n  k: v\n" * n, 32),
+    # A keyed line with a value of its own each (no memo hit): the reading a
+    # line costs, against the steps it is charged.
+    "ln-distinct-keyed": (lambda n: "".join(f"password=x{i}q\n" for i in range(n)), 64),
+    # S-H2: a value's enders are found once a line and bisected, never
+    # scanned per value.
+    "ln-brace-pairs": (lambda n: "{" * n + "pw=x}+" * n + "\n", 64),
+    # S-M7: a clause opening its line looks back for its statement head,
+    # the last answer kept.
+    "ln-clause-identified": (lambda n: "identified by 'x'\n" * n, 32),
+    "ln-clause-password": (lambda n: "with password 'x'\n" * n, 32),
+    # S-L1: lines below a key (a block scalar's, a list's), at most
+    # ``XML_LINES`` a key, whatever the indentation.
+    "ln-block-staircase": (
+        lambda n: "".join(" " * (i % 32) + "password: |\n" for i in range(n)),
+        32,
+    ),
+    "ln-items-below": (lambda n: "password:\n" + "  - x\n" * n, 64),
     # The cap's per-step cost (B1 review F4): many spans on one line, each
     # making a gap; short records; marks alone, which are charged nothing.
     "spans-dense-line": (lambda n: "10.1.2.3 " * n, 64),
