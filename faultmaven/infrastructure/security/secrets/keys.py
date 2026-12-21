@@ -98,7 +98,7 @@ GLUED_PAIRS: dict[str, str] = {
 DESCRIPTORS = frozenset("""
     ttl ref accessor name arn policies policy type file path id count limit
     budget mode hint length rate expiration expires expiry header url uri
-    endpoint version filter store interval
+    endpoint version filter store interval requests exception error
     """.split())
 #: Words that, right before a secret word, make the key name something else:
 #: the name of a secret object (`existingSecret`, `imagePullSecrets`), a
@@ -178,6 +178,12 @@ _CACHE: dict[tuple[str, bool], Key | None] = {}
 _TRIGGER: re.Pattern[str]
 _GLUED: dict[int, dict[str, str]]
 _PAIR_SECONDS: dict[str, list[tuple[str, str]]]
+
+
+def may_name_secret(low: str) -> bool:
+    """Whether any key in the lower-cased ``low`` could name a secret: every
+    key the rule reads holds one of its words (the variables included)."""
+    return _TRIGGER.search(low) is not None
 
 
 def words(segment: str) -> list[str]:

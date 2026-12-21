@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "07aec2fd60586bb2c69829b46a11c81191260440 fix(security): step a one-line list's walk over a -p element its flag exempts (#3500)",
+ "base": "341c53111eb48ac9943bbdcdddbc67d7b8b10b76 feat(security): build the single-pass secret finder's stage B2 (key rule, value rule) (#3522)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "336ff753ae579e888952fce85590e3663bd8ab303fdd50aedf50d3c9bfda2f3b",
+ "gate_source": "2d8e71187e0fe5315887d81563a520e9f1b5cc864fe0241adca160d5abd44eb4",
  "per_context": {
   "atslash": {
    "16": 255,

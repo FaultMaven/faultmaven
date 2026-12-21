@@ -20,6 +20,9 @@ The six styles the consumers write, case-sensitive, as written:
 
 from __future__ import annotations
 
+import bisect
+import itertools
+import operator
 import re
 
 #: The words a case title's scrub writes for a value it cut that is not a
@@ -82,3 +85,68 @@ def atoms(text: str) -> list[tuple[int, int]]:
 def is_written(value: str) -> bool:
     """Whether ``value``, whole, is one written mark."""
     return WRITTEN_RE.fullmatch(value) is not None
+
+
+def runs(atoms: list[tuple[int, int]], start: int, end: int) -> list[tuple[int, int]]:
+    """The atom-free runs of ``[start, end)``, in order, given every atom of
+    the text (``atoms``)."""
+    out, at = [], start
+    i = max(bisect.bisect_right(atoms, (start, start)) - 1, 0)
+    while i < len(atoms) and atoms[i][0] < end:
+        a, b = atoms[i]
+        if b > at:
+            if a > at:
+                out.append((at, a))
+            at = max(at, b)
+        i += 1
+    if at < end:
+        out.append((at, end))
+    return out
+
+
+class AtomIndex:
+    """The atoms of a text, indexed so a range's atom-free character count
+    and whether it holds an atom cost a lookup, not a walk."""
+
+    __slots__ = ("atoms", "starts", "ends", "sums")
+
+    def __init__(self, atoms: list[tuple[int, int]]) -> None:
+        self.atoms = atoms
+        self.starts = [a for a, _ in atoms]
+        self.ends = [b for _, b in atoms]
+        self.sums = list(
+            itertools.accumulate(map(operator.sub, self.ends, self.starts), initial=0)
+        )
+
+    def _between(self, start: int, end: int) -> tuple[int, int]:
+        """The indices ``[lo, hi)`` of the atoms meeting ``[start, end)``."""
+        return bisect.bisect_right(self.ends, start), bisect.bisect_left(
+            self.starts, end
+        )
+
+    def free(self, start: int, end: int) -> int:
+        """The characters of ``[start, end)`` outside every atom."""
+        lo, hi = self._between(start, end)
+        if lo >= hi:
+            return end - start
+        held = self.sums[hi] - self.sums[lo]
+        held -= max(0, start - self.starts[lo]) + max(0, self.ends[hi - 1] - end)
+        return end - start - held
+
+    def holds(self, start: int, end: int) -> bool:
+        """Whether an atom meets ``[start, end)``."""
+        lo, hi = self._between(start, end)
+        return lo < hi
+
+
+def stand_in(text: str, atoms: list[tuple[int, int]]) -> str:
+    """``text`` with each atom shown as a run of ``1`` of its length: a JSON
+    number, a YAML plain scalar and a shell word, so text holding a mark
+    parses as the text before it held one (plan 7 §2.2, step 1)."""
+    if not atoms:
+        return text
+    return WRITTEN_RE.sub(_ones, text)
+
+
+def _ones(m: "re.Match[str]") -> str:
+    return "1" * (m.end() - m.start())

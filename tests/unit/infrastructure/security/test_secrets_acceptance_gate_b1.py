@@ -121,11 +121,6 @@ def _gate() -> tuple[rowset.Row, ...]:
     )
 
 
-@functools.cache
-def _cases() -> tuple[tuple[str, str], ...]:
-    return tuple((r.id, r.text) for r in rowset.load() if r.text)
-
-
 def test_every_untagged_gate_row_passes():
     gate = [r for r in _gate() if not r.tag]
     assert {r.id for r in gate} == GATE
@@ -147,17 +142,7 @@ def test_the_engine_properties_hold(prop):
     assert properties.run(_engine(), [], {prop}) == []
 
 
-@pytest.mark.parametrize(
-    "prop",
-    [
-        "idempotent",
-        "ownership_redacted_neighbour",
-        "no_delimiter_in_parsed_span",
-        "cap_stable",
-    ],
-)
-def test_the_row_properties_hold_on_every_committed_row(prop):
-    # ownership_breaking_neighbour (about 150 s) runs in the stage's local
-    # gate command: python -m tests.eval.redaction_acceptance.properties
-    # --engine secrets --only <the eight gated properties>
-    assert properties.run(_engine(), list(_cases()), {prop}) == []
+# The four row properties (idempotent, ownership_redacted_neighbour,
+# no_delimiter_in_parsed_span, cap_stable) over every committed row are in
+# test_secrets_row_property_*.py, one file a property: each takes minutes,
+# and CI schedules whole files to workers.

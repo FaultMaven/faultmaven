@@ -7,7 +7,7 @@ characters of nested ``<<: [*a, *a, ...]`` cost exponential time to load; deep
 flow nesting is quadratic in libyaml's parse and load alike.
 """
 
-from typing import Any
+from typing import Any, Iterator
 
 import yaml
 
@@ -28,10 +28,10 @@ class YamlTooDeep(UnboundedYaml):
     """Nesting past the caller's depth bound."""
 
 
-def refuse_unbounded_yaml(text: str, max_depth: int) -> None:
-    """Raise at the first anchor, alias or level past ``max_depth`` (a
-    top-level mapping is 1) among ``text``'s parse events; a parse error
-    raises as ``yaml.parse`` raises it."""
+def guarded_events(text: str, max_depth: int) -> Iterator[yaml.Event]:
+    """``text``'s parse events, each yielded once it passes the guard: raise
+    at the first anchor, alias or level past ``max_depth`` (a top-level
+    mapping is 1); a parse error raises as ``yaml.parse`` raises it."""
     depth = 0
     for event in yaml.parse(text, Loader=SAFE_LOADER):
         if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
@@ -42,3 +42,12 @@ def refuse_unbounded_yaml(text: str, max_depth: int) -> None:
                 raise YamlTooDeep
         elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
             depth -= 1
+        yield event
+
+
+def refuse_unbounded_yaml(text: str, max_depth: int) -> None:
+    """Raise at the first anchor, alias or level past ``max_depth`` (a
+    top-level mapping is 1) among ``text``'s parse events; a parse error
+    raises as ``yaml.parse`` raises it."""
+    for _ in guarded_events(text, max_depth):
+        pass

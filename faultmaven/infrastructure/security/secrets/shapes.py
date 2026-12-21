@@ -117,14 +117,17 @@ SHAPES: tuple[Shape, ...] = (
         _on(*URL_SEPARATORS),
     ),
     # Any other URL that carries `user:password@`. A scheme follows a glued
-    # run of `+.-` that stays visible, never a digit. A password holding `/`
-    # is read to the first `@`, unless it starts with a port and a `/`
+    # run of `+.-` that stays visible, never a digit, nor the letter of a
+    # `\n`, `\t` or `\r` escape: its scheme starts after the escape
+    # (``ESCAPE_BOUNDARY``; `\npostgres://`). A password holding `/` is read
+    # to the first `@`, unless it starts with a port and a `/`
     # (`localhost:3000/@vite`) or the user opens a bracket (an IPv6 literal,
     # or a mark).
     Shape(
         "CREDENTIAL_URL",
         re.compile(
-            rf"(?:(?<![A-Za-z0-9{URL_GLUE}])|{ESCAPE_BOUNDARY})[{URL_GLUE}]*+"
+            rf"(?:(?<![\\A-Za-z0-9{URL_GLUE}])|(?<=\\)(?![ntr])|{ESCAPE_BOUNDARY})"
+            rf"[{URL_GLUE}]*+"
             rf"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*+{_URL_SEPARATOR}"
             r"(?:[^\s:/?#@]*+:[^\s/?#@]++@(?:[^\s/?#@]*+@)*+"
             rf"|(?!\[)[^\s:/?#@]*+:(?!{_URL_PORT}(?:{_URL_SLASH}|,))"

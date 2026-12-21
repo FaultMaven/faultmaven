@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-from faultmaven.infrastructure.security.secrets import engine, marks
+from faultmaven.infrastructure.security.secrets import engine, marks, structure
 from faultmaven.infrastructure.security.secrets.engine import Span, find_secrets
 from tests.eval.redaction_acceptance import large
 from tests.eval.redaction_acceptance.styles import STYLES, apply
@@ -213,7 +213,8 @@ def _log(lines: int) -> str:
 
 def test_past_the_cap_each_record_is_withheld_whole():
     text = "  first line\nsecond line\n\n  third line  \n[REDACTED]\n"
-    spans = find_secrets(text, cap=engine.TRIGGER_STEPS * 13)  # line 1 fits
+    line = engine.TRIGGER_STEPS * 13 + structure.LINE_STEPS
+    spans = find_secrets(text, cap=line)  # line 1 fits
     assert spans == [Span(13, 24, "WITHHELD"), Span(28, 38, "WITHHELD")]
 
 
@@ -246,7 +247,8 @@ def test_an_atom_is_charged_nothing():
 
 def test_steps_grow_linearly_and_count_the_work():
     assert engine.steps(_log(400)) == 4 * engine.steps(_log(100))
-    assert engine.steps("abc") == 3 * engine.TRIGGER_STEPS
+    # Each record is classified by the structure readers.
+    assert engine.steps("abc") == 3 * engine.TRIGGER_STEPS + structure.LINE_STEPS
     # A window charges its atom-free characters once more per shape.
     assert engine.steps(f"t {GHP}") > len(f"t {GHP}") * engine.TRIGGER_STEPS
 

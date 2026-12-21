@@ -68,7 +68,8 @@ Tagged rows are out of every floor but idempotency, which covers every row.
 
 Fixed tiers: every untagged row passes, and a row that
 moves from pass to fail needs a signed reason in `differential_reasons.jsonl`
-(tagged rows included: a limit row `main` passes is a loss the owner signs).
+(tagged rows included: a limit row `main` passes is a loss the owner signs, or a consensus the owner
+delegated, named as such in `signed`).
 Blind: ≥ 80% of positive rows fully redacted, ≤ 15% of negatives with any
 span, ≤ 5% of rows covering a clear value. Planted: ≥ 90% overall, every
 format ≥ 80%, 0 over-read. Idempotency: 0 failures in six styles. Time:
