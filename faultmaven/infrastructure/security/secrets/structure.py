@@ -99,11 +99,12 @@ INHERIT = "inherit"
 
 #: A line YAML may hold: a key (plain or quoted, at most 120 characters, no
 #: `: ` in it), a list item, a comment, an indented line, a flow closer or a
-#: document marker.
+#: document end. A document start line ends a run, so each document of a
+#: stream is composed on its own.
 _KEY = r"""(?:"[^"\n]{0,120}"|'[^'\n]{0,120}'|[\w.\-/@#\[\]][\w.\-/@ #\[\]]{0,119}+)"""
 YAML_LINE = re.compile(
     rf"[ \t]*+(?:-[ \t]++)?(?:{_KEY}[ \t]*+:(?:[ \t]|$)|-(?:[ \t]|$)|#)"
-    r"|[ \t]++\S|[}\]]|---|\.\.\.(?:[ \t]|$)"
+    r"|[ \t]++\S|[}\]]|\.\.\.(?:[ \t]|$)"
 )
 #: A line that opens a YAML collection: a key or a list item. A run with no
 #: such line holds no collection and is not composed.

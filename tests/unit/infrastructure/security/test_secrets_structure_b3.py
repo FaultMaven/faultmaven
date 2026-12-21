@@ -504,3 +504,10 @@ def test_a_chain_past_the_depth_bound_is_read_in_linear_steps():
     # one attempt; retrying from each one cost 15 times as much).
     under, past = nest(30), nest(4096)
     assert engine.steps(past) / len(past) <= engine.steps(under) / len(under)
+
+
+@pytest.mark.parametrize(
+    "line", ["-----BEGIN PRIVATE KEY-----", "--- a/config.yaml", "---", "--- !tag"]
+)
+def test_a_dash_run_line_is_no_yaml_line(line):
+    assert structure.YAML_LINE.match(line) is None

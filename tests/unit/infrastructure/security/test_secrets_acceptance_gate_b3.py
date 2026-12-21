@@ -105,6 +105,7 @@ GATE = frozenset(
         "b3-review-n1-1",
         "b3-review-n1-2",
         "b3-review-n2-1",
+        "b3-review-m1-4",
         "pr3499-d2-F1-3",
         "pr3499-d2-F1-4",
         "pr3499-d2-F4-1",
@@ -193,7 +194,7 @@ TAGGED_SINCE_B2 = {
 }
 #: Rows excused from idempotency until B4 (rule 3a, amended: the second
 #: parse stands in every reader's spans, shapes included).
-RULE_3A = {"b3-review-m1-1", "b3-review-m1-2", "b3-review-m1-3", "b3-review-m1-4"}
+RULE_3A = {"b3-review-m1-1", "b3-review-m1-2", "b3-review-m1-3"}
 
 
 def test_the_rows_tagged_since_b2_are_listed():
@@ -236,9 +237,9 @@ def test_the_rule_3a_rows_are_the_only_idempotency_failures(prop):
     }
     assert tagged == RULE_3A
     failures = {f[1] for f in properties.run(_engine(), list(_cases()), {prop})}
-    # At the cap's cuts a one-record row is withheld whole, so only the
-    # multi-record row fails `cap_stable`.
-    assert failures == (RULE_3A if prop == "idempotent" else {"b3-review-m1-4"})
+    # At the cap's cuts a one-record row is withheld whole: none fails
+    # `cap_stable`.
+    assert failures == (RULE_3A if prop == "idempotent" else set())
 
 
 #: Rows whose breaking neighbour changes what is owned, by id. A parse error
