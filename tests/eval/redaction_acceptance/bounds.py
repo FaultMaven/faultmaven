@@ -140,6 +140,10 @@ PLAN7: dict[str, Shape] = {
     "ln-unclosed-units": (lambda n: "pw=${a " * n + "\n", 512),
     # YAML-run keys holding a pair each: one bisect a value, not a scan.
     "ln-yaml-run-keys": (lambda n: "a=password:b: v " * n + "\n", 64),
+    # Rule 3a's JSON stand-in on many failing lines: the stop's line, and the
+    # spans holding it, are found by a bisect, never a walk per attempt.
+    "rule3a-json-backslash-lines": (lambda n: "a [1,\\ b\n" * n, 64),
+    "rule3a-json-pair-lines": (lambda n: ('\\"token\\":[1,' * 50 + "\n") * n, 4),
     "ln-unclosed-lists": (lambda n: "password: [" * n + "\n", 64),
     "ln-open-tags": (lambda n: "<password>" * n + "\n", 64),
     "ln-open-quotes": (lambda n: 'password: "' * n + "\n", 64),

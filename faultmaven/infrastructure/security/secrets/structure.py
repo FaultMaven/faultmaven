@@ -563,6 +563,8 @@ class Regions:
         self._low = ""
         #: Rule 3a's reads of line ranges, kept (``_culprits``).
         self.culprit_reads: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
+        #: Per read range: its spans' starts and the furthest end so far.
+        self._culprit_index: dict[tuple[int, int], tuple[list[int], list[int]]] = {}
 
     def may_read(self, a: int, b: int) -> bool:
         """``lines.may_read`` of the stand-in's ``[a, b)``, searched in the
@@ -798,15 +800,27 @@ class Regions:
             if steps > allowed:
                 raise _Spent(lo)  # the read stopped at the budget: fail closed
             self._add(lo, lo, [], steps)
-            found = [(lo + x, lo + y, kind) for x, y, kind in got if kind != WITHHELD]
+            found = sorted(
+                (lo + x, lo + y, kind) for x, y, kind in got if kind != WITHHELD
+            )
+            reach, far = [], 0
+            for _, y, _ in found:
+                far = max(far, y)
+                reach.append(far)
             self.culprit_reads[(lo, hi)] = found
-        return sorted(
-            {
-                (x, y, kind)
-                for x, y, kind in found
-                if any(x <= p < y for p in at) and not self.index.holds(x, y)
-            }
-        )
+            self._culprit_index[(lo, hi)] = ([x for x, _, _ in found], reach)
+        # The spans holding a position are found by a bisect, not a walk of
+        # every span of the range per attempt.
+        starts, reach = self._culprit_index[(lo, hi)]
+        out = set()
+        for p in at:
+            i = bisect.bisect_right(starts, p) - 1
+            while i >= 0 and reach[i] > p:
+                x, y, kind = found[i]
+                if y > p and not self.index.holds(x, y):
+                    out.add((x, y, kind))
+                i -= 1
+        return sorted(out)
 
     def _stand(self, new: list[tuple[int, int, str]]) -> None:
         """Stand ``new`` in, as written marks are."""
@@ -1092,10 +1106,13 @@ def _lines(text: str) -> list[tuple[int, int]]:
 def _line_of(lines: list[tuple[int, int]], at: int, least: int) -> int:
     """The line at or after ``least`` holding ``at`` (its line break counts
     as its own)."""
-    k = least
-    while k < len(lines) - 1 and lines[k][1] < at:
-        k += 1
-    return k
+    return bisect.bisect_left(
+        lines, at, least, max(len(lines) - 1, least), key=_line_end
+    )
+
+
+def _line_end(line: tuple[int, int]) -> int:
+    return line[1]
 
 
 def _indent(text: str, a: int, b: int) -> int:
