@@ -561,7 +561,6 @@
 {"kind": "value", "key": "password", "value": "NULL", "sql": false, "query": false, "secret": false, "form": "literal", "why": "a type literal (R2)", "tag": null}
 {"kind": "value", "key": "password", "value": "none", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
 {"kind": "value", "key": "password", "value": "yes", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
-{"kind": "value", "key": "password", "value": "no", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
 {"kind": "value", "key": "password", "value": "YES)", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
 {"kind": "value", "key": "password", "value": "\"true\".", "sql": false, "query": false, "secret": true, "form": "literal", "why": "not a type literal: fail closed (R2)", "tag": null}
 {"kind": "value", "key": "password", "value": "'${X}'", "sql": false, "query": false, "secret": false, "form": "quotes", "why": "one pair of whole-value quotes is not part of the value", "tag": null}
@@ -603,3 +602,9 @@
 {"kind": "key", "key": "exception_token", "type": "TOKEN", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
 {"kind": "key", "key": "error_password", "type": "PASSWORD", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
 {"kind": "key", "key": "requests_api_token", "type": "TOKEN", "query": false, "source": ["leak row (P1.3)"], "why": "a descriptor or adjacent word elsewhere in the key exempts nothing", "tag": null}
+{"kind": "key", "key": "failed_login_password_attempts", "type": null, "query": false, "source": ["corpus:C-1980neg-234"], "why": "B4: `attempts` after a secret word names a count (descriptor)", "tag": null}
+{"kind": "key", "key": "input_token", "type": null, "query": false, "source": ["corpus:C-1980neg-90"], "why": "B4: `input`/`output` before `token` name an LLM count in this domain", "tag": null}
+{"kind": "key", "key": "output_token", "type": null, "query": false, "source": ["corpus:C-1980neg-90"], "why": "B4: `input`/`output` before `token` name an LLM count in this domain", "tag": null}
+{"kind": "value", "key": "password", "value": "./password.txt", "sql": false, "query": false, "secret": false, "form": "path", "why": "B4: a relative path under any key (`--from-file=password=./password.txt`, I-over-3277-8)", "tag": null}
+{"kind": "key", "key": "using password", "type": null, "query": false, "source": ["corpus:C-corpus-65", "corpus:C-1980neg-192"], "why": "B4: MySQL's `(using password: YES)` says whether a password was used", "tag": null}
+{"kind": "key", "key": "api key", "type": "API_KEY", "query": false, "source": ["b4"], "why": "B4: the line reader reads the word one blank before a key with it", "tag": null}

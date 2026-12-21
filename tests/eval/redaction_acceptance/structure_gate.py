@@ -109,6 +109,7 @@ def yaml_share(texts: Iterable[str]) -> dict:
                 marks.AtomIndex([]),
                 0,
                 lambda content, shapes, allowed: ([], 0),
+                lambda content, allowed: ([], 0),
                 lambda pos: 1 << 62,
             )
             regions.owned = 0

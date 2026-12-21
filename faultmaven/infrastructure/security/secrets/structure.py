@@ -9,17 +9,30 @@ find the same regions. Lines are taken in order:
   or blank line after it. A run holding a key or a list item (``_OPENS``)
   is composed: by libyaml only (D11), behind the whole
   ``refuse_unbounded_yaml`` guard (no anchor or alias, nesting at most
-  ``MAX_DEPTH``); a refused run is left whole. On an error at line k, the
-  lines before k are composed once more, line k is left, and the lines
-  after k are composed as blocks, each once, a block ending before a line
-  no more indented than the run's first or less indented than its own
-  first: each line is composed at most three times.
+  ``MAX_DEPTH``); a refused run is left whole. A run is read only where a
+  region in it can yield (q5, ``_yields``): a run whose stand-in holds no
+  word the line reader or the key rule reads, and no escape, is neither
+  composed nor searched for JSON, on every pass alike.
+- On an error, rule 3a (D17, ``_stood_in``): every reader but these (the
+  shapes and the line reader, ``flat``) reads the line holding each of the
+  error's marks and the line before it, as a text of its own; each value it
+  finds holding a mark (``start <= mark < end``) is stood in as a written
+  mark is, and the run composed again, while each failure gives a new value
+  (``STAND_IN_ROUNDS`` at most; past that the run is withheld). Failing
+  that, at line k the lines before k are composed once more, line k is
+  left, and the lines after k are composed as blocks, each once, a block
+  ending before a line no more indented than the run's first or less
+  indented than its own first: each line is composed at most three times.
 - Every other stretch of lines, and every line no YAML region took, is
   searched for JSON: at each ``JSON_START``, one value is parsed with each
   position's result kept, so no position is parsed twice. A mapping with a
   pair, or a list holding a string or a container, is a region; the search
-  goes on from its end. A line that opens with ``{`` or ``[`` (after
-  blanks) and starts no JSON is composed as a one-line YAML flow run.
+  goes on from its end. A value that fails where it can yield takes rule 3a
+  at the character the scanner stopped on (``_json_stood_in``). A line that
+  opens with ``{`` or ``[`` (after blanks) and starts no JSON is composed as
+  a one-line YAML flow run.
+- A region owns its extent (``owned``): the line reader reads no byte of
+  it, but the scalars and comments the walker lends it.
 - Each attempt records how far it read; the engine withholds from the
   record an attempt starts in when it read into withheld records, so a
   second pass, which sees atoms there, never parses what the first did not.
@@ -45,14 +58,19 @@ The tree walker reads each region once:
   escapes are read again as text of their own: its content, decoded
   (``decode``) when it holds escapes, by the whole pass at the next depth,
   with the shapes too when it was decoded; spans are mapped back through
-  the decoder's offsets. At most ``DESCENT`` deep.
+  the decoder's offsets. At most ``DESCENT`` deep;
+- every other scalar no key reads, and each comment of a YAML region
+  (``#`` at a line start or after a blank, outside every scalar), is lent to
+  the line reader (``lines``) as a text of its own, when its stand-in holds
+  a word that reader needs.
 
 A string array (an argv) is the argv rule's (B5); a value on a line no
-region holds is the line reader's (B4).
+region holds is the line reader's (``lines``).
 """
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Union
@@ -60,6 +78,7 @@ from typing import Callable, Optional, Union
 import yaml
 
 from faultmaven.infrastructure.security.secrets import keys, marks, values
+from faultmaven.infrastructure.security.secrets import lines as line_reader
 from faultmaven.infrastructure.security.secrets.keys import Key, key_info, words
 from faultmaven.utils.yaml_scan import UnboundedYaml, YamlTooDeep, guarded_events
 
@@ -112,8 +131,11 @@ _OPENS = re.compile(rf"[ \t]*+(?:-[ \t]++)?(?:{_KEY}[ \t]*+:(?:[ \t]|$)|-(?:[ \t
 #: A line that is YAML by its flow collection alone.
 FLOW_LINE = re.compile(rf"[ \t]*+(?:-[ \t]++)?(?:{_KEY}[ \t]*+:[ \t]++)?[\[{{]")
 #: Where a JSON value may start: an object opening on a key or its end, a
-#: list on a value or its end.
-JSON_START = re.compile(r'\{(?=[ \t\r\n]*+["}])|\[(?=[ \t\r\n]*+["{\[\]0-9tfn-])')
+#: list on a value or its end. A `[` glued after a word or a closing bracket
+#: is a subscript (`os.environ["K"]`), not a list.
+JSON_START = re.compile(
+    r'\{(?=[ \t\r\n]*+["}])|(?<![\w\])])\[(?=[ \t\r\n]*+["{\[\]0-9tfn-])'
+)
 _BRACKET = re.compile(r"[\[{]")
 _LEAD = re.compile(r"[ \t]*+")
 #: What a one-line flow run needs to yield a span: a key or a string.
@@ -148,6 +170,14 @@ JSON_STEPS = 64
 CALL_UNITS = 16
 NODE_STEPS = 768
 DESCENT_STEPS = 16_384
+#: A lent scalar's or comment's test for a word the line reader needs (a
+#: character), and its read beyond the line reader's own charge.
+LEND_TEST_STEPS = 1
+LEND_STEPS = 512
+#: Rule 3a's compositions of one run with values stood in, at most.
+STAND_IN_ROUNDS = 4
+#: The type of a span the pass withholds: never a value rule 3a stands in.
+WITHHELD = "WITHHELD"
 #: Steps an atom-free character costs the yield test (``Regions._yields``).
 YIELD_STEPS = 1
 
@@ -182,6 +212,9 @@ Node = Union[Scalar, Mapping, Sequence]
 #: ``descend(content, shapes, budget) -> (spans, steps)``: the whole pass over
 #: a string's content at the next depth.
 Descend = Callable[[str, bool, int], "tuple[list[tuple[int, int, str]], int]"]
+#: ``flat(content, budget) -> (spans, steps)``: the shapes and the line
+#: reader over a text of its own (rule 3a's culprit read).
+Flat = Callable[[str, int], "tuple[list[tuple[int, int, str]], int]"]
 
 
 class _No(Exception):
@@ -498,18 +531,23 @@ class Regions:
         index: marks.AtomIndex,
         depth: int,
         descend: Descend,
+        flat: Flat,
         budget: Callable[[int], int],
     ) -> None:
         self.text, self.index = text, index
         self.stand = _UNREADABLE.sub("_", stand)
         self.atoms = index.atoms
         self.depth, self.descend, self.budget = depth, descend, budget
+        self.flat = flat
         self.found: list[tuple[int, int, list[tuple[int, int, str]], int]] = []
         self.total = 0
         self.lines = _lines(stand)
         self.spent = False
         self.spent_at = len(text)
         self.flowed = 0  # lines before it were in a multi-line flow attempt
+        #: The extents of the regions that stand: every byte in one is read
+        #: by the tree walker, but those it lends to the line reader.
+        self.owned: list[tuple[int, int]] = []
 
     def allow(self, pos: int, extra: int = 0) -> int:
         """Steps left at ``pos`` after ``extra`` more."""
@@ -612,7 +650,16 @@ class Regions:
                     )
                     continue
             except _No:
-                pass
+                if self._yields(start, scanner.reach):
+                    self._attempt(start, scanner, before)
+                    got = self._json_stood_in(start, scanner, hi)
+                    if got is not None:
+                        at = got
+                        if at > stop:
+                            return at
+                        continue
+                    at = self._flow(k, at) if opens else at
+                    continue
             if node is None or not _worth(node):
                 self._attempt(start, scanner, before)
                 at = self._flow(k, at) if opens else at
@@ -668,12 +715,17 @@ class Regions:
         lines, stand = self.lines, self.stand
         a, b = lines[i][0], lines[j - 1][1]
         if not self._yields(a, b):
-            return list(range(i, j))
+            # Nothing in the run can yield: neither composed nor searched for
+            # JSON, on any pass (rule 5: a pass where a shape stood in the
+            # only trigger reads no more than one where it did not).
+            return []
         try:
             docs = self._compose(a, b)
         except UnboundedYaml:
             return list(range(i, j))
         except yaml.YAMLError as err:
+            if self._stood_in(i, j, err):
+                return []
             mark = getattr(err, "problem_mark", None) or getattr(
                 err, "context_mark", None
             )
@@ -697,6 +749,133 @@ class Regions:
         self._composed(a, b, docs, i, j, left)
         return left
 
+    def _culprits(self, lo: int, hi: int, at: list[int]) -> list[tuple[int, int, str]]:
+        """Rule 3a's values: every reader's spans (shapes, the line reader)
+        over ``text[lo:hi]`` read as a text of its own, those holding a
+        position of ``at`` (``start <= p < end``) and no written mark,
+        charged as the reading they are."""
+        found, steps = self.flat(self.text[lo:hi], self.allow(lo))
+        self._add(lo, lo, [], steps)
+        return sorted(
+            {
+                (lo + x, lo + y, kind)
+                for x, y, kind in found
+                if kind != WITHHELD
+                and any(lo + x <= p < lo + y for p in at)
+                and not self.index.holds(lo + x, lo + y)
+            }
+        )
+
+    def _stand(self, new: list[tuple[int, int, str]]) -> None:
+        """Stand ``new`` in, as written marks are."""
+        stand = self.stand
+        for x, y, _ in new:
+            stand = stand[:x] + "1" * (y - x) + stand[y:]
+        self.stand = stand
+        self.atoms = sorted(set(self.atoms) | {(x, y) for x, y, _ in new})
+        self.index = marks.AtomIndex(self.atoms)
+
+    def _stood_in(self, i: int, j: int, err: yaml.YAMLError) -> bool:
+        """Rule 3a (D17): the lines ``[i, j)`` failed to compose. Every
+        reader reads the line holding each of the error's marks and the line
+        before it (``_culprits``); each value it finds holding a mark is
+        stood in, as a written mark is, and the lines composed again;
+        repeated while each failure gives a new value, at most
+        ``STAND_IN_ROUNDS`` times (past that the run is withheld). When a
+        composition succeeds it is the region, the stood-in values its
+        spans; else False."""
+        lines, a, b = self.lines, self.lines[i][0], self.lines[j - 1][1]
+        saved = self.stand, self.index, self.atoms
+        held: list[tuple[int, int, str]] = []
+        try:
+            for _ in range(STAND_IN_ROUNDS):
+                at = [
+                    a + m.index
+                    for m in (
+                        getattr(err, "problem_mark", None),
+                        getattr(err, "context_mark", None),
+                    )
+                    if m is not None and a + m.index < b
+                ]
+                culprit = sorted(
+                    {
+                        x
+                        for p in at
+                        for x in (_line_of(lines, p, i) - 1, _line_of(lines, p, i))
+                    }
+                    & set(range(i, j))
+                )
+                new: list[tuple[int, int, str]] = []
+                for lo, hi in _stretches(culprit):  # adjacent lines read together
+                    new.extend(self._culprits(lines[lo][0], lines[hi - 1][1], at))
+                if not new:
+                    return False
+                held.extend(new)
+                self._stand(new)
+                try:
+                    docs = self._compose(a, b)
+                except UnboundedYaml:
+                    return False
+                except yaml.YAMLError as again:
+                    err = again
+                    continue
+                if not any(not isinstance(n, Scalar) for n in docs):
+                    return False
+                self.owned.append((a, b))
+                self._region(a, b, docs, 0, comments=True, held=held)
+                return True
+            raise _Spent(a)  # fails closed: every round broke anew
+        finally:
+            self.stand, self.index, self.atoms = saved
+
+    def _json_stood_in(self, start: int, scanner: "_Json", hi: int) -> Optional[int]:
+        """Rule 3a for a JSON value that failed where the scanner stopped:
+        every reader's values on that line and the line before holding the
+        stop are stood in and the value scanned again from ``start``, while
+        each failure gives a new value (``STAND_IN_ROUNDS`` at most). Where
+        the region ends, or None."""
+        lines = self.lines
+        saved = self.stand, self.index, self.atoms
+        held: list[tuple[int, int, str]] = []
+        stop = scanner.reach - 1
+        try:
+            for _ in range(STAND_IN_ROUNDS):
+                k = _line_of(lines, stop, 0)
+                first = k - 1 if k and lines[k - 1][1] >= start else k
+                new = self._culprits(max(lines[first][0], start), lines[k][1], [stop])
+                if not new:
+                    return None
+                held.extend(new)
+                self._stand(new)
+                allowed = self.allow(start, JSON_ATTEMPT_STEPS)
+                if allowed <= 0:
+                    raise _Spent(start)
+                again = _Json(self.stand, hi, allowed // JSON_STEPS)
+                again.reach = start + 1
+                try:
+                    node, end = again.value(start, 0)
+                except _No:
+                    self._attempt(start, again, 0)
+                    stop = again.reach - 1
+                    continue
+                except (_Deep, _Spent):
+                    self._attempt(start, again, 0)
+                    return None
+                if not _worth(node):
+                    return None
+                self.owned.append((node.start, node.end))
+                self._region(
+                    start,
+                    again.reach,
+                    [node],
+                    self._json_steps(start, again, 0),
+                    held=held,
+                )
+                return end
+            raise _Spent(start)
+        finally:
+            self.stand, self.index, self.atoms = saved
+
     def _compose(self, a: int, b: int) -> list:
         """The documents of ``stand[a:b]``, charged whether or not it parses."""
         steps = COMPOSE_STEPS + YAML_STEPS * self._free(a, b)
@@ -715,7 +894,7 @@ class Regions:
         """Compose lines ``[i, j)`` with no further split."""
         a, b = self.lines[i][0], self.lines[j - 1][1]
         if not self._yields(a, b):
-            return list(range(i, j))
+            return []
         try:
             docs = self._compose(a, b)
         except yaml.YAMLError:
@@ -726,7 +905,8 @@ class Regions:
 
     def _composed(self, a: int, b: int, docs: list, i: int, j: int, left: list) -> None:
         if any(not isinstance(n, Scalar) for n in docs):
-            self._region(a, b, docs, 0)
+            self.owned.append((a, b))
+            self._region(a, b, docs, 0, comments=True)
         else:
             left.extend(range(i, j))
 
@@ -745,21 +925,33 @@ class Regions:
             raise _Spent(a)
         self._add(a, b, [], steps)
         chunk = self.stand[a:b]
-        return "\\" in chunk or keys.may_name_secret(keys.lower(chunk))
+        return "\\" in chunk or line_reader.may_read(keys.lower(chunk))
 
     # -- reading
     def _json_region(self, start: int, reach: int, nodes: list, steps: int) -> None:
         """A JSON region is walked only when it can yield (q5); either way it
         is a region."""
+        self.owned.extend((n.start, n.end) for n in nodes)
         if self._yields(start, reach):
             self._region(start, reach, nodes, steps)
         else:
             self._add(start, reach, [], steps)
 
-    def _region(self, start: int, reach: int, nodes: list, steps: int) -> None:
+    def _region(
+        self,
+        start: int,
+        reach: int,
+        nodes: list,
+        steps: int,
+        comments: bool = False,
+        held: tuple = (),
+    ) -> None:
         walker = _Walker(self, start, self.allow(start, steps))
+        walker.spans.extend(held)
         for node in nodes:
             walker.walk(node)
+        if comments:
+            walker.comments(start, reach, nodes)
         self._add(start, reach, walker.spans, steps + walker.steps)
 
 
@@ -853,6 +1045,26 @@ def _line_of(lines: list[tuple[int, int]], at: int, least: int) -> int:
 def _indent(text: str, a: int, b: int) -> int:
     """The blanks a line starts with."""
     return len(text[a:b]) - len(text[a:b].lstrip(" \t"))
+
+
+#: Where a YAML comment may start: `#` at a line start or after a blank.
+_HASH = re.compile(r"(?:^|(?<=[ \t]))#", re.MULTILINE)
+
+
+def _scalars(nodes: list):
+    """Every scalar's extent in ``nodes``, keys included."""
+    stack = list(nodes)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Scalar):
+            yield node.start, node.end
+        elif isinstance(node, Mapping):
+            for k, v in node.pairs:
+                stack.append(k)
+                if v is not None:
+                    stack.append(v)
+        elif isinstance(node, Sequence):
+            stack.extend(node.items)
 
 
 def _stretches(indices: list[int]) -> list[tuple[int, int]]:
@@ -1012,10 +1224,43 @@ class _Walker:
                 a += len(piece) - len(piece.lstrip())
                 self.spans.append((a, a + len(stripped), info.type))
 
+    def lend(self, a: int, b: int) -> None:
+        """The line reader over ``text[a:b]`` as a text of its own (a lent
+        scalar's content or a comment), when its stand-in holds a word that
+        can make it find a span."""
+        self.charge(LEND_TEST_STEPS * self.r.index.free(a, b))
+        if not line_reader.may_read(keys.lower(self.r.stand[a:b])):
+            return
+        content = self.r.text[a:b]
+        found, steps = line_reader.read_text(content, marks.atoms(content))
+        self.charge(LEND_STEPS + steps)
+        self.spans.extend((a + s, a + e, kind) for s, e, kind in found)
+
+    def comments(self, a: int, b: int, nodes: list) -> None:
+        """The comments of a YAML region (libyaml drops them): ``#`` at a
+        line start or after a blank, outside every scalar, to the line end,
+        each lent to the line reader."""
+        text = self.r.text
+        hit = _HASH.search(text, a, b)
+        if hit is None:
+            return
+        scalars = sorted(_scalars(nodes))
+        starts = [s for s, _ in scalars]
+        while hit is not None:
+            at = hit.end() - 1
+            k = bisect.bisect_right(starts, at) - 1
+            end = text.find("\n", at, b)
+            end = b if end < 0 else end
+            if k < 0 or scalars[k][1] <= at:
+                self.lend(at, end)
+            hit = _HASH.search(text, end, b)
+
     def _string(self, node: Scalar) -> None:
         """A string's content read again as text, when it may hold a region
-        or holds escapes."""
+        or holds escapes; any other scalar no key reads is lent to the line
+        reader."""
         if node.style not in ("json", '"', "'", "|", ">") or self.r.depth >= DESCENT:
+            self.lend(node.start, node.end)
             return
         start = node.start
         if node.style in ("|", ">"):
@@ -1036,6 +1281,7 @@ class _Walker:
             and node.style not in ("|", ">")
             and not any(c in stood for c in "{[\n")
         ):
+            self.lend(node.start, node.end)
             return
         allowed = self.r.allow(self.start, self.steps)
         found, steps = self.r.descend(content, offs is not None, allowed)

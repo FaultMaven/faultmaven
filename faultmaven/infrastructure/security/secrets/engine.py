@@ -12,7 +12,12 @@
    that is not blank, for a shape that may cross line breaks, never past an
    atom), so no token span holds an atom. A key block's expression reads on
    from each `-----BEGIN` in its trigger's record over the raw text, and its
-   span is cut around any atom it encloses.
+   span is cut around any atom it encloses. Then the line reader
+   (``lines``, ``LINE``), triggered by the key rule's words: it reads the
+   record's every ``key<sep>value`` pair, and its SQL, XML and code forms,
+   on the bytes no structure region owns (``structure``: regions are found
+   and read before the record walk, and own their extent but what they
+   lend the line reader).
 4. settle: each atom-free gap of a record that a span bounds (a span that
    begins or ends in the record, whichever record's reader found it) is read
    again, sliced out, by the readers triggered on the run holding it, until
@@ -50,11 +55,22 @@ import re
 from dataclasses import dataclass
 from itertools import accumulate
 
-from faultmaven.infrastructure.security.secrets import keys, marks, structure
+from faultmaven.infrastructure.security.secrets import keys, lines, marks, structure
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 
-#: Every reader, in priority order.
+#: The line reader (``lines``), as a reader of the record walk: triggered by
+#: the key rule's words and its own, it reads a record's lines itself.
+LINE = Shape(
+    "LINE",
+    re.compile("(?!)"),
+    re.compile(
+        "|".join([keys.trigger_pattern(), *map(re.escape, lines.EXTRA_TRIGGERS)])
+    ),
+    window="line",
+)
+#: Every shape reader, in priority order; a pass reads a record with these,
+#: then the line reader.
 READERS: tuple[Shape, ...] = SHAPES + NETWORK
 #: Where a key block can start, in its trigger's record (lower case).
 _BLOCK_START = "-----begin"
@@ -75,7 +91,8 @@ WINDOW_STEPS = 128
 #: Steps an atom-free character costs the region search (the line's YAML
 #: test and the JSON start search), and the trigger searches beside it.
 SCAN_STEPS = 2
-TRIGGER_STEPS = len(READERS) + SCAN_STEPS
+#: The line reader's trigger is one search more.
+TRIGGER_STEPS = len(READERS) + 1 + SCAN_STEPS
 #: The whole-call cap, in steps: four times the steps of the largest
 #: realistic text in the acceptance set (``large.py``, 1 MB), re-derived at
 #: each build stage as readers are added and fixed at B5 (plan 7 §3 BD).
@@ -108,9 +125,9 @@ def _may_yield(stood: str, shapes: bool) -> bool:
     escape decodes into (a backslash). A shape needs one of its triggers. A
     content that can yield nothing is not read again."""
     low = keys.lower(stood)
-    if structure.may_hold_region(stood) and (
-        "\\" in stood or keys.may_name_secret(low)
-    ):
+    if lines.may_read(low):
+        return True  # the line reader, and a region under a key it reads
+    if structure.may_hold_region(stood) and "\\" in stood:
         return True
     return shapes and _ANY_TRIGGER.search(low) is not None
 
@@ -176,13 +193,21 @@ class _Pass:
     """One call: the text read once, records in order, under the cap."""
 
     def __init__(
-        self, text: str, cap: int, depth: int = 0, shapes: bool = True
+        self,
+        text: str,
+        cap: int,
+        depth: int = 0,
+        shapes: bool = True,
+        regions: bool = True,
     ) -> None:
         self.text = text
         self.depth = depth
+        # Rule 3a's reading of the lines a parse failed on is flat: the
+        # shapes and the line reader, no structure reader (``_flat``).
+        self.with_regions = regions
         # A string's content read again (``structure``) skips the shapes and
         # network identifiers when it is the raw text they already read.
-        self.readers = READERS if shapes else ()
+        self.readers = READERS + (LINE,) if shapes else (LINE,)
         self.atoms = marks.atoms(text)
         self.index = marks.AtomIndex(self.atoms)
         self.records = _records(text)
@@ -204,7 +229,7 @@ class _Pass:
         # What the trigger searches charge up to and including each record:
         # a record no trigger hit costs only that, so the walk visits only
         # the records a hit opened a window in.
-        steps = len(self.readers) + SCAN_STEPS
+        steps = TRIGGER_STEPS if len(self.readers) > 1 else 1 + SCAN_STEPS
         searches = list(accumulate(n * steps for n in free))
         searched = bisect.bisect_right(searches, cap)
         searches = self._structure(searches, searched, cap)
@@ -242,6 +267,9 @@ class _Pass:
                     read_to, got = self._block(reader, priority, since, end)
                     charge += self._free_in(since, read_to)
                     block_end[priority] = read_to
+                elif reader.window == "line":
+                    got, cost = self._line(r)
+                    charge += cost
                 else:
                     if reader.window == "two":
                         windows = [(a, self._two(r, a, b)) for a, b in windows]
@@ -300,7 +328,9 @@ class _Pass:
         # Every record the structure readers reach is classified.
         searches = [s + structure.LINE_STEPS * (i + 1) for i, s in enumerate(searches)]
         searched = bisect.bisect_right(searches, cap)
-        if not records or not searched:
+        if not records or not searched or not self.with_regions:
+            self.blocked = self.atoms
+            self.lines = lines.Lines(text, self.blocked)
             return searches
 
         def budget(pos: int) -> int:
@@ -312,6 +342,7 @@ class _Pass:
             self.index,
             self.depth,
             self._descend,
+            self._flat,
             budget,
         )
         upto = records[searched][0] if searched < len(records) else len(text)
@@ -326,6 +357,8 @@ class _Pass:
         if regions.spent:
             charges[bisect.bisect_right(starts, regions.spent_at) - 1] += cap + 1
         found.sort()
+        self.blocked = _merged(self.atoms + regions.owned)
+        self.lines = lines.Lines(text, self.blocked, self.atoms)
         self.regional = [f[:4] for f in found]
         self.region_records = [f[4] for f in found]
         return [s + c for s, c in zip(searches, accumulate(charges))]
@@ -345,12 +378,33 @@ class _Pass:
         spans += [(s.start, s.end, s.type) for s in one.withheld()]
         return spans, fixed + one.used
 
+    def _flat(self, content: str, budget: int):
+        """The shapes and the line reader over ``content``, a text of its
+        own, with no structure reader: rule 3a's culprit read. Its spans
+        (withheld runs among them) and steps."""
+        one = _Pass(content, max(budget, 0), self.depth + 1, True, regions=False)
+        spans = [(a, -nb, kind) for a, nb, _p, kind in one.found]
+        spans += [(s.start, s.end, s.type) for s in one.withheld()]
+        return spans, one.used
+
     def regions(self) -> list[tuple[int, int, int, str]]:
         """The region spans of the regions starting before the record the
         cap stopped at."""
         return [
             c for c, r in zip(self.regional, self.region_records) if r < self.stopped
         ]
+
+    def _line(self, r: int) -> tuple[list, int]:
+        """The line reader over record ``r`` (its look-ahead may read the
+        next record): its spans and steps."""
+        start, end = self.records[r]
+        if end > start and self.text[end - 1] == "\n":
+            end -= 1
+        ln = self.lines
+        n, before = len(ln.spans), ln.steps
+        ln.line(start, end, len(self.text))
+        got = [(a, -b, len(self.readers) - 1, kind) for a, b, kind in ln.spans[n:]]
+        return got, ln.steps - before
 
     def _free_in(self, start: int, end: int) -> int:
         """The atom-free characters of ``text[start:end]``."""
@@ -386,7 +440,7 @@ class _Pass:
         runs = marks.runs(self.atoms, start, end) if self.atoms else [(start, end)]
         by_run: dict[tuple[int, int], list[int]] = {}
         for priority, windows in hits:
-            if self.readers[priority].window != "block":
+            if self.readers[priority].window not in ("block", "line"):
                 for window in windows:
                     by_run.setdefault(window, []).append(priority)
         if not by_run:

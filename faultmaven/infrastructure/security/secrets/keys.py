@@ -98,12 +98,14 @@ GLUED_PAIRS: dict[str, str] = {
 DESCRIPTORS = frozenset("""
     ttl ref accessor name arn policies policy type file path id count limit
     budget mode hint length rate expiration expires expiry header url uri
-    endpoint version filter store interval requests exception error
+    endpoint version filter store interval requests exception error attempts
     """.split())
 #: Words that, right before a secret word, make the key name something else:
 #: the name of a secret object (`existingSecret`, `imagePullSecrets`), a
-#: count (`failed_password`), a sudoers tag (`NOPASSWD`, glued), or a
-#: pagination cursor (`NextToken`, `nextPageToken`, `continuation_token`).
+#: count (`failed_password`, an LLM's `input_token`), a flag (MySQL's
+#: `using password: YES`), a sudoers tag
+#: (`NOPASSWD`, glued), or a pagination cursor (`NextToken`,
+#: `nextPageToken`, `continuation_token`).
 NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
     {
         ("existing", "secret"),
@@ -114,6 +116,9 @@ NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
         ("next", "token"),
         ("page", "token"),
         ("continuation", "token"),
+        ("using", "password"),
+        ("input", "token"),
+        ("output", "token"),
     }
 )
 #: nginx's upstream directives (`proxy_pass`), always written in lower case;
@@ -193,6 +198,11 @@ def lower(text: str) -> str:
     if "\u0131" in view or "\u017f" in view:
         view = view.translate(_IGNORECASE_ASCII_FOLDS)
     return view
+
+
+def trigger_pattern() -> str:
+    """The expression ``may_name_secret`` searches for."""
+    return _TRIGGER.pattern
 
 
 def may_name_secret(low: str) -> bool:

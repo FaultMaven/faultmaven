@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from faultmaven.infrastructure.security.secrets import engine, structure
+from faultmaven.infrastructure.security.secrets import engine, lines, structure
 from faultmaven.infrastructure.security.secrets.engine import find_secrets
 from faultmaven.utils.yaml_scan import guarded_events
 from tests.eval.redaction_acceptance.bounds import PLAN7
@@ -193,9 +193,22 @@ def test_a_block_scalar_holding_json_is_read_again():
     assert _values('config: |\n  {"password": "x1y2z3"}\nother: 1\n') == ["x1y2z3"]
 
 
-def test_descent_stops_at_its_depth():
+def test_descent_stops_at_its_depth(monkeypatch):
+    calls: list[str] = []
+    real = engine._Pass._descend
+
+    def spy(self, content, shapes, budget):
+        calls.append(content)
+        return real(self, content, shapes, budget)
+
+    monkeypatch.setattr(engine._Pass, "_descend", spy)
     assert _values(_nest(structure.DESCENT)) == ["q9w8e7r6"]
-    assert _values(_nest(structure.DESCENT + 1)) == []
+    deepest = len(calls)
+    calls.clear()
+    # One level deeper is not descended into: the line reader reads the
+    # string it is left as, its escaped quotes included (B4).
+    assert _values(_nest(structure.DESCENT + 1)) == ["q9w8e7r6"]
+    assert len(calls) == deepest
 
 
 def test_a_decoded_span_maps_back_to_its_escaped_source():
@@ -222,7 +235,8 @@ def test_a_mark_s_bracket_opens_no_descent(monkeypatch):
 
 # ------------------------------------------------------------------ finding
 def test_libyaml_alone_composes_yaml(monkeypatch):
-    text = "db:\n  password: hunter2\n"
+    # A key the line reader reads on no line: only a composed tree gives it.
+    text = "kind: Secret\ndata:\n  conf: hunter2\n"
     assert _values(text) == ["hunter2"]
     monkeypatch.setattr(structure, "LIBYAML", False)
     assert _values(text) == []
@@ -232,8 +246,9 @@ _DEEP = "[" * (structure.MAX_DEPTH + 1) + "]" * (structure.MAX_DEPTH + 1)
 
 
 def test_a_run_holding_an_alias_is_left_whole():
-    assert _values("a: &x 1\nb: *x\npassword: hunter2\n") == []
-    assert _values("a: 1\nb: 1\npassword: hunter2\n") == ["hunter2"]
+    # Left whole to the line reader, which reads its lines one by one.
+    assert _values("kind: Secret\na: *x\ndata:\n  conf: hunter2\n") == []
+    assert _values("kind: Secret\na: 1\ndata:\n  conf: hunter2\n") == ["hunter2"]
 
 
 def test_a_run_nested_too_deep_is_split_at_that_line():
@@ -300,7 +315,9 @@ def test_a_composed_run_is_charged_its_work(monkeypatch):
     monkeypatch.setattr(structure, "LIBYAML", False)
     without = engine.steps(text)
     # The yield test of the run, one compose and its parse events, then the
-    # walker's mapping and its four nodes.
+    # walker's mapping and its four nodes and the test of each value it lends
+    # the line reader; less the line reader's reading of the one line holding
+    # its trigger, which the region now owns.
     run = len("token_ttl: 1\nb: 2")
     events = len(list(guarded_events("token_ttl: 1\nb: 2", structure.MAX_DEPTH)))
     assert with_yaml - without == (
@@ -309,6 +326,8 @@ def test_a_composed_run_is_charged_its_work(monkeypatch):
         + structure.YAML_STEPS * run
         + structure.EVENT_STEPS * events
         + 5 * structure.NODE_STEPS
+        + 2 * structure.LEND_TEST_STEPS * len("1")
+        - lines.CHAR_STEPS * len("token_ttl: 1")
     )
 
 
@@ -362,6 +381,7 @@ def _regions(text: str, budget: int, one=None) -> structure.Regions:
         one.index,
         0,
         lambda content, shapes, allowed: ([], 0),
+        lambda content, allowed: ([], 0),
         lambda pos: budget,
     )
     regions.read(len(text))
