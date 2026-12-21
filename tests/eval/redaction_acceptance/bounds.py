@@ -100,13 +100,25 @@ PLAN7: dict[str, Shape] = {
     ),
     # Stage B3's structure readers: libyaml past the guard, error splits,
     # JSON false starts, string descent.
-    "yaml-deep-flow": (lambda n: "a: " + "[" * n + "x" + "]" * n + "\n", 64),
+    # Measured from past the depth bound (32): below it the nesting parses,
+    # past it each bracket is a search that stops there.
+    "yaml-deep-flow": (lambda n: "a: " + "[" * n + "x" + "]" * n + "\n", 128),
     "yaml-error-every-line": (lambda n: "k: v\nbad: @x\n" * n, 32),
     "yaml-error-then-blocks": (lambda n: "a:\n  b: @x\n" + "c:\n  d: e\n" * n, 32),
     "yaml-unclosed-flow": (lambda n: "a: {\n" + "  k: v,\n" * n, 64),
     "yaml-quoted-lines": (lambda n: 'note: "' + "line\n  " * n + '"\n', 64),
     "yaml-block-descent": (lambda n: "a: |\n" + '  {"password": "x"}\n' * n, 32),
     "json-false-starts": (lambda n: '["x", ' * n, 64),
+    # A value past the depth bound, repeated: the search goes on inside each.
+    "json-deep-siblings": (
+        lambda n: "[" + ("[" * 40 + "1" + "]" * 40 + ", ") * n + "1]",
+        16,
+    ),
+    # Flow collections opening lines and running over lines.
+    "flow-lines-closed": (lambda n: "{'k': 'v',\n 'p': 'x'}\n" * n, 32),
+    "flow-openers-unclosed": (lambda n: "{'k': v,\n" * n, 32),
+    "flow-unclosed-quotes": (lambda n: "{a: 'x\n" * n, 32),
+    "yaml-deep-lines": (lambda n: ("k: " + "[" * 40 + "x" + "]" * 40 + "\n") * n, 16),
     "json-key-false-starts": (lambda n: '{"a": [' * n + "\n", 64),
     "json-descent-run": (
         lambda n: "".join(
@@ -234,6 +246,34 @@ def per_step(engine: Engine, shapes: dict[str, Shape], size: int = 1 << 18) -> d
     return dict(base_ns_per_step=round(base * 1e9, 1), shapes=out)
 
 
+#: Texts timed past the cap (``--at-cap``): what a call costs once the cap
+#: stops it, which no per-step ratio shows (work past the budget is not a
+#: dearer step). The criterion for B5 is about 8 s (plan 7 §3 BD).
+AT_CAP: dict[str, Callable[[int], str]] = {
+    "short-yaml-lines": lambda n: "a: b\n" * n,
+    "kubectl-like-yaml": lambda n: "".join(
+        f"- name: pod-{i}\n  namespace: default\n  status: Running\n" for i in range(n)
+    ),
+}
+
+
+def at_cap(engine: Engine) -> dict:
+    """Each ``AT_CAP`` text at 2x and 4x the size that first reaches the
+    cap: its size and seconds."""
+    out = {}
+    for name, fn in AT_CAP.items():
+        n = 1024
+        while not engine.reached_cap(fn(n)):  # type: ignore[misc]
+            n *= 2
+        for times in (2, 4):
+            text = fn(n * times)
+            seconds = _best(engine.find, text, reps=1)
+            out[f"{name} x{times}"] = dict(
+                mb=round(len(text) / 1e6, 2), seconds=round(seconds, 2)
+            )
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--engine", default="main")
@@ -247,7 +287,15 @@ def main(argv: list[str] | None = None) -> int:
         "realistic texts' (an engine that reports steps), or a text it "
         "charges under a step a character over UNCHARGED_S_PER_MB",
     )
+    ap.add_argument(
+        "--at-cap",
+        action="store_true",
+        help="only time texts past the cap (AT_CAP) and print the seconds",
+    )
     args = ap.parse_args(argv)
+    if args.at_cap:
+        print(json.dumps(at_cap(load(args.engine))))
+        return 0
     shapes = dict(PLAN7) if args.plan7_only else {**main_shapes(), **PLAN7}
     if args.only:
         shapes = {k: v for k, v in shapes.items() if args.only in k}

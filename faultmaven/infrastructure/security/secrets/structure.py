@@ -61,7 +61,7 @@ import yaml
 
 from faultmaven.infrastructure.security.secrets import marks, values
 from faultmaven.infrastructure.security.secrets.keys import Key, key_info, words
-from faultmaven.utils.yaml_scan import UnboundedYaml, guarded_events
+from faultmaven.utils.yaml_scan import UnboundedYaml, YamlTooDeep, guarded_events
 
 #: YAML regions only through libyaml (D11): without it, YAML is left to the
 #: line reader.
@@ -87,6 +87,15 @@ VERDICT = "PASS"
 PUBLIC_IN_SECRET = frozenset({"crt", "namespace", "username", "token-id"})
 #: The data mappings of a k8s Secret.
 SECRET_DATA = ("data", "stringData")
+#: A key whose last word is one of these names secrets in a list: each plain
+#: item spelled as a name (``_NAME``) is a secret's name, not a secret (the
+#: compose service-level `secrets: [db_password]`, as `imagePullSecrets`).
+#: A quoted item, or any other, is read.
+NAME_LISTS = ("secrets", "credentials")
+_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+#: Under a bare `secrets` key, GitHub Actions' keyword passing a caller's
+#: secrets on: not a secret.
+INHERIT = "inherit"
 
 #: A line YAML may hold: a key (plain or quoted, at most 120 characters, no
 #: `: ` in it), a list item, a comment, an indented line, a flow closer or a
@@ -181,6 +190,14 @@ class _Deep(Exception):
 
     def __init__(self, at: int) -> None:
         self.at = at
+
+
+class _TooDeep(yaml.YAMLError):
+    """A YAML collection nested past ``MAX_DEPTH``, at the event before it."""
+
+    def __init__(self, mark) -> None:
+        super().__init__("too deep")
+        self.problem_mark = mark
 
 
 class _Spent(Exception):
@@ -399,7 +416,16 @@ def _yaml_tree(
             top.pairs.append((node, None))
             keyed[-1] = True
 
-    for ev in guarded_events(chunk, MAX_DEPTH):
+    stream = guarded_events(chunk, MAX_DEPTH)
+    ev = None
+    while True:
+        try:
+            ev = next(stream, None)
+        except YamlTooDeep:
+            # Split at the refused collection, as at a parse error.
+            raise _TooDeep(ev.end_mark if ev is not None else None) from None
+        if ev is None:
+            break
         seen[0] += 1
         if seen[0] == limit:
             raise _Spent(base)
@@ -469,6 +495,7 @@ class Regions:
         self.lines = _lines(stand)
         self.spent = False
         self.spent_at = len(text)
+        self.flowed = 0  # lines before it were in a multi-line flow attempt
 
     def allow(self, pos: int, extra: int = 0) -> int:
         """Steps left at ``pos`` after ``extra`` more."""
@@ -556,8 +583,9 @@ class Regions:
                 node, end = scanner.value(start, 0)
             except _Spent:
                 raise _Spent(start) from None
-            except _Deep as deep:
-                at = max(at, deep.at)
+            except _Deep:
+                pass  # the search goes on inside: a sibling before the
+                # deep value may still be read (the memo keeps it cheap)
             except _No:
                 pass
             if node is None or not _worth(node):
@@ -575,10 +603,21 @@ class Regions:
         """Line ``k`` opens with a flow collection that is no JSON region:
         it is composed as one-line YAML when it may hold a key or a string
         (``_FLOW_WORTH``; a list of plain words, a TOML or INI section,
-        holds neither). Where the search goes on."""
-        a, b = self.lines[k]
-        if _FLOW_WORTH.search(self.stand, a, b) and not self._yaml(k, k + 1):
+        holds neither); failing that, once more over the lines up to the one
+        its brackets close on (a `pprint`ed dict, a JS object, JSON with a
+        trailing comma), each line in at most one such attempt. Where the
+        search goes on."""
+        lines, stand = self.lines, self.stand
+        a, b = lines[k]
+        if _FLOW_WORTH.search(stand, a, b) and not self._yaml(k, k + 1):
             return b
+        if k < self.flowed:
+            return at
+        m = _closing(stand, lines, k)
+        self.flowed = m
+        if k + 1 < m < len(lines) and _FLOW_WORTH.search(stand, a, lines[m - 1][1]):
+            if not self._once(k, m):
+                return lines[m - 1][1]
         return at
 
     def _attempt(self, start: int, scanner: _Json, before: int) -> None:
@@ -718,6 +757,30 @@ def may_hold_region(stand: str) -> bool:
     return _BRACKET.search(stand) is not None or _OPENS_ANY.search(stand) is not None
 
 
+#: A flow indicator, with the quoted run (across lines) that follows it:
+#: a quote opens a string only where a scalar starts, and the brackets in a
+#: string are text. A quote with no close is passed over: each kind fails
+#: so at most once, as every earlier one pairs.
+_FLOW_TOKEN = re.compile(
+    r"""[\[{,:][ \t\r\n]*+(?:"(?:[^"\\]|\\.)*+"|'(?:[^']|'')*+')?|[\]}]"""
+)
+
+
+def _closing(stand: str, lines: list[tuple[int, int]], k: int) -> int:
+    """One past the line on which the brackets opened on line ``k`` close;
+    ``len(lines)`` when they never do."""
+    depth = 0
+    for m in _FLOW_TOKEN.finditer(stand, lines[k][0]):
+        c = m.group()[0]
+        if c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+            if depth <= 0:
+                return _line_of(lines, m.start(), k) + 1
+    return len(lines)
+
+
 def _lines(text: str) -> list[tuple[int, int]]:
     """Each line as ``(start, end)``, its line break left out."""
     out, at = [], 0
@@ -828,7 +891,11 @@ class _Walker:
                 continue
             info = key_info(name) if name not in (None, VERDICT) else None
             if info is not None and not isinstance(v, Mapping):
-                self.value(v, info, isinstance(k, Scalar) and k.style == '"')
+                said = words(name.rsplit(".", 1)[-1])  # type: ignore[union-attr]
+                if said == ["secrets"] and self._is(v, INHERIT):
+                    continue
+                names = bool(said) and said[-1] in NAME_LISTS
+                self.value(v, info, isinstance(k, Scalar) and k.style == '"', names)
             else:
                 self.walk(v)
 
@@ -837,17 +904,26 @@ class _Walker:
             self.charge(NODE_STEPS)
             name = self.key(k)
             info = key_info(name) if name is not None else None
+            # No public word is a key the rule reads (a test pins it), so a
+            # public word never overrides the key rule.
             public = (
-                info is None
-                and name is not None
-                and name.rsplit(".", 1)[-1].lower() in PUBLIC_IN_SECRET
+                name is not None and name.rsplit(".", 1)[-1].lower() in PUBLIC_IN_SECRET
             )
             if not isinstance(v, Scalar) or public:
                 self.walk(v)
                 continue
             self.value(v, info or Key("SECRET"))
 
-    def value(self, node: Node, info: Key, member: bool = False) -> None:
+    def _is(self, node: Node, word: str) -> bool:
+        return (
+            isinstance(node, Scalar)
+            and node.style == "plain"
+            and self.source(node) == word
+        )
+
+    def value(
+        self, node: Node, info: Key, member: bool = False, names: bool = False
+    ) -> None:
         """The value under a key naming a secret: a scalar is judged whole;
         each element of a list is a value; a mapping is walked."""
         self.charge(NODE_STEPS)
@@ -862,6 +938,14 @@ class _Walker:
                 self.walk(node)
                 return
             for item in node.items:
+                if (
+                    names
+                    and isinstance(item, Scalar)
+                    and item.style == "plain"
+                    and _NAME.fullmatch(self.source(item))
+                ):
+                    self.charge(NODE_STEPS)
+                    continue  # a list under `secrets` names secrets
                 self.value(item, info)
             return
         node = _unwrapped(self.r.text, node, member)

@@ -1,0 +1,4 @@
+{"row": "C-corpus-41", "kind": "regression", "reason": "R2: a status phrase under a secret key read after descent (`token validation failed: expired`) is read; VL fails closed", "signed": "Fable consensus 2026-12-21 (owner delegated)"}
+{"row": "C-1980neg-74", "kind": "regression", "reason": "R2: a status phrase under a secret key (`API key: missing ...`) is read; VL fails closed", "signed": "Fable consensus 2026-12-21 (owner delegated)"}
+{"row": "C-1980neg-210", "kind": "regression", "reason": "R2: a status word under a secret key (`Password: required`) is read; VL fails closed", "signed": "Fable consensus 2026-12-21 (owner delegated)"}
+{"row": "C-1980neg-380", "kind": "regression", "reason": "R2: a status word under a secret key (`Token: expired`) is read; VL fails closed", "signed": "Fable consensus 2026-12-21 (owner delegated)"}

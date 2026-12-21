@@ -229,16 +229,13 @@ def test_libyaml_alone_composes_yaml(monkeypatch):
 _DEEP = "[" * (structure.MAX_DEPTH + 1) + "]" * (structure.MAX_DEPTH + 1)
 
 
-@pytest.mark.parametrize(
-    "refused, control",
-    [
-        ("a: &x 1\nb: *x\npassword: hunter2\n", "a: 1\nb: 1\npassword: hunter2\n"),
-        (f"a: {_DEEP}\npassword: hunter2\n", "a: []\npassword: hunter2\n"),
-    ],
-)
-def test_a_run_the_guard_refuses_is_left_whole(refused, control):
-    assert _values(refused) == []
-    assert _values(control) == ["hunter2"]
+def test_a_run_holding_an_alias_is_left_whole():
+    assert _values("a: &x 1\nb: *x\npassword: hunter2\n") == []
+    assert _values("a: 1\nb: 1\npassword: hunter2\n") == ["hunter2"]
+
+
+def test_a_run_nested_too_deep_is_split_at_that_line():
+    assert _values(f"a: {_DEEP}\npassword: hunter2\n") == ["hunter2"]
 
 
 @pytest.mark.parametrize(
@@ -411,3 +408,89 @@ def test_a_crlf_text_is_read():
 
 def test_a_value_keeps_the_characters_the_parser_was_shown_otherwise():
     assert _values("a: 1\npassword: hunt\x1berabc\nb: 2\n") == ["hunt\x1berabc"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[{"password": "hunter2abc"}, ' + "[" * 40 + "1" + "]" * 40 + "]",
+        "a: 1\npassword: hunter2abc\nb: " + "[" * 40 + "1" + "]" * 40 + "\nc: 2\n",
+        "password: hunter2abc\nx:\n"
+        + "".join("  " * i + f"k{i}:\n" for i in range(1, 40))
+        + "  " * 40
+        + "v: 1\n",
+    ],
+    ids=["json", "yaml-flow", "yaml-block"],
+)
+def test_a_value_nested_too_deep_hides_no_earlier_sibling(text):
+    assert _values(text) == ["hunter2abc"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{'password': 'hunter2abc',\n 'user': 'bob'}\n",  # a pprinted dict
+        "{\n  password: 'hunter2abc',\n  user: 'bob',\n}\n",  # a JS object
+        '{\n  "password": "hunter2abc",\n  "user": "bob",\n}\n',  # trailing comma
+        "[\n  {password: hunter2abc},\n]\n",
+        "x = 1\n{'password': 'hunter2abc',\n 'note': '}{'}\nmore text\n",
+        "{a: 'x\ny', password: hunter2abc}\n",  # a string across lines
+        "{a: b'c, password: hunter2abc}\n",  # a quote inside a plain scalar
+    ],
+)
+def test_a_flow_collection_over_lines_is_read(text):
+    assert _values(text) == ["hunter2abc"]
+
+
+def test_no_public_word_in_a_secret_is_a_key_the_rule_reads():
+    from faultmaven.infrastructure.security.secrets.keys import key_info
+
+    for word in structure.PUBLIC_IN_SECRET:
+        for key in (word, f"tls.{word}", word.upper()):
+            assert key_info(key) is None, key
+
+
+def test_a_secret_s_string_data_is_read_as_its_data():
+    text = "apiVersion: v1\nkind: Secret\nstringData:\n  foo: hunter2abc\n"
+    assert _values(text) == ["hunter2abc"]
+    assert _values(text.replace("stringData", "notData")) == []
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("password: !!str hunter2abc\n", ["hunter2abc"]),
+        ("password: !vault |\n  hunter2abc\n  line2\n", ["hunter2abc\n  line2"]),
+    ],
+)
+def test_a_tag_is_not_the_value(text, want):
+    assert _values(text) == want
+
+
+def test_a_key_s_escapes_are_decoded_before_the_key_rule():
+    # Undecoded, the key's words are `tok`, `u`, `0065`, `n`: no secret word.
+    assert _values('{"tok\\u0065n": "hunter2abc"}') == ["hunter2abc"]
+
+
+def test_a_value_holding_a_mark_is_read_around_it():
+    assert _values("password: hunter2[REDACTED]xyz9\n") == ["hunter2", "xyz9"]
+
+
+def test_a_json_value_with_nothing_to_read_is_no_region(monkeypatch):
+    walked = []
+    real = structure._Walker.walk
+    monkeypatch.setattr(
+        structure._Walker, "walk", lambda self, n: walked.append(n) or real(self, n)
+    )
+    find_secrets("x [1, 2, 3] {} y\n")
+    assert walked == []
+    find_secrets('x [1, "a"] y\n')
+    assert walked
+
+
+def test_a_region_starting_past_the_stop_is_not_returned():
+    text = "a: 1\n" + '{"password": "hunter2abc"}\n'
+    whole = engine._Pass(text, engine.CAP)
+    assert [r[3] for r in whole.regions()] == ["PASSWORD"]
+    whole.stopped = 1  # as if the cap had stopped at the second record
+    assert whole.regions() == []

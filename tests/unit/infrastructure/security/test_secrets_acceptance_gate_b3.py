@@ -16,7 +16,8 @@ import functools
 
 import pytest
 
-from tests.eval.redaction_acceptance import properties, rowset, score
+from faultmaven.infrastructure.security.secrets.engine import find_secrets
+from tests.eval.redaction_acceptance import properties, rowset, score, structure_gate
 from tests.eval.redaction_acceptance.engines import Engine, load
 
 pytestmark = pytest.mark.unit
@@ -96,6 +97,11 @@ GATE = frozenset(
         "b3-ruling-k8s-4",
         "b3-ruling-ssm-1",
         "b3-ruling-ssm-2",
+        "b3-review-m4-1",
+        "b3-review-m4-2",
+        "b3-review-m4-3",
+        "b3-review-m4-5",
+        "b3-review-m4-6",
         "pr3499-d2-F1-3",
         "pr3499-d2-F1-4",
         "pr3499-d2-F4-1",
@@ -167,6 +173,31 @@ def test_every_tagged_gate_row_names_its_limit():
             assert r.tag.get("why"), r.id
 
 
+#: Rows that passed at B2 and are tagged now, by id: four tagged before B3
+#: (the R13 limits and rc4-1), five by B3 (R2 costs a structure reader is the
+#: first to expose; four of them main passes, each with a signed reason in
+#: `differential_reasons.jsonl`; main fails C-corpus-30 too).
+TAGGED_SINCE_B2 = {
+    "3260-13",
+    "3260-14",
+    "3260-16",
+    "rc4-1",
+    "C-corpus-30",
+    "C-corpus-41",
+    "C-1980neg-74",
+    "C-1980neg-210",
+    "C-1980neg-380",
+}
+#: Rows excused from idempotency until B4 (rule 3a, amended: the second
+#: parse stands in every reader's spans, shapes included).
+RULE_3A = {"b3-review-m1-1", "b3-review-m1-2", "b3-review-m1-3", "b3-review-m1-4"}
+
+
+def test_the_rows_tagged_since_b2_are_listed():
+    passed = set(PASSED_B2.read_text().split())
+    assert {r.id for r in rowset.load() if r.id in passed and r.tag} == TAGGED_SINCE_B2
+
+
 def test_no_row_that_passed_at_b2_fails():
     passed = set(PASSED_B2.read_text().split())
     rows = [r for r in rowset.load() if r.id in passed and not r.tag]
@@ -184,29 +215,54 @@ def test_the_engine_properties_hold(prop):
 
 @pytest.mark.parametrize(
     "prop",
-    [
-        "idempotent",
-        "ownership_redacted_neighbour",
-        "no_delimiter_in_parsed_span",
-        "cap_stable",
-    ],
+    ["ownership_redacted_neighbour", "no_delimiter_in_parsed_span"],
 )
 def test_the_row_properties_hold_on_every_committed_row(prop):
     # Excused until B4, as at B1: the text-after half of mark_like_whole_only
     # and comment_in_parsed_block; and ownership_breaking_neighbour (below).
+    # idempotent and cap_stable: the next test, RULE_3A's rows only.
     assert properties.run(_engine(), list(_cases()), {prop}) == []
 
 
-#: Rows whose breaking neighbour changes what is owned. A parse error leaves
-#: the rest of its run to the line reader, so the raw and the redacted
+@pytest.mark.parametrize("prop", ["idempotent", "cap_stable"])
+def test_the_rule_3a_rows_are_the_only_idempotency_failures(prop):
+    tagged = {
+        r.id
+        for r in rowset.load()
+        if r.tag and str(r.tag.get("limit", "")).startswith("B4: rule 3a")
+    }
+    assert tagged == RULE_3A
+    failures = {f[1] for f in properties.run(_engine(), list(_cases()), {prop})}
+    # At the cap's cuts a one-record row is withheld whole, so only the
+    # multi-record row fails `cap_stable`.
+    assert failures == (RULE_3A if prop == "idempotent" else {"b3-review-m1-4"})
+
+
+#: Rows whose breaking neighbour changes what is owned, by id. A parse error
+#: leaves the rest of its run to the line reader, so the raw and the redacted
 #: neighbour split the run differently: D17's class, which B4's bounded
-#: second parse closes, and B4's gate runs this property at zero. Pinned so
-#: the count cannot grow unseen.
-BREAKING_NEIGHBOUR_ROWS = 195
+#: second parse closes, and B4's gate runs this property at zero.
+BREAKING_NEIGHBOUR = rowset.ROWS_DIR / "breaking_neighbour_b3.txt"
 
 
-def test_the_breaking_neighbour_failures_are_pinned_until_b4():
-    failures = properties.run(
-        _engine(), list(_cases()), {"ownership_breaking_neighbour"}
-    )
-    assert len({f[1] for f in failures}) == BREAKING_NEIGHBOUR_ROWS
+SHARDS = 8  # the property takes minutes over every case; xdist spreads shards
+
+
+@pytest.mark.parametrize("shard", range(SHARDS))
+def test_the_breaking_neighbour_failures_are_pinned_until_b4(shard):
+    cases = list(_cases())[shard::SHARDS]
+    failures = properties.run(_engine(), cases, {"ownership_breaking_neighbour"})
+    pinned = set(BREAKING_NEIGHBOUR.read_text().split())
+    assert {f[1] for f in failures} == pinned & {c[0] for c in cases}
+
+
+#: Gate rows with a case that fails when one line of a YAML run is made
+#: unparseable (multi-line flow mappings whose split leaves the secret's line).
+BROKEN_LINE_FAILING = {"pr3518-r1-5-1", "pr3518-d1-G-1"}
+
+
+def test_the_broken_line_score():
+    rows = [r for r in _gate() if r.id in GATE]
+    cases, passed, failing = structure_gate.broken_line(rows, find_secrets)
+    assert (cases, passed) == (47, 45)
+    assert set(failing) == BROKEN_LINE_FAILING

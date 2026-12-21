@@ -160,4 +160,15 @@ def test_the_row_properties_hold_on_every_committed_row(prop):
     # ownership_breaking_neighbour (about 150 s) runs in the stage's local
     # gate command: python -m tests.eval.redaction_acceptance.properties
     # --engine secrets --only <the eight gated properties>
-    assert properties.run(_engine(), list(_cases()), {prop}) == []
+    # Rows tagged for rule 3a are not idempotent until B4 builds it; stage
+    # B3's gate pins them as the only such rows.
+    cases = [c for c in _cases() if c[0] not in _rule_3a()]
+    assert properties.run(_engine(), cases, {prop}) == []
+
+
+def _rule_3a() -> set[str]:
+    return {
+        r.id
+        for r in rowset.load()
+        if r.tag and str(r.tag.get("limit", "")).startswith("B4: rule 3a")
+    }
