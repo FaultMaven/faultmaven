@@ -544,6 +544,25 @@ def cap_stable(engine: Engine, cases) -> list[Failure]:
     return fails
 
 
+# ------------------------------------------------------------------ gate
+#: The limit that excuses a row from idempotency until B4 builds rule 3a.
+RULE_3A_LIMIT = "B4: rule 3a"
+
+
+def committed_row_failures(engine: Engine, prop: str) -> list[Failure]:
+    """``prop`` over every committed row but those tagged for rule 3a (stage
+    B3's gate pins them as the only rows it excuses)."""
+    from tests.eval.redaction_acceptance import rowset
+
+    cases = [
+        (r.id, r.text)
+        for r in rowset.load()
+        if r.text
+        and not (r.tag and str(r.tag.get("limit", "")).startswith(RULE_3A_LIMIT))
+    ]
+    return run(engine, cases, {prop})
+
+
 # ------------------------------------------------------------------ runner
 def run(
     engine: Engine, cases: list[tuple[str, str]], only: set[str] | None = None

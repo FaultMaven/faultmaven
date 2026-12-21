@@ -158,11 +158,6 @@ def _gate() -> tuple[rowset.Row, ...]:
     )
 
 
-@functools.cache
-def _cases() -> tuple[tuple[str, str], ...]:
-    return tuple((r.id, r.text) for r in rowset.load() if r.text)
-
-
 def test_every_untagged_gate_row_passes():
     gate = [r for r in _gate() if not r.tag]
     assert {r.id for r in gate} == GATE
@@ -219,7 +214,7 @@ def test_the_engine_properties_hold(prop):
 
 # The row properties (idempotent, ownership_redacted_neighbour,
 # no_delimiter_in_parsed_span, cap_stable) run over every committed row in
-# B1's gate file, on this engine, with RULE_3A's rows set aside; here those
+# test_secrets_row_property_*.py, with RULE_3A's rows set aside; here those
 # rows are shown to fail and to be the rows tagged for rule 3a. Excused until
 # B4, as at B1: the text-after half of mark_like_whole_only and
 # comment_in_parsed_block; ownership_breaking_neighbour is pinned by id in
