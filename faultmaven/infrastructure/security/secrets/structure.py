@@ -913,7 +913,7 @@ class _Walker:
                 continue
             info = key_info(name) if name not in (None, VERDICT) else None
             if info is not None and not isinstance(v, Mapping):
-                said = words(name.rsplit(".", 1)[-1])  # type: ignore[union-attr]
+                said = words(name)  # type: ignore[arg-type]
                 if said == ["secrets"] and self._is(v, INHERIT):
                     continue
                 names = bool(said) and said[-1] in NAME_LISTS

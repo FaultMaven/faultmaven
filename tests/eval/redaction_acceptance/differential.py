@@ -11,7 +11,8 @@ one (never characters):
   candidate is to over-redact, not to leak);
 - a **regression**: a fixed-tier row (issue, review, corpus) that passes on
   ``main`` and fails on the candidate, a row tagged with a ruling or a limit
-  included (a limit row ``main`` passes is a loss the owner signs).
+  included (a limit row ``main`` passes is a loss the owner signs, or a
+  consensus the owner delegated, named as such in ``signed``).
 
 Consumer rows are compared only once a consumer runs the candidate (stage C);
 until then ``consumers.score`` runs ``main``'s grammar for every engine, and
