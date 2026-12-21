@@ -59,7 +59,7 @@ from typing import Callable, Optional, Union
 
 import yaml
 
-from faultmaven.infrastructure.security.secrets import marks, values
+from faultmaven.infrastructure.security.secrets import keys, marks, values
 from faultmaven.infrastructure.security.secrets.keys import Key, key_info, words
 from faultmaven.utils.yaml_scan import UnboundedYaml, YamlTooDeep, guarded_events
 
@@ -148,6 +148,8 @@ JSON_STEPS = 64
 CALL_UNITS = 16
 NODE_STEPS = 768
 DESCENT_STEPS = 16_384
+#: Steps an atom-free character costs the yield test (``Regions._yields``).
+YIELD_STEPS = 1
 
 
 @dataclass(slots=True)
@@ -602,7 +604,7 @@ class Regions:
                 at = max(at, deep.at)
                 read = [n for n in scanner.outermost(parsed) if _worth(n)]
                 if read:
-                    self._region(
+                    self._json_region(
                         start,
                         scanner.reach,
                         read,
@@ -615,7 +617,7 @@ class Regions:
                 self._attempt(start, scanner, before)
                 at = self._flow(k, at) if opens else at
                 continue
-            self._region(
+            self._json_region(
                 start, scanner.reach, [node], self._json_steps(start, scanner, before)
             )
             at = end
@@ -665,6 +667,8 @@ class Regions:
             return list(range(i, j))
         lines, stand = self.lines, self.stand
         a, b = lines[i][0], lines[j - 1][1]
+        if not self._yields(a, b):
+            return list(range(i, j))
         try:
             docs = self._compose(a, b)
         except UnboundedYaml:
@@ -710,6 +714,8 @@ class Regions:
     def _once(self, i: int, j: int) -> list[int]:
         """Compose lines ``[i, j)`` with no further split."""
         a, b = self.lines[i][0], self.lines[j - 1][1]
+        if not self._yields(a, b):
+            return list(range(i, j))
         try:
             docs = self._compose(a, b)
         except yaml.YAMLError:
@@ -727,7 +733,29 @@ class Regions:
     def _free(self, a: int, b: int) -> int:
         return self.index.free(a, b)
 
+    def _yields(self, a: int, b: int) -> bool:
+        """Whether a region in ``[a, b)`` can yield a span (q5): only under a
+        key the key rule reads (a pair's name and a Secret's `kind`
+        included), which holds one of its trigger words, or through an
+        escape that may decode into one (a backslash). Tested on the
+        stand-in, so a written mark holds none; charged as a reading of the
+        bytes, which it is."""
+        steps = YIELD_STEPS * self._free(a, b)
+        if self.allow(a, steps) <= 0:
+            raise _Spent(a)
+        self._add(a, b, [], steps)
+        chunk = self.stand[a:b]
+        return "\\" in chunk or keys.may_name_secret(keys.lower(chunk))
+
     # -- reading
+    def _json_region(self, start: int, reach: int, nodes: list, steps: int) -> None:
+        """A JSON region is walked only when it can yield (q5); either way it
+        is a region."""
+        if self._yields(start, reach):
+            self._region(start, reach, nodes, steps)
+        else:
+            self._add(start, reach, [], steps)
+
     def _region(self, start: int, reach: int, nodes: list, steps: int) -> None:
         walker = _Walker(self, start, self.allow(start, steps))
         for node in nodes:

@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-from faultmaven.infrastructure.security.secrets import engine, marks, structure
+from faultmaven.infrastructure.security.secrets import engine, keys, marks, structure
 from faultmaven.infrastructure.security.secrets.engine import Span, find_secrets
 from tests.eval.redaction_acceptance import large
 from tests.eval.redaction_acceptance.styles import STYLES, apply
@@ -355,8 +355,8 @@ def test_a_key_block_is_charged_its_characters():
 
 def test_the_trigger_searches_stop_at_the_cap(monkeypatch):
     seen = []
-    lower = engine._lower
-    monkeypatch.setattr(engine, "_lower", lambda t: seen.append(len(t)) or lower(t))
+    lower = keys.lower
+    monkeypatch.setattr(keys, "lower", lambda t: seen.append(len(t)) or lower(t))
     text = "plain words on a line\n" * 1000
     find_secrets(text, cap=engine.TRIGGER_STEPS * 100)
     assert seen and max(seen) <= 100

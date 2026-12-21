@@ -212,9 +212,11 @@ def test_a_mark_s_bracket_opens_no_descent(monkeypatch):
         return real(self, content, shapes, budget)
 
     monkeypatch.setattr(engine._Pass, "_descend", spy)
-    find_secrets('{"msg": "reset for [REDACTED] done"}')
+    # `token_ttl` names no secret, but it makes the region one that can
+    # yield, so it is walked (q5).
+    find_secrets('{"msg": "reset for [REDACTED] done", "token_ttl": 5}')
     assert calls == []
-    find_secrets('{"msg": "reset for [a] done"}')
+    find_secrets('{"msg": "reset for [a] done", "token_ttl": 5}')
     assert calls == ["reset for [a] done"]
 
 
@@ -268,9 +270,12 @@ def test_each_line_of_a_run_is_composed_at_most_three_times(monkeypatch):
         ("[section.name]\nkey = value\n", False),  # a TOML section
         ("[INFO] started\n", False),
         ("    continuation of\n    a wrapped line\n", False),  # no key, no item
-        ("[a, 'b']\n", True),
+        ("[a, 'b']\n", False),  # nothing a region could yield (q5)
+        ("[a, 'token']\n", True),
         ("{password: hunter2}\n", True),
-        ("a: 1\n", True),
+        ("a: 1\n", False),
+        ("token_ttl: 1\n", True),
+        ("a: 'x\\y'\n", True),  # an escape may decode into a key word
     ],
 )
 def test_only_a_run_that_may_hold_a_span_is_composed(text, composed, monkeypatch):
@@ -290,16 +295,17 @@ def test_a_written_mark_parses_as_the_text_it_replaced():
 
 # ------------------------------------------------------------------ the charge
 def test_a_composed_run_is_charged_its_work(monkeypatch):
-    text = "a: 1\nb: 2\n"
+    text = "token_ttl: 1\nb: 2\n"
     with_yaml = engine.steps(text)
     monkeypatch.setattr(structure, "LIBYAML", False)
     without = engine.steps(text)
-    # One compose of the run and its parse events, then the walker's mapping
-    # and its four nodes.
-    run = len("a: 1\nb: 2")
-    events = len(list(guarded_events("a: 1\nb: 2", structure.MAX_DEPTH)))
+    # The yield test of the run, one compose and its parse events, then the
+    # walker's mapping and its four nodes.
+    run = len("token_ttl: 1\nb: 2")
+    events = len(list(guarded_events("token_ttl: 1\nb: 2", structure.MAX_DEPTH)))
     assert with_yaml - without == (
-        structure.COMPOSE_STEPS
+        structure.YIELD_STEPS * run
+        + structure.COMPOSE_STEPS
         + structure.YAML_STEPS * run
         + structure.EVENT_STEPS * events
         + 5 * structure.NODE_STEPS
@@ -365,10 +371,11 @@ def _regions(text: str, budget: int, one=None) -> structure.Regions:
 def test_the_walk_stops_where_the_budget_does(monkeypatch):
     # The compose is afforded; the walk of its 2,000 pairs is not, and it
     # stops there instead of finishing and being charged after.
-    text = "a: b\n" * 2000
+    text = "token_ttl: b\n" * 2000
     events = len(list(guarded_events(text, structure.MAX_DEPTH)))
     compose = (
-        structure.COMPOSE_STEPS
+        structure.YIELD_STEPS * len(text)
+        + structure.COMPOSE_STEPS
         + structure.YAML_STEPS * len(text)
         + structure.EVENT_STEPS * events
     )
@@ -485,6 +492,8 @@ def test_a_json_value_with_nothing_to_read_is_no_region(monkeypatch):
     find_secrets("x [1, 2, 3] {} y\n")
     assert walked == []
     find_secrets('x [1, "a"] y\n')
+    assert walked == []  # nothing it could yield (q5)
+    find_secrets('x [1, "token"] y\n')
     assert walked
 
 

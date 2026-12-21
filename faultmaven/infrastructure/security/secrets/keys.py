@@ -180,9 +180,25 @@ _GLUED: dict[int, dict[str, str]]
 _PAIR_SECONDS: dict[str, list[tuple[str, str]]]
 
 
+#: The non-ASCII letters `re.IGNORECASE` folds onto an ASCII one that
+#: `str.lower()` does not: dotless i and long s, which it leaves alone, and
+#: dotted capital I, the one character it lengthens. Mapped so a trigger is
+#: found wherever its case-blind shape can match, at the text's offsets.
+_IGNORECASE_ASCII_FOLDS = {0x131: "i", 0x17F: "s"}
+
+
+def lower(text: str) -> str:
+    """``text`` lower-cased for the trigger searches, offset for offset."""
+    view = text.replace("\u0130", "i").lower()
+    if "\u0131" in view or "\u017f" in view:
+        view = view.translate(_IGNORECASE_ASCII_FOLDS)
+    return view
+
+
 def may_name_secret(low: str) -> bool:
-    """Whether any key in the lower-cased ``low`` could name a secret: every
-    key the rule reads holds one of its words (the variables included)."""
+    """Whether any key in ``low`` (``lower``'s text) could name a secret:
+    every key the rule reads holds one of its words (the variables
+    included)."""
     return _TRIGGER.search(low) is not None
 
 

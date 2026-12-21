@@ -80,7 +80,7 @@ TRIGGER_STEPS = len(READERS) + SCAN_STEPS
 #: realistic text in the acceptance set (``large.py``, 1 MB), re-derived at
 #: each build stage as readers are added and fixed at B5 (plan 7 §3 BD).
 #: ``test_secrets_single_pass_b1.py`` recomputes it.
-CAP = 1_257_897_492
+CAP = 1_266_288_980
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,21 +99,6 @@ def _records(text: str) -> list[tuple[int, int]]:
     return list(zip([0] + ends[:-1], ends))
 
 
-#: The non-ASCII letters `re.IGNORECASE` folds onto an ASCII one that
-#: `str.lower()` does not: dotless i and long s, which it leaves alone, and
-#: dotted capital I, the one character it lengthens. Mapped so a trigger is
-#: found wherever its case-blind shape can match, at the text's offsets.
-_IGNORECASE_ASCII_FOLDS = {0x131: "i", 0x17F: "s"}
-
-
-def _lower(text: str) -> str:
-    """``text`` lower-cased for the trigger searches, offset for offset."""
-    view = text.replace("\u0130", "i").lower()
-    if "\u0131" in view or "\u017f" in view:
-        view = view.translate(_IGNORECASE_ASCII_FOLDS)
-    return view
-
-
 def _may_yield(stood: str, shapes: bool) -> bool:
     """Whether a pass over a string's content (``stood``: its atoms shown as
     ``1``) can find a span. A region needs a bracket or a line that opens a
@@ -122,7 +107,7 @@ def _may_yield(stood: str, shapes: bool) -> bool:
     Secret's `kind` included), which holds one of its words, or one an
     escape decodes into (a backslash). A shape needs one of its triggers. A
     content that can yield nothing is not read again."""
-    low = _lower(stood)
+    low = keys.lower(stood)
     if structure.may_hold_region(stood) and (
         "\\" in stood or keys.may_name_secret(low)
     ):
@@ -224,7 +209,7 @@ class _Pass:
         searched = bisect.bisect_right(searches, cap)
         searches = self._structure(searches, searched, cap)
         searched = bisect.bisect_right(searches, cap)
-        self.low = _lower(
+        self.low = keys.lower(
             text[: records[searched][0] if searched < len(records) else len(text)]
         )
         block_end: dict[int, int] = {}
