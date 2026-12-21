@@ -268,13 +268,14 @@ class _Json:
     context-free, so a position that failed (or parsed) once does so from
     any start, and no position is parsed twice."""
 
-    __slots__ = ("s", "hi", "memo", "work", "limit", "reach")
+    __slots__ = ("s", "hi", "memo", "work", "limit", "reach", "done")
 
     def __init__(self, s: str, hi: int, limit: int) -> None:
         self.s, self.hi, self.limit = s, hi, limit
         self.memo: dict[int, Optional[tuple[Node, int]]] = {}
         self.work = 0
         self.reach = 0  # the furthest character read
+        self.done: list[Node] = []  # values parsed, in the order they ended
 
     def value(self, i: int, depth: int) -> tuple[Node, int]:
         hit = self.memo.get(i, self)
@@ -295,7 +296,17 @@ class _Json:
             self.memo[i] = None
             raise
         self.memo[i] = got
+        self.done.append(got[0])
         return got
+
+    def outermost(self, since: int) -> list[Node]:
+        """The values parsed since ``done[since]`` that no other one holds,
+        in text order: a value ends after the values inside it."""
+        out: list[Node] = []
+        for node in reversed(self.done[since:]):
+            if not out or node.end <= out[-1].start:
+                out.append(node)
+        return out[::-1]
 
     def _ws(self, i: int) -> int:
         end = _WS.match(self.s, i, self.hi).end()  # type: ignore[union-attr]
@@ -578,14 +589,25 @@ class Regions:
             scanner.limit = scanner.work + allowed // JSON_STEPS
             before, scanner.reach = scanner.work, start + 1
             node: Optional[Node] = None
-            at = start + 1
+            at, parsed = start + 1, len(scanner.done)
             try:
                 node, end = scanner.value(start, 0)
             except _Spent:
                 raise _Spent(start) from None
-            except _Deep:
-                pass  # the search goes on inside: a sibling before the
-                # deep value may still be read (the memo keeps it cheap)
+            except _Deep as deep:
+                # The values parsed before the deep one are read; the search
+                # goes on past it, so no character is in more than one such
+                # attempt.
+                at = max(at, deep.at)
+                read = [n for n in scanner.outermost(parsed) if _worth(n)]
+                if read:
+                    self._region(
+                        start,
+                        scanner.reach,
+                        read,
+                        self._json_steps(start, scanner, before),
+                    )
+                    continue
             except _No:
                 pass
             if node is None or not _worth(node):

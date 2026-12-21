@@ -494,3 +494,13 @@ def test_a_region_starting_past_the_stop_is_not_returned():
     assert [r[3] for r in whole.regions()] == ["PASSWORD"]
     whole.stopped = 1  # as if the cap had stopped at the second record
     assert whole.regions() == []
+
+
+def test_a_chain_past_the_depth_bound_is_read_in_linear_steps():
+    def nest(n):
+        return '{"a":' * n + '"password=x"' + "}" * n
+
+    # Per character, no dearer than a chain under the bound (each bracket in
+    # one attempt; retrying from each one cost 15 times as much).
+    under, past = nest(30), nest(4096)
+    assert engine.steps(past) / len(past) <= engine.steps(under) / len(under)
