@@ -1067,7 +1067,7 @@ class Lines:
                 got = None
                 if property_is_text(text, v, rest) and self._block_after(rest) != rest:
                     got = self._extent(rest, b, key_starts, False, p.key_start)
-                if got is None or values.exempt(text[got[0] : got[1]]):
+                if got is None or values.is_reference(text[got[0] : got[1]]):
                     v = rest
                 elif got[0] > rest:  # a quoted value: both, to its close quote
                     end = got[1] + (got[0] - rest)
@@ -1807,7 +1807,7 @@ def property_is_text(text: str, a: int, b: int) -> bool:
     blanks after it, may be a password before more text (`!Winter2026 is
     refused`): its name holds a digit or a sign no usual tag or anchor does.
     It is then the value's first word, unless a bracket or a block header
-    follows, or (the caller's to say) a mark or a value exempt by itself."""
+    follows, or (the caller's to say) a mark or a reference."""
     if _NOT_A_NAME.search(text[a + 1 : b].rstrip(" \t")) is None:
         return False
     return text[b : b + 1] not in "[{" and _HEADER_LINE.match(text, b) is None

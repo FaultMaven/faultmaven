@@ -99,6 +99,18 @@ def unquoted(value: str) -> str:
     return value
 
 
+def _is_reference(v: str) -> bool:
+    """A reference, or one whose name a shape reader redacted."""
+    return REFERENCE.fullmatch(v) is not None or (
+        v.startswith("${") and v.endswith("}") and marks.is_written(v[2:-1])
+    )
+
+
+def is_reference(value: str) -> bool:
+    """Whether ``value``, whole or in one pair of quotes, is a reference."""
+    return _is_reference(unquoted(value.strip()).strip())
+
+
 def exempt(
     value: str, *, path_guard: bool = False, sql: bool = False, count: bool = False
 ) -> bool:
@@ -108,10 +120,8 @@ def exempt(
         return True
     if marks.is_written(v) or MARK_LIKE.fullmatch(v):
         return True
-    if REFERENCE.fullmatch(v) or LITERAL.fullmatch(v):
+    if _is_reference(v) or LITERAL.fullmatch(v):
         return True
-    if v.startswith("${") and v.endswith("}") and marks.is_written(v[2:-1]):
-        return True  # a reference whose name a shape reader redacted
     if sql and SQL_BIND.fullmatch(v):
         return True
     if count and v.isdecimal():

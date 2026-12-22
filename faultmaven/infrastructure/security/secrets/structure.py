@@ -505,7 +505,8 @@ def _scalar(chunk: str, ev, base: int) -> Scalar:
     if tag is not None:
         a = tag.end()
     if style in ("'", '"'):
-        a, b = a + 1, b - 1
+        # Its opening quote may be on the line under its tag's.
+        a, b = chunk.index(style, a, b) + 1, b - 1
     elif style in ("|", ">"):
         nl = chunk.find("\n", a, b)
         a = b if nl < 0 else nl + 1
@@ -917,10 +918,14 @@ class Regions:
             if at and self.stand[at[0] - 1 : at[0]] == "\t":
                 # Tabs indent a whole block: every line from its header on,
                 # each held by the value it stands in.
-                k = _line_of(lines, at[0], i)
-                while k + 1 < j and _TAB_LED.match(self.stand, lines[k + 1][0]):
+                k, head = _line_of(lines, at[0], i), _line_of(lines, min(at), i)
+                least = _indent(self.stand, *lines[head])
+                while k + 1 < j and (
+                    _TAB_LED.match(self.stand, lines[k + 1][0])
+                    or _indent(self.stand, *lines[k + 1]) > least
+                ):
                     k += 1
-                block = range(_line_of(lines, min(at), i), k + 1)
+                block = range(head, k + 1)
                 near |= set(block)
                 at += [_LEAD.match(self.stand, lines[x][0]).end() for x in block[1:]]  # type: ignore[union-attr]
             new: Spans = []
@@ -1358,17 +1363,21 @@ class _Walker:
         word, as the line reader reads it (``lines.property_is_text``)."""
         text, quote = self.r.text, int(node.style != "plain")
         start = end = node.start - quote
-        while end > 0 and text[end - 1] in " \t":
+        while end > 0 and text[end - 1] in " \t\n":
             end -= 1
         at = end
         while at > 0 and text[at - 1] not in " \t\n":
             at -= 1
         if at < end < start and text[at] in "&!":
             src = self.source(node)
+            # One that ends its line is the key's value there (``lines``).
+            word = "\n" in text[end:start] or line_reader.property_is_text(
+                text, at, start
+            )
             if (
-                line_reader.property_is_text(text, at, start)
+                word
                 and marks.WRITTEN_RE.match(src) is None
-                and not values.exempt(src)
+                and not values.is_reference(src)
             ):
                 return Scalar(at, node.end + quote, "plain")
         return node
