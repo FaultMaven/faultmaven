@@ -107,6 +107,14 @@ from tests import network_guard  # noqa: E402
 
 network_guard.install()
 
+# ``freeze_time`` reads every attribute of every loaded module. These two load
+# theirs lazily, and the code some of them import calls the Hugging Face Hub
+# (at most once a day per ``HF_HOME``, so a cold CI runner sees it and a used
+# machine may not).
+import freezegun  # noqa: E402
+
+freezegun.configure(extend_ignore_list=["huggingface_hub", "transformers"])
+
 # tiktoken downloads its encoding from Azure storage on a cold machine, which
 # the guard refuses: serve it from the repository (``tests/offline_tiktoken.py``).
 from tests import offline_tiktoken  # noqa: E402

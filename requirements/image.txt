@@ -48,6 +48,8 @@ anyio==4.15.1
     #   faultmaven (pyproject.toml)
     #   anthropic
     #   httpx
+    #   httpx2
+    #   litellm
     #   openai
     #   sse-starlette
     #   starlette
@@ -117,6 +119,10 @@ build==1.4.3
     # via
     #   -c requirements/cloud.txt
     #   chromadb
+cachetools==7.3.6
+    # via
+    #   -c requirements/cloud.txt
+    #   litellm
 catalogue==2.0.10
     # via
     #   -c requirements/cloud.txt
@@ -129,6 +135,7 @@ certifi==2026.10.19
     #   httpcore
     #   httpx
     #   kubernetes
+    #   litellm
     #   requests
     #   sentry-sdk
 cffi==2.0.0
@@ -147,6 +154,7 @@ chromadb==1.5.8
 click==8.4.2
     # via
     #   -c requirements/cloud.txt
+    #   huggingface-hub
     #   litellm
     #   opik
     #   typer
@@ -223,6 +231,7 @@ filelock==4.3.3
     # via
     #   -c requirements/cloud.txt
     #   huggingface-hub
+    #   litellm
     #   tldextract
     #   torch
 flatbuffers==25.12.19
@@ -256,8 +265,13 @@ h11==0.16.0
     # via
     #   -c requirements/cloud.txt
     #   httpcore
+    #   httpcore2
     #   uvicorn
-hf-xet==1.4.3
+h2==4.4.1
+    # via
+    #   -c requirements/cloud.txt
+    #   httpx
+hf-xet==1.8.2
     # via
     #   -c requirements/cloud.txt
     #   huggingface-hub
@@ -265,10 +279,18 @@ hiredis==3.3.1
     # via
     #   -c requirements/cloud.txt
     #   redis
+hpack==4.2.0
+    # via
+    #   -c requirements/cloud.txt
+    #   h2
 httpcore==1.0.9
     # via
     #   -c requirements/cloud.txt
     #   httpx
+httpcore2==2.16.0
+    # via
+    #   -c requirements/cloud.txt
+    #   httpx2
 httptools==0.7.1
     # via
     #   -c requirements/cloud.txt
@@ -279,26 +301,36 @@ httpx==0.28.1
     #   faultmaven (pyproject.toml)
     #   anthropic
     #   chromadb
-    #   huggingface-hub
     #   litellm
     #   openai
     #   opik
     #   tavily-python
     #   weasel
     #   workos
-huggingface-hub==1.11.0
+httpx2==2.16.0
+    # via
+    #   -c requirements/cloud.txt
+    #   huggingface-hub
+huggingface-hub==2.8.0
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)
+    #   kernels
+    #   litellm
     #   sentence-transformers
     #   tokenizers
     #   transformers
+hyperframe==6.2.1
+    # via
+    #   -c requirements/cloud.txt
+    #   h2
 idna==3.18
     # via
     #   -c requirements/cloud.txt
     #   anyio
     #   email-validator
     #   httpx
+    #   httpx2
     #   requests
     #   tldextract
     #   yarl
@@ -348,11 +380,15 @@ jsonschema-specifications==2025.9.1
     # via
     #   -c requirements/cloud.txt
     #   jsonschema
+kernels==0.19.3
+    # via
+    #   -c requirements/cloud.txt
+    #   transformers
 kubernetes==35.0.0
     # via
     #   -c requirements/cloud.txt
     #   chromadb
-litellm==1.100.4
+litellm==1.114.2
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)
@@ -556,6 +592,8 @@ packaging==26.3
     #   -c requirements/cloud.txt
     #   build
     #   huggingface-hub
+    #   kernels
+    #   litellm
     #   onnxruntime
     #   pytest
     #   spacy
@@ -704,7 +742,9 @@ pyyaml==6.0.3
     #   -c requirements/cloud.txt
     #   chromadb
     #   huggingface-hub
+    #   kernels
     #   kubernetes
+    #   litellm
     #   presidio-analyzer
     #   python-frontmatter
     #   transformers
@@ -778,7 +818,7 @@ scipy==1.17.1
     #   -c requirements/cloud.txt
     #   scikit-learn
     #   sentence-transformers
-sentence-transformers==6.1.0
+sentence-transformers==6.3.0
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)
@@ -890,7 +930,7 @@ tldextract==5.3.1
     # via
     #   -c requirements/cloud.txt
     #   presidio-analyzer
-tokenizers==0.23.1
+tokenizers==0.23.3
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)
@@ -902,6 +942,10 @@ tomli==2.5.0
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)
+tomlkit==0.15.3
+    # via
+    #   -c requirements/cloud.txt
+    #   kernels
 torch==2.13.0
     # via
     #   -c requirements/cloud.txt
@@ -917,7 +961,7 @@ tqdm==4.67.3
     #   sentence-transformers
     #   spacy
     #   transformers
-transformers==5.16.1
+transformers==5.27.1
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)
@@ -938,11 +982,15 @@ triton==3.7.1
     # via
     #   -c requirements/cloud.txt
     #   torch
+truststore==0.10.5
+    # via
+    #   -c requirements/cloud.txt
+    #   httpcore2
+    #   httpx2
 typer==0.24.1
     # via
     #   -c requirements/cloud.txt
     #   chromadb
-    #   huggingface-hub
     #   spacy
     #   transformers
     #   weasel
@@ -970,7 +1018,9 @@ typing-extensions==4.16.0
     #   chromadb
     #   fastapi
     #   grpcio
+    #   httpx2
     #   huggingface-hub
+    #   litellm
     #   mypy-boto3-bedrock-runtime
     #   openai
     #   opentelemetry-api

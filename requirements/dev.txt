@@ -84,6 +84,7 @@ click==8.4.2
     # via
     #   black
     #   flask
+    #   huggingface-hub
     #   import-linter
     #   typer
     #   uvicorn
@@ -174,7 +175,7 @@ h11==0.16.0
     #   httpcore2
     #   uvicorn
     #   wsproto
-hf-xet==1.4.3
+hf-xet==1.8.2
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
@@ -187,14 +188,16 @@ httpx==0.28.1
     #   faultmaven (pyproject.toml)
     #   anthropic
     #   chromadb
-    #   huggingface-hub
     #   openai
     #   tavily-python
 httpx2==2.16.0
-    # via faultmaven (pyproject.toml)
-huggingface-hub==1.11.0
     # via
     #   faultmaven (pyproject.toml)
+    #   huggingface-hub
+huggingface-hub==2.8.0
+    # via
+    #   faultmaven (pyproject.toml)
+    #   kernels
     #   sentence-transformers
     #   tokenizers
     #   transformers
@@ -231,6 +234,8 @@ jsonschema==4.26.0
     # via chromadb
 jsonschema-specifications==2025.9.1
     # via jsonschema
+kernels==0.19.3
+    # via transformers
 kubernetes==35.0.0
     # via chromadb
 librt==0.9.0
@@ -366,6 +371,7 @@ packaging==26.3
     #   black
     #   build
     #   huggingface-hub
+    #   kernels
     #   onnxruntime
     #   pytest
     #   transformers
@@ -495,6 +501,7 @@ pyyaml==6.0.3
     #   bandit
     #   chromadb
     #   huggingface-hub
+    #   kernels
     #   kubernetes
     #   pre-commit
     #   python-frontmatter
@@ -551,7 +558,7 @@ scipy==1.17.1
     # via
     #   scikit-learn
     #   sentence-transformers
-sentence-transformers==6.1.0
+sentence-transformers==6.3.0
     # via faultmaven (pyproject.toml)
 setuptools==84.2.1
     # via
@@ -605,7 +612,7 @@ tiktoken==0.12.0
     # via
     #   faultmaven (pyproject.toml)
     #   tavily-python
-tokenizers==0.23.1
+tokenizers==0.23.3
     # via
     #   faultmaven (pyproject.toml)
     #   chromadb
@@ -613,6 +620,8 @@ tokenizers==0.23.1
     #   transformers
 tomli==2.5.0
     # via faultmaven (pyproject.toml)
+tomlkit==0.15.3
+    # via kernels
 torch==2.13.0
     # via
     #   faultmaven (pyproject.toml)
@@ -624,7 +633,7 @@ tqdm==4.67.3
     #   openai
     #   sentence-transformers
     #   transformers
-transformers==5.16.1
+transformers==5.27.1
     # via
     #   faultmaven (pyproject.toml)
     #   sentence-transformers
@@ -637,7 +646,6 @@ truststore==0.10.5
 typer==0.24.1
     # via
     #   chromadb
-    #   huggingface-hub
     #   transformers
 typing-extensions==4.16.0
     # via
