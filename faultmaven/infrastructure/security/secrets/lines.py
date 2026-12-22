@@ -449,6 +449,7 @@ class _Row:
     a line, however many values ask where theirs close."""
 
     __slots__ = (
+        "_firsts",
         "text",
         "a",
         "b",
@@ -468,6 +469,7 @@ class _Row:
         #: Each bracket's place, and the first closer from it on that nothing
         #: after it opens.
         self._after: Optional[tuple[list[int], list[int]]] = None
+        self._firsts: Optional[tuple[int, int]] = None
         self._open: list = [None]  # ``enclosing``: what is open, by bracket
         self._pairs: dict[str, dict[int, int]] = {}
         self._grants: Optional[list[re.Match[str]]] = None
@@ -534,7 +536,9 @@ class _Row:
         if self._closes is None:
             out: dict[int, int] = {}
             stack: list[int] = []
-            for m in _BRACKET_CHAR.finditer(self.text, self.a, self.b):
+            text, b = self.text, self.b
+            first = min(k if k >= 0 else b for k in self._openers())
+            for m in _BRACKET_CHAR.finditer(text, first, b):
                 c, at = m.group(), m.start()
                 if c in "[{":
                     stack.append(at)
@@ -545,10 +549,19 @@ class _Row:
             self._closes = out
         return self._closes
 
+    def _openers(self) -> tuple[int, int]:
+        """Where the line's first `[` and its first `{` are (none: -1)."""
+        if self._firsts is None:
+            text, a, b = self.text, self.a, self.b
+            self._firsts = text.find("[", a, b), text.find("{", a, b)
+        return self._firsts
+
     def enclosing(self, v: int, held: Callable[[int], bool]) -> Optional[int]:
         """Where the innermost `[` or `{` open at ``v`` closes, if it does.
         A bracket a value read before ``v`` holds opens and closes nothing,
         as on the next pass."""
+        if all(k < 0 or k >= v for k in self._openers()):
+            return None
         if self._after is None:
             at = [m.start() for m in _BRACKET_CHAR.finditer(self.text, self.a, self.b)]
             after, place = [-1] * (len(at) + 1), {k: i for i, k in enumerate(at)}
@@ -706,6 +719,7 @@ class Lines:
     _next_line: tuple = (-1,)  # ``_next``'s reading of a next line
     #: The logical line last asked for, and its words (none: no command).
     _logical = (0, -1)
+    _led: Optional[bool] = None  # ``commands.may_lead`` of it, once asked
     _shell: Optional[commands.Shell] = None
     _joins: Optional[bool] = None  # any two records are joined
     #: The words that name a client in the text (``commands.names_in``).
@@ -1038,9 +1052,7 @@ class Lines:
                 if p.sep in ("=", ":="):
                     flag = self._is_flag(p, lo, a)
                     if leads is None:
-                        leads = shell is None and commands.may_lead(
-                            text, *self._logical
-                        )
+                        leads = shell is None and self._leads()
                     if shell is None and (leads or flag):
                         shell = self._shell_for(a, b, True)
                         shell.hold(self._shaped_spans(a, b))
@@ -1091,11 +1103,18 @@ class Lines:
             while self._continues(x):
                 x = text.rfind("\n", 0, x - 1) + 1
             y = self._joined_to(b)
-            self._logical, self._shell = (x, y), None
+            self._logical, self._shell, self._led = (x, y), None, None
             asked = asked or self._commanded(x, y)
         if self._shell is None and asked:
             self._shell = commands.Shell(self, x + _prefix(text, x, y), y, self._argue)
         return self._shell
+
+    def _leads(self) -> bool:
+        """Whether the logical line may be a command line: asked once of it,
+        however many records it joins."""
+        if self._led is None:
+            self._led = commands.may_lead(self.text, *self._logical)
+        return self._led
 
     def _joined_to(self, y: int) -> int:
         """Where the last record joined to the one ending at ``y`` ends; the
@@ -1118,6 +1137,9 @@ class Lines:
         if self._clients is None:
             self._clients = commands.names_in(low)
             self._spots = commands.spots(text, low, self._clients)
+        shaped = self._shaped_spans(a, b)
+        if shaped:
+            return self._commanded_beside(a, b, shaped)
         i = bisect.bisect_left(self._spots, a)
         if i == len(self._spots) or self._spots[i] >= b:
             return False
@@ -1125,6 +1147,23 @@ class Lines:
             return True  # its flags are on the lines below
         runs = self._runs(a, b) if self.blocked else [(a, b)]
         return commands.commanded(text, low, runs, self._clients)
+
+    def _commanded_beside(self, a: int, b: int, shaped: list[tuple[int, int]]) -> bool:
+        """The same of a line shapes were found on, asked of it as the next
+        pass does: a word glued to one starts after it (`10.0.0.5mysql`)."""
+        parts, at = [], a
+        for x, y in sorted(shaped):
+            x, y = max(x, at), min(y, b)
+            if x < y:
+                parts += [self.text[at:x], "\0" * (y - x)]
+                at = y
+        text = "".join(parts) + self.text[at:b]
+        low = keys.lower(text)
+        names = commands.names_in(low)
+        if names and self._names(a, b):
+            return True
+        runs = self._runs(a, b) if self.blocked else [(a, b)]
+        return commands.commanded(text, low, [(x - a, y - a) for x, y in runs], names)
 
     def _argue(self, a: int, b: int, kind: str) -> None:
         """A command's word ``text[a:b]``, or a part of one, is a secret."""

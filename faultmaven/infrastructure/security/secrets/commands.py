@@ -823,8 +823,9 @@ _BLANK = re.compile(rf"(?:[ \t\r]|{JOIN.pattern})++")
 #: word (`#mysql -pX`), nor is the one on a record joined to it a word.
 _NOTE = re.compile(r"[ \t]*+(#|//)")
 _SIGNS = re.compile(r"#++|//")
-#: Characters of a word that mean nothing but themselves.
-_PLAIN = re.compile(r"[^\s\"'`\\$;|&<>(){]++")
+#: Characters of a word that mean nothing but themselves, a `\\` before one
+#: too (`\\n`).
+_PLAIN = re.compile(r"(?:[^\s\"'`\\$;|&<>(){]++|\\(?=[^\s\"'`\\$;|&<>(){]))++")
 #: What may follow a string's closing quote: what may follow a value, and what
 #: ends a shell word.
 FOLLOW = re.compile(r"""[ \t,;)\]}"'`<>|&\\]|:(?=[ \t]|$)|$""", re.MULTILINE)
@@ -878,6 +879,8 @@ class Shell:
         self._open = (0, 0, -1)
         #: Where ``_MATTERS`` was last looked for, and found.
         self._matters = (0, -1)
+        #: ``_closes``: since where, and at what quote, it last stopped.
+        self._closers: dict[tuple[str, int, bool], tuple[int, int]] = {}
         if note is not None:  # `#mysql -pX`: the sign is no part of the word
             self.frames[0].at = self._signed(note.start(1))
 
@@ -1083,13 +1086,21 @@ class Shell:
         w.end = at
 
     def _closes(self, quote: str, at: int, end: int, shell: bool) -> Optional[int]:
-        """Where the ``quote`` opened before ``at`` closes, by ``end``."""
-        lines = self.lines
+        """Where the ``quote`` opened before ``at`` closes, by ``end``. The
+        last answer is kept: a quote a mark or a value holds closes nothing,
+        and those are only added to, so none before it is asked again."""
+        lines, asked = self.lines, (quote, end, shell)
+        since, known = self._closers.get(asked, (0, -1))
+        if not since <= at <= known:
+            since, known = at, -1
         while True:
-            if len(quote) == 2:
+            if known >= 0:
+                hit, known = known, -1
+            elif len(quote) == 2:
                 hit = lines._find(quote, at)
             else:
                 hit = lines._close_quote(quote, at, None if shell else FOLLOW)
+            self._closers[asked] = since, hit
             if hit >= end:
                 return None
             past = self._past(hit)
