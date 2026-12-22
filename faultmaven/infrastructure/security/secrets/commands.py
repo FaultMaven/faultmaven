@@ -519,6 +519,11 @@ class Judge:
             self.expects is not None or self.auth is not None or self.heard or self.want
         )
 
+    def alone(self) -> bool:
+        """Whether a comment joined to the words so far starts a command of
+        its own: they name no client, and wait for no word."""
+        return not (self.client or self.skip) and (self.idle() or bool(self.auth))
+
     # -- values
     def value(self, w: Word) -> Optional[Value]:
         """The secret ``w`` holds, given the words before it."""
@@ -814,6 +819,10 @@ def starts_command(w: Word) -> bool:
 #: record read as a text of its own) is a delimiter alike.
 JOIN = re.compile(r"\\[ \r]?(?:\n|\Z)")
 _BLANK = re.compile(rf"(?:[ \t\r]|{JOIN.pattern})++")
+#: The sign of a comment that opens a command line: no part of its first
+#: word (`#mysql -pX`), nor is the one on a record joined to it a word.
+_NOTE = re.compile(r"[ \t]*+(#|//)")
+_SIGNS = re.compile(r"#++|//")
 #: Characters of a word that mean nothing but themselves.
 _PLAIN = re.compile(r"[^\s\"'`\\$;|&<>(){]++")
 #: What may follow a string's closing quote: what may follow a value, and what
@@ -857,6 +866,8 @@ class Shell:
     ) -> None:
         self.lines, self.text, self.b = lines, lines.text, b
         self.start = a
+        note = _NOTE.match(self.text, a, b)
+        self.note = note.group(1) if note is not None else ""
         self.emit = emit
         self.frames = [_Frame(a, b, False, Judge())]
         #: What is one word character, besides what the line reader read.
@@ -867,6 +878,8 @@ class Shell:
         self._open = (0, 0, -1)
         #: Where ``_MATTERS`` was last looked for, and found.
         self._matters = (0, -1)
+        if note is not None:  # `#mysql -pX`: the sign is no part of the word
+            self.frames[0].at = self._signed(note.start(1))
 
     def hold(self, spans: list[tuple[int, int]]) -> None:
         """A record is read next: the shapes' spans on it, and the values
@@ -931,6 +944,13 @@ class Shell:
             m = _BLANK.match(text, at, f.end)
             if m is not None:
                 at = m.end()
+                if self.note and "\n" in m.group():
+                    past = self._signed(at)
+                    if past > at:
+                        if f.judge.alone():
+                            self._ended(f)
+                        at = past
+                        continue
             if at >= f.end:
                 f.at = f.end
                 return None
@@ -956,6 +976,15 @@ class Shell:
         self._lex(f, w)
         w.judged = self._redirected(at)
         return w
+
+    def _signed(self, at: int) -> int:
+        """Past the sign at ``at``, where a joined record's first word is, of
+        a command commented out (``_NOTE``)."""
+        if not self.note or not self.text.startswith(self.note, at):
+            return at
+        if self._clear(at) <= at:
+            return at
+        return _SIGNS.match(self.text, at).end()  # type: ignore[union-attr]
 
     def _redirected(self, at: int) -> bool:
         """Whether the word at ``at`` is the file of a `<` or a `>`: no value.
@@ -994,7 +1023,7 @@ class Shell:
             if c == "\\":
                 join = JOIN.match(text, at, end)
                 if join is not None:
-                    at = join.end()
+                    at = self._signed(join.end())
                     continue
                 if not (f.escaped and text.startswith('\\"', at)):
                     run = _ESCAPED.match(text, at, min(end, clear))

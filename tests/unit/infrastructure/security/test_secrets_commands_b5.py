@@ -338,3 +338,58 @@ def test_a_command_commented_out_over_lines_is_read_in_a_yaml_region(text):
 
 def test_a_comment_is_joined_to_no_line_that_is_none():
     assert _found("a: 1 # a path \\\npassword: Zx81Qq77vB\n") == ["Zx81Qq77vB"]
+
+
+@pytest.mark.parametrize("region", ["", "a: 1\n"])
+@pytest.mark.parametrize("sign", ["# ", "#", "#   ", "// "])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sshpass -p \\\n Zx81Qq77vB ssh h",
+        "docker login -u bob -p \\\n Zx81Qq77vB reg.io",
+        "redis-cli -a \\\n Zx81Qq77vB ping",
+        "mysql --password \\\n Zx81Qq77vB",
+        "vault login \\\n Zx81Qq77vB",
+        "vault \\\n login Zx81Qq77vB",
+        "curl -s \\\n -u \\\n bob:Zx81Qq77vB https://h",
+    ],
+)
+def test_a_joined_comment_s_sign_is_no_word_of_the_command(command, sign, region):
+    if region and sign == "// ":
+        pytest.skip("no comment of YAML's")
+    text = region + "\n".join(sign + line for line in command.split("\n")) + "\n"
+    assert _found(text) == _found(command) == ["Zx81Qq77vB"]
+
+
+def test_a_sign_that_opens_no_comment_stays_a_word():
+    # The first record is no comment: a shell reads this `#` as one, not we.
+    assert _found("sshpass -p \\\n#x81Qq77vB ssh h") == ["#x81Qq77vB"]
+
+
+@pytest.mark.parametrize("region", ["", "a: 1\n"])
+@pytest.mark.parametrize(
+    "note",
+    [
+        "# foo \\\n# AUTH Zx81Qq77vB",
+        "# AUTH Zx81Qq77vB \\\n#   then SET k v",
+        "# AUTH \\\n#   Zx81Qq77vB",
+    ],
+)
+def test_an_auth_beside_a_joined_comment_is_read(note, region):
+    assert _found(f"{region}{note}\nb: 2\n") == ["Zx81Qq77vB"]
+
+
+@pytest.mark.parametrize("sign", ["#", "##", "//", "  #"])
+@pytest.mark.parametrize(
+    "command",
+    ["mysql -pZx81Qq77vB", "redis-cli -a Zx81Qq77vB ping", "vault login Zx81Qq77vB"],
+)
+def test_a_comment_s_sign_is_no_part_of_the_client_s_word(sign, command):
+    assert _found(sign + command) == ["Zx81Qq77vB"]
+
+
+@pytest.mark.parametrize(
+    "text", ["#mysql password reset by bob", "#vault login failed", "#curl -u bob h"]
+)
+def test_a_glued_comment_that_gives_nothing_is_left(text):
+    assert _found(text) == []
