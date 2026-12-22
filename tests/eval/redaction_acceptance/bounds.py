@@ -218,6 +218,11 @@ PLAN7: dict[str, Shape] = {
         32,
     ),
     "yaml-items-below": (lambda n: "password:\n" + "  - x\n" * n, 64),
+    # Quotes and keys side by side: the string each key stands in.
+    "ln-strings-of-keys": (lambda n: "''''' token=x " * n + "\n", 256),
+    "ln-strings-unclosed": (lambda n: "'a \"b password=v ' " * n + "\n", 256),
+    "ln-doubled-quotes": (lambda n: "password=v ''" * n + "\n", 256),
+    "yaml-nested-dashes": (lambda n: "password:\n- - - x\n" * n, 32),
     # The cap's per-step cost (B1 review F4): many spans on one line, each
     # making a gap; short records; marks alone, which are charged nothing.
     "spans-dense-line": (lambda n: "10.1.2.3 " * n, 64),

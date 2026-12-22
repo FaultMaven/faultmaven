@@ -608,3 +608,5 @@
 {"kind": "key", "key": "using password", "type": null, "query": false, "source": ["corpus:C-corpus-65", "corpus:C-1980neg-192"], "why": "B4: MySQL's `(using password: YES)` says whether a password was used", "tag": null}
 {"kind": "key", "key": "reset_password", "type": "PASSWORD", "query": false, "source": ["corpus:C-1980neg-92"], "why": "B4 consensus with Fable 2026-12-22 (owner delegated, round 5) M4: a reset's new password; `true`/`false` is the value rule's", "tag": null}
 {"kind": "key", "key": "api key", "type": "API_KEY", "query": false, "source": ["b4"], "why": "B4: the line reader reads the word one blank before a key with it", "tag": null}
+{"kind": "value", "key": "password", "value": "{", "sql": false, "query": false, "secret": false, "form": "empty", "why": "B5 P2: a container only opened: its content is on the lines after it", "tag": null}
+{"kind": "value", "key": "password", "value": "{9Xq2w", "sql": false, "query": false, "secret": true, "form": "empty", "why": "B5 P2: text after an opening brace is a value", "tag": null}

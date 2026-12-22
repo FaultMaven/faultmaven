@@ -295,6 +295,18 @@ def decode(raw: str) -> Optional[tuple[str, list[int]]]:
     return "".join(out), offs
 
 
+def _undoubled(raw: str) -> tuple[str, list[int]]:
+    """A YAML single-quoted string's content, each `''` the quote it stands
+    for, with the raw offset of each character and of the end."""
+    offs = [i for i in range(len(raw)) if raw[i] != "'"]
+    i = raw.find("'")
+    while i >= 0:
+        offs.append(i)
+        i = raw.find("'", i + 2)
+    offs.sort()
+    return "".join([raw[i] for i in offs]), offs + [len(raw)]
+
+
 # ------------------------------------------------------------------ JSON
 class _Json:
     """JSON values in ``s``, the text's characters from ``base`` on, each
@@ -1460,6 +1472,8 @@ class _Walker:
             got = decode(src)
             if got is not None:
                 content, offs = got
+        elif node.style == "'" and "''" in src and "\n" not in src:
+            content, offs = _undoubled(src)
         # Judged on the stand-in: a written mark's bracket opens nothing.
         stood = self.r.shown(start, node.end)
         if (

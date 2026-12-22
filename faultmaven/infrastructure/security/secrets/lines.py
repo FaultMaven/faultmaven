@@ -119,6 +119,9 @@ _QUOTED = {
     "`": re.compile(r"`[^`\n]*+`"),
 }
 _ESCAPED_QUOTED = re.compile(r'\\"(?:[^"\\\n]|\\[^"\n])*+\\"')
+#: A run of one quote, and what stands before one that opens a string.
+_QUOTE_RUN = re.compile(r"""(["'])\1*+""")
+_STRING_START = frozenset(" \t=:([{,;|&\"'`")
 #: What may follow a quoted value's close quote.
 _FOLLOW = re.compile(r"""[ \t,;)\]}"'`]|:(?=[ \t]|$)|$""")
 _COMMENT = re.compile(r"[ \t]#")
@@ -171,6 +174,8 @@ PREFIX = re.compile(
     r"|[\w.\-]++[ \t]++\|[ \t]"
 )
 _LEAD = re.compile(r"[ \t]*+(?:-[ \t]++)?")
+_BLANKS = re.compile(r"[ \t]*+")
+_DASHES = re.compile(r"(?:-(?:[ \t]++|$))*+")
 _BARE = re.compile(r"[ \t]*+[^\s]++[ \t\r]*+$")
 NAME_KEYS = ("name",)
 #: What makes a line worth a full read besides a keyed trigger
@@ -411,6 +416,8 @@ class _Row:
         "_pairs",
         "_grants",
         "_tags",
+        "_quote_runs",
+        "_strings",
     )
 
     def __init__(self, text: str, a: int, b: int) -> None:
@@ -423,6 +430,46 @@ class _Row:
         self._pairs: dict[str, dict[int, int]] = {}
         self._grants: Optional[list[re.Match[str]]] = None
         self._tags: Optional[dict[str, list[int]]] = None
+        #: ``string_at``: each run of one quote, and what string is open
+        #: before it.
+        self._quote_runs: Optional[list[tuple[int, int]]] = None
+        self._strings: list[str] = [""]
+
+    def string_at(self, k: int, held: Callable[[int], bool]) -> str:
+        """The quote of the string ``k`` stands in (none: ""). A quote opens
+        one where a word starts (``_STRING_START``) and one of its kind
+        closes it before what may follow a value (``_FOLLOW``); a doubled
+        one is the string's text. A quote a value read before ``k`` holds is
+        none, as on the next pass."""
+        text, states = self.text, self._strings
+        if self._quote_runs is None:
+            found = _QUOTE_RUN.finditer(text, self.a, self.b)
+            self._quote_runs = [m.span() for m in found]
+        runs = self._quote_runs
+        while len(states) > 1 and runs[len(states) - 2][0] >= k:
+            states.pop()
+        while len(states) <= len(runs) and runs[len(states) - 1][0] < k:
+            x, y = runs[len(states) - 1]
+            opened, first = states[-1], x
+            if held(y - 1):
+                states.append(opened)
+                continue
+            if held(x):
+                first = y - 1
+                while not held(first - 1):
+                    first -= 1
+            elif x > self.a and text[x - 1] == "\\":
+                first += 1  # escaped
+            if (y - first) % 2:
+                if not opened:
+                    if first == self.a or (
+                        first == x and text[x - 1] in _STRING_START and not held(x - 1)
+                    ):
+                        opened = text[x]
+                elif text[x] == opened and _FOLLOW.match(text, y, self.b):
+                    opened = ""
+            states.append(opened)
+        return states[-1]
 
     @property
     def closes(self) -> dict[int, int]:
@@ -735,18 +782,25 @@ class Lines:
             self._places[what] = at, hit
         return hit
 
-    def _close_quote(self, quote: str, v: int) -> int:
-        """The first ``quote`` from ``v`` on that no backslash escapes."""
-        text = self.text
-        if text.startswith(quote, v):
-            return v
-        since, hit = self._quotes.get(quote, (0, -1))
+    def _close_quote(self, quote: str, v: int, follow: bool = False) -> int:
+        """The first ``quote`` from ``v`` on that no backslash escapes and
+        that is not doubled (`''`: the string's text); with ``follow``, one
+        before what may follow a value (``_FOLLOW``)."""
+        text, asked = self.text, quote + " " * follow
+        since, hit = self._quotes.get(asked, (0, -1))
         if not since <= v <= hit:
-            hit = text.find(quote, v)
-            while hit >= 0 and text[hit - 1] == "\\":
-                hit = text.find(quote, hit + 1)
-            hit = len(text) if hit < 0 else hit
-            self._quotes[quote] = v, hit
+            hit, at, size = len(text), text.find(quote, v), len(text)
+            while at >= 0:
+                end = at + 1
+                while end < size and text[end] == quote:
+                    end += 1
+                escaped = at > v and text[at - 1] == "\\"
+                if (end - at - escaped) % 2:
+                    if not follow or _FOLLOW.match(text, end, self._brackets(at).b):
+                        hit = end - 1
+                        break
+                at = text.find(quote, end)
+            self._quotes[asked] = v, hit
         return hit
 
     def _brackets(self, v: int) -> _Row:
@@ -1162,15 +1216,20 @@ class Lines:
         text = self.text
         if v >= b:
             return None  # `name=` at the end of the text
-        if (
-            key_start > 0
-            and text[key_start - 1] in "\"'`"
-            and text[key_start] not in "\"'`"
-            and not self._read_here(key_start - 1)
-        ):
-            # The pair opens a string (`echo "TOKEN=…" >> f`): its value never
-            # crosses the quote that closes it (R1).
-            b = min(b, self._close_quote(text[key_start - 1], v))
+        if key_start > 0 and (quote := self._string_of(key_start)):
+            # The pair stands in a string (`echo "TOKEN=…" >> f`): its value
+            # never crosses the quote that closes it (R1).
+            opens = text[key_start - 1] == quote
+            b = min(b, self._close_quote(quote, v, follow=not opens))
+            if v >= b:
+                return None
+            if text.startswith(quote * 2, v):  # its quotes doubled
+                v += 2
+                close = text.find(quote * 2, v, b)
+                if close >= 0 and _FOLLOW.match(text, close + 2, len(text)):
+                    return (v, close) if close > v else None
+                if v >= b:
+                    return None
         if query:
             # A query value ends at `&`, `#`, a blank, `"`, `<` or `>`, and at
             # a `'` that closes a string the URL sits in (a blank, the line
@@ -1231,6 +1290,18 @@ class Lines:
         while end > v and text[end - 1] in _TRAIL:
             end -= 1
         return (v, end) if end > v else None
+
+    def _string_of(self, k: int) -> str:
+        """The quote of the string the key at ``k`` stands in (none: "")."""
+        text = self.text
+        if text[k] in "\"'`":
+            return ""  # a quoted key
+        if text[k - 1] in "\"'`" and not self._read_here(k - 1):
+            return text[k - 1]
+        row = self._brackets(k)
+        if self._find('"', row.a) >= k and self._find("'", row.a) >= k:
+            return ""
+        return row.string_at(k, self._read_here)
 
     def _unit_end(self, v: int, b: int) -> int:
         """Where a reference opening the value at ``v`` ends (``v`` if none):
@@ -1359,16 +1430,20 @@ class Lines:
         self, info: Key, na: int, limit: int, col: int, names: bool = False
     ) -> None:
         """A key's block sequence (`password:` then `- v` lines): each item
-        at column ``col`` is a value; an item that is a mapping is read as
-        its own pairs; under a key naming a list of secrets (``names``) a
-        plain name is a name, as in ``_items``."""
+        at column ``col`` or in a sequence nested deeper is a value, its
+        dashes delimiters; an item that is a mapping is read as its own
+        pairs; under a key naming a list of secrets (``names``) a plain name
+        is a name, as in ``_items``."""
         text, ahead = self.text, self.marks
         for la, lb, nlo in self._below(na, limit):
-            lead = _LEAD.match(text, nlo, lb).end()  # type: ignore[union-attr]
+            first = lead = _BLANKS.match(text, nlo, lb).end()  # type: ignore[union-attr]
             if lead >= lb or text[lead] == "\r":
                 continue  # a blank line
-            if text[nlo:lead].strip(" \t") != "-" or text.index("-", nlo) - nlo != col:
+            lead = _DASHES.match(text, lead, lb).end()  # type: ignore[union-attr]
+            if first - nlo < col or (lead == first and first - nlo == col):
                 return
+            if lead == first or lead >= lb:
+                continue  # an item's further line, or an empty item
             if KEYSEP.match(text, lead, lb) is not None or text[lead] == "#":
                 continue
             end = lb
@@ -1434,14 +1509,15 @@ class Lines:
             seen = p.key_start
             # An attribute's value is one of its own tag's.
             tag_end = self._find(">", seen) if opened >= 0 else b
-            got = self._extent(p.value_start, b, key_starts, False)
+            got = self._extent(p.value_start, b, key_starts, False, p.key_start)
             if got is None:
                 continue
             # Its end says what it names (``keys.MAX_KEY`` a segment): many
             # names may each read to the line's end.
-            info = key_info(text[max(got[0], got[1] - 4 * keys.MAX_KEY) : got[1]])
-            if info is None:
-                continue
+            since = max(got[0], got[1] - 4 * keys.MAX_KEY)
+            info = key_info(text[since : got[1]])
+            if info is None or self.marks._blocked(since, got[1]):
+                continue  # a name holding a written mark names nothing (rule 1)
             if after[i] >= 0:
                 if pairs[after[i]].key_start < tag_end or opened < 0:
                     self._pair_value(pairs[after[i]], info, key_starts, b)
@@ -1471,7 +1547,7 @@ class Lines:
         v = q.value_start
         if v >= b or self._block_after(v) == v:
             return
-        got = self._extent(v, b, key_starts, False)
+        got = self._extent(v, b, key_starts, False, q.key_start)
         if got is not None:
             self._judged(got[0], got[1], info)
 

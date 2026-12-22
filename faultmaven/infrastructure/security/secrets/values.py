@@ -4,7 +4,7 @@ whole, one of the forms below. Every other value is a secret, a status word,
 a path, a port or a dictionary word included (ruling R2):
 
 - empty, or an empty quoted string, list or mapping written as text
-  (``""``, ``[]``, ``{}``);
+  (``""``, ``[]``, ``{}``), or one only opened (``{`` at a line's end);
 - a written mark (``marks``): what a pass already wrote (rule 2);
 - mark-like text (``MARK_LIKE``: ``***``, ``xxxx``, ``WITHHELD``,
   ``[FILTERED]``), only as the whole value;
@@ -73,8 +73,9 @@ SQL_BIND_FORMS: dict[str, str] = {
     "named": r":(?:[a-z_][a-z0-9_]*|[A-Z_][A-Z0-9_]*)",  # `:Winter26x` is a value
     "percent": r"%s",
 }
-#: Empty containers written as text.
-EMPTY = re.compile(r"\[\s*\]|\{\s*\}")
+#: Empty containers written as text, and one only opened: its content is on
+#: the lines after it.
+EMPTY = re.compile(r"\[\s*\]|\{\s*\}|[\[{][\[{\s]*")
 #: A path: what a path-guarded key's value starts with when it is one.
 PATH_START = re.compile(r"[/~]")
 #: The quotes that may enclose a whole value; a back-quote pair is a quote

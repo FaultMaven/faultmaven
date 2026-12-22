@@ -30,6 +30,14 @@ PASSED_B3 = rowset.ROWS_DIR / "passed_b3.txt"
 #: tagged out of it shows here.
 GATE = frozenset(
     {
+        "b5-p1-1",
+        "b5-p1-2",
+        "b5-p2-1",
+        "b5-p2-2",
+        "b5-p2-3",
+        "b5-p3-1",
+        "b5-p3-2",
+        "b5-p4-1",
         "b4-r4-l1-lim-1",
         "pr3518-r1-2-1",
         "b4-r7-n1-1",

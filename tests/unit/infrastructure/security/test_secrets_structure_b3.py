@@ -15,6 +15,7 @@ import pytest
 from faultmaven.infrastructure.security.secrets import engine, lines, structure
 from faultmaven.infrastructure.security.secrets.engine import find_secrets
 from faultmaven.utils.yaml_scan import guarded_events
+from tests.eval.redaction_acceptance import properties
 from tests.eval.redaction_acceptance.bounds import PLAN7
 from tests.eval.redaction_acceptance.styles import STYLES, apply
 from tests.wallclock import assert_linear_growth
@@ -482,3 +483,21 @@ def test_the_structure_gate_measures_what_yaml_owns():
 
     share = structure_gate.yaml_share(["token_ttl: 1\nb:\n  c: 2\n\nplain text\n"])
     assert share["run_bytes"] == share["owned_bytes"] > 0
+
+
+@pytest.mark.parametrize(
+    "span, caught",
+    [("t9t9t9", False), ('t9t9t9"', True), ('!t1 "token=t9t9t9"', False)],
+)
+def test_the_delimiter_property_sees_a_tagged_scalars_closing_quote(span, caught):
+    # It is part of a value only with the tag, which may be a first word (A5).
+    text = '{"log": !t1 "token=t9t9t9", "line": "x"}'
+    at = text.index(span)
+
+    class Covers:
+        @staticmethod
+        def credential_spans(_text):
+            return [(at, at + len(span), "TOKEN")]
+
+    got = properties.no_delimiter_in_parsed_span(Covers, [("case", text)])
+    assert bool(got) == caught

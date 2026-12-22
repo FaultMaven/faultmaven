@@ -398,6 +398,12 @@ _HOSTILE = [
     ("[app password=p]: ok ", 128),
     ('password:]\\": ', 128),
     ("{url: https://u:p@h/x, password: [a]}, ", 64),
+    # Quotes and keys side by side: the string a key stands in is found once.
+    ("''''' token=x ", 256),
+    ("' password=v ", 256),
+    ("\\' token=x ", 256),
+    ("'a \"b password=v ' ", 256),
+    ("password=v ''", 256),
 ]
 #: The same, after a head or before a tail that makes the unit cost.
 _HOSTILE_IN = [

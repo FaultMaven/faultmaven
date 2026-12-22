@@ -341,7 +341,11 @@ def _json_structure(text: str) -> set[int] | None:
     return out
 
 
-def _yaml_structure(text: str) -> set[int] | None:
+def _yaml_structure(text: str) -> tuple[set[int], dict[int, int]] | None:
+    """The structural characters of ``text``, and the closing quote of each
+    quoted scalar after a tag or anchor, by where the property starts: part
+    of a value only with the property, which may be a password's first word
+    (A5)."""
     from faultmaven.utils.yaml_scan import refuse_unbounded_yaml
 
     try:
@@ -352,15 +356,17 @@ def _yaml_structure(text: str) -> set[int] | None:
     if node is None or isinstance(node, yaml.ScalarNode):
         return None
     inside: set[int] = set()
+    after_property: dict[int, int] = {}
     stack = [node]
     while stack:
         n = stack.pop()
         if isinstance(n, yaml.ScalarNode):
             a, b = n.start_mark.index, n.end_mark.index
-            # One after a tag or anchor counts with it, as a plain one does:
-            # the property may be a password's first word (A5).
-            if n.style in ("'", '"') and text[a] not in "&!":
-                a, b = a + 1, b - 1
+            if n.style in ("'", '"'):
+                if text[a] in "&!":
+                    after_property[b - 1] = a
+                else:
+                    a, b = a + 1, b - 1
             inside.update(range(a, b))
         elif isinstance(n, yaml.MappingNode):
             for k, v in n.value:
@@ -377,11 +383,12 @@ def _yaml_structure(text: str) -> set[int] | None:
     for m in re.finditer(r"(?m)(?:^|(?<=[ \t]))#[^\n]*", text):
         if m.start() not in inside:
             comment.update(range(m.start() + 1, m.end()))
-    return {
+    structure = {
         i
         for i, ch in enumerate(text)
         if not ch.isspace() and i not in inside and i not in comment
     }
+    return structure, after_property
 
 
 def no_delimiter_in_parsed_span(engine: Engine, cases) -> list[Failure]:
@@ -389,12 +396,14 @@ def no_delimiter_in_parsed_span(engine: Engine, cases) -> list[Failure]:
     for cid, text in cases:
         if len(text) > 200_000:
             continue
-        structure = _json_structure(text)
+        structure, after_property = _json_structure(text), {}
         if structure is None and len(text) <= 50_000:
-            structure = _yaml_structure(text)
+            structure, after_property = _yaml_structure(text) or (None, {})
         if not structure:
             continue
-        hit = sorted(_covered(engine.credential_spans(text)) & structure)
+        covered = _covered(engine.credential_spans(text))
+        structure |= {q for q, a in after_property.items() if a not in covered}
+        hit = sorted(covered & structure)
         if hit:
             k = hit[0]
             fails.append(
