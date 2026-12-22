@@ -505,7 +505,9 @@ def _scalar(chunk: str, ev, base: int) -> Scalar:
     if tag is not None:
         a = tag.end()
     if style in ("'", '"'):
-        # Its opening quote may be on the line under its tag's.
+        # Its opening quote may be on the line under its tag's, which may
+        # hold a quote itself (`!it's`).
+        a = _PROPERTIES.match(chunk, a, b).end()  # type: ignore[union-attr]
         a, b = chunk.index(style, a, b) + 1, b - 1
     elif style in ("|", ">"):
         nl = chunk.find("\n", a, b)
@@ -523,6 +525,8 @@ _TAB_LED = re.compile(r"[ \t]*+(?:(?<=\t)\S|\r?\n)")
 _TABS = re.compile(r"(?:\t[ \t]*+)?")
 #: A YAML tag before a node's content (`!!str hunter2`).
 _TAG = re.compile(r"![^\s]*+[ \t]++(?!\n)")
+#: Every tag, anchor and comment before a node's content.
+_PROPERTIES = re.compile(r"(?:(?:[!&]\S*+|#[^\n]*+)\s++)*+")
 
 
 class Regions:
@@ -756,7 +760,7 @@ class Regions:
         every reader's values holding the stop (``_stop_values``) are stood
         in and the value scanned again from ``start``, while each failure
         gives one. Past ``STAND_IN_ROUNDS``, every value the flat read finds
-        from ``start`` to twice as far as the scan got is stood in, so the
+        from ``start`` on, to twice as far as the scan got is stood in, so the
         rounds after it read a length that doubles. Returns the value, if
         any, and the scanner the search goes on with."""
         rounds = 0
@@ -773,7 +777,10 @@ class Regions:
                 far = self.lines[
                     _line_of(self.lines, min(2 * stop - start, whole.stop), 0)
                 ][1]
-                new += [v for v in self._values(start, far) if v[0] >= start]
+                # Read from its line's start, as ``_stop_values`` does: from
+                # ``start`` on, the key a value is under may be cut off.
+                lo = self.lines[_line_of(self.lines, start, 0)][0]
+                new += [v for v in self._values(lo, far) if v[0] >= start]
                 new = sorted(set(new))
             self._stand_in(new)
             if self.holds(start, start + 1) or self._mark_opens(start):

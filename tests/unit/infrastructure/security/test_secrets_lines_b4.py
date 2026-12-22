@@ -406,6 +406,7 @@ _HOSTILE_IN = [
     ("", "name=token [x] ", " value=v", 128),
     ('<p name="db.secret">', "secret: |\n    pw9{{ x }}", "", 64),
     ("", "&token='=<a>#'x'", "", 128),
+    ("? ;    token: \\[", "1[REDACTED]\\']]]>", "", 256),
 ]
 
 
