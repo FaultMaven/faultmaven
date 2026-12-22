@@ -17,7 +17,9 @@
    record's every ``key<sep>value`` pair, and its SQL, XML and code forms,
    on the bytes no structure region owns (``structure``: regions are found
    and read before the record walk, and own their extent but what they
-   lend the line reader).
+   lend the line reader). It takes the words of a command, an argv list or
+   a redis session from ``commands`` in step with its own pairs, so that
+   each byte is one reader's.
 4. settle: each atom-free gap of a record that a span bounds (a span that
    begins or ends in the record, whichever record's reader found it) is read
    again, sliced out, by the readers triggered on the run holding it, until
@@ -27,15 +29,17 @@
    shapes only: R13 (text glued after a mark stays as the first pass left
    it) is about a keyed value's extent.
 5. cap: a call is charged for its text, not for what a reader makes of it:
-   each record costs a weight per character, line break, comma, ``=``, colon,
-   opening bracket and trigger word outside every atom (``_weigh``), known
+   each record costs what its characters, and the signs, words and trigger
+   words among them, are weighed at outside every atom (``_weigh``), known
    before any reader runs. Writing a mark over a span can only lower each
    count, so a second pass is charged no more than the first, whatever either
    parses (§2.3 rule 5). The record at which the charge would pass the cap, and every
    record after it, is withheld: one ``WITHHELD`` span each (D19), an atom
    to every reader of this pass as it is to the next one's. The weights are
    fitted to the readers' measured time, and ``bounds.py --per-step`` holds
-   every hostile shape's time per unit charged to a ceiling.
+   every hostile shape's time per unit charged to a ceiling. A caller may
+   also set a ``deadline`` (``read``, ``clock``): past it, every record is
+   withheld in the same way.
 6. union: leftmost first, the longer first at one start, the earlier shape
    first at one span; a span overlapping the one before it extends it.
 
@@ -104,8 +108,9 @@ TRIGGER_WEIGHT = 320
 #: the acceptance set (``large.py``, 1 MB), re-derived at each build stage as
 #: readers are added and fixed at B5 (plan 7 §3 BD).
 #: ``test_secrets_single_pass_b1.py`` recomputes it. It bounds a call's time at
-#: about four times the slowest realistic megabyte's; a hostile text's at the
-#: ``--per-step`` ceiling times that (the seconds are printed there). Marks are
+#: about four times the slowest realistic megabyte's for such text; a hostile
+#: text's is up to the ``--per-step`` ceiling times that, tens of seconds, and
+#: only a ``deadline`` bounds it closer (``bounds.py`` ``AT_LIMIT``). Marks are
 #: charged nothing: text that is all marks is bounded by the caller's size limit.
 CAP = 66_094_116
 
