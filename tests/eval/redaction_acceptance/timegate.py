@@ -11,8 +11,8 @@ paste counts against the engine. The 1 MB check runs every ``large.py`` text
 of about 1 MB; the fixed tiers' cost rows (hostile inputs from review) are
 each judged against the p99 rate.
 
-How it is read (B4 consensus with Fable, owner delegated, round 4; this is
-the last change to the reading, and the result records it):
+How it is read (B4 consensus with Fable, owner delegated, round 4; the
+control's 1 MB classes changed at B5, below; the result records both):
 
 - Each paste is timed ``REPS`` (9) times, each cost row ``COST_REPS`` (25),
   each 1 MB text ``ONE_MB_REPS`` (3); the fastest run is kept: the gate
@@ -22,6 +22,11 @@ the last change to the reading, and the result records it):
   control itself misses a threshold is void: not a pass, not a miss. A
   figure without its control cannot be read on a box whose speed moves by
   a fifth between runs.
+- The control's 1 MB check covers the classes ``large.py`` held at its own
+  commit, read from there (B5, Fable's ruling). B5 added classes the control
+  was never judged on, and it misses two of them whatever the box's speed
+  (2.0 to 3.6 s in each of eight runs), which made every run void. The
+  engine is judged on every class.
 - ``RUNS`` (2) consecutive runs must each pass; a miss in either is a miss,
   a void run beside it included. Fewer runs, or another control, is not a
   gate reading: the result says so and the exit is non-zero.
@@ -35,6 +40,7 @@ the last change to the reading, and the result records it):
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib
 import json
 import os
@@ -56,6 +62,26 @@ RUNS = 2
 #: The control: the secrets package at stage B3's merge.
 CONTROL_COMMIT = "ef50ea42f"
 _PACKAGE = "faultmaven/infrastructure/security/secrets"
+
+
+_LARGE = "tests/eval/redaction_acceptance/large.py"
+
+
+def classes_in(source: str) -> frozenset[str]:
+    """The names of the 1 MB classes (``GENERATORS``) ``source``, a version of
+    ``large.py``, holds."""
+    for node in ast.parse(source).body:
+        target = getattr(node, "target", None) or getattr(node, "targets", [None])[0]
+        if isinstance(target, ast.Name) and target.id == "GENERATORS":
+            return frozenset(k.value for k in node.value.keys)  # type: ignore
+    raise ValueError("no GENERATORS in it")
+
+
+def control_classes(commit: str = CONTROL_COMMIT) -> frozenset[str]:
+    """The 1 MB classes the control was judged on."""
+    return classes_in(
+        subprocess.check_output(["git", "show", f"{commit}:{_LARGE}"], text=True)
+    )
 
 
 def control_engine(commit: str = CONTROL_COMMIT) -> Engine:
@@ -104,7 +130,16 @@ def _fastest(engines: list[Engine], text: str, reps: int, turn: int) -> list[flo
     return best
 
 
-def _judged(name: str, per_kb: list[float], ids: list, big: list, cost: list) -> dict:
+def _judged(
+    name: str,
+    per_kb: list[float],
+    ids: list,
+    big: list,
+    cost: list,
+    classes: frozenset[str] | None = None,
+) -> dict:
+    """One engine's figures and checks; ``classes``: the 1 MB classes it is
+    judged on (none: every one)."""
     out = dict(
         engine=name,
         pastes=len(per_kb),
@@ -126,7 +161,11 @@ def _judged(name: str, per_kb: list[float], ids: list, big: list, cost: list) ->
     out["pass"] = dict(
         median=out["median_ms_per_kb"] <= floors.TIME_MEDIAN_MS_PER_KB,
         p99=out["p99_ms_per_kb"] <= floors.TIME_P99_MS_PER_KB,
-        one_mb=all(b["s"] < floors.TIME_ONE_MB_SECONDS for b in big),
+        one_mb=all(
+            b["s"] < floors.TIME_ONE_MB_SECONDS
+            for b in big
+            if classes is None or b["class"] in classes
+        ),
         cost_rows=not out["cost_rows"]["failing"],
     )
     return out
@@ -139,8 +178,10 @@ def run(
     reps: int = REPS,
     cost_reps: int = COST_REPS,
     one_mb_reps: int = ONE_MB_REPS,
+    classes: list[frozenset[str] | None] | None = None,
 ) -> list[dict]:
-    """One run: every engine on every text, interleaved; one verdict each."""
+    """One run: every engine on every text, interleaved; one verdict each.
+    ``classes``: the 1 MB classes each is judged on (none: every one)."""
     n = len(engines)
     per_kb: list[list[float]] = [[] for _ in range(n)]
     ids = []
@@ -153,7 +194,12 @@ def run(
     for turn, row in enumerate(large.rows(sizes_kb=(1024,))):
         for i, s in enumerate(_fastest(engines, row.text, one_mb_reps, turn)):
             big[i].append(
-                dict(id=row.id, kb=round(len(row.text) / 1024), s=round(s, 3))
+                {
+                    "id": row.id,
+                    "class": row.extra["fmt"],
+                    "kb": round(len(row.text) / 1024),
+                    "s": round(s, 3),
+                }
             )
     cost: list[list[dict]] = [[] for _ in range(n)]
     for turn, r in enumerate(cost_rows):
@@ -161,7 +207,8 @@ def run(
         for i, s in enumerate(_fastest(engines, r.text, cost_reps, turn)):
             cost[i].append(dict(id=r.id, ms_per_kb=round(s * 1000 / kb, 3)))
     return [
-        _judged(e.name, per_kb[i], ids, big[i], cost[i]) for i, e in enumerate(engines)
+        _judged(e.name, per_kb[i], ids, big[i], cost[i], classes and classes[i])
+        for i, e in enumerate(engines)
     ]
 
 
@@ -201,10 +248,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(dict(incomplete=missing), indent=1))
         return 1
     engines = [load(args.engine), control_engine(args.control)]
+    judged_on = [None, control_classes(args.control)]
     runs = []
     for _ in range(args.runs):
         before = os.getloadavg()[0]
-        engine, control = run(engines, stored, cost_rows)
+        engine, control = run(engines, stored, cost_rows, classes=judged_on)
         busy = before > IDLE_LOAD and not args.force
         runs.append(
             dict(
@@ -227,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
             one_mb_reps=ONE_MB_REPS,
             runs=args.runs,
             control=args.control,
+            control_one_mb=sorted(judged_on[1] or ()),
             interleaved="per text, order rotated",
         ),
         forced=load1 > IDLE_LOAD,
