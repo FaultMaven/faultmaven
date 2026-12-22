@@ -120,20 +120,22 @@ SETTLE_ROUNDS = 8
 #: class's to their median (``bounds.py --per-step`` holds both).
 CHAR_WEIGHT = 2
 LINE_WEIGHT = 2  # a line break: a run of them is a record each
-COMMA_WEIGHT = 17
-QUOTE_WEIGHT = 12  # a `"`
+COMMA_WEIGHT = 20
+QUOTE_WEIGHT = 8  # a `"`
+APOSTROPHE_WEIGHT = 40
 WORD_WEIGHT = 8  # a blank, then a word
 ANGLE_WEIGHT = 30  # a `<`: a tag may open an element
 PARTING_WEIGHT = 55  # what parts a shell's words: `>`, `|`, `;`, `&`
 EQUALS_WEIGHT = 20  # a pair may stand at one
-COLON_WEIGHT = 83
+COLON_WEIGHT = 100
 DASH_WEIGHT = 150  # one that opens a word: a flag, a list's item
-BRACKET_WEIGHT = 25  # one that opens
-CLOSER_WEIGHT = 16
+BRACKET_WEIGHT = 32  # one that opens
+CLOSER_WEIGHT = 14
 CLIENT_WEIGHT = 160  # a word that names a client; its words are charged too
-JOIN_WEIGHT = 210  # a `\` that joins two records: neither is read by its text
+JOIN_WEIGHT = 250  # a `\` that joins two records: neither is read by its text
 DOLLAR_WEIGHT = 250
-TRIGGER_WEIGHT = 435
+TRIGGER_WEIGHT = 506
+TOKEN_WEIGHT = 68  # what a shape is found by: `whsec_`, `://`
 #: The whole-call cap: three times the charge of the largest realistic text in
 #: the acceptance set (``large.py``, 1 MB), re-derived at each build stage as
 #: readers are added and fixed at B5 (plan 7 §3 BD, amended:
@@ -143,7 +145,7 @@ TRIGGER_WEIGHT = 435
 #: text's is up to the ``--per-step`` ceiling times that, tens of seconds, and
 #: only a ``deadline`` bounds it closer (``bounds.py`` ``AT_LIMIT``). Marks are
 #: charged nothing: text that is all marks is bounded by the caller's size limit.
-CAP = 59_657_451
+CAP = 66_574_134
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +246,7 @@ def _weigh(text: str) -> int:
         + LINE_WEIGHT * text.count("\n")
         + COMMA_WEIGHT * text.count(",")
         + QUOTE_WEIGHT * text.count('"')
+        + APOSTROPHE_WEIGHT * text.count("'")
         + WORD_WEIGHT * len(_WORD_START.findall(text))
         + ANGLE_WEIGHT * text.count("<")
         + PARTING_WEIGHT * sum(map(text.count, ">|;&"))
@@ -256,13 +259,18 @@ def _weigh(text: str) -> int:
         + JOIN_WEIGHT * sum(map(text.count, _JOINS))
         + DOLLAR_WEIGHT * text.count("$")
         + TRIGGER_WEIGHT * sum(map(low.count, _WEIGHED_WORDS))
+        + TOKEN_WEIGHT * sum(map(low.count, _TOKEN_WORDS))
     )
 
 
-#: The trigger words a charge counts: those no other one holds.
-_COUNTED = tuple(
-    w for w in LINE.trigger if not any(o != w and o in w for o in LINE.trigger)
-)
+def _least(words: Iterable[str]) -> tuple[str, ...]:
+    """Those of ``words`` a charge counts: the ones no other one is in."""
+    given = sorted(set(words))
+    return tuple(w for w in given if not any(o != w and o in w for o in given))
+
+
+_COUNTED = _least(LINE.trigger)
+_TOKEN_WORDS = _least(set(_WANTS).difference(LINE.trigger))
 _CLIENT_WORDS = tuple(w for w in _COUNTED if w in commands.TRIGGERS)
 _WEIGHED_WORDS = tuple(w for w in _COUNTED if w not in commands.TRIGGERS)
 #: More than any one character can be charged: every weight, a word's shared by
@@ -272,6 +280,7 @@ _MOST = (
     + LINE_WEIGHT
     + COMMA_WEIGHT
     + QUOTE_WEIGHT
+    + APOSTROPHE_WEIGHT
     + WORD_WEIGHT
     + ANGLE_WEIGHT
     + PARTING_WEIGHT
@@ -284,6 +293,7 @@ _MOST = (
     + DOLLAR_WEIGHT
     + sum(-(-CLIENT_WEIGHT // len(w)) for w in _CLIENT_WORDS)
     + sum(-(-TRIGGER_WEIGHT // len(w)) for w in _WEIGHED_WORDS)
+    + sum(-(-TOKEN_WEIGHT // len(w)) for w in _TOKEN_WORDS)
 )
 #: Where a word starts after a blank; an atom (shown as NULs) is none.
 _WORD_START = re.compile(r"[ \t](?=[^\s\0])")

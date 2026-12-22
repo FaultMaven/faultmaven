@@ -338,7 +338,7 @@ SHAPES: tuple[Shape, ...] = (
             r"(?P<secret>[0-9a-zA-Z/+]{40})",
             _I,
         ),
-        _on("secret"),
+        _on("aws"),
         "secret",
         window="two",
     ),
