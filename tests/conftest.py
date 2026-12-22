@@ -107,6 +107,13 @@ from tests import network_guard  # noqa: E402
 
 network_guard.install()
 
+# ``freeze_time`` reads every attribute of every loaded module, which imports
+# each lazy ``transformers`` model; one (bark) asks the Hugging Face Hub for a
+# kernel as it is imported.
+import freezegun  # noqa: E402
+
+freezegun.configure(extend_ignore_list=["transformers"])
+
 # tiktoken downloads its encoding from Azure storage on a cold machine, which
 # the guard refuses: serve it from the repository (``tests/offline_tiktoken.py``).
 from tests import offline_tiktoken  # noqa: E402
