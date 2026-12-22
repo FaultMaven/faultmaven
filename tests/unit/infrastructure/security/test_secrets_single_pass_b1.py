@@ -254,8 +254,10 @@ def test_a_call_is_charged_for_its_text_alone():
     assert engine.steps(_log(400)) == 4 * engine.steps(_log(100))
     # Known before a reader runs, so it is the same whatever a parser does.
     assert engine.steps("abc") == 3 * engine.CHAR_WEIGHT
-    assert engine.steps('a: [b, {"token": 1}]\n') == (
-        21 * engine.CHAR_WEIGHT
+    assert engine.steps('a: [b, {"token": 1}]\n<') == (
+        22 * engine.CHAR_WEIGHT
+        + engine.LINE_WEIGHT
+        + engine.ANGLE_WEIGHT
         + engine.COMMA_WEIGHT
         + 2 * engine.QUOTE_WEIGHT
         + 3 * engine.WORD_WEIGHT

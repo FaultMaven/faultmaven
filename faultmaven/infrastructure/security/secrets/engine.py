@@ -119,16 +119,18 @@ SETTLE_ROUNDS = 8
 #: shape's time per unit charged to the realistic texts', and each realistic
 #: class's to their median (``bounds.py --per-step`` holds both).
 CHAR_WEIGHT = 2
-COMMA_WEIGHT = 12
-QUOTE_WEIGHT = 16  # a `"`
-WORD_WEIGHT = 18  # a blank, then a word
-COLON_WEIGHT = 45
-DASH_WEIGHT = 55  # one that opens a word: a flag, a list's item
-BRACKET_WEIGHT = 65
-CLIENT_WEIGHT = 65  # a word that names a client; its words are charged too
-JOIN_WEIGHT = 80  # a `\` that joins two records: neither is read by its text
+LINE_WEIGHT = 2  # a line break: a run of them is a record each
+COMMA_WEIGHT = 18
+QUOTE_WEIGHT = 14  # a `"`
+WORD_WEIGHT = 12  # a blank, then a word
+ANGLE_WEIGHT = 16  # a `<`: a tag may open an element
+COLON_WEIGHT = 75
+DASH_WEIGHT = 130  # one that opens a word: a flag, a list's item
+BRACKET_WEIGHT = 45
+CLIENT_WEIGHT = 110  # a word that names a client; its words are charged too
+JOIN_WEIGHT = 200  # a `\` that joins two records: neither is read by its text
 DOLLAR_WEIGHT = 100
-TRIGGER_WEIGHT = 320
+TRIGGER_WEIGHT = 380
 #: The whole-call cap: four times the charge of the largest realistic text in
 #: the acceptance set (``large.py``, 1 MB), re-derived at each build stage as
 #: readers are added and fixed at B5 (plan 7 §3 BD).
@@ -137,7 +139,7 @@ TRIGGER_WEIGHT = 320
 #: text's is up to the ``--per-step`` ceiling times that, tens of seconds, and
 #: only a ``deadline`` bounds it closer (``bounds.py`` ``AT_LIMIT``). Marks are
 #: charged nothing: text that is all marks is bounded by the caller's size limit.
-CAP = 66_094_116
+CAP = 76_084_676
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,9 +237,11 @@ def _weigh(text: str) -> int:
     low = keys.lower(text)
     return (
         CHAR_WEIGHT * len(text)
+        + LINE_WEIGHT * text.count("\n")
         + COMMA_WEIGHT * text.count(",")
         + QUOTE_WEIGHT * text.count('"')
         + WORD_WEIGHT * len(_WORD_START.findall(text))
+        + ANGLE_WEIGHT * text.count("<")
         + DASH_WEIGHT * sum(map(text.count, _DASHES))
         + COLON_WEIGHT * text.count(":")
         + BRACKET_WEIGHT * (text.count("[") + text.count("{"))
@@ -258,9 +262,11 @@ _WEIGHED_WORDS = tuple(w for w in _COUNTED if w not in commands.TRIGGERS)
 #: its letters. A text shorter than the cap over it is under the cap unweighed.
 _MOST = (
     CHAR_WEIGHT
+    + LINE_WEIGHT
     + COMMA_WEIGHT
     + QUOTE_WEIGHT
     + WORD_WEIGHT
+    + ANGLE_WEIGHT
     + DASH_WEIGHT
     + COLON_WEIGHT
     + BRACKET_WEIGHT

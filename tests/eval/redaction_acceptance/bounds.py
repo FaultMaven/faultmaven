@@ -67,6 +67,9 @@ PLAN7: dict[str, Shape] = {
     "xml-unclosed-tags": (lambda n: "<a>" * n + "password=x", 64),
     "trim-trailing-blanks": (lambda n: "password: x" + " " * n + "\n", 512),
     "trim-leading-blanks": (lambda n: " " * n + "password: x\n", 512),
+    # Found by ``composed`` (seeds 5396 and 5345) at the weights before theirs.
+    "blank-lines-alone": (lambda n: "<value>$$" + "\n" * n, 8_000),
+    "keys-over-flow-lists": (lambda n: "  secret:\n{a:b},<redacted>" * n, 400),
     "trim-blank-lines": (lambda n: "password:\n" + "\n" * n + "  x\n", 512),
     "lexer-quote-run": (lambda n: "mysql -p" + "'" * n + "x", 512),
     "lexer-backslash-run": (lambda n: "mysql -p" + "\\" * n + "x", 512),
