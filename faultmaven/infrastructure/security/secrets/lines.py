@@ -1087,18 +1087,23 @@ class Lines:
         text = self.text
         x, y = self._logical
         if not x <= a < y + (x == y):
-            x, y = a, b
+            x = a
             while self._continues(x):
                 x = text.rfind("\n", 0, x - 1) + 1
-            # On to the first record withheld, if one is: it is a mark there.
-            while y < self.upto and self._continues(y + 1):
-                y = text.find("\n", y + 1)
-                y = len(text) if y < 0 else y
+            y = self._joined_to(b)
             self._logical, self._shell = (x, y), None
             asked = asked or self._commanded(x, y)
         if self._shell is None and asked:
             self._shell = commands.Shell(self, x + _prefix(text, x, y), y, self._argue)
         return self._shell
+
+    def _joined_to(self, y: int) -> int:
+        """Where the last record joined to the one ending at ``y`` ends; the
+        first one withheld, if one is, is the last: it is a mark there."""
+        while y < self.upto and self._continues(y + 1):
+            y = self.text.find("\n", y + 1)
+            y = len(self.text) if y < 0 else y
+        return y
 
     def _continues(self, at: int) -> bool:
         """Whether the record at ``at`` is joined to the one before it."""
@@ -1563,13 +1568,14 @@ class Lines:
                     break
                 end += 1
             return v, end
-        first = text[v]
+        first = text[v]  # what the value starts with, its open quote aside
         if first in "\"'`\\":
             quoted = self._quoted(v, b)
             if quoted is not None:
                 return quoted
             if first in "\"'" and text.find(first, v + 1, b) < 0 and v + 1 < b:
                 v += 1  # a quote never closed on the line is a delimiter
+                first = text[v]
         end = b
         status = values.STATUS.match(text, v, b) if first in "tfn" else None
         if status is not None:
@@ -2393,11 +2399,16 @@ def cannot_yield(content: str) -> bool:
     """(b) For a text holding no written mark: whether no line of it can give
     a span (``Lines._may_yield``)."""
     lines = Lines(content, [])
-    at = 0
+    at = joined = 0  # the command line read last ends before ``joined``
     while at <= len(content):
         end = content.find("\n", at)
         end = len(content) if end < 0 else end
-        if lines._commanded(at, end) or lines._may_yield(at, end):
+        if at >= joined:
+            # A client and its flag may stand on two lines of one command.
+            joined = lines._joined_to(end) + 1
+            if lines._commanded(at, joined - 1):
+                return False
+        if lines._may_yield(at, end):
             return False
         at = end + 1
     return True

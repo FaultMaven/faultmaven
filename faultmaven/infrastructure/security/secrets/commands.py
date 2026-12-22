@@ -138,10 +138,10 @@ _GIVES = tuple(
         ("sshpass", "-p"),
         ("ldap", "-w"),
         ("redis-cli", "-a|auth"),
-        ("curl", "-[a-z]*u"),
+        ("curl", "-[a-z0-9]*u"),
         ("smbclient", "-u"),
         ("rpcclient", "-u"),
-        ("htpasswd", "-[a-z]*[bn]"),
+        ("htpasswd", r"-\S*[bn]"),
         ("rabbitmqctl", "_user|_password"),
         ("stats auth", ""),
     )
@@ -149,17 +149,28 @@ _GIVES = tuple(
 #: `login` as a word: what `vault` and the registries give one by.
 _LOGIN = re.compile(r"(?<![\w./\-])login(?![\w./:\-])")
 _REGISTRY = re.compile(rf"(?<![\w.\-])(?:{'|'.join(sorted(_REGISTRIES))})(?![\w.\-])")
-#: A `vault` whose next word is its `login`, or an option, or `NAME=value`: its
-#: `login` may come after those.
+#: A `vault` whose next word is its `login`, or an option, a variable or
+#: `NAME=value`: its `login` may come after those.
 _VAULT_LOGIN = re.compile(
     r"(?<![\w.\-])vault(?:\.exe)?(?![\w.\-])"
-    r"[^\w\-=]*+(?:login(?![\w./:\-])|[\-=]|\w++=)"
+    r"[^\w\-=$]*+(?:login(?![\w./:\-])|[\-=$]|\w++=)"
 )
 #: vault's options before a subcommand that take the next word.
 _VAULT_TAKES = re.compile(
     r"--?(?:address|agent-address|namespace|ns|ca-cert|ca-path|client-cert"
-    r"|client-key|tls-server-name|header)"
+    r"|client-key|tls-server-name|header|mfa)"
 )
+#: What a log says of a `vault login`: no token.
+_LOGIN_SAID = re.compile(
+    r"(?:failed|failure|failures|failing|fails|succeeded|success|successful|attempts?"
+    r"|denied|error|errors|timeout|timed|refused|rejected|request|requests|command"
+    r"|method|page|flow|prompt|again|at|by|as|the|after|before|during"
+    r"|for|from|on|in|is|was|has|and|or|to|with|via)[.,:;!?)]*+",
+    re.IGNORECASE,
+)
+_VAULT = re.compile(r"(?<![\w.\-])vault(?:\.exe)?(?![\w.\-])")
+#: A quoted `auth`, a word of its own: what a client's line may give one after.
+_QUOTED_AUTH = re.compile(r"""(["'])auth\1(?=[ \t,\\]|$)""")
 _AUTH = re.compile(r"(?:(?<![\w.\-])|(?<=-----))AUTH(?=[\"']?[ \t,\\])")
 #: What matters to a judge at rest (``Judge.resting``) or to the lexer: a word
 #: with none of it is passed (``Shell._pass``). A name is one where
@@ -193,7 +204,7 @@ _FIRST = re.compile(
 #: A flag naming no secret though its words do: it asks for one, or turns one
 #: off (``ask-``, ``no-``), or says where one is read from.
 _NO_VALUE = re.compile(r"(?:ask|no|skip)-|.*-(?:stdin|prompt|process)$", re.IGNORECASE)
-_CLUSTER_U = re.compile("-[A-Za-z]+u")
+_CLUSTER_U = re.compile("-[A-Za-z0-9]+u")
 _FLAG_NAME = re.compile(r"-{1,2}[A-Za-z][\w\-]*+")
 _PORTS = re.compile(r"(?:\[[\da-f:]*\]:)?[\d.:\-]*\d(?:/(?:tcp|udp|sctp))?")
 #: ssh's options that take a word.
@@ -258,6 +269,8 @@ def _given(low: str, runs: list[tuple[int, int]], names: tuple[str, ...]) -> boo
         if any(name.startswith(start) for name in named):
             if any(given.search(low, a, b) is not None for a, b in runs):
                 return True
+    if named and any(_QUOTED_AUTH.search(low, a, b) for a, b in runs):
+        return True
     if "login" not in names:
         return False
     # A registry's takes `-p X`, vault's the word after it.
@@ -267,7 +280,9 @@ def _given(low: str, runs: list[tuple[int, int]], names: tuple[str, ...]) -> boo
     if any(low.find("-p", a, b) >= 0 for a, b in runs):
         if any(_REGISTRY.search(low, a, b) for a, b in runs):
             return True
-    return _VAULT_LOGIN.search(low, runs[0][0], runs[-1][1]) is not None
+    # A mark may stand between the two.
+    vault = _VAULT_LOGIN if len(runs) == 1 else _VAULT
+    return vault.search(low, runs[0][0], runs[-1][1]) is not None
 
 
 def _each(
@@ -526,9 +541,8 @@ class Judge:
         if self.heard and not _WORDLIKE.fullmatch(w.content()):
             return self._part(w, 0, SPACED, "PASSWORD")
         if self.want and self._counts(w) and self.count + 1 == self.want:
-            if self.client == "vault" and not self.known:
-                if _WORDLIKE.fullmatch(w.content()):
-                    return None  # a log's `… vault login failed`
+            if self.client == "vault" and _LOGIN_SAID.fullmatch(w.content()):
+                return None  # a log's `vault login failed`
             return self._part(w, 0, SPACED, "PASSWORD")
         return None
 
@@ -544,7 +558,12 @@ class Judge:
         """Whether a positional word is one of those counted."""
         if self.skip or w.lead.startswith("-"):
             return False
-        return not (self.client == "vault" and "=" in w.lead)
+        if self.client == "vault":
+            # Its options may be a variable's, or behind a mark; a `#` starts
+            # the next line of a command commented out.
+            options = not self.want and (w.marked or w.lead[:1] in ("$", "#"))
+            return not (options or "=" in w.lead)
+        return True
 
     def _part(self, w: Word, i: int, how: str, kind: str) -> Optional[Value]:
         content = w.content()

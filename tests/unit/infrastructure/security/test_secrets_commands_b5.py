@@ -283,3 +283,41 @@ def test_a_text_with_no_word_to_read_is_not_searched_for_structure(monkeypatch):
     monkeypatch.setattr(structure.Regions, "read", refuse)
     text = "image: docker.io/library/nginx:1.25\nhost: 10.0.0.5\n"
     assert [s.type for s in find_secrets(text)] == ["IP_ADDRESS"]
+
+
+_JOINED = [
+    ("mysqldump -h db", "-pZx81Qq77vB app"),
+    ("curl -s", "-u bob:Zx81Qq77vB host/path"),
+    ("redis-cli -h r", "-a Zx81Qq77vB ping"),
+    ("ldapsearch -x", "-w Zx81Qq77vB"),
+    ("mongo db", "-p Zx81Qq77vB"),
+    ("sshpass", "-p Zx81Qq77vB ssh h"),
+    ("smbclient //h/s", "-U bob%Zx81Qq77vB"),
+    ("rabbitmqctl", "add_user bob Zx81Qq77vB"),
+    ("htpasswd", "-b f bob Zx81Qq77vB"),
+    ("docker login -u bob", "-p Zx81Qq77vB"),
+    ("vault", "login Zx81Qq77vB"),
+]
+
+
+@pytest.mark.parametrize("client, gives", _JOINED)
+@pytest.mark.parametrize("lead", ["", "command: ", "- run: ", "a:\n  b:\n    cmd: "])
+def test_a_client_and_its_flag_may_stand_on_two_joined_lines(lead, client, gives):
+    # The secret holds no word of the key rule, which would have the scalar
+    # read in full whatever its lines are asked.
+    assert _found(f"{lead}{client} \\\n      {gives}\n") == ["Zx81Qq77vB"]
+
+
+def test_a_pair_that_can_yield_nothing_is_what_the_walk_makes_of_it(monkeypatch):
+    rng = random.Random(6)
+    keys_ = ["a", "kind", "name", "value", "data", "password", "msg", "secrets", "x y"]
+    parts = ["Secret", "Zx81Qq77vB", "curl -u bob:Zx81Qq77vB h", "token", "user=a b"]
+    parts += ["{b: c}", "[a, 1]", '"\\u0070assword=x9"', "password", "[REDACTED]"]
+    texts = []
+    for _ in range(2000):
+        n = rng.randint(1, 5)
+        lines = [f"{rng.choice(keys_)}: {rng.choice(parts)}" for _ in range(n)]
+        texts.append("\n".join("  " * rng.randint(0, 1) + x for x in lines))
+    got = [find_secrets(t) for t in texts]
+    monkeypatch.setattr(structure.Regions, "_yields", lambda *_: True)
+    assert [find_secrets(t) for t in texts] == got
