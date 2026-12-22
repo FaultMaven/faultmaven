@@ -688,6 +688,32 @@ class Lines:
     """The line reader over ``text``, whose ``blocked`` ranges no value
     reads (sorted, disjoint)."""
 
+    # What a reader starts with; each is set on the reader once it changes.
+    _sql_to = 0  # the DML expression read runs to it
+    _held = 0  # the lines before it are a block value's own
+    #: The open element whose close is looked for, and where the search
+    #: for it goes on (``_elements``).
+    _element: Optional[_Element] = None
+    _tag_at = 0
+    _unquoted = (0, 0)  # a line no quote opens a string on
+    _synced = 0  # the spans ``_read_here`` has merged
+    _ahead = False  # this line's read looked past it
+    _lowered: Optional[str] = None  # ``keys.lower(text)``, once
+    _free = (0, 0)  # ``_block_after``'s last free stretch
+    _comment = (0, -1)  # the same for a blank and a `#`
+    _sharp = (0, -1)  # ``_extent``'s last search for a `#`, and its hit
+    _heads = (0, -1)  # ``_last_head``'s last search and answer
+    _next_line: tuple = (-1,)  # ``_next``'s reading of a next line
+    #: The logical line last asked for, and its words (none: no command).
+    _logical = (0, -1)
+    _shell: Optional[commands.Shell] = None
+    _joins: Optional[bool] = None  # any two records are joined
+    #: The words that name a client in the text (``commands.names_in``).
+    _clients: Optional[tuple[str, ...]] = None
+    _argued = (0, 0)  # the last value read as a command's word
+    _items_to = 0  # the list items before it are read
+    _reach = _reached = 0  # where the spans read so far end
+
     def __init__(
         self,
         text: str,
@@ -713,45 +739,21 @@ class Lines:
         #: to a key or a phrase each is a mark's edge, as pass 2 reads it.
         #: Sorted.
         self.edges: list[int] = []
-        self._sql_to = 0  # the DML expression read runs to it
-        self._held = 0  # the lines before it are a block value's own
-        #: The open element whose close is looked for, and where the search
-        #: for it goes on (``_elements``).
-        self._element: Optional[_Element] = None
-        self._tag_at = 0
         #: The spans the pass found before this reader's, and those of the
         #: record being read (engine tuples); how many of each list, and of
         #: this reader's own, ``_shown`` is past.
         self.before: list[tuple[int, int, int, str]] = []
         self.beside: list[tuple[int, int, int, str]] = []
         self._past = [0, 0, 0]
-        self._unquoted = (0, 0)  # a line no quote opens a string on
         self._run_ends: list[tuple[int, int]] = []  # YAML keys of this line
         self._run_starts: list[int] = []  # their starts, for a bisect
-        self._synced = 0  # the spans ``_read_here`` has merged
         self._read_starts: list[int] = []
         self._read_ends: list[int] = []
         #: A line's read by its text: shared by a pass and its flat reads.
         self._memo = {} if memo is None else memo
-        self._ahead = False  # this line's read looked past it
-        self._reach = self._reached = 0  # where the spans read so far end
-        self._lowered: Optional[str] = None  # ``keys.lower(text)``, once
-        self._free = (0, 0)  # ``_block_after``'s last free stretch
-        self._comment = (0, -1)  # the same for a blank and a `#`
-        self._sharp = (0, -1)  # ``_extent``'s last search for a `#`, and its hit
         self._exempt: dict[tuple[str, bool, bool], bool] = {}  # ``_judged``'s verdicts
-        self._heads = (0, -1)  # ``_last_head``'s last search and answer
         self._statements: dict[int, Optional[_Statement]] = {}  # by their head
-        self._next_line: tuple = (-1,)  # ``_next``'s reading of a next line
-        #: The logical line last asked for, and its words (none: no command).
-        self._logical = (0, -1)
-        self._shell: Optional[commands.Shell] = None
-        self._joins: Optional[bool] = None  # any two records are joined
-        self._may = True  # ``commands.may_command``'s answer, once asked
-        #: The words that name a client in the text (``commands.names_in``).
-        self._clients: Optional[tuple[str, ...]] = None
-        self._argued = (0, 0)  # the last value read as a command's word
-        self._items_to = 0  # the list items before it are read
+        self._spots: list[int] = []  # ``commands.spots``, with ``_clients``
         self.marks = self
         #: The bytes a structure region owns (``blocked`` less the marks): an
         #: unquoted value ends at one, and runs on through a mark (rule 3).
@@ -1110,8 +1112,9 @@ class Lines:
         text, low = self.text, self._low()
         if self._clients is None:
             self._clients = commands.names_in(low)
-            self._may = commands.may_command(text, low, self._clients)
-        if not self._may:
+            self._spots = commands.spots(text, low, self._clients)
+        i = bisect.bisect_left(self._spots, a)
+        if i == len(self._spots) or self._spots[i] >= b:
             return False
         if any(low.find(w, a, b) >= 0 for w in self._clients) and self._names(a, b):
             return True  # its flags are on the lines below
@@ -1265,11 +1268,12 @@ class Lines:
         blocked = bool(self.blocked)
         found = list(clock.each(_KEYSEP_VALUE.finditer(text, a, b)))
         inner = len(found)
+        quoted = text.find('"', a, b) >= 0 or text.find("'", a, b) >= 0
         # A quoted key that holds separators is a string too: the pairs in it
         # are read as well (`'x password="v" y': z`). The list grows as it is
         # read; a string's own pairs are inside its quotes, so each round is
         # over shorter text and only the quote kinds not yet open are left.
-        for m in found:
+        for m in found if quoted else ():
             x, y = m.span("q")
             if x >= 0 and _INNER_SEP.search(text, x + 1, y - 1) is not None:
                 found.extend(_KEYSEP_VALUE.finditer(text, x + 1, y - 1))

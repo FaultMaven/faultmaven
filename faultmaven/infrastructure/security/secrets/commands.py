@@ -148,8 +148,17 @@ _GIVES = tuple(
 )
 #: `login` as a word: what `vault` and the registries give one by.
 _LOGIN = re.compile(r"(?<![\w./\-])login(?![\w./:\-])")
-_REGISTRY = re.compile(
-    rf"(?<![\w.\-])(?:{'|'.join(sorted(_REGISTRIES))}|vault(?:\.exe)?)(?![\w.\-])"
+_REGISTRY = re.compile(rf"(?<![\w.\-])(?:{'|'.join(sorted(_REGISTRIES))})(?![\w.\-])")
+#: A `vault` whose next word is its `login`, or an option, or `NAME=value`: its
+#: `login` may come after those.
+_VAULT_LOGIN = re.compile(
+    r"(?<![\w.\-])vault(?:\.exe)?(?![\w.\-])"
+    r"[^\w\-=]*+(?:login(?![\w./:\-])|[\-=]|\w++=)"
+)
+#: vault's options before a subcommand that take the next word.
+_VAULT_TAKES = re.compile(
+    r"--?(?:address|agent-address|namespace|ns|ca-cert|ca-path|client-cert"
+    r"|client-key|tls-server-name|header)"
 )
 _AUTH = re.compile(r"(?:(?<![\w.\-])|(?<=-----))AUTH(?=[\"']?[ \t,\\])")
 #: What matters to a judge at rest (``Judge.resting``) or to the lexer: a word
@@ -218,14 +227,16 @@ def names_in(low: str) -> tuple[str, ...]:
     return tuple(w for w in _NAMED if w in low)
 
 
-def may_command(text: str, low: str, names: tuple[str, ...]) -> bool:
-    """Whether any line of the text could be ``commanded``, whatever marks
+def spots(text: str, low: str, names: tuple[str, ...]) -> list[int]:
+    """Where a client's word, an ``auth`` or a flag that names a secret
+    starts, in order: a line holding none is not ``commanded``, whatever marks
     stand in it."""
-    return (
-        bool(names)
-        or "auth" in low
-        or any(flag_info(m.group()) is not None for m in _FLAG_WORD.finditer(text))
-    )
+    words = re.compile("|".join(names + ("auth",)))
+    found = [m.start() for m in words.finditer(low)]
+    if "-" in text:
+        flags = _FLAG_WORD.finditer(text)
+        found += [m.start() for m in flags if flag_info(m.group()) is not None]
+    return sorted(found)
 
 
 def commanded(
@@ -247,10 +258,16 @@ def _given(low: str, runs: list[tuple[int, int]], names: tuple[str, ...]) -> boo
         if any(name.startswith(start) for name in named):
             if any(given.search(low, a, b) is not None for a, b in runs):
                 return True
-    for a, b in runs if "login" in names else ():
-        if _LOGIN.search(low, a, b) and _REGISTRY.search(low, a, b):
+    if "login" not in names:
+        return False
+    # A registry's takes `-p X`, vault's the word after it.
+    found = [m.start() for a, b in runs if (m := _LOGIN.search(low, a, b))]
+    if not found:
+        return False
+    if any(low.find("-p", a, b) >= 0 for a, b in runs):
+        if any(_REGISTRY.search(low, a, b) for a, b in runs):
             return True
-    return False
+    return _VAULT_LOGIN.search(low, runs[0][0], runs[-1][1]) is not None
 
 
 def _each(
@@ -509,6 +526,9 @@ class Judge:
         if self.heard and not _WORDLIKE.fullmatch(w.content()):
             return self._part(w, 0, SPACED, "PASSWORD")
         if self.want and self._counts(w) and self.count + 1 == self.want:
+            if self.client == "vault" and not self.known:
+                if _WORDLIKE.fullmatch(w.content()):
+                    return None  # a log's `… vault login failed`
             return self._part(w, 0, SPACED, "PASSWORD")
         return None
 
@@ -616,7 +636,10 @@ class Judge:
             elif lead in ("run", "create"):
                 self.ports = True
         elif (self.client, lead) in _POSITIONAL:
-            self.want, self.count = _POSITIONAL[self.client, lead], 0
+            # vault's `login` is its first word: in `vault refused login for
+            # bob` it is no subcommand.
+            if self.client != "vault" or self.count == 1:
+                self.want, self.count = _POSITIONAL[self.client, lead], 0
         self.said = lead.rstrip(":").lower() if len(lead) < 16 else ""
 
     def _starts(self, w: Word, lead: str, name: str) -> bool:
@@ -689,7 +712,11 @@ class Judge:
                 self.expects = SAID, info.type
                 return
         # A name given to a thing is no client (`docker run --name mysql`).
-        self.skip = lead == "--name"
+        self.skip = lead == "--name" or (
+            self.client == "vault"
+            and not self.want
+            and _VAULT_TAKES.fullmatch(lead) is not None
+        )
 
     def _name(self, w: Word, lead: str) -> str:
         """The client or registry tool ``w`` names, else ""."""

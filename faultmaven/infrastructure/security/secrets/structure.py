@@ -196,6 +196,10 @@ _LIST_LEAD = re.compile(
     r"[ \t\r\n]*+,[ \t\r\n]*+)*+"
 )
 _VALUE_FIRST = frozenset('"[{-0123456789tfn')
+#: A list that fails right after its lead, and where: what a scan of it says.
+_DEAD_LIST = re.compile(
+    rf"(?<![\w\])])\[[ \t\r\n]*+{_LIST_LEAD.pattern}" + r'(?=[^"\[{\-0-9tfn\]])'
+)
 #: The characters a number or a literal can start with.
 _SCALAR_FIRST = frozenset("-0123456789tfn")
 
@@ -842,17 +846,29 @@ class Regions:
                     self.owned.append((start, end))
                     at = end
                     continue
+            starts = JSON_START.match(scanner.s, i) is not None
+            if not starts and not opens and scanner.s[i] == "[":
+                at = start + 1  # it opens neither JSON nor a flow line
+                continue
+            dead = None if opens else _DEAD_LIST.match(scanner.s, i, scanner.hi - 1)
+            if dead is not None:
+                stop_at = base + dead.end()
+                if not (
+                    self._yields(start, stop_at + 1)
+                    and self._stop_values(start, stop_at)
+                ):
+                    at = start + 1  # no value to stand in: it is no list
+                    continue
             run = _OPENERS.match(scanner.s, i, scanner.hi)
             if run is not None and (
-                scanner.s[i] == "{"
-                or (JSON_START.match(scanner.s, i) and not self._mark_opens(start))
+                scanner.s[i] == "{" or (starts and not self._mark_opens(start))
             ):
                 at = base + _past_the_depth(scanner.s, i, run.end(), opens)
                 if opens:
                     at = self._flow(k, at)
                 continue
             got = None
-            if JSON_START.match(scanner.s, i) and not self._mark_opens(start):
+            if starts and not self._mark_opens(start):
                 scanner.reach, parsed = i + 1, len(scanner.done)
                 try:
                     got = scanner.value(i, 0)
@@ -1495,6 +1511,9 @@ class _Walker:
                 self.value(value, infos[0])
                 done.add(id(value))
         for name, (k, v) in zip(texts, node.pairs):
+            # Only a Secret's data yields with no word of its own.
+            if not secret and not self.r._yields(k.start, v.end):
+                continue
             n = len(self.spans)
             if not isinstance(k, Scalar):
                 self.walk(k)  # `{{"password": "x"}}`: a mapping as a key

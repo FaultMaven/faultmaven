@@ -226,12 +226,12 @@ def test_a_mark_s_bracket_opens_no_descent(monkeypatch):
         return real(self, content, shapes)
 
     monkeypatch.setattr(engine._Pass, "_descend", spy)
-    # `token_ttl` names no secret, but it makes the region one that can
-    # yield, so it is walked (q5).
-    find_secrets('{"msg": "reset for [REDACTED] done", "token_ttl": 5}')
+    # `token_ttl` names no secret, but it makes the pair one that can yield,
+    # so it is walked (q5).
+    find_secrets('{"msg": "token_ttl reset for [REDACTED] done"}')
     assert calls == []
-    find_secrets('{"msg": "reset for [a] done", "token_ttl": 5}')
-    assert calls == ["reset for [a] done"]
+    find_secrets('{"msg": "token_ttl reset for [a] done"}')
+    assert calls == ["token_ttl reset for [a] done"]
 
 
 # ------------------------------------------------------------------ finding

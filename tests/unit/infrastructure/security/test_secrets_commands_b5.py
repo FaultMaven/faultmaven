@@ -1,9 +1,17 @@
 """The command reader (plan 7, stage B5): the words of a command line, an argv
 list and a redis session, read in step with the line reader."""
 
+import random
+import re
+
 import pytest
 
-from faultmaven.infrastructure.security.secrets import clock, commands, engine
+from faultmaven.infrastructure.security.secrets import (
+    clock,
+    commands,
+    engine,
+    structure,
+)
 from faultmaven.infrastructure.security.secrets.engine import find_secrets
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from tests.eval.redaction_acceptance import command_texts
@@ -237,3 +245,41 @@ def test_a_line_naming_a_client_it_gives_nothing_makes_no_command(monkeypatch):
         "mysql server has gone away; key buffer 8\n",
     ):
         find_secrets(text)
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("vault login hvs9xQ2aa", ["hvs9xQ2aa"]),
+        ("vault login -no-print hvs9xQ2aa", ["hvs9xQ2aa"]),
+        ("vault -namespace team1 login hvs9xQ2aa", ["hvs9xQ2aa"]),
+        ("vault \\\n  login \\\n  hvs9xQ2aa", ["hvs9xQ2aa"]),
+        ("- vault\n- login\n- hvs9xQ2aa", ["hvs9xQ2aa"]),
+        ("docker --config /x login -u a -p 9x22", ["9x22"]),
+        ("vault server refused login for user bob", []),
+        ("ns=vault pod vault failed to login at node3", []),
+        ("docker login refused at node3", []),
+    ],
+)
+def test_a_login_gives_a_secret_only_as_its_client_s_subcommand(text, want):
+    assert [text[s.start : s.end] for s in find_secrets(text)] == want
+
+
+def test_a_list_dead_after_its_lead_is_what_the_scan_makes_of_it(monkeypatch):
+    # The shortcut must give what scanning the list and standing values in do.
+    rng = random.Random(5)
+    parts = ['"token":', "[1,", "[", "]", "password=x9q", ' "a",', "\\", "{", "}"]
+    parts += ['"api_key": "k9x"', "\n", " ", "1,", "x", "[REDACTED]", "<", "'", "[x"]
+    texts = ["".join(rng.choices(parts, k=rng.randint(2, 14))) for _ in range(3000)]
+    got = [find_secrets(t) for t in texts]
+    monkeypatch.setattr(structure, "_DEAD_LIST", re.compile(r"(?!)"))
+    assert [find_secrets(t) for t in texts] == got
+
+
+def test_a_text_with_no_word_to_read_is_not_searched_for_structure(monkeypatch):
+    def refuse(*_, **__):
+        raise AssertionError("searched")
+
+    monkeypatch.setattr(structure.Regions, "read", refuse)
+    text = "image: docker.io/library/nginx:1.25\nhost: 10.0.0.5\n"
+    assert [s.type for s in find_secrets(text)] == ["IP_ADDRESS"]

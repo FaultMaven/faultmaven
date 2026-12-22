@@ -375,7 +375,10 @@ class _Pass:
         # Rule 3a's reading of the lines a parse failed on is flat: the
         # shapes and the line reader, no structure reader (``_flat``).
         self.blocked = atoms
-        if regions:
+        # A region yields a span only by a word the line reader reads, or an
+        # escape that may decode into one; with neither, which bytes regions
+        # own does not matter: no line is read.
+        if regions and ("\\" in text or not self.here.isdisjoint(LINE.trigger)):
             self._structure()
         self.lines = lines.Lines(self.view, self.blocked, atoms, self.memo)
         self.lines.before = self.found
