@@ -138,6 +138,7 @@ _AFTER_RUN = re.compile(
 _QUOTE_ENDS_KEY = re.compile(r"""["']\]?[ \t]*+[:=>]""")
 #: Flags whose `key=path` value names a file holding the key (kubectl).
 _FILE_FLAGS = ("--from-file=", "--from-env-file=")
+_FILE_FLAG = "--from-"
 #: A YAML key written as one non-blank run: ``_pairs``.
 _YAML_RUN = re.compile(r"(?<![^ \t\n])([^ \t\n:]++(?::[^ \t\n:]++)*+):(?=[ \t]|$)")
 _INNER_SEP = re.compile(r"[=:]")
@@ -618,7 +619,8 @@ class Lines:
         self._ahead = False  # this line's read looked past it
         self._lowered: Optional[str] = None  # ``keys.lower(text)``, once
         self._free = (0, 0)  # ``_block_after``'s last free stretch
-        self._exempt: dict[tuple[str, bool], bool] = {}  # ``_judged``'s verdicts
+        self._sharp = (0, -1)  # ``_extent``'s last search for a `#`, and its hit
+        self._exempt: dict[tuple[str, bool, bool], bool] = {}  # ``_judged``'s verdicts
         self._heads = (0, -1)  # ``_last_head``'s last search and answer
         self._statements: dict[int, Optional[_Statement]] = {}  # by their head
         self._next_line: tuple = (-1,)  # ``_next``'s reading of a next line
@@ -660,6 +662,10 @@ class Lines:
         spans are kept merged, sorted by start."""
         starts, ends = self._read_starts, self._read_ends
         for x, y, _ in self.spans[self._synced :]:
+            if not ends or x > ends[-1]:
+                starts.append(x)
+                ends.append(y)
+                continue
             i = bisect.bisect_left(starts, x)
             if i and ends[i - 1] >= x:
                 i -= 1
@@ -802,17 +808,19 @@ class Lines:
             heads = [m.start() for m in _SQL_HEAD.finditer(text, a, b)][::-1]
             if _CLAUSE_LEAD.match(text, a, b) is not None:
                 read = a, self._sql_before(a, b)
+        file_flag = text.find(_FILE_FLAG, a, b) >= 0
         for p in pairs:
-            while heads and heads[-1] < p.key_start:
+            start = p.key_start
+            while heads and heads[-1] < start:
                 read = self._sql(heads.pop(), read)
-            if read[0] <= p.key_start < read[1]:
+            if read[0] <= start < read[1]:
                 continue
             if dml is not None and dml.owns(p, read) and p.key_start >= self._sql_to:
                 got = self._sql_value(p, dml.stop, key_starts)
                 if got is not None:
                     read = got
                     continue
-            if text.endswith(_FILE_FLAGS, lo, p.key_start):
+            if file_flag and text.endswith(_FILE_FLAGS, lo, start):
                 continue  # `--from-file=password=./pw.txt` names a file
             if p.key == VERDICT and text[p.value_start - 1 : p.value_start] in " \t":
                 if text.find(":", p.key_start, p.value_start) >= 0:
@@ -820,7 +828,7 @@ class Lines:
             info = key_info(p.key, query=p.query)
             phrase = (
                 _phrase(text, lo, p, self.edges)
-                if p.key_start - lo >= 2 and text[p.key_start - 1] == " "
+                if start - lo >= 2 and text[start - 1] == " "
                 else p.key
             )
             if phrase != p.key and not self._read_here(
@@ -913,7 +921,7 @@ class Lines:
         nested = len(found) > inner
         for m in found:
             start = m.start()
-            if blocked and self._blocked(start, m.start("sep")):
+            if blocked and self._block_after(start) < m.start("sep"):
                 # A key holding a written mark names nothing, but it ends the
                 # value before it as its text did (S-L2, plan rule 3).
                 out.marked.append(start)
@@ -1165,7 +1173,12 @@ class Lines:
         j = bisect.bisect_right(key_starts, v if unit == v else max(v, unit - 1))
         if j < len(key_starts):
             end = min(end, key_starts[j])
-        if text.find("#", v, end) >= 0:
+        since, sharp = self._sharp
+        if not since <= v <= sharp:  # the first `#` from ``v`` on, kept
+            sharp = text.find("#", v)
+            sharp = len(text) if sharp < 0 else sharp
+            self._sharp = v, sharp
+        if sharp < end:
             c = _COMMENT.search(text, v, end)
             if c is not None:
                 end = c.start()
@@ -1219,11 +1232,12 @@ class Lines:
         text = self.text
         value = text[a:b]
         memo = len(value) <= EXEMPT_MEMO_LENGTH
-        said = self._exempt.get((value, info)) if memo else None
+        asked = value, info.path_guard, info.count  # all the verdict reads
+        said = self._exempt.get(asked) if memo else None
         if said is None:
             said = values.exempt(value, path_guard=info.path_guard, count=info.count)
             if memo and len(self._exempt) < MEMO_LINES:
-                self._exempt[(value, info)] = said
+                self._exempt[asked] = said
         if said:
             return
         if not self.blocked:
