@@ -347,6 +347,9 @@ class Word:
         "inner",
         "shaped",
         "strings",
+        "units",
+        "since",
+        "seen",
         "quoted",
         "judged",
         "_lead",
@@ -365,6 +368,10 @@ class Word:
         #: Its quoted parts: where the opening quote, the content, the closing
         #: quote and what follows it start.
         self.strings: list[tuple[int, int, int, int]] = []
+        #: Its `$(…)`, `$'…'` and `{…}`; how many of the reader's values were
+        #: read when it was, and how many were asked of since (``_moved``).
+        self.units: list[tuple[int, int]] = []
+        self.since = self.seen = 0
         self.quoted = text[start : start + 1] in ('"', "'")
         self.judged = False  # no value, given the words before it
         self._lead: Optional[str] = None
@@ -976,7 +983,8 @@ class Shell:
             at += 1
         f.at = at
         w = Word(text, at)
-        self._lex(f, w)
+        w.since = w.seen = len(self.lines.spans)
+        self._lex(f, w, at)
         w.judged = self._redirected(at)
         return w
 
@@ -1006,9 +1014,9 @@ class Shell:
             return True
         return self.text[at - 1 : at] in (">", "<") and self._past(at - 1) < at
 
-    def _lex(self, f: _Frame, w: Word) -> None:
-        """Read ``w`` from its start to its end."""
-        text, end, at = self.text, f.end, w.start
+    def _lex(self, f: _Frame, w: Word, at: int) -> None:
+        """Read ``w`` from ``at`` to its end."""
+        text, end = self.text, f.end
         shell = False  # a flag: its quotes pair as a shell's
         while at < end:
             clear = self._clear(at)
@@ -1054,6 +1062,7 @@ class Shell:
                 if text.startswith("$'", at) and "'" in text[at + 2 : at + 3] + "'":
                     close = self._closes("'", at + 2, end, True)
                     if close is not None:
+                        w.units.append((at, close + 1))
                         w.add(at, close + 1)  # `$'a b'`: whole
                         at = close + 1
                         continue
@@ -1061,12 +1070,14 @@ class Shell:
                 if stop > at and self._next_held(at, stop) == stop:
                     if text.startswith("$(", at):
                         w.inner.append((at + 2, stop - 1, f.escaped))
+                    w.units.append((at, stop))
                     w.add(at, stop)
                     at = stop
                     continue
             elif c == "{":
                 stop = self.lines._unit_end(at, end)
                 if stop > at and self._next_held(at, stop) == stop:
+                    w.units.append((at, stop))
                     w.add(at, stop)
                     at = stop
                     continue
@@ -1164,7 +1175,9 @@ class Shell:
                 return
             w = f.word
             if w is not None and self._changed(w):
-                w = f.word = None  # a pair's value was read in it
+                if self._waits(w, upto, to):
+                    return
+                w = f.word = self._again(f, w)  # a pair's value was read in it
             if w is None:
                 if (
                     len(self.frames) > 1
@@ -1239,7 +1252,78 @@ class Shell:
         if i >= len(lines._read_starts) or lines._read_starts[i] > w.end:
             return False
         x, y = lines._read_starts[i], lines._read_ends[i]
-        return (x, -y) not in w.pieces
+        i = bisect.bisect_left(w.pieces, (x, -y))  # in order, none twice
+        return i == len(w.pieces) or w.pieces[i] != (x, -y)
+
+    def _moved(self, w: Word) -> bool:
+        """Whether a value read in ``w`` since it was may move its end: one
+        of characters that mean only themselves does not, nor one inside one
+        of its strings. Each value is asked of once, so a word that holds many
+        is not read again for each."""
+        text, spans = self.text, self.lines.spans
+        while w.seen < len(spans):
+            x, y, _ = spans[w.seen]
+            if y > w.start and x < w.end:
+                i = bisect.bisect_right(w.strings, (x, x, x, x)) - 1
+                _, body, close, after = w.strings[i] if i >= 0 else (0, 0, 0, 0)
+                u = bisect.bisect_left(w.units, (y, 0)) - 1
+                if (u >= 0 and w.units[u][1] > x) or x == after or x <= w.start:
+                    return True
+                if text[x - 1] == "\\" or not (
+                    body <= x and y <= close or _PLAIN.fullmatch(text, x, y)
+                ):
+                    return True
+            w.seen += 1
+        return False
+
+    def _again(self, f: _Frame, w: Word) -> Optional[Word]:
+        """``w`` as the values read in it since leave it: read again from the
+        first of them on, or from where the string or unit holding its start
+        opens. What is before that is as it was."""
+        text, spans, x = self.text, self.lines.spans, w.end
+        for a, b, _ in spans[w.since :]:
+            if b > w.start:
+                x = min(x, a)
+                w.shaped.discard(a)
+        was = -1
+        while x != was and x > w.start:
+            was = x
+            i = bisect.bisect_left(w.strings, (x,)) - 1
+            if i >= 0 and w.strings[i][3] >= x:
+                x = w.strings[i][0]
+            u = bisect.bisect_left(w.units, (x,)) - 1
+            if u >= 0 and w.units[u][1] > x:
+                x = w.units[u][0]
+            while x > w.start and text[x - 1] in "\\$":
+                x -= 1
+        first = next((b for _, b in w.pieces if b >= 0), w.end)
+        if x <= max(first, w.start):
+            return self._word(f)
+        while w.pieces and w.pieces[-1][0] >= x:
+            w.pieces.pop()
+        a, b = w.pieces[-1]
+        if b > x:
+            w.pieces[-1] = a, x
+        elif -b > x:
+            return self._word(f)  # a mark reaches over it
+        for held in (w.strings, w.units, w.inner):
+            while held and held[-1][0] >= x:
+                held.pop()
+        w._content, w._at = None, []
+        w.judged = self._redirected(w.start)
+        w.since = w.seen = len(spans)
+        self._lex(f, w, x)
+        return w
+
+    def _waits(self, w: Word, upto: int, to: int) -> bool:
+        """Whether ``w``, a value read in it since, is still not needed: its
+        end is where it was, and past ``upto``."""
+        if self._moved(w):
+            return False
+        if w.end > to and to < self.b:
+            return True
+        i = bisect.bisect_right(w.inner, (upto, w.end + 1, True)) - 1
+        return w.judged and w.end > upto and (i < 0 or upto >= w.inner[i][1])
 
     def _taken(self, f: _Frame, w: Word, inner: list) -> None:
         after_client = f.judge.fresh
@@ -1280,8 +1364,8 @@ class Shell:
         string = f.end if len(self.frames) > 1 and f.at <= k < f.end else None
         if not assigns:
             return string
-        if f.word is None or self._changed(f.word):
-            f.word = self._word(f)
+        if f.word is None or (self._changed(f.word) and self._moved(f.word)):
+            f.word = self._word(f) if f.word is None else self._again(f, f.word)
         if f.word is None or not f.word.start <= k < f.word.end:
             return string
         if flag:

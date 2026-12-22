@@ -393,3 +393,41 @@ def test_a_comment_s_sign_is_no_part_of_the_client_s_word(sign, command):
 )
 def test_a_glued_comment_that_gives_nothing_is_left(text):
     assert _found(text) == []
+
+
+@pytest.mark.parametrize("shape", ["10.1.2.3", "aa:bb:cc:dd:ee:ff"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker {}login -u bob -p Zx81Qq77vB reg.io",
+        "{}mysql -pZx81Qq77vB app",
+        "{}AUTH Zx81Qq77vB",
+        "run {}vault login Zx81Qq77vB",
+    ],
+)
+def test_a_client_s_word_written_on_to_a_shape_is_read_at_once(shape, command):
+    # The next pass sees the shape as a mark, and the word after it alone.
+    assert "Zx81Qq77vB" in _found(command.format(shape))
+
+
+def test_a_flag_after_a_second_value_in_its_word_ends_at_the_blank():
+    text = '" -token=o apikey:"\\"" -secret=c\tb\\\n"'
+    assert _found(text) == ["o", '\\"', "c"]
+
+
+@pytest.mark.parametrize(
+    "text, small",
+    [
+        (lambda n: "secret: \\\n<add password=-->" * n, 128),
+        (
+            lambda n: 'value="x"/>value={"name":"DB_PASSWORD","value":"v"},'
+            "name=token !w2 WHERE &token=$t$ " * n,
+            32,
+        ),
+        (lambda n: '$t$\t\\"' + "````````password=!t )" * n, 64),
+        (lambda n: "{a:b}," + "]" * n, 4096),
+    ],
+    ids=["joined-records", "quotes-in-values", "values-in-one-word", "closers-alone"],
+)
+def test_a_text_once_read_again_for_each_value_is_linear(text, small):
+    assert_linear_growth(find_secrets, text, small=small, label="the finder")
