@@ -92,6 +92,18 @@ for _i, _r in enumerate(READERS + (LINE,)):
             _WANTS.setdefault(_w, []).append(_i)
     else:
         _ASKED.append(_i)
+
+
+def _any_shape(line: str, low: str, here: set[str]) -> bool:
+    """Whether a shape or a network identifier may stand in ``line``, a text
+    of one line holding no mark (``low``: lower-cased, ``here``: the literal
+    triggers in it)."""
+    asked = {i for w in here for i in _WANTS[w]}
+    asked.update(i for i in _ASKED if READERS[i].trigger.search(low))
+    asked.discard(len(READERS))  # the line reader
+    return any(READERS[i].regex.search(line) for i in asked)
+
+
 #: Where a key block can start, in its trigger's record (lower case).
 _BLOCK_START = "-----begin"
 #: The settle rounds a record may take (main's ``_MAX_MASKED_ROUNDS``): a
@@ -511,9 +523,16 @@ class _Pass:
         atoms = marks.atoms(content)
         if not _may_yield(marks.stand_in(content, atoms), True):
             return []
-        one = _Pass(
-            content, atoms, self.depth + 1, True, False, self.memo, among=self.here
-        )
+        low = keys.lower(content)
+        here = {w for w in self.here if w in low}
+        if not atoms and "\n" not in content and not _any_shape(content, low, here):
+            # One line with no shape in it: the line reader's alone.
+            if here.isdisjoint(LINE.trigger):
+                return []
+            alone = lines.Lines(content, [], [], self.memo)
+            alone.read(0, len(content))
+            return alone.spans
+        one = _Pass(content, atoms, self.depth + 1, True, False, self.memo, among=here)
         return one.spans()
 
     def _line(self, r: int) -> list[tuple[int, int, int, str]]:

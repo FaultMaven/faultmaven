@@ -745,6 +745,7 @@ class Lines:
         self._logical = (0, -1)
         self._shell: Optional[commands.Shell] = None
         self._joins: Optional[bool] = None  # any two records are joined
+        self._any: Optional[bool] = None  # any line is a command's, unblocked
         #: The words that name a client in the text (``commands.names_in``).
         self._clients: Optional[tuple[str, ...]] = None
         self._argued = (0, 0)  # the last value read as a command's word
@@ -1109,8 +1110,12 @@ class Lines:
             self._clients = commands.names_in(low)
         if any(low.find(w, a, b) >= 0 for w in self._clients) and self._names(a, b):
             return True  # its flags are on the lines below
-        runs = self._runs(a, b) if self.blocked else [(a, b)]
-        return commands.commanded(text, low, runs, self._clients)
+        if self.blocked:
+            return commands.commanded(text, low, self._runs(a, b), self._clients)
+        if self._any is None:
+            whole = [(0, len(text))]
+            self._any = commands.commanded(text, low, whole, self._clients)
+        return self._any and commands.commanded(text, low, [(a, b)], self._clients)
 
     def _argue(self, a: int, b: int, kind: str) -> None:
         """A command's word ``text[a:b]``, or a part of one, is a secret."""
