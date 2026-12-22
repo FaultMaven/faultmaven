@@ -68,7 +68,7 @@ PLAN7: dict[str, Shape] = {
     "trim-trailing-blanks": (lambda n: "password: x" + " " * n + "\n", 512),
     "trim-leading-blanks": (lambda n: " " * n + "password: x\n", 512),
     # Found by ``composed`` (seeds 6160, 6296, 19702, 25788, 17584,
-    # 5396 and 5345) at the weights before theirs.
+    # 29649, 28850, 13386, 5396 and 5345) at the weights before theirs.
     "joined-lines-of-keys": (lambda n: "secret: \\\n<add password=-->" * n, 64),
     "pairs-after-where": (lambda n: "WHERE " + "value=v " * n, 1_000),
     "quotes-closed-in-values": (
@@ -81,6 +81,18 @@ PLAN7: dict[str, Shape] = {
         16,
     ),
     "escapes-in-a-word": (lambda n: "key" + "\\n" * n, 1_000),
+    "words-parted-by-angles": (
+        lambda n: "FROM {a:b},?password=" + "-->" * n + "{$t$ #<add password=;",
+        1_000,
+    ),
+    "marks-parted-by-angles": (
+        lambda n: "{<add password=" + "]]>'x'[REDACTED]Bearer value=" * n,
+        100,
+    ),
+    "closers-before-a-pair": (
+        lambda n: "{a:b}," + "]" * n + 'password=password: [\'{"a": "b"}\'',
+        4_000,
+    ),
     "blank-lines-alone": (lambda n: "<value>$$" + "\n" * n, 8_000),
     "keys-over-flow-lists": (lambda n: "  secret:\n{a:b},<redacted>" * n, 400),
     "trim-blank-lines": (lambda n: "password:\n" + "\n" * n + "  x\n", 512),

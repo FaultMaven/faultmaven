@@ -288,8 +288,11 @@ def _given(low: str, runs: list[tuple[int, int]], names: tuple[str, ...]) -> boo
     if any(low.find("-p", a, b) >= 0 for a, b in runs):
         if any(_REGISTRY.search(low, a, b) for a, b in runs):
             return True
-    # A mark may stand between the two.
-    vault = _VAULT_LOGIN if len(runs) == 1 else _VAULT
+    # A mark may stand between the two, or on a record joined to this one a
+    # shape not found yet.
+    a, b = runs[0]
+    whole = len(runs) == 1 and low.find("\n", a, b) < 0
+    vault = _VAULT_LOGIN if whole else _VAULT
     return vault.search(low, runs[0][0], runs[-1][1]) is not None
 
 

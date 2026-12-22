@@ -431,3 +431,15 @@ def test_a_flag_after_a_second_value_in_its_word_ends_at_the_blank():
 )
 def test_a_text_once_read_again_for_each_value_is_linear(text, small):
     assert_linear_growth(find_secrets, text, small=small, label="the finder")
+
+
+def test_vault_s_login_after_an_address_is_read_across_joined_lines():
+    text = "vault \\\n 10.0.0.5 login Zx81Qq77vB"
+    assert _found(text) == ["Zx81Qq77vB"]
+
+
+def test_a_value_is_no_word_an_argument_parser_said():
+    # `argument --password: expected one argument` gives nothing; a value that
+    # is that word is a mark on the next pass, and hides nothing after it.
+    assert _found("password=argument password:hunter2x") == ["argument", "hunter2x"]
+    assert _found("error: argument --password: expected one argument") == []

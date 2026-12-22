@@ -258,6 +258,7 @@ def test_a_call_is_charged_for_its_text_alone():
         22 * engine.CHAR_WEIGHT
         + engine.LINE_WEIGHT
         + engine.ANGLE_WEIGHT
+        + 2 * engine.CLOSER_WEIGHT
         + engine.COMMA_WEIGHT
         + 2 * engine.QUOTE_WEIGHT
         + 3 * engine.WORD_WEIGHT
@@ -278,8 +279,8 @@ def test_a_mark_over_any_stretch_only_lowers_the_charge():
     assert engine.steps("to[REDACTED]ken") == 5 * engine.CHAR_WEIGHT
 
 
-def test_the_cap_is_four_times_the_largest_realistic_text():
-    assert engine.CAP == 4 * max(engine.steps(r.text) for r in large.rows())
+def test_the_cap_is_three_times_the_largest_realistic_text():
+    assert engine.CAP == 3 * max(engine.steps(r.text) for r in large.rows())
 
 
 def test_a_realistic_megabyte_does_not_reach_the_cap():
@@ -287,6 +288,13 @@ def test_a_realistic_megabyte_does_not_reach_the_cap():
     assert len(costliest) >= 1_000_000
     assert not engine.reached_cap(costliest)
     assert engine.reached_cap(costliest * 5)
+
+
+@pytest.mark.parametrize("fmt", sorted(large.GENERATORS))
+def test_two_realistic_megabytes_in_one_call_do_not_reach_the_cap(fmt):
+    (row,) = (r for r in large.rows((2048,)) if r.extra["fmt"] == fmt)
+    assert len(row.text) >= 2_000_000
+    assert not engine.reached_cap(row.text)
 
 
 # ------------------------------------------------------------------ readers

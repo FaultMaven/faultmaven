@@ -1020,7 +1020,8 @@ class Lines:
             if (
                 argument
                 and p.sep == ":"
-                and _FLAG_SAID.search(text, max(lo, start - 16), start)
+                and (said := _FLAG_SAID.search(text, max(lo, start - 16), start))
+                and not self._read_here(said.start())
             ):
                 continue  # `argument --password: expected one argument`
             info = key_info(p.key, query=p.query)

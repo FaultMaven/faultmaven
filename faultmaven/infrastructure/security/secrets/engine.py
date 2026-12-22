@@ -120,26 +120,29 @@ SETTLE_ROUNDS = 8
 #: class's to their median (``bounds.py --per-step`` holds both).
 CHAR_WEIGHT = 2
 LINE_WEIGHT = 2  # a line break: a run of them is a record each
-COMMA_WEIGHT = 18
-QUOTE_WEIGHT = 14  # a `"`
-WORD_WEIGHT = 12  # a blank, then a word
-ANGLE_WEIGHT = 16  # a `<`: a tag may open an element
-COLON_WEIGHT = 75
-DASH_WEIGHT = 130  # one that opens a word: a flag, a list's item
-BRACKET_WEIGHT = 45
-CLIENT_WEIGHT = 110  # a word that names a client; its words are charged too
-JOIN_WEIGHT = 200  # a `\` that joins two records: neither is read by its text
-DOLLAR_WEIGHT = 100
-TRIGGER_WEIGHT = 380
-#: The whole-call cap: four times the charge of the largest realistic text in
+COMMA_WEIGHT = 14
+QUOTE_WEIGHT = 12  # a `"`
+WORD_WEIGHT = 8  # a blank, then a word
+ANGLE_WEIGHT = 30  # a `<` (a tag may open an element) or a `>` (parts words)
+EQUALS_WEIGHT = 60  # a pair may stand at one
+COLON_WEIGHT = 88
+DASH_WEIGHT = 80  # one that opens a word: a flag, a list's item
+BRACKET_WEIGHT = 50  # one that opens
+CLOSER_WEIGHT = 8
+CLIENT_WEIGHT = 135  # a word that names a client; its words are charged too
+JOIN_WEIGHT = 270  # a `\` that joins two records: neither is read by its text
+DOLLAR_WEIGHT = 250
+TRIGGER_WEIGHT = 485
+#: The whole-call cap: three times the charge of the largest realistic text in
 #: the acceptance set (``large.py``, 1 MB), re-derived at each build stage as
-#: readers are added and fixed at B5 (plan 7 §3 BD).
+#: readers are added and fixed at B5 (plan 7 §3 BD, amended:
+#: four times left a hostile text over ``AT_LIMIT``).
 #: ``test_secrets_single_pass_b1.py`` recomputes it. It bounds a call's time at
-#: about four times the slowest realistic megabyte's for such text; a hostile
+#: about three times the slowest realistic megabyte's for such text; a hostile
 #: text's is up to the ``--per-step`` ceiling times that, tens of seconds, and
 #: only a ``deadline`` bounds it closer (``bounds.py`` ``AT_LIMIT``). Marks are
 #: charged nothing: text that is all marks is bounded by the caller's size limit.
-CAP = 76_084_676
+CAP = 63_570_039
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,10 +244,12 @@ def _weigh(text: str) -> int:
         + COMMA_WEIGHT * text.count(",")
         + QUOTE_WEIGHT * text.count('"')
         + WORD_WEIGHT * len(_WORD_START.findall(text))
-        + ANGLE_WEIGHT * text.count("<")
+        + ANGLE_WEIGHT * (text.count("<") + text.count(">"))
+        + EQUALS_WEIGHT * text.count("=")
         + DASH_WEIGHT * sum(map(text.count, _DASHES))
         + COLON_WEIGHT * text.count(":")
         + BRACKET_WEIGHT * (text.count("[") + text.count("{"))
+        + CLOSER_WEIGHT * (text.count("]") + text.count("}"))
         + CLIENT_WEIGHT * sum(map(low.count, _CLIENT_WORDS))
         + JOIN_WEIGHT * sum(map(text.count, _JOINS))
         + DOLLAR_WEIGHT * text.count("$")
@@ -267,9 +272,11 @@ _MOST = (
     + QUOTE_WEIGHT
     + WORD_WEIGHT
     + ANGLE_WEIGHT
+    + EQUALS_WEIGHT
     + DASH_WEIGHT
     + COLON_WEIGHT
     + BRACKET_WEIGHT
+    + CLOSER_WEIGHT
     + JOIN_WEIGHT
     + DOLLAR_WEIGHT
     + sum(-(-CLIENT_WEIGHT // len(w)) for w in _CLIENT_WORDS)
