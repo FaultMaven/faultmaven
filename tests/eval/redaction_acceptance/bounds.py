@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
-import math
 import random
 import statistics
 import sys
@@ -394,8 +393,8 @@ VOCABULARY = (
     '|<p name="db.secret">|</p>|<add password=|<a |/>|\'a: b\'|\'{"a": "b"}\'|{{ x }}'
     '|xmlns:a="u" |<ns:password |key[0]=|secret: \\|\n|it\'s |aaaaaaaaaaaa|Zq9|\tv\n'
 ).split("|") + ["|", "|\n", "ghp_" + "a1" * 18, "-----BEGIN PRIVATE " + "KEY-----"]
-#: A growth exponent over this, twice at growing sizes, is no linear reading.
-SEARCH_EXPONENT = 1.4
+#: How many of a search's texts, those that grew most, are judged for growth.
+JUDGED = 5
 
 
 def composed(seed: int, size: int) -> str:
@@ -420,38 +419,46 @@ def composed(seed: int, size: int) -> str:
     return head + body + tail
 
 
-def search(engine: Engine, seeds: range, ceiling: float) -> dict:
-    """Random compositions (``composed``) whose time grows faster than their
-    length, or is over ``ceiling`` times the realistic time per unit charged:
-    the shapes above are past findings, and this looks for the next one."""
+def _charged(engine: Engine, text: str) -> int:
+    """What the text is charged; 0 when under a unit a character (marks)."""
+    count = engine.steps(text)
+    return count if count >= len(text) else 0
+
+
+def search(engine: Engine, seeds: range) -> dict:
+    """Random compositions (``composed``): the shapes above are past findings,
+    and this looks for the next one. Each is timed at two sizes; those that
+    grew most are judged by ``measure_growth``, and the dearest per unit
+    charged is reported against the realistic time (a text charged under a
+    unit a character is mostly marks: reported per MB, as ``per_step``)."""
     from tests.eval.redaction_acceptance import large
+    from tests.wallclock.growth import measure_growth
 
     base = statistics.median(
         _best(engine.find, r.text) / engine.steps(r.text)
         for r in large.rows(sizes_kb=(1024,))
     )
-    slow = []
+    read, marks = [], 0.0
     for seed in seeds:
-        at = [composed(seed, size) for size in (8_000, 32_000, 128_000)]
-        t = [_best(engine.find, text, 1) for text in at[:2]]
-        # Per step where the counter charges the text; growth everywhere.
-        over = t[1] / max(engine.steps(at[1]), len(at[1])) / base > ceiling
-        if not over and t[1] <= t[0] * 4**SEARCH_EXPONENT:
-            continue
-        t = [_best(engine.find, text) for text in at]  # again, and larger
-        grows = math.log(max(t[2] / t[1], 1e-9), 4)
-        ratio = t[2] / max(engine.steps(at[2]), len(at[2])) / base
-        if grows > SEARCH_EXPONENT or ratio > ceiling:
-            slow.append(
-                dict(
-                    seed=seed,
-                    exponent=round(grows, 2),
-                    ratio=round(ratio, 1),
-                    seconds=round(t[2], 2),
-                    text=composed(seed, 1)[:80],
-                )
-            )
-    return dict(searched=len(seeds), slow=slow)
+        small, big = composed(seed, 8_000), composed(seed, 32_000)
+        s, b = _best(engine.find, small, 1), _best(engine.find, big, 1)
+        charged = _charged(engine, big)
+        read.append((b / s, b / charged if charged else 0.0, seed))
+        marks = max(marks, 0.0 if charged else b / len(big) * 1e6)
+    grew = []
+    for _, _, seed in sorted(read, reverse=True)[:JUDGED]:
+        g = measure_growth(engine.find, lambda n: composed(seed, n), small=2_000)
+        grew.append(dict(seed=seed, verdict=g.verdict, ratio=round(g.ratio, 2)))
+    dearest = max(read, key=lambda r: r[1])[2]
+    text = composed(dearest, 32_000)  # again, the best of three
+    charged = _charged(engine, text)
+    cost = _best(engine.find, text) / charged / base if charged else 0.0
+    return dict(
+        searched=len(seeds),
+        grew=grew,
+        dearest=dict(seed=dearest, ratio=round(cost, 1)),
+        uncharged_s_per_mb=round(marks, 2),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -484,9 +491,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.search:
         lo, hi = map(int, args.search.split(":"))
-        got = search(load(args.engine), range(lo, hi), args.per_step or 10.0)
+        got = search(load(args.engine), range(lo, hi))
         print(json.dumps(got))
-        return 1 if got["slow"] else 0
+        linear = all(g["verdict"] == "linear" for g in got["grew"])
+        return 0 if linear and got["dearest"]["ratio"] <= (args.per_step or 10) else 1
     if args.at_cap:
         print(json.dumps(at_cap(load(args.engine))))
         return 0

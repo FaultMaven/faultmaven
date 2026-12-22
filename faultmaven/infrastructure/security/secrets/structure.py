@@ -870,6 +870,7 @@ class Regions:
             m, own = k + 1, _indent(stand, *lines[k])
             while m < j and (
                 _BLANK.match(stand, *lines[m])
+                or _TAB_LED.match(stand, lines[m][0])  # its block's, not a line's
                 or base < _indent(stand, *lines[m]) >= own
             ):
                 m += 1

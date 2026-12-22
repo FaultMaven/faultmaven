@@ -163,6 +163,7 @@ def _insertions(text: str) -> list[int]:
         starts[i]
         for i in range(1, len(lines))
         if lines[i].strip()
+        and not lines[i].startswith("\t")
         and len(lines[i]) - len(lines[i].lstrip(" ")) == base
         and not lines[i].lstrip().startswith(("-", "}", "]", ")"))
         and not lines[i - 1].rstrip().endswith(_OPENS_NEXT)
