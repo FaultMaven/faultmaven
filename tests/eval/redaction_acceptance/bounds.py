@@ -390,7 +390,9 @@ VOCABULARY = (
     '|setenv("TOKEN", "|name: |value: |name=password |value=|x|abc|1|#| #|: |=|=>|:='
     "|>\n|&a |!t |${|$(|{{|}}|://u:p@h|[REDACTED]|<redacted>|\\|\\n|\t|\r\n|?password="
     "|&token=|api key|credentials|secrets:\n|kind: Secret\n|data:\n|key|Bearer "
-    "|Authorization: |&x1 |!w2 "
+    '|Authorization: |&x1 |!w2 |name=token |value=v |[x]|<e name="password"| value="x"/>'
+    '|<p name="db.secret">|</p>|<add password=|<a |/>|\'a: b\'|\'{"a": "b"}\'|{{ x }}'
+    '|xmlns:a="u" |<ns:password |key[0]=|secret: \\|\n|it\'s |aaaaaaaaaaaa|Zq9|\tv\n'
 ).split("|") + ["|", "|\n", "ghp_" + "a1" * 18, "-----BEGIN PRIVATE " + "KEY-----"]
 #: A growth exponent over this, twice at growing sizes, is no linear reading.
 SEARCH_EXPONENT = 1.4
@@ -404,7 +406,8 @@ def composed(seed: int, size: int) -> str:
     def some(least: int, most: int) -> str:
         return "".join(r.choice(VOCABULARY) for _ in range(r.randint(least, most)))
 
-    head, u = some(0, 3), some(1, 6)
+    # One short unit in four: a long run of one token.
+    head, u = some(0, 3), some(1, 1 if r.random() < 0.25 else 6)
     v = some(1, 6) if r.random() < 0.4 else ""
     tail, mode = some(1, 6) if r.random() < 0.5 else "", r.random()
     n = max(1, size // (len(u) + len(v)))

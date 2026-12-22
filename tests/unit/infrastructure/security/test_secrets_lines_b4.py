@@ -399,12 +399,30 @@ _HOSTILE = [
     ('password:]\\": ', 128),
     ("{url: https://u:p@h/x, password: [a]}, ", 64),
 ]
+#: The same, after a head or before a tail that makes the unit cost.
+_HOSTILE_IN = [
+    ("password <a ", "a", "", 4096),
+    ("<add password=", "Zq9", " />", 2048),
+    ("", "name=token [x] ", " value=v", 128),
+    ('<p name="db.secret">', "secret: |\n    pw9{{ x }}", "", 64),
+    ("", "&token='=<a>#'x'", "", 128),
+]
 
 
 @pytest.mark.parametrize("unit, small", _HOSTILE)
 def test_a_hostile_line_is_read_in_linear_time(unit, small):
     assert_linear_growth(
         find_secrets, lambda n: unit * n, small=small, label=f"{unit!r} repeated"
+    )
+
+
+@pytest.mark.parametrize("head, unit, tail, small", _HOSTILE_IN)
+def test_a_hostile_text_is_read_in_linear_time(head, unit, tail, small):
+    assert_linear_growth(
+        find_secrets,
+        lambda n: head + unit * n + tail,
+        small=small,
+        label=f"{unit!r} repeated after {head!r}",
     )
 
 

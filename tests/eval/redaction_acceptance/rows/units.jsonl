@@ -185,6 +185,8 @@
 {"kind": "value", "row": "b4-r6-6-1", "key": "password", "value": "!Winter2026", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b4-r6-6-2", "key": "password", "value": "&Summer#24", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b4-r6-6-5", "key": "password", "value": "!Winter2026 \"v 1xQ\"", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r7-i2-1", "key": "password", "value": "!Autumn2027", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r7-i2-2", "key": "password", "value": "!bang", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-3", "key": "password", "value": "16 bytes", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}

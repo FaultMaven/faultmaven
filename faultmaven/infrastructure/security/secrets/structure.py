@@ -518,9 +518,10 @@ def _scalar(chunk: str, ev, base: int) -> Scalar:
 
 #: What a YAML collection is written with, one of these at least.
 _COLLECTION = re.compile(r"[\[{]|:(?=\s|$)|(?<!\S)[-?](?=\s|$)")
+_TAB_LED = re.compile(r"[ \t]*+(?:(?<=\t)\S|\r?\n)")
 _TABS = re.compile(r"(?:\t[ \t]*+)?")
 #: A YAML tag before a node's content (`!!str hunter2`).
-_TAG = re.compile(r"![^\s]*+[ \t\r\n]++")
+_TAG = re.compile(r"![^\s]*+[ \t]++(?!\n)")
 
 
 class Regions:
@@ -912,6 +913,15 @@ class Regions:
                 if m is not None and a + m.index < b
             ]
             near = {_line_of(lines, p, i) - d for p in at for d in (0, 1)}
+            if at and self.stand[at[0] - 1 : at[0]] == "\t":
+                # Tabs indent a whole block: every line from its header on,
+                # each held by the value it stands in.
+                k = _line_of(lines, at[0], i)
+                while k + 1 < j and _TAB_LED.match(self.stand, lines[k + 1][0]):
+                    k += 1
+                block = range(_line_of(lines, min(at), i), k + 1)
+                near |= set(block)
+                at += [_LEAD.match(self.stand, lines[x][0]).end() for x in block[1:]]  # type: ignore[union-attr]
             new: Spans = []
             for lo, hi in _stretches(sorted(near & set(range(i, j)))):
                 # Adjacent lines are read together.
@@ -1328,7 +1338,7 @@ class _Walker:
             if glued is not None:
                 node = Scalar(glued.start(1), glued.end(1), "plain")
         if node.style not in ("|", ">"):
-            node = self._with_property(node)
+            node = self._with_property(node, info)
         src = self.source(node)
         lead = marks.WRITTEN_RE.match(src)
         if lead is not None or values.exempt(
@@ -1342,7 +1352,7 @@ class _Walker:
                 a += len(piece) - len(piece.lstrip())
                 self.spans.append((a, a + len(stripped), info.type))
 
-    def _with_property(self, node: Scalar) -> Scalar:
+    def _with_property(self, node: Scalar, info: Key) -> Scalar:
         """The value with a node property before it that may be its first
         word, as the line reader reads it (``lines.property_is_text``)."""
         text, quote = self.r.text, int(node.style != "plain")
@@ -1353,7 +1363,12 @@ class _Walker:
         while at > 0 and text[at - 1] not in " \t\n":
             at -= 1
         if at < end < start and text[at] in "&!":
-            if line_reader.property_is_text(text, at, start):
+            src = self.source(node)
+            if (
+                line_reader.property_is_text(text, at, start)
+                and marks.WRITTEN_RE.match(src) is None
+                and not values.exempt(src)
+            ):
                 return Scalar(at, node.end + quote, "plain")
         return node
 

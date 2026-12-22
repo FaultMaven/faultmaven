@@ -47,6 +47,7 @@ inside one.
 from __future__ import annotations
 
 import bisect
+import heapq
 import re
 from dataclasses import dataclass
 from itertools import accumulate
@@ -276,6 +277,7 @@ class _Pass:
         self.low = keys.lower(text)
         block_end: dict[int, int] = {}
         carry: list[tuple[int, int, int, str]] = []  # spans reaching on
+        later: list[tuple[int, int, int, str]] = []  # a heap: those past here
         regional, k, active = self.regional, 0, []
         line_only = len(self.readers) - 1  # the line reader's priority
         n_regional, found = len(regional), self.found
@@ -283,6 +285,12 @@ class _Pass:
         for r in sorted(triggered):
             hits = triggered[r]
             start, end = records[r]
+            if carry:
+                carry = [c for c in carry if -c[1] > start]
+            while later and later[0][0] < end:
+                c = heapq.heappop(later)
+                if -c[1] > start:
+                    carry.append(c)
             if (
                 not carry
                 and not active
@@ -295,7 +303,9 @@ class _Pass:
                 got = self._line(r)
                 if got:
                     found.extend(got)
-                    carry.extend(c for c in got if -c[1] > end)
+                    for c in got:
+                        if -c[1] > end:
+                            heapq.heappush(later, c)
                 continue
             spans: list[tuple[int, int, int, str]] = []
             # The region spans this record holds part of: they bound gaps the
@@ -326,8 +336,6 @@ class _Pass:
                         windows = [(a, self._two(r, a, b)) for a, b in windows]
                     got = self._token(reader, priority, windows)
                 spans.extend(got)
-            if carry:
-                carry = [c for c in carry if -c[1] > start]
             settled = True
             if spans or carry or active:
                 settled = self._settle(start, end, hits, carry + active, spans)
@@ -335,7 +343,9 @@ class _Pass:
             # into later records) and is withheld whole as well.
             if spans:
                 found.extend(spans)
-                carry.extend(c for c in spans if -c[1] > end)
+                for c in spans:
+                    if -c[1] > end:
+                        heapq.heappush(later, c)
             if not settled:
                 self.unsettled.append(r)
 

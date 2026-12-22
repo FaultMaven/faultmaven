@@ -103,3 +103,22 @@ B-ingress-tls-handshake-3
 B-mssql-deadlocks-1
 B-nats-slow-consumer-11
 B-tf-apply-iam-1
+# Blind rows whose outcome under one property a build gate pinned by id until
+# 2026-12-22.
+B-airflow-dag-warehouse-10
+B-cert-manager-renewal-2
+B-es-cluster-red-8
+B-gke-workload-identity-2
+B-jobs-queue-backlog-5
+B-keycloak-token-errors-4
+B-minio-signature-mismatch-7
+B-mongo-no-primary-8
+B-nats-slow-consumer-4
+B-otel-collector-drops-3
+B-payments-502-eks-6
+B-prometheus-scrape-401-4
+B-pvc-attach-timeout-6
+B-slack-bot-silent-2
+B-slack-bot-silent-8
+B-stripe-webhook-signature-3
+B-vault-agent-auth-9

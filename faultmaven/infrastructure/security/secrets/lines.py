@@ -232,7 +232,9 @@ _XML_TOKEN = re.compile(
 _XML_TAG = re.compile(
     r"""<\w[\w.\-:]*+[ \t]++""" r"""((?:=[ \t]*+(?:"[^"\n]*+"|'[^'\n]*+')|[^<>\n])*+)"""
 )
-_XML_ATTR = re.compile(r"""([\w.\-:]++)[ \t]*+=[ \t]*+(?:"([^"\n]*+)"|'([^'\n]*+)')""")
+_XML_ATTR = re.compile(
+    r"""(?<![\w.\-:])([\w.\-:]++)[ \t]*+=[ \t]*+(?:"([^"\n]*+)"|'([^'\n]*+)')"""
+)
 _ATTR_PART = re.compile(r"[.\-:]")
 _XML_TEXT = re.compile(r">([^<\n]*+)</")
 
@@ -1060,8 +1062,17 @@ class Lines:
         # `=` or in a query, `!Winter2026` is the value.
         if c and c in "&!" and p.sep == ":":
             prop = _PROPERTY.match(text, v, b)
-            if prop is not None and not property_is_text(text, v, prop.end()):
-                v = prop.end()
+            if prop is not None:
+                rest = prop.end()
+                got = None
+                if property_is_text(text, v, rest) and self._block_after(rest) != rest:
+                    got = self._extent(rest, b, key_starts, False, p.key_start)
+                if got is None or values.exempt(text[got[0] : got[1]]):
+                    v = rest
+                elif got[0] > rest:  # a quoted value: both, to its close quote
+                    end = got[1] + (got[0] - rest)
+                    self.marks._judged(v, end, info)
+                    return v, end
                 c = text[v] if v < b else ""
         if (
             not c
@@ -1411,8 +1422,11 @@ class Lines:
             if lowered[k] in VALUE_KEYS:
                 nxt = k
         seen, opened = a, -1  # the last `<` before the name no `>` closes
+        given = -1  # the `value` a name before it was read for
         for i in names:
             p = pairs[i]
+            if after[i] == given >= 0:
+                continue  # each value is one name's, so each is read once
             lt = text.rfind("<", seen, p.key_start)
             gt = text.rfind(">", seen, p.key_start)
             opened = lt if lt > gt else -1 if gt >= 0 else opened
@@ -1428,6 +1442,7 @@ class Lines:
             if after[i] >= 0:
                 if pairs[after[i]].key_start < tag_end or opened < 0:
                     self._pair_value(pairs[after[i]], info, key_starts, b)
+                    given = after[i]
                 continue
             if tag_end < b:
                 continue
@@ -1791,9 +1806,8 @@ def property_is_text(text: str, a: int, b: int) -> bool:
     """Whether what reads as a YAML node property, ``text[a:b]`` with the
     blanks after it, may be a password before more text (`!Winter2026 is
     refused`): its name holds a digit or a sign no usual tag or anchor does.
-    It is then the value's first word, a quoted one after it included (the
-    next pass reads a mark there). A block header or an opening bracket after
-    it stays on every pass: before one it is a property."""
+    It is then the value's first word, unless a bracket or a block header
+    follows, or (the caller's to say) a mark or a value exempt by itself."""
     if _NOT_A_NAME.search(text[a + 1 : b].rstrip(" \t")) is None:
         return False
     return text[b : b + 1] not in "[{" and _HEADER_LINE.match(text, b) is None
