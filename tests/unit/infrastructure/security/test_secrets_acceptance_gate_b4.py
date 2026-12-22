@@ -32,6 +32,27 @@ GATE = frozenset(
     {
         "b4-r4-l1-lim-1",
         "pr3518-r1-2-1",
+        "b4-r6-2-1",
+        "b4-r6-2-2",
+        "b4-r6-2-3",
+        "b4-r6-3-1",
+        "b4-r6-3-2",
+        "b4-r6-3-3",
+        "b4-r6-4-1",
+        "b4-r6-4-2",
+        "b4-r6-4-3",
+        "b4-r6-5-1",
+        "b4-r6-5-2",
+        "b4-r6-6-1",
+        "b4-r6-6-2",
+        "b4-r6-6-3",
+        "b4-r6-6-4",
+        "b4-r6-6-5",
+        "b4-r6-7-1",
+        "b4-r6-7-2",
+        "b4-r6-7-3",
+        "b4-r6-7-4",
+        "b4-r6-7-5",
         "b4-r5-d1-1",
         "b4-r5-d1-2",
         "b4-r5-h2-1",
@@ -277,7 +298,8 @@ def _gate() -> tuple[rowset.Row, ...]:
 def test_every_untagged_gate_row_passes():
     gate = [r for r in _gate() if not r.tag]
     assert {r.id for r in gate} == GATE
-    failed = [x["id"] for x in score.score(_engine(), gate) if x["ok"] is not True]
+    scored = score.score(_engine(), gate)
+    failed = [(x["id"], x["why"]) for x in scored if x["ok"] is not True]
     assert failed == []
 
 

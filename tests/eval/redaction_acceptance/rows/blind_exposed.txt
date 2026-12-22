@@ -92,3 +92,14 @@ B-websocket-disconnects-1
 B-websocket-disconnects-2
 B-websocket-disconnects-4
 B-websocket-disconnects-9
+# Blind rows whose first characters a search printed to the B4 builder
+# (2026-12-22): a grep over every row file.
+B-coredns-timeouts-2
+B-coredns-timeouts-3
+B-feature-flag-outage-11
+B-grafana-datasource-auth-6
+B-gunicorn-502-3
+B-ingress-tls-handshake-3
+B-mssql-deadlocks-1
+B-nats-slow-consumer-11
+B-tf-apply-iam-1

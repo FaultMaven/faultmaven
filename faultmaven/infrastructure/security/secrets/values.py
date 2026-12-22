@@ -110,6 +110,8 @@ def exempt(
         return True
     if REFERENCE.fullmatch(v) or LITERAL.fullmatch(v):
         return True
+    if v.startswith("${") and v.endswith("}") and marks.is_written(v[2:-1]):
+        return True  # a reference whose name a shape reader redacted
     if sql and SQL_BIND.fullmatch(v):
         return True
     if count and v.isdecimal():

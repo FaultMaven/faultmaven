@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import math
+import random
 import statistics
 import sys
 import time
@@ -379,6 +381,76 @@ def at_cap(engine: Engine) -> dict:
     return out
 
 
+#: What the readers' grammars are written with, for ``search``.
+VOCABULARY = (
+    "password|password=|password:|password: |token=x|secret:\n|- |  |    |\n|\n|\n| | |{|}"
+    '|[|]|"|\'|`|\\"|<password>|</password>|<value>|</value>|<name>secret</name>|<a>'
+    "|<!--|-->|<![CDATA[|]]>|CREATE USER a |ALTER USER a\n|IDENTIFIED BY |PASSWORD |$$|$t$"
+    "|'x'|;|UPDATE t SET |WHERE |SELECT |FROM |INSERT INTO |GRANT ALL TO a |,|(|)"
+    '|setenv("TOKEN", "|name: |value: |name=password |value=|x|abc|1|#| #|: |=|=>|:='
+    "|>\n|&a |!t |${|$(|{{|}}|://u:p@h|[REDACTED]|<redacted>|\\|\\n|\t|\r\n|?password="
+    "|&token=|api key|credentials|secrets:\n|kind: Secret\n|data:\n|key|Bearer "
+    "|Authorization: |&x1 |!w2 "
+).split("|") + ["|", "|\n", "ghp_" + "a1" * 18, "-----BEGIN PRIVATE " + "KEY-----"]
+#: A growth exponent over this, twice at growing sizes, is no linear reading.
+SEARCH_EXPONENT = 1.4
+
+
+def composed(seed: int, size: int) -> str:
+    """About ``size`` characters of one or two short random units, repeated,
+    with a random head and tail: the same units at every size."""
+    r = random.Random(seed)
+
+    def some(least: int, most: int) -> str:
+        return "".join(r.choice(VOCABULARY) for _ in range(r.randint(least, most)))
+
+    head, u = some(0, 3), some(1, 6)
+    v = some(1, 6) if r.random() < 0.4 else ""
+    tail, mode = some(1, 6) if r.random() < 0.5 else "", r.random()
+    n = max(1, size // (len(u) + len(v)))
+    if mode < 0.5:
+        body = (u + v) * n
+    elif mode < 0.75:
+        body = u * n + v * n
+    else:
+        body = (u * 8 + v) * (n // 8 + 1)
+    return head + body + tail
+
+
+def search(engine: Engine, seeds: range, ceiling: float) -> dict:
+    """Random compositions (``composed``) whose time grows faster than their
+    length, or is over ``ceiling`` times the realistic time per unit charged:
+    the shapes above are past findings, and this looks for the next one."""
+    from tests.eval.redaction_acceptance import large
+
+    base = statistics.median(
+        _best(engine.find, r.text) / engine.steps(r.text)
+        for r in large.rows(sizes_kb=(1024,))
+    )
+    slow = []
+    for seed in seeds:
+        at = [composed(seed, size) for size in (8_000, 32_000, 128_000)]
+        t = [_best(engine.find, text, 1) for text in at[:2]]
+        # Per step where the counter charges the text; growth everywhere.
+        over = t[1] / max(engine.steps(at[1]), len(at[1])) / base > ceiling
+        if not over and t[1] <= t[0] * 4**SEARCH_EXPONENT:
+            continue
+        t = [_best(engine.find, text) for text in at]  # again, and larger
+        grows = math.log(max(t[2] / t[1], 1e-9), 4)
+        ratio = t[2] / max(engine.steps(at[2]), len(at[2])) / base
+        if grows > SEARCH_EXPONENT or ratio > ceiling:
+            slow.append(
+                dict(
+                    seed=seed,
+                    exponent=round(grows, 2),
+                    ratio=round(ratio, 1),
+                    seconds=round(t[2], 2),
+                    text=composed(seed, 1)[:80],
+                )
+            )
+    return dict(searched=len(seeds), slow=slow)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--engine", default="main")
@@ -401,7 +473,17 @@ def main(argv: list[str] | None = None) -> int:
         "--shard", default="0/1", metavar="I/N", help="every Nth shape, from the Ith"
     )
     ap.add_argument("--skip-growth", action="store_true", help="judge --per-step alone")
+    ap.add_argument(
+        "--search",
+        metavar="LO:HI",
+        help="only time random compositions, by seed (--per-step's ceiling, or 10)",
+    )
     args = ap.parse_args(argv)
+    if args.search:
+        lo, hi = map(int, args.search.split(":"))
+        got = search(load(args.engine), range(lo, hi), args.per_step or 10.0)
+        print(json.dumps(got))
+        return 1 if got["slow"] else 0
     if args.at_cap:
         print(json.dumps(at_cap(load(args.engine))))
         return 0

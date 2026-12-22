@@ -962,6 +962,17 @@ _CALL_SPELLINGS = tuple(f"{name}(" for name in sorted(_RE_FUNCTIONS))
 # spuriously on escaped parens (``user\(id\)``). Allowlisting three read
 # exceptions is the cheaper and more honest trade.
 _NOT_THE_RULE = {
+    # A SQL statement head (`ALTER USER … PASSWORD '…'`): finds the password.
+    (
+        "faultmaven/infrastructure/security/secrets/lines.py",
+        r"(?<![\w$])(?:(?:ALTER|CREATE)[ \t\r\n]++(?:USER|ROLE|LOGIN)["
+        r" \t\r\n]++(?:IF[ \t\r\n]++NOT[ \t\r\n]++EXISTS[ \t\r\n]++)?["
+        r" \t\r\n]++(?:(?:(?:COMMENT|ATTRIBUTE)[ \t\r\n]++(?:'[^']*+'|"
+        r"\S++)|ACCOUNT[ \t\r\n]++(?:UN)?LOCK|WITH|ENCRYPTED|UNENCRYPT"
+        r"ED|(?:NO)?LOGIN|(?:NO)?SUPERUSER|(?:NO)?CREATEDB|(?:NO)?CREA"
+        r"TEROLE|(?:NO)?INHERIT|(?:NO)?REPLICATION|(?:NO)?BYPASSRLS)[ "
+        r"\t\r\n]++)*+)",
+    ): (1, "finds the password a SQL statement sets, extracts no name"),
     (
         "faultmaven/modules/preprocessing/extractors/command_output_extractor.py",
         r"PID\s+USER\s+%CPU\s+%MEM\s+VSZ\s+RSS",

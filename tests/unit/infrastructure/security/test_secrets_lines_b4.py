@@ -6,14 +6,13 @@ these pin each rule of the reader's docstring on a minimal text.
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from faultmaven.infrastructure.security.secrets import engine, lines, structure
 from faultmaven.infrastructure.security.secrets.engine import find_secrets
 from tests.eval.redaction_acceptance import bounds, properties, rowset
 from tests.eval.redaction_acceptance.engines import load
+from tests.wallclock.growth import assert_linear_growth
 
 pytestmark = pytest.mark.unit
 
@@ -379,41 +378,42 @@ def test_rule_3a_past_its_rounds_stands_every_value_in(count):
 
 
 # ------------------------------------------------------------------ cost
+#: A unit repeated on one line, and how many times at the smallest size.
 _HOSTILE = [
-    "SELECT " * 20_000,
-    "a=${" * 20_000,
-    "password: [" * 20_000,
-    "<password>" * 20_000,
-    'password: "' * 20_000,
-    "x.password:" * 20_000,
-    "GRANT x " * 20_000,
-    "<a name='password' " * 20_000,
-    "a=password:b: v " * 20_000,
-    "pw=${a " * 5_000,
-    "pass," * 20_000,
-    "'pass" * 20_000,
-    "'password=$( '" * 10_000,
-    "<password>x " * 20_000,
-    "UPDATE t SET a=1, password=f('x') " * 5_000,
+    ("SELECT ", 512),
+    ("a=${", 512),
+    ("password: [", 256),
+    ("<password>", 256),
+    ('password: "', 256),
+    ("x.password:", 256),
+    ("GRANT x ", 512),
+    ("<a name='password' ", 128),
+    ("a=password:b: v ", 128),
+    ("pw=${a ", 256),
+    ("pass,", 512),
+    ("'pass", 512),
+    ("'password=$( '", 256),
+    ("<password>x ", 256),
+    ("UPDATE t SET a=1, password=f('x') ", 64),
+    ("[app password=p]: ok ", 128),
+    ('password:]\\": ', 128),
+    ("{url: https://u:p@h/x, password: [a]}, ", 64),
 ]
 
 
-@pytest.mark.parametrize("text", _HOSTILE)
-def test_a_hostile_line_is_read_in_linear_time(text):
-    small = text[: len(text) // 4]
-    # The best of three, so a busy worker does not read as a quadratic one.
-    quarter, whole = _best(small), _best(text)
-    # Four times the text, well under sixteen times the time.
-    assert whole < 8 * quarter + 0.05
+@pytest.mark.parametrize("unit, small", _HOSTILE)
+def test_a_hostile_line_is_read_in_linear_time(unit, small):
+    assert_linear_growth(
+        find_secrets, lambda n: unit * n, small=small, label=f"{unit!r} repeated"
+    )
 
 
-def _best(text: str) -> float:
-    times = []
-    for _ in range(3):
-        started = time.perf_counter()
-        find_secrets(text)
-        times.append(time.perf_counter() - started)
-    return min(times)
+def test_a_line_a_value_before_it_reaches_into_is_not_kept_by_its_text():
+    # Its own reading there lacks what the look-ahead took; the same text
+    # later on is read in full.
+    repeated = '<add key="ApiSecret" value="s3cr3tval"/>\n'
+    got = find_secrets("level=info name=db.password\n" + repeated * 2)
+    assert len(got) == 2, "the second copy is a secret too"
 
 
 # ------------------------------------------------------------------ pre-check

@@ -516,8 +516,11 @@ def _scalar(chunk: str, ev, base: int) -> Scalar:
     return Scalar(base + a, base + b, style)
 
 
+#: What a YAML collection is written with, one of these at least.
+_COLLECTION = re.compile(r"[\[{]|:(?=\s|$)|(?<!\S)[-?](?=\s|$)")
+_TABS = re.compile(r"(?:\t[ \t]*+)?")
 #: A YAML tag before a node's content (`!!str hunter2`).
-_TAG = re.compile(r"![^\s]*+[ \t]++")
+_TAG = re.compile(r"![^\s]*+[ \t\r\n]++")
 
 
 class Regions:
@@ -898,8 +901,10 @@ class Regions:
                 isinstance(err, UnboundedYaml) and not isinstance(err, YamlAliasFound)
             ):
                 return docs, err
+            # A tab before a value is where the parse stops: the value it
+            # indents is the one there.
             at = [
-                a + m.index
+                _TABS.match(self.stand, a + m.index, b).end()  # type: ignore[union-attr]
                 for m in (
                     getattr(err, "problem_mark", None),
                     getattr(err, "context_mark", None),
@@ -1013,6 +1018,8 @@ class Regions:
         a, b = self.lines[i][0], self.lines[j - 1][1]
         if not self._yields(a, b):
             return []
+        if _COLLECTION.search(self.stand, a, b) is None:
+            return list(range(i, j))  # a text or an error, whichever: left
         docs, err = self._compose(a, b)
         return list(range(i, j)) if err else self._composed(a, b, docs, i, j)
 
@@ -1216,27 +1223,25 @@ class _Walker:
             self._string(node)
 
     def _mapping(self, node: Mapping) -> None:
-        named: dict[str, Node] = {}
+        named: dict[str, list[Node]] = {}
         for k, v in node.pairs:
             name = self.key(k)
             if name is not None:
-                named.setdefault(name.lower() if name.isascii() else name, v)
+                named.setdefault(name.lower() if name.isascii() else name, []).append(v)
         done: set[int] = set()
-        kind = named.get("kind")
+        kind = named.get("kind", (None,))[0]
         secret = isinstance(kind, Scalar) and self.source(kind) == "Secret"
-        for nk in NAME_KEYS:
-            name_node = named.get(nk)
-            if isinstance(name_node, Scalar):
-                for vk in VALUE_KEYS:
-                    value = named.get(vk)
-                    info = key_info(self.key(name_node))
-                    if (
-                        value is not None
-                        and info is not None
-                        and not isinstance(value, Mapping)
-                    ):
-                        self.value(value, info)
-                        done.add(id(value))
+        # A repeated `name` or `value` hides no secret: each counts.
+        infos = [
+            info
+            for nk in NAME_KEYS
+            for v in named.get(nk, ())
+            if isinstance(v, Scalar) and (info := key_info(self.key(v))) is not None
+        ]
+        for value in [v for vk in VALUE_KEYS for v in named.get(vk, ())]:
+            if infos and not isinstance(value, Mapping):
+                self.value(value, infos[0])
+                done.add(id(value))
         for k, v in node.pairs:
             if isinstance(k, Scalar) and _KEY_PAIR.search(self.source(k)):
                 self._string(k)  # a key holding a pair is a string too
@@ -1322,6 +1327,8 @@ class _Walker:
             glued = _GLUED_HASH.match(self.r.text, node.start)
             if glued is not None:
                 node = Scalar(glued.start(1), glued.end(1), "plain")
+        if node.style not in ("|", ">"):
+            node = self._with_property(node)
         src = self.source(node)
         lead = marks.WRITTEN_RE.match(src)
         if lead is not None or values.exempt(
@@ -1334,6 +1341,21 @@ class _Walker:
             if stripped:
                 a += len(piece) - len(piece.lstrip())
                 self.spans.append((a, a + len(stripped), info.type))
+
+    def _with_property(self, node: Scalar) -> Scalar:
+        """The value with a node property before it that may be its first
+        word, as the line reader reads it (``lines.property_is_text``)."""
+        text, quote = self.r.text, int(node.style != "plain")
+        start = end = node.start - quote
+        while end > 0 and text[end - 1] in " \t":
+            end -= 1
+        at = end
+        while at > 0 and text[at - 1] not in " \t\n":
+            at -= 1
+        if at < end < start and text[at] in "&!":
+            if line_reader.property_is_text(text, at, start):
+                return Scalar(at, node.end + quote, "plain")
+        return node
 
     def lend(self, a: int, b: int) -> None:
         """The line reader over ``text[a:b]`` as a text of its own (a lent

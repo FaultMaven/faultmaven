@@ -165,11 +165,13 @@ def breaking_neighbour_pins() -> dict[str, set[str]]:
 
 
 def breaking_neighbour_shard(engine, shard: int) -> dict[str, tuple[set, set]]:
-    """Over every ``SHARDS``-th committed case: for the quote breakers (N3)
+    """Over every ``SHARDS``-th committed case but the blind tier's (a gate the
+    builder reads row by row is no place for it): for the quote breakers (N3)
     and every other breaker (N6's pins), the failing ids and the pinned."""
     from tests.eval.redaction_acceptance import properties, rowset
 
-    cases = [(r.id, r.text) for r in rowset.load() if r.text][shard::SHARDS]
+    rows = [r for r in rowset.load() if r.text and r.tier != "blind"]
+    cases = [(r.id, r.text) for r in rows][shard::SHARDS]
     ids = {c[0] for c in cases}
     pins = breaking_neighbour_pins()
     out = {}

@@ -1,40 +1,6 @@
 # ownership_breaking_neighbour at B4, by named limit (structure_gate.py):
 # N3, a breaker opening a quote it never closes; N6, a tag on a key's line
-# above a block. A row newly failing or newly passing either fails the gate.
-N3 B-airflow-dag-warehouse-10
-N3 B-cert-manager-renewal-2
-N3 B-coredns-timeouts-9
-N3 B-datadog-agent-metrics-2
-N3 B-ecs-task-exits-3
-N3 B-es-cluster-red-8
-N3 B-feature-flag-outage-5
-N3 B-gke-workload-identity-2
-N3 B-grpc-deadline-10
-N3 B-helm-pending-upgrade-4
-N3 B-hpa-not-scaling-6
-N3 B-istio-mtls-503-6
-N3 B-jobs-queue-backlog-5
-N3 B-kafka-connect-sink-10
-N3 B-kafka-consumer-stuck-2
-N3 B-keycloak-token-errors-4
-N3 B-minio-signature-mismatch-7
-N3 B-ml-inference-latency-7
-N3 B-mongo-no-primary-1
-N3 B-mongo-no-primary-8
-N3 B-nats-slow-consumer-4
-N3 B-node-memory-leak-3
-N3 B-otel-collector-drops-3
-N3 B-payments-502-eks-5
-N3 B-payments-502-eks-6
-N3 B-prometheus-scrape-401-4
-N3 B-pvc-attach-timeout-6
-N3 B-redis-oom-6
-N3 B-slack-bot-silent-2
-N3 B-slack-bot-silent-8
-N3 B-stripe-webhook-signature-3
-N3 B-vault-agent-auth-5
-N3 B-vault-agent-auth-9
-N3 B-websocket-disconnects-9
+# above a block. The blind tier is not read here. A row newly failing or newly passing either fails the gate.
 N3 C-1980neg-134
 N3 C-corpus-8
 N3 I-3512-48
@@ -59,3 +25,4 @@ N3 rc1-06
 N6 I-3180-75
 N3 b4-r5-h8-4
 N3 b4-r5-w1-2
+N3 b4-r6-7-1

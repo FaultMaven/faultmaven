@@ -313,11 +313,11 @@ class _Pass:
                         continue  # inside a block this reader already read
                     block_end[priority], got = self._block(reader, priority, since, end)
                 elif reader.window == "line":
-                    self.lines.edges = [
+                    self.lines.edges = sorted(
                         e
                         for e in {-c[1] for c in carry + spans}
                         if start < e < end and (text[e].isalnum() or text[e] in "_=:")
-                    ]
+                    )
                     self.lines.beside = spans
                     got = self._line(r)
                     self.lines.edges, self.lines.beside = [], []
