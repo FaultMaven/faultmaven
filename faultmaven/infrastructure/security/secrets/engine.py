@@ -43,9 +43,12 @@
 6. union: leftmost first, the longer first at one start, the earlier shape
    first at one span; a span overlapping the one before it extends it.
 
-Idempotent by construction: a second pass sees each span as an atom, reads
-the same runs between them (the gaps step 4 already read) and opens no window
-inside one.
+A second pass sees each span as an atom, reads the same runs between them (the
+gaps step 4 already read) and opens no window inside one, so it changes
+nothing. For the shapes that holds by construction; the line and the command
+reader keep it by reading a value of theirs as the mark it will be, which
+``properties.py`` and ``command_texts.py`` test. A few texts in 100,000 of the
+random ones, none like a real paste, still read differently.
 """
 
 from __future__ import annotations

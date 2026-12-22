@@ -166,6 +166,24 @@ WORDS = [
     "[REDACTED]",
     "<PASSWORD_0123456789abcdef>",
     "[PASSWORD_REDACTED]",
+    # From the holistic review of B5: a value an address opens, a key block a
+    # word is glued to, flags and prompts, a string in a string.
+    "-p10.0.0.5pw",
+    '-p"10.0.0.5pw"',
+    "-a 10.0.0.5pw",
+    "-----BEGIN PRIVATE KEY-----",
+    "-----BEGIN PRIVATE KEY-----mysql",
+    "--db-password=x9",
+    "-Ddb.password=x9",
+    'password="x=9".',
+    'password="x9"abc',
+    '"password="x9" z"',
+    "password=~x9",
+    "https://x-access-token:pw9@h/x",
+    "10.0.0.5:6379>",
+    "redis>",
+    "auth",
+    "u@10.0.0.5:~$",
 ]
 SEPARATORS = [" "] * 14 + [
     "",

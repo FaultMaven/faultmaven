@@ -189,6 +189,11 @@
 {"kind": "value", "row": "b4-r7-i2-2", "key": "password", "value": "!bang", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b5-p2-1", "key": "password", "value": "zz9zz9", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b5-p2-2", "key": "token", "value": "t9t9t9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-rev-quote-1", "key": "password", "value": "\"Zx9k=LmQ2\"+salt", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-rev-quote-2", "key": "DB_PASS", "value": "'Zx9k=LmQ2'. Is that right?", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-rev-quote-3", "key": "password", "value": "\"p@ss:w0rd/1\".", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-rev-nested-3", "key": "url", "value": "\"password=\"+pw+\"&u=\"", "query": false, "secret": false, "tag": null}
+{"kind": "value", "row": "b5-rev-tilde-1", "key": "db_password", "value": "~tilde9Z", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-3", "key": "password", "value": "16 bytes", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}

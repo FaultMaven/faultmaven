@@ -16,7 +16,12 @@ it the elements of a list (``["mysql", "-pX"]``).
   ``ls``, ``cp``, ``nmap``, ``kubectl`` (up to ``--`` or an ``exec`` target), ``ssh`` (its host),
   and ``docker run``/``create``, whose ``-p`` with a port is a port.
 - A value is one word, judged by ``values.exempt`` as a keyed value is (R4);
-  one that starts with a written mark is that mark (R13).
+  one that starts with a written mark is that mark (R13), but what is glued
+  after an address or a token this pass found is the value's. The file of a
+  ``<`` or ``>`` is none.
+- A pair's value is one word, not the rest of the line, on a command line
+  (R12): after a flag that is not the line's first word (``x --password=v``),
+  a ``$`` or ``%`` prompt, a client, an owner or a path.
 
 Words (``Shell``): one forward scan of a logical line (a line, and the next
 while it ends in a ``\\``), one word at a time, in step with the line reader's
@@ -118,10 +123,17 @@ TRIGGERS = (
 )
 _NAMED = TRIGGERS + ("htpasswd", "sshpass")
 _NAMES = "|".join([_MYSQL.pattern, "stats auth", *map(re.escape, CLIENTS)])
-#: A client's name as a whole word, in a lower-cased line.
-_CLIENT = re.compile(rf"(?<![A-Za-z_.\-])(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])")
+#: A client's name as a whole word, in a lower-cased line. A key block's last
+#: line is a mark on the next pass, and a word starts after it.
+_CLIENT = re.compile(
+    rf"(?:(?<![A-Za-z_.\-])|(?<=-----))(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
+)
 _REGISTRY = re.compile(rf"(?<![\w.\-])(?:{'|'.join(sorted(_REGISTRIES))})(?![\w.\-])")
-_AUTH = re.compile(r"(?<![\w.\-])AUTH(?=[\"']?[ \t,\\])|\"(?i:auth)\" \"")
+_AUTH = re.compile(
+    r"(?:(?<![\w.\-])|(?<=-----))AUTH(?=[\"']?[ \t,\\])|\"(?i:auth)\" \""
+)
+#: The same typed at redis-cli's prompt, in any case.
+_TYPED_AUTH = re.compile(r"(?::\d{1,5}|\bredis)(?:\[\d++\])?>[ \t]*+auth[ \t]")
 #: Where a flag can stand: tried before ``_FLAG``.
 _DASHES = ("--", " -", '"-', "'-", "\t-")
 #: A flag the key rule may read, and what must follow it to give a word.
@@ -132,12 +144,13 @@ _FLAG = re.compile(
 #: --password flag is deprecated`, `--token expired`): no value.
 _SAID = frozenset(
     "flag option argument parameter value expired required missing "
-    "is was are has and or to in on for from with not if when".split()
+    "is was are has and or to in on for from with via not if when".split()
 )
 #: What may make the line a command line.
 _FIRST = re.compile(
     rf"(?<![\w.\-])(?:{'|'.join(sorted(_KNOWN))}|{_NAMES})(?![\w./:@\-])"
-    r"|(?<![^\s;&|(\"'`=])(?:\.{1,2}|~)?/[\w.]",
+    r"|(?<![^\s;&|(\"'`=])(?:\.{1,2}|~)?/[\w.]"
+    r"|[$%][ \t]",
 )
 #: A flag naming no secret though its words do: it asks for one, or turns one
 #: off (``ask-``, ``no-``), or says where one is read from.
@@ -152,6 +165,9 @@ _LEADING = re.compile(
     r"[$#%>+@\-]++|(?:[^\s]*+(?<=[$#%>])|\[[^\s]*@[^\s]*+)|[\d*][\d*,/\-]*+|@[a-z]+"
     r"|RUN|CMD|ENTRYPOINT"
 )
+#: A shell's prompt: what follows is typed into it, whatever its first word. Not
+#: a `#`, which may comment out a `.env` line.
+_SHELL_PROMPT = re.compile(r"[$%]|(?=[^\s=]*[@~])[^\s=]++(?<=[$%])")
 #: redis-cli's prompt, up to its `>`: what follows is typed into it.
 _REDIS_PROMPT = re.compile(r"(?:[^\s>]*:\d{1,5}|redis)(?:\[\d++\])?")
 #: A path that starts a line is a command, unless it names a place in a text
@@ -163,6 +179,7 @@ _SIGNED = re.compile(r"([A-Za-z_][\w.\-]*+)=|([\w.\-]*+):$")
 _WORDLIKE = re.compile(r"[A-Za-z]?[a-z]*+[.,:;)]*+|[A-Z]++[.,:;)]*+")
 #: A mark, in a word's content.
 MARK = "\0"
+_HAS_WORD = re.compile(r"\w")
 _MARKED = re.compile(r"\0|[^\0]++")
 
 
@@ -178,8 +195,10 @@ def named(text: str, low: str, a: int, b: int) -> bool:
             return True
         if low.find("login", a, b) >= 0 and _REGISTRY.search(low, a, b) is not None:
             return True
-    if text.find("AUTH", a, b) < 0 and text.find('"auth" "', a, b) < 0:
+    if low.find("auth", a, b) < 0:
         return False
+    if low.find(">", a, b) >= 0 and _TYPED_AUTH.search(low, a, b) is not None:
+        return True
     return _AUTH.search(text, a, b) is not None
 
 
@@ -211,6 +230,7 @@ class Word:
         "end",
         "pieces",
         "inner",
+        "shaped",
         "strings",
         "quoted",
         "judged",
@@ -225,6 +245,8 @@ class Word:
         self.pieces: list[tuple[int, int]] = []
         #: The command lines in it: ``(start, end, in an escaped string)``.
         self.inner: list[tuple[int, int, bool]] = []
+        #: Where the marks in it stand that are this pass's shapes yet.
+        self.shaped: set[int] = set()
         #: Its quoted parts: where the opening quote, the content, the closing
         #: quote and what follows it start.
         self.strings: list[tuple[int, int, int, int]] = []
@@ -339,6 +361,7 @@ class Judge:
         "auth",
         "heard",
         "said",
+        "typed",
         "skip",
         "fresh",
         "parens",
@@ -362,6 +385,7 @@ class Judge:
         self.auth: Optional[list[Word]] = None  # the words after `AUTH`
         self.heard = False  # a log's `redis AUTH` stands before the word
         self.said = ""  # the word before
+        self.typed = False  # at redis-cli's prompt
         self.skip = False  # the next word is an option's
         self.fresh = False  # the word before is a client
 
@@ -427,8 +451,15 @@ class Judge:
             i += 1
         while j > i and content[j - 1] in ",;":
             j -= 1  # as a keyed value's
-        if i >= j or values.after_mark(content[i:j], MARK):
+        if i >= j:
             return None
+        if values.after_mark(content[i:j], MARK):
+            # R13: a value that starts with a mark is that mark. One this pass
+            # is about to write was text, and what is glued to it is the
+            # value's (`-p10.0.0.5pw`), as a keyed value's is.
+            k = content.index(MARK, i)
+            if w._at[k] not in w.shaped or not _HAS_WORD.search(content, k, j):
+                return None
         if values.exempt(content[i:j]):
             return None
         if self.ports and _PORTS.fullmatch(content, i, j):
@@ -477,8 +508,10 @@ class Judge:
             info = flag_info(lead[at:])  # `me@example.com--password X`
             self.expects = (SAID, info.type) if info is not None else None
             return
-        if (lead == "AUTH" and self.client == "redis-cli") or (
-            w.quoted and lead in ("AUTH", "auth")
+        if (
+            (lead == "AUTH" and self.client == "redis-cli")
+            or (self.typed and lead.upper() == "AUTH")
+            or (w.quoted and lead in ("AUTH", "auth"))
         ):
             self.auth = []  # `redis-cli AUTH X`; a MONITOR's `"AUTH" "X"`
         elif lead == "AUTH" and self.said == "redis":
@@ -502,6 +535,10 @@ class Judge:
         if w.text[w.end : w.end + 1] == ">" and _REDIS_PROMPT.fullmatch(w.content()):
             self.first = False
             self._client("redis-cli")
+            self.typed = True
+            return True
+        if _SHELL_PROMPT.fullmatch(w.content()):
+            self.known = True
             return True
         if not name and (_LEADING.fullmatch(lead) or lead.endswith(":")):
             return True
@@ -760,7 +797,19 @@ class Shell:
         f.at = at
         w = Word(text, at)
         self._lex(f, w)
+        w.judged = self._redirected(at)
         return w
+
+    def _redirected(self, at: int) -> bool:
+        """Whether the word at ``at`` is the file of a `<` or a `>`: no value.
+        An arrow (`=>`, `->`) and a mark's `>` redirect nothing."""
+        text = self.text
+        k = at - 1
+        while k >= 0 and text[k] in " \t":
+            k -= 1
+        if k < 1 or text[k] not in "<>" or self._past(k) > k:
+            return False
+        return text[k - 1] in " \t<>&" or text[k - 1].isdigit()
 
     def _redirects(self, at: int) -> bool:
         """`>&`, `<&` and `&>`: no end of a command. A mark's `>` is none."""
@@ -775,9 +824,7 @@ class Shell:
         while at < end:
             clear = self._clear(at)
             if clear <= at:
-                past = self._past(at)
-                w.pieces.append((at, -past))
-                at = past
+                at = self._mark(w, at, self._past(at))
                 continue
             m = _PLAIN.match(text, at, min(end, clear))
             if m is not None:
@@ -867,6 +914,13 @@ class Shell:
                 past = after  # a mark follows it: it closes nothing
             at = past
 
+    def _mark(self, w: Word, at: int, past: int) -> int:
+        """The mark ``[at, past)``, or what will be one, joins ``w``."""
+        w.pieces.append((at, -past))
+        if self.lines._block_after(at) > at and not self.lines._read_here(at):
+            w.shaped.add(at)
+        return past
+
     def _string(self, f: _Frame, w: Word, at: int, shell: bool) -> Optional[int]:
         """The string or back-quoted run opening at ``at`` joins ``w``: where
         it ends, or None when nothing opens or closes it."""
@@ -888,8 +942,7 @@ class Shell:
         while x < close:  # its content, around the marks in it
             past = self._past(x)
             if past > x:
-                w.pieces.append((x, -past))
-                x = past
+                x = self._mark(w, x, past)
                 continue
             stop = self._next_held(x, close)
             w.add(x, stop)
@@ -979,10 +1032,11 @@ class Shell:
             a = m.end()
         self.emit(a, b, got[2])
 
-    def stop(self, k: int, assigns: bool) -> Optional[int]:
+    def stop(self, k: int, assigns: bool, flag: bool = False) -> Optional[int]:
         """Where a value whose key starts at ``k`` ends at the latest: with
         the word holding it when it is a command line's (``assigns``: a
-        `NAME=value` there is one word, R12), else with the string it is in;
+        `NAME=value` there is one word, R12) or a flag, else with the string it
+        is in;
         None when nothing bounds it."""
         f = self.frames[-1] if self.frames else None
         if f is None:
@@ -994,6 +1048,8 @@ class Shell:
             f.word = self._word(f)
         if f.word is None or not f.word.start <= k < f.word.end:
             return string
+        if flag:
+            return f.word.end
         judge = f.judge
         if judge.known is None:
             judge.known = self._leads(f)

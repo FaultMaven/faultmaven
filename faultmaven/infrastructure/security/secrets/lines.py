@@ -29,7 +29,8 @@ A line is read for every ``key<sep>value`` pair on it, not only the first:
   first of: the next ``key<sep>`` after its first character, a blank and
   ``#``, a blocked byte, the close of a ``[`` or ``{`` the line opened before
   the value, or the line end, less trailing blanks, ``,`` and ``;``. A
-  bracket the line did not open before it, or a quote, changes nothing;
+  bracket the line did not open before it, or a quote, changes nothing, but
+  no key inside a string or a reference that opens the value ends it;
 - a value empty at the line end is read on the next line (``_next``): when
   that line is more indented after its prefix (the value of its first pair,
   when it opens a nested mapping), or is one bare word;
@@ -102,7 +103,7 @@ KEYSEP = re.compile(
     rf"(?P<q>\\\"[^\"\\\n]++\\\"|\"[^\"\n]++\"|'[^'\n]++')"
     rf"|(?<![{_KEY_CHARS}\]])(?P<k>[{_KEY_CHARS}]++(?:{_SUBSCRIPT}|#\d{{1,9}}+)?)"
     r")"
-    rf"[ \t]*+(?P<sep>:=|=>|=(?!=(?:[\s=]|$)|[~>])|:(?=[ \t]|$|[^/:\\\d\s?]|{_DIGIT_VALUE}))"
+    rf"[ \t]*+(?P<sep>:=|=>|=(?!=(?:[\s=]|$)|[~>])|(?<![ \t])=(?=~)|:(?=[ \t]|$|[^/:\\\d\s?]|{_DIGIT_VALUE}))"
 )
 #: A plain key right after a written mark: a mark ends a word, whatever its
 #: last character (``KEYSEP`` refuses a key glued after a `]`).
@@ -130,6 +131,10 @@ _QUOTED = {
     "`": re.compile(r"`[^`\n]*+`"),
 }
 _ESCAPED_QUOTED = re.compile(r'\\"(?:[^"\\\n]|\\[^"\n])*+\\"')
+#: What a string inside another, both quoted alike, starts with.
+_NESTED = re.compile(r"[\w$!@#%^*~\[{\\\-]")
+#: The shapes whose span is a URL's password (``shapes.py``).
+URL_TYPES = frozenset(("DATABASE_URL", "CREDENTIAL_URL"))
 #: A run of one quote, and what stands before one that opens a string.
 _QUOTE_RUN = re.compile(r"""(["'])\1*+""")
 _STRING_START = frozenset(" \t=:([{,;|&\"'`")
@@ -379,6 +384,15 @@ _ITEM = re.compile(
     r"""([ \t]*+(?:-[ \t]++(?=[^"'])|(?:-[ \t]++)?(?=["'])))"""
     r"""("(?:[^"\\\n]|\\.)*+"|'[^'\n]*+'|[^\s"',\[{#][^\s,]*+)(?:[ \t]*+,)?[ \t\r]*+$"""
 )
+
+
+def _string_at(text: str, v: int, b: int) -> Optional[re.Match]:
+    """The string that opens at ``v`` and closes before ``b``, its quotes
+    included, whatever follows it."""
+    if text.startswith('\\"', v):
+        return _ESCAPED_QUOTED.match(text, v, b)
+    regex = _QUOTED.get(text[v])
+    return regex.match(text, v, b) if regex is not None else None
 
 
 class _Pairs(list):
@@ -922,6 +936,7 @@ class Lines:
             if _CLAUSE_LEAD.match(text, a, b) is not None:
                 read = a, self._sql_before(a, b)
         file_flag = text.find(_FILE_FLAG, a, b) >= 0
+        passwords = self._url_passwords(a, b)
         leads: Optional[bool] = None  # it may be a command line; asked once
         if shell is not None:
             self._lists(a, b)
@@ -948,6 +963,8 @@ class Lines:
             if p.key == VERDICT and text[p.value_start - 1 : p.value_start] in " \t":
                 if text.find(":", p.key_start, p.value_start) >= 0:
                     continue  # a test runner's `PASS: test_login`
+            if p.value_start in passwords:
+                continue  # `https://x-access-token:…@h`: a URL's user
             if p.key == "xmlns":
                 continue  # `<ns:password xmlns:ns="…">` is one tag
             if p.sep == ":" and _FLAG_SAID.search(text, max(lo, start - 16), start):
@@ -977,16 +994,17 @@ class Lines:
                             info = None
             if info is not None and p.value_start not in judged:
                 judged.add(p.value_start)  # a YAML key and its last pair
-                stop = b
+                stop, flag = b, False
                 if p.sep in ("=", ":="):
+                    flag = self._is_flag(p, lo, a)
                     if leads is None:
                         leads = shell is None and commands.may_lead(text, a, b)
-                    if shell is None and leads:
+                    if shell is None and (leads or flag):
                         shell = self._shell_for(a, b, True)
                         shell.hold(self._shaped_spans(a, b))
                         shell.advance(start, b)
                 if shell is not None:
-                    word = shell.stop(start, p.sep in ("=", ":="))
+                    word = shell.stop(start, p.sep in ("=", ":="), flag)
                     if word is not None and p.value_start < word <= b:
                         stop = word
                 read = self._value(p, info, key_starts, lo, stop, limit)
@@ -1006,6 +1024,18 @@ class Lines:
             self._setter(a, b)
 
     # -- commands
+    def _is_flag(self, p: _Pair, lo: int, a: int) -> bool:
+        """Whether ``p`` is a flag after a word: `--password=x` and
+        `-Ddb.password=x` are one word of a command, whatever starts the line
+        (R12). One that opens its line, item or string may be an argument
+        written whole, its blanks included (`- --password=my pass`)."""
+        text, k = self.text, p.key_start
+        if text[k] != "-" or p.value_start != k + len(p.key) + len(p.sep):
+            return False
+        if k <= a or text[k - 1] not in " \t":
+            return False
+        return bool(text[lo:k].strip(" \t-")) or commands.continues(text, a)
+
     def _shell_for(
         self, a: int, b: int, asked: bool = False
     ) -> Optional[commands.Shell]:
@@ -1043,6 +1073,16 @@ class Lines:
             if self.text[s:e].strip():
                 self.spans.append((s, e, kind))
         self._argued = a, b
+
+    def _url_passwords(self, a: int, b: int) -> set[int]:
+        """Where the passwords of the URLs on the line start."""
+        if self.text.find("/", a, b) < 0:
+            return set()
+        return {
+            span[0]
+            for span in (*self._since(2, self.before, a), *self.beside)
+            if span[0] < b and span[3] in URL_TYPES
+        }
 
     def _shaped_spans(self, a: int, b: int) -> list[tuple[int, int]]:
         """The shapes' spans the pass found that meet ``[a, b)``."""
@@ -1414,7 +1454,14 @@ class Lines:
         text = self.text
         if v >= b:
             return None  # `name=` at the end of the text
-        if key_start > 0 and (quote := self._string_of(key_start)):
+        quote = self._string_of(key_start) if key_start > 0 else ""
+        if quote and text.startswith(quote, v) and _NESTED.match(text, v + 1, b):
+            # `msg="password="x9" was refused"`: a string in it, its quotes
+            # not escaped. `"password=" + x` closes there.
+            inner = _string_at(text, v, b)
+            if inner is not None and _FOLLOW.match(text, inner.end(), b):
+                return v + 1, inner.end() - 1
+        elif quote:
             # The pair stands in a string (`echo "TOKEN=…" >> f`): its value
             # never crosses the quote that closes it (R1).
             # A quote a value read before holds opens none, as on pass 2.
@@ -1464,9 +1511,12 @@ class Lines:
                 )  # a value inside a YAML key ends with it
         # A reference opening the value is one unit: no key inside it ends
         # the value (`$(vault kv get -field=password …)`).
+        # Nor does one inside a string that opens it (`"x9=="+salt`).
         unit = v
         if text[v] in _UNIT_FIRST:
             unit = self._unit_end(v, b)
+        elif text[v] in "\"'`\\" and (string := _string_at(text, v, b)):
+            unit = string.end()
         j = bisect.bisect_right(key_starts, v if unit == v else max(v, unit - 1))
         if j < len(key_starts):
             end = min(end, key_starts[j])
@@ -1529,13 +1579,8 @@ class Lines:
 
     def _quoted(self, v: int, b: int) -> Optional[tuple[int, int]]:
         text = self.text
-        if text.startswith('\\"', v):
-            m = _ESCAPED_QUOTED.match(text, v, b)
-            inner = 2
-        else:
-            regex = _QUOTED.get(text[v])
-            m = regex.match(text, v, b) if regex is not None else None
-            inner = 1
+        m = _string_at(text, v, b)
+        inner = 2 if text.startswith('\\"', v) else 1
         if m is None:
             return None
         after = m.end()
@@ -1596,7 +1641,7 @@ class Lines:
             nlo = na + _prefix(text, na, nb)
             lead = _LEAD.match(text, nlo, nb).end()  # type: ignore[union-attr]
             bare = _BARE.match(text, nlo, nb) is not None
-            pair = KEYSEP.search(text, lead, nb) if lead < nb else None
+            pair = self._first_pair(lead, nb) if lead < nb else None
             self._next_line = (b, na, nb, nlo, lead, bare, pair)
         _, na, nb, nlo, lead, bare, pair = self._next_line
         if lead >= nb or text[lead] in "\r#":
@@ -1614,10 +1659,10 @@ class Lines:
             return
         if pair is not None and not deeper:
             return  # a line of its own pairs
-        if pair is not None and pair.start() == lead and pair.group("sep") != "=":
+        if pair is not None and pair[0] == lead and pair[2] != "=":
             # A nested mapping's first line: its value is the secret's, its
             # key and separator are not (`password:\n  tok: V`).
-            lead = pair.end()
+            lead = pair[1]
             while lead < nb and text[lead] in " \t":
                 lead += 1
             if lead >= nb:
@@ -1634,6 +1679,25 @@ class Lines:
         a, e = quoted if quoted is not None else (lead, end)
         if e > a:
             ahead._judged(a, e, info)
+
+    def _first_pair(self, a: int, b: int) -> Optional[tuple[int, int, str]]:
+        """The first key and separator on ``[a, b)``: where the key starts,
+        where the separator ends, and the separator. A mark ends a key (S-L2):
+        a prompt's `root@<mark>:~#` is one, as `root@10.0.0.5:~#` was."""
+        text = self.text
+        m = KEYSEP.search(text, a, b)
+        first = None if m is None else (m.start(), m.end(), m.group("sep"))
+        starts, atoms = self.marks.starts, self.marks.blocked
+        i = bisect.bisect_left(starts, a)
+        while i < len(starts) and starts[i] < (b if first is None else first[0]):
+            x, y = atoms[i]
+            i += 1
+            m = _MARK_SEP.match(text, y, b)
+            if m is not None:
+                while x > a and _is_key_char(text[x - 1]):
+                    x -= 1
+                return x, m.end(), m.group("sep")
+        return first
 
     def _below(self, na: int, limit: int):
         """The lines from ``na`` on, each as ``(start, end, start after its

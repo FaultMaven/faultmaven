@@ -5,7 +5,9 @@ make some thirty times dearer than an ordinary one. A caller that must answer
 in time gives a deadline too. A Python thread cannot be stopped from outside,
 so the readers ask here, once a record and once in each step of a loop one
 record can keep busy: a value of a list, a word of a command, a parse event.
-Past it the call reads no more and withholds the whole text.
+Past it the call reads no more and withholds the whole text. The steps that
+look at the whole text once (its marks, its triggers, the withholding itself)
+do not ask: a call returns late by some 0.3 s for each MB.
 
 The limit is the call's own context's, so no reader hands it on, and calls on
 other threads do not see it.

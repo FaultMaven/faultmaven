@@ -30,6 +30,16 @@ PASSED_B3 = rowset.ROWS_DIR / "passed_b3.txt"
 #: tagged out of it shows here.
 GATE = frozenset(
     {
+        # From B5's holistic review: the line reader's.
+        "b5-rev-nested-1",
+        "b5-rev-nested-2",
+        "b5-rev-nested-3",
+        "b5-rev-nested-4",
+        "b5-rev-quote-1",
+        "b5-rev-quote-2",
+        "b5-rev-quote-3",
+        "b5-rev-tilde-1",
+        "b5-rev-tilde-2",
         "b5-p1-1",
         "b5-p1-2",
         "b5-p2-1",
