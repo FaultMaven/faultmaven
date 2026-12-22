@@ -53,7 +53,14 @@ from dataclasses import dataclass
 from itertools import accumulate
 from typing import Optional
 
-from faultmaven.infrastructure.security.secrets import keys, lines, marks, structure
+from faultmaven.infrastructure.security.secrets import (
+    clock,
+    commands,
+    keys,
+    lines,
+    marks,
+    structure,
+)
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 
@@ -62,7 +69,7 @@ from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 LINE = Shape(
     "LINE",
     re.compile("(?!)"),
-    keys.TRIGGER_WORDS + lines.EXTRA_TRIGGERS,
+    keys.TRIGGER_WORDS + lines.EXTRA_TRIGGERS + commands.TRIGGERS,
     window="line",
 )
 #: Every shape reader, in priority order; a pass reads a record with these,
@@ -77,18 +84,21 @@ _BLOCK_START = "-----begin"
 #: in at most seven productive rounds.
 SETTLE_ROUNDS = 8
 #: What a text's atom-free characters are charged, by what stands in it. Each
-#: count is of places a literal starts, so writing a mark over any stretch only
-#: lowers it. The weights (tenths of a microsecond, about) are the cover, fitted
-#: over ``bounds.py``'s shapes and ``large.py``'s texts, that keeps both sides
-#: closest: a hostile shape's time per unit charged to the realistic texts', and
-#: each realistic class's to their median (``bounds.py --per-step`` holds both).
-CHAR_WEIGHT = 1
-LINE_WEIGHT = 4
-COMMA_WEIGHT = 5
-EQUALS_WEIGHT = 6
-COLON_WEIGHT = 25
-BRACKET_WEIGHT = 100
-TRIGGER_WEIGHT = 150
+#: count is of places a literal (or a word) starts, so writing a mark over any
+#: stretch only lowers it. The weights are the cover, fitted over ``bounds.py``'s
+#: shapes and ``large.py``'s texts, that keeps both sides closest: a hostile
+#: shape's time per unit charged to the realistic texts', and each realistic
+#: class's to their median (``bounds.py --per-step`` holds both).
+CHAR_WEIGHT = 2
+COMMA_WEIGHT = 12
+QUOTE_WEIGHT = 16  # a `"`
+WORD_WEIGHT = 18  # a blank, then a word
+COLON_WEIGHT = 45
+DASH_WEIGHT = 55  # one that opens a word: a flag, a list's item
+BRACKET_WEIGHT = 65
+CLIENT_WEIGHT = 65  # a word that names a client; its words are charged too
+DOLLAR_WEIGHT = 100
+TRIGGER_WEIGHT = 320
 #: The whole-call cap: four times the charge of the largest realistic text in
 #: the acceptance set (``large.py``, 1 MB), re-derived at each build stage as
 #: readers are added and fixed at B5 (plan 7 §3 BD).
@@ -96,7 +106,7 @@ TRIGGER_WEIGHT = 150
 #: about four times the slowest realistic megabyte's; a hostile text's at the
 #: ``--per-step`` ceiling times that (the seconds are printed there). Marks are
 #: charged nothing: text that is all marks is bounded by the caller's size limit.
-CAP = 25_902_724
+CAP = 66_094_116
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,24 +204,38 @@ def _weigh(text: str) -> int:
     low = keys.lower(text)
     return (
         CHAR_WEIGHT * len(text)
-        + LINE_WEIGHT * text.count("\n")
         + COMMA_WEIGHT * text.count(",")
-        + EQUALS_WEIGHT * text.count("=")
+        + QUOTE_WEIGHT * text.count('"')
+        + WORD_WEIGHT * len(_WORD_START.findall(text))
+        + DASH_WEIGHT * sum(map(text.count, _DASHES))
         + COLON_WEIGHT * text.count(":")
         + BRACKET_WEIGHT * (text.count("[") + text.count("{"))
+        + CLIENT_WEIGHT * sum(map(low.count, _CLIENT_WORDS))
+        + DOLLAR_WEIGHT * text.count("$")
         + TRIGGER_WEIGHT * sum(map(low.count, _WEIGHED_WORDS))
     )
 
 
 #: The trigger words a charge counts: those no other one holds.
-_WEIGHED_WORDS = tuple(
+_COUNTED = tuple(
     w for w in LINE.trigger if not any(o != w and o in w for o in LINE.trigger)
 )
+_CLIENT_WORDS = tuple(w for w in _COUNTED if w in commands.TRIGGERS)
+_WEIGHED_WORDS = tuple(w for w in _COUNTED if w not in commands.TRIGGERS)
+#: Where a word starts after a blank; an atom (shown as NULs) is none.
+_WORD_START = re.compile(r"[ \t](?=[^\s\0])")
+_DASHES = (" -", '"-', "'-")
+
+
+def _nulless(text: str) -> str:
+    """``text``, its own NULs shown as another control character: a NUL shows
+    an atom's character (``_withheld_from``)."""
+    return text.replace("\0", "\1")
 
 
 def steps(text: str) -> int:
     """What a call on ``text`` is charged."""
-    found = marks.atoms(text)
+    found, text = marks.atoms(text), _nulless(text)
     return sum(_weigh(text[a:b]) for a, b in marks.runs(found, 0, len(text)))
 
 
@@ -222,19 +246,19 @@ def _withheld_from(text: str, atoms: list[tuple[int, int]], cap: int) -> int:
     crosses a line break, so the record is found by halves split at a line
     break, each half weighed once: about twice the text, however many records
     it has."""
+    text = _nulless(text)
     if _weigh(text) <= cap:
         return len(text)  # the atoms charged too: at most this
     if not atoms:
         stood, weigh = text, _weigh
     else:
         # An atom is charged nothing: each of its characters is shown as a
-        # NUL, whose weight is taken off again (one of the text's own is a
-        # blank here, which weighs the same).
-        shown, parts, at = text.replace("\0", " "), [], 0
+        # NUL, whose weight is taken off again.
+        parts, at = [], 0
         for a, b in atoms:
-            parts += [shown[at:a], "\0" * (b - a)]
+            parts += [text[at:a], "\0" * (b - a)]
             at = b
-        stood = "".join(parts) + shown[at:]
+        stood = "".join(parts) + text[at:]
 
         def weigh(part: str) -> int:
             return _weigh(part) - CHAR_WEIGHT * part.count("\0")
@@ -287,6 +311,7 @@ class _Pass:
         self.atoms = atoms
         self.index = marks.AtomIndex(atoms)
         self.records = _records(text)
+        clock.check()
         self.starts = [a for a, _ in self.records]
         self.upto = len(text) if upto is None else upto
         self.found: list[tuple[int, int, int, str]] = []
@@ -299,6 +324,7 @@ class _Pass:
             self._structure()
         self.lines = lines.Lines(self.view, self.blocked, atoms, self.memo)
         self.lines.before = self.found
+        self.lines.upto = self.upto
         self._read()
 
     def _read(self) -> None:
@@ -311,7 +337,10 @@ class _Pass:
         line_only = len(self.readers) - 1  # the line reader's priority
         n_regional, found = len(regional), self.found
         triggered = self._triggered(0, self.upto)
+        if commands.JOIN.search(self.view) is not None:
+            self._joined(triggered)
         for r in sorted(triggered):
+            clock.check()
             hits = triggered[r]
             start, end = records[r]
             if carry:
@@ -378,6 +407,23 @@ class _Pass:
             if not settled:
                 self.unsettled.append(r)
 
+    def _joined(self, triggered: dict[int, list]) -> None:
+        """The line reader reads every record of a command line continued
+        over records when it reads one: its words go on from one to the next."""
+        line, view = len(self.readers) - 1, self.view
+        on = commands.continues
+        for r in sorted(r for r, hits in triggered.items() if hits[-1][0] == line):
+            for step in (-1, 1):
+                k = r
+                while on(view, self.records[k][0] if step < 0 else self.records[k][1]):
+                    k += step
+                    if k >= len(self.records) or self.records[k][0] >= self.upto:
+                        break
+                    hits = triggered.setdefault(k, [])
+                    if hits and hits[-1][0] == line:
+                        break  # read, and those past it by its own turn
+                    hits.append((line, []))
+
     def _structure(self) -> None:
         """Find and read the regions (``structure``): their spans, and the
         bytes they own, which the line reader does not read."""
@@ -390,6 +436,7 @@ class _Pass:
             self._flat,
             _shaped,
         )
+        clock.check()
         regions.read(self.upto)
         last = len(self.readers)
         self.regional = sorted((a, -b, last, kind) for a, b, kind in regions.found)
@@ -474,7 +521,7 @@ class _Pass:
             )
             gaps = _minus(runs, cover)
             new = []
-            for a, b in gaps:
+            for a, b in clock.each(gaps):
                 if (a, b) in seen:
                     continue
                 seen.add((a, b))
@@ -484,7 +531,7 @@ class _Pass:
                     reader = self.readers[priority]
                     piece = text[a:b] if piece is None else piece
                     group = "secret" if reader.span == "secret" else 0
-                    for m in reader.regex.finditer(piece):
+                    for m in clock.each(reader.regex.finditer(piece)):
                         s, e = m.span(group)
                         if s < e:
                             new.append((a + s, -(a + e), priority, reader.type))
@@ -600,11 +647,46 @@ def _tail(
     if since >= len(text):
         return []
     if not (atoms and atoms[-1][1] > since):
-        return [(*m.span(1), "WITHHELD") for m in _CONTENT.finditer(text, since)]
+        lines = clock.each(_CONTENT.finditer(text, since))
+        return [(*m.span(1), "WITHHELD") for m in lines]
     out = []
-    for a, b in _records(text[since:]):
+    for a, b in clock.each(_records(text[since:])):
         out.extend(_withheld(text, atoms, since + a, since + b))
     return out
+
+
+def _split(
+    text: str, found: list[tuple[int, int, int, str]]
+) -> list[tuple[int, int, int, str]]:
+    """``found`` with each keyed or command value cut around the shapes in
+    it, so equal secrets are marked alike wherever they stand: every piece
+    left is a span of its own, less the blanks and the brackets facing a
+    shape, unless nothing else is in it. A withheld record is never cut."""
+    shapes = _merged((a, -nb) for a, nb, p, _ in found if p < len(READERS))
+    if not shapes:
+        return found
+    starts = [a for a, _ in shapes]
+    values = [f for f in found if f[2] >= len(READERS) and f[3] != "WITHHELD"]
+    out = [f for f in found if f[2] < len(READERS) or f[3] == "WITHHELD"]
+    for span in _union(values):
+        i = max(bisect.bisect_right(starts, span.start) - 1, 0)
+        j = bisect.bisect_left(starts, span.end)
+        for a, b in _minus([(span.start, span.end)], shapes[i:j]):
+            if a > span.start:
+                a += len(m.group()) if (m := _AFTER_SHAPE.match(text, a, b)) else 0
+            if b < span.end:
+                while b > a and text[b - 1] in _BEFORE_SHAPE:
+                    b -= 1
+            whole = (a, b) == (span.start, span.end)
+            if a < b and (whole or _EMPTY_PIECE.fullmatch(text, a, b) is None):
+                out.append((a, -b, len(READERS), span.type))
+    return out
+
+
+_AFTER_SHAPE = re.compile(r"[\s)\]}>]++")
+_BEFORE_SHAPE = frozenset(" \t\r\n([{<")
+#: What stands between two shapes and hides nothing (``values.after_mark``).
+_EMPTY_PIECE = re.compile(r"[\s()\[\]{}<>,;]*+")
 
 
 def _union(found: list[tuple[int, int, int, str]]) -> list[Span]:
@@ -620,11 +702,24 @@ def _union(found: list[tuple[int, int, int, str]]) -> list[Span]:
     return spans
 
 
-def find_secrets(text: str, cap: int = CAP) -> list[Span]:
-    """Every credential and network-identifier span in ``text``, in order."""
+def find_secrets(
+    text: str, cap: int = CAP, deadline: Optional[float] = None
+) -> list[Span]:
+    """Every credential and network-identifier span in ``text``, in order.
+    Past ``deadline`` (``time.monotonic``'s) the text is withheld whole, in one
+    span; a second pass over that finds nothing."""
+    try:
+        with clock.until(deadline):
+            return _found(text, cap)
+    except clock.Expired:
+        return [Span(*w) for w in _withheld(text, marks.atoms(text), 0, len(text))]
+
+
+def _found(text: str, cap: int) -> list[Span]:
     atoms = marks.atoms(text)
     upto = _withheld_from(text, atoms, cap)
     tail = _tail(text, atoms, upto)
+    clock.check()
     if tail:
         atoms = _merged(atoms + [(a, b) for a, b, _ in tail])
     one = _Pass(text, atoms, upto=upto)
@@ -636,7 +731,7 @@ def find_secrets(text: str, cap: int = CAP) -> list[Span]:
             (a, -b, last, kind)
             for a, b, kind in _withheld(text, atoms, *one.records[r])
         ]
-    return _union(found)
+    return _union(_split(text, found))
 
 
 def reached_cap(text: str) -> bool:

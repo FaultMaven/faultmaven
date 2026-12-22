@@ -1,0 +1,998 @@
+"""The command-line reader (plan 7 §3 AV): the secrets a command is given as
+words, which no ``key<sep>value`` pair names (``mysql -pX``, ``--password X``,
+``curl -u user:X``, ``vault login X``).
+
+One table (``CLIENTS``), one judge (``Judge``) and two callers that hand it
+words: ``Shell`` lexes a line, ``Lines._lists`` and ``structure._Walker`` give
+it the elements of a list (``["mysql", "-pX"]``).
+
+- A client is a word's basename, lower case (any case with ``.exe``), quoted
+  or not, or the value of a ``NAME=``; never a word it is only a part of
+  (``root@mysql``, ``--name=mysql``, ``mysql-client``, ``image:mysql``). It is
+  read wherever it stands, prose included, and its flags until the command
+  ends or another client follows.
+- Fail closed (R12): `the mysql -purge option` is read. Only a command whose
+  own arguments they are keeps the words after it from being a client's:
+  ``ls``, ``cp``, ``nmap``, ``kubectl`` (up to ``--`` or an ``exec`` target), ``ssh`` (its host),
+  and ``docker run``/``create``, whose ``-p`` with a port is a port.
+- A value is one word, judged by ``values.exempt`` as a keyed value is (R4);
+  one that starts with a written mark is that mark (R13).
+
+Words (``Shell``): one forward scan of a logical line (a line, and the next
+while it ends in a ``\\``), one word at a time, in step with the line reader's
+pairs: a word a pair's key stands in is judged before the pair is read, and
+the words after a pair's value start where it ends, so a byte is the first
+value's that holds it. A mark, a value read before and a region's bytes are
+each one word character, as the mark written over them is on the next pass.
+
+- A word ends at a blank; a command at ``;``, ``|``, ``&``, the end of its
+  string or of its ``$(…)``.
+- A quote opens a string where no letter or digit stands before it, and one
+  before what may follow a value closes it; in a flag (`-pa'b c'd`) quotes
+  pair as a shell pairs them. A quote nothing closes is a character.
+- A string that holds a blank, and a ``$(…)`` or back-quoted run, is a command
+  line of its own, read when the word is no value. Each is entered once.
+"""
+
+from __future__ import annotations
+
+import bisect
+import re
+from typing import TYPE_CHECKING, Callable, Iterable, Optional
+
+from faultmaven.infrastructure.security.secrets import clock, keys, values
+from faultmaven.infrastructure.security.secrets.keys import key_info
+
+if TYPE_CHECKING:
+    from faultmaven.infrastructure.security.secrets.lines import Lines
+
+#: How a flag gives its secret: glued to it only (``-pX``; ``-p X`` asks),
+#: glued or in the next word, or in a part of that word.
+GLUED, SPACED, USER_PASS, USER_PERCENT = "glued", "spaced", "user:pass", "user%pass"
+#: The next word, after a flag of any command's: none a sentence goes on with.
+SAID = "said"
+_CURL = {
+    "-u": USER_PASS,
+    "--user": USER_PASS,
+    "-U": USER_PASS,
+    "--proxy-user": USER_PASS,
+}
+#: Each client's flags. A flag is case-sensitive; a long one takes ``=X`` too.
+CLIENTS: dict[str, dict[str, str]] = {
+    "redis-cli": {"-a": SPACED},
+    "sshpass": {"-p": SPACED},
+    **dict.fromkeys(
+        ("ldapsearch", "ldapadd", "ldapmodify", "ldapdelete", "ldappasswd")
+        + ("ldapwhoami",),
+        {"-w": SPACED},
+    ),
+    **dict.fromkeys(
+        ("mongo", "mongosh", "mongodump", "mongorestore", "mongoexport")
+        + ("mongoimport",),
+        {"-p": SPACED},
+    ),
+    "curl": _CURL,
+    "smbclient": {"-U": USER_PERCENT},
+    "rpcclient": {"-U": USER_PERCENT},
+    "rabbitmqctl": {},
+    "htpasswd": {},
+    "vault": {},
+}
+_MYSQL = re.compile(
+    r"mysql(?:dump|admin|import|check|show|slap|pump|binlog|sh|_upgrade)?"
+    r"|mariadb(?:-(?:dump|admin|import|check|show|slap|binlog|upgrade))?"
+)
+_MYSQL_FLAGS = {"-p": GLUED}
+#: The clients whose ``login`` takes ``-p X``.
+_REGISTRIES = frozenset(("docker", "podman", "helm", "oras"))
+_LOGIN_FLAGS = {"-p": SPACED}
+#: A subcommand, by client, and which word after it is the secret.
+_POSITIONAL = {
+    ("rabbitmqctl", "add_user"): 2,
+    ("rabbitmqctl", "change_password"): 2,
+    ("rabbitmqctl", "authenticate_user"): 2,
+    ("vault", "login"): 1,
+}
+#: The commands whose own arguments a client's name and flags are.
+_OWNERS = frozenset(("ls", "cp", "nmap", "kubectl", "ssh"))
+#: The first words that make a line a command line (``Shell.stop``), besides
+#: the clients and the owners. After those of ``_BEFORE`` a command starts.
+_BEFORE = frozenset(("sudo", "env", "exec", "nohup", "time"))
+_KNOWN = _BEFORE | _OWNERS | _REGISTRIES | {"export", "psql"}
+#: The words that name a client in a text: what the engine's record walk and
+#: the readers' gates look for (``sshpass``, ``htpasswd`` and ``AUTH`` hold a
+#: word of the key rule's).
+TRIGGERS = (
+    "mysql",
+    "mariadb",
+    "redis-cli",
+    "ldap",
+    "mongo",
+    "curl",
+    "smbclient",
+    "rpcclient",
+    "rabbitmqctl",
+    "vault",
+    "login",
+    "stats auth",
+)
+_NAMED = TRIGGERS + ("htpasswd", "sshpass")
+_NAMES = "|".join([_MYSQL.pattern, "stats auth", *map(re.escape, CLIENTS)])
+#: A client's name as a whole word, in a lower-cased line.
+_CLIENT = re.compile(rf"(?<![A-Za-z_.\-])(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])")
+_REGISTRY = re.compile(rf"(?<![\w.\-])(?:{'|'.join(sorted(_REGISTRIES))})(?![\w.\-])")
+_AUTH = re.compile(r"(?<![\w.\-])AUTH(?=[\"']?[ \t,\\])|\"(?i:auth)\" \"")
+#: Where a flag can stand: tried before ``_FLAG``.
+_DASHES = ("--", " -", '"-', "'-", "\t-")
+#: A flag the key rule may read, and what must follow it to give a word.
+_FLAG = re.compile(
+    r"-(?:(?<![\w\-]-)-?|-(?<=\w--))[A-Za-z][\w\-]*+(?=[\"']?(?:[ \t\r\n,\\]|$))"
+)
+#: A word after a flag that a sentence about the flag goes on with (`the
+#: --password flag is deprecated`, `--token expired`): no value.
+_SAID = frozenset(
+    "flag option argument parameter value expired required missing "
+    "is was are has and or to in on for from with not if when".split()
+)
+#: What may make the line a command line.
+_FIRST = re.compile(
+    rf"(?<![\w.\-])(?:{'|'.join(sorted(_KNOWN))}|{_NAMES})(?![\w./:@\-])"
+    r"|(?<![^\s;&|(\"'`=])(?:\.{1,2}|~)?/[\w.]",
+)
+#: A flag naming no secret though its words do: it asks for one, or turns one
+#: off (``ask-``, ``no-``), or says where one is read from.
+_NO_VALUE = re.compile(r"(?:ask|no|skip)-|.*-(?:stdin|prompt|process)$", re.IGNORECASE)
+_FLAG_NAME = re.compile(r"-{1,2}[A-Za-z][\w\-]*+")
+_PORTS = re.compile(r"(?:\[[\da-f:]*\]:)?[\d.:\-]*\d(?:/(?:tcp|udp|sctp))?")
+#: ssh's options that take a word.
+_SSH_TAKES = re.compile(r"-[A-Za-z]*[bcDEeFIiJLlmOopQRSWw]")
+#: What may stand before a line's command: a prompt, a cron field, a list
+#: item's dash, a trace's `+`, a Dockerfile's word.
+_LEADING = re.compile(
+    r"[$#%>+@\-]++|(?:[^\s]*+(?<=[$#%>])|\[[^\s]*@[^\s]*+)|[\d*][\d*,/\-]*+|@[a-z]+"
+    r"|RUN|CMD|ENTRYPOINT"
+)
+#: A path that starts a line is a command, unless it names a place in a text
+#: (`/etc/x:12:`, `/etc/x:`).
+_PATH = re.compile(r"(?:\.{1,2}|~)?/(?:(?!:\d+:)[^\s:]|:(?!$))++")
+_ASSIGN = re.compile(r"[^\s\"'=\-][^\s\"'=]*+=")
+#: A word that is no password in `redis AUTH failed`: letters of one case.
+_WORDLIKE = re.compile(r"[A-Za-z]?[a-z]*+[.,:;)]*+|[A-Z]++[.,:;)]*+")
+#: A mark, in a word's content.
+MARK = "\0"
+_MARKED = re.compile(r"\0|[^\0]++")
+
+
+def named(text: str, low: str, a: int, b: int) -> bool:
+    """Whether the line names a client (``low``: the text lower-cased)."""
+    for w in _NAMED:
+        if low.find(w, a, b) >= 0:
+            break
+    else:
+        w = ""
+    if w:
+        if _CLIENT.search(low, a, b) is not None:
+            return True
+        if low.find("login", a, b) >= 0 and _REGISTRY.search(low, a, b) is not None:
+            return True
+    if text.find("AUTH", a, b) < 0 and text.find('"auth" "', a, b) < 0:
+        return False
+    return _AUTH.search(text, a, b) is not None
+
+
+def flagged(text: str, a: int, b: int) -> bool:
+    """Whether the line holds a flag that names a secret and ends a word."""
+    if not (text.startswith("-", a) or any(text.find(d, a, b) >= 0 for d in _DASHES)):
+        return False
+    return any(flag_info(m.group()) is not None for m in _FLAG.finditer(text, a, b))
+
+
+def flag_info(flag: str) -> Optional[keys.Key]:
+    """What ``flag`` names when the word after it is a secret."""
+    name = flag.lstrip("-")
+    return None if _NO_VALUE.match(name) else key_info(name)
+
+
+def may_lead(text: str, a: int, b: int) -> bool:
+    """Whether the line may hold a command line's first word."""
+    return _FIRST.search(text, a, b) is not None
+
+
+class Word:
+    """One word: its raw extent, and its content as pieces of the text in
+    order, ``(start, end)``, or a mark (``end`` < 0: it ends at ``-end``)."""
+
+    __slots__ = (
+        "text",
+        "start",
+        "end",
+        "pieces",
+        "inner",
+        "strings",
+        "quoted",
+        "judged",
+        "_lead",
+        "_content",
+        "_at",
+    )
+
+    def __init__(self, text: str, start: int) -> None:
+        self.text = text
+        self.start = self.end = start
+        self.pieces: list[tuple[int, int]] = []
+        #: The command lines in it: ``(start, end, in an escaped string)``.
+        self.inner: list[tuple[int, int, bool]] = []
+        #: Its quoted parts: where the opening quote, the content, the closing
+        #: quote and what follows it start.
+        self.strings: list[tuple[int, int, int, int]] = []
+        self.quoted = text[start : start + 1] in ('"', "'")
+        self.judged = False  # no value, given the words before it
+        self._lead: Optional[str] = None
+        self._content: Optional[str] = None
+        self._at: list[int] = []
+
+    def add(self, a: int, b: int) -> None:
+        if self.pieces and self.pieces[-1][1] == a:
+            a = self.pieces.pop()[0]
+        self.pieces.append((a, b))
+
+    @property
+    def lead(self) -> str:
+        """The first piece that is no mark, less an unpaired quote: a name or
+        a flag right after a mark is one, as at a word's start."""
+        if self._lead is None:
+            for a, b in self.pieces:
+                if b >= 0:
+                    self._lead = self.text[a:b].lstrip("\"'`")
+                    return self._lead
+            return ""  # nothing yet: it may still be read
+        return self._lead
+
+    @property
+    def marked(self) -> bool:
+        """It starts with a mark (or holds nothing)."""
+        return not self.pieces or self.pieces[0][1] < 0
+
+    def content(self) -> str:
+        """The word as the command is given it, each mark one ``MARK``."""
+        if self._content is None:
+            parts: list[str] = []
+            for a, b in self.pieces:
+                parts.append(self.text[a:b] if b >= 0 else MARK)
+                self._at.extend(range(a, b) if b >= 0 else (a,))
+            self._content = "".join(parts)
+        return self._content
+
+    def raw(self, i: int, j: int) -> tuple[int, int]:
+        """The text the characters ``[i, j)`` of the content stand in."""
+        at = self._at
+        if self.strings:
+            a, b = at[i], at[j - 1] + 1
+            # A value holding one of a string's quotes holds both.
+            for opened, x, y, after in self.strings:
+                if x <= a <= y < b:
+                    a = opened
+                elif a <= opened and x <= b <= y:
+                    b = after
+            return a, b
+        # An element's places end with its own end: an escape is several
+        # characters of the text.
+        return at[i], at[j] if len(at) > len(self.content()) else at[j - 1] + 1
+
+
+def argument(content: str, at: list[int]) -> Word:
+    """A list element as a word: ``content``, the place of each character in
+    the text, and of its end, in ``at``."""
+    w = Word(content, 0)
+    w.quoted = True  # no sentence's word
+    for m in _MARKED.finditer(content):
+        a, b = m.span()
+        w.pieces.append((a, -b) if content[a] == MARK else (a, b))
+    w._content, w._at = content, at
+    if content.startswith(MARK):
+        # An element is whole: what a mark opens (`10.0.0.5mysql`) names
+        # nothing, as the text it stands for did not.
+        w._lead = content
+    return w
+
+
+def arguments(
+    text: str,
+    elements: Iterable[tuple[str, list[int]]],
+    runs: Callable[[int, int], list[tuple[int, int]]],
+) -> list[tuple[int, int, str]]:
+    """The secrets among a command's words given as a list's elements;
+    ``runs`` cuts a value around the marks in it."""
+    judge, out = Judge(), []
+    for content, at in elements:
+        clock.check()
+        w = argument(content, at)
+        got = judge.value(w)
+        if got is not None:
+            a, b = w.raw(got[0], got[1])
+            out += [(x, y, got[2]) for x, y in runs(a, b) if text[x:y].strip()]
+        judge.take(w, valued=got is not None)
+    return out
+
+
+#: A value found: the part of the word's content it is, and its type.
+Value = tuple[int, int, str]
+
+
+class Judge:
+    """What the words of one command so far make of the next one."""
+
+    __slots__ = (
+        "first",
+        "known",
+        "client",
+        "flags",
+        "want",
+        "count",
+        "expects",
+        "closed",
+        "target",
+        "ports",
+        "auth",
+        "heard",
+        "said",
+        "skip",
+        "fresh",
+        "parens",
+    )
+
+    def __init__(self) -> None:
+        self.parens = 0  # open `(` of the command's own
+        self.reset()
+
+    def reset(self) -> None:
+        """A command ended."""
+        self.first = True  # its first word is still to come
+        self.known: Optional[bool] = None  # it makes a command line
+        self.client = ""
+        self.flags: dict[str, str] = {}
+        self.want = self.count = 0  # the n-th word from here is the secret
+        self.expects: Optional[tuple[str, str]] = None  # how, type
+        self.closed = False  # an owner's words
+        self.target = ""  # the owner whose target word is still to come
+        self.ports = False  # `docker run`
+        self.auth: Optional[list[Word]] = None  # the words after `AUTH`
+        self.heard = False  # a log's `redis AUTH` stands before the word
+        self.said = ""  # the word before
+        self.skip = False  # the next word is an option's
+        self.fresh = False  # the word before is a client
+
+    # -- values
+    def value(self, w: Word) -> Optional[Value]:
+        """The secret ``w`` holds, given the words before it."""
+        if self.expects is not None:
+            if not w.marked and w.lead.startswith("-"):
+                return None
+            how, kind = self.expects
+            if how == SAID and not w.quoted:
+                if w.content().rstrip(".,;:!?)") in _SAID:
+                    return None
+            return self._part(w, 0, how, kind)
+        lead = w.lead
+        if lead.startswith("-"):
+            if not self.flags or not w.pieces or len(self._flag(lead)) == 0:
+                return None
+            flag = self._flag(lead)
+            content = w.content()
+            i = content.index(flag) + len(flag)
+            if i >= len(content):
+                return None
+            if flag.startswith("--"):
+                if content[i] != "=":
+                    return None
+                i += 1
+            return self._part(w, i, self.flags[flag], "PASSWORD")
+        if self.heard and not _WORDLIKE.fullmatch(w.content()):
+            return self._part(w, 0, SPACED, "PASSWORD")
+        if self.want and self._counts(w) and self.count + 1 == self.want:
+            return self._part(w, 0, SPACED, "PASSWORD")
+        return None
+
+    def _flag(self, lead: str) -> str:
+        """The client's flag ``lead`` starts with, else ""."""
+        if lead.startswith("--"):
+            m = _FLAG_NAME.match(lead)
+            name = m.group() if m is not None else ""
+            return name if name in self.flags else ""
+        return lead[:2] if lead[:2] in self.flags else ""
+
+    def _counts(self, w: Word) -> bool:
+        """Whether a positional word is one of those counted."""
+        if self.skip or w.lead.startswith("-"):
+            return False
+        return not (self.client == "vault" and "=" in w.lead)
+
+    def _part(self, w: Word, i: int, how: str, kind: str) -> Optional[Value]:
+        content = w.content()
+        j = len(content)
+        if how in (USER_PASS, USER_PERCENT):
+            at = content.find(":" if how == USER_PASS else "%", i)
+            if at < 0:
+                return None
+            if at + 1 < j:
+                i = at + 1
+            elif how == USER_PASS:
+                j, kind = at, "API_KEY"  # `curl -u KEY:`
+        while i < j and content[i] in " \t":
+            i += 1
+        while j > i and content[j - 1] in ",;":
+            j -= 1  # as a keyed value's
+        if i >= j or values.after_mark(content[i:j], MARK):
+            return None
+        if values.exempt(content[i:j]):
+            return None
+        if self.ports and _PORTS.fullmatch(content, i, j):
+            return None
+        return i, j, kind
+
+    # -- roles
+    def take(self, w: Word, valued: bool = False) -> None:
+        """Read ``w`` as a word of the command; ``valued``: it held a secret,
+        and is a mark on the next pass."""
+        self.fresh, self.heard, lead = False, False, w.lead
+        if valued:
+            self.expects = None
+            if not lead.startswith("-") or w.pieces[0][1] < 0:
+                self.said, self.first = "", False
+                self.count += 1
+            return
+        if self.auth is not None:
+            self.auth.append(w)
+        if self.expects is not None:
+            self.expects = None
+            if w.marked or not lead.startswith("-"):
+                self.said, self.first = "", False
+                self.count += 1
+                return
+        if self.skip:
+            self.skip = False
+            return
+        if lead.startswith("-"):
+            self._option(w, lead)
+            return
+        name = self._name(w, lead)
+        if self.first and self._starts(w, lead, name):
+            return
+        if self.target:
+            # An owner's target: its host, or what `exec` runs in.
+            self.closed, self.target = False, ""
+            return
+        if self.closed:
+            self._owned(lead)
+            return
+        if self._counts(w):
+            self.count += 1
+        at = lead.rfind("--")
+        if at > 0 and len(w.pieces) == 1 and _FLAG_NAME.fullmatch(lead, at):
+            info = flag_info(lead[at:])  # `me@example.com--password X`
+            self.expects = (SAID, info.type) if info is not None else None
+            return
+        if (lead == "AUTH" and self.client == "redis-cli") or (
+            w.quoted and lead in ("AUTH", "auth")
+        ):
+            self.auth = []  # `redis-cli AUTH X`; a MONITOR's `"AUTH" "X"`
+        elif lead == "AUTH" and self.said == "redis":
+            self.heard = True  # `redis AUTH <password> rejected`
+        elif name:
+            self._client(name)
+        elif lead == "auth" and self.said == "stats":
+            self.expects = USER_PASS, "PASSWORD"  # HAProxy's `stats auth u:p`
+        elif self.client in _REGISTRIES:
+            if lead == "login":
+                self.flags = _LOGIN_FLAGS
+            elif lead in ("run", "create"):
+                self.ports = True
+        elif (self.client, lead) in _POSITIONAL:
+            self.want, self.count = _POSITIONAL[self.client, lead], 0
+        self.said = lead.rstrip(":").lower() if len(lead) < 16 else ""
+
+    def _starts(self, w: Word, lead: str, name: str) -> bool:
+        """The command's first word, or what stands before it: whether the
+        word says nothing more."""
+        if not name and (_LEADING.fullmatch(lead) or lead.endswith(":")):
+            return True
+        if _ASSIGN.match(lead) is not None:
+            return not name
+        if self.known is None:
+            self.known = starts_command(w)
+        if lead in _BEFORE:
+            return True
+        self.first = False
+        if lead in _OWNERS:
+            self.closed = True
+            if lead == "ssh":
+                self.target = lead
+            self.client = lead
+            return True
+        if lead == "AUTH" and not w.quoted:
+            self.auth = []
+            return True
+        return False
+
+    def _client(self, name: str) -> None:
+        self.client, self.fresh = name, True
+        self.want = self.count = 0
+        self.flags = _MYSQL_FLAGS if _MYSQL.fullmatch(name) else CLIENTS.get(name, {})
+
+    def _owned(self, lead: str) -> None:
+        if self.client == "kubectl" and lead == "exec":
+            self.target = lead
+
+    def _option(self, w: Word, lead: str) -> None:
+        if lead == "--":
+            if self.client == "kubectl":
+                self.reset()
+            return
+        if self.target == "ssh":
+            self.skip = _SSH_TAKES.fullmatch(lead) is not None
+            return
+        if self.client == "htpasswd" and not lead.startswith("--"):
+            if "b" in lead:
+                self.want = 2 if "n" in lead else 3
+            elif "n" in lead and self.want:
+                self.want = 2
+            self.skip = lead.endswith("C")
+            return
+        if len(w.pieces) != 1:
+            return
+        how = self.flags.get(lead)
+        if how is None and self.client == "curl" and re.fullmatch("-[A-Za-z]+u", lead):
+            how = USER_PASS  # `-sSu`
+        if how is not None:
+            if how != GLUED:
+                self.expects = how, "PASSWORD"
+            return
+        if _FLAG_NAME.fullmatch(lead):
+            info = flag_info(lead)
+            if info is not None:
+                self.expects = SAID, info.type
+                return
+        # A name given to a thing is no client (`docker run --name mysql`).
+        self.skip = lead == "--name"
+
+    def _name(self, w: Word, lead: str) -> str:
+        """The client or registry tool ``w`` names, else ""."""
+        if len(w.pieces) > 1 and (w.pieces[-2][1] >= 0 or w.pieces[-1][1] < 0):
+            return ""  # a part of a word, or a word a mark is in
+        m = _ASSIGN.match(lead)
+        if m is not None:
+            lead = lead[m.end() :]
+        return client_name(lead)
+
+    def end(self) -> list[tuple[Word, Value]]:
+        """The command ends: what `AUTH`, given one or two words, was given."""
+        out = []
+        if self.auth is not None and 1 <= len(self.auth) <= 2:
+            w = self.auth[-1]
+            got = self._part(w, 0, SPACED, "PASSWORD")
+            # One with a mark in it (`-p"<mark>"`) was another flag's word.
+            if got is not None and MARK not in w.content():
+                out.append((w, got))
+        self.reset()
+        return out
+
+
+def client_name(word: str) -> str:
+    """The client ``word`` runs, by its basename, else ""."""
+    word = word.lstrip("@(!`").rstrip("\"'")
+    if len(word) > 256:
+        return ""
+    base = re.split(r"[/\\]", word)[-1]
+    if base[-4:].lower() == ".exe":
+        base = base[:-4].lower()
+    if _MYSQL.fullmatch(base.lower()):
+        return base.lower()  # `MySQL -pX`: some systems fold a file's case
+    if base in CLIENTS or base in _REGISTRIES:
+        return base
+    return ""
+
+
+def starts_command(w: Word) -> bool:
+    """Whether a line whose first word is ``w`` is a command line."""
+    lead = w.lead
+    if lead in _KNOWN or client_name(lead):
+        return True
+    return len(w.pieces) == 1 and _PATH.fullmatch(lead) is not None
+
+
+#: A `\` that ends a record joins the next to it; one that ends the text (a
+#: record read as a text of its own) is a delimiter alike.
+JOIN = re.compile(r"\\[ \r]?(?:\n|\Z)")
+_BLANK = re.compile(rf"(?:[ \t\r]|{JOIN.pattern})++")
+#: Characters of a word that mean nothing but themselves.
+_PLAIN = re.compile(r"[^\s\"'`\\$;|&<>(){]++")
+#: What may follow a string's closing quote: what may follow a value, and what
+#: ends a shell word.
+FOLLOW = re.compile(r"""[ \t,;)\]}"'`<>|&\\]|:(?=[ \t]|$)|$""", re.MULTILINE)
+_PLACEHOLDER = re.compile(r"<[A-Za-z][\w\-]*+>")
+_ENDS = frozenset(";|&\n")
+#: A run of them: one end (`&>` and `&&>` keep their redirection).
+_RUN = re.compile(r"[;|\n]++|&++(?!>)|&")
+#: Escaped backslashes.
+_ESCAPED = re.compile(r"(?:\\\\)++")
+
+
+def continues(text: str, at: int) -> bool:
+    """Whether the line break right before ``at`` joins two records (it
+    follows a ``\\``)."""
+    if at < 2 or text[at - 1 : at] != "\n":
+        return False
+    k = at - 2 - (text[at - 2] in " \r")
+    return k >= 0 and text[k] == "\\"
+
+
+class _Frame:
+    """A command line being read: a line, a string or a ``$(…)`` in one."""
+
+    __slots__ = ("at", "end", "escaped", "judge", "word")
+
+    def __init__(self, at: int, end: int, escaped: bool, judge: Judge) -> None:
+        self.at, self.end, self.escaped = at, end, escaped
+        self.judge = judge
+        self.word: Optional[Word] = None  # read, not yet taken
+
+
+class Shell:
+    """The words of the logical line ``[a, b)`` (``a`` past its prefix), read
+    up to where the line reader is (``advance``)."""
+
+    def __init__(
+        self, lines: "Lines", a: int, b: int, emit: Callable[[int, int, str], None]
+    ) -> None:
+        self.lines, self.text, self.b = lines, lines.text, b
+        self.start = a
+        self.emit = emit
+        self.frames = [_Frame(a, b, False, Judge())]
+        #: What is one word character, besides what the line reader read.
+        self.held: list[tuple[int, int]] = []
+        self.held_starts: list[int] = []
+        #: A stretch with none of those in it, and the spans read when it was
+        #: found.
+        self._open = (0, 0, -1)
+
+    def hold(self, spans: list[tuple[int, int]]) -> None:
+        """A record is read next: the shapes' spans on it, and the values
+        read on the records before it."""
+        at = self.frames[-1].at if self.frames else self.b
+        held: list[tuple[int, int]] = []
+        for x, y in sorted([h for h in self.held if h[1] > at] + spans):
+            if held and x <= held[-1][1]:
+                held[-1] = held[-1][0], max(held[-1][1], y)
+            else:
+                held.append((x, y))
+        self.held, self.held_starts = held, [x for x, _ in held]
+        self._open = (0, 0, -1)
+        for f in self.frames:
+            f.word = None  # read before they were known
+
+    # -- opaque bytes
+    def _clear(self, at: int) -> int:
+        """Where the first mark, region, shape or value at or after ``at``
+        starts; ``at`` when one holds it."""
+        lo, hi, read = self._open
+        if lo <= at < hi and read == len(self.lines.spans):
+            return hi
+        if self._past(at) > at:
+            return at
+        hi = self._next_held(at, self.b)
+        self._open = (at, hi, len(self.lines.spans))
+        return hi
+
+    def _past(self, at: int) -> int:
+        """Where the mark, region, shape or value holding ``at`` ends; ``at``
+        when none does."""
+        lines, end = self.lines, at
+        i = bisect.bisect_right(lines.starts, at) - 1
+        if i >= 0:
+            end = max(end, lines.blocked[i][1])
+        if lines._read_here(at):
+            i = bisect.bisect_right(lines._read_starts, at) - 1
+            end = max(end, lines._read_ends[i])
+        i = bisect.bisect_right(self.held_starts, at) - 1
+        if i >= 0:
+            end = max(end, self.held[i][1])
+        return end
+
+    def _next_held(self, at: int, end: int) -> int:
+        """Where the first of those starts at or after ``at``, up to ``end``."""
+        lines = self.lines
+        end = min(end, lines._block_after(at))
+        lines._read_here(at)  # merges the spans read since
+        for starts in (lines._read_starts, self.held_starts):
+            i = bisect.bisect_left(starts, at)
+            if i < len(starts):
+                end = min(end, starts[i])
+        return end
+
+    # -- words
+    def _word(self, f: _Frame) -> Optional[Word]:
+        """The next word of ``f``, its cursor left at the word's start; None
+        at the end. The ends of commands before it are read."""
+        text, at = self.text, f.at
+        while True:
+            m = _BLANK.match(text, at, f.end)
+            if m is not None:
+                at = m.end()
+            if at >= f.end:
+                f.at = f.end
+                return None
+            c = text[at]
+            if c not in ";|&\n<>()" or self._clear(at) <= at:
+                break
+            if c in "<>" and _PLACEHOLDER.match(text, at, f.end) is not None:
+                break
+            if c in _ENDS and not (c == "&" and self._redirects(at)):
+                self._ended(f)
+                run = _RUN.match(text, at, min(f.end, self._clear(at)))
+                at = run.end()  # type: ignore[union-attr]
+                continue
+            elif c == "(":
+                self._ended(f)
+                f.judge.parens += 1
+            elif c == ")":
+                f.judge.parens = max(f.judge.parens - 1, 0)
+                self._ended(f)
+            at += 1
+        f.at = at
+        w = Word(text, at)
+        self._lex(f, w)
+        return w
+
+    def _redirects(self, at: int) -> bool:
+        """`>&`, `<&` and `&>`: no end of a command."""
+        return self.text[at - 1 : at] in (">", "<") or self.text[at + 1 : at + 2] == ">"
+
+    def _lex(self, f: _Frame, w: Word) -> None:
+        """Read ``w`` from its start to its end."""
+        text, end, at = self.text, f.end, w.start
+        shell = False  # a flag: its quotes pair as a shell's
+        while at < end:
+            clear = self._clear(at)
+            if clear <= at:
+                past = self._past(at)
+                w.pieces.append((at, -past))
+                at = past
+                continue
+            m = _PLAIN.match(text, at, min(end, clear))
+            if m is not None:
+                w.add(at, m.end())
+                at = m.end()
+                continue
+            c = text[at]
+            if c in " \t\r\n":
+                break
+            if c == "\\":
+                join = JOIN.match(text, at, end)
+                if join is not None:
+                    at = join.end()
+                    continue
+                if not (f.escaped and text.startswith('\\"', at)):
+                    run = _ESCAPED.match(text, at, min(end, clear))
+                    if run is not None:
+                        w.add(at, run.end())
+                        at = run.end()
+                        continue
+                    two = at + 1 < end and text[at + 1] in " \t\"'`;|&$\\"
+                    if two and self._past(at + 1) > at + 1:
+                        two = False
+                    w.add(at, at + 1 + two)  # what it escapes is a character
+                    at += 1 + two
+                    continue
+            if c in "\"'`\\":
+                shell = shell or w.lead.startswith("-")
+                got = self._string(f, w, at, shell)
+                if got is not None:
+                    at = got
+                    continue
+                size = 2 if c == "\\" else 1
+                w.add(at, at + size)  # nothing closes it: a character
+                at += size
+                continue
+            if c == "$":
+                if text.startswith("$'", at) and "'" in text[at + 2 : at + 3] + "'":
+                    close = self._closes("'", at + 2, end, True)
+                    if close is not None:
+                        w.add(at, close + 1)  # `$'a b'`: whole
+                        at = close + 1
+                        continue
+                stop = self.lines._unit_end(at, end)
+                if stop > at and self._next_held(at, stop) == stop:
+                    if text.startswith("$(", at):
+                        w.inner.append((at + 2, stop - 1, f.escaped))
+                    w.add(at, stop)
+                    at = stop
+                    continue
+            elif c == "{":
+                stop = self.lines._unit_end(at, end)
+                if stop > at and self._next_held(at, stop) == stop:
+                    w.add(at, stop)
+                    at = stop
+                    continue
+            elif c == "<":
+                m = _PLACEHOLDER.match(text, at, end)
+                if m is None:
+                    break
+                w.add(at, m.end())
+                at = m.end()
+                continue
+            elif c in ">;|" or (c == "&" and not self._redirects(at)):
+                break
+            elif c == ")" and f.judge.parens:
+                break
+            w.add(at, at + 1)
+            at += 1
+        w.end = at
+
+    def _closes(self, quote: str, at: int, end: int, shell: bool) -> Optional[int]:
+        """Where the ``quote`` opened before ``at`` closes, by ``end``."""
+        lines = self.lines
+        while True:
+            if len(quote) == 2:
+                hit = lines._find(quote, at)
+            else:
+                hit = lines._close_quote(quote, at, None if shell else FOLLOW)
+            if hit >= end:
+                return None
+            past = self._past(hit)
+            if past <= hit:
+                after = hit + len(quote)
+                if shell or after >= end or self._past(after) <= after:
+                    return hit
+                past = after  # a mark follows it: it closes nothing
+            at = past
+
+    def _string(self, f: _Frame, w: Word, at: int, shell: bool) -> Optional[int]:
+        """The string or back-quoted run opening at ``at`` joins ``w``: where
+        it ends, or None when nothing opens or closes it."""
+        text = self.text
+        quote = '\\"' if text[at] == "\\" else text[at]
+        if at > w.start and not shell and (text[at - 1].isalnum()):
+            return None
+        body = at + len(quote)
+        close = self._closes(quote, body, f.end, shell or quote == "`")
+        if close is None:
+            return None
+        if quote == "`":
+            w.inner.append((body, close, f.escaped))
+            w.add(at, close + 1)
+            return close + 1
+        w.strings.append((at, body, close, close + len(quote)))
+        escaped = f.escaped or quote == '"'
+        x = body
+        while x < close:  # its content, around the marks in it
+            past = self._past(x)
+            if past > x:
+                w.pieces.append((x, -past))
+                x = past
+                continue
+            stop = self._next_held(x, close)
+            w.add(x, stop)
+            x = stop
+        if (
+            quote != "'"
+            and text.find("$(", body, close) >= 0
+            or _blank(text, body, close)
+        ):
+            w.inner.append((body, close, escaped))
+        return close + len(quote)
+
+    # -- in step with the line reader
+    def advance(self, upto: int, to: int) -> None:
+        """Read the words before ``upto``, and the word ``upto`` stands in as
+        far as it is a value; no word reaching past ``to`` (the end of the
+        record read) is a value yet."""
+        while self.frames:
+            clock.check()
+            f = self.frames[-1]
+            if f.at >= upto:
+                return
+            w = f.word
+            if w is not None and self._changed(w):
+                w = f.word = None  # a pair's value was read in it
+            if w is None:
+                w = self._word(f)
+                if w is None:
+                    if f.end >= self.b and len(self.frames) == 1 and to < self.b:
+                        return
+                    self._ended(f)
+                    self.frames.pop()
+                    if self.frames:
+                        g = self.frames[-1]
+                        g.at = max(g.at, f.at)
+                    continue
+                f.word = w
+            if w.start >= upto or (w.end > to and to < self.b):
+                return
+            if not w.judged:
+                w.judged, got = True, f.judge.value(w)
+                if got is not None:
+                    self._found(w, got)
+                    f.judge.take(w, valued=True)
+                    f.at, f.word = w.end, None
+                    continue
+            if w.end > upto:
+                i = bisect.bisect_right(w.inner, (upto, w.end + 1, True)) - 1
+                if i < 0 or upto >= w.inner[i][1]:
+                    return  # the pair in it is read first
+            self._taken(f, w, w.inner)
+
+    def _changed(self, w: Word) -> bool:
+        """Whether a value was read in ``w`` since it was."""
+        lines = self.lines
+        lines._read_here(w.start)
+        i = bisect.bisect_left(lines._read_ends, w.start + 1)
+        if i >= len(lines._read_starts) or lines._read_starts[i] >= max(w.end, 1):
+            return False
+        x, y = lines._read_starts[i], lines._read_ends[i]
+        return (x, -y) not in w.pieces
+
+    def _taken(self, f: _Frame, w: Word, inner: list) -> None:
+        after_client = f.judge.fresh
+        was = f.judge.client, f.judge.flags
+        f.judge.take(w)
+        f.at, f.word = w.end, None
+        named = after_client and _ASSIGN.match(w.lead) is not None
+        for a, b, escaped in reversed(inner):
+            judge = Judge()
+            if named:  # `bin=mysql args="-uroot -pX"`: the client's words
+                judge.first = False
+                judge.client, judge.flags = was
+            self.frames.append(_Frame(a, b, escaped, judge))
+        if named and not inner:
+            f.judge.client, f.judge.flags = was
+
+    def _ended(self, f: _Frame) -> None:
+        for w, got in f.judge.end():
+            self._found(w, got)
+
+    def _found(self, w: Word, got: Value) -> None:
+        a, b = w.raw(got[0], got[1])
+        # A line joined to the next in it is no part of the value.
+        for m in JOIN.finditer(self.text, a, b):
+            self.emit(a, m.start(), got[2])
+            a = m.end()
+        self.emit(a, b, got[2])
+
+    def stop(self, k: int, assigns: bool) -> Optional[int]:
+        """Where a value whose key starts at ``k`` ends at the latest: with
+        the word holding it when it is a command line's (``assigns``: a
+        `NAME=value` there is one word, R12), else with the string it is in;
+        None when nothing bounds it."""
+        f = self.frames[-1] if self.frames else None
+        if f is None:
+            return None
+        string = f.end if len(self.frames) > 1 and f.at <= k < f.end else None
+        if not assigns:
+            return string
+        if f.word is None or self._changed(f.word):
+            f.word = self._word(f)
+        if f.word is None or not f.word.start <= k < f.word.end:
+            return string
+        judge = f.judge
+        if judge.known is None:
+            judge.known = self._leads(f)
+        return f.word.end if judge.known else string
+
+    def _leads(self, f: _Frame) -> bool:
+        """Whether the first word after the assignments ``f`` stands at makes
+        it a command line. Asked once a command."""
+        ahead = _Frame(f.at, f.end, f.escaped, Judge())
+        while True:
+            before = ahead.judge
+            before.known = True  # an end of the command resets it
+            w = self._word(ahead)
+            if w is None or before.known is None:
+                return False
+            ahead.at = w.end
+            lead = w.lead
+            if _ASSIGN.match(lead) is None and not _LEADING.fullmatch(lead):
+                return starts_command(w)
+
+
+def _blank(text: str, a: int, b: int) -> bool:
+    return text.find(" ", a, b) >= 0 or text.find("\t", a, b) >= 0

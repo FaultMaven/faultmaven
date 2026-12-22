@@ -335,7 +335,8 @@ SHAPES: tuple[Shape, ...] = (
         "BASIC_AUTH",
         re.compile(
             rf"(?:(?<![A-Za-z0-9_-])|{ESCAPE_BOUNDARY})(?:proxy-)?authorization"
-            r"[\"']?[ \t]*+[:=][ \t]*+[\"']?basic[ \t]++(?P<secret>"
+            # nginx's `proxy_set_header Authorization "Basic …"` has no sign.
+            r"(?:[\"']?[ \t]*+[:=][ \t]*+[\"']?|[ \t]++[\"'])basic[ \t]++(?P<secret>"
             r"(?=[A-Za-z0-9+/]*(?:[0-9+/]|(?-i:[a-z][A-Z])))"
             r"[A-Za-z0-9+/]{8,}={0,2})",
             _I,

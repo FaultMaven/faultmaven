@@ -83,9 +83,16 @@ from typing import Callable, Optional, Union
 
 import yaml
 
-from faultmaven.infrastructure.security.secrets import keys, marks, values
+from faultmaven.infrastructure.security.secrets import (
+    clock,
+    commands,
+    keys,
+    marks,
+    values,
+)
 from faultmaven.infrastructure.security.secrets import lines as line_reader
 from faultmaven.infrastructure.security.secrets.keys import Key, key_info, words
+from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.utils.yaml_scan import (
     UnboundedYaml,
     YamlAliasFound,
@@ -171,6 +178,11 @@ _STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*
 #: A string's run before whatever stops it.
 _OPEN_STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+')
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?(?:[eE][+-]?[0-9]++)?")
+#: A list of numbers alone (``Numbers``).
+_NUMBERS = re.compile(
+    rf"\[[ \t\r\n]*+{_NUMBER.pattern}"
+    rf"(?:[ \t\r\n]*+,[ \t\r\n]*+{_NUMBER.pattern})*+[ \t\r\n]*+\]"
+)
 _LITERAL = re.compile(r"true|false|null")
 #: The scalars a list opens on, each with its comma: a list that fails right
 #: after them (a log's `[1, x`) is refused without a frame an item.
@@ -217,6 +229,23 @@ class Sequence:
     start: int
     end: int
     items: list = field(default_factory=list)
+
+
+class Numbers(Sequence):
+    """A JSON list of numbers alone, ``s[i:j]`` (``base``: the text's place of
+    ``s[0]``). It yields nothing but under a key: its items are made then."""
+
+    __slots__ = ("_s", "_base")
+
+    def __init__(self, s: str, base: int, i: int, j: int) -> None:
+        self._s, self._base = s, base
+        self.start, self.end = base + i, base + j
+
+    @property
+    def items(self) -> list:  # type: ignore[override]
+        base = self._base
+        found = _NUMBER.finditer(self._s, self.start - base, self.end - base)
+        return [Scalar(base + m.start(), base + m.end(), "plain") for m in found]
 
 
 Node = Union[Scalar, Mapping, Sequence]
@@ -341,6 +370,7 @@ class _Json:
             return hit  # type: ignore[return-value]
         if depth > MAX_DEPTH:
             raise _Deep(i)
+        clock.check()
         got = self._value(i, depth)
         memo[i] = got
         if got is not None:
@@ -418,6 +448,10 @@ class _Json:
                     return None
                 i += 1
         if c == "[":
+            m = _NUMBERS.match(s, i, hi) if depth < MAX_DEPTH else None
+            if m is not None:
+                self.reach = max(self.reach, m.end())
+                return Numbers(s, base, i, m.end()), m.end()
             seq = Sequence(base + i, 0)
             i = self._ws(i + 1)
             if s[i : i + 1] == "]":
@@ -536,6 +570,7 @@ def _yaml_tree(chunk: str, base: int) -> list[Node]:
             raise _TooDeep(ev.end_mark if ev is not None else None) from None
         if ev is None:
             break
+        clock.check()
         kind = type(ev)
         if kind is yaml.ScalarEvent:
             add(_scalar(chunk, ev, base))
@@ -613,6 +648,7 @@ class Regions:
         #: from then on what a written mark is to every reader here
         #: (``shown``, ``holds``, ``runs``), as the next pass sees it.
         self.stood: list[tuple[int, int]] = []
+        self.commands: Optional[bool] = None  # ``commanded``'s answer
         self._occ: Optional[tuple[list[int], list[int]]] = None  # ``may_read``
         #: Rule 3a's reads of line ranges, kept (``_values``): per range, its
         #: spans, their starts and the furthest end so far.
@@ -658,10 +694,21 @@ class Regions:
 
     def runs(self, a: int, b: int) -> list[tuple[int, int]]:
         """The runs of ``[a, b)`` no mark or stood-in value meets."""
+        if not self.holds(a, b):
+            return [(a, b)] if a < b else []
         out = marks.runs(self.index.atoms, a, b)
         if self.stood:
             out = [r for x, y in out for r in marks.runs(self.stood, x, y)]
         return out
+
+    def commanded(self) -> bool:
+        """Whether the text names a client, or a flag that names a secret."""
+        if self.commands is None:
+            text = self.text
+            self.commands = commands.flagged(text, 0, len(text)) or commands.named(
+                text, keys.lower(text), 0, len(text)
+            )
+        return self.commands
 
     def may_read(self, a: int, b: int) -> bool:
         """``lines.may_read`` of the stand-in's ``[a, b)``: every trigger
@@ -698,6 +745,7 @@ class Regions:
         lines, stand = self.lines, self.stand
         n, i, resume = len(lines), 0, -1
         while i < n and lines[i][0] < upto:
+            clock.check()
             a, b = lines[i]
             if resume < 0 and (blank := _BLANK_LINES.match(stand, a)) is not None:
                 # Blank lines before a stretch start nothing: passed at once.
@@ -747,6 +795,7 @@ class Regions:
         lines, at, k = self.lines, lo, flow
         whole = scanner = _Json(self.stand, 0, hi, hi)
         while True:
+            clock.check()
             base = scanner.base
             until = min(stop, base + scanner.hi)
             m = _BRACKET.search(scanner.s, at - base, until - base)
@@ -1278,7 +1327,7 @@ def _indent(text: str, a: int, b: int) -> int:
 
 
 #: The line reader's trigger words (``Regions.may_read``).
-_LEND_WORDS = keys.TRIGGER_WORDS + line_reader.EXTRA_TRIGGERS
+_LEND_WORDS = keys.TRIGGER_WORDS + line_reader.EXTRA_TRIGGERS + commands.TRIGGERS
 
 
 #: Where a YAML comment may start: `#` at a line start or after a blank.
@@ -1316,6 +1365,9 @@ def _stretches(indices: list[int]) -> list[tuple[int, int]]:
 _KEY_PAIR = re.compile(r"[\w\"'\]][ \t]*+[=:]")
 
 
+_ADDRESSES = frozenset(shape.type for shape in NETWORK)
+
+
 class _Walker:
     """One region's tree, read once."""
 
@@ -1343,13 +1395,51 @@ class _Walker:
         return src
 
     def walk(self, node: Node) -> None:
+        clock.check()
         if isinstance(node, Mapping):
             self._mapping(node)
+        elif isinstance(node, Numbers):
+            return
         elif isinstance(node, Sequence):
+            if len(node.items) > 1:
+                self._command(node)
             for item in node.items:
                 self.walk(item)
         else:
             self._string(node)
+
+    def _command(self, node: Sequence) -> None:
+        """A list of scalars as a command's words (``["mysql", "-pX"]``)."""
+        text = self.r.text
+        if not self.r.commanded() or not all(isinstance(i, Scalar) for i in node.items):
+            return
+        self.spans += commands.arguments(
+            text, map(self._argument, node.items), self.r.runs
+        )
+
+    def _argument(self, node: Scalar) -> tuple[str, list[int]]:
+        """An element's content, each written mark one character, and where
+        each character stands."""
+        text, out, at = self.r.text, [], []
+        a, b = node.start, node.end
+        src = text[a:b]
+        if not self._holds_atom(node) and "\n" not in src:
+            got = None
+            if node.style in ("json", '"') and "\\" in src:
+                got = decode(src)
+            elif node.style == "'" and "''" in src:
+                got = _undoubled(src)
+            if got is not None:
+                return got[0], [a + k for k in got[1]]
+        x = a
+        for s, e in self.r.runs(a, b) + [(b, b)]:
+            if s > x:
+                out.append(commands.MARK)
+                at.append(x)
+            out.append(text[s:e])
+            at.extend(range(s, e))
+            x = e
+        return "".join(out), at + [b]
 
     def _mapping(self, node: Mapping) -> None:
         named: dict[str, list[Node]] = {}
@@ -1372,13 +1462,21 @@ class _Walker:
                 self.value(value, infos[0])
                 done.add(id(value))
         for k, v in node.pairs:
+            n = len(self.spans)
             if not isinstance(k, Scalar):
                 self.walk(k)  # `{{"password": "x"}}`: a mapping as a key
-            elif _KEY_PAIR.search(self.source(k)):
-                self._string(k)  # a key holding a pair is a string too
+            elif " " in (src := self.source(k)) and self.r.commanded():
+                # A command is a string, the `:` its own (`curl -u KEY: x`).
+                colon = k.style == "plain" and self.r.text[k.end : k.end + 1] == ":"
+                self._string(Scalar(k.start, k.end + 1, "plain") if colon else k)
+            elif _KEY_PAIR.search(src):
+                self._string(k)  # a key holding a pair is a string
             if id(v) in done:
                 continue
-            name = self.key(k)
+            # A key a secret was read in names none: it holds a mark on the
+            # next pass (`redis AUTH <password> rejected: WRONGPASS`).
+            held = any(kind not in _ADDRESSES for *_, kind in self.spans[n:])
+            name = None if held else self.key(k)
             if secret and name in SECRET_DATA and isinstance(v, Mapping):
                 self._secret_data(v)
                 continue
@@ -1431,6 +1529,7 @@ class _Walker:
     ) -> None:
         """The value under a key naming a secret: a scalar is judged whole;
         each element of a list is a value; a mapping is walked."""
+        clock.check()
         if not isinstance(node, Scalar):
             # A list or mapping written as a whole mark-like text (`[FILTERED]`)
             # is judged by its text, as it is unparsed (rule 3).
@@ -1461,12 +1560,18 @@ class _Walker:
         if node.style not in ("|", ">"):
             node = self._with_property(node, info)
         src = self.source(node)
-        lead = marks.WRITTEN_RE.match(src)
-        if lead is not None or values.exempt(
+        if node.style == "plain" and src[:1] in "tfn" and values.STATUS.match(src):
+            return
+        end = node.end
+        if node.style == "plain" and src.endswith("\\"):
+            if commands.JOIN.match(self.r.text, end - 1) is not None:
+                end -= 1  # it joins the next record: a delimiter (``lines``)
+        at = values.lead(src)
+        if marks.WRITTEN_RE.match(src, at) is not None or values.exempt(
             src, path_guard=info.path_guard, count=info.count
         ):
             return  # R13: a value that starts with a written mark is that mark
-        for a, b in self.r.runs(node.start, node.end):
+        for a, b in self.r.runs(node.start, end):
             piece = self.r.text[a:b]
             stripped = piece.strip()
             if stripped:

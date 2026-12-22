@@ -75,6 +75,12 @@ SQL_BIND_FORMS: dict[str, str] = {
 }
 #: Empty containers written as text.
 EMPTY = re.compile(r"\[\s*\]|\{\s*\}")
+#: A flag's or an option's setting that a sentence goes on after
+#: (`reset_password=true for 14 accounts`): it ends there, and is no secret.
+#: Never one in quotes; a passphrase of that form is lost (a named limit).
+STATUS = re.compile(
+    r"(true|false|null)(?=[ \t]++(?:for|in|on|at|by|from|since|after|during)\b)"
+)
 #: A path: what a path-guarded key's value starts with when it is one.
 PATH_START = re.compile(r"[/~]")
 #: The quotes that may enclose a whole value; a back-quote pair is a quote
@@ -111,21 +117,40 @@ def is_reference(value: str) -> bool:
     return _is_reference(unquoted(value.strip()).strip())
 
 
+#: What may stand before a mark that starts a value: brackets, blanks.
+_LEAD = re.compile(rf"(?:(?!{marks.WRITTEN_RE.pattern})[\s()\[\]{{}}<>,;])*+")
+
+
+def lead(value: str) -> int:
+    """How many brackets and blanks ``value`` starts with."""
+    return _LEAD.match(value).end()  # type: ignore[union-attr]
+
+
+def after_mark(value: str, mark: str) -> bool:
+    """Whether ``value``, its marks each shown as ``mark``, starts with one,
+    but for brackets, blanks and quotes: it is that mark (R13)."""
+    return value.lstrip(" \t()[]{}<>,;\"'`\\").startswith(mark)
+
+
 def exempt(
     value: str, *, path_guard: bool = False, sql: bool = False, count: bool = False
 ) -> bool:
     """Whether ``value``, whole, is not a secret's characters."""
     v = unquoted(value.strip()).strip()
+    if v[:1].isalnum():  # no mark, reference, bind or path starts so
+        if LITERAL.fullmatch(v) or MARK_LIKE.fullmatch(v):
+            return True
+        return count and v.isdecimal()  # a count of tokens, no token
     if not v or EMPTY.fullmatch(v):
         return True
     if marks.is_written(v) or MARK_LIKE.fullmatch(v):
         return True
     if _is_reference(v) or LITERAL.fullmatch(v):
         return True
+    if v[0] == "=" and (LITERAL.fullmatch(v, 1) or REFERENCE.fullmatch(v, 1)):
+        return True  # `x.credentials==null`
     if sql and SQL_BIND.fullmatch(v):
         return True
-    if count and v.isdecimal():
-        return True  # a count of tokens, no token
     return path_guard and PATH_START.match(v) is not None
 
 
